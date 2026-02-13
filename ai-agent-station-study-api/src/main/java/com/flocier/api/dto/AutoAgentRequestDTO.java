@@ -6,12 +6,13 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.io.Serial;
+import java.io.Serializable;
 
 @Data
 @Builder
 @AllArgsConstructor
 @NoArgsConstructor
-public class AutoAgentRequestDTO {
+public class AutoAgentRequestDTO implements Serializable {
     @Serial
     private static final long serialVersionUID = 1L;
 
