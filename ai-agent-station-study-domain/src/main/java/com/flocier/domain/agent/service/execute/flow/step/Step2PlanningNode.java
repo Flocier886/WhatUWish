@@ -9,7 +9,10 @@ import com.flocier.domain.agent.service.execute.flow.step.factory.DefaultFlowAge
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.stereotype.Service;
+
+import java.time.LocalDate;
 
 @Slf4j
 @Service
@@ -37,6 +40,8 @@ public class Step2PlanningNode extends AbstractExecuteSupport{
 
         String planningResult = planningChatClient.prompt()
                 .user(refinedPrompt)
+                .system(a->a.param("current_date", LocalDate.now().toString()))
+                .advisors(advisorSpec -> advisorSpec.param(ChatMemory.CONVERSATION_ID, dynamicContext.getSessionId()))
                 .call()
                 .content();
 

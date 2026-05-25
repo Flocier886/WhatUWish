@@ -7,6 +7,7 @@ import com.flocier.domain.agent.model.vo.AiAgentEnumVO;
 import com.flocier.domain.agent.model.vo.AiClientAdvisorTypeEnumVO;
 import com.flocier.domain.agent.model.vo.AiClientAdvisorVO;
 import com.flocier.domain.agent.service.armory.node.factory.DefaultArmoryStrategyFactory;
+import com.flocier.domain.agent.service.armory.support.RagAdvanceAdvisorBeansProvider;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.advisor.api.Advisor;
@@ -20,6 +21,8 @@ import java.util.List;
 public class AiClientAdvisorNode extends AbstractArmorySupport {
     @Resource
     private VectorStore vectorStore;
+    @Resource
+    private RagAdvanceAdvisorBeansProvider ragAdvanceAdvisorBeansProvider;
     @Resource
     private AiClientNode aiClientNode;
 
@@ -43,7 +46,7 @@ public class AiClientAdvisorNode extends AbstractArmorySupport {
     private Advisor createAdvisor(AiClientAdvisorVO aiClientAdvisorVO) {
         String advisorType = aiClientAdvisorVO.getAdvisorType();
         AiClientAdvisorTypeEnumVO enumVO=AiClientAdvisorTypeEnumVO.getByCode(advisorType);
-        return enumVO.createAdvisor(aiClientAdvisorVO,vectorStore);
+        return enumVO.createAdvisor(aiClientAdvisorVO, vectorStore, ragAdvanceAdvisorBeansProvider);
     }
 
     @Override

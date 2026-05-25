@@ -36,6 +36,8 @@ public class DefaultFlowAgentExecuteStrategyFactory {
 
         private int maxStep = 4;
 
+        private String sessionId;
+
         private String currentTask;
 
         private StringBuilder executionHistory;

@@ -321,6 +321,7 @@ public class AgentRepository implements IAgentRepository {
                 // 3. 解析extParam中的配置
                 AiClientAdvisorVO.ChatMemory chatMemory = null;
                 AiClientAdvisorVO.RagAnswer ragAnswer = null;
+                AiClientAdvisorVO.RagAnswerAdvance ragAnswerAdvance = null;
 
                 String extParam = aiClientAdvisor.getExtParam();
                 if (extParam != null && !extParam.trim().isEmpty()) {
@@ -331,6 +332,9 @@ public class AgentRepository implements IAgentRepository {
                         } else if ("RagAnswer".equals(aiClientAdvisor.getAdvisorType())) {
                             // 解析ragAnswer配置
                             ragAnswer = JSON.parseObject(extParam, AiClientAdvisorVO.RagAnswer.class);
+                        } else if ("RagAnswerAdvance".equals(aiClientAdvisor.getAdvisorType())) {
+                            // 解析高级Rag：query改写 / 可选BM25 / 可选rerank 等（未配置的字段见 FastJSON 反序列化规则）
+                            ragAnswerAdvance = JSON.parseObject(extParam, AiClientAdvisorVO.RagAnswerAdvance.class);
                         }
                     } catch (Exception e) {
                         // 解析失败时忽略，使用默认值null
@@ -345,6 +349,7 @@ public class AgentRepository implements IAgentRepository {
                         .orderNum(aiClientAdvisor.getOrderNum())
                         .chatMemory(chatMemory)
                         .ragAnswer(ragAnswer)
+                        .ragAnswerAdvance(ragAnswerAdvance)
                         .build();
 
                 result.add(advisorVO);

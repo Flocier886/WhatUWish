@@ -24,7 +24,7 @@ public class AiAgentConfig {
 
         OpenAiEmbeddingModel embeddingModel = new OpenAiEmbeddingModel(openAiApi);
         return PgVectorStore.builder(jdbcTemplate, embeddingModel)
-                .vectorTableName("vector_store_openai")
+                .vectorTableName("vector_store_test")
                 .build();
     }
 
@@ -32,6 +32,4 @@ public class AiAgentConfig {
     public TokenTextSplitter tokenTextSplitter() {
         return new TokenTextSplitter(2000,50,50,0,true);
     }
-
-
 }
