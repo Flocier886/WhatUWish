@@ -13,6 +13,7 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.api.Advisor;
 import org.springframework.ai.mcp.SyncMcpToolCallbackProvider;
 import org.springframework.ai.openai.OpenAiChatModel;
+import org.springframework.ai.template.NoOpTemplateRenderer;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -60,6 +61,7 @@ public class AiClientNode extends AbstractArmorySupport {
             //构建client
             ChatClient client=ChatClient.builder(chatModel)
                     .defaultSystem(defaultSystem.toString())
+                    .defaultTemplateRenderer(new NoOpTemplateRenderer())
                     .defaultToolCallbacks(SyncMcpToolCallbackProvider.builder()
                             .mcpClients(mcpSyncClientArray)
                             .build())

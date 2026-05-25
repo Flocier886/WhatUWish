@@ -29,6 +29,8 @@ public class RootNode extends AbstractExecuteSupport{
         dynamicContext.setAiAgentClientFlowConfigVOMap(aiAgentClientFlowConfigVOMap);
         //最大步数
         dynamicContext.setMaxStep(requestParameter.getMaxStep());
+        //当前会话ID
+        dynamicContext.setSessionId(requestParameter.getSessionId());
         //上下文信息
         dynamicContext.setExecutionHistory(new StringBuilder());
 

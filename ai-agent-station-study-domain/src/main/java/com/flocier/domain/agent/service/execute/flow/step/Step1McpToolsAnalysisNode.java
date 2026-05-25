@@ -9,7 +9,10 @@ import com.flocier.domain.agent.service.execute.flow.step.factory.DefaultFlowAge
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.stereotype.Service;
+
+import java.time.LocalDate;
 
 @Slf4j
 @Service
@@ -73,6 +76,8 @@ public class Step1McpToolsAnalysisNode extends AbstractExecuteSupport{
         );
         String mcpToolsAnalysis=mcpToolsChatClient.prompt()
                 .user(mcpAnalysisPrompt)
+                .system(a->a.param("current_time", LocalDate.now().toString()))
+                .advisors(advisorSpec -> advisorSpec.param(ChatMemory.CONVERSATION_ID, dynamicContext.getSessionId()))
                 .call()
                 .content();
         log.info("MCP工具分析结果（仅分析，未执行实际操作）: {}", mcpToolsAnalysis);

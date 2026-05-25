@@ -8,9 +8,11 @@ import com.flocier.domain.agent.model.vo.AiClientTypeEnumVO;
 import com.flocier.domain.agent.service.execute.flow.step.factory.DefaultFlowAgentExecuteStrategyFactory;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.stereotype.Component;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -136,6 +138,8 @@ public class Step4ExecuteStepsNode extends AbstractExecuteSupport{
             // 使用执行器ChatClient来执行具体步骤
             String executionResult = executorChatClient.prompt()
                     .user(buildStepExecutionPrompt(stepContent, dynamicContext))
+                    .system(a->a.param("current_date", LocalDate.now().toString()))
+                    .advisors(advisorSpec -> advisorSpec.param(ChatMemory.CONVERSATION_ID, dynamicContext.getSessionId()))
                     .call()
                     .content();
 

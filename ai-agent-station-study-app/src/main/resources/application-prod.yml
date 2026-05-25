@@ -17,7 +17,7 @@ spring:
   datasource:
     mysql:
       username: root
-      password: 123
+      password: 20060908wjsw
       url: jdbc:mysql://192.168.100.128:3306/ai-agent-station-study?useUnicode=true&characterEncoding=utf8&autoReconnect=true&zeroDateTimeBehavior=convertToNull&serverTimezone=Asia/Shanghai&useSSL=true
       driver-class-name: com.mysql.cj.jdbc.Driver
       type: com.zaxxer.hikari.HikariDataSource
@@ -33,7 +33,7 @@ spring:
     pgvector:
       driver-class-name: org.postgresql.Driver
       username: postgres
-      password: postgres
+      password: 20060908wjsw
       url: jdbc:postgresql://192.168.100.128:5432/ai-rag-knowledge
       type: com.zaxxer.hikari.HikariDataSource
       hikari:
@@ -44,11 +44,40 @@ spring:
   ai:
     openai:
       base-url: https://apis.itedus.cn
-      api-key: sk-0hpvFDHD4i2iizuSF68eC8114a9a411aA4C187Ac3322959d
+      api-key: sk-DfkZBGiQyg111a8Z6773D7B4473843Cb8aD3063a170eC2Ee
     agent:
       auto-config:
         enabled: false
         client-ids: 6101
+  rabbitmq:
+    host: 192.168.100.128
+    port: 5672
+    username: flocier
+    password: 20060908wjsw
+    virtual-host: /flocier
+    topic:
+      sync_rag_es: ai.agent.sync.rag.es
+
+# BGE reranker 容器（wkao/bge-reranker-v2-m3）；生产环境请按需改成实际内网/网关地址与密钥
+rerank:
+  base-url: http://192.168.100.128:6006
+  api-key: flocier886
+  max-candidates: 48
+
+# BM25 关键词召回（Elasticsearch）
+bm25:
+  es:
+    base-url: http://192.168.100.128:9200
+    index: rag_knowledge_v1
+    content-field: content
+    knowledge-filter-field: knowledge_tag
+    timeout-ms: 15000
+
+# 异步同步 ES（RabbitMQ 消费端写入）
+sync:
+  es:
+    base-url: http://192.168.100.128:9200
+    index: rag_knowledge_v1
 
 #mybatis:
 #  mapper-locations: classpath:/mybatis/mapper/*.xml
