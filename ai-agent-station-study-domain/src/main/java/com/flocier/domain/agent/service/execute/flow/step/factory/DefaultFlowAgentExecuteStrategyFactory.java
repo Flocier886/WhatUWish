@@ -34,7 +34,7 @@ public class DefaultFlowAgentExecuteStrategyFactory {
 
         private int step = 1;
 
-        private int maxStep = 4;
+        private int maxStep = 5;
 
         private String sessionId;
 

@@ -10,6 +10,7 @@
     <modules>
         <module>ai-agent-station-study-api</module>
         <module>ai-agent-station-study-app</module>
+        <module>ai-agent-station-study-case</module>
         <module>ai-agent-station-study-domain</module>
         <module>ai-agent-station-study-trigger</module>
         <module>ai-agent-station-study-infrastructure</module>
@@ -81,6 +82,11 @@
                 <version>2.0.28</version>
             </dependency>
             <dependency>
+                <groupId>org.redisson</groupId>
+                <artifactId>redisson-spring-boot-starter</artifactId>
+                <version>3.26.0</version>
+            </dependency>
+            <dependency>
                 <groupId>com.google.guava</groupId>
                 <artifactId>guava</artifactId>
                 <version>32.1.3-jre</version>
@@ -133,6 +139,11 @@
             <dependency>
                 <groupId>com.flocier</groupId>
                 <artifactId>ai-agent-station-study-api</artifactId>
+                <version>1.0</version>
+            </dependency>
+            <dependency>
+                <groupId>com.flocier</groupId>
+                <artifactId>ai-agent-station-study-case</artifactId>
                 <version>1.0</version>
             </dependency>
             <dependency>

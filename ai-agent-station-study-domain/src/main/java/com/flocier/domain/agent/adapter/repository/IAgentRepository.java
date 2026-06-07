@@ -1,5 +1,8 @@
 package com.flocier.domain.agent.adapter.repository;
 
+import com.flocier.domain.agent.model.entity.ShortTermMemoryAppendCommandEntity;
+import com.flocier.domain.agent.model.entity.ShortTermMemoryQueryCommandEntity;
+import com.flocier.domain.agent.model.entity.ShortTermMemoryQueryResultEntity;
 import com.flocier.domain.agent.model.vo.*;
 
 import java.util.List;
@@ -35,4 +38,8 @@ public interface IAgentRepository {
     List<AiAgentClientFlowConfigVO> queryAiAgentClientsByAgentId(String agentId);
 
     void createTagOrder(AiRagOrderVO aiRagOrderVO);
+
+    void appendShortTermMemory(ShortTermMemoryAppendCommandEntity commandEntity);
+
+    ShortTermMemoryQueryResultEntity queryShortTermMemory(ShortTermMemoryQueryCommandEntity commandEntity);
 }

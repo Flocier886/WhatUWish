@@ -58,6 +58,29 @@ spring:
     topic:
       sync_rag_es: ai.agent.sync.rag.es
 
+redis:
+  sdk:
+    config:
+      host: 192.168.100.128
+      port: 6379
+      pool-size: 10
+      min-idle-size: 5
+      idle-timeout: 30000
+      connect-timeout: 5000
+      retry-attempts: 3
+      retry-interval: 1000
+      ping-interval: 60000
+      keep-alive: true
+
+memory:
+  short-term:
+    ttl-seconds: 259200
+    default-window-size: 8
+    retain-ratio: 0.75
+    summary-max-length: 4000
+    summary:
+      model: gpt-4.1
+
 # BGE reranker 容器（wkao/bge-reranker-v2-m3）；生产环境请按需改成实际内网/网关地址与密钥
 rerank:
   base-url: http://192.168.100.128:6006

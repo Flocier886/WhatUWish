@@ -4,16 +4,28 @@ import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.flocier.domain.agent.adapter.repository.IAgentRepository;
+import com.flocier.domain.agent.model.entity.ShortTermMemoryAppendCommandEntity;
+import com.flocier.domain.agent.model.entity.ShortTermMemoryQueryCommandEntity;
+import com.flocier.domain.agent.model.entity.ShortTermMemoryQueryResultEntity;
+import com.flocier.domain.agent.model.entity.ShortTermMemoryRecordEntity;
 import com.flocier.domain.agent.model.vo.*;
+import com.flocier.infrastructure.persistent.IMemorySummaryService;
+import com.flocier.infrastructure.persistent.IRedisService;
 import com.flocier.infrastructure.dao.*;
 import com.flocier.infrastructure.dao.po.*;
+import com.flocier.types.common.Constants;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.redisson.api.RAtomicLong;
+import org.redisson.api.RDeque;
+import org.redisson.api.RLock;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Repository;
 
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import static com.flocier.domain.agent.model.vo.AiAgentEnumVO.*;
@@ -53,6 +65,20 @@ public class AgentRepository implements IAgentRepository {
 
     @Resource
     private IAiClientToolMcpDao aiClientToolMcpDao;
+
+    @Resource
+    private IRedisService redisService;
+    @Resource
+    private IMemorySummaryService memorySummaryService;
+
+    @Value("${memory.short-term.default-window-size:8}")
+    private Integer defaultWindowSize;
+    @Value("${memory.short-term.retain-ratio:0.75}")
+    private Double retainRatio;
+    @Value("${memory.short-term.summary-max-length:4000}")
+    private Integer summaryMaxLength;
+    @Value("${memory.short-term.ttl-seconds:259200}")
+    private Long shortTermMemoryTtlSeconds;
 
     @Override
     public List<AiClientApiVO> queryAiClientApiVOListByClientIds(List<String> clientIdList) {
@@ -606,8 +632,187 @@ public class AgentRepository implements IAgentRepository {
         AiClientRagOrder aiRagOrder = new AiClientRagOrder();
         aiRagOrder.setRagName(aiRagOrderVO.getRagName());
         aiRagOrder.setKnowledgeTag(aiRagOrderVO.getKnowledgeTag());
-        aiRagOrder.setRagId(RandomStringUtils.randomNumeric(4));
+        aiRagOrder.setRagId(RandomStringUtils.randomNumeric(5));
         aiRagOrder.setStatus(1);
         aiClientRagOrderDao.insert(aiRagOrder);
+    }
+
+    @Override
+    public void appendShortTermMemory(ShortTermMemoryAppendCommandEntity commandEntity) {
+        String sessionId = commandEntity.getSessionId();
+        int windowSize = resolveWindowSize(commandEntity.getWindowSize());
+        int retainCount = resolveRetainCount(windowSize);
+        String recordsKey = recordsKey(sessionId);
+        String summaryKey = summaryKey(sessionId);
+        String roundKey = roundKey(sessionId);
+        String lockKey = lockKey(sessionId);
+
+        RLock lock = redisService.getLock(lockKey);
+        lock.lock();
+        try {
+            RAtomicLong roundAtomicLong = redisService.getAtomicLong(roundKey);
+            long round = roundAtomicLong.incrementAndGet();
+
+            RDeque<ShortTermMemoryRecordEntity> recordDeque = redisService.getDeque(recordsKey);
+            recordDeque.addLast(ShortTermMemoryRecordEntity.builder()
+                    .round(round)
+                    .userQuestion(commandEntity.getUserQuestion())
+                    .finalAnswer(commandEntity.getFinalAnswer())
+                    .timestamp(System.currentTimeMillis())
+                    .build());
+
+            compressAndSummarizeIfNeeded(sessionId, recordDeque, summaryKey, windowSize, retainCount);
+            refreshTtl(recordsKey, summaryKey, roundKey);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    @Override
+    public ShortTermMemoryQueryResultEntity queryShortTermMemory(ShortTermMemoryQueryCommandEntity commandEntity) {
+        String sessionId = commandEntity.getSessionId();
+        String recordsKey = recordsKey(sessionId);
+        String summaryKey = summaryKey(sessionId);
+        String roundKey = roundKey(sessionId);
+
+        RDeque<ShortTermMemoryRecordEntity> recordDeque = redisService.getDeque(recordsKey);
+        List<ShortTermMemoryRecordEntity> allRecords = new ArrayList<>(recordDeque.readAll());
+        int recentRounds = resolveRecentRounds(commandEntity.getRecentRounds(), allRecords.size());
+        int startIndex = Math.max(allRecords.size() - recentRounds, 0);
+        List<ShortTermMemoryRecordEntity> recentRecords = allRecords.subList(startIndex, allRecords.size());
+
+        String summary = redisService.getValue(summaryKey);
+        if (summary == null) {
+            summary = "";
+        }
+
+        Long totalRounds = redisService.getAtomicLong(roundKey).get();
+        if (totalRounds == null) {
+            totalRounds = 0L;
+        }
+
+        return ShortTermMemoryQueryResultEntity.builder()
+                .sessionId(sessionId)
+                .totalRounds(totalRounds)
+                .summary(summary)
+                .recentRecords(new ArrayList<>(recentRecords))
+                .build();
+    }
+
+    private void compressAndSummarizeIfNeeded(String sessionId, RDeque<ShortTermMemoryRecordEntity> recordDeque, String summaryKey, int windowSize, int retainCount) {
+        int currentSize = recordDeque.size();
+        if (currentSize < windowSize) {
+            return;
+        }
+
+        List<ShortTermMemoryRecordEntity> overflowRecords = new ArrayList<>();
+        while (recordDeque.size() > retainCount) {
+            ShortTermMemoryRecordEntity removed = recordDeque.pollFirst();
+            if (removed != null) {
+                overflowRecords.add(removed);
+            }
+        }
+        if (overflowRecords.isEmpty()) {
+            return;
+        }
+
+        String existedSummary = redisService.getValue(summaryKey);
+        String llmSummary = memorySummaryService.summarize(existedSummary, overflowRecords);
+        String mergedSummary = mergeSummary(existedSummary, llmSummary, buildSummary(overflowRecords));
+        redisService.setValue(summaryKey, truncateSummary(mergedSummary));
+        log.debug("短期记忆触发批量压缩 sessionId:{} window:{} retain:{} current:{} compressed:{} remain:{}",
+                sessionId, windowSize, retainCount, currentSize, overflowRecords.size(), recordDeque.size());
+    }
+
+    private void refreshTtl(String recordsKey, String summaryKey, String roundKey) {
+        long ttl = resolveTtlSeconds();
+        redisService.expire(recordsKey, ttl, TimeUnit.SECONDS);
+        redisService.expire(summaryKey, ttl, TimeUnit.SECONDS);
+        redisService.expire(roundKey, ttl, TimeUnit.SECONDS);
+    }
+
+    private int resolveWindowSize(Integer windowSize) {
+        if (windowSize == null || windowSize <= 0) {
+            return defaultWindowSize;
+        }
+        return windowSize;
+    }
+
+    private int resolveRetainCount(int windowSize) {
+        double ratio = retainRatio == null ? 0.75D : retainRatio;
+        if (ratio <= 0D || ratio >= 1D) {
+            ratio = 0.75D;
+        }
+        int retainCount = (int) Math.floor(windowSize * ratio);
+        if (retainCount <= 0) {
+            return 1;
+        }
+        if (retainCount >= windowSize) {
+            return windowSize - 1;
+        }
+        return retainCount;
+    }
+
+    private int resolveRecentRounds(Integer recentRounds, int allSize) {
+        if (recentRounds == null || recentRounds <= 0) {
+            return allSize;
+        }
+        return Math.min(recentRounds, allSize);
+    }
+
+    private long resolveTtlSeconds() {
+        if (shortTermMemoryTtlSeconds == null || shortTermMemoryTtlSeconds <= 0) {
+            return 259200L;
+        }
+        return shortTermMemoryTtlSeconds;
+    }
+
+    private String buildSummary(List<ShortTermMemoryRecordEntity> records) {
+        StringBuilder summaryBuilder = new StringBuilder();
+        for (ShortTermMemoryRecordEntity record : records) {
+            summaryBuilder.append("第").append(record.getRound()).append("轮: ")
+                    .append("Q=").append(record.getUserQuestion())
+                    .append(" | A=").append(record.getFinalAnswer())
+                    .append("\n");
+        }
+        return summaryBuilder.toString();
+    }
+
+    private String mergeSummary(String oldSummary, String llmSummary, String fallbackSummary) {
+        if (StringUtils.isNotBlank(llmSummary)) {
+            return llmSummary;
+        }
+        String newSummary = fallbackSummary;
+        if (StringUtils.isBlank(oldSummary)) {
+            return newSummary;
+        }
+        return oldSummary + newSummary;
+    }
+
+    private String truncateSummary(String summary) {
+        if (StringUtils.isBlank(summary)) {
+            return "";
+        }
+        int maxLength = summaryMaxLength == null || summaryMaxLength <= 0 ? 4000 : summaryMaxLength;
+        if (summary.length() <= maxLength) {
+            return summary;
+        }
+        return summary.substring(summary.length() - maxLength);
+    }
+
+    private String recordsKey(String sessionId) {
+        return Constants.MEMORY_RECORDS+sessionId;
+    }
+
+    private String summaryKey(String sessionId) {
+        return Constants.MEMORY_SUMMARY+sessionId;
+    }
+
+    private String roundKey(String sessionId) {
+        return Constants.MEMORY_ROUND+sessionId;
+    }
+
+    private String lockKey(String sessionId) {
+        return Constants.MEMORY_LOCK+sessionId;
     }
 }

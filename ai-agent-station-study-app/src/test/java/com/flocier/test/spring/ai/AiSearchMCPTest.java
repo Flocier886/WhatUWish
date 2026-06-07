@@ -28,7 +28,7 @@ public class AiSearchMCPTest {
         OpenAiChatModel chatModel = OpenAiChatModel.builder()
                 .openAiApi(OpenAiApi.builder()
                         .baseUrl("https://apis.itedus.cn")
-                        .apiKey("sk-IO21QRWX86W3EcL9E770E2104f0145598fEb43Ef5bB13b09")
+                        .apiKey("sk-DfkZBGiQyg111a8Z6773D7B4473843Cb8aD3063a170eC2Ee")
                         .completionsPath("v1/chat/completions")
                         .embeddingsPath("v1/embeddings")
                         .build())
@@ -38,7 +38,7 @@ public class AiSearchMCPTest {
                         .build())
                 .build();
 
-        ChatResponse call = chatModel.call(Prompt.builder().messages(new UserMessage("搜索小傅哥技术博客有哪些项目")).build());
+        ChatResponse call = chatModel.call(Prompt.builder().messages(new UserMessage("搜索一下豆包这个AI软件是哪家公司的产品，该公司还出产了哪些产品呢")).build());
         log.info("测试结果:{}", JSON.toJSONString(call.getResult()));
     }
 
