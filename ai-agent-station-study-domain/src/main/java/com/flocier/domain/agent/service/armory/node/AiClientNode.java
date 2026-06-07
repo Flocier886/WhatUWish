@@ -25,64 +25,68 @@ import java.util.Map;
 public class AiClientNode extends AbstractArmorySupport {
     @Override
     protected String doApply(ArmoryCommandEntity armoryCommandEntity, DefaultArmoryStrategyFactory.DynamicContext dynamicContext) throws Exception {
-        log.info("Ai Agent 构建节点，客户端{}", JSON.toJSONString(armoryCommandEntity));
+        log.info("AiClientNode start: {}", JSON.toJSONString(armoryCommandEntity));
 
         List<AiClientVO> aiClientVOS = dynamicContext.getValue(dataName());
-        if(aiClientVOS==null || aiClientVOS.isEmpty()){
+        if (aiClientVOS == null || aiClientVOS.isEmpty()) {
             return router(armoryCommandEntity, dynamicContext);
         }
-        //提取出prompt信息
-        Map<String, AiClientSystemPromptVO>aiClientAdvisorVOMap=dynamicContext.getValue(AiAgentEnumVO.AI_CLIENT_SYSTEM_PROMPT.getDataName());
-        for (AiClientVO aiClientVO:aiClientVOS){
-            //拼接预设话术
-            StringBuilder defaultSystem=new StringBuilder("Ai 智能体 \r\n");
-            List<String>promptIdList=aiClientVO.getPromptIdList();
-            for (String promptId:promptIdList){
-                AiClientSystemPromptVO aiClientSystemPromptVO=aiClientAdvisorVOMap.get(promptId);
-                defaultSystem.append(aiClientSystemPromptVO.getPromptContent());
+
+        Map<String, AiClientSystemPromptVO> systemPromptMap =
+                dynamicContext.getValue(AiAgentEnumVO.AI_CLIENT_SYSTEM_PROMPT.getDataName());
+
+        for (AiClientVO aiClientVO : aiClientVOS) {
+            StringBuilder defaultSystem = new StringBuilder("Ai 智能体\n");
+            List<String> promptIdList = aiClientVO.getPromptIdList();
+            for (String promptId : promptIdList) {
+                AiClientSystemPromptVO systemPromptVO = systemPromptMap.get(promptId);
+                if (systemPromptVO != null) {
+                    defaultSystem.append(systemPromptVO.getPromptContent());
+                }
             }
-            //对话模型
-            OpenAiChatModel chatModel=getBean(aiClientVO.getModelBeanName());
-            //MCP服务(目前默认mcp服务都配置在model中)
-            //log.info("clientVO: {}",JSON.toJSONString(aiClientVO));
+
+            OpenAiChatModel chatModel = getBean(aiClientVO.getModelBeanName());
+
             List<McpSyncClient> mcpSyncClients = new ArrayList<>();
-            List<String> mcpBeanNameList = aiClientVO.getMcpBeanNameList();
-            for (String mcpBeanName : mcpBeanNameList) {
+            for (String mcpBeanName : aiClientVO.getMcpBeanNameList()) {
                 mcpSyncClients.add(getBean(mcpBeanName));
             }
-            McpSyncClient[] mcpSyncClientArray=mcpSyncClients.toArray(new McpSyncClient[]{});
-            //advisor服务
+
             List<Advisor> advisors = new ArrayList<>();
-            List<String> advisorBeanNameList = aiClientVO.getAdvisorBeanNameList();
-            for (String advisorBeanName : advisorBeanNameList) {
+            for (String advisorBeanName : aiClientVO.getAdvisorBeanNameList()) {
                 advisors.add(getBean(advisorBeanName));
             }
-            Advisor[] advisorArray=advisors.toArray(new Advisor[]{});
-            //构建client
-            ChatClient client=ChatClient.builder(chatModel)
+
+            ChatClient client = ChatClient.builder(chatModel)
                     .defaultSystem(defaultSystem.toString())
                     .defaultTemplateRenderer(new NoOpTemplateRenderer())
                     .defaultToolCallbacks(SyncMcpToolCallbackProvider.builder()
-                            .mcpClients(mcpSyncClientArray)
+                            .mcpClients(mcpSyncClients.toArray(new McpSyncClient[]{}))
                             .build())
-                    .defaultAdvisors(advisorArray)
+                    .defaultAdvisors(advisors.toArray(new Advisor[]{}))
                     .build();
-            //注册bean对象
-            registerBean(beanName(aiClientVO.getClientId()),ChatClient.class,client);
+
+            registerBean(beanName(aiClientVO.getClientId()), ChatClient.class, client);
+            aiClientRuntimeRegistry.register(aiClientVO.getClientId(), client);
         }
-        return router(armoryCommandEntity,dynamicContext);
+
+        return router(armoryCommandEntity, dynamicContext);
     }
 
     @Override
-    public StrategyHandler<ArmoryCommandEntity, DefaultArmoryStrategyFactory.DynamicContext, String> get(ArmoryCommandEntity armoryCommandEntity, DefaultArmoryStrategyFactory.DynamicContext dynamicContext) throws Exception {
+    public StrategyHandler<ArmoryCommandEntity, DefaultArmoryStrategyFactory.DynamicContext, String> get(
+            ArmoryCommandEntity armoryCommandEntity,
+            DefaultArmoryStrategyFactory.DynamicContext dynamicContext) throws Exception {
         return defaultStrategyHandler;
     }
+
     @Override
-    protected String beanName(String id){
+    protected String beanName(String id) {
         return AiAgentEnumVO.AI_CLIENT.getBeanName(id);
     }
+
     @Override
-    protected String dataName(){
+    protected String dataName() {
         return AiAgentEnumVO.AI_CLIENT.getDataName();
     }
 }

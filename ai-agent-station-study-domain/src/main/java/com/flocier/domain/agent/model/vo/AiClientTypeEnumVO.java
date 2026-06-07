@@ -16,7 +16,8 @@ public enum AiClientTypeEnumVO {
 
     TOOL_MCP_CLIENT("TOOL_MCP_CLIENT", "工具分析"),
     PLANNING_CLIENT("PLANNING_CLIENT","任务规划"),
-    EXECUTOR_CLIENT("EXECUTOR_CLIENT", "任务执行")
+    EXECUTOR_CLIENT("EXECUTOR_CLIENT", "任务执行"),
+    FLOW_SUMMARY_CLIENT("FLOW_SUMMARY_CLIENT", "Flow 总结")
 
     ;
 

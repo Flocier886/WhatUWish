@@ -7,6 +7,7 @@ import com.flocier.domain.agent.service.execute.flow.step.factory.DefaultFlowAge
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.util.Map;
 
@@ -24,7 +25,10 @@ public class RootNode extends AbstractExecuteSupport{
 
         Map<String, AiAgentClientFlowConfigVO>aiAgentClientFlowConfigVOMap=repository.queryAiAgentClientFlowConfig(requestParameter.getAiAgentId());
         //当前任务
-        dynamicContext.setCurrentTask(requestParameter.getMessage());
+        if (!StringUtils.hasText(dynamicContext.getCurrentTask())) {
+            dynamicContext.setCurrentTask(requestParameter.getMessage());
+        }
+        dynamicContext.setValue("originalUserRequest", requestParameter.getMessage());
         //客户端对话组
         dynamicContext.setAiAgentClientFlowConfigVOMap(aiAgentClientFlowConfigVOMap);
         //最大步数

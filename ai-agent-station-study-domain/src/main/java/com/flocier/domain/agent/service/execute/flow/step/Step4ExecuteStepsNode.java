@@ -6,11 +6,11 @@ import com.flocier.domain.agent.model.entity.ExecuteCommandEntity;
 import com.flocier.domain.agent.model.vo.AiAgentClientFlowConfigVO;
 import com.flocier.domain.agent.model.vo.AiClientTypeEnumVO;
 import com.flocier.domain.agent.service.execute.flow.step.factory.DefaultFlowAgentExecuteStrategyFactory;
+import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.stereotype.Component;
-import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -23,6 +23,9 @@ import java.util.regex.Pattern;
 @Slf4j
 @Component
 public class Step4ExecuteStepsNode extends AbstractExecuteSupport{
+    @Resource
+    private Step5FlowSummaryNode step5FlowSummaryNode;
+
     @Override
     protected String doApply(ExecuteCommandEntity request, DefaultFlowAgentExecuteStrategyFactory.DynamicContext dynamicContext) throws Exception {
         log.info("开始执行第四步：按顺序执行规划步骤");
@@ -50,16 +53,10 @@ public class Step4ExecuteStepsNode extends AbstractExecuteSupport{
                     request.getSessionId()
             );
             sendSseResult(dynamicContext, result);
-            // 发送总结结果到【最终执行结果】区域
-            sendSummaryResult(dynamicContext, request.getSessionId());
-            // 发送完成标识
-            sendCompleteResult(dynamicContext, request.getSessionId());
-            // 更新步骤
-            //TODO这里仿佛不合理，如果默认在第四步就确认completed的话那最大步骤就没有太大用处了，这就是固定的最大步骤只能4步及以下了
+            // 更新步骤，进入 Step5 进行 LLM 总结
             dynamicContext.setStep(dynamicContext.getStep() + 1);
-            dynamicContext.setCompleted(true);
 
-            log.info("第四步执行完成：所有规划步骤已执行");
+            log.info("第四步执行完成：所有规划步骤已执行，准备进入第五步总结");
 
             return "所有规划步骤执行完成";
         } catch (Exception e) {
@@ -71,7 +68,7 @@ public class Step4ExecuteStepsNode extends AbstractExecuteSupport{
 
     @Override
     public StrategyHandler<ExecuteCommandEntity, DefaultFlowAgentExecuteStrategyFactory.DynamicContext, String> get(ExecuteCommandEntity executeCommandEntity, DefaultFlowAgentExecuteStrategyFactory.DynamicContext dynamicContext) throws Exception {
-        return defaultStrategyHandler;
+        return step5FlowSummaryNode;
     }
     /**
      * 按顺序执行规划步骤
@@ -149,6 +146,8 @@ public class Step4ExecuteStepsNode extends AbstractExecuteSupport{
 
             // 保存执行结果
             dynamicContext.setValue("step" + stepNumber + "Result", executionResult);
+            dynamicContext.setValue("step" + stepNumber + "Status", "SUCCESS");
+            appendExecutionHistory(dynamicContext, stepNumber, stepKey, "SUCCESS", executionResult, null);
 
             // 发送步骤执行结果的SSE
             AutoAgentExecuteResultEntity stepResult = AutoAgentExecuteResultEntity.createExecutionResult(
@@ -164,6 +163,7 @@ public class Step4ExecuteStepsNode extends AbstractExecuteSupport{
         } catch (Exception e) {
             log.error("执行步骤 {} 时发生错误: {}", stepNumber, e.getMessage());
             dynamicContext.setValue("step" + stepNumber + "Error", e.getMessage());
+            appendExecutionHistory(dynamicContext, stepNumber, stepKey, "FAILED", null, e.getMessage());
 
             // 记录错误但继续执行下一步
             handleStepExecutionError(stepNumber, stepKey, e, dynamicContext);
@@ -231,42 +231,26 @@ public class Step4ExecuteStepsNode extends AbstractExecuteSupport{
                 "   ```\n\n" +
                 "请开始执行这个步骤，并严格按照要求提供详细的执行报告和结果输出。";
     }
-    /**
-     * 发送总结结果到流式输出
-     */
-    private void sendSummaryResult(DefaultFlowAgentExecuteStrategyFactory.DynamicContext dynamicContext, String sessionId) {
-        // 构建执行总结内容
-        StringBuilder summaryContent = new StringBuilder();
-        summaryContent.append("## 执行步骤完成总结\n\n");
-
-        // 获取执行历史
-        StringBuilder executionHistory = dynamicContext.getExecutionHistory();
-        if (executionHistory != null && executionHistory.length() > 0) {
-            summaryContent.append("### 已完成的工作\n");
-            summaryContent.append(executionHistory.toString());
-            summaryContent.append("\n\n");
+    private void appendExecutionHistory(DefaultFlowAgentExecuteStrategyFactory.DynamicContext dynamicContext,
+                                        Integer stepNumber,
+                                        String stepKey,
+                                        String status,
+                                        String result,
+                                        String error) {
+        StringBuilder history = dynamicContext.getExecutionHistory();
+        if (history == null) {
+            history = new StringBuilder();
+            dynamicContext.setExecutionHistory(history);
         }
-
-        summaryContent.append("### 执行状态\n");
-        summaryContent.append("✅ 所有规划步骤已成功执行完成\n\n");
-
-        summaryContent.append("### 执行效果评估\n");
-        summaryContent.append("📊 任务执行流程顺利完成，各步骤按计划执行");
-
-        AutoAgentExecuteResultEntity result = AutoAgentExecuteResultEntity.createSummaryResult(
-                summaryContent.toString(), sessionId);
-        sendSseResult(dynamicContext, result);
-        log.info("📊 已发送总结结果到【最终执行结果】区域");
+        history.append("[").append(stepNumber).append("] ")
+                .append(stepKey).append(" | 状态=").append(status);
+        if (result != null && !result.isBlank()) {
+            history.append(" | 结果=").append(result, 0, Math.min(500, result.length()));
+        }
+        if (error != null && !error.isBlank()) {
+            history.append(" | 错误=").append(error);
+        }
+        history.append("\n");
     }
-
-    /**
-     * 发送完成标识到流式输出
-     */
-    private void sendCompleteResult(DefaultFlowAgentExecuteStrategyFactory.DynamicContext dynamicContext, String sessionId) {
-        AutoAgentExecuteResultEntity result = AutoAgentExecuteResultEntity.createCompleteResult(sessionId);
-        sendSseResult(dynamicContext, result);
-        log.info("✅ 已发送完成标识");
-    }
-
 
 }

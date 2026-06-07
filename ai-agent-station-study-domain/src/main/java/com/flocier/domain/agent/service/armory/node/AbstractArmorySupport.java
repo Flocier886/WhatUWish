@@ -3,6 +3,7 @@ package com.flocier.domain.agent.service.armory.node;
 import cn.bugstack.wrench.design.framework.tree.AbstractMultiThreadStrategyRouter;
 import com.flocier.domain.agent.adapter.repository.IAgentRepository;
 import com.flocier.domain.agent.model.entity.ArmoryCommandEntity;
+import com.flocier.domain.agent.runtime.client.AiClientRuntimeRegistry;
 import com.flocier.domain.agent.service.armory.node.factory.DefaultArmoryStrategyFactory;
 import jakarta.annotation.Resource;
 import org.slf4j.Logger;
@@ -25,6 +26,8 @@ public abstract class AbstractArmorySupport extends AbstractMultiThreadStrategyR
     protected ThreadPoolExecutor threadPoolExecutor;
     @Resource
     protected IAgentRepository repository;
+    @Resource
+    protected AiClientRuntimeRegistry aiClientRuntimeRegistry;
     @Override
     protected void multiThread(ArmoryCommandEntity requestParameter, DefaultArmoryStrategyFactory.DynamicContext dynamicContext) throws ExecutionException, InterruptedException, TimeoutException {
         // 缺省的
