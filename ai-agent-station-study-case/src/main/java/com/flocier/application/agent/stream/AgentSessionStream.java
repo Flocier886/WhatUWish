@@ -1,4 +1,4 @@
-package com.flocier.casev.application.agent.stream;
+package com.flocier.application.agent.stream;
 
 public interface AgentSessionStream {
 

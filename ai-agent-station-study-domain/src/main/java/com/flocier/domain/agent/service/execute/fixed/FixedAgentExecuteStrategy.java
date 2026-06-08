@@ -7,7 +7,8 @@ import com.flocier.domain.agent.model.entity.ExecuteCommandEntity;
 import com.flocier.domain.agent.model.vo.AiAgentClientFlowConfigVO;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.client.AiClientRuntimeRegistry;
-import com.flocier.domain.agent.service.IExecuteStrategy;
+import com.flocier.domain.agent.runtime.llm.LLM;
+import com.flocier.domain.agent.runtime.memory.MemoryFacade;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
@@ -17,60 +18,79 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter
 import java.time.LocalDate;
 import java.util.List;
 
+/**
+ * 工作流域内部的固定链路模板。
+ * 该模板保留在 workflow 域内部，不再作为对外调度策略暴露。
+ */
 @Slf4j
 @Service("fixedAgentExecuteStrategy")
-public class FixedAgentExecuteStrategy implements IExecuteStrategy {
+public class FixedAgentExecuteStrategy {
 
-    public static final String CHAT_MEMORY_CONVERSATION_ID_KEY = "chat_memory_conversation_id";
+    private static final int FIXED_MEMORY_WINDOW_SIZE = 12;
+    private static final int FIXED_MEMORY_RECENT_ROUNDS = 6;
 
     @Resource
     private IAgentRepository repository;
     @Resource
     private AiClientRuntimeRegistry aiClientRuntimeRegistry;
+    @Resource
+    private LLM llm;
+    @Resource
+    private MemoryFacade memoryFacade;
 
-    @Override
     public void execute(ExecuteCommandEntity requestParameter, ResponseBodyEmitter emitter) throws Exception {
         execute(requestParameter, emitter, null);
     }
 
-    @Override
     public void execute(ExecuteCommandEntity requestParameter, ResponseBodyEmitter emitter, AgentContext agentContext) throws Exception {
         List<AiAgentClientFlowConfigVO> clientFlowConfigList = repository.queryAiClientsByAgentId(requestParameter.getAiAgentId());
-        String content = "";
+        String content = memoryFacade.buildPromptWithMemory(
+                requestParameter.getMessage(),
+                requestParameter.getSessionId(),
+                FIXED_MEMORY_RECENT_ROUNDS
+        );
+
         for (AiAgentClientFlowConfigVO flowConfigVO : clientFlowConfigList) {
             ChatClient chatClient = aiClientRuntimeRegistry.getRequiredChatClient(flowConfigVO.getClientId());
-            content = chatClient.prompt(requestParameter.getMessage() + "，" + content)
-                    .system(s -> s.param("current_date", LocalDate.now().toString()))
-                    .advisors(a -> a.param(CHAT_MEMORY_CONVERSATION_ID_KEY, requestParameter.getSessionId()))
-                    .call()
-                    .content();
+            content = llm.call(
+                    chatClient,
+                    requestParameter.getMessage() + "，" + content,
+                    prompt -> prompt.system(s -> s.param("current_date", LocalDate.now().toString())),
+                    requestParameter.getSessionId(),
+                    null
+            );
             log.info("fixed agent executing, agentId:{}", requestParameter.getAiAgentId());
         }
 
         if (content != null && !content.trim().isEmpty()) {
-            sendFinalResult(emitter, content, requestParameter.getSessionId());
-            if (agentContext != null && agentContext.getPrinter() != null) {
-                agentContext.getPrinter().send("result", content);
-            }
+            memoryFacade.appendMemory(
+                    requestParameter.getSessionId(),
+                    requestParameter.getMessage(),
+                    content,
+                    FIXED_MEMORY_WINDOW_SIZE
+            );
+            writeResult(agentContext, emitter, AutoAgentExecuteResultEntity.createSummaryResult(content, requestParameter.getSessionId()));
         }
-        sendCompleteResult(emitter, requestParameter.getSessionId());
+
+        writeResult(agentContext, emitter, AutoAgentExecuteResultEntity.createCompleteResult(requestParameter.getSessionId()));
     }
 
-    private void sendFinalResult(ResponseBodyEmitter emitter, String content, String sessionId) {
-        try {
-            AutoAgentExecuteResultEntity result = AutoAgentExecuteResultEntity.createSummaryResult(content, sessionId);
-            emitter.send("data: " + JSON.toJSONString(result) + "\n\n");
-        } catch (Exception e) {
-            log.error("send final result failed", e);
+    private void writeResult(AgentContext agentContext, ResponseBodyEmitter emitter, AutoAgentExecuteResultEntity result) {
+        if (agentContext != null && agentContext.getResultWriter() != null) {
+            agentContext.getResultWriter().write(result);
+            return;
         }
+        sendEmitterResult(emitter, result);
     }
 
-    private void sendCompleteResult(ResponseBodyEmitter emitter, String sessionId) {
+    private void sendEmitterResult(ResponseBodyEmitter emitter, AutoAgentExecuteResultEntity result) {
+        if (emitter == null) {
+            return;
+        }
         try {
-            AutoAgentExecuteResultEntity result = AutoAgentExecuteResultEntity.createCompleteResult(sessionId);
             emitter.send("data: " + JSON.toJSONString(result) + "\n\n");
         } catch (Exception e) {
-            log.error("send complete result failed", e);
+            log.error("send result failed", e);
         }
     }
 }

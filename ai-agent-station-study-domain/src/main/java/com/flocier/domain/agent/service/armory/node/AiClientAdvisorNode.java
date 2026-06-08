@@ -6,7 +6,7 @@ import com.flocier.domain.agent.model.entity.ArmoryCommandEntity;
 import com.flocier.domain.agent.model.vo.AiAgentEnumVO;
 import com.flocier.domain.agent.model.vo.AiClientAdvisorTypeEnumVO;
 import com.flocier.domain.agent.model.vo.AiClientAdvisorVO;
-import com.flocier.domain.agent.service.armory.node.factory.DefaultArmoryStrategyFactory;
+import com.flocier.domain.agent.service.armory.node.factory.DefaultWarmupStrategyFactory;
 import com.flocier.domain.agent.service.armory.support.RagAdvanceAdvisorBeansProvider;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
@@ -27,7 +27,7 @@ public class AiClientAdvisorNode extends AbstractArmorySupport {
     private AiClientNode aiClientNode;
 
     @Override
-    protected String doApply(ArmoryCommandEntity armoryCommandEntity, DefaultArmoryStrategyFactory.DynamicContext dynamicContext) throws Exception {
+    protected String doApply(ArmoryCommandEntity armoryCommandEntity, DefaultWarmupStrategyFactory.DynamicContext dynamicContext) throws Exception {
         log.info("Ai Agent 构建节点，Advisor 顾问角色{}", JSON.toJSONString(armoryCommandEntity));
         List<AiClientAdvisorVO> aiClientAdvisorVOS =dynamicContext.getValue(dataName());
         if(aiClientAdvisorVOS==null || aiClientAdvisorVOS.isEmpty()){
@@ -50,7 +50,7 @@ public class AiClientAdvisorNode extends AbstractArmorySupport {
     }
 
     @Override
-    public StrategyHandler<ArmoryCommandEntity, DefaultArmoryStrategyFactory.DynamicContext, String> get(ArmoryCommandEntity armoryCommandEntity, DefaultArmoryStrategyFactory.DynamicContext dynamicContext) throws Exception {
+    public StrategyHandler<ArmoryCommandEntity, DefaultWarmupStrategyFactory.DynamicContext, String> get(ArmoryCommandEntity armoryCommandEntity, DefaultWarmupStrategyFactory.DynamicContext dynamicContext) throws Exception {
         return aiClientNode;
     }
     @Override

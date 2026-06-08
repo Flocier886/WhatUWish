@@ -11,14 +11,8 @@ import java.util.List;
 
 public interface IAiAgentService {
     ResponseBodyEmitter autoAgent(AutoAgentRequestDTO request, HttpServletResponse response);
-    /**
-     * 装配智能体
-     */
+
     Response<Boolean> armoryAgent(ArmoryAgentRequestDTO request);
 
-    /**
-     * 查询可用的智能体列表
-     */
     Response<List<AiAgentResponseDTO>> queryAvailableAgents();
-
 }

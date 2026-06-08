@@ -1,6 +1,6 @@
-package com.flocier.casev.application.agent.execute;
+package com.flocier.application.agent.execute;
 
-import com.flocier.casev.application.agent.stream.AgentSessionStream;
+import com.flocier.application.agent.stream.AgentSessionStream;
 
 public interface IExecuteStrategy {
 

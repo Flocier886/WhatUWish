@@ -5,7 +5,7 @@ import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.model.entity.ArmoryCommandEntity;
 import com.flocier.domain.agent.model.vo.AiAgentEnumVO;
 import com.flocier.domain.agent.model.vo.AiClientApiVO;
-import com.flocier.domain.agent.service.armory.node.factory.DefaultArmoryStrategyFactory;
+import com.flocier.domain.agent.service.armory.node.factory.DefaultWarmupStrategyFactory;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.openai.api.OpenAiApi;
@@ -20,7 +20,7 @@ public class AiClientApiNode extends AbstractArmorySupport {
     private AiClientToolMcpNode aiClientToolMcpNode;
 
     @Override
-    protected String doApply(ArmoryCommandEntity armoryCommandEntity, DefaultArmoryStrategyFactory.DynamicContext dynamicContext) throws Exception {
+    protected String doApply(ArmoryCommandEntity armoryCommandEntity, DefaultWarmupStrategyFactory.DynamicContext dynamicContext) throws Exception {
         log.info("Ai Agent 构建，API 构建节点 {}", JSON.toJSONString(armoryCommandEntity));
         //获取api数据信息
         List<AiClientApiVO> aiClientApiVOS=dynamicContext.getValue(dataName());
@@ -43,7 +43,7 @@ public class AiClientApiNode extends AbstractArmorySupport {
     }
 
     @Override
-    public StrategyHandler<ArmoryCommandEntity, DefaultArmoryStrategyFactory.DynamicContext, String> get(ArmoryCommandEntity armoryCommandEntity, DefaultArmoryStrategyFactory.DynamicContext dynamicContext) throws Exception {
+    public StrategyHandler<ArmoryCommandEntity, DefaultWarmupStrategyFactory.DynamicContext, String> get(ArmoryCommandEntity armoryCommandEntity, DefaultWarmupStrategyFactory.DynamicContext dynamicContext) throws Exception {
         return aiClientToolMcpNode;
     }
     @Override

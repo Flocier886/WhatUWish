@@ -6,7 +6,7 @@ import com.flocier.domain.agent.model.vo.AiAgentEnumVO;
 import com.flocier.domain.agent.model.vo.AiClientApiVO;
 import com.flocier.domain.agent.model.vo.AiClientModelVO;
 import com.flocier.domain.agent.service.armory.business.data.ILoadDataStrategy;
-import com.flocier.domain.agent.service.armory.node.factory.DefaultArmoryStrategyFactory;
+import com.flocier.domain.agent.service.armory.node.factory.DefaultWarmupStrategyFactory;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -23,7 +23,7 @@ public class AiClientModelLoadDataStrategy implements ILoadDataStrategy {
     @Resource
     private ThreadPoolExecutor threadPoolExecutor;
     @Override
-    public void loadData(ArmoryCommandEntity armoryCommandEntity, DefaultArmoryStrategyFactory.DynamicContext dynamicContext) {
+    public void loadData(ArmoryCommandEntity armoryCommandEntity, DefaultWarmupStrategyFactory.DynamicContext dynamicContext) {
         List<String> modelIdList=armoryCommandEntity.getCommandIdList();
         CompletableFuture<List<AiClientApiVO>> aiClientApiListFuture=CompletableFuture.supplyAsync(()->{
             log.info("查询配置数据(ai_client_api) {}", modelIdList);

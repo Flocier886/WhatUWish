@@ -13,14 +13,14 @@ import java.util.HashMap;
 import java.util.Map;
 
 @Service
-public class DefaultArmoryStrategyFactory {
+public class DefaultWarmupStrategyFactory {
     private final RootNode rootNode;
 
-    public DefaultArmoryStrategyFactory(RootNode rootNode) {
+    public DefaultWarmupStrategyFactory(RootNode rootNode) {
         this.rootNode = rootNode;
     }
 
-    public StrategyHandler<ArmoryCommandEntity, DynamicContext, String> armoryStrategyHandler(){
+    public StrategyHandler<ArmoryCommandEntity, DynamicContext, String> warmupStrategyHandler() {
         return rootNode;
     }
 
@@ -28,7 +28,7 @@ public class DefaultArmoryStrategyFactory {
     @Builder
     @AllArgsConstructor
     @NoArgsConstructor
-    public static class DynamicContext{
+    public static class DynamicContext {
         private Map<String, Object> dataObjects = new HashMap<>();
 
         public <T> void setValue(String key, T value) {
@@ -38,6 +38,5 @@ public class DefaultArmoryStrategyFactory {
         public <T> T getValue(String key) {
             return (T) dataObjects.get(key);
         }
-
     }
 }

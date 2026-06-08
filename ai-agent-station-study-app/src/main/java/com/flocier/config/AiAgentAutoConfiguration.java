@@ -3,7 +3,7 @@ package com.flocier.config;
 import cn.bugstack.wrench.design.framework.tree.StrategyHandler;
 import com.flocier.domain.agent.model.entity.ArmoryCommandEntity;
 import com.flocier.domain.agent.model.vo.AiAgentEnumVO;
-import com.flocier.domain.agent.service.armory.node.factory.DefaultArmoryStrategyFactory;
+import com.flocier.domain.agent.service.armory.node.factory.DefaultWarmupStrategyFactory;
 import com.flocier.types.common.Constants;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
@@ -27,7 +27,7 @@ public class AiAgentAutoConfiguration implements ApplicationListener<Application
     private AiAgentAutoConfigProperties aiAgentAutoConfigProperties;
 
     @Resource
-    private DefaultArmoryStrategyFactory defaultArmoryStrategyFactory;
+    private DefaultWarmupStrategyFactory defaultWarmupStrategyFactory;
 
 
     @Override
@@ -62,15 +62,15 @@ public class AiAgentAutoConfiguration implements ApplicationListener<Application
             log.info("开始自动装配AI客户端，客户端ID列表: {}", commandIdList);
 
             // 执行自动装配
-            StrategyHandler<ArmoryCommandEntity, DefaultArmoryStrategyFactory.DynamicContext, String> armoryStrategyHandler =
-                    defaultArmoryStrategyFactory.armoryStrategyHandler();
+            StrategyHandler<ArmoryCommandEntity, DefaultWarmupStrategyFactory.DynamicContext, String> warmupStrategyHandler =
+                    defaultWarmupStrategyFactory.warmupStrategyHandler();
 
-            String result = armoryStrategyHandler.apply(
+            String result = warmupStrategyHandler.apply(
                     ArmoryCommandEntity.builder()
                             .commandType(AiAgentEnumVO.AI_CLIENT.getCode())
                             .commandIdList(commandIdList)
                             .build(),
-                    new DefaultArmoryStrategyFactory.DynamicContext());
+                    new DefaultWarmupStrategyFactory.DynamicContext());
 
             log.info("AI Agent 自动装配完成，结果: {}", result);
 

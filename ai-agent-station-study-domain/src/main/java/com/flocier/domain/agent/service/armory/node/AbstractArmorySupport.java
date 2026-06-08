@@ -4,7 +4,7 @@ import cn.bugstack.wrench.design.framework.tree.AbstractMultiThreadStrategyRoute
 import com.flocier.domain.agent.adapter.repository.IAgentRepository;
 import com.flocier.domain.agent.model.entity.ArmoryCommandEntity;
 import com.flocier.domain.agent.runtime.client.AiClientRuntimeRegistry;
-import com.flocier.domain.agent.service.armory.node.factory.DefaultArmoryStrategyFactory;
+import com.flocier.domain.agent.service.armory.node.factory.DefaultWarmupStrategyFactory;
 import jakarta.annotation.Resource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,7 +17,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeoutException;
 
-public abstract class AbstractArmorySupport extends AbstractMultiThreadStrategyRouter<ArmoryCommandEntity, DefaultArmoryStrategyFactory.DynamicContext,String> {
+public abstract class AbstractArmorySupport extends AbstractMultiThreadStrategyRouter<ArmoryCommandEntity, DefaultWarmupStrategyFactory.DynamicContext,String> {
     private final Logger log = LoggerFactory.getLogger(AbstractArmorySupport.class);
 
     @Resource
@@ -29,7 +29,7 @@ public abstract class AbstractArmorySupport extends AbstractMultiThreadStrategyR
     @Resource
     protected AiClientRuntimeRegistry aiClientRuntimeRegistry;
     @Override
-    protected void multiThread(ArmoryCommandEntity requestParameter, DefaultArmoryStrategyFactory.DynamicContext dynamicContext) throws ExecutionException, InterruptedException, TimeoutException {
+    protected void multiThread(ArmoryCommandEntity requestParameter, DefaultWarmupStrategyFactory.DynamicContext dynamicContext) throws ExecutionException, InterruptedException, TimeoutException {
         // 缺省的
     }
     protected synchronized <T> void registerBean(String beanName,Class<T> beanClass,T beanInstance){

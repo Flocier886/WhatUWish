@@ -1,8 +1,8 @@
-package com.flocier.casev.application.agent.dispatch;
+package com.flocier.application.agent.dispatch;
 
-import com.flocier.casev.application.agent.execute.AgentExecuteCommand;
-import com.flocier.casev.application.agent.execute.IExecuteStrategy;
-import com.flocier.casev.application.agent.stream.AgentSessionStream;
+import com.flocier.application.agent.execute.AgentExecuteCommand;
+import com.flocier.application.agent.execute.IExecuteStrategy;
+import com.flocier.application.agent.stream.AgentSessionStream;
 import com.flocier.domain.agent.adapter.repository.IAgentRepository;
 import com.flocier.domain.agent.model.vo.AiAgentVO;
 import com.flocier.types.exception.BizException;
@@ -18,6 +18,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 public class AgentDispatchService implements IAgentDispatchService {
 
     private static final String WORKFLOW_STRATEGY = "workflowAgentExecuteStrategy";
+    private static final String REACT_STRATEGY = "reactAgentExecuteStrategy";
 
     @Resource
     private Map<String, IExecuteStrategy> executeStrategyMap;
@@ -53,6 +54,9 @@ public class AgentDispatchService implements IAgentDispatchService {
     }
 
     private String resolveStrategy(String legacyStrategy) {
+        if ("reactAgentExecuteStrategy".equals(legacyStrategy)) {
+            return REACT_STRATEGY;
+        }
         if ("autoAgentExecuteStrategy".equals(legacyStrategy)
                 || "flowAgentExecuteStrategy".equals(legacyStrategy)
                 || "fixedAgentExecuteStrategy".equals(legacyStrategy)) {

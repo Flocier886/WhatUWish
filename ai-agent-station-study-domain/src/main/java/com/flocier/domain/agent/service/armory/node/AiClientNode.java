@@ -6,7 +6,7 @@ import com.flocier.domain.agent.model.entity.ArmoryCommandEntity;
 import com.flocier.domain.agent.model.vo.AiAgentEnumVO;
 import com.flocier.domain.agent.model.vo.AiClientSystemPromptVO;
 import com.flocier.domain.agent.model.vo.AiClientVO;
-import com.flocier.domain.agent.service.armory.node.factory.DefaultArmoryStrategyFactory;
+import com.flocier.domain.agent.service.armory.node.factory.DefaultWarmupStrategyFactory;
 import io.modelcontextprotocol.client.McpSyncClient;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
@@ -24,7 +24,7 @@ import java.util.Map;
 @Service
 public class AiClientNode extends AbstractArmorySupport {
     @Override
-    protected String doApply(ArmoryCommandEntity armoryCommandEntity, DefaultArmoryStrategyFactory.DynamicContext dynamicContext) throws Exception {
+    protected String doApply(ArmoryCommandEntity armoryCommandEntity, DefaultWarmupStrategyFactory.DynamicContext dynamicContext) throws Exception {
         log.info("AiClientNode start: {}", JSON.toJSONString(armoryCommandEntity));
 
         List<AiClientVO> aiClientVOS = dynamicContext.getValue(dataName());
@@ -74,9 +74,9 @@ public class AiClientNode extends AbstractArmorySupport {
     }
 
     @Override
-    public StrategyHandler<ArmoryCommandEntity, DefaultArmoryStrategyFactory.DynamicContext, String> get(
+    public StrategyHandler<ArmoryCommandEntity, DefaultWarmupStrategyFactory.DynamicContext, String> get(
             ArmoryCommandEntity armoryCommandEntity,
-            DefaultArmoryStrategyFactory.DynamicContext dynamicContext) throws Exception {
+            DefaultWarmupStrategyFactory.DynamicContext dynamicContext) throws Exception {
         return defaultStrategyHandler;
     }
 

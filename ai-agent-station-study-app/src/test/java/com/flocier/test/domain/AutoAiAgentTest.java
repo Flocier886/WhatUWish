@@ -4,7 +4,7 @@ import cn.bugstack.wrench.design.framework.tree.StrategyHandler;
 import com.flocier.domain.agent.model.entity.ArmoryCommandEntity;
 import com.flocier.domain.agent.model.entity.ExecuteCommandEntity;
 import com.flocier.domain.agent.model.vo.AiAgentEnumVO;
-import com.flocier.domain.agent.service.armory.node.factory.DefaultArmoryStrategyFactory;
+import com.flocier.domain.agent.service.armory.node.factory.DefaultWarmupStrategyFactory;
 import com.flocier.domain.agent.service.execute.auto.step.factory.DefaultAutoAgentExecuteStrategyFactory;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
@@ -23,7 +23,7 @@ import java.util.Arrays;
 @SpringBootTest
 public class AutoAiAgentTest {
     @Resource
-    private DefaultArmoryStrategyFactory defaultArmoryStrategyFactory;
+    private DefaultWarmupStrategyFactory defaultArmoryStrategyFactory;
 
     @Resource
     private DefaultAutoAgentExecuteStrategyFactory defaultAutoAgentExecuteStrategyFactory;
@@ -33,15 +33,15 @@ public class AutoAiAgentTest {
 
     @Before
     public void init() throws Exception {
-        StrategyHandler<ArmoryCommandEntity, DefaultArmoryStrategyFactory.DynamicContext, String> armoryStrategyHandler =
-                defaultArmoryStrategyFactory.armoryStrategyHandler();
+        StrategyHandler<ArmoryCommandEntity, DefaultWarmupStrategyFactory.DynamicContext, String> warmupStrategyHandler =
+                defaultArmoryStrategyFactory.warmupStrategyHandler();
 
-        String apply = armoryStrategyHandler.apply(
+        String apply = warmupStrategyHandler.apply(
                 ArmoryCommandEntity.builder()
                         .commandType(AiAgentEnumVO.AI_CLIENT.getCode())
                         .commandIdList(Arrays.asList("3101", "3102", "3103"))
                         .build(),
-                new DefaultArmoryStrategyFactory.DynamicContext());
+                new DefaultWarmupStrategyFactory.DynamicContext());
 
         ChatClient chatClient = (ChatClient) applicationContext.getBean(AiAgentEnumVO.AI_CLIENT.getBeanName("3101"));
         log.info("客户端构建:{}", chatClient);
@@ -50,7 +50,7 @@ public class AutoAiAgentTest {
     @Test
     public void autoAgent() throws Exception {
         StrategyHandler<ExecuteCommandEntity, DefaultAutoAgentExecuteStrategyFactory.DynamicContext, String> executeHandler
-                = defaultAutoAgentExecuteStrategyFactory.armoryStrategyHandler();
+                = defaultAutoAgentExecuteStrategyFactory.workflowStrategyHandler();
 
         ExecuteCommandEntity executeCommandEntity = new ExecuteCommandEntity();
         executeCommandEntity.setAiAgentId("3");

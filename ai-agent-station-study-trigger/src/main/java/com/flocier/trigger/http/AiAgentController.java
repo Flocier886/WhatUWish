@@ -6,11 +6,11 @@ import com.flocier.api.dto.AiAgentResponseDTO;
 import com.flocier.api.dto.ArmoryAgentRequestDTO;
 import com.flocier.api.dto.AutoAgentRequestDTO;
 import com.flocier.api.response.Response;
-import com.flocier.casev.application.agent.armory.IArmoryApplicationService;
-import com.flocier.casev.application.agent.dispatch.IAgentDispatchService;
-import com.flocier.casev.application.agent.execute.AgentExecuteCommand;
-import com.flocier.casev.application.agent.stream.AgentSessionStream;
-import com.flocier.casev.application.agent.stream.ResponseBodyEmitterAgentSessionStream;
+import com.flocier.application.agent.dispatch.IAgentDispatchService;
+import com.flocier.application.agent.execute.AgentExecuteCommand;
+import com.flocier.application.agent.stream.AgentSessionStream;
+import com.flocier.application.agent.stream.ResponseBodyEmitterAgentSessionStream;
+import com.flocier.application.agent.warmup.IWarmupApplicationService;
 import com.flocier.domain.agent.model.vo.AiAgentVO;
 import com.flocier.types.enums.ResponseCode;
 import jakarta.annotation.Resource;
@@ -37,7 +37,7 @@ public class AiAgentController implements IAiAgentService {
     @Resource
     private IAgentDispatchService agentDispatchService;
     @Resource
-    private IArmoryApplicationService armoryService;
+    private IWarmupApplicationService warmupApplicationService;
 
     @Override
     @PostMapping("auto_agent")
@@ -84,17 +84,17 @@ public class AiAgentController implements IAiAgentService {
                         .data(false)
                         .build();
             }
-            armoryService.acceptArmoryAgent(request.getAgentId());
+            warmupApplicationService.warmupAgent(request.getAgentId());
             return Response.<Boolean>builder()
                     .code(ResponseCode.SUCCESS.getCode())
-                    .info("装配成功")
+                    .info("预热成功")
                     .data(true)
                     .build();
         } catch (Exception e) {
             log.error("armoryAgent failed", e);
             return Response.<Boolean>builder()
                     .code(ResponseCode.UN_ERROR.getCode())
-                    .info("装配失败: " + e.getMessage())
+                    .info("预热失败: " + e.getMessage())
                     .data(false)
                     .build();
         }
@@ -105,7 +105,7 @@ public class AiAgentController implements IAiAgentService {
     public Response<List<AiAgentResponseDTO>> queryAvailableAgents() {
         log.info("queryAvailableAgents request start");
         try {
-            List<AiAgentVO> aiAgentVOList = armoryService.queryAvailableAgents();
+            List<AiAgentVO> aiAgentVOList = warmupApplicationService.queryAvailableAgents();
             List<AiAgentResponseDTO> responseList = new ArrayList<>();
             for (AiAgentVO aiAgentVO : aiAgentVOList) {
                 responseList.add(AiAgentResponseDTO.builder()
