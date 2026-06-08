@@ -4,7 +4,7 @@ import cn.bugstack.wrench.design.framework.tree.StrategyHandler;
 import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.model.entity.ArmoryCommandEntity;
 import com.flocier.domain.agent.model.vo.AiAgentEnumVO;
-import com.flocier.domain.agent.service.armory.node.factory.DefaultArmoryStrategyFactory;
+import com.flocier.domain.agent.service.armory.node.factory.DefaultWarmupStrategyFactory;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.Test;
@@ -26,22 +26,22 @@ import java.util.Arrays;
 @SpringBootTest
 public class AgentTest {
     @Resource
-    private DefaultArmoryStrategyFactory defaultArmoryStrategyFactory;
+    private DefaultWarmupStrategyFactory defaultArmoryStrategyFactory;
 
     @Resource
     private ApplicationContext applicationContext;
 
     @Test
     public void test_aiClientApiNode() throws Exception {
-        StrategyHandler<ArmoryCommandEntity, DefaultArmoryStrategyFactory.DynamicContext, String> armoryStrategyHandler =
-                defaultArmoryStrategyFactory.armoryStrategyHandler();
+        StrategyHandler<ArmoryCommandEntity, DefaultWarmupStrategyFactory.DynamicContext, String> warmupStrategyHandler =
+                defaultArmoryStrategyFactory.warmupStrategyHandler();
 
-        String apply = armoryStrategyHandler.apply(
+        String apply = warmupStrategyHandler.apply(
                 ArmoryCommandEntity.builder()
                         .commandType(AiAgentEnumVO.AI_CLIENT.getCode())
                         .commandIdList(Arrays.asList("3001"))
                         .build(),
-                new DefaultArmoryStrategyFactory.DynamicContext());
+                new DefaultWarmupStrategyFactory.DynamicContext());
 
         OpenAiApi openAiApi = (OpenAiApi) applicationContext.getBean(AiAgentEnumVO.AI_CLIENT_API.getBeanName("1001"));
 
@@ -49,15 +49,15 @@ public class AgentTest {
     }
     @Test
     public void test_aiClientModelNode() throws Exception {
-        StrategyHandler<ArmoryCommandEntity, DefaultArmoryStrategyFactory.DynamicContext, String> armoryStrategyHandler =
-                defaultArmoryStrategyFactory.armoryStrategyHandler();
+        StrategyHandler<ArmoryCommandEntity, DefaultWarmupStrategyFactory.DynamicContext, String> warmupStrategyHandler =
+                defaultArmoryStrategyFactory.warmupStrategyHandler();
 
-        String apply = armoryStrategyHandler.apply(
+        String apply = warmupStrategyHandler.apply(
                 ArmoryCommandEntity.builder()
                         .commandType(AiAgentEnumVO.AI_CLIENT.getCode())
                         .commandIdList(Arrays.asList("3001"))
                         .build(),
-                new DefaultArmoryStrategyFactory.DynamicContext());
+                new DefaultWarmupStrategyFactory.DynamicContext());
 
         OpenAiChatModel openAiChatModel = (OpenAiChatModel) applicationContext.getBean(AiAgentEnumVO.AI_CLIENT_MODEL.getBeanName("2001"));
 
@@ -79,15 +79,15 @@ public class AgentTest {
 
     @Test
     public void test_aiClient() throws Exception {
-        StrategyHandler<ArmoryCommandEntity, DefaultArmoryStrategyFactory.DynamicContext, String> armoryStrategyHandler =
-                defaultArmoryStrategyFactory.armoryStrategyHandler();
+        StrategyHandler<ArmoryCommandEntity, DefaultWarmupStrategyFactory.DynamicContext, String> warmupStrategyHandler =
+                defaultArmoryStrategyFactory.warmupStrategyHandler();
 
-        String apply = armoryStrategyHandler.apply(
+        String apply = warmupStrategyHandler.apply(
                 ArmoryCommandEntity.builder()
                         .commandType(AiAgentEnumVO.AI_CLIENT.getCode())
                         .commandIdList(Arrays.asList("3001"))
                         .build(),
-                new DefaultArmoryStrategyFactory.DynamicContext());
+                new DefaultWarmupStrategyFactory.DynamicContext());
 
         ChatClient chatClient = (ChatClient) applicationContext.getBean(AiAgentEnumVO.AI_CLIENT.getBeanName("3001"));
         log.info("客户端构建:{}", chatClient);

@@ -22,7 +22,7 @@ public class DefaultFlowAgentExecuteStrategyFactory {
         this.flowRootNode = rootNode;
     }
 
-    public StrategyHandler<ExecuteCommandEntity ,DefaultFlowAgentExecuteStrategyFactory.DynamicContext,String>armoryStrategyHandler(){
+    public StrategyHandler<ExecuteCommandEntity ,DefaultFlowAgentExecuteStrategyFactory.DynamicContext,String>workflowStrategyHandler(){
         return this.flowRootNode;
     }
 
