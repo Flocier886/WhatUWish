@@ -1,7 +1,6 @@
 server:
   port: 8091
 
-# 线程池配置
 thread:
   pool:
     executor:
@@ -12,7 +11,6 @@ thread:
         block-queue-size: 5000
         policy: CallerRunsPolicy
 
-# 数据库配置；启动时配置数据库资源信息
 spring:
   datasource:
     mysql:
@@ -23,12 +21,12 @@ spring:
       type: com.zaxxer.hikari.HikariDataSource
       hikari:
         pool-name: Retail_HikariCP
-        minimum-idle: 15 #最小空闲连接数量
-        idle-timeout: 180000 #空闲连接存活最大时间，默认600000（10分钟）
-        maximum-pool-size: 25 #连接池最大连接数，默认是10
-        auto-commit: true  #此属性控制从池返回的连接的默认自动提交行为,默认值：true
-        max-lifetime: 1800000 #此属性控制池中连接的最长生命周期，值0表示无限生命周期，默认1800000即30分钟
-        connection-timeout: 30000 #数据库连接超时时间,默认30秒，即30000
+        minimum-idle: 15
+        idle-timeout: 180000
+        maximum-pool-size: 25
+        auto-commit: true
+        max-lifetime: 1800000
+        connection-timeout: 30000
         connection-test-query: SELECT 1
     pgvector:
       driver-class-name: org.postgresql.Driver
@@ -53,8 +51,6 @@ spring:
       auto-config:
         enabled: false
         client-ids: 6101
-#        client-ids: 2101,2102,2103
-#        client-ids: 3101,3102,3103,3104,4101,4102,4103,4104
   rabbitmq:
     host: 192.168.100.128
     port: 5672
@@ -63,6 +59,29 @@ spring:
     virtual-host: /flocier
     topic:
       sync_rag_es: ai.agent.sync.rag.es
+
+reactor:
+  llm:
+    settings: >
+      {"defaults":{"model":"default-chat"},"behavior":{"extractUsage":true,"logRawResponse":false,"enableFallback":false},"providers":{"default-openai":{"baseUrl":"${spring.ai.openai.base-url:}","apiKey":"${spring.ai.openai.api-key:}","interfacePath":"/v1/chat/completions"}},"models":{"default-chat":{"provider":"default-openai","model":"gpt-4o-mini","temperature":0.7,"maxTokens":2048}}}
+  tool:
+    tools: >
+      {"echo_tool":{"name":"echo_tool","type":"java","description":"回显输入参数，用于最小 Agent 主链路调试。","enabled":true,"params":{"type":"object","properties":{"message":{"type":"string","description":"待回显内容"}}}},"python_echo_tool":{"name":"python_echo_tool","type":"python","description":"Python 侧工具占位适配器。","enabled":true,"pythonService":"python-tool-runtime","pythonEndpoint":"/tools/echo","params":{"type":"object","properties":{"message":{"type":"string"}}}},"mcp_echo_tool":{"name":"mcp_echo_tool","type":"mcp","description":"MCP 工具占位适配器。","enabled":true,"mcpToolKey":"echo_mcp_tool","params":{"type":"object","properties":{"message":{"type":"string"}}}}}
+    defaults: >
+      {"enabledTools":["echo_tool","python_echo_tool","mcp_echo_tool"]}
+  agent:
+    react:
+      model: default-chat
+      max-step: 6
+      temperature: 0.2
+      system-prompt-map: >
+        {"default":"你是一个 ReAct Agent。\n当前任务：{{task}}\n用户问题：{{query}}\n当前步骤：{{current_step}}/{{max_step}}\n可用工具：\n{{tool_list}}\n\n已有消息记忆：\n{{memory}}\n\n请根据任务判断是否需要继续执行工具。\n如果用户明确要求“使用工具”或当前任务依赖工具结果，则你必须优先通过原生 tool calling 选择一个或多个合适工具，而不是在文本里输出工具计划 JSON。\n如果任务已经完成，直接输出自然语言结论，不要再调用工具，也不要输出 JSON 包装。\n如果任务未完成，请直接使用 assistant tool calls 返回要调用的工具和参数。"}
+      next-step-prompt-map: >
+        {"default":"你是一个 ReAct Agent，继续后续轮次思考。\n当前任务：{{task}}\n用户问题：{{query}}\n当前步骤：{{current_step}}/{{max_step}}\n上一轮思考：\n{{last_thought}}\n上一轮观察：\n{{last_observation}}\n\n可用工具：\n{{tool_list}}\n\n完整消息记忆：\n{{memory}}\n\n请判断任务是否已经完成。\n如果已经完成，直接输出自然语言结论，不要输出 JSON。\n如果尚未完成，请继续通过原生 tool calling 选择下一轮要调用的工具和参数，不要在文本里输出 toolPlanList 或任何 JSON 计划。"}
+    summary:
+      model: default-chat
+      temperature: 0.2
+      prompt: "你是总结助手，请根据以下 ReAct 执行材料输出最终结果。\\n任务：{{task}}\\n用户问题：{{query}}\\n最终执行结果：{{react_result}}\\n执行轨迹：{{react_trace}}\\n工具观察：{{tool_observation}}\\n消息记忆：\\n{{memory}}\\n\\n请直接给出最终中文回答。"
 
 redis:
   sdk:
@@ -87,13 +106,11 @@ memory:
     summary:
       model: gpt-5.2
 
-# BGE reranker 容器（wkao/bge-reranker-v2-m3）；供 domain 层 BgeRerankerV2M3Client 按 profile 加载
 rerank:
   base-url: http://192.168.100.128:6006
   api-key: flocier886
   max-candidates: 48
 
-# BM25 关键词召回（Elasticsearch）
 bm25:
   es:
     base-url: http://192.168.100.128:9200
@@ -102,18 +119,11 @@ bm25:
     knowledge-filter-field: knowledge_tag
     timeout-ms: 15000
 
-# 异步同步 ES（RabbitMQ 消费端写入）
 sync:
   es:
     base-url: http://192.168.100.128:9200
     index: rag_knowledge_v1
 
-# MyBatis 配置【如需使用记得打开】
-#mybatis:
-#  mapper-locations: classpath:/mybatis/mapper/*.xml
-#  config-location:  classpath:/mybatis/config/mybatis-config.xml
-
-# 日志
 logging:
   level:
     root: info

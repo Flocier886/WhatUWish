@@ -1,7 +1,6 @@
 server:
   port: 8091
 
-# 线程池配置
 thread:
   pool:
     executor:
@@ -12,30 +11,36 @@ thread:
         block-queue-size: 5000
         policy: CallerRunsPolicy
 
-# 数据库配置
-#spring:
-#  datasource:
-#    username: root
-#    password: 123456
-#    url: jdbc:mysql://127.0.0.1:3306/xfg_frame_archetype?useUnicode=true&characterEncoding=utf8&autoReconnect=true&zeroDateTimeBehavior=convertToNull&serverTimezone=UTC&useSSL=true
-#    driver-class-name: com.mysql.cj.jdbc.Driver
-#  hikari:
-#    pool-name: Retail_HikariCP
-#    minimum-idle: 15 #最小空闲连接数量
-#    idle-timeout: 180000 #空闲连接存活最大时间，默认600000（10分钟）
-#    maximum-pool-size: 25 #连接池最大连接数，默认是10
-#    auto-commit: true  #此属性控制从池返回的连接的默认自动提交行为,默认值：true
-#    max-lifetime: 1800000 #此属性控制池中连接的最长生命周期，值0表示无限生命周期，默认1800000即30分钟
-#    connection-timeout: 30000 #数据库连接超时时间,默认30秒，即30000
-#    connection-test-query: SELECT 1
-#  type: com.zaxxer.hikari.HikariDataSource
-
-#mybatis:
-#  mapper-locations: classpath:/mybatis/mapper/*.xml
-#  config-location:  classpath:/mybatis/config/mybatis-config.xml
-
-# 日志
 logging:
   level:
     root: info
   config: classpath:logback-spring.xml
+
+spring:
+  ai:
+    openai:
+      base-url: https://api.gpt.ge/
+      api-key: test-key
+
+reactor:
+  llm:
+    settings: >
+      {"defaults":{"model":"default-chat"},"behavior":{"extractUsage":true,"logRawResponse":false,"enableFallback":false},"providers":{"default-openai":{"baseUrl":"${spring.ai.openai.base-url:}","apiKey":"${spring.ai.openai.api-key:}","interfacePath":"/v1/chat/completions"}},"models":{"default-chat":{"provider":"default-openai","model":"gpt-4o-mini","temperature":0.7,"maxTokens":2048}}}
+  tool:
+    tools: >
+      {"echo_tool":{"name":"echo_tool","type":"java","description":"回显输入参数，用于测试。","enabled":true,"params":{"type":"object","properties":{"message":{"type":"string"}}}},"python_echo_tool":{"name":"python_echo_tool","type":"python","description":"Python 工具适配占位。","enabled":true,"pythonService":"python-tool-runtime","pythonEndpoint":"/tools/echo","params":{"type":"object","properties":{"message":{"type":"string"}}}},"mcp_echo_tool":{"name":"mcp_echo_tool","type":"mcp","description":"MCP 工具适配占位。","enabled":true,"mcpToolKey":"echo_mcp_tool","params":{"type":"object","properties":{"message":{"type":"string"}}}}}
+    defaults: >
+      {"enabledTools":["echo_tool","python_echo_tool","mcp_echo_tool"]}
+  agent:
+    react:
+      model: default-chat
+      max-step: 6
+      temperature: 0.2
+      system-prompt-map: >
+        {"default":"你是一个 ReAct Agent。\n当前任务：{{task}}\n用户问题：{{query}}\n当前步骤：{{current_step}}/{{max_step}}\n可用工具：\n{{tool_list}}\n\n已有消息记忆：\n{{memory}}\n\n请根据任务判断是否需要继续执行工具。\n如果用户明确要求“使用工具”或当前任务依赖工具结果，则你必须优先通过原生 tool calling 选择一个或多个合适工具，而不是在文本里输出工具计划 JSON。\n如果任务已经完成，直接输出自然语言结论，不要再调用工具，也不要输出 JSON 包装。\n如果任务未完成，请直接使用 assistant tool calls 返回要调用的工具和参数。"}
+      next-step-prompt-map: >
+        {"default":"你是一个 ReAct Agent，继续后续轮次思考。\n当前任务：{{task}}\n用户问题：{{query}}\n当前步骤：{{current_step}}/{{max_step}}\n上一轮思考：\n{{last_thought}}\n上一轮观察：\n{{last_observation}}\n\n可用工具：\n{{tool_list}}\n\n完整消息记忆：\n{{memory}}\n\n请判断任务是否已经完成。\n如果已经完成，直接输出自然语言结论，不要输出 JSON。\n如果尚未完成，请继续通过原生 tool calling 选择下一轮要调用的工具和参数，不要在文本里输出 toolPlanList 或任何 JSON 计划。"}
+    summary:
+      model: default-chat
+      temperature: 0.2
+      prompt: "请基于以下内容输出最终中文总结：\\n任务：{{task}}\\n用户问题：{{query}}\\nReAct结果：{{react_result}}\\n执行轨迹：{{react_trace}}\\n工具观察：{{tool_observation}}"

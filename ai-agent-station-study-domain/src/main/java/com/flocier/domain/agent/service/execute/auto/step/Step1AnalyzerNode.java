@@ -17,8 +17,6 @@ import org.springframework.stereotype.Service;
 public class Step1AnalyzerNode extends AbstractExecuteSupport {
 
     @Resource
-    private Step2PrecisionExecutorNode step2PrecisionExecutorNode;
-    @Resource
     private Step4LogExecutionSummaryNode step4LogExecutionSummaryNode;
 
     @Override
@@ -59,7 +57,7 @@ public class Step1AnalyzerNode extends AbstractExecuteSupport {
         if (dynamicContext.isCompleted() || dynamicContext.getStep() > dynamicContext.getMaxStep()) {
             return step4LogExecutionSummaryNode;
         }
-        return step2PrecisionExecutorNode;
+        return getBean(Step2PrecisionExecutorNode.class);
     }
 
     private void parseAnalysisResult(DefaultAutoAgentExecuteStrategyFactory.DynamicContext dynamicContext, String analysisResult, String sessionId) {

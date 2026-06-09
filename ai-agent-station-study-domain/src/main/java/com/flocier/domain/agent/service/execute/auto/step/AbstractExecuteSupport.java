@@ -13,6 +13,7 @@ import jakarta.annotation.Resource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.context.ApplicationContext;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter;
 
 import java.io.IOException;
@@ -28,6 +29,8 @@ public abstract class AbstractExecuteSupport extends AbstractMultiThreadStrategy
     protected AiClientRuntimeRegistry aiClientRuntimeRegistry;
     @Resource
     protected LLM llm;
+    @Resource
+    protected ApplicationContext applicationContext;
 
     public static final String CHAT_MEMORY_CONVERSATION_ID_KEY = "chat_memory_conversation_id";
     public static final String CHAT_MEMORY_RETRIEVE_SIZE_KEY = "chat_memory_response_size";
@@ -38,6 +41,10 @@ public abstract class AbstractExecuteSupport extends AbstractMultiThreadStrategy
 
     protected ChatClient getChatClientByClientId(String clientId) {
         return aiClientRuntimeRegistry.getRequiredChatClient(clientId);
+    }
+
+    protected <T> T getBean(Class<T> type) {
+        return applicationContext.getBean(type);
     }
 
     protected AgentContext getAgentContext(DefaultAutoAgentExecuteStrategyFactory.DynamicContext dynamicContext) {

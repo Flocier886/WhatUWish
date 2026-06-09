@@ -15,9 +15,6 @@ import org.springframework.stereotype.Service;
 @Service
 public class Step2PrecisionExecutorNode extends AbstractExecuteSupport {
 
-    @Resource
-    private Step3QualitySupervisorNode step3QualitySupervisorNode;
-
     @Override
     protected String doApply(ExecuteCommandEntity executeCommandEntity, DefaultAutoAgentExecuteStrategyFactory.DynamicContext dynamicContext) throws Exception {
         log.info("\n阶段2: 精准任务执行");
@@ -51,7 +48,7 @@ public class Step2PrecisionExecutorNode extends AbstractExecuteSupport {
 
     @Override
     public StrategyHandler<ExecuteCommandEntity, DefaultAutoAgentExecuteStrategyFactory.DynamicContext, String> get(ExecuteCommandEntity executeCommandEntity, DefaultAutoAgentExecuteStrategyFactory.DynamicContext dynamicContext) {
-        return step3QualitySupervisorNode;
+        return getBean(Step3QualitySupervisorNode.class);
     }
 
     private void parseExecutionResult(DefaultAutoAgentExecuteStrategyFactory.DynamicContext dynamicContext, String executionResult, String sessionId) {
