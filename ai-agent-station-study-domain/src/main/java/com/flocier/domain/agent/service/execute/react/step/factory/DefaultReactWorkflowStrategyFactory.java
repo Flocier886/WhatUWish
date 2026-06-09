@@ -10,7 +10,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 import org.springframework.stereotype.Service;
 
-@Service
+@Service("reactWorkflowStrategyFactory")
 public class DefaultReactWorkflowStrategyFactory {
 
     private final ReactWorkflowRootNode reactWorkflowRootNode;

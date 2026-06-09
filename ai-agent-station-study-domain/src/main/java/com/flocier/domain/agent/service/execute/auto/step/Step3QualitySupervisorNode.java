@@ -14,9 +14,6 @@ import org.springframework.stereotype.Service;
 @Slf4j
 @Service
 public class Step3QualitySupervisorNode extends AbstractExecuteSupport {
-
-    @Resource
-    private Step1AnalyzerNode step1AnalyzerNode;
     @Resource
     private Step4LogExecutionSummaryNode step4LogExecutionSummaryNode;
 
@@ -69,7 +66,7 @@ public class Step3QualitySupervisorNode extends AbstractExecuteSupport {
         if (dynamicContext.isCompleted() || dynamicContext.getStep() > dynamicContext.getMaxStep()) {
             return step4LogExecutionSummaryNode;
         }
-        return step1AnalyzerNode;
+        return getBean(Step1AnalyzerNode.class);
     }
 
     private void parseSupervisionResult(DefaultAutoAgentExecuteStrategyFactory.DynamicContext dynamicContext, String supervisionResult, String sessionId) {
