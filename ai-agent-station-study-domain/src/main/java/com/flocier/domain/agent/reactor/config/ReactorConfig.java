@@ -1,0 +1,228 @@
+package com.flocier.domain.agent.reactor.config;
+
+import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.TypeReference;
+import com.flocier.domain.agent.runtime.llm.config.LlmBehaviorConfig;
+import com.flocier.domain.agent.runtime.llm.config.LlmModelConfig;
+import com.flocier.domain.agent.runtime.llm.config.LlmProviderConfig;
+import com.flocier.domain.agent.runtime.llm.config.LlmSettings;
+import lombok.Getter;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.util.StringUtils;
+
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+@Slf4j
+@Getter
+@Configuration
+public class ReactorConfig {
+
+    private Map<String, String> reactSystemPromptMap = new HashMap<>();
+    @Value("${reactor.agent.react.system-prompt-map:{}}")
+    public void setReactSystemPromptMap(String raw) {
+        this.reactSystemPromptMap = parseStringMap(raw);
+    }
+
+    private Map<String, String> reactNextStepPromptMap = new HashMap<>();
+    @Value("${reactor.agent.react.next-step-prompt-map:{}}")
+    public void setReactNextStepPromptMap(String raw) {
+        this.reactNextStepPromptMap = parseStringMap(raw);
+    }
+
+    @Value("${reactor.agent.react.model:}")
+    private String reactModelName;
+
+    @Value("${reactor.agent.react.max-step:6}")
+    private Integer reactMaxSteps;
+
+    @Value("${reactor.agent.react.temperature:0.2}")
+    private Double reactTemperature;
+
+    @Value("${reactor.agent.summary.model:}")
+    private String summaryModelName;
+
+    @Value("${reactor.agent.summary.temperature:0.2}")
+    private Double summaryTemperature;
+
+    @Value("${reactor.agent.summary.prompt:}")
+    private String summaryPrompt;
+
+    private Map<String, Map<String, Object>> toolConfigMap = new LinkedHashMap<>();
+    @Value("${reactor.tool.tools:{}}")
+    public void setToolConfigMap(String raw) {
+        this.toolConfigMap = parseObjectMap(raw);
+    }
+
+    private Map<String, Object> toolDefaults = new LinkedHashMap<>();
+    @Value("${reactor.tool.defaults:{}}")
+    public void setToolDefaults(String raw) {
+        this.toolDefaults = parseFlatObjectMap(raw);
+    }
+
+    private LlmSettings llmSettings = LlmSettings.builder().build();
+    @Value("${reactor.llm.settings:{}}")
+    public void setLlmSettings(String raw) {
+        this.llmSettings = parseLlmSettings(raw);
+    }
+
+    public String resolveReactSystemPrompt() {
+        return reactSystemPromptMap.getOrDefault("default", "");
+    }
+
+    public String resolveReactNextStepPrompt() {
+        return reactNextStepPromptMap.getOrDefault("default", "");
+    }
+
+    public String resolveSummaryPrompt() {
+        return summaryPrompt == null ? "" : summaryPrompt;
+    }
+
+    public java.util.List<String> getDefaultEnabledTools() {
+        Object value = toolDefaults.get("enabledTools");
+        if (value instanceof java.util.List<?> list) {
+            java.util.List<String> result = new java.util.ArrayList<>();
+            for (Object item : list) {
+                result.add(String.valueOf(item));
+            }
+            return result;
+        }
+        return java.util.List.of();
+    }
+
+    private static Map<String, String> parseStringMap(String json) {
+        if (!StringUtils.hasText(json) || "{}".equals(json.trim())) {
+            return new HashMap<>();
+        }
+        return JSON.parseObject(json, new TypeReference<Map<String, String>>() {
+        });
+    }
+
+    private static Map<String, Map<String, Object>> parseObjectMap(String json) {
+        if (!StringUtils.hasText(json) || "{}".equals(json.trim())) {
+            return new LinkedHashMap<>();
+        }
+        Map<String, Object> root = JSON.parseObject(json, new TypeReference<Map<String, Object>>() {
+        });
+        Map<String, Map<String, Object>> result = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : root.entrySet()) {
+            result.put(entry.getKey(), asMap(entry.getValue()));
+        }
+        return result;
+    }
+
+    private static Map<String, Object> parseFlatObjectMap(String json) {
+        if (!StringUtils.hasText(json) || "{}".equals(json.trim())) {
+            return new LinkedHashMap<>();
+        }
+        return JSON.parseObject(json, new TypeReference<Map<String, Object>>() {
+        });
+    }
+
+    private static LlmSettings parseLlmSettings(String json) {
+        if (!StringUtils.hasText(json) || "{}".equals(json.trim())) {
+            return LlmSettings.builder().build();
+        }
+
+        Map<String, Object> root = JSON.parseObject(json, new TypeReference<Map<String, Object>>() {
+        });
+        Map<String, Object> defaults = asMap(root.get("defaults"));
+        Map<String, Object> behavior = asMap(root.get("behavior"));
+        Map<String, Object> modelsRaw = asMap(root.get("models"));
+        Map<String, Object> providersRaw = asMap(root.get("providers"));
+
+        Map<String, LlmModelConfig> models = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : modelsRaw.entrySet()) {
+            Map<String, Object> item = asMap(entry.getValue());
+            models.put(entry.getKey(), LlmModelConfig.builder()
+                    .provider(asString(item.get("provider")))
+                    .model(asString(item.get("model")))
+                    .baseUrl(asString(item.get("baseUrl")))
+                    .apiKey(asString(item.get("apiKey")))
+                    .interfacePath(asString(item.get("interfacePath")))
+                    .temperature(asDouble(item.get("temperature")))
+                    .maxTokens(asInteger(item.get("maxTokens")))
+                    .timeoutSeconds(asInteger(item.get("timeoutSeconds")))
+                    .extParams(asMap(item.get("extParams")))
+                    .build());
+        }
+
+        Map<String, LlmProviderConfig> providers = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : providersRaw.entrySet()) {
+            Map<String, Object> item = asMap(entry.getValue());
+            providers.put(entry.getKey(), LlmProviderConfig.builder()
+                    .baseUrl(asString(item.get("baseUrl")))
+                    .apiKey(asString(item.get("apiKey")))
+                    .interfacePath(asString(item.get("interfacePath")))
+                    .extParams(asMap(item.get("extParams")))
+                    .build());
+        }
+
+        return LlmSettings.builder()
+                .defaultModel(asString(defaults.get("model")))
+                .models(models)
+                .providers(providers)
+                .behavior(LlmBehaviorConfig.builder()
+                        .extractUsage(asBoolean(behavior.get("extractUsage"), true))
+                        .logRawResponse(asBoolean(behavior.get("logRawResponse"), false))
+                        .enableFallback(asBoolean(behavior.get("enableFallback"), false))
+                        .build())
+                .build();
+    }
+
+    private static Map<String, Object> asMap(Object raw) {
+        if (raw instanceof Map<?, ?> rawMap) {
+            Map<String, Object> result = new LinkedHashMap<>();
+            rawMap.forEach((k, v) -> result.put(String.valueOf(k), v));
+            return result;
+        }
+        return new LinkedHashMap<>();
+    }
+
+    private static String asString(Object raw) {
+        return raw == null ? null : String.valueOf(raw);
+    }
+
+    private static Integer asInteger(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        if (raw instanceof Number number) {
+            return number.intValue();
+        }
+        try {
+            return Integer.parseInt(String.valueOf(raw));
+        } catch (NumberFormatException e) {
+            log.warn("failed to parse integer from reactor config value: {}", raw);
+            return null;
+        }
+    }
+
+    private static Double asDouble(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        if (raw instanceof Number number) {
+            return number.doubleValue();
+        }
+        try {
+            return Double.parseDouble(String.valueOf(raw));
+        } catch (NumberFormatException e) {
+            log.warn("failed to parse double from reactor config value: {}", raw);
+            return null;
+        }
+    }
+
+    private static Boolean asBoolean(Object raw, boolean defaultValue) {
+        if (raw == null) {
+            return defaultValue;
+        }
+        if (raw instanceof Boolean bool) {
+            return bool;
+        }
+        return Boolean.parseBoolean(String.valueOf(raw));
+    }
+}
