@@ -23,8 +23,18 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public class AgentContext {
     private String requestId;
     private String sessionId;
+    private String traceId;
     private String query;
+    /**
+     * 当前执行任务原文。
+     * 这里只保留任务本身，不再混入记忆注入文本。
+     */
     private String task;
+    /**
+     * 记忆注入文本。
+     * 用于在主链路中单独承载从账本或短期记忆中提取出的上下文提示。
+     */
+    private String memoryPrompt;
     private Integer maxStep;
     private Integer currentStep;
     private Boolean completed;

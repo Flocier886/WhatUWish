@@ -3,6 +3,7 @@ package com.flocier.domain.agent.runtime.llm.toolask;
 import com.flocier.domain.agent.runtime.LlmRuntimeDependencies;
 import com.flocier.domain.agent.runtime.llm.message.ToolCall;
 import com.flocier.domain.agent.runtime.llm.support.LlmResolvedModel;
+import com.flocier.domain.ledger.service.LedgerFactService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -23,6 +24,7 @@ import java.util.Map;
 public class ToolAskExecutor {
 
     private final LlmRuntimeDependencies llmRuntimeDependencies;
+    private final LedgerFactService ledgerFactService;
 
     public ToolAskResponse execute(ToolAskRequest request) {
         validateRequest(request);
@@ -59,6 +61,7 @@ public class ToolAskExecutor {
                         toolCall.getFunction().getArguments());
             }
         }
+        ledgerFactService.recordToolAsk(request, mapped);
         return mapped;
     }
 

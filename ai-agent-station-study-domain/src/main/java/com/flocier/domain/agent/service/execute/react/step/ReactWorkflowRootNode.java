@@ -7,6 +7,8 @@ import com.flocier.domain.agent.service.execute.react.step.factory.DefaultReactW
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 
+import java.util.UUID;
+
 @Service
 public class ReactWorkflowRootNode extends AbstractReactWorkflowNode {
 
@@ -19,8 +21,13 @@ public class ReactWorkflowRootNode extends AbstractReactWorkflowNode {
         if (agentContext.getPrinter() != null) {
             agentContext.getPrinter().send("status", "react workflow started");
         }
-        agentContext.setRequestId(requestParameter.getSessionId());
+        if (agentContext.getRequestId() == null || agentContext.getRequestId().isBlank()) {
+            agentContext.setRequestId(UUID.randomUUID().toString());
+        }
         agentContext.setSessionId(requestParameter.getSessionId());
+        if (agentContext.getTraceId() == null || agentContext.getTraceId().isBlank()) {
+            agentContext.setTraceId(agentContext.getRequestId());
+        }
         agentContext.setQuery(requestParameter.getMessage());
         agentContext.setTask(requestParameter.getMessage());
         agentContext.setMaxStep(requestParameter.getMaxStep());

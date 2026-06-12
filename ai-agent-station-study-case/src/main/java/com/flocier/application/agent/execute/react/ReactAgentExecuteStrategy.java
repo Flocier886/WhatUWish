@@ -8,9 +8,12 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.printer.Printer;
 import com.flocier.domain.agent.runtime.stream.AgentResultWriter;
 import com.flocier.domain.agent.service.execute.react.ReactAgentWorkflowExecuteStrategy;
+import com.flocier.domain.ledger.service.LedgerFactService;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+
+import java.util.UUID;
 
 @Slf4j
 @Service("reactAgentExecuteStrategy")
@@ -18,19 +21,33 @@ public class ReactAgentExecuteStrategy implements IExecuteStrategy {
 
     @Resource
     private ReactAgentWorkflowExecuteStrategy reactAgentWorkflowExecuteStrategy;
+    @Resource
+    private LedgerFactService ledgerFactService;
 
     @Override
     public void execute(AgentExecuteCommand request, AgentSessionStream stream) throws Exception {
         Printer printer = new com.flocier.application.agent.stream.AgentSessionPrinter(stream);
+        String requestId = UUID.randomUUID().toString();
+        String runId = UUID.randomUUID().toString();
         AgentContext agentContext = AgentContext.builder()
-                .requestId(request.getSessionId())
+                .requestId(requestId)
                 .sessionId(request.getSessionId())
+                .traceId(requestId)
                 .query(request.getMessage())
                 .task(request.getMessage())
                 .maxStep(request.getMaxStep())
                 .printer(printer)
                 .resultWriter(new StreamAgentResultWriter(stream))
                 .build();
+        agentContext.setAttribute("runId", runId);
+        agentContext.setAttribute("agentId", request.getAiAgentId());
+        log.info("react execute start, agentId={}, sessionId={}, runId={}, requestId={}, traceId={}, maxStep={}",
+                request.getAiAgentId(),
+                request.getSessionId(),
+                runId,
+                requestId,
+                requestId,
+                request.getMaxStep());
 
         ExecuteCommandEntity commandEntity = ExecuteCommandEntity.builder()
                 .aiAgentId(request.getAiAgentId())
@@ -38,8 +55,35 @@ public class ReactAgentExecuteStrategy implements IExecuteStrategy {
                 .sessionId(request.getSessionId())
                 .maxStep(request.getMaxStep())
                 .build();
+        ledgerFactService.recordRunStarted(agentContext, request.getAiAgentId(), "react");
+        try {
+            reactAgentWorkflowExecuteStrategy.execute(commandEntity, agentContext);
+            ledgerFactService.recordRunFinished(agentContext, "COMPLETED", agentContext.getResult(), null, null);
+            log.info("react execute finished, agentId={}, sessionId={}, runId={}, requestId={}, status=COMPLETED, resultPreview={}",
+                    request.getAiAgentId(),
+                    request.getSessionId(),
+                    runId,
+                    requestId,
+                    preview(agentContext.getResult()));
+        } catch (Exception e) {
+            ledgerFactService.recordRunFinished(agentContext, "FAILED", agentContext.getResult(), "react_execute_error", e.getMessage());
+            log.error("react execute failed, agentId={}, sessionId={}, runId={}, requestId={}, error={}",
+                    request.getAiAgentId(),
+                    request.getSessionId(),
+                    runId,
+                    requestId,
+                    e.getMessage(),
+                    e);
+            throw e;
+        }
+    }
 
-        reactAgentWorkflowExecuteStrategy.execute(commandEntity, agentContext);
+    private String preview(String text) {
+        if (text == null) {
+            return "";
+        }
+        String normalized = text.replace('\n', ' ').replace('\r', ' ').trim();
+        return normalized.length() <= 200 ? normalized : normalized.substring(0, 200) + "...";
     }
 
     private static class StreamAgentResultWriter implements AgentResultWriter {
