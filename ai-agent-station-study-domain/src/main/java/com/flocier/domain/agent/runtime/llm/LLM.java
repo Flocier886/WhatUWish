@@ -17,7 +17,7 @@ import java.util.function.Consumer;
  * LLM 统一入口。
  * <p>
  * 当前同时承担两类职责：
- * 1. 兼容旧 fixed/flow/auto 链路基于 ChatClient 的直接调用。
+ * 1. 兼容 fixed/flow/auto 链路基于 ChatClient 的直接调用。
  * 2. 对新 LLM 运行时暴露领域化的 request/response 调用入口。
  */
 @Component
@@ -29,9 +29,7 @@ public class LLM {
     private final LlmExecutor llmExecutor;
     private final ToolAskExecutor toolAskExecutor;
 
-    /**
-     * 兼容旧链路的直接 ChatClient 调用方式。
-     */
+    /** 兼容旧链路的直接 ChatClient 调用方式。 */
     public String call(ChatClient chatClient,
                        String userPrompt,
                        Consumer<ChatClient.ChatClientRequestSpec> customizer,
@@ -52,16 +50,12 @@ public class LLM {
         return requestSpec.call().content();
     }
 
-    /**
-     * 新 LLM 运行时的领域化调用入口。
-     */
+    /** 新 LLM 运行时的领域化调用入口。 */
     public LlmResponse call(LlmRequest request) {
         return llmExecutor.call(request);
     }
 
-    /**
-     * 新 LLM 运行时的快捷文本调用入口。
-     */
+    /** 新 LLM 运行时的快捷文本调用入口。 */
     public String callText(LlmRequest request) {
         return call(request).getText();
     }

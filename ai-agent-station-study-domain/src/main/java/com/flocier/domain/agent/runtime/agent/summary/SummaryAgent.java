@@ -47,6 +47,7 @@ public class SummaryAgent extends AbstractSummaryAgent {
                 .model(resolveModel(reactorConfig))
                 .temperature(reactorConfig.getSummaryTemperature())
                 .messages(summaryMessages)
+                .attributes(buildLedgerAttributes(context))
                 .build());
 
         String finalSummary = fallbackResult(response.getText());
@@ -70,6 +71,7 @@ public class SummaryAgent extends AbstractSummaryAgent {
     private Map<String, String> buildVariables(AgentContext context) {
         Map<String, String> variables = new HashMap<>();
         variables.put("task", safe(context.getTask()));
+        variables.put("memory_prompt", safe(context.getMemoryPrompt()));
         variables.put("query", safe(context.getQuery()));
         variables.put("react_result", safe(context.getAttribute(ReActAgent.REACT_RESULT_KEY)));
         variables.put("react_trace", traceAsText(context));
@@ -92,7 +94,7 @@ public class SummaryAgent extends AbstractSummaryAgent {
             return "";
         }
         return context.getToolExecutionResults().stream()
-                .map(item -> item.getToolName() + ": " + safe(item.getOutput()))
+                .map(item -> item.getToolName() + ": " + safe(item.getOutputText()))
                 .collect(Collectors.joining("\n"));
     }
 
@@ -104,5 +106,23 @@ public class SummaryAgent extends AbstractSummaryAgent {
 
     private String safe(Object value) {
         return value == null ? "" : String.valueOf(value);
+    }
+
+    private Map<String, Object> buildLedgerAttributes(AgentContext context) {
+        Map<String, Object> attributes = new HashMap<>();
+        attributes.put("scene", "summary");
+        putIfPresent(attributes, "agentId", context.getAttribute("agentId"));
+        putIfPresent(attributes, "runId", context.getAttribute("runId"));
+        attributes.put("requestId", context.getRequestId());
+        attributes.put("sessionId", context.getSessionId());
+        attributes.put("traceId", StringUtils.hasText(context.getTraceId()) ? context.getTraceId() : context.getRequestId());
+        attributes.put("step", context.getCurrentStep());
+        return attributes;
+    }
+
+    private void putIfPresent(Map<String, Object> target, String key, Object value) {
+        if (value != null) {
+            target.put(key, value);
+        }
     }
 }

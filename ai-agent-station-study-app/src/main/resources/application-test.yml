@@ -16,6 +16,10 @@ logging:
     root: info
   config: classpath:logback-spring.xml
 
+ledger:
+  persistence:
+    type: memory
+
 spring:
   ai:
     openai:

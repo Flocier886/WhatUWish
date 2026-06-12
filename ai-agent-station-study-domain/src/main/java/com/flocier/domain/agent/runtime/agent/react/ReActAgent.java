@@ -8,11 +8,11 @@ import com.flocier.domain.agent.runtime.agent.AbstractThinkActAgent;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.react.plan.ReactThinkResult;
 import com.flocier.domain.agent.runtime.agent.react.prompt.ReactPromptTemplateRenderer;
-import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
 import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
 import com.flocier.domain.agent.runtime.agent.tool.ToolCollectionFactory;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
+import com.flocier.domain.agent.runtime.agent.tool.ToolRunner;
 import com.flocier.domain.agent.runtime.llm.LLM;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
@@ -46,6 +46,8 @@ public class ReActAgent extends AbstractThinkActAgent {
     private ReactPromptTemplateRenderer promptTemplateRenderer;
     @Resource
     private ToolCollectionFactory toolCollectionFactory;
+    @Resource
+    private ToolRunner toolRunner;
 
     @Override
     protected void initialize(AgentContext context) {
@@ -84,7 +86,7 @@ public class ReActAgent extends AbstractThinkActAgent {
                 .toolDefinitions(requiredToolCollection(context).exportToolDefinitions())
                 .temperature(resolveReactorConfig().getReactTemperature())
                 .messages(buildToolAskMessages(context, prompt))
-                .attributes(Map.of("mode", "toolAsk"))
+                .attributes(buildLedgerAttributes(context, "react_tool_ask"))
                 .build());
 
         ReactThinkResult thinkResult = toThinkResult(response);
@@ -128,15 +130,14 @@ public class ReActAgent extends AbstractThinkActAgent {
             if (toolCall == null || toolCall.getFunction() == null) {
                 continue;
             }
+            ToolInvokeRequest invokeRequest = toInvokeRequest(toolCall, context);
             log.info("react act invoke, requestId={}, step={}, toolName={}, toolCallId={}, arguments={}",
                     context.getRequestId(),
                     context.getCurrentStep(),
                     toolCall.getFunction().getName(),
                     toolCall.getId(),
                     toolCall.getFunction().getArguments());
-            BaseTool tool = toolCollection.getRequired(toolCall.getFunction().getName());
-            Object payload = tool.execute(toInvokeRequest(toolCall), context);
-            ToolExecutionResult executionResult = toExecutionResult(tool, payload);
+            ToolExecutionResult executionResult = toolRunner.run(toolCollection, invokeRequest, context);
             context.appendToolExecutionResult(executionResult);
             context.appendMemory(LlmMessage.builder()
                     .role(LlmMessageRole.TOOL)
@@ -148,14 +149,14 @@ public class ReActAgent extends AbstractThinkActAgent {
                 observation.append("\n");
             }
             observation.append(executionResult.getToolName()).append(": ")
-                    .append(executionResult.isSuccess() ? safe(executionResult.getOutput()) : safe(executionResult.getErrorMessage()));
+                    .append(executionResult.isSuccess() ? safe(executionResult.getOutputText()) : safe(executionResult.getErrorMessage()));
             trace(context).add("step " + context.getCurrentStep() + " act: " + executionResult.getToolName());
             log.info("react act result, requestId={}, step={}, toolName={}, success={}, output={}",
                     context.getRequestId(),
                     context.getCurrentStep(),
                     executionResult.getToolName(),
                     executionResult.isSuccess(),
-                    shorten(executionResult.isSuccess() ? safe(executionResult.getOutput()) : safe(executionResult.getErrorMessage())));
+                    shorten(executionResult.isSuccess() ? safe(executionResult.getOutputText()) : safe(executionResult.getErrorMessage())));
             emit(context, "tool", executionResult);
         }
 
@@ -200,13 +201,21 @@ public class ReActAgent extends AbstractThinkActAgent {
         Map<String, String> variables = new HashMap<>();
         variables.put("query", safe(context.getQuery()));
         variables.put("task", safe(context.getTask()));
+        variables.put("memory_prompt", safe(context.getMemoryPrompt()));
         variables.put("current_step", String.valueOf(context.getCurrentStep()));
         variables.put("max_step", String.valueOf(context.getMaxStep()));
         variables.put("tool_list", requiredToolCollection(context).describeTools());
         variables.put("memory", memoryAsText(context));
         variables.put("last_thought", safe(context.getLastThought()));
         variables.put("last_observation", safe(context.getLastObservation()));
-        return promptTemplateRenderer.render(template, variables);
+        String prompt = promptTemplateRenderer.render(template, variables);
+        if (!StringUtils.hasText(context.getMemoryPrompt())) {
+            return prompt;
+        }
+        if (template != null && template.contains("{{memory_prompt}}")) {
+            return prompt;
+        }
+        return prompt + "\n\n【账本记忆注入】\n" + context.getMemoryPrompt().trim();
     }
 
     @SuppressWarnings("unchecked")
@@ -231,10 +240,14 @@ public class ReActAgent extends AbstractThinkActAgent {
         return context.getToolCollection();
     }
 
-    private ToolInvokeRequest toInvokeRequest(ToolCall toolCall) {
+    private ToolInvokeRequest toInvokeRequest(ToolCall toolCall, AgentContext context) {
         return ToolInvokeRequest.builder()
                 .toolName(toolCall.getFunction().getName())
+                .toolCallId(toolCall.getId())
                 .arguments(parseArguments(toolCall.getFunction().getArguments()))
+                .requestId(context.getRequestId())
+                .sessionId(context.getSessionId())
+                .step(context.getCurrentStep())
                 .build();
     }
 
@@ -249,15 +262,6 @@ public class ReActAgent extends AbstractThinkActAgent {
             log.warn("parse tool arguments failed, fallback to empty map. arguments={}", arguments, e);
             return Map.of();
         }
-    }
-
-    private ToolExecutionResult toExecutionResult(BaseTool tool, Object payload) {
-        return ToolExecutionResult.builder()
-                .toolName(tool.name())
-                .success(true)
-                .output(payload == null ? "" : String.valueOf(payload))
-                .rawPayload(payload)
-                .build();
     }
 
     private ReactThinkResult toThinkResult(ToolAskResponse response) {
@@ -291,9 +295,22 @@ public class ReActAgent extends AbstractThinkActAgent {
 
     private String buildToolResponseContent(ToolExecutionResult executionResult) {
         if (executionResult.isSuccess()) {
-            return safe(executionResult.getOutput());
+            return safe(executionResult.getOutputText());
         }
         return safe(executionResult.getErrorMessage());
+    }
+
+    private Map<String, Object> buildLedgerAttributes(AgentContext context, String scene) {
+        Map<String, Object> attributes = new HashMap<>();
+        attributes.put("mode", "toolAsk");
+        attributes.put("scene", scene);
+        putIfPresent(attributes, "agentId", context.getAttribute("agentId"));
+        putIfPresent(attributes, "runId", context.getAttribute("runId"));
+        attributes.put("requestId", context.getRequestId());
+        attributes.put("sessionId", context.getSessionId());
+        attributes.put("traceId", StringUtils.hasText(context.getTraceId()) ? context.getTraceId() : context.getRequestId());
+        attributes.put("step", context.getCurrentStep());
+        return attributes;
     }
 
     private String shorten(String text) {
@@ -305,5 +322,11 @@ public class ReActAgent extends AbstractThinkActAgent {
             return normalized;
         }
         return normalized.substring(0, 200) + "...";
+    }
+
+    private void putIfPresent(Map<String, Object> target, String key, Object value) {
+        if (value != null) {
+            target.put(key, value);
+        }
     }
 }

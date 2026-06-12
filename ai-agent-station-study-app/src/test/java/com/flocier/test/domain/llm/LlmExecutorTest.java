@@ -15,6 +15,7 @@ import com.flocier.domain.agent.runtime.llm.response.LlmResponse;
 import com.flocier.domain.agent.runtime.llm.response.LlmResponseMapper;
 import com.flocier.domain.agent.runtime.llm.support.LlmResolvedModel;
 import com.flocier.domain.agent.runtime.llm.support.LlmSettingsRegistry;
+import com.flocier.domain.ledger.service.LedgerFactService;
 import org.junit.Test;
 import org.mockito.Mockito;
 import org.springframework.ai.chat.metadata.ChatGenerationMetadata;
@@ -60,6 +61,7 @@ public class LlmExecutorTest {
 
         LlmModelResolver modelResolver = Mockito.mock(LlmModelResolver.class);
         OpenAiChatModel chatModel = Mockito.mock(OpenAiChatModel.class);
+        LedgerFactService ledgerFactService = Mockito.mock(LedgerFactService.class);
         when(modelResolver.resolve(any(LlmResolvedModel.class))).thenReturn(chatModel);
         when(chatModel.call(any(Prompt.class))).thenReturn(buildChatResponse());
 
@@ -74,22 +76,23 @@ public class LlmExecutorTest {
         LlmRequest request = LlmRequest.builder()
                 .messages(List.of(LlmMessage.builder()
                         .role(LlmMessageRole.USER)
-                        .content("给我一句测试回复")
+                        .content("test request")
                         .build()))
                 .build();
 
-        LlmResponse response = new LlmExecutor(dependencies).call(request);
+        LlmResponse response = new LlmExecutor(dependencies, ledgerFactService).call(request);
 
         assertNotNull(response);
         assertEquals("gpt-4o-mini", response.getModel());
         assertEquals("default-openai", response.getProvider());
-        assertEquals("这是一次测试回复", response.getText());
+        assertEquals("this is a test response", response.getText());
         assertEquals("stop", response.getFinishReason());
         assertEquals(Integer.valueOf(10), response.getUsage().getPromptTokens());
         assertEquals(Integer.valueOf(20), response.getUsage().getCompletionTokens());
         assertEquals(Integer.valueOf(30), response.getUsage().getTotalTokens());
         assertEquals("chatcmpl-test", response.getMetadata().get("id"));
         assertEquals(resolvedModel.getConfig().getModel(), response.getMetadata().get("model"));
+        Mockito.verify(ledgerFactService).recordLlmCall(request, response);
     }
 
     @Test(expected = UnsupportedOperationException.class)
@@ -113,7 +116,8 @@ public class LlmExecutorTest {
                 new LlmResponseMapper()
         );
 
-        new LlmExecutor(dependencies).call(LlmRequest.builder().stream(Boolean.TRUE).build());
+        new LlmExecutor(dependencies, Mockito.mock(LedgerFactService.class))
+                .call(LlmRequest.builder().stream(Boolean.TRUE).build());
     }
 
     private ChatResponse buildChatResponse() {
@@ -146,7 +150,7 @@ public class LlmExecutorTest {
                 .build();
 
         Generation generation = new Generation(
-                new AssistantMessage("这是一次测试回复"),
+                new AssistantMessage("this is a test response"),
                 ChatGenerationMetadata.builder()
                         .finishReason("stop")
                         .build()

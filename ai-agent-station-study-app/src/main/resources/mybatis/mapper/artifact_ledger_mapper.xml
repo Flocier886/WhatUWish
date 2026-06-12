@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.flocier.infrastructure.dao.IArtifactLedgerDao">
+
+    <resultMap id="ArtifactLedgerMap" type="com.flocier.infrastructure.dao.po.ArtifactLedgerPO">
+        <id column="id" property="id"/>
+        <result column="artifact_id" property="artifactId"/>
+        <result column="run_id" property="runId"/>
+        <result column="session_id" property="sessionId"/>
+        <result column="request_id" property="requestId"/>
+        <result column="trace_id" property="traceId"/>
+        <result column="source_type" property="sourceType"/>
+        <result column="source_id" property="sourceId"/>
+        <result column="artifact_type" property="artifactType"/>
+        <result column="artifact_name" property="artifactName"/>
+        <result column="storage_type" property="storageType"/>
+        <result column="storage_ref" property="storageRef"/>
+        <result column="content_summary" property="contentSummary"/>
+        <result column="mime_type" property="mimeType"/>
+        <result column="size" property="size"/>
+        <result column="idempotency_key" property="idempotencyKey"/>
+        <result column="ext_json" property="extJson"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <insert id="insert" parameterType="com.flocier.infrastructure.dao.po.ArtifactLedgerPO" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO artifact_ledger (
+            artifact_id, run_id, session_id, request_id, trace_id, source_type, source_id,
+            artifact_type, artifact_name, storage_type, storage_ref, content_summary,
+            mime_type, size, idempotency_key, ext_json, create_time, update_time
+        ) VALUES (
+            #{artifactId}, #{runId}, #{sessionId}, #{requestId}, #{traceId}, #{sourceType}, #{sourceId},
+            #{artifactType}, #{artifactName}, #{storageType}, #{storageRef}, #{contentSummary},
+            #{mimeType}, #{size}, #{idempotencyKey}, #{extJson}, #{createTime}, #{updateTime}
+        )
+    </insert>
+
+    <select id="queryByIdempotencyKey" resultMap="ArtifactLedgerMap">
+        SELECT * FROM artifact_ledger WHERE idempotency_key = #{idempotencyKey}
+    </select>
+
+    <select id="queryByRunId" resultMap="ArtifactLedgerMap">
+        SELECT * FROM artifact_ledger WHERE run_id = #{runId} ORDER BY create_time ASC
+    </select>
+
+    <select id="queryByTraceId" resultMap="ArtifactLedgerMap">
+        SELECT * FROM artifact_ledger WHERE trace_id = #{traceId} ORDER BY create_time ASC LIMIT #{limit}
+    </select>
+</mapper>

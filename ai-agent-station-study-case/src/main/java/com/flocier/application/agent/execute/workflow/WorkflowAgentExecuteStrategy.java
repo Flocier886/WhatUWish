@@ -11,9 +11,12 @@ import com.flocier.domain.agent.runtime.stream.AgentResultWriter;
 import com.flocier.domain.agent.service.execute.auto.AutoAgentExecuteStrategy;
 import com.flocier.domain.agent.service.execute.fixed.FixedAgentExecuteStrategy;
 import com.flocier.domain.agent.service.execute.flow.FlowExecuteStrategy;
+import com.flocier.domain.ledger.service.LedgerFactService;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+
+import java.util.UUID;
 
 @Slf4j
 @Service("workflowAgentExecuteStrategy")
@@ -25,19 +28,34 @@ public class WorkflowAgentExecuteStrategy implements IExecuteStrategy {
     private FlowExecuteStrategy flowExecuteStrategy;
     @Resource
     private FixedAgentExecuteStrategy fixedAgentExecuteStrategy;
+    @Resource
+    private LedgerFactService ledgerFactService;
 
     @Override
     public void execute(AgentExecuteCommand request, AgentSessionStream stream) throws Exception {
         Printer printer = new AgentSessionPrinter(stream);
+        String requestId = UUID.randomUUID().toString();
+        String runId = UUID.randomUUID().toString();
         AgentContext agentContext = AgentContext.builder()
-                .requestId(request.getSessionId())
+                .requestId(requestId)
                 .sessionId(request.getSessionId())
+                .traceId(requestId)
                 .query(request.getMessage())
                 .task(request.getMessage())
                 .maxStep(request.getMaxStep())
                 .printer(printer)
                 .resultWriter(new StreamAgentResultWriter(stream))
                 .build();
+        agentContext.setAttribute("runId", runId);
+        agentContext.setAttribute("agentId", request.getAiAgentId());
+        log.info("workflow execute start, agentId={}, sessionId={}, runId={}, requestId={}, traceId={}, strategy={}, maxStep={}",
+                request.getAiAgentId(),
+                request.getSessionId(),
+                runId,
+                requestId,
+                requestId,
+                request.getLegacyStrategy(),
+                request.getMaxStep());
         printer.send("status", "workflow started");
 
         ExecuteCommandEntity commandEntity = ExecuteCommandEntity.builder()
@@ -47,20 +65,44 @@ public class WorkflowAgentExecuteStrategy implements IExecuteStrategy {
                 .maxStep(request.getMaxStep())
                 .build();
 
-        String legacyStrategy = request.getLegacyStrategy();
-        if ("flowAgentExecuteStrategy".equals(legacyStrategy)) {
-            flowExecuteStrategy.execute(commandEntity, null, agentContext);
-        } else if ("fixedAgentExecuteStrategy".equals(legacyStrategy)) {
-            fixedAgentExecuteStrategy.execute(commandEntity, null, agentContext);
-        } else {
-            autoAgentExecuteStrategy.execute(commandEntity, null, agentContext);
+        ledgerFactService.recordRunStarted(agentContext, request.getAiAgentId(), "workflow");
+        try {
+            String legacyStrategy = request.getLegacyStrategy();
+            if ("flowAgentExecuteStrategy".equals(legacyStrategy)) {
+                flowExecuteStrategy.execute(commandEntity, null, agentContext);
+            } else if ("fixedAgentExecuteStrategy".equals(legacyStrategy)) {
+                fixedAgentExecuteStrategy.execute(commandEntity, null, agentContext);
+            } else {
+                autoAgentExecuteStrategy.execute(commandEntity, null, agentContext);
+            }
+            ledgerFactService.recordRunFinished(agentContext, "COMPLETED", agentContext.getResult(), null, null);
+            log.info("workflow execute finished, agentId={}, sessionId={}, runId={}, requestId={}, status=COMPLETED, resultPreview={}",
+                    request.getAiAgentId(),
+                    request.getSessionId(),
+                    runId,
+                    requestId,
+                    preview(agentContext.getResult()));
+        } catch (Exception e) {
+            ledgerFactService.recordRunFinished(agentContext, "FAILED", agentContext.getResult(), "workflow_execute_error", e.getMessage());
+            log.error("workflow execute failed, agentId={}, sessionId={}, runId={}, requestId={}, error={}",
+                    request.getAiAgentId(),
+                    request.getSessionId(),
+                    runId,
+                    requestId,
+                    e.getMessage(),
+                    e);
+            throw e;
         }
     }
 
-    /**
-     * 工作流结果写出适配器。
-     * domain runtime 应通过这个适配器输出结果，而不是直接依赖 SSE 协议细节。
-     */
+    private String preview(String text) {
+        if (text == null) {
+            return "";
+        }
+        String normalized = text.replace('\n', ' ').replace('\r', ' ').trim();
+        return normalized.length() <= 200 ? normalized : normalized.substring(0, 200) + "...";
+    }
+
     private static class StreamAgentResultWriter implements AgentResultWriter {
         private final AgentSessionStream stream;
 
