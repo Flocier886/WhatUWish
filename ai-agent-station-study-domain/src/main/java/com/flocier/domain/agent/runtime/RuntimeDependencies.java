@@ -5,6 +5,8 @@ import com.flocier.domain.agent.reactor.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.client.AiClientRuntimeRegistry;
 import com.flocier.domain.agent.runtime.llm.LLM;
 import com.flocier.domain.agent.runtime.memory.MemoryFacade;
+import com.flocier.domain.agent.runtime.skill.SkillRegistry;
+import com.flocier.domain.agent.runtime.skill.SkillRuntimeOptions;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -22,6 +24,7 @@ public class RuntimeDependencies {
     private final LLM llm;
     private final LlmRuntimeDependencies llmRuntimeDependencies;
     private final MemoryFacade memoryFacade;
+    private final SkillRegistry skillRegistry;
 
     public IAgentRepository repository() {
         return repository;
@@ -45,5 +48,13 @@ public class RuntimeDependencies {
 
     public MemoryFacade memoryFacade() {
         return memoryFacade;
+    }
+
+    public SkillRegistry skillRegistry() {
+        return skillRegistry;
+    }
+
+    public SkillRuntimeOptions skillRuntimeOptions() {
+        return reactorConfig.getSkillRuntimeOptions();
     }
 }

@@ -121,7 +121,7 @@ public class LedgerRecordingService {
         String requestId = stringAttr(attributes, "requestId");
         String sessionId = stringAttr(attributes, "sessionId");
         String traceId = firstNonBlank(stringAttr(attributes, "traceId"), requestId, sessionId, UUID.randomUUID().toString());
-        String runId = firstNonBlank(stringAttr(attributes, "runId"), requestId, sessionId, traceId);
+        String runId = resolveRunId(stringAttr(attributes, "runId"), requestId, sessionId, traceId);
         String scene = stringAttr(attributes, "scene");
         ensureRunExists(runId, sessionId, requestId, traceId, stringAttr(attributes, "agentId"), "llm");
         String idempotencyKey = String.join(":",
@@ -197,9 +197,14 @@ public class LedgerRecordingService {
     /** 记录一次 Tool 调用事实，并生成对应的 Tool 产物摘要。 */
     public void recordToolCall(AgentContext context, ToolInvokeRequest request, ToolExecutionResult result) {
         String traceId = resolveTraceId(context, request == null ? null : request.getRequestId(), request == null ? null : request.getSessionId());
-        String runId = resolveRunId(context);
         String sessionId = firstNonBlank(context == null ? null : context.getSessionId(), request == null ? null : request.getSessionId());
         String requestId = firstNonBlank(context == null ? null : context.getRequestId(), request == null ? null : request.getRequestId());
+        String runId = resolveRunId(
+                context == null ? null : stringValue(context.getAttribute("runId")),
+                requestId,
+                sessionId,
+                traceId
+        );
         String toolCallId = request == null ? null : request.getToolCallId();
         ensureRunExists(runId, sessionId, requestId, traceId, stringAttr(copyAttributes(context), "agentId"), "tool");
         String idempotencyKey = String.join(":",
@@ -317,6 +322,12 @@ public class LedgerRecordingService {
         ext.put("metadata", request == null ? Map.of() : request.getMetadata());
         ext.put("attributes", result == null ? Map.of() : result.getAttributes());
         ext.put("contextAttributes", copyAttributes(context));
+        if (result != null && result.getAttributes() != null) {
+            putIfPresent(ext, "skillName", result.getAttributes().get("skillName"));
+            putIfPresent(ext, "skillExecutionId", result.getAttributes().get("skillExecutionId"));
+            putIfPresent(ext, "skillResultSummary", result.getAttributes().get("skillResultSummary"));
+            putIfPresent(ext, "usedTools", result.getAttributes().get("usedTools"));
+        }
         return ext;
     }
 
@@ -328,11 +339,16 @@ public class LedgerRecordingService {
     }
 
     private String resolveRunId(AgentContext context) {
-        String runId = context == null ? null : stringValue(context.getAttribute("runId"));
-        if (StringUtils.isNotBlank(runId)) {
-            return runId;
-        }
-        return UUID.randomUUID().toString();
+        return resolveRunId(
+                context == null ? null : stringValue(context.getAttribute("runId")),
+                context == null ? null : context.getRequestId(),
+                context == null ? null : context.getSessionId(),
+                context == null ? null : context.getTraceId()
+        );
+    }
+
+    private String resolveRunId(String explicitRunId, String requestId, String sessionId, String traceId) {
+        return firstNonBlank(explicitRunId, requestId, sessionId, traceId, UUID.randomUUID().toString());
     }
 
     private String resolveTraceId(AgentContext context, String requestId, String sessionId) {
@@ -416,6 +432,13 @@ public class LedgerRecordingService {
             }
         }
         return null;
+    }
+
+    private void putIfPresent(Map<String, Object> target, String key, Object value) {
+        if (target == null || value == null) {
+            return;
+        }
+        target.put(key, value);
     }
 
     /** 当主链路未显式创建 run 时，按最小信息补一条隐式 run，保证子账本可关联。 */

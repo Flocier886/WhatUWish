@@ -1,0 +1,39 @@
+package com.flocier.domain.agent.runtime.skill;
+
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Skill Runtime 统一配置。
+ */
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+public class SkillRuntimeOptions {
+
+    /** 是否启用 skill runtime。 */
+    private boolean enabled;
+    /** skill 根目录列表。 */
+    @Builder.Default
+    private List<String> directories = new ArrayList<>();
+    /** 是否允许 ReAct 注入 skill 工具。 */
+    private boolean reactEnabled;
+    /** 是否允许 workflow 注入 skill 工具。 */
+    private boolean workflowEnabled;
+    /** 读取 skill 文档时的最大字符数。 */
+    private int maxReadChars;
+    /** skill 列表最大返回条数。 */
+    private int maxListEntries;
+    /** 检索类输出的最大命中数预留值。 */
+    private int maxSearchMatches;
+    /** skill 默认最大执行步数。 */
+    private int maxExecutionSteps;
+    /** 默认脚本超时时间，单位秒。 */
+    private int defaultScriptTimeoutSeconds;
+}

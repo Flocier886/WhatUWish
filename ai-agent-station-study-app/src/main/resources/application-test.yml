@@ -28,23 +28,258 @@ spring:
 
 reactor:
   llm:
-    settings: >
-      {"defaults":{"model":"default-chat"},"behavior":{"extractUsage":true,"logRawResponse":false,"enableFallback":false},"providers":{"default-openai":{"baseUrl":"${spring.ai.openai.base-url:}","apiKey":"${spring.ai.openai.api-key:}","interfacePath":"/v1/chat/completions"}},"models":{"default-chat":{"provider":"default-openai","model":"gpt-4o-mini","temperature":0.7,"maxTokens":2048}}}
+    settings: >-
+      {
+        "defaults": {
+          "model": "default-chat"
+        },
+        "behavior": {
+          "extractUsage": true,
+          "logRawResponse": false,
+          "enableFallback": false
+        },
+        "providers": {
+          "default-openai": {
+            "baseUrl": "${spring.ai.openai.base-url:}",
+            "apiKey": "${spring.ai.openai.api-key:}",
+            "interfacePath": "/v1/chat/completions"
+          }
+        },
+        "models": {
+          "default-chat": {
+            "provider": "default-openai",
+            "model": "gpt-4o-mini",
+            "temperature": 0.7,
+            "maxTokens": 2048
+          }
+        }
+      }
   tool:
-    tools: >
-      {"echo_tool":{"name":"echo_tool","type":"java","description":"回显输入参数，用于测试。","enabled":true,"params":{"type":"object","properties":{"message":{"type":"string"}}}},"python_echo_tool":{"name":"python_echo_tool","type":"python","description":"Python 工具适配占位。","enabled":true,"pythonService":"python-tool-runtime","pythonEndpoint":"/tools/echo","params":{"type":"object","properties":{"message":{"type":"string"}}}},"mcp_echo_tool":{"name":"mcp_echo_tool","type":"mcp","description":"MCP 工具适配占位。","enabled":true,"mcpToolKey":"echo_mcp_tool","params":{"type":"object","properties":{"message":{"type":"string"}}}}}
-    defaults: >
-      {"enabledTools":["echo_tool","python_echo_tool","mcp_echo_tool"]}
+    tools: >-
+      {
+        "web_fetch": {
+          "name": "web_fetch",
+          "type": "python",
+          "description": "抓取网页正文并提取主要文本内容。",
+          "enabled": true,
+          "pythonService": "http://localhost:18081",
+          "pythonEndpoint": "/api/v1/tools/execute",
+          "params": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string"
+              },
+              "timeoutSeconds": {
+                "type": "number"
+              }
+            },
+            "required": ["url"]
+          }
+        },
+        "directory_list": {
+          "name": "directory_list",
+          "type": "python",
+          "description": "查看工作区目录与文件结构。",
+          "enabled": true,
+          "pythonService": "http://localhost:18081",
+          "pythonEndpoint": "/api/v1/tools/execute",
+          "params": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "maxDepth": {
+                "type": "integer"
+              },
+              "includeHidden": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "file_search": {
+          "name": "file_search",
+          "type": "python",
+          "description": "按关键词搜索工作区文件内容。",
+          "enabled": true,
+          "pythonService": "http://localhost:18081",
+          "pythonEndpoint": "/api/v1/tools/execute",
+          "params": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "limit": {
+                "type": "integer"
+              },
+              "glob": {
+                "type": "string"
+              }
+            },
+            "required": ["query"]
+          }
+        },
+        "file_read": {
+          "name": "file_read",
+          "type": "python",
+          "description": "读取工作区内的本地文本文件内容。",
+          "enabled": true,
+          "pythonService": "http://localhost:18081",
+          "pythonEndpoint": "/api/v1/tools/execute",
+          "params": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": ["path"]
+          }
+        },
+        "file_write": {
+          "name": "file_write",
+          "type": "python",
+          "description": "在工作区内写入本地文本文件。",
+          "enabled": true,
+          "pythonService": "http://localhost:18081",
+          "pythonEndpoint": "/api/v1/tools/execute",
+          "params": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              },
+              "mode": {
+                "type": "string",
+                "enum": ["overwrite", "append"]
+              }
+            },
+            "required": ["path", "content"]
+          }
+        },
+        "json_extract": {
+          "name": "json_extract",
+          "type": "python",
+          "description": "从 JSON 文本中抽取指定字段。",
+          "enabled": true,
+          "pythonService": "http://localhost:18081",
+          "pythonEndpoint": "/api/v1/tools/execute",
+          "params": {
+            "type": "object",
+            "properties": {
+              "content": {
+                "type": "string"
+              },
+              "fields": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": ["content", "fields"]
+          }
+        },
+        "artifact_save": {
+          "name": "artifact_save",
+          "type": "python",
+          "description": "保存结构化产物并返回可追踪引用。",
+          "enabled": true,
+          "pythonService": "http://localhost:18081",
+          "pythonEndpoint": "/api/v1/tools/execute",
+          "params": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              },
+              "artifactType": {
+                "type": "string"
+              }
+            },
+            "required": ["name", "content"]
+          }
+        },
+        "artifact_read": {
+          "name": "artifact_read",
+          "type": "python",
+          "description": "读取已保存产物的内容与元信息。",
+          "enabled": true,
+          "pythonService": "http://localhost:18081",
+          "pythonEndpoint": "/api/v1/tools/execute",
+          "params": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    defaults: >-
+      {
+        "enabledTools": [
+          "web_fetch",
+          "directory_list",
+          "file_search",
+          "file_read",
+          "file_write",
+          "json_extract",
+          "artifact_save",
+          "artifact_read"
+        ]
+      }
+  skill:
+    runtime: >-
+      {
+        "enabled": true,
+        "directories": [
+          "runtime/skills"
+        ],
+        "reactEnabled": true,
+        "workflowEnabled": false,
+        "maxReadChars": 16000,
+        "maxListEntries": 20,
+        "maxSearchMatches": 20,
+        "maxExecutionSteps": 3,
+        "defaultScriptTimeoutSeconds": 30
+      }
   agent:
     react:
       model: default-chat
       max-step: 6
       temperature: 0.2
-      system-prompt-map: >
-        {"default":"你是一个 ReAct Agent。\n当前任务：{{task}}\n用户问题：{{query}}\n当前步骤：{{current_step}}/{{max_step}}\n可用工具：\n{{tool_list}}\n\n已有消息记忆：\n{{memory}}\n\n请根据任务判断是否需要继续执行工具。\n如果用户明确要求“使用工具”或当前任务依赖工具结果，则你必须优先通过原生 tool calling 选择一个或多个合适工具，而不是在文本里输出工具计划 JSON。\n如果任务已经完成，直接输出自然语言结论，不要再调用工具，也不要输出 JSON 包装。\n如果任务未完成，请直接使用 assistant tool calls 返回要调用的工具和参数。"}
-      next-step-prompt-map: >
-        {"default":"你是一个 ReAct Agent，继续后续轮次思考。\n当前任务：{{task}}\n用户问题：{{query}}\n当前步骤：{{current_step}}/{{max_step}}\n上一轮思考：\n{{last_thought}}\n上一轮观察：\n{{last_observation}}\n\n可用工具：\n{{tool_list}}\n\n完整消息记忆：\n{{memory}}\n\n请判断任务是否已经完成。\n如果已经完成，直接输出自然语言结论，不要输出 JSON。\n如果尚未完成，请继续通过原生 tool calling 选择下一轮要调用的工具和参数，不要在文本里输出 toolPlanList 或任何 JSON 计划。"}
+      system-prompt-map: >-
+        {
+          "default": "你是一个 ReAct Agent。\n当前任务：{{task}}\n用户问题：{{query}}\n当前步骤：{{current_step}}/{{max_step}}\n可用工具：\n{{tool_list}}\n\n已有消息记忆：\n{{memory}}\n\n请根据任务判断是否需要继续执行工具。\n如果用户明确要求“使用工具”或当前任务依赖工具结果，则你必须优先通过原生 tool calling 选择一个或多个合适工具，而不是在文本里输出工具计划 JSON。\n如果任务已经完成，直接输出自然语言结论，不要再调用工具，也不要输出 JSON 包装。\n如果任务未完成，请直接使用 assistant tool calls 返回要调用的工具和参数。"
+        }
+      next-step-prompt-map: >-
+        {
+          "default": "你是一个 ReAct Agent，继续后续轮次思考。\n当前任务：{{task}}\n用户问题：{{query}}\n当前步骤：{{current_step}}/{{max_step}}\n上一轮思考：\n{{last_thought}}\n上一轮观察：\n{{last_observation}}\n\n可用工具：\n{{tool_list}}\n\n完整消息记忆：\n{{memory}}\n\n请判断任务是否已经完成。\n如果已经完成，直接输出自然语言结论，不要输出 JSON。\n如果尚未完成，请继续通过原生 tool calling 选择下一轮要调用的工具和参数，不要在文本里输出 toolPlanList 或任何 JSON 计划。"
+        }
     summary:
       model: default-chat
       temperature: 0.2
-      prompt: "请基于以下内容输出最终中文总结：\\n任务：{{task}}\\n用户问题：{{query}}\\nReAct结果：{{react_result}}\\n执行轨迹：{{react_trace}}\\n工具观察：{{tool_observation}}"
+      prompt: |-
+        请基于以下内容输出最终中文总结。
+        任务：{{task}}
+        用户问题：{{query}}
+        ReAct结果：{{react_result}}
+        执行轨迹：{{react_trace}}
+        工具观察：{{tool_observation}}
