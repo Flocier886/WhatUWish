@@ -3,6 +3,8 @@ package com.flocier.domain.agent.runtime.agent;
 import com.flocier.domain.agent.runtime.agent.react.plan.ReactThinkResult;
 import org.springframework.util.StringUtils;
 
+import java.util.UUID;
+
 /**
  * 共享 think/act 模式的轻量骨架。
  * 当前仅负责标准主循环，不承载具体业务能力。
@@ -38,6 +40,15 @@ public abstract class AbstractThinkActAgent extends AbstractAgent {
         }
         if (context.getCompleted() == null) {
             context.setCompleted(Boolean.FALSE);
+        }
+        if (!StringUtils.hasText(context.getRequestId())) {
+            context.setRequestId(UUID.randomUUID().toString());
+        }
+        if (!StringUtils.hasText(context.getTraceId())) {
+            context.setTraceId(context.getRequestId());
+        }
+        if (context.getAttribute("runId") == null) {
+            context.setAttribute("runId", UUID.randomUUID().toString());
         }
     }
 

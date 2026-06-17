@@ -1,0 +1,112 @@
+from abc import ABC, abstractmethod
+from pathlib import Path
+from typing import Any
+
+from app.runtime.context import clip_text, ensure_workspace_path
+from app.runtime.errors import ToolExecutionError
+from app.runtime.models import ToolArtifact, ToolExecuteRequest, ToolExecuteResponse
+
+
+class BasePythonTool(ABC):
+    """所有 Python 工具的公共基类。"""
+
+    name: str
+    description: str
+
+    @abstractmethod
+    def execute(self, request: ToolExecuteRequest) -> ToolExecuteResponse:
+        raise NotImplementedError
+
+    def success(
+        self,
+        output: str,
+        structured: dict[str, Any] | None = None,
+        artifacts: list[ToolArtifact] | None = None,
+        metadata: dict[str, Any] | None = None,
+        output_limit: int | None = None,
+    ) -> ToolExecuteResponse:
+        """构造统一成功响应。"""
+        final_output = clip_text(output, output_limit) if output_limit else clip_text(output)
+        return ToolExecuteResponse(
+            success=True,
+            output=final_output,
+            structured=structured or {},
+            artifacts=artifacts or [],
+            metadata=metadata or {},
+        )
+
+    def failure(self, error_code: str, error_message: str) -> ToolExecuteResponse:
+        """构造统一失败响应。"""
+        return ToolExecuteResponse(
+            success=False,
+            output="",
+            structured={},
+            artifacts=[],
+            errorCode=error_code,
+            errorMessage=error_message,
+            metadata={},
+        )
+
+    def artifact(
+        self,
+        name: str,
+        artifact_type: str,
+        storage_type: str,
+        storage_ref: str,
+        content_summary: str | None = None,
+    ) -> ToolArtifact:
+        """构造统一产物描述。"""
+        return ToolArtifact(
+            name=name,
+            artifactType=artifact_type,
+            storageType=storage_type,
+            storageRef=storage_ref,
+            contentSummary=content_summary,
+        )
+
+    def require_argument(self, arguments: dict[str, Any], key: str) -> str:
+        """读取必填字符串参数。"""
+        value = arguments.get(key)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            raise ToolExecutionError("invalid_argument", f"缺少必要参数: {key}")
+        return str(value)
+
+    def optional_int_argument(
+        self,
+        arguments: dict[str, Any],
+        key: str,
+        default: int,
+        min_value: int | None = None,
+        max_value: int | None = None,
+    ) -> int:
+        """读取可选整型参数并做范围校验。"""
+        raw_value = arguments.get(key, default)
+        try:
+            value = int(raw_value)
+        except (TypeError, ValueError) as exc:
+            raise ToolExecutionError("invalid_argument", f"{key} 必须是整数") from exc
+        if min_value is not None and value < min_value:
+            raise ToolExecutionError("invalid_argument", f"{key} 不能小于 {min_value}")
+        if max_value is not None and value > max_value:
+            raise ToolExecutionError("invalid_argument", f"{key} 不能大于 {max_value}")
+        return value
+
+    def optional_bool_argument(self, arguments: dict[str, Any], key: str, default: bool = False) -> bool:
+        """读取可选布尔参数。"""
+        value = arguments.get(key, default)
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in {"true", "1", "yes", "y"}:
+                return True
+            if normalized in {"false", "0", "no", "n"}:
+                return False
+        raise ToolExecutionError("invalid_argument", f"{key} 必须是布尔值")
+
+    def resolve_workspace_path(self, raw_path: str) -> Path:
+        """解析并校验工作区路径。"""
+        try:
+            return ensure_workspace_path(raw_path)
+        except ValueError as exc:
+            raise ToolExecutionError("path_not_allowed", "目标路径超出允许的工作区范围") from exc

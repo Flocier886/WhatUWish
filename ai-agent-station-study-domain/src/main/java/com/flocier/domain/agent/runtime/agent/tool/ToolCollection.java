@@ -47,6 +47,16 @@ public class ToolCollection {
         return definitions;
     }
 
+    public ToolCollection subset(List<String> toolNames) {
+        if (toolNames == null || toolNames.isEmpty()) {
+            return new ToolCollection(List.of());
+        }
+        List<BaseTool> subset = tools.stream()
+                .filter(tool -> toolNames.contains(tool.name()))
+                .collect(Collectors.toList());
+        return new ToolCollection(subset);
+    }
+
     private Map<String, BaseTool> toolMap() {
         Map<String, BaseTool> map = new ConcurrentHashMap<>();
         for (BaseTool tool : tools) {

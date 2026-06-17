@@ -1,0 +1,45 @@
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class ToolContext(BaseModel):
+    session_id: str | None = Field(default=None, alias="sessionId")
+    run_id: str | None = Field(default=None, alias="runId")
+    request_id: str | None = Field(default=None, alias="requestId")
+    trace_id: str | None = Field(default=None, alias="traceId")
+    tool_call_id: str | None = Field(default=None, alias="toolCallId")
+    step: int | None = None
+    agent_id: str | None = Field(default=None, alias="agentId")
+
+    model_config = {"populate_by_name": True}
+
+
+class ToolExecuteRequest(BaseModel):
+    tool_name: str = Field(alias="toolName")
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    context: ToolContext = Field(default_factory=ToolContext)
+
+    model_config = {"populate_by_name": True}
+
+
+class ToolArtifact(BaseModel):
+    name: str
+    artifact_type: str = Field(alias="artifactType")
+    storage_type: str = Field(alias="storageType")
+    storage_ref: str = Field(alias="storageRef")
+    content_summary: str | None = Field(default=None, alias="contentSummary")
+
+    model_config = {"populate_by_name": True}
+
+
+class ToolExecuteResponse(BaseModel):
+    success: bool
+    output: str = ""
+    structured: dict[str, Any] = Field(default_factory=dict)
+    artifacts: list[ToolArtifact] = Field(default_factory=list)
+    error_code: str | None = Field(default=None, alias="errorCode")
+    error_message: str | None = Field(default=None, alias="errorMessage")
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    model_config = {"populate_by_name": True}

@@ -8,8 +8,14 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.impl.EchoTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.McpToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolAdapter;
+import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolClient;
+import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolResponseEntity;
+import com.flocier.domain.agent.runtime.agent.tool.impl.SkillExecuteTool;
+import com.flocier.domain.agent.runtime.skill.SkillExecutor;
+import com.flocier.domain.agent.runtime.skill.SkillExecutionResult;
 import org.junit.Assert;
 import org.junit.Test;
+import org.mockito.Mockito;
 
 import java.util.List;
 import java.util.Map;
@@ -64,24 +70,89 @@ public class ToolRunnerTest {
 
     @Test
     public void shouldPreserveSourceTypeForPythonAndMcpPlaceholders() {
+        PythonToolClient pythonToolClient = Mockito.mock(PythonToolClient.class);
+        PythonToolResponseEntity pythonResponse = new PythonToolResponseEntity();
+        pythonResponse.setSuccess(true);
+        pythonResponse.setOutput("file content");
+        Mockito.when(pythonToolClient.execute(
+                Mockito.anyString(),
+                Mockito.anyString(),
+                Mockito.anyString(),
+                Mockito.any(ToolInvokeRequest.class),
+                Mockito.any(AgentContext.class)
+        )).thenReturn(pythonResponse);
+
         ToolCollection pythonTools = new ToolCollection(List.of(
-                new PythonToolAdapter("python_echo_tool", "python", Map.of(), "svc", "/echo")
+                new PythonToolAdapter(
+                        "file_read",
+                        "读取工作区文件",
+                        Map.of("type", "object"),
+                        "http://localhost:18081",
+                        "/api/v1/tools/execute",
+                        pythonToolClient
+                )
         ));
         ToolExecutionResult pythonResult = toolRunner.run(
                 pythonTools,
-                ToolInvokeRequest.builder().toolName("python_echo_tool").toolCallId("call-py").build(),
+                ToolInvokeRequest.builder()
+                        .toolName("file_read")
+                        .toolCallId("call-py")
+                        .arguments(Map.of("path", "README.md"))
+                        .build(),
                 AgentContext.builder().build()
         );
         Assert.assertEquals("python", pythonResult.getSourceType());
+        Assert.assertTrue(pythonResult.isSuccess());
 
         ToolCollection mcpTools = new ToolCollection(List.of(
                 new McpToolAdapter("mcp_echo_tool", "mcp", Map.of(), "mcp-key", key -> Map.of("key", key))
         ));
         ToolExecutionResult mcpResult = toolRunner.run(
                 mcpTools,
-                ToolInvokeRequest.builder().toolName("mcp_echo_tool").toolCallId("call-mcp").build(),
+                ToolInvokeRequest.builder()
+                        .toolName("mcp_echo_tool")
+                        .toolCallId("call-mcp")
+                        .build(),
                 AgentContext.builder().build()
         );
         Assert.assertEquals("mcp", mcpResult.getSourceType());
+    }
+
+    @Test
+    public void shouldProjectSkillPayloadIntoExecutionResult() {
+        SkillExecutor skillExecutor = Mockito.mock(SkillExecutor.class);
+        Mockito.when(skillExecutor.execute(
+                Mockito.anyString(),
+                Mockito.anyMap(),
+                Mockito.any(AgentContext.class),
+                Mockito.anyString()
+        )).thenReturn(SkillExecutionResult.builder()
+                .success(true)
+                .status("success")
+                .skillName("workspace-readme-summarizer")
+                .skillExecutionId("skill-exec-1")
+                .finalAnswer("已完成 skill 执行")
+                .skillResultSummary("已完成 skill 执行")
+                .artifactRefs(List.of("artifacts/readme-summary.txt"))
+                .usedTools(List.of("file_read"))
+                .build());
+        SkillExecuteTool skillExecuteTool = new SkillExecuteTool(
+                "skill_execute_tool",
+                "skill",
+                Map.of("type", "object"),
+                skillExecutor
+        );
+        ToolExecutionResult result = toolRunner.run(
+                new ToolCollection(List.of(skillExecuteTool)),
+                ToolInvokeRequest.builder()
+                        .toolName("skill_execute_tool")
+                        .toolCallId("skill-call-1")
+                        .arguments(Map.of("skill_name", "workspace-readme-summarizer"))
+                        .build(),
+                AgentContext.builder().build()
+        );
+        Assert.assertEquals("skill", result.getSourceType());
+        Assert.assertEquals("workspace-readme-summarizer", result.getAttributes().get("skillName"));
+        Assert.assertEquals(1, result.getArtifactRefs().size());
     }
 }

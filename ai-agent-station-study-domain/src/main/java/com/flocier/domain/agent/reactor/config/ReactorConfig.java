@@ -2,6 +2,7 @@ package com.flocier.domain.agent.reactor.config;
 
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.TypeReference;
+import com.flocier.domain.agent.runtime.skill.SkillRuntimeOptions;
 import com.flocier.domain.agent.runtime.llm.config.LlmBehaviorConfig;
 import com.flocier.domain.agent.runtime.llm.config.LlmModelConfig;
 import com.flocier.domain.agent.runtime.llm.config.LlmProviderConfig;
@@ -61,6 +62,22 @@ public class ReactorConfig {
     @Value("${reactor.tool.defaults:{}}")
     public void setToolDefaults(String raw) {
         this.toolDefaults = parseFlatObjectMap(raw);
+    }
+
+    private SkillRuntimeOptions skillRuntimeOptions = SkillRuntimeOptions.builder()
+            .enabled(false)
+            .directories(java.util.List.of("runtime/skills"))
+            .reactEnabled(true)
+            .workflowEnabled(false)
+            .maxReadChars(16000)
+            .maxListEntries(20)
+            .maxSearchMatches(20)
+            .maxExecutionSteps(3)
+            .defaultScriptTimeoutSeconds(30)
+            .build();
+    @Value("${reactor.skill.runtime:{}}")
+    public void setSkillRuntimeOptions(String raw) {
+        this.skillRuntimeOptions = parseSkillRuntimeOptions(raw);
     }
 
     private LlmSettings llmSettings = LlmSettings.builder().build();
@@ -173,6 +190,35 @@ public class ReactorConfig {
                 .build();
     }
 
+    private static SkillRuntimeOptions parseSkillRuntimeOptions(String json) {
+        if (!StringUtils.hasText(json) || "{}".equals(json.trim())) {
+            return SkillRuntimeOptions.builder()
+                    .enabled(false)
+                    .directories(java.util.List.of("runtime/skills"))
+                    .reactEnabled(true)
+                    .workflowEnabled(false)
+                    .maxReadChars(16000)
+                    .maxListEntries(20)
+                    .maxSearchMatches(20)
+                    .maxExecutionSteps(3)
+                    .defaultScriptTimeoutSeconds(30)
+                    .build();
+        }
+        Map<String, Object> root = JSON.parseObject(json, new TypeReference<Map<String, Object>>() {
+        });
+        return SkillRuntimeOptions.builder()
+                .enabled(asBoolean(root.get("enabled"), false))
+                .directories(asStringList(root.get("directories")))
+                .reactEnabled(asBoolean(root.get("reactEnabled"), true))
+                .workflowEnabled(asBoolean(root.get("workflowEnabled"), false))
+                .maxReadChars(defaultInt(asInteger(root.get("maxReadChars")), 16000))
+                .maxListEntries(defaultInt(asInteger(root.get("maxListEntries")), 20))
+                .maxSearchMatches(defaultInt(asInteger(root.get("maxSearchMatches")), 20))
+                .maxExecutionSteps(defaultInt(asInteger(root.get("maxExecutionSteps")), 3))
+                .defaultScriptTimeoutSeconds(defaultInt(asInteger(root.get("defaultScriptTimeoutSeconds")), 30))
+                .build();
+    }
+
     private static Map<String, Object> asMap(Object raw) {
         if (raw instanceof Map<?, ?> rawMap) {
             Map<String, Object> result = new LinkedHashMap<>();
@@ -224,5 +270,20 @@ public class ReactorConfig {
             return bool;
         }
         return Boolean.parseBoolean(String.valueOf(raw));
+    }
+
+    private static java.util.List<String> asStringList(Object raw) {
+        if (raw instanceof java.util.List<?> list) {
+            java.util.List<String> result = new java.util.ArrayList<>();
+            for (Object item : list) {
+                result.add(String.valueOf(item));
+            }
+            return result;
+        }
+        return java.util.List.of();
+    }
+
+    private static int defaultInt(Integer value, int defaultValue) {
+        return value == null ? defaultValue : value;
     }
 }

@@ -55,6 +55,7 @@ public class ReActAgent extends AbstractThinkActAgent {
         if (context.getMaxStep() == null) {
             context.setMaxStep(resolveReactorConfig().getReactMaxSteps());
         }
+        context.setAttribute("reactModel", resolveReactorConfig().getReactModelName());
         if (context.getToolCollection() == null) {
             context.setToolCollection(toolCollectionFactory.create(context));
         }
