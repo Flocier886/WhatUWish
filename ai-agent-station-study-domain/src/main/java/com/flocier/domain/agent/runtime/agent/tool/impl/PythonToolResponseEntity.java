@@ -16,14 +16,29 @@ public class PythonToolResponseEntity {
     private boolean success;
 
     /**
+     * Python 工具执行状态，允许工具自己声明 success / failed / partial_success。
+     */
+    private String status;
+
+    /**
      * 供主链路直接展示或写入日志的文本输出。
      */
     private String output;
 
     /**
+     * Python 工具给主智能体继续推理使用的 observation。
+     */
+    private String llmObservation;
+
+    /**
      * Python 工具返回的结构化数据体。
      */
     private Map<String, Object> structured = new LinkedHashMap<>();
+
+    /**
+     * Python 工具沉淀给 ledger 的结构化事实。
+     */
+    private List<Map<String, Object>> ledgerFacts = new ArrayList<>();
 
     /**
      * Python 工具产物清单，后续可映射到 ledger artifact 账本。

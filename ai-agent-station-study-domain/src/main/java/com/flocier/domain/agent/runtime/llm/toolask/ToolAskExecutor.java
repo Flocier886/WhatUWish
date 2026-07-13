@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 @Slf4j
 @Component
@@ -27,19 +28,19 @@ public class ToolAskExecutor {
     private final LedgerFactService ledgerFactService;
 
     public ToolAskResponse execute(ToolAskRequest request) {
-        validateRequest(request);
+        ToolAskRequest effectiveRequest = enrichLlmCallId(validateAndReturn(request));
 
-        LlmResolvedModel resolvedModel = llmRuntimeDependencies.settingsRegistry().resolve(request.getModel());
+        LlmResolvedModel resolvedModel = llmRuntimeDependencies.settingsRegistry().resolve(effectiveRequest.getModel());
         OpenAiChatModel chatModel = llmRuntimeDependencies.modelResolver().resolve(resolvedModel);
         log.info("execute toolAsk, modelAlias={}, model={}, toolCount={}, step={}/{}",
                 resolvedModel.getAlias(),
                 resolvedModel.getConfig().getModel(),
-                request.getToolDefinitions() == null ? 0 : request.getToolDefinitions().size(),
-                request.getCurrentStep(),
-                request.getMaxStep());
+                effectiveRequest.getToolDefinitions() == null ? 0 : effectiveRequest.getToolDefinitions().size(),
+                effectiveRequest.getCurrentStep(),
+                effectiveRequest.getMaxStep());
         Prompt prompt = new Prompt(
-                llmRuntimeDependencies.messageConverter().toSpringMessages(request.getMessages()),
-                llmRuntimeDependencies.chatOptionsFactory().buildToolCallOptions(resolvedModel, request)
+                llmRuntimeDependencies.messageConverter().toSpringMessages(effectiveRequest.getMessages()),
+                llmRuntimeDependencies.chatOptionsFactory().buildToolCallOptions(resolvedModel, effectiveRequest)
         );
 
         ChatResponse response = chatModel.call(prompt);
@@ -61,14 +62,36 @@ public class ToolAskExecutor {
                         toolCall.getFunction().getArguments());
             }
         }
-        ledgerFactService.recordToolAsk(request, mapped);
+        ledgerFactService.recordToolAsk(effectiveRequest, mapped);
         return mapped;
     }
 
-    private void validateRequest(ToolAskRequest request) {
+    private ToolAskRequest validateAndReturn(ToolAskRequest request) {
         if (request == null) {
             throw new IllegalArgumentException("ToolAskRequest must not be null");
         }
+        return request;
+    }
+
+    /**
+     * toolAsk 属于真正的 LLM 决策调用，必须有独立 llmCallId 才能保证账本步级轨迹完整。
+     */
+    private ToolAskRequest enrichLlmCallId(ToolAskRequest request) {
+        Map<String, Object> attributes = request.getAttributes() == null
+                ? new LinkedHashMap<>()
+                : new LinkedHashMap<>(request.getAttributes());
+        attributes.putIfAbsent("llmCallId", UUID.randomUUID().toString());
+        return ToolAskRequest.builder()
+                .model(request.getModel())
+                .messages(request.getMessages())
+                .temperature(request.getTemperature())
+                .maxTokens(request.getMaxTokens())
+                .toolDescriptionText(request.getToolDescriptionText())
+                .toolDefinitions(request.getToolDefinitions())
+                .currentStep(request.getCurrentStep())
+                .maxStep(request.getMaxStep())
+                .attributes(attributes)
+                .build();
     }
 
     private ToolAskResponse mapResponse(LlmResolvedModel resolvedModel, ChatResponse response) {

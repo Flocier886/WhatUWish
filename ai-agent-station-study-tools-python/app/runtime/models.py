@@ -35,8 +35,11 @@ class ToolArtifact(BaseModel):
 
 class ToolExecuteResponse(BaseModel):
     success: bool
+    status: str = "success"
     output: str = ""
+    llm_observation: str | None = Field(default=None, alias="llmObservation")
     structured: dict[str, Any] = Field(default_factory=dict)
+    ledger_facts: list[dict[str, Any]] = Field(default_factory=list, alias="ledgerFacts")
     artifacts: list[ToolArtifact] = Field(default_factory=list)
     error_code: str | None = Field(default=None, alias="errorCode")
     error_message: str | None = Field(default=None, alias="errorMessage")

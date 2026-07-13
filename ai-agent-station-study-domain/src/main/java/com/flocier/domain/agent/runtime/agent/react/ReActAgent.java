@@ -60,12 +60,6 @@ public class ReActAgent extends AbstractThinkActAgent {
             context.setToolCollection(toolCollectionFactory.create(context));
         }
         context.setAttribute(REACT_TRACE_KEY, new ArrayList<String>());
-        if (StringUtils.hasText(context.getTask()) && context.getMemory().isEmpty()) {
-            context.appendMemory(LlmMessage.builder()
-                    .role(LlmMessageRole.USER)
-                    .content(context.getTask())
-                    .build());
-        }
         emit(context, "status", "react agent started");
     }
 
@@ -86,7 +80,7 @@ public class ReActAgent extends AbstractThinkActAgent {
                 .toolDescriptionText(requiredToolCollection(context).describeTools())
                 .toolDefinitions(requiredToolCollection(context).exportToolDefinitions())
                 .temperature(resolveReactorConfig().getReactTemperature())
-                .messages(buildToolAskMessages(context, prompt))
+                .messages(buildToolAskMessages(prompt))
                 .attributes(buildLedgerAttributes(context, "react_tool_ask"))
                 .build());
 
@@ -150,14 +144,14 @@ public class ReActAgent extends AbstractThinkActAgent {
                 observation.append("\n");
             }
             observation.append(executionResult.getToolName()).append(": ")
-                    .append(executionResult.isSuccess() ? safe(executionResult.getOutputText()) : safe(executionResult.getErrorMessage()));
+                    .append(resolveToolObservation(executionResult));
             trace(context).add("step " + context.getCurrentStep() + " act: " + executionResult.getToolName());
             log.info("react act result, requestId={}, step={}, toolName={}, success={}, output={}",
                     context.getRequestId(),
                     context.getCurrentStep(),
                     executionResult.getToolName(),
                     executionResult.isSuccess(),
-                    shorten(executionResult.isSuccess() ? safe(executionResult.getOutputText()) : safe(executionResult.getErrorMessage())));
+                    shorten(resolveToolObservation(executionResult)));
             emit(context, "tool", executionResult);
         }
 
@@ -194,7 +188,7 @@ public class ReActAgent extends AbstractThinkActAgent {
     }
 
     private String buildThinkPrompt(AgentContext context) {
-        boolean firstRound = context.getCurrentStep() == null || context.getCurrentStep() <= 1;
+        boolean firstRound = isFirstRound(context);
         String template = firstRound
                 ? resolveReactorConfig().resolveReactSystemPrompt()
                 : resolveReactorConfig().resolveReactNextStepPrompt();
@@ -206,17 +200,10 @@ public class ReActAgent extends AbstractThinkActAgent {
         variables.put("current_step", String.valueOf(context.getCurrentStep()));
         variables.put("max_step", String.valueOf(context.getMaxStep()));
         variables.put("tool_list", requiredToolCollection(context).describeTools());
-        variables.put("memory", memoryAsText(context));
-        variables.put("last_thought", safe(context.getLastThought()));
-        variables.put("last_observation", safe(context.getLastObservation()));
-        String prompt = promptTemplateRenderer.render(template, variables);
-        if (!StringUtils.hasText(context.getMemoryPrompt())) {
-            return prompt;
-        }
-        if (template != null && template.contains("{{memory_prompt}}")) {
-            return prompt;
-        }
-        return prompt + "\n\n【账本记忆注入】\n" + context.getMemoryPrompt().trim();
+        variables.put("memory", buildPromptMemoryText(context, firstRound));
+        variables.put("last_thought", firstRound ? "" : safe(context.getLastThought()));
+        variables.put("last_observation", firstRound ? "" : safe(context.getLastObservation()));
+        return promptTemplateRenderer.render(template, variables);
     }
 
     @SuppressWarnings("unchecked")
@@ -224,10 +211,57 @@ public class ReActAgent extends AbstractThinkActAgent {
         return context.getAttribute(REACT_TRACE_KEY);
     }
 
-    private String memoryAsText(AgentContext context) {
-        return context.getMemory().stream()
-                .map(message -> "[" + message.getRole() + "] " + safe(message.getContent()))
+    /**
+     * Prompt 中的工作记忆需要做一层裁剪，避免把同一语义通过 task、last_*、
+     * 以及 raw memory 三个入口重复注入。
+     */
+    private String buildPromptMemoryText(AgentContext context, boolean firstRound) {
+        List<LlmMessage> promptMemory = new ArrayList<>(context.getMemory());
+        if (!firstRound) {
+            trimLatestStepDuplicates(promptMemory, context);
+        }
+        return promptMemory.stream()
+                .filter(message -> shouldKeepInPromptMemory(message, context))
+                .map(message -> "[" + message.getRole() + "] " + safe(message.getContent()).trim())
                 .collect(Collectors.joining("\n"));
+    }
+
+    /**
+     * 后续轮次里，上一轮思考与工具观察会通过 last_* 单独注入，
+     * 这里把尾部对应消息移除，防止重复污染 prompt。
+     */
+    private void trimLatestStepDuplicates(List<LlmMessage> promptMemory, AgentContext context) {
+        while (!promptMemory.isEmpty()) {
+            LlmMessage lastMessage = promptMemory.get(promptMemory.size() - 1);
+            if (lastMessage == null || lastMessage.getRole() != LlmMessageRole.TOOL) {
+                break;
+            }
+            promptMemory.remove(promptMemory.size() - 1);
+        }
+        if (promptMemory.isEmpty()) {
+            return;
+        }
+        LlmMessage lastMessage = promptMemory.get(promptMemory.size() - 1);
+        if (lastMessage != null
+                && lastMessage.getRole() == LlmMessageRole.ASSISTANT
+                && sameText(lastMessage.getContent(), context.getLastThought())) {
+            promptMemory.remove(promptMemory.size() - 1);
+        }
+    }
+
+    /**
+     * task/query 已经在任务区显式注入，等价的 USER memory 就不再重复展开。
+     */
+    private boolean shouldKeepInPromptMemory(LlmMessage message, AgentContext context) {
+        if (message == null || !StringUtils.hasText(message.getContent())) {
+            return false;
+        }
+        if (message.getRole() == LlmMessageRole.USER
+                && (sameText(message.getContent(), context.getTask())
+                || sameText(message.getContent(), context.getQuery()))) {
+            return false;
+        }
+        return true;
     }
 
     private String safe(Object value) {
@@ -285,20 +319,32 @@ public class ReActAgent extends AbstractThinkActAgent {
                 .build();
     }
 
-    private List<LlmMessage> buildToolAskMessages(AgentContext context, String prompt) {
-        List<LlmMessage> messages = new ArrayList<>(context.getMemory());
-        messages.add(LlmMessage.builder()
+    /**
+     * ReAct 当前采用“单一 prompt 注入入口”，避免再把 raw memory 以消息数组重复传给模型。
+     */
+    private List<LlmMessage> buildToolAskMessages(String prompt) {
+        return List.of(LlmMessage.builder()
                 .role(LlmMessageRole.SYSTEM)
                 .content(prompt)
                 .build());
-        return messages;
     }
 
     private String buildToolResponseContent(ToolExecutionResult executionResult) {
-        if (executionResult.isSuccess()) {
-            return safe(executionResult.getOutputText());
+        return resolveToolObservation(executionResult);
+    }
+
+    /**
+     * TOOL message 与 lastObservation 优先消费工具自带 llmObservation，
+     * 只有旧协议或兼容路径下才回退到通用文本结果。
+     */
+    private String resolveToolObservation(ToolExecutionResult executionResult) {
+        if (executionResult == null) {
+            return "";
         }
-        return safe(executionResult.getErrorMessage());
+        if (StringUtils.hasText(executionResult.getLlmObservation())) {
+            return executionResult.getLlmObservation();
+        }
+        return safe(executionResult.getPreferredObservationText());
     }
 
     private Map<String, Object> buildLedgerAttributes(AgentContext context, String scene) {
@@ -330,4 +376,17 @@ public class ReActAgent extends AbstractThinkActAgent {
             target.put(key, value);
         }
     }
+
+    private boolean isFirstRound(AgentContext context) {
+        return context.getCurrentStep() == null || context.getCurrentStep() <= 1;
+    }
+
+    private boolean sameText(String left, String right) {
+        return normalizeText(left).equals(normalizeText(right));
+    }
+
+    private String normalizeText(String value) {
+        return value == null ? "" : value.trim().replace("\r", "");
+    }
+
 }

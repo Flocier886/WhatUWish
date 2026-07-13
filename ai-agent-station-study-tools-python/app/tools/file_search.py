@@ -23,25 +23,61 @@ class FileSearchTool(BasePythonTool):
             glob = str(request.arguments.get("glob", "")).strip()
 
             if not target.exists():
-                return self.failure("path_not_found", "目标路径不存在")
+                return self.failure(
+                    "path_not_found",
+                    "目标路径不存在",
+                    llm_observation="内容搜索失败：目标路径不存在，请检查搜索范围。",
+                    ledger_facts=[{"factType": "file_search_failed", "failureType": "not_found"}],
+                )
 
             matches = self._search_with_rg(query, target, limit, glob) if shutil.which("rg") else self._search_with_python(query, target, limit)
             output_lines = [
                 f"- {item['relativePath']}:{item['line']} {clip_text(item['snippet'], 120)}"
                 for item in matches
             ]
-
+            if matches:
+                return self.success(
+                    output="\n".join(output_lines),
+                    llm_observation=f"已找到 {len(matches)} 条与“{query}”相关的内容，可继续读取相关文件或直接整理答案。",
+                    structured={
+                        "query": query,
+                        "path": str(target),
+                        "matches": matches,
+                    },
+                    ledger_facts=[
+                        {
+                            "factType": "file_search",
+                            "query": query,
+                            "path": str(target),
+                            "matchCount": len(matches),
+                        }
+                    ],
+                    metadata={
+                        "matchCount": len(matches),
+                        "engine": "rg" if shutil.which("rg") else "python",
+                    },
+                )
             return self.success(
-                output="\n".join(output_lines) if output_lines else f"未找到与 `{query}` 相关的内容",
+                output=f"未找到与 `{query}` 相关的内容",
+                llm_observation=f"搜索已执行完成，但没有找到与“{query}”相关的内容。建议调整关键词、扩大路径范围，或先用 directory_list 看目录结构。",
                 structured={
                     "query": query,
                     "path": str(target),
-                    "matches": matches,
+                    "matches": [],
                 },
+                ledger_facts=[
+                    {
+                        "factType": "file_search_empty",
+                        "query": query,
+                        "path": str(target),
+                        "matchCount": 0,
+                    }
+                ],
                 metadata={
-                    "matchCount": len(matches),
+                    "matchCount": 0,
                     "engine": "rg" if shutil.which("rg") else "python",
                 },
+                status="partial_success",
             )
         except ToolExecutionError as exc:
             return self.failure(exc.error_code, exc.error_message)

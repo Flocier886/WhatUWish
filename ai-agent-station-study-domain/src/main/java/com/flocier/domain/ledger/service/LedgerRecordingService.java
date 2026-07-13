@@ -123,14 +123,13 @@ public class LedgerRecordingService {
         String traceId = firstNonBlank(stringAttr(attributes, "traceId"), requestId, sessionId, UUID.randomUUID().toString());
         String runId = resolveRunId(stringAttr(attributes, "runId"), requestId, sessionId, traceId);
         String scene = stringAttr(attributes, "scene");
+        String llmCallId = firstNonBlank(
+                stringAttr(attributes, "llmCallId"),
+                stringAttr(attributes, "callId"),
+                stringAttr(attributes, "responseId")
+        );
         ensureRunExists(runId, sessionId, requestId, traceId, stringAttr(attributes, "agentId"), "llm");
-        String idempotencyKey = String.join(":",
-                "llm",
-                defaultString(traceId),
-                defaultString(requestId),
-                defaultString(request == null ? null : request.getModel()),
-                defaultString(scene),
-                String.valueOf(intAttr(attributes, "step")));
+        String idempotencyKey = buildLlmIdempotencyKey(request, attributes, traceId, requestId, scene, llmCallId);
         if (llmInvocationLedgerRepository.findByIdempotencyKey(idempotencyKey).isPresent()) {
             log.info("ledger llm record skipped, runId={}, requestId={}, traceId={}, scene={}, reason=idempotent",
                     runId, requestId, traceId, scene);
@@ -170,7 +169,7 @@ public class LedgerRecordingService {
                 .idempotencyKey(idempotencyKey)
                 .createdAt(now)
                 .updatedAt(now)
-                .ext(new LinkedHashMap<>(attributes))
+                .ext(buildLlmExt(attributes, llmCallId))
                 .build());
 
         recordArtifact(ArtifactLedgerEntity.builder()
@@ -180,17 +179,17 @@ public class LedgerRecordingService {
                 .requestId(requestId)
                 .traceId(traceId)
                 .sourceType("llm")
-                .sourceId(requestId)
+                .sourceId(firstNonBlank(llmCallId, requestId))
                 .artifactType("llm_response")
                 .artifactName(defaultString(scene) + "_response")
                 .storageType("inline_summary")
                 .storageRef(response == null ? null : response.getModel())
                 .contentSummary(shorten(response == null ? null : response.getText()))
                 .mimeType("text/plain")
-                .idempotencyKey(String.join(":", "artifact", "llm", defaultString(traceId), defaultString(requestId), defaultString(scene)))
+                .idempotencyKey(buildLlmArtifactIdempotencyKey(traceId, requestId, scene, llmCallId, intAttr(attributes, "step")))
                 .createdAt(now)
                 .updatedAt(now)
-                .ext(new LinkedHashMap<>(attributes))
+                .ext(buildLlmExt(attributes, llmCallId))
                 .build());
     }
 
@@ -239,13 +238,16 @@ public class LedgerRecordingService {
                 .toolName(result == null ? null : result.getToolName())
                 .toolType(result == null ? null : result.getSourceType())
                 .requestSummary(shortenJson(request == null ? null : request.getArguments()))
-                .responseSummary(result == null ? null : shorten(result.isSuccess() ? result.getOutputText() : result.getErrorMessage()))
+                .responseSummary(result == null ? null : shorten(result.getPreferredObservationText()))
                 .latencyMs(result == null ? null : result.getDurationMs())
                 .status(result == null ? null : result.getStatus())
                 .startedAt(result == null ? now : defaultInstant(result.getStartedAt(), now))
                 .finishedAt(result == null ? now : defaultInstant(result.getFinishedAt(), now))
                 .errorCode(result == null ? null : result.getErrorCode())
                 .errorMessage(result == null ? null : result.getErrorMessage())
+                .artifactRef(result == null || result.getArtifactRefs() == null || result.getArtifactRefs().isEmpty()
+                        ? null
+                        : result.getArtifactRefs().get(0))
                 .idempotencyKey(idempotencyKey)
                 .createdAt(now)
                 .updatedAt(now)
@@ -264,7 +266,7 @@ public class LedgerRecordingService {
                 .artifactName(result == null ? null : result.getToolName())
                 .storageType("inline_summary")
                 .storageRef(result == null ? null : result.getToolName())
-                .contentSummary(shorten(result == null ? null : (result.isSuccess() ? result.getOutputText() : result.getErrorMessage())))
+                .contentSummary(shorten(result == null ? null : result.getPreferredObservationText()))
                 .mimeType("text/plain")
                 .idempotencyKey(String.join(":", "artifact", "tool", defaultString(traceId), defaultString(toolCallId)))
                 .createdAt(now)
@@ -322,12 +324,23 @@ public class LedgerRecordingService {
         ext.put("metadata", request == null ? Map.of() : request.getMetadata());
         ext.put("attributes", result == null ? Map.of() : result.getAttributes());
         ext.put("contextAttributes", copyAttributes(context));
+        putIfPresent(ext, "toolResult", result == null ? null : result.getOutputText());
+        putIfPresent(ext, "llmObservation", result == null ? null : result.getLlmObservation());
+        putIfPresent(ext, "structuredOutput", result == null ? null : result.getStructuredOutput());
+        putIfPresent(ext, "ledgerFacts", result == null ? null : result.getLedgerFacts());
+        putIfPresent(ext, "artifactRefs", result == null ? null : result.getArtifactRefs());
         if (result != null && result.getAttributes() != null) {
             putIfPresent(ext, "skillName", result.getAttributes().get("skillName"));
             putIfPresent(ext, "skillExecutionId", result.getAttributes().get("skillExecutionId"));
             putIfPresent(ext, "skillResultSummary", result.getAttributes().get("skillResultSummary"));
             putIfPresent(ext, "usedTools", result.getAttributes().get("usedTools"));
         }
+        return ext;
+    }
+
+    private Map<String, Object> buildLlmExt(Map<String, Object> attributes, String llmCallId) {
+        Map<String, Object> ext = new LinkedHashMap<>(attributes == null ? Map.of() : attributes);
+        putIfPresent(ext, "llmCallId", llmCallId);
         return ext;
     }
 
@@ -388,6 +401,42 @@ public class LedgerRecordingService {
             return normalized;
         }
         return normalized.substring(0, 300) + "...";
+    }
+
+    private String buildLlmIdempotencyKey(LlmRequest request,
+                                          Map<String, Object> attributes,
+                                          String traceId,
+                                          String requestId,
+                                          String scene,
+                                          String llmCallId) {
+        if (StringUtils.isNotBlank(llmCallId)) {
+            return String.join(":", "llm", defaultString(traceId), defaultString(llmCallId));
+        }
+        return String.join(":",
+                "llm",
+                defaultString(traceId),
+                defaultString(requestId),
+                defaultString(request == null ? null : request.getModel()),
+                defaultString(scene),
+                String.valueOf(intAttr(attributes, "step")),
+                shorten(buildMessageSummary(request)));
+    }
+
+    private String buildLlmArtifactIdempotencyKey(String traceId,
+                                                  String requestId,
+                                                  String scene,
+                                                  String llmCallId,
+                                                  Integer step) {
+        if (StringUtils.isNotBlank(llmCallId)) {
+            return String.join(":", "artifact", "llm", defaultString(traceId), defaultString(llmCallId));
+        }
+        return String.join(":",
+                "artifact",
+                "llm",
+                defaultString(traceId),
+                defaultString(requestId),
+                defaultString(scene),
+                String.valueOf(step));
     }
 
     private String stringAttr(Map<String, Object> attributes, String key) {

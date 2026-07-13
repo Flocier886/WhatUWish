@@ -118,7 +118,9 @@ public class SkillExecutor {
                     artifactRefs.addAll(toolResult.getArtifactRefs());
                     executionContext.getGeneratedArtifacts().addAll(toolResult.getArtifactRefs());
                 }
-                String toolText = toolResult.isSuccess() ? safe(toolResult.getOutputText()) : safe(toolResult.getErrorMessage());
+                String toolText = StringUtils.hasText(toolResult.getLlmObservation())
+                        ? toolResult.getLlmObservation()
+                        : toolResult.getPreferredObservationText();
                 if (!observation.isEmpty()) {
                     observation.append("\n");
                 }
@@ -141,8 +143,10 @@ public class SkillExecutor {
                 .errorCode("skill_max_steps_reached")
                 .errorMessage("Skill reached max execution steps without completion")
                 .finalAnswer(finalAnswer)
+                .llmObservation(finalAnswer)
                 .summary(buildSummary(definition, usedTools, finalAnswer))
                 .structuredOutput(buildStructuredOutput(definition, executionContext, usedTools, artifactRefs, finalAnswer))
+                .ledgerFacts(buildLedgerFacts(definition, executionContext, usedTools, artifactRefs, finalAnswer, false))
                 .artifactRefs(artifactRefs)
                 .usedTools(usedTools)
                 .skillExecutionId(executionContext.getSkillExecutionId())
@@ -160,14 +164,37 @@ public class SkillExecutor {
                 .success(true)
                 .status("success")
                 .finalAnswer(finalAnswer)
+                .llmObservation(finalAnswer)
                 .summary(buildSummary(definition, usedTools, finalAnswer))
                 .structuredOutput(buildStructuredOutput(definition, executionContext, usedTools, artifactRefs, finalAnswer))
+                .ledgerFacts(buildLedgerFacts(definition, executionContext, usedTools, artifactRefs, finalAnswer, true))
                 .artifactRefs(artifactRefs)
                 .usedTools(usedTools)
                 .skillExecutionId(executionContext.getSkillExecutionId())
                 .skillName(definition.getName())
                 .skillResultSummary(finalAnswer)
                 .build();
+    }
+
+    /**
+     * Skill 会把自己这一层的稳定事实显式返回给 ledger，
+     * 这样主空间后续做记忆提取时不必再从自然语言里反推。
+     */
+    private List<Map<String, Object>> buildLedgerFacts(SkillDefinition definition,
+                                                       SkillExecutionContext executionContext,
+                                                       List<String> usedTools,
+                                                       List<String> artifactRefs,
+                                                       String finalAnswer,
+                                                       boolean success) {
+        Map<String, Object> fact = new LinkedHashMap<>();
+        fact.put("factType", "skill_execution");
+        fact.put("skillName", definition.getName());
+        fact.put("skillExecutionId", executionContext.getSkillExecutionId());
+        fact.put("status", success ? "success" : "failed");
+        fact.put("usedTools", new ArrayList<>(usedTools));
+        fact.put("artifactRefs", new ArrayList<>(artifactRefs));
+        fact.put("finalAnswer", finalAnswer);
+        return List.of(fact);
     }
 
     private Map<String, Object> buildStructuredOutput(SkillDefinition definition,

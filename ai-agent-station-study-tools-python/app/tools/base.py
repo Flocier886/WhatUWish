@@ -24,23 +24,40 @@ class BasePythonTool(ABC):
         artifacts: list[ToolArtifact] | None = None,
         metadata: dict[str, Any] | None = None,
         output_limit: int | None = None,
+        *,
+        llm_observation: str | None = None,
+        ledger_facts: list[dict[str, Any]] | None = None,
+        status: str = "success",
     ) -> ToolExecuteResponse:
-        """构造统一成功响应。"""
+        """构造统一成功响应，但 observation 与 ledger facts 由具体工具显式提供。"""
         final_output = clip_text(output, output_limit) if output_limit else clip_text(output)
         return ToolExecuteResponse(
             success=True,
+            status=status,
             output=final_output,
+            llmObservation=llm_observation or final_output,
             structured=structured or {},
+            ledgerFacts=ledger_facts or [],
             artifacts=artifacts or [],
             metadata=metadata or {},
         )
 
-    def failure(self, error_code: str, error_message: str) -> ToolExecuteResponse:
-        """构造统一失败响应。"""
+    def failure(
+        self,
+        error_code: str,
+        error_message: str,
+        *,
+        llm_observation: str | None = None,
+        ledger_facts: list[dict[str, Any]] | None = None,
+    ) -> ToolExecuteResponse:
+        """构造统一失败响应，但失败 observation 仍由具体工具决定。"""
         return ToolExecuteResponse(
             success=False,
-            output="",
+            status="failed",
+            output=error_message,
+            llmObservation=llm_observation or error_message,
             structured={},
+            ledgerFacts=ledger_facts or [],
             artifacts=[],
             errorCode=error_code,
             errorMessage=error_message,
