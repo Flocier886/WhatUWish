@@ -3,6 +3,7 @@ package com.flocier.domain.agent.runtime.agent.tool.impl;
 import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
+import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import lombok.RequiredArgsConstructor;
 
 @RequiredArgsConstructor
@@ -29,6 +30,7 @@ public class EchoTool implements BaseTool {
 
     @Override
     public Object execute(Object input, AgentContext context) {
-        return JSON.toJSONString(input);
+        String result = JSON.toJSONString(input);
+        return ToolResultPayload.success(result, result, input);
     }
 }

@@ -3,6 +3,7 @@ package com.flocier.domain.agent.runtime.agent.tool.impl;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
 import com.flocier.domain.agent.runtime.agent.tool.McpToolAccessor;
+import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import lombok.RequiredArgsConstructor;
 
 import java.util.LinkedHashMap;
@@ -40,6 +41,13 @@ public class McpToolAdapter implements BaseTool {
         result.put("toolInfo", mcpToolAccessor.getToolInfo(mcpToolKey));
         result.put("input", input);
         result.put("status", "placeholder");
-        return result;
+        return ToolResultPayload.builder()
+                .success(true)
+                .status("success")
+                .toolResult("MCP 工具 " + name + " 已返回占位结果。")
+                .llmObservation("MCP 工具 " + name + " 已返回占位结果，可根据 toolResult 查看详情。")
+                .structuredOutput(result)
+                .rawPayload(result)
+                .build();
     }
 }

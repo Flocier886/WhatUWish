@@ -19,7 +19,12 @@ class DirectoryListTool(BasePythonTool):
             target = self.resolve_workspace_path(raw_path)
 
             if not target.exists():
-                return self.failure("path_not_found", "目标路径不存在")
+                return self.failure(
+                    "path_not_found",
+                    "目标路径不存在",
+                    llm_observation="目录查看失败：目标路径不存在，请检查路径或先从工作区根目录重新探索。",
+                    ledger_facts=[{"factType": "directory_list_failed", "failureType": "not_found"}],
+                )
             if not target.is_dir():
                 raise ToolExecutionError("invalid_argument", "path 必须指向目录")
 
@@ -37,10 +42,19 @@ class DirectoryListTool(BasePythonTool):
 
             return self.success(
                 output="\n".join(lines),
+                llm_observation=f"已列出目录 {target.name} 的结构，可据此决定下一步读取或搜索哪些文件。",
                 structured={
                     "path": str(target),
                     "entries": entries,
                 },
+                ledger_facts=[
+                    {
+                        "factType": "directory_list",
+                        "path": str(target),
+                        "entryCount": len(entries),
+                        "maxDepth": max_depth,
+                    }
+                ],
                 metadata={
                     "entryCount": len(entries),
                     "maxDepth": max_depth,

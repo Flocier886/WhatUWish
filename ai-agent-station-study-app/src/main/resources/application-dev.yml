@@ -45,8 +45,8 @@ spring:
         initialize-schema: true
         table-name: vector_store_test
     openai:
-      base-url: https://api.gpt.ge/
-      api-key: sk-19ugVgSbajP8KYrG90F82d0401D741EeA9EcBe6a343e703d
+      base-url: http://10.0.0.118:43000
+      api-key: sk-NIBm0EFGDj4JkyHNwz1S79UhSlPwXMblF0R1UjJqOfpPrLZP
     agent:
       auto-config:
         enabled: false
@@ -61,6 +61,11 @@ spring:
       sync_rag_es: ai.agent.sync.rag.es
 
 reactor:
+  embedding:
+    # 默认与聊天模型共用同一套 OpenAI 兼容来源；若 embedding 需要走独立服务，直接改这里即可。
+    base-url: https://api.gpt.ge/
+    api-key: sk-19ugVgSbajP8KYrG90F82d0401D741EeA9EcBe6a343e703d
+    vector-table-name: ${spring.ai.vectorstore.pgvector.table-name}
   llm:
     settings: >-
       {
@@ -82,7 +87,7 @@ reactor:
         "models": {
           "default-chat": {
             "provider": "default-openai",
-            "model": "gpt-4o-mini",
+            "model": "gpt-5.5",
             "temperature": 0.7,
             "maxTokens": 2048
           }
@@ -371,6 +376,7 @@ rerank:
   max-candidates: 48
 
 bm25:
+
   es:
     base-url: http://192.168.100.128:9200
     index: rag_knowledge_v1

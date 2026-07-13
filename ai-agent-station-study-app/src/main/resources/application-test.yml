@@ -27,6 +27,11 @@ spring:
       api-key: test-key
 
 reactor:
+  embedding:
+    # 默认与聊天模型共用同一套 OpenAI 兼容来源；测试时如果要单独切 embedding，只改这组三个值。
+    base-url: ${spring.ai.openai.base-url}
+    api-key: ${spring.ai.openai.api-key}
+    vector-table-name: vector_store_test
   llm:
     settings: >-
       {

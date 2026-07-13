@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 @Data
 @Builder
@@ -36,9 +37,31 @@ public class ToolExecutionResult {
     @Builder.Default
     private Map<String, Object> metadata = new LinkedHashMap<>();
 
+    /**
+     * 工具完整结果文本，保留给日志与兼容层展示。
+     */
     private String outputText;
 
+    /**
+     * 工具原始或结构化输出对象。
+     */
     private Object outputData;
+
+    /**
+     * 工具面向 LLM 的 observation。
+     */
+    private String llmObservation;
+
+    /**
+     * 工具结构化输出，供回放、调试和后续系统逻辑复用。
+     */
+    private Object structuredOutput;
+
+    /**
+     * 工具沉淀给 ledger 的结构化事实。
+     */
+    @Builder.Default
+    private List<Map<String, Object>> ledgerFacts = List.of();
 
     private Object rawPayload;
 
@@ -53,4 +76,35 @@ public class ToolExecutionResult {
 
     @Builder.Default
     private Map<String, Object> attributes = new LinkedHashMap<>();
+
+    public String getObservationSummary() {
+        return llmObservation;
+    }
+
+    public String getPreferredObservationText() {
+        if (llmObservation != null && !llmObservation.isBlank()) {
+            return llmObservation;
+        }
+        if (outputText != null && !outputText.isBlank()) {
+            return outputText;
+        }
+        if (errorMessage != null && !errorMessage.isBlank()) {
+            return errorMessage;
+        }
+        return "";
+    }
+
+    public void putAttribute(String key, Object value) {
+        if (attributes == null || key == null || value == null) {
+            return;
+        }
+        attributes.put(key, value);
+    }
+
+    public boolean attributeEquals(String key, Object value) {
+        if (attributes == null || key == null) {
+            return false;
+        }
+        return Objects.equals(attributes.get(key), value);
+    }
 }

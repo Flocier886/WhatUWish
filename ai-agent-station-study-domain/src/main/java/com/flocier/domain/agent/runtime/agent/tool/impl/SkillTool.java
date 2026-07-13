@@ -2,6 +2,7 @@ package com.flocier.domain.agent.runtime.agent.tool.impl;
 
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
+import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.skill.SkillDefinition;
 import com.flocier.domain.agent.runtime.skill.SkillRegistry;
@@ -47,10 +48,26 @@ public class SkillTool implements BaseTool {
                 : Map.of();
         String skillName = arguments == null ? null : stringValue(arguments.get("skill_name"));
         if (!StringUtils.hasText(skillName)) {
-            return buildListPayload();
+            Map<String, Object> result = buildListPayload();
+            return ToolResultPayload.builder()
+                    .success(true)
+                    .status("success")
+                    .toolResult("已返回当前可用 skill 列表。")
+                    .llmObservation("已获取可用 skill 列表，可继续选择合适的 skill。")
+                    .structuredOutput(result)
+                    .rawPayload(result)
+                    .build();
         }
         SkillDefinition skill = skillRegistry.getRequiredSkill(skillName);
-        return buildDetailPayload(skill, asBoolean(arguments.get("include_content"), false));
+        Map<String, Object> result = buildDetailPayload(skill, asBoolean(arguments.get("include_content"), false));
+        return ToolResultPayload.builder()
+                .success(true)
+                .status("success")
+                .toolResult("已读取 skill " + skill.getName() + " 的定义信息。")
+                .llmObservation("已获取 skill " + skill.getName() + " 的定义，可据此决定是否执行该 skill。")
+                .structuredOutput(result)
+                .rawPayload(result)
+                .build();
     }
 
     private Map<String, Object> buildListPayload() {

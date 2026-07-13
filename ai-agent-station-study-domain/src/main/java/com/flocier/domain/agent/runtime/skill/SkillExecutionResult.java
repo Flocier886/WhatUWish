@@ -12,7 +12,7 @@ import java.util.Map;
 
 /**
  * Skill 执行结果。
- * 每次 skill 执行都必须有结果，但只有部分 skill 会产生产物引用。
+ * Skill 本质上也是一种特殊工具，因此同样需要显式返回 observation、结构化输出和 ledger 事实。
  */
 @Data
 @Builder
@@ -20,31 +20,77 @@ import java.util.Map;
 @AllArgsConstructor
 public class SkillExecutionResult {
 
-    /** 执行是否成功。 */
+    /**
+     * 执行是否成功。
+     */
     private boolean success;
-    /** 最终回答。 */
+
+    /**
+     * Skill 最终回答。
+     */
     private String finalAnswer;
-    /** 执行摘要。 */
+
+    /**
+     * 供主链路继续推理的 observation。
+     */
+    private String llmObservation;
+
+    /**
+     * Skill 执行摘要。
+     */
     private String summary;
-    /** 结构化输出。 */
+
+    /**
+     * Skill 结构化输出。
+     */
     @Builder.Default
     private Map<String, Object> structuredOutput = new LinkedHashMap<>();
-    /** 产物引用列表。 */
+
+    /**
+     * 供 ledger 落库的结构化事实。
+     */
+    @Builder.Default
+    private List<Map<String, Object>> ledgerFacts = new ArrayList<>();
+
+    /**
+     * Skill 产生的产物引用。
+     */
     @Builder.Default
     private List<String> artifactRefs = new ArrayList<>();
-    /** 使用过的工具列表。 */
+
+    /**
+     * Skill 内部使用过的工具列表。
+     */
     @Builder.Default
     private List<String> usedTools = new ArrayList<>();
-    /** 状态。 */
+
+    /**
+     * 执行状态。
+     */
     private String status;
-    /** 错误码。 */
+
+    /**
+     * 错误码。
+     */
     private String errorCode;
-    /** 错误信息。 */
+
+    /**
+     * 错误信息。
+     */
     private String errorMessage;
-    /** 本次 skill execution 标识。 */
+
+    /**
+     * 本次 skill execution 标识。
+     */
     private String skillExecutionId;
-    /** skill 名称。 */
+
+    /**
+     * skill 名称。
+     */
     private String skillName;
-    /** 账本摘要预留字段。 */
+
+    /**
+     * 兼容旧账本摘要字段。
+     */
     private String skillResultSummary;
 }

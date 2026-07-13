@@ -22,6 +22,33 @@ import java.util.Map;
 @Configuration
 public class ReactorConfig {
 
+    private static final String DEFAULT_REACT_SYSTEM_PROMPT =
+            "你是一个 ReAct Agent。\n"
+                    + "当前任务：{{task}}\n"
+                    + "用户原话：{{query}}\n"
+                    + "当前步骤：{{current_step}}/{{max_step}}\n\n"
+                    + "会话级记忆：\n{{memory_prompt}}\n\n"
+                    + "可用工具：\n{{tool_list}}\n\n"
+                    + "当前运行内工作记忆：\n{{memory}}\n\n"
+                    + "请先判断是否需要继续调用工具。\n"
+                    + "如果用户明确要求使用工具，或当前任务依赖工具结果，请优先通过原生 tool calling 选择一个或多个合适工具，不要在文本中输出工具计划 JSON。\n"
+                    + "如果任务已经完成，直接输出自然语言结论，不要继续调用工具，也不要输出 JSON 包装。\n"
+                    + "如果任务尚未完成，请直接通过 assistant tool calls 返回要调用的工具和参数。";
+
+    private static final String DEFAULT_REACT_NEXT_STEP_PROMPT =
+            "你是一个 ReAct Agent，继续后续轮次思考。\n"
+                    + "当前任务：{{task}}\n"
+                    + "用户原话：{{query}}\n"
+                    + "当前步骤：{{current_step}}/{{max_step}}\n\n"
+                    + "上一轮关键思考：\n{{last_thought}}\n\n"
+                    + "上一轮关键观察：\n{{last_observation}}\n\n"
+                    + "会话级记忆：\n{{memory_prompt}}\n\n"
+                    + "可用工具：\n{{tool_list}}\n\n"
+                    + "当前运行内工作记忆：\n{{memory}}\n\n"
+                    + "请判断任务是否已经完成。\n"
+                    + "如果已经完成，直接输出自然语言结论，不要输出 JSON。\n"
+                    + "如果尚未完成，请继续通过原生 tool calling 选择下一轮要调用的工具和参数，不要在文本中输出 toolPlanList 或任何 JSON 计划。";
+
     private Map<String, String> reactSystemPromptMap = new HashMap<>();
     @Value("${reactor.agent.react.system-prompt-map:{}}")
     public void setReactSystemPromptMap(String raw) {
@@ -87,11 +114,11 @@ public class ReactorConfig {
     }
 
     public String resolveReactSystemPrompt() {
-        return reactSystemPromptMap.getOrDefault("default", "");
+        return normalizeReactPrompt(reactSystemPromptMap.get("default"), DEFAULT_REACT_SYSTEM_PROMPT);
     }
 
     public String resolveReactNextStepPrompt() {
-        return reactNextStepPromptMap.getOrDefault("default", "");
+        return normalizeReactPrompt(reactNextStepPromptMap.get("default"), DEFAULT_REACT_NEXT_STEP_PROMPT);
     }
 
     public String resolveSummaryPrompt() {
@@ -285,5 +312,19 @@ public class ReactorConfig {
 
     private static int defaultInt(Integer value, int defaultValue) {
         return value == null ? defaultValue : value;
+    }
+
+    /**
+     * 历史配置里存在一版未显式暴露 memory_prompt 的旧模板。
+     * 这里统一收口到新的规范模板，避免运行期再走隐式拼接。
+     */
+    private static String normalizeReactPrompt(String configuredPrompt, String defaultPrompt) {
+        if (!StringUtils.hasText(configuredPrompt)) {
+            return defaultPrompt;
+        }
+        if (!configuredPrompt.contains("{{memory_prompt}}")) {
+            return defaultPrompt;
+        }
+        return configuredPrompt;
     }
 }

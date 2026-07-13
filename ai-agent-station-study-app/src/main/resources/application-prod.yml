@@ -58,6 +58,13 @@ spring:
     topic:
       sync_rag_es: ai.agent.sync.rag.es
 
+reactor:
+  embedding:
+    # 生产环境默认与聊天模型共用同一套来源；若 embedding 迁移到独立供应商，直接改这里即可。
+    base-url: ${spring.ai.openai.base-url}
+    api-key: ${spring.ai.openai.api-key}
+    vector-table-name: vector_store_test
+
 redis:
   sdk:
     config:

@@ -4,6 +4,7 @@ import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
+import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import lombok.RequiredArgsConstructor;
 import org.springframework.util.StringUtils;
 
@@ -13,8 +14,7 @@ import java.util.Map;
 
 /**
  * Python 工具适配器。
- * 负责把 Java 侧 ToolInvokeRequest 转发到 Python FastAPI，
- * 并把完整包装结果与给 LLM 的 observation 分开返回。
+ * 负责把 Java 侧 ToolInvokeRequest 转发到 Python FastAPI，并直接映射工具自带结果协议。
  */
 @RequiredArgsConstructor
 public class PythonToolAdapter implements BaseTool {
@@ -46,13 +46,15 @@ public class PythonToolAdapter implements BaseTool {
         if (!(input instanceof ToolInvokeRequest request)) {
             return failed(
                     "invalid_python_tool_input",
-                    "PythonToolAdapter only accepts ToolInvokeRequest input"
+                    "PythonToolAdapter only accepts ToolInvokeRequest input",
+                    "Python 工具调用入参无效，无法继续执行。"
             );
         }
         if (!StringUtils.hasText(pythonService) || !StringUtils.hasText(pythonEndpoint)) {
             return failed(
                     "python_tool_config_missing",
-                    "Python tool service url or endpoint is missing"
+                    "Python tool service url or endpoint is missing",
+                    "Python 工具服务配置缺失，当前无法调用该工具。"
             );
         }
 
@@ -64,16 +66,18 @@ public class PythonToolAdapter implements BaseTool {
                 context
         );
         Map<String, Object> rawPayload = buildRawPayload(response);
-        return PythonToolResultPayload.builder()
-                .llmObservation(resolveObservation(response))
-                .toolResult(JSON.toJSONString(rawPayload))
+        return ToolResultPayload.builder()
                 .success(response.isSuccess())
+                .status(resolveStatus(response))
+                .toolResult(resolveToolResult(response, rawPayload))
+                .llmObservation(resolveObservation(response))
+                .structuredOutput(response.getStructured() == null ? new LinkedHashMap<>() : new LinkedHashMap<>(response.getStructured()))
+                .ledgerFacts(copyLedgerFacts(response.getLedgerFacts()))
+                .artifactRefs(resolveArtifactRefs(response.getArtifacts()))
                 .errorCode(response.getErrorCode())
                 .errorMessage(response.getErrorMessage())
-                .rawPayload(rawPayload)
-                .structured(response.getStructured() == null ? new LinkedHashMap<>() : new LinkedHashMap<>(response.getStructured()))
-                .artifacts(response.getArtifacts() == null ? new java.util.ArrayList<>() : new java.util.ArrayList<>(response.getArtifacts()))
                 .metadata(response.getMetadata() == null ? new LinkedHashMap<>() : new LinkedHashMap<>(response.getMetadata()))
+                .rawPayload(rawPayload)
                 .build();
     }
 
@@ -83,8 +87,11 @@ public class PythonToolAdapter implements BaseTool {
         result.put("service", pythonService);
         result.put("endpoint", pythonEndpoint);
         result.put("success", response.isSuccess());
+        result.put("status", response.getStatus());
         result.put("output", response.getOutput());
+        result.put("llmObservation", response.getLlmObservation());
         result.put("structured", response.getStructured());
+        result.put("ledgerFacts", response.getLedgerFacts());
         result.put("artifacts", response.getArtifacts());
         result.put("errorCode", response.getErrorCode());
         result.put("errorMessage", response.getErrorMessage());
@@ -92,9 +99,38 @@ public class PythonToolAdapter implements BaseTool {
         return result;
     }
 
+    private String resolveStatus(PythonToolResponseEntity response) {
+        if (response == null) {
+            return "failed";
+        }
+        if (StringUtils.hasText(response.getStatus())) {
+            return response.getStatus().trim();
+        }
+        return response.isSuccess() ? "success" : "failed";
+    }
+
+    private String resolveToolResult(PythonToolResponseEntity response, Map<String, Object> rawPayload) {
+        if (response == null) {
+            return "";
+        }
+        if (StringUtils.hasText(response.getOutput())) {
+            return response.getOutput();
+        }
+        if (response.getStructured() != null && !response.getStructured().isEmpty()) {
+            return JSON.toJSONString(response.getStructured());
+        }
+        if (response.getArtifacts() != null && !response.getArtifacts().isEmpty()) {
+            return JSON.toJSONString(response.getArtifacts());
+        }
+        return JSON.toJSONString(rawPayload);
+    }
+
     private String resolveObservation(PythonToolResponseEntity response) {
         if (response == null) {
             return "";
+        }
+        if (StringUtils.hasText(response.getLlmObservation())) {
+            return response.getLlmObservation();
         }
         if (response.isSuccess()) {
             if (StringUtils.hasText(response.getOutput())) {
@@ -111,25 +147,54 @@ public class PythonToolAdapter implements BaseTool {
         return StringUtils.hasText(response.getErrorMessage()) ? response.getErrorMessage() : "Python tool execution failed";
     }
 
-    private PythonToolResultPayload failed(String errorCode, String errorMessage) {
+    private List<Map<String, Object>> copyLedgerFacts(List<Map<String, Object>> ledgerFacts) {
+        if (ledgerFacts == null || ledgerFacts.isEmpty()) {
+            return List.of();
+        }
+        List<Map<String, Object>> copied = new java.util.ArrayList<>();
+        for (Map<String, Object> item : ledgerFacts) {
+            if (item == null || item.isEmpty()) {
+                continue;
+            }
+            copied.add(new LinkedHashMap<>(item));
+        }
+        return copied;
+    }
+
+    private List<String> resolveArtifactRefs(List<Map<String, Object>> artifacts) {
+        if (artifacts == null || artifacts.isEmpty()) {
+            return List.of();
+        }
+        return artifacts.stream()
+                .map(item -> item == null ? null : item.get("path"))
+                .filter(java.util.Objects::nonNull)
+                .map(String::valueOf)
+                .toList();
+    }
+
+    private ToolResultPayload failed(String errorCode, String errorMessage, String llmObservation) {
         Map<String, Object> rawPayload = new LinkedHashMap<>();
         rawPayload.put("type", "python");
         rawPayload.put("success", false);
+        rawPayload.put("status", "failed");
         rawPayload.put("errorCode", errorCode);
         rawPayload.put("errorMessage", errorMessage);
         rawPayload.put("structured", Map.of());
+        rawPayload.put("ledgerFacts", List.of());
         rawPayload.put("artifacts", List.of());
         rawPayload.put("metadata", Map.of());
-        return PythonToolResultPayload.builder()
-                .llmObservation(errorMessage)
-                .toolResult(JSON.toJSONString(rawPayload))
+        return ToolResultPayload.builder()
                 .success(false)
+                .status("failed")
+                .toolResult(errorMessage)
+                .llmObservation(llmObservation)
                 .errorCode(errorCode)
                 .errorMessage(errorMessage)
-                .rawPayload(rawPayload)
-                .structured(new LinkedHashMap<>())
-                .artifacts(new java.util.ArrayList<>())
+                .structuredOutput(new LinkedHashMap<>())
+                .ledgerFacts(List.of())
+                .artifactRefs(List.of())
                 .metadata(new LinkedHashMap<>())
+                .rawPayload(rawPayload)
                 .build();
     }
 }

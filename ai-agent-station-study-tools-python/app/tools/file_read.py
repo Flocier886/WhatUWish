@@ -18,11 +18,20 @@ class FileReadTool(BasePythonTool):
             preview = content[:DEFAULT_CONTENT_PREVIEW_LIMIT]
             return self.success(
                 output=f"已读取文件 {target.name}\n{preview}",
+                llm_observation=f"已成功读取文件 {target.name}，可基于文件内容继续分析或提取信息。",
                 structured={
                     "path": str(target),
                     "name": target.name,
                     "content": content,
                 },
+                ledger_facts=[
+                    {
+                        "factType": "file_read",
+                        "path": str(target),
+                        "name": target.name,
+                        "contentLength": len(content),
+                    }
+                ],
                 metadata={
                     "length": len(content),
                     "truncated": len(content) > DEFAULT_CONTENT_PREVIEW_LIMIT,
@@ -31,7 +40,16 @@ class FileReadTool(BasePythonTool):
         except ToolExecutionError as exc:
             return self.failure(exc.error_code, exc.error_message)
         except FileNotFoundError:
-            return self.failure("file_not_found", "目标文件不存在")
+            return self.failure(
+                "file_not_found",
+                "目标文件不存在",
+                llm_observation="文件读取失败：目标文件不存在。建议先调用 directory_list 或 file_search 确认真实路径。",
+                ledger_facts=[{"factType": "file_read_failed", "failureType": "not_found"}],
+            )
         except UnicodeDecodeError:
-            return self.failure("unsupported_encoding", "当前仅支持 UTF-8 文本文件读取")
-
+            return self.failure(
+                "unsupported_encoding",
+                "当前仅支持 UTF-8 文本文件读取",
+                llm_observation="文件读取失败：当前文件不是 UTF-8 文本，建议改用其他可处理二进制或不同编码的工具。",
+                ledger_facts=[{"factType": "file_read_failed", "failureType": "unsupported_encoding"}],
+            )
