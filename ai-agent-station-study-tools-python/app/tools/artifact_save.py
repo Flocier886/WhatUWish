@@ -33,9 +33,19 @@ class ArtifactSaveTool(BasePythonTool):
             )
             return self.success(
                 output=f"已保存产物 {artifact_name} 到 {target.name}",
+                llm_observation=(
+                    f"已保存产物：{artifact_name}\n"
+                    f"artifactPath: {target}\n"
+                    f"artifactFileName: {target.name}\n"
+                    f"artifactType: {artifact_type}\n"
+                    "后续读取建议：调用 artifact_read 时可传 name="
+                    f"{artifact_name}，或传 path={target}。"
+                ),
                 structured={
                     "path": str(target),
                     "name": artifact_name,
+                    "fileName": target.name,
+                    "storageRef": str(target),
                     "artifactType": artifact_type,
                 },
                 artifacts=[artifact],

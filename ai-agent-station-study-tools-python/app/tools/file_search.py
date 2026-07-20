@@ -1,3 +1,4 @@
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -6,6 +7,7 @@ from app.runtime.context import clip_text
 from app.runtime.errors import ToolExecutionError
 from app.runtime.models import ToolExecuteRequest, ToolExecuteResponse
 from app.tools.base import BasePythonTool
+from app.tools.observation import search_observation
 
 
 class FileSearchTool(BasePythonTool):
@@ -38,7 +40,7 @@ class FileSearchTool(BasePythonTool):
             if matches:
                 return self.success(
                     output="\n".join(output_lines),
-                    llm_observation=f"已找到 {len(matches)} 条与“{query}”相关的内容，可继续读取相关文件或直接整理答案。",
+                    llm_observation=search_observation(query, str(target), matches, limit),
                     structured={
                         "query": query,
                         "path": str(target),
@@ -59,7 +61,7 @@ class FileSearchTool(BasePythonTool):
                 )
             return self.success(
                 output=f"未找到与 `{query}` 相关的内容",
-                llm_observation=f"搜索已执行完成，但没有找到与“{query}”相关的内容。建议调整关键词、扩大路径范围，或先用 directory_list 看目录结构。",
+                llm_observation=search_observation(query, str(target), [], limit),
                 structured={
                     "query": query,
                     "path": str(target),
@@ -95,10 +97,10 @@ class FileSearchTool(BasePythonTool):
     def _parse_rg_output(self, output: str, root: Path) -> list[dict]:
         matches: list[dict] = []
         for line in output.splitlines():
-            parts = line.split(":", 2)
-            if len(parts) < 3:
+            match = re.match(r"^(.*?):(\d+):(.*)$", line)
+            if not match:
                 continue
-            file_path, line_number, snippet = parts
+            file_path, line_number, snippet = match.groups()
             file_obj = Path(file_path).resolve()
             matches.append(
                 {

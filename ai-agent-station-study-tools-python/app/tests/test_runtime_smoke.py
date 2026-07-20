@@ -12,3 +12,4 @@ def test_registry_should_include_workspace_tools():
     assert "json_extract" in names
     assert "artifact_save" in names
     assert "artifact_read" in names
+    assert "skill_script_runner" in names

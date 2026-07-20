@@ -14,7 +14,6 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.junit4.SpringRunner;
 
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 @RunWith(SpringRunner.class)
@@ -29,16 +28,62 @@ public class ReActSkillLiveTest {
     private SummaryAgent summaryAgent;
 
     @Test
-    public void shouldRunReactFlowAndExecuteSkillForReadmeSummary() {
-        String sessionId = "react-skill-live-" + UUID.randomUUID();
+    public void shouldRunReactFlowWithMasterStyleSkillTools() {
+        String sessionId = "react-master-style-skill-live-" + UUID.randomUUID();
+        String task = "请使用 master-style skill 工具链完成一次测试："
+                + "先调用 skill_tool 查看可用 skill，再读取 master-style-fixture 的说明，"
+                + "必要时查看 references/guide.md，最后总结这个 skill 的用途。"
+                + "不要调用 skill_execute_tool。";
         AgentContext context = AgentContext.builder()
-                .requestId("react-skill-live-request-1")
+                .requestId("react-master-style-skill-live-request-8")
                 .sessionId(sessionId)
-                .query("请调用 skill_execute_tool 执行 workspace-readme-summarizer，读取 ai-agent-station-study-tools-python/README.md，并给出中文摘要。")
-                .task("请调用 skill_execute_tool 执行 workspace-readme-summarizer，读取 ai-agent-station-study-tools-python/README.md，并给出中文摘要。")
+                .query(task)
+                .task(task)
                 .maxStep(6)
                 .build();
 
+        assertReactFinished(context);
+
+        Assert.assertNotNull(context.getToolExecutionResults());
+        Assert.assertFalse(context.getToolExecutionResults().isEmpty());
+        Assert.assertTrue(hasSuccessfulTool(context, "skill_tool"));
+        Assert.assertTrue(hasSuccessfulTool(context, "skill_read_tool")
+                || hasSuccessfulTool(context, "skill_list_directory_tool")
+                || hasSuccessfulTool(context, "skill_grep_tool")
+                || hasSuccessfulTool(context, "skill_glob_tool"));
+        Assert.assertFalse(hasTool(context, "skill_execute_tool"));
+
+        assertToolCallingMemory(context);
+        assertTraceRecorded(context);
+    }
+
+    @Test
+    public void shouldRunReactFlowAndExecuteRegisteredSkillScript() {
+        String sessionId = "react-master-style-skill-script-live-" + UUID.randomUUID();
+        String task = "请使用 master-style skill 工具链执行一次注册脚本测试："
+                + "先调用 skill_tool 找到 master-style-fixture，"
+                + "再调用 skill_script_runner_tool 执行它的 summarize 脚本，"
+                + "arguments.text 使用“这是一次 master 风格 skill runtime 测试”。"
+                + "不要调用 skill_execute_tool。";
+        AgentContext context = AgentContext.builder()
+                .requestId("react-master-style-skill-script-live-request-8")
+                .sessionId(sessionId)
+                .query(task)
+                .task(task)
+                .maxStep(6)
+                .build();
+
+        assertReactFinished(context);
+
+        ToolExecutionResult scriptResult = findFirstTool(context, "skill_script_runner_tool");
+        Assert.assertNotNull(scriptResult);
+        Assert.assertTrue(scriptResult.isSuccess());
+        Assert.assertFalse(hasTool(context, "skill_execute_tool"));
+        Assert.assertNotNull(scriptResult.getArtifactRefs());
+        Assert.assertFalse(scriptResult.getArtifactRefs().isEmpty());
+    }
+
+    private void assertReactFinished(AgentContext context) {
         String reactResult = reActAgent.run(context);
         String finalSummary = summaryAgent.run(context);
 
@@ -47,11 +92,9 @@ public class ReActSkillLiveTest {
         Assert.assertNotNull(finalSummary);
         Assert.assertFalse(finalSummary.isBlank());
         Assert.assertNotNull(context.getAttribute("runId"));
+    }
 
-        Assert.assertNotNull(context.getToolExecutionResults());
-        Assert.assertFalse(context.getToolExecutionResults().isEmpty());
-        Assert.assertTrue(hasSuccessfulSkillExecution(context, "workspace-readme-summarizer"));
-
+    private void assertToolCallingMemory(AgentContext context) {
         Assert.assertTrue(context.getMemory().stream().anyMatch(message ->
                 message.getRole() == LlmMessageRole.ASSISTANT
                         && message.getToolCalls() != null
@@ -60,7 +103,9 @@ public class ReActSkillLiveTest {
                 message.getRole() == LlmMessageRole.TOOL
                         && message.getToolCallId() != null
                         && !message.getToolCallId().isBlank()));
+    }
 
+    private void assertTraceRecorded(AgentContext context) {
         List<String> trace = context.getAttribute(ReActAgent.REACT_TRACE_KEY);
         Assert.assertNotNull(trace);
         Assert.assertFalse(trace.isEmpty());
@@ -68,44 +113,19 @@ public class ReActSkillLiveTest {
         Assert.assertNotNull(context.getAttribute(ReActAgent.REACT_LAST_PROMPT_KEY));
     }
 
-    @Test
-    public void shouldRunReactFlowAndExecuteSkillForReadmeSummaryAndArtifactSave() {
-        String sessionId = "react-skill-artifact-live-" + UUID.randomUUID();
-        AgentContext context = AgentContext.builder()
-                .requestId("react-skill-artifact-live-request-1")
-                .sessionId(sessionId)
-                .query("请调用 skill_execute_tool 执行 workspace-readme-summarizer，读取 ai-agent-station-study-tools-python/README.md，整理中文摘要，并保存为 readme-summary.txt，最后告诉我保存结果。")
-                .task("请调用 skill_execute_tool 执行 workspace-readme-summarizer，读取 ai-agent-station-study-tools-python/README.md，整理中文摘要，并保存为 readme-summary.txt，最后告诉我保存结果。")
-                .maxStep(6)
-                .build();
-
-        String reactResult = reActAgent.run(context);
-        String finalSummary = summaryAgent.run(context);
-
-        Assert.assertNotNull(reactResult);
-        Assert.assertFalse(reactResult.isBlank());
-        Assert.assertNotNull(finalSummary);
-        Assert.assertFalse(finalSummary.isBlank());
-        Assert.assertTrue(hasSuccessfulSkillExecution(context, "workspace-readme-summarizer"));
-
-        ToolExecutionResult skillResult = findSkillExecution(context, "workspace-readme-summarizer");
-        Assert.assertNotNull(skillResult);
-        Assert.assertTrue(skillResult.getAttributes().containsKey("skillExecutionId"));
-        Assert.assertTrue(skillResult.getAttributes().containsKey("skillResultSummary"));
+    private boolean hasSuccessfulTool(AgentContext context, String toolName) {
+        return context.getToolExecutionResults().stream()
+                .anyMatch(item -> toolName.equals(item.getToolName()) && item.isSuccess());
     }
 
-    private boolean hasSuccessfulSkillExecution(AgentContext context, String skillName) {
+    private boolean hasTool(AgentContext context, String toolName) {
         return context.getToolExecutionResults().stream()
-                .anyMatch(item -> "skill_execute_tool".equals(item.getToolName())
-                        && item.isSuccess()
-                        && "skill".equals(item.getSourceType())
-                        && skillName.equals(String.valueOf(item.getAttributes().get("skillName"))));
+                .anyMatch(item -> toolName.equals(item.getToolName()));
     }
 
-    private ToolExecutionResult findSkillExecution(AgentContext context, String skillName) {
+    private ToolExecutionResult findFirstTool(AgentContext context, String toolName) {
         return context.getToolExecutionResults().stream()
-                .filter(item -> "skill_execute_tool".equals(item.getToolName()))
-                .filter(item -> skillName.equals(String.valueOf(item.getAttributes().get("skillName"))))
+                .filter(item -> toolName.equals(item.getToolName()))
                 .findFirst()
                 .orElse(null);
     }

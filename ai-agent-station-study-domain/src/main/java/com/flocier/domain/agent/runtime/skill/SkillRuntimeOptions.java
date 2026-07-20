@@ -36,4 +36,14 @@ public class SkillRuntimeOptions {
     private int maxExecutionSteps;
     /** 默认脚本超时时间，单位秒。 */
     private int defaultScriptTimeoutSeconds;
+    private int maxScriptTimeoutSeconds;
+    @Builder.Default
+    private List<String> allowedScriptRuntimes = new ArrayList<>();
+    private boolean compatibilityCheckEnabled;
+    private boolean allowFullContentRead;
+    private boolean scriptActionsEnabled;
+    /** 是否自动注入 master 风格 skill 工具链。 */
+    private boolean masterStyleToolsEnabled;
+    /** 是否自动暴露旧 skill_execute_tool 兼容入口，默认关闭。 */
+    private boolean legacySkillExecuteToolEnabled;
 }

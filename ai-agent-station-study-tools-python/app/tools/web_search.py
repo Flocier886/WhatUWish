@@ -3,6 +3,7 @@ from urllib.parse import quote_plus
 from app.runtime.errors import ToolExecutionError
 from app.runtime.models import ToolExecuteRequest, ToolExecuteResponse
 from app.tools.base import BasePythonTool
+from app.tools.observation import web_results_observation
 
 
 class WebSearchTool(BasePythonTool):
@@ -28,6 +29,7 @@ class WebSearchTool(BasePythonTool):
             output = "\n".join(f"- {item['title']}: {item['url']}" for item in results)
             return self.success(
                 output=output,
+                llm_observation=web_results_observation(query, results),
                 structured={"query": query, "results": results},
                 metadata={"placeholder": True, "limit": limit},
             )

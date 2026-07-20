@@ -101,6 +101,13 @@ public class ReactorConfig {
             .maxSearchMatches(20)
             .maxExecutionSteps(3)
             .defaultScriptTimeoutSeconds(30)
+            .maxScriptTimeoutSeconds(120)
+            .allowedScriptRuntimes(java.util.List.of("python"))
+            .compatibilityCheckEnabled(true)
+            .allowFullContentRead(true)
+            .scriptActionsEnabled(true)
+            .masterStyleToolsEnabled(true)
+            .legacySkillExecuteToolEnabled(false)
             .build();
     @Value("${reactor.skill.runtime:{}}")
     public void setSkillRuntimeOptions(String raw) {
@@ -229,6 +236,13 @@ public class ReactorConfig {
                     .maxSearchMatches(20)
                     .maxExecutionSteps(3)
                     .defaultScriptTimeoutSeconds(30)
+                    .maxScriptTimeoutSeconds(120)
+                    .allowedScriptRuntimes(java.util.List.of("python"))
+                    .compatibilityCheckEnabled(true)
+                    .allowFullContentRead(true)
+                    .scriptActionsEnabled(true)
+                    .masterStyleToolsEnabled(true)
+                    .legacySkillExecuteToolEnabled(false)
                     .build();
         }
         Map<String, Object> root = JSON.parseObject(json, new TypeReference<Map<String, Object>>() {
@@ -243,6 +257,13 @@ public class ReactorConfig {
                 .maxSearchMatches(defaultInt(asInteger(root.get("maxSearchMatches")), 20))
                 .maxExecutionSteps(defaultInt(asInteger(root.get("maxExecutionSteps")), 3))
                 .defaultScriptTimeoutSeconds(defaultInt(asInteger(root.get("defaultScriptTimeoutSeconds")), 30))
+                .maxScriptTimeoutSeconds(defaultInt(asInteger(root.get("maxScriptTimeoutSeconds")), 120))
+                .allowedScriptRuntimes(defaultStringList(root.get("allowedScriptRuntimes"), java.util.List.of("python")))
+                .compatibilityCheckEnabled(asBoolean(root.get("compatibilityCheckEnabled"), true))
+                .allowFullContentRead(asBoolean(root.get("allowFullContentRead"), true))
+                .scriptActionsEnabled(asBoolean(root.get("scriptActionsEnabled"), true))
+                .masterStyleToolsEnabled(asBoolean(root.get("masterStyleToolsEnabled"), true))
+                .legacySkillExecuteToolEnabled(asBoolean(root.get("legacySkillExecuteToolEnabled"), false))
                 .build();
     }
 
@@ -308,6 +329,11 @@ public class ReactorConfig {
             return result;
         }
         return java.util.List.of();
+    }
+
+    private static java.util.List<String> defaultStringList(Object raw, java.util.List<String> defaultValue) {
+        java.util.List<String> parsed = asStringList(raw);
+        return parsed.isEmpty() ? defaultValue : parsed;
     }
 
     private static int defaultInt(Integer value, int defaultValue) {

@@ -41,11 +41,14 @@ public class McpToolAdapter implements BaseTool {
         result.put("toolInfo", mcpToolAccessor.getToolInfo(mcpToolKey));
         result.put("input", input);
         result.put("status", "placeholder");
+        String observation = "MCP 工具 " + name + " 已返回占位结果。\n"
+                + "toolKey: " + mcpToolKey + "\n"
+                + "当前结果仍是占位数据，不能当作真实外部工具返回。后续需要真实 MCP 接入后再基于该工具继续决策。";
         return ToolResultPayload.builder()
                 .success(true)
                 .status("success")
                 .toolResult("MCP 工具 " + name + " 已返回占位结果。")
-                .llmObservation("MCP 工具 " + name + " 已返回占位结果，可根据 toolResult 查看详情。")
+                .llmObservation(observation)
                 .structuredOutput(result)
                 .rawPayload(result)
                 .build();

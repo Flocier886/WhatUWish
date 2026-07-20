@@ -139,7 +139,10 @@ public class SkillExecuteToolTest {
                         .toolCallId("skill-call-2")
                         .arguments(Map.of(
                                 "skill_name", "workspace-readme-summarizer",
-                                "task", "Read README from a wrong path, then decide the next step."
+                                "task", "Read README from a wrong path, then decide the next step.",
+                                "arguments", Map.of(
+                                        "readme_path", "ai-agent-station-study-tools-python/README.md"
+                                )
                         ))
                         .build(),
                 context

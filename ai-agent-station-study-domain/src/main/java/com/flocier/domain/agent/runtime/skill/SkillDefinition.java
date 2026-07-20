@@ -33,10 +33,14 @@ public class SkillDefinition {
     private String scenario;
     /** 版本号。 */
     private String version;
+    private String sourceId;
+    private String owner;
     /** skill 根目录绝对路径。 */
     private Path basePath;
     /** SKILL.md 的完整内容。 */
     private String content;
+    private String instructionSummary;
+    private String contentRef;
 
     /** 提示词模板内容，key 例如 system、summary。 */
     @Builder.Default
@@ -58,6 +62,12 @@ public class SkillDefinition {
     @Builder.Default
     private List<SkillScriptDefinition> scripts = new ArrayList<>();
 
+    @Builder.Default
+    private List<String> references = new ArrayList<>();
+
+    @Builder.Default
+    private List<String> assets = new ArrayList<>();
+
     /** 标签。 */
     @Builder.Default
     private List<String> tags = new ArrayList<>();
@@ -65,4 +75,9 @@ public class SkillDefinition {
     /** 运行约束。 */
     @Builder.Default
     private List<String> constraints = new ArrayList<>();
+
+    @Builder.Default
+    private boolean enabled = true;
+
+    private String compatibilityStatus;
 }

@@ -3,6 +3,7 @@ from pathlib import Path
 from app.runtime.errors import ToolExecutionError
 from app.runtime.models import ToolExecuteRequest, ToolExecuteResponse
 from app.tools.base import BasePythonTool
+from app.tools.observation import directory_observation
 
 
 class DirectoryListTool(BasePythonTool):
@@ -42,7 +43,7 @@ class DirectoryListTool(BasePythonTool):
 
             return self.success(
                 output="\n".join(lines),
-                llm_observation=f"已列出目录 {target.name} 的结构，可据此决定下一步读取或搜索哪些文件。",
+                llm_observation=directory_observation(str(target), lines, len(entries)),
                 structured={
                     "path": str(target),
                     "entries": entries,

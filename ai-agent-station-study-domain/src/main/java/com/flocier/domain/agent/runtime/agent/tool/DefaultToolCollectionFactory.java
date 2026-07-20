@@ -4,11 +4,17 @@ import com.flocier.domain.agent.reactor.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.impl.EchoTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.SkillExecuteTool;
+import com.flocier.domain.agent.runtime.agent.tool.impl.SkillGlobTool;
+import com.flocier.domain.agent.runtime.agent.tool.impl.SkillGrepTool;
+import com.flocier.domain.agent.runtime.agent.tool.impl.SkillListDirectoryTool;
+import com.flocier.domain.agent.runtime.agent.tool.impl.SkillReadTool;
+import com.flocier.domain.agent.runtime.agent.tool.impl.SkillScriptRunnerTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.SkillTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.McpToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolClient;
 import com.flocier.domain.agent.runtime.skill.SkillExecutor;
+import com.flocier.domain.agent.runtime.skill.SkillPathGuard;
 import com.flocier.domain.agent.runtime.skill.SkillRegistry;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Component;
@@ -31,6 +37,8 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
     private SkillRegistry skillRegistry;
     @Resource
     private SkillExecutor skillExecutor;
+    @Resource
+    private SkillPathGuard skillPathGuard;
 
     @Override
     public ToolCollection create(AgentContext context) {
@@ -98,6 +106,48 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
                     params(config),
                     skillExecutor
             );
+            case "skill_read" -> new SkillReadTool(
+                    toolName,
+                    description(toolName, config),
+                    params(config),
+                    skillRegistry,
+                    reactorConfig.getSkillRuntimeOptions(),
+                    skillPathGuard
+            );
+            case "skill_list_directory" -> new SkillListDirectoryTool(
+                    toolName,
+                    description(toolName, config),
+                    params(config),
+                    skillRegistry,
+                    reactorConfig.getSkillRuntimeOptions(),
+                    skillPathGuard
+            );
+            case "skill_glob" -> new SkillGlobTool(
+                    toolName,
+                    description(toolName, config),
+                    params(config),
+                    skillRegistry,
+                    reactorConfig.getSkillRuntimeOptions(),
+                    skillPathGuard
+            );
+            case "skill_grep" -> new SkillGrepTool(
+                    toolName,
+                    description(toolName, config),
+                    params(config),
+                    skillRegistry,
+                    reactorConfig.getSkillRuntimeOptions(),
+                    skillPathGuard
+            );
+            case "skill_script_runner" -> new SkillScriptRunnerTool(
+                    toolName,
+                    description(toolName, config),
+                    params(config),
+                    skillRegistry,
+                    reactorConfig.getSkillRuntimeOptions(),
+                    firstNonBlank(asString(config.get("pythonService")), defaultPythonService()),
+                    firstNonBlank(asString(config.get("pythonEndpoint")), "/api/v1/tools/execute"),
+                    pythonToolClient
+            );
             default -> throw new IllegalStateException("Unsupported tool type: " + type + ", tool=" + toolName);
         };
     }
@@ -110,22 +160,25 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
                                              Map<String, Map<String, Object>> configuredTools) {
         if (reactorConfig.getSkillRuntimeOptions() == null
                 || !reactorConfig.getSkillRuntimeOptions().isEnabled()
-                || !reactorConfig.getSkillRuntimeOptions().isReactEnabled()) {
+                || !reactorConfig.getSkillRuntimeOptions().isReactEnabled()
+                || !reactorConfig.getSkillRuntimeOptions().isMasterStyleToolsEnabled()) {
             return;
         }
-        if (hasTool(tools, "skill_tool")) {
-            return;
+        addIfMissing(tools, "skill_tool", "skill", configuredTools.getOrDefault("skill_tool", defaultSkillToolConfig()));
+        addIfMissing(tools, "skill_read_tool", "skill_read", configuredTools.getOrDefault("skill_read_tool", defaultSkillReadToolConfig()));
+        addIfMissing(tools, "skill_list_directory_tool", "skill_list_directory", configuredTools.getOrDefault("skill_list_directory_tool", defaultSkillListDirectoryToolConfig()));
+        addIfMissing(tools, "skill_glob_tool", "skill_glob", configuredTools.getOrDefault("skill_glob_tool", defaultSkillGlobToolConfig()));
+        addIfMissing(tools, "skill_grep_tool", "skill_grep", configuredTools.getOrDefault("skill_grep_tool", defaultSkillGrepToolConfig()));
+        addIfMissing(tools, "skill_script_runner_tool", "skill_script_runner", configuredTools.getOrDefault("skill_script_runner_tool", defaultSkillScriptRunnerToolConfig(configuredTools)));
+        if (reactorConfig.getSkillRuntimeOptions().isLegacySkillExecuteToolEnabled()) {
+            addIfMissing(tools, "skill_execute_tool", "skill_execute", configuredTools.getOrDefault("skill_execute_tool", defaultSkillExecuteToolConfig()));
         }
-        Map<String, Object> skillToolConfig = configuredTools.get("skill_tool");
-        if (skillToolConfig == null) {
-            skillToolConfig = defaultSkillToolConfig();
+    }
+
+    private void addIfMissing(List<BaseTool> tools, String toolName, String type, Map<String, Object> config) {
+        if (!hasTool(tools, toolName)) {
+            tools.add(createTool(toolName, type, config));
         }
-        Map<String, Object> skillExecuteConfig = configuredTools.get("skill_execute_tool");
-        if (skillExecuteConfig == null) {
-            skillExecuteConfig = defaultSkillExecuteToolConfig();
-        }
-        tools.add(createTool("skill_tool", "skill", skillToolConfig));
-        tools.add(createTool("skill_execute_tool", "skill_execute", skillExecuteConfig));
     }
 
     private boolean hasTool(List<BaseTool> tools, String toolName) {
@@ -145,9 +198,92 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
         return config;
     }
 
+    private Map<String, Object> defaultSkillReadToolConfig() {
+        Map<String, Object> config = new java.util.LinkedHashMap<>();
+        config.put("description", "读取指定 skill 包内的文本文件，路径只能位于该 skill 包内。");
+        config.put("params", Map.of(
+                "type", "object",
+                "properties", Map.of(
+                        "skill_name", Map.of("type", "string", "description", "skill 名称"),
+                        "path", Map.of("type", "string", "description", "相对 skill 包根目录的文件路径"),
+                        "start_line", Map.of("type", "integer", "description", "起始行，默认 1"),
+                        "line_count", Map.of("type", "integer", "description", "读取行数，默认 120")
+                ),
+                "required", List.of("skill_name", "path")
+        ));
+        return config;
+    }
+
+    private Map<String, Object> defaultSkillListDirectoryToolConfig() {
+        Map<String, Object> config = new java.util.LinkedHashMap<>();
+        config.put("description", "列出指定 skill 包内目录，路径只能位于该 skill 包内。");
+        config.put("params", Map.of(
+                "type", "object",
+                "properties", Map.of(
+                        "skill_name", Map.of("type", "string", "description", "skill 名称"),
+                        "path", Map.of("type", "string", "description", "相对 skill 包根目录的目录路径"),
+                        "max_depth", Map.of("type", "integer", "description", "最大目录深度，默认 2")
+                ),
+                "required", List.of("skill_name")
+        ));
+        return config;
+    }
+
+    private Map<String, Object> defaultSkillGlobToolConfig() {
+        Map<String, Object> config = new java.util.LinkedHashMap<>();
+        config.put("description", "在指定 skill 包内按 glob 模式查找文件。");
+        config.put("params", Map.of(
+                "type", "object",
+                "properties", Map.of(
+                        "skill_name", Map.of("type", "string", "description", "skill 名称"),
+                        "path", Map.of("type", "string", "description", "搜索起点，相对 skill 包根目录"),
+                        "pattern", Map.of("type", "string", "description", "glob 模式，例如 **/*.md")
+                ),
+                "required", List.of("skill_name", "pattern")
+        ));
+        return config;
+    }
+
+    private Map<String, Object> defaultSkillGrepToolConfig() {
+        Map<String, Object> config = new java.util.LinkedHashMap<>();
+        config.put("description", "在指定 skill 包内搜索文本内容。");
+        config.put("params", Map.of(
+                "type", "object",
+                "properties", Map.of(
+                        "skill_name", Map.of("type", "string", "description", "skill 名称"),
+                        "path", Map.of("type", "string", "description", "文件或目录路径，相对 skill 包根目录"),
+                        "pattern", Map.of("type", "string", "description", "搜索关键词或正则"),
+                        "regex", Map.of("type", "boolean", "description", "是否按正则搜索"),
+                        "case_sensitive", Map.of("type", "boolean", "description", "是否大小写敏感")
+                ),
+                "required", List.of("skill_name", "pattern")
+        ));
+        return config;
+    }
+
+    private Map<String, Object> defaultSkillScriptRunnerToolConfig(Map<String, Map<String, Object>> configuredTools) {
+        Map<String, Object> baseRunner = configuredTools.getOrDefault("skill_script_runner", Map.of());
+        Map<String, Object> config = new java.util.LinkedHashMap<>();
+        config.put("description", "执行指定 skill 已注册的脚本。只能传 skill_name 和 script_name，不能传任意脚本路径。");
+        config.put("pythonService", firstNonBlank(asString(baseRunner.get("pythonService")), defaultPythonService()));
+        config.put("pythonEndpoint", firstNonBlank(asString(baseRunner.get("pythonEndpoint")), "/api/v1/tools/execute"));
+        config.put("params", Map.of(
+                "type", "object",
+                "properties", Map.of(
+                        "skill_name", Map.of("type", "string", "description", "skill 名称"),
+                        "script_name", Map.of("type", "string", "description", "已注册脚本名称"),
+                        "arguments", Map.of("type", "object", "description", "传给脚本的结构化参数"),
+                        "argv", Map.of("type", "array", "description", "可选命令行参数"),
+                        "timeout_seconds", Map.of("type", "integer", "description", "本次执行超时秒数")
+                ),
+                "required", List.of("skill_name", "script_name")
+        ));
+        return config;
+    }
+
     private Map<String, Object> defaultSkillExecuteToolConfig() {
         Map<String, Object> config = new java.util.LinkedHashMap<>();
-        config.put("description", "执行一个已注册的 skill，让模型在受限工具集下完成更高阶的复合任务");
+        config.put("description", "兼容或高级封装入口：在独立 skill 子链路中执行已注册 skill。普通 skill 使用优先选择 skill_tool、skill_read_tool、skill_grep_tool 和 skill_script_runner_tool。");
         config.put("params", Map.of(
                 "type", "object",
                 "properties", Map.of(
@@ -175,6 +311,14 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
 
     private String asString(Object raw) {
         return raw == null ? null : String.valueOf(raw);
+    }
+
+    private String firstNonBlank(String first, String second) {
+        return StringUtils.hasText(first) ? first : second;
+    }
+
+    private String defaultPythonService() {
+        return "http://localhost:18081";
     }
 
     private boolean asBoolean(Object raw, boolean defaultValue) {

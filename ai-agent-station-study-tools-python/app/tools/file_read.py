@@ -2,6 +2,7 @@ from app.runtime.context import DEFAULT_CONTENT_PREVIEW_LIMIT
 from app.runtime.errors import ToolExecutionError
 from app.runtime.models import ToolExecuteRequest, ToolExecuteResponse
 from app.tools.base import BasePythonTool
+from app.tools.observation import content_observation
 
 
 class FileReadTool(BasePythonTool):
@@ -18,7 +19,13 @@ class FileReadTool(BasePythonTool):
             preview = content[:DEFAULT_CONTENT_PREVIEW_LIMIT]
             return self.success(
                 output=f"已读取文件 {target.name}\n{preview}",
-                llm_observation=f"已成功读取文件 {target.name}，可基于文件内容继续分析或提取信息。",
+                llm_observation=content_observation(
+                    title="已读取文件",
+                    path=str(target),
+                    content=content,
+                    limit=DEFAULT_CONTENT_PREVIEW_LIMIT,
+                    next_step="如需完整内容，请按更小范围或更具体文件继续读取。",
+                ),
                 structured={
                     "path": str(target),
                     "name": target.name,

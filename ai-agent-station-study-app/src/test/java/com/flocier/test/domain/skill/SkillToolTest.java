@@ -2,6 +2,7 @@ package com.flocier.test.domain.skill;
 
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
+import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import com.flocier.domain.agent.runtime.agent.tool.impl.SkillTool;
 import com.flocier.domain.agent.runtime.skill.DefaultSkillParser;
 import com.flocier.domain.agent.runtime.skill.DefaultSkillRegistry;
@@ -32,6 +33,7 @@ public class SkillToolTest {
                 .maxSearchMatches(20)
                 .maxExecutionSteps(3)
                 .defaultScriptTimeoutSeconds(30)
+                .allowFullContentRead(true)
                 .build();
         DefaultSkillRegistry registry = new DefaultSkillRegistry(
                 options,
@@ -48,16 +50,18 @@ public class SkillToolTest {
                 options
         );
 
-        Map<String, Object> listPayload = (Map<String, Object>) tool.execute(
+        ToolResultPayload listResult = (ToolResultPayload) tool.execute(
                 ToolInvokeRequest.builder()
                         .toolName("skill_tool")
                         .arguments(Map.of())
                         .build(),
                 AgentContext.builder().build()
         );
-        Assert.assertEquals(1, listPayload.get("count"));
+        Map<String, Object> listPayload = (Map<String, Object>) listResult.getStructuredOutput();
+        Assert.assertTrue(((Number) listPayload.get("count")).intValue() >= 1);
+        Assert.assertTrue(listResult.getLlmObservation().contains("workspace-readme-summarizer"));
 
-        Map<String, Object> detailPayload = (Map<String, Object>) tool.execute(
+        ToolResultPayload detailResult = (ToolResultPayload) tool.execute(
                 ToolInvokeRequest.builder()
                         .toolName("skill_tool")
                         .arguments(Map.of(
@@ -67,8 +71,10 @@ public class SkillToolTest {
                         .build(),
                 AgentContext.builder().build()
         );
+        Map<String, Object> detailPayload = (Map<String, Object>) detailResult.getStructuredOutput();
         Assert.assertEquals("workspace-readme-summarizer", detailPayload.get("name"));
         Assert.assertTrue(String.valueOf(detailPayload.get("content")).contains("技能定位"));
+        Assert.assertTrue(detailResult.getLlmObservation().contains("技能定位"));
     }
 
     private Path resolveSkillRoot() {

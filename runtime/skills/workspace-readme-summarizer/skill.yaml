@@ -17,3 +17,10 @@ promptTemplates:
   system: prompts/system.md
 inputSchema: {"type":"object","properties":{"task":{"type":"string"},"readme_path":{"type":"string"},"artifact_name":{"type":"string"}}}
 outputSchema: {"type":"object","properties":{"finalAnswer":{"type":"string"},"artifactRefs":{"type":"array","items":{"type":"string"}}}}
+actions:
+  summarize:
+    type: tool-orchestration
+    description: 读取 README 并生成中文摘要，可按需保存 artifact。
+    artifactPolicy: optional
+    inputSchema: {"type":"object","properties":{"task":{"type":"string"},"readme_path":{"type":"string"},"artifact_name":{"type":"string"}},"required":["readme_path"]}
+    outputSchema: {"type":"object","properties":{"finalAnswer":{"type":"string"},"artifactRefs":{"type":"array","items":{"type":"string"}}}}

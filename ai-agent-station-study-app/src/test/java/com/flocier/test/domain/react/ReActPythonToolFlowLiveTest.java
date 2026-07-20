@@ -33,7 +33,7 @@ public class ReActPythonToolFlowLiveTest {
         String task = "请先使用 directory_list 查看 ai-agent-station-study-tools-python/app/tools 目录，再使用 file_search 搜索 artifact_save 的实现位置，"
                 + "接着读取对应文件并整理一段中文摘要，然后使用 artifact_save 保存为 tool-summary.txt，最后通过 artifact_read 回读该产物并告诉我结果。";
         AgentContext context = AgentContext.builder()
-                .requestId("react-python-tool-flow-request-10086")
+                .requestId("react-python-tool-flow-request-10083")
                 .sessionId(sessionId)
                 .query(task)
                 .task(task)
@@ -78,7 +78,7 @@ public class ReActPythonToolFlowLiveTest {
                 + "如果读取失败，请根据工具返回的信息自行改用 directory_list 或 file_search 定位真实的 README.md，"
                 + "然后读取真实 README，整理一段中文摘要，并保存为 recovery-summary.txt，最后告诉我保存结果。";
         AgentContext context = AgentContext.builder()
-                .requestId("react-python-tool-recovery-missing-file-request-10086")
+                .requestId("react-python-tool-recovery-missing-file-request-10084")
                 .sessionId(sessionId)
                 .query(task)
                 .task(task)
@@ -111,7 +111,7 @@ public class ReActPythonToolFlowLiveTest {
                 + "如果没有结果，请根据工具返回的信息改用 directory_list 或直接读取 README.md，"
                 + "最后整理一段中文说明并保存为 empty-search-summary.txt。";
         AgentContext context = AgentContext.builder()
-                .requestId("react-python-tool-recovery-empty-search-request-10086")
+                .requestId("react-python-tool-recovery-empty-search-request-10084")
                 .sessionId(sessionId)
                 .query(task)
                 .task(task)
