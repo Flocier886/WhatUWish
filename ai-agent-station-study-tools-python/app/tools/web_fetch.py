@@ -5,6 +5,7 @@ from app.runtime.context import DEFAULT_CONTENT_PREVIEW_LIMIT
 from app.runtime.errors import ToolExecutionError
 from app.runtime.models import ToolExecuteRequest, ToolExecuteResponse
 from app.tools.base import BasePythonTool
+from app.tools.observation import content_observation
 
 
 class WebFetchTool(BasePythonTool):
@@ -28,6 +29,13 @@ class WebFetchTool(BasePythonTool):
 
             return self.success(
                 output=f"网页标题: {title}\n{normalized[:DEFAULT_CONTENT_PREVIEW_LIMIT]}",
+                llm_observation=content_observation(
+                    title=f"已抓取网页：{title or url}",
+                    path=url,
+                    content=normalized,
+                    limit=DEFAULT_CONTENT_PREVIEW_LIMIT,
+                    next_step="如需更多网页内容，请根据 URL 重新抓取或缩小分析目标。",
+                ),
                 structured={
                     "url": url,
                     "title": title,

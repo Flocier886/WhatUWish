@@ -166,10 +166,28 @@ public class PythonToolAdapter implements BaseTool {
             return List.of();
         }
         return artifacts.stream()
-                .map(item -> item == null ? null : item.get("path"))
+                .map(item -> item == null ? null : firstNonBlank(
+                        item.get("artifactRef") == null ? null : String.valueOf(item.get("artifactRef")),
+                        item.get("storageRef") == null ? null : String.valueOf(item.get("storageRef")),
+                        item.get("path") == null ? null : String.valueOf(item.get("path")),
+                        item.get("fileName") == null ? null : String.valueOf(item.get("fileName")),
+                        item.get("name") == null ? null : String.valueOf(item.get("name"))
+                ))
                 .filter(java.util.Objects::nonNull)
-                .map(String::valueOf)
+                .filter(StringUtils::hasText)
                 .toList();
+    }
+
+    private String firstNonBlank(String... values) {
+        if (values == null) {
+            return null;
+        }
+        for (String value : values) {
+            if (StringUtils.hasText(value)) {
+                return value;
+            }
+        }
+        return null;
     }
 
     private ToolResultPayload failed(String errorCode, String errorMessage, String llmObservation) {

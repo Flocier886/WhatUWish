@@ -30,6 +30,7 @@ public class DefaultSkillRegistry implements SkillRegistry {
 
     private volatile Map<String, SkillDefinition> skillMap = new LinkedHashMap<>();
     private volatile List<Path> allowedRoots = new ArrayList<>();
+    private volatile List<Map<String, Object>> validationReports = new ArrayList<>();
 
     public DefaultSkillRegistry(SkillRuntimeOptions skillRuntimeOptions,
                                 SkillParser skillParser,
@@ -48,9 +49,11 @@ public class DefaultSkillRegistry implements SkillRegistry {
     public synchronized void refresh() {
         Map<String, SkillDefinition> refreshed = new LinkedHashMap<>();
         List<Path> roots = new ArrayList<>();
+        List<Map<String, Object>> reports = new ArrayList<>();
         if (!skillRuntimeOptions.isEnabled()) {
             this.skillMap = refreshed;
             this.allowedRoots = roots;
+            this.validationReports = reports;
             return;
         }
         for (String directory : skillRuntimeOptions.getDirectories()) {
@@ -69,12 +72,24 @@ public class DefaultSkillRegistry implements SkillRegistry {
                         .sorted(Comparator.comparing(path -> path.getFileName().toString()))
                         .toList();
                 for (Path skillDir : skillDirs) {
-                    SkillDefinition definition = skillParser.parse(skillDir, skillRuntimeOptions);
-                    String name = definition.getName();
-                    if (refreshed.containsKey(name)) {
-                        throw new IllegalStateException("Duplicate skill name detected: " + name);
+                    try {
+                        SkillDefinition definition = skillParser.parse(skillDir, skillRuntimeOptions);
+                        if (!definition.isEnabled()) {
+                            reports.add(report(skillDir, definition.getName(), "disabled", "Skill is disabled."));
+                            continue;
+                        }
+                        validateDefinition(definition);
+                        String name = definition.getName();
+                        if (refreshed.containsKey(name)) {
+                            reports.add(report(skillDir, name, "rejected", "Duplicate skill name detected: " + name));
+                            continue;
+                        }
+                        refreshed.put(name, definition);
+                        reports.add(report(skillDir, name, "compatible", "Skill loaded."));
+                    } catch (Exception e) {
+                        reports.add(report(skillDir, skillDir.getFileName().toString(), "rejected", e.getMessage()));
+                        log.warn("skill package skipped, dir={}, error={}", skillDir, e.getMessage());
                     }
-                    refreshed.put(name, definition);
                 }
             } catch (IOException e) {
                 throw new IllegalStateException("Failed to scan skill directory: " + root, e);
@@ -82,6 +97,7 @@ public class DefaultSkillRegistry implements SkillRegistry {
         }
         this.skillMap = refreshed;
         this.allowedRoots = roots;
+        this.validationReports = reports;
         log.info("skill registry refreshed, totalSkills={}, roots={}", refreshed.size(), roots);
     }
 
@@ -131,8 +147,54 @@ public class DefaultSkillRegistry implements SkillRegistry {
                 .map(skill -> "- name: " + skill.getName()
                         + "\n  title: " + safe(skill.getTitle())
                         + "\n  description: " + safe(skill.getDescription())
+                        + "\n  scenario: " + safe(skill.getScenario())
+                        + "\n  version: " + safe(skill.getVersion())
+                        + "\n  compatibility: " + safe(skill.getCompatibilityStatus())
+                        + "\n  scripts: " + scriptSummaries(skill)
                         + "\n  tools: " + String.join(", ", skill.getToolRequirements()))
                 .collect(Collectors.joining("\n"));
+    }
+
+    @Override
+    public List<String> listPackageSources() {
+        return allowedRoots.stream()
+                .map(path -> path.getFileName() == null ? path.toString() : "runtime/skills")
+                .distinct()
+                .toList();
+    }
+
+    @Override
+    public List<Map<String, Object>> listValidationReports() {
+        return validationReports.stream()
+                .map(item -> new LinkedHashMap<String, Object>(item))
+                .collect(Collectors.toList());
+    }
+
+    private void validateDefinition(SkillDefinition definition) {
+        if (!StringUtils.hasText(definition.getName())) {
+            throw new IllegalArgumentException("name is required");
+        }
+        if (!StringUtils.hasText(definition.getDescription())) {
+            throw new IllegalArgumentException("description is required");
+        }
+    }
+
+    private Map<String, Object> report(Path packageDir, String skillName, String status, String summary) {
+        Map<String, Object> report = new LinkedHashMap<>();
+        report.put("packagePath", packageDir.toString());
+        report.put("skillName", skillName);
+        report.put("status", status);
+        report.put("summary", summary);
+        return report;
+    }
+
+    private String scriptSummaries(SkillDefinition skill) {
+        if (skill.getScripts() == null || skill.getScripts().isEmpty()) {
+            return "";
+        }
+        return skill.getScripts().stream()
+                .map(script -> script.getScriptName() + "(" + safe(script.getRuntime()) + ")")
+                .collect(Collectors.joining(", "));
     }
 
     private String safe(String value) {

@@ -235,6 +235,35 @@ reactor:
               }
             }
           }
+        },
+        "skill_script_runner": {
+          "name": "skill_script_runner",
+          "type": "python",
+          "description": "执行 skill 包中声明的受控脚本 action。",
+          "enabled": true,
+          "pythonService": "http://localhost:18081",
+          "pythonEndpoint": "/api/v1/tools/execute",
+          "params": {
+            "type": "object",
+            "properties": {
+              "skillBasePath": {
+                "type": "string"
+              },
+              "scriptPath": {
+                "type": "string"
+              },
+              "runtime": {
+                "type": "string"
+              },
+              "arguments": {
+                "type": "object"
+              },
+              "timeoutSeconds": {
+                "type": "integer"
+              }
+            },
+            "required": ["skillBasePath", "scriptPath", "runtime"]
+          }
         }
       }
     defaults: >-
@@ -247,7 +276,8 @@ reactor:
           "file_write",
           "json_extract",
           "artifact_save",
-          "artifact_read"
+          "artifact_read",
+          "skill_script_runner"
         ]
       }
   skill:
@@ -263,7 +293,14 @@ reactor:
         "maxListEntries": 20,
         "maxSearchMatches": 20,
         "maxExecutionSteps": 3,
-        "defaultScriptTimeoutSeconds": 30
+        "defaultScriptTimeoutSeconds": 30,
+        "maxScriptTimeoutSeconds": 120,
+        "allowedScriptRuntimes": ["python"],
+        "compatibilityCheckEnabled": true,
+        "allowFullContentRead": true,
+        "scriptActionsEnabled": true,
+        "masterStyleToolsEnabled": true,
+        "legacySkillExecuteToolEnabled": false
       }
   agent:
     react:

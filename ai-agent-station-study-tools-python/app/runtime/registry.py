@@ -6,6 +6,7 @@ from app.tools.file_read import FileReadTool
 from app.tools.file_search import FileSearchTool
 from app.tools.file_write import FileWriteTool
 from app.tools.json_extract import JsonExtractTool
+from app.tools.skill_script_runner import SkillScriptRunnerTool
 from app.tools.web_fetch import WebFetchTool
 from app.tools.web_search import WebSearchTool
 
@@ -34,3 +35,4 @@ TOOL_REGISTRY.register(FileWriteTool())
 TOOL_REGISTRY.register(JsonExtractTool())
 TOOL_REGISTRY.register(ArtifactSaveTool())
 TOOL_REGISTRY.register(ArtifactReadTool())
+TOOL_REGISTRY.register(SkillScriptRunnerTool())

@@ -45,8 +45,8 @@ spring:
         initialize-schema: true
         table-name: vector_store_test
     openai:
-      base-url: http://10.0.0.118:43000
-      api-key: sk-NIBm0EFGDj4JkyHNwz1S79UhSlPwXMblF0R1UjJqOfpPrLZP
+      base-url: https://api.gpt.ge/
+      api-key: sk-y58vs6NFpbEs3TT55fBeB2153a1b4b10B91668C0A08fBf64
     agent:
       auto-config:
         enabled: false
@@ -317,7 +317,9 @@ reactor:
         "maxListEntries": 20,
         "maxSearchMatches": 20,
         "maxExecutionSteps": 3,
-        "defaultScriptTimeoutSeconds": 30
+        "defaultScriptTimeoutSeconds": 30,
+        "masterStyleToolsEnabled": true,
+        "legacySkillExecuteToolEnabled": false
       }
   agent:
     react:

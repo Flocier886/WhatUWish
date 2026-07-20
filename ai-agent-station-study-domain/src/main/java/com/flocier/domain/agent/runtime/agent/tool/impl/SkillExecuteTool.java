@@ -12,7 +12,10 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Skill 执行工具。
+ * 兼容或高级封装入口。
+ *
+ * <p>普通 skill 使用默认走主 agent 的 master 风格工具链；
+ * 本工具保留给历史调用和需要独立 skill 子链路的高级场景。</p>
  */
 @RequiredArgsConstructor
 public class SkillExecuteTool implements BaseTool {
@@ -61,6 +64,12 @@ public class SkillExecuteTool implements BaseTool {
         }
         if (!skillArguments.containsKey("task") && StringUtils.hasText(stringValue(arguments.get("task")))) {
             skillArguments.put("task", arguments.get("task"));
+        }
+        if (StringUtils.hasText(stringValue(arguments.get("action_name")))) {
+            skillArguments.put("action_name", arguments.get("action_name"));
+        }
+        if (StringUtils.hasText(stringValue(arguments.get("execution_mode")))) {
+            skillArguments.put("execution_mode", arguments.get("execution_mode"));
         }
         return skillExecutor.execute(skillName, skillArguments, context, request.getToolCallId());
     }

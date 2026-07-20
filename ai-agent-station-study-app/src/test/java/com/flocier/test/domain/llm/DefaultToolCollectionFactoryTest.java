@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class DefaultToolCollectionFactoryTest {
@@ -65,6 +66,9 @@ public class DefaultToolCollectionFactoryTest {
                 .maxSearchMatches(20)
                 .maxExecutionSteps(3)
                 .defaultScriptTimeoutSeconds(30)
+                .maxScriptTimeoutSeconds(120)
+                .allowedScriptRuntimes(List.of("python"))
+                .masterStyleToolsEnabled(true)
                 .build());
 
         DefaultToolCollectionFactory factory = new DefaultToolCollectionFactory();
@@ -84,14 +88,20 @@ public class DefaultToolCollectionFactoryTest {
                 Mockito.mock(LLM.class),
                 new DefaultToolRunner()
         ));
+        ReflectionTestUtils.setField(factory, "skillPathGuard", new SkillPathGuard());
 
         ToolCollection toolCollection = factory.create(AgentContext.builder().build());
 
-        assertEquals(4, toolCollection.listTools().size());
+        assertEquals(8, toolCollection.listTools().size());
         assertTrue(toolCollection.describeTools().contains("web_fetch"));
         assertTrue(toolCollection.describeTools().contains("file_read"));
         assertTrue(toolCollection.describeTools().contains("skill_tool"));
-        assertTrue(toolCollection.describeTools().contains("skill_execute_tool"));
+        assertTrue(toolCollection.describeTools().contains("skill_read_tool"));
+        assertTrue(toolCollection.describeTools().contains("skill_list_directory_tool"));
+        assertTrue(toolCollection.describeTools().contains("skill_glob_tool"));
+        assertTrue(toolCollection.describeTools().contains("skill_grep_tool"));
+        assertTrue(toolCollection.describeTools().contains("skill_script_runner_tool"));
+        assertFalse(toolCollection.describeTools().contains("skill_execute_tool"));
     }
 
     private Map<String, Object> mapOf(Object... values) {

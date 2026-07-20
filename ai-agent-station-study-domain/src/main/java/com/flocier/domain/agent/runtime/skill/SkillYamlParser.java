@@ -1,6 +1,10 @@
 package com.flocier.domain.agent.runtime.skill;
 
 import com.alibaba.fastjson.JSON;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -43,6 +47,10 @@ public class SkillYamlParser {
                 currentListKey = trimmed.substring(0, trimmed.length() - 1).trim();
                 if ("promptTemplates".equals(currentListKey)) {
                     currentMapKey = currentListKey;
+                } else if ("actions".equals(currentListKey)) {
+                    // master-style 主路径不再解析旧 action 块，只兼容地跳过。
+                    currentMapKey = "ignored";
+                    currentListKey = null;
                 } else {
                     lists.computeIfAbsent(currentListKey, key -> new ArrayList<>());
                     currentMapKey = null;
@@ -50,7 +58,11 @@ public class SkillYamlParser {
                 continue;
             }
 
-            if (indent == 2 && currentMapKey != null && trimmed.contains(":")) {
+            if ("ignored".equals(currentMapKey) && indent > 0) {
+                continue;
+            }
+
+            if (indent == 2 && "promptTemplates".equals(currentMapKey) && trimmed.contains(":")) {
                 int index = trimmed.indexOf(':');
                 String key = trimmed.substring(0, index).trim();
                 String value = unquote(trimmed.substring(index + 1).trim());
@@ -115,16 +127,16 @@ public class SkillYamlParser {
         return trimmed;
     }
 
-    @lombok.Data
-    @lombok.Builder
-    @lombok.NoArgsConstructor
-    @lombok.AllArgsConstructor
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
     public static class ParsedSkillYaml {
-        @lombok.Builder.Default
+        @Builder.Default
         private Map<String, String> scalars = new LinkedHashMap<>();
-        @lombok.Builder.Default
+        @Builder.Default
         private Map<String, List<String>> lists = new LinkedHashMap<>();
-        @lombok.Builder.Default
+        @Builder.Default
         private Map<String, String> promptTemplatePaths = new LinkedHashMap<>();
 
         public Map<String, Object> scalarJsonMap(String key) {

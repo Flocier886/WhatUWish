@@ -2,6 +2,7 @@ package com.flocier.domain.agent.runtime.skill;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -22,4 +23,8 @@ public interface SkillRegistry {
     Path assertPathAllowed(Path path);
 
     String buildSkillDescription();
+
+    List<String> listPackageSources();
+
+    List<Map<String, Object>> listValidationReports();
 }

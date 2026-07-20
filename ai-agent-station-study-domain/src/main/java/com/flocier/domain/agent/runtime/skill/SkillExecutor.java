@@ -2,13 +2,13 @@ package com.flocier.domain.agent.runtime.skill;
 
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.TypeReference;
-import com.flocier.domain.agent.runtime.llm.LLM;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
 import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolRunner;
+import com.flocier.domain.agent.runtime.llm.LLM;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
 import com.flocier.domain.agent.runtime.llm.message.ToolCall;
@@ -26,8 +26,10 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
- * Skill 执行器。
- * 第一版通过受限工具集 + 内部 tool calling 的方式，让 skill 真正具备可执行能力。
+ * 兼容用 Skill 子空间执行器。
+ *
+ * <p>普通 skill 使用默认走 master 风格工具链；本类只保留旧 `skill_execute_tool`
+ * 的受限子链路能力，不再承载注册脚本发现、脚本 action 或额外结果模型。</p>
  */
 @Slf4j
 @Component
@@ -176,10 +178,6 @@ public class SkillExecutor {
                 .build();
     }
 
-    /**
-     * Skill 会把自己这一层的稳定事实显式返回给 ledger，
-     * 这样主空间后续做记忆提取时不必再从自然语言里反推。
-     */
     private List<Map<String, Object>> buildLedgerFacts(SkillDefinition definition,
                                                        SkillExecutionContext executionContext,
                                                        List<String> usedTools,
@@ -285,13 +283,23 @@ public class SkillExecutor {
         }
         List<String> allowedNames = definition.getToolRequirements();
         List<BaseTool> tools = parentContext.getToolCollection().listTools().stream()
-                .filter(tool -> !"skill_tool".equals(tool.name()) && !"skill_execute_tool".equals(tool.name()))
+                .filter(tool -> !isSkillEntrypoint(tool.name()))
                 .filter(tool -> allowedNames.isEmpty() || allowedNames.contains(tool.name()))
                 .collect(Collectors.toList());
         if (tools.isEmpty()) {
             throw new IllegalStateException("No allowed tools found for skill: " + definition.getName());
         }
         return new ToolCollection(tools);
+    }
+
+    private boolean isSkillEntrypoint(String toolName) {
+        return "skill_tool".equals(toolName)
+                || "skill_read_tool".equals(toolName)
+                || "skill_list_directory_tool".equals(toolName)
+                || "skill_glob_tool".equals(toolName)
+                || "skill_grep_tool".equals(toolName)
+                || "skill_script_runner_tool".equals(toolName)
+                || "skill_execute_tool".equals(toolName);
     }
 
     private SkillExecutionContext buildExecutionContext(SkillDefinition definition,
