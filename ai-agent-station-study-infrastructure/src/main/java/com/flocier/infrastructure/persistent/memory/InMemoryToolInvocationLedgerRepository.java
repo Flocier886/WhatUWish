@@ -39,6 +39,14 @@ public class InMemoryToolInvocationLedgerRepository implements IToolInvocationLe
     }
 
     @Override
+    public List<ToolInvocationLedgerEntity> findByRunIds(List<String> runIds) {
+        return runIds == null || runIds.isEmpty() ? List.of() : storage.stream()
+                .filter(item -> runIds.contains(item.getRunId()))
+                .sorted(Comparator.comparing(ToolInvocationLedgerEntity::getStartedAt, Comparator.nullsLast(Comparator.naturalOrder())))
+                .toList();
+    }
+
+    @Override
     public List<ToolInvocationLedgerEntity> findByTraceId(String traceId, Integer limit) {
         return storage.stream()
                 .filter(item -> traceId == null || traceId.equals(item.getTraceId()))

@@ -1,9 +1,12 @@
 package com.flocier.domain.agent.model.entity;
 
+import com.flocier.domain.agent.runtime.artifact.ArtifactSelectionResult;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+
+import java.util.List;
 
 @Data
 @Builder
@@ -47,6 +50,12 @@ public class AutoAgentExecuteResultEntity {
      * 会话ID
      */
     private String sessionId;
+
+    /** 与文本总结分离的已选可交付 artifact。 */
+    private List<ArtifactDeliveryFileEntity> fileList;
+
+    /** 与 {@link #fileList} 对应的稳定 artifactKey。 */
+    private List<String> artifactRefs;
 
     /**
      * 创建分析阶段结果
@@ -162,6 +171,35 @@ public class AutoAgentExecuteResultEntity {
                 .timestamp(System.currentTimeMillis())
                 .sessionId(sessionId)
                 .build();
+    }
+
+    public static AutoAgentExecuteResultEntity createSummaryResult(String content,
+                                                                     String sessionId,
+                                                                     List<ArtifactDeliveryFileEntity> fileList,
+                                                                     List<String> artifactRefs) {
+        return AutoAgentExecuteResultEntity.builder()
+                .type("summary")
+                .step(null)
+                .content(content)
+                .completed(true)
+                .timestamp(System.currentTimeMillis())
+                .sessionId(sessionId)
+                .fileList(fileList == null ? List.of() : List.copyOf(fileList))
+                .artifactRefs(artifactRefs == null ? List.of() : List.copyOf(artifactRefs))
+                .build();
+    }
+
+    public static AutoAgentExecuteResultEntity createSummaryResult(String content,
+                                                                     String sessionId,
+                                                                     ArtifactSelectionResult selection) {
+        if (selection == null) {
+            return createSummaryResult(content, sessionId, List.of(), List.of());
+        }
+        List<ArtifactDeliveryFileEntity> files = selection.getFileList().stream()
+                .map(ArtifactDeliveryFileEntity::from)
+                .filter(java.util.Objects::nonNull)
+                .toList();
+        return createSummaryResult(content, sessionId, files, selection.getArtifactRefs());
     }
 
     /**

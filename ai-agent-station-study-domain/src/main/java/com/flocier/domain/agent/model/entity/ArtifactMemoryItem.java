@@ -25,7 +25,7 @@ public class ArtifactMemoryItem {
     private String runId;
     /** 对应的账本产物标识。 */
     private String artifactId;
-    /** 产物类型，如 llm_response、tool_result、file_ref。 */
+    /** 产物类型，如 file、report、image、dataset、script_output。 */
     private String artifactType;
     /** 产物名称。 */
     private String artifactName;

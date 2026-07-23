@@ -41,26 +41,62 @@ public class MysqlArtifactLedgerRepository implements IArtifactLedgerRepository 
     }
 
     @Override
+    public List<ArtifactLedgerEntity> findByRunIds(List<String> runIds) {
+        return runIds == null || runIds.isEmpty() ? List.of()
+                : artifactLedgerDao.queryByRunIds(runIds).stream().map(this::toEntity).toList();
+    }
+
+    @Override
     public List<ArtifactLedgerEntity> findByTraceId(String traceId, Integer limit) {
         return artifactLedgerDao.queryByTraceId(traceId, limit).stream().map(this::toEntity).toList();
     }
 
+    @Override
+    public List<ArtifactLedgerEntity> findByToolInvocationId(String toolInvocationId) {
+        return artifactLedgerDao.queryByToolInvocationId(toolInvocationId).stream().map(this::toEntity).toList();
+    }
+
+    @Override
+    public List<ArtifactLedgerEntity> findByRunIdAndToolCallId(String runId, String toolCallId) {
+        return artifactLedgerDao.queryByRunIdAndToolCallId(runId, toolCallId).stream().map(this::toEntity).toList();
+    }
+
+    @Override
+    public List<ArtifactLedgerEntity> findByRequestIdAndToolCallId(String requestId, String toolCallId) {
+        return artifactLedgerDao.queryByRequestIdAndToolCallId(requestId, toolCallId).stream().map(this::toEntity).toList();
+    }
+
     private ArtifactLedgerPO toPo(ArtifactLedgerEntity entity) {
+        Long fileSize = entity.getFileSize() == null ? entity.getSize() : entity.getFileSize();
         return ArtifactLedgerPO.builder()
                 .artifactId(entity.getArtifactId())
                 .runId(entity.getRunId())
                 .sessionId(entity.getSessionId())
                 .requestId(entity.getRequestId())
                 .traceId(entity.getTraceId())
+                .toolInvocationId(entity.getToolInvocationId())
+                .toolCallId(entity.getToolCallId())
+                .artifactRole(entity.getArtifactRole())
+                .visibility(entity.getVisibility())
                 .sourceType(entity.getSourceType())
                 .sourceId(entity.getSourceId())
+                .sourceName(entity.getSourceName())
                 .artifactType(entity.getArtifactType())
                 .artifactName(entity.getArtifactName())
+                .fileName(entity.getFileName())
                 .storageType(entity.getStorageType())
                 .storageRef(entity.getStorageRef())
+                .storageKey(entity.getStorageKey())
+                .downloadUrl(entity.getDownloadUrl())
+                .previewUrl(entity.getPreviewUrl())
                 .contentSummary(entity.getContentSummary())
                 .mimeType(entity.getMimeType())
-                .size(entity.getSize())
+                .size(entity.getSize() == null ? fileSize : entity.getSize())
+                .fileSize(fileSize)
+                .fileHash(entity.getFileHash())
+                .metadataJson(entity.getMetadataJson())
+                .deleted(entity.getDeleted() == null ? 0 : entity.getDeleted())
+                .deletedAt(toLocalDateTime(entity.getDeletedAt()))
                 .idempotencyKey(entity.getIdempotencyKey())
                 .extJson(writeExt(entity.getExt()))
                 .createTime(toLocalDateTime(entity.getCreatedAt()))
@@ -75,15 +111,29 @@ public class MysqlArtifactLedgerRepository implements IArtifactLedgerRepository 
                 .sessionId(po.getSessionId())
                 .requestId(po.getRequestId())
                 .traceId(po.getTraceId())
+                .toolInvocationId(po.getToolInvocationId())
+                .toolCallId(po.getToolCallId())
+                .artifactRole(po.getArtifactRole())
+                .visibility(po.getVisibility())
                 .sourceType(po.getSourceType())
                 .sourceId(po.getSourceId())
+                .sourceName(po.getSourceName())
                 .artifactType(po.getArtifactType())
                 .artifactName(po.getArtifactName())
+                .fileName(po.getFileName())
                 .storageType(po.getStorageType())
                 .storageRef(po.getStorageRef())
+                .storageKey(po.getStorageKey())
+                .downloadUrl(po.getDownloadUrl())
+                .previewUrl(po.getPreviewUrl())
                 .contentSummary(po.getContentSummary())
                 .mimeType(po.getMimeType())
                 .size(po.getSize())
+                .fileSize(po.getFileSize())
+                .fileHash(po.getFileHash())
+                .metadataJson(po.getMetadataJson())
+                .deleted(po.getDeleted())
+                .deletedAt(toInstant(po.getDeletedAt()))
                 .idempotencyKey(po.getIdempotencyKey())
                 .ext(readExt(po.getExtJson()))
                 .createdAt(toInstant(po.getCreateTime()))

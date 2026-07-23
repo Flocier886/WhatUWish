@@ -86,23 +86,55 @@ curl http://localhost:18081/api/v1/health
   "success": true,
   "output": "给 LLM 看的简洁 observation",
   "structured": {},
-  "artifacts": [],
+  "artifacts": [
+    {
+      "name": "report.md",
+      "artifactType": "markdown",
+      "artifactRole": "output",
+      "visibility": "visible",
+      "sourceType": "artifact_save",
+      "sourceName": "artifact_save",
+      "fileName": "report.md",
+      "artifactId": "stable-artifact-id",
+      "storageType": "local_artifact_storage",
+      "storageRef": "session-a/run-a/stable-artifact-id-report.md",
+      "storageKey": "session-a/run-a/stable-artifact-id-report.md",
+      "contentSummary": "产物摘要",
+      "mimeType": "text/markdown",
+      "fileSize": 128,
+      "metadata": {}
+    }
+  ],
   "errorCode": null,
   "errorMessage": null,
   "metadata": {}
 }
 ```
 
+## Artifact 存储配置
+
+- `AI_AGENT_ARTIFACT_STORAGE_DIR`：真实 artifact 文件的稳定存储根目录，默认是 Python 工具项目工作区下的 `data/artifact-storage`。
+- `AI_AGENT_ARTIFACT_RETENTION_SECONDS`：稳定 artifact 的保留秒数，默认 7 天；设置为 `0` 时关闭自动清理。
+
+`artifact_save`、`file_write` 与 `skill_script_runner` 会把可复用文件保存为 `sessionId/runId/artifactId-fileName` 形式的 `storageKey`。`storageKey` 是跨进程和历史回放使用的稳定引用；`storageRef` 为兼容字段，不再承载临时绝对路径。`artifact_read` 优先接受 `storageKey` 或 `artifactId`，读取动作不会产生新的 artifact。
+
 说明：
 
 - `output`
   - 面向 ReAct observation，要求简洁、稳定、可继续推理
 - `structured`
-  - 面向程序消费，保留结构化字段
+  - 面向程序消费，保留结构化字段；普通结构化结果不会自动视为产物
 - `artifacts`
-  - 面向账本与产物复用
+  - 面向账本与产物复用，只放文件写出、脚本输出、用户上传、工具显式生成的可寻址对象
 - `metadata`
   - 面向调试、统计和扩展
+
+Artifact 约定：
+
+- Python 工具不直接访问 Java ledger 或数据库，只声明产物元信息。
+- Java runtime 会在 tool invocation ledger 写入后统一收集 `artifacts`、skill runner 的 `generatedArtifacts`、map 型 `artifactRefs`，并写入 `artifact_ledger`。
+- `artifact_read` 是读取动作，不返回新的 `artifacts`，避免把一次读取误记成新产物。
+- `llmObservation/output` 继续面向模型决策，只保留摘要、路径和读取建议，不承载完整大文件内容。
 
 ## 测试建议
 
@@ -122,3 +154,10 @@ curl http://localhost:18081/api/v1/health
 然后使用 artifact_save 保存为 tool-summary.txt，
 最后通过 artifact_read 回读这个产物并告诉我结果。
 ```
+
+## Artifact Storage 配置
+
+- `AI_AGENT_ARTIFACT_STORAGE_DIR`：稳定 artifact 存储根目录。
+- `AI_AGENT_ARTIFACT_RETENTION_SECONDS`：保留秒数；`0` 表示关闭过期清理。
+- `AI_AGENT_ARTIFACT_PREVIEW_LIMIT`：`artifact_read` 返回的最大文本预览长度。
+- Java 存储网关：`agent.artifact-storage.python-service`、`agent.artifact-storage.python-endpoint` 与 `agent.artifact-storage.preview-limit`。

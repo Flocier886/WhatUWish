@@ -24,11 +24,24 @@ class ToolExecuteRequest(BaseModel):
 
 
 class ToolArtifact(BaseModel):
+    artifact_id: str | None = Field(default=None, alias="artifactId")
     name: str
     artifact_type: str = Field(alias="artifactType")
+    artifact_role: str | None = Field(default=None, alias="artifactRole")
+    visibility: str | None = None
+    source_type: str | None = Field(default=None, alias="sourceType")
+    source_name: str | None = Field(default=None, alias="sourceName")
+    file_name: str | None = Field(default=None, alias="fileName")
     storage_type: str = Field(alias="storageType")
     storage_ref: str = Field(alias="storageRef")
+    storage_key: str | None = Field(default=None, alias="storageKey")
+    download_url: str | None = Field(default=None, alias="downloadUrl")
+    preview_url: str | None = Field(default=None, alias="previewUrl")
     content_summary: str | None = Field(default=None, alias="contentSummary")
+    mime_type: str | None = Field(default=None, alias="mimeType")
+    file_size: int | None = Field(default=None, alias="fileSize")
+    file_hash: str | None = Field(default=None, alias="fileHash")
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
     model_config = {"populate_by_name": True}
 

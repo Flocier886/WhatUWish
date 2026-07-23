@@ -26,6 +26,7 @@ import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -84,6 +85,11 @@ public class ReActAgent extends AbstractThinkActAgent {
                 .attributes(buildLedgerAttributes(context, "react_tool_ask"))
                 .build());
 
+        Object ledgerInvocationId = response == null || response.getMetadata() == null
+                ? null
+                : response.getMetadata().get("ledgerLlmInvocationId");
+        context.setCurrentLlmInvocationId(ledgerInvocationId == null ? null : String.valueOf(ledgerInvocationId));
+
         ReactThinkResult thinkResult = toThinkResult(response);
         log.info("react think result, requestId={}, step={}, completed={}, toolCalls={}, finishReason={}, thought={}",
                 context.getRequestId(),
@@ -121,11 +127,12 @@ public class ReActAgent extends AbstractThinkActAgent {
                 context.getCurrentStep(),
                 thinkResult.getToolCalls().size());
 
+        int dispatchOrder = 0;
         for (ToolCall toolCall : thinkResult.getToolCalls()) {
             if (toolCall == null || toolCall.getFunction() == null) {
                 continue;
             }
-            ToolInvokeRequest invokeRequest = toInvokeRequest(toolCall, context);
+            ToolInvokeRequest invokeRequest = toInvokeRequest(toolCall, context, dispatchOrder++);
             log.info("react act invoke, requestId={}, step={}, toolName={}, toolCallId={}, arguments={}",
                     context.getRequestId(),
                     context.getCurrentStep(),
@@ -275,15 +282,25 @@ public class ReActAgent extends AbstractThinkActAgent {
         return context.getToolCollection();
     }
 
-    private ToolInvokeRequest toInvokeRequest(ToolCall toolCall, AgentContext context) {
+    private ToolInvokeRequest toInvokeRequest(ToolCall toolCall, AgentContext context, int dispatchOrder) {
         return ToolInvokeRequest.builder()
                 .toolName(toolCall.getFunction().getName())
                 .toolCallId(toolCall.getId())
                 .arguments(parseArguments(toolCall.getFunction().getArguments()))
+                .metadata(buildToolInvokeMetadata(context, dispatchOrder))
                 .requestId(context.getRequestId())
                 .sessionId(context.getSessionId())
                 .step(context.getCurrentStep())
                 .build();
+    }
+
+    private Map<String, Object> buildToolInvokeMetadata(AgentContext context, int dispatchOrder) {
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        if (StringUtils.hasText(context.getCurrentLlmInvocationId())) {
+            metadata.put("llmInvocationId", context.getCurrentLlmInvocationId());
+        }
+        metadata.put("dispatchOrder", dispatchOrder);
+        return metadata;
     }
 
     private Map<String, Object> parseArguments(String arguments) {

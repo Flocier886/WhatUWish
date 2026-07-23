@@ -3,20 +3,17 @@ package com.flocier.domain.agent.runtime.memory;
 import com.flocier.domain.agent.model.entity.LedgerMemoryBuildCommandEntity;
 import com.flocier.domain.agent.model.entity.SessionMemoryView;
 import com.flocier.domain.agent.model.entity.ShortTermMemoryAppendCommandEntity;
-import com.flocier.domain.agent.model.entity.ShortTermMemoryQueryCommandEntity;
-import com.flocier.domain.agent.model.entity.ShortTermMemoryQueryResultEntity;
-import com.flocier.domain.agent.model.entity.ShortTermMemoryRecordEntity;
 import com.flocier.domain.agent.service.IMemoryService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
-import java.util.List;
 
 /**
  * 记忆门面。
- * 统一组合旧的短期会话记忆与新的基于 Ledger 的结构化记忆。
+ * Ledger 连续历史的注入门面。
+ * Redis 短期记忆仍可由旧能力保存，但不能进入 AgentContext.memoryPrompt。
  */
 @Slf4j
 @Component
@@ -43,24 +40,41 @@ public class MemoryFacade {
         this(memoryService, null, null);
     }
 
+    /**
+     * @deprecated Ledger history 的读取窗口由 memory.ledger.max-history-runs 和字符预算统一控制，
+     * recentRounds 不再参与正式 memory 注入。请使用不带 recentRounds 的重载。
+     */
+    @Deprecated
     public String buildPromptWithMemory(String originalTask, String sessionId, int recentRounds) {
-        return buildPromptWithMemory(originalTask, sessionId, null, null, recentRounds);
+        return buildPromptWithMemory(originalTask, sessionId, null, null);
     }
 
     /**
      * 构建最终要注入模型的记忆提示。
-     * 这里会同时组合短期摘要记忆与 Ledger 结构化记忆。
+     * memoryPrompt 只来自 Ledger 连续历史，避免早期 Redis 问答污染 Agent 决策上下文。
      */
+    public String buildPromptWithMemory(String originalTask,
+                                        String sessionId,
+                                        String currentRunId,
+                                        String currentRequestId) {
+        String mergedPrompt = buildMemoryPrompt(sessionId, currentRunId, currentRequestId);
+        if (!StringUtils.hasText(mergedPrompt)) {
+            return originalTask;
+        }
+        return originalTask + "\n\n" + mergedPrompt;
+    }
+
+    /**
+     * @deprecated Ledger history 的读取窗口由 memory.ledger.max-history-runs 和字符预算统一控制，
+     * recentRounds 不再参与正式 memory 注入。请使用不带 recentRounds 的重载。
+     */
+    @Deprecated
     public String buildPromptWithMemory(String originalTask,
                                         String sessionId,
                                         String currentRunId,
                                         String currentRequestId,
                                         int recentRounds) {
-        String mergedPrompt = buildMemoryPrompt(sessionId, currentRunId, currentRequestId, recentRounds);
-        if (!StringUtils.hasText(mergedPrompt)) {
-            return originalTask;
-        }
-        return originalTask + "\n\n" + mergedPrompt;
+        return buildPromptWithMemory(originalTask, sessionId, currentRunId, currentRequestId);
     }
 
     /**
@@ -69,14 +83,23 @@ public class MemoryFacade {
      */
     public String buildMemoryPrompt(String sessionId,
                                     String currentRunId,
-                                    String currentRequestId,
-                                    int recentRounds) {
+                                    String currentRequestId) {
         if (!StringUtils.hasText(sessionId)) {
             return "";
         }
-        String shortTermPrompt = loadShortTermPrompt(sessionId, recentRounds);
-        String ledgerPrompt = loadLedgerPrompt(sessionId, currentRunId, currentRequestId);
-        return mergeMemoryPrompts(shortTermPrompt, ledgerPrompt);
+        return loadLedgerPrompt(sessionId, currentRunId, currentRequestId);
+    }
+
+    /**
+     * @deprecated Ledger history 的读取窗口由 memory.ledger.max-history-runs 和字符预算统一控制，
+     * recentRounds 不再参与正式 memory 注入。请使用不带 recentRounds 的重载。
+     */
+    @Deprecated
+    public String buildMemoryPrompt(String sessionId,
+                                    String currentRunId,
+                                    String currentRequestId,
+                                    int recentRounds) {
+        return buildMemoryPrompt(sessionId, currentRunId, currentRequestId);
     }
 
     public void appendMemory(String sessionId, String userQuestion, String finalAnswer, int windowSize) {
@@ -92,24 +115,6 @@ public class MemoryFacade {
                     .build());
         } catch (Exception e) {
             log.warn("append memory failed. sessionId:{} err:{}", sessionId, e.getMessage());
-        }
-    }
-
-    private String loadShortTermPrompt(String sessionId, int recentRounds) {
-        try {
-            ShortTermMemoryQueryResultEntity memoryContext = memoryService.queryShortTermMemory(
-                    ShortTermMemoryQueryCommandEntity.builder()
-                            .sessionId(sessionId)
-                            .recentRounds(recentRounds)
-                            .build()
-            );
-            if (memoryContext == null) {
-                return "";
-            }
-            return buildShortTermMemoryPrompt(memoryContext);
-        } catch (Exception e) {
-            log.warn("load short-term memory failed, continue without it. sessionId:{} err:{}", sessionId, e.getMessage());
-            return "";
         }
     }
 
@@ -131,37 +136,4 @@ public class MemoryFacade {
         }
     }
 
-    /**
-     * 构建短期会话记忆提示，保留现有 Redis/摘要记忆能力。
-     */
-    private String buildShortTermMemoryPrompt(ShortTermMemoryQueryResultEntity memoryContext) {
-        StringBuilder prompt = new StringBuilder();
-        if (StringUtils.hasText(memoryContext.getSummary())) {
-            prompt.append("【短期会话摘要】\n")
-                    .append(memoryContext.getSummary().trim())
-                    .append("\n");
-        }
-        List<ShortTermMemoryRecordEntity> recentRecords = memoryContext.getRecentRecords();
-        if (recentRecords != null && !recentRecords.isEmpty()) {
-            prompt.append("【最近对话记录】\n");
-            for (ShortTermMemoryRecordEntity record : recentRecords) {
-                prompt.append("- Q: ").append(record.getUserQuestion()).append("\n")
-                        .append("  A: ").append(record.getFinalAnswer()).append("\n");
-            }
-        }
-        if (prompt.isEmpty()) {
-            return "";
-        }
-        return "以下内容为短期会话记忆，请按需参考：\n" + prompt;
-    }
-
-    private String mergeMemoryPrompts(String shortTermPrompt, String ledgerPrompt) {
-        if (!StringUtils.hasText(shortTermPrompt)) {
-            return ledgerPrompt;
-        }
-        if (!StringUtils.hasText(ledgerPrompt)) {
-            return shortTermPrompt;
-        }
-        return shortTermPrompt + "\n\n" + ledgerPrompt;
-    }
 }

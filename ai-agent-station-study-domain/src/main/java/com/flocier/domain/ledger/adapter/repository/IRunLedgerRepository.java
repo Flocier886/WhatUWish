@@ -1,6 +1,7 @@
 package com.flocier.domain.ledger.adapter.repository;
 
 import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
+import com.flocier.domain.ledger.model.entity.RunLedgerStats;
 
 import java.util.List;
 import java.util.Optional;
@@ -24,6 +25,14 @@ public interface IRunLedgerRepository {
 
     /** 查询某个会话下的执行列表。 */
     List<RunLedgerEntity> findBySessionId(String sessionId, Integer limit);
+
+    /**
+     * 按 sessionId 从 run 账本事实重算统计快照。
+     * 默认实现复用已有查询能力；持久化实现后续可覆盖为数据库聚合。
+     */
+    default RunLedgerStats countBySessionId(String sessionId) {
+        return RunLedgerStats.fromRuns(findBySessionId(sessionId, Integer.MAX_VALUE));
+    }
 
     /** 查询某条 trace 下的执行列表。 */
     List<RunLedgerEntity> findByTraceId(String traceId, Integer limit);

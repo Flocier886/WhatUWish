@@ -16,6 +16,8 @@
         <result column="prompt_template_id" property="promptTemplateId"/>
         <result column="request_summary" property="requestSummary"/>
         <result column="response_summary" property="responseSummary"/>
+        <result column="request_payload_json" property="requestPayloadJson"/>
+        <result column="response_payload_json" property="responsePayloadJson"/>
         <result column="input_tokens" property="inputTokens"/>
         <result column="output_tokens" property="outputTokens"/>
         <result column="total_tokens" property="totalTokens"/>
@@ -33,12 +35,12 @@
     <insert id="insert" parameterType="com.flocier.infrastructure.dao.po.LlmInvocationLedgerPO" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO llm_invocation_ledger (
             llm_invocation_id, run_id, session_id, request_id, trace_id, step_no,
-            provider, model, scene, prompt_template_id, request_summary, response_summary,
+            provider, model, scene, prompt_template_id, request_summary, response_summary, request_payload_json, response_payload_json,
             input_tokens, output_tokens, total_tokens, latency_ms, status, artifact_ref,
             idempotency_key, ext_json, started_at, finished_at, create_time, update_time
         ) VALUES (
             #{llmInvocationId}, #{runId}, #{sessionId}, #{requestId}, #{traceId}, #{stepNo},
-            #{provider}, #{model}, #{scene}, #{promptTemplateId}, #{requestSummary}, #{responseSummary},
+            #{provider}, #{model}, #{scene}, #{promptTemplateId}, #{requestSummary}, #{responseSummary}, #{requestPayloadJson}, #{responsePayloadJson},
             #{inputTokens}, #{outputTokens}, #{totalTokens}, #{latencyMs}, #{status}, #{artifactRef},
             #{idempotencyKey}, #{extJson}, #{startedAt}, #{finishedAt}, #{createTime}, #{updateTime}
         )
@@ -50,6 +52,12 @@
 
     <select id="queryByRunId" resultMap="LlmInvocationLedgerMap">
         SELECT * FROM llm_invocation_ledger WHERE run_id = #{runId} ORDER BY started_at ASC, create_time ASC
+    </select>
+
+    <select id="queryByRunIds" resultMap="LlmInvocationLedgerMap">
+        SELECT * FROM llm_invocation_ledger WHERE run_id IN
+        <foreach collection="runIds" item="runId" open="(" separator="," close=")">#{runId}</foreach>
+        ORDER BY started_at ASC, create_time ASC, llm_invocation_id ASC
     </select>
 
     <select id="queryByTraceId" resultMap="LlmInvocationLedgerMap">

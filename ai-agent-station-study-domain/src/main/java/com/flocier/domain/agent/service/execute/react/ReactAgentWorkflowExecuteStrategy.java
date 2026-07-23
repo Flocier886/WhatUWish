@@ -4,6 +4,8 @@ import cn.bugstack.wrench.design.framework.tree.StrategyHandler;
 import com.flocier.domain.agent.model.entity.AutoAgentExecuteResultEntity;
 import com.flocier.domain.agent.model.entity.ExecuteCommandEntity;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
+import com.flocier.domain.agent.runtime.agent.summary.SummaryAgent;
+import com.flocier.domain.agent.runtime.artifact.ArtifactSelectionResult;
 import com.flocier.domain.agent.runtime.memory.MemoryFacade;
 import com.flocier.domain.agent.service.execute.react.step.factory.DefaultReactWorkflowStrategyFactory;
 import com.flocier.domain.ledger.service.LedgerFactService;
@@ -16,8 +18,6 @@ import java.util.UUID;
 @Slf4j
 @Service
 public class ReactAgentWorkflowExecuteStrategy {
-
-    private static final int REACT_MEMORY_RECENT_ROUNDS = 6;
 
     @Resource
     private DefaultReactWorkflowStrategyFactory defaultReactWorkflowStrategyFactory;
@@ -35,8 +35,7 @@ public class ReactAgentWorkflowExecuteStrategy {
             String memoryPrompt = memoryFacade.buildMemoryPrompt(
                     commandEntity.getSessionId(),
                     agentContext == null ? null : (String) agentContext.getAttribute("runId"),
-                    agentContext == null ? null : agentContext.getRequestId(),
-                    REACT_MEMORY_RECENT_ROUNDS
+                    agentContext == null ? null : agentContext.getRequestId()
             );
             agentContext.setTask(commandEntity.getMessage());
             agentContext.setMemoryPrompt(memoryPrompt);
@@ -49,7 +48,7 @@ public class ReactAgentWorkflowExecuteStrategy {
             );
             ledgerFactService.recordRunFinished(agentContext, "COMPLETED", result, null, null);
             if (agentContext.getResultWriter() != null && agentContext.getAttribute("react.workflow.result.written") == null) {
-                agentContext.getResultWriter().write(AutoAgentExecuteResultEntity.createSummaryResult(result, commandEntity.getSessionId()));
+                agentContext.getResultWriter().write(summaryResult(agentContext, result, commandEntity.getSessionId()));
                 agentContext.getResultWriter().write(AutoAgentExecuteResultEntity.createCompleteResult(commandEntity.getSessionId()));
             }
         } catch (Exception e) {
@@ -80,5 +79,10 @@ public class ReactAgentWorkflowExecuteStrategy {
         agentContext.setQuery(commandEntity.getMessage());
         agentContext.setTask(commandEntity.getMessage());
         agentContext.setMemoryPrompt("");
+    }
+
+    private AutoAgentExecuteResultEntity summaryResult(AgentContext context, String summary, String sessionId) {
+        ArtifactSelectionResult selection = context.getAttribute(SummaryAgent.FINAL_ARTIFACT_SELECTION_KEY);
+        return AutoAgentExecuteResultEntity.createSummaryResult(summary, sessionId, selection);
     }
 }

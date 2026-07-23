@@ -34,16 +34,69 @@ public class InMemoryArtifactLedgerRepository implements IArtifactLedgerReposito
     public List<ArtifactLedgerEntity> findByRunId(String runId) {
         return storage.stream()
                 .filter(item -> runId == null || runId.equals(item.getRunId()))
+                .filter(this::activeReusableArtifact)
                 .sorted(Comparator.comparing(ArtifactLedgerEntity::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder())))
                 .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
+    }
+
+    @Override
+    public List<ArtifactLedgerEntity> findByRunIds(List<String> runIds) {
+        return runIds == null || runIds.isEmpty() ? List.of() : storage.stream()
+                .filter(item -> runIds.contains(item.getRunId()))
+                .filter(this::activeReusableArtifact)
+                .sorted(Comparator.comparing(ArtifactLedgerEntity::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder())))
+                .toList();
     }
 
     @Override
     public List<ArtifactLedgerEntity> findByTraceId(String traceId, Integer limit) {
         return storage.stream()
                 .filter(item -> traceId == null || traceId.equals(item.getTraceId()))
+                .filter(this::activeReusableArtifact)
                 .sorted(Comparator.comparing(ArtifactLedgerEntity::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder())))
                 .limit(limit == null || limit <= 0 ? 100 : limit)
                 .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
+    }
+
+    @Override
+    public List<ArtifactLedgerEntity> findByToolInvocationId(String toolInvocationId) {
+        return storage.stream()
+                .filter(item -> toolInvocationId == null || toolInvocationId.equals(item.getToolInvocationId()))
+                .filter(this::activeReusableArtifact)
+                .sorted(Comparator.comparing(ArtifactLedgerEntity::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder())))
+                .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
+    }
+
+    @Override
+    public List<ArtifactLedgerEntity> findByRunIdAndToolCallId(String runId, String toolCallId) {
+        return storage.stream()
+                .filter(item -> runId == null || runId.equals(item.getRunId()))
+                .filter(item -> toolCallId == null || toolCallId.equals(item.getToolCallId()))
+                .filter(this::activeReusableArtifact)
+                .sorted(Comparator.comparing(ArtifactLedgerEntity::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder())))
+                .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
+    }
+
+    @Override
+    public List<ArtifactLedgerEntity> findByRequestIdAndToolCallId(String requestId, String toolCallId) {
+        return storage.stream()
+                .filter(item -> requestId == null || requestId.equals(item.getRequestId()))
+                .filter(item -> toolCallId == null || toolCallId.equals(item.getToolCallId()))
+                .filter(this::activeReusableArtifact)
+                .sorted(Comparator.comparing(ArtifactLedgerEntity::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder())))
+                .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
+    }
+
+    private boolean activeReusableArtifact(ArtifactLedgerEntity item) {
+        if (item == null || Integer.valueOf(1).equals(item.getDeleted())) {
+            return false;
+        }
+        return !equalsIgnoreCase("llm_response", item.getArtifactType())
+                && !equalsIgnoreCase("tool_result", item.getArtifactType())
+                && !equalsIgnoreCase("inline_summary", item.getStorageType());
+    }
+
+    private boolean equalsIgnoreCase(String expected, String actual) {
+        return expected.equalsIgnoreCase(actual == null ? "" : actual);
     }
 }

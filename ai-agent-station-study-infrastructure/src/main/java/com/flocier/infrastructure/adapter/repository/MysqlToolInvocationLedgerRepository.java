@@ -41,6 +41,12 @@ public class MysqlToolInvocationLedgerRepository implements IToolInvocationLedge
     }
 
     @Override
+    public List<ToolInvocationLedgerEntity> findByRunIds(List<String> runIds) {
+        return runIds == null || runIds.isEmpty() ? List.of()
+                : toolInvocationLedgerDao.queryByRunIds(runIds).stream().map(this::toEntity).toList();
+    }
+
+    @Override
     public List<ToolInvocationLedgerEntity> findByTraceId(String traceId, Integer limit) {
         return toolInvocationLedgerDao.queryByTraceId(traceId, limit).stream().map(this::toEntity).toList();
     }
@@ -48,6 +54,9 @@ public class MysqlToolInvocationLedgerRepository implements IToolInvocationLedge
     private ToolInvocationLedgerPO toPo(ToolInvocationLedgerEntity entity) {
         return ToolInvocationLedgerPO.builder()
                 .toolInvocationId(entity.getToolInvocationId())
+                .toolCallId(entity.getToolCallId())
+                .llmInvocationId(entity.getLlmInvocationId())
+                .dispatchOrder(entity.getDispatchOrder())
                 .runId(entity.getRunId())
                 .sessionId(entity.getSessionId())
                 .requestId(entity.getRequestId())
@@ -58,6 +67,8 @@ public class MysqlToolInvocationLedgerRepository implements IToolInvocationLedge
                 .toolVersion(entity.getToolVersion())
                 .requestSummary(entity.getRequestSummary())
                 .responseSummary(entity.getResponseSummary())
+                .requestPayloadJson(entity.getRequestPayloadJson())
+                .responsePayloadJson(entity.getResponsePayloadJson())
                 .latencyMs(entity.getLatencyMs())
                 .status(entity.getStatus())
                 .errorCode(entity.getErrorCode())
@@ -75,6 +86,9 @@ public class MysqlToolInvocationLedgerRepository implements IToolInvocationLedge
     private ToolInvocationLedgerEntity toEntity(ToolInvocationLedgerPO po) {
         return ToolInvocationLedgerEntity.builder()
                 .toolInvocationId(po.getToolInvocationId())
+                .toolCallId(po.getToolCallId())
+                .llmInvocationId(po.getLlmInvocationId())
+                .dispatchOrder(po.getDispatchOrder())
                 .runId(po.getRunId())
                 .sessionId(po.getSessionId())
                 .requestId(po.getRequestId())
@@ -85,6 +99,8 @@ public class MysqlToolInvocationLedgerRepository implements IToolInvocationLedge
                 .toolVersion(po.getToolVersion())
                 .requestSummary(po.getRequestSummary())
                 .responseSummary(po.getResponseSummary())
+                .requestPayloadJson(po.getRequestPayloadJson())
+                .responsePayloadJson(po.getResponsePayloadJson())
                 .latencyMs(po.getLatencyMs())
                 .status(po.getStatus())
                 .errorCode(po.getErrorCode())

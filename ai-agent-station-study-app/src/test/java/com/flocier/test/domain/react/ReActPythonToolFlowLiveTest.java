@@ -1,10 +1,13 @@
 package com.flocier.test.domain.react;
 
 import com.flocier.domain.agent.runtime.agent.AgentContext;
+import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeBinding;
 import com.flocier.domain.agent.runtime.agent.react.ReActAgent;
 import com.flocier.domain.agent.runtime.agent.summary.SummaryAgent;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
+import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.ledger.service.LedgerQueryService;
 import org.junit.Assert;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -27,17 +30,25 @@ public class ReActPythonToolFlowLiveTest {
     @Autowired
     private SummaryAgent summaryAgent;
 
+    @Autowired
+    private LedgerQueryService ledgerQueryService;
+
     @Test
-    public void shouldRunReactFlowAndCallPythonWorkspaceTools() {
-        String sessionId = "react-python-tool-flow-" + UUID.randomUUID();
-        String task = "请先使用 directory_list 查看 ai-agent-station-study-tools-python/app/tools 目录，再使用 file_search 搜索 artifact_save 的实现位置，"
-                + "接着读取对应文件并整理一段中文摘要，然后使用 artifact_save 保存为 tool-summary.txt，最后通过 artifact_read 回读该产物并告诉我结果。";
+    public void shouldRunReactArtifactSaveThenReadByStorageKey() {
+        String suffix = UUID.randomUUID().toString();
+        String sessionId = "react-python-artifact-flow-" + suffix;
+        String artifactName = "artifact-react-e2e-" + suffix + ".txt";
+        String marker = "artifact-react-e2e-marker-20260722-" + suffix;
+        String task = "请严格按顺序完成以下任务：第一步，必须调用 artifact_save，将文本 '" + marker
+                + "' 保存为 '" + artifactName + "'。第二步，从 artifact_save 返回的 observation 中取得 storageKey，"
+                + "必须调用 artifact_read(storageKey=...) 回读该文件，禁止使用 path 或 name 参数。"
+                + "第三步，确认读取结果包含原始文本后，用中文简短说明完成情况。";
         AgentContext context = AgentContext.builder()
-                .requestId("react-python-tool-flow-request-10083")
+                .requestId("react-python-artifact-flow-request-" + suffix)
                 .sessionId(sessionId)
                 .query(task)
                 .task(task)
-                .maxStep(6)
+                .maxStep(4)
                 .build();
 
         String reactResult = reActAgent.run(context);
@@ -51,9 +62,34 @@ public class ReActPythonToolFlowLiveTest {
 
         Assert.assertNotNull(context.getToolExecutionResults());
         Assert.assertFalse(context.getToolExecutionResults().isEmpty());
-        Assert.assertTrue(hasSuccessfulTool(context, "directory_list"));
-        Assert.assertTrue(hasSuccessfulTool(context, "file_search"));
-        Assert.assertTrue(hasSuccessfulSaveTool(context));
+        ToolExecutionResult saveResult = findFirstTool(context, "artifact_save");
+        ToolExecutionResult readResult = findFirstTool(context, "artifact_read");
+        Assert.assertNotNull(saveResult);
+        Assert.assertTrue(saveResult.isSuccess());
+        Assert.assertTrue(saveResult.getLlmObservation().contains("storageKey"));
+        Assert.assertNotNull(readResult);
+        Assert.assertTrue(readResult.isSuccess());
+        Assert.assertTrue(readResult.getOutputText().contains(marker));
+        ArtifactRuntimeBinding runtimeBinding = context.requireArtifactRuntimeRegistry().listBindings().stream()
+                .filter(binding -> binding.getDescriptor() != null
+                        && artifactName.equals(binding.getDescriptor().getFileName())
+                        && binding.getDescriptor().getStorageKey() != null
+                        && !binding.getDescriptor().getStorageKey().isBlank())
+                .findFirst()
+                .orElse(null);
+        Assert.assertNotNull(runtimeBinding);
+
+        Object runIdValue = context.getAttribute("runId");
+        String runId = runIdValue == null ? null : runIdValue.toString();
+        List<ArtifactLedgerEntity> ledgerArtifacts = ledgerQueryService
+                .queryArtifactsByRunIdAndToolCallId(runId, saveResult.getToolCallId());
+        Assert.assertEquals(1, ledgerArtifacts.size());
+        ArtifactLedgerEntity ledgerArtifact = ledgerArtifacts.get(0);
+        Assert.assertEquals(runtimeBinding.getDescriptor().getArtifactId(), ledgerArtifact.getArtifactId());
+        Assert.assertEquals(runtimeBinding.getDescriptor().getStorageKey(), ledgerArtifact.getStorageKey());
+        Assert.assertEquals("artifact_save", ledgerArtifact.getSourceType());
+        Assert.assertTrue(ledgerArtifact.getIdempotencyKey().startsWith("artifact:"));
+        Assert.assertEquals(57, ledgerArtifact.getIdempotencyKey().length());
 
         Assert.assertTrue(context.getMemory().stream().anyMatch(message ->
                 message.getRole() == LlmMessageRole.ASSISTANT
@@ -142,9 +178,6 @@ public class ReActPythonToolFlowLiveTest {
                 .anyMatch(item -> toolName.equals(item.getToolName()) && item.isSuccess() && "python".equals(item.getSourceType()));
     }
 
-    /**
-     * 保存目标允许通过语义等价的持久化工具完成，不强制写死为 artifact_save。
-     */
     private boolean hasSuccessfulSaveTool(AgentContext context) {
         return context.getToolExecutionResults().stream()
                 .anyMatch(item -> item.isSuccess()

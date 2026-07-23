@@ -41,8 +41,10 @@ public class LlmInvocationLedgerEntity {
     private String promptTemplateId;
     /** 输入摘要。 */
     private String requestSummary;
+    private String requestPayloadJson;
     /** 输出摘要。 */
     private String responseSummary;
+    private String responsePayloadJson;
     /** 输入 token 数。 */
     private Integer inputTokens;
     /** 输出 token 数。 */
@@ -68,4 +70,9 @@ public class LlmInvocationLedgerEntity {
     /** 预留扩展字段。 */
     @Builder.Default
     private Map<String, Object> ext = new LinkedHashMap<>();
+
+    public boolean hasCompleteFactPayload() {
+        return requestPayloadJson != null && !requestPayloadJson.isBlank()
+                && responsePayloadJson != null && !responsePayloadJson.isBlank();
+    }
 }

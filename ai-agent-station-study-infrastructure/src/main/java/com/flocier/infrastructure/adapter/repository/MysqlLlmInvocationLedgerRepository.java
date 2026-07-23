@@ -41,6 +41,12 @@ public class MysqlLlmInvocationLedgerRepository implements ILlmInvocationLedgerR
     }
 
     @Override
+    public List<LlmInvocationLedgerEntity> findByRunIds(List<String> runIds) {
+        return runIds == null || runIds.isEmpty() ? List.of()
+                : llmInvocationLedgerDao.queryByRunIds(runIds).stream().map(this::toEntity).toList();
+    }
+
+    @Override
     public List<LlmInvocationLedgerEntity> findByTraceId(String traceId, Integer limit) {
         return llmInvocationLedgerDao.queryByTraceId(traceId, limit).stream().map(this::toEntity).toList();
     }
@@ -59,6 +65,8 @@ public class MysqlLlmInvocationLedgerRepository implements ILlmInvocationLedgerR
                 .promptTemplateId(entity.getPromptTemplateId())
                 .requestSummary(entity.getRequestSummary())
                 .responseSummary(entity.getResponseSummary())
+                .requestPayloadJson(entity.getRequestPayloadJson())
+                .responsePayloadJson(entity.getResponsePayloadJson())
                 .inputTokens(entity.getInputTokens())
                 .outputTokens(entity.getOutputTokens())
                 .totalTokens(entity.getTotalTokens())
@@ -88,6 +96,8 @@ public class MysqlLlmInvocationLedgerRepository implements ILlmInvocationLedgerR
                 .promptTemplateId(po.getPromptTemplateId())
                 .requestSummary(po.getRequestSummary())
                 .responseSummary(po.getResponseSummary())
+                .requestPayloadJson(po.getRequestPayloadJson())
+                .responsePayloadJson(po.getResponsePayloadJson())
                 .inputTokens(po.getInputTokens())
                 .outputTokens(po.getOutputTokens())
                 .totalTokens(po.getTotalTokens())
