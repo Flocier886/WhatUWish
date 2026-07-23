@@ -89,12 +89,13 @@ public class PythonToolRuntimeLiveTest {
     @Test
     public void shouldExecuteArtifactSaveAndReadThroughPythonFastApi() {
         AgentContext context = buildContext("python-live-artifact-roundtrip");
+        String marker = "java-live-artifact-marker-" + UUID.randomUUID();
         ToolExecutionResult saveResult = execute(
                 context,
                 "artifact_save",
                 Map.of(
-                        "name", "java-live-test-note.txt",
-                        "content", "java runtime live test artifact",
+                        "name", "java-live-test-note-" + UUID.randomUUID() + ".txt",
+                        "content", marker,
                         "artifactType", "text"
                 )
         );
@@ -108,19 +109,33 @@ public class PythonToolRuntimeLiveTest {
         Assert.assertNotNull(artifacts);
         Assert.assertFalse(artifacts.isEmpty());
 
-        String storageRef = artifacts.get(0).getString("storageRef");
-        Assert.assertNotNull(storageRef);
-        Assert.assertFalse(storageRef.isBlank());
+        String storageKey = artifacts.get(0).getString("storageKey");
+        String artifactId = artifacts.get(0).getString("artifactId");
+        Assert.assertNotNull(storageKey);
+        Assert.assertFalse(storageKey.isBlank());
+        Assert.assertNotNull(artifactId);
+        Assert.assertFalse(artifactId.isBlank());
 
-        ToolExecutionResult readResult = execute(
+        ToolExecutionResult readByStorageKey = execute(
                 context,
                 "artifact_read",
-                Map.of("path", storageRef)
+                Map.of("storageKey", storageKey)
         );
 
-        Assert.assertTrue(readResult.isSuccess());
-        Assert.assertEquals("artifact_read", readResult.getToolName());
-        Assert.assertTrue(readResult.getOutputText().contains("java runtime live test artifact"));
+        Assert.assertTrue(readByStorageKey.isSuccess());
+        Assert.assertEquals("artifact_read", readByStorageKey.getToolName());
+        Assert.assertTrue(readByStorageKey.getOutputText().contains(marker));
+
+        ToolExecutionResult readByArtifactId = execute(
+                context,
+                "artifact_read",
+                Map.of("artifactId", artifactId)
+        );
+
+        Assert.assertTrue(readByArtifactId.isSuccess());
+        Assert.assertEquals("artifact_read", readByArtifactId.getToolName());
+        Assert.assertTrue(readByArtifactId.getOutputText().contains(marker));
+        Assert.assertEquals(1, context.requireArtifactRuntimeRegistry().listBindings().size());
     }
 
     @Test

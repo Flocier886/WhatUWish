@@ -24,7 +24,6 @@ import java.util.UUID;
 @Service("flowAgentExecuteStrategy")
 public class FlowExecuteStrategy {
     private static final int FLOW_MEMORY_WINDOW_SIZE = 12;
-    private static final int FLOW_MEMORY_RECENT_ROUNDS = 6;
 
     @Resource
     private DefaultFlowAgentExecuteStrategyFactory defaultFlowAgentExecuteStrategyFactory;
@@ -42,8 +41,7 @@ public class FlowExecuteStrategy {
         String memoryPrompt = memoryFacade.buildMemoryPrompt(
                 executeCommandEntity.getSessionId(),
                 agentContext == null ? null : (String) agentContext.getAttribute("runId"),
-                agentContext == null ? null : agentContext.getRequestId(),
-                FLOW_MEMORY_RECENT_ROUNDS
+                agentContext == null ? null : agentContext.getRequestId()
         );
         if (agentContext != null) {
             agentContext.setMemoryPrompt(memoryPrompt);

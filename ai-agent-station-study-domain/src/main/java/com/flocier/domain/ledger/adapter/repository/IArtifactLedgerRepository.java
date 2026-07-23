@@ -16,6 +16,18 @@ public interface IArtifactLedgerRepository {
     /** 查询某次 run 下的所有产物记录。 */
     List<ArtifactLedgerEntity> findByRunId(String runId);
 
+    /** 批量读取多个 run 下的真实可复用产物。 */
+    List<ArtifactLedgerEntity> findByRunIds(List<String> runIds);
+
     /** 查询某条 trace 下的产物记录。 */
     List<ArtifactLedgerEntity> findByTraceId(String traceId, Integer limit);
+
+    /** 查询某次工具调用产生的产物记录。 */
+    List<ArtifactLedgerEntity> findByToolInvocationId(String toolInvocationId);
+
+    /** 按 run 与 tool call 查询产物记录。 */
+    List<ArtifactLedgerEntity> findByRunIdAndToolCallId(String runId, String toolCallId);
+
+    /** 按 request 与 tool call 查询产物记录。 */
+    List<ArtifactLedgerEntity> findByRequestIdAndToolCallId(String requestId, String toolCallId);
 }

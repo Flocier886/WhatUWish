@@ -227,6 +227,12 @@ reactor:
           "params": {
             "type": "object",
             "properties": {
+              "storageKey": {
+                "type": "string"
+              },
+              "artifactId": {
+                "type": "string"
+              },
               "path": {
                 "type": "string"
               },

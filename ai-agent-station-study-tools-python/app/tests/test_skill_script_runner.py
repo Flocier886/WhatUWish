@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from app.runtime.artifact_storage import resolve_storage_key
+
 from app.runtime.models import ToolContext, ToolExecuteRequest
 from app.tools.skill_script_runner import SkillScriptRunnerTool
 
@@ -43,14 +45,22 @@ def test_skill_script_runner_happy_path():
     assert response.status == "success"
     assert response.structured["actionName"] == "summarize"
     assert response.structured["artifactRefs"][0]["artifactName"] == "pytest-summary.md"
-    assert response.structured["artifactCaptureStatus"] == "local_staged_pending_ledger"
+    assert response.structured["artifactCaptureStatus"] == "stable_storage_pending_ledger"
     assert "hello runtime" in response.llm_observation
     assert "output/pytest-summary.md" in response.llm_observation
     assert response.artifacts
     staged_artifact = response.artifacts[0]
     assert staged_artifact.name == "output/pytest-summary.md"
-    assert Path(staged_artifact.storage_ref).exists()
-    assert "hello runtime" in Path(staged_artifact.storage_ref).read_text(encoding="utf-8")
+    assert staged_artifact.file_name == "pytest-summary.md"
+    assert staged_artifact.artifact_id
+    assert staged_artifact.storage_key
+    assert staged_artifact.storage_type == "local_artifact_storage"
+    assert staged_artifact.source_type == "skill_generated_artifact"
+    assert staged_artifact.source_name == "skill_script_runner"
+    assert staged_artifact.file_size and staged_artifact.file_size > 0
+    assert staged_artifact.metadata["relativePath"] == "output/pytest-summary.md"
+    assert staged_artifact.storage_ref == staged_artifact.storage_key
+    assert "hello runtime" in resolve_storage_key(staged_artifact.storage_key).read_text(encoding="utf-8")
     assert not original_output.exists()
 
 

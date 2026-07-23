@@ -2,6 +2,7 @@ package com.flocier.infrastructure.persistent.memory;
 
 import com.flocier.domain.ledger.adapter.repository.IRunLedgerRepository;
 import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
+import com.flocier.domain.ledger.model.entity.RunLedgerStats;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
 
@@ -67,6 +68,11 @@ public class InMemoryRunLedgerRepository implements IRunLedgerRepository {
                 .sorted(Comparator.comparing(RunLedgerEntity::getStartedAt, Comparator.nullsLast(Comparator.naturalOrder())))
                 .limit(normalizeLimit(limit))
                 .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
+    }
+
+    @Override
+    public RunLedgerStats countBySessionId(String sessionId) {
+        return RunLedgerStats.fromRuns(findBySessionId(sessionId, Integer.MAX_VALUE));
     }
 
     @Override

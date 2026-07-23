@@ -17,6 +17,9 @@ import java.time.LocalDateTime;
 public class ToolInvocationLedgerPO {
     private Long id;
     private String toolInvocationId;
+    private String toolCallId;
+    private String llmInvocationId;
+    private Integer dispatchOrder;
     private String runId;
     private String sessionId;
     private String requestId;
@@ -27,6 +30,8 @@ public class ToolInvocationLedgerPO {
     private String toolVersion;
     private String requestSummary;
     private String responseSummary;
+    private String requestPayloadJson;
+    private String responsePayloadJson;
     private Long latencyMs;
     private String status;
     private String errorCode;

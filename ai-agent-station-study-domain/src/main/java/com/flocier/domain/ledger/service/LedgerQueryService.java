@@ -6,6 +6,7 @@ import com.flocier.domain.ledger.adapter.repository.IRunLedgerRepository;
 import com.flocier.domain.ledger.adapter.repository.ISessionLedgerRepository;
 import com.flocier.domain.ledger.adapter.repository.IToolInvocationLedgerRepository;
 import com.flocier.domain.ledger.model.entity.LedgerSessionQueryEntity;
+import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.ledger.model.entity.LedgerRunQueryEntity;
 import com.flocier.domain.ledger.model.entity.LedgerRunView;
 import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
@@ -91,5 +92,20 @@ public class LedgerQueryService {
         List<SessionLedgerEntity> result = sessionLedgerRepository.findRecentActiveSessions(limit);
         log.info("ledger query recent sessions result, size={}", result.size());
         return result;
+    }
+
+    /** 按工具调用账本 ID 查询产物。 */
+    public List<ArtifactLedgerEntity> queryArtifactsByToolInvocationId(String toolInvocationId) {
+        return artifactLedgerRepository.findByToolInvocationId(toolInvocationId);
+    }
+
+    /** 按 run 与 toolCallId 查询产物。 */
+    public List<ArtifactLedgerEntity> queryArtifactsByRunIdAndToolCallId(String runId, String toolCallId) {
+        return artifactLedgerRepository.findByRunIdAndToolCallId(runId, toolCallId);
+    }
+
+    /** 按 request 与 toolCallId 查询产物。 */
+    public List<ArtifactLedgerEntity> queryArtifactsByRequestIdAndToolCallId(String requestId, String toolCallId) {
+        return artifactLedgerRepository.findByRequestIdAndToolCallId(requestId, toolCallId);
     }
 }

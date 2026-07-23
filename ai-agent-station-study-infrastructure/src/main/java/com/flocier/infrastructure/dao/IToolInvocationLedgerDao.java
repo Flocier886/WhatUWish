@@ -11,5 +11,6 @@ public interface IToolInvocationLedgerDao {
     int insert(ToolInvocationLedgerPO po);
     ToolInvocationLedgerPO queryByIdempotencyKey(String idempotencyKey);
     List<ToolInvocationLedgerPO> queryByRunId(String runId);
+    List<ToolInvocationLedgerPO> queryByRunIds(@Param("runIds") List<String> runIds);
     List<ToolInvocationLedgerPO> queryByTraceId(@Param("traceId") String traceId, @Param("limit") Integer limit);
 }

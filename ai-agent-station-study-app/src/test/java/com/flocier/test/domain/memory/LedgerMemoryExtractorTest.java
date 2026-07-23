@@ -11,8 +11,11 @@ import com.flocier.domain.agent.runtime.llm.message.LlmRequest;
 import com.flocier.domain.agent.runtime.llm.response.LlmResponse;
 import com.flocier.domain.agent.runtime.llm.response.LlmUsage;
 import com.flocier.domain.agent.runtime.memory.LedgerMemoryExtractor;
+import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.ledger.model.entity.LlmInvocationLedgerEntity;
 import com.flocier.domain.ledger.service.LedgerQueryService;
 import com.flocier.domain.ledger.service.LedgerRecordingService;
+import com.flocier.domain.ledger.service.ExecutionLedgerReadService;
 import com.flocier.infrastructure.persistent.memory.InMemoryArtifactLedgerRepository;
 import com.flocier.infrastructure.persistent.memory.InMemoryLlmInvocationLedgerRepository;
 import com.flocier.infrastructure.persistent.memory.InMemoryRunLedgerRepository;
@@ -28,6 +31,54 @@ import java.util.Map;
 public class LedgerMemoryExtractorTest {
 
     @Test
+    public void shouldUseCompleteInvocationPayloadBeforeLegacySummaryFallback() {
+        InMemorySessionLedgerRepository sessionRepository = new InMemorySessionLedgerRepository();
+        InMemoryRunLedgerRepository runRepository = new InMemoryRunLedgerRepository();
+        InMemoryLlmInvocationLedgerRepository llmRepository = new InMemoryLlmInvocationLedgerRepository();
+        InMemoryToolInvocationLedgerRepository toolRepository = new InMemoryToolInvocationLedgerRepository();
+        InMemoryArtifactLedgerRepository artifactRepository = new InMemoryArtifactLedgerRepository();
+        LedgerRecordingService recordingService = new LedgerRecordingService(
+                sessionRepository, runRepository, llmRepository, toolRepository, artifactRepository
+        );
+        LedgerQueryService queryService = new LedgerQueryService(
+                sessionRepository, runRepository, llmRepository, toolRepository, artifactRepository
+        );
+        LedgerMemoryExtractor extractor = new LedgerMemoryExtractor(queryService,
+                new ExecutionLedgerReadService(runRepository, llmRepository, toolRepository, artifactRepository));
+        AgentContext context = AgentContext.builder()
+                .requestId("req-memory-full-payload")
+                .sessionId("session-memory-full-payload")
+                .traceId("trace-memory-full-payload")
+                .build();
+        context.setAttribute("runId", "run-memory-full-payload");
+        recordingService.recordRunStarted(context, "memory-agent", "test");
+        llmRepository.save(LlmInvocationLedgerEntity.builder()
+                .llmInvocationId("llm-memory-full-payload")
+                .runId("run-memory-full-payload")
+                .sessionId("session-memory-full-payload")
+                .requestId("req-memory-full-payload")
+                .traceId("trace-memory-full-payload")
+                .requestSummary("legacy request preview")
+                .responseSummary(null)
+                .requestPayloadJson("{\"schemaVersion\":1,\"messages\":[{\"role\":\"USER\",\"content\":\"full request evidence\"}]}")
+                .responsePayloadJson("{\"schemaVersion\":1,\"text\":\"fact sourced from complete payload\"}")
+                .status("RECORDED")
+                .startedAt(Instant.now())
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build());
+
+        SessionMemoryView memoryView = extractor.extract(LedgerMemoryBuildCommandEntity.builder()
+                .sessionId("session-memory-full-payload")
+                .currentRunId("other-run")
+                .build());
+
+        Assert.assertTrue(memoryView.getSessionHistory().getRuns().stream()
+                .flatMap(run -> run.getCycles().stream())
+                .anyMatch(cycle -> String.valueOf(cycle.getResponseText()).contains("fact sourced from complete payload")));
+    }
+
+    @Test
     public void shouldExtractSessionFactsTasksAndArtifactsFromLedger() {
         InMemorySessionLedgerRepository sessionRepository = new InMemorySessionLedgerRepository();
         InMemoryRunLedgerRepository runRepository = new InMemoryRunLedgerRepository();
@@ -41,7 +92,8 @@ public class LedgerMemoryExtractorTest {
         LedgerQueryService queryService = new LedgerQueryService(
                 sessionRepository, runRepository, llmRepository, toolRepository, artifactRepository
         );
-        LedgerMemoryExtractor extractor = new LedgerMemoryExtractor(queryService);
+        LedgerMemoryExtractor extractor = new LedgerMemoryExtractor(queryService,
+                new ExecutionLedgerReadService(runRepository, llmRepository, toolRepository, artifactRepository));
 
         AgentContext context = AgentContext.builder()
                 .requestId("req-memory-ledger")
@@ -99,6 +151,24 @@ public class LedgerMemoryExtractorTest {
                 .durationMs(10L)
                 .build();
         recordingService.recordToolCall(context, toolInvokeRequest, toolExecutionResult);
+        recordingService.recordArtifact(ArtifactLedgerEntity.builder()
+                .artifactId("artifact-memory-ledger-report")
+                .runId("run-memory-ledger")
+                .sessionId("session-memory-ledger")
+                .requestId("req-memory-ledger")
+                .traceId("trace-memory-ledger")
+                .sourceType("tool_output")
+                .sourceId("call-memory-1")
+                .artifactType("file")
+                .artifactName("memory-report.md")
+                .storageType("file_ref")
+                .storageRef("artifacts/run-memory-ledger/memory-report.md")
+                .contentSummary("记忆模块开发进展报告")
+                .mimeType("text/markdown")
+                .idempotencyKey("artifact:file:run-memory-ledger:memory-report.md")
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build());
         recordingService.recordRunFinished(context, "COMPLETED", "当前已经完成账本落库，下一步实现记忆注入预算控制", null, null);
 
         SessionMemoryView memoryView = extractor.extract(LedgerMemoryBuildCommandEntity.builder()
@@ -109,10 +179,19 @@ public class LedgerMemoryExtractorTest {
 
         Assert.assertNotNull(memoryView);
         Assert.assertEquals("session-memory-ledger", memoryView.getSessionId());
-        Assert.assertFalse(memoryView.getRecentRunSummaries().isEmpty());
-        Assert.assertFalse(memoryView.getFactMemories().isEmpty());
-        Assert.assertFalse(memoryView.getTaskMemories().isEmpty());
-        Assert.assertFalse(memoryView.getArtifactMemories().isEmpty());
-        Assert.assertTrue(memoryView.getSessionSummary().contains("最近问题") || memoryView.getSessionSummary().contains("最近结论"));
+        Assert.assertNotNull(memoryView.getSessionHistory());
+        Assert.assertEquals(1, memoryView.getSessionHistory().getRuns().size());
+        Assert.assertFalse(memoryView.getSessionHistory().getRuns().get(0).getCycles().isEmpty());
+        Assert.assertTrue(memoryView.getSessionHistory().getRuns().get(0).getOrphanTools().stream()
+                .anyMatch(item -> "echo_tool".equals(item.getToolName())));
+        Assert.assertTrue(memoryView.getSessionHistory().getRuns().get(0).getUnassociatedArtifacts().stream()
+                .anyMatch(item -> "artifact-memory-ledger-report".equals(item.getArtifactId())));
+
+        SessionMemoryView excludedCurrentRun = extractor.extract(LedgerMemoryBuildCommandEntity.builder()
+                .sessionId("session-memory-ledger")
+                .currentRunId("run-memory-ledger")
+                .currentRequestId("req-current")
+                .build());
+        Assert.assertTrue(excludedCurrentRun.getSessionHistory().getRuns().isEmpty());
     }
 }

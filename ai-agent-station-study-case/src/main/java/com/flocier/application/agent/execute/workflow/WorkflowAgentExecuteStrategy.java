@@ -11,7 +11,6 @@ import com.flocier.domain.agent.runtime.stream.AgentResultWriter;
 import com.flocier.domain.agent.service.execute.auto.AutoAgentExecuteStrategy;
 import com.flocier.domain.agent.service.execute.fixed.FixedAgentExecuteStrategy;
 import com.flocier.domain.agent.service.execute.flow.FlowExecuteStrategy;
-import com.flocier.domain.ledger.service.LedgerFactService;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -28,8 +27,6 @@ public class WorkflowAgentExecuteStrategy implements IExecuteStrategy {
     private FlowExecuteStrategy flowExecuteStrategy;
     @Resource
     private FixedAgentExecuteStrategy fixedAgentExecuteStrategy;
-    @Resource
-    private LedgerFactService ledgerFactService;
 
     @Override
     public void execute(AgentExecuteCommand request, AgentSessionStream stream) throws Exception {
@@ -65,8 +62,8 @@ public class WorkflowAgentExecuteStrategy implements IExecuteStrategy {
                 .maxStep(request.getMaxStep())
                 .build();
 
-        ledgerFactService.recordRunStarted(agentContext, request.getAiAgentId(), "workflow");
         try {
+            // Run 生命周期由 domain strategy 统一记录，application 入口只负责路由与异常透传。
             String legacyStrategy = request.getLegacyStrategy();
             if ("flowAgentExecuteStrategy".equals(legacyStrategy)) {
                 flowExecuteStrategy.execute(commandEntity, null, agentContext);
@@ -75,7 +72,6 @@ public class WorkflowAgentExecuteStrategy implements IExecuteStrategy {
             } else {
                 autoAgentExecuteStrategy.execute(commandEntity, null, agentContext);
             }
-            ledgerFactService.recordRunFinished(agentContext, "COMPLETED", agentContext.getResult(), null, null);
             log.info("workflow execute finished, agentId={}, sessionId={}, runId={}, requestId={}, status=COMPLETED, resultPreview={}",
                     request.getAiAgentId(),
                     request.getSessionId(),
@@ -83,7 +79,6 @@ public class WorkflowAgentExecuteStrategy implements IExecuteStrategy {
                     requestId,
                     preview(agentContext.getResult()));
         } catch (Exception e) {
-            ledgerFactService.recordRunFinished(agentContext, "FAILED", agentContext.getResult(), "workflow_execute_error", e.getMessage());
             log.error("workflow execute failed, agentId={}, sessionId={}, runId={}, requestId={}, error={}",
                     request.getAiAgentId(),
                     request.getSessionId(),

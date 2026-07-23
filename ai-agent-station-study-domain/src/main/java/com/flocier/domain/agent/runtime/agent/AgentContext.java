@@ -2,6 +2,7 @@ package com.flocier.domain.agent.runtime.agent;
 
 import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
+import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeRegistry;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
 import com.flocier.domain.agent.runtime.llm.message.ToolCall;
 import com.flocier.domain.agent.runtime.printer.Printer;
@@ -21,6 +22,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
 @NoArgsConstructor
 @AllArgsConstructor
 public class AgentContext {
+    /** 当前 ReAct 决策已落账的父 LLM invocation 标识。 */
+    public static final String CURRENT_LLM_INVOCATION_ID_ATTRIBUTE = "currentLlmInvocationId";
+
     private String requestId;
     private String sessionId;
     private String traceId;
@@ -53,6 +57,8 @@ public class AgentContext {
     private List<ToolExecutionResult> toolExecutionResults = new CopyOnWriteArrayList<>();
     @Builder.Default
     private Map<String, Object> attributes = new ConcurrentHashMap<>();
+    @Builder.Default
+    private ArtifactRuntimeRegistry artifactRuntimeRegistry = new ArtifactRuntimeRegistry();
 
     public <T> void setAttribute(String key, T value) {
         attributes.put(key, value);
@@ -80,5 +86,29 @@ public class AgentContext {
         if (result != null) {
             toolExecutionResults.add(result);
         }
+    }
+
+    public ArtifactRuntimeRegistry requireArtifactRuntimeRegistry() {
+        if (artifactRuntimeRegistry == null) {
+            artifactRuntimeRegistry = new ArtifactRuntimeRegistry();
+        }
+        return artifactRuntimeRegistry;
+    }
+
+    /**
+     * 当前工具调用所属的父 LLM invocation。
+     * 仅由 LLM 执行器在成功完成账本写入后设置；没有父调用的兼容入口保持为空。
+     */
+    public void setCurrentLlmInvocationId(String llmInvocationId) {
+        if (llmInvocationId == null || llmInvocationId.isBlank()) {
+            attributes.remove(CURRENT_LLM_INVOCATION_ID_ATTRIBUTE);
+            return;
+        }
+        attributes.put(CURRENT_LLM_INVOCATION_ID_ATTRIBUTE, llmInvocationId);
+    }
+
+    public String getCurrentLlmInvocationId() {
+        Object value = attributes.get(CURRENT_LLM_INVOCATION_ID_ATTRIBUTE);
+        return value == null ? null : String.valueOf(value);
     }
 }

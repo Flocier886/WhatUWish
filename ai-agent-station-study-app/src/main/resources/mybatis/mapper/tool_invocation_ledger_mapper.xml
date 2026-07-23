@@ -5,6 +5,9 @@
     <resultMap id="ToolInvocationLedgerMap" type="com.flocier.infrastructure.dao.po.ToolInvocationLedgerPO">
         <id column="id" property="id"/>
         <result column="tool_invocation_id" property="toolInvocationId"/>
+        <result column="tool_call_id" property="toolCallId"/>
+        <result column="llm_invocation_id" property="llmInvocationId"/>
+        <result column="dispatch_order" property="dispatchOrder"/>
         <result column="run_id" property="runId"/>
         <result column="session_id" property="sessionId"/>
         <result column="request_id" property="requestId"/>
@@ -15,6 +18,8 @@
         <result column="tool_version" property="toolVersion"/>
         <result column="request_summary" property="requestSummary"/>
         <result column="response_summary" property="responseSummary"/>
+        <result column="request_payload_json" property="requestPayloadJson"/>
+        <result column="response_payload_json" property="responsePayloadJson"/>
         <result column="latency_ms" property="latencyMs"/>
         <result column="status" property="status"/>
         <result column="error_code" property="errorCode"/>
@@ -30,13 +35,13 @@
 
     <insert id="insert" parameterType="com.flocier.infrastructure.dao.po.ToolInvocationLedgerPO" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO tool_invocation_ledger (
-            tool_invocation_id, run_id, session_id, request_id, trace_id, step_no,
-            tool_name, tool_type, tool_version, request_summary, response_summary, latency_ms,
+            tool_invocation_id, tool_call_id, llm_invocation_id, dispatch_order, run_id, session_id, request_id, trace_id, step_no,
+            tool_name, tool_type, tool_version, request_summary, response_summary, request_payload_json, response_payload_json, latency_ms,
             status, error_code, error_message, artifact_ref, idempotency_key, ext_json,
             started_at, finished_at, create_time, update_time
         ) VALUES (
-            #{toolInvocationId}, #{runId}, #{sessionId}, #{requestId}, #{traceId}, #{stepNo},
-            #{toolName}, #{toolType}, #{toolVersion}, #{requestSummary}, #{responseSummary}, #{latencyMs},
+            #{toolInvocationId}, #{toolCallId}, #{llmInvocationId}, #{dispatchOrder}, #{runId}, #{sessionId}, #{requestId}, #{traceId}, #{stepNo},
+            #{toolName}, #{toolType}, #{toolVersion}, #{requestSummary}, #{responseSummary}, #{requestPayloadJson}, #{responsePayloadJson}, #{latencyMs},
             #{status}, #{errorCode}, #{errorMessage}, #{artifactRef}, #{idempotencyKey}, #{extJson},
             #{startedAt}, #{finishedAt}, #{createTime}, #{updateTime}
         )
@@ -48,6 +53,12 @@
 
     <select id="queryByRunId" resultMap="ToolInvocationLedgerMap">
         SELECT * FROM tool_invocation_ledger WHERE run_id = #{runId} ORDER BY started_at ASC, create_time ASC
+    </select>
+
+    <select id="queryByRunIds" resultMap="ToolInvocationLedgerMap">
+        SELECT * FROM tool_invocation_ledger WHERE run_id IN
+        <foreach collection="runIds" item="runId" open="(" separator="," close=")">#{runId}</foreach>
+        ORDER BY llm_invocation_id ASC, dispatch_order ASC, started_at ASC, create_time ASC, tool_invocation_id ASC
     </select>
 
     <select id="queryByTraceId" resultMap="ToolInvocationLedgerMap">

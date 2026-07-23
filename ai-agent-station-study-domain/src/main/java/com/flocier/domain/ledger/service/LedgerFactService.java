@@ -1,5 +1,6 @@
 package com.flocier.domain.ledger.service;
 
+import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
@@ -49,18 +50,18 @@ public class LedgerFactService {
     }
 
     /** 兼容旧入口：记录 Tool 调用。 */
-    public void recordToolCall(AgentContext context, ToolInvokeRequest request, ToolExecutionResult result) {
-        ledgerRecordingService.recordToolCall(context, request, result);
+    public ToolInvocationLedgerEntity recordToolCall(AgentContext context, ToolInvokeRequest request, ToolExecutionResult result) {
+        return ledgerRecordingService.recordToolCall(context, request, result);
     }
 
     /** 兼容旧入口：记录 LLM 调用。 */
-    public void recordLlmCall(LlmRequest request, LlmResponse response) {
-        ledgerRecordingService.recordLlmCall(request, response);
+    public LlmInvocationLedgerEntity recordLlmCall(LlmRequest request, LlmResponse response) {
+        return ledgerRecordingService.recordLlmCall(request, response);
     }
 
     /** 兼容旧入口：记录 ToolAsk 调用。 */
-    public void recordToolAsk(ToolAskRequest request, ToolAskResponse response) {
-        ledgerRecordingService.recordToolAsk(request, response);
+    public LlmInvocationLedgerEntity recordToolAsk(ToolAskRequest request, ToolAskResponse response) {
+        return ledgerRecordingService.recordToolAsk(request, response);
     }
 
     /** 查询单个会话账本头信息。 */
@@ -158,7 +159,7 @@ public class LedgerFactService {
                 .componentCode(item.getModel())
                 .inputSummary(item.getRequestSummary())
                 .outputSummary(item.getResponseSummary())
-                .payload(copyExt(item.getExt()))
+                .payload(buildInvocationPayload(item.getRequestPayloadJson(), item.getResponsePayloadJson()))
                 .artifactRef(item.getArtifactRef())
                 .usageType("token")
                 .usageQuantity(item.getTotalTokens() == null ? null : item.getTotalTokens().longValue())
@@ -187,7 +188,7 @@ public class LedgerFactService {
                 .componentCode(item.getToolName())
                 .inputSummary(item.getRequestSummary())
                 .outputSummary(item.getResponseSummary())
-                .payload(copyExt(item.getExt()))
+                .payload(buildInvocationPayload(item.getRequestPayloadJson(), item.getResponsePayloadJson()))
                 .artifactRef(item.getArtifactRef())
                 .usageType("tool_call")
                 .usageQuantity(1L)
@@ -202,10 +203,22 @@ public class LedgerFactService {
 
     private LedgerFactEntity toArtifactFact(ArtifactLedgerEntity item) {
         Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("toolInvocationId", item.getToolInvocationId());
+        payload.put("toolCallId", item.getToolCallId());
+        payload.put("artifactRole", item.getArtifactRole());
+        payload.put("visibility", item.getVisibility());
+        payload.put("sourceName", item.getSourceName());
+        payload.put("fileName", item.getFileName());
         payload.put("storageType", item.getStorageType());
         payload.put("storageRef", item.getStorageRef());
+        payload.put("storageKey", item.getStorageKey());
+        payload.put("downloadUrl", item.getDownloadUrl());
+        payload.put("previewUrl", item.getPreviewUrl());
         payload.put("mimeType", item.getMimeType());
-        payload.put("size", item.getSize());
+        payload.put("size", firstNonNull(item.getFileSize(), item.getSize()));
+        payload.put("fileSize", item.getFileSize());
+        payload.put("fileHash", item.getFileHash());
+        payload.put("metadataJson", item.getMetadataJson());
         return LedgerFactEntity.builder()
                 .factId(item.getArtifactId())
                 .factType(FactType.ARTIFACT)
@@ -218,10 +231,10 @@ public class LedgerFactService {
                 .sessionId(item.getSessionId())
                 .traceId(item.getTraceId())
                 .componentCode(item.getArtifactType())
-                .inputSummary(item.getArtifactName())
+                .inputSummary(firstNonBlank(item.getFileName(), item.getArtifactName()))
                 .outputSummary(item.getContentSummary())
                 .payload(payload)
-                .artifactRef(item.getStorageRef())
+                .artifactRef(firstNonBlank(item.getStorageRef(), item.getStorageKey(), item.getDownloadUrl(), item.getPreviewUrl()))
                 .status(LedgerStatus.RECORDED)
                 .idempotencyKey(item.getIdempotencyKey())
                 .occurredAt(item.getCreatedAt())
@@ -241,7 +254,52 @@ public class LedgerFactService {
         return LedgerStatus.RECORDED;
     }
 
+    private Map<String, Object> buildInvocationPayload(String requestPayloadJson, String responsePayloadJson) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        if (requestPayloadJson == null || requestPayloadJson.isBlank()
+                || responsePayloadJson == null || responsePayloadJson.isBlank()) {
+            payload.put("completeFactAvailable", false);
+            payload.put("completeFactUnavailableReason", "历史记录未保存完整事实载荷");
+            return payload;
+        }
+        try {
+            payload.put("completeFactAvailable", true);
+            payload.put("request", JSON.parse(requestPayloadJson));
+            payload.put("response", JSON.parse(responsePayloadJson));
+            return payload;
+        } catch (RuntimeException exception) {
+            payload.clear();
+            payload.put("completeFactAvailable", false);
+            payload.put("completeFactUnavailableReason", "完整事实载荷格式无效");
+            return payload;
+        }
+    }
+
     private Map<String, Object> copyExt(Map<String, Object> ext) {
         return ext == null ? new LinkedHashMap<>() : new LinkedHashMap<>(ext);
+    }
+
+    private String firstNonBlank(String... candidates) {
+        if (candidates == null) {
+            return null;
+        }
+        for (String candidate : candidates) {
+            if (candidate != null && !candidate.isBlank()) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private Long firstNonNull(Long... candidates) {
+        if (candidates == null) {
+            return null;
+        }
+        for (Long candidate : candidates) {
+            if (candidate != null) {
+                return candidate;
+            }
+        }
+        return null;
     }
 }

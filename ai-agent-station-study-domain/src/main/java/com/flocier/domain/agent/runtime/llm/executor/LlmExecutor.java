@@ -5,6 +5,7 @@ import com.flocier.domain.agent.runtime.llm.message.LlmRequest;
 import com.flocier.domain.agent.runtime.llm.response.LlmResponse;
 import com.flocier.domain.agent.runtime.llm.support.LlmResolvedModel;
 import com.flocier.domain.ledger.service.LedgerFactService;
+import com.flocier.domain.ledger.model.entity.LlmInvocationLedgerEntity;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.prompt.Prompt;
@@ -50,7 +51,10 @@ public class LlmExecutor {
 
         LlmResponse response = llmRuntimeDependencies.responseMapper()
                 .map(resolvedModel, chatModel.call(prompt), llmRuntimeDependencies.settingsRegistry().settings().getBehavior());
-        ledgerFactService.recordLlmCall(effectiveRequest, response);
+        LlmInvocationLedgerEntity invocation = ledgerFactService.recordLlmCall(effectiveRequest, response);
+        if (response != null && invocation != null) {
+            response.getMetadata().put("ledgerLlmInvocationId", invocation.getLlmInvocationId());
+        }
 
         log.info("llm call finished, modelAlias={}, model={}, requestId={}, traceId={}, runId={}, finishReason={}, totalTokens={}, responsePreview={}",
                 resolvedModel.getAlias(),

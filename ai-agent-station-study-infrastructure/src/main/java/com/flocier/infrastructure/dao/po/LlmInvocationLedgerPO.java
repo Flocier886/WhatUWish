@@ -28,6 +28,8 @@ public class LlmInvocationLedgerPO {
     private String promptTemplateId;
     private String requestSummary;
     private String responseSummary;
+    private String requestPayloadJson;
+    private String responsePayloadJson;
     private Integer inputTokens;
     private Integer outputTokens;
     private Integer totalTokens;

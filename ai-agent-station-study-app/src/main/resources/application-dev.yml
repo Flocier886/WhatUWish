@@ -279,13 +279,21 @@ reactor:
           "params": {
             "type": "object",
             "properties": {
+              "storageKey": {
+                "type": "string",
+                "description": "正式产物存储键；优先使用工具 observation 中提供的 storageKey"
+              },
+              "artifactId": {
+                "type": "string",
+                "description": "正式产物标识；无法取得 storageKey 时可使用"
+              },
               "path": {
                 "type": "string",
-                "description": "产物文件路径"
+                "description": "兼容旧调用的受控相对路径，不应传入任意绝对路径"
               },
               "name": {
                 "type": "string",
-                "description": "产物名称，可回读最近一次保存的同名产物"
+                "description": "兼容旧调用的产物名称，可回读最近一次保存的同名产物"
               }
             }
           }

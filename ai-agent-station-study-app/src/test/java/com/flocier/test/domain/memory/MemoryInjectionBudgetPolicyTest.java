@@ -1,101 +1,112 @@
 package com.flocier.test.domain.memory;
 
-import com.flocier.domain.agent.model.entity.ArtifactMemoryItem;
-import com.flocier.domain.agent.model.entity.FactMemoryItem;
+import com.flocier.domain.agent.model.entity.SessionHistoryMemory;
 import com.flocier.domain.agent.model.entity.SessionMemoryView;
-import com.flocier.domain.agent.model.entity.TaskMemoryItem;
 import com.flocier.domain.agent.runtime.memory.MemoryInjectionBudgetPolicy;
 import org.junit.Assert;
 import org.junit.Test;
 
-import java.time.Instant;
 import java.util.List;
 
 public class MemoryInjectionBudgetPolicyTest {
 
     @Test
-    public void shouldTrimMemoryItemsWithinBudgetAndKeepTaskPriority() {
-        MemoryInjectionBudgetPolicy policy = new MemoryInjectionBudgetPolicy(2, 2, 2, 2, 180);
+    public void shouldKeepNewestCompleteRunAndDiscardOlderRunAsWholeBlock() {
+        MemoryInjectionBudgetPolicy policy = new MemoryInjectionBudgetPolicy(1, 1, 1, 1, 1400);
+        SessionMemoryView budgeted = policy.apply(view(List.of(
+                run("run-old", "旧历史。".repeat(120), List.of(), "", ""),
+                run("run-new", "新历史。".repeat(120), List.of(), "", "")
+        )));
 
-        SessionMemoryView rawView = SessionMemoryView.builder()
-                .sessionId("session-budget")
-                .sessionSummary("这是一个很长的会话摘要，用来验证预算裁剪逻辑是否会在超长场景下优先保留任务推进和关键事实。")
-                .recentRunSummaries(List.of(
-                        "run-1：很旧的历史记录",
-                        "run-2：中间历史记录",
-                        "run-3：最新的历史记录"))
-                .factMemories(List.of(
-                        fact("f1", "关键事实一"),
-                        fact("f2", "关键事实二"),
-                        fact("f3", "低优先级事实三")))
-                .taskMemories(List.of(
-                        task("t1", "当前正在推进 memory 模块", "继续补齐主链路"),
-                        task("t2", "下一步需要做预算控制", "补测试")))
-                .artifactMemories(List.of(
-                        artifact("a1", "proposal.md"),
-                        artifact("a2", "design.md"),
-                        artifact("a3", "tasks.md")))
-                .build();
-
-        SessionMemoryView budgetedView = policy.apply(rawView);
-
-        Assert.assertNotNull(budgetedView);
-        Assert.assertNotNull(budgetedView.getInjectionText());
-        Assert.assertTrue(budgetedView.getInjectionText().length() <= 180);
-        Assert.assertTrue(budgetedView.getTaskMemories().size() >= 1);
-        Assert.assertTrue(budgetedView.getFactMemories().size() >= 1);
+        Assert.assertEquals(1, budgeted.getRetainedRunHistories().size());
+        Assert.assertEquals("run-new", budgeted.getRetainedRunHistories().get(0).getRunId());
+        Assert.assertTrue(budgeted.getInjectionText().contains("### Run run-new"));
+        Assert.assertFalse(budgeted.getInjectionText().contains("### Run run-old"));
+        Assert.assertTrue(budgeted.getInjectionText().length() <= 1400);
     }
 
     @Test
-    public void shouldReturnEmptyPromptWhenNoMemoryAvailable() {
-        MemoryInjectionBudgetPolicy policy = new MemoryInjectionBudgetPolicy(2, 2, 2, 2, 180);
+    public void shouldIndexReusableArtifactAndFailureOnlyFromDiscardedRuns() {
+        MemoryInjectionBudgetPolicy policy = new MemoryInjectionBudgetPolicy(1, 1, 1, 1, 2200);
+        SessionHistoryMemory.ArtifactReference artifact = SessionHistoryMemory.ArtifactReference.builder()
+                .artifactId("artifact-old")
+                .name("old-report.md")
+                .type("file")
+                .storageRef("artifacts/old-report.md")
+                .usageSummary("可复用的旧报告")
+                .build();
+        SessionHistoryMemory.ToolHistory failedTool = SessionHistoryMemory.ToolHistory.builder()
+                .toolInvocationId("tool-old")
+                .toolName("export_report")
+                .status("FAILED")
+                .errorMessage("旧环境缺少模板")
+                .observation("不应作为补充索引的普通 observation")
+                .artifacts(List.of(artifact))
+                .build();
+        SessionMemoryView budgeted = policy.apply(view(List.of(
+                run("run-old", "旧 Run。".repeat(160), List.of(failedTool), "", ""),
+                run("run-new", "新 Run。".repeat(230), List.of(), "", "")
+        )));
 
-        SessionMemoryView budgetedView = policy.apply(SessionMemoryView.builder()
-                .sessionId("session-empty")
-                .build());
-
-        Assert.assertNotNull(budgetedView);
-        Assert.assertEquals("", budgetedView.getInjectionText());
+        Assert.assertTrue(budgeted.getHistoricalIndexes().stream()
+                .anyMatch(item -> item.getArtifact() != null && "artifact-old".equals(item.getArtifact().getArtifactId())));
+        Assert.assertTrue(budgeted.getHistoricalIndexes().stream()
+                .anyMatch(item -> "失败经验".equals(item.getIndexType()) && item.getSummary().contains("缺少模板")));
+        Assert.assertTrue(budgeted.getInjectionText().contains("artifact-old"));
+        Assert.assertFalse(budgeted.getInjectionText().contains("不应作为补充索引的普通 observation"));
     }
 
-    private FactMemoryItem fact(String id, String summary) {
-        return FactMemoryItem.builder()
-                .memoryId(id)
+    @Test
+    public void shouldUseSemanticDowngradeForOversizedLatestRun() {
+        MemoryInjectionBudgetPolicy policy = new MemoryInjectionBudgetPolicy(1, 1, 1, 1, 700);
+        SessionHistoryMemory.ToolHistory tool = SessionHistoryMemory.ToolHistory.builder()
+                .toolInvocationId("tool-large")
+                .toolName("large_tool")
+                .status("SUCCESS")
+                .arguments("参数。".repeat(400))
+                .observation("观察结果。".repeat(500))
+                .artifacts(List.of())
+                .build();
+        SessionMemoryView budgeted = policy.apply(view(List.of(
+                run("run-large", "总结。".repeat(500), List.of(tool), "", "")
+        )));
+
+        Assert.assertTrue(budgeted.getInjectionText().length() <= 700);
+        Assert.assertTrue(budgeted.getInjectionText().contains("已按预算省略"));
+        Assert.assertTrue(budgeted.getInjectionText().contains("observation")
+                || budgeted.getInjectionText().contains("详细 observation"));
+    }
+
+    @Test
+    public void shouldReturnEmptyPromptWhenNoLedgerHistoryAvailable() {
+        MemoryInjectionBudgetPolicy policy = new MemoryInjectionBudgetPolicy(1, 1, 1, 1, 700);
+        SessionMemoryView budgeted = policy.apply(SessionMemoryView.builder().sessionId("session-empty").build());
+        Assert.assertEquals("", budgeted.getInjectionText());
+    }
+
+    private SessionMemoryView view(List<SessionHistoryMemory.RunHistory> runs) {
+        return SessionMemoryView.builder()
                 .sessionId("session-budget")
-                .sourceType("run")
-                .sourceId(id)
-                .factType("run_summary")
-                .factSummary(summary)
-                .evidenceSummary("evidence")
-                .confidence(80)
-                .createdAt(Instant.now())
+                .sessionHistory(new SessionHistoryMemory("session-budget", runs))
                 .build();
     }
 
-    private TaskMemoryItem task(String id, String summary, String nextAction) {
-        return TaskMemoryItem.builder()
-                .memoryId(id)
-                .sessionId("session-budget")
-                .runId("run-budget")
-                .taskType("run_progress")
-                .taskSummary(summary)
-                .progressStatus("COMPLETED")
-                .nextAction(nextAction)
-                .createdAt(Instant.now())
-                .build();
-    }
-
-    private ArtifactMemoryItem artifact(String id, String name) {
-        return ArtifactMemoryItem.builder()
-                .memoryId(id)
-                .sessionId("session-budget")
-                .runId("run-budget")
-                .artifactId(id)
-                .artifactType("file_ref")
-                .artifactName(name)
-                .storageRef("/tmp/" + name)
-                .usageSummary("重要产物")
-                .createdAt(Instant.now())
+    private SessionHistoryMemory.RunHistory run(String runId, String summary,
+                                                List<SessionHistoryMemory.ToolHistory> tools,
+                                                String errorCode, String errorMessage) {
+        return SessionHistoryMemory.RunHistory.builder()
+                .runId(runId)
+                .status("COMPLETED")
+                .summary(summary)
+                .errorCode(errorCode)
+                .errorMessage(errorMessage)
+                .cycles(List.of(SessionHistoryMemory.CycleHistory.builder()
+                        .llmInvocationId("llm-" + runId)
+                        .responseText("模型决策。".repeat(80))
+                        .tools(tools)
+                        .build()))
+                .orphanTools(List.of())
+                .unassociatedArtifacts(List.of())
                 .build();
     }
 }

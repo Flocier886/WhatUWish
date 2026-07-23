@@ -24,7 +24,6 @@ import java.util.UUID;
 @Slf4j
 public class AutoAgentExecuteStrategy {
     private static final int AUTO_MEMORY_WINDOW_SIZE = 12;
-    private static final int AUTO_MEMORY_RECENT_ROUNDS = 6;
 
     @Resource
     private DefaultAutoAgentExecuteStrategyFactory defaultAutoAgentExecuteStrategyFactory;
@@ -42,8 +41,7 @@ public class AutoAgentExecuteStrategy {
         String memoryPrompt = memoryFacade.buildMemoryPrompt(
                 requestParameter.getSessionId(),
                 agentContext == null ? null : (String) agentContext.getAttribute("runId"),
-                agentContext == null ? null : agentContext.getRequestId(),
-                AUTO_MEMORY_RECENT_ROUNDS
+                agentContext == null ? null : agentContext.getRequestId()
         );
         if (agentContext != null) {
             agentContext.setMemoryPrompt(memoryPrompt);

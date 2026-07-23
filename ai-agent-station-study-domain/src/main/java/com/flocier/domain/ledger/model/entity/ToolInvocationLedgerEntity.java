@@ -21,6 +21,12 @@ public class ToolInvocationLedgerEntity {
 
     /** Tool 调用记录唯一标识。 */
     private String toolInvocationId;
+    /** 模型或运行时的工具调用 ID。 */
+    private String toolCallId;
+    /** 父 LLM 调用账本标识；非 LLM 触发或历史记录无法确认时允许为空。 */
+    private String llmInvocationId;
+    /** 同一父 LLM 返回多个工具调用时的稳定分发顺序，从 0 开始。 */
+    private Integer dispatchOrder;
     /** 所属执行 run 标识。 */
     private String runId;
     /** 所属会话标识。 */
@@ -39,8 +45,10 @@ public class ToolInvocationLedgerEntity {
     private String toolVersion;
     /** 输入摘要。 */
     private String requestSummary;
+    private String requestPayloadJson;
     /** 输出摘要。 */
     private String responseSummary;
+    private String responsePayloadJson;
     /** 调用耗时，单位毫秒。 */
     private Long latencyMs;
     /** 当前调用状态。 */
@@ -64,4 +72,9 @@ public class ToolInvocationLedgerEntity {
     /** 预留扩展字段。 */
     @Builder.Default
     private Map<String, Object> ext = new LinkedHashMap<>();
+
+    public boolean hasCompleteFactPayload() {
+        return requestPayloadJson != null && !requestPayloadJson.isBlank()
+                && responsePayloadJson != null && !responsePayloadJson.isBlank();
+    }
 }

@@ -8,7 +8,6 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.printer.Printer;
 import com.flocier.domain.agent.runtime.stream.AgentResultWriter;
 import com.flocier.domain.agent.service.execute.react.ReactAgentWorkflowExecuteStrategy;
-import com.flocier.domain.ledger.service.LedgerFactService;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -21,8 +20,6 @@ public class ReactAgentExecuteStrategy implements IExecuteStrategy {
 
     @Resource
     private ReactAgentWorkflowExecuteStrategy reactAgentWorkflowExecuteStrategy;
-    @Resource
-    private LedgerFactService ledgerFactService;
 
     @Override
     public void execute(AgentExecuteCommand request, AgentSessionStream stream) throws Exception {
@@ -55,10 +52,9 @@ public class ReactAgentExecuteStrategy implements IExecuteStrategy {
                 .sessionId(request.getSessionId())
                 .maxStep(request.getMaxStep())
                 .build();
-        ledgerFactService.recordRunStarted(agentContext, request.getAiAgentId(), "react");
         try {
+            // Run 生命周期由 domain workflow 统一记录，application 入口只负责上下文适配与异常透传。
             reactAgentWorkflowExecuteStrategy.execute(commandEntity, agentContext);
-            ledgerFactService.recordRunFinished(agentContext, "COMPLETED", agentContext.getResult(), null, null);
             log.info("react execute finished, agentId={}, sessionId={}, runId={}, requestId={}, status=COMPLETED, resultPreview={}",
                     request.getAiAgentId(),
                     request.getSessionId(),
@@ -66,7 +62,6 @@ public class ReactAgentExecuteStrategy implements IExecuteStrategy {
                     requestId,
                     preview(agentContext.getResult()));
         } catch (Exception e) {
-            ledgerFactService.recordRunFinished(agentContext, "FAILED", agentContext.getResult(), "react_execute_error", e.getMessage());
             log.error("react execute failed, agentId={}, sessionId={}, runId={}, requestId={}, error={}",
                     request.getAiAgentId(),
                     request.getSessionId(),

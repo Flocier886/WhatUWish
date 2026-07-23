@@ -30,7 +30,6 @@ import java.util.UUID;
 public class FixedAgentExecuteStrategy {
 
     private static final int FIXED_MEMORY_WINDOW_SIZE = 12;
-    private static final int FIXED_MEMORY_RECENT_ROUNDS = 6;
 
     @Resource
     private IAgentRepository repository;
@@ -58,68 +57,73 @@ public class FixedAgentExecuteStrategy {
         prepareLedgerContext(requestParameter, agentContext);
         ledgerFactService.recordRunStarted(agentContext, requestParameter.getAiAgentId(), "fixed");
 
-        List<AiAgentClientFlowConfigVO> clientFlowConfigList = repository.queryAiClientsByAgentId(requestParameter.getAiAgentId());
-        String memoryPrompt = memoryFacade.buildMemoryPrompt(
-                requestParameter.getSessionId(),
-                agentContext == null ? null : (String) agentContext.getAttribute("runId"),
-                agentContext == null ? null : agentContext.getRequestId(),
-                FIXED_MEMORY_RECENT_ROUNDS
-        );
-        String effectiveUserContent = composeEffectiveUserContent(requestParameter.getMessage(), memoryPrompt);
-        if (agentContext != null) {
-            agentContext.setMemoryPrompt(memoryPrompt);
-        }
-
-        log.info("fixed execute start, agentId={}, sessionId={}, runId={}, requestId={}, traceId={}, clientCount={}, memoryPromptLength={}",
-                requestParameter.getAiAgentId(),
-                requestParameter.getSessionId(),
-                agentContext == null ? null : agentContext.getAttribute("runId"),
-                agentContext == null ? null : agentContext.getRequestId(),
-                agentContext == null ? null : agentContext.getTraceId(),
-                clientFlowConfigList == null ? 0 : clientFlowConfigList.size(),
-                memoryPrompt == null ? 0 : memoryPrompt.length());
-
         String content = null;
-        for (AiAgentClientFlowConfigVO flowConfigVO : clientFlowConfigList) {
-            aiClientRuntimeRegistry.getRequiredChatClient(flowConfigVO.getClientId());
-            content = llm.callText(LlmRequest.builder()
-                    .model(flowConfigVO.getClientId())
-                    .messages(List.of(
-                            LlmMessage.builder()
-                                    .role(LlmMessageRole.SYSTEM)
-                                    .content("current_date=" + LocalDate.now())
-                                    .build(),
-                            LlmMessage.builder()
-                                    .role(LlmMessageRole.USER)
-                                    .content(effectiveUserContent)
-                                    .build()
-                    ))
-                    .attributes(buildLedgerAttributes(requestParameter, agentContext))
-                    .build());
-            log.info("fixed agent executing, agentId={}, clientId={}, runId={}, requestId={}",
-                    requestParameter.getAiAgentId(),
-                    flowConfigVO.getClientId(),
-                    agentContext == null ? null : agentContext.getAttribute("runId"),
-                    agentContext == null ? null : agentContext.getRequestId());
-        }
-
-        if (StringUtils.hasText(content)) {
-            memoryFacade.appendMemory(
+        try {
+            List<AiAgentClientFlowConfigVO> clientFlowConfigList = repository.queryAiClientsByAgentId(requestParameter.getAiAgentId());
+            String memoryPrompt = memoryFacade.buildMemoryPrompt(
                     requestParameter.getSessionId(),
-                    requestParameter.getMessage(),
-                    content,
-                    FIXED_MEMORY_WINDOW_SIZE
+                    agentContext == null ? null : (String) agentContext.getAttribute("runId"),
+                    agentContext == null ? null : agentContext.getRequestId()
             );
-            writeResult(agentContext, emitter, AutoAgentExecuteResultEntity.createSummaryResult(content, requestParameter.getSessionId()));
-        }
+            String effectiveUserContent = composeEffectiveUserContent(requestParameter.getMessage(), memoryPrompt);
+            if (agentContext != null) {
+                agentContext.setMemoryPrompt(memoryPrompt);
+            }
 
-        writeResult(agentContext, emitter, AutoAgentExecuteResultEntity.createCompleteResult(requestParameter.getSessionId()));
-        log.info("fixed execute finished, agentId={}, sessionId={}, runId={}, requestId={}, resultPreview={}",
-                requestParameter.getAiAgentId(),
-                requestParameter.getSessionId(),
-                agentContext == null ? null : agentContext.getAttribute("runId"),
-                agentContext == null ? null : agentContext.getRequestId(),
-                preview(content));
+            log.info("fixed execute start, agentId={}, sessionId={}, runId={}, requestId={}, traceId={}, clientCount={}, memoryPromptLength={}",
+                    requestParameter.getAiAgentId(),
+                    requestParameter.getSessionId(),
+                    agentContext == null ? null : agentContext.getAttribute("runId"),
+                    agentContext == null ? null : agentContext.getRequestId(),
+                    agentContext == null ? null : agentContext.getTraceId(),
+                    clientFlowConfigList == null ? 0 : clientFlowConfigList.size(),
+                    memoryPrompt == null ? 0 : memoryPrompt.length());
+
+            for (AiAgentClientFlowConfigVO flowConfigVO : clientFlowConfigList) {
+                aiClientRuntimeRegistry.getRequiredChatClient(flowConfigVO.getClientId());
+                content = llm.callText(LlmRequest.builder()
+                        .model(flowConfigVO.getClientId())
+                        .messages(List.of(
+                                LlmMessage.builder()
+                                        .role(LlmMessageRole.SYSTEM)
+                                        .content("current_date=" + LocalDate.now())
+                                        .build(),
+                                LlmMessage.builder()
+                                        .role(LlmMessageRole.USER)
+                                        .content(effectiveUserContent)
+                                        .build()
+                        ))
+                        .attributes(buildLedgerAttributes(requestParameter, agentContext))
+                        .build());
+                log.info("fixed agent executing, agentId={}, clientId={}, runId={}, requestId={}",
+                        requestParameter.getAiAgentId(),
+                        flowConfigVO.getClientId(),
+                        agentContext == null ? null : agentContext.getAttribute("runId"),
+                        agentContext == null ? null : agentContext.getRequestId());
+            }
+
+            if (StringUtils.hasText(content)) {
+                memoryFacade.appendMemory(
+                        requestParameter.getSessionId(),
+                        requestParameter.getMessage(),
+                        content,
+                        FIXED_MEMORY_WINDOW_SIZE
+                );
+                writeResult(agentContext, emitter, AutoAgentExecuteResultEntity.createSummaryResult(content, requestParameter.getSessionId()));
+            }
+
+            writeResult(agentContext, emitter, AutoAgentExecuteResultEntity.createCompleteResult(requestParameter.getSessionId()));
+            ledgerFactService.recordRunFinished(agentContext, "COMPLETED", content, null, null);
+            log.info("fixed execute finished, agentId={}, sessionId={}, runId={}, requestId={}, resultPreview={}",
+                    requestParameter.getAiAgentId(),
+                    requestParameter.getSessionId(),
+                    agentContext == null ? null : agentContext.getAttribute("runId"),
+                    agentContext == null ? null : agentContext.getRequestId(),
+                    preview(content));
+        } catch (Exception e) {
+            ledgerFactService.recordRunFinished(agentContext, "FAILED", content, "fixed_execute_failed", e.getMessage());
+            throw e;
+        }
     }
 
     private void writeResult(AgentContext agentContext, ResponseBodyEmitter emitter, AutoAgentExecuteResultEntity result) {

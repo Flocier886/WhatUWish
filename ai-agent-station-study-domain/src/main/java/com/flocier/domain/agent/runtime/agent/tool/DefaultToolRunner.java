@@ -2,9 +2,14 @@ package com.flocier.domain.agent.runtime.agent.tool;
 
 import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
+import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeLedgerRecorder;
+import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeCollector;
+import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeFormatter;
+import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeSource;
 import com.flocier.domain.agent.runtime.agent.tool.impl.McpToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolAdapter;
 import com.flocier.domain.agent.runtime.skill.SkillExecutionResult;
+import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
 import com.flocier.domain.ledger.service.LedgerFactService;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
@@ -28,6 +33,13 @@ public class DefaultToolRunner implements ToolRunner {
 
     @Resource
     private LedgerFactService ledgerFactService;
+
+    @Resource
+    private ArtifactRuntimeLedgerRecorder artifactRuntimeLedgerRecorder;
+    @Resource
+    private ArtifactRuntimeCollector artifactRuntimeCollector;
+    @Resource
+    private ArtifactRuntimeFormatter artifactRuntimeFormatter;
 
     @Override
     public ToolExecutionResult run(ToolCollection toolCollection, ToolInvokeRequest request, AgentContext context) {
@@ -83,6 +95,7 @@ public class DefaultToolRunner implements ToolRunner {
                     .attributes(new LinkedHashMap<>())
                     .build();
             enrichSkillAttributes(payload, result);
+            registerArtifactsAndEnrichObservation(context, request, result);
             log.info("tool run finished, toolName={}, toolCallId={}, requestId={}, runId={}, success={}, status={}, durationMs={}, observation={}",
                     result.getToolName(),
                     result.getToolCallId(),
@@ -92,7 +105,8 @@ public class DefaultToolRunner implements ToolRunner {
                     result.getStatus(),
                     result.getDurationMs(),
                     preview(result.getPreferredObservationText()));
-            recordToolCall(context, request, result);
+            ToolInvocationLedgerEntity toolInvocation = recordToolCall(context, request, result);
+            recordArtifacts(context, request, result, toolInvocation);
             return result;
         } catch (Exception e) {
             ToolExecutionResult result = buildInfrastructureFailureResult(
@@ -132,10 +146,36 @@ public class DefaultToolRunner implements ToolRunner {
         recordToolCall(context, request, result);
     }
 
-    private void recordToolCall(AgentContext context, ToolInvokeRequest request, ToolExecutionResult result) {
+    private ToolInvocationLedgerEntity recordToolCall(AgentContext context, ToolInvokeRequest request, ToolExecutionResult result) {
         if (ledgerFactService != null) {
-            ledgerFactService.recordToolCall(context, request, result);
+            return ledgerFactService.recordToolCall(context, request, result);
         }
+        return null;
+    }
+
+    private void recordArtifacts(AgentContext context,
+                                 ToolInvokeRequest request,
+                                 ToolExecutionResult result,
+                                 ToolInvocationLedgerEntity toolInvocation) {
+        if (artifactRuntimeLedgerRecorder != null) {
+            artifactRuntimeLedgerRecorder.recordToolArtifacts(context, request, result, toolInvocation);
+        }
+    }
+
+    /**
+     * 先把工具已明确声明的真实文件登记到本次 run 的 registry，
+     * 再将可见摘要写入 observation。之后 ledger 记录的内容就是 LLM 实际可见内容。
+     */
+    private void registerArtifactsAndEnrichObservation(AgentContext context,
+                                                       ToolInvokeRequest request,
+                                                       ToolExecutionResult result) {
+        if (context == null || artifactRuntimeCollector == null || artifactRuntimeFormatter == null) {
+            return;
+        }
+        ArtifactRuntimeSource source = ArtifactRuntimeSource.from(context, request, result == null ? null : result.getToolName());
+        context.requireArtifactRuntimeRegistry().registerAll(source, artifactRuntimeCollector.collect(request, result, context));
+        result.setLlmObservation(artifactRuntimeFormatter.appendToolArtifactSummary(
+                result.getLlmObservation(), context.requireArtifactRuntimeRegistry().findByToolCallId(source.getToolCallId())));
     }
 
     /**

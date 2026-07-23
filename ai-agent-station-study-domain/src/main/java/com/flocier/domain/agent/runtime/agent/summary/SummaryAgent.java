@@ -5,6 +5,9 @@ import com.flocier.domain.agent.runtime.RuntimeDependencies;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.react.ReActAgent;
 import com.flocier.domain.agent.runtime.agent.react.prompt.ReactPromptTemplateRenderer;
+import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeFormatter;
+import com.flocier.domain.agent.runtime.artifact.ArtifactSelectionParser;
+import com.flocier.domain.agent.runtime.artifact.ArtifactSelectionResult;
 import com.flocier.domain.agent.runtime.llm.LLM;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
@@ -24,6 +27,7 @@ import java.util.stream.Collectors;
 public class SummaryAgent extends AbstractSummaryAgent {
 
     public static final String FINAL_SUMMARY_KEY = "summary.final";
+    public static final String FINAL_ARTIFACT_SELECTION_KEY = "summary.artifactSelection";
 
     @Resource
     private LLM llm;
@@ -31,6 +35,10 @@ public class SummaryAgent extends AbstractSummaryAgent {
     private RuntimeDependencies runtimeDependencies;
     @Resource
     private ReactPromptTemplateRenderer promptTemplateRenderer;
+    @Resource
+    private ArtifactRuntimeFormatter artifactRuntimeFormatter;
+    @Resource
+    private ArtifactSelectionParser artifactSelectionParser;
 
     @Override
     public String run(AgentContext context) {
@@ -42,6 +50,11 @@ public class SummaryAgent extends AbstractSummaryAgent {
                 .role(LlmMessageRole.SYSTEM)
                 .content(prompt)
                 .build());
+        String artifactContext = artifactRuntimeFormatter.formatSummaryContext(
+                context.requireArtifactRuntimeRegistry().listDeliverableOutputs());
+        if (StringUtils.hasText(artifactContext)) {
+            summaryMessages.add(LlmMessage.builder().role(LlmMessageRole.SYSTEM).content(artifactContext).build());
+        }
 
         LlmResponse response = llm.call(LlmRequest.builder()
                 .model(resolveModel(reactorConfig))
@@ -50,8 +63,11 @@ public class SummaryAgent extends AbstractSummaryAgent {
                 .attributes(buildLedgerAttributes(context))
                 .build());
 
-        String finalSummary = fallbackResult(response.getText());
+        ArtifactSelectionResult selection = artifactSelectionParser.parse(
+                fallbackResult(response.getText()), context.requireArtifactRuntimeRegistry());
+        String finalSummary = selection.getSummaryText();
         context.setAttribute(FINAL_SUMMARY_KEY, finalSummary);
+        context.setAttribute(FINAL_ARTIFACT_SELECTION_KEY, selection);
         context.setResult(finalSummary);
         context.appendMemory(LlmMessage.builder()
                 .role(LlmMessageRole.ASSISTANT)
@@ -77,6 +93,8 @@ public class SummaryAgent extends AbstractSummaryAgent {
         variables.put("react_trace", traceAsText(context));
         variables.put("tool_observation", toolObservationText(context));
         variables.put("memory", memoryAsText(context));
+        variables.put("artifact_context", artifactRuntimeFormatter.formatSummaryContext(
+                context.requireArtifactRuntimeRegistry().listDeliverableOutputs()));
         return variables;
     }
 

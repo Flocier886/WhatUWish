@@ -36,6 +36,14 @@ public class SessionMemoryView {
     /** 已提取的重要产物记忆。 */
     @Builder.Default
     private List<ArtifactMemoryItem> artifactMemories = new ArrayList<>();
+    /** 按 Run/Cycle 组织的连续历史；这是当前 memory prompt 的唯一主体。 */
+    private SessionHistoryMemory sessionHistory;
+    /** 预算后保留的完整或语义降级 Run 历史。 */
+    @Builder.Default
+    private List<SessionHistoryMemory.RunHistory> retainedRunHistories = new ArrayList<>();
+    /** 仅来自被预算淘汰 Run 的高价值 artifact/失败索引。 */
+    @Builder.Default
+    private List<SessionHistoryMemory.HistoricalIndexItem> historicalIndexes = new ArrayList<>();
     /** 最终可注入到 prompt 的记忆文本。 */
     private String injectionText;
     /** 预算估算值，当前按字符数近似。 */
