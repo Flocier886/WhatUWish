@@ -7,7 +7,9 @@ import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
 import com.flocier.domain.ledger.model.execution.ExecutionLedgerView;
 import com.flocier.domain.ledger.model.execution.ToolLlmAssociation;
-import com.flocier.domain.ledger.model.replay.ReplayEventType;
+import com.flocier.domain.ledger.model.replay.ArtifactReplayEntry;
+import com.flocier.domain.ledger.model.replay.CompletedReplayEntry;
+import com.flocier.domain.ledger.model.replay.ToolReplayEntry;
 import com.flocier.domain.ledger.service.ExecutionLedgerReadService;
 import com.flocier.domain.ledger.service.ExecutionReplayService;
 import com.flocier.domain.ledger.service.replay.DefaultToolReplayProjector;
@@ -71,13 +73,10 @@ public class ExecutionLedgerReadAndReplayTest {
 
         var bundle = fixture.replayService.replayRun("run-replay");
 
-        Assert.assertTrue(bundle.getEvents().stream().anyMatch(item -> item.getType() == ReplayEventType.TOOL_RESULT));
-        Assert.assertTrue(bundle.getEvents().stream().anyMatch(item -> item.getType() == ReplayEventType.ARTIFACT
-                && "artifact-replay".equals(item.getArtifactId())));
-        Assert.assertTrue(bundle.getEvents().stream().anyMatch(item -> item.getType() == ReplayEventType.FINAL_RESULT));
-        Assert.assertTrue(bundle.getEvents().stream()
-                .filter(item -> item.getType() == ReplayEventType.ARTIFACT)
-                .noneMatch(item -> item.getPayload().containsKey("content")));
+        Assert.assertTrue(bundle.getEntries().stream().anyMatch(ToolReplayEntry.class::isInstance));
+        Assert.assertTrue(bundle.getEntries().stream().filter(ArtifactReplayEntry.class::isInstance)
+                .map(ArtifactReplayEntry.class::cast).anyMatch(item -> "artifact-replay".equals(item.artifactId())));
+        Assert.assertTrue(bundle.getEntries().stream().anyMatch(CompletedReplayEntry.class::isInstance));
     }
 
     private static RunLedgerEntity run(String runId) {

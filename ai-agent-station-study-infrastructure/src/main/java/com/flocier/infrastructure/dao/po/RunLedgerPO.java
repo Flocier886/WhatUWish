@@ -28,6 +28,7 @@ public class RunLedgerPO {
     private String errorCode;
     private String errorMessage;
     private String summary;
+    private String queryText;
     private String idempotencyKey;
     private String extJson;
     private LocalDateTime startedAt;

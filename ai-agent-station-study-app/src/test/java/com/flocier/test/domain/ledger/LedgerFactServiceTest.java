@@ -17,6 +17,7 @@ import com.flocier.domain.ledger.model.entity.LedgerRunView;
 import com.flocier.domain.ledger.model.entity.LedgerFactEntity;
 import com.flocier.domain.ledger.model.entity.LedgerFactQueryEntity;
 import com.flocier.domain.ledger.model.entity.LlmInvocationLedgerEntity;
+import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.ledger.model.entity.SessionLedgerEntity;
 import com.flocier.domain.ledger.model.vo.FactType;
 import com.flocier.domain.ledger.service.LedgerFactService;
@@ -785,6 +786,74 @@ public class LedgerFactServiceTest {
         Assert.assertFalse(fact.getPayload().containsKey("request"));
         Assert.assertFalse(fact.getPayload().containsKey("response"));
         Assert.assertTrue(fact.getExt().isEmpty());
+    }
+
+    @Test
+    public void shouldKeepOriginalQueryTextPerRunWhenSessionHasMultipleQuestions() {
+        LedgerFixture fixture = newFixture();
+        AgentContext first = AgentContext.builder()
+                .requestId("req-query-1")
+                .sessionId("session-query")
+                .traceId("trace-query-1")
+                .query("first user question")
+                .build();
+        first.setAttribute("runId", "run-query-1");
+        fixture.recordingService.recordRunStarted(first, "react-agent", "react");
+
+        // Completion must not replace the original input fact, even if an upstream context is altered later.
+        first.setQuery("incorrect replacement");
+        fixture.recordingService.recordRunFinished(first, "COMPLETED", "first answer", null, null);
+
+        AgentContext second = AgentContext.builder()
+                .requestId("req-query-2")
+                .sessionId("session-query")
+                .traceId("trace-query-2")
+                .query("second user question")
+                .build();
+        second.setAttribute("runId", "run-query-2");
+        fixture.recordingService.recordRunStarted(second, "react-agent", "react");
+        fixture.recordingService.recordRunFinished(second, "FAILED", null, "test", "expected");
+
+        RunLedgerEntity firstRun = fixture.runRepository.findByRunId("run-query-1").orElseThrow();
+        RunLedgerEntity secondRun = fixture.runRepository.findByRunId("run-query-2").orElseThrow();
+        Assert.assertEquals("first user question", firstRun.getQueryText());
+        Assert.assertEquals("second user question", secondRun.getQueryText());
+        Assert.assertFalse(firstRun.getExt().containsKey("queryText"));
+        Assert.assertFalse(secondRun.getExt().containsKey("queryText"));
+
+        LedgerFactEntity runFact = fixture.factService.query(LedgerFactQueryEntity.builder()
+                        .requestId("req-query-1")
+                        .factType(FactType.AGENT_EVENT)
+                        .build())
+                .get(0);
+        Assert.assertEquals("first user question", runFact.getInputSummary());
+        Assert.assertEquals("react", runFact.getPayload().get("triggerSource"));
+    }
+
+    @Test
+    public void shouldReadOnlyUseLegacyRunExtensionForExistingInputFacts() {
+        LedgerFixture fixture = newFixture();
+        fixture.runRepository.save(RunLedgerEntity.builder()
+                .runId("run-legacy-query")
+                .sessionId("session-legacy-query")
+                .requestId("req-legacy-query")
+                .traceId("trace-legacy-query")
+                .agentId("react-agent")
+                .triggerSource("react")
+                .status("COMPLETED")
+                .ext(Map.of("queryText", "persisted legacy input"))
+                .startedAt(Instant.now())
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build());
+
+        LedgerFactEntity runFact = fixture.factService.query(LedgerFactQueryEntity.builder()
+                        .requestId("req-legacy-query")
+                        .factType(FactType.AGENT_EVENT)
+                        .build())
+                .get(0);
+
+        Assert.assertEquals("persisted legacy input", runFact.getInputSummary());
     }
 
     private LlmRequest fullFactRequest(String content) {

@@ -15,6 +15,12 @@
 - ReAct 决策依赖模型实际可见的 observation/context。工具返回不能只给“成功/失败”这类空泛文本，必须保留能支持下一步决策的关键信息。
 - ledger、memory、artifact、observation/context 的职责必须清晰分离，避免把数据库记录、运行时产物和 LLM 可见上下文混在一起。
 
+## 前端展示演进原则
+
+- 前端与运行输出不应止步于通用日志式展示。长期目标是在不牺牲运行事实完整性、可回放性和安全边界的前提下，让用户清晰、自然地理解 Agent 的过程、结果和产物；展示层应随实际能力逐步达到丰富而不杂乱的产品体验。
+- 后端的 ledger、runtime fact 和 artifact 仍是权威模型；面向前端的 Runtime Event / Replay DTO 是由后端拥有的展示投影协议，而不是为某一版 mock UI 反向定制的数据结构。前端只消费稳定 API / SSE，不直接读取数据库或 artifact storage。
+- 需要专属展示时，优先由后端在展示投影层提供版本化、限长且安全的 `presentation.kind` / `presentation.data` 等契约，再由前端按内容形态渲染（如搜索列表、表格、图片、HTML、文件、JSON、Markdown）。仅当某个工具或产品能力具有稳定数据契约和明确产品价值时，才增加专属适配器；不要让前端到处依据工具名猜测动态结果 JSON，也不要为每个工具、skill 或模型预先制造专属 Renderer。
+
 ## 当前已完成背景
 
 - skill 板块已升级为 master-style skill runtime。

@@ -69,15 +69,23 @@ public class LedgerRecordingService {
     private final IArtifactLedgerRepository artifactLedgerRepository;
 
     /** 记录一次执行开始。 */
-    public void recordRunStarted(AgentContext context, String agentId, String triggerSource) {
+    public RunLedgerEntity recordRunStarted(AgentContext context, String agentId, String triggerSource) {
         String runId = resolveRunId(context);
         String sessionId = context == null ? null : context.getSessionId();
         String requestId = context == null ? null : context.getRequestId();
         String traceId = resolveTraceId(context, requestId, sessionId);
         String idempotencyKey = String.join(":", "run", "start", defaultString(runId));
-        if (runLedgerRepository.findByIdempotencyKey(idempotencyKey).isPresent()) {
+        Optional<RunLedgerEntity> existingStart = runLedgerRepository.findByIdempotencyKey(idempotencyKey);
+        if (existingStart.isPresent()) {
+            RunLedgerEntity entity = existingStart.get();
+            String recoveredQuery = firstNonBlank(effectiveQueryText(entity), queryText(context));
+            if (StringUtils.isBlank(entity.getQueryText()) && StringUtils.isNotBlank(recoveredQuery)) {
+                entity.setQueryText(recoveredQuery);
+                entity.setUpdatedAt(Instant.now());
+                runLedgerRepository.update(entity);
+            }
             log.info("ledger run start skipped, runId={}, requestId={}, reason=idempotent", runId, requestId);
-            return;
+            return entity;
         }
         Instant now = Instant.now();
         touchSessionOnRunStart(sessionId, agentId, requestId, context == null ? null : context.getQuery(), now);
@@ -88,7 +96,7 @@ public class LedgerRecordingService {
                 runId,
                 requestId,
                 traceId);
-        runLedgerRepository.save(RunLedgerEntity.builder()
+        RunLedgerEntity entity = RunLedgerEntity.builder()
                 .runId(runId)
                 .sessionId(sessionId)
                 .requestId(requestId)
@@ -96,16 +104,18 @@ public class LedgerRecordingService {
                 .agentId(agentId)
                 .triggerSource(triggerSource)
                 .status("RUNNING")
+                .queryText(queryText(context))
                 .startedAt(now)
                 .idempotencyKey(idempotencyKey)
                 .createdAt(now)
                 .updatedAt(now)
-                .ext(new LinkedHashMap<>())
-                .build());
+                .build();
+        runLedgerRepository.save(entity);
+        return entity;
     }
 
     /** 记录一次执行结束，并回填最终状态和摘要。 */
-    public void recordRunFinished(AgentContext context, String status, String summary, String errorCode, String errorMessage) {
+    public RunLedgerEntity recordRunFinished(AgentContext context, String status, String summary, String errorCode, String errorMessage) {
         String runId = resolveRunId(context);
         String sessionId = context == null ? null : context.getSessionId();
         String requestId = context == null ? null : context.getRequestId();
@@ -134,15 +144,16 @@ public class LedgerRecordingService {
         entity.setSummary(summary);
         entity.setErrorCode(errorCode);
         entity.setErrorMessage(errorMessage);
+        entity.setQueryText(firstNonBlank(effectiveQueryText(entity), queryText(context)));
         entity.setFinishedAt(now);
         entity.setUpdatedAt(now);
-        entity.setExt(new LinkedHashMap<>());
         if (existingRun.isPresent()) {
             runLedgerRepository.update(entity);
         } else {
             runLedgerRepository.save(entity);
         }
         touchSessionOnRunFinish(sessionId, requestId, status, summary, now);
+        return entity;
     }
 
     /** 记录一次 LLM 调用事实。 */
@@ -327,9 +338,9 @@ public class LedgerRecordingService {
     }
 
     /** 记录可复用、可寻址的运行产物。 */
-    public void recordArtifact(ArtifactLedgerEntity entity) {
+    public ArtifactLedgerEntity recordArtifact(ArtifactLedgerEntity entity) {
         if (entity == null) {
-            return;
+            return null;
         }
         String rejectionReason = artifactRejectionReason(entity);
         if (rejectionReason != null) {
@@ -347,14 +358,14 @@ public class LedgerRecordingService {
                     entity.getRunId(),
                     entity.getRequestId(),
                     rejectionReason);
-            return;
+            return null;
         }
         if (artifactLedgerRepository.findByIdempotencyKey(entity.getIdempotencyKey()).isPresent()) {
             log.info("ledger artifact skipped, artifactType={}, runId={}, requestId={}, reason=idempotent",
                     entity.getArtifactType(),
                     entity.getRunId(),
                     entity.getRequestId());
-            return;
+            return artifactLedgerRepository.findByIdempotencyKey(entity.getIdempotencyKey()).orElse(null);
         }
         log.info("ledger artifact record, artifactType={}, artifactName={}, sourceType={}, sourceId={}, sessionId={}, runId={}, requestId={}, traceId={}",
                 entity.getArtifactType(),
@@ -366,6 +377,7 @@ public class LedgerRecordingService {
                 entity.getRequestId(),
                 entity.getTraceId());
         artifactLedgerRepository.save(entity);
+        return entity;
     }
 
     private Map<String, Object> buildLlmRequestPayload(LlmRequest request) {
@@ -524,6 +536,7 @@ public class LedgerRecordingService {
 
     private Map<String, Object> buildToolExt(ToolInvokeRequest request, ToolExecutionResult result, AgentContext context) {
         Map<String, Object> ext = new LinkedHashMap<>();
+        putIfPresent(ext, "agentId", context == null ? null : context.getAttribute("agentId"));
         ext.put("arguments", request == null ? Map.of() : sanitizeForLedger(request.getArguments()));
         ext.put("metadata", request == null ? Map.of() : sanitizeForLedger(request.getMetadata()));
         ext.put("attributes", result == null ? Map.of() : sanitizeForLedger(result.getAttributes()));
@@ -814,6 +827,27 @@ public class LedgerRecordingService {
 
     private int defaultInt(Integer value) {
         return value == null ? 0 : value;
+    }
+
+    /** Run 输入是不可被完成态覆盖的一等事实；ext.queryText 仅兼容升级前的旧记录。 */
+    private String queryText(AgentContext context) {
+        if (context == null || StringUtils.isBlank(context.getQuery())) {
+            return null;
+        }
+        return context.getQuery();
+    }
+
+    private String effectiveQueryText(RunLedgerEntity run) {
+        if (run == null) {
+            return null;
+        }
+        if (StringUtils.isNotBlank(run.getQueryText())) {
+            return run.getQueryText();
+        }
+        Map<String, Object> ext = run.getExt();
+        Object legacyQuery = ext == null ? null : ext.get("queryText");
+        String value = legacyQuery == null ? null : String.valueOf(legacyQuery);
+        return StringUtils.isBlank(value) ? null : value;
     }
 
     private void ensureRunExists(String runId, String sessionId, String requestId, String traceId, String agentId, String triggerSource) {
