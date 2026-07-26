@@ -4,6 +4,9 @@ import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
+import com.flocier.domain.agent.runtime.event.RuntimeEventDraft;
+import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
+import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
 import com.flocier.domain.agent.runtime.llm.message.LlmRequest;
 import com.flocier.domain.agent.runtime.llm.response.LlmResponse;
 import com.flocier.domain.agent.runtime.llm.toolask.ToolAskRequest;
@@ -19,7 +22,9 @@ import com.flocier.domain.ledger.model.entity.SessionLedgerEntity;
 import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
 import com.flocier.domain.ledger.model.vo.FactType;
 import com.flocier.domain.ledger.model.vo.LedgerStatus;
-import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -31,37 +36,84 @@ import java.util.Objects;
 import java.util.Optional;
 
 @Service
-@RequiredArgsConstructor
+@Slf4j
 public class LedgerFactService {
 
     /** 新版多账本写入门面。 */
     private final LedgerRecordingService ledgerRecordingService;
     /** 新版多账本聚合查询门面。 */
     private final LedgerQueryService ledgerQueryService;
+    private final RuntimeEventMapper runtimeEventMapper;
+    private final RuntimeEventPublisher runtimeEventPublisher;
+
+    /** 保持已有直接构造测试和旧调用的兼容性。 */
+    public LedgerFactService(LedgerRecordingService ledgerRecordingService, LedgerQueryService ledgerQueryService) {
+        this(ledgerRecordingService, ledgerQueryService, new RuntimeEventMapper(), RuntimeEventPublisher.noop());
+    }
+
+    @Autowired
+    public LedgerFactService(LedgerRecordingService ledgerRecordingService, LedgerQueryService ledgerQueryService,
+                             RuntimeEventMapper runtimeEventMapper, RuntimeEventPublisher runtimeEventPublisher) {
+        this.ledgerRecordingService = ledgerRecordingService;
+        this.ledgerQueryService = ledgerQueryService;
+        this.runtimeEventMapper = runtimeEventMapper;
+        this.runtimeEventPublisher = runtimeEventPublisher;
+    }
 
     /** 兼容旧入口：记录执行开始。 */
     public void recordRunStarted(AgentContext context, String agentId, String triggerSource) {
-        ledgerRecordingService.recordRunStarted(context, agentId, triggerSource);
+        RunLedgerEntity entity = ledgerRecordingService.recordRunStarted(context, agentId, triggerSource);
+        if (entity != null) {
+            publishSafely(runtimeEventMapper.runStarted(entity, context));
+        }
     }
 
     /** 兼容旧入口：记录执行结束。 */
     public void recordRunFinished(AgentContext context, String status, String summary, String errorCode, String errorMessage) {
-        ledgerRecordingService.recordRunFinished(context, status, summary, errorCode, errorMessage);
+        RunLedgerEntity entity = ledgerRecordingService.recordRunFinished(context, status, summary, errorCode, errorMessage);
+        if (entity != null) {
+            publishSafely(runtimeEventMapper.runFinished(entity));
+        }
     }
 
     /** 兼容旧入口：记录 Tool 调用。 */
     public ToolInvocationLedgerEntity recordToolCall(AgentContext context, ToolInvokeRequest request, ToolExecutionResult result) {
-        return ledgerRecordingService.recordToolCall(context, request, result);
+        ToolInvocationLedgerEntity entity = ledgerRecordingService.recordToolCall(context, request, result);
+        if (entity != null) {
+            publishSafely(runtimeEventMapper.toolResult(entity, result));
+        }
+        return entity;
     }
 
     /** 兼容旧入口：记录 LLM 调用。 */
     public LlmInvocationLedgerEntity recordLlmCall(LlmRequest request, LlmResponse response) {
-        return ledgerRecordingService.recordLlmCall(request, response);
+        LlmInvocationLedgerEntity entity = ledgerRecordingService.recordLlmCall(request, response);
+        if (entity != null) {
+            publishSafely(runtimeEventMapper.llmResponse(entity, response));
+        }
+        return entity;
     }
 
     /** 兼容旧入口：记录 ToolAsk 调用。 */
     public LlmInvocationLedgerEntity recordToolAsk(ToolAskRequest request, ToolAskResponse response) {
-        return ledgerRecordingService.recordToolAsk(request, response);
+        LlmInvocationLedgerEntity entity = ledgerRecordingService.recordToolAsk(request, response);
+        if (entity != null) {
+            publishSafely(runtimeEventMapper.llmResponse(entity, response == null ? null : response.getThought()));
+        }
+        return entity;
+    }
+
+    private void publishSafely(RuntimeEventDraft draft) {
+        if (draft == null || !draft.hasRequiredIdentity()) {
+            log.debug("runtime event skipped because required identity is incomplete, type={}, runId={}",
+                    draft == null ? null : draft.eventType(), draft == null ? null : draft.runId());
+            return;
+        }
+        try {
+            runtimeEventPublisher.publish(draft);
+        } catch (Exception e) {
+            log.warn("runtime event publish skipped, type={}, runId={}, reason={}", draft.eventType(), draft.runId(), e.getMessage(), e);
+        }
     }
 
     /** 查询单个会话账本头信息。 */
@@ -115,6 +167,7 @@ public class LedgerFactService {
 
     private LedgerFactEntity toRunFact(RunLedgerEntity run) {
         Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("triggerSource", run.getTriggerSource());
         payload.put("status", run.getStatus());
         payload.put("errorCode", run.getErrorCode());
         payload.put("errorMessage", run.getErrorMessage());
@@ -130,7 +183,7 @@ public class LedgerFactService {
                 .sessionId(run.getSessionId())
                 .traceId(run.getTraceId())
                 .componentCode(run.getAgentId())
-                .inputSummary(run.getTriggerSource())
+                .inputSummary(queryText(run))
                 .outputSummary(run.getSummary())
                 .payload(payload)
                 .status(mapStatus(run.getStatus()))
@@ -140,6 +193,19 @@ public class LedgerFactService {
                 .updatedAt(run.getUpdatedAt())
                 .ext(copyExt(run.getExt()))
                 .build();
+    }
+
+    /** query_text is authoritative; this fallback only exposes an already persisted pre-upgrade Run fact. */
+    private String queryText(RunLedgerEntity run) {
+        if (run == null) {
+            return null;
+        }
+        if (StringUtils.isNotBlank(run.getQueryText())) {
+            return run.getQueryText();
+        }
+        Object legacyQuery = run.getExt() == null ? null : run.getExt().get("queryText");
+        String value = legacyQuery == null ? null : String.valueOf(legacyQuery);
+        return StringUtils.isBlank(value) ? null : value;
     }
 
     private LedgerFactEntity toLlmFact(LlmInvocationLedgerEntity item) {

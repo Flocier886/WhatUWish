@@ -1,6 +1,6 @@
 package com.flocier.domain.ledger.service;
 
-import com.flocier.domain.ledger.model.replay.ReplayFactBundle;
+import com.flocier.domain.ledger.model.replay.RunReplayTimeline;
 import com.flocier.domain.ledger.service.replay.ReplayProjector;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -14,13 +14,13 @@ public class ExecutionReplayService {
     private final ExecutionLedgerReadService executionLedgerReadService;
     private final ReplayProjector replayProjector;
 
-    public ReplayFactBundle replayRun(String runId) {
+    public RunReplayTimeline replayRun(String runId) {
         return executionLedgerReadService.readRun(runId).getRuns().stream()
                 .findFirst().map(replayProjector::project)
-                .orElseGet(() -> ReplayFactBundle.builder().runId(runId).events(List.of()).build());
+                .orElseGet(() -> RunReplayTimeline.builder().runId(runId).entries(List.of()).build());
     }
 
-    public List<ReplayFactBundle> replaySession(String sessionId, Integer limit) {
+    public List<RunReplayTimeline> replaySession(String sessionId, Integer limit) {
         return executionLedgerReadService.readSession(sessionId, limit).getRuns().stream()
                 .map(replayProjector::project)
                 .toList();

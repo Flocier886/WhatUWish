@@ -54,3 +54,10 @@ venv/
 data/
 ai-agent-station-study-app/data/
 runtime/skills/**/output/
+
+### Frontend ###
+/frontend/node_modules/
+/frontend/dist/
+/frontend/coverage/
+/frontend/playwright-report/
+/frontend/test-results/

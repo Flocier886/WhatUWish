@@ -5,11 +5,11 @@ import lombok.Value;
 
 import java.util.List;
 
-/** 一个 run 的有序展示型回放事实包。 */
+/** 一个 Run 的有序回放展示时间线，不包含或替代原始 ledger 事实。 */
 @Value
 @Builder
-public class ReplayFactBundle {
+public class RunReplayTimeline {
     String sessionId;
     String runId;
-    List<ReplayEvent> events;
+    List<ReplayTimelineEntry> entries;
 }

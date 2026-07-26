@@ -1,0 +1,28 @@
+import { History, MessageSquarePlus, PanelLeftClose, PanelLeftOpen, Search, Sparkles, UserRound } from 'lucide-react';
+import type { SessionSummary } from '@/domain/runtime/types';
+
+export function SessionSidebar({ sessions, activeSessionId, collapsed, onToggle, onCreate, onSelect }: { sessions: SessionSummary[]; activeSessionId: string; collapsed: boolean; onToggle(): void; onCreate(): void; onSelect(sessionId: string): void }) {
+  if (collapsed) return <aside className="session-sidebar sidebar-collapsed"><button className="icon-button sidebar-expand-button" aria-label="展开会话导航" onClick={onToggle}><PanelLeftOpen size={18} /></button></aside>;
+  return <aside className="session-sidebar" aria-label="会话导航">
+    <div className="sidebar-head">
+      <div className="sidebar-brand"><span className="sidebar-brand-mark"><Sparkles size={18} /></span><span><strong>Agent Station</strong><small>AI 运行工作台</small></span></div>
+      <button className="icon-button" aria-label="收起会话导航" onClick={onToggle}><PanelLeftClose size={17} /></button>
+    </div>
+    <button className="sidebar-search" type="button" aria-label="搜索会话"><Search size={17} /><span>搜索会话</span><kbd>Ctrl K</kbd></button>
+    <button className="new-conversation-button" onClick={onCreate}><MessageSquarePlus size={17} />新建对话</button>
+    <div className="sidebar-section-title"><span><History size={14} /> 最近</span><small>{sessions.length}</small></div>
+    <nav className="session-list">
+      {sessions.map((session) => {
+        const active = session.sessionId === activeSessionId;
+        return <button className={`session-item ${active ? 'session-item-active' : ''}`} key={session.sessionId} onClick={() => onSelect(session.sessionId)} aria-current={active ? 'page' : undefined}>
+          <span>{session.title || '新对话'}</span>
+          <small>{session.updatedAt ? new Date(session.updatedAt).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' }) : '刚刚'} · {session.runCount} 次运行</small>
+        </button>;
+      })}
+    </nav>
+    <div className="sidebar-foot">
+      <span className="user-avatar-mini"><UserRound size={17} /></span>
+      <span><strong>Flocier</strong><small>本地测试环境</small></span>
+    </div>
+  </aside>;
+}

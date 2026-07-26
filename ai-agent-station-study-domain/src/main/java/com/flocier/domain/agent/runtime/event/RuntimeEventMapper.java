@@ -1,0 +1,101 @@
+package com.flocier.domain.agent.runtime.event;
+
+import com.flocier.domain.agent.runtime.agent.AgentContext;
+import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
+import com.flocier.domain.agent.runtime.llm.response.LlmResponse;
+import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.ledger.model.entity.LlmInvocationLedgerEntity;
+import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
+import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
+import org.apache.commons.lang3.StringUtils;
+import org.springframework.stereotype.Component;
+
+import java.time.Instant;
+import java.util.List;
+
+/** 将已确认 ledger 事实映射为前端可消费的安全事件草稿。 */
+@Component
+public class RuntimeEventMapper {
+
+    public RuntimeEventDraft runStarted(RunLedgerEntity run, AgentContext context) {
+        return draft(RuntimeEventType.RUN_STARTED, run, run.getStartedAt(),
+                new RunStartedPayload("RUNNING", context == null ? null : context.getTask()));
+    }
+
+    public RuntimeEventDraft runFinished(RunLedgerEntity run) {
+        boolean failed = "FAILED".equalsIgnoreCase(run.getStatus());
+        if (failed) {
+            return draft(RuntimeEventType.RUN_FAILED, run, run.getFinishedAt(),
+                    new RunFailedPayload("FAILED", run.getErrorCode(), firstNonBlank(run.getErrorMessage(), "运行失败")));
+        }
+        return draft(RuntimeEventType.RUN_COMPLETED, run, run.getFinishedAt(),
+                new RunCompletedPayload("COMPLETED", firstNonBlank(run.getSummary(), "运行完成"), List.of(), null));
+    }
+
+    public RuntimeEventDraft llmResponse(LlmInvocationLedgerEntity invocation, LlmResponse response) {
+        return llmResponse(invocation, response == null ? null : response.getText());
+    }
+
+    public RuntimeEventDraft llmResponse(LlmInvocationLedgerEntity invocation, String text) {
+        return new RuntimeEventDraft(RuntimeEventType.LLM_RESPONSE, instant(invocation.getFinishedAt()),
+                invocation.getSessionId(), invocation.getRunId(), invocation.getRequestId(),
+                agentId(invocation.getExt()), new LlmResponsePayload(invocation.getLlmInvocationId(), invocation.getStepNo(),
+                invocation.getModel(), invocation.getScene(), firstNonBlank(text, invocation.getResponseSummary())));
+    }
+
+    public RuntimeEventDraft toolResult(ToolInvocationLedgerEntity invocation, ToolExecutionResult result) {
+        String observation = firstNonBlank(result == null ? null : result.getLlmObservation(),
+                result == null ? null : result.getPreferredObservationText(), invocation.getResponseSummary());
+        String status = isSucceeded(invocation.getStatus(), result == null ? null : result.getStatus()) ? "SUCCEEDED" : "FAILED";
+        return new RuntimeEventDraft(RuntimeEventType.TOOL_RESULT, instant(invocation.getFinishedAt()),
+                invocation.getSessionId(), invocation.getRunId(), invocation.getRequestId(), agentId(invocation.getExt()),
+                new ToolResultPayload(invocation.getToolInvocationId(), invocation.getToolCallId(), invocation.getLlmInvocationId(),
+                        invocation.getStepNo(), invocation.getToolName(), status,
+                        invocation.getLlmInvocationId() == null ? "ORPHAN" : "PERSISTED", invocation.getRequestSummary(),
+                        firstNonBlank(observation, "工具未返回可展示 observation"), invocation.getErrorCode(), invocation.getErrorMessage(), List.of()));
+    }
+
+    public RuntimeEventDraft artifactCreated(ArtifactLedgerEntity artifact, String agentId) {
+        String reference = firstNonBlank(artifact.getSourceId(), artifact.getArtifactId());
+        return new RuntimeEventDraft(RuntimeEventType.ARTIFACT_CREATED, instant(artifact.getCreatedAt()),
+                artifact.getSessionId(), artifact.getRunId(), artifact.getRequestId(), agentId,
+                new ArtifactCreatedPayload(artifact.getArtifactId(), reference,
+                        firstNonBlank(artifact.getArtifactName(), artifact.getFileName(), "未命名产物"), artifact.getArtifactType(),
+                        artifact.getMimeType(), artifact.getFileSize() == null ? artifact.getSize() : artifact.getFileSize(),
+                        artifact.getContentSummary(), normalizeVisibility(artifact.getVisibility()), artifact.getToolInvocationId()));
+    }
+
+    public RuntimeEventDraft status(AgentContext context, String message) {
+        return new RuntimeEventDraft(RuntimeEventType.RUN_STATUS, Instant.now(), context.getSessionId(),
+                stringAttribute(context, "runId"), context.getRequestId(), stringAttribute(context, "agentId"),
+                new RunStatusPayload("RUNNING", message));
+    }
+
+    private RuntimeEventDraft draft(RuntimeEventType type, RunLedgerEntity run, Instant occurredAt, RuntimeEventPayload payload) {
+        return new RuntimeEventDraft(type, instant(occurredAt), run.getSessionId(), run.getRunId(), run.getRequestId(),
+                run.getAgentId(), payload);
+    }
+
+    private String agentId(java.util.Map<String, Object> ext) {
+        if (ext == null) return null;
+        Object value = ext.get("agentId");
+        return value == null ? null : String.valueOf(value);
+    }
+
+    private String stringAttribute(AgentContext context, String key) {
+        Object value = context == null ? null : context.getAttribute(key);
+        return value == null ? null : String.valueOf(value);
+    }
+
+    private boolean isSucceeded(String invocationStatus, String resultStatus) {
+        String status = firstNonBlank(invocationStatus, resultStatus);
+        return "SUCCESS".equalsIgnoreCase(status) || "SUCCEEDED".equalsIgnoreCase(status) || "RECORDED".equalsIgnoreCase(status);
+    }
+
+    private String normalizeVisibility(String visibility) {
+        return "visible".equalsIgnoreCase(visibility) ? "VISIBLE" : "RESTRICTED";
+    }
+
+    private Instant instant(Instant value) { return value == null ? Instant.now() : value; }
+    private String firstNonBlank(String... values) { return StringUtils.firstNonBlank(values); }
+}

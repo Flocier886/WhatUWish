@@ -47,6 +47,8 @@ public class RunLedgerEntity {
     private String errorMessage;
     /** 本次执行的结果摘要。 */
     private String summary;
+    /** Original user input for this Run; a first-class ledger fact. */
+    private String queryText;
     /** 幂等键，用于避免重复写入。 */
     private String idempotencyKey;
     /** 创建时间。 */

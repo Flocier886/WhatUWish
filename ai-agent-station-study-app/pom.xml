@@ -11,6 +11,11 @@
 
     <packaging>jar</packaging>
 
+    <properties>
+        <!-- 默认保持既有行为；本地可通过 -DskipTests=false 执行定向离线测试。 -->
+        <skipTests>true</skipTests>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -144,7 +149,7 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>2.6</version>
                 <configuration>
-                    <skipTests>true</skipTests>
+                    <skipTests>${skipTests}</skipTests>
                     <testFailureIgnore>false</testFailureIgnore>
                     <includes>
                         <include>**/*Test.java</include>

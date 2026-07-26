@@ -4,12 +4,14 @@ import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
+import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
+import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
 import com.flocier.domain.ledger.service.LedgerRecordingService;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
@@ -25,35 +27,56 @@ import java.util.UUID;
 /** 将已登记的 runtime binding 写入 artifact ledger，绝不重新解析工具 payload。 */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class ArtifactRuntimeLedgerRecorder {
     private final LedgerRecordingService ledgerRecordingService;
+    private final RuntimeEventMapper runtimeEventMapper;
+    private final RuntimeEventPublisher runtimeEventPublisher;
 
-    public void recordToolArtifacts(AgentContext context,
-                                    ToolInvokeRequest request,
-                                    ToolExecutionResult result,
-                                    ToolInvocationLedgerEntity toolInvocation) {
+    /** 保持已有直接构造测试和旧调用的兼容性。 */
+    public ArtifactRuntimeLedgerRecorder(LedgerRecordingService ledgerRecordingService) {
+        this(ledgerRecordingService, new RuntimeEventMapper(), RuntimeEventPublisher.noop());
+    }
+
+    @Autowired
+    public ArtifactRuntimeLedgerRecorder(LedgerRecordingService ledgerRecordingService,
+                                         RuntimeEventMapper runtimeEventMapper,
+                                         RuntimeEventPublisher runtimeEventPublisher) {
+        this.ledgerRecordingService = ledgerRecordingService;
+        this.runtimeEventMapper = runtimeEventMapper;
+        this.runtimeEventPublisher = runtimeEventPublisher;
+    }
+
+    public List<ArtifactLedgerEntity> recordToolArtifacts(AgentContext context,
+                                                           ToolInvokeRequest request,
+                                                           ToolExecutionResult result,
+                                                           ToolInvocationLedgerEntity toolInvocation) {
         if (context == null || toolInvocation == null || ledgerRecordingService == null) {
-            return;
+            return List.of();
         }
+        java.util.ArrayList<ArtifactLedgerEntity> recorded = new java.util.ArrayList<>();
         try {
             List<ArtifactRuntimeBinding> bindings = context.requireArtifactRuntimeRegistry()
                     .findByToolCallId(toolInvocation.getToolCallId());
             for (ArtifactRuntimeBinding binding : bindings) {
-                recordOne(toolInvocation, result, binding);
+                ArtifactLedgerEntity entity = recordOne(toolInvocation, result, binding);
+                if (entity != null) {
+                    recorded.add(entity);
+                    publishSafely(entity, context);
+                }
             }
         } catch (Exception e) {
             log.warn("runtime artifact record skipped, toolInvocationId={}, toolCallId={}, reason={}",
                     toolInvocation.getToolInvocationId(), toolInvocation.getToolCallId(), e.getMessage(), e);
         }
+        return List.copyOf(recorded);
     }
 
-    private void recordOne(ToolInvocationLedgerEntity toolInvocation,
-                           ToolExecutionResult result,
-                           ArtifactRuntimeBinding binding) {
+    private ArtifactLedgerEntity recordOne(ToolInvocationLedgerEntity toolInvocation,
+                                           ToolExecutionResult result,
+                                           ArtifactRuntimeBinding binding) {
         try {
             if (binding == null || binding.getDescriptor() == null || binding.getSource() == null) {
-                return;
+                return null;
             }
             ArtifactRuntimeDescriptor descriptor = binding.getDescriptor();
             ArtifactRuntimeSource source = binding.getSource();
@@ -92,10 +115,20 @@ public class ArtifactRuntimeLedgerRecorder {
                     .updatedAt(now)
                     .ext(buildExt(binding, result))
                     .build();
-            ledgerRecordingService.recordArtifact(entity);
+            return ledgerRecordingService.recordArtifact(entity);
         } catch (Exception e) {
             log.warn("runtime artifact record one skipped, toolInvocationId={}, artifactKey={}, reason={}",
                     toolInvocation.getToolInvocationId(), binding == null ? null : binding.artifactKey(), e.getMessage(), e);
+            return null;
+        }
+    }
+
+    private void publishSafely(ArtifactLedgerEntity entity, AgentContext context) {
+        String agentId = context == null ? null : context.getAttribute("agentId");
+        try {
+            runtimeEventPublisher.publish(runtimeEventMapper.artifactCreated(entity, agentId));
+        } catch (Exception e) {
+            log.warn("runtime artifact event publish skipped, artifactId={}, reason={}", entity.getArtifactId(), e.getMessage(), e);
         }
     }
 

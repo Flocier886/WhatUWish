@@ -4,9 +4,12 @@ import com.flocier.application.agent.execute.AgentExecuteCommand;
 import com.flocier.application.agent.execute.IExecuteStrategy;
 import com.flocier.application.agent.stream.AgentSessionPrinter;
 import com.flocier.application.agent.stream.AgentSessionStream;
+import com.flocier.application.agent.runtimeevent.RuntimeEventScope;
+import com.flocier.application.agent.runtimeevent.RuntimeEventStatusPrinter;
 import com.flocier.domain.agent.model.entity.ExecuteCommandEntity;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.printer.Printer;
+import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
 import com.flocier.domain.agent.runtime.stream.AgentResultWriter;
 import com.flocier.domain.agent.service.execute.auto.AutoAgentExecuteStrategy;
 import com.flocier.domain.agent.service.execute.fixed.FixedAgentExecuteStrategy;
@@ -27,12 +30,15 @@ public class WorkflowAgentExecuteStrategy implements IExecuteStrategy {
     private FlowExecuteStrategy flowExecuteStrategy;
     @Resource
     private FixedAgentExecuteStrategy fixedAgentExecuteStrategy;
+    @Resource
+    private RuntimeEventPublisher runtimeEventPublisher;
 
     @Override
     public void execute(AgentExecuteCommand request, AgentSessionStream stream) throws Exception {
-        Printer printer = new AgentSessionPrinter(stream);
-        String requestId = UUID.randomUUID().toString();
-        String runId = UUID.randomUUID().toString();
+        String requestId = request.getRequestId() == null || request.getRequestId().isBlank() ? UUID.randomUUID().toString() : request.getRequestId();
+        String runId = request.getRunId() == null || request.getRunId().isBlank() ? UUID.randomUUID().toString() : request.getRunId();
+        Printer printer = new RuntimeEventStatusPrinter(new AgentSessionPrinter(stream), runtimeEventPublisher,
+                new RuntimeEventScope(request.getSessionId(), runId, requestId, request.getAiAgentId()));
         AgentContext agentContext = AgentContext.builder()
                 .requestId(requestId)
                 .sessionId(request.getSessionId())

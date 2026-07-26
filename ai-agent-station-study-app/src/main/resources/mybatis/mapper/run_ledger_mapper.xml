@@ -16,6 +16,7 @@
         <result column="error_code" property="errorCode"/>
         <result column="error_message" property="errorMessage"/>
         <result column="summary" property="summary"/>
+        <result column="query_text" property="queryText"/>
         <result column="idempotency_key" property="idempotencyKey"/>
         <result column="ext_json" property="extJson"/>
         <result column="started_at" property="startedAt"/>
@@ -27,11 +28,11 @@
     <insert id="insert" parameterType="com.flocier.infrastructure.dao.po.RunLedgerPO" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO run_ledger (
             run_id, session_id, request_id, trace_id, agent_id, tenant_id, user_id,
-            trigger_source, status, error_code, error_message, summary,
+            trigger_source, status, error_code, error_message, summary, query_text,
             idempotency_key, ext_json, started_at, finished_at, create_time, update_time
         ) VALUES (
             #{runId}, #{sessionId}, #{requestId}, #{traceId}, #{agentId}, #{tenantId}, #{userId},
-            #{triggerSource}, #{status}, #{errorCode}, #{errorMessage}, #{summary},
+            #{triggerSource}, #{status}, #{errorCode}, #{errorMessage}, #{summary}, #{queryText},
             #{idempotencyKey}, #{extJson}, #{startedAt}, #{finishedAt}, #{createTime}, #{updateTime}
         )
     </insert>
@@ -49,6 +50,7 @@
             error_code = #{errorCode},
             error_message = #{errorMessage},
             summary = #{summary},
+            query_text = #{queryText},
             idempotency_key = #{idempotencyKey},
             ext_json = #{extJson},
             started_at = #{startedAt},

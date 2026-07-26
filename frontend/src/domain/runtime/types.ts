@@ -1,0 +1,164 @@
+export type AgentStrategy = 'REACT' | 'LEGACY';
+export type AgentAvailability = 'AVAILABLE' | 'UNAVAILABLE';
+export type RunStatus = 'QUEUED' | 'CONNECTING' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'DISCONNECTED';
+
+export type RuntimeEventType =
+  | 'RUN_STARTED'
+  | 'RUN_STATUS'
+  | 'LLM_RESPONSE'
+  | 'TOOL_RESULT'
+  | 'ARTIFACT_CREATED'
+  | 'RUN_COMPLETED'
+  | 'RUN_FAILED';
+
+export interface AgentSummary {
+  agentId: string;
+  name: string;
+  description?: string;
+  strategy: AgentStrategy;
+  availability: AgentAvailability;
+}
+
+export interface SessionSummary {
+  sessionId: string;
+  title: string;
+  updatedAt: string;
+  runCount: number;
+  messageCount?: number;
+}
+
+export type ConversationMessageKind = 'USER' | 'AGENT' | 'ACTIVITY' | 'SYSTEM' | 'ERROR';
+export type ConversationMessageStatus = 'PENDING' | 'STREAMING' | 'COMPLETED' | 'FAILED' | 'HISTORICAL';
+
+export interface ConversationActivity {
+  activityId: string;
+  kind: 'THINKING' | 'TOOL' | 'ARTIFACT' | 'STATUS';
+  label: string;
+  summary: string;
+  detail?: string;
+  state: 'RUNNING' | 'SUCCEEDED' | 'FAILED';
+}
+
+export interface ConversationMessage {
+  messageId: string;
+  sessionId: string;
+  runId?: string;
+  kind: ConversationMessageKind;
+  status: ConversationMessageStatus;
+  content: string;
+  createdAt: string;
+  activities?: ConversationActivity[];
+}
+
+export interface RunError {
+  code?: string;
+  message: string;
+}
+
+export interface RunSummary {
+  runId: string;
+  sessionId: string;
+  requestId: string;
+  agentId: string;
+  task: string;
+  status: RunStatus;
+  startedAt?: string;
+  finishedAt?: string;
+  summary?: string;
+  error?: RunError;
+  isHistorical?: boolean;
+  dataIncomplete?: boolean;
+}
+
+export interface ArtifactReference {
+  artifactId: string;
+  reference: string;
+  name: string;
+  artifactType: string;
+  mimeType?: string;
+  size?: number;
+  summary?: string;
+  visibility: 'VISIBLE' | 'RESTRICTED';
+  sourceToolInvocationId?: string;
+}
+
+export interface RunStartedPayload { status: RunStatus; task: string }
+export interface RunStatusPayload { status: RunStatus; message?: string }
+export interface LlmResponsePayload { llmInvocationId: string; stepNo?: number; model?: string; scene?: string; text: string }
+export interface ToolResultPayload {
+  toolInvocationId: string;
+  toolCallId?: string;
+  parentLlmInvocationId?: string;
+  stepNo?: number;
+  toolName: string;
+  status: 'SUCCEEDED' | 'FAILED';
+  association?: 'PERSISTED' | 'INFERRED' | 'ORPHAN';
+  argumentsSummary?: string;
+  observation: string;
+  errorCode?: string;
+  errorMessage?: string;
+  artifactIds?: string[];
+}
+export type ArtifactCreatedPayload = ArtifactReference;
+export interface RunCompletedPayload { status: 'COMPLETED'; summary: string; artifactIds?: string[]; artifactSelection?: 'explicit' | 'fallback' }
+export interface RunFailedPayload { status: 'FAILED'; errorCode?: string; errorMessage: string }
+
+export type RuntimePayload =
+  | RunStartedPayload
+  | RunStatusPayload
+  | LlmResponsePayload
+  | ToolResultPayload
+  | ArtifactCreatedPayload
+  | RunCompletedPayload
+  | RunFailedPayload;
+
+export interface RuntimeEvent<TPayload extends RuntimePayload = RuntimePayload> {
+  schemaVersion: 'v1';
+  eventId: string;
+  sequence: number;
+  eventType: RuntimeEventType;
+  occurredAt: string;
+  sessionId: string;
+  runId: string;
+  requestId: string;
+  agentId: string;
+  payload: TPayload;
+}
+
+export interface RunReplay {
+  run: RunSummary;
+  events: RuntimeEvent[];
+}
+
+export interface ConversationSnapshot {
+  session: SessionSummary;
+  replays: RunReplay[];
+}
+
+export interface StartRunCommand {
+  agentId: string;
+  sessionId: string;
+  task: string;
+  maxStep?: number;
+}
+
+export interface RuntimeIssue {
+  id: string;
+  runId?: string;
+  message: string;
+}
+
+export interface RuntimeConsoleState {
+  agents: AgentSummary[];
+  agentsLoadState: 'IDLE' | 'LOADING' | 'READY' | 'ERROR';
+  activeSessionId: string;
+  selectedRunId?: string;
+  runsById: Record<string, RunSummary>;
+  runIdsBySession: Record<string, string[]>;
+  eventsByRunId: Record<string, RuntimeEvent[]>;
+  artifactsById: Record<string, ArtifactReference>;
+  streamState: 'IDLE' | 'CONNECTING' | 'STREAMING' | 'ERROR';
+  issues: RuntimeIssue[];
+}
+
+export const isTerminalStatus = (status: RunStatus): boolean => status === 'COMPLETED' || status === 'FAILED';
