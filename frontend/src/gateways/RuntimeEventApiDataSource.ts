@@ -1,4 +1,4 @@
-import type { AgentSummary, ConversationSnapshot, RunReplay, RunSummary, RuntimeEvent, SessionSummary, StartRunCommand } from '@/domain/runtime/types';
+import type { AgentSummary, ConversationSnapshot, RunReplay, RunSummary, RuntimeEvent, SessionSummary, StartRunCommand, ToolProgressPayload } from '@/domain/runtime/types';
 import type { RuntimeDataSource } from './RuntimeDataSource';
 
 type ApiResponse<T> = { code?: string | number; info?: string; data?: T };
@@ -18,7 +18,7 @@ type RuntimeRunResponse = {
 type RuntimeSessionHistoryResponse = { session?: RuntimeSessionResponse; replays?: RuntimeRunResponse[]; historical?: unknown };
 
 const eventTypes = new Set<RuntimeEvent['eventType']>([
-  'RUN_STARTED', 'RUN_STATUS', 'LLM_RESPONSE', 'TOOL_RESULT', 'ARTIFACT_CREATED', 'RUN_COMPLETED', 'RUN_FAILED',
+  'RUN_STARTED', 'RUN_STATUS', 'LLM_RESPONSE', 'TOOL_PROGRESS', 'TOOL_RESULT', 'ARTIFACT_CREATED', 'RUN_COMPLETED', 'RUN_FAILED',
 ]);
 
 function apiUrl(path: string) {
@@ -36,7 +36,25 @@ function ensureRuntimeEvent(candidate: unknown, run: RunSummary): RuntimeEvent {
   if (event.runId !== run.runId || event.requestId !== run.requestId || event.sessionId !== run.sessionId || event.agentId !== run.agentId) {
     throw new Error('收到的运行事件与当前连接关联信息不一致。');
   }
+  if (event.eventType === 'TOOL_PROGRESS') ensureToolProgress(event);
   return event;
+}
+
+function ensureToolProgress(event: RuntimeEvent): void {
+  const payload = event.payload as Partial<ToolProgressPayload>;
+  const invalid = !payload
+    || payload.runtimeEventId !== event.eventId
+    || !stringValue(payload.toolInvocationId)
+    || !stringValue(payload.toolName)
+    || !stringValue(payload.stage)
+    || !stringValue(payload.status)
+    || !stringValue(payload.message)
+    || !stringValue(payload.presentationKind)
+    || !stringValue(payload.presentationSchemaVersion)
+    || !payload.presentationData
+    || typeof payload.presentationData !== 'object'
+    || Array.isArray(payload.presentationData);
+  if (invalid) throw new Error('收到的工具过程事件缺少受控展示所需字段。');
 }
 
 function splitFrames(source: string): { frames: string[]; rest: string } {

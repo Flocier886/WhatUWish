@@ -24,7 +24,7 @@ public class RuntimeEventStatusPrinter implements Printer {
     public void send(String type, Object content) {
         legacyPrinter.send(type, content);
         if (!"status".equals(type) && !"step".equals(type)) return;
-        publisher.publish(new RuntimeEventDraft(RuntimeEventType.RUN_STATUS, Instant.now(), scope.sessionId(), scope.runId(),
-                scope.requestId(), scope.agentId(), new RunStatusPayload("RUNNING", content == null ? null : String.valueOf(content))));
+        publisher.publish(new RuntimeEventDraft(RuntimeEventType.RUN_STATUS, Instant.now(), scope.getSessionId(), scope.getRunId(),
+                scope.getRequestId(), scope.getAgentId(), new RunStatusPayload("RUNNING", content == null ? null : String.valueOf(content))));
     }
 }

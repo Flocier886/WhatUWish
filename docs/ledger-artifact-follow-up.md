@@ -1,6 +1,22 @@
 # Ledger / Artifact 后续收口清单
 
-更新时间：2026-07-21
+## 2026-08-05 Artifact Runtime 收口说明
+
+- Java 不再通过 Agent `artifact_read` 调用读取 Artifact 正文：`ArtifactRuntimeReadService`、`ArtifactStorageGateway`、`PythonArtifactStorageGateway` 与预览结果模型已删除。
+- 当前仅保留 `ArtifactRuntimeReferenceResolver` 供领域内部按 `artifactKey` 解析已经登记且可用的引用；它不是 Controller、下载或预览 API，且不得投影 `storageKey`、`storageRef` 或正文给 SSE、Replay 与前端。
+- 真实 Artifact 必须由生产工具显式声明完整 descriptor。普通 observation、LLM 文本、搜索候选与 `artifact_read` 读取结果均不得成为 Artifact。
+- `deleted=true` 是当前可用性边界：来源事实仍保留，但该对象不得被引用解析、最终交付选择或 Replay 当作可用文件。
+- OSS / 文件服务、用户下载/预览 API、前端文件 Renderer 和物理清理调度仍属于后续独立版本；本阶段不提供兼容性的 Java 正文预览路径。
+
+更新时间：2026-08-05
+
+## 2026-08-05 Artifact Runtime 收口验收
+
+- 已完成真实 DeepSearch ReAct：运行 `d2fd9ee6-25ec-4617-a43a-cb98800b9b45` 真实写入两个 Markdown Artifact，History Replay 返回两个受控 `ARTIFACT_CREATED` 事件及完成态关联标识。
+- 回放已核对 `artifact_read` observation 只显示受控状态说明；SSE / Replay / 最终 Summary 不包含 Artifact 正文、`storageKey`、`storageRef` 或本地路径。
+- DeepSearch 在 `artifact_created` 时同时登记当前 Run 的通用 Artifact registry，因此标准 Summary 选择器可以把可见 `output` Artifact 纳入最终交付候选；过程事实仍由 DeepSearch 专属 Runtime Fact 服务负责。
+- Java 定向测试 19 项、Python Artifact 定向测试 33 项、前端 `npm run build` 与 `npm run lint` 均通过。当前 Java Runtime 服务已用本次构建恢复在 `http://127.0.0.1:8091`。
+- 本次未建设 OSS、文件服务、下载/预览 API、前端文件 Renderer、物理清理调度或历史 Artifact 自动注入；这些仍是后续独立版本。
 
 本文记录当前版本已经建立、但需要在后续功能入口落地的基础设施，以及尚未解决的正式化问题。它不是把所有未接入代码视为冗余：只要存在明确的产品承接点，就应保留基层能力，待对应板块开发时接入。
 
@@ -22,7 +38,7 @@
 
 以下对象目前未必有 controller、历史页面或前端事件调用，但服务目标明确，应保留：
 
-- `ArtifactRuntimeReadService`、`ArtifactStorageGateway`、`PythonArtifactStorageGateway`：后续历史记录详情、后端下载/预览、跨存储实现切换时，按 artifactKey / storageKey 受控读取。
+- `ArtifactRuntimeReferenceResolver`：仅供领域内部按 `artifactKey` 解析已登记、未删除且可用的 Artifact 引用。用户下载、预览与跨存储读取必须在后续文件服务版本以新的后端协议实现，不恢复 Agent `artifact_read` 的 Java 正文复用。
 - `ArtifactReplayResolver`：后续历史 run 回放、SSE replay、任务详情页恢复最终文本和交付文件时使用。
 - `ArtifactDeliveryFileEntity`、`fileList`、`artifactRefs`：后续前端文件卡片、下载入口和最终结果展示的稳定 API 边界。
 - `downloadUrl`、`previewUrl`、`mimeType`、`fileHash`、`visibility`、`artifactRole`：后续对象存储、文件服务、富文件预览、权限控制和交付筛选的元数据边界。
@@ -89,6 +105,15 @@
 - [ ] artifact ledger：只出现真实可寻址文件，不出现 LLM 响应、tool summary 或 artifact_read 伪产物。
 - [ ] LLM/tool ledger：使用超出 300 字的输入输出，验证原始事实可完整回放，展示摘要才受预算控制。
 - [ ] 生命周期：文件过期后，storage、artifact ledger、查询、memory、replay 的删除状态一致。
+
+## Rich Tool 进度事实与中断回放（后续优化）
+
+富工具在单次调用中会产生规划、检索、证据校验、覆盖审查、报告生成等多个阶段。当前阶段可以先将受控阶段事件仅用于本次 Run 的 SSE 实时展示，并在工具结束时把受限的阶段摘要写入最终 `structuredOutput`，供正常完成后的 replay 投影使用。
+
+- [ ] 当产品需要支持“工具中途失败、Java/Python 进程中断或用户稍后重进页面”时，增加正式的 Rich Tool Progress Ledger：每条阶段事实必须具有稳定 `eventId`、`toolCallId` / `toolInvocationId`、顺序、时间、阶段类型、受控展示数据和失败信息。
+- [ ] Rich Tool Progress Ledger 记录的是业务阶段事实，不记录 Python 原始 prompt、模型原始响应、完整网页正文、密钥或思维链；这些内容仍按各自的安全与诊断边界处理。
+- [ ] 进度事实持久化后，专属 Replay Projector 应优先从该事实流恢复历史阶段；最终 `structuredOutput` 只作为完成态结果和历史兼容降级来源，不能与实时事件形成两套互相矛盾的语义。
+- [ ] 实现前先验证 Rich Tool 的事件协议、断线/取消/超时模型以及前端真实产品需求，避免为尚未稳定的阶段 schema 过早建表。
 
 ## 2026-07-22 Artifact 真实运行时实测记录
 

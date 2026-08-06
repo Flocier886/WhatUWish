@@ -34,6 +34,27 @@ class StoredArtifact:
     file_hash: str
 
 
+@dataclass(frozen=True)
+class ArtifactStorageScope:
+    """artifact 的独立存储分区。
+
+    Rich Tool 只需要一次执行和可选调用方分区，不应被通用工具协议的
+    ``ToolContext`` 反向约束。旧工具仍可通过 ``scope_from_tool_context``
+    映射到本对象，因此物理存储实现只保留一份。
+    """
+
+    execution_id: str
+    caller_scope: str | None = None
+
+
+def scope_from_tool_context(context: ToolContext) -> ArtifactStorageScope:
+    """将旧通用工具上下文收敛为存储 scope，作为迁移兼容入口。"""
+    return ArtifactStorageScope(
+        execution_id=context.run_id or context.request_id or "anonymous-run",
+        caller_scope=context.session_id or "anonymous-session",
+    )
+
+
 def artifact_storage_root() -> Path:
     configured = os.getenv("AI_AGENT_ARTIFACT_STORAGE_DIR", "").strip()
     root = Path(configured).expanduser() if configured else DEFAULT_ARTIFACT_STORAGE_ROOT
@@ -61,14 +82,14 @@ def artifact_preview_limit() -> int:
         return DEFAULT_ARTIFACT_PREVIEW_LIMIT
 
 
-def persist_text(content: str, file_name: str, context: ToolContext) -> StoredArtifact:
-    return persist_bytes(content.encode("utf-8"), file_name, context)
+def persist_text(content: str, file_name: str, scope: ArtifactStorageScope | ToolContext) -> StoredArtifact:
+    return persist_bytes(content.encode("utf-8"), file_name, scope)
 
 
-def persist_file(source: Path, file_name: str | None, context: ToolContext) -> StoredArtifact:
+def persist_file(source: Path, file_name: str | None, scope: ArtifactStorageScope | ToolContext) -> StoredArtifact:
     if not source.is_file():
         raise FileNotFoundError(source)
-    artifact_id, target, storage_key = _target(file_name or source.name, context)
+    artifact_id, target, storage_key = _target(file_name or source.name, _storage_scope(scope))
     target.parent.mkdir(parents=True, exist_ok=True)
     temp_target = _temporary_target(target)
     shutil.copy2(source, temp_target)
@@ -76,8 +97,8 @@ def persist_file(source: Path, file_name: str | None, context: ToolContext) -> S
     return _stored(artifact_id, storage_key, target, file_name or source.name)
 
 
-def persist_bytes(content: bytes, file_name: str, context: ToolContext) -> StoredArtifact:
-    artifact_id, target, storage_key = _target(file_name, context)
+def persist_bytes(content: bytes, file_name: str, scope: ArtifactStorageScope | ToolContext) -> StoredArtifact:
+    artifact_id, target, storage_key = _target(file_name, _storage_scope(scope))
     target.parent.mkdir(parents=True, exist_ok=True)
     temp_target = _temporary_target(target)
     temp_target.write_bytes(content)
@@ -138,12 +159,16 @@ def cleanup_expired_artifacts(now: float | None = None) -> list[str]:
     return deleted
 
 
-def _target(raw_file_name: str, context: ToolContext) -> tuple[str, Path, str]:
+def _storage_scope(scope: ArtifactStorageScope | ToolContext) -> ArtifactStorageScope:
+    return scope if isinstance(scope, ArtifactStorageScope) else scope_from_tool_context(scope)
+
+
+def _target(raw_file_name: str, scope: ArtifactStorageScope) -> tuple[str, Path, str]:
     artifact_id = uuid4().hex
     root = artifact_storage_root()
     session_limit, run_limit = _partition_limits(root)
-    session_key = _safe_partition(context.session_id or "anonymous-session", session_limit)
-    run_key = _safe_partition(context.run_id or context.request_id or "anonymous-run", run_limit)
+    session_key = _safe_partition(scope.caller_scope or "anonymous-session", session_limit)
+    run_key = _safe_partition(scope.execution_id or "anonymous-run", run_limit)
     directory = root / session_key / run_key
     safe_name = _safe_file_name(raw_file_name, _max_file_name_length(directory, artifact_id))
     storage_key = PurePosixPath(session_key, run_key, f"{artifact_id}-{safe_name}").as_posix()

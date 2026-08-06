@@ -10,6 +10,9 @@ public interface IToolInvocationLedgerRepository {
     /** 新增一条 Tool 调用账本记录。 */
     void save(ToolInvocationLedgerEntity entity);
 
+    /** 更新同一条 Tool Invocation 的终态事实，供长任务工具完成生命周期。 */
+    void update(ToolInvocationLedgerEntity entity);
+
     /** 根据幂等键查询，避免重复写入。 */
     Optional<ToolInvocationLedgerEntity> findByIdempotencyKey(String idempotencyKey);
 

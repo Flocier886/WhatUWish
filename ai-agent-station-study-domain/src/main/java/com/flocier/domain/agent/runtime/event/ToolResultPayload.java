@@ -1,11 +1,39 @@
 package com.flocier.domain.agent.runtime.event;
 
 import java.util.List;
+import lombok.Getter;
 
-public record ToolResultPayload(String toolInvocationId, String toolCallId,
-                                String parentLlmInvocationId, Integer stepNo,
-                                String toolName, String status, String association,
-                                String argumentsSummary, String observation,
-                                String errorCode, String errorMessage,
-                                List<String> artifactIds) implements RuntimeEventPayload {
+/** 工具结果事件的受控展示数据。 */
+@Getter
+public final class ToolResultPayload implements RuntimeEventPayload {
+
+    private final String toolInvocationId;
+    private final String toolCallId;
+    private final String parentLlmInvocationId;
+    private final Integer stepNo;
+    private final String toolName;
+    private final String status;
+    private final String association;
+    private final String argumentsSummary;
+    private final String observation;
+    private final String errorCode;
+    private final String errorMessage;
+    private final List<String> artifactIds;
+
+    public ToolResultPayload(String toolInvocationId, String toolCallId, String parentLlmInvocationId, Integer stepNo,
+                             String toolName, String status, String association, String argumentsSummary,
+                             String observation, String errorCode, String errorMessage, List<String> artifactIds) {
+        this.toolInvocationId = toolInvocationId;
+        this.toolCallId = toolCallId;
+        this.parentLlmInvocationId = parentLlmInvocationId;
+        this.stepNo = stepNo;
+        this.toolName = toolName;
+        this.status = status;
+        this.association = association;
+        this.argumentsSummary = argumentsSummary;
+        this.observation = observation;
+        this.errorCode = errorCode;
+        this.errorMessage = errorMessage;
+        this.artifactIds = artifactIds;
+    }
 }

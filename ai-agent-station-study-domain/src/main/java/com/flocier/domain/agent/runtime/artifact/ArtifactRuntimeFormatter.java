@@ -9,7 +9,7 @@ import java.util.List;
 @Component
 public class ArtifactRuntimeFormatter {
     private static final int MAX_ITEMS_PER_TOOL_CALL = 10;
-    private static final int MAX_SUMMARY_LENGTH = 300;
+    private static final int MAX_DELIVERY_DESCRIPTION_LENGTH = 300;
     public static final String ARTIFACT_DELIMITER = "$$$";
 
     public String appendToolArtifactSummary(String observation, List<ArtifactRuntimeBinding> bindings) {
@@ -25,7 +25,7 @@ public class ArtifactRuntimeFormatter {
             return "";
         }
         return bindings.stream().filter(ArtifactRuntimeBinding::isVisible).limit(MAX_ITEMS_PER_TOOL_CALL)
-                .map(this::formatLine).filter(StringUtils::isNotBlank).collect(java.util.stream.Collectors.joining("\n"));
+                .map(this::formatObservationLine).filter(StringUtils::isNotBlank).collect(java.util.stream.Collectors.joining("\n"));
     }
 
     public String formatSummaryContext(List<ArtifactRuntimeBinding> bindings) {
@@ -33,7 +33,7 @@ public class ArtifactRuntimeFormatter {
             return "";
         }
         String candidates = bindings.stream().filter(ArtifactRuntimeBinding::isDeliverableOutput)
-                .map(this::formatLine).filter(StringUtils::isNotBlank).collect(java.util.stream.Collectors.joining("\n"));
+                .map(this::formatDeliveryLine).filter(StringUtils::isNotBlank).collect(java.util.stream.Collectors.joining("\n"));
         if (StringUtils.isBlank(candidates)) {
             return "";
         }
@@ -41,7 +41,7 @@ public class ArtifactRuntimeFormatter {
                 + "\n如需交付文件，请在回复正文后使用 " + ARTIFACT_DELIMITER + " 单独列出 artifactKey；只列出需要交付的 key。";
     }
 
-    private String formatLine(ArtifactRuntimeBinding binding) {
+    private String formatObservationLine(ArtifactRuntimeBinding binding) {
         if (binding == null || binding.getDescriptor() == null) {
             return "";
         }
@@ -50,7 +50,16 @@ public class ArtifactRuntimeFormatter {
                 + " | fileName: " + StringUtils.defaultString(descriptor.getFileName(), descriptor.getName())
                 + " | type: " + StringUtils.defaultString(descriptor.getArtifactType(), "file")
                 + " | size: " + (descriptor.getFileSize() == null ? "unknown" : descriptor.getFileSize())
-                + " | summary: " + StringUtils.abbreviate(StringUtils.defaultString(descriptor.getContentSummary()), MAX_SUMMARY_LENGTH)
-                + " | read: artifact_read(storageKey=" + StringUtils.defaultString(descriptor.getStorageKey()) + ")";
+                + " | read: artifact_read(artifactId=" + StringUtils.defaultString(descriptor.getArtifactId()) + ")";
+    }
+
+    private String formatDeliveryLine(ArtifactRuntimeBinding binding) {
+        if (binding == null || binding.getDescriptor() == null) {
+            return "";
+        }
+        ArtifactRuntimeDescriptor descriptor = binding.getDescriptor();
+        return formatObservationLine(binding)
+                + " | summary: " + StringUtils.abbreviate(
+                StringUtils.defaultString(descriptor.getContentSummary()), MAX_DELIVERY_DESCRIPTION_LENGTH);
     }
 }

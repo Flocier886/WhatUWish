@@ -36,7 +36,7 @@ public class RuntimeAgentExecutionService {
             reactAgentExecuteStrategy.execute(command, new NoopAgentSessionStream());
         } catch (Exception e) {
             log.error("runtime agent execute failed, agentId={}, runId={}, requestId={}",
-                    agent.agentId(), command.getRunId(), command.getRequestId(), e);
+                agent.getAgentId(), command.getRunId(), command.getRequestId(), e);
         }
     }
 }

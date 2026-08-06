@@ -2,10 +2,14 @@ package com.flocier.application.agent.runtimeevent.history;
 
 import com.flocier.domain.agent.runtime.event.ArtifactCreatedPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEventType;
+import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
+import com.flocier.domain.agent.runtime.event.LlmResponsePayload;
 import com.flocier.domain.agent.runtime.event.RuntimeReplayEventMapper;
 import com.flocier.domain.agent.runtime.event.RuntimeReplayProjection;
 import com.flocier.domain.agent.runtime.event.ToolResultPayload;
+import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
+import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
 import com.flocier.domain.ledger.model.replay.ArtifactReplayEntry;
 import com.flocier.domain.ledger.model.replay.CompletedReplayEntry;
 import com.flocier.domain.ledger.model.replay.FailedReplayEntry;
@@ -37,9 +41,9 @@ class RuntimeReplayEventMapperTest {
         RuntimeReplayProjection projection = mapper.project(run, timeline(artifact, failure, completed));
 
         assertEquals(List.of(RuntimeEventType.ARTIFACT_CREATED, RuntimeEventType.RUN_FAILED),
-                projection.events().stream().map(item -> item.eventType()).toList());
-        ArtifactCreatedPayload payload = (ArtifactCreatedPayload) projection.events().get(0).payload();
-        assertEquals("a-1", payload.reference());
+                projection.getEvents().stream().map(item -> item.getEventType()).toList());
+        ArtifactCreatedPayload payload = (ArtifactCreatedPayload) projection.getEvents().get(0).getPayload();
+        assertEquals("a-1", payload.getReference());
         assertFalse(String.valueOf(payload).contains("storage"));
         assertFalse(String.valueOf(payload).contains("private-key"));
     }
@@ -54,21 +58,90 @@ class RuntimeReplayEventMapperTest {
         RuntimeReplayProjection projection = mapper.project(run("COMPLETED", "done"), timeline(llm, tool, completed));
 
         assertEquals(List.of(RuntimeEventType.LLM_RESPONSE, RuntimeEventType.TOOL_RESULT, RuntimeEventType.RUN_COMPLETED),
-                projection.events().stream().map(item -> item.eventType()).toList());
-        ToolResultPayload payload = (ToolResultPayload) projection.events().get(1).payload();
-        assertEquals("call-1", payload.toolCallId());
-        assertEquals(3, payload.stepNo());
-        assertEquals("web_fetch", payload.toolName());
-        assertEquals("fetched", payload.observation());
+                projection.getEvents().stream().map(item -> item.getEventType()).toList());
+        ToolResultPayload payload = (ToolResultPayload) projection.getEvents().get(1).getPayload();
+        assertEquals("call-1", payload.getToolCallId());
+        assertEquals(3, payload.getStepNo());
+        assertEquals("web_fetch", payload.getToolName());
+        assertEquals("fetched", payload.getObservation());
     }
 
     @Test
     void completedRunWithoutTerminalEntryReceivesSingleFallbackConclusion() {
         RuntimeReplayProjection projection = mapper.project(run("COMPLETED", "ledger summary"), timeline());
 
-        assertEquals(1, projection.events().size());
-        assertEquals(RuntimeEventType.RUN_COMPLETED, projection.events().get(0).eventType());
-        assertTrue(projection.dataIncomplete());
+        assertEquals(1, projection.getEvents().size());
+        assertEquals(RuntimeEventType.RUN_COMPLETED, projection.getEvents().get(0).getEventType());
+        assertTrue(projection.isDataIncomplete());
+    }
+
+    @Test
+    void artifactReadNeverProjectsItsObservationOrStorageLocatorToReplay() {
+        ToolReplayEntry tool = new ToolReplayEntry(metadata("tool:read-1", 1), "llm-1", "read-1", "call-read", 1,
+                "artifact_read", "SUCCESS", "PERSISTED",
+                "{\"storageKey\":\"private/run/report.md\"}",
+                "storageKey: private/run/report.md\nsecret artifact body", null, null);
+
+        RuntimeReplayProjection projection = mapper.project(run("COMPLETED", "done"), timeline(tool));
+
+        ToolResultPayload payload = (ToolResultPayload) projection.getEvents().get(0).getPayload();
+        assertFalse(payload.getArgumentsSummary().contains("private/run/report.md"));
+        assertFalse(payload.getObservation().contains("secret artifact body"));
+        assertFalse(payload.getObservation().contains("private/run/report.md"));
+    }
+
+    @Test
+    void artifactReadNeverProjectsItsObservationOrStorageLocatorToLiveEvent() {
+        ToolInvocationLedgerEntity invocation = ToolInvocationLedgerEntity.builder()
+                .toolInvocationId("read-1").toolCallId("call-read").toolName("artifact_read")
+                .status("SUCCESS").requestSummary("{\"storageKey\":\"private/run/report.md\"}")
+                .sessionId("session-1").runId("run-1").requestId("request-1").build();
+        ToolExecutionResult result = ToolExecutionResult.builder().toolName("artifact_read").toolCallId("call-read")
+                .llmObservation("storageKey: private/run/report.md\nsecret artifact body").build();
+
+        ToolResultPayload payload = (ToolResultPayload) new RuntimeEventMapper().toolResult(invocation, result).getPayload();
+
+        assertFalse(payload.getArgumentsSummary().contains("private/run/report.md"));
+        assertFalse(payload.getObservation().contains("secret artifact body"));
+        assertFalse(payload.getObservation().contains("private/run/report.md"));
+    }
+
+    @Test
+    void artifactSavingArgumentsAndInlineStorageLocatorNeverReachLiveEvent() {
+        ToolInvocationLedgerEntity invocation = ToolInvocationLedgerEntity.builder()
+                .toolInvocationId("save-1").toolCallId("call-save").toolName("artifact_save")
+                .status("SUCCESS").requestSummary("{\"content\":\"secret artifact body\"}")
+                .sessionId("session-1").runId("run-1").requestId("request-1").build();
+        ToolExecutionResult result = ToolExecutionResult.builder().toolName("artifact_save").toolCallId("call-save")
+                .llmObservation("已保存产物。\n关联产物：artifact_read(storageKey=private/run/report.md)").build();
+
+        ToolResultPayload payload = (ToolResultPayload) new RuntimeEventMapper().toolResult(invocation, result).getPayload();
+
+        assertFalse(payload.getArgumentsSummary().contains("secret artifact body"));
+        assertFalse(payload.getObservation().contains("private/run/report.md"));
+    }
+
+    @Test
+    void completedSummaryDoesNotExposePrivateStorageLocator() {
+        CompletedReplayEntry completed = new CompletedReplayEntry(metadata("final:run-1", 1),
+                "交付完成。\n- storageKey：private/run/report.md", "fallback");
+
+        RuntimeReplayProjection projection = mapper.project(run("COMPLETED", "done"), timeline(completed));
+
+        String summary = ((com.flocier.domain.agent.runtime.event.RunCompletedPayload) projection.getEvents().get(0).getPayload())
+                .getSummary();
+        assertFalse(summary.contains("private/run/report.md"));
+    }
+
+    @Test
+    void llmResponseDoesNotExposePrivateStorageLocator() {
+        LlmReplayEntry llm = new LlmReplayEntry(metadata("llm:1", 1), "llm-1", "gpt-test", "summary",
+                "交付完成。\n- storageKey：private/run/report.md");
+
+        RuntimeReplayProjection projection = mapper.project(run("COMPLETED", "done"), timeline(llm));
+
+        String text = ((LlmResponsePayload) projection.getEvents().get(0).getPayload()).getText();
+        assertFalse(text.contains("private/run/report.md"));
     }
 
     private RunReplayTimeline timeline(com.flocier.domain.ledger.model.replay.ReplayTimelineEntry... entries) {

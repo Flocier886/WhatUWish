@@ -29,7 +29,7 @@ public class RuntimeAgentCatalog {
     }
 
     public RuntimeAgentDescriptor requireAvailableAgent(String agentId) {
-        if (REACT_RUNTIME_AGENT_ID.equals(agentId) && REACT_RUNTIME.available()) {
+        if (REACT_RUNTIME_AGENT_ID.equals(agentId) && REACT_RUNTIME.isAvailable()) {
             return REACT_RUNTIME;
         }
         throw new BizException("当前 Runtime Event API 不支持启动 agentId: " + agentId);

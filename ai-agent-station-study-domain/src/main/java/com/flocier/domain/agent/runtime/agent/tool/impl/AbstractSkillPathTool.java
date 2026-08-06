@@ -111,7 +111,6 @@ abstract class AbstractSkillPathTool implements BaseTool {
                 .toolResult(message)
                 .llmObservation(message)
                 .structuredOutput(output)
-                .rawPayload(output)
                 .build();
     }
 

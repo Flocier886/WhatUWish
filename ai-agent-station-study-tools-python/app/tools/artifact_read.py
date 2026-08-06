@@ -1,46 +1,50 @@
 from pathlib import Path
 
-from app.runtime.artifact_storage import artifact_preview_limit, resolve_artifact_id, resolve_latest_by_file_name, resolve_storage_key, storage_key_for_path
-from app.runtime.context import DEFAULT_CONTENT_PREVIEW_LIMIT, ensure_artifact_dir
+from app.runtime.artifact_storage import resolve_artifact_id, resolve_storage_key, storage_key_for_path
 from app.runtime.errors import ToolExecutionError
 from app.runtime.models import ToolExecuteRequest, ToolExecuteResponse
 from app.tools.base import BasePythonTool
-from app.tools.observation import content_observation
 
 
-DEFAULT_CONTENT_PREVIEW_LIMIT = artifact_preview_limit()
+MAX_READ_LIMIT = 5000
+DEFAULT_READ_LIMIT = MAX_READ_LIMIT
 
 
 class ArtifactReadTool(BasePythonTool):
-    """按稳定引用读取 Python 工具已保存的 artifact。"""
+    """按稳定 artifact 引用读取受控的 UTF-8 文本片段。"""
 
     name = "artifact_read"
-    description = "按 storageKey 或 artifactId 读取已保存 artifact 的受控内容预览。"
+    description = "按 storageKey 或 artifactId 分段读取已登记 artifact 的 UTF-8 文本内容。"
 
     def execute(self, request: ToolExecuteRequest) -> ToolExecuteResponse:
         try:
             target, storage_key = self._resolve_target(request)
+            offset = self.optional_int_argument(request.arguments, "offset", 0, min_value=0)
+            limit = self.optional_int_argument(request.arguments, "limit", DEFAULT_READ_LIMIT, min_value=1, max_value=MAX_READ_LIMIT)
             if not target.is_file():
                 raise FileNotFoundError(storage_key)
             content = target.read_text(encoding="utf-8")
+            returned = content[offset:offset + limit]
+            next_offset = offset + len(returned)
+            has_more = next_offset < len(content)
+            artifact_id = self._artifact_id_from_name(target.name)
+
             return self.success(
-                output=f"已读取产物 {target.name}\n{content[:DEFAULT_CONTENT_PREVIEW_LIMIT]}",
-                llm_observation=content_observation(
-                    title="已读取产物",
-                    path=storage_key,
-                    content=content,
-                    limit=DEFAULT_CONTENT_PREVIEW_LIMIT,
-                    next_step="该内容来自已登记 artifact；可继续基于 storageKey 读取，不会生成新的 artifact。",
-                ),
+                output=f"已读取 artifact：{target.name}\n{returned}",
+                output_limit=limit,
+                llm_observation=self._observation(target.name, storage_key, artifact_id, len(content), offset, returned, has_more, next_offset),
                 structured={
-                    "artifactId": self._artifact_id_from_name(target.name),
+                    "artifactId": artifact_id,
                     "storageKey": storage_key,
                     "fileName": target.name,
                     "artifactType": target.suffix.lstrip(".") or "text",
-                    "previewLength": min(len(content), DEFAULT_CONTENT_PREVIEW_LIMIT),
-                    "content": content,
+                    "contentLength": len(content),
+                    "offset": offset,
+                    "returnedLength": len(returned),
+                    "hasMore": has_more,
+                    "nextOffset": next_offset if has_more else None,
                 },
-                metadata={"length": len(content), "truncated": len(content) > DEFAULT_CONTENT_PREVIEW_LIMIT},
+                metadata={"contentLength": len(content), "offset": offset, "limit": limit, "hasMore": has_more},
             )
         except ToolExecutionError as exc:
             return self.failure(exc.error_code, exc.error_message)
@@ -67,39 +71,31 @@ class ArtifactReadTool(BasePythonTool):
             if target is None:
                 raise FileNotFoundError(artifact_id)
             return target, storage_key_for_path(target)
+        raise ToolExecutionError("invalid_argument", "请提供 storageKey 或 artifactId。")
 
-        # 兼容已存在的调用，但只允许受控 artifact 根目录内的相对引用。
-        raw_path = self._optional(request.arguments, "path")
-        artifact_name = self._optional(request.arguments, "name")
-        if raw_path:
-            target = self._resolve_legacy_path(raw_path)
-            if target is not None:
-                return target, storage_key_for_path(target)
-        if artifact_name:
-            stable_target = resolve_latest_by_file_name(artifact_name)
-            if stable_target is not None:
-                return stable_target, storage_key_for_path(stable_target)
-            candidates = sorted(
-                ensure_artifact_dir().glob(f"*-{Path(artifact_name).name}"),
-                key=lambda item: item.stat().st_mtime,
-                reverse=True,
-            )
-            if candidates:
-                # 旧目录中的文件只能作为兼容读取，不会被重新声明为 artifact。
-                return candidates[0], str(candidates[0])
-        raise ToolExecutionError("invalid_argument", "请提供 storageKey 或 artifactId；旧的 path/name 仅用于兼容读取。")
+    @staticmethod
+    def _observation(file_name: str, storage_key: str, artifact_id: str | None, content_length: int,
+                     offset: int, returned: str, has_more: bool, next_offset: int) -> str:
+        lines = [
+            f"已读取 artifact：{file_name}",
+            f"artifactId: {artifact_id or 'unknown'}",
+            f"storageKey: {storage_key}",
+            f"内容总长度：{content_length} 字符；本次区间：{offset}-{next_offset}；返回：{len(returned)} 字符。",
+            "",
+            returned,
+        ]
+        if has_more:
+            lines.append(f"\n尚有后续内容；继续读取请使用 offset={next_offset}，并保持 limit 不超过 {MAX_READ_LIMIT}。")
+        else:
+            lines.append("\n已到达 artifact 末尾。")
+        return "\n".join(lines)
 
-    def _resolve_legacy_path(self, raw_path: str) -> Path | None:
-        try:
-            target = resolve_storage_key(raw_path)
-            return target if target.is_file() else None
-        except ValueError:
-            return None
-
-    def _optional(self, arguments: dict, key: str) -> str | None:
+    @staticmethod
+    def _optional(arguments: dict, key: str) -> str | None:
         value = arguments.get(key)
         return str(value).strip() if value is not None and str(value).strip() else None
 
-    def _artifact_id_from_name(self, file_name: str) -> str | None:
+    @staticmethod
+    def _artifact_id_from_name(file_name: str) -> str | None:
         separator = file_name.find("-")
         return file_name[:separator] if separator > 0 else None

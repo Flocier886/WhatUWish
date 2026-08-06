@@ -75,7 +75,7 @@ public class ExecutionLedgerReadAndReplayTest {
 
         Assert.assertTrue(bundle.getEntries().stream().anyMatch(ToolReplayEntry.class::isInstance));
         Assert.assertTrue(bundle.getEntries().stream().filter(ArtifactReplayEntry.class::isInstance)
-                .map(ArtifactReplayEntry.class::cast).anyMatch(item -> "artifact-replay".equals(item.artifactId())));
+                .map(ArtifactReplayEntry.class::cast).anyMatch(item -> "artifact-replay".equals(item.getArtifactId())));
         Assert.assertTrue(bundle.getEntries().stream().anyMatch(CompletedReplayEntry.class::isInstance));
     }
 

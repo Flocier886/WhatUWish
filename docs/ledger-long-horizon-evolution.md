@@ -207,6 +207,90 @@ ReplayProjector（按 toolName 或 resultType 分发）
 
 ---
 
+## 六、Rich Tool 内部执行追踪与 Python 内部 LLM 审计
+
+### 目标
+
+当调研、数据分析、代码执行等 Rich Tool 在 Python 运行时内部包含多次 LLM 调用、外部 Provider 调用、阶段决策、并发与重试时，建立可关联、可审计的内部执行事实。该能力服务于故障定位、成本分析、Prompt/模型版本回归与质量评估；它默认不面向普通用户前端展示。
+
+当前阶段只需记录用户可见的工具阶段、来源处理、artifact 与最终结果。不要为了提前完整而在 Python 侧新建第二套产品 Ledger。
+
+### 责任边界
+
+```text
+Python Rich Tool Runtime
+    - 内部 LLM、搜索、抓取、解析、重试和局部状态的执行者
+    - 产生内部 trace event，并在必要时使用本地 durable outbox 保证投递
+    - 不直接连接或写入 Java 的业务数据库
+
+Java Runtime / Ledger
+    - Run、Tool Invocation、Artifact 与正式内部审计事实的最终权威
+    - 校验内部事件归属、幂等入库、权限、保留期、查询和诊断投影
+    - 决定哪些事实进入用户级 Runtime Event / Replay
+
+Frontend
+    - 默认只消费用户可见的运行阶段、来源摘要、错误、结论和 artifact
+    - 内部模型调用仅在未来受权限控制的开发诊断/运营视图中按需展示
+```
+
+### 预期关联模型
+
+内部事实必须能关联到外层 Tool Invocation，而不是形成孤立的 Python 日志：
+
+```text
+Dialogue Run
+    -> Tool Invocation (例如 research_gather_tool)
+        -> Internal Span (research_plan / source_discovery / source_fetch / evidence_synthesis)
+            -> Internal LLM Invocation
+            -> Internal External Call
+            -> Internal Decision
+        -> Artifact (research_evidence_manifest)
+```
+
+建议所有内部记录至少携带：
+
+- `sessionId`、`runId`、`requestId`、`toolInvocationId`。
+- `traceId`、`spanId`、`parentSpanId`、`eventSequence` 与事件唯一 ID。
+- `stage`、状态、开始/结束时间、耗时、重试次数与错误摘要。
+- `visibility`：`user_visible`、`replay_visible`、`internal_diagnostic`、`sensitive_restricted`。
+
+内部 LLM 调用应记录模型/Provider、参数、Prompt Profile 与版本、Token/成本、耗时、重试、输入输出摘要和受控的完整载荷引用；内部外部调用应记录 Provider、规范 URL 或资源标识、状态、耗时、命中数和失败原因。
+
+“思考”不应以自由形式 Chain of Thought 作为账本目标。应记录可审计的结构化业务决策，例如查询计划、来源筛选、证据覆盖检查、报告提纲、置信度和简短理由摘要。
+
+### 推荐实现路径
+
+推荐采用“Python 产生 trace event，Java 统一入账”的异步/批量接入，而不是 Python 直写 Java Ledger：
+
+```text
+Python 内部执行
+    -> InternalTraceRecorder
+    -> 本地 durable outbox（仅为可靠投递，不是第二个业务账本）
+    -> Java Internal Trace Ingestion API / 未来消息通道
+    -> 归属校验 + traceEventId 幂等去重
+    -> Java Ledger 持久化与受权限控制的诊断查询
+```
+
+Python 侧应通过 `ResearchExecutionContext` 或等价上下文统一传递 `runId`、`toolInvocationId`、`traceId` 与当前 Span；业务代码不应到处手写数据库或 HTTP 审计逻辑。Java 入站处理必须能处理重复投递、乱序、Python 崩溃后的补发和外层 Tool 已失败/已结束等情况。
+
+原始 Prompt/Response 可能包含用户资料、系统策略或大文本，主表应优先保存摘要、哈希、脱敏版本和 `payloadStorageRef`，完整载荷放入受控存储并遵循加密、权限、保留期和删除策略。不得默认经 SSE、Replay 或普通前端接口下发。
+
+### 启动触发条件
+
+- Rich Tool 的内部模型成本、失败原因或质量差异已成为真实排障和运营问题。
+- 需要比较 Prompt/模型/搜索 Provider 版本对研究或数据分析交付质量的影响。
+- 现有外层 Tool Invocation、阶段事件和 artifact 无法定位内部重试、来源筛选或模型调用问题。
+- 已具备稳定的 Run / Tool Invocation / Artifact 关联和用户可见回放，不会因新增内部追踪破坏当前产品协议。
+
+### 非目标
+
+- 不在当前调研与报告交付助手首版实现 Python 内部完整 Ledger。
+- 不让 Python 直接写 Java MySQL 或复制 Java Ledger 表结构。
+- 不把内部 Prompt、原始响应、Token 或自由形式推理默认展示给用户。
+- 不因增加诊断追踪而改变当前 LLM observation、artifact 保存或前端 Runtime Event 的职责边界。
+
+---
+
 ## 明确不在本文启动的内容
 
 以下事项应按当前或下一版本计划完成，不应被误标为“很久以后再做”：

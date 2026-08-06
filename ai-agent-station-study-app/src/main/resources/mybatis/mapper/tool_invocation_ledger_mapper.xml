@@ -47,6 +47,21 @@
         )
     </insert>
 
+    <update id="update" parameterType="com.flocier.infrastructure.dao.po.ToolInvocationLedgerPO">
+        UPDATE tool_invocation_ledger
+        SET response_summary = #{responseSummary},
+            response_payload_json = #{responsePayloadJson},
+            latency_ms = #{latencyMs},
+            status = #{status},
+            error_code = #{errorCode},
+            error_message = #{errorMessage},
+            artifact_ref = #{artifactRef},
+            ext_json = #{extJson},
+            finished_at = #{finishedAt},
+            update_time = #{updateTime}
+        WHERE tool_invocation_id = #{toolInvocationId}
+    </update>
+
     <select id="queryByIdempotencyKey" resultMap="ToolInvocationLedgerMap">
         SELECT * FROM tool_invocation_ledger WHERE idempotency_key = #{idempotencyKey}
     </select>

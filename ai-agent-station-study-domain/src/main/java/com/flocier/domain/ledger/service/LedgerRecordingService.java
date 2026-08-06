@@ -52,6 +52,7 @@ public class LedgerRecordingService {
     private static final String ARTIFACT_TYPE_TOOL_RESULT = "tool_result";
     private static final String STORAGE_TYPE_INLINE_SUMMARY = "inline_summary";
     private static final int PAYLOAD_SCHEMA_VERSION = 1;
+    private static final int TOOL_PAYLOAD_SCHEMA_VERSION = 2;
     private static final Set<String> SENSITIVE_LEDGER_KEYS = Set.of(
             "authorization", "proxy-authorization", "cookie", "set-cookie",
             "password", "passwd", "secret", "api_key", "apikey",
@@ -313,6 +314,84 @@ public class LedgerRecordingService {
 
     }
 
+    /**
+     * 预创建长任务工具的调用事实。普通工具仍继续使用 recordToolCall 的一次性完成态写入。
+     */
+    public ToolInvocationLedgerEntity startToolInvocation(AgentContext context,
+                                                           ToolInvokeRequest request,
+                                                           String toolName,
+                                                           String toolType) {
+        String traceId = resolveTraceId(context, request == null ? null : request.getRequestId(), request == null ? null : request.getSessionId());
+        String sessionId = firstNonBlank(context == null ? null : context.getSessionId(), request == null ? null : request.getSessionId());
+        String requestId = firstNonBlank(context == null ? null : context.getRequestId(), request == null ? null : request.getRequestId());
+        String runId = resolveRunId(context == null ? null : stringValue(context.getAttribute("runId")), requestId, sessionId, traceId);
+        String toolCallId = request == null ? null : request.getToolCallId();
+        String llmInvocationId = firstNonBlank(
+                request == null || request.getMetadata() == null ? null : stringValue(request.getMetadata().get("llmInvocationId")),
+                context == null ? null : context.getCurrentLlmInvocationId());
+        Integer dispatchOrder = integerValue(request == null || request.getMetadata() == null ? null : request.getMetadata().get("dispatchOrder"));
+        ensureRunExists(runId, sessionId, requestId, traceId, stringAttr(copyAttributes(context), "agentId"), "tool");
+        String idempotencyKey = String.join(":", "tool", "start", defaultString(traceId), defaultString(toolCallId),
+                String.valueOf(request == null ? null : request.getStep()));
+        Optional<ToolInvocationLedgerEntity> existing = toolInvocationLedgerRepository.findByIdempotencyKey(idempotencyKey);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+        Instant now = Instant.now();
+        ToolInvocationLedgerEntity entity = ToolInvocationLedgerEntity.builder()
+                .toolInvocationId(UUID.randomUUID().toString())
+                .toolCallId(toolCallId)
+                .llmInvocationId(llmInvocationId)
+                .dispatchOrder(dispatchOrder)
+                .runId(runId)
+                .sessionId(sessionId)
+                .requestId(requestId)
+                .traceId(traceId)
+                .stepNo(context == null ? null : context.getCurrentStep())
+                .toolName(toolName)
+                .toolType(toolType)
+                .requestSummary(shortenJson(request == null ? null : request.getArguments()))
+                .requestPayloadJson(toPayloadJson(buildToolRequestPayload(request, runId, traceId, sessionId, requestId)))
+                .status("RUNNING")
+                .startedAt(now)
+                .idempotencyKey(idempotencyKey)
+                .createdAt(now)
+                .updatedAt(now)
+                .ext(buildRichToolExt(request, context))
+                .build();
+        toolInvocationLedgerRepository.save(entity);
+        return entity;
+    }
+
+    /** 将已创建的长任务调用更新为唯一终态，不新增第二条 Tool Invocation。 */
+    public ToolInvocationLedgerEntity finishToolInvocation(ToolInvocationLedgerEntity entity, ToolExecutionResult result) {
+        if (entity == null || StringUtils.isBlank(entity.getToolInvocationId())) {
+            throw new IllegalArgumentException("A persisted tool invocation is required before finishing a rich tool");
+        }
+        if (!"RUNNING".equalsIgnoreCase(entity.getStatus())) {
+            return entity;
+        }
+        Instant finishedAt = result == null ? Instant.now() : defaultInstant(result.getFinishedAt(), Instant.now());
+        entity.setResponseSummary(result == null ? null : shorten(result.getPreferredObservationText()));
+        entity.setResponsePayloadJson(toPayloadJson(buildToolResponsePayload(result)));
+        entity.setLatencyMs(result == null ? null : result.getDurationMs());
+        entity.setStatus(result == null ? "FAILED" : result.getStatus());
+        entity.setFinishedAt(finishedAt);
+        entity.setErrorCode(result == null ? "rich_tool_missing_result" : result.getErrorCode());
+        entity.setErrorMessage(result == null ? "Rich tool did not return a final result" : result.getErrorMessage());
+        entity.setArtifactRef(result == null || result.getArtifactRefs() == null || result.getArtifactRefs().isEmpty()
+                ? null : result.getArtifactRefs().get(0));
+        entity.setUpdatedAt(Instant.now());
+        toolInvocationLedgerRepository.update(entity);
+        return entity;
+    }
+
+    private Map<String, Object> buildRichToolExt(ToolInvokeRequest request, AgentContext context) {
+        Map<String, Object> ext = buildToolExt(request, null, context);
+        ext.put("lifecycle", "rich_tool");
+        return ext;
+    }
+
     /** 将 tool ask 视为一类特殊的 LLM 调用，统一写入账本。 */
     public LlmInvocationLedgerEntity recordToolAsk(ToolAskRequest request, ToolAskResponse response) {
         Map<String, Object> responseMetadata = response == null || response.getMetadata() == null
@@ -450,7 +529,7 @@ public class LedgerRecordingService {
                                                          String sessionId,
                                                          String requestId) {
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("schemaVersion", PAYLOAD_SCHEMA_VERSION);
+        payload.put("schemaVersion", TOOL_PAYLOAD_SCHEMA_VERSION);
         payload.put("toolName", request == null ? null : request.getToolName());
         payload.put("toolCallId", request == null ? null : request.getToolCallId());
         payload.put("arguments", request == null ? Map.of() : sanitizeForLedger(request.getArguments()));
@@ -466,7 +545,7 @@ public class LedgerRecordingService {
 
     private Map<String, Object> buildToolResponsePayload(ToolExecutionResult result) {
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("schemaVersion", PAYLOAD_SCHEMA_VERSION);
+        payload.put("schemaVersion", TOOL_PAYLOAD_SCHEMA_VERSION);
         payload.put("resultAvailable", result != null);
         payload.put("toolName", result == null ? null : result.getToolName());
         payload.put("toolCallId", result == null ? null : result.getToolCallId());
@@ -475,14 +554,8 @@ public class LedgerRecordingService {
         payload.put("status", result == null ? null : result.getStatus());
         payload.put("errorCode", result == null ? null : result.getErrorCode());
         payload.put("errorMessage", result == null ? null : result.getErrorMessage());
-        payload.put("arguments", result == null ? Map.of() : sanitizeForLedger(result.getArguments()));
-        payload.put("metadata", result == null ? Map.of() : sanitizeForLedger(result.getMetadata()));
-        payload.put("outputText", result == null ? null : result.getOutputText());
-        payload.put("outputData", result == null ? null : sanitizeForLedger(result.getOutputData()));
         payload.put("llmObservation", result == null ? null : result.getLlmObservation());
-        payload.put("structuredOutput", result == null ? null : sanitizeForLedger(result.getStructuredOutput()));
-        payload.put("ledgerFacts", result == null ? List.of() : sanitizeForLedger(result.getLedgerFacts()));
-        payload.put("rawPayload", result == null ? null : sanitizeForLedger(result.getRawPayload()));
+        payload.put("result", result == null ? null : sanitizeForLedger(canonicalToolResult(result)));
         payload.put("artifactRefs", result == null ? List.of() : sanitizeForLedger(result.getArtifactRefs()));
         payload.put("attributes", result == null ? Map.of() : sanitizeForLedger(result.getAttributes()));
         payload.put("startedAt", result == null || result.getStartedAt() == null ? null : result.getStartedAt().toString());
@@ -537,14 +610,6 @@ public class LedgerRecordingService {
     private Map<String, Object> buildToolExt(ToolInvokeRequest request, ToolExecutionResult result, AgentContext context) {
         Map<String, Object> ext = new LinkedHashMap<>();
         putIfPresent(ext, "agentId", context == null ? null : context.getAttribute("agentId"));
-        ext.put("arguments", request == null ? Map.of() : sanitizeForLedger(request.getArguments()));
-        ext.put("metadata", request == null ? Map.of() : sanitizeForLedger(request.getMetadata()));
-        ext.put("attributes", result == null ? Map.of() : sanitizeForLedger(result.getAttributes()));
-        putIfPresent(ext, "toolResult", result == null ? null : result.getOutputText());
-        putIfPresent(ext, "llmObservation", result == null ? null : result.getLlmObservation());
-        putIfPresent(ext, "structuredOutput", result == null ? null : sanitizeForLedger(result.getStructuredOutput()));
-        putIfPresent(ext, "ledgerFacts", result == null ? null : sanitizeForLedger(result.getLedgerFacts()));
-        putIfPresent(ext, "artifactRefs", result == null ? null : sanitizeForLedger(result.getArtifactRefs()));
         if (result != null && result.getAttributes() != null) {
             putIfPresent(ext, "skillName", result.getAttributes().get("skillName"));
             putIfPresent(ext, "skillExecutionId", result.getAttributes().get("skillExecutionId"));
@@ -552,6 +617,20 @@ public class LedgerRecordingService {
             putIfPresent(ext, "usedTools", result.getAttributes().get("usedTools"));
         }
         return ext;
+    }
+
+    private Object canonicalToolResult(ToolExecutionResult result) {
+        if (result.getStructuredOutput() != null
+                && (!(result.getStructuredOutput() instanceof Map<?, ?> map) || !map.isEmpty())) {
+            return result.getStructuredOutput();
+        }
+        if (result.getOutputText() != null && !result.getOutputText().isBlank()) {
+            return Map.of("text", result.getOutputText());
+        }
+        if (result.getLedgerFacts() != null && !result.getLedgerFacts().isEmpty()) {
+            return Map.of("ledgerFacts", result.getLedgerFacts());
+        }
+        return Map.of();
     }
 
     private Map<String, Object> buildLlmExt(Map<String, Object> attributes, String llmCallId) {

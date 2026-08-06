@@ -33,14 +33,14 @@ public class RuntimeReplayEventMapper {
             entries = List.of();
         } else {
             entries = timeline.getEntries().stream().filter(item -> item != null)
-                    .sorted(Comparator.comparingInt((ReplayTimelineEntry item) -> item.metadata().sequence())
-                            .thenComparing(item -> item.metadata().eventId()))
+                    .sorted(Comparator.comparingInt((ReplayTimelineEntry item) -> item.getMetadata().getSequence())
+                            .thenComparing(item -> item.getMetadata().getEventId()))
                     .toList();
         }
         boolean failed = isFailed(run) || entries.stream().anyMatch(FailedReplayEntry.class::isInstance);
         Map<String, List<String>> artifactIdsByTool = artifactIdsByTool(entries);
         List<String> artifactIds = entries.stream().filter(ArtifactReplayEntry.class::isInstance)
-                .map(ArtifactReplayEntry.class::cast).map(ArtifactReplayEntry::artifactId)
+                .map(ArtifactReplayEntry.class::cast).map(ArtifactReplayEntry::getArtifactId)
                 .filter(StringUtils::hasText).distinct().toList();
         List<RuntimeEvent> events = new ArrayList<>();
         boolean[] incomplete = {isMissingIdentity(run)};
@@ -83,9 +83,10 @@ public class RuntimeReplayEventMapper {
                                   Map<String, List<String>> artifactIdsByTool, List<String> artifactIds,
                                   boolean[] incomplete, long sequence) {
         if (entry instanceof LlmReplayEntry llm) {
-            return event(run, llm.metadata(), sequence, RuntimeEventType.LLM_RESPONSE,
-                    new LlmResponsePayload(value(llm.llmInvocationId(), "unknown-llm"), null, llm.model(), llm.scene(),
-                            requiredText(llm.text(), "历史记录未保存可展示的模型文本。", incomplete)));
+            return event(run, llm.getMetadata(), sequence, RuntimeEventType.LLM_RESPONSE,
+                    new LlmResponsePayload(value(llm.getLlmInvocationId(), "unknown-llm"), null, llm.getModel(), llm.getScene(),
+                            RuntimeEventToolPresentation.summary(requiredText(llm.getText(),
+                                    "历史记录未保存可展示的模型文本。", incomplete))));
         }
         if (entry instanceof ToolReplayEntry tool) {
             return toolEvent(run, tool, artifactIdsByTool, incomplete, sequence);
@@ -94,14 +95,15 @@ public class RuntimeReplayEventMapper {
             return artifactEvent(run, artifact, sequence);
         }
         if (entry instanceof CompletedReplayEntry completed) {
-            return event(run, completed.metadata(), sequence, RuntimeEventType.RUN_COMPLETED,
-                    new RunCompletedPayload("COMPLETED", requiredText(completed.summary(), MISSING_SUMMARY, incomplete),
-                            artifactIds, completed.artifactSelection()));
+            return event(run, completed.getMetadata(), sequence, RuntimeEventType.RUN_COMPLETED,
+                    new RunCompletedPayload("COMPLETED", RuntimeEventToolPresentation.summary(
+                            requiredText(completed.getSummary(), MISSING_SUMMARY, incomplete)),
+                            artifactIds, completed.getArtifactSelection()));
         }
         if (entry instanceof FailedReplayEntry failed) {
-            return event(run, failed.metadata(), sequence, RuntimeEventType.RUN_FAILED,
-                    new RunFailedPayload("FAILED", failed.errorCode(),
-                            requiredText(failed.errorMessage(), "运行失败，但未记录具体错误。", incomplete)));
+            return event(run, failed.getMetadata(), sequence, RuntimeEventType.RUN_FAILED,
+                    new RunFailedPayload("FAILED", failed.getErrorCode(),
+                            requiredText(failed.getErrorMessage(), "运行失败，但未记录具体错误。", incomplete)));
         }
         incomplete[0] = true;
         return null;
@@ -109,29 +111,33 @@ public class RuntimeReplayEventMapper {
 
     private RuntimeEvent toolEvent(RunLedgerEntity run, ToolReplayEntry tool,
                                    Map<String, List<String>> artifactIdsByTool, boolean[] incomplete, long sequence) {
-        String status = "SUCCESS".equalsIgnoreCase(tool.status()) || "SUCCEEDED".equalsIgnoreCase(tool.status())
+        String status = "SUCCESS".equalsIgnoreCase(tool.getStatus()) || "SUCCEEDED".equalsIgnoreCase(tool.getStatus())
                 ? "SUCCEEDED" : "FAILED";
-        String toolInvocationId = value(tool.toolInvocationId(), "unknown-tool-invocation");
-        return event(run, tool.metadata(), sequence, RuntimeEventType.TOOL_RESULT,
-                new ToolResultPayload(toolInvocationId, tool.toolCallId(), tool.llmInvocationId(), tool.stepNo(),
-                        requiredText(tool.toolName(), "unknown_tool", incomplete), status,
-                        value(tool.association(), "ORPHAN"), tool.argumentsSummary(),
-                        requiredText(tool.observation(), MISSING_OBSERVATION, incomplete),
-                        tool.errorCode(), tool.errorMessage(), artifactIdsByTool.getOrDefault(toolInvocationId, List.of())));
+        String toolInvocationId = value(tool.getToolInvocationId(), "unknown-tool-invocation");
+        return event(run, tool.getMetadata(), sequence, RuntimeEventType.TOOL_RESULT,
+                new ToolResultPayload(toolInvocationId, tool.getToolCallId(), tool.getLlmInvocationId(), tool.getStepNo(),
+                        requiredText(tool.getToolName(), "unknown_tool", incomplete), status,
+                        value(tool.getAssociation(), "ORPHAN"),
+                        RuntimeEventToolPresentation.arguments(tool.getToolName(), tool.getArgumentsSummary()),
+                        RuntimeEventToolPresentation.observation(tool.getToolName(),
+                                requiredText(tool.getObservation(), MISSING_OBSERVATION, incomplete)),
+                        tool.getErrorCode(), RuntimeEventToolPresentation.errorMessage(tool.getErrorMessage()),
+                        artifactIdsByTool.getOrDefault(toolInvocationId, List.of())));
     }
 
     private RuntimeEvent artifactEvent(RunLedgerEntity run, ArtifactReplayEntry artifact, long sequence) {
-        String artifactId = value(artifact.artifactId(), "unknown-artifact");
-        return event(run, artifact.metadata(), sequence, RuntimeEventType.ARTIFACT_CREATED,
-                new ArtifactCreatedPayload(artifactId, artifactId, value(artifact.name(), "未命名产物"),
-                        value(artifact.artifactType(), "artifact"), artifact.mimeType(), artifact.size(), artifact.summary(),
-                        visibility(artifact.visibility()), value(artifact.toolInvocationId(), artifact.sourceToolInvocationId())));
+        String artifactId = value(artifact.getArtifactId(), "unknown-artifact");
+        return event(run, artifact.getMetadata(), sequence, RuntimeEventType.ARTIFACT_CREATED,
+                new ArtifactCreatedPayload(artifactId, artifactId, value(artifact.getName(), "未命名产物"),
+                        value(artifact.getArtifactType(), "artifact"), artifact.getMimeType(), artifact.getSize(), artifact.getSummary(),
+                        visibility(artifact.getVisibility()), value(artifact.getToolInvocationId(), artifact.getSourceToolInvocationId())));
     }
 
     private RuntimeEvent completedFallback(RunLedgerEntity run, List<String> artifactIds, long sequence, boolean[] incomplete) {
         incomplete[0] = true;
         return fallbackEvent(run, "final:fallback", sequence, RuntimeEventType.RUN_COMPLETED,
-                new RunCompletedPayload("COMPLETED", value(run == null ? null : run.getSummary(), MISSING_SUMMARY), artifactIds, "fallback"));
+                new RunCompletedPayload("COMPLETED", RuntimeEventToolPresentation.summary(
+                        value(run == null ? null : run.getSummary(), MISSING_SUMMARY)), artifactIds, "fallback"));
     }
 
     private RuntimeEvent failedFallback(RunLedgerEntity run, long sequence, boolean[] incomplete) {
@@ -144,8 +150,8 @@ public class RuntimeReplayEventMapper {
     private RuntimeEvent event(RunLedgerEntity run, ReplayEntryMetadata metadata, long sequence,
                                RuntimeEventType type, RuntimeEventPayload payload) {
         return new RuntimeEvent(RuntimeEvent.SCHEMA_VERSION_V1,
-                "history:" + runId(run) + ":" + value(metadata.eventId(), type.name().toLowerCase(Locale.ROOT)), sequence,
-                type, occurredAt(metadata.occurredAt(), run), sessionId(run), runId(run), requestId(run), agentId(run), payload);
+                "history:" + runId(run) + ":" + value(metadata.getEventId(), type.name().toLowerCase(Locale.ROOT)), sequence,
+                type, occurredAt(metadata.getOccurredAt(), run), sessionId(run), runId(run), requestId(run), agentId(run), payload);
     }
 
     private RuntimeEvent fallbackEvent(RunLedgerEntity run, String suffix, long sequence,
@@ -157,11 +163,11 @@ public class RuntimeReplayEventMapper {
     private Map<String, List<String>> artifactIdsByTool(List<ReplayTimelineEntry> entries) {
         Map<String, List<String>> result = new LinkedHashMap<>();
         for (ReplayTimelineEntry entry : entries) {
-            if (!(entry instanceof ArtifactReplayEntry artifact) || !StringUtils.hasText(artifact.toolInvocationId())
-                    || !StringUtils.hasText(artifact.artifactId())) {
+            if (!(entry instanceof ArtifactReplayEntry artifact) || !StringUtils.hasText(artifact.getToolInvocationId())
+                    || !StringUtils.hasText(artifact.getArtifactId())) {
                 continue;
             }
-            result.computeIfAbsent(artifact.toolInvocationId(), ignored -> new ArrayList<>()).add(artifact.artifactId());
+            result.computeIfAbsent(artifact.getToolInvocationId(), ignored -> new ArrayList<>()).add(artifact.getArtifactId());
         }
         return result;
     }

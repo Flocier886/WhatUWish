@@ -30,4 +30,26 @@ describe('runtimeReducer', () => {
     expect(artifact).not.toHaveProperty('storageRef');
     expect(artifact).not.toHaveProperty('storageKey');
   });
+
+  it('按持久化 runtimeEventId 对同一 Rich Progress 去重', () => {
+    let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
+    const progress = makeEvent(1, 'TOOL_PROGRESS', {
+      runtimeEventId: 'runtime-fact-1',
+      toolInvocationId: 'tool-1',
+      toolName: 'deep_search_tool',
+      stage: 'search_completed',
+      status: 'completed',
+      message: '已获得候选来源',
+      presentationKind: 'deep_search.search_results.v1',
+      presentationSchemaVersion: '1',
+      presentationData: { sources: [] },
+    });
+    progress.eventId = 'runtime-fact-1';
+
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: progress });
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: { ...progress, sequence: 2 } });
+
+    expect(state.eventsByRunId[run.runId]).toHaveLength(1);
+    expect(state.eventsByRunId[run.runId][0].eventId).toBe('runtime-fact-1');
+  });
 });

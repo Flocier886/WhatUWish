@@ -4,3 +4,4 @@ httpx==0.28.1
 pydantic==2.11.7
 beautifulsoup4==4.13.4
 lxml==6.0.0
+PyYAML==6.0.2

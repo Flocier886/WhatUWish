@@ -2,6 +2,34 @@
 
 本文档用于下一版 Codex 窗口快速理解本轮版本优化目标、设计约定和用户重点要求。
 
+## 工具结果内容边界更新（2026-08-04）
+
+`normalize-tool-result-content-boundaries` 已完成。它是对既有 ledger / artifact 基础的收口，不新增
+Rich Tool 的 Progress、Replay 或前端协议。
+
+- 新写入的 `tool_invocation_ledger` 请求与响应均使用 `schemaVersion=2`。响应只保留状态、错误、耗时、
+  `llmObservation`、唯一的受控 `result`、`artifactRefs` 和 allowlisted `attributes`；不再并列写入
+  `outputText`、`outputData`、`structuredOutput`、`rawPayload` 或 `ledgerFacts`。
+- `ext_json` **保留**，因为 Runtime Event 仍需要 `agentId`，skill 仍需要其独立追踪字段。新写入仅允许
+  `agentId`、`skillName`、`skillExecutionId`、`skillResultSummary`、`usedTools`，以及 Rich Tool 预创建调用
+  的 `lifecycle=rich_tool`；其中不再镜像 arguments、结果、observation 或 artifact 引用。历史 v1 行保持
+  只读兼容，不迁移、不双写。
+- `outputText` 仅是当前运行时的遗留文本回退，ReAct 优先消费 `llmObservation`，v2 payload 不持久化
+  `outputText`。同一步的多个工具调用分别生成带 `toolCallId` 的 TOOL message，聚合 observation 也保留
+  `[toolCallId] toolName:` 前缀，不会互相覆盖。
+- `web_fetch` 将经安全校验、提取和长度控制后的网页正文保存为真实 artifact。模型只得到标题、URL、长度、
+  截断事实、artifact 标识和下一步 `artifact_read` 提示。artifact 保存失败即明确失败，不能把未登记的正文
+  冒充已交付产物。
+- `artifact_read` 只接受 `artifactId` 或 `storageKey`，按受限 `offset` / `limit` 返回当前预览；结构结果只有
+  定位元数据、`hasMore` 和 `nextOffset`，正文不进入 canonical result。一次读取仍可能给当前 TOOL message
+  注入受限预览，但没有实现跨所有工具调用的全局 context compaction。
+- DeepSearch 仅收紧终态 summary / observation 与通用 v2 投影；完整报告、evidence 正文和 Python SSE 阶段
+  事件不会进入 Tool Invocation。本次不启动 DeepSearch Stage 3。
+
+已通过受控验收：`DefaultToolRunner -> tool_invocation_ledger -> artifact_ledger` 路径模拟了 `web_fetch` 和
+`artifact_read`。验证网页正文与 artifact 正文预览不会进入 v2 payload 的 `result`，同时模型仍取得 artifact
+引用与下一步读取动作。
+
 ## 下一版本目标
 
 下一版本要对 Agent Runtime 的 `ledger`、`memory`、`artifact` 体系做正式化升级。目标不是继续做 demo 级调用记录保存，而是参考隔壁 `D:\JavaStudy\ai-agent-master` 的完整设计，把 agent 运行过程中的 LLM 调用、tool 调用、step 流程、observation、artifact 产物、memory 记忆和上下文构建机制梳理成正式运行时基础设施。

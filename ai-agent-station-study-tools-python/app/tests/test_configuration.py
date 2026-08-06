@@ -1,0 +1,76 @@
+from pathlib import Path
+
+from app.research.settings import ResearchRuntimeSettings
+from app.runtime.configuration import load_application_configuration
+from app.tools.search_provider import SearchProviderSettings
+
+
+def _write(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+
+
+def test_application_local_yaml_overrides_defaults_without_exposing_secrets(tmp_path: Path) -> None:
+    _write(tmp_path / "config" / "application.yaml", """
+web-search:
+  provider: tavily
+  api-base: https://api.tavily.com/search
+  timeout-seconds: 20
+research-runtime:
+  provider: openai-compatible
+  max-iterations: 3
+  max-searches: 4
+  max-results-per-search: 10
+  max-fetches: 6
+""")
+    _write(tmp_path / "config" / "application.local.yaml", """
+web-search:
+  api-key: tavily-secret
+research-runtime:
+  model: local-model
+  api-base: https://llm.example/v1
+  api-key: llm-secret
+""")
+
+    configuration = load_application_configuration(root=tmp_path, environ={})
+    search = SearchProviderSettings.from_configuration(configuration)
+    research = ResearchRuntimeSettings.from_configuration(configuration)
+
+    assert search.api_key == "tavily-secret"
+    assert research.model == "local-model"
+    assert research.max_searches == 4
+    assert "llm-secret" not in str(research.safe_metadata())
+
+
+def test_environment_has_highest_precedence_over_local_yaml(tmp_path: Path) -> None:
+    _write(tmp_path / "config" / "application.yaml", "web-search:\n  provider: tavily\n")
+    _write(tmp_path / "config" / "application.local.yaml", "web-search:\n  api-key: local-key\n")
+
+    configuration = load_application_configuration(
+        root=tmp_path,
+        environ={"WEB_SEARCH_API_KEY": "runtime-key", "WEB_SEARCH_API_BASE": "https://search.example/api"},
+    )
+
+    assert SearchProviderSettings.from_configuration(configuration).api_key == "runtime-key"
+
+
+def test_comment_only_local_section_keeps_the_default_section(tmp_path: Path) -> None:
+    _write(tmp_path / "config" / "application.yaml", "web-search:\n  api-base: https://api.tavily.com/search\n")
+    _write(tmp_path / "config" / "application.local.yaml", "web-search:\n  # api-key: fill-me\n")
+
+    configuration = load_application_configuration(root=tmp_path, environ={})
+
+    assert configuration["web-search"]["api-base"] == "https://api.tavily.com/search"
+
+
+def test_legacy_openai_environment_variables_only_fill_missing_yaml_values(tmp_path: Path) -> None:
+    _write(tmp_path / "config" / "application.yaml", "research-runtime:\n  model: yaml-model\n")
+
+    configuration = load_application_configuration(
+        root=tmp_path,
+        environ={"OPENAI_MODEL": "ignored-model", "OPENAI_BASE_URL": "https://llm.example/v1", "OPENAI_API_KEY": "legacy-key"},
+    )
+
+    settings = ResearchRuntimeSettings.from_configuration(configuration)
+    assert settings.model == "yaml-model"
+    assert settings.base_url == "https://llm.example/v1"

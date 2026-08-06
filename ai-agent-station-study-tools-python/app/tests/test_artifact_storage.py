@@ -4,6 +4,7 @@ import time
 import pytest
 
 from app.runtime.artifact_storage import (
+    ArtifactStorageScope,
     cleanup_expired_artifacts,
     persist_text,
     resolve_artifact_id,
@@ -63,3 +64,11 @@ def test_storage_should_support_long_runtime_identifiers_on_windows_paths(tmp_pa
     assert target.read_text(encoding="utf-8") == "long path artifact"
     assert len(str(target)) <= 240
     assert stored.file_name.endswith(".txt")
+
+
+def test_storage_scope_allows_rich_tool_to_persist_without_tool_context(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_AGENT_ARTIFACT_STORAGE_DIR", str(tmp_path / "storage"))
+    stored = persist_text("research facts", "evidence.md", ArtifactStorageScope(execution_id="research-1", caller_scope="rich-api"))
+
+    assert stored.storage_key.startswith("rich-api/research-1/")
+    assert resolve_storage_key(stored.storage_key).read_text(encoding="utf-8") == "research facts"

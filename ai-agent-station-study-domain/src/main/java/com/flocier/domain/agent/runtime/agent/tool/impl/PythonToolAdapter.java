@@ -1,6 +1,5 @@
 package com.flocier.domain.agent.runtime.agent.tool.impl;
 
-import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
@@ -65,38 +64,19 @@ public class PythonToolAdapter implements BaseTool {
                 request,
                 context
         );
-        Map<String, Object> rawPayload = buildRawPayload(response);
         return ToolResultPayload.builder()
                 .success(response.isSuccess())
                 .status(resolveStatus(response))
-                .toolResult(resolveToolResult(response, rawPayload))
+                .toolResult(resolveToolResult(response))
                 .llmObservation(resolveObservation(response))
                 .structuredOutput(response.getStructured() == null ? new LinkedHashMap<>() : new LinkedHashMap<>(response.getStructured()))
                 .ledgerFacts(copyLedgerFacts(response.getLedgerFacts()))
                 .artifactRefs(resolveArtifactRefs(response.getArtifacts()))
+                .artifactDescriptors(copyArtifactDescriptors(response.getArtifacts()))
                 .errorCode(response.getErrorCode())
                 .errorMessage(response.getErrorMessage())
                 .metadata(response.getMetadata() == null ? new LinkedHashMap<>() : new LinkedHashMap<>(response.getMetadata()))
-                .rawPayload(rawPayload)
                 .build();
-    }
-
-    private Map<String, Object> buildRawPayload(PythonToolResponseEntity response) {
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("type", "python");
-        result.put("service", pythonService);
-        result.put("endpoint", pythonEndpoint);
-        result.put("success", response.isSuccess());
-        result.put("status", response.getStatus());
-        result.put("output", response.getOutput());
-        result.put("llmObservation", response.getLlmObservation());
-        result.put("structured", response.getStructured());
-        result.put("ledgerFacts", response.getLedgerFacts());
-        result.put("artifacts", response.getArtifacts());
-        result.put("errorCode", response.getErrorCode());
-        result.put("errorMessage", response.getErrorMessage());
-        result.put("metadata", response.getMetadata());
-        return result;
     }
 
     private String resolveStatus(PythonToolResponseEntity response) {
@@ -109,20 +89,14 @@ public class PythonToolAdapter implements BaseTool {
         return response.isSuccess() ? "success" : "failed";
     }
 
-    private String resolveToolResult(PythonToolResponseEntity response, Map<String, Object> rawPayload) {
+    private String resolveToolResult(PythonToolResponseEntity response) {
         if (response == null) {
             return "";
         }
         if (StringUtils.hasText(response.getOutput())) {
             return response.getOutput();
         }
-        if (response.getStructured() != null && !response.getStructured().isEmpty()) {
-            return JSON.toJSONString(response.getStructured());
-        }
-        if (response.getArtifacts() != null && !response.getArtifacts().isEmpty()) {
-            return JSON.toJSONString(response.getArtifacts());
-        }
-        return JSON.toJSONString(rawPayload);
+        return firstNonBlank(response.getLlmObservation(), response.getErrorMessage());
     }
 
     private String resolveObservation(PythonToolResponseEntity response) {
@@ -136,13 +110,7 @@ public class PythonToolAdapter implements BaseTool {
             if (StringUtils.hasText(response.getOutput())) {
                 return response.getOutput();
             }
-            if (response.getStructured() != null && !response.getStructured().isEmpty()) {
-                return JSON.toJSONString(response.getStructured());
-            }
-            if (response.getArtifacts() != null && !response.getArtifacts().isEmpty()) {
-                return JSON.toJSONString(response.getArtifacts());
-            }
-            return "";
+            return "Python 工具已完成，但未提供可供下一步决策的 observation。";
         }
         return StringUtils.hasText(response.getErrorMessage()) ? response.getErrorMessage() : "Python tool execution failed";
     }
@@ -178,6 +146,19 @@ public class PythonToolAdapter implements BaseTool {
                 .toList();
     }
 
+    private List<Map<String, Object>> copyArtifactDescriptors(List<Map<String, Object>> artifacts) {
+        if (artifacts == null || artifacts.isEmpty()) {
+            return List.of();
+        }
+        List<Map<String, Object>> copied = new java.util.ArrayList<>();
+        for (Map<String, Object> artifact : artifacts) {
+            if (artifact != null && !artifact.isEmpty()) {
+                copied.add(new LinkedHashMap<>(artifact));
+            }
+        }
+        return copied;
+    }
+
     private String firstNonBlank(String... values) {
         if (values == null) {
             return null;
@@ -191,16 +172,6 @@ public class PythonToolAdapter implements BaseTool {
     }
 
     private ToolResultPayload failed(String errorCode, String errorMessage, String llmObservation) {
-        Map<String, Object> rawPayload = new LinkedHashMap<>();
-        rawPayload.put("type", "python");
-        rawPayload.put("success", false);
-        rawPayload.put("status", "failed");
-        rawPayload.put("errorCode", errorCode);
-        rawPayload.put("errorMessage", errorMessage);
-        rawPayload.put("structured", Map.of());
-        rawPayload.put("ledgerFacts", List.of());
-        rawPayload.put("artifacts", List.of());
-        rawPayload.put("metadata", Map.of());
         return ToolResultPayload.builder()
                 .success(false)
                 .status("failed")
@@ -212,7 +183,6 @@ public class PythonToolAdapter implements BaseTool {
                 .ledgerFacts(List.of())
                 .artifactRefs(List.of())
                 .metadata(new LinkedHashMap<>())
-                .rawPayload(rawPayload)
                 .build();
     }
 }

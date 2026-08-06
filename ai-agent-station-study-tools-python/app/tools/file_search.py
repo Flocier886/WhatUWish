@@ -32,7 +32,15 @@ class FileSearchTool(BasePythonTool):
                     ledger_facts=[{"factType": "file_search_failed", "failureType": "not_found"}],
                 )
 
-            matches = self._search_with_rg(query, target, limit, glob) if shutil.which("rg") else self._search_with_python(query, target, limit)
+            engine = "python"
+            if shutil.which("rg"):
+                try:
+                    matches = self._search_with_rg(query, target, limit, glob)
+                    engine = "rg"
+                except OSError:
+                    matches = self._search_with_python(query, target, limit)
+            else:
+                matches = self._search_with_python(query, target, limit)
             output_lines = [
                 f"- {item['relativePath']}:{item['line']} {clip_text(item['snippet'], 120)}"
                 for item in matches
@@ -56,7 +64,7 @@ class FileSearchTool(BasePythonTool):
                     ],
                     metadata={
                         "matchCount": len(matches),
-                        "engine": "rg" if shutil.which("rg") else "python",
+                        "engine": engine,
                     },
                 )
             return self.success(
@@ -77,7 +85,7 @@ class FileSearchTool(BasePythonTool):
                 ],
                 metadata={
                     "matchCount": 0,
-                    "engine": "rg" if shutil.which("rg") else "python",
+                    "engine": engine,
                 },
                 status="partial_success",
             )

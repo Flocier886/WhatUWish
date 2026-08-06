@@ -14,10 +14,10 @@ class RuntimeAgentCatalogTest {
     void shouldPublishTheDatabaseIndependentReactRuntime() {
         RuntimeAgentDescriptor agent = catalog.listAvailableAgents().get(0);
 
-        assertEquals(RuntimeAgentCatalog.REACT_RUNTIME_AGENT_ID, agent.agentId());
-        assertEquals("REACT", agent.runtimeKind());
-        assertTrue(agent.available());
-        assertEquals(agent, catalog.requireAvailableAgent(agent.agentId()));
+        assertEquals(RuntimeAgentCatalog.REACT_RUNTIME_AGENT_ID, agent.getAgentId());
+        assertEquals("REACT", agent.getRuntimeKind());
+        assertTrue(agent.isAvailable());
+        assertEquals(agent, catalog.requireAvailableAgent(agent.getAgentId()));
     }
 
     @Test

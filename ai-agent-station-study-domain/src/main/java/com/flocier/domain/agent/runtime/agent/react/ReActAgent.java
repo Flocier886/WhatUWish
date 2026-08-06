@@ -150,7 +150,8 @@ public class ReActAgent extends AbstractThinkActAgent {
             if (!observation.isEmpty()) {
                 observation.append("\n");
             }
-            observation.append(executionResult.getToolName()).append(": ")
+            observation.append("[").append(executionResult.getToolCallId()).append("] ")
+                    .append(executionResult.getToolName()).append(": ")
                     .append(resolveToolObservation(executionResult));
             trace(context).add("step " + context.getCurrentStep() + " act: " + executionResult.getToolName());
             log.info("react act result, requestId={}, step={}, toolName={}, success={}, output={}",

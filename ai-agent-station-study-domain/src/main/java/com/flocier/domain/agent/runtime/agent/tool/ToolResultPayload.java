@@ -73,10 +73,9 @@ public class ToolResultPayload {
     @Builder.Default
     private Map<String, Object> metadata = new LinkedHashMap<>();
 
-    /**
-     * 原始返回体，保留给日志、调试和兼容链路。
-     */
-    private Object rawPayload;
+    /** 工具明确声明的 artifact 描述符，仅供运行时登记。 */
+    @Builder.Default
+    private List<Map<String, Object>> artifactDescriptors = new ArrayList<>();
 
     public static ToolResultPayload success(String toolResult,
                                             String llmObservation,

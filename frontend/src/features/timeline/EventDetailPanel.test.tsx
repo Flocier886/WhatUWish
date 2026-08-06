@@ -10,4 +10,5 @@ describe('EventDetailPanel', () => {
     expect(screen.getByText('Observation')).toBeInTheDocument();
     expect(screen.getByText(/48 条反馈/)).toBeInTheDocument();
   });
+
 });

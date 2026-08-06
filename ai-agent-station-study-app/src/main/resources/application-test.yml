@@ -62,6 +62,28 @@ reactor:
   tool:
     tools: >-
       {
+        "web_search": {
+          "name": "web_search",
+          "type": "python",
+          "description": "通过已配置的真实搜索 Provider 返回公开网页候选来源。",
+          "enabled": true,
+          "pythonService": "http://localhost:18081",
+          "pythonEndpoint": "/api/v1/tools/execute",
+          "params": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string"
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10
+              }
+            },
+            "required": ["query"]
+          }
+        },
         "web_fetch": {
           "name": "web_fetch",
           "type": "python",
@@ -80,6 +102,25 @@ reactor:
               }
             },
             "required": ["url"]
+          }
+        },
+        "deep_search_tool": {
+          "name": "deep_search_tool",
+          "type": "rich_python",
+          "description": "针对需要多来源公开资料支持、需要核验证据和引用的研究任务执行独立 DeepSearch；不用于简单单事实查询、网页抓取或 HTML/PPT 制作。只提供研究目标、可验证问题、quick/standard/deep 模式、语言和来源偏好；Python 自主规划、合并超预算问题、检索、抓取和核验。返回 terminal_completed 时，直接消费 artifact、结论、researchOutcome 和限制并推进回答或报告，不要重调相同研究范围。",
+          "enabled": true,
+          "pythonService": "http://localhost:18081",
+          "pythonEndpoint": "/api/v1/rich-tools/deep-search/stream",
+          "params": {
+            "type": "object",
+            "properties": {
+              "topic": {"type": "string", "minLength": 1, "maxLength": 600, "description": "本次调研的明确主题。只描述要解决的研究对象，不要混入已有工具结果、执行命令或报告排版要求。"},
+              "questions": {"type": "array", "items": {"type": "string"}, "maxItems": 8, "description": "可选的可验证研究维度。每项应是不同的事实、比较或判断问题；省略时由 Python 从 topic 建立保守研究问题。"},
+              "researchDepth": {"type": "string", "enum": ["quick", "standard", "deep"], "description": "研究模式：quick 为 1 轮、最多 3 条查询、3 次抓取；standard 为 2 轮、6 条查询、5 次抓取；deep 为 3 轮、10 条查询、8 次抓取。模式内部参数不由调用方控制。"},
+              "language": {"type": "string", "maxLength": 32, "description": "最终研究摘要与证据包的期望输出语言，例如 zh-CN 或 en。"},
+              "preferredDomains": {"type": "array", "items": {"type": "string"}, "maxItems": 8, "description": "可选的优先来源域名提示，用于提升选源相关性；不是唯一允许来源，也不替代证据核验。"}
+            },
+            "required": ["topic"]
           }
         },
         "directory_list": {
@@ -275,7 +316,9 @@ reactor:
     defaults: >-
       {
         "enabledTools": [
+          "web_search",
           "web_fetch",
+          "deep_search_tool",
           "directory_list",
           "file_search",
           "file_read",

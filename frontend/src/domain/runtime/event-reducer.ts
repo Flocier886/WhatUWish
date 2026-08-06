@@ -1,4 +1,4 @@
-import type { ArtifactCreatedPayload, ArtifactReference, RunSummary, RuntimeConsoleState, RuntimeEvent, RuntimeIssue } from './types';
+import type { ArtifactCreatedPayload, ArtifactReference, RunSummary, RuntimeConsoleState, RuntimeEvent, RuntimeIssue, ToolProgressPayload } from './types';
 import { isTerminalStatus } from './types';
 
 export type RuntimeAction =
@@ -87,6 +87,12 @@ function ingestEvent(state: RuntimeConsoleState, event: RuntimeEvent): RuntimeCo
   const run = state.runsById[event.runId];
   if (!run) return reportEventIssue(state, event, '收到的事件未关联到当前已知 Run。');
   if (isTerminalStatus(run.status) && event.eventType !== 'RUN_COMPLETED' && event.eventType !== 'RUN_FAILED') return state;
+  if (event.eventType === 'TOOL_PROGRESS') {
+    const payload = event.payload as Partial<ToolProgressPayload>;
+    if (!payload.runtimeEventId || payload.runtimeEventId !== event.eventId || !payload.toolInvocationId) {
+      return reportEventIssue(state, event, '工具过程事件缺少稳定事实身份或调用归属。');
+    }
+  }
 
   const existing = state.eventsByRunId[event.runId] ?? [];
   if (existing.some((item) => item.eventId === event.eventId)) return state;
@@ -140,7 +146,7 @@ export function runtimeReducer(state: RuntimeConsoleState, action: RuntimeAction
     case 'REPLAY_LOADED': {
       const replayingRun = { ...action.run, status: 'RUNNING' as const, finishedAt: undefined, summary: undefined, error: undefined, isHistorical: true };
       let next = addRun({ ...state, eventsByRunId: { ...state.eventsByRunId, [action.run.runId]: [] } }, replayingRun);
-      action.events.sort((left, right) => left.sequence - right.sequence).forEach((event) => { next = ingestEvent(next, event); });
+      [...action.events].sort((left, right) => left.sequence - right.sequence).forEach((event) => { next = ingestEvent(next, event); });
       return next;
     }
     default: return state;

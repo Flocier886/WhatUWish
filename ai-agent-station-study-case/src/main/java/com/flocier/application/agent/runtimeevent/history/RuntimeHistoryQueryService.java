@@ -7,6 +7,9 @@ import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionSumm
 import com.flocier.domain.agent.runtime.event.RuntimeEvent;
 import com.flocier.domain.agent.runtime.event.RuntimeReplayEventMapper;
 import com.flocier.domain.agent.runtime.event.RuntimeReplayProjection;
+import com.flocier.domain.agent.runtime.event.RuntimeReplayAssembler;
+import com.flocier.domain.agent.runtime.event.RuntimeEventToolPresentation;
+import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.DeepSearchRuntimeReplayProjector;
 import com.flocier.domain.ledger.model.entity.LedgerRunQueryEntity;
 import com.flocier.domain.ledger.model.entity.LedgerSessionQueryEntity;
 import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
@@ -35,6 +38,8 @@ public class RuntimeHistoryQueryService {
     private final LedgerQueryService ledgerQueryService;
     private final ExecutionReplayService executionReplayService;
     private final RuntimeReplayEventMapper replayEventMapper;
+    private final DeepSearchRuntimeReplayProjector deepSearchRuntimeReplayProjector;
+    private final RuntimeReplayAssembler runtimeReplayAssembler;
 
     public List<RuntimeSessionSummaryDTO> listSessions(Integer limit) {
         return ledgerQueryService.queryRecentSessions(LedgerSessionQueryEntity.builder().limit(normalizeLimit(limit)).build())
@@ -62,18 +67,23 @@ public class RuntimeHistoryQueryService {
     }
 
     private RuntimeRunReplayDTO toRun(RunLedgerEntity run, RunReplayTimeline replay) {
-        RuntimeReplayProjection projection = replayEventMapper.project(run, replay);
+        RuntimeReplayProjection projection = runtimeReplayAssembler.assemble(
+                run,
+                replayEventMapper.project(run, replay),
+                deepSearchRuntimeReplayProjector.project(run)
+        );
         String task = queryText(run);
-        boolean dataIncomplete = projection.dataIncomplete() || !StringUtils.hasText(task);
+        boolean dataIncomplete = projection.isDataIncomplete() || !StringUtils.hasText(task);
         return new RuntimeRunReplayDTO(run.getRunId(), run.getSessionId(), run.getRequestId(), run.getAgentId(),
-                task, normalizeRunStatus(run.getStatus()), run.getStartedAt(), run.getFinishedAt(), run.getSummary(),
-                run.getErrorCode(), run.getErrorMessage(), true, dataIncomplete,
-                projection.events().stream().map(this::toEvent).toList());
+                task, normalizeRunStatus(run.getStatus()), run.getStartedAt(), run.getFinishedAt(),
+                RuntimeEventToolPresentation.summary(run.getSummary()), run.getErrorCode(),
+                RuntimeEventToolPresentation.errorMessage(run.getErrorMessage()), true, dataIncomplete,
+                projection.getEvents().stream().map(this::toEvent).toList());
     }
 
     private RuntimeHistoryEventDTO toEvent(RuntimeEvent event) {
-        return new RuntimeHistoryEventDTO(event.schemaVersion(), event.eventId(), event.sequence(), event.eventType().name(),
-                event.occurredAt(), event.sessionId(), event.runId(), event.requestId(), event.agentId(), event.payload());
+        return new RuntimeHistoryEventDTO(event.getSchemaVersion(), event.getEventId(), event.getSequence(), event.getEventType().name(),
+                event.getOccurredAt(), event.getSessionId(), event.getRunId(), event.getRequestId(), event.getAgentId(), event.getPayload());
     }
 
     private RuntimeSessionSummaryDTO toSession(SessionLedgerEntity session) {

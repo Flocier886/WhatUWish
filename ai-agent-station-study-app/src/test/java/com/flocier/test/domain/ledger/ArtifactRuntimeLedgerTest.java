@@ -40,21 +40,11 @@ public class ArtifactRuntimeLedgerTest {
                 .toolName("artifact_save")
                 .toolCallId("call-artifact-save")
                 .sourceType("python")
-                .rawPayload(Map.of("artifacts", List.of(Map.of(
-                        "name", "report.md",
-                        "artifactType", "markdown",
-                        "storageType", "file_ref",
-                        "storageRef", "D:/tmp/report.md",
-                        "fileName", "report.md",
-                        "sourceType", "artifact_save",
-                        "fileSize", 128
-                ))))
-                .structuredOutput(Map.of("generatedArtifacts", List.of(Map.of(
-                        "name", "output/summary.md",
-                        "storageRef", "D:/tmp/summary.md",
-                        "fileName", "summary.md",
-                        "sourceType", "skill_generated_artifact",
-                        "fileSize", 256
+                .artifactDescriptors(List.of(completeDescriptor(
+                        "artifact-report", "report.md", "artifact_save", "D:/tmp/report.md", 128
+                )))
+                .structuredOutput(Map.of("generatedArtifacts", List.of(completeDescriptor(
+                        "artifact-summary", "summary.md", "skill_generated_artifact", "D:/tmp/summary.md", 256
                 ))))
                 .build();
 
@@ -92,7 +82,7 @@ public class ArtifactRuntimeLedgerTest {
                         "path", "D:/tmp/report.md",
                         "content", "读取到的产物正文"
                 ))
-                .rawPayload(Map.of("artifacts", List.of()))
+                .artifactDescriptors(List.of())
                 .build();
 
         Assert.assertTrue(collector.collect(request("file_read", "call-plain"), plainResult, context()).isEmpty());
@@ -119,15 +109,9 @@ public class ArtifactRuntimeLedgerTest {
                 .toolName("artifact_save")
                 .toolCallId("call-record")
                 .sourceType("python")
-                .rawPayload(Map.of("artifacts", List.of(Map.of(
-                        "name", "ledger-report.md",
-                        "artifactType", "markdown",
-                        "storageRef", "D:/tmp/ledger-report.md",
-                        "fileName", "ledger-report.md",
-                        "sourceType", "artifact_save",
-                        "sourceName", "artifact_save",
-                        "fileSize", 64
-                ))))
+                .artifactDescriptors(List.of(completeDescriptor(
+                        "artifact-ledger-report", "ledger-report.md", "artifact_save", "D:/tmp/ledger-report.md", 64
+                )))
                 .build();
 
         fixture.register(request("artifact_save", "call-record"), result);
@@ -144,6 +128,39 @@ public class ArtifactRuntimeLedgerTest {
         Assert.assertEquals("ledger-report.md", artifact.getFileName());
         Assert.assertEquals("D:/tmp/ledger-report.md", artifact.getStorageRef());
         Assert.assertEquals(Long.valueOf(64L), artifact.getFileSize());
+    }
+
+    @Test
+    public void shouldKeepExplicitArtifactWhenToolFinishesWithFailure() {
+        Fixture fixture = new Fixture();
+        ToolInvokeRequest request = request("file_write", "call-failed-after-save");
+        ToolExecutionResult result = ToolExecutionResult.builder()
+                .toolName("file_write")
+                .toolCallId("call-failed-after-save")
+                .sourceType("python")
+                .success(false)
+                .status("failed")
+                .errorCode("post_save_follow_up_failed")
+                .artifactDescriptors(List.of(completeDescriptor(
+                        "artifact-survives-failure",
+                        "saved-before-failure.md",
+                        "file_write",
+                        "artifacts/saved-before-failure.md",
+                        64
+                )))
+                .build();
+        ToolInvocationLedgerEntity invocation = fixture.recordingService.recordToolCall(
+                fixture.context,
+                request,
+                result
+        );
+
+        fixture.register(request, result);
+        fixture.artifactRecorder.recordToolArtifacts(fixture.context, request, result, invocation);
+
+        Assert.assertEquals(1, fixture.artifactRepository
+                .findByRunIdAndToolCallId("run-runtime", "call-failed-after-save")
+                .size());
     }
 
     @Test
@@ -215,9 +232,69 @@ public class ArtifactRuntimeLedgerTest {
         Assert.assertEquals("call-runner", artifacts.get(0).getToolCallId());
         Assert.assertNotNull(artifacts.get(0).getToolInvocationId());
         Assert.assertTrue(result.getLlmObservation().contains("artifactKey:"));
-        Assert.assertTrue(String.valueOf(fixture.toolRepository.findByRunId("run-runtime").get(0).getExt().get("llmObservation"))
+        Assert.assertTrue(fixture.toolRepository.findByRunId("run-runtime").get(0).getResponsePayloadJson()
                 .contains("artifactKey:"));
         Assert.assertEquals(1, fixture.toolRepository.findByRunId("run-runtime").size());
+    }
+
+    /**
+     * 受控跨层验收：工具正文只能作为本次模型 observation 或 artifact 内容存在，
+     * 不得反向写入通用 Tool Invocation 的 canonical result。
+     */
+    @Test
+    public void shouldKeepWebFetchAndArtifactReadBodiesOutsideV2ToolLedger() throws Exception {
+        Fixture fixture = new Fixture();
+        DefaultToolRunner runner = newRunner(fixture);
+        ToolCollection tools = new ToolCollection(List.of(new WebFetchArtifactTool(), new ArtifactReadPreviewTool()));
+
+        ToolExecutionResult fetchResult = runner.run(tools, request("web_fetch", "call-web-fetch"), fixture.context);
+        ToolExecutionResult readResult = runner.run(tools, request("artifact_read", "call-artifact-read"), fixture.context);
+
+        ToolInvocationLedgerEntity fetchInvocation = findInvocation(fixture, "call-web-fetch");
+        ToolInvocationLedgerEntity readInvocation = findInvocation(fixture, "call-artifact-read");
+
+        Assert.assertTrue(fetchResult.getLlmObservation().contains("artifactId=artifact-web-page"));
+        Assert.assertTrue(fetchResult.getLlmObservation().contains("artifactKey:"));
+        Assert.assertTrue(readResult.getLlmObservation().contains("nextOffset=120"));
+        Assert.assertFalse(readResult.getLlmObservation().contains("WEB_BODY_MUST_NOT_ENTER_TOOL_LEDGER"));
+
+        assertV2PayloadExcludesLegacyCopies(fetchInvocation.getResponsePayloadJson());
+        assertV2PayloadExcludesLegacyCopies(readInvocation.getResponsePayloadJson());
+        Assert.assertFalse(fetchInvocation.getResponsePayloadJson().contains("WEB_BODY_MUST_NOT_ENTER_TOOL_LEDGER"));
+        Assert.assertFalse(readInvocation.getResponsePayloadJson().contains("WEB_BODY_MUST_NOT_ENTER_TOOL_LEDGER"));
+        Assert.assertTrue(fetchInvocation.getResponsePayloadJson().contains("artifact-web-page"));
+        Assert.assertTrue(readInvocation.getResponsePayloadJson().contains("\"hasMore\":true"));
+        Assert.assertTrue(readInvocation.getResponsePayloadJson().contains("\"nextOffset\":120"));
+
+        List<ArtifactLedgerEntity> artifacts = fixture.artifactRepository
+                .findByRunIdAndToolCallId("run-runtime", "call-web-fetch");
+        Assert.assertEquals(1, artifacts.size());
+        Assert.assertEquals("artifact-web-page", artifacts.get(0).getArtifactId());
+        Assert.assertEquals("artifacts/run-runtime/web-page.txt", artifacts.get(0).getStorageKey());
+    }
+
+    private DefaultToolRunner newRunner(Fixture fixture) throws Exception {
+        DefaultToolRunner runner = new DefaultToolRunner();
+        setField(runner, "ledgerFactService", fixture.ledgerFactService);
+        setField(runner, "artifactRuntimeLedgerRecorder", fixture.artifactRecorder);
+        setField(runner, "artifactRuntimeCollector", fixture.artifactCollector);
+        setField(runner, "artifactRuntimeFormatter", fixture.artifactFormatter);
+        return runner;
+    }
+
+    private ToolInvocationLedgerEntity findInvocation(Fixture fixture, String toolCallId) {
+        return fixture.toolRepository.findByRunId("run-runtime").stream()
+                .filter(item -> toolCallId.equals(item.getToolCallId()))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private void assertV2PayloadExcludesLegacyCopies(String responsePayloadJson) {
+        Assert.assertTrue(responsePayloadJson.contains("\"schemaVersion\":2"));
+        Assert.assertFalse(responsePayloadJson.contains("\"outputText\":"));
+        Assert.assertFalse(responsePayloadJson.contains("\"outputData\":"));
+        Assert.assertFalse(responsePayloadJson.contains("\"structuredOutput\":"));
+        Assert.assertFalse(responsePayloadJson.contains("\"rawPayload\":"));
     }
 
     private ToolInvokeRequest request(String toolName, String toolCallId) {
@@ -240,6 +317,29 @@ public class ArtifactRuntimeLedgerTest {
                 .build();
         context.setAttribute("runId", "run-runtime");
         return context;
+    }
+
+    private static Map<String, Object> completeDescriptor(String artifactId,
+                                                           String fileName,
+                                                           String sourceType,
+                                                           String storageRef,
+                                                           int fileSize) {
+        return Map.ofEntries(
+                Map.entry("artifactId", artifactId),
+                Map.entry("name", fileName),
+                Map.entry("artifactType", "markdown"),
+                Map.entry("artifactRole", "output"),
+                Map.entry("visibility", "visible"),
+                Map.entry("sourceType", sourceType),
+                Map.entry("sourceName", sourceType),
+                Map.entry("fileName", fileName),
+                Map.entry("storageType", "local_artifact_storage"),
+                Map.entry("storageRef", storageRef),
+                Map.entry("storageKey", storageRef),
+                Map.entry("contentSummary", "test artifact summary"),
+                Map.entry("mimeType", "text/markdown"),
+                Map.entry("fileSize", fileSize)
+        );
     }
 
     private static void setField(Object target, String fieldName, Object value) throws Exception {
@@ -267,15 +367,8 @@ public class ArtifactRuntimeLedgerTest {
 
         @Override
         public Object execute(Object input, AgentContext context) {
-            Map<String, Object> artifact = Map.of(
-                    "name", "runner-report.md",
-                    "artifactType", "markdown",
-                    "storageType", "file_ref",
-                    "storageRef", "D:/tmp/runner-report.md",
-                    "fileName", "runner-report.md",
-                    "sourceType", "artifact_save",
-                    "sourceName", "artifact_save",
-                    "fileSize", 88
+            Map<String, Object> artifact = completeDescriptor(
+                    "artifact-runner-report", "runner-report.md", "artifact_save", "D:/tmp/runner-report.md", 88
             );
             return ToolResultPayload.builder()
                     .success(true)
@@ -284,7 +377,86 @@ public class ArtifactRuntimeLedgerTest {
                     .llmObservation("已保存产物：runner-report.md")
                     .structuredOutput(Map.of("path", "D:/tmp/runner-report.md"))
                     .artifactRefs(List.of("D:/tmp/runner-report.md"))
-                    .rawPayload(Map.of("artifacts", List.of(artifact)))
+                    .artifactDescriptors(List.of(artifact))
+                    .build();
+        }
+    }
+
+    private static class WebFetchArtifactTool implements BaseTool {
+
+        @Override
+        public String name() {
+            return "web_fetch";
+        }
+
+        @Override
+        public String description() {
+            return "controlled web fetch";
+        }
+
+        @Override
+        public Object params() {
+            return Map.of("type", "object");
+        }
+
+        @Override
+        public Object execute(Object input, AgentContext context) {
+            String body = "WEB_BODY_MUST_NOT_ENTER_TOOL_LEDGER".repeat(100);
+            Map<String, Object> artifact = completeDescriptor(
+                    "artifact-web-page", "web-page.txt", "web_fetch", "artifacts/run-runtime/web-page.txt", body.length()
+            );
+            return ToolResultPayload.builder()
+                    .success(true)
+                    .status("success")
+                    .toolResult(body)
+                    .llmObservation("已抓取网页：示例页面；artifactId=artifact-web-page；请用 artifact_read 分段读取正文。")
+                    .structuredOutput(Map.of(
+                            "url", "https://example.test/page",
+                            "artifactId", "artifact-web-page",
+                            "storageKey", "artifacts/run-runtime/web-page.txt",
+                            "contentTruncated", false
+                    ))
+                    .artifactRefs(List.of("artifacts/run-runtime/web-page.txt"))
+                    .artifactDescriptors(List.of(artifact))
+                    .build();
+        }
+    }
+
+    private static class ArtifactReadPreviewTool implements BaseTool {
+
+        @Override
+        public String name() {
+            return "artifact_read";
+        }
+
+        @Override
+        public String description() {
+            return "controlled artifact preview";
+        }
+
+        @Override
+        public Object params() {
+            return Map.of("type", "object");
+        }
+
+        @Override
+        public Object execute(Object input, AgentContext context) {
+            String preview = "WEB_BODY_MUST_NOT_ENTER_TOOL_LEDGER".repeat(4);
+            return ToolResultPayload.builder()
+                    .success(true)
+                    .status("success")
+                    .toolResult(preview)
+                    .llmObservation("已读取 artifact-web-page 的 0-120 字符预览；hasMore=true，nextOffset=120。"
+                            + " 如需后续内容，请使用 artifact_read 并传入 offset=120。")
+                    .structuredOutput(Map.of(
+                            "artifactId", "artifact-web-page",
+                            "storageKey", "artifacts/run-runtime/web-page.txt",
+                            "contentLength", 3400,
+                            "offset", 0,
+                            "returnedLength", 120,
+                            "hasMore", true,
+                            "nextOffset", 120
+                    ))
                     .build();
         }
     }

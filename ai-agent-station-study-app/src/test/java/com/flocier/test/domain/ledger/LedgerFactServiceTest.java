@@ -384,11 +384,12 @@ public class LedgerFactServiceTest {
         Assert.assertEquals(1, runView.getToolInvocations().size());
         Assert.assertTrue(runView.getArtifacts().isEmpty());
         Assert.assertEquals("artifacts/missing-debug.txt", runView.getToolInvocations().get(0).getArtifactRef());
-        Map<String, Object> ext = runView.getToolInvocations().get(0).getExt();
-        Assert.assertEquals("文件读取失败：目标文件不存在。建议先调用 directory_list 或 file_search 确认真实路径。", ext.get("llmObservation"));
-        Assert.assertTrue(String.valueOf(ext.get("structuredOutput")).contains("missing.txt"));
-        Assert.assertTrue(String.valueOf(ext.get("ledgerFacts")).contains("file_read_failed"));
-        Assert.assertTrue(String.valueOf(ext.get("artifactRefs")).contains("artifacts/missing-debug.txt"));
+        var invocation = runView.getToolInvocations().get(0);
+        Assert.assertTrue(invocation.getExt().isEmpty());
+        Assert.assertTrue(invocation.getResponsePayloadJson().contains("文件读取失败：目标文件不存在。建议先调用 directory_list 或 file_search 确认真实路径。"));
+        Assert.assertTrue(invocation.getResponsePayloadJson().contains("missing.txt"));
+        Assert.assertFalse(invocation.getResponsePayloadJson().contains("\"ledgerFacts\":"));
+        Assert.assertTrue(invocation.getResponsePayloadJson().contains("artifacts/missing-debug.txt"));
     }
 
     @Test
@@ -682,7 +683,7 @@ public class LedgerFactServiceTest {
     }
 
     @Test
-    public void shouldKeepFullToolFactsAndFailureDetailsWhenPreviewIsTruncated() {
+    public void shouldWriteV2CanonicalToolPayloadWithoutDuplicateResultCopies() {
         LedgerFixture fixture = newFixture();
         AgentContext context = AgentContext.builder()
                 .requestId("req-full-tool")
@@ -726,11 +727,20 @@ public class LedgerFactServiceTest {
         var invocation = fixture.toolRepository.findByRunId("run-full-tool").get(0);
         Assert.assertTrue(invocation.getRequestSummary().length() <= 303);
         Assert.assertTrue(invocation.getResponseSummary().length() <= 303);
+        Assert.assertTrue(invocation.getRequestPayloadJson().contains("\"schemaVersion\":2"));
         Assert.assertTrue(invocation.getRequestPayloadJson().contains(argumentTail));
-        Assert.assertTrue(invocation.getResponsePayloadJson().contains(outputTail));
+        Assert.assertTrue(invocation.getResponsePayloadJson().contains("\"schemaVersion\":2"));
+        Assert.assertFalse(invocation.getResponsePayloadJson().contains(outputTail));
         Assert.assertTrue(invocation.getResponsePayloadJson().contains(observationTail));
         Assert.assertTrue(invocation.getResponsePayloadJson().contains("STRUCTURED_TAIL_MARKER"));
         Assert.assertTrue(invocation.getResponsePayloadJson().contains("test_failure"));
+        Assert.assertTrue(invocation.getResponsePayloadJson().contains("\"result\":"));
+        Assert.assertFalse(invocation.getResponsePayloadJson().contains("\"outputText\":"));
+        Assert.assertFalse(invocation.getResponsePayloadJson().contains("\"outputData\":"));
+        Assert.assertFalse(invocation.getResponsePayloadJson().contains("\"structuredOutput\":"));
+        Assert.assertFalse(invocation.getResponsePayloadJson().contains("\"rawPayload\":"));
+        Assert.assertFalse(invocation.getExt().containsKey("llmObservation"));
+        Assert.assertFalse(invocation.getExt().containsKey("structuredOutput"));
 
         LedgerFactEntity fact = fixture.factService.query(LedgerFactQueryEntity.builder()
                         .traceId("trace-full-tool")
