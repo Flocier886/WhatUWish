@@ -40,7 +40,7 @@ public final class RuntimeEventSseEmitterSubscription implements RuntimeEventSub
     @Override
     public void onEvent(RuntimeEvent event) throws Exception {
         if (closed.get()) return;
-        emitter.send("id: " + event.eventId() + "\n" + "event: runtime-event\n" + "data: " + JSON.toJSONString(event) + "\n\n");
+        emitter.send("id: " + event.getEventId() + "\n" + "event: runtime-event\n" + "data: " + JSON.toJSONString(event) + "\n\n");
         if (event.isTerminal()) close();
     }
 
@@ -57,7 +57,7 @@ public final class RuntimeEventSseEmitterSubscription implements RuntimeEventSub
         try {
             emitter.complete();
         } catch (Exception e) {
-            log.debug("runtime SSE completion ignored, runId={}, reason={}", scope.runId(), e.getMessage());
+        log.debug("runtime SSE completion ignored, runId={}, reason={}", scope.getRunId(), e.getMessage());
         }
     }
 }

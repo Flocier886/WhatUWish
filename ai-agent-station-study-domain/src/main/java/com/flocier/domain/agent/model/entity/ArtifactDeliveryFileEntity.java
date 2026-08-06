@@ -13,7 +13,6 @@ public class ArtifactDeliveryFileEntity {
     String artifactId;
     String fileName;
     String artifactType;
-    String storageKey;
     String mimeType;
     Long fileSize;
     String contentSummary;
@@ -28,7 +27,6 @@ public class ArtifactDeliveryFileEntity {
                 .artifactId(descriptor.getArtifactId())
                 .fileName(descriptor.getFileName())
                 .artifactType(descriptor.getArtifactType())
-                .storageKey(descriptor.getStorageKey())
                 .mimeType(descriptor.getMimeType())
                 .fileSize(descriptor.getFileSize())
                 .contentSummary(descriptor.getContentSummary())

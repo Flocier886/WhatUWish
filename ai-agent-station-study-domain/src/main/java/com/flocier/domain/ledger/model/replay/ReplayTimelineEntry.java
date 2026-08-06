@@ -8,5 +8,5 @@ package com.flocier.domain.ledger.model.replay;
 public sealed interface ReplayTimelineEntry permits LlmReplayEntry, ToolReplayEntry,
         ArtifactReplayEntry, CompletedReplayEntry, FailedReplayEntry {
 
-    ReplayEntryMetadata metadata();
+    ReplayEntryMetadata getMetadata();
 }

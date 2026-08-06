@@ -83,15 +83,14 @@ public class DefaultToolRunner implements ToolRunner {
                     .arguments(copyMap(request.getArguments()))
                     .metadata(copyMap(request.getMetadata()))
                     .outputText(payloadView.toolResult())
-                    .outputData(payloadView.structuredOutput())
                     .llmObservation(payloadView.llmObservation())
                     .structuredOutput(payloadView.structuredOutput())
                     .ledgerFacts(copyLedgerFacts(payloadView.ledgerFacts()))
-                    .rawPayload(payloadView.rawPayload())
                     .startedAt(startedAt)
                     .finishedAt(finishedAt)
                     .durationMs(Duration.between(startedAt, finishedAt).toMillis())
                     .artifactRefs(copyArtifactRefs(payloadView.artifactRefs()))
+                    .artifactDescriptors(copyArtifactDescriptors(payloadView.artifactDescriptors()))
                     .attributes(new LinkedHashMap<>())
                     .build();
             enrichSkillAttributes(payload, result);
@@ -262,6 +261,19 @@ public class DefaultToolRunner implements ToolRunner {
         return copied;
     }
 
+    private List<Map<String, Object>> copyArtifactDescriptors(List<Map<String, Object>> descriptors) {
+        if (descriptors == null || descriptors.isEmpty()) {
+            return List.of();
+        }
+        List<Map<String, Object>> copied = new java.util.ArrayList<>();
+        for (Map<String, Object> descriptor : descriptors) {
+            if (descriptor != null && !descriptor.isEmpty()) {
+                copied.add(new LinkedHashMap<>(descriptor));
+            }
+        }
+        return copied;
+    }
+
     private ToolPayloadView normalizePayload(String toolName, Object payload) {
         if (payload instanceof ToolResultPayload resultPayload) {
             return fromToolPayload(toolName, resultPayload);
@@ -281,7 +293,6 @@ public class DefaultToolRunner implements ToolRunner {
         Object structuredOutput = payload.getStructuredOutput() == null
                 ? Map.of()
                 : payload.getStructuredOutput();
-        Object rawPayload = payload.getRawPayload() == null ? payload : payload.getRawPayload();
         return new ToolPayloadView(
                 payload.isSuccess(),
                 resolveStatus(payload.getStatus(), payload.isSuccess()),
@@ -292,22 +303,11 @@ public class DefaultToolRunner implements ToolRunner {
                 structuredOutput,
                 payload.getLedgerFacts(),
                 payload.getArtifactRefs(),
-                rawPayload
+                payload.getArtifactDescriptors()
         );
     }
 
     private ToolPayloadView fromSkillResult(SkillExecutionResult skillResult) {
-        Map<String, Object> rawPayload = new LinkedHashMap<>();
-        rawPayload.put("type", "skill");
-        rawPayload.put("skillName", skillResult.getSkillName());
-        rawPayload.put("skillExecutionId", skillResult.getSkillExecutionId());
-        rawPayload.put("status", skillResult.getStatus());
-        rawPayload.put("summary", skillResult.getSummary());
-        rawPayload.put("usedTools", skillResult.getUsedTools());
-        rawPayload.put("artifactRefs", skillResult.getArtifactRefs());
-        rawPayload.put("structuredOutput", skillResult.getStructuredOutput());
-        rawPayload.put("ledgerFacts", skillResult.getLedgerFacts());
-        rawPayload.put("finalAnswer", skillResult.getFinalAnswer());
         return new ToolPayloadView(
                 skillResult.isSuccess(),
                 resolveStatus(skillResult.getStatus(), skillResult.isSuccess()),
@@ -318,7 +318,7 @@ public class DefaultToolRunner implements ToolRunner {
                 skillResult.getStructuredOutput() == null ? Map.of() : new LinkedHashMap<>(skillResult.getStructuredOutput()),
                 skillResult.getLedgerFacts(),
                 skillResult.getArtifactRefs(),
-                rawPayload
+                List.of()
         );
     }
 
@@ -327,18 +327,18 @@ public class DefaultToolRunner implements ToolRunner {
      */
     private ToolPayloadView fromLegacyPayload(Object payload) {
         String toolResult = toText(payload);
-        Object structuredOutput = payload instanceof String ? Map.of("value", payload) : payload;
+        String observation = limitText(toolResult, 1200);
         return new ToolPayloadView(
                 true,
                 "success",
                 null,
                 null,
                 toolResult,
-                toolResult,
-                structuredOutput,
+                observation,
+                Map.of("text", observation),
                 List.of(),
                 List.of(),
-                payload
+                List.of()
         );
     }
 
@@ -378,6 +378,13 @@ public class DefaultToolRunner implements ToolRunner {
         }
     }
 
+    private String limitText(String value, int limit) {
+        if (value == null || value.length() <= limit) {
+            return safe(value);
+        }
+        return value.substring(0, limit) + "...(truncated, total=" + value.length() + ")";
+    }
+
     private String firstNonBlank(String... values) {
         if (values == null) {
             return "";
@@ -411,6 +418,6 @@ public class DefaultToolRunner implements ToolRunner {
                                    Object structuredOutput,
                                    List<Map<String, Object>> ledgerFacts,
                                    List<String> artifactRefs,
-                                   Object rawPayload) {
+                                   List<Map<String, Object>> artifactDescriptors) {
     }
 }

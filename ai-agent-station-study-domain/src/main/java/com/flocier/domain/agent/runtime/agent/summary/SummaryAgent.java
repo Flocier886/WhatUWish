@@ -4,6 +4,7 @@ import com.flocier.domain.agent.reactor.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.RuntimeDependencies;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.react.ReActAgent;
+import com.flocier.domain.agent.runtime.event.RuntimeEventToolPresentation;
 import com.flocier.domain.agent.runtime.agent.react.prompt.ReactPromptTemplateRenderer;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeFormatter;
 import com.flocier.domain.agent.runtime.artifact.ArtifactSelectionParser;
@@ -65,7 +66,7 @@ public class SummaryAgent extends AbstractSummaryAgent {
 
         ArtifactSelectionResult selection = artifactSelectionParser.parse(
                 fallbackResult(response.getText()), context.requireArtifactRuntimeRegistry());
-        String finalSummary = selection.getSummaryText();
+        String finalSummary = RuntimeEventToolPresentation.summary(selection.getSummaryText());
         context.setAttribute(FINAL_SUMMARY_KEY, finalSummary);
         context.setAttribute(FINAL_ARTIFACT_SELECTION_KEY, selection);
         context.setResult(finalSummary);

@@ -2,15 +2,28 @@ package com.flocier.domain.agent.runtime.event;
 
 import java.time.Instant;
 import java.util.Objects;
+import lombok.Getter;
 
 /** 已分配实时顺序的 Runtime Event v1。 */
-public record RuntimeEvent(String schemaVersion, String eventId, long sequence,
-                           RuntimeEventType eventType, Instant occurredAt,
-                           String sessionId, String runId, String requestId,
-                           String agentId, RuntimeEventPayload payload) {
+@Getter
+public final class RuntimeEvent {
+
     public static final String SCHEMA_VERSION_V1 = "v1";
 
-    public RuntimeEvent {
+    private final String schemaVersion;
+    private final String eventId;
+    private final long sequence;
+    private final RuntimeEventType eventType;
+    private final Instant occurredAt;
+    private final String sessionId;
+    private final String runId;
+    private final String requestId;
+    private final String agentId;
+    private final RuntimeEventPayload payload;
+
+    public RuntimeEvent(String schemaVersion, String eventId, long sequence, RuntimeEventType eventType,
+                        Instant occurredAt, String sessionId, String runId, String requestId,
+                        String agentId, RuntimeEventPayload payload) {
         if (!SCHEMA_VERSION_V1.equals(schemaVersion)) {
             throw new IllegalArgumentException("Unsupported runtime event schema version: " + schemaVersion);
         }
@@ -20,6 +33,16 @@ public record RuntimeEvent(String schemaVersion, String eventId, long sequence,
         Objects.requireNonNull(eventType, "eventType must not be null");
         Objects.requireNonNull(occurredAt, "occurredAt must not be null");
         Objects.requireNonNull(payload, "payload must not be null");
+        this.schemaVersion = schemaVersion;
+        this.eventId = eventId;
+        this.sequence = sequence;
+        this.eventType = eventType;
+        this.occurredAt = occurredAt;
+        this.sessionId = sessionId;
+        this.runId = runId;
+        this.requestId = requestId;
+        this.agentId = agentId;
+        this.payload = payload;
     }
 
     public boolean isTerminal() {

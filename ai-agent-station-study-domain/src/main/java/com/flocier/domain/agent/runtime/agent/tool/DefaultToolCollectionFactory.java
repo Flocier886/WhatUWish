@@ -13,6 +13,10 @@ import com.flocier.domain.agent.runtime.agent.tool.impl.SkillTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.McpToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolClient;
+import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.DeepSearchStreamClient;
+import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.DeepSearchRuntimeFactService;
+import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.DeepSearchTool;
+import com.flocier.domain.ledger.service.LedgerFactService;
 import com.flocier.domain.agent.runtime.skill.SkillExecutor;
 import com.flocier.domain.agent.runtime.skill.SkillPathGuard;
 import com.flocier.domain.agent.runtime.skill.SkillRegistry;
@@ -33,6 +37,12 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
     private McpToolAccessor mcpToolAccessor;
     @Resource
     private PythonToolClient pythonToolClient;
+    @Resource
+    private DeepSearchStreamClient deepSearchStreamClient;
+    @Resource
+    private LedgerFactService ledgerFactService;
+    @Resource
+    private DeepSearchRuntimeFactService deepSearchRuntimeFactService;
     @Resource
     private SkillRegistry skillRegistry;
     @Resource
@@ -85,6 +95,16 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
                     asString(config.get("pythonService")),
                     asString(config.get("pythonEndpoint")),
                     pythonToolClient
+            );
+            case "rich_python" -> new DeepSearchTool(
+                    toolName,
+                    description(toolName, config),
+                    params(config),
+                    asString(config.get("pythonService")),
+                    asString(config.get("pythonEndpoint")),
+                    deepSearchStreamClient,
+                    ledgerFactService,
+                    deepSearchRuntimeFactService
             );
             case "mcp" -> new McpToolAdapter(
                     toolName,

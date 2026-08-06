@@ -28,16 +28,16 @@ public class RuntimeEventSessionRegistry {
     });
 
     public RuntimeEventSubscription subscribe(RuntimeEventScope scope, RuntimeEventSubscriber subscriber) {
-        Session session = sessions.compute(scope.runId(), (runId, current) -> current == null ? new Session(scope) : current);
+        Session session = sessions.compute(scope.getRunId(), (runId, current) -> current == null ? new Session(scope) : current);
         session.validate(scope);
         session.subscribers.add(subscriber);
-        return () -> unsubscribe(scope.runId(), subscriber);
+        return () -> unsubscribe(scope.getRunId(), subscriber);
     }
 
     public void publish(RuntimeEventDraft draft) {
-        Session session = sessions.get(draft.runId());
+        Session session = sessions.get(draft.getRunId());
         if (session == null) {
-            log.debug("runtime event dropped because no live session exists, type={}, runId={}", draft.eventType(), draft.runId());
+            log.debug("runtime event dropped because no live session exists, type={}, runId={}", draft.getEventType(), draft.getRunId());
             return;
         }
         session.publish(draft);
@@ -85,36 +85,58 @@ public class RuntimeEventSessionRegistry {
 
         private void publish(RuntimeEventDraft draft) {
             if (!sameIdentity(draft)) {
-                log.warn("runtime event identity mismatch, runId={}, eventType={}", draft.runId(), draft.eventType());
+                log.warn("runtime event identity mismatch, runId={}, eventType={}", draft.getRunId(), draft.getEventType());
                 return;
             }
             if (terminal.get()) {
-                log.debug("runtime event ignored after terminal state, runId={}, eventType={}", draft.runId(), draft.eventType());
+                log.debug("runtime event ignored after terminal state, runId={}, eventType={}", draft.getRunId(), draft.getEventType());
+                return;
+            }
+            if (!isValidPersistedProgress(draft)) {
+                log.warn("runtime tool progress rejected because stable identity is missing, runId={}", draft.getRunId());
                 return;
             }
             String factKey = draft.factKey();
             if (factKey != null && !publishedFacts.add(factKey)) {
-                log.debug("runtime event duplicate fact ignored, runId={}, factKey={}", draft.runId(), factKey);
+                log.debug("runtime event duplicate fact ignored, runId={}, factKey={}", draft.getRunId(), factKey);
                 return;
             }
             long nextSequence = sequence.incrementAndGet();
-            RuntimeEvent event = new RuntimeEvent(RuntimeEvent.SCHEMA_VERSION_V1, UUID.randomUUID().toString(), nextSequence,
-                    draft.eventType(), draft.occurredAt() == null ? Instant.now() : draft.occurredAt(), draft.sessionId(),
-                    draft.runId(), draft.requestId(), draft.agentId(), draft.payload());
+            RuntimeEvent event = new RuntimeEvent(RuntimeEvent.SCHEMA_VERSION_V1, eventId(draft), nextSequence,
+                    draft.getEventType(), draft.getOccurredAt() == null ? Instant.now() : draft.getOccurredAt(), draft.getSessionId(),
+                    draft.getRunId(), draft.getRequestId(), draft.getAgentId(), draft.getPayload());
             if (event.isTerminal()) terminal.set(true);
             for (RuntimeEventSubscriber subscriber : subscribers) {
                 try {
                     subscriber.onEvent(event);
                 } catch (Exception e) {
-                    log.info("runtime event subscriber closed, runId={}, eventId={}, reason={}", event.runId(), event.eventId(), e.getMessage());
+                    log.info("runtime event subscriber closed, runId={}, eventId={}, reason={}", event.getRunId(), event.getEventId(), e.getMessage());
                     subscribers.remove(subscriber);
                 }
             }
         }
 
+        private boolean isValidPersistedProgress(RuntimeEventDraft draft) {
+            if (draft.getEventType() != com.flocier.domain.agent.runtime.event.RuntimeEventType.TOOL_PROGRESS) {
+                return true;
+            }
+            if (!(draft.getPayload() instanceof com.flocier.domain.agent.runtime.event.ToolProgressPayload payload)) {
+                return false;
+            }
+            return draft.getEventId() != null
+                    && !draft.getEventId().isBlank()
+                    && draft.getEventId().equals(payload.getRuntimeEventId());
+        }
+
+        private String eventId(RuntimeEventDraft draft) {
+            return draft.getEventId() == null || draft.getEventId().isBlank()
+                    ? UUID.randomUUID().toString()
+                    : draft.getEventId();
+        }
+
         private boolean sameIdentity(RuntimeEventDraft draft) {
-            return scope.sessionId().equals(draft.sessionId()) && scope.runId().equals(draft.runId())
-                    && scope.requestId().equals(draft.requestId()) && scope.agentId().equals(draft.agentId());
+        return scope.getSessionId().equals(draft.getSessionId()) && scope.getRunId().equals(draft.getRunId())
+                && scope.getRequestId().equals(draft.getRequestId()) && scope.getAgentId().equals(draft.getAgentId());
         }
     }
 }

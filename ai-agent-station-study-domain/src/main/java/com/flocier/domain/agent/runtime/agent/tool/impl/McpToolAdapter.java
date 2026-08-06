@@ -50,7 +50,6 @@ public class McpToolAdapter implements BaseTool {
                 .toolResult("MCP 工具 " + name + " 已返回占位结果。")
                 .llmObservation(observation)
                 .structuredOutput(result)
-                .rawPayload(result)
                 .build();
     }
 }

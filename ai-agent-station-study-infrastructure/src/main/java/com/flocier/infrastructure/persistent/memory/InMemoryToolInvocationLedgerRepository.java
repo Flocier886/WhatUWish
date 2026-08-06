@@ -23,6 +23,21 @@ public class InMemoryToolInvocationLedgerRepository implements IToolInvocationLe
     }
 
     @Override
+    public void update(ToolInvocationLedgerEntity entity) {
+        if (entity == null || entity.getToolInvocationId() == null) {
+            return;
+        }
+        for (int index = 0; index < storage.size(); index++) {
+            ToolInvocationLedgerEntity current = storage.get(index);
+            if (entity.getToolInvocationId().equals(current.getToolInvocationId())) {
+                storage.set(index, entity);
+                return;
+            }
+        }
+        throw new IllegalStateException("Tool invocation does not exist: " + entity.getToolInvocationId());
+    }
+
+    @Override
     public Optional<ToolInvocationLedgerEntity> findByIdempotencyKey(String idempotencyKey) {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
             return Optional.empty();

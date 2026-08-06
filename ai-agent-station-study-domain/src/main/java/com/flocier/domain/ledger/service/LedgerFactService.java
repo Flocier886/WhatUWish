@@ -85,6 +85,24 @@ public class LedgerFactService {
         return entity;
     }
 
+    /** Rich Tool 开始时创建 RUNNING 调用事实；开始本身不发布伪造的完成事件。 */
+    public ToolInvocationLedgerEntity startToolInvocation(AgentContext context,
+                                                           ToolInvokeRequest request,
+                                                           String toolName,
+                                                           String toolType) {
+        return ledgerRecordingService.startToolInvocation(context, request, toolName, toolType);
+    }
+
+    /** Rich Tool 终态成功持久化后，才发布与普通工具相同的最终 Tool Result 事件。 */
+    public ToolInvocationLedgerEntity finishToolInvocation(ToolInvocationLedgerEntity invocation,
+                                                            ToolExecutionResult result) {
+        ToolInvocationLedgerEntity entity = ledgerRecordingService.finishToolInvocation(invocation, result);
+        if (entity != null) {
+            publishSafely(runtimeEventMapper.toolResult(entity, result));
+        }
+        return entity;
+    }
+
     /** 兼容旧入口：记录 LLM 调用。 */
     public LlmInvocationLedgerEntity recordLlmCall(LlmRequest request, LlmResponse response) {
         LlmInvocationLedgerEntity entity = ledgerRecordingService.recordLlmCall(request, response);
@@ -106,13 +124,13 @@ public class LedgerFactService {
     private void publishSafely(RuntimeEventDraft draft) {
         if (draft == null || !draft.hasRequiredIdentity()) {
             log.debug("runtime event skipped because required identity is incomplete, type={}, runId={}",
-                    draft == null ? null : draft.eventType(), draft == null ? null : draft.runId());
+                    draft == null ? null : draft.getEventType(), draft == null ? null : draft.getRunId());
             return;
         }
         try {
             runtimeEventPublisher.publish(draft);
         } catch (Exception e) {
-            log.warn("runtime event publish skipped, type={}, runId={}, reason={}", draft.eventType(), draft.runId(), e.getMessage(), e);
+            log.warn("runtime event publish skipped, type={}, runId={}, reason={}", draft.getEventType(), draft.getRunId(), e.getMessage(), e);
         }
     }
 

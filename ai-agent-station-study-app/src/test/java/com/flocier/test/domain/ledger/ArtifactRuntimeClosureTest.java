@@ -3,8 +3,9 @@ package com.flocier.test.domain.ledger;
 import com.flocier.domain.agent.runtime.artifact.ArtifactReplayResolver;
 import com.flocier.domain.agent.runtime.artifact.ArtifactReplayResult;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeBinding;
-import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeReadService;
-import com.flocier.domain.agent.runtime.artifact.ArtifactStorageReadResult;
+import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeCollector;
+import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeReadReference;
+import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeReferenceResolver;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeDescriptor;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeFormatter;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeRegistry;
@@ -12,12 +13,18 @@ import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeSource;
 import com.flocier.domain.agent.runtime.artifact.ArtifactSelectionParser;
 import com.flocier.domain.agent.runtime.artifact.ArtifactSelectionResult;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.ledger.model.entity.LedgerRunView;
 import com.flocier.domain.agent.model.entity.AutoAgentExecuteResultEntity;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
+import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
+import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
+import com.flocier.domain.ledger.service.LedgerQueryService;
 import org.junit.Assert;
 import org.junit.Test;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 public class ArtifactRuntimeClosureTest {
 
@@ -49,6 +56,7 @@ public class ArtifactRuntimeClosureTest {
         String observation = formatter.appendToolArtifactSummary("tool completed", registry.findByToolCallId("call-visible"));
         Assert.assertTrue(observation.contains(visible.artifactKey()));
         Assert.assertFalse(observation.contains("secret.txt"));
+        Assert.assertFalse(observation.contains("test artifact"));
 
         ArtifactSelectionResult selection = new ArtifactSelectionParser().parse(
                 "done $$$ " + visible.artifactKey() + " unknown::key call-internal::artifact-internal", registry);
@@ -90,26 +98,162 @@ public class ArtifactRuntimeClosureTest {
         Assert.assertEquals(List.of(binding.artifactKey()), result.getArtifactRefs());
         Assert.assertEquals(1, result.getFileList().size());
         Assert.assertEquals("delivery.md", result.getFileList().get(0).getFileName());
-        Assert.assertEquals("session/run/artifact-result-delivery.md", result.getFileList().get(0).getStorageKey());
+        Assert.assertEquals("test artifact", result.getFileList().get(0).getContentSummary());
     }
 
     @Test
-    public void shouldReadCurrentArtifactOnlyThroughRegisteredReference() {
+    public void shouldResolveCurrentArtifactOnlyThroughRegisteredReference() {
         ArtifactRuntimeRegistry registry = new ArtifactRuntimeRegistry();
         ArtifactRuntimeBinding binding = registry.register(source("call-read"),
                 descriptor("artifact-read", "readable.md", "visible", "output"));
         AgentContext context = AgentContext.builder().artifactRuntimeRegistry(registry).build();
-        ArtifactRuntimeReadService readService = new ArtifactRuntimeReadService(null,
-                (reference, ignored) -> ArtifactStorageReadResult.builder()
-                        .success(true).reference(reference).preview("bounded preview").build());
+        ArtifactRuntimeReferenceResolver resolver = new ArtifactRuntimeReferenceResolver(null);
 
-        ArtifactStorageReadResult read = readService.readCurrent(context, binding.artifactKey());
-        ArtifactStorageReadResult rejected = readService.readCurrent(context, "C:/unregistered/file.txt");
+        ArtifactRuntimeReadReference read = resolver.resolveCurrent(context, binding.artifactKey());
+        ArtifactRuntimeReadReference rejected = resolver.resolveCurrent(context, "C:/unregistered/file.txt");
 
-        Assert.assertTrue(read.isSuccess());
-        Assert.assertEquals(binding.artifactKey(), read.getReference().getArtifactKey());
-        Assert.assertFalse(rejected.isSuccess());
-        Assert.assertEquals("artifact_not_found", rejected.getErrorCode());
+        Assert.assertNotNull(read);
+        Assert.assertEquals(binding.artifactKey(), read.getArtifactKey());
+        Assert.assertNull(rejected);
+    }
+
+    @Test
+    public void shouldResolveOnlyActiveRealHistoricalArtifactReferences() {
+        ArtifactLedgerEntity available = ledger(
+                "artifact-available",
+                "call-available",
+                "visible",
+                "output",
+                0,
+                "file",
+                "local_artifact_storage"
+        );
+        ArtifactLedgerEntity deleted = ledger(
+                "artifact-deleted",
+                "call-deleted",
+                "visible",
+                "output",
+                1,
+                "file",
+                "local_artifact_storage"
+        );
+        ArtifactLedgerEntity pseudo = ledger(
+                "artifact-pseudo",
+                "call-pseudo",
+                "visible",
+                "output",
+                0,
+                "tool_result",
+                "inline_summary"
+        );
+        LedgerQueryService queryService = runViewQueryService(List.of(available, deleted, pseudo));
+        ArtifactRuntimeReferenceResolver resolver = new ArtifactRuntimeReferenceResolver(queryService);
+
+        ArtifactRuntimeReadReference actual = resolver.resolveHistorical(
+                "run-1",
+                "call-available::artifact-available"
+        );
+
+        Assert.assertNotNull(actual);
+        Assert.assertEquals("artifact-available", actual.getArtifactId());
+        Assert.assertNull(resolver.resolveHistorical("run-1", "call-deleted::artifact-deleted"));
+        Assert.assertNull(resolver.resolveHistorical("run-1", "call-pseudo::artifact-pseudo"));
+    }
+
+    @Test
+    public void shouldOnlyCollectCompleteExplicitArtifactDescriptors() {
+        ArtifactRuntimeCollector collector = new ArtifactRuntimeCollector();
+        Map<String, Object> valid = completeDescriptor("artifact-explicit", "report.md");
+        ToolExecutionResult result = ToolExecutionResult.builder()
+                .toolName("artifact_save")
+                .toolCallId("call-explicit")
+                .artifactDescriptors(List.of(valid))
+                .structuredOutput(Map.of(
+                        "content", "ordinary tool output",
+                        "artifactRefs", List.of(valid)
+                ))
+                .build();
+
+        List<ArtifactRuntimeDescriptor> descriptors = collector.collect(
+                request("artifact_save", "call-explicit"),
+                result,
+                context()
+        );
+
+        Assert.assertEquals(1, descriptors.size());
+        Assert.assertEquals("artifact-explicit", descriptors.get(0).getArtifactId());
+    }
+
+    @Test
+    public void shouldRejectIncompleteAndNonMapArtifactReferences() {
+        ArtifactRuntimeCollector collector = new ArtifactRuntimeCollector();
+        Map<String, Object> incomplete = Map.of(
+                "artifactId", "artifact-incomplete",
+                "fileName", "missing-metadata.md",
+                "storageKey", "artifacts/missing-metadata.md"
+        );
+        ToolExecutionResult result = ToolExecutionResult.builder()
+                .toolName("artifact_read")
+                .toolCallId("call-read")
+                .llmObservation("read result")
+                .artifactDescriptors(List.of(incomplete))
+                .structuredOutput(Map.of(
+                        "content", "read body is not an artifact",
+                        "artifactRefs", List.of("artifacts/existing.md")
+                ))
+                .build();
+
+        Assert.assertTrue(collector.collect(request("artifact_read", "call-read"), result, context()).isEmpty());
+    }
+
+    private LedgerQueryService runViewQueryService(List<ArtifactLedgerEntity> artifacts) {
+        return new LedgerQueryService(null, null, null, null, null) {
+            @Override
+            public Optional<LedgerRunView> queryRunView(String runId) {
+                return Optional.of(LedgerRunView.builder().artifacts(artifacts).build());
+            }
+        };
+    }
+
+    private ToolInvokeRequest request(String toolName, String toolCallId) {
+        return ToolInvokeRequest.builder()
+                .toolName(toolName)
+                .toolCallId(toolCallId)
+                .requestId("request-1")
+                .sessionId("session-1")
+                .step(1)
+                .arguments(Map.of())
+                .build();
+    }
+
+    private AgentContext context() {
+        AgentContext context = AgentContext.builder()
+                .requestId("request-1")
+                .sessionId("session-1")
+                .traceId("trace-1")
+                .currentStep(1)
+                .build();
+        context.setAttribute("runId", "run-1");
+        return context;
+    }
+
+    private Map<String, Object> completeDescriptor(String artifactId, String fileName) {
+        return Map.ofEntries(
+                Map.entry("artifactId", artifactId),
+                Map.entry("name", fileName),
+                Map.entry("artifactType", "markdown"),
+                Map.entry("artifactRole", "output"),
+                Map.entry("visibility", "visible"),
+                Map.entry("sourceType", "artifact_save"),
+                Map.entry("sourceName", "artifact_save"),
+                Map.entry("fileName", fileName),
+                Map.entry("storageType", "local_artifact_storage"),
+                Map.entry("storageKey", "artifacts/" + artifactId + ".md"),
+                Map.entry("storageRef", "artifacts/" + artifactId + ".md"),
+                Map.entry("contentSummary", "test artifact summary"),
+                Map.entry("mimeType", "text/markdown"),
+                Map.entry("fileSize", 32)
+        );
     }
 
     private ArtifactRuntimeSource source(String toolCallId) {

@@ -75,7 +75,6 @@ public class SkillTool implements BaseTool {
                     .toolResult("Skill not found: " + skillName)
                     .llmObservation("未找到 skill " + skillName + "。请先空参调用 skill_tool 查看可用 skill。")
                     .structuredOutput(result)
-                    .rawPayload(result)
                     .build();
         }
         Map<String, Object> result = buildDetailPayload(

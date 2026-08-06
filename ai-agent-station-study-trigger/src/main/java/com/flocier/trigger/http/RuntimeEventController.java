@@ -111,11 +111,11 @@ public class RuntimeEventController {
 
     private RuntimeAgentResponseDTO toResponse(RuntimeAgentDescriptor agent) {
         return RuntimeAgentResponseDTO.builder()
-                .agentId(agent.agentId())
-                .displayName(agent.displayName())
-                .description(agent.description())
-                .runtimeKind(agent.runtimeKind())
-                .available(agent.available())
+                .agentId(agent.getAgentId())
+                .displayName(agent.getDisplayName())
+                .description(agent.getDescription())
+                .runtimeKind(agent.getRuntimeKind())
+                .available(agent.isAvailable())
                 .build();
     }
 

@@ -9,6 +9,7 @@ import java.util.List;
 @Mapper
 public interface IToolInvocationLedgerDao {
     int insert(ToolInvocationLedgerPO po);
+    int update(ToolInvocationLedgerPO po);
     ToolInvocationLedgerPO queryByIdempotencyKey(String idempotencyKey);
     List<ToolInvocationLedgerPO> queryByRunId(String runId);
     List<ToolInvocationLedgerPO> queryByRunIds(@Param("runIds") List<String> runIds);

@@ -1,4 +1,5 @@
-import type { ArtifactReference, LlmResponsePayload, RunSummary, RuntimeEvent, ToolResultPayload } from '@/domain/runtime/types';
+import type { ArtifactReference, LlmResponsePayload, RunSummary, RuntimeEvent, ToolProgressPayload, ToolResultPayload } from '@/domain/runtime/types';
+import { presentDeepSearchProgress } from '@/features/deepsearch/presentation';
 
 export type RunPhase = 'IDLE' | 'THINKING' | 'USING_TOOL' | 'SUMMARIZING' | 'COMPLETED' | 'FAILED';
 
@@ -40,11 +41,13 @@ function statusForEvent(event: RuntimeEvent | undefined, run: RunSummary): Pick<
 
 function toolActivity(event: RuntimeEvent): RunActivity {
   const payload = event.payload as ToolResultPayload;
-  const succeeded = payload.status === 'SUCCEEDED';
+  const failed = payload.status === 'FAILED';
+  const succeeded = !failed;
+  const partial = payload.status === 'PARTIAL_SUCCESS';
   return {
     id: event.eventId,
     kind: 'TOOL',
-    label: succeeded ? `已使用 ${payload.toolName}` : `${payload.toolName} 未能完成`,
+    label: succeeded ? `${partial ? '部分完成' : '已使用'} ${payload.toolName}` : `${payload.toolName} 未能完成`,
     summary: succeeded ? payload.argumentsSummary || '已获得继续分析所需的信息' : payload.errorMessage || '这一步没有完成',
     detail: payload.observation || undefined,
     state: succeeded ? 'SUCCEEDED' : 'FAILED',
@@ -59,6 +62,20 @@ function artifactActivity(event: RuntimeEvent): RunActivity {
     label: `已整理 ${payload.name}`,
     summary: payload.summary || '已生成可在后续任务中引用的产物',
     state: 'SUCCEEDED',
+  };
+}
+
+function progressActivity(event: RuntimeEvent): RunActivity | undefined {
+  const payload = event.payload as ToolProgressPayload;
+  if (payload.presentationKind === 'deep_search.artifact.v1') return undefined;
+  const presentation = presentDeepSearchProgress(payload);
+  return {
+    id: payload.runtimeEventId,
+    kind: 'TOOL',
+    label: presentation.label,
+    summary: presentation.summary,
+    detail: presentation.details.map((item) => `${item.label}: ${item.value}`).join('\n') || undefined,
+    state: payload.status === 'failed' ? 'FAILED' : 'SUCCEEDED',
   };
 }
 
@@ -82,6 +99,10 @@ export function deriveRunPresentation(events: RuntimeEvent[], run: RunSummary): 
       : llmResponses.filter((event) => event.eventId !== visibleResponse?.eventId).length,
     activities: ordered.flatMap((event) => {
       if (event.eventType === 'TOOL_RESULT') return [toolActivity(event)];
+      if (event.eventType === 'TOOL_PROGRESS') {
+        const activity = progressActivity(event);
+        return activity ? [activity] : [];
+      }
       if (event.eventType === 'ARTIFACT_CREATED') return [artifactActivity(event)];
       return [];
     }),

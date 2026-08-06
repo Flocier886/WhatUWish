@@ -7,6 +7,7 @@ import com.flocier.domain.agent.runtime.event.RuntimeEvent;
 import com.flocier.domain.agent.runtime.event.RuntimeEventDraft;
 import com.flocier.domain.agent.runtime.event.RuntimeEventPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEventType;
+import com.flocier.domain.agent.runtime.event.ToolProgressPayload;
 import com.flocier.domain.agent.runtime.event.ArtifactCreatedPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
@@ -40,11 +41,11 @@ class RuntimeEventSessionRegistryTest {
         registry.publish(draft(scope, RuntimeEventType.RUN_STATUS, new RunStatusPayload("RUNNING", "late")));
 
         assertEquals(3, events.size());
-        assertEquals(1L, events.get(0).sequence());
-        assertEquals(RuntimeEvent.SCHEMA_VERSION_V1, events.get(0).schemaVersion());
-        assertEquals(2L, events.get(1).sequence());
-        assertEquals(3L, events.get(2).sequence());
-        assertEquals(RuntimeEventType.RUN_COMPLETED, events.get(2).eventType());
+        assertEquals(1L, events.get(0).getSequence());
+        assertEquals(RuntimeEvent.SCHEMA_VERSION_V1, events.get(0).getSchemaVersion());
+        assertEquals(2L, events.get(1).getSequence());
+        assertEquals(3L, events.get(2).getSequence());
+        assertEquals(RuntimeEventType.RUN_COMPLETED, events.get(2).getEventType());
     }
 
     @Test
@@ -57,18 +58,46 @@ class RuntimeEventSessionRegistryTest {
                 .contentSummary("safe summary").createdAt(Instant.now()).build();
 
         ArtifactCreatedPayload payload = (ArtifactCreatedPayload) new RuntimeEventMapper()
-                .artifactCreated(artifact, "agent").payload();
+                .artifactCreated(artifact, "agent").getPayload();
 
         String serialized = com.alibaba.fastjson.JSON.toJSONString(payload);
-        assertEquals("artifact-1", payload.artifactId());
-        assertEquals("VISIBLE", payload.visibility());
+        assertEquals("artifact-1", payload.getArtifactId());
+        assertEquals("VISIBLE", payload.getVisibility());
         assertFalse(serialized.contains("storageRef"));
         assertFalse(serialized.contains("storageKey"));
         assertFalse(serialized.contains("downloadUrl"));
         assertFalse(serialized.contains("previewUrl"));
     }
 
+    @Test
+    void preservesPersistedProgressIdentityAndDeduplicatesIt() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeEventScope scope = new RuntimeEventScope("session", "run", "request", "agent");
+        List<RuntimeEvent> events = new ArrayList<>();
+        registry.subscribe(scope, new RuntimeEventSubscriber() {
+            @Override
+            public void onEvent(RuntimeEvent event) {
+                events.add(event);
+            }
+        });
+        ToolProgressPayload payload = new ToolProgressPayload(
+                "persisted-fact-1", "tool-1", "deep_search_tool", 1,
+                "search_completed", "completed", "search complete", null,
+                "deep_search.search_results.v1", "1", java.util.Map.of()
+        );
+        RuntimeEventDraft draft = RuntimeEventDraft.persistedToolProgress(
+                "persisted-fact-1", Instant.now(), "session", "run", "request", "agent", payload
+        );
+
+        registry.publish(draft);
+        registry.publish(draft);
+
+        assertEquals(1, events.size());
+        assertEquals("persisted-fact-1", events.get(0).getEventId());
+        assertEquals("persisted-fact-1", ((ToolProgressPayload) events.get(0).getPayload()).getRuntimeEventId());
+    }
+
     private RuntimeEventDraft draft(RuntimeEventScope scope, RuntimeEventType type, RuntimeEventPayload payload) {
-        return new RuntimeEventDraft(type, Instant.now(), scope.sessionId(), scope.runId(), scope.requestId(), scope.agentId(), payload);
+        return new RuntimeEventDraft(type, Instant.now(), scope.getSessionId(), scope.getRunId(), scope.getRequestId(), scope.getAgentId(), payload);
     }
 }

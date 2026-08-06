@@ -1,16 +1,176 @@
-import { render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import { RuntimeProvider, useRuntimeContext } from './RuntimeProvider';
-import { DemoRuntimeDataSource } from '@/mocks/DemoRuntimeDataSource';
+import type { RuntimeDataSource } from '@/gateways/RuntimeDataSource';
+import type { RunReplay, RunSummary, RuntimeEvent, ToolProgressPayload } from '@/domain/runtime/types';
+
+const run: RunSummary = {
+  runId: 'run-disconnected',
+  sessionId: 'session-demo-001',
+  requestId: 'request-disconnected',
+  agentId: 'react-runtime',
+  task: '调研运行时回补',
+  status: 'CONNECTING',
+};
+
+const progressPayload: ToolProgressPayload = {
+  runtimeEventId: 'runtime-fact-1',
+  toolInvocationId: 'tool-deep-search-1',
+  toolName: 'deep_search_tool',
+  toolSequence: 1,
+  stage: 'search_completed',
+  status: 'completed',
+  message: '已获得候选来源',
+  presentationKind: 'deep_search.search_results.v1',
+  presentationSchemaVersion: '1',
+  presentationData: { sources: [] },
+};
+
+const progressEvent: RuntimeEvent<ToolProgressPayload> = {
+  schemaVersion: 'v1',
+  eventId: progressPayload.runtimeEventId,
+  sequence: 2,
+  eventType: 'TOOL_PROGRESS',
+  occurredAt: '2026-08-05T08:00:00Z',
+  sessionId: run.sessionId,
+  runId: run.runId,
+  requestId: run.requestId,
+  agentId: run.agentId,
+  payload: progressPayload,
+};
+
+const startedEvent: RuntimeEvent = {
+  schemaVersion: 'v1',
+  eventId: 'run-started-1',
+  sequence: 1,
+  eventType: 'RUN_STARTED',
+  occurredAt: '2026-08-05T07:59:59Z',
+  sessionId: run.sessionId,
+  runId: run.runId,
+  requestId: run.requestId,
+  agentId: run.agentId,
+  payload: { status: 'RUNNING', task: run.task },
+};
+
+const completedEvent: RuntimeEvent = {
+  schemaVersion: 'v1',
+  eventId: 'run-completed-1',
+  sequence: 3,
+  eventType: 'RUN_COMPLETED',
+  occurredAt: '2026-08-05T08:00:02Z',
+  sessionId: run.sessionId,
+  runId: run.runId,
+  requestId: run.requestId,
+  agentId: run.agentId,
+  payload: { status: 'COMPLETED', summary: '研究已完成' },
+};
+
+function replay(events: RuntimeEvent[]): RunReplay {
+  return { run: { ...run, status: 'RUNNING', isHistorical: true }, events };
+}
+
+function createDataSource(overrides: Partial<RuntimeDataSource> = {}): RuntimeDataSource {
+  return {
+    listSessions: async () => [],
+    createSession: async () => ({ sessionId: 'session-created', title: '新建对话', updatedAt: '', runCount: 0 }),
+    getConversation: async (sessionId) => ({
+      session: { sessionId, title: '测试会话', updatedAt: '', runCount: 0 },
+      replays: [],
+    }),
+    listAgents: async () => [],
+    startRun: async () => run,
+    subscribeRunEvents: async () => undefined,
+    listRuns: async () => [],
+    getRunReplay: async () => replay([]),
+    ...overrides,
+  };
+}
 
 function Probe() {
-  const { state } = useRuntimeContext();
-  return <span>{state.agentsLoadState}:{state.agents.length}:{state.eventsByRunId['run-history-success']?.length ?? 0}</span>;
+  const { state, startRun } = useRuntimeContext();
+  const runState = state.runsById[run.runId];
+  const events = state.eventsByRunId[run.runId] ?? [];
+  const latestIssue = state.issues.at(-1)?.message ?? '';
+
+  return (
+    <>
+      <button type="button" onClick={() => void startRun({ agentId: run.agentId, sessionId: run.sessionId, task: run.task })}>
+        启动
+      </button>
+      <output data-testid="runtime-state">
+        {`${runState?.status ?? 'MISSING'}|${state.streamState}|${events.length}|${events.map((event) => event.eventId).join(',')}|${latestIssue}`}
+      </output>
+    </>
+  );
 }
 
 describe('RuntimeProvider', () => {
-  it('加载 gateway 返回的 Agent', async () => {
-    render(<RuntimeProvider dataSource={new DemoRuntimeDataSource()}><Probe /></RuntimeProvider>);
-    await waitFor(() => expect(screen.getByText('READY:4:6')).toBeInTheDocument());
+  it('SSE 异常后以包含终态的 Replay 原子回补已提交的 Progress', async () => {
+    const getRunReplay = vi.fn(async () => replay([progressEvent, completedEvent]));
+    const dataSource = createDataSource({
+      getRunReplay,
+      subscribeRunEvents: async (_runId, listener) => {
+        listener(startedEvent);
+        listener(progressEvent);
+        throw new Error('connection closed');
+      },
+    });
+
+    render(<RuntimeProvider dataSource={dataSource}><Probe /></RuntimeProvider>);
+    fireEvent.click(screen.getByRole('button', { name: '启动' }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('runtime-state')).toHaveTextContent('COMPLETED|IDLE|2|runtime-fact-1,run-completed-1');
+    });
+    expect(getRunReplay).toHaveBeenCalledTimes(1);
+  });
+
+  it('回补后仍未终态时明确标记连接已断开', async () => {
+    const dataSource = createDataSource({
+      getRunReplay: async () => replay([progressEvent]),
+      subscribeRunEvents: async (_runId, listener) => {
+        listener(startedEvent);
+        throw new Error('connection closed');
+      },
+    });
+
+    render(<RuntimeProvider dataSource={dataSource}><Probe /></RuntimeProvider>);
+    fireEvent.click(screen.getByRole('button', { name: '启动' }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('runtime-state')).toHaveTextContent('RUNNING|ERROR|1|runtime-fact-1|运行输出连接已断开，已回补已提交的过程。');
+    });
+  });
+
+  it('回补失败时保留断开前已经展示的 Progress', async () => {
+    const dataSource = createDataSource({
+      getRunReplay: async () => { throw new Error('history unavailable'); },
+      subscribeRunEvents: async (_runId, listener) => {
+        listener(startedEvent);
+        listener(progressEvent);
+        throw new Error('connection closed');
+      },
+    });
+
+    render(<RuntimeProvider dataSource={dataSource}><Probe /></RuntimeProvider>);
+    fireEvent.click(screen.getByRole('button', { name: '启动' }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('runtime-state')).toHaveTextContent('RUNNING|ERROR|2|run-started-1,runtime-fact-1|运行输出连接已断开，且无法回补已提交的过程。');
+    });
+  });
+
+  it('主动取消订阅时不发起历史回补', async () => {
+    const getRunReplay = vi.fn(async () => replay([]));
+    const subscribeRunEvents = vi.fn((_runId: string, _listener: (event: RuntimeEvent) => void, signal: AbortSignal) => new Promise<void>((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true });
+    }));
+    const { unmount } = render(<RuntimeProvider dataSource={createDataSource({ getRunReplay, subscribeRunEvents })}><Probe /></RuntimeProvider>);
+    fireEvent.click(screen.getByRole('button', { name: '启动' }));
+
+    await waitFor(() => expect(subscribeRunEvents).toHaveBeenCalledTimes(1));
+    unmount();
+
+    await waitFor(() => expect(getRunReplay).not.toHaveBeenCalled());
   });
 });

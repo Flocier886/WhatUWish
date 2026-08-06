@@ -124,7 +124,6 @@ public class SkillScriptRunnerTool implements BaseTool {
                 .errorCode(response.getErrorCode())
                 .errorMessage(response.getErrorMessage())
                 .metadata(response.getMetadata() == null ? new LinkedHashMap<>() : response.getMetadata())
-                .rawPayload(response)
                 .build();
     }
 
@@ -216,7 +215,6 @@ public class SkillScriptRunnerTool implements BaseTool {
                 .toolResult(message)
                 .llmObservation(message)
                 .structuredOutput(output)
-                .rawPayload(output)
                 .build();
     }
 }

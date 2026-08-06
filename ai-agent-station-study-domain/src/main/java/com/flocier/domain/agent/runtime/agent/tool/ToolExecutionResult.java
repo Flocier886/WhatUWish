@@ -43,11 +43,6 @@ public class ToolExecutionResult {
     private String outputText;
 
     /**
-     * 工具原始或结构化输出对象。
-     */
-    private Object outputData;
-
-    /**
      * 工具面向 LLM 的 observation。
      */
     private String llmObservation;
@@ -63,7 +58,6 @@ public class ToolExecutionResult {
     @Builder.Default
     private List<Map<String, Object>> ledgerFacts = List.of();
 
-    private Object rawPayload;
 
     private Instant startedAt;
 
@@ -73,6 +67,10 @@ public class ToolExecutionResult {
 
     @Builder.Default
     private List<String> artifactRefs = List.of();
+
+    /** 工具明确声明的 artifact 描述符，仅供运行时登记，不写入通用结果快照。 */
+    @Builder.Default
+    private List<Map<String, Object>> artifactDescriptors = List.of();
 
     @Builder.Default
     private Map<String, Object> attributes = new LinkedHashMap<>();

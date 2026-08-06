@@ -6,6 +6,7 @@ from app.tools.directory_list import DirectoryListTool
 from app.tools.file_read import FileReadTool
 from app.tools.file_write import FileWriteTool
 from app.tools.file_search import FileSearchTool
+from app.tools.search_provider import SearchHit
 from app.tools.web_search import WebSearchTool
 
 
@@ -53,15 +54,16 @@ def test_artifact_read_observation_contains_artifact_preview(tmp_path, monkeypat
     monkeypatch.setattr(runtime_context, "WORKSPACE_ROOT", tmp_path)
     monkeypatch.setattr(runtime_context, "DEFAULT_ARTIFACT_DIR", tmp_path / "artifacts")
     monkeypatch.setenv("AI_AGENT_ARTIFACT_STORAGE_DIR", str(tmp_path / "artifact-storage"))
-    artifact_dir = runtime_context.ensure_artifact_dir()
-    artifact = artifact_dir / "001-summary.md"
-    artifact.write_text("产物正文：observation 需要可读预览", encoding="utf-8")
+    saved = ArtifactSaveTool().execute(
+        request("artifact_save", {"name": "summary.md", "content": "产物正文：observation 需要可读预览"})
+    )
+    assert saved.success is True
 
-    response = ArtifactReadTool().execute(request("artifact_read", {"name": "summary.md"}))
+    response = ArtifactReadTool().execute(request("artifact_read", {"storageKey": saved.structured["storageKey"]}))
 
     assert response.success is True
     assert "产物正文" in response.llm_observation
-    assert "已读取产物" in response.llm_observation
+    assert "已读取 artifact" in response.llm_observation
 
 
 def test_artifact_save_and_read_should_close_reference_loop(tmp_path, monkeypatch):
@@ -101,16 +103,9 @@ def test_artifact_save_and_read_should_close_reference_loop(tmp_path, monkeypatc
     assert read_by_artifact_id.success is True
     assert "产物闭环内容" in read_by_artifact_id.llm_observation
 
-    read_by_name = ArtifactReadTool().execute(request("artifact_read", {"name": "tool-summary.txt"}))
-    assert read_by_name.success is True
-    assert "产物闭环内容" in read_by_name.llm_observation
-
-    short_file_name = save_response.structured["fileName"]
-    read_by_short_path = ArtifactReadTool().execute(
-        request("artifact_read", {"name": "tool-summary.txt", "path": short_file_name})
-    )
-    assert read_by_short_path.success is True
-    assert "产物闭环内容" in read_by_short_path.llm_observation
+    legacy_read = ArtifactReadTool().execute(request("artifact_read", {"name": "tool-summary.txt"}))
+    assert legacy_read.success is False
+    assert legacy_read.error_code == "invalid_argument"
 
 
 def test_file_write_returns_artifact_metadata(tmp_path, monkeypatch):
@@ -169,10 +164,28 @@ def test_file_write_should_return_structured_failure_when_artifact_storage_is_un
     assert "artifact storage" in response.llm_observation
 
 
-def test_web_search_observation_contains_titles_urls_and_placeholder_hint():
+def test_web_search_observation_contains_real_source_summary(monkeypatch):
+    class StubSearchProvider:
+        def search(self, query: str, limit: int) -> list[SearchHit]:
+            assert query == "agent tool observation"
+            assert limit == 2
+            return [
+                SearchHit(
+                    title="真实研究来源",
+                    url="https://example.com/research",
+                    domain="example.com",
+                    snippet="这是经过 Provider 返回并规范化的真实来源摘要。",
+                    provider="tavily",
+                    rank=1,
+                )
+            ]
+
+    monkeypatch.setattr("app.tools.web_search.create_search_provider", lambda: StubSearchProvider())
     response = WebSearchTool().execute(request("web_search", {"query": "agent tool observation", "limit": 2}))
 
     assert response.success is True
-    assert "Search Result 1" in response.llm_observation
+    assert "真实研究来源" in response.llm_observation
     assert "URL:" in response.llm_observation
-    assert "占位搜索结果" in response.llm_observation
+    assert "example.com (tavily)" in response.llm_observation
+    assert "占位" not in response.llm_observation
+    assert response.metadata == {"limit": 2, "resultCount": 1}

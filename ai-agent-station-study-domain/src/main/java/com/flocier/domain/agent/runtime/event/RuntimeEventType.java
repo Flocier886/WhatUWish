@@ -5,6 +5,7 @@ public enum RuntimeEventType {
     RUN_STARTED,
     RUN_STATUS,
     LLM_RESPONSE,
+    TOOL_PROGRESS,
     TOOL_RESULT,
     ARTIFACT_CREATED,
     RUN_COMPLETED,

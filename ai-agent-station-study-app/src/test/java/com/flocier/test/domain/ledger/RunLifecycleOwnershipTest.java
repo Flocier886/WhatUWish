@@ -132,7 +132,8 @@ public class RunLifecycleOwnershipTest {
 
         ToolInvocationLedgerEntity tool = fixture.toolRepository.findByRunId("run-tool-ext").get(0);
         Assert.assertFalse(tool.getExt().containsKey("contextAttributes"));
-        Assert.assertEquals("tool observation", tool.getExt().get("llmObservation"));
+        Assert.assertFalse(tool.getExt().containsKey("llmObservation"));
+        Assert.assertFalse(tool.getExt().containsKey("agentId"));
     }
 
     private boolean hasLedgerFactServiceField(Class<?> strategyClass) {

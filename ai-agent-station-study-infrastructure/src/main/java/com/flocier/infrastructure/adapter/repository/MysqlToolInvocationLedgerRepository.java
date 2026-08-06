@@ -31,6 +31,14 @@ public class MysqlToolInvocationLedgerRepository implements IToolInvocationLedge
     }
 
     @Override
+    public void update(ToolInvocationLedgerEntity entity) {
+        if (entity == null || toolInvocationLedgerDao.update(toPo(entity)) != 1) {
+            throw new IllegalStateException("Tool invocation does not exist: "
+                    + (entity == null ? null : entity.getToolInvocationId()));
+        }
+    }
+
+    @Override
     public Optional<ToolInvocationLedgerEntity> findByIdempotencyKey(String idempotencyKey) {
         return Optional.ofNullable(toolInvocationLedgerDao.queryByIdempotencyKey(idempotencyKey)).map(this::toEntity);
     }

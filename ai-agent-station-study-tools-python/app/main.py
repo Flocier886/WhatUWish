@@ -1,6 +1,18 @@
+import logging
+
 from fastapi import FastAPI
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from app.api.routes import router
+from app.runtime.configuration import config_section, load_application_configuration
+
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+)
 
 
 app = FastAPI(
@@ -9,3 +21,70 @@ app = FastAPI(
 )
 
 app.include_router(router)
+
+
+@app.exception_handler(RequestValidationError)
+async def handle_request_validation_error(request, exc: RequestValidationError):
+    """将 DeepSearch 的入口校验失败收敛为可诊断但不回显原始请求的协议。"""
+    if request.url.path != "/api/v1/rich-tools/deep-search/stream":
+        return await request_validation_exception_handler(request, exc)
+    violations = []
+    for error in exc.errors()[:8]:
+        violation = {
+            "field": _validation_field(error.get("loc")),
+            "rule": _validation_rule(error.get("type")),
+        }
+        limit = _validation_limit(error.get("ctx"))
+        if limit is not None:
+            violation["limit"] = limit
+        violations.append(violation)
+    logging.getLogger(__name__).warning(
+        "DeepSearch request validation failed: violationCount=%s fields=%s",
+        len(violations),
+        [item["field"] for item in violations],
+    )
+    return JSONResponse(
+        status_code=422,
+        content={
+            "errorCode": "deep_search_request_invalid",
+            "message": "DeepSearch 请求不符合输入契约。",
+            "violations": violations,
+        },
+    )
+
+
+def _validation_field(location) -> str:
+    parts = [str(item) for item in location if str(item) != "body"] if isinstance(location, tuple | list) else []
+    return ".".join(parts) if parts else "request"
+
+
+def _validation_rule(error_type) -> str:
+    value = str(error_type or "invalid")
+    return value if value.replace("_", "").isalnum() else "invalid"
+
+
+def _validation_limit(context) -> int | float | None:
+    if not isinstance(context, dict):
+        return None
+    for name in ("max_length", "min_length", "ge", "le"):
+        value = context.get(name)
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            return value
+    return None
+
+
+def run_local_server() -> None:
+    """以 application.yaml 的 server 配置启动本地服务。"""
+    import uvicorn
+
+    server = config_section(load_application_configuration(), "server")
+    host = str(server.get("host", "127.0.0.1")).strip() or "127.0.0.1"
+    try:
+        port = int(server.get("port", 18081))
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("server.port 必须是整数") from exc
+    uvicorn.run(app, host=host, port=port)
+
+
+if __name__ == "__main__":
+    run_local_server()

@@ -1,7 +1,5 @@
 package com.flocier.test.domain.tool;
 
-import com.alibaba.fastjson.JSON;
-import com.alibaba.fastjson.JSONObject;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
 import com.flocier.domain.agent.runtime.agent.tool.ToolCollectionFactory;
@@ -102,15 +100,11 @@ public class PythonToolRuntimeLiveTest {
 
         Assert.assertTrue(saveResult.isSuccess());
         Assert.assertEquals("artifact_save", saveResult.getToolName());
-        Assert.assertNotNull(saveResult.getRawPayload());
+        Assert.assertFalse(saveResult.getArtifactDescriptors().isEmpty());
+        Map<String, Object> artifact = saveResult.getArtifactDescriptors().get(0);
 
-        JSONObject rawPayload = JSON.parseObject(JSON.toJSONString(saveResult.getRawPayload()));
-        List<JSONObject> artifacts = rawPayload.getJSONArray("artifacts").toJavaList(JSONObject.class);
-        Assert.assertNotNull(artifacts);
-        Assert.assertFalse(artifacts.isEmpty());
-
-        String storageKey = artifacts.get(0).getString("storageKey");
-        String artifactId = artifacts.get(0).getString("artifactId");
+        String storageKey = String.valueOf(artifact.get("storageKey"));
+        String artifactId = String.valueOf(artifact.get("artifactId"));
         Assert.assertNotNull(storageKey);
         Assert.assertFalse(storageKey.isBlank());
         Assert.assertNotNull(artifactId);

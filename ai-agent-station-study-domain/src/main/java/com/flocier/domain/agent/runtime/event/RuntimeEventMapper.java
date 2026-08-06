@@ -29,7 +29,8 @@ public class RuntimeEventMapper {
                     new RunFailedPayload("FAILED", run.getErrorCode(), firstNonBlank(run.getErrorMessage(), "运行失败")));
         }
         return draft(RuntimeEventType.RUN_COMPLETED, run, run.getFinishedAt(),
-                new RunCompletedPayload("COMPLETED", firstNonBlank(run.getSummary(), "运行完成"), List.of(), null));
+                new RunCompletedPayload("COMPLETED", RuntimeEventToolPresentation.summary(
+                        firstNonBlank(run.getSummary(), "运行完成")), List.of(), null));
     }
 
     public RuntimeEventDraft llmResponse(LlmInvocationLedgerEntity invocation, LlmResponse response) {
@@ -40,19 +41,23 @@ public class RuntimeEventMapper {
         return new RuntimeEventDraft(RuntimeEventType.LLM_RESPONSE, instant(invocation.getFinishedAt()),
                 invocation.getSessionId(), invocation.getRunId(), invocation.getRequestId(),
                 agentId(invocation.getExt()), new LlmResponsePayload(invocation.getLlmInvocationId(), invocation.getStepNo(),
-                invocation.getModel(), invocation.getScene(), firstNonBlank(text, invocation.getResponseSummary())));
+                invocation.getModel(), invocation.getScene(), RuntimeEventToolPresentation.summary(
+                        firstNonBlank(text, invocation.getResponseSummary()))));
     }
 
     public RuntimeEventDraft toolResult(ToolInvocationLedgerEntity invocation, ToolExecutionResult result) {
         String observation = firstNonBlank(result == null ? null : result.getLlmObservation(),
                 result == null ? null : result.getPreferredObservationText(), invocation.getResponseSummary());
-        String status = isSucceeded(invocation.getStatus(), result == null ? null : result.getStatus()) ? "SUCCEEDED" : "FAILED";
+        String status = presentationStatus(invocation.getStatus(), result == null ? null : result.getStatus());
         return new RuntimeEventDraft(RuntimeEventType.TOOL_RESULT, instant(invocation.getFinishedAt()),
                 invocation.getSessionId(), invocation.getRunId(), invocation.getRequestId(), agentId(invocation.getExt()),
                 new ToolResultPayload(invocation.getToolInvocationId(), invocation.getToolCallId(), invocation.getLlmInvocationId(),
                         invocation.getStepNo(), invocation.getToolName(), status,
-                        invocation.getLlmInvocationId() == null ? "ORPHAN" : "PERSISTED", invocation.getRequestSummary(),
-                        firstNonBlank(observation, "工具未返回可展示 observation"), invocation.getErrorCode(), invocation.getErrorMessage(), List.of()));
+                        invocation.getLlmInvocationId() == null ? "ORPHAN" : "PERSISTED",
+                        RuntimeEventToolPresentation.arguments(invocation.getToolName(), invocation.getRequestSummary()),
+                        RuntimeEventToolPresentation.observation(invocation.getToolName(),
+                                firstNonBlank(observation, "工具未返回可展示 observation")),
+                        invocation.getErrorCode(), RuntimeEventToolPresentation.errorMessage(invocation.getErrorMessage()), List.of()));
     }
 
     public RuntimeEventDraft artifactCreated(ArtifactLedgerEntity artifact, String agentId) {
@@ -90,6 +95,14 @@ public class RuntimeEventMapper {
     private boolean isSucceeded(String invocationStatus, String resultStatus) {
         String status = firstNonBlank(invocationStatus, resultStatus);
         return "SUCCESS".equalsIgnoreCase(status) || "SUCCEEDED".equalsIgnoreCase(status) || "RECORDED".equalsIgnoreCase(status);
+    }
+
+    private String presentationStatus(String invocationStatus, String resultStatus) {
+        String status = firstNonBlank(invocationStatus, resultStatus);
+        if ("PARTIAL_SUCCESS".equalsIgnoreCase(status) || "PARTIAL-SUCCESS".equalsIgnoreCase(status)) {
+            return "PARTIAL_SUCCESS";
+        }
+        return isSucceeded(invocationStatus, resultStatus) ? "SUCCEEDED" : "FAILED";
     }
 
     private String normalizeVisibility(String visibility) {
