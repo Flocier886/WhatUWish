@@ -135,7 +135,7 @@ public class RuntimeReplayEventMapper {
                         value(delivery.getArtifactType(), "artifact"), delivery.getMimeType(), delivery.getSize(), delivery.getSummary(),
                         visibility(artifact.getVisibility()), value(artifact.getToolInvocationId(), artifact.getSourceToolInvocationId()),
                         delivery.getSourceStage(), delivery.getAccessState().name(),
-                        delivery.isPreviewSupported(), delivery.isDownloadSupported()));
+                        delivery.getPreview(), delivery.isPreviewSupported(), delivery.isDownloadSupported()));
     }
 
     private RuntimeEvent completedFallback(RunLedgerEntity run, List<String> artifactIds, long sequence, boolean[] incomplete) {

@@ -7,28 +7,32 @@ import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.ledger.model.replay.ArtifactReplayEntry;
 import org.apache.commons.lang3.StringUtils;
 
-import java.util.Locale;
-
 /** 统一生成面向用户的 Artifact 交付投影，不传播任何内部存储定位信息。 */
 public final class ArtifactDeliveryFileMapper {
     private ArtifactDeliveryFileMapper() {
     }
 
     public static ArtifactDeliveryFile fromLedger(ArtifactLedgerEntity artifact, ArtifactAccessState accessState,
-                                                   boolean previewSupported, boolean downloadSupported) {
+                                                   boolean downloadSupported) {
+        return fromLedger(artifact, accessState, ledgerSize(artifact), downloadSupported);
+    }
+
+    public static ArtifactDeliveryFile fromLedger(ArtifactLedgerEntity artifact, ArtifactAccessState accessState,
+                                                   Long authoritativeSize, boolean downloadSupported) {
+        Long size = authoritativeSize == null ? ledgerSize(artifact) : authoritativeSize;
         return delivery(artifact.getArtifactId(), artifact.getRunId(),
                 StringUtils.firstNonBlank(artifact.getArtifactName(), artifact.getFileName(), "未命名产物"),
                 artifact.getArtifactType(), artifact.getMimeType(),
-                artifact.getFileSize() == null ? artifact.getSize() : artifact.getFileSize(),
+                size,
                 artifact.getContentSummary(), artifact.getSourceName(), accessState,
-                previewSupported, downloadSupported);
+                artifact.getFileName(), downloadSupported);
     }
 
     public static ArtifactDeliveryFile fromReplay(ArtifactReplayEntry artifact) {
         return delivery(artifact.getArtifactId(), artifact.getMetadata().getRunId(), artifact.getName(),
                 artifact.getArtifactType(), artifact.getMimeType(), artifact.getSize(), artifact.getSummary(),
                 artifact.getSourceStage(), accessState(artifact.getAccessState()),
-                artifact.isPreviewSupported(), artifact.isDownloadSupported());
+                artifact.getName(), artifact.isDownloadSupported());
     }
 
     public static ArtifactDeliveryFile fromBinding(ArtifactRuntimeBinding binding) {
@@ -42,21 +46,20 @@ public final class ArtifactDeliveryFileMapper {
                 descriptor.getArtifactType(), descriptor.getMimeType(), descriptor.getFileSize(),
                 descriptor.getContentSummary(), StringUtils.firstNonBlank(descriptor.getSourceName(),
                         source == null ? null : source.getToolName()), ArtifactAccessState.AVAILABLE,
-                previewSupported(descriptor.getMimeType(), descriptor.getFileName()), true);
-    }
-
-    public static boolean previewSupported(String mimeType, String fileName) {
-        String mime = StringUtils.defaultString(mimeType).toLowerCase(Locale.ROOT);
-        return "text/markdown".equals(mime) || "text/x-markdown".equals(mime)
-                || StringUtils.defaultString(fileName).toLowerCase(Locale.ROOT).endsWith(".md");
+                descriptor.getFileName(), true);
     }
 
     private static ArtifactDeliveryFile delivery(String artifactId, String runId, String name, String artifactType,
                                                    String mimeType, Long size, String summary, String sourceStage,
-                                                   ArtifactAccessState accessState, boolean previewSupported,
+                                                   ArtifactAccessState accessState, String fileName,
                                                    boolean downloadSupported) {
+        ArtifactPreviewDescriptor preview = ArtifactPreviewPolicy.describe(accessState, mimeType, fileName, size);
         return new ArtifactDeliveryFile(artifactId, runId, name, artifactType, mimeType, size, summary,
-                sourceStage, accessState, previewSupported, downloadSupported);
+                sourceStage, accessState, preview, preview != null, downloadSupported);
+    }
+
+    private static Long ledgerSize(ArtifactLedgerEntity artifact) {
+        return artifact.getFileSize() == null ? artifact.getSize() : artifact.getFileSize();
     }
 
     private static ArtifactAccessState accessState(String value) {

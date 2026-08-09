@@ -5,6 +5,7 @@ import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessState;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentAccessException;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentAccessService;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewDescriptor;
 import com.flocier.trigger.http.ArtifactContentController;
 import org.junit.Before;
 import org.junit.Test;
@@ -41,12 +42,15 @@ public class ArtifactContentControllerTest {
     public void shouldReturnControlledMetadataWithoutStorageFields() throws Exception {
         when(service.metadata("run-1", "artifact-1")).thenReturn(new ArtifactDeliveryFile(
                 "artifact-1", "run-1", "report.md", "report", "text/markdown", 128L,
-                "safe summary", "deep_search_tool", ArtifactAccessState.AVAILABLE, true, true));
+                "safe summary", "deep_search_tool", ArtifactAccessState.AVAILABLE,
+                ArtifactPreviewDescriptor.markdownV1(), true, true));
 
         mockMvc.perform(get("/api/v1/artifacts/runs/run-1/artifact-1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.artifactId").value("artifact-1"))
                 .andExpect(jsonPath("$.data.runId").value("run-1"))
+                .andExpect(jsonPath("$.data.preview.kind").value("markdown"))
+                .andExpect(jsonPath("$.data.preview.schemaVersion").value("v1"))
                 .andExpect(jsonPath("$.data.previewSupported").value(true))
                 .andExpect(jsonPath("$.data.downloadSupported").value(true))
                 .andExpect(content().string(not(containsString("storageKey"))))
@@ -91,7 +95,7 @@ public class ArtifactContentControllerTest {
                 .thenThrow(new ArtifactContentAccessException(ArtifactAccessState.NOT_FOUND));
         when(service.metadata("run-1", "missing"))
                 .thenReturn(new ArtifactDeliveryFile("missing", "run-1", "missing.md", "report",
-                        "text/markdown", 10L, null, null, ArtifactAccessState.UNAVAILABLE, false, false));
+                        "text/markdown", 10L, null, null, ArtifactAccessState.UNAVAILABLE, null, false, false));
         when(service.preview("run-1", "binary"))
                 .thenThrow(new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE));
 

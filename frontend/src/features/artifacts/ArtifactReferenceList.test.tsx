@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ArtifactReference } from '@/domain/runtime/types';
+import { ArtifactContentError, type ArtifactContentDataSource } from './gateway/ArtifactContentDataSource';
 import { ArtifactReferenceList } from './ArtifactReferenceList';
 
 const markdownArtifact: ArtifactReference = {
@@ -18,70 +19,105 @@ const markdownArtifact: ArtifactReference = {
   accessState: 'AVAILABLE',
   previewSupported: true,
   downloadSupported: true,
+  preview: { kind: 'markdown', schemaVersion: 'v1' },
 };
 
+function dataSource(content = '# Preview title'): ArtifactContentDataSource {
+  return {
+    loadPreview: vi.fn().mockResolvedValue(content),
+    buildDownloadHref: vi.fn((runId, artifactId) => `/api/v1/artifacts/runs/${runId}/${artifactId}/download`),
+  };
+}
+
 describe('ArtifactReferenceList', () => {
-  beforeEach(() => {
-    Object.defineProperty(Element.prototype, 'scrollIntoView', {
-      configurable: true,
-      value: vi.fn(),
-    });
-  });
+  afterEach(() => vi.restoreAllMocks());
 
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  });
+  it('在独立 Reader 加载 Markdown，关闭后释放正文、恢复焦点且不滚动会话', async () => {
+    const source = dataSource();
+    const { container } = render(<div className="conversation-scroll"><ArtifactReferenceList artifacts={[markdownArtifact]} dataSource={source} /></div>);
+    const conversation = container.querySelector<HTMLElement>('.conversation-scroll')!;
+    conversation.scrollTop = 137;
+    const previewButton = screen.getByRole('button', { name: '预览文件 report.md' });
 
-  it('loads Markdown preview through the file service and keeps download scoped to the run', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, text: async () => '# Preview title' });
-    vi.stubGlobal('fetch', fetchMock);
-    render(<ArtifactReferenceList artifacts={[markdownArtifact]} />);
-
-    await userEvent.setup().click(screen.getByRole('button', { name: '预览文件' }));
+    await userEvent.setup().click(previewButton);
 
     expect(await screen.findByRole('heading', { name: 'Preview title' })).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/api\/v1\/artifacts\/runs\/run-1\/artifact-1\/preview$/));
-    expect(screen.getByRole('link', { name: '下载文件' })).toHaveAttribute(
-      'href', expect.stringMatching(/\/api\/v1\/artifacts\/runs\/run-1\/artifact-1\/download$/),
-    );
-    expect(screen.getByText(/deep_search_tool/)).toBeInTheDocument();
+    expect(source.loadPreview).toHaveBeenCalledTimes(1);
+    expect(source.loadPreview).toHaveBeenCalledWith('run-1', 'artifact-1', expect.any(AbortSignal));
+    expect(screen.getByTestId('artifact-reader-scroll-root')).toBeInTheDocument();
+    expect(conversation.scrollTop).toBe(137);
+    expect(screen.getByRole('link', { name: '下载文件 report.md' })).toHaveAttribute('href', '/api/v1/artifacts/runs/run-1/artifact-1/download');
+
+    await userEvent.setup().click(screen.getByRole('button', { name: '关闭文件预览' }));
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Preview title' })).not.toBeInTheDocument());
+    expect(previewButton).toHaveFocus();
+    expect(conversation.scrollTop).toBe(137);
+
+    await userEvent.setup().click(previewButton);
+    await screen.findByRole('heading', { name: 'Preview title' });
+    expect(source.loadPreview).toHaveBeenCalledTimes(2);
   });
 
-  it('shows download only when preview capability is disabled', () => {
-    render(<ArtifactReferenceList artifacts={[{
-      ...markdownArtifact,
-      artifactId: 'artifact-json',
-      name: 'data.json',
-      mimeType: 'application/json',
-      previewSupported: false,
-    }]} />);
+  it('使用 Escape 关闭 Reader 并返回原触发器', async () => {
+    render(<ArtifactReferenceList artifacts={[markdownArtifact]} dataSource={dataSource()} />);
+    const user = userEvent.setup();
+    const trigger = screen.getByRole('button', { name: '预览文件 report.md' });
+    await user.click(trigger);
+    await screen.findByRole('dialog');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(trigger).toHaveFocus();
+  });
+
+  it('descriptor 缺失、kind 未知或版本未知时不展示预览动作且保留下载', () => {
+    const source = dataSource();
+    render(<ArtifactReferenceList artifacts={[
+      { ...markdownArtifact, artifactId: 'missing', name: 'missing.md', preview: undefined },
+      { ...markdownArtifact, artifactId: 'json', name: 'data.json', preview: { kind: 'json', schemaVersion: 'v1' } },
+      { ...markdownArtifact, artifactId: 'future', name: 'future.md', preview: { kind: 'markdown', schemaVersion: 'v2' } },
+    ]} dataSource={source} />);
 
     expect(screen.queryByRole('button', { name: /预览文件/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '下载文件' })).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: /下载文件/ })).toHaveLength(3);
+    expect(screen.getAllByText('当前客户端不支持在线预览。')).toHaveLength(3);
+    expect(source.loadPreview).not.toHaveBeenCalled();
   });
 
-  it('disables preview and download for unavailable content', () => {
-    render(<ArtifactReferenceList artifacts={[{
-      ...markdownArtifact,
-      accessState: 'NOT_FOUND',
-      previewSupported: false,
-      downloadSupported: false,
-    }]} />);
+  it('为受控错误显示固定文案，不展示底层响应内容', async () => {
+    const source = dataSource();
+    vi.mocked(source.loadPreview).mockRejectedValue(new ArtifactContentError('NOT_FOUND'));
+    render(<ArtifactReferenceList artifacts={[markdownArtifact]} dataSource={source} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: '预览文件 report.md' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('这个文件不存在或已被删除。');
+    expect(screen.queryByText(/storage|private|exception/i)).not.toBeInTheDocument();
+  });
 
+  it('不为不可访问历史 Artifact 渲染无效操作', () => {
+    render(<ArtifactReferenceList artifacts={[{ ...markdownArtifact, accessState: 'NOT_FOUND', previewSupported: false, downloadSupported: false }]} dataSource={dataSource()} />);
     expect(screen.getByText('文件当前不可访问。')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /预览文件/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: '下载文件' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /下载文件/ })).not.toBeInTheDocument();
   });
 
-  it('does not render internal locator fields from an unsafe input object', () => {
-    render(<ArtifactReferenceList artifacts={[{
-      ...markdownArtifact,
-      storageRef: '/private/file',
-      storageKey: 'private-key',
-      downloadUrl: 'https://persistent.example/private',
-    } as ArtifactReference]} />);
-
+  it('不渲染输入对象中的内部 locator 字段', () => {
+    render(<ArtifactReferenceList artifacts={[{ ...markdownArtifact, storageRef: '/private/file', storageKey: 'private-key', downloadUrl: 'https://persistent.example/private' } as ArtifactReference]} dataSource={dataSource()} />);
     expect(screen.queryByText(/private-key|private\/file|persistent\.example/)).not.toBeInTheDocument();
+  });
+
+  it('遮罩可关闭 Reader，焦点保持在 Dialog 内并在关闭后返回触发器', async () => {
+    render(<ArtifactReferenceList artifacts={[markdownArtifact]} dataSource={dataSource('body')} />);
+    const user = userEvent.setup();
+    const trigger = screen.getByRole('button', { name: '预览文件 report.md' });
+    await user.click(trigger);
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    await user.tab();
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    expect(screen.getByText('body').closest('[role="dialog"]')).toBe(dialog);
+    const overlay = dialog.previousElementSibling as HTMLElement;
+    expect(overlay).toBeTruthy();
+    await user.click(overlay);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(trigger).toHaveFocus();
   });
 });

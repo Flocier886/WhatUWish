@@ -13,8 +13,6 @@ import java.io.InputStream;
 @Service
 @RequiredArgsConstructor
 public class ArtifactContentAccessService {
-    private static final int PREVIEW_LIMIT_BYTES = 64 * 1024;
-
     private final IArtifactLedgerRepository artifactLedgerRepository;
     private final ArtifactAccessAuthorizer artifactAccessAuthorizer;
     private final ArtifactContentStore artifactContentStore;
@@ -23,23 +21,25 @@ public class ArtifactContentAccessService {
         ResolvedArtifact resolved = resolve(runId, artifactId, subject);
         try {
             ArtifactStoredContent storedContent = artifactContentStore.inspect(resolved.getLocator());
-            boolean previewSupported = previewSupported(resolved.getArtifact())
-                    && storedContent.getSize() <= PREVIEW_LIMIT_BYTES;
             return ArtifactDeliveryFileMapper.fromLedger(resolved.getArtifact(), ArtifactAccessState.AVAILABLE,
-                    previewSupported, true);
+                    storedContent.getSize(), true);
         } catch (ArtifactContentStoreException ignored) {
             return ArtifactDeliveryFileMapper.fromLedger(resolved.getArtifact(), ArtifactAccessState.UNAVAILABLE,
-                    false, false);
+                    false);
         }
     }
 
     public String preview(String runId, String artifactId, ArtifactAccessSubject subject) {
         ResolvedArtifact resolved = resolve(runId, artifactId, subject);
-        if (!previewSupported(resolved.getArtifact())) {
-            throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
-        }
         try {
-            return new String(artifactContentStore.readPreview(resolved.getLocator(), PREVIEW_LIMIT_BYTES), java.nio.charset.StandardCharsets.UTF_8);
+            ArtifactStoredContent storedContent = artifactContentStore.inspect(resolved.getLocator());
+            ArtifactPreviewDescriptor preview = ArtifactPreviewPolicy.describe(ArtifactAccessState.AVAILABLE,
+                    resolved.getArtifact().getMimeType(), resolved.getArtifact().getFileName(), storedContent.getSize());
+            if (preview == null) {
+                throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
+            }
+            return new String(artifactContentStore.readPreview(resolved.getLocator(),
+                    Math.toIntExact(ArtifactPreviewPolicy.PREVIEW_LIMIT_BYTES)), java.nio.charset.StandardCharsets.UTF_8);
         } catch (ArtifactContentStoreException exception) {
             throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
         }
@@ -82,10 +82,6 @@ public class ArtifactContentAccessService {
                 && !"llm_response".equalsIgnoreCase(artifact.getArtifactType())
                 && !"tool_result".equalsIgnoreCase(artifact.getArtifactType())
                 && !"inline_summary".equalsIgnoreCase(artifact.getStorageType());
-    }
-
-    private boolean previewSupported(ArtifactLedgerEntity artifact) {
-        return ArtifactDeliveryFileMapper.previewSupported(artifact.getMimeType(), artifact.getFileName());
     }
 
     @Value

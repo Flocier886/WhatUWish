@@ -1,4 +1,4 @@
-import type { ArtifactCreatedPayload, ArtifactReference, RunSummary, RuntimeConsoleState, RuntimeEvent, RuntimeIssue, ToolProgressPayload } from './types';
+import type { ArtifactCreatedPayload, ArtifactPreviewDescriptor, ArtifactReference, RunSummary, RuntimeConsoleState, RuntimeEvent, RuntimeIssue, ToolProgressPayload } from './types';
 import { isTerminalStatus } from './types';
 
 export type RuntimeAction =
@@ -29,12 +29,26 @@ export const createInitialState = (sessionId = 'session-demo-001'): RuntimeConso
 const forbiddenArtifactKeys = new Set(['storageRef', 'storageKey', 'downloadUrl', 'previewUrl', 'path', 'localPath', 'content']);
 const permittedArtifactKeys = new Set(['artifactId', 'reference', 'name', 'artifactType', 'mimeType', 'size', 'summary', 'visibility', 'sourceToolInvocationId', 'sourceStage', 'accessState', 'previewSupported', 'downloadSupported']);
 
+const descriptorToken = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+
+function sanitizePreview(value: unknown): ArtifactPreviewDescriptor | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const candidate = value as Record<string, unknown>;
+  if (typeof candidate.kind !== 'string' || typeof candidate.schemaVersion !== 'string') return undefined;
+  const kind = candidate.kind.trim();
+  const schemaVersion = candidate.schemaVersion.trim();
+  if (!descriptorToken.test(kind) || !descriptorToken.test(schemaVersion)) return undefined;
+  return { kind, schemaVersion };
+}
+
 export function sanitizeArtifact(payload: ArtifactCreatedPayload, runId = ''): ArtifactReference {
   const candidate = payload as unknown as Record<string, unknown>;
   const sanitized: Record<string, unknown> = {};
   Object.entries(candidate).forEach(([key, value]) => {
     if (permittedArtifactKeys.has(key) && !forbiddenArtifactKeys.has(key)) sanitized[key] = value;
   });
+  const preview = sanitizePreview(candidate.preview);
+  if (preview) sanitized.preview = preview;
   return { ...(sanitized as unknown as ArtifactReference), runId };
 }
 

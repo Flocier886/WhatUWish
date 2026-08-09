@@ -5,7 +5,7 @@ import com.alibaba.fastjson.JSONObject;
 import com.flocier.domain.agent.runtime.artifact.ArtifactReplayResolver;
 import com.flocier.domain.agent.runtime.artifact.ArtifactReplayResult;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessState;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFileMapper;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewPolicy;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.ledger.model.entity.LlmInvocationLedgerEntity;
 import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
@@ -75,7 +75,9 @@ public class ReplayProjector {
                 artifact.getMimeType(), artifact.getFileSize() == null ? artifact.getSize() : artifact.getFileSize(),
                 artifact.getContentSummary(), artifact.getVisibility(), toolInvocationId, artifact.getSourceName(),
                 available ? ArtifactAccessState.AVAILABLE.name() : ArtifactAccessState.NOT_FOUND.name(),
-                available && ArtifactDeliveryFileMapper.previewSupported(artifact.getMimeType(), artifact.getFileName()),
+                ArtifactPreviewPolicy.describe(available ? ArtifactAccessState.AVAILABLE : ArtifactAccessState.NOT_FOUND,
+                        artifact.getMimeType(), artifact.getFileName(),
+                        artifact.getFileSize() == null ? artifact.getSize() : artifact.getFileSize()) != null,
                 available);
     }
 

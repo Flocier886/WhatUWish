@@ -71,6 +71,11 @@ export interface RunSummary {
   dataIncomplete?: boolean;
 }
 
+export interface ArtifactPreviewDescriptor {
+  kind: string;
+  schemaVersion: string;
+}
+
 export interface ArtifactReference {
   artifactId: string;
   runId?: string;
@@ -86,6 +91,7 @@ export interface ArtifactReference {
   accessState?: 'AVAILABLE' | 'UNAVAILABLE' | 'FORBIDDEN' | 'NOT_FOUND';
   previewSupported?: boolean;
   downloadSupported?: boolean;
+  preview?: ArtifactPreviewDescriptor;
 }
 
 export interface RunStartedPayload { status: RunStatus; task: string }
