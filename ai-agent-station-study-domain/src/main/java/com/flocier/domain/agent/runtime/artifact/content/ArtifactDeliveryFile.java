@@ -14,6 +14,7 @@ public class ArtifactDeliveryFile {
     String summary;
     String sourceStage;
     ArtifactAccessState accessState;
+    ArtifactPreviewDescriptor preview;
     boolean previewSupported;
     boolean downloadSupported;
 }

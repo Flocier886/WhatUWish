@@ -1,5 +1,7 @@
 package com.flocier.domain.ledger.model.replay;
 
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessState;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewPolicy;
 import lombok.Getter;
 
 /** 可见 artifact 的白名单元数据回放条目。 */
@@ -27,7 +29,7 @@ public final class ArtifactReplayEntry implements ReplayTimelineEntry {
                                String summary, String visibility, String sourceToolInvocationId) {
         this(metadata, llmInvocationId, toolInvocationId, artifactId, name, artifactType, mimeType, size,
                 summary, visibility, sourceToolInvocationId, null, "AVAILABLE",
-                markdown(mimeType, name), true);
+                ArtifactPreviewPolicy.describe(ArtifactAccessState.AVAILABLE, mimeType, name, size) != null, true);
     }
 
     public ArtifactReplayEntry(ReplayEntryMetadata metadata, String llmInvocationId, String toolInvocationId,
@@ -49,10 +51,5 @@ public final class ArtifactReplayEntry implements ReplayTimelineEntry {
         this.accessState = accessState;
         this.previewSupported = previewSupported;
         this.downloadSupported = downloadSupported;
-    }
-
-    private static boolean markdown(String mimeType, String name) {
-        return "text/markdown".equalsIgnoreCase(mimeType) || "text/x-markdown".equalsIgnoreCase(mimeType)
-                || (name != null && name.toLowerCase(java.util.Locale.ROOT).endsWith(".md"));
     }
 }

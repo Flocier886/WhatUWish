@@ -25,12 +25,23 @@ describe('runtimeReducer', () => {
   });
 
   it('过滤 artifact 的路径和存储实现字段', () => {
-    const artifact = sanitizeArtifact({ artifactId: 'artifact-1', reference: 'artifact:safe', name: '报告.md', artifactType: 'report', visibility: 'VISIBLE', sourceStage: 'deep_search_tool', accessState: 'AVAILABLE', previewSupported: true, downloadSupported: true, storageRef: '/private/file', storageKey: 'private-key', downloadUrl: 'https://persistent.example/file', content: 'secret body' } as never, 'run-1');
-    expect(artifact).toMatchObject({ artifactId: 'artifact-1', reference: 'artifact:safe', runId: 'run-1', sourceStage: 'deep_search_tool', accessState: 'AVAILABLE', previewSupported: true, downloadSupported: true });
+    const artifact = sanitizeArtifact({ artifactId: 'artifact-1', reference: 'artifact:safe', name: '报告.md', artifactType: 'report', visibility: 'VISIBLE', sourceStage: 'deep_search_tool', accessState: 'AVAILABLE', previewSupported: true, downloadSupported: true, preview: { kind: 'future-json', schemaVersion: 'v7', content: 'secret nested body', previewUrl: 'https://persistent.example/preview', storageRef: '/private/nested', path: 'C:\\private' }, storageRef: '/private/file', storageKey: 'private-key', downloadUrl: 'https://persistent.example/file', content: 'secret body' } as never, 'run-1');
+    expect(artifact).toMatchObject({ artifactId: 'artifact-1', reference: 'artifact:safe', runId: 'run-1', sourceStage: 'deep_search_tool', accessState: 'AVAILABLE', previewSupported: true, downloadSupported: true, preview: { kind: 'future-json', schemaVersion: 'v7' } });
     expect(artifact).not.toHaveProperty('storageRef');
     expect(artifact).not.toHaveProperty('storageKey');
     expect(artifact).not.toHaveProperty('downloadUrl');
     expect(artifact).not.toHaveProperty('content');
+    expect(artifact.preview).toEqual({ kind: 'future-json', schemaVersion: 'v7' });
+    expect(artifact.preview).not.toHaveProperty('content');
+    expect(artifact.preview).not.toHaveProperty('previewUrl');
+    expect(artifact.preview).not.toHaveProperty('storageRef');
+    expect(artifact.preview).not.toHaveProperty('path');
+  });
+
+  it('丢弃结构无效的 preview descriptor', () => {
+    expect(sanitizeArtifact({ artifactId: 'artifact-1', preview: { kind: 'markdown', schemaVersion: '../v1' } } as never).preview).toBeUndefined();
+    expect(sanitizeArtifact({ artifactId: 'artifact-1', preview: { kind: 'markdown' } } as never).preview).toBeUndefined();
+    expect(sanitizeArtifact({ artifactId: 'artifact-1', preview: 'markdown/v1' } as never).preview).toBeUndefined();
   });
 
   it('按持久化 runtimeEventId 对同一 Rich Progress 去重', () => {

@@ -1,5 +1,6 @@
 import type { AgentSummary, ConversationSnapshot, RunReplay, RunSummary, RuntimeEvent, SessionSummary, StartRunCommand, ToolProgressPayload } from '@/domain/runtime/types';
 import type { RuntimeDataSource } from './RuntimeDataSource';
+import { apiUrl } from './api-base';
 
 type ApiResponse<T> = { code?: string | number; info?: string; data?: T };
 type RuntimeAgentResponse = {
@@ -20,12 +21,6 @@ type RuntimeSessionHistoryResponse = { session?: RuntimeSessionResponse; replays
 const eventTypes = new Set<RuntimeEvent['eventType']>([
   'RUN_STARTED', 'RUN_STATUS', 'LLM_RESPONSE', 'TOOL_PROGRESS', 'TOOL_RESULT', 'ARTIFACT_CREATED', 'RUN_COMPLETED', 'RUN_FAILED',
 ]);
-
-function apiUrl(path: string) {
-  const configuredBaseUrl = import.meta.env.VITE_AGENT_API_BASE_URL;
-  const baseUrl = (configuredBaseUrl ?? (import.meta.env.DEV ? 'http://127.0.0.1:8091' : '')).replace(/\/$/, '');
-  return `${baseUrl}${path}`;
-}
 
 function ensureRuntimeEvent(candidate: unknown, run: RunSummary): RuntimeEvent {
   if (!candidate || typeof candidate !== 'object') throw new Error('收到的运行事件不是对象。');

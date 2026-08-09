@@ -1,0 +1,17 @@
+package com.flocier.domain.agent.runtime.artifact.content;
+
+import lombok.Value;
+
+/** 描述文件服务返回的受控预览内容形态，不绑定具体前端组件。 */
+@Value
+public class ArtifactPreviewDescriptor {
+    public static final String MARKDOWN_KIND = "markdown";
+    public static final String V1 = "v1";
+
+    String kind;
+    String schemaVersion;
+
+    public static ArtifactPreviewDescriptor markdownV1() {
+        return new ArtifactPreviewDescriptor(MARKDOWN_KIND, V1);
+    }
+}

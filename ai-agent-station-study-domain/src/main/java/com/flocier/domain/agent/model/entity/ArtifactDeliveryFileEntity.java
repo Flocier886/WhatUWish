@@ -4,6 +4,7 @@ import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeBinding;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessState;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFileMapper;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewDescriptor;
 import lombok.Builder;
 import lombok.Value;
 
@@ -21,6 +22,7 @@ public class ArtifactDeliveryFileEntity {
     String summary;
     String sourceStage;
     ArtifactAccessState accessState;
+    ArtifactPreviewDescriptor preview;
     boolean previewSupported;
     boolean downloadSupported;
 
@@ -40,6 +42,7 @@ public class ArtifactDeliveryFileEntity {
                 .summary(delivery.getSummary())
                 .sourceStage(delivery.getSourceStage())
                 .accessState(delivery.getAccessState())
+                .preview(delivery.getPreview())
                 .previewSupported(delivery.isPreviewSupported())
                 .downloadSupported(delivery.isDownloadSupported())
                 .build();

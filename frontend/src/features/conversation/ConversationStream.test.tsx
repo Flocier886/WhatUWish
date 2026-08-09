@@ -69,14 +69,32 @@ describe('ConversationStream', () => {
       type: 'REPLAY_LOADED',
       run: historySuccessReplay.run,
       events: historySuccessReplay.events.map((event) => event.eventType === 'ARTIFACT_CREATED'
-        ? { ...event, payload: { ...event.payload, previewSupported: true, downloadSupported: true } }
+        ? { ...event, payload: { ...event.payload, previewSupported: true, downloadSupported: true, preview: { kind: 'markdown', schemaVersion: 'v1' } } }
         : event),
     });
 
     render(<ConversationStream state={state} />);
 
     expect(screen.getByRole('button', { name: '预览文件 课程反馈聚合表.csv' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '下载文件' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '下载文件 课程反馈聚合表.csv' })).toBeInTheDocument();
+  });
+
+  it('为当前 Run 与 History Replay 复用同一文件卡入口', () => {
+    const events = historySuccessReplay.events.map((event) => event.eventType === 'ARTIFACT_CREATED'
+      ? { ...event, payload: { ...event.payload, previewSupported: true, downloadSupported: true, preview: { kind: 'markdown', schemaVersion: 'v1' } } }
+      : event);
+    const liveRun = { ...historySuccessReplay.run, status: 'RUNNING' as const, summary: undefined, isHistorical: false };
+    let liveState = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run: liveRun });
+    events.filter((event) => event.eventType !== 'RUN_COMPLETED').forEach((event) => {
+      liveState = runtimeReducer(liveState, { type: 'EVENT_RECEIVED', event });
+    });
+    const { unmount } = render(<ConversationStream state={liveState} />);
+    expect(screen.getByRole('button', { name: '预览文件 课程反馈聚合表.csv' })).toBeInTheDocument();
+    unmount();
+
+    const replayState = runtimeReducer(createInitialState(), { type: 'REPLAY_LOADED', run: historySuccessReplay.run, events });
+    render(<ConversationStream state={replayState} />);
+    expect(screen.getByRole('button', { name: '预览文件 课程反馈聚合表.csv' })).toBeInTheDocument();
   });
 
   it('shows active feedback before the first model response arrives', () => {

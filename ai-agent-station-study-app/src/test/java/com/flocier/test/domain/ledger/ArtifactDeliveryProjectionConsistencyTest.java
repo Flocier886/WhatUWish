@@ -59,6 +59,10 @@ public class ArtifactDeliveryProjectionConsistencyTest {
         Assert.assertEquals(live.getAccessState(), finalFile.getAccessState().name());
         Assert.assertEquals(live.isPreviewSupported(), replay.isPreviewSupported());
         Assert.assertEquals(live.isPreviewSupported(), finalFile.isPreviewSupported());
+        Assert.assertEquals(live.getPreview(), replay.getPreview());
+        Assert.assertEquals(live.getPreview(), finalFile.getPreview());
+        Assert.assertEquals("markdown", live.getPreview().getKind());
+        Assert.assertEquals("v1", live.getPreview().getSchemaVersion());
         Assert.assertEquals(live.isDownloadSupported(), replay.isDownloadSupported());
         Assert.assertEquals(live.isDownloadSupported(), finalFile.isDownloadSupported());
 
@@ -85,6 +89,7 @@ public class ArtifactDeliveryProjectionConsistencyTest {
         Assert.assertEquals("NOT_FOUND", payload.getAccessState());
         Assert.assertFalse(payload.isPreviewSupported());
         Assert.assertFalse(payload.isDownloadSupported());
+        Assert.assertNull(payload.getPreview());
     }
 
     private ArtifactLedgerEntity ledgerArtifact() {

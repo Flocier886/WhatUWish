@@ -39,6 +39,8 @@ public class ArtifactContentAccessServiceTest {
 
         assertEquals(ArtifactAccessState.AVAILABLE, metadata.getAccessState());
         assertTrue(metadata.isPreviewSupported());
+        assertEquals("markdown", metadata.getPreview().getKind());
+        assertEquals("v1", metadata.getPreview().getSchemaVersion());
         assertTrue(metadata.isDownloadSupported());
         assertEquals("# Research result", service.preview("run-a", "artifact-a", trusted()));
         try (var stream = service.download("run-a", "artifact-a", trusted()).getStream()) {
@@ -111,8 +113,10 @@ public class ArtifactContentAccessServiceTest {
         ArtifactDeliveryFile large = service.metadata("run-a", "large", trusted());
 
         assertFalse(json.isPreviewSupported());
+        assertEquals(null, json.getPreview());
         assertTrue(json.isDownloadSupported());
         assertFalse(large.isPreviewSupported());
+        assertEquals(null, large.getPreview());
         assertTrue(large.isDownloadSupported());
         assertState(ArtifactAccessState.UNAVAILABLE,
                 () -> service.preview("run-a", "json", trusted()));
@@ -129,6 +133,7 @@ public class ArtifactContentAccessServiceTest {
 
         assertEquals(ArtifactAccessState.UNAVAILABLE, metadata.getAccessState());
         assertFalse(metadata.isPreviewSupported());
+        assertEquals(null, metadata.getPreview());
         assertFalse(metadata.isDownloadSupported());
         assertFalse(metadata.toString().contains("storageKey"));
         assertFalse(metadata.toString().contains("session-a/run-a"));

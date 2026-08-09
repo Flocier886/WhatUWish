@@ -66,15 +66,14 @@ public class RuntimeEventMapper {
     public RuntimeEventDraft artifactCreated(ArtifactLedgerEntity artifact, String agentId) {
         String reference = firstNonBlank(artifact.getSourceId(), artifact.getArtifactId());
         ArtifactDeliveryFile delivery = ArtifactDeliveryFileMapper.fromLedger(artifact,
-                ArtifactAccessState.AVAILABLE,
-                ArtifactDeliveryFileMapper.previewSupported(artifact.getMimeType(), artifact.getFileName()), true);
+                ArtifactAccessState.AVAILABLE, true);
         return new RuntimeEventDraft(RuntimeEventType.ARTIFACT_CREATED, instant(artifact.getCreatedAt()),
                 artifact.getSessionId(), artifact.getRunId(), artifact.getRequestId(), agentId,
                 new ArtifactCreatedPayload(delivery.getArtifactId(), reference, delivery.getName(),
                         delivery.getArtifactType(), delivery.getMimeType(), delivery.getSize(), delivery.getSummary(),
                         normalizeVisibility(artifact.getVisibility()), artifact.getToolInvocationId(),
                         delivery.getSourceStage(), delivery.getAccessState().name(),
-                        delivery.isPreviewSupported(), delivery.isDownloadSupported()));
+                        delivery.getPreview(), delivery.isPreviewSupported(), delivery.isDownloadSupported()));
     }
 
     public RuntimeEventDraft status(AgentContext context, String message) {
