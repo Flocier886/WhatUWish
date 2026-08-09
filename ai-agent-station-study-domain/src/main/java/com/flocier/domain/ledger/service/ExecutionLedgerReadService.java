@@ -69,7 +69,7 @@ public class ExecutionLedgerReadService {
                 .collect(Collectors.groupingBy(LlmInvocationLedgerEntity::getRunId));
         Map<String, List<ToolInvocationLedgerEntity>> tools = toolInvocationLedgerRepository.findByRunIds(runIds).stream()
                 .collect(Collectors.groupingBy(ToolInvocationLedgerEntity::getRunId));
-        Map<String, List<ArtifactLedgerEntity>> artifacts = artifactLedgerRepository.findByRunIds(runIds).stream()
+        Map<String, List<ArtifactLedgerEntity>> artifacts = artifactLedgerRepository.findByRunIdsIncludingDeleted(runIds).stream()
                 .collect(Collectors.groupingBy(ArtifactLedgerEntity::getRunId));
 
         return ExecutionLedgerView.builder()

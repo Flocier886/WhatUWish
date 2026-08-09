@@ -27,15 +27,15 @@ export const createInitialState = (sessionId = 'session-demo-001'): RuntimeConso
 });
 
 const forbiddenArtifactKeys = new Set(['storageRef', 'storageKey', 'downloadUrl', 'previewUrl', 'path', 'localPath', 'content']);
-const permittedArtifactKeys = new Set(['artifactId', 'reference', 'name', 'artifactType', 'mimeType', 'size', 'summary', 'visibility', 'sourceToolInvocationId']);
+const permittedArtifactKeys = new Set(['artifactId', 'reference', 'name', 'artifactType', 'mimeType', 'size', 'summary', 'visibility', 'sourceToolInvocationId', 'sourceStage', 'accessState', 'previewSupported', 'downloadSupported']);
 
-export function sanitizeArtifact(payload: ArtifactCreatedPayload): ArtifactReference {
+export function sanitizeArtifact(payload: ArtifactCreatedPayload, runId = ''): ArtifactReference {
   const candidate = payload as unknown as Record<string, unknown>;
   const sanitized: Record<string, unknown> = {};
   Object.entries(candidate).forEach(([key, value]) => {
     if (permittedArtifactKeys.has(key) && !forbiddenArtifactKeys.has(key)) sanitized[key] = value;
   });
-  return sanitized as unknown as ArtifactReference;
+  return { ...(sanitized as unknown as ArtifactReference), runId };
 }
 
 function appendIssue(state: RuntimeConsoleState, issue: RuntimeIssue): RuntimeConsoleState {
@@ -109,7 +109,7 @@ function ingestEvent(state: RuntimeConsoleState, event: RuntimeEvent): RuntimeCo
     streamState: event.eventType === 'RUN_COMPLETED' || event.eventType === 'RUN_FAILED' ? 'IDLE' : 'STREAMING',
   };
   if (event.eventType === 'ARTIFACT_CREATED') {
-    const artifact = sanitizeArtifact(event.payload as ArtifactCreatedPayload);
+    const artifact = sanitizeArtifact(event.payload as ArtifactCreatedPayload, event.runId);
     if (!artifact.artifactId || !artifact.reference || !artifact.name || !artifact.artifactType || !artifact.visibility) {
       return reportEventIssue(next, event, 'artifact 事件缺少安全展示所需的元数据。');
     }

@@ -15,10 +15,15 @@ public final class ArtifactCreatedPayload implements RuntimeEventPayload {
     private final String summary;
     private final String visibility;
     private final String sourceToolInvocationId;
+    private final String sourceStage;
+    private final String accessState;
+    private final boolean previewSupported;
+    private final boolean downloadSupported;
 
     public ArtifactCreatedPayload(String artifactId, String reference, String name, String artifactType,
                                   String mimeType, Long size, String summary, String visibility,
-                                  String sourceToolInvocationId) {
+                                  String sourceToolInvocationId, String sourceStage, String accessState,
+                                  boolean previewSupported, boolean downloadSupported) {
         this.artifactId = artifactId;
         this.reference = reference;
         this.name = name;
@@ -28,5 +33,9 @@ public final class ArtifactCreatedPayload implements RuntimeEventPayload {
         this.summary = summary;
         this.visibility = visibility;
         this.sourceToolInvocationId = sourceToolInvocationId;
+        this.sourceStage = sourceStage;
+        this.accessState = accessState;
+        this.previewSupported = previewSupported;
+        this.downloadSupported = downloadSupported;
     }
 }

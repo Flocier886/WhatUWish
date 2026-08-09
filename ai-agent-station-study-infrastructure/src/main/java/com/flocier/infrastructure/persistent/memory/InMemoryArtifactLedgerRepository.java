@@ -49,6 +49,15 @@ public class InMemoryArtifactLedgerRepository implements IArtifactLedgerReposito
     }
 
     @Override
+    public List<ArtifactLedgerEntity> findByRunIdsIncludingDeleted(List<String> runIds) {
+        return runIds == null || runIds.isEmpty() ? List.of() : storage.stream()
+                .filter(item -> runIds.contains(item.getRunId()))
+                .filter(this::realArtifact)
+                .sorted(Comparator.comparing(ArtifactLedgerEntity::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder())))
+                .toList();
+    }
+
+    @Override
     public List<ArtifactLedgerEntity> findByTraceId(String traceId, Integer limit) {
         return storage.stream()
                 .filter(item -> traceId == null || traceId.equals(item.getTraceId()))
@@ -89,6 +98,13 @@ public class InMemoryArtifactLedgerRepository implements IArtifactLedgerReposito
 
     private boolean activeReusableArtifact(ArtifactLedgerEntity item) {
         if (item == null || Integer.valueOf(1).equals(item.getDeleted())) {
+            return false;
+        }
+        return realArtifact(item);
+    }
+
+    private boolean realArtifact(ArtifactLedgerEntity item) {
+        if (item == null) {
             return false;
         }
         return !equalsIgnoreCase("llm_response", item.getArtifactType())

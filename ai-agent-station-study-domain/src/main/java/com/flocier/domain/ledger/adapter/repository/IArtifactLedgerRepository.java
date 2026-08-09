@@ -19,6 +19,9 @@ public interface IArtifactLedgerRepository {
     /** 批量读取多个 run 下的真实可复用产物。 */
     List<ArtifactLedgerEntity> findByRunIds(List<String> runIds);
 
+    /** 批量读取多个 run 的历史产物事实，包含已软删除记录。 */
+    List<ArtifactLedgerEntity> findByRunIdsIncludingDeleted(List<String> runIds);
+
     /** 查询某条 trace 下的产物记录。 */
     List<ArtifactLedgerEntity> findByTraceId(String traceId, Integer limit);
 

@@ -64,6 +64,21 @@ describe('ConversationStream', () => {
     expect(screen.queryByRole('button', { name: '展开运行状态' })).not.toBeInTheDocument();
   });
 
+  it('renders the formal artifact delivery card for a historical replay', () => {
+    const state = runtimeReducer(createInitialState(), {
+      type: 'REPLAY_LOADED',
+      run: historySuccessReplay.run,
+      events: historySuccessReplay.events.map((event) => event.eventType === 'ARTIFACT_CREATED'
+        ? { ...event, payload: { ...event.payload, previewSupported: true, downloadSupported: true } }
+        : event),
+    });
+
+    render(<ConversationStream state={state} />);
+
+    expect(screen.getByRole('button', { name: '预览文件 课程反馈聚合表.csv' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '下载文件' })).toBeInTheDocument();
+  });
+
   it('shows active feedback before the first model response arrives', () => {
     const run = { ...historySuccessReplay.run, status: 'RUNNING' as const, summary: undefined, isHistorical: false };
     let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });

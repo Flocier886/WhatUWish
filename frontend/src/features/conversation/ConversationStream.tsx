@@ -1,7 +1,8 @@
 import { Bot, ChevronDown, CircleAlert, FileText, LoaderCircle, Sparkles, Wrench } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import type { RunSummary, RuntimeConsoleState } from '@/domain/runtime/types';
+import type { ArtifactReference, RunSummary, RuntimeConsoleState } from '@/domain/runtime/types';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
+import { ArtifactReferenceList } from '@/features/artifacts/ArtifactReferenceList';
 import { usePresentationQueue } from './usePresentationQueue';
 import { deriveRunPresentation, type RunActivity } from './run-presentation';
 
@@ -47,6 +48,17 @@ function ProcessTrace({ events, hiddenCount }: { events: RuntimeConsoleState['ev
 
 function RunConversation({ run, state }: { run: RunSummary; state: RuntimeConsoleState }) {
   const events = useMemo(() => state.eventsByRunId[run.runId] ?? [], [run.runId, state.eventsByRunId]);
+  const artifacts = useMemo<ArtifactReference[]>(() => {
+    const ids = new Set<string>();
+    return events.flatMap((event) => {
+      if (event.eventType !== 'ARTIFACT_CREATED') return [];
+      const artifactId = (event.payload as ArtifactReference).artifactId;
+      const artifact = state.artifactsById[artifactId];
+      if (!artifact || ids.has(artifactId)) return [];
+      ids.add(artifactId);
+      return [{ ...artifact, runId: run.runId }];
+    });
+  }, [events, run.runId, state.artifactsById]);
   const view = useMemo(() => deriveRunPresentation(events, run), [events, run]);
   const presentationEvents = view.finalEventId ? events.filter((event) => event.eventId === view.finalEventId) : [];
   const presentation = usePresentationQueue(presentationEvents, Boolean(run.summary || run.error || run.isHistorical));
@@ -63,6 +75,7 @@ function RunConversation({ run, state }: { run: RunSummary; state: RuntimeConsol
       {view.activities.length > 0 && <div className="conversation-activities" aria-label="本次执行过程">
         {view.activities.map((activity) => <ToolActivity activity={activity} key={activity.id} />)}
       </div>}
+      <ArtifactReferenceList artifacts={artifacts} compact />
       <ProcessTrace events={events} hiddenCount={view.processCount} />
       {(visibleText || isActive) && <div className={`agent-answer ${isRevealing ? 'agent-answer-streaming' : ''} ${!visibleText ? 'agent-answer-pending' : ''}`} data-testid="final-answer" aria-live="polite">
         {visibleText ? <SafeMarkdown content={visibleText} /> : <span>正在生成回答</span>}

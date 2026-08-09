@@ -1,0 +1,172 @@
+package com.flocier.test.domain.ledger;
+
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessState;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessSubject;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentAccessException;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentAccessService;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
+import com.flocier.domain.agent.runtime.artifact.content.TrustedLocalArtifactAccessAuthorizer;
+import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.infrastructure.artifact.LocalArtifactContentStore;
+import com.flocier.infrastructure.persistent.memory.InMemoryArtifactLedgerRepository;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+public class ArtifactContentAccessServiceTest {
+    private static final int PREVIEW_LIMIT_BYTES = 64 * 1024;
+
+    @Rule
+    public TemporaryFolder temporaryFolder = new TemporaryFolder();
+
+    @Test
+    public void shouldReadDeliverableOnlyThroughRunBoundContentService() throws Exception {
+        InMemoryArtifactLedgerRepository repository = new InMemoryArtifactLedgerRepository();
+        write("session-a/run-a/report.md", "# Research result");
+        repository.save(artifact("run-a", "artifact-a", "session-a/run-a/report.md"));
+        ArtifactContentAccessService service = service(repository);
+
+        ArtifactDeliveryFile metadata = service.metadata("run-a", "artifact-a", trusted());
+
+        assertEquals(ArtifactAccessState.AVAILABLE, metadata.getAccessState());
+        assertTrue(metadata.isPreviewSupported());
+        assertTrue(metadata.isDownloadSupported());
+        assertEquals("# Research result", service.preview("run-a", "artifact-a", trusted()));
+        try (var stream = service.download("run-a", "artifact-a", trusted()).getStream()) {
+            assertEquals("# Research result", new String(stream.readAllBytes(), StandardCharsets.UTF_8));
+        }
+        assertState(ArtifactAccessState.NOT_FOUND,
+                () -> service.metadata("run-b", "artifact-a", trusted()));
+    }
+
+    @Test
+    public void shouldRejectDeletedInternalIntermediateAndPseudoArtifacts() {
+        InMemoryArtifactLedgerRepository repository = new InMemoryArtifactLedgerRepository();
+        ArtifactLedgerEntity deleted = artifact("run-a", "deleted", "deleted.md");
+        deleted.setDeleted(1);
+        repository.save(deleted);
+        ArtifactLedgerEntity internal = artifact("run-a", "internal", "internal.md");
+        internal.setVisibility("internal");
+        repository.save(internal);
+        ArtifactLedgerEntity intermediate = artifact("run-a", "intermediate", "intermediate.md");
+        intermediate.setArtifactRole("intermediate");
+        repository.save(intermediate);
+        ArtifactLedgerEntity llm = artifact("run-a", "llm", "llm.md");
+        llm.setArtifactType("llm_response");
+        repository.save(llm);
+        ArtifactLedgerEntity tool = artifact("run-a", "tool", "tool.md");
+        tool.setArtifactType("tool_result");
+        repository.save(tool);
+        ArtifactLedgerEntity inline = artifact("run-a", "inline", "inline.md");
+        inline.setStorageType("inline_summary");
+        repository.save(inline);
+        ArtifactContentAccessService service = service(repository);
+
+        for (String artifactId : new String[]{"deleted", "internal", "intermediate", "llm", "tool", "inline"}) {
+            assertState(ArtifactAccessState.NOT_FOUND,
+                    () -> service.metadata("run-a", artifactId, trusted()));
+        }
+    }
+
+    @Test
+    public void shouldRejectMissingLocatorAndUntrustedSubjectWithoutLeakingLocator() {
+        InMemoryArtifactLedgerRepository repository = new InMemoryArtifactLedgerRepository();
+        repository.save(artifact("run-a", "missing-locator", null));
+        repository.save(artifact("run-a", "private", "private/run-a/report.md"));
+        ArtifactContentAccessService service = service(repository);
+
+        ArtifactContentAccessException missing = assertState(ArtifactAccessState.UNAVAILABLE,
+                () -> service.metadata("run-a", "missing-locator", trusted()));
+        ArtifactContentAccessException forbidden = assertState(ArtifactAccessState.FORBIDDEN,
+                () -> service.metadata("run-a", "private", new ArtifactAccessSubject("anonymous", false)));
+
+        assertEquals("UNAVAILABLE", missing.getMessage());
+        assertEquals("FORBIDDEN", forbidden.getMessage());
+        assertFalse(missing.getMessage().contains("storage"));
+        assertFalse(forbidden.getMessage().contains("private/run-a"));
+    }
+
+    @Test
+    public void shouldKeepDownloadButDisablePreviewForUnsupportedAndOversizedFiles() throws Exception {
+        InMemoryArtifactLedgerRepository repository = new InMemoryArtifactLedgerRepository();
+        write("session-a/run-a/data.json", "{\"ok\":true}");
+        ArtifactLedgerEntity jsonArtifact = artifact("run-a", "json", "session-a/run-a/data.json");
+        jsonArtifact.setFileName("data.json");
+        jsonArtifact.setMimeType("application/json");
+        repository.save(jsonArtifact);
+        writeBytes("session-a/run-a/large.md", new byte[PREVIEW_LIMIT_BYTES + 1]);
+        repository.save(artifact("run-a", "large", "session-a/run-a/large.md"));
+        ArtifactContentAccessService service = service(repository);
+
+        ArtifactDeliveryFile json = service.metadata("run-a", "json", trusted());
+        ArtifactDeliveryFile large = service.metadata("run-a", "large", trusted());
+
+        assertFalse(json.isPreviewSupported());
+        assertTrue(json.isDownloadSupported());
+        assertFalse(large.isPreviewSupported());
+        assertTrue(large.isDownloadSupported());
+        assertState(ArtifactAccessState.UNAVAILABLE,
+                () -> service.preview("run-a", "json", trusted()));
+        assertState(ArtifactAccessState.UNAVAILABLE,
+                () -> service.preview("run-a", "large", trusted()));
+    }
+
+    @Test
+    public void shouldReturnUnavailableCapabilitiesForMissingPhysicalContent() {
+        InMemoryArtifactLedgerRepository repository = new InMemoryArtifactLedgerRepository();
+        repository.save(artifact("run-a", "missing-file", "session-a/run-a/missing.md"));
+
+        ArtifactDeliveryFile metadata = service(repository).metadata("run-a", "missing-file", trusted());
+
+        assertEquals(ArtifactAccessState.UNAVAILABLE, metadata.getAccessState());
+        assertFalse(metadata.isPreviewSupported());
+        assertFalse(metadata.isDownloadSupported());
+        assertFalse(metadata.toString().contains("storageKey"));
+        assertFalse(metadata.toString().contains("session-a/run-a"));
+    }
+
+    private ArtifactContentAccessException assertState(ArtifactAccessState state, Runnable action) {
+        ArtifactContentAccessException exception = assertThrows(ArtifactContentAccessException.class, action::run);
+        assertEquals(state, exception.getState());
+        return exception;
+    }
+
+    private ArtifactAccessSubject trusted() {
+        return ArtifactAccessSubject.localTrustedSubject();
+    }
+
+    private ArtifactContentAccessService service(InMemoryArtifactLedgerRepository repository) {
+        return new ArtifactContentAccessService(repository, new TrustedLocalArtifactAccessAuthorizer(),
+                new LocalArtifactContentStore(root().toString()));
+    }
+
+    private void write(String key, String content) throws Exception {
+        writeBytes(key, content.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private void writeBytes(String key, byte[] content) throws Exception {
+        Path target = root().resolve(key);
+        Files.createDirectories(target.getParent());
+        Files.write(target, content);
+    }
+
+    private ArtifactLedgerEntity artifact(String runId, String artifactId, String key) {
+        return ArtifactLedgerEntity.builder().runId(runId).sessionId("session-a").artifactId(artifactId)
+                .artifactName("report.md").fileName("report.md").artifactType("report").artifactRole("output")
+                .visibility("visible").storageType("file_ref").storageKey(key).storageRef(key)
+                .mimeType("text/markdown").deleted(0).build();
+    }
+
+    private Path root() {
+        return temporaryFolder.getRoot().toPath();
+    }
+}
