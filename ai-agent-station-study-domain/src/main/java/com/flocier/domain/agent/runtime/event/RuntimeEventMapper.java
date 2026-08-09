@@ -2,6 +2,9 @@ package com.flocier.domain.agent.runtime.event;
 
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessState;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFileMapper;
 import com.flocier.domain.agent.runtime.llm.response.LlmResponse;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.ledger.model.entity.LlmInvocationLedgerEntity;
@@ -62,12 +65,16 @@ public class RuntimeEventMapper {
 
     public RuntimeEventDraft artifactCreated(ArtifactLedgerEntity artifact, String agentId) {
         String reference = firstNonBlank(artifact.getSourceId(), artifact.getArtifactId());
+        ArtifactDeliveryFile delivery = ArtifactDeliveryFileMapper.fromLedger(artifact,
+                ArtifactAccessState.AVAILABLE,
+                ArtifactDeliveryFileMapper.previewSupported(artifact.getMimeType(), artifact.getFileName()), true);
         return new RuntimeEventDraft(RuntimeEventType.ARTIFACT_CREATED, instant(artifact.getCreatedAt()),
                 artifact.getSessionId(), artifact.getRunId(), artifact.getRequestId(), agentId,
-                new ArtifactCreatedPayload(artifact.getArtifactId(), reference,
-                        firstNonBlank(artifact.getArtifactName(), artifact.getFileName(), "未命名产物"), artifact.getArtifactType(),
-                        artifact.getMimeType(), artifact.getFileSize() == null ? artifact.getSize() : artifact.getFileSize(),
-                        artifact.getContentSummary(), normalizeVisibility(artifact.getVisibility()), artifact.getToolInvocationId()));
+                new ArtifactCreatedPayload(delivery.getArtifactId(), reference, delivery.getName(),
+                        delivery.getArtifactType(), delivery.getMimeType(), delivery.getSize(), delivery.getSummary(),
+                        normalizeVisibility(artifact.getVisibility()), artifact.getToolInvocationId(),
+                        delivery.getSourceStage(), delivery.getAccessState().name(),
+                        delivery.isPreviewSupported(), delivery.isDownloadSupported()));
     }
 
     public RuntimeEventDraft status(AgentContext context, String message) {
@@ -108,7 +115,6 @@ public class RuntimeEventMapper {
     private String normalizeVisibility(String visibility) {
         return "visible".equalsIgnoreCase(visibility) ? "VISIBLE" : "RESTRICTED";
     }
-
     private Instant instant(Instant value) { return value == null ? Instant.now() : value; }
     private String firstNonBlank(String... values) { return StringUtils.firstNonBlank(values); }
 }

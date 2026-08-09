@@ -3,3 +3,9 @@ spring:
     name: ai-agent-station-study-app
   profiles:
     active: dev
+
+# Java 与 Python Tool Runtime 共享的 Artifact 根目录；生产可用 AI_AGENT_ARTIFACT_STORAGE_DIR 覆盖。
+# 此配置只由 LocalArtifactContentStore 使用，绝不下发给前端。
+artifact:
+  content:
+    local-root: ${AI_AGENT_ARTIFACT_STORAGE_DIR:}

@@ -5,6 +5,7 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeDescriptor;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeSource;
 import com.flocier.domain.agent.runtime.event.RuntimeEventDraft;
+import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
 import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
 import com.flocier.domain.agent.runtime.event.ToolProgressPayload;
 import com.flocier.domain.ledger.adapter.repository.IArtifactLedgerRepository;
@@ -71,6 +72,7 @@ public class DeepSearchRuntimeFactService {
     private final IDeepSearchExecutionRepository executionRepository;
     private final IArtifactLedgerRepository artifactRepository;
     private final RuntimeEventPublisher runtimeEventPublisher;
+    private final RuntimeEventMapper runtimeEventMapper;
     private final DeepSearchPresentationMapper presentationMapper;
 
     @Transactional
@@ -125,6 +127,9 @@ public class DeepSearchRuntimeFactService {
         runtimeEventRepository.save(fact);
         updateExecution(execution, event, artifact, now);
         publishAfterCommit(buildRuntimeEvent(invocation, context, event, fact, presentation));
+        if (artifact != null) {
+            publishAfterCommit(runtimeEventMapper.artifactCreated(artifact, agentId(context)));
+        }
         return EventHandlingResult.persistedResult(fact);
     }
 

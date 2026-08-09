@@ -1,5 +1,7 @@
 package com.flocier.domain.agent.runtime.event;
 
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFileMapper;
 import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.ledger.model.replay.ArtifactReplayEntry;
 import com.flocier.domain.ledger.model.replay.CompletedReplayEntry;
@@ -126,11 +128,14 @@ public class RuntimeReplayEventMapper {
     }
 
     private RuntimeEvent artifactEvent(RunLedgerEntity run, ArtifactReplayEntry artifact, long sequence) {
-        String artifactId = value(artifact.getArtifactId(), "unknown-artifact");
+        ArtifactDeliveryFile delivery = ArtifactDeliveryFileMapper.fromReplay(artifact);
+        String artifactId = value(delivery.getArtifactId(), "unknown-artifact");
         return event(run, artifact.getMetadata(), sequence, RuntimeEventType.ARTIFACT_CREATED,
-                new ArtifactCreatedPayload(artifactId, artifactId, value(artifact.getName(), "未命名产物"),
-                        value(artifact.getArtifactType(), "artifact"), artifact.getMimeType(), artifact.getSize(), artifact.getSummary(),
-                        visibility(artifact.getVisibility()), value(artifact.getToolInvocationId(), artifact.getSourceToolInvocationId())));
+                new ArtifactCreatedPayload(artifactId, artifactId, value(delivery.getName(), "未命名产物"),
+                        value(delivery.getArtifactType(), "artifact"), delivery.getMimeType(), delivery.getSize(), delivery.getSummary(),
+                        visibility(artifact.getVisibility()), value(artifact.getToolInvocationId(), artifact.getSourceToolInvocationId()),
+                        delivery.getSourceStage(), delivery.getAccessState().name(),
+                        delivery.isPreviewSupported(), delivery.isDownloadSupported()));
     }
 
     private RuntimeEvent completedFallback(RunLedgerEntity run, List<String> artifactIds, long sequence, boolean[] incomplete) {

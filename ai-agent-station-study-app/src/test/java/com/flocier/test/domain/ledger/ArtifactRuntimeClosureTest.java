@@ -97,8 +97,11 @@ public class ArtifactRuntimeClosureTest {
         Assert.assertEquals("delivery summary", result.getContent());
         Assert.assertEquals(List.of(binding.artifactKey()), result.getArtifactRefs());
         Assert.assertEquals(1, result.getFileList().size());
-        Assert.assertEquals("delivery.md", result.getFileList().get(0).getFileName());
-        Assert.assertEquals("test artifact", result.getFileList().get(0).getContentSummary());
+        Assert.assertEquals("delivery.md", result.getFileList().get(0).getName());
+        Assert.assertEquals("test artifact", result.getFileList().get(0).getSummary());
+        Assert.assertEquals("run-1", result.getFileList().get(0).getRunId());
+        Assert.assertTrue(result.getFileList().get(0).isPreviewSupported());
+        Assert.assertTrue(result.getFileList().get(0).isDownloadSupported());
     }
 
     @Test

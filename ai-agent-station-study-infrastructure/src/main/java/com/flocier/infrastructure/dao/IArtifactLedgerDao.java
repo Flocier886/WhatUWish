@@ -12,6 +12,7 @@ public interface IArtifactLedgerDao {
     ArtifactLedgerPO queryByIdempotencyKey(String idempotencyKey);
     List<ArtifactLedgerPO> queryByRunId(String runId);
     List<ArtifactLedgerPO> queryByRunIds(@Param("runIds") List<String> runIds);
+    List<ArtifactLedgerPO> queryByRunIdsIncludingDeleted(@Param("runIds") List<String> runIds);
     List<ArtifactLedgerPO> queryByTraceId(@Param("traceId") String traceId, @Param("limit") Integer limit);
     List<ArtifactLedgerPO> queryByToolInvocationId(String toolInvocationId);
     List<ArtifactLedgerPO> queryByRunIdAndToolCallId(@Param("runId") String runId, @Param("toolCallId") String toolCallId);

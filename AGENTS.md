@@ -5,6 +5,7 @@
 - `docs/frontend-ledger-output-handoff.md`
 - `docs/ledger-memory-artifact-upgrade-handoff.md`
 - `docs/rich-tool-runtime-release-handoff.md`
+- `docs/artifact-content-access-release-handoff.md`
 
 ## 通用约定
 
@@ -33,7 +34,8 @@
 ## 当前开发阶段
 
 - 首个 Rich Tool 大阶段已完成：独立 Python DeepSearch、Java 专属执行投影、通用 Rich Runtime Event、Live SSE、History Replay、首批 DeepSearch 前端展示和 Artifact Runtime 安全收口均已具备。完整范围、数据库部署前提、验证结果和未完成边界以 `docs/rich-tool-runtime-release-handoff.md` 为准。
-- 下一版本主题是“Artifact 文件服务、交付体验与运行过程 UI 产品化”，不是重新扩展 ledger 基础能力。应先设计后端拥有的内容访问/下载/预览授权与存储抽象，再逐步接入 OSS 和文件 Renderer；禁止恢复 Java 通过 `artifact_read` 读取正文充当用户预览的旧半成品方案。
+- “Artifact 文件服务、交付体验与运行过程 UI 产品化”的第一个小阶段已完成：后端拥有的 metadata / Markdown preview / 流式 download、存储 Port 与 Local Adapter、Live/final/Replay 统一交付投影、前端文件卡片、软删除降级和真实端到端验收均已具备。以 `docs/artifact-content-access-release-handoff.md` 为当前权威交接。
+- 下一小阶段应聚焦 Artifact Renderer 与交付区阅读体验，解决 Markdown 排版、长文阅读和内容形态渲染；OSS Adapter、签名访问、多租户治理和第二个 Rich Tool 继续作为独立阶段，不混入 Renderer 变更。禁止恢复 Java 通过 `artifact_read` 读取正文充当用户预览的旧半成品方案。
 - 开始开发前必须阅读 `docs/frontend-ledger-output-handoff.md`、`docs/deepsearch-rich-python-stage-handoff.md` 和新的总交接文档；如需新增 API、SSE 事件或前端状态模型，应先审计已有 `AutoAgentExecuteResultEntity`、`ResponseBodyEmitter`、Execution Replay/Ledger Read 服务及其调用入口，再制定新的 OpenSpec 变更。
 - 前端只消费后端拥有的 Runtime Event / Replay 与文件服务 API，不得直接读取数据库、Artifact 本地 storage、`storageKey`、`storageRef` 或 Artifact 正文。新增 Rich Tool 时坚持“专属业务投影表 + 通用运行事实账本 + Artifact Ledger + 受控展示投影”的分层，不为动态阶段恢复 `stages_json` 权威字段。
 - ledger 的远期演进（内部模型诊断 trace、长期记忆/RAG、多租户文件治理等）不属于当前版本，见 `docs/ledger-long-horizon-evolution.md`、`docs/ledger-artifact-follow-up.md` 与总交接文档。

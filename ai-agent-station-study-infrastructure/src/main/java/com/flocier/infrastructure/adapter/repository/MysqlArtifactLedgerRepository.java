@@ -47,6 +47,12 @@ public class MysqlArtifactLedgerRepository implements IArtifactLedgerRepository 
     }
 
     @Override
+    public List<ArtifactLedgerEntity> findByRunIdsIncludingDeleted(List<String> runIds) {
+        return runIds == null || runIds.isEmpty() ? List.of()
+                : artifactLedgerDao.queryByRunIdsIncludingDeleted(runIds).stream().map(this::toEntity).toList();
+    }
+
+    @Override
     public List<ArtifactLedgerEntity> findByTraceId(String traceId, Integer limit) {
         return artifactLedgerDao.queryByTraceId(traceId, limit).stream().map(this::toEntity).toList();
     }

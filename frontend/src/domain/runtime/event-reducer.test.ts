@@ -25,10 +25,12 @@ describe('runtimeReducer', () => {
   });
 
   it('过滤 artifact 的路径和存储实现字段', () => {
-    const artifact = sanitizeArtifact({ artifactId: 'artifact-1', reference: 'artifact:safe', name: '报告.md', artifactType: 'report', visibility: 'VISIBLE', storageRef: '/private/file', storageKey: 'private-key' } as never);
-    expect(artifact).toMatchObject({ artifactId: 'artifact-1', reference: 'artifact:safe' });
+    const artifact = sanitizeArtifact({ artifactId: 'artifact-1', reference: 'artifact:safe', name: '报告.md', artifactType: 'report', visibility: 'VISIBLE', sourceStage: 'deep_search_tool', accessState: 'AVAILABLE', previewSupported: true, downloadSupported: true, storageRef: '/private/file', storageKey: 'private-key', downloadUrl: 'https://persistent.example/file', content: 'secret body' } as never, 'run-1');
+    expect(artifact).toMatchObject({ artifactId: 'artifact-1', reference: 'artifact:safe', runId: 'run-1', sourceStage: 'deep_search_tool', accessState: 'AVAILABLE', previewSupported: true, downloadSupported: true });
     expect(artifact).not.toHaveProperty('storageRef');
     expect(artifact).not.toHaveProperty('storageKey');
+    expect(artifact).not.toHaveProperty('downloadUrl');
+    expect(artifact).not.toHaveProperty('content');
   });
 
   it('按持久化 runtimeEventId 对同一 Rich Progress 去重', () => {

@@ -4,6 +4,8 @@ import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
 import com.flocier.domain.agent.runtime.artifact.ArtifactReplayResolver;
 import com.flocier.domain.agent.runtime.artifact.ArtifactReplayResult;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessState;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFileMapper;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.ledger.model.entity.LlmInvocationLedgerEntity;
 import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
@@ -65,12 +67,16 @@ public class ReplayProjector {
 
     private ArtifactReplayEntry projectArtifact(ArtifactLedgerEntity artifact, ExecutionToolInvocation tool, int sequence) {
         String toolInvocationId = tool == null ? artifact.getToolInvocationId() : tool.getToolInvocation().getToolInvocationId();
+        boolean available = !Integer.valueOf(1).equals(artifact.getDeleted());
         return new ArtifactReplayEntry(new ReplayEntryMetadata("artifact:" + artifact.getArtifactId(), sequence,
                 artifact.getCreatedAt(), artifact.getRunId(), false),
                 tool == null ? null : tool.getParentLlmInvocationId(), toolInvocationId, artifact.getArtifactId(),
                 firstNonBlank(artifact.getArtifactName(), artifact.getFileName(), "未命名产物"), artifact.getArtifactType(),
                 artifact.getMimeType(), artifact.getFileSize() == null ? artifact.getSize() : artifact.getFileSize(),
-                artifact.getContentSummary(), artifact.getVisibility(), toolInvocationId);
+                artifact.getContentSummary(), artifact.getVisibility(), toolInvocationId, artifact.getSourceName(),
+                available ? ArtifactAccessState.AVAILABLE.name() : ArtifactAccessState.NOT_FOUND.name(),
+                available && ArtifactDeliveryFileMapper.previewSupported(artifact.getMimeType(), artifact.getFileName()),
+                available);
     }
 
     private void appendTerminalEntries(List<ReplayTimelineEntry> entries, RunLedgerEntity run,
@@ -100,7 +106,11 @@ public class ReplayProjector {
 
     private boolean isReplayVisible(ArtifactLedgerEntity artifact) {
         return artifact != null
-                && "visible".equalsIgnoreCase(artifact.getVisibility());
+                && "visible".equalsIgnoreCase(artifact.getVisibility())
+                && "output".equalsIgnoreCase(artifact.getArtifactRole())
+                && !"llm_response".equalsIgnoreCase(artifact.getArtifactType())
+                && !"tool_result".equalsIgnoreCase(artifact.getArtifactType())
+                && !"inline_summary".equalsIgnoreCase(artifact.getStorageType());
     }
 
     private String firstNonBlank(String... values) {

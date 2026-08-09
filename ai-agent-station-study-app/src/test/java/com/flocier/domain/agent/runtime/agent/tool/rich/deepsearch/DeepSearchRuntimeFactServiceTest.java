@@ -3,6 +3,7 @@ package com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeRegistry;
 import com.flocier.domain.agent.runtime.event.RuntimeEventDraft;
+import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
 import com.flocier.domain.agent.runtime.event.ToolProgressPayload;
 import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
 import com.flocier.infrastructure.persistent.memory.InMemoryArtifactLedgerRepository;
@@ -34,8 +35,11 @@ public class DeepSearchRuntimeFactServiceTest {
         Assert.assertFalse(fixture.events.findByToolInvocationIdOrderBySequenceNo("invocation-1").get(0).getPayloadJson().contains("secret"));
         Assert.assertEquals(1, fixture.artifacts.findByToolInvocationId("invocation-1").size());
         Assert.assertEquals(1, fixture.context.getArtifactRuntimeRegistry().listDeliverableOutputs().size());
-        Assert.assertEquals(3, fixture.published.size());
+        Assert.assertEquals(4, fixture.published.size());
         Assert.assertEquals("TOOL_PROGRESS", fixture.published.get(1).getEventType().name());
+        Assert.assertEquals("ARTIFACT_CREATED", fixture.published.get(2).getEventType().name());
+        Assert.assertEquals("artifact-1", ((com.flocier.domain.agent.runtime.event.ArtifactCreatedPayload)
+                fixture.published.get(2).getPayload()).getArtifactId());
         Assert.assertEquals(Integer.valueOf(3), fixture.executions.findByToolInvocationId("invocation-1").orElseThrow().getLastSequenceNo());
     }
 
@@ -162,6 +166,7 @@ public class DeepSearchRuntimeFactServiceTest {
                 executions,
                 artifacts,
                 published::add,
+                new RuntimeEventMapper(),
                 new DeepSearchPresentationMapper()
         );
         final ToolInvocationLedgerEntity invocation = ToolInvocationLedgerEntity.builder().toolInvocationId("invocation-1").toolCallId("call-1").toolName("deep_search_tool").runId("run-1").sessionId("session-1").requestId("request-1").traceId("trace-1").build();

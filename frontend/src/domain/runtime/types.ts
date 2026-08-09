@@ -73,6 +73,7 @@ export interface RunSummary {
 
 export interface ArtifactReference {
   artifactId: string;
+  runId?: string;
   reference: string;
   name: string;
   artifactType: string;
@@ -81,6 +82,10 @@ export interface ArtifactReference {
   summary?: string;
   visibility: 'VISIBLE' | 'RESTRICTED';
   sourceToolInvocationId?: string;
+  sourceStage?: string;
+  accessState?: 'AVAILABLE' | 'UNAVAILABLE' | 'FORBIDDEN' | 'NOT_FOUND';
+  previewSupported?: boolean;
+  downloadSupported?: boolean;
 }
 
 export interface RunStartedPayload { status: RunStatus; task: string }
@@ -113,7 +118,7 @@ export interface ToolProgressPayload {
   presentationSchemaVersion: string;
   presentationData: Record<string, unknown>;
 }
-export type ArtifactCreatedPayload = ArtifactReference;
+export type ArtifactCreatedPayload = Omit<ArtifactReference, 'runId'>;
 export interface RunCompletedPayload { status: 'COMPLETED'; summary: string; artifactIds?: string[]; artifactSelection?: 'explicit' | 'fallback' }
 export interface RunFailedPayload { status: 'FAILED'; errorCode?: string; errorMessage: string }
 

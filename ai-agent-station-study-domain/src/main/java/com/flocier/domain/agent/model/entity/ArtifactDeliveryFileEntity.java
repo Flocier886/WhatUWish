@@ -1,7 +1,9 @@
 package com.flocier.domain.agent.model.entity;
 
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeBinding;
-import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeDescriptor;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessState;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFileMapper;
 import lombok.Builder;
 import lombok.Value;
 
@@ -11,25 +13,35 @@ import lombok.Value;
 public class ArtifactDeliveryFileEntity {
     String artifactKey;
     String artifactId;
-    String fileName;
+    String runId;
+    String name;
     String artifactType;
     String mimeType;
-    Long fileSize;
-    String contentSummary;
+    Long size;
+    String summary;
+    String sourceStage;
+    ArtifactAccessState accessState;
+    boolean previewSupported;
+    boolean downloadSupported;
 
     public static ArtifactDeliveryFileEntity from(ArtifactRuntimeBinding binding) {
         if (binding == null || binding.getDescriptor() == null) {
             return null;
         }
-        ArtifactRuntimeDescriptor descriptor = binding.getDescriptor();
+        ArtifactDeliveryFile delivery = ArtifactDeliveryFileMapper.fromBinding(binding);
         return ArtifactDeliveryFileEntity.builder()
                 .artifactKey(binding.artifactKey())
-                .artifactId(descriptor.getArtifactId())
-                .fileName(descriptor.getFileName())
-                .artifactType(descriptor.getArtifactType())
-                .mimeType(descriptor.getMimeType())
-                .fileSize(descriptor.getFileSize())
-                .contentSummary(descriptor.getContentSummary())
+                .artifactId(delivery.getArtifactId())
+                .runId(delivery.getRunId())
+                .name(delivery.getName())
+                .artifactType(delivery.getArtifactType())
+                .mimeType(delivery.getMimeType())
+                .size(delivery.getSize())
+                .summary(delivery.getSummary())
+                .sourceStage(delivery.getSourceStage())
+                .accessState(delivery.getAccessState())
+                .previewSupported(delivery.isPreviewSupported())
+                .downloadSupported(delivery.isDownloadSupported())
                 .build();
     }
 }

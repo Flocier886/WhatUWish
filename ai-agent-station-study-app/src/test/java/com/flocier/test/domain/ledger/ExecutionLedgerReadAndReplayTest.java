@@ -1,6 +1,7 @@
 package com.flocier.test.domain.ledger;
 
 import com.flocier.domain.agent.runtime.artifact.ArtifactReplayResolver;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessState;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.ledger.model.entity.LlmInvocationLedgerEntity;
 import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
@@ -77,6 +78,37 @@ public class ExecutionLedgerReadAndReplayTest {
         Assert.assertTrue(bundle.getEntries().stream().filter(ArtifactReplayEntry.class::isInstance)
                 .map(ArtifactReplayEntry.class::cast).anyMatch(item -> "artifact-replay".equals(item.getArtifactId())));
         Assert.assertTrue(bundle.getEntries().stream().anyMatch(CompletedReplayEntry.class::isInstance));
+    }
+
+    @Test
+    public void shouldKeepSoftDeletedArtifactAsUnavailableReplayFact() {
+        Fixture fixture = new Fixture();
+        fixture.runRepository.save(run("run-deleted-replay"));
+        fixture.artifactRepository.save(ArtifactLedgerEntity.builder()
+                .artifactId("artifact-deleted-replay")
+                .runId("run-deleted-replay")
+                .artifactRole("output")
+                .visibility("visible")
+                .artifactType("file")
+                .artifactName("deleted.md")
+                .fileName("deleted.md")
+                .mimeType("text/markdown")
+                .storageType("file_ref")
+                .storageRef("D:/artifacts/deleted.md")
+                .deleted(1)
+                .createdAt(Instant.now())
+                .build());
+
+        ArtifactReplayEntry artifact = fixture.replayService.replayRun("run-deleted-replay").getEntries().stream()
+                .filter(ArtifactReplayEntry.class::isInstance)
+                .map(ArtifactReplayEntry.class::cast)
+                .findFirst()
+                .orElseThrow();
+
+        Assert.assertEquals("artifact-deleted-replay", artifact.getArtifactId());
+        Assert.assertEquals(ArtifactAccessState.NOT_FOUND.name(), artifact.getAccessState());
+        Assert.assertFalse(artifact.isPreviewSupported());
+        Assert.assertFalse(artifact.isDownloadSupported());
     }
 
     private static RunLedgerEntity run(String runId) {

@@ -81,6 +81,15 @@
         ORDER BY create_time ASC, artifact_id ASC
     </select>
 
+    <select id="queryByRunIdsIncludingDeleted" resultMap="ArtifactLedgerMap">
+        SELECT * FROM artifact_ledger
+        WHERE run_id IN
+        <foreach collection="runIds" item="runId" open="(" separator="," close=")">#{runId}</foreach>
+          AND (artifact_type IS NULL OR LOWER(artifact_type) NOT IN ('llm_response', 'tool_result'))
+          AND (storage_type IS NULL OR LOWER(storage_type) != 'inline_summary')
+        ORDER BY create_time ASC, artifact_id ASC
+    </select>
+
     <select id="queryByTraceId" resultMap="ArtifactLedgerMap">
         SELECT * FROM artifact_ledger
         WHERE trace_id = #{traceId}
