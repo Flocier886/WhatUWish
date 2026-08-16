@@ -16,6 +16,7 @@ def test_artifact_read_returns_bounded_segments_without_structured_content(tmp_p
 
     assert first.success is True
     assert first.structured["contentLength"] == 10
+    assert first.structured["storageType"] == "local_artifact_storage"
     assert first.structured["offset"] == 0
     assert first.structured["returnedLength"] == 4
     assert first.structured["hasMore"] is True
@@ -77,3 +78,17 @@ def test_artifact_read_requires_traceable_artifact_reference():
 
     assert response.success is False
     assert response.error_code == "invalid_argument"
+
+
+def test_artifact_read_does_not_probe_other_backends(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_AGENT_ARTIFACT_STORAGE_DIR", str(tmp_path / "storage"))
+    stored = persist_text("private body", "note.txt", ToolContext(sessionId="session-a", runId="run-a", requestId="request-a"))
+
+    response = ArtifactReadTool().execute(request({
+        "storageType": "s3_object_storage",
+        "storageKey": stored.storage_key,
+    }))
+
+    assert response.success is False
+    assert response.error_code == "artifact_not_found"
+    assert "private body" not in response.llm_observation

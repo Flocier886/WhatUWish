@@ -149,11 +149,18 @@ test('真实 DeepSearch Replay 的 Artifact 交付末态正确', async ({ page }
   expect(previewRequests).toBe(2);
   await page.screenshot({ path: testInfo.outputPath(`${testInfo.project.name}-artifact-reader.png`), fullPage: true });
 
+  await expect.poll(() => dialog.evaluate((element) => (
+    element.getAnimations().every((animation) => animation.playState === 'finished')
+  ))).toBe(true);
   const bounds = await dialog.boundingBox();
+  const layoutViewport = await page.evaluate(() => ({
+    width: document.documentElement.clientWidth,
+    height: document.documentElement.clientHeight,
+  }));
   expect(bounds).not.toBeNull();
   expect(bounds!.x).toBeGreaterThanOrEqual(0);
-  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(layoutViewport.width);
   expect(bounds!.y).toBeGreaterThanOrEqual(0);
-  expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+  expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(layoutViewport.height);
   expect({ consoleErrors, failedResources }).toEqual({ consoleErrors: [], failedResources: [] });
 });

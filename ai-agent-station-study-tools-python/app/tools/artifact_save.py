@@ -1,4 +1,4 @@
-from app.runtime.artifact_storage import persist_text
+from app.runtime.artifact_storage import ArtifactStorageError, persist_text
 from app.runtime.context import clip_text
 from app.runtime.errors import ToolExecutionError
 from app.runtime.models import ToolExecuteRequest, ToolExecuteResponse
@@ -26,7 +26,7 @@ class ArtifactSaveTool(BasePythonTool):
                 source_type="artifact_save",
                 source_name=self.name,
                 file_name=stored.file_name,
-                storage_type="local_artifact_storage",
+                storage_type=stored.storage_type,
                 storage_ref=stored.storage_ref,
                 storage_key=stored.storage_key,
                 content_summary=clip_text(content, 200),
@@ -44,6 +44,7 @@ class ArtifactSaveTool(BasePythonTool):
                 llm_observation=(
                     f"已保存产物：{artifact_name}\n"
                     f"artifactId: {stored.artifact_id}\n"
+                    f"storageType: {stored.storage_type}\n"
                     f"storageKey: {stored.storage_key}\n"
                     f"fileName: {stored.file_name}\n"
                     f"artifactType: {artifact_type}\n"
@@ -55,7 +56,7 @@ class ArtifactSaveTool(BasePythonTool):
             )
         except ToolExecutionError as exc:
             return self.failure(exc.error_code, exc.error_message)
-        except (OSError, ValueError) as exc:
+        except (ArtifactStorageError, OSError, ValueError) as exc:
             return self.failure(
                 "artifact_storage_error",
                 f"无法保存产物：{exc}",

@@ -43,11 +43,16 @@ from app.deepsearch.presentation import build_presentation
 from app.research.evidence_collection import EvidenceCollectionService
 from app.research.settings import ResearchRuntimeSettings
 from app.research.stages import ResearchStageRunner
-from app.runtime.artifact_storage import ArtifactStorageScope, StoredArtifact, persist_text
+from app.runtime.artifact_storage import ArtifactStorageError, ArtifactStorageScope, StoredArtifact, persist_text
 from app.runtime.errors import ToolExecutionError
 from app.tools.search_provider import create_search_provider
 from app.tools.content_fetcher import ResearchContentFetcher
 from app.research.llm_client import OpenAiCompatibleResearchLlmClient
+
+
+MAX_RESULT_SOURCES = 48
+MAX_RESULT_EVIDENCE = 48
+MAX_RESULT_LIMITATIONS = 24
 
 
 @dataclass
@@ -365,7 +370,7 @@ class DeepSearchService:
         lines.extend(["", f"<!-- {DEEP_SEARCH_ARTIFACT_VERSION}", json.dumps(payload, ensure_ascii=False, separators=(",", ":")), "-->"])
         try:
             return persist_text("\n".join(lines), "research-evidence-package.md", scope)
-        except (OSError, ValueError) as exc:
+        except (ArtifactStorageError, OSError, ValueError) as exc:
             raise ToolExecutionError("deep_search_artifact_save_failed", "DeepSearch 研究证据包无法保存为 artifact。") from exc
 
     def _descriptor(self, artifact: StoredArtifact, report: DeepSearchReport, state: DeepSearchRunState) -> DeepSearchArtifactDescriptor:
@@ -378,7 +383,7 @@ class DeepSearchService:
             sourceType="deep_search",
             sourceName="deep_search_tool",
             fileName=artifact.file_name,
-            storageType="local_artifact_storage",
+            storageType=artifact.storage_type,
             storageKey=artifact.storage_key,
             storageRef=artifact.storage_ref,
             contentSummary=report.executive_summary,
@@ -390,6 +395,9 @@ class DeepSearchService:
 
     def _result_from_internal(self, internal: DeepSearchRunResult, execution: DeepSearchExecutionContext, events: list[DeepSearchEvent]) -> DeepSearchResult:
         state = internal.state
+        result_sources, result_evidence = _bounded_result_facts(
+            state.sources, state.evidence, internal.report.citations
+        )
         return DeepSearchResult(
             executionId=execution.echo_execution_id,
             researchExecutionId=execution.research_execution_id,
@@ -401,14 +409,43 @@ class DeepSearchService:
             deliveryMode=state.delivery_mode,
             summary=internal.report.executive_summary,
             presentationSummary=_presentation_summary(internal.report.executive_summary, state.limitations + internal.report.limitations),
-            sources=[{"sourceId": item.source_id, "title": item.title, "url": item.url, "domain": item.domain, "status": item.status.value} for item in state.sources],
-            evidence=[item.model_dump(by_alias=True) for item in state.evidence],
+            sources=[{"sourceId": item.source_id, "title": item.title, "url": item.url, "domain": item.domain, "status": item.status.value} for item in result_sources],
+            evidence=[item.model_dump(by_alias=True) for item in result_evidence],
             coverageReview=state.review.model_dump(by_alias=True) if state.review else None,
-            limitations=_unique(state.limitations + internal.report.limitations),
+            limitations=_unique(state.limitations + internal.report.limitations)[:MAX_RESULT_LIMITATIONS],
             stopReason=state.stop_reason or "research_completed",
             stageSummaries=_stage_summaries(events),
             artifacts=[self._descriptor(internal.artifact, internal.report, state)],
         )
+
+
+def _bounded_result_facts(sources, evidence, citations):
+    """优先保留被结论或证据引用的来源，并维持结果合同的有界输出。"""
+    source_by_id = {item.source_id: item for item in sources}
+    priority_ids = _unique([
+        *[item.source_id for item in citations],
+        *[item.source_id for item in evidence],
+    ])
+    selected = []
+    selected_ids: set[str] = set()
+    for source_id in priority_ids:
+        source = source_by_id.get(source_id)
+        if source is None or source_id in selected_ids:
+            continue
+        selected.append(source)
+        selected_ids.add(source_id)
+        if len(selected) == MAX_RESULT_SOURCES:
+            break
+    if len(selected) < MAX_RESULT_SOURCES:
+        for source in sources:
+            if source.source_id in selected_ids:
+                continue
+            selected.append(source)
+            selected_ids.add(source.source_id)
+            if len(selected) == MAX_RESULT_SOURCES:
+                break
+    bounded_evidence = [item for item in evidence if item.source_id in selected_ids][:MAX_RESULT_EVIDENCE]
+    return selected, bounded_evidence
 
 
 def _depth_limit(depth: ResearchDepth) -> int:

@@ -13,6 +13,16 @@ public interface IArtifactLedgerRepository {
     /** 根据幂等键查询，避免重复写入。 */
     Optional<ArtifactLedgerEntity> findByIdempotencyKey(String idempotencyKey);
 
+    /** 按稳定 Artifact 身份查询完整账本事实，供显式迁移使用。 */
+    Optional<ArtifactLedgerEntity> findByArtifactId(String artifactId);
+
+    /** 查询受控数量的本地迁移候选；服务层仍会再次验证全部准入条件。 */
+    List<ArtifactLedgerEntity> findMigrationCandidates(int limit);
+
+    /** 仅当当前权威 locator 未变化时原子切换存储定位。 */
+    boolean updateStorageLocator(String artifactId, String expectedStorageType, String expectedStorageKey,
+                                 String newStorageType, String newStorageKey, String newStorageRef);
+
     /** 查询某次 run 下的所有产物记录。 */
     List<ArtifactLedgerEntity> findByRunId(String runId);
 

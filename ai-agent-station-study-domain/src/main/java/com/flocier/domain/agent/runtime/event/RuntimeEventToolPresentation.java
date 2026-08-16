@@ -18,10 +18,10 @@ public final class RuntimeEventToolPresentation {
     private static final String SENSITIVE_ARGUMENTS = "工具参数可能包含正文或本地定位信息，不在运行展示中提供。";
     private static final int MAX_OBSERVATION_LENGTH = 1_200;
     private static final Pattern STORAGE_REFERENCE_LINE = Pattern.compile(
-            "(?im)^.*(?:storageKey|storageRef|storage_key|storage_ref).*(?:\\R|$)"
+            "(?im)^.*(?:storageType|storageKey|storageRef|storage_type|storage_key|storage_ref).*(?:\\R|$)"
     );
     private static final Pattern STORAGE_REFERENCE_CALL = Pattern.compile(
-            "(?i)artifact_read\\(\\s*(?:storageKey|storageRef|storage_key|storage_ref)\\s*=\\s*[^)]*\\)"
+            "(?i)artifact_read\\(\\s*(?:storageType|storageKey|storageRef|storage_type|storage_key|storage_ref)\\s*=\\s*[^)]*\\)"
     );
 
     private RuntimeEventToolPresentation() {

@@ -62,6 +62,33 @@
         SELECT * FROM artifact_ledger WHERE idempotency_key = #{idempotencyKey}
     </select>
 
+    <select id="queryByArtifactId" resultMap="ArtifactLedgerMap">
+        SELECT * FROM artifact_ledger WHERE artifact_id = #{artifactId} LIMIT 1
+    </select>
+
+    <select id="queryMigrationCandidates" resultMap="ArtifactLedgerMap">
+        SELECT * FROM artifact_ledger
+        WHERE storage_type = 'local_artifact_storage'
+          AND storage_key IS NOT NULL AND storage_key != ''
+          AND (deleted IS NULL OR deleted = 0)
+          AND LOWER(visibility) = 'visible'
+          AND LOWER(artifact_role) = 'output'
+        ORDER BY create_time ASC, artifact_id ASC
+        LIMIT #{limit}
+    </select>
+
+    <update id="updateStorageLocator">
+        UPDATE artifact_ledger
+        SET storage_type = #{newStorageType},
+            storage_key = #{newStorageKey},
+            storage_ref = #{newStorageRef},
+            update_time = NOW()
+        WHERE artifact_id = #{artifactId}
+          AND storage_type = #{expectedStorageType}
+          AND storage_key = #{expectedStorageKey}
+          AND (deleted IS NULL OR deleted = 0)
+    </update>
+
     <select id="queryByRunId" resultMap="ArtifactLedgerMap">
         SELECT * FROM artifact_ledger
         WHERE run_id = #{runId}

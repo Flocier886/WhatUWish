@@ -36,6 +36,24 @@ public class MysqlArtifactLedgerRepository implements IArtifactLedgerRepository 
     }
 
     @Override
+    public Optional<ArtifactLedgerEntity> findByArtifactId(String artifactId) {
+        return Optional.ofNullable(artifactLedgerDao.queryByArtifactId(artifactId)).map(this::toEntity);
+    }
+
+    @Override
+    public List<ArtifactLedgerEntity> findMigrationCandidates(int limit) {
+        int safeLimit = Math.max(1, Math.min(limit, 100));
+        return artifactLedgerDao.queryMigrationCandidates(safeLimit).stream().map(this::toEntity).toList();
+    }
+
+    @Override
+    public boolean updateStorageLocator(String artifactId, String expectedStorageType, String expectedStorageKey,
+                                        String newStorageType, String newStorageKey, String newStorageRef) {
+        return artifactLedgerDao.updateStorageLocator(artifactId, expectedStorageType, expectedStorageKey,
+                newStorageType, newStorageKey, newStorageRef) == 1;
+    }
+
+    @Override
     public List<ArtifactLedgerEntity> findByRunId(String runId) {
         return artifactLedgerDao.queryByRunId(runId).stream().map(this::toEntity).toList();
     }

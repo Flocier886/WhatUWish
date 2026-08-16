@@ -49,6 +49,37 @@ public class InMemoryArtifactLedgerRepository implements IArtifactLedgerReposito
     }
 
     @Override
+    public Optional<ArtifactLedgerEntity> findByArtifactId(String artifactId) {
+        return storage.stream().filter(item -> artifactId != null && artifactId.equals(item.getArtifactId())).findFirst();
+    }
+
+    @Override
+    public List<ArtifactLedgerEntity> findMigrationCandidates(int limit) {
+        return storage.stream().filter(this::migrationCandidate)
+                .sorted(Comparator.comparing(ArtifactLedgerEntity::getCreatedAt,
+                        Comparator.nullsLast(Comparator.naturalOrder())))
+                .limit(Math.max(1, Math.min(limit, 100))).toList();
+    }
+
+    @Override
+    public synchronized boolean updateStorageLocator(String artifactId, String expectedStorageType,
+                                                     String expectedStorageKey, String newStorageType,
+                                                     String newStorageKey, String newStorageRef) {
+        Optional<ArtifactLedgerEntity> current = findByArtifactId(artifactId);
+        if (current.isEmpty() || !equals(expectedStorageType, current.get().getStorageType())
+                || !equals(expectedStorageKey, current.get().getStorageKey())
+                || Integer.valueOf(1).equals(current.get().getDeleted())) {
+            return false;
+        }
+        ArtifactLedgerEntity entity = current.get();
+        entity.setStorageType(newStorageType);
+        entity.setStorageKey(newStorageKey);
+        entity.setStorageRef(newStorageRef);
+        entity.setUpdatedAt(java.time.Instant.now());
+        return true;
+    }
+
+    @Override
     public List<ArtifactLedgerEntity> findByRunIdsIncludingDeleted(List<String> runIds) {
         return runIds == null || runIds.isEmpty() ? List.of() : storage.stream()
                 .filter(item -> runIds.contains(item.getRunId()))
@@ -114,5 +145,17 @@ public class InMemoryArtifactLedgerRepository implements IArtifactLedgerReposito
 
     private boolean equalsIgnoreCase(String expected, String actual) {
         return expected.equalsIgnoreCase(actual == null ? "" : actual);
+    }
+
+    private boolean migrationCandidate(ArtifactLedgerEntity item) {
+        return activeReusableArtifact(item)
+                && equalsIgnoreCase("local_artifact_storage", item.getStorageType())
+                && equalsIgnoreCase("visible", item.getVisibility())
+                && equalsIgnoreCase("output", item.getArtifactRole())
+                && item.getStorageKey() != null && !item.getStorageKey().isBlank();
+    }
+
+    private boolean equals(String expected, String actual) {
+        return expected == null ? actual == null : expected.equals(actual);
     }
 }

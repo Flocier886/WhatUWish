@@ -1,4 +1,4 @@
-from app.runtime.artifact_storage import persist_file
+from app.runtime.artifact_storage import ArtifactStorageError, persist_file
 from app.runtime.errors import ToolExecutionError
 from app.runtime.models import ToolExecuteRequest, ToolExecuteResponse
 from app.tools.base import BasePythonTool
@@ -35,7 +35,7 @@ class FileWriteTool(BasePythonTool):
                 source_type="file_write",
                 source_name=self.name,
                 file_name=stored.file_name,
-                storage_type="local_artifact_storage",
+                storage_type=stored.storage_type,
                 storage_ref=stored.storage_ref,
                 storage_key=stored.storage_key,
                 content_summary=f"由 {self.name} 写入的工作区文件",
@@ -49,7 +49,7 @@ class FileWriteTool(BasePythonTool):
                 "name": target.name,
                 "fileName": stored.file_name,
                 "mode": mode,
-                "storageType": "local_artifact_storage",
+                "storageType": stored.storage_type,
                 "storageRef": stored.storage_ref,
                 "storageKey": stored.storage_key,
                 "artifactType": artifact.artifact_type,
@@ -64,6 +64,7 @@ class FileWriteTool(BasePythonTool):
                 llm_observation=(
                     f"已写入文件：{target.name}\n"
                     f"artifactId: {stored.artifact_id}\n"
+                    f"storageType: {stored.storage_type}\n"
                     f"storageKey: {stored.storage_key}\n"
                     f"mode: {mode}\n"
                     f"fileSize: {stored.file_size}\n"
@@ -75,7 +76,7 @@ class FileWriteTool(BasePythonTool):
             )
         except ToolExecutionError as exc:
             return self.failure(exc.error_code, exc.error_message)
-        except (OSError, ValueError) as exc:
+        except (ArtifactStorageError, OSError, ValueError) as exc:
             return self.failure(
                 "artifact_storage_error",
                 f"无法写入或保存产物：{exc}",
