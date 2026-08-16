@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowDown, Menu, Sparkles, X } from 'lucide-react';
 import { useRef } from 'react';
 import { useRuntimeConsole } from './useRuntimeConsole';
@@ -6,6 +6,10 @@ import { TaskComposer } from '@/features/agents/TaskComposer';
 import { ConversationStream } from '@/features/conversation/ConversationStream';
 import { SessionSidebar } from '@/features/sessions/SessionSidebar';
 import { useFollowLatestOutput } from '@/features/conversation/useFollowLatestOutput';
+import { projectRuntimeOperations } from '@/domain/runtime/runtime-operation';
+import { RuntimeWorkspace } from '@/features/runtime-workspace/RuntimeWorkspace';
+import type { RuntimeWorkspaceTarget } from '@/features/runtime-workspace/runtime-workspace-target';
+import { useRuntimeWorkspaceSelection } from '@/features/runtime-workspace/useRuntimeWorkspaceSelection';
 
 export function App() {
   const { state, sessions, activeEvents, startRun, selectSession, createSession } = useRuntimeConsole();
@@ -14,12 +18,72 @@ export function App() {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [suggestedTask, setSuggestedTask] = useState('');
+  const [workspaceWidth, setWorkspaceWidth] = useState(() => {
+    const stored = typeof window === 'undefined' ? undefined : window.sessionStorage.getItem('runtime-workspace-width');
+    const parsed = stored ? Number(stored) : 390;
+    return Number.isFinite(parsed) ? Math.max(320, Math.min(620, parsed)) : 390;
+  });
+  const [workspaceCollapsed, setWorkspaceCollapsed] = useState(false);
+  const [workspaceFocused, setWorkspaceFocused] = useState(false);
   const conversationRef = useRef<HTMLDivElement>(null);
   const { onScroll, hasUnreadOutput, returnToLatest } = useFollowLatestOutput(conversationRef, `${state.selectedRunId ?? ''}:${activeEvents.length}:${state.streamState}`);
+  const sessionRunIds = useMemo(() => state.runIdsBySession[state.activeSessionId] ?? [], [state.activeSessionId, state.runIdsBySession]);
+  const operationsByRunId = useMemo(() => Object.fromEntries(sessionRunIds.map((runId) => [
+    runId,
+    projectRuntimeOperations(state.eventsByRunId[runId] ?? [], state.artifactsById),
+  ])), [sessionRunIds, state.artifactsById, state.eventsByRunId]);
+  const workspaceTargets = useMemo<RuntimeWorkspaceTarget[]>(() => {
+    const targets: RuntimeWorkspaceTarget[] = [];
+    sessionRunIds.forEach((runId) => {
+      operationsByRunId[runId]?.forEach((operation) => {
+        targets.push({ kind: 'operation', runId, operationId: operation.operationId });
+        operation.stages.forEach((stage) => targets.push({ kind: 'stage', runId, operationId: operation.operationId, stageId: stage.stageId }));
+      });
+      Object.values(state.artifactsById).filter((artifact) => artifact.runId === runId).forEach((artifact) => targets.push({ kind: 'artifact', runId, artifactId: artifact.artifactId }));
+    });
+    return targets;
+  }, [operationsByRunId, sessionRunIds, state.artifactsById]);
+  const latestActivityTarget = useMemo<RuntimeWorkspaceTarget | undefined>(() => {
+    for (let index = sessionRunIds.length - 1; index >= 0; index -= 1) {
+      const runId = sessionRunIds[index];
+      const operations = operationsByRunId[runId];
+      if (!operations?.length) continue;
+      const operation = operations.at(-1)!;
+      const stage = operation.stages.at(-1);
+      return stage
+        ? { kind: 'stage', runId, operationId: operation.operationId, stageId: stage.stageId }
+        : { kind: 'operation', runId, operationId: operation.operationId };
+    }
+    return undefined;
+  }, [operationsByRunId, sessionRunIds]);
+  const latestArtifactTarget = useMemo<RuntimeWorkspaceTarget | undefined>(() => {
+    for (let runIndex = sessionRunIds.length - 1; runIndex >= 0; runIndex -= 1) {
+      const runId = sessionRunIds[runIndex];
+      const events = state.eventsByRunId[runId] ?? [];
+      for (let eventIndex = events.length - 1; eventIndex >= 0; eventIndex -= 1) {
+        const event = events[eventIndex];
+        if (event.eventType !== 'ARTIFACT_CREATED') continue;
+        const artifactId = (event.payload as { artifactId?: string }).artifactId;
+        if (artifactId && state.artifactsById[artifactId]) return { kind: 'artifact', runId, artifactId };
+      }
+    }
+    return undefined;
+  }, [sessionRunIds, state.artifactsById, state.eventsByRunId]);
+  const workspace = useRuntimeWorkspaceSelection(state.activeSessionId, workspaceTargets, latestActivityTarget, latestArtifactTarget);
+
+  const selectWorkspaceTarget = (target: RuntimeWorkspaceTarget) => {
+    setWorkspaceCollapsed(false);
+    workspace.select(target);
+  };
 
   useEffect(() => {
     if (!selectedAgentId) setSelectedAgentId(state.agents.find((agent) => agent.availability === 'AVAILABLE' && agent.strategy === 'REACT')?.agentId);
   }, [selectedAgentId, state.agents]);
+
+  const changeWorkspaceWidth = (width: number) => {
+    setWorkspaceWidth(width);
+    window.sessionStorage.setItem('runtime-workspace-width', String(Math.round(width)));
+  };
 
   const submit = async (task: string, maxStep: number) => {
     if (!selectedAgentId) return;
@@ -41,11 +105,36 @@ export function App() {
           <div className="topbar-actions"><span className="credit-pill"><Sparkles size={15} /> 运行工作台</span></div>
         </header>
         <main className="chat-main">
-          <div className="conversation-scroll" ref={conversationRef} onScroll={onScroll}>
-            <ConversationStream state={state} onSuggestionSelect={setSuggestedTask} />
+          <div className={`runtime-content-grid ${workspaceFocused ? 'runtime-content-focused' : ''}`}>
+            <div className="runtime-conversation-pane">
+              <div className="conversation-scroll" ref={conversationRef} onScroll={onScroll}>
+                <ConversationStream state={state} operationsByRunId={operationsByRunId} workspaceTarget={workspace.target} onWorkspaceSelect={selectWorkspaceTarget} onSuggestionSelect={setSuggestedTask} />
+              </div>
+              {hasUnreadOutput && <button className="return-latest-button" type="button" onClick={returnToLatest}><ArrowDown size={15} /> 返回最新输出</button>}
+              <TaskComposer agents={state.agents} selectedAgentId={selectedAgentId} onSelect={setSelectedAgentId} submitting={submitting} onSubmit={submit} suggestedTask={suggestedTask} onSuggestedTaskUsed={() => setSuggestedTask('')} />
+            </div>
+            <RuntimeWorkspace
+              view={workspace.view}
+              target={workspace.target}
+              following={workspace.following}
+              hasNewActivity={workspace.hasNewActivity}
+              sessionRunIds={sessionRunIds}
+              operationsByRunId={operationsByRunId}
+              artifactsById={state.artifactsById}
+              width={workspaceWidth}
+              collapsed={workspaceCollapsed}
+              focused={workspaceFocused}
+              mobileOpen={workspace.mobileOpen}
+              onMobileOpenChange={workspace.setMobileOpen}
+              onMobileCloseAutoFocus={workspace.restoreMobileTriggerFocus}
+              onSelect={selectWorkspaceTarget}
+              onViewChange={workspace.selectView}
+              onResumeFollowing={workspace.resumeFollowing}
+              onWidthChange={changeWorkspaceWidth}
+              onCollapsedChange={setWorkspaceCollapsed}
+              onFocusedChange={setWorkspaceFocused}
+            />
           </div>
-          {hasUnreadOutput && <button className="return-latest-button" type="button" onClick={returnToLatest}><ArrowDown size={15} /> 返回最新输出</button>}
-          <TaskComposer agents={state.agents} selectedAgentId={selectedAgentId} onSelect={setSelectedAgentId} submitting={submitting} onSubmit={submit} suggestedTask={suggestedTask} onSuggestedTaskUsed={() => setSuggestedTask('')} />
         </main>
       </div>
     </div>

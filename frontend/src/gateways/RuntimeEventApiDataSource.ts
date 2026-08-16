@@ -19,7 +19,7 @@ type RuntimeRunResponse = {
 type RuntimeSessionHistoryResponse = { session?: RuntimeSessionResponse; replays?: RuntimeRunResponse[]; historical?: unknown };
 
 const eventTypes = new Set<RuntimeEvent['eventType']>([
-  'RUN_STARTED', 'RUN_STATUS', 'LLM_RESPONSE', 'TOOL_PROGRESS', 'TOOL_RESULT', 'ARTIFACT_CREATED', 'RUN_COMPLETED', 'RUN_FAILED',
+  'RUN_STARTED', 'RUN_STATUS', 'LLM_RESPONSE', 'TOOL_STARTED', 'TOOL_PROGRESS', 'TOOL_RESULT', 'ARTIFACT_CREATED', 'RUN_COMPLETED', 'RUN_FAILED',
 ]);
 
 function ensureRuntimeEvent(candidate: unknown, run: RunSummary): RuntimeEvent {

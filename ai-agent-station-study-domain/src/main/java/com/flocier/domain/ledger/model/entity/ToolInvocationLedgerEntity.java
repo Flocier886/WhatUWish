@@ -14,7 +14,7 @@ import java.util.Map;
  * 用来沉淀工具调用过程、结果状态、错误和上下文关联。
  */
 @Data
-@Builder
+@Builder(toBuilder = true)
 @NoArgsConstructor
 @AllArgsConstructor
 public class ToolInvocationLedgerEntity {

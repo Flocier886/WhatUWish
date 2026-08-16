@@ -57,6 +57,10 @@ public class RuntimeReplayEventMapper {
                 incomplete[0] = true;
                 continue;
             }
+            if (entry instanceof ToolReplayEntry tool) {
+                events.addAll(toolEvents(run, tool, artifactIdsByTool, incomplete, sequence));
+                continue;
+            }
             RuntimeEvent event = mapEntry(run, entry, artifactIdsByTool, artifactIds, incomplete, nextSequence(sequence));
             if (event == null) {
                 continue;
@@ -90,9 +94,6 @@ public class RuntimeReplayEventMapper {
                             RuntimeEventToolPresentation.summary(requiredText(llm.getText(),
                                     "历史记录未保存可展示的模型文本。", incomplete))));
         }
-        if (entry instanceof ToolReplayEntry tool) {
-            return toolEvent(run, tool, artifactIdsByTool, incomplete, sequence);
-        }
         if (entry instanceof ArtifactReplayEntry artifact) {
             return artifactEvent(run, artifact, sequence);
         }
@@ -111,20 +112,67 @@ public class RuntimeReplayEventMapper {
         return null;
     }
 
-    private RuntimeEvent toolEvent(RunLedgerEntity run, ToolReplayEntry tool,
-                                   Map<String, List<String>> artifactIdsByTool, boolean[] incomplete, long sequence) {
-        String status = "SUCCESS".equalsIgnoreCase(tool.getStatus()) || "SUCCEEDED".equalsIgnoreCase(tool.getStatus())
-                ? "SUCCEEDED" : "FAILED";
+    private List<RuntimeEvent> toolEvents(RunLedgerEntity run, ToolReplayEntry tool,
+                                          Map<String, List<String>> artifactIdsByTool,
+                                          boolean[] incomplete, long[] sequence) {
         String toolInvocationId = value(tool.getToolInvocationId(), "unknown-tool-invocation");
-        return event(run, tool.getMetadata(), sequence, RuntimeEventType.TOOL_RESULT,
+        String toolName = requiredText(tool.getToolName(), "unknown_tool", incomplete);
+        String association = value(tool.getAssociation(), "ORPHAN");
+        if (tool.getStartedAt() == null) {
+            incomplete[0] = true;
+        }
+        List<RuntimeEvent> events = new ArrayList<>();
+        events.add(toolEvent(run, tool, nextSequence(sequence), "tool:" + toolInvocationId + ":started",
+                occurredAt(tool.getStartedAt(), run), RuntimeEventType.TOOL_STARTED,
+                new ToolStartedPayload(toolInvocationId, tool.getToolCallId(), tool.getLlmInvocationId(), tool.getStepNo(),
+                        toolName, "RUNNING", association,
+                        RuntimeEventToolPresentation.arguments(toolName, tool.getArgumentsSummary()))));
+
+        String status = terminalToolStatus(tool.getStatus(), tool.getFinishedAt(), incomplete);
+        if (status == null) {
+            if (isTerminal(run)) {
+                incomplete[0] = true;
+            }
+            return List.copyOf(events);
+        }
+        events.add(toolEvent(run, tool, nextSequence(sequence), tool.getMetadata().getEventId(),
+                occurredAt(tool.getFinishedAt(), run), RuntimeEventType.TOOL_RESULT,
                 new ToolResultPayload(toolInvocationId, tool.getToolCallId(), tool.getLlmInvocationId(), tool.getStepNo(),
-                        requiredText(tool.getToolName(), "unknown_tool", incomplete), status,
-                        value(tool.getAssociation(), "ORPHAN"),
-                        RuntimeEventToolPresentation.arguments(tool.getToolName(), tool.getArgumentsSummary()),
-                        RuntimeEventToolPresentation.observation(tool.getToolName(),
+                        toolName, status, association,
+                        RuntimeEventToolPresentation.arguments(toolName, tool.getArgumentsSummary()),
+                        RuntimeEventToolPresentation.observation(toolName,
                                 requiredText(tool.getObservation(), MISSING_OBSERVATION, incomplete)),
                         tool.getErrorCode(), RuntimeEventToolPresentation.errorMessage(tool.getErrorMessage()),
-                        artifactIdsByTool.getOrDefault(toolInvocationId, List.of())));
+                        artifactIdsByTool.getOrDefault(toolInvocationId, List.of()))));
+        return List.copyOf(events);
+    }
+
+    private RuntimeEvent toolEvent(RunLedgerEntity run, ToolReplayEntry tool, long sequence, String eventId,
+                                   Instant occurredAt, RuntimeEventType type, RuntimeEventPayload payload) {
+        return new RuntimeEvent(RuntimeEvent.SCHEMA_VERSION_V1,
+                "history:" + runId(run) + ":" + value(eventId, type.name().toLowerCase(Locale.ROOT)), sequence,
+                type, occurredAt, sessionId(run), runId(run), requestId(run), agentId(run), payload);
+    }
+
+    private String terminalToolStatus(String status, Instant finishedAt, boolean[] incomplete) {
+        if ("RUNNING".equalsIgnoreCase(status) || "IN_PROGRESS".equalsIgnoreCase(status)) {
+            return null;
+        }
+        if (!StringUtils.hasText(status)) {
+            if (finishedAt == null) {
+                return null;
+            }
+            incomplete[0] = true;
+            return "FAILED";
+        }
+        if ("SUCCESS".equalsIgnoreCase(status) || "SUCCEEDED".equalsIgnoreCase(status)
+                || "RECORDED".equalsIgnoreCase(status)) {
+            return "SUCCEEDED";
+        }
+        if ("PARTIAL_SUCCESS".equalsIgnoreCase(status) || "PARTIAL-SUCCESS".equalsIgnoreCase(status)) {
+            return "PARTIAL_SUCCESS";
+        }
+        return "FAILED";
     }
 
     private RuntimeEvent artifactEvent(RunLedgerEntity run, ArtifactReplayEntry artifact, long sequence) {
@@ -182,6 +230,7 @@ public class RuntimeReplayEventMapper {
     private boolean isCompleted(RunLedgerEntity run) {
         return run != null && ("COMPLETED".equalsIgnoreCase(run.getStatus()) || "SUCCESS".equalsIgnoreCase(run.getStatus()));
     }
+    private boolean isTerminal(RunLedgerEntity run) { return isCompleted(run) || isFailed(run); }
     private boolean isMissingIdentity(RunLedgerEntity run) {
         return run == null || !StringUtils.hasText(run.getSessionId()) || !StringUtils.hasText(run.getRunId())
                 || !StringUtils.hasText(run.getRequestId()) || !StringUtils.hasText(run.getAgentId());

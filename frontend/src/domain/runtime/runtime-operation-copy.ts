@@ -1,0 +1,37 @@
+import type { RuntimeOperation } from './runtime-operation';
+
+const toolLabels: Record<string, string> = {
+  skill_tool: '使用技能',
+  skill_read_tool: '读取技能资料',
+  skill_list_directory_tool: '查看目录',
+  skill_glob_tool: '查找文件',
+  skill_grep_tool: '搜索内容',
+  skill_script_runner_tool: '运行脚本',
+  web_search: '搜索网页',
+  web_fetch: '读取网页',
+};
+
+export function runtimeToolLabel(toolName: string, rich = false): string {
+  if (rich) return '深度研究';
+  return toolLabels[toolName] ?? toolName.replace(/_tool$/u, '').replaceAll('_', ' ');
+}
+
+export function runtimeOperationStateLabel(state: RuntimeOperation['state']): string {
+  return { RUNNING: '执行中', SUCCEEDED: '已完成', PARTIAL_SUCCESS: '部分完成', FAILED: '未完成' }[state];
+}
+
+export function runtimeAssociationLabel(association: RuntimeOperation['association']): string {
+  return { PERSISTED: '已记录', INFERRED: '由历史关联', ORPHAN: '缺少关联上下文' }[association ?? 'ORPHAN'];
+}
+
+export function runtimeStageStatusLabel(status: string): string {
+  return {
+    running: '执行中',
+    completed: '已完成',
+    succeeded: '已完成',
+    success: '已完成',
+    partial_success: '部分完成',
+    verified: '已核验',
+    failed: '未完成',
+  }[status.toLowerCase()] ?? status;
+}

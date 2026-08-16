@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SafeMarkdown } from './SafeMarkdown';
+import { complexMarkdown } from '@/test/fixtures/complexMarkdown';
 
 describe('SafeMarkdown', () => {
   afterEach(() => vi.restoreAllMocks());
@@ -39,5 +40,16 @@ describe('SafeMarkdown', () => {
     render(<SafeMarkdown content="结论来自多个来源 [1]，但这里没有标准链接。" variant="document" />);
     expect(screen.getByText(/\[1\]/)).toBeInTheDocument();
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  it('稳定渲染复杂 document 内容且宽内容只进入局部滚动容器', () => {
+    const { container } = render(<SafeMarkdown content={complexMarkdown} variant="document" />);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('产品级 Artifact 阅读验收');
+    expect(screen.getByText('更深一层的编号项')).toBeInTheDocument();
+    expect(container.querySelector('blockquote')).toHaveTextContent('引用内容');
+    expect(screen.getByRole('region', { name: '可横向滚动的表格' })).toContainElement(container.querySelector('table'));
+    expect(screen.getByRole('button', { name: '复制代码' })).toBeInTheDocument();
+    expect(screen.getByRole('note')).toHaveTextContent('远程图片未自动加载');
+    expect(container.querySelector('img')).toBeNull();
   });
 });

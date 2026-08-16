@@ -65,4 +65,41 @@ describe('runtimeReducer', () => {
     expect(state.eventsByRunId[run.runId]).toHaveLength(1);
     expect(state.eventsByRunId[run.runId][0].eventId).toBe('runtime-fact-1');
   });
+
+  it('安全接收 TOOL_STARTED 并丢弃扩展字段', () => {
+    let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
+    const started = makeEvent(1, 'TOOL_STARTED', {
+      toolInvocationId: ' tool-1 ',
+      toolName: ' skill_read_tool ',
+      status: 'RUNNING',
+      association: 'PERSISTED',
+      argumentsSummary: ' path=/workspace/report.md ',
+      storageKey: 'private/object',
+      requestPayload: { secret: 'must-not-survive' },
+    } as never);
+
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: started });
+
+    expect(state.eventsByRunId[run.runId][0].payload).toEqual({
+      toolInvocationId: 'tool-1',
+      toolName: 'skill_read_tool',
+      status: 'RUNNING',
+      association: 'PERSISTED',
+      argumentsSummary: 'path=/workspace/report.md',
+    });
+    expect(JSON.stringify(state.eventsByRunId[run.runId][0])).not.toContain('must-not-survive');
+    expect(JSON.stringify(state.eventsByRunId[run.runId][0])).not.toContain('private/object');
+  });
+
+  it('拒绝结构无效的 TOOL_STARTED 并标记数据不完整', () => {
+    let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
+    state = runtimeReducer(state, {
+      type: 'EVENT_RECEIVED',
+      event: makeEvent(1, 'TOOL_STARTED', { toolInvocationId: 'tool-1', toolName: 'skill_read_tool', status: 'SUCCEEDED' } as never),
+    });
+
+    expect(state.eventsByRunId[run.runId]).toEqual([]);
+    expect(state.runsById[run.runId].dataIncomplete).toBe(true);
+    expect(state.issues.at(-1)?.message).toContain('工具开始事件');
+  });
 });

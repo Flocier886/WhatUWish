@@ -63,6 +63,19 @@ public class RuntimeEventMapper {
                         invocation.getErrorCode(), RuntimeEventToolPresentation.errorMessage(invocation.getErrorMessage()), List.of()));
     }
 
+    public RuntimeEventDraft toolStarted(ToolInvocationLedgerEntity invocation) {
+        if (invocation == null || StringUtils.isBlank(invocation.getToolInvocationId())
+                || !"RUNNING".equalsIgnoreCase(invocation.getStatus())) {
+            return null;
+        }
+        return new RuntimeEventDraft(RuntimeEventType.TOOL_STARTED, instant(invocation.getStartedAt()),
+                invocation.getSessionId(), invocation.getRunId(), invocation.getRequestId(), agentId(invocation.getExt()),
+                new ToolStartedPayload(invocation.getToolInvocationId(), invocation.getToolCallId(),
+                        invocation.getLlmInvocationId(), invocation.getStepNo(), invocation.getToolName(), "RUNNING",
+                        invocation.getLlmInvocationId() == null ? "ORPHAN" : "PERSISTED",
+                        RuntimeEventToolPresentation.arguments(invocation.getToolName(), invocation.getRequestSummary())));
+    }
+
     public RuntimeEventDraft artifactCreated(ArtifactLedgerEntity artifact, String agentId) {
         String reference = firstNonBlank(artifact.getSourceId(), artifact.getArtifactId());
         ArtifactDeliveryFile delivery = ArtifactDeliveryFileMapper.fromLedger(artifact,

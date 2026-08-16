@@ -1,0 +1,221 @@
+import * as Dialog from '@radix-ui/react-dialog';
+import { Activity, ArrowLeft, Download, Files, Focus, PanelRightClose, PanelRightOpen, Pin, RotateCcw, X } from 'lucide-react';
+import type { PointerEvent as ReactPointerEvent } from 'react';
+import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
+import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
+import { runtimeAssociationLabel, runtimeOperationStateLabel, runtimeStageStatusLabel, runtimeToolLabel } from '@/domain/runtime/runtime-operation-copy';
+import type { ArtifactReference } from '@/domain/runtime/types';
+import { ArtifactReferenceList } from '@/features/artifacts/ArtifactReferenceList';
+import { HttpArtifactContentDataSource } from '@/features/artifacts/gateway/HttpArtifactContentDataSource';
+import type { RuntimeWorkspaceTarget, RuntimeWorkspaceView } from './runtime-workspace-target';
+import styles from './RuntimeWorkspace.module.css';
+
+const artifactDataSource = new HttpArtifactContentDataSource();
+
+interface RuntimeWorkspaceProps {
+  view: RuntimeWorkspaceView;
+  target?: RuntimeWorkspaceTarget;
+  following: boolean;
+  hasNewActivity: boolean;
+  sessionRunIds: string[];
+  operationsByRunId: Record<string, RuntimeOperation[]>;
+  artifactsById: Record<string, ArtifactReference>;
+  width: number;
+  collapsed: boolean;
+  focused: boolean;
+  mobileOpen: boolean;
+  onMobileOpenChange: (open: boolean) => void;
+  onMobileCloseAutoFocus: () => void;
+  onSelect: (target: RuntimeWorkspaceTarget) => void;
+  onViewChange: (view: RuntimeWorkspaceView) => void;
+  onResumeFollowing: () => void;
+  onWidthChange: (width: number) => void;
+  onCollapsedChange: (collapsed: boolean) => void;
+  onFocusedChange: (focused: boolean) => void;
+}
+
+function OperationDetails({ operation, runId, onSelect, showStageLinks = true }: { operation: RuntimeOperation; runId: string; onSelect: RuntimeWorkspaceProps['onSelect']; showStageLinks?: boolean }) {
+  return <div className={styles.detailBody}>
+    <dl className={styles.facts}>
+      <div><dt>执行动作</dt><dd>{runtimeToolLabel(operation.toolName, operation.isRich)}</dd></div>
+      <div><dt>状态</dt><dd>{runtimeOperationStateLabel(operation.state)}</dd></div>
+      {operation.stepNo !== undefined && <div><dt>步骤</dt><dd>{operation.stepNo}</dd></div>}
+      {operation.association && <div><dt>记录状态</dt><dd>{runtimeAssociationLabel(operation.association)}</dd></div>}
+    </dl>
+    {operation.lifecycleStartMissing && <p className={styles.notice}>该历史记录缺少开始事件，已按现有过程和结果事实展示。</p>}
+    {operation.argumentsSummary && <section><h3>参数摘要</h3><p>{operation.argumentsSummary}</p></section>}
+    {showStageLinks && operation.stages.length > 0 && <section><h3>过程阶段</h3><div className={styles.stageLinks}>{operation.stages.map((stage) => <button type="button" key={stage.stageId} onClick={() => onSelect({ kind: 'stage', runId, operationId: operation.operationId, stageId: stage.stageId })}><span><strong>{stage.label}</strong><small>{stage.summary}</small></span><span>查看</span></button>)}</div></section>}
+    {operation.observation && <section><h3>工具结果摘要</h3><SafeMarkdown content={operation.observation} variant="compact" /></section>}
+    {operation.errorMessage && <p className={styles.error}>{operation.errorMessage}</p>}
+  </div>;
+}
+
+function StageDetails({ operation, stageId }: { operation: RuntimeOperation; stageId: string }) {
+  const stage = operation.stages.find((item) => item.stageId === stageId);
+  if (!stage) return <div className={styles.empty}>这个阶段已不在当前运行投影中。</div>;
+  return <div className={styles.detailBody}>
+    <dl className={styles.facts}><div><dt>过程类型</dt><dd>{runtimeToolLabel(operation.toolName, operation.isRich)}</dd></div><div><dt>阶段状态</dt><dd>{runtimeStageStatusLabel(stage.status)}</dd></div></dl>
+    <section><h3>{stage.label}</h3><p>{stage.summary}</p></section>
+    {stage.unavailable && <p className={styles.notice}>当前客户端不了解该版本的展示协议，原始数据不会直接显示。</p>}
+    {stage.details.length > 0 && <div className={styles.sourceList}>{stage.details.map((item, index) => <article key={`${item.label}-${index}`}>
+      <div><strong>{item.label}</strong>{item.description && <small>{item.description}</small>}<span>{item.value}</span></div>
+      {item.href && <a href={item.href} target="_blank" rel="noreferrer noopener" aria-label={`打开来源 ${item.label}`}>查看来源</a>}
+    </article>)}</div>}
+  </div>;
+}
+
+function ArtifactDetails({ artifact, runId }: { artifact: ArtifactReference; runId: string }) {
+  const downloadable = artifact.accessState !== 'NOT_FOUND' && artifact.accessState !== 'FORBIDDEN' && artifact.accessState !== 'UNAVAILABLE' && artifact.downloadSupported !== false;
+  return <div className={styles.detailBody}>
+    <dl className={styles.facts}>
+      <div><dt>文件类型</dt><dd>{artifact.artifactType}</dd></div>
+      <div><dt>访问状态</dt><dd>{artifact.accessState ?? 'AVAILABLE'}</dd></div>
+      {artifact.mimeType && <div><dt>内容类型</dt><dd>{artifact.mimeType}</dd></div>}
+      {artifact.size !== undefined && <div><dt>文件大小</dt><dd>{artifact.size.toLocaleString()} B</dd></div>}
+      {artifact.sourceStage && <div><dt>来源阶段</dt><dd>{artifact.sourceStage}</dd></div>}
+    </dl>
+    {artifact.summary && <section><h3>文件摘要</h3><p>{artifact.summary}</p></section>}
+    {downloadable && <a className={styles.download} href={artifactDataSource.buildDownloadHref(runId, artifact.artifactId)}><Download size={16} />下载文件</a>}
+    <p className={styles.notice}>在线预览仍从主过程中的正式文件卡进入，正文不会在详情区默认加载。</p>
+  </div>;
+}
+
+function resolveOperation(props: RuntimeWorkspaceProps): RuntimeOperation | undefined {
+  const { target } = props;
+  if (!target || target.kind === 'artifact') return undefined;
+  return props.operationsByRunId[target.runId]?.find((item) => item.operationId === target.operationId);
+}
+
+function ActivityWorkspaceContent({ props, mobile }: { props: RuntimeWorkspaceProps; mobile: boolean }) {
+  const { target } = props;
+  if (!target || target.kind === 'artifact') return <div className={styles.empty}>运行工具后，这里会跟随展示当前动态。</div>;
+  const operation = resolveOperation(props);
+  if (!operation) return <div className={styles.empty}>这个工具操作已不在当前会话投影中。</div>;
+  if (mobile || !operation.isRich || operation.stages.length === 0) {
+    return target.kind === 'stage'
+      ? <StageDetails operation={operation} stageId={target.stageId} />
+      : <OperationDetails operation={operation} runId={target.runId} onSelect={props.onSelect} />;
+  }
+
+  return <div className={styles.activityWorkbench}>
+    <section className={styles.operationOverview} aria-label="研究概览">
+      <div><span>研究概览</span><strong>{runtimeOperationStateLabel(operation.state)}</strong></div>
+      <p>{operation.observation || operation.argumentsSummary || '正在整理研究过程与可验证来源。'}</p>
+      <button type="button" className={target.kind === 'operation' ? styles.stageActive : ''} onClick={() => props.onSelect({ kind: 'operation', runId: target.runId, operationId: operation.operationId })}>查看总体结果与限制</button>
+    </section>
+    <nav className={styles.stageNavigator} aria-label="研究阶段">
+      {operation.stages.map((stage, index) => <button
+        type="button"
+        key={stage.stageId}
+        className={target.kind === 'stage' && target.stageId === stage.stageId ? styles.stageActive : ''}
+        onClick={() => props.onSelect({ kind: 'stage', runId: target.runId, operationId: operation.operationId, stageId: stage.stageId })}
+      ><span>{index + 1}</span><span><strong>{stage.label}</strong><small>{stage.summary}</small></span></button>)}
+    </nav>
+    <div className={styles.stageContent}>
+      {target.kind === 'stage'
+        ? <StageDetails operation={operation} stageId={target.stageId} />
+        : <OperationDetails operation={operation} runId={target.runId} onSelect={props.onSelect} showStageLinks={false} />}
+    </div>
+  </div>;
+}
+
+function sessionArtifacts(props: RuntimeWorkspaceProps): ArtifactReference[] {
+  const runIds = new Set(props.sessionRunIds);
+  const artifacts = new Map<string, ArtifactReference>();
+  Object.values(props.artifactsById).forEach((artifact) => {
+    if (artifact.runId && runIds.has(artifact.runId)) artifacts.set(artifact.artifactId, artifact);
+  });
+  props.sessionRunIds.forEach((runId) => props.operationsByRunId[runId]?.forEach((operation) => {
+    operation.artifactIds.forEach((artifactId) => {
+      const artifact = props.artifactsById[artifactId];
+      if (artifact) artifacts.set(artifactId, artifact.runId ? artifact : { ...artifact, runId });
+    });
+  }));
+  return [...artifacts.values()];
+}
+
+function FilesWorkspaceContent(props: RuntimeWorkspaceProps) {
+  const artifacts = sessionArtifacts(props);
+  if (artifacts.length === 0) return <div className={styles.empty}>当前会话还没有可交付文件。</div>;
+  return <div className={styles.filesWorkspace}>
+    <div className={styles.filesSummary}><strong>{artifacts.length} 个文件</strong><span>预览和下载继续使用受控文件服务</span></div>
+    <ArtifactReferenceList
+      artifacts={artifacts}
+      heading="会话文件"
+      onSelectArtifact={(artifact) => artifact.runId && props.onSelect({ kind: 'artifact', runId: artifact.runId, artifactId: artifact.artifactId })}
+    />
+    {props.target?.kind === 'artifact' && props.artifactsById[props.target.artifactId]
+      ? <section className={styles.selectedFile}><h3>当前文件详情</h3><ArtifactDetails artifact={props.artifactsById[props.target.artifactId]} runId={props.target.runId} /></section>
+      : null}
+  </div>;
+}
+
+function WorkspaceContent({ props, mobile }: { props: RuntimeWorkspaceProps; mobile: boolean }) {
+  if (props.view === 'files') return <FilesWorkspaceContent {...props} />;
+  return <ActivityWorkspaceContent props={props} mobile={mobile} />;
+}
+
+function titleFor(props: RuntimeWorkspaceProps, mobile = false): string {
+  const { target } = props;
+  if (props.view === 'files') return target?.kind === 'artifact' ? props.artifactsById[target.artifactId]?.name ?? '文件交付' : '文件交付';
+  if (!target) return '运行动态';
+  if (target.kind === 'artifact') return props.artifactsById[target.artifactId]?.name ?? '文件详情';
+  const operation = props.operationsByRunId[target.runId]?.find((item) => item.operationId === target.operationId);
+  if (target.kind === 'stage') return mobile ? operation?.stages.find((item) => item.stageId === target.stageId)?.label ?? '阶段详情' : '深度研究动态';
+  return operation?.isRich ? '深度研究详情' : operation?.toolName ?? '工具详情';
+}
+
+function Header({ props, mobile = false }: { props: RuntimeWorkspaceProps; mobile?: boolean }) {
+  const stageTarget = props.target?.kind === 'stage' ? props.target : undefined;
+  const parentOperation = stageTarget
+    ? props.operationsByRunId[stageTarget.runId]?.find((item) => item.operationId === stageTarget.operationId)
+    : undefined;
+  return <header className={styles.header}>
+    <div className={styles.headerCopy}>
+      {mobile && stageTarget
+        ? <button
+            type="button"
+            className={styles.parentLink}
+            onClick={() => props.onSelect({ kind: 'operation', runId: stageTarget.runId, operationId: stageTarget.operationId })}
+          ><ArrowLeft size={13} /><span>返回{parentOperation?.isRich ? '研究概览' : '工具概览'}</span></button>
+        : <span>{props.view === 'files' ? '当前会话交付' : props.following ? '正在跟随最新' : '已固定详情'}{!props.following && props.view === 'activity' && <Pin size={11} />}</span>}
+      <h2>{titleFor(props, mobile)}</h2>
+      {mobile && stageTarget && <small>{parentOperation?.isRich ? '深度研究' : parentOperation?.toolName} / 过程阶段</small>}
+    </div>
+    <div className={styles.headerActions}>
+      {(!props.following || props.hasNewActivity) && <button type="button" className={styles.resumeButton} onClick={props.onResumeFollowing} aria-label="恢复跟随最新" title="恢复跟随最新"><RotateCcw size={16} /><span>跟随最新</span></button>}
+      {!mobile && <button type="button" onClick={() => props.onFocusedChange(!props.focused)} aria-label={props.focused ? '退出详情专注模式' : '进入详情专注模式'} title={props.focused ? '退出详情专注模式' : '进入详情专注模式'}><Focus size={16} /></button>}
+      {mobile && <Dialog.Close aria-label="关闭运行详情" title="关闭运行详情"><X size={18} /></Dialog.Close>}
+    </div>
+  </header>;
+}
+
+function WorkspaceTabs(props: RuntimeWorkspaceProps) {
+  return <div className={styles.viewTabs} role="tablist" aria-label="工作台视图">
+    <button type="button" role="tab" aria-selected={props.view === 'activity'} onClick={() => props.onViewChange('activity')}><Activity size={15} /><span>动态</span>{props.hasNewActivity && <i aria-label="有新动态" />}</button>
+    <button type="button" role="tab" aria-selected={props.view === 'files'} onClick={() => props.onViewChange('files')}><Files size={15} /><span>文件</span><small>{sessionArtifacts(props).length}</small></button>
+  </div>;
+}
+
+export function RuntimeWorkspace(props: RuntimeWorkspaceProps) {
+  const beginResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const startX = event.clientX;
+    const startWidth = props.width;
+    const move = (moveEvent: PointerEvent) => props.onWidthChange(Math.max(320, Math.min(620, startWidth + startX - moveEvent.clientX)));
+    const end = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+  };
+
+  return <>
+    <aside className={`${styles.desktop} ${props.collapsed ? styles.collapsed : ''}`} style={{ width: props.collapsed ? 48 : props.width }} aria-label="运行详情工作区">
+      {!props.collapsed && <button type="button" className={styles.resizeHandle} aria-label="调整运行详情宽度" onPointerDown={beginResize} />}
+      <button type="button" className={styles.collapseButton} onClick={() => props.onCollapsedChange(!props.collapsed)} aria-label={props.collapsed ? '展开运行详情' : '折叠运行详情'} title={props.collapsed ? '展开运行详情' : '折叠运行详情'}>{props.collapsed ? <PanelRightOpen size={18} /> : <PanelRightClose size={18} />}</button>
+      {!props.collapsed && <><Header props={props} /><WorkspaceTabs {...props} /><div className={styles.scroll}><WorkspaceContent props={props} mobile={false} /></div></>}
+    </aside>
+    <Dialog.Root open={props.mobileOpen} onOpenChange={props.onMobileOpenChange}>
+      <Dialog.Portal><Dialog.Overlay className={styles.overlay} /><Dialog.Content className={styles.mobile} aria-describedby={undefined} onCloseAutoFocus={(event) => { event.preventDefault(); props.onMobileCloseAutoFocus(); }}><Dialog.Title className={styles.visuallyHidden}>{titleFor(props, true)}</Dialog.Title><Header props={props} mobile /><WorkspaceTabs {...props} /><div className={styles.scroll}><WorkspaceContent props={props} mobile /></div></Dialog.Content></Dialog.Portal>
+    </Dialog.Root>
+  </>;
+}

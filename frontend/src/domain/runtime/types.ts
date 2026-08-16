@@ -6,6 +6,7 @@ export type RuntimeEventType =
   | 'RUN_STARTED'
   | 'RUN_STATUS'
   | 'LLM_RESPONSE'
+  | 'TOOL_STARTED'
   | 'TOOL_PROGRESS'
   | 'TOOL_RESULT'
   | 'ARTIFACT_CREATED'
@@ -97,6 +98,16 @@ export interface ArtifactReference {
 export interface RunStartedPayload { status: RunStatus; task: string }
 export interface RunStatusPayload { status: RunStatus; message?: string }
 export interface LlmResponsePayload { llmInvocationId: string; stepNo?: number; model?: string; scene?: string; text: string }
+export interface ToolStartedPayload {
+  toolInvocationId: string;
+  toolCallId?: string;
+  parentLlmInvocationId?: string;
+  stepNo?: number;
+  toolName: string;
+  status: 'RUNNING';
+  association?: 'PERSISTED' | 'INFERRED' | 'ORPHAN';
+  argumentsSummary?: string;
+}
 export interface ToolResultPayload {
   toolInvocationId: string;
   toolCallId?: string;
@@ -132,6 +143,7 @@ export type RuntimePayload =
   | RunStartedPayload
   | RunStatusPayload
   | LlmResponsePayload
+  | ToolStartedPayload
   | ToolProgressPayload
   | ToolResultPayload
   | ArtifactCreatedPayload
