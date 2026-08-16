@@ -7,7 +7,8 @@ import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentAccessSe
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
 import com.flocier.domain.agent.runtime.artifact.content.TrustedLocalArtifactAccessAuthorizer;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
-import com.flocier.infrastructure.artifact.LocalArtifactContentStore;
+import com.flocier.infrastructure.artifact.LocalArtifactContentStoreBackend;
+import com.flocier.infrastructure.artifact.RoutingArtifactContentStore;
 import com.flocier.infrastructure.persistent.memory.InMemoryArtifactLedgerRepository;
 import org.junit.Rule;
 import org.junit.Test;
@@ -151,7 +152,8 @@ public class ArtifactContentAccessServiceTest {
 
     private ArtifactContentAccessService service(InMemoryArtifactLedgerRepository repository) {
         return new ArtifactContentAccessService(repository, new TrustedLocalArtifactAccessAuthorizer(),
-                new LocalArtifactContentStore(root().toString()));
+                new RoutingArtifactContentStore(java.util.List.of(
+                        new LocalArtifactContentStoreBackend(root().toString()))));
     }
 
     private void write(String key, String content) throws Exception {

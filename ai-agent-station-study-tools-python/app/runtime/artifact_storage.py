@@ -1,31 +1,45 @@
-"""Python 工具侧真实 artifact 文件的稳定存储。"""
+"""Python 工具侧正式 Artifact 存储 Port 与 Local/S3-compatible Backend。"""
 
 from __future__ import annotations
 
 import hashlib
 import mimetypes
 import os
+import re
 import shutil
 import time
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
+from typing import BinaryIO
 from uuid import uuid4
 
 from app.runtime.models import ToolContext
 
 
+LOCAL_STORAGE_TYPE = "local_artifact_storage"
+S3_STORAGE_TYPE = "s3_object_storage"
 ROOT_DIR = Path(__file__).resolve().parents[2]
 WORKSPACE_ROOT = ROOT_DIR.parent.resolve()
 DEFAULT_ARTIFACT_STORAGE_ROOT = WORKSPACE_ROOT / "data" / "artifact-storage"
 DEFAULT_ARTIFACT_RETENTION_SECONDS = 7 * 24 * 60 * 60
 DEFAULT_ARTIFACT_PREVIEW_LIMIT = 4000
+DEFAULT_S3_REGION = "us-east-1"
+DEFAULT_S3_CONNECT_TIMEOUT_SECONDS = 5
+DEFAULT_S3_READ_TIMEOUT_SECONDS = 30
 MAX_STORAGE_PATH_LENGTH = 240
 TEMP_FILE_NAME_LENGTH = 37
+
+
+class ArtifactStorageError(ValueError):
+    """不携带 endpoint、bucket、object key 或凭证的受控存储失败。"""
 
 
 @dataclass(frozen=True)
 class StoredArtifact:
     artifact_id: str
+    storage_type: str
     storage_key: str
     storage_ref: str
     file_name: str
@@ -35,20 +49,329 @@ class StoredArtifact:
 
 
 @dataclass(frozen=True)
-class ArtifactStorageScope:
-    """artifact 的独立存储分区。
+class ArtifactStoredContent:
+    size: int
 
-    Rich Tool 只需要一次执行和可选调用方分区，不应被通用工具协议的
-    ``ToolContext`` 反向约束。旧工具仍可通过 ``scope_from_tool_context``
-    映射到本对象，因此物理存储实现只保留一份。
-    """
+
+@dataclass(frozen=True)
+class ArtifactStorageScope:
+    """Artifact 的独立存储分区；对象 key 不依赖该运行路径。"""
 
     execution_id: str
     caller_scope: str | None = None
 
 
+@dataclass(frozen=True)
+class ArtifactStorageSettings:
+    active_type: str
+    local_root: str
+    s3_enabled: bool
+    s3_endpoint: str
+    s3_bucket: str
+    s3_region: str
+    s3_path_style: bool
+    s3_access_key: str
+    s3_secret_key: str
+    s3_prefix: str
+    s3_connect_timeout_seconds: int
+    s3_read_timeout_seconds: int
+
+    @classmethod
+    def from_environment(cls) -> "ArtifactStorageSettings":
+        active_type = os.getenv("AI_AGENT_ARTIFACT_STORAGE_TYPE", LOCAL_STORAGE_TYPE).strip() or LOCAL_STORAGE_TYPE
+        if active_type not in {LOCAL_STORAGE_TYPE, S3_STORAGE_TYPE}:
+            raise ArtifactStorageError("Artifact storage type 配置无效。")
+        enabled_default = active_type == S3_STORAGE_TYPE
+        s3_enabled = _environment_bool("AI_AGENT_ARTIFACT_S3_ENABLED", enabled_default)
+        if active_type == S3_STORAGE_TYPE and not s3_enabled:
+            raise ArtifactStorageError("S3 Artifact storage 未启用。")
+        settings = cls(
+            active_type=active_type,
+            local_root=str(artifact_storage_root()),
+            s3_enabled=s3_enabled,
+            s3_endpoint=os.getenv("AI_AGENT_ARTIFACT_S3_ENDPOINT", "").strip(),
+            s3_bucket=os.getenv("AI_AGENT_ARTIFACT_S3_BUCKET", "").strip(),
+            s3_region=os.getenv("AI_AGENT_ARTIFACT_S3_REGION", DEFAULT_S3_REGION).strip() or DEFAULT_S3_REGION,
+            s3_path_style=_environment_bool("AI_AGENT_ARTIFACT_S3_PATH_STYLE", True),
+            s3_access_key=os.getenv("AI_AGENT_ARTIFACT_S3_ACCESS_KEY", "").strip(),
+            s3_secret_key=os.getenv("AI_AGENT_ARTIFACT_S3_SECRET_KEY", "").strip(),
+            s3_prefix=_normalize_object_prefix(os.getenv("AI_AGENT_ARTIFACT_S3_PREFIX", "")),
+            s3_connect_timeout_seconds=_positive_environment_int(
+                "AI_AGENT_ARTIFACT_S3_CONNECT_TIMEOUT_SECONDS", DEFAULT_S3_CONNECT_TIMEOUT_SECONDS
+            ),
+            s3_read_timeout_seconds=_positive_environment_int(
+                "AI_AGENT_ARTIFACT_S3_READ_TIMEOUT_SECONDS", DEFAULT_S3_READ_TIMEOUT_SECONDS
+            ),
+        )
+        if settings.s3_enabled:
+            settings.validate_s3()
+        return settings
+
+    def validate_s3(self) -> None:
+        if not self.s3_endpoint or not self.s3_bucket or not self.s3_access_key or not self.s3_secret_key:
+            raise ArtifactStorageError("S3 Artifact storage 必要配置不完整。")
+        if not self.s3_endpoint.startswith(("http://", "https://")):
+            raise ArtifactStorageError("S3 Artifact storage endpoint 配置无效。")
+
+
+class ArtifactStorageBackend(ABC):
+    """Artifact 物理存储 SPI；工具和 DeepSearch 不依赖具体实现。"""
+
+    storage_type: str
+
+    @abstractmethod
+    def persist_bytes(self, content: bytes, file_name: str, scope: ArtifactStorageScope,
+                      artifact_id: str) -> StoredArtifact:
+        raise NotImplementedError
+
+    @abstractmethod
+    def persist_file(self, source: Path, file_name: str, scope: ArtifactStorageScope,
+                     artifact_id: str) -> StoredArtifact:
+        raise NotImplementedError
+
+    @abstractmethod
+    def inspect(self, storage_key: str) -> ArtifactStoredContent:
+        raise NotImplementedError
+
+    @abstractmethod
+    def read_range(self, storage_key: str, offset: int, limit: int) -> bytes:
+        raise NotImplementedError
+
+    @abstractmethod
+    def resolve_key(self, artifact_id: str) -> str | None:
+        raise NotImplementedError
+
+
+class LocalArtifactStorageBackend(ArtifactStorageBackend):
+    storage_type = LOCAL_STORAGE_TYPE
+
+    def __init__(self, root: Path):
+        self.root = root.expanduser().resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    def persist_bytes(self, content: bytes, file_name: str, scope: ArtifactStorageScope,
+                      artifact_id: str) -> StoredArtifact:
+        target, storage_key = self._target(file_name, scope, artifact_id)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temp_target = _temporary_target(target)
+        temp_target.write_bytes(content)
+        os.replace(temp_target, target)
+        return self._stored(artifact_id, storage_key, target, file_name)
+
+    def persist_file(self, source: Path, file_name: str, scope: ArtifactStorageScope,
+                     artifact_id: str) -> StoredArtifact:
+        if not source.is_file():
+            raise FileNotFoundError(source)
+        target, storage_key = self._target(file_name, scope, artifact_id)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temp_target = _temporary_target(target)
+        shutil.copy2(source, temp_target)
+        os.replace(temp_target, target)
+        return self._stored(artifact_id, storage_key, target, file_name)
+
+    def inspect(self, storage_key: str) -> ArtifactStoredContent:
+        target = self.resolve_path(storage_key)
+        if not target.is_file():
+            raise ArtifactStorageError("Artifact 不存在或不可用。")
+        return ArtifactStoredContent(size=target.stat().st_size)
+
+    def read_range(self, storage_key: str, offset: int, limit: int) -> bytes:
+        target = self.resolve_path(storage_key)
+        if not target.is_file():
+            raise ArtifactStorageError("Artifact 不存在或不可用。")
+        with target.open("rb") as handle:
+            handle.seek(offset)
+            return handle.read(limit)
+
+    def resolve_key(self, artifact_id: str) -> str | None:
+        safe_id = _validate_artifact_id(artifact_id)
+        matches = sorted(self.root.rglob(f"{safe_id}-*"), key=lambda item: item.stat().st_mtime, reverse=True)
+        return self.storage_key_for_path(matches[0]) if matches else None
+
+    def resolve_path(self, storage_key: str) -> Path:
+        normalized = _normalize_local_storage_key(storage_key)
+        target = (self.root / normalized).resolve()
+        if target != self.root and self.root not in target.parents:
+            raise ArtifactStorageError("Artifact 不存在或不可用。")
+        return target
+
+    def storage_key_for_path(self, path: Path) -> str:
+        resolved = path.resolve()
+        try:
+            return resolved.relative_to(self.root).as_posix()
+        except ValueError as exc:
+            raise ArtifactStorageError("Artifact 路径不在受控存储中。") from exc
+
+    def _target(self, raw_file_name: str, scope: ArtifactStorageScope, artifact_id: str) -> tuple[Path, str]:
+        session_limit, run_limit = _partition_limits(self.root)
+        session_key = _safe_partition(scope.caller_scope or "anonymous-session", session_limit)
+        run_key = _safe_partition(scope.execution_id or "anonymous-run", run_limit)
+        directory = self.root / session_key / run_key
+        safe_name = _safe_file_name(raw_file_name, _max_file_name_length(directory, artifact_id))
+        storage_key = PurePosixPath(session_key, run_key, f"{artifact_id}-{safe_name}").as_posix()
+        return directory / f"{artifact_id}-{safe_name}", storage_key
+
+    def _stored(self, artifact_id: str, storage_key: str, target: Path,
+                logical_file_name: str) -> StoredArtifact:
+        return StoredArtifact(
+            artifact_id=artifact_id,
+            storage_type=self.storage_type,
+            storage_key=storage_key,
+            storage_ref=storage_key,
+            file_name=_safe_file_name(logical_file_name),
+            file_size=target.stat().st_size,
+            mime_type=mimetypes.guess_type(target.name)[0] or "application/octet-stream",
+            file_hash=_sha256(target),
+        )
+
+
+class S3ArtifactStorageBackend(ArtifactStorageBackend):
+    storage_type = S3_STORAGE_TYPE
+
+    def __init__(self, settings: ArtifactStorageSettings, client=None):
+        settings.validate_s3()
+        self.settings = settings
+        self.client = client or self._create_client(settings)
+
+    def persist_bytes(self, content: bytes, file_name: str, scope: ArtifactStorageScope,
+                      artifact_id: str) -> StoredArtifact:
+        del scope
+        file_hash = hashlib.sha256(content).hexdigest()
+        mime_type = mimetypes.guess_type(file_name)[0] or "application/octet-stream"
+        storage_key = build_s3_object_key(artifact_id, self.settings.s3_prefix)
+        try:
+            self.client.put_object(
+                Bucket=self.settings.s3_bucket,
+                Key=storage_key,
+                Body=content,
+                ContentLength=len(content),
+                ContentType=mime_type,
+                Metadata=_s3_metadata(artifact_id, mime_type, file_hash),
+            )
+            self._verify_upload(storage_key, artifact_id, len(content), mime_type, file_hash)
+        except Exception as exc:
+            raise ArtifactStorageError("S3 Artifact 写入或校验失败。") from exc
+        return self._stored(artifact_id, storage_key, file_name, len(content), mime_type, file_hash)
+
+    def persist_file(self, source: Path, file_name: str, scope: ArtifactStorageScope,
+                     artifact_id: str) -> StoredArtifact:
+        del scope
+        if not source.is_file():
+            raise FileNotFoundError(source)
+        file_size = source.stat().st_size
+        file_hash = _sha256(source)
+        mime_type = mimetypes.guess_type(file_name)[0] or "application/octet-stream"
+        storage_key = build_s3_object_key(artifact_id, self.settings.s3_prefix)
+        try:
+            with source.open("rb") as handle:
+                self.client.upload_fileobj(
+                    handle,
+                    self.settings.s3_bucket,
+                    storage_key,
+                    ExtraArgs={
+                        "ContentType": mime_type,
+                        "Metadata": _s3_metadata(artifact_id, mime_type, file_hash),
+                    },
+                )
+            self._verify_upload(storage_key, artifact_id, file_size, mime_type, file_hash)
+        except Exception as exc:
+            raise ArtifactStorageError("S3 Artifact 写入或校验失败。") from exc
+        return self._stored(artifact_id, storage_key, file_name, file_size, mime_type, file_hash)
+
+    def inspect(self, storage_key: str) -> ArtifactStoredContent:
+        key = _normalize_s3_storage_key(storage_key, self.settings.s3_prefix)
+        try:
+            response = self.client.head_object(Bucket=self.settings.s3_bucket, Key=key)
+            return ArtifactStoredContent(size=int(response["ContentLength"]))
+        except Exception as exc:
+            raise ArtifactStorageError("Artifact 不存在或对象存储不可用。") from exc
+
+    def read_range(self, storage_key: str, offset: int, limit: int) -> bytes:
+        key = _normalize_s3_storage_key(storage_key, self.settings.s3_prefix)
+        if offset < 0 or limit <= 0:
+            raise ArtifactStorageError("Artifact 读取范围无效。")
+        try:
+            response = self.client.get_object(
+                Bucket=self.settings.s3_bucket,
+                Key=key,
+                Range=f"bytes={offset}-{offset + limit - 1}",
+            )
+            body: BinaryIO = response["Body"]
+            try:
+                return body.read(limit)
+            finally:
+                body.close()
+        except Exception as exc:
+            raise ArtifactStorageError("Artifact 不存在或对象存储不可用。") from exc
+
+    def resolve_key(self, artifact_id: str) -> str | None:
+        return build_s3_object_key(artifact_id, self.settings.s3_prefix)
+
+    def _verify_upload(self, storage_key: str, artifact_id: str, expected_size: int,
+                       mime_type: str, file_hash: str) -> None:
+        response = self.client.head_object(Bucket=self.settings.s3_bucket, Key=storage_key)
+        metadata = {str(key).lower(): str(value) for key, value in (response.get("Metadata") or {}).items()}
+        if int(response.get("ContentLength", -1)) != expected_size:
+            raise ArtifactStorageError("S3 Artifact 大小校验失败。")
+        expected = _s3_metadata(artifact_id, mime_type, file_hash)
+        if any(metadata.get(key) != value for key, value in expected.items()):
+            raise ArtifactStorageError("S3 Artifact metadata 校验失败。")
+
+    def _stored(self, artifact_id: str, storage_key: str, file_name: str, file_size: int,
+                mime_type: str, file_hash: str) -> StoredArtifact:
+        return StoredArtifact(
+            artifact_id=artifact_id,
+            storage_type=self.storage_type,
+            storage_key=storage_key,
+            storage_ref=storage_key,
+            file_name=_safe_file_name(file_name),
+            file_size=file_size,
+            mime_type=mime_type,
+            file_hash=file_hash,
+        )
+
+    @staticmethod
+    def _create_client(settings: ArtifactStorageSettings):
+        import boto3
+        from botocore.config import Config
+
+        return boto3.client(
+            "s3",
+            endpoint_url=settings.s3_endpoint,
+            region_name=settings.s3_region,
+            aws_access_key_id=settings.s3_access_key,
+            aws_secret_access_key=settings.s3_secret_key,
+            config=Config(
+                connect_timeout=settings.s3_connect_timeout_seconds,
+                read_timeout=settings.s3_read_timeout_seconds,
+                retries={"max_attempts": 3, "mode": "standard"},
+                s3={"addressing_style": "path" if settings.s3_path_style else "virtual"},
+            ),
+        )
+
+
+class ArtifactStorageRuntime:
+    def __init__(self, settings: ArtifactStorageSettings):
+        self.settings = settings
+        backends: dict[str, ArtifactStorageBackend] = {
+            LOCAL_STORAGE_TYPE: LocalArtifactStorageBackend(Path(settings.local_root)),
+        }
+        if settings.s3_enabled:
+            backends[S3_STORAGE_TYPE] = S3ArtifactStorageBackend(settings)
+        self.backends = backends
+
+    def active_backend(self) -> ArtifactStorageBackend:
+        return self.backend(self.settings.active_type)
+
+    def backend(self, storage_type: str | None) -> ArtifactStorageBackend:
+        selected = storage_type or self.settings.active_type
+        backend = self.backends.get(selected)
+        if backend is None:
+            raise ArtifactStorageError("请求的 Artifact storage Backend 未启用。")
+        return backend
+
+
 def scope_from_tool_context(context: ToolContext) -> ArtifactStorageScope:
-    """将旧通用工具上下文收敛为存储 scope，作为迁移兼容入口。"""
     return ArtifactStorageScope(
         execution_id=context.run_id or context.request_id or "anonymous-run",
         caller_scope=context.session_id or "anonymous-session",
@@ -82,45 +405,56 @@ def artifact_preview_limit() -> int:
         return DEFAULT_ARTIFACT_PREVIEW_LIMIT
 
 
+def artifact_storage_runtime() -> ArtifactStorageRuntime:
+    return _runtime_for_settings(ArtifactStorageSettings.from_environment())
+
+
+@lru_cache(maxsize=8)
+def _runtime_for_settings(settings: ArtifactStorageSettings) -> ArtifactStorageRuntime:
+    return ArtifactStorageRuntime(settings)
+
+
+def reset_artifact_storage_runtime() -> None:
+    """仅供配置合同测试或显式进程重载使用。"""
+    _runtime_for_settings.cache_clear()
+
+
 def persist_text(content: str, file_name: str, scope: ArtifactStorageScope | ToolContext) -> StoredArtifact:
     return persist_bytes(content.encode("utf-8"), file_name, scope)
 
 
 def persist_file(source: Path, file_name: str | None, scope: ArtifactStorageScope | ToolContext) -> StoredArtifact:
-    if not source.is_file():
-        raise FileNotFoundError(source)
-    artifact_id, target, storage_key = _target(file_name or source.name, _storage_scope(scope))
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temp_target = _temporary_target(target)
-    shutil.copy2(source, temp_target)
-    os.replace(temp_target, target)
-    return _stored(artifact_id, storage_key, target, file_name or source.name)
+    active = artifact_storage_runtime().active_backend()
+    return active.persist_file(source, file_name or source.name, _storage_scope(scope), uuid4().hex)
 
 
 def persist_bytes(content: bytes, file_name: str, scope: ArtifactStorageScope | ToolContext) -> StoredArtifact:
-    artifact_id, target, storage_key = _target(file_name, _storage_scope(scope))
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temp_target = _temporary_target(target)
-    temp_target.write_bytes(content)
-    os.replace(temp_target, target)
-    return _stored(artifact_id, storage_key, target, file_name)
+    active = artifact_storage_runtime().active_backend()
+    return active.persist_bytes(content, file_name, _storage_scope(scope), uuid4().hex)
 
 
+def inspect_artifact(storage_key: str, storage_type: str | None = None) -> ArtifactStoredContent:
+    return artifact_storage_runtime().backend(storage_type).inspect(storage_key)
+
+
+def read_artifact_range(storage_key: str, offset: int, limit: int,
+                        storage_type: str | None = None) -> bytes:
+    return artifact_storage_runtime().backend(storage_type).read_range(storage_key, offset, limit)
+
+
+def resolve_artifact_key(artifact_id: str, storage_type: str | None = None) -> str | None:
+    return artifact_storage_runtime().backend(storage_type).resolve_key(artifact_id)
+
+
+# 以下 Path helper 仅保留给 Local Backend 测试和历史内部调用；正式工具读取使用上面的 Port。
 def resolve_storage_key(storage_key: str) -> Path:
-    normalized = _normalize_storage_key(storage_key)
-    root = artifact_storage_root()
-    target = (root / normalized).resolve()
-    if target != root and root not in target.parents:
-        raise ValueError("storageKey is outside artifact storage")
-    return target
+    return LocalArtifactStorageBackend(artifact_storage_root()).resolve_path(storage_key)
 
 
 def resolve_artifact_id(artifact_id: str) -> Path | None:
-    safe_id = artifact_id.strip()
-    if not safe_id or any(part in safe_id for part in ("/", "\\", "..")):
-        return None
-    matches = sorted(artifact_storage_root().rglob(f"{safe_id}-*"), key=lambda item: item.stat().st_mtime, reverse=True)
-    return matches[0] if matches else None
+    backend = LocalArtifactStorageBackend(artifact_storage_root())
+    storage_key = backend.resolve_key(artifact_id)
+    return backend.resolve_path(storage_key) if storage_key else None
 
 
 def resolve_latest_by_file_name(file_name: str) -> Path | None:
@@ -130,16 +464,11 @@ def resolve_latest_by_file_name(file_name: str) -> Path | None:
 
 
 def storage_key_for_path(path: Path) -> str:
-    root = artifact_storage_root()
-    resolved = path.resolve()
-    try:
-        return resolved.relative_to(root).as_posix()
-    except ValueError as exc:
-        raise ValueError("artifact path is outside artifact storage") from exc
+    return LocalArtifactStorageBackend(artifact_storage_root()).storage_key_for_path(path)
 
 
 def cleanup_expired_artifacts(now: float | None = None) -> list[str]:
-    """仅清理超过保留期的稳定对象，run 收尾不应调用本方法。"""
+    """只清理显式调用的 Local 稳定对象；对象模式与迁移不会调用本方法。"""
     retention = artifact_retention_seconds()
     if retention <= 0:
         return []
@@ -159,36 +488,19 @@ def cleanup_expired_artifacts(now: float | None = None) -> list[str]:
     return deleted
 
 
+def build_s3_object_key(artifact_id: str, optional_prefix: str = "") -> str:
+    safe_id = _validate_artifact_id(artifact_id)
+    prefix = _normalize_object_prefix(optional_prefix)
+    parts = [part for part in (prefix, "v1", "artifacts", safe_id, "content") if part]
+    return "/".join(parts)
+
+
 def _storage_scope(scope: ArtifactStorageScope | ToolContext) -> ArtifactStorageScope:
     return scope if isinstance(scope, ArtifactStorageScope) else scope_from_tool_context(scope)
 
 
-def _target(raw_file_name: str, scope: ArtifactStorageScope) -> tuple[str, Path, str]:
-    artifact_id = uuid4().hex
-    root = artifact_storage_root()
-    session_limit, run_limit = _partition_limits(root)
-    session_key = _safe_partition(scope.caller_scope or "anonymous-session", session_limit)
-    run_key = _safe_partition(scope.execution_id or "anonymous-run", run_limit)
-    directory = root / session_key / run_key
-    safe_name = _safe_file_name(raw_file_name, _max_file_name_length(directory, artifact_id))
-    storage_key = PurePosixPath(session_key, run_key, f"{artifact_id}-{safe_name}").as_posix()
-    return artifact_id, directory / f"{artifact_id}-{safe_name}", storage_key
-
-
 def _temporary_target(target: Path) -> Path:
     return target.parent / f".{uuid4().hex}.tmp"
-
-
-def _stored(artifact_id: str, storage_key: str, target: Path, logical_file_name: str) -> StoredArtifact:
-    return StoredArtifact(
-        artifact_id=artifact_id,
-        storage_key=storage_key,
-        storage_ref=storage_key,
-        file_name=_safe_file_name(logical_file_name),
-        file_size=target.stat().st_size,
-        mime_type=mimetypes.guess_type(target.name)[0] or "application/octet-stream",
-        file_hash=_sha256(target),
-    )
 
 
 def _sha256(target: Path) -> str:
@@ -200,20 +512,16 @@ def _sha256(target: Path) -> str:
 
 
 def _safe_file_name(raw_file_name: str, max_length: int | None = None) -> str:
-    name = Path(raw_file_name).name.strip()
-    name = name or "artifact.bin"
+    name = Path(raw_file_name).name.strip() or "artifact.bin"
     if max_length is None or len(name) <= max_length:
         return name
     suffix = Path(name).suffix
     base_length = max_length - len(suffix)
-    if base_length <= 0:
-        return name[:max_length]
-    return name[:base_length] + suffix
+    return name[:max_length] if base_length <= 0 else name[:base_length] + suffix
 
 
 def _safe_partition(value: str, max_length: int = 80) -> str:
-    normalized = "".join(char if char.isalnum() or char in {"-", "_"} else "-" for char in value.strip())
-    normalized = normalized or "unknown"
+    normalized = "".join(char if char.isalnum() or char in {"-", "_"} else "-" for char in value.strip()) or "unknown"
     if len(normalized) <= max_length:
         return normalized
     digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:8]
@@ -225,22 +533,85 @@ def _safe_partition(value: str, max_length: int = 80) -> str:
 def _partition_limits(root: Path) -> tuple[int, int]:
     budget = MAX_STORAGE_PATH_LENGTH - len(str(root)) - TEMP_FILE_NAME_LENGTH - 3
     if budget < 2:
-        raise ValueError("artifact storage root is too long")
+        raise ArtifactStorageError("Artifact storage root 路径过长。")
     session_limit = budget // 2
     return session_limit, budget - session_limit
 
 
 def _max_file_name_length(directory: Path, artifact_id: str) -> int:
     if len(str(directory)) + TEMP_FILE_NAME_LENGTH + 1 > MAX_STORAGE_PATH_LENGTH:
-        raise ValueError("artifact storage root and runtime partitions are too long")
+        raise ArtifactStorageError("Artifact storage 运行分区路径过长。")
     available = MAX_STORAGE_PATH_LENGTH - len(str(directory)) - len(artifact_id) - 2
     if available <= 0:
-        raise ValueError("artifact storage root and runtime partitions are too long")
+        raise ArtifactStorageError("Artifact storage 运行分区路径过长。")
     return available
 
 
-def _normalize_storage_key(storage_key: str) -> Path:
+def _normalize_local_storage_key(storage_key: str) -> Path:
     raw = PurePosixPath(storage_key.replace("\\", "/"))
     if raw.is_absolute() or any(part in {"", ".", ".."} for part in raw.parts):
-        raise ValueError("invalid storageKey")
+        raise ArtifactStorageError("Artifact storageKey 无效。")
     return Path(*raw.parts)
+
+
+def _normalize_object_prefix(prefix: str) -> str:
+    value = (prefix or "").strip()
+    if not value:
+        return ""
+    if "\\" in value or value.startswith("/") or value.endswith("/"):
+        raise ArtifactStorageError("S3 Artifact prefix 配置无效。")
+    parts = PurePosixPath(value).parts
+    if any(part in {"", ".", ".."} for part in parts):
+        raise ArtifactStorageError("S3 Artifact prefix 配置无效。")
+    return "/".join(parts)
+
+
+def _normalize_s3_storage_key(storage_key: str, prefix: str) -> str:
+    value = (storage_key or "").strip()
+    if "\\" in value or value.startswith("/"):
+        raise ArtifactStorageError("S3 Artifact storageKey 无效。")
+    parts = PurePosixPath(value).parts
+    expected_prefix = PurePosixPath(prefix).parts if prefix else ()
+    if len(parts) != len(expected_prefix) + 4 or tuple(parts[:len(expected_prefix)]) != expected_prefix:
+        raise ArtifactStorageError("S3 Artifact storageKey 无效。")
+    version, artifact_segment, artifact_id, content = parts[len(expected_prefix):]
+    if version != "v1" or artifact_segment != "artifacts" or content != "content":
+        raise ArtifactStorageError("S3 Artifact storageKey 无效。")
+    _validate_artifact_id(artifact_id)
+    return value
+
+
+def _validate_artifact_id(artifact_id: str) -> str:
+    value = (artifact_id or "").strip()
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", value) is None:
+        raise ArtifactStorageError("artifactId 无效。")
+    return value
+
+
+def _s3_metadata(artifact_id: str, mime_type: str, file_hash: str) -> dict[str, str]:
+    return {"artifactid": artifact_id, "mimetype": mime_type, "sha256": file_hash}
+
+
+def _environment_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    normalized = raw.strip().lower()
+    if normalized in {"true", "1", "yes", "on"}:
+        return True
+    if normalized in {"false", "0", "no", "off"}:
+        return False
+    raise ArtifactStorageError(f"{name} 必须是布尔值。")
+
+
+def _positive_environment_int(name: str, default: int) -> int:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ArtifactStorageError(f"{name} 必须是正整数。") from exc
+    if value <= 0:
+        raise ArtifactStorageError(f"{name} 必须是正整数。")
+    return value

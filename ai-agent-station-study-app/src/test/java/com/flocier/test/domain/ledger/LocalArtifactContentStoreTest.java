@@ -2,7 +2,8 @@ package com.flocier.test.domain.ledger;
 
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentStoreException;
-import com.flocier.infrastructure.artifact.LocalArtifactContentStore;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactStorageType;
+import com.flocier.infrastructure.artifact.LocalArtifactContentStoreBackend;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -25,8 +26,8 @@ public class LocalArtifactContentStoreTest {
         Path target = root().resolve("session/run/report.md");
         Files.createDirectories(target.getParent());
         Files.write(target, content);
-        LocalArtifactContentStore store = new LocalArtifactContentStore(root().toString());
-        ArtifactContentLocator locator = new ArtifactContentLocator("session/run/report.md", null);
+        LocalArtifactContentStoreBackend store = new LocalArtifactContentStoreBackend(root().toString());
+        ArtifactContentLocator locator = locator("session/run/report.md");
 
         assertEquals(content.length, store.inspect(locator).getSize());
         assertArrayEquals(content, store.readPreview(locator, 1024));
@@ -38,12 +39,12 @@ public class LocalArtifactContentStoreTest {
     @Test
     public void shouldRejectPathEscapeMissingAndNonRegularContentWithControlledCode() throws Exception {
         Files.createDirectory(root().resolve("directory-only"));
-        LocalArtifactContentStore store = new LocalArtifactContentStore(root().toString());
+        LocalArtifactContentStoreBackend store = new LocalArtifactContentStoreBackend(root().toString());
 
-        assertControlled(store, new ArtifactContentLocator("../outside.md", null));
-        assertControlled(store, new ArtifactContentLocator("missing.md", null));
-        assertControlled(store, new ArtifactContentLocator("directory-only", null));
-        assertControlled(store, new ArtifactContentLocator(null, null));
+        assertControlled(store, locator("../outside.md"));
+        assertControlled(store, locator("missing.md"));
+        assertControlled(store, locator("directory-only"));
+        assertControlled(store, locator(null));
     }
 
     @Test
@@ -51,8 +52,8 @@ public class LocalArtifactContentStoreTest {
         byte[] content = new byte[4097];
         Path target = root().resolve("large.bin");
         Files.write(target, content);
-        LocalArtifactContentStore store = new LocalArtifactContentStore(root().toString());
-        ArtifactContentLocator locator = new ArtifactContentLocator("large.bin", null);
+        LocalArtifactContentStoreBackend store = new LocalArtifactContentStoreBackend(root().toString());
+        ArtifactContentLocator locator = locator("large.bin");
 
         ArtifactContentStoreException exception = assertThrows(ArtifactContentStoreException.class,
                 () -> store.readPreview(locator, 4096));
@@ -62,7 +63,11 @@ public class LocalArtifactContentStoreTest {
         }
     }
 
-    private void assertControlled(LocalArtifactContentStore store, ArtifactContentLocator locator) {
+    private ArtifactContentLocator locator(String key) {
+        return new ArtifactContentLocator(ArtifactStorageType.LOCAL, key, null);
+    }
+
+    private void assertControlled(LocalArtifactContentStoreBackend store, ArtifactContentLocator locator) {
         ArtifactContentStoreException exception = assertThrows(ArtifactContentStoreException.class,
                 () -> store.inspect(locator));
         assertEquals("ARTIFACT_UNAVAILABLE", exception.getMessage());

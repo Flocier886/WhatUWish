@@ -68,7 +68,8 @@ public class ArtifactContentAccessService {
         if (!artifactAccessAuthorizer.isAllowed(subject, artifact, runId)) {
             throw new ArtifactContentAccessException(ArtifactAccessState.FORBIDDEN);
         }
-        ArtifactContentLocator locator = new ArtifactContentLocator(artifact.getStorageKey(), artifact.getStorageRef());
+        ArtifactContentLocator locator = new ArtifactContentLocator(artifact.getStorageType(),
+                artifact.getStorageKey(), artifact.getStorageRef());
         if (locator.isEmpty()) {
             throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
         }

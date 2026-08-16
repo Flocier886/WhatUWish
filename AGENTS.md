@@ -7,6 +7,7 @@
 - `docs/rich-tool-runtime-release-handoff.md`
 - `docs/artifact-content-access-release-handoff.md`
 - `docs/artifact-renderer-experience-release-handoff.md`
+- `docs/artifact-object-storage-runtime-release-handoff.md`
 
 ## 通用约定
 
@@ -17,6 +18,7 @@
 - 工具层是 agent 能力的一部分，不是测试辅助层。Java 工具和 Python 工具都要按正式运行时能力开发。
 - ReAct 决策依赖模型实际可见的 observation/context。工具返回不能只给“成功/失败”这类空泛文本，必须保留能支持下一步决策的关键信息。
 - ledger、memory、artifact、observation/context 的职责必须清晰分离，避免把数据库记录、运行时产物和 LLM 可见上下文混在一起。
+- 每个阶段的交接文档必须分开记录四类状态：已经验证的完成事实、属于本阶段但尚未完成的任务及完成条件、执行中发现但不属于本阶段解决范围的问题、已经修复且不应重复挂账的中间故障。未经用户审核或缺少验收证据的事项不得只因代码已写完就标记完成；窗口切换时必须以该清单继续，不能遗漏或用笼统“后续优化”掩盖。
 
 ## 前端展示演进原则
 
@@ -38,7 +40,8 @@
 - 首个 Rich Tool 大阶段已完成：独立 Python DeepSearch、Java 专属执行投影、通用 Rich Runtime Event、Live SSE、History Replay、首批 DeepSearch 前端展示和 Artifact Runtime 安全收口均已具备。完整范围、数据库部署前提、验证结果和未完成边界以 `docs/rich-tool-runtime-release-handoff.md` 为准。
 - “Artifact 文件服务、交付体验与运行过程 UI 产品化”的第一个小阶段已完成：后端拥有的 metadata / Markdown preview / 流式 download、存储 Port 与 Local Adapter、Live/final/Replay 统一交付投影、前端文件卡片、软删除降级和真实端到端验收均已具备。以 `docs/artifact-content-access-release-handoff.md` 为当前权威交接。
 - 第二个小阶段“Artifact Renderer 与交付区阅读体验产品化”已完成：后端版本化 `markdown/v1` 预览描述、统一预览策略、前端 Content Gateway、请求状态机、精确版本 Registry、独立 Reader、安全 Markdown 长文排版和真实软删除末态验收均已具备。以 `docs/artifact-renderer-experience-release-handoff.md` 为当前权威交接。
-- 下一小阶段建议围绕现有 `ArtifactContentStore` Port 设计对象存储 Adapter、迁移与短期访问基础设施；必须保持现有文件 API、公开 DTO、Renderer Registry 和前端调用方式不受文件来源影响。OSS/S3/MinIO、多用户/租户治理、用户删除 UI、统一运行过程 UI 与第二个 Rich Tool 仍应分别立项，禁止恢复 Java 通过 `artifact_read` 读取正文充当用户预览的旧方案。
+- 第三个小阶段“Artifact 对象存储运行时与历史迁移”已完成实现、定向回归、前端全量回归和真实 MinIO/Reader 验证，当前等待用户最终验收与提交批准；尚未提交、推送、归档或进入下一阶段。审查范围、真实验证事实和不得隐藏的已知问题以 `docs/artifact-object-storage-runtime-release-handoff.md` 为准。
+- 下一阶段仍应等待第三阶段代码审核、用户验收和明确批准后再启动。多用户/租户治理、用户删除 UI、统一运行过程 UI 与第二个 Rich Tool 应分别立项，禁止恢复 Java 通过 `artifact_read` 读取正文充当用户预览的旧方案。
 - 开始开发前必须阅读 `docs/frontend-ledger-output-handoff.md`、`docs/deepsearch-rich-python-stage-handoff.md` 和新的总交接文档；如需新增 API、SSE 事件或前端状态模型，应先审计已有 `AutoAgentExecuteResultEntity`、`ResponseBodyEmitter`、Execution Replay/Ledger Read 服务及其调用入口，再制定新的 OpenSpec 变更。
 - 前端只消费后端拥有的 Runtime Event / Replay 与文件服务 API，不得直接读取数据库、Artifact 本地 storage、`storageKey`、`storageRef` 或 Artifact 正文。新增 Rich Tool 时坚持“专属业务投影表 + 通用运行事实账本 + Artifact Ledger + 受控展示投影”的分层，不为动态阶段恢复 `stages_json` 权威字段。
 - ledger 的远期演进（内部模型诊断 trace、长期记忆/RAG、多租户文件治理等）不属于当前版本，见 `docs/ledger-long-horizon-evolution.md`、`docs/ledger-artifact-follow-up.md` 与总交接文档。

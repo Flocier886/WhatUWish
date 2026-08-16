@@ -6,7 +6,7 @@ import os
 
 from bs4 import BeautifulSoup
 
-from app.runtime.artifact_storage import persist_text
+from app.runtime.artifact_storage import ArtifactStorageError, persist_text
 from app.runtime.context import clip_text
 from app.runtime.errors import ToolExecutionError
 from app.runtime.models import ToolExecuteRequest, ToolExecuteResponse
@@ -44,7 +44,7 @@ class WebFetchTool(BasePythonTool):
                 source_type="web_fetch",
                 source_name=self.name,
                 file_name=stored.file_name,
-                storage_type="local_artifact_storage",
+                storage_type=stored.storage_type,
                 storage_ref=stored.storage_ref,
                 storage_key=stored.storage_key,
                 content_summary=clip_text(content, DEFAULT_OBSERVATION_LIMIT),
@@ -69,6 +69,7 @@ class WebFetchTool(BasePythonTool):
                     "sourceContentChars": len(content),
                     "extractor": extractor,
                     "artifactId": stored.artifact_id,
+                    "storageType": stored.storage_type,
                     "storageKey": stored.storage_key,
                 },
                 artifacts=[artifact],
@@ -82,7 +83,7 @@ class WebFetchTool(BasePythonTool):
             )
         except ToolExecutionError as exc:
             return self.failure(exc.error_code, exc.error_message)
-        except (OSError, ValueError) as exc:
+        except (ArtifactStorageError, OSError, ValueError) as exc:
             return self.failure(
                 "artifact_storage_error",
                 f"网页正文已提取，但无法登记 artifact：{exc}",
@@ -96,6 +97,7 @@ class WebFetchTool(BasePythonTool):
             f"最终 URL：{final_url}",
             f"正文长度：{len(content)} 字符；完整内容已保存为 artifact。",
             f"artifactId: {stored.artifact_id}",
+            f"storageType: {stored.storage_type}",
             f"storageKey: {stored.storage_key}",
             "摘要：",
             clip_text(content, DEFAULT_OBSERVATION_LIMIT),

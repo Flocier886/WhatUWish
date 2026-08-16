@@ -330,6 +330,11 @@ reactor:
                 "type": "string",
                 "description": "正式产物标识；无法取得 storageKey 时可使用"
               },
+              "storageType": {
+                "type": "string",
+                "enum": ["local_artifact_storage", "s3_object_storage"],
+                "description": "产物 observation 提供的内部存储类型；缺省时只使用当前 active write type"
+              },
               "path": {
                 "type": "string",
                 "description": "兼容旧调用的受控相对路径，不应传入任意绝对路径"

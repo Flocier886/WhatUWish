@@ -7,9 +7,9 @@ import json
 from pathlib import Path
 
 from app.deepsearch.execution import DeepSearchCancellationToken, DeepSearchEventPublisher, DeepSearchExecutionContext
-from app.deepsearch.models import DeepSearchPhase, DeepSearchStartRequest, DeepSearchStatus, ResearchDepth
-from app.deepsearch.service import DeepSearchService
-from app.research.models import ResearchLlmResponse
+from app.deepsearch.models import DeepSearchCitation, DeepSearchPhase, DeepSearchStartRequest, DeepSearchStatus, ResearchDepth
+from app.deepsearch.service import DeepSearchService, _bounded_result_facts
+from app.research.models import CandidateSource, EvidenceEntry, ResearchLlmResponse, SourceStatus
 from app.research.evidence_collection import EvidenceCollectionService
 from app.research.settings import ResearchRuntimeSettings
 from app.research.stages import ResearchStageRunner
@@ -195,6 +195,31 @@ def test_deep_search_accumulates_two_iterations_and_writes_cited_artifact(tmp_pa
     assert "SECRET_PAGE_BODY" not in stored and "SECOND_SECRET_BODY" not in stored
     assert initial in provider.calls
     assert "deepsearch-method.v1" in str(service.evidence_service.trace().model_dump(by_alias=True))
+
+
+def test_deep_search_bounds_result_sources_and_keeps_referenced_facts() -> None:
+    sources = [
+        CandidateSource(
+            sourceId=f"source-{index}", title=f"Source {index}", url=f"https://source-{index}.example",
+            domain=f"source-{index}.example", provider="test", rank=index + 1, status=SourceStatus.FETCHED,
+        )
+        for index in range(65)
+    ]
+    evidence = [
+        EvidenceEntry(
+            evidenceId="evidence-64", sourceId="source-64", questionIndexes=[0],
+            researchDimension="definition", claim="最后一个来源包含有效证据。",
+            claimQualifier="仅限测试范围。", quote="verified evidence", evidenceType="fact",
+            relation="supports", quoteVerified=True,
+        )
+    ]
+    citations = [DeepSearchCitation(sourceId="source-64", claim="需要保留被引用的来源。")]
+
+    result_sources, result_evidence = _bounded_result_facts(sources, evidence, citations)
+
+    assert len(result_sources) == 48
+    assert {item.source_id for item in result_sources} >= {"source-64"}
+    assert [item.source_id for item in result_evidence] == ["source-64"]
 
 
 def test_deep_search_rejects_duplicate_supplementary_query(tmp_path: Path, monkeypatch) -> None:

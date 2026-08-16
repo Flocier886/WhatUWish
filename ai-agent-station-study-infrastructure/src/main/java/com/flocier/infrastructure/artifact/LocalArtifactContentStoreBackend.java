@@ -1,8 +1,8 @@
 package com.flocier.infrastructure.artifact;
 
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentStore;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentStoreException;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactStorageType;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactStoredContent;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -11,16 +11,23 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Set;
 
-/** 当前 Python Artifact storage 的受控本地 Adapter。 */
+/** Python Local Artifact storage 的受控只读 Backend。 */
 @Component
-public class LocalArtifactContentStore implements ArtifactContentStore {
+public class LocalArtifactContentStoreBackend implements ArtifactContentStoreBackend {
     private final Path root;
 
-    public LocalArtifactContentStore(@Value("${artifact.content.local-root:}") String configuredRoot) {
+    public LocalArtifactContentStoreBackend(@Value("${artifact.content.local-root:}") String configuredRoot) {
         String envRoot = System.getenv("AI_AGENT_ARTIFACT_STORAGE_DIR");
         String value = configuredRoot == null || configuredRoot.isBlank() ? envRoot : configuredRoot;
-        this.root = (value == null || value.isBlank() ? Path.of("data", "artifact-storage") : Path.of(value)).toAbsolutePath().normalize();
+        this.root = (value == null || value.isBlank() ? Path.of("data", "artifact-storage") : Path.of(value))
+                .toAbsolutePath().normalize();
+    }
+
+    @Override
+    public Set<String> storageTypes() {
+        return Set.of(ArtifactStorageType.LOCAL, ArtifactStorageType.LEGACY_FILE_REF);
     }
 
     @Override
@@ -45,6 +52,9 @@ public class LocalArtifactContentStore implements ArtifactContentStore {
 
     @Override
     public byte[] readPreview(ArtifactContentLocator locator, int maxBytes) {
+        if (maxBytes <= 0) {
+            throw new ArtifactContentStoreException("PREVIEW_LIMIT");
+        }
         Path path = resolve(locator);
         try (InputStream input = Files.newInputStream(path)) {
             byte[] bytes = input.readNBytes(maxBytes + 1);

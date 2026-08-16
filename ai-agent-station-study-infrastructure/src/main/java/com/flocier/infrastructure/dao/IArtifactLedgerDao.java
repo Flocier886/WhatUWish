@@ -10,6 +10,14 @@ import java.util.List;
 public interface IArtifactLedgerDao {
     int insert(ArtifactLedgerPO po);
     ArtifactLedgerPO queryByIdempotencyKey(String idempotencyKey);
+    ArtifactLedgerPO queryByArtifactId(String artifactId);
+    List<ArtifactLedgerPO> queryMigrationCandidates(@Param("limit") int limit);
+    int updateStorageLocator(@Param("artifactId") String artifactId,
+                             @Param("expectedStorageType") String expectedStorageType,
+                             @Param("expectedStorageKey") String expectedStorageKey,
+                             @Param("newStorageType") String newStorageType,
+                             @Param("newStorageKey") String newStorageKey,
+                             @Param("newStorageRef") String newStorageRef);
     List<ArtifactLedgerPO> queryByRunId(String runId);
     List<ArtifactLedgerPO> queryByRunIds(@Param("runIds") List<String> runIds);
     List<ArtifactLedgerPO> queryByRunIdsIncludingDeleted(@Param("runIds") List<String> runIds);
