@@ -1,5 +1,6 @@
 package com.flocier.domain.ledger.model.replay;
 
+import java.time.Instant;
 import lombok.Getter;
 
 /** 通用工具调用的回放展示条目，不携带完整请求或响应原文。 */
@@ -18,10 +19,20 @@ public final class ToolReplayEntry implements ReplayTimelineEntry {
     private final String observation;
     private final String errorCode;
     private final String errorMessage;
+    private final Instant startedAt;
+    private final Instant finishedAt;
 
     public ToolReplayEntry(ReplayEntryMetadata metadata, String llmInvocationId, String toolInvocationId,
                            String toolCallId, Integer stepNo, String toolName, String status, String association,
                            String argumentsSummary, String observation, String errorCode, String errorMessage) {
+        this(metadata, llmInvocationId, toolInvocationId, toolCallId, stepNo, toolName, status, association,
+                argumentsSummary, observation, errorCode, errorMessage, null, null);
+    }
+
+    public ToolReplayEntry(ReplayEntryMetadata metadata, String llmInvocationId, String toolInvocationId,
+                           String toolCallId, Integer stepNo, String toolName, String status, String association,
+                           String argumentsSummary, String observation, String errorCode, String errorMessage,
+                           Instant startedAt, Instant finishedAt) {
         this.metadata = metadata;
         this.llmInvocationId = llmInvocationId;
         this.toolInvocationId = toolInvocationId;
@@ -34,5 +45,7 @@ public final class ToolReplayEntry implements ReplayTimelineEntry {
         this.observation = observation;
         this.errorCode = errorCode;
         this.errorMessage = errorMessage;
+        this.startedAt = startedAt;
+        this.finishedAt = finishedAt;
     }
 }

@@ -1,10 +1,13 @@
-import { Bot, ChevronDown, CircleAlert, FileText, LoaderCircle, Sparkles, Wrench } from 'lucide-react';
+import { Bot, ChevronDown, CircleAlert, LoaderCircle, Sparkles } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { ArtifactReference, RunSummary, RuntimeConsoleState } from '@/domain/runtime/types';
+import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import { ArtifactReferenceList } from '@/features/artifacts/ArtifactReferenceList';
 import { usePresentationQueue } from './usePresentationQueue';
-import { deriveRunPresentation, type RunActivity } from './run-presentation';
+import { deriveRunPresentation } from './run-presentation';
+import { RuntimeOperationList } from './RuntimeOperationList';
+import type { RuntimeWorkspaceTarget } from '@/features/runtime-workspace/runtime-workspace-target';
 
 const welcomeSuggestions = [
   '帮我分析这次运行输出是否合理',
@@ -13,23 +16,6 @@ const welcomeSuggestions = [
   '整理一份可交付的测试报告',
   '解释 Agent 调用了哪些工具',
 ];
-
-function ToolActivity({ activity }: { activity: RunActivity }) {
-  const [expanded, setExpanded] = useState(false);
-  const Icon = activity.kind === 'TOOL' ? Wrench : FileText;
-  const canExpand = Boolean(activity.detail);
-
-  return <div className={`conversation-activity conversation-activity-${activity.kind.toLowerCase()} ${activity.state === 'FAILED' ? 'conversation-activity-failed' : ''}`}>
-    <div className="activity-row">
-      <span className="activity-icon"><Icon size={14} /></span>
-      <span className="activity-copy"><strong>{activity.label}</strong><small>{activity.summary}</small></span>
-      {canExpand && <button type="button" className="activity-expand" aria-label="展开工具详情" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
-        <ChevronDown size={15} />
-      </button>}
-    </div>
-    {expanded && activity.detail && <div className="activity-detail"><SafeMarkdown content={activity.detail} /></div>}
-  </div>;
-}
 
 function ProcessTrace({ events, hiddenCount }: { events: RuntimeConsoleState['eventsByRunId'][string]; hiddenCount: number }) {
   const [open, setOpen] = useState(false);
@@ -46,7 +32,7 @@ function ProcessTrace({ events, hiddenCount }: { events: RuntimeConsoleState['ev
   </div>;
 }
 
-function RunConversation({ run, state }: { run: RunSummary; state: RuntimeConsoleState }) {
+function RunConversation({ run, state, operations, workspaceTarget, onWorkspaceSelect }: { run: RunSummary; state: RuntimeConsoleState; operations: RuntimeOperation[]; workspaceTarget?: RuntimeWorkspaceTarget; onWorkspaceSelect: (target: RuntimeWorkspaceTarget) => void }) {
   const events = useMemo(() => state.eventsByRunId[run.runId] ?? [], [run.runId, state.eventsByRunId]);
   const artifacts = useMemo<ArtifactReference[]>(() => {
     const ids = new Set<string>();
@@ -72,10 +58,8 @@ function RunConversation({ run, state }: { run: RunSummary; state: RuntimeConsol
       {isActive && <div className="agent-live-status" role="status" aria-live="polite">
         <span className="live-status-icon"><LoaderCircle size={14} /></span><span>{view.statusLabel}</span><span className="live-status-dots" aria-hidden="true"><i /><i /><i /></span>
       </div>}
-      {view.activities.length > 0 && <div className="conversation-activities" aria-label="本次执行过程">
-        {view.activities.map((activity) => <ToolActivity activity={activity} key={activity.id} />)}
-      </div>}
-      <ArtifactReferenceList artifacts={artifacts} compact />
+      <RuntimeOperationList runId={run.runId} operations={operations} active={isActive} selected={workspaceTarget} onSelect={onWorkspaceSelect} />
+      <ArtifactReferenceList artifacts={artifacts} compact onSelectArtifact={(artifact) => onWorkspaceSelect({ kind: 'artifact', runId: run.runId, artifactId: artifact.artifactId })} />
       <ProcessTrace events={events} hiddenCount={view.processCount} />
       {(visibleText || isActive) && <div className={`agent-answer ${isRevealing ? 'agent-answer-streaming' : ''} ${!visibleText ? 'agent-answer-pending' : ''}`} data-testid="final-answer" aria-live="polite">
         {visibleText ? <SafeMarkdown content={visibleText} /> : <span>正在生成回答</span>}
@@ -86,7 +70,7 @@ function RunConversation({ run, state }: { run: RunSummary; state: RuntimeConsol
   </article>;
 }
 
-export function ConversationStream({ state, onSuggestionSelect }: { state: RuntimeConsoleState; onSuggestionSelect?(suggestion: string): void }) {
+export function ConversationStream({ state, operationsByRunId = {}, workspaceTarget, onWorkspaceSelect = () => undefined, onSuggestionSelect }: { state: RuntimeConsoleState; operationsByRunId?: Record<string, RuntimeOperation[]>; workspaceTarget?: RuntimeWorkspaceTarget; onWorkspaceSelect?: (target: RuntimeWorkspaceTarget) => void; onSuggestionSelect?(suggestion: string): void }) {
   const runs = useMemo(() => (state.runIdsBySession[state.activeSessionId] ?? []).map((runId) => state.runsById[runId]).filter((run): run is RunSummary => Boolean(run)).sort((left, right) => (left.startedAt ?? '').localeCompare(right.startedAt ?? '')), [state]);
   if (runs.length === 0) return <section className="conversation-welcome">
     <span className="welcome-kicker">新对话</span>
@@ -96,5 +80,5 @@ export function ConversationStream({ state, onSuggestionSelect }: { state: Runti
       {welcomeSuggestions.map((suggestion) => <button key={suggestion} type="button" onClick={() => onSuggestionSelect?.(suggestion)}>{suggestion}</button>)}
     </div>
   </section>;
-  return <section className="conversation-stream" aria-label="当前会话消息"><div className="conversation-date">本次对话</div>{runs.map((run) => <RunConversation key={run.runId} run={run} state={state} />)}</section>;
+  return <section className="conversation-stream" aria-label="当前会话消息"><div className="conversation-date">本次对话</div>{runs.map((run) => <RunConversation key={run.runId} run={run} state={state} operations={operationsByRunId[run.runId] ?? []} workspaceTarget={workspaceTarget} onWorkspaceSelect={onWorkspaceSelect} />)}</section>;
 }

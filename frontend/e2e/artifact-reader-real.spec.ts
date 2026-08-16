@@ -19,6 +19,16 @@ interface HistoryEnvelope {
   };
 }
 
+interface ArtifactMetadataEnvelope {
+  code?: string;
+  data?: {
+    artifactId?: string;
+    accessState?: string;
+    previewSupported?: boolean;
+    downloadSupported?: boolean;
+  };
+}
+
 function loadConfig(): ArtifactE2eConfig | undefined {
   const sessionId = process.env.ARTIFACT_E2E_SESSION_ID?.trim();
   const runId = process.env.ARTIFACT_E2E_RUN_ID?.trim();
@@ -51,6 +61,18 @@ async function openConfiguredSession(page: Page, testInfo: TestInfo, current: Ar
   expect(artifactEvent?.payload?.name).toBe(current.artifactName);
   expect(artifactEvent?.payload?.accessState).toBe(current.expectDeleted ? 'NOT_FOUND' : 'AVAILABLE');
 
+  const artifactPath = `${apiBaseUrl}/api/v1/artifacts/runs/${encodeURIComponent(current.runId)}/${encodeURIComponent(current.artifactId)}`;
+  const metadataResponse = await page.request.get(artifactPath, { headers: { Accept: 'application/json' } });
+  expect(metadataResponse.status()).toBe(200);
+  const metadata = await metadataResponse.json() as ArtifactMetadataEnvelope;
+  expect(metadata.code).toBe('0000');
+  expect(metadata.data?.artifactId).toBe(current.artifactId);
+  expect(metadata.data?.accessState, '文件服务必须能够实时读取既有 Artifact；UNAVAILABLE 通常表示后端未启用对应存储 Backend').toBe(
+    current.expectDeleted ? 'NOT_FOUND' : 'AVAILABLE',
+  );
+  expect(metadata.data?.previewSupported).toBe(!current.expectDeleted);
+  expect(metadata.data?.downloadSupported).toBe(!current.expectDeleted);
+
   await page.goto('/');
   if (testInfo.project.name === 'mobile') await page.getByRole('button', { name: '打开会话导航' }).click();
   const sessionTitle = history.data?.session?.title;
@@ -60,7 +82,7 @@ async function openConfiguredSession(page: Page, testInfo: TestInfo, current: Ar
   await sessionItem.click();
 }
 
-test('真实 DeepSearch Replay 的 Artifact 交付末态正确', async ({ page }, testInfo) => {
+test('真实 S3 Replay 的 Artifact 交付末态正确', async ({ page }, testInfo) => {
   if (!config) return;
   if (testInfo.project.name === 'mobile') await page.setViewportSize({ width: 320, height: 760 });
 
@@ -97,6 +119,23 @@ test('真实 DeepSearch Replay 的 Artifact 交付末态正确', async ({ page }
     await page.screenshot({ path: testInfo.outputPath(`${testInfo.project.name}-artifact-deleted-page.png`), fullPage: true });
     expect({ consoleErrors, failedResources }).toEqual({ consoleErrors: [], failedResources: [] });
     return;
+  }
+
+  const detailTrigger = artifactCard.getByRole('button', { name: `查看文件详情 ${config.artifactName}` });
+  await detailTrigger.click();
+  if (testInfo.project.name === 'mobile') {
+    const workspaceSheet = page.getByRole('dialog');
+    await expect(workspaceSheet.getByRole('banner').getByRole('heading', { name: config.artifactName })).toBeVisible();
+    await expect(workspaceSheet.getByText('AVAILABLE', { exact: true })).toBeVisible();
+    await expect(workspaceSheet.getByRole('link', { name: '下载文件' })).toBeVisible();
+    await workspaceSheet.getByRole('button', { name: '关闭运行详情' }).click();
+    await expect(workspaceSheet).not.toBeVisible();
+    await expect(detailTrigger).toBeFocused();
+  } else {
+    const workspace = page.getByRole('complementary', { name: '运行详情工作区' });
+    await expect(workspace.getByRole('heading', { name: config.artifactName })).toBeVisible();
+    await expect(workspace.getByText('AVAILABLE', { exact: true })).toBeVisible();
+    await expect(workspace.getByRole('link', { name: '下载文件' })).toBeVisible();
   }
 
   const previewTrigger = artifactCard.getByRole('button', { name: `预览文件 ${config.artifactName}` });
@@ -147,11 +186,10 @@ test('真实 DeepSearch Replay 的 Artifact 交付末态正确', async ({ page }
   await previewTrigger.click();
   await expect(reader.locator('h1, h2, h3').first()).toBeVisible();
   expect(previewRequests).toBe(2);
-  await page.screenshot({ path: testInfo.outputPath(`${testInfo.project.name}-artifact-reader.png`), fullPage: true });
-
   await expect.poll(() => dialog.evaluate((element) => (
     element.getAnimations().every((animation) => animation.playState === 'finished')
   ))).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath(`${testInfo.project.name}-artifact-reader.png`), fullPage: true });
   const bounds = await dialog.boundingBox();
   const layoutViewport = await page.evaluate(() => ({
     width: document.documentElement.clientWidth,

@@ -1,6 +1,18 @@
 server:
   port: 8091
 
+artifact:
+  content:
+    s3:
+      enabled: true
+      endpoint: http://192.168.100.128:9000
+      bucket: ai-agent-artifacts
+      region: us-east-1
+      path-style: true
+      access-key: minioadmin
+      secret-key: minioadmin123
+      prefix: ""
+
 thread:
   pool:
     executor:

@@ -3,6 +3,7 @@ import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MarkdownArtifactRenderer } from './MarkdownArtifactRenderer';
+import { complexMarkdown } from '@/test/fixtures/complexMarkdown';
 
 function ReaderFixture({ content }: { content: string }) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -52,5 +53,14 @@ describe('MarkdownArtifactRenderer', () => {
     expect(screen.getByRole('button', { name: '第二节' })).toHaveAttribute('aria-current', 'location');
     expect(observe).toHaveBeenCalledTimes(3);
     expect(disconnect).not.toHaveBeenCalled();
+  });
+
+  it('为复杂长文生成桌面目录且所有内容仍位于 Reader 根内', () => {
+    const { container } = render(<ReaderFixture content={complexMarkdown} />);
+    const root = screen.getByTestId('root');
+    expect(screen.getByRole('navigation', { name: '文档目录' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /产品级 Artifact 阅读验收/ })).toBeInTheDocument();
+    expect(root).toContainElement(container.querySelector('[aria-label="可横向滚动的表格"]'));
+    expect(root).toContainElement(screen.getByRole('note'));
   });
 });

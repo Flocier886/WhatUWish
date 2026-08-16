@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ArtifactReference } from '@/domain/runtime/types';
 import { ArtifactContentError, type ArtifactContentDataSource } from './gateway/ArtifactContentDataSource';
@@ -102,6 +102,17 @@ describe('ArtifactReferenceList', () => {
   it('不渲染输入对象中的内部 locator 字段', () => {
     render(<ArtifactReferenceList artifacts={[{ ...markdownArtifact, storageRef: '/private/file', storageKey: 'private-key', downloadUrl: 'https://persistent.example/private' } as ArtifactReference]} dataSource={dataSource()} />);
     expect(screen.queryByText(/private-key|private\/file|persistent\.example/)).not.toBeInTheDocument();
+  });
+
+  it('稳定展示文件身份、访问状态、来源元信息和固定图标操作', () => {
+    const onSelectArtifact = vi.fn();
+    render(<ArtifactReferenceList artifacts={[markdownArtifact]} dataSource={dataSource()} onSelectArtifact={onSelectArtifact} />);
+    expect(screen.getByText('可访问')).toBeInTheDocument();
+    expect(screen.getByText('text/markdown')).toBeInTheDocument();
+    expect(screen.getByText('来源：deep_search_tool')).toBeInTheDocument();
+    expect(screen.getByText('支持在线预览')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '查看文件详情 report.md' }));
+    expect(onSelectArtifact).toHaveBeenCalledWith(markdownArtifact);
   });
 
   it('遮罩可关闭 Reader，焦点保持在 Dialog 内并在关闭后返回触发器', async () => {

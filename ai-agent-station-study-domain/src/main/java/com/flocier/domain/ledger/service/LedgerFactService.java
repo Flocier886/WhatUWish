@@ -85,15 +85,19 @@ public class LedgerFactService {
         return entity;
     }
 
-    /** Rich Tool 开始时创建 RUNNING 调用事实；开始本身不发布伪造的完成事件。 */
+    /** 创建 RUNNING 调用事实；持久化成功后才发布工具开始事件。 */
     public ToolInvocationLedgerEntity startToolInvocation(AgentContext context,
                                                            ToolInvokeRequest request,
                                                            String toolName,
                                                            String toolType) {
-        return ledgerRecordingService.startToolInvocation(context, request, toolName, toolType);
+        ToolInvocationLedgerEntity entity = ledgerRecordingService.startToolInvocation(context, request, toolName, toolType);
+        if (entity != null) {
+            publishSafely(runtimeEventMapper.toolStarted(entity));
+        }
+        return entity;
     }
 
-    /** Rich Tool 终态成功持久化后，才发布与普通工具相同的最终 Tool Result 事件。 */
+    /** 工具终态成功持久化后，才发布最终 Tool Result 事件。 */
     public ToolInvocationLedgerEntity finishToolInvocation(ToolInvocationLedgerEntity invocation,
                                                             ToolExecutionResult result) {
         ToolInvocationLedgerEntity entity = ledgerRecordingService.finishToolInvocation(invocation, result);

@@ -1,4 +1,4 @@
-import type { ArtifactCreatedPayload, ArtifactPreviewDescriptor, ArtifactReference, RunSummary, RuntimeConsoleState, RuntimeEvent, RuntimeIssue, ToolProgressPayload } from './types';
+import type { ArtifactCreatedPayload, ArtifactPreviewDescriptor, ArtifactReference, RunSummary, RuntimeConsoleState, RuntimeEvent, RuntimeIssue, ToolProgressPayload, ToolStartedPayload } from './types';
 import { isTerminalStatus } from './types';
 
 export type RuntimeAction =
@@ -56,6 +56,25 @@ function appendIssue(state: RuntimeConsoleState, issue: RuntimeIssue): RuntimeCo
   return { ...state, issues: [...state.issues.slice(-19), issue] };
 }
 
+const associations = new Set<ToolStartedPayload['association']>(['PERSISTED', 'INFERRED', 'ORPHAN']);
+
+function sanitizeToolStarted(payload: Partial<ToolStartedPayload>): ToolStartedPayload | undefined {
+  if (typeof payload.toolInvocationId !== 'string' || !payload.toolInvocationId.trim()
+    || typeof payload.toolName !== 'string' || !payload.toolName.trim()
+    || payload.status !== 'RUNNING') return undefined;
+  const sanitized: ToolStartedPayload = {
+    toolInvocationId: payload.toolInvocationId.trim(),
+    toolName: payload.toolName.trim(),
+    status: 'RUNNING',
+  };
+  if (typeof payload.toolCallId === 'string' && payload.toolCallId.trim()) sanitized.toolCallId = payload.toolCallId.trim();
+  if (typeof payload.parentLlmInvocationId === 'string' && payload.parentLlmInvocationId.trim()) sanitized.parentLlmInvocationId = payload.parentLlmInvocationId.trim();
+  if (typeof payload.stepNo === 'number' && Number.isInteger(payload.stepNo) && payload.stepNo >= 0) sanitized.stepNo = payload.stepNo;
+  if (payload.association && associations.has(payload.association)) sanitized.association = payload.association;
+  if (typeof payload.argumentsSummary === 'string' && payload.argumentsSummary.trim()) sanitized.argumentsSummary = payload.argumentsSummary.trim();
+  return sanitized;
+}
+
 function reportEventIssue(state: RuntimeConsoleState, event: Partial<RuntimeEvent>, message: string): RuntimeConsoleState {
   const withIssue = appendIssue(state, { id: `issue-${Date.now()}-${state.issues.length}`, runId: event.runId, message });
   if (!event.runId || !withIssue.runsById[event.runId]) return withIssue;
@@ -101,6 +120,12 @@ function ingestEvent(state: RuntimeConsoleState, event: RuntimeEvent): RuntimeCo
   const run = state.runsById[event.runId];
   if (!run) return reportEventIssue(state, event, '收到的事件未关联到当前已知 Run。');
   if (isTerminalStatus(run.status) && event.eventType !== 'RUN_COMPLETED' && event.eventType !== 'RUN_FAILED') return state;
+  let acceptedEvent = event;
+  if (event.eventType === 'TOOL_STARTED') {
+    const payload = sanitizeToolStarted(event.payload as Partial<ToolStartedPayload>);
+    if (!payload) return reportEventIssue(state, event, '工具开始事件缺少稳定调用身份、工具名称或 RUNNING 状态。');
+    acceptedEvent = { ...event, payload };
+  }
   if (event.eventType === 'TOOL_PROGRESS') {
     const payload = event.payload as Partial<ToolProgressPayload>;
     if (!payload.runtimeEventId || payload.runtimeEventId !== event.eventId || !payload.toolInvocationId) {
@@ -114,13 +139,13 @@ function ingestEvent(state: RuntimeConsoleState, event: RuntimeEvent): RuntimeCo
     return reportEventIssue(state, event, `Run ${event.runId} 收到重复 sequence ${event.sequence} 的不同事件。`);
   }
 
-  const events = [...existing, event].sort((left, right) => left.sequence - right.sequence);
-  const updatedRun = applyTerminalEvent(run, event);
+  const events = [...existing, acceptedEvent].sort((left, right) => left.sequence - right.sequence);
+  const updatedRun = applyTerminalEvent(run, acceptedEvent);
   const next: RuntimeConsoleState = {
     ...state,
     eventsByRunId: { ...state.eventsByRunId, [event.runId]: events },
     runsById: { ...state.runsById, [event.runId]: updatedRun },
-    streamState: event.eventType === 'RUN_COMPLETED' || event.eventType === 'RUN_FAILED' ? 'IDLE' : 'STREAMING',
+    streamState: acceptedEvent.eventType === 'RUN_COMPLETED' || acceptedEvent.eventType === 'RUN_FAILED' ? 'IDLE' : 'STREAMING',
   };
   if (event.eventType === 'ARTIFACT_CREATED') {
     const artifact = sanitizeArtifact(event.payload as ArtifactCreatedPayload, event.runId);

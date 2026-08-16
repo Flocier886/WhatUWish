@@ -314,9 +314,7 @@ public class LedgerRecordingService {
 
     }
 
-    /**
-     * 预创建长任务工具的调用事实。普通工具仍继续使用 recordToolCall 的一次性完成态写入。
-     */
+    /** 预创建工具调用事实，供普通工具与自持生命周期的 Rich Tool 共用。 */
     public ToolInvocationLedgerEntity startToolInvocation(AgentContext context,
                                                            ToolInvokeRequest request,
                                                            String toolName,
@@ -357,38 +355,40 @@ public class LedgerRecordingService {
                 .idempotencyKey(idempotencyKey)
                 .createdAt(now)
                 .updatedAt(now)
-                .ext(buildRichToolExt(request, context))
+                .ext(buildToolLifecycleExt(request, context, toolType))
                 .build();
         toolInvocationLedgerRepository.save(entity);
         return entity;
     }
 
-    /** 将已创建的长任务调用更新为唯一终态，不新增第二条 Tool Invocation。 */
+    /** 将已创建的工具调用更新为唯一终态，不新增第二条 Tool Invocation。 */
     public ToolInvocationLedgerEntity finishToolInvocation(ToolInvocationLedgerEntity entity, ToolExecutionResult result) {
         if (entity == null || StringUtils.isBlank(entity.getToolInvocationId())) {
-            throw new IllegalArgumentException("A persisted tool invocation is required before finishing a rich tool");
+            throw new IllegalArgumentException("A persisted tool invocation is required before finishing a tool");
         }
         if (!"RUNNING".equalsIgnoreCase(entity.getStatus())) {
             return entity;
         }
         Instant finishedAt = result == null ? Instant.now() : defaultInstant(result.getFinishedAt(), Instant.now());
-        entity.setResponseSummary(result == null ? null : shorten(result.getPreferredObservationText()));
-        entity.setResponsePayloadJson(toPayloadJson(buildToolResponsePayload(result)));
-        entity.setLatencyMs(result == null ? null : result.getDurationMs());
-        entity.setStatus(result == null ? "FAILED" : result.getStatus());
-        entity.setFinishedAt(finishedAt);
-        entity.setErrorCode(result == null ? "rich_tool_missing_result" : result.getErrorCode());
-        entity.setErrorMessage(result == null ? "Rich tool did not return a final result" : result.getErrorMessage());
-        entity.setArtifactRef(result == null || result.getArtifactRefs() == null || result.getArtifactRefs().isEmpty()
-                ? null : result.getArtifactRefs().get(0));
-        entity.setUpdatedAt(Instant.now());
-        toolInvocationLedgerRepository.update(entity);
-        return entity;
+        ToolInvocationLedgerEntity finished = entity.toBuilder()
+                .responseSummary(result == null ? null : shorten(result.getPreferredObservationText()))
+                .responsePayloadJson(toPayloadJson(buildToolResponsePayload(result)))
+                .latencyMs(result == null ? null : result.getDurationMs())
+                .status(result == null ? "FAILED" : result.getStatus())
+                .finishedAt(finishedAt)
+                .errorCode(result == null ? "tool_missing_result" : result.getErrorCode())
+                .errorMessage(result == null ? "Tool did not return a final result" : result.getErrorMessage())
+                .artifactRef(result == null || result.getArtifactRefs() == null || result.getArtifactRefs().isEmpty()
+                        ? null : result.getArtifactRefs().get(0))
+                .updatedAt(Instant.now())
+                .build();
+        toolInvocationLedgerRepository.update(finished);
+        return finished;
     }
 
-    private Map<String, Object> buildRichToolExt(ToolInvokeRequest request, AgentContext context) {
+    private Map<String, Object> buildToolLifecycleExt(ToolInvokeRequest request, AgentContext context, String toolType) {
         Map<String, Object> ext = buildToolExt(request, null, context);
-        ext.put("lifecycle", "rich_tool");
+        ext.put("lifecycle", "rich_python".equalsIgnoreCase(toolType) ? "rich_tool" : "two_phase");
         return ext;
     }
 

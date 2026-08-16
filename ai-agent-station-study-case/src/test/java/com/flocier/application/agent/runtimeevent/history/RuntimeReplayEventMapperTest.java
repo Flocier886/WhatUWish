@@ -7,6 +7,7 @@ import com.flocier.domain.agent.runtime.event.LlmResponsePayload;
 import com.flocier.domain.agent.runtime.event.RuntimeReplayEventMapper;
 import com.flocier.domain.agent.runtime.event.RuntimeReplayProjection;
 import com.flocier.domain.agent.runtime.event.ToolResultPayload;
+import com.flocier.domain.agent.runtime.event.ToolStartedPayload;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
@@ -52,14 +53,18 @@ class RuntimeReplayEventMapperTest {
     void typedLlmAndToolEntriesPreserveKnownFieldsWithoutMapKeyParsing() {
         LlmReplayEntry llm = new LlmReplayEntry(metadata("llm:l-1", 1), "l-1", "gpt-test", "react", "I will use a tool.");
         ToolReplayEntry tool = new ToolReplayEntry(metadata("tool:t-1", 2), "l-1", "t-1", "call-1", 3,
-                "web_fetch", "SUCCESS", "PERSISTED", "{\"url\":\"https://example.test\"}", "fetched", null, null);
+                "web_fetch", "SUCCESS", "PERSISTED", "{\"url\":\"https://example.test\"}", "fetched", null, null,
+                Instant.EPOCH, Instant.EPOCH.plusSeconds(1));
         CompletedReplayEntry completed = new CompletedReplayEntry(metadata("final:run-1", 3), "done", "explicit");
 
         RuntimeReplayProjection projection = mapper.project(run("COMPLETED", "done"), timeline(llm, tool, completed));
 
-        assertEquals(List.of(RuntimeEventType.LLM_RESPONSE, RuntimeEventType.TOOL_RESULT, RuntimeEventType.RUN_COMPLETED),
+        assertEquals(List.of(RuntimeEventType.LLM_RESPONSE, RuntimeEventType.TOOL_STARTED,
+                        RuntimeEventType.TOOL_RESULT, RuntimeEventType.RUN_COMPLETED),
                 projection.getEvents().stream().map(item -> item.getEventType()).toList());
-        ToolResultPayload payload = (ToolResultPayload) projection.getEvents().get(1).getPayload();
+        ToolStartedPayload started = (ToolStartedPayload) projection.getEvents().get(1).getPayload();
+        assertEquals("RUNNING", started.getStatus());
+        ToolResultPayload payload = (ToolResultPayload) projection.getEvents().get(2).getPayload();
         assertEquals("call-1", payload.getToolCallId());
         assertEquals(3, payload.getStepNo());
         assertEquals("web_fetch", payload.getToolName());
@@ -80,14 +85,42 @@ class RuntimeReplayEventMapperTest {
         ToolReplayEntry tool = new ToolReplayEntry(metadata("tool:read-1", 1), "llm-1", "read-1", "call-read", 1,
                 "artifact_read", "SUCCESS", "PERSISTED",
                 "{\"storageKey\":\"private/run/report.md\"}",
-                "storageKey: private/run/report.md\nsecret artifact body", null, null);
+                "storageKey: private/run/report.md\nsecret artifact body", null, null,
+                Instant.EPOCH, Instant.EPOCH.plusSeconds(1));
 
         RuntimeReplayProjection projection = mapper.project(run("COMPLETED", "done"), timeline(tool));
 
-        ToolResultPayload payload = (ToolResultPayload) projection.getEvents().get(0).getPayload();
+        ToolStartedPayload started = (ToolStartedPayload) projection.getEvents().get(0).getPayload();
+        ToolResultPayload payload = (ToolResultPayload) projection.getEvents().get(1).getPayload();
+        assertFalse(started.getArgumentsSummary().contains("private/run/report.md"));
         assertFalse(payload.getArgumentsSummary().contains("private/run/report.md"));
         assertFalse(payload.getObservation().contains("secret artifact body"));
         assertFalse(payload.getObservation().contains("private/run/report.md"));
+    }
+
+    @Test
+    void runningInvocationKeepsStartedFactWithoutFabricatedResult() {
+        ToolReplayEntry tool = new ToolReplayEntry(metadata("tool:running-1", 1), "llm-1", "running-1", "call-running", 1,
+                "web_fetch", "RUNNING", "PERSISTED", "{\"url\":\"https://example.test\"}", null, null, null,
+                Instant.EPOCH, null);
+
+        RuntimeReplayProjection projection = mapper.project(run("COMPLETED", "done"), timeline(tool));
+
+        assertEquals(List.of(RuntimeEventType.TOOL_STARTED, RuntimeEventType.RUN_COMPLETED),
+                projection.getEvents().stream().map(item -> item.getEventType()).toList());
+        assertTrue(projection.isDataIncomplete());
+    }
+
+    @Test
+    void partialSuccessStatusIsPreservedInReplay() {
+        ToolReplayEntry tool = new ToolReplayEntry(metadata("tool:partial-1", 1), "llm-1", "partial-1", "call-partial", 1,
+                "file_search", "partial_success", "PERSISTED", "{\"query\":\"ledger\"}", "no matches", null, null,
+                Instant.EPOCH, Instant.EPOCH.plusSeconds(1));
+
+        RuntimeReplayProjection projection = mapper.project(run("COMPLETED", "done"), timeline(tool));
+
+        ToolResultPayload result = (ToolResultPayload) projection.getEvents().get(1).getPayload();
+        assertEquals("PARTIAL_SUCCESS", result.getStatus());
     }
 
     @Test
@@ -104,6 +137,22 @@ class RuntimeReplayEventMapperTest {
         assertFalse(payload.getArgumentsSummary().contains("private/run/report.md"));
         assertFalse(payload.getObservation().contains("secret artifact body"));
         assertFalse(payload.getObservation().contains("private/run/report.md"));
+    }
+
+    @Test
+    void toolStartedOnlyProjectsPersistedRunningInvocationAndRedactsArguments() {
+        ToolInvocationLedgerEntity running = ToolInvocationLedgerEntity.builder()
+                .toolInvocationId("read-start-1").toolCallId("call-read-start").toolName("artifact_read")
+                .status("RUNNING").requestSummary("{\"storageKey\":\"private/run/report.md\"}")
+                .startedAt(Instant.EPOCH).sessionId("session-1").runId("run-1").requestId("request-1").build();
+        ToolInvocationLedgerEntity finished = running.toBuilder().status("SUCCESS").finishedAt(Instant.EPOCH).build();
+
+        ToolStartedPayload payload = (ToolStartedPayload) new RuntimeEventMapper().toolStarted(running).getPayload();
+
+        assertEquals("RUNNING", payload.getStatus());
+        assertFalse(payload.getArgumentsSummary().contains("private/run/report.md"));
+        assertEquals(null, new RuntimeEventMapper().toolStarted(finished));
+        assertEquals(null, new RuntimeEventMapper().toolStarted(null));
     }
 
     @Test

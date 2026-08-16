@@ -4,6 +4,7 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
+import com.flocier.domain.agent.runtime.event.RuntimeEventType;
 import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
 import com.flocier.domain.ledger.service.LedgerFactService;
 import com.flocier.domain.ledger.service.LedgerRecordingService;
@@ -17,6 +18,7 @@ import org.junit.Test;
 
 import java.net.http.HttpClient;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -123,6 +125,7 @@ public class DeepSearchRichToolSupportTest {
 
         ToolInvocationLedgerEntity invocation = service.startToolInvocation(context, request, "deep_search_tool", "rich_python");
         Assert.assertEquals("RUNNING", invocation.getStatus());
+        Assert.assertEquals("rich_tool", invocation.getExt().get("lifecycle"));
         Assert.assertEquals(1, tools.findByRunId("run-1").size());
 
         ToolExecutionResult result = ToolExecutionResult.builder().toolName("deep_search_tool").toolCallId("call-1")
@@ -243,9 +246,9 @@ public class DeepSearchRichToolSupportTest {
     public void shouldNotPublishOrReturnAResultWhenTheFinalLedgerUpdateFails() {
         FailingUpdateToolInvocationRepository tools = new FailingUpdateToolInvocationRepository();
         LedgerRecordingService recordingService = recordingService(tools);
-        int[] publishedEventCount = {0};
+        List<RuntimeEventType> publishedEventTypes = new ArrayList<>();
         LedgerFactService ledgerFactService = new LedgerFactService(
-                recordingService, null, new RuntimeEventMapper(), draft -> publishedEventCount[0]++);
+                recordingService, null, new RuntimeEventMapper(), draft -> publishedEventTypes.add(draft.getEventType()));
         DeepSearchFinalResult pythonResult = finalResult("completed", "研究完成", "coverage_sufficient");
         DeepSearchStreamClient client = (service, endpoint, request, consumer) -> pythonResult;
         DeepSearchTool tool = new DeepSearchTool("deep_search_tool", "deep search", Map.of(), "http://unused", "/unused", client, ledgerFactService);
@@ -256,7 +259,9 @@ public class DeepSearchRichToolSupportTest {
         } catch (IllegalStateException expected) {
             Assert.assertTrue(expected.getMessage().contains("simulated ledger update failure"));
         }
-        Assert.assertEquals(0, publishedEventCount[0]);
+        Assert.assertEquals(List.of(RuntimeEventType.TOOL_STARTED), publishedEventTypes);
+        Assert.assertEquals("RUNNING", tools.findByRunId("run-1").get(0).getStatus());
+        Assert.assertNull(tools.findByRunId("run-1").get(0).getFinishedAt());
     }
 
     private Stream<String> sseLines(String... frames) {

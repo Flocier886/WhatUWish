@@ -119,7 +119,9 @@ class RuntimeHistoryQueryServiceTest {
                 "research intent",
                 "research completed",
                 null,
-                null
+                null,
+                Instant.EPOCH,
+                Instant.EPOCH.plusSeconds(1)
         );
         when(ledgerQuery.queryRunView(run.getRunId()))
                 .thenReturn(Optional.of(com.flocier.domain.ledger.model.entity.LedgerRunView.builder().run(run).build()));
@@ -130,11 +132,11 @@ class RuntimeHistoryQueryServiceTest {
                 fact(run, "runtime-fact-1", 1, "search_completed")
         )).findRun(run.getRunId()).orElseThrow();
 
-        assertEquals(List.of("TOOL_PROGRESS", "TOOL_PROGRESS", "TOOL_RESULT", "RUN_COMPLETED"),
+        assertEquals(List.of("TOOL_STARTED", "TOOL_PROGRESS", "TOOL_PROGRESS", "TOOL_RESULT", "RUN_COMPLETED"),
                 detail.getEvents().stream().map(item -> item.getEventType()).toList());
         assertEquals(List.of("runtime-fact-1", "runtime-fact-2"),
-                detail.getEvents().subList(0, 2).stream().map(item -> item.getEventId()).toList());
-        assertEquals(List.of(1L, 2L, 3L, 4L),
+                detail.getEvents().subList(1, 3).stream().map(item -> item.getEventId()).toList());
+        assertEquals(List.of(1L, 2L, 3L, 4L, 5L),
                 detail.getEvents().stream().map(item -> item.getSequence()).toList());
     }
 

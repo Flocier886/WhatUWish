@@ -113,6 +113,21 @@ public class DeepSearchRuntimeReplayProjector {
         return Instant.EPOCH;
     }
 
-    public record DeepSearchRuntimeReplayProjection(List<RuntimeEvent> events, boolean dataIncomplete) {
+    public static final class DeepSearchRuntimeReplayProjection {
+        private final List<RuntimeEvent> events;
+        private final boolean dataIncomplete;
+
+        public DeepSearchRuntimeReplayProjection(List<RuntimeEvent> events, boolean dataIncomplete) {
+            this.events = events;
+            this.dataIncomplete = dataIncomplete;
+        }
+
+        public List<RuntimeEvent> events() {
+            return events;
+        }
+
+        public boolean dataIncomplete() {
+            return dataIncomplete;
+        }
     }
 }

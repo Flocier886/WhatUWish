@@ -24,7 +24,7 @@ public class RichToolRunner implements ToolRunner {
 
     @Override
     public ToolExecutionResult run(ToolCollection toolCollection, ToolInvokeRequest request, AgentContext context) {
-        BaseTool tool = toolCollection.getRequired(request.getToolName());
+        BaseTool tool = toolCollection.getOptional(request.getToolName()).orElse(null);
         if (tool instanceof RichTool richTool) {
             return richTool.executeRich(request, context);
         }

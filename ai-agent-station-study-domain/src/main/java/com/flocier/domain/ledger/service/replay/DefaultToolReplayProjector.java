@@ -28,7 +28,8 @@ public class DefaultToolReplayProjector implements ToolReplayProjector {
                         view.getAssociation().name().equals("ORPHAN")),
                 view.getParentLlmInvocationId(), tool.getToolInvocationId(), tool.getToolCallId(), tool.getStepNo(),
                 tool.getToolName(), tool.getStatus(), view.getAssociation().name(), controlledArguments(tool), observation,
-                failed ? tool.getErrorCode() : null, failed ? tool.getErrorMessage() : null);
+                failed ? tool.getErrorCode() : null, failed ? tool.getErrorMessage() : null,
+                tool.getStartedAt(), tool.getFinishedAt());
     }
 
     private String controlledArguments(ToolInvocationLedgerEntity tool) {

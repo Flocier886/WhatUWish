@@ -84,6 +84,7 @@ public final class RuntimeEventDraft {
     /** 已落账事实的稳定去重键；RUN_STATUS 是瞬态信息，不参与事实去重。 */
     public String factKey() {
         if (payload instanceof LlmResponsePayload value) return eventType + ":" + value.getLlmInvocationId();
+        if (payload instanceof ToolStartedPayload value) return eventType + ":" + value.getToolInvocationId();
         if (payload instanceof ToolResultPayload value) return eventType + ":" + value.getToolInvocationId();
         if (payload instanceof ArtifactCreatedPayload value) return eventType + ":" + value.getArtifactId();
         if (payload instanceof ToolProgressPayload value) {

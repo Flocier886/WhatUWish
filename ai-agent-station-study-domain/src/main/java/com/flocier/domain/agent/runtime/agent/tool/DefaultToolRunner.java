@@ -57,6 +57,12 @@ public class DefaultToolRunner implements ToolRunner {
         try {
             tool = toolCollection.getRequired(request.getToolName());
         } catch (Exception e) {
+            ToolInvocationLedgerEntity invocation;
+            try {
+                invocation = startInvocation(context, request, request.getToolName(), request.getSourceHint());
+            } catch (RuntimeException ledgerException) {
+                return ledgerStartFailure(request, startedAt, ledgerException);
+            }
             ToolExecutionResult result = buildInfrastructureFailureResult(
                     request,
                     startedAt,
@@ -64,8 +70,21 @@ public class DefaultToolRunner implements ToolRunner {
                     e.getMessage(),
                     "当前运行时未找到工具 " + request.getToolName() + "，请改用其他已注册工具。"
             );
-            recordAndLogFailure(context, request, result, e, false);
+            logFailure(context, request, result, e, false);
+            finishInvocation(context, request, invocation, result);
             return result;
+        }
+
+        ToolInvocationLedgerEntity invocation;
+        try {
+            invocation = startInvocation(context, request, tool.name(), resolveSourceType(tool, request));
+        } catch (RuntimeException e) {
+            return ledgerStartFailure(request, startedAt, e);
+        }
+        if (invocation != null && !"RUNNING".equalsIgnoreCase(invocation.getStatus())) {
+            return buildInfrastructureFailureResult(request, startedAt, "tool_invocation_already_finished",
+                    "Tool invocation already reached terminal status: " + invocation.getStatus(),
+                    "该工具调用标识已经完成，运行时已阻止重复执行。请基于已有结果继续决策。");
         }
 
         try {
@@ -104,8 +123,8 @@ public class DefaultToolRunner implements ToolRunner {
                     result.getStatus(),
                     result.getDurationMs(),
                     preview(result.getPreferredObservationText()));
-            ToolInvocationLedgerEntity toolInvocation = recordToolCall(context, request, result);
-            recordArtifacts(context, request, result, toolInvocation);
+            ToolInvocationLedgerEntity finishedInvocation = finishInvocation(context, request, invocation, result);
+            recordArtifacts(context, request, result, finishedInvocation);
             return result;
         } catch (Exception e) {
             ToolExecutionResult result = buildInfrastructureFailureResult(
@@ -115,16 +134,17 @@ public class DefaultToolRunner implements ToolRunner {
                     e.getMessage(),
                     "工具 " + request.getToolName() + " 执行异常：" + safe(e.getMessage())
             );
-            recordAndLogFailure(context, request, result, e, true);
+            logFailure(context, request, result, e, true);
+            finishInvocation(context, request, invocation, result);
             return result;
         }
     }
 
-    private void recordAndLogFailure(AgentContext context,
-                                     ToolInvokeRequest request,
-                                     ToolExecutionResult result,
-                                     Exception exception,
-                                     boolean includeStackTrace) {
+    private void logFailure(AgentContext context,
+                            ToolInvokeRequest request,
+                            ToolExecutionResult result,
+                            Exception exception,
+                            boolean includeStackTrace) {
         if (includeStackTrace) {
             log.error("tool run failed, toolName={}, toolCallId={}, requestId={}, runId={}, durationMs={}, error={}",
                     result.getToolName(),
@@ -142,14 +162,42 @@ public class DefaultToolRunner implements ToolRunner {
                     context == null ? null : context.getAttribute("runId"),
                     preview(result.getPreferredObservationText()));
         }
-        recordToolCall(context, request, result);
     }
 
-    private ToolInvocationLedgerEntity recordToolCall(AgentContext context, ToolInvokeRequest request, ToolExecutionResult result) {
-        if (ledgerFactService != null) {
-            return ledgerFactService.recordToolCall(context, request, result);
+    private ToolInvocationLedgerEntity startInvocation(AgentContext context, ToolInvokeRequest request,
+                                                       String toolName, String toolType) {
+        if (ledgerFactService == null) {
+            return null;
         }
-        return null;
+        return ledgerFactService.startToolInvocation(context, request, toolName,
+                StringUtils.hasText(toolType) ? toolType : "unknown");
+    }
+
+    private ToolInvocationLedgerEntity finishInvocation(AgentContext context, ToolInvokeRequest request,
+                                                        ToolInvocationLedgerEntity invocation,
+                                                        ToolExecutionResult result) {
+        if (ledgerFactService == null || invocation == null) {
+            return invocation;
+        }
+        try {
+            return ledgerFactService.finishToolInvocation(invocation, result);
+        } catch (RuntimeException e) {
+            result.putAttribute("ledgerLifecycle", "finish_failed");
+            log.error("tool result ledger finish failed, toolName={}, toolCallId={}, requestId={}, runId={}, reason={}",
+                    result.getToolName(), request.getToolCallId(), request.getRequestId(),
+                    context == null ? null : context.getAttribute("runId"), e.getMessage(), e);
+            return null;
+        }
+    }
+
+    private ToolExecutionResult ledgerStartFailure(ToolInvokeRequest request, Instant startedAt, RuntimeException exception) {
+        ToolExecutionResult result = buildInfrastructureFailureResult(request, startedAt,
+                "tool_ledger_start_failed", exception.getMessage(),
+                "工具调用未能建立可信的开始事实，因此运行时没有执行该工具。请稍后重试或检查账本服务。");
+        result.putAttribute("ledgerLifecycle", "start_failed");
+        log.error("tool invocation ledger start failed, toolName={}, toolCallId={}, requestId={}, reason={}",
+                request.getToolName(), request.getToolCallId(), request.getRequestId(), exception.getMessage(), exception);
+        return result;
     }
 
     private void recordArtifacts(AgentContext context,
@@ -409,15 +457,43 @@ public class DefaultToolRunner implements ToolRunner {
         return normalized.length() <= 200 ? normalized : normalized.substring(0, 200) + "...";
     }
 
-    private record ToolPayloadView(boolean success,
-                                   String status,
-                                   String errorCode,
-                                   String errorMessage,
-                                   String toolResult,
-                                   String llmObservation,
-                                   Object structuredOutput,
-                                   List<Map<String, Object>> ledgerFacts,
-                                   List<String> artifactRefs,
-                                   List<Map<String, Object>> artifactDescriptors) {
+    private static final class ToolPayloadView {
+        private final boolean success;
+        private final String status;
+        private final String errorCode;
+        private final String errorMessage;
+        private final String toolResult;
+        private final String llmObservation;
+        private final Object structuredOutput;
+        private final List<Map<String, Object>> ledgerFacts;
+        private final List<String> artifactRefs;
+        private final List<Map<String, Object>> artifactDescriptors;
+
+        private ToolPayloadView(boolean success, String status, String errorCode, String errorMessage,
+                                String toolResult, String llmObservation, Object structuredOutput,
+                                List<Map<String, Object>> ledgerFacts, List<String> artifactRefs,
+                                List<Map<String, Object>> artifactDescriptors) {
+            this.success = success;
+            this.status = status;
+            this.errorCode = errorCode;
+            this.errorMessage = errorMessage;
+            this.toolResult = toolResult;
+            this.llmObservation = llmObservation;
+            this.structuredOutput = structuredOutput;
+            this.ledgerFacts = ledgerFacts;
+            this.artifactRefs = artifactRefs;
+            this.artifactDescriptors = artifactDescriptors;
+        }
+
+        private boolean success() { return success; }
+        private String status() { return status; }
+        private String errorCode() { return errorCode; }
+        private String errorMessage() { return errorMessage; }
+        private String toolResult() { return toolResult; }
+        private String llmObservation() { return llmObservation; }
+        private Object structuredOutput() { return structuredOutput; }
+        private List<Map<String, Object>> ledgerFacts() { return ledgerFacts; }
+        private List<String> artifactRefs() { return artifactRefs; }
+        private List<Map<String, Object>> artifactDescriptors() { return artifactDescriptors; }
     }
 }
