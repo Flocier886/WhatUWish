@@ -1,31 +1,24 @@
 package com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch;
 
-import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeDescriptor;
+import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeRegistrationRequest;
+import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeRegistrationResult;
+import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeRegistrationService;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeSource;
-import com.flocier.domain.agent.runtime.event.RuntimeEventDraft;
-import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
-import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
-import com.flocier.domain.agent.runtime.event.ToolProgressPayload;
-import com.flocier.domain.ledger.adapter.repository.IArtifactLedgerRepository;
 import com.flocier.domain.ledger.adapter.repository.IDeepSearchExecutionRepository;
-import com.flocier.domain.ledger.adapter.repository.IRuntimeEventLedgerRepository;
-import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.ledger.model.entity.DeepSearchExecutionEntity;
 import com.flocier.domain.ledger.model.entity.RuntimeEventLedgerEntity;
 import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
+import com.flocier.domain.ledger.service.rich.RichRuntimeProgressCommand;
+import com.flocier.domain.ledger.service.rich.RichRuntimeProgressRecordingService;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -68,11 +61,9 @@ public class DeepSearchRuntimeFactService {
             "cancelled"
     );
 
-    private final IRuntimeEventLedgerRepository runtimeEventRepository;
     private final IDeepSearchExecutionRepository executionRepository;
-    private final IArtifactLedgerRepository artifactRepository;
-    private final RuntimeEventPublisher runtimeEventPublisher;
-    private final RuntimeEventMapper runtimeEventMapper;
+    private final ArtifactRuntimeRegistrationService artifactRegistrationService;
+    private final RichRuntimeProgressRecordingService richProgressRecordingService;
     private final DeepSearchPresentationMapper presentationMapper;
 
     @Transactional
@@ -109,27 +100,37 @@ public class DeepSearchRuntimeFactService {
             DeepSearchStreamEvent event
     ) {
         validate(event, invocation);
-        if (isDuplicate(invocation, event)) {
+        if (richProgressRecordingService.isDuplicate(invocation.getToolInvocationId(), event.getEventId())) {
             return EventHandlingResult.duplicateResult();
         }
-        rejectSequenceConflict(invocation, event);
 
         DeepSearchExecutionEntity execution = loadExecution(invocation);
         validateSequence(execution, event);
         bindPythonExecutionId(execution, event);
 
-        ArtifactLedgerEntity artifact = registerArtifactIfPresent(invocation, event);
-        registerRuntimeArtifact(context, invocation, artifact);
+        ArtifactRuntimeRegistrationResult artifactRegistration = registerArtifactIfPresent(invocation, context, event);
         DeepSearchPresentationMapper.DeepSearchPresentation presentation = presentationMapper.map(event);
         Instant now = Instant.now();
-        RuntimeEventLedgerEntity fact = buildFact(invocation, event, artifact, presentation, now);
-
-        runtimeEventRepository.save(fact);
-        updateExecution(execution, event, artifact, now);
-        publishAfterCommit(buildRuntimeEvent(invocation, context, event, fact, presentation));
-        if (artifact != null) {
-            publishAfterCommit(runtimeEventMapper.artifactCreated(artifact, agentId(context)));
-        }
+        RichRuntimeProgressCommand command = RichRuntimeProgressCommand.builder()
+                .invocation(invocation)
+                .agentId(agentId(context))
+                .upstreamEventId(event.getEventId())
+                .sequenceNo(event.getSequence())
+                .eventType("deep_search_stage")
+                .stage(event.getPhase())
+                .status(event.getStatus())
+                .occurredAt(event.getOccurredAt())
+                .message(limit(event.getSummary(), SUMMARY_LIMIT))
+                .presentationKind(presentation.kind())
+                .presentationSchemaVersion(presentation.schemaVersion())
+                .presentationData(presentation.data())
+                .artifactId(artifactId(artifactRegistration))
+                .errorCode(errorCode(event))
+                .errorMessage(isFailed(event) ? limit(event.getSummary(), ERROR_LIMIT) : null)
+                .build();
+        RuntimeEventLedgerEntity fact = richProgressRecordingService.record(command).getFact();
+        updateExecution(execution, event, artifactId(artifactRegistration), now);
+        artifactRegistrationService.publishCreatedAfterCommit(artifactRegistration, context);
         return EventHandlingResult.persistedResult(fact);
     }
 
@@ -161,29 +162,6 @@ public class DeepSearchRuntimeFactService {
         executionRepository.update(execution);
     }
 
-    public List<RuntimeEventLedgerEntity> readFacts(String toolInvocationId) {
-        return runtimeEventRepository.findByToolInvocationIdOrderBySequenceNo(toolInvocationId);
-    }
-
-    private boolean isDuplicate(ToolInvocationLedgerEntity invocation, DeepSearchStreamEvent event) {
-        return runtimeEventRepository
-                .findByToolInvocationIdAndUpstreamEventId(
-                        invocation.getToolInvocationId(),
-                        event.getEventId()
-                )
-                .isPresent();
-    }
-
-    private void rejectSequenceConflict(ToolInvocationLedgerEntity invocation, DeepSearchStreamEvent event) {
-        Optional<RuntimeEventLedgerEntity> conflict = runtimeEventRepository
-                .findByToolInvocationIdAndSequenceNo(invocation.getToolInvocationId(), event.getSequence());
-        if (conflict.isPresent()) {
-            throw new DeepSearchStreamException(
-                    "deep_search_event_sequence_conflict",
-                    "DeepSearch 上游事件序号冲突"
-            );
-        }
-    }
 
     private DeepSearchExecutionEntity loadExecution(ToolInvocationLedgerEntity invocation) {
         return executionRepository
@@ -219,42 +197,10 @@ public class DeepSearchRuntimeFactService {
         }
     }
 
-    private RuntimeEventLedgerEntity buildFact(
-            ToolInvocationLedgerEntity invocation,
-            DeepSearchStreamEvent event,
-            ArtifactLedgerEntity artifact,
-            DeepSearchPresentationMapper.DeepSearchPresentation presentation,
-            Instant now
-    ) {
-        return RuntimeEventLedgerEntity.builder()
-                .runtimeEventId(UUID.randomUUID().toString())
-                .runId(invocation.getRunId())
-                .sessionId(invocation.getSessionId())
-                .requestId(invocation.getRequestId())
-                .toolInvocationId(invocation.getToolInvocationId())
-                .sequenceNo(event.getSequence())
-                .upstreamEventId(event.getEventId())
-                .eventType("deep_search_stage")
-                .stage(event.getPhase())
-                .status(event.getStatus())
-                .occurredAt(event.getOccurredAt())
-                .recordedAt(now)
-                .message(limit(event.getSummary(), SUMMARY_LIMIT))
-                .presentationKind(presentation.kind())
-                .payloadSchemaVersion(presentation.schemaVersion())
-                .payloadJson(JSON.toJSONString(presentation.data()))
-                .artifactId(artifact == null ? null : artifact.getArtifactId())
-                .errorCode(errorCode(event))
-                .errorMessage(isFailed(event) ? limit(event.getSummary(), ERROR_LIMIT) : null)
-                .createdAt(now)
-                .updatedAt(now)
-                .build();
-    }
-
     private void updateExecution(
             DeepSearchExecutionEntity execution,
             DeepSearchStreamEvent event,
-            ArtifactLedgerEntity artifact,
+            String artifactId,
             Instant now
     ) {
         execution.setLastSequenceNo(event.getSequence());
@@ -263,8 +209,8 @@ public class DeepSearchRuntimeFactService {
         execution.setStatus(event.getStatus());
         execution.setUpdatedAt(now);
         execution.setVersionNo(nextVersion(execution));
-        if (artifact != null) {
-            execution.setReportArtifactId(artifact.getArtifactId());
+        if (StringUtils.isNotBlank(artifactId)) {
+            execution.setReportArtifactId(artifactId);
         }
         if (isTerminal(event)) {
             execution.setFinishedAt(now);
@@ -274,37 +220,6 @@ public class DeepSearchRuntimeFactService {
             }
         }
         executionRepository.update(execution);
-    }
-
-    private RuntimeEventDraft buildRuntimeEvent(
-            ToolInvocationLedgerEntity invocation,
-            AgentContext context,
-            DeepSearchStreamEvent event,
-            RuntimeEventLedgerEntity fact,
-            DeepSearchPresentationMapper.DeepSearchPresentation presentation
-    ) {
-        ToolProgressPayload payload = new ToolProgressPayload(
-                fact.getRuntimeEventId(),
-                invocation.getToolInvocationId(),
-                invocation.getToolName(),
-                event.getSequence(),
-                event.getPhase(),
-                event.getStatus(),
-                fact.getMessage(),
-                fact.getArtifactId(),
-                presentation.kind(),
-                presentation.schemaVersion(),
-                presentation.data()
-        );
-        return RuntimeEventDraft.persistedToolProgress(
-                fact.getRuntimeEventId(),
-                event.getOccurredAt(),
-                invocation.getSessionId(),
-                invocation.getRunId(),
-                invocation.getRequestId(),
-                agentId(context),
-                payload
-        );
     }
 
     private void validate(DeepSearchStreamEvent event, ToolInvocationLedgerEntity invocation) {
@@ -329,8 +244,9 @@ public class DeepSearchRuntimeFactService {
         }
     }
 
-    private ArtifactLedgerEntity registerArtifactIfPresent(
+    private ArtifactRuntimeRegistrationResult registerArtifactIfPresent(
             ToolInvocationLedgerEntity invocation,
+            AgentContext context,
             DeepSearchStreamEvent event
     ) {
         if (!"artifact_created".equals(event.getPhase())) {
@@ -338,96 +254,33 @@ public class DeepSearchRuntimeFactService {
         }
 
         Object rawArtifact = event.getData() == null ? null : event.getData().get("artifact");
-        if (!(rawArtifact instanceof Map<?, ?> descriptor)) {
+        if (!(rawArtifact instanceof Map<?, ?> rawDescriptor)) {
             throw new DeepSearchStreamException(
                     "deep_search_artifact_invalid",
                     "DeepSearch artifact 事件缺少受控产物描述符"
             );
         }
 
-        String artifactId = value(descriptor, "artifactId");
-        String name = value(descriptor, "name");
-        String artifactType = value(descriptor, "artifactType");
-        String artifactRole = value(descriptor, "artifactRole");
-        String visibility = value(descriptor, "visibility");
-        String sourceType = value(descriptor, "sourceType");
-        String sourceName = value(descriptor, "sourceName");
-        String fileName = value(descriptor, "fileName");
-        String storageRef = value(descriptor, "storageRef");
-        String storageKey = value(descriptor, "storageKey");
-        String storageType = value(descriptor, "storageType");
-        String contentSummary = value(descriptor, "contentSummary");
-        String mimeType = value(descriptor, "mimeType");
-        Long fileSize = longValue(descriptor.get("fileSize"));
+        ArtifactRuntimeDescriptor descriptor = artifactDescriptor(rawDescriptor);
         if (StringUtils.isAnyBlank(
-                artifactId,
-                name,
-                artifactType,
-                artifactRole,
-                visibility,
-                sourceType,
-                sourceName,
-                fileName,
-                storageRef,
-                storageKey,
-                storageType,
-                contentSummary,
-                mimeType
-        ) || fileSize == null || fileSize < 0) {
+                descriptor.getArtifactId(),
+                descriptor.getName(),
+                descriptor.getArtifactType(),
+                descriptor.getArtifactRole(),
+                descriptor.getVisibility(),
+                descriptor.getSourceType(),
+                descriptor.getSourceName(),
+                descriptor.getFileName(),
+                descriptor.getStorageType(),
+                descriptor.getContentSummary(),
+                descriptor.getMimeType()
+        ) || descriptor.getFileSize() == null
+                || descriptor.getFileSize() < 0
+                || !descriptor.hasStableLocation()) {
             throw new DeepSearchStreamException(
                     "deep_search_artifact_invalid",
                     "DeepSearch artifact 描述符不完整"
             );
-        }
-
-        String idempotencyKey = "deep-search-artifact:"
-                + invocation.getToolInvocationId()
-                + ":"
-                + artifactId;
-        return artifactRepository.findByIdempotencyKey(idempotencyKey).orElseGet(() -> {
-            Instant now = Instant.now();
-            ArtifactLedgerEntity artifact = ArtifactLedgerEntity.builder()
-                    .artifactId(artifactId)
-                    .runId(invocation.getRunId())
-                    .sessionId(invocation.getSessionId())
-                    .requestId(invocation.getRequestId())
-                    .traceId(invocation.getTraceId())
-                    .toolInvocationId(invocation.getToolInvocationId())
-                    .toolCallId(invocation.getToolCallId())
-                    .artifactRole(artifactRole)
-                    .visibility(visibility)
-                    .sourceType(sourceType)
-                    .sourceId(artifactId)
-                    .sourceName(sourceName)
-                    .artifactType(artifactType)
-                    .artifactName(name)
-                    .fileName(fileName)
-                    .storageType(storageType)
-                    .storageRef(storageRef)
-                    .storageKey(storageKey)
-                    .contentSummary(limit(contentSummary, SUMMARY_LIMIT))
-                    .mimeType(mimeType)
-                    .fileSize(fileSize)
-                    .size(fileSize)
-                    .fileHash(value(descriptor, "fileHash"))
-                    .metadataJson(null)
-                    .deleted(0)
-                    .idempotencyKey(idempotencyKey)
-                    .createdAt(now)
-                    .updatedAt(now)
-                    .build();
-            artifactRepository.save(artifact);
-            return artifact;
-        });
-    }
-
-    private void registerRuntimeArtifact(
-            AgentContext context,
-            ToolInvocationLedgerEntity invocation,
-            ArtifactLedgerEntity artifact
-    ) {
-        if (context == null || artifact == null || context.getArtifactRuntimeRegistry() == null) {
-            return;
         }
         ArtifactRuntimeSource source = ArtifactRuntimeSource.builder()
                 .runId(invocation.getRunId())
@@ -438,38 +291,48 @@ public class DeepSearchRuntimeFactService {
                 .toolCallId(invocation.getToolCallId())
                 .toolName(invocation.getToolName())
                 .build();
-        ArtifactRuntimeDescriptor descriptor = ArtifactRuntimeDescriptor.builder()
-                .artifactId(artifact.getArtifactId())
-                .name(artifact.getArtifactName())
-                .artifactType(artifact.getArtifactType())
-                .artifactRole(artifact.getArtifactRole())
-                .visibility(artifact.getVisibility())
-                .sourceType(artifact.getSourceType())
-                .sourceId(artifact.getSourceId())
-                .sourceName(artifact.getSourceName())
-                .fileName(artifact.getFileName())
-                .storageType(artifact.getStorageType())
-                .storageRef(artifact.getStorageRef())
-                .storageKey(artifact.getStorageKey())
-                .contentSummary(artifact.getContentSummary())
-                .mimeType(artifact.getMimeType())
-                .fileSize(artifact.getFileSize())
-                .fileHash(artifact.getFileHash())
+        ArtifactRuntimeRegistrationRequest request = ArtifactRuntimeRegistrationRequest.builder()
+                .context(context)
+                .toolInvocation(invocation)
+                .source(source)
+                .descriptor(descriptor)
                 .build();
-        context.getArtifactRuntimeRegistry().register(source, descriptor);
+        return artifactRegistrationService.register(request);
     }
 
-    private void publishAfterCommit(RuntimeEventDraft draft) {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    runtimeEventPublisher.publish(draft);
-                }
-            });
-            return;
+    /** 将跨语言 Map 收口为项目内正式 Artifact 模型；解析完成后不保留第二套 DTO。 */
+    private ArtifactRuntimeDescriptor artifactDescriptor(Map<?, ?> source) {
+        Object metadata = source.get("metadata");
+        Map<String, Object> copiedMetadata = new java.util.LinkedHashMap<>();
+        if (metadata instanceof Map<?, ?> values) {
+            values.forEach((key, item) -> copiedMetadata.put(String.valueOf(key), item));
         }
-        runtimeEventPublisher.publish(draft);
+        return ArtifactRuntimeDescriptor.builder()
+                .artifactId(value(source, "artifactId"))
+                .name(value(source, "name"))
+                .artifactType(value(source, "artifactType"))
+                .artifactRole(value(source, "artifactRole"))
+                .visibility(value(source, "visibility"))
+                .sourceType(value(source, "sourceType"))
+                .sourceId(value(source, "artifactId"))
+                .sourceName(value(source, "sourceName"))
+                .fileName(value(source, "fileName"))
+                .storageType(value(source, "storageType"))
+                .storageKey(value(source, "storageKey"))
+                .storageRef(value(source, "storageRef"))
+                .contentSummary(limit(value(source, "contentSummary"), SUMMARY_LIMIT))
+                .mimeType(value(source, "mimeType"))
+                .fileSize(longValue(source.get("fileSize")))
+                .fileHash(value(source, "fileHash"))
+                .metadata(copiedMetadata)
+                .build();
+    }
+
+    private String artifactId(ArtifactRuntimeRegistrationResult registration) {
+        if (registration == null || registration.getArtifact() == null) {
+            return null;
+        }
+        return registration.getArtifact().getArtifactId();
     }
 
     private boolean isTerminal(DeepSearchStreamEvent event) {

@@ -2,13 +2,21 @@ package com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch;
 
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeRegistry;
+import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeLedgerRecorder;
+import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeRegistrationService;
 import com.flocier.domain.agent.runtime.event.RuntimeEventDraft;
 import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
 import com.flocier.domain.agent.runtime.event.ToolProgressPayload;
 import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
 import com.flocier.infrastructure.persistent.memory.InMemoryArtifactLedgerRepository;
 import com.flocier.infrastructure.persistent.memory.InMemoryDeepSearchExecutionRepository;
+import com.flocier.infrastructure.persistent.memory.InMemoryLlmInvocationLedgerRepository;
 import com.flocier.infrastructure.persistent.memory.InMemoryRuntimeEventLedgerRepository;
+import com.flocier.infrastructure.persistent.memory.InMemoryRunLedgerRepository;
+import com.flocier.infrastructure.persistent.memory.InMemorySessionLedgerRepository;
+import com.flocier.infrastructure.persistent.memory.InMemoryToolInvocationLedgerRepository;
+import com.flocier.domain.ledger.service.LedgerRecordingService;
+import com.flocier.domain.ledger.service.rich.RichRuntimeProgressRecordingService;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -161,12 +169,18 @@ public class DeepSearchRuntimeFactServiceTest {
         final InMemoryDeepSearchExecutionRepository executions = new InMemoryDeepSearchExecutionRepository();
         final InMemoryArtifactLedgerRepository artifacts = new InMemoryArtifactLedgerRepository();
         final List<RuntimeEventDraft> published = new ArrayList<>();
+        final ArtifactRuntimeRegistrationService artifactRegistrationService = new ArtifactRuntimeRegistrationService(
+                new ArtifactRuntimeLedgerRecorder(new LedgerRecordingService(
+                        new InMemorySessionLedgerRepository(), new InMemoryRunLedgerRepository(),
+                        new InMemoryLlmInvocationLedgerRepository(), new InMemoryToolInvocationLedgerRepository(), artifacts
+                ), new RuntimeEventMapper(), published::add),
+                artifacts, new RuntimeEventMapper(), published::add
+        );
+        final RichRuntimeProgressRecordingService richProgressRecordingService = new RichRuntimeProgressRecordingService(events, published::add);
         final DeepSearchRuntimeFactService service = new DeepSearchRuntimeFactService(
-                events,
                 executions,
-                artifacts,
-                published::add,
-                new RuntimeEventMapper(),
+                artifactRegistrationService,
+                richProgressRecordingService,
                 new DeepSearchPresentationMapper()
         );
         final ToolInvocationLedgerEntity invocation = ToolInvocationLedgerEntity.builder().toolInvocationId("invocation-1").toolCallId("call-1").toolName("deep_search_tool").runId("run-1").sessionId("session-1").requestId("request-1").traceId("trace-1").build();

@@ -123,6 +123,20 @@ public class ArtifactRuntimeLedgerRecorder {
         }
     }
 
+    /**
+     * 供运行中的 Rich Tool 登记入口复用已有 Artifact Ledger 映射和准入语义。
+     * 调用方负责当前 Run Registry 绑定以及仅在首次登记后发布用户事件。
+     */
+    ArtifactLedgerEntity recordBinding(ToolInvocationLedgerEntity toolInvocation,
+                                       ToolExecutionResult result,
+                                       ArtifactRuntimeBinding binding) {
+        return recordOne(toolInvocation, result, binding);
+    }
+
+    String idempotencyKeyFor(ArtifactRuntimeSource source, ArtifactRuntimeDescriptor descriptor) {
+        return idempotencyKey(source, descriptor);
+    }
+
     private void publishSafely(ArtifactLedgerEntity entity, AgentContext context) {
         String agentId = context == null ? null : context.getAttribute("agentId");
         try {

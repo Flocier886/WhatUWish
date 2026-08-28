@@ -2,7 +2,8 @@ package com.flocier.application.agent.runtimeevent.history;
 
 import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.DeepSearchPresentationMapper;
-import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.DeepSearchRuntimeReplayProjector;
+import com.flocier.domain.ledger.service.replay.rich.RichRuntimeReplayProjectorRegistry;
+import com.flocier.domain.ledger.service.replay.rich.deepsearch.DeepSearchRuntimeReplayProjector;
 import com.flocier.domain.agent.runtime.event.RuntimeReplayAssembler;
 import com.flocier.domain.agent.runtime.event.ToolProgressPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeReplayEventMapper;
@@ -81,6 +82,7 @@ class RuntimeHistoryQueryServiceTest {
                 .sessionId(run.getSessionId())
                 .requestId(run.getRequestId())
                 .toolInvocationId("tool-1")
+                .eventType("deep_search_stage")
                 .sequenceNo(1)
                 .stage("search_completed")
                 .status("completed")
@@ -151,6 +153,7 @@ class RuntimeHistoryQueryServiceTest {
                 .sessionId(run.getSessionId())
                 .requestId(run.getRequestId())
                 .toolInvocationId("tool-missing")
+                .eventType("deep_search_stage")
                 .sequenceNo(1)
                 .stage("fetch_completed")
                 .status("completed")
@@ -191,7 +194,7 @@ class RuntimeHistoryQueryServiceTest {
                 ledgerQuery,
                 replayService,
                 new RuntimeReplayEventMapper(),
-                projector,
+                new RichRuntimeReplayProjectorRegistry(List.of(projector)),
                 new RuntimeReplayAssembler()
         );
     }
@@ -224,6 +227,7 @@ class RuntimeHistoryQueryServiceTest {
                 .sessionId(run.getSessionId())
                 .requestId(run.getRequestId())
                 .toolInvocationId("tool-1")
+                .eventType("deep_search_stage")
                 .sequenceNo(sequenceNo)
                 .stage(stage)
                 .status("completed")

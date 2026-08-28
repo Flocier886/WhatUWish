@@ -1,5 +1,7 @@
 package com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch;
 
+import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeDescriptor;
+
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
@@ -41,7 +43,7 @@ public class DeepSearchFinalResult {
     private List<String> limitations = new ArrayList<>();
     private String stopReason;
     private List<Map<String, Object>> stageSummaries = new ArrayList<>();
-    private List<DeepSearchArtifactDescriptor> artifacts = new ArrayList<>();
+    private List<ArtifactRuntimeDescriptor> artifacts = new ArrayList<>();
 
     /** 仅返回可供 Java 工具账本保存的受控结果摘要，不保留 Python artifact 的本地物理地址。 */
     public Map<String, Object> toControlledSummary() {
@@ -64,7 +66,7 @@ public class DeepSearchFinalResult {
         result.put("stageSummaries", controlledStageSummaries());
         List<Map<String, Object>> artifactRefs = new ArrayList<>();
         if (artifacts != null) {
-            for (DeepSearchArtifactDescriptor artifact : artifacts) {
+            for (ArtifactRuntimeDescriptor artifact : artifacts) {
                 if (artifact == null) {
                     continue;
                 }

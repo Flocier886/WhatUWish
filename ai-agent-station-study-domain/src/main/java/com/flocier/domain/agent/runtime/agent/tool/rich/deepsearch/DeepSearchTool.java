@@ -4,6 +4,7 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.rich.RichTool;
+import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeDescriptor;
 import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
 import com.flocier.domain.ledger.service.LedgerFactService;
 import lombok.extern.slf4j.Slf4j;
@@ -332,7 +333,7 @@ public class DeepSearchTool implements RichTool {
             return List.of();
         }
         List<String> ids = new ArrayList<>();
-        for (DeepSearchArtifactDescriptor artifact : result.getArtifacts()) {
+        for (ArtifactRuntimeDescriptor artifact : result.getArtifacts()) {
             if (artifact != null && StringUtils.hasText(artifact.getArtifactId())) {
                 ids.add(artifact.getArtifactId());
             }
