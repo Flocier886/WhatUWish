@@ -4,6 +4,7 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
+import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeDescriptor;
 import com.flocier.domain.agent.runtime.event.RuntimeEventType;
 import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
 import com.flocier.domain.ledger.service.LedgerFactService;
@@ -302,7 +303,7 @@ public class DeepSearchRichToolSupportTest {
         result.setPresentationSummary(summary);
         result.setStopReason(stopReason);
         if (!"failed".equals(status)) {
-            DeepSearchArtifactDescriptor artifact = new DeepSearchArtifactDescriptor();
+            ArtifactRuntimeDescriptor artifact = new ArtifactRuntimeDescriptor();
             artifact.setArtifactId("artifact-1");
             artifact.setArtifactType("research_evidence_package");
             artifact.setName("Research Evidence Package");

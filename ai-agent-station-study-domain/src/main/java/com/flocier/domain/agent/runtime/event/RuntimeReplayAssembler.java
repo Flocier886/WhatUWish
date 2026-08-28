@@ -1,7 +1,7 @@
 package com.flocier.domain.agent.runtime.event;
 
-import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.DeepSearchRuntimeReplayProjector.DeepSearchRuntimeReplayProjection;
 import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
+import com.flocier.domain.ledger.service.replay.rich.RichRuntimeReplayProjection;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -18,9 +18,9 @@ public class RuntimeReplayAssembler {
     public RuntimeReplayProjection assemble(
             RunLedgerEntity run,
             RuntimeReplayProjection base,
-            DeepSearchRuntimeReplayProjection rich
+            RichRuntimeReplayProjection rich
     ) {
-        Map<String, List<RuntimeEvent>> progressByInvocation = groupByInvocation(rich.events());
+        Map<String, List<RuntimeEvent>> progressByInvocation = groupByInvocation(rich.getEvents());
         List<RuntimeEvent> merged = new ArrayList<>();
         List<RuntimeEvent> terminal = new ArrayList<>();
         Set<String> attachedInvocations = new HashSet<>();
@@ -41,7 +41,7 @@ public class RuntimeReplayAssembler {
             merged.add(event);
         }
 
-        boolean incomplete = base.isDataIncomplete() || rich.dataIncomplete();
+        boolean incomplete = base.isDataIncomplete() || rich.isDataIncomplete();
         for (Map.Entry<String, List<RuntimeEvent>> entry : progressByInvocation.entrySet()) {
             if (!attachedInvocations.contains(entry.getKey())) {
                 merged.addAll(entry.getValue());

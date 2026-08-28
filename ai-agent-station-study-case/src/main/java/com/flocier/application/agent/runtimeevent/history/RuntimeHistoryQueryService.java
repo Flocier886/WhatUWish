@@ -9,7 +9,7 @@ import com.flocier.domain.agent.runtime.event.RuntimeReplayEventMapper;
 import com.flocier.domain.agent.runtime.event.RuntimeReplayProjection;
 import com.flocier.domain.agent.runtime.event.RuntimeReplayAssembler;
 import com.flocier.domain.agent.runtime.event.RuntimeEventToolPresentation;
-import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.DeepSearchRuntimeReplayProjector;
+import com.flocier.domain.ledger.service.replay.rich.RichRuntimeReplayProjectorRegistry;
 import com.flocier.domain.ledger.model.entity.LedgerRunQueryEntity;
 import com.flocier.domain.ledger.model.entity.LedgerSessionQueryEntity;
 import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
@@ -38,7 +38,7 @@ public class RuntimeHistoryQueryService {
     private final LedgerQueryService ledgerQueryService;
     private final ExecutionReplayService executionReplayService;
     private final RuntimeReplayEventMapper replayEventMapper;
-    private final DeepSearchRuntimeReplayProjector deepSearchRuntimeReplayProjector;
+    private final RichRuntimeReplayProjectorRegistry richRuntimeReplayProjectorRegistry;
     private final RuntimeReplayAssembler runtimeReplayAssembler;
 
     public List<RuntimeSessionSummaryDTO> listSessions(Integer limit) {
@@ -70,7 +70,7 @@ public class RuntimeHistoryQueryService {
         RuntimeReplayProjection projection = runtimeReplayAssembler.assemble(
                 run,
                 replayEventMapper.project(run, replay),
-                deepSearchRuntimeReplayProjector.project(run)
+                richRuntimeReplayProjectorRegistry.project(run)
         );
         String task = queryText(run);
         boolean dataIncomplete = projection.isDataIncomplete() || !StringUtils.hasText(task);
