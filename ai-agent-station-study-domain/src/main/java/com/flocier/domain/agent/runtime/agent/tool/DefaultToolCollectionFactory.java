@@ -16,6 +16,11 @@ import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolClient;
 import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.DeepSearchStreamClient;
 import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.DeepSearchRuntimeFactService;
 import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.DeepSearchTool;
+import com.flocier.domain.agent.runtime.agent.tool.rich.report.ReportInputArtifactResolver;
+import com.flocier.domain.agent.runtime.agent.tool.rich.report.ReportRuntimeFactService;
+import com.flocier.domain.agent.runtime.agent.tool.rich.report.ReportStreamClient;
+import com.flocier.domain.agent.runtime.agent.tool.rich.report.ReportTool;
+import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
 import com.flocier.domain.ledger.service.LedgerFactService;
 import com.flocier.domain.agent.runtime.skill.SkillExecutor;
 import com.flocier.domain.agent.runtime.skill.SkillPathGuard;
@@ -43,6 +48,14 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
     private LedgerFactService ledgerFactService;
     @Resource
     private DeepSearchRuntimeFactService deepSearchRuntimeFactService;
+    @Resource
+    private ReportStreamClient reportStreamClient;
+    @Resource
+    private ReportInputArtifactResolver reportInputArtifactResolver;
+    @Resource
+    private ReportRuntimeFactService reportRuntimeFactService;
+    @Resource
+    private RuntimeEventPublisher runtimeEventPublisher;
     @Resource
     private SkillRegistry skillRegistry;
     @Resource
@@ -105,6 +118,18 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
                     deepSearchStreamClient,
                     ledgerFactService,
                     deepSearchRuntimeFactService
+            );
+            case "rich_report" -> new ReportTool(
+                    toolName,
+                    description(toolName, config),
+                    params(config),
+                    asString(config.get("pythonService")),
+                    asString(config.get("pythonEndpoint")),
+                    reportStreamClient,
+                    reportInputArtifactResolver,
+                    ledgerFactService,
+                    reportRuntimeFactService,
+                    runtimeEventPublisher
             );
             case "mcp" -> new McpToolAdapter(
                     toolName,

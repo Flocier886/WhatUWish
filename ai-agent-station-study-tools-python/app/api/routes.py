@@ -20,6 +20,8 @@ from app.deepsearch.models import (
 )
 from app.runtime.errors import ToolExecutionError
 from app.deepsearch.service import create_deep_search_service, failure_caller_action, failure_disposition, research_scope_fingerprint
+from app.report.models import ReportContentDelta, ReportProgressEvent, ReportStartRequest
+from app.report.service import create_report_service
 from app.runtime.models import ToolExecuteRequest, ToolExecuteResponse
 from app.runtime.registry import TOOL_REGISTRY
 
@@ -127,6 +129,50 @@ async def stream_deep_search(request: Request, payload: DeepSearchStartRequest) 
                 yield _encode_sse(event_name, body)
         finally:
             cancellation.cancel("SSE 流已关闭，已请求停止后续 DeepSearch 操作。")
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/api/v1/rich-tools/report/stream")
+async def stream_report(request: Request, payload: ReportStartRequest) -> StreamingResponse:
+    """运行 Report，并将稳定阶段、临时 delta 与终态结果编码为版本化 SSE。"""
+    queue: Queue[tuple[str, Any] | None] = Queue()
+    logger.info("Report request accepted: executionId=%s outputType=%s inputCount=%s", payload.execution_id, payload.output_type.value, len(payload.input_artifacts))
+
+    def emit(message: ReportProgressEvent | ReportContentDelta) -> None:
+        if isinstance(message, ReportContentDelta):
+            queue.put(("delta", message.model_dump(by_alias=True, mode="json")))
+        else:
+            if message.status.value == "failed":
+                event_name = "error"
+            elif message.phase.value == "artifact_created":
+                event_name = "artifact"
+            else:
+                event_name = "progress"
+            queue.put((event_name, message.model_dump(by_alias=True, mode="json")))
+
+    def run_report() -> None:
+        try:
+            result = create_report_service().run(payload, emit=emit)
+            queue.put(("result", result.model_dump(by_alias=True, mode="json")))
+        finally:
+            queue.put(None)
+
+    Thread(target=run_report, name=f"report-{payload.execution_id[-8:]}", daemon=True).start()
+
+    async def event_stream():
+        while True:
+            if await request.is_disconnected():
+                return
+            item = await asyncio.to_thread(queue.get)
+            if item is None:
+                return
+            event_name, body = item
+            yield _encode_sse(event_name, body)
 
     return StreamingResponse(
         event_stream(),

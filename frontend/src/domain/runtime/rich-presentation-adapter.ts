@@ -39,6 +39,10 @@ const strings = (value: unknown): string[] => Array.isArray(value)
   : [];
 
 const stageLabels: Record<string, string> = {
+  inputs_resolved: '已解析输入材料',
+  generation_started: '开始生成报告',
+  completed: '报告完成',
+  failed: '报告未完成',
   research_started: '开始研究',
   plan_started: '制定研究计划',
   iteration_started: '开始新一轮研究',
@@ -109,6 +113,22 @@ const adapter = (
 ): RichPresentationAdapter => ({ slotKey, mergePolicy, present });
 
 const adapters = new Map<string, RichPresentationAdapter>([
+  ['report.progress.v1@1', adapter('report-progress', 'append', (payload) => ({
+    label: stageLabel(payload.stage),
+    summary: payload.message,
+    details: [
+      { label: '状态', value: runtimeStageStatusLabel(payload.status) },
+      ...(string(payload.presentationData.outputType) ? [{ label: '输出格式', value: string(payload.presentationData.outputType) }] : []),
+      ...(typeof payload.presentationData.inputArtifactCount === 'number'
+        ? [{ label: '输入材料', value: `${number(payload.presentationData.inputArtifactCount)} 份` }]
+        : []),
+      ...(typeof payload.presentationData.acceptedArtifactCount === 'number'
+        ? [{ label: '可用材料', value: `${number(payload.presentationData.acceptedArtifactCount)} 份` }]
+        : []),
+      ...(string(payload.presentationData.fileName) ? [{ label: '交付文件', value: string(payload.presentationData.fileName) }] : []),
+      ...(string(payload.presentationData.artifactId) ? [{ label: 'Artifact ID', value: string(payload.presentationData.artifactId) }] : []),
+    ],
+  }))],
   ['deep_search.progress.v1@1', adapter('progress', 'replace', (payload) => ({
     label: stageLabel(payload.stage),
     summary: payload.message,

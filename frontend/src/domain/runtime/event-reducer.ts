@@ -1,4 +1,4 @@
-import type { ArtifactCreatedPayload, ArtifactPreviewDescriptor, ArtifactReference, RunSummary, RuntimeConsoleState, RuntimeEvent, RuntimeIssue, ToolProgressPayload, ToolStartedPayload } from './types';
+import type { ArtifactCreatedPayload, ArtifactPreviewDescriptor, ArtifactReference, ReportContentDeltaPayload, ReportLiveDraft, RunSummary, RuntimeConsoleState, RuntimeEvent, RuntimeIssue, ToolProgressPayload, ToolStartedPayload } from './types';
 import { isTerminalStatus } from './types';
 
 export type RuntimeAction =
@@ -22,6 +22,7 @@ export const createInitialState = (sessionId = 'session-demo-001'): RuntimeConso
   runIdsBySession: {},
   eventsByRunId: {},
   artifactsById: {},
+  reportDraftsByToolInvocationId: {},
   streamState: 'IDLE',
   issues: [],
 });
@@ -57,6 +58,8 @@ function appendIssue(state: RuntimeConsoleState, issue: RuntimeIssue): RuntimeCo
 }
 
 const associations = new Set<ToolStartedPayload['association']>(['PERSISTED', 'INFERRED', 'ORPHAN']);
+const reportOutputTypes = new Set<ReportContentDeltaPayload['outputType']>(['markdown', 'html', 'ppt']);
+const MAX_REPORT_DRAFT_LENGTH = 48_000;
 
 function sanitizeToolStarted(payload: Partial<ToolStartedPayload>): ToolStartedPayload | undefined {
   if (typeof payload.toolInvocationId !== 'string' || !payload.toolInvocationId.trim()
@@ -73,6 +76,51 @@ function sanitizeToolStarted(payload: Partial<ToolStartedPayload>): ToolStartedP
   if (payload.association && associations.has(payload.association)) sanitized.association = payload.association;
   if (typeof payload.argumentsSummary === 'string' && payload.argumentsSummary.trim()) sanitized.argumentsSummary = payload.argumentsSummary.trim();
   return sanitized;
+}
+
+function sanitizeReportContentDelta(payload: Partial<ReportContentDeltaPayload>): ReportContentDeltaPayload | undefined {
+  if (payload.schemaVersion !== 'report.content_delta.v1'
+    || typeof payload.toolInvocationId !== 'string' || !payload.toolInvocationId.trim()
+    || typeof payload.toolName !== 'string' || !payload.toolName.trim()
+    || typeof payload.outputType !== 'string' || !reportOutputTypes.has(payload.outputType as ReportContentDeltaPayload['outputType'])
+    || !Number.isInteger(payload.chunkIndex) || Number(payload.chunkIndex) < 1
+    || typeof payload.content !== 'string' || !payload.content.trim() || payload.content.length > 4000) return undefined;
+  return {
+    schemaVersion: 'report.content_delta.v1',
+    toolInvocationId: payload.toolInvocationId.trim(),
+    toolName: payload.toolName.trim(),
+    outputType: payload.outputType as ReportContentDeltaPayload['outputType'],
+    chunkIndex: Number(payload.chunkIndex),
+    content: payload.content,
+  };
+}
+
+function clearReportDraftsForRun(state: RuntimeConsoleState, runId: string): RuntimeConsoleState {
+  const entries = Object.entries(state.reportDraftsByToolInvocationId)
+    .filter(([, draft]) => draft.runId !== runId);
+  if (entries.length === Object.keys(state.reportDraftsByToolInvocationId).length) return state;
+  return { ...state, reportDraftsByToolInvocationId: Object.fromEntries(entries) };
+}
+
+function applyReportContentDelta(state: RuntimeConsoleState, event: RuntimeEvent, payload: ReportContentDeltaPayload): RuntimeConsoleState {
+  const existing = state.reportDraftsByToolInvocationId[payload.toolInvocationId];
+  if (existing && (existing.runId !== event.runId || payload.chunkIndex <= existing.lastChunkIndex)) return state;
+  const accumulated = `${existing?.content ?? ''}${payload.content}`;
+  const truncated = accumulated.length > MAX_REPORT_DRAFT_LENGTH;
+  const content = truncated ? accumulated.slice(-MAX_REPORT_DRAFT_LENGTH) : accumulated;
+  const draft: ReportLiveDraft = {
+    runId: event.runId,
+    toolInvocationId: payload.toolInvocationId,
+    toolName: payload.toolName,
+    outputType: payload.outputType,
+    lastChunkIndex: payload.chunkIndex,
+    content,
+    truncated: existing?.truncated || truncated,
+  };
+  return {
+    ...state,
+    reportDraftsByToolInvocationId: { ...state.reportDraftsByToolInvocationId, [draft.toolInvocationId]: draft },
+  };
 }
 
 function reportEventIssue(state: RuntimeConsoleState, event: Partial<RuntimeEvent>, message: string): RuntimeConsoleState {
@@ -132,6 +180,11 @@ function ingestEvent(state: RuntimeConsoleState, event: RuntimeEvent): RuntimeCo
       return reportEventIssue(state, event, '工具过程事件缺少稳定事实身份或调用归属。');
     }
   }
+  if (event.eventType === 'REPORT_CONTENT_DELTA') {
+    const payload = sanitizeReportContentDelta(event.payload as Partial<ReportContentDeltaPayload>);
+    if (!payload) return reportEventIssue(state, event, 'Report 正文增量不符合受控 Live 协议。');
+    acceptedEvent = { ...event, payload };
+  }
 
   const existing = state.eventsByRunId[event.runId] ?? [];
   if (existing.some((item) => item.eventId === event.eventId)) return state;
@@ -147,14 +200,21 @@ function ingestEvent(state: RuntimeConsoleState, event: RuntimeEvent): RuntimeCo
     runsById: { ...state.runsById, [event.runId]: updatedRun },
     streamState: acceptedEvent.eventType === 'RUN_COMPLETED' || acceptedEvent.eventType === 'RUN_FAILED' ? 'IDLE' : 'STREAMING',
   };
+  let nextWithDraft = next;
+  if (acceptedEvent.eventType === 'REPORT_CONTENT_DELTA') {
+    nextWithDraft = applyReportContentDelta(next, acceptedEvent, acceptedEvent.payload as ReportContentDeltaPayload);
+  }
+  if (acceptedEvent.eventType === 'RUN_COMPLETED' || acceptedEvent.eventType === 'RUN_FAILED') {
+    nextWithDraft = clearReportDraftsForRun(nextWithDraft, event.runId);
+  }
   if (event.eventType === 'ARTIFACT_CREATED') {
     const artifact = sanitizeArtifact(event.payload as ArtifactCreatedPayload, event.runId);
     if (!artifact.artifactId || !artifact.reference || !artifact.name || !artifact.artifactType || !artifact.visibility) {
-      return reportEventIssue(next, event, 'artifact 事件缺少安全展示所需的元数据。');
+      return reportEventIssue(nextWithDraft, event, 'artifact 事件缺少安全展示所需的元数据。');
     }
-    return { ...next, artifactsById: { ...next.artifactsById, [artifact.artifactId]: artifact } };
+    return { ...nextWithDraft, artifactsById: { ...nextWithDraft.artifactsById, [artifact.artifactId]: artifact } };
   }
-  return next;
+  return nextWithDraft;
 }
 
 export function runtimeReducer(state: RuntimeConsoleState, action: RuntimeAction): RuntimeConsoleState {
@@ -178,13 +238,23 @@ export function runtimeReducer(state: RuntimeConsoleState, action: RuntimeAction
     case 'EVENT_RECEIVED': return ingestEvent(state, action.event);
     case 'SESSION_SELECTED': return { ...state, activeSessionId: action.sessionId, selectedRunId: undefined };
     case 'RUN_SELECTED': return state.runsById[action.runId] ? { ...state, selectedRunId: action.runId } : state;
-    case 'STREAM_STATE_CHANGED': return action.message
-      ? appendIssue({ ...state, streamState: action.state }, { id: `stream-${Date.now()}`, message: action.message })
-      : { ...state, streamState: action.state };
+    case 'STREAM_STATE_CHANGED': {
+      const next = action.message
+        ? appendIssue({ ...state, streamState: action.state }, { id: `stream-${Date.now()}`, message: action.message })
+        : { ...state, streamState: action.state };
+      if (action.state !== 'ERROR') return next;
+      const activeRunIds = Object.values(next.runsById)
+        .filter((run) => !isTerminalStatus(run.status))
+        .map((run) => run.runId);
+      return activeRunIds.reduce((current, runId) => clearReportDraftsForRun(current, runId), next);
+    }
     case 'ISSUE_REPORTED': return appendIssue(state, action.issue);
     case 'REPLAY_LOADED': {
       const replayingRun = { ...action.run, status: 'RUNNING' as const, finishedAt: undefined, summary: undefined, error: undefined, isHistorical: true };
-      let next = addRun({ ...state, eventsByRunId: { ...state.eventsByRunId, [action.run.runId]: [] } }, replayingRun);
+      let next = clearReportDraftsForRun(
+        addRun({ ...state, eventsByRunId: { ...state.eventsByRunId, [action.run.runId]: [] } }, replayingRun),
+        action.run.runId,
+      );
       [...action.events].sort((left, right) => left.sequence - right.sequence).forEach((event) => { next = ingestEvent(next, event); });
       return next;
     }

@@ -12,7 +12,9 @@ const toolLabels: Record<string, string> = {
 };
 
 export function runtimeToolLabel(toolName: string, rich = false): string {
-  if (rich) return '深度研究';
+  if (toolName === 'deep_search_tool') return '深度研究';
+  if (toolName === 'report_tool') return '生成报告';
+  if (rich) return '富工具执行';
   return toolLabels[toolName] ?? toolName.replace(/_tool$/u, '').replaceAll('_', ' ');
 }
 

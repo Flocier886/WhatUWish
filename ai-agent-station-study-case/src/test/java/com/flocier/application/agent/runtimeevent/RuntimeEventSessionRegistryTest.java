@@ -3,6 +3,7 @@ package com.flocier.application.agent.runtimeevent;
 import com.flocier.domain.agent.runtime.event.RunCompletedPayload;
 import com.flocier.domain.agent.runtime.event.RunStartedPayload;
 import com.flocier.domain.agent.runtime.event.RunStatusPayload;
+import com.flocier.domain.agent.runtime.event.ReportContentDeltaPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEvent;
 import com.flocier.domain.agent.runtime.event.RuntimeEventDraft;
 import com.flocier.domain.agent.runtime.event.RuntimeEventPayload;
@@ -95,6 +96,39 @@ class RuntimeEventSessionRegistryTest {
         assertEquals(1, events.size());
         assertEquals("persisted-fact-1", events.get(0).getEventId());
         assertEquals("persisted-fact-1", ((ToolProgressPayload) events.get(0).getPayload()).getRuntimeEventId());
+    }
+
+    @Test
+    void publishesReportLiveDeltaWithTemporaryIdentityAndWithoutFactDeduplication() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeEventScope scope = new RuntimeEventScope("session", "run", "request", "agent");
+        List<RuntimeEvent> events = new ArrayList<>();
+        registry.subscribe(scope, new RuntimeEventSubscriber() {
+            @Override
+            public void onEvent(RuntimeEvent event) {
+                events.add(event);
+            }
+        });
+
+        ReportContentDeltaPayload payload = new ReportContentDeltaPayload(
+                "tool-report-1",
+                "report_tool",
+                "html",
+                1,
+                "<h1>仍是纯文本草稿</h1>"
+        );
+        RuntimeEventDraft draft = draft(scope, RuntimeEventType.REPORT_CONTENT_DELTA, payload);
+
+        registry.publish(draft);
+        registry.publish(draft);
+
+        assertEquals(2, events.size());
+        assertEquals(RuntimeEventType.REPORT_CONTENT_DELTA, events.get(0).getEventType());
+        assertEquals(1L, events.get(0).getSequence());
+        assertEquals(2L, events.get(1).getSequence());
+        assertFalse(events.get(0).getEventId().isBlank());
+        assertFalse(events.get(0).getEventId().equals(events.get(1).getEventId()));
+        assertEquals(null, draft.factKey());
     }
 
     private RuntimeEventDraft draft(RuntimeEventScope scope, RuntimeEventType type, RuntimeEventPayload payload) {

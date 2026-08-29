@@ -36,4 +36,22 @@ public class ArtifactPreviewPolicyTest {
                 ArtifactAccessState.AVAILABLE, "text/markdown", "report.md",
                 ArtifactPreviewPolicy.PREVIEW_LIMIT_BYTES));
     }
+
+    @Test
+    public void shouldRequireExplicitAndMatchingProfilesForHtmlAndSlides() {
+        Assert.assertEquals(ArtifactPreviewDescriptor.htmlV1(), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "text/html", "report.html", 128L,
+                ArtifactPreviewDescriptor.htmlV1()));
+        Assert.assertEquals(ArtifactPreviewDescriptor.htmlSlidesV1(), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "text/html+slides", "slides.html", 128L,
+                ArtifactPreviewDescriptor.htmlSlidesV1()));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "text/html", "report.html", 128L));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "text/html", "report.html", 128L,
+                ArtifactPreviewDescriptor.htmlSlidesV1()));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "text/html+slides", "slides.html", 128L,
+                ArtifactPreviewDescriptor.htmlV1()));
+    }
 }

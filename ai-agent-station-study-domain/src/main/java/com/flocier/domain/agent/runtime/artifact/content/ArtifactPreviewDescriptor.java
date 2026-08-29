@@ -6,6 +6,8 @@ import lombok.Value;
 @Value
 public class ArtifactPreviewDescriptor {
     public static final String MARKDOWN_KIND = "markdown";
+    public static final String HTML_KIND = "html";
+    public static final String HTML_SLIDES_KIND = "html-slides";
     public static final String V1 = "v1";
 
     String kind;
@@ -13,5 +15,13 @@ public class ArtifactPreviewDescriptor {
 
     public static ArtifactPreviewDescriptor markdownV1() {
         return new ArtifactPreviewDescriptor(MARKDOWN_KIND, V1);
+    }
+
+    public static ArtifactPreviewDescriptor htmlV1() {
+        return new ArtifactPreviewDescriptor(HTML_KIND, V1);
+    }
+
+    public static ArtifactPreviewDescriptor htmlSlidesV1() {
+        return new ArtifactPreviewDescriptor(HTML_SLIDES_KIND, V1);
     }
 }
