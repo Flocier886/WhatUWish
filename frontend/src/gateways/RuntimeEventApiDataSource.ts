@@ -1,4 +1,4 @@
-import type { AgentSummary, ConversationSnapshot, RunReplay, RunSummary, RuntimeEvent, SessionSummary, StartRunCommand, ToolProgressPayload } from '@/domain/runtime/types';
+import type { AgentSummary, ConversationSnapshot, ReportContentDeltaPayload, RunReplay, RunSummary, RuntimeEvent, SessionSummary, StartRunCommand, ToolProgressPayload } from '@/domain/runtime/types';
 import type { RuntimeDataSource } from './RuntimeDataSource';
 import { apiUrl } from './api-base';
 
@@ -19,7 +19,7 @@ type RuntimeRunResponse = {
 type RuntimeSessionHistoryResponse = { session?: RuntimeSessionResponse; replays?: RuntimeRunResponse[]; historical?: unknown };
 
 const eventTypes = new Set<RuntimeEvent['eventType']>([
-  'RUN_STARTED', 'RUN_STATUS', 'LLM_RESPONSE', 'TOOL_STARTED', 'TOOL_PROGRESS', 'TOOL_RESULT', 'ARTIFACT_CREATED', 'RUN_COMPLETED', 'RUN_FAILED',
+  'RUN_STARTED', 'RUN_STATUS', 'LLM_RESPONSE', 'TOOL_STARTED', 'TOOL_PROGRESS', 'REPORT_CONTENT_DELTA', 'TOOL_RESULT', 'ARTIFACT_CREATED', 'RUN_COMPLETED', 'RUN_FAILED',
 ]);
 
 function ensureRuntimeEvent(candidate: unknown, run: RunSummary): RuntimeEvent {
@@ -32,7 +32,20 @@ function ensureRuntimeEvent(candidate: unknown, run: RunSummary): RuntimeEvent {
     throw new Error('收到的运行事件与当前连接关联信息不一致。');
   }
   if (event.eventType === 'TOOL_PROGRESS') ensureToolProgress(event);
+  if (event.eventType === 'REPORT_CONTENT_DELTA') ensureReportContentDelta(event);
   return event;
+}
+
+function ensureReportContentDelta(event: RuntimeEvent): void {
+  const payload = event.payload as Partial<ReportContentDeltaPayload>;
+  const invalid = !payload
+    || payload.schemaVersion !== 'report.content_delta.v1'
+    || !stringValue(payload.toolInvocationId).trim()
+    || !stringValue(payload.toolName).trim()
+    || !['markdown', 'html', 'ppt'].includes(String(payload.outputType))
+    || !Number.isInteger(payload.chunkIndex) || Number(payload.chunkIndex) < 1
+    || typeof payload.content !== 'string' || !payload.content.trim() || payload.content.length > 4000;
+  if (invalid) throw new Error('收到的 Report 正文增量不符合受控 Live 协议。');
 }
 
 function ensureToolProgress(event: RuntimeEvent): void {

@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, Search, Wrench } from 'lucide-react';
+import { ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, FileText, Search, Wrench } from 'lucide-react';
 import { useState } from 'react';
 import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
 import { runtimeOperationStateLabel, runtimeToolLabel } from '@/domain/runtime/runtime-operation-copy';
@@ -25,16 +25,19 @@ function RichOperationItem({ runId, operation, selected, onSelect }: Omit<Runtim
   const target: RuntimeWorkspaceTarget = { kind: 'operation', runId, operationId: operation.operationId };
   const selectedOperation = selected?.runId === runId && 'operationId' in selected && selected.operationId === operation.operationId;
   const currentStage = operation.stages.at(-1);
+  const isReport = operation.toolName === 'report_tool';
+  const displayName = runtimeToolLabel(operation.toolName, true);
+  const defaultSummary = isReport ? '正在整理受控材料并生成可交付报告' : '正在整理可验证的信息';
 
   return <li className={`${styles.timelineItem} ${styles.richItem} ${selectedOperation ? styles.selected : ''}`}>
     <span className={styles.timelineRail} aria-hidden="true"><span /></span>
     <div className={styles.itemSurface}>
       <div className={styles.itemMain}>
-        <button type="button" className={styles.itemContent} onClick={() => onSelect(target)} aria-label={`查看研究过程 ${operation.toolName}`}>
-          <span className={styles.richIcon}><Search size={16} /></span>
+        <button type="button" className={styles.itemContent} onClick={() => onSelect(target)} aria-label={`查看${displayName}过程 ${operation.toolName}`}>
+          <span className={styles.richIcon}>{isReport ? <FileText size={16} /> : <Search size={16} />}</span>
           <span className={styles.copy}>
-            <strong>深度研究</strong>
-            <small>{currentStage?.summary || operation.argumentsSummary || '正在整理可验证的信息'}</small>
+            <strong>{displayName}</strong>
+            <small>{currentStage?.summary || operation.argumentsSummary || defaultSummary}</small>
           </span>
           <span className={styles.state}><StateIcon state={operation.state} />{runtimeOperationStateLabel(operation.state)}</span>
         </button>
@@ -42,7 +45,7 @@ function RichOperationItem({ runId, operation, selected, onSelect }: Omit<Runtim
           type="button"
           className={styles.stageToggle}
           aria-expanded={stagesOpen}
-          aria-label={`${stagesOpen ? '收起' : '展开'}深度研究的 ${operation.stages.length} 个阶段`}
+          aria-label={`${stagesOpen ? '收起' : '展开'}${displayName}的 ${operation.stages.length} 个阶段`}
           onClick={() => setManualStageOpen(!stagesOpen)}
         ><span>{operation.stages.length} 个阶段</span><ChevronDown size={14} /></button>}
       </div>
@@ -74,7 +77,7 @@ export function RuntimeOperationList({ runId, operations, active = false, select
   const running = operations.find((operation) => operation.state === 'RUNNING');
   const latest = running ?? operations.at(-1)!;
   const summary = running
-    ? `正在${latest.isRich ? '进行深度研究' : runtimeToolLabel(latest.toolName)}`
+    ? `正在${latest.isRich ? runtimeToolLabel(latest.toolName, true) : runtimeToolLabel(latest.toolName)}`
     : `完成 ${succeeded + partial + failed} 项${partial ? `，${partial} 项部分完成` : ''}${failed ? `，${failed} 项未完成` : ''}`;
 
   return <section className={`${styles.processGroup} ${active ? styles.activeGroup : styles.completedGroup}`} aria-label="本次执行过程">

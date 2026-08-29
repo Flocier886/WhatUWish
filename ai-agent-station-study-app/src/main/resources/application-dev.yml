@@ -173,6 +173,24 @@ reactor:
             "required": ["topic"]
           }
         },
+        "report_tool": {
+          "name": "report_tool",
+          "type": "rich_report",
+          "description": "基于当前 Run 中已经生成且可访问的文本 Artifact 生成正式交付报告。必须显式提供 inputArtifactIds，不要把文件全文直接放进参数；支持 markdown、html 和 ppt 三种输出，其中 ppt 生成可预览的 HTML Slides，而不是 .pptx。报告生成后会返回正式 Artifact ID、摘要与材料限制，可据此继续回答或提示用户预览下载。",
+          "enabled": true,
+          "pythonService": "http://localhost:18081",
+          "pythonEndpoint": "/api/v1/rich-tools/report/stream",
+          "params": {
+            "type": "object",
+            "properties": {
+              "task": {"type": "string", "minLength": 1, "maxLength": 1200, "description": "报告需要完成的目标、结构、面向对象或重点；不要把输入文件全文写入此处。"},
+              "inputArtifactIds": {"type": "array", "minItems": 1, "maxItems": 12, "items": {"type": "string"}, "description": "当前 Run 已生成、可访问的 Markdown、TXT、HTML 或 CSV Artifact ID；必须显式指定。"},
+              "outputFileName": {"type": "string", "maxLength": 160, "description": "输出文件名；服务会依据输出类型规范化扩展名，省略时默认 report。"},
+              "outputType": {"type": "string", "enum": ["markdown", "html", "ppt"], "description": "markdown、网页 HTML 或 HTML Slides；ppt 不是 .pptx 文件。"}
+            },
+            "required": ["task", "inputArtifactIds", "outputType"]
+          }
+        },
         "directory_list": {
           "name": "directory_list",
           "type": "python",
@@ -365,6 +383,7 @@ reactor:
           "web_search",
           "web_fetch",
           "deep_search_tool",
+          "report_tool",
           "directory_list",
           "file_search",
           "file_read",

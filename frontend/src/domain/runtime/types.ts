@@ -8,6 +8,7 @@ export type RuntimeEventType =
   | 'LLM_RESPONSE'
   | 'TOOL_STARTED'
   | 'TOOL_PROGRESS'
+  | 'REPORT_CONTENT_DELTA'
   | 'TOOL_RESULT'
   | 'ARTIFACT_CREATED'
   | 'RUN_COMPLETED'
@@ -135,6 +136,14 @@ export interface ToolProgressPayload {
   presentationSchemaVersion: string;
   presentationData: Record<string, unknown>;
 }
+export interface ReportContentDeltaPayload {
+  schemaVersion: 'report.content_delta.v1';
+  toolInvocationId: string;
+  toolName: string;
+  outputType: 'markdown' | 'html' | 'ppt';
+  chunkIndex: number;
+  content: string;
+}
 export type ArtifactCreatedPayload = Omit<ArtifactReference, 'runId'>;
 export interface RunCompletedPayload { status: 'COMPLETED'; summary: string; artifactIds?: string[]; artifactSelection?: 'explicit' | 'fallback' }
 export interface RunFailedPayload { status: 'FAILED'; errorCode?: string; errorMessage: string }
@@ -145,6 +154,7 @@ export type RuntimePayload =
   | LlmResponsePayload
   | ToolStartedPayload
   | ToolProgressPayload
+  | ReportContentDeltaPayload
   | ToolResultPayload
   | ArtifactCreatedPayload
   | RunCompletedPayload
@@ -186,6 +196,17 @@ export interface RuntimeIssue {
   message: string;
 }
 
+/** 仅属于当前 Live Run 的临时 Report 草稿，不可由历史回放恢复。 */
+export interface ReportLiveDraft {
+  runId: string;
+  toolInvocationId: string;
+  toolName: string;
+  outputType: 'markdown' | 'html' | 'ppt';
+  lastChunkIndex: number;
+  content: string;
+  truncated?: boolean;
+}
+
 export interface RuntimeConsoleState {
   agents: AgentSummary[];
   agentsLoadState: 'IDLE' | 'LOADING' | 'READY' | 'ERROR';
@@ -195,6 +216,7 @@ export interface RuntimeConsoleState {
   runIdsBySession: Record<string, string[]>;
   eventsByRunId: Record<string, RuntimeEvent[]>;
   artifactsById: Record<string, ArtifactReference>;
+  reportDraftsByToolInvocationId: Record<string, ReportLiveDraft>;
   streamState: 'IDLE' | 'CONNECTING' | 'STREAMING' | 'ERROR';
   issues: RuntimeIssue[];
 }

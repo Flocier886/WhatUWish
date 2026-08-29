@@ -25,9 +25,23 @@ app.include_router(router)
 
 @app.exception_handler(RequestValidationError)
 async def handle_request_validation_error(request, exc: RequestValidationError):
-    """将 DeepSearch 的入口校验失败收敛为可诊断但不回显原始请求的协议。"""
-    if request.url.path != "/api/v1/rich-tools/deep-search/stream":
+    """将 Rich Tool 的入口校验失败收敛为不回显原始请求的协议。"""
+    error_profiles = {
+        "/api/v1/rich-tools/deep-search/stream": (
+            "deep_search_request_invalid",
+            "DeepSearch 请求不符合输入契约。",
+            "DeepSearch",
+        ),
+        "/api/v1/rich-tools/report/stream": (
+            "report_request_invalid",
+            "Report 请求不符合输入契约。",
+            "Report",
+        ),
+    }
+    profile = error_profiles.get(request.url.path)
+    if profile is None:
         return await request_validation_exception_handler(request, exc)
+    error_code, message, tool_name = profile
     violations = []
     for error in exc.errors()[:8]:
         violation = {
@@ -39,15 +53,16 @@ async def handle_request_validation_error(request, exc: RequestValidationError):
             violation["limit"] = limit
         violations.append(violation)
     logging.getLogger(__name__).warning(
-        "DeepSearch request validation failed: violationCount=%s fields=%s",
+        "%s request validation failed: violationCount=%s fields=%s",
+        tool_name,
         len(violations),
         [item["field"] for item in violations],
     )
     return JSONResponse(
         status_code=422,
         content={
-            "errorCode": "deep_search_request_invalid",
-            "message": "DeepSearch 请求不符合输入契约。",
+            "errorCode": error_code,
+            "message": message,
             "violations": violations,
         },
     )

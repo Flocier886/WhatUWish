@@ -117,28 +117,34 @@ class ArtifactStorageSettings:
 class ArtifactStorageBackend(ABC):
     """Artifact 物理存储 SPI；工具和 DeepSearch 不依赖具体实现。"""
 
+    # 当前 Backend 可处理的存储类型，随 Artifact descriptor 交给 Java Ledger。
     storage_type: str
 
     @abstractmethod
     def persist_bytes(self, content: bytes, file_name: str, scope: ArtifactStorageScope,
                       artifact_id: str) -> StoredArtifact:
+        """将内存中的字节保存为稳定 Artifact，并返回其存储定位信息。"""
         raise NotImplementedError
 
     @abstractmethod
     def persist_file(self, source: Path, file_name: str, scope: ArtifactStorageScope,
                      artifact_id: str) -> StoredArtifact:
+        """将已有本地文件复制或上传为稳定 Artifact。"""
         raise NotImplementedError
 
     @abstractmethod
     def inspect(self, storage_key: str) -> ArtifactStoredContent:
+        """检查指定 Artifact 是否可用，并返回大小等物理内容信息。"""
         raise NotImplementedError
 
     @abstractmethod
     def read_range(self, storage_key: str, offset: int, limit: int) -> bytes:
+        """按偏移量分段读取 Artifact，避免一次加载完整内容。"""
         raise NotImplementedError
 
     @abstractmethod
     def resolve_key(self, artifact_id: str) -> str | None:
+        """根据稳定 artifactId 解析对应的 storageKey；不存在时返回 None。"""
         raise NotImplementedError
 
 

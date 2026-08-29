@@ -63,4 +63,13 @@ describe('RuntimeEventApiDataSource', () => {
 
     expect(conversation.replays[0].events[0]).toMatchObject({ eventType: 'TOOL_STARTED', payload: { toolInvocationId: 'tool-1', status: 'RUNNING' } });
   });
+
+  it('校验 Live Report delta，但拒绝将不完整 delta 当作 Runtime Event', async () => {
+    const delta = { schemaVersion: 'v1', eventId: 'live-delta-1', sequence: 1, eventType: 'REPORT_CONTENT_DELTA', occurredAt: '2026-08-28T12:00:00.000Z', sessionId: 'session-a', runId: 'run-a', requestId: 'request-a', agentId: 'react-runtime', payload: { schemaVersion: 'report.content_delta.v1', toolInvocationId: 'tool-1', toolName: 'report_tool', outputType: 'html', chunkIndex: 1, content: '<h1>草稿</h1>' } };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: '0000', data: { session: { sessionId: 'session-a', title: 'Live', updatedAt: '2026-08-28T12:00:00.000Z', runCount: 1 }, replays: [{ runId: 'run-a', sessionId: 'session-a', requestId: 'request-a', agentId: 'react-runtime', task: '测试任务', status: 'RUNNING', historical: true, events: [delta] }] } }), { status: 200 })));
+
+    const conversation = await new RuntimeEventApiDataSource().getConversation('session-a');
+
+    expect(conversation.replays[0].events[0].eventType).toBe('REPORT_CONTENT_DELTA');
+  });
 });

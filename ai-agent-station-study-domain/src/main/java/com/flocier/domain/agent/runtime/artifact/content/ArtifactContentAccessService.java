@@ -33,8 +33,13 @@ public class ArtifactContentAccessService {
         ResolvedArtifact resolved = resolve(runId, artifactId, subject);
         try {
             ArtifactStoredContent storedContent = artifactContentStore.inspect(resolved.getLocator());
-            ArtifactPreviewDescriptor preview = ArtifactPreviewPolicy.describe(ArtifactAccessState.AVAILABLE,
-                    resolved.getArtifact().getMimeType(), resolved.getArtifact().getFileName(), storedContent.getSize());
+            ArtifactPreviewDescriptor preview = ArtifactPreviewPolicy.describe(
+                    ArtifactAccessState.AVAILABLE,
+                    resolved.getArtifact().getMimeType(),
+                    resolved.getArtifact().getFileName(),
+                    storedContent.getSize(),
+                    ArtifactDeliveryFileMapper.declaredPreview(resolved.getArtifact().getMetadataJson())
+            );
             if (preview == null) {
                 throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
             }

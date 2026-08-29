@@ -8,6 +8,8 @@
 - `docs/artifact-content-access-release-handoff.md`
 - `docs/artifact-renderer-experience-release-handoff.md`
 - `docs/artifact-object-storage-runtime-release-handoff.md`
+- `docs/rich-tool-fast-follow-intent.md`（后续 Report / 生图工具的非承诺性意向记录）
+- `docs/project-packaging-review-context.md`（源码梳理、项目包装与面试准备的长期上下文）
 
 ## 通用约定
 

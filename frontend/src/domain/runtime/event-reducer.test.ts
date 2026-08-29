@@ -102,4 +102,33 @@ describe('runtimeReducer', () => {
     expect(state.runsById[run.runId].dataIncomplete).toBe(true);
     expect(state.issues.at(-1)?.message).toContain('工具开始事件');
   });
+
+  it('仅在 Live 中按工具调用归并 Report 草稿，并在终态或回放时清除', () => {
+    let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
+    const chunk = (sequence: number, chunkIndex: number, content: string) => makeEvent(sequence, 'REPORT_CONTENT_DELTA', {
+      schemaVersion: 'report.content_delta.v1', toolInvocationId: 'report-1', toolName: 'report_tool', outputType: 'html', chunkIndex, content,
+    });
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: chunk(1, 1, '<h1>') });
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: chunk(2, 1, '重复') });
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: chunk(3, 2, '报告</h1>') });
+
+    expect(state.reportDraftsByToolInvocationId['report-1']).toMatchObject({ outputType: 'html', lastChunkIndex: 2, content: '<h1>报告</h1>' });
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: makeEvent(4, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '完成' }) });
+    expect(state.reportDraftsByToolInvocationId).toEqual({});
+
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: chunk(5, 3, '终态后不可见') });
+    state = runtimeReducer(state, { type: 'REPLAY_LOADED', run: { ...run, status: 'COMPLETED' }, events: [] });
+    expect(state.reportDraftsByToolInvocationId).toEqual({});
+  });
+
+  it('断线时丢弃未持久化的 Report 草稿', () => {
+    let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: makeEvent(1, 'REPORT_CONTENT_DELTA', {
+      schemaVersion: 'report.content_delta.v1', toolInvocationId: 'report-1', toolName: 'report_tool', outputType: 'markdown', chunkIndex: 1, content: '草稿',
+    }) });
+
+    state = runtimeReducer(state, { type: 'STREAM_STATE_CHANGED', state: 'ERROR', message: '连接中断' });
+
+    expect(state.reportDraftsByToolInvocationId).toEqual({});
+  });
 });

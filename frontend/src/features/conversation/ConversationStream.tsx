@@ -7,6 +7,7 @@ import { ArtifactReferenceList } from '@/features/artifacts/ArtifactReferenceLis
 import { usePresentationQueue } from './usePresentationQueue';
 import { deriveRunPresentation } from './run-presentation';
 import { RuntimeOperationList } from './RuntimeOperationList';
+import { ReportLiveDraftView } from './ReportLiveDraft';
 import type { RuntimeWorkspaceTarget } from '@/features/runtime-workspace/runtime-workspace-target';
 
 const welcomeSuggestions = [
@@ -51,6 +52,9 @@ function RunConversation({ run, state, operations, workspaceTarget, onWorkspaceS
   const visibleText = view.finalEventId ? presentation.textByEventId[view.finalEventId] ?? '' : view.finalText;
   const isActive = !run.isHistorical && (run.status === 'CONNECTING' || run.status === 'RUNNING');
   const isRevealing = view.finalEventId ? presentation.pendingEventIds.includes(view.finalEventId) : false;
+  const reportDrafts = useMemo(() => Object.values(state.reportDraftsByToolInvocationId)
+    .filter((draft) => draft.runId === run.runId)
+    .sort((left, right) => left.toolInvocationId.localeCompare(right.toolInvocationId)), [run.runId, state.reportDraftsByToolInvocationId]);
 
   return <article className="conversation-run">
     <div className="conversation-message conversation-user"><span className="conversation-avatar user-avatar">你</span><div className="message-bubble"><p>{run.task}</p></div></div>
@@ -59,6 +63,7 @@ function RunConversation({ run, state, operations, workspaceTarget, onWorkspaceS
         <span className="live-status-icon"><LoaderCircle size={14} /></span><span>{view.statusLabel}</span><span className="live-status-dots" aria-hidden="true"><i /><i /><i /></span>
       </div>}
       <RuntimeOperationList runId={run.runId} operations={operations} active={isActive} selected={workspaceTarget} onSelect={onWorkspaceSelect} />
+      <ReportLiveDraftView drafts={reportDrafts} />
       <ArtifactReferenceList artifacts={artifacts} compact onSelectArtifact={(artifact) => onWorkspaceSelect({ kind: 'artifact', runId: run.runId, artifactId: artifact.artifactId })} />
       <ProcessTrace events={events} hiddenCount={view.processCount} />
       {(visibleText || isActive) && <div className={`agent-answer ${isRevealing ? 'agent-answer-streaming' : ''} ${!visibleText ? 'agent-answer-pending' : ''}`} data-testid="final-answer" aria-live="polite">

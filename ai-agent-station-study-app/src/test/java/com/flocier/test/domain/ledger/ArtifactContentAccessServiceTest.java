@@ -126,6 +126,32 @@ public class ArtifactContentAccessServiceTest {
     }
 
     @Test
+    public void shouldPreviewHtmlAndSlidesThroughTheSameAuthorizedContentBoundary() throws Exception {
+        InMemoryArtifactLedgerRepository repository = new InMemoryArtifactLedgerRepository();
+        write("session-a/run-a/report.html", "<h1>Report</h1>");
+        ArtifactLedgerEntity html = artifact("run-a", "html", "session-a/run-a/report.html");
+        html.setFileName("report.html");
+        html.setMimeType("text/html");
+        html.setMetadataJson("{\"preview\":{\"kind\":\"html\",\"schemaVersion\":\"v1\"}}");
+        repository.save(html);
+        write("session-a/run-a/slides.html", "<section>Slide 1</section>");
+        ArtifactLedgerEntity slides = artifact("run-a", "slides", "session-a/run-a/slides.html");
+        slides.setFileName("slides.html");
+        slides.setMimeType("text/html+slides");
+        slides.setMetadataJson("{\"preview\":{\"kind\":\"html-slides\",\"schemaVersion\":\"v1\"}}");
+        repository.save(slides);
+        ArtifactContentAccessService service = service(repository);
+
+        ArtifactDeliveryFile htmlMetadata = service.metadata("run-a", "html", trusted());
+        ArtifactDeliveryFile slidesMetadata = service.metadata("run-a", "slides", trusted());
+
+        assertEquals("html", htmlMetadata.getPreview().getKind());
+        assertEquals("html-slides", slidesMetadata.getPreview().getKind());
+        assertEquals("<h1>Report</h1>", service.preview("run-a", "html", trusted()));
+        assertEquals("<section>Slide 1</section>", service.preview("run-a", "slides", trusted()));
+    }
+
+    @Test
     public void shouldReturnUnavailableCapabilitiesForMissingPhysicalContent() {
         InMemoryArtifactLedgerRepository repository = new InMemoryArtifactLedgerRepository();
         repository.save(artifact("run-a", "missing-file", "session-a/run-a/missing.md"));

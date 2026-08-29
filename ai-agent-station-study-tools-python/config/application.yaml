@@ -39,3 +39,19 @@ research-runtime:
     max-output-tokens: 3200
     primary-input-chars: 36000
     retry-input-chars: 16000
+
+# Report 通过独立模型运行时生成正式 Artifact。模型、api-base、api-key 仅可在
+# application.local.yaml 或 REPORT_LLM_* 环境变量中配置，绝不从 Java 请求读取。
+report-runtime:
+  provider: openai-compatible
+  timeout-seconds: 120
+  max-retries: 1
+  temperature: 0
+  # Report 的三套 master-style Prompt 都要求完整交付，Slides 尤其需要足够预算覆盖多页 HTML。
+  max-output-tokens: 8192
+  max-input-chars: 48000
+  max-file-chars: 16000
+  max-artifact-bytes: 2097152
+  delta-batch-chars: 480
+  delta-interval-ms: 350
+  max-delta-chars: 120000

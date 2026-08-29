@@ -7,6 +7,8 @@ public enum RuntimeEventType {
     LLM_RESPONSE,
     TOOL_STARTED,
     TOOL_PROGRESS,
+    /** 仅当前 Live Run 可见的 Report 正文增量；不属于可回放账本事实。 */
+    REPORT_CONTENT_DELTA,
     TOOL_RESULT,
     ARTIFACT_CREATED,
     RUN_COMPLETED,

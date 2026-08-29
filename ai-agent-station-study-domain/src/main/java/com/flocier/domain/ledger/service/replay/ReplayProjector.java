@@ -6,6 +6,9 @@ import com.flocier.domain.agent.runtime.artifact.ArtifactReplayResolver;
 import com.flocier.domain.agent.runtime.artifact.ArtifactReplayResult;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessState;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewPolicy;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewDescriptor;
+import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONObject;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.ledger.model.entity.LlmInvocationLedgerEntity;
 import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
@@ -68,6 +71,12 @@ public class ReplayProjector {
     private ArtifactReplayEntry projectArtifact(ArtifactLedgerEntity artifact, ExecutionToolInvocation tool, int sequence) {
         String toolInvocationId = tool == null ? artifact.getToolInvocationId() : tool.getToolInvocation().getToolInvocationId();
         boolean available = !Integer.valueOf(1).equals(artifact.getDeleted());
+        ArtifactPreviewDescriptor preview = declaredPreview(artifact);
+        boolean previewSupported = ArtifactPreviewPolicy.describe(
+                available ? ArtifactAccessState.AVAILABLE : ArtifactAccessState.NOT_FOUND,
+                artifact.getMimeType(), artifact.getFileName(),
+                artifact.getFileSize() == null ? artifact.getSize() : artifact.getFileSize(), preview
+        ) != null;
         return new ArtifactReplayEntry(new ReplayEntryMetadata("artifact:" + artifact.getArtifactId(), sequence,
                 artifact.getCreatedAt(), artifact.getRunId(), false),
                 tool == null ? null : tool.getParentLlmInvocationId(), toolInvocationId, artifact.getArtifactId(),
@@ -75,10 +84,7 @@ public class ReplayProjector {
                 artifact.getMimeType(), artifact.getFileSize() == null ? artifact.getSize() : artifact.getFileSize(),
                 artifact.getContentSummary(), artifact.getVisibility(), toolInvocationId, artifact.getSourceName(),
                 available ? ArtifactAccessState.AVAILABLE.name() : ArtifactAccessState.NOT_FOUND.name(),
-                ArtifactPreviewPolicy.describe(available ? ArtifactAccessState.AVAILABLE : ArtifactAccessState.NOT_FOUND,
-                        artifact.getMimeType(), artifact.getFileName(),
-                        artifact.getFileSize() == null ? artifact.getSize() : artifact.getFileSize()) != null,
-                available);
+                previewSupported, available, preview);
     }
 
     private void appendTerminalEntries(List<ReplayTimelineEntry> entries, RunLedgerEntity run,
@@ -113,6 +119,22 @@ public class ReplayProjector {
                 && !"llm_response".equalsIgnoreCase(artifact.getArtifactType())
                 && !"tool_result".equalsIgnoreCase(artifact.getArtifactType())
                 && !"inline_summary".equalsIgnoreCase(artifact.getStorageType());
+    }
+
+    private ArtifactPreviewDescriptor declaredPreview(ArtifactLedgerEntity artifact) {
+        try {
+            JSONObject metadata = JSON.parseObject(artifact.getMetadataJson());
+            if (metadata == null || !(metadata.get("preview") instanceof java.util.Map<?, ?> preview)) {
+                return null;
+            }
+            Object kind = preview.get("kind");
+            Object schemaVersion = preview.get("schemaVersion");
+            return kind instanceof String && schemaVersion instanceof String
+                    ? new ArtifactPreviewDescriptor((String) kind, (String) schemaVersion)
+                    : null;
+        } catch (RuntimeException ignored) {
+            return null;
+        }
     }
 
     private String firstNonBlank(String... values) {
