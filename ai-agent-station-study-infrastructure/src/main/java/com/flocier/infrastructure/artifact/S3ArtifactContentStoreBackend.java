@@ -1,17 +1,20 @@
 package com.flocier.infrastructure.artifact;
 
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentWriteRequest;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentStoreException;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactStorageType;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactStoredContent;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import software.amazon.awssdk.core.ResponseInputStream;
+import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
+import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -20,7 +23,7 @@ import java.util.Set;
 /** Java 文件服务使用的 S3-compatible 只读 Backend。 */
 @Component
 @ConditionalOnProperty(prefix = "artifact.content.s3", name = "enabled", havingValue = "true")
-public class S3ArtifactContentStoreBackend implements ArtifactContentStoreBackend {
+public class S3ArtifactContentStoreBackend implements ArtifactContentStoreBackend, ArtifactContentWriterBackend {
     private final S3Client client;
     private final ArtifactS3Properties properties;
 
@@ -77,6 +80,24 @@ public class S3ArtifactContentStoreBackend implements ArtifactContentStoreBacken
         } catch (ArtifactContentStoreException exception) {
             throw exception;
         } catch (IOException | RuntimeException exception) {
+            throw unavailable();
+        }
+    }
+
+    @Override
+    public ArtifactStoredContent write(ArtifactContentWriteRequest request) {
+        if (request == null || request.getContent() == null) throw unavailable();
+        String key = storageKey(new ArtifactContentLocator(request.getStorageType(), request.getStorageKey(), null));
+        try {
+            client.putObject(PutObjectRequest.builder()
+                            .bucket(properties.getBucket())
+                            .key(key)
+                            .contentType(request.getMimeType())
+                            .ifNoneMatch("*")
+                            .build(),
+                    RequestBody.fromBytes(request.getContent()));
+            return new ArtifactStoredContent(request.getContent().length);
+        } catch (RuntimeException exception) {
             throw unavailable();
         }
     }

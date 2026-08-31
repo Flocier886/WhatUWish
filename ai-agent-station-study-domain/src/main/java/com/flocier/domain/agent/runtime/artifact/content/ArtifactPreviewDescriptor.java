@@ -8,6 +8,7 @@ public class ArtifactPreviewDescriptor {
     public static final String MARKDOWN_KIND = "markdown";
     public static final String HTML_KIND = "html";
     public static final String HTML_SLIDES_KIND = "html-slides";
+    public static final String IMAGE_KIND = "image";
     public static final String V1 = "v1";
 
     String kind;
@@ -23,5 +24,9 @@ public class ArtifactPreviewDescriptor {
 
     public static ArtifactPreviewDescriptor htmlSlidesV1() {
         return new ArtifactPreviewDescriptor(HTML_SLIDES_KIND, V1);
+    }
+
+    public static ArtifactPreviewDescriptor imageV1() {
+        return new ArtifactPreviewDescriptor(IMAGE_KIND, V1);
     }
 }

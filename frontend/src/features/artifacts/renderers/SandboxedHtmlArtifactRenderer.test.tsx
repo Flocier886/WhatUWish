@@ -6,7 +6,7 @@ import { SandboxedHtmlArtifactRenderer } from './SandboxedHtmlArtifactRenderer';
 describe('SandboxedHtmlArtifactRenderer', () => {
   it('在无同源权限、受控静态资源白名单的 iframe 中隔离预览 HTML', () => {
     render(<SandboxedHtmlArtifactRenderer
-      content={'<html><head></head><body><script>window.top.location = "https://bad.example"</script><h1>报告</h1></body></html>'}
+      preview={{ kind: 'text', content: '<html><head></head><body><script>window.top.location = "https://bad.example"</script><h1>报告</h1></body></html>' }}
       scrollRootRef={createRef<HTMLDivElement>()}
     />);
 
@@ -23,7 +23,7 @@ describe('SandboxedHtmlArtifactRenderer', () => {
 
   it('为缺少 head 的完整 HTML 文档在原 html 根节点下补齐 CSP', () => {
     render(<SandboxedHtmlArtifactRenderer
-      content={'<html><body><h1>无 Head 的报告</h1></body></html>'}
+      preview={{ kind: 'text', content: '<html><body><h1>无 Head 的报告</h1></body></html>' }}
       scrollRootRef={createRef<HTMLDivElement>()}
     />);
 
@@ -35,7 +35,7 @@ describe('SandboxedHtmlArtifactRenderer', () => {
 
   it('丢弃模型误置于 HTML 文档前的文本，避免 CSP meta 落入 body', () => {
     render(<SandboxedHtmlArtifactRenderer
-      content={'模型说明\n<!doctype html><html><head><title>报告</title></head><body>正文</body></html>'}
+      preview={{ kind: 'text', content: '模型说明\n<!doctype html><html><head><title>报告</title></head><body>正文</body></html>' }}
       scrollRootRef={createRef<HTMLDivElement>()}
     />);
 

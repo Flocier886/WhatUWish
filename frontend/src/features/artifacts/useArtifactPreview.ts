@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ArtifactReference } from '@/domain/runtime/types';
-import { ArtifactContentError, type ArtifactContentDataSource, type ArtifactContentErrorCode } from './gateway/ArtifactContentDataSource';
+import { ArtifactContentError, type ArtifactContentDataSource, type ArtifactContentErrorCode, type ArtifactPreviewContent } from './gateway/ArtifactContentDataSource';
 
 export type ArtifactPreviewStatus = 'IDLE' | 'LOADING' | 'READY' | ArtifactContentErrorCode;
 
+export type ArtifactPreviewValue =
+  | { kind: 'text'; content: string }
+  | { kind: 'binary'; objectUrl: string };
+
 export interface ArtifactPreviewState {
   status: ArtifactPreviewStatus;
-  content?: string;
+  value?: ArtifactPreviewValue;
   retry: () => void;
 }
 
@@ -21,9 +25,17 @@ export function useArtifactPreview({ artifact, open, rendererSupported, dataSour
   const [state, setState] = useState<Omit<ArtifactPreviewState, 'retry'>>({ status: 'IDLE' });
   const [attempt, setAttempt] = useState(0);
   const requestIdentity = useRef(0);
+  const objectUrlRef = useRef<string | undefined>(undefined);
+
+  const releaseObjectUrl = useCallback(() => {
+    if (!objectUrlRef.current) return;
+    URL.revokeObjectURL(objectUrlRef.current);
+    objectUrlRef.current = undefined;
+  }, []);
 
   useEffect(() => {
     const currentRequest = ++requestIdentity.current;
+    releaseObjectUrl();
     if (!open) {
       setState({ status: 'IDLE' });
       return;
@@ -35,8 +47,19 @@ export function useArtifactPreview({ artifact, open, rendererSupported, dataSour
 
     const controller = new AbortController();
     setState({ status: 'LOADING' });
-    void dataSource.loadPreview(artifact.runId, artifact.artifactId, controller.signal).then((content) => {
-      if (!controller.signal.aborted && requestIdentity.current === currentRequest) setState({ status: 'READY', content });
+    void dataSource.loadPreview(artifact.runId, artifact.artifactId, controller.signal).then((content: ArtifactPreviewContent) => {
+      if (controller.signal.aborted || requestIdentity.current !== currentRequest) return;
+      if (content.kind === 'text') {
+        setState({ status: 'READY', value: content });
+        return;
+      }
+      const objectUrl = URL.createObjectURL(content.blob);
+      if (controller.signal.aborted || requestIdentity.current !== currentRequest) {
+        URL.revokeObjectURL(objectUrl);
+        return;
+      }
+      objectUrlRef.current = objectUrl;
+      setState({ status: 'READY', value: { kind: 'binary', objectUrl } });
     }).catch((error: unknown) => {
       if (controller.signal.aborted || requestIdentity.current !== currentRequest) return;
       const status = error instanceof ArtifactContentError ? error.code : 'NETWORK_ERROR';
@@ -46,8 +69,9 @@ export function useArtifactPreview({ artifact, open, rendererSupported, dataSour
     return () => {
       controller.abort();
       requestIdentity.current += 1;
+      releaseObjectUrl();
     };
-  }, [artifact?.artifactId, artifact?.runId, attempt, dataSource, open, rendererSupported]);
+  }, [artifact?.artifactId, artifact?.runId, attempt, dataSource, open, releaseObjectUrl, rendererSupported]);
 
   const retry = useCallback(() => setAttempt((current) => current + 1), []);
   return { ...state, retry };

@@ -11,10 +11,10 @@ describe('HttpArtifactContentDataSource', () => {
     const source = new HttpArtifactContentDataSource();
     const signal = new AbortController().signal;
 
-    await expect(source.loadPreview('run / 1', 'artifact?#1', signal)).resolves.toBe('# report');
+    await expect(source.loadPreview('run / 1', 'artifact?#1', signal)).resolves.toEqual({ kind: 'text', content: '# report' });
     expect(fetchMock).toHaveBeenCalledWith(
       'http://127.0.0.1:8091/api/v1/artifacts/runs/run%20%2F%201/artifact%3F%231/preview',
-      { headers: { Accept: 'text/markdown, text/plain;q=0.9' }, signal },
+      { headers: { Accept: 'text/markdown, text/plain;q=0.9, image/png, image/jpeg, image/webp, image/gif, image/bmp' }, signal },
     );
     expect(source.buildDownloadHref('run / 1', 'artifact?#1')).toBe(
       'http://127.0.0.1:8091/api/v1/artifacts/runs/run%20%2F%201/artifact%3F%231/download',
@@ -55,5 +55,20 @@ describe('HttpArtifactContentDataSource', () => {
     controller.abort();
 
     await expect(new HttpArtifactContentDataSource().loadPreview('run-1', 'artifact-1', controller.signal)).rejects.toBe(abortError);
+  });
+
+  it('仅依据受控图片 MIME 将 preview 读取为 Blob，不持久化上游 URL', async () => {
+    const blob = new Blob(['png'], { type: 'image/png' });
+    const fetchMock = vi.fn().mockResolvedValue(new Response(blob, {
+      status: 200,
+      headers: { 'content-type': 'image/png' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await new HttpArtifactContentDataSource().loadPreview('run-1', 'image-1', new AbortController().signal);
+
+    expect(result.kind).toBe('binary');
+    if (result.kind === 'binary') expect(result.blob.type).toBe('image/png');
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/preview'), expect.objectContaining({ signal: expect.any(AbortSignal) }));
   });
 });

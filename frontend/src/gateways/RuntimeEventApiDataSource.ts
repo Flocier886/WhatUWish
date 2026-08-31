@@ -1,4 +1,4 @@
-import type { AgentSummary, ConversationSnapshot, ReportContentDeltaPayload, RunReplay, RunSummary, RuntimeEvent, SessionSummary, StartRunCommand, ToolProgressPayload } from '@/domain/runtime/types';
+import type { AgentSummary, ConversationSnapshot, ImageGenerationWorkbenchCommand, ReportContentDeltaPayload, RunReplay, RunSummary, RuntimeEvent, SessionSummary, StartRunCommand, ToolProgressPayload } from '@/domain/runtime/types';
 import type { RuntimeDataSource } from './RuntimeDataSource';
 import { apiUrl } from './api-base';
 
@@ -169,6 +169,39 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
       runCount: session.runCount + 1,
       messageCount: (session.messageCount ?? 0) + 1,
       updatedAt: new Date().toISOString(),
+    });
+    return run;
+  }
+
+  async startImageGenerationRun(command: ImageGenerationWorkbenchCommand): Promise<RunSummary> {
+    const form = new FormData();
+    form.set('sessionId', command.sessionId);
+    form.set('prompt', command.prompt.trim());
+    form.set('mode', command.mode);
+    if (command.size?.trim()) form.set('size', command.size.trim());
+    if (command.count) form.set('n', String(command.count));
+    if (command.outputFileName?.trim()) form.set('outputFileName', command.outputFileName.trim());
+    command.references.forEach((file) => form.append('references', file, file.name));
+    command.masks.forEach((file) => form.append('masks', file, file.name));
+    const response = await fetch(apiUrl('/api/v1/image-generation-workbench/run'), {
+      method: 'POST', headers: { Accept: 'text/event-stream' }, body: form,
+    });
+    if (!response.ok || !response.body) throw new Error(`无法建立图片生成连接（HTTP ${response.status}）。`);
+    const runId = response.headers.get('X-Run-Id');
+    const requestId = response.headers.get('X-Request-Id');
+    if (!runId || !requestId) {
+      await response.body.cancel();
+      throw new Error('图片生成连接缺少 Run 关联信息。');
+    }
+    const run: RunSummary = {
+      runId, requestId, sessionId: command.sessionId, agentId: 'image_generation_workbench', task: command.prompt.trim(),
+      status: 'CONNECTING', startedAt: new Date().toISOString(),
+    };
+    this.streams.set(runId, { response, run });
+    this.runs.set(runId, run);
+    const session = this.ensureSession(command.sessionId, command.prompt);
+    this.sessions.set(command.sessionId, {
+      ...session, runCount: session.runCount + 1, messageCount: (session.messageCount ?? 0) + 1, updatedAt: new Date().toISOString(),
     });
     return run;
   }

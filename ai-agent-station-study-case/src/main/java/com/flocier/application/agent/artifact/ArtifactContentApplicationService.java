@@ -16,7 +16,7 @@ public class ArtifactContentApplicationService {
         return artifactContentAccessService.metadata(runId, artifactId, ArtifactAccessSubject.localTrustedSubject());
     }
 
-    public String preview(String runId, String artifactId) {
+    public ArtifactContentAccessService.ArtifactPreview preview(String runId, String artifactId) {
         return artifactContentAccessService.preview(runId, artifactId, ArtifactAccessSubject.localTrustedSubject());
     }
 

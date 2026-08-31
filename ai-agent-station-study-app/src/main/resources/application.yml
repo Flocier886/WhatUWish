@@ -9,6 +9,9 @@ spring:
 artifact:
   content:
     local-root: ${AI_AGENT_ARTIFACT_STORAGE_DIR:}
+    # 工作台上传与 Python Artifact Storage 必须选择同一正式后端；密钥仍仅由各后端配置持有。
+    write-storage-type: ${AI_AGENT_ARTIFACT_STORAGE_TYPE:local_artifact_storage}
+    write-prefix: ${AI_AGENT_ARTIFACT_WRITE_PREFIX:${AI_AGENT_ARTIFACT_S3_PREFIX:}}
     s3:
       enabled: ${AI_AGENT_ARTIFACT_S3_ENABLED:false}
       endpoint: ${AI_AGENT_ARTIFACT_S3_ENDPOINT:}

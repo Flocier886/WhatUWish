@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import styles from './MarkdownArtifactRenderer.module.css';
+import type { ArtifactPreviewValue } from '../useArtifactPreview';
 
 export interface ArtifactRendererProps {
-  content: string;
+  preview: ArtifactPreviewValue;
   scrollRootRef: RefObject<HTMLDivElement | null>;
 }
 
@@ -25,7 +26,8 @@ function scrollHeading(root: HTMLDivElement, heading: HTMLHeadingElement): void 
   else root.scrollTop = top;
 }
 
-export function MarkdownArtifactRenderer({ content, scrollRootRef }: ArtifactRendererProps) {
+export function MarkdownArtifactRenderer({ preview, scrollRootRef }: ArtifactRendererProps) {
+  const content = preview.kind === 'text' ? preview.content : '';
   const documentRef = useRef<HTMLDivElement>(null);
   const [headings, setHeadings] = useState<HeadingEntry[]>([]);
   const [activeId, setActiveId] = useState<string>();

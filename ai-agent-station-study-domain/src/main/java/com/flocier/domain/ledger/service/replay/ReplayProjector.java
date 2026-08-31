@@ -5,10 +5,10 @@ import com.alibaba.fastjson.JSONObject;
 import com.flocier.domain.agent.runtime.artifact.ArtifactReplayResolver;
 import com.flocier.domain.agent.runtime.artifact.ArtifactReplayResult;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessState;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentStore;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewPolicy;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewDescriptor;
-import com.alibaba.fastjson.JSON;
-import com.alibaba.fastjson.JSONObject;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.ledger.model.entity.LlmInvocationLedgerEntity;
 import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
@@ -35,6 +35,7 @@ import java.util.List;
 public class ReplayProjector {
     private final ToolReplayProjectorRegistry toolProjectorRegistry;
     private final ArtifactReplayResolver artifactReplayResolver;
+    private final ArtifactContentStore artifactContentStore;
 
     public RunReplayTimeline project(ExecutionRunView view) {
         RunLedgerEntity run = view.getRun();
@@ -70,10 +71,11 @@ public class ReplayProjector {
 
     private ArtifactReplayEntry projectArtifact(ArtifactLedgerEntity artifact, ExecutionToolInvocation tool, int sequence) {
         String toolInvocationId = tool == null ? artifact.getToolInvocationId() : tool.getToolInvocation().getToolInvocationId();
-        boolean available = !Integer.valueOf(1).equals(artifact.getDeleted());
+        ArtifactAccessState accessState = currentAccessState(artifact);
+        boolean available = accessState == ArtifactAccessState.AVAILABLE;
         ArtifactPreviewDescriptor preview = declaredPreview(artifact);
         boolean previewSupported = ArtifactPreviewPolicy.describe(
-                available ? ArtifactAccessState.AVAILABLE : ArtifactAccessState.NOT_FOUND,
+                accessState,
                 artifact.getMimeType(), artifact.getFileName(),
                 artifact.getFileSize() == null ? artifact.getSize() : artifact.getFileSize(), preview
         ) != null;
@@ -83,8 +85,29 @@ public class ReplayProjector {
                 firstNonBlank(artifact.getArtifactName(), artifact.getFileName(), "未命名产物"), artifact.getArtifactType(),
                 artifact.getMimeType(), artifact.getFileSize() == null ? artifact.getSize() : artifact.getFileSize(),
                 artifact.getContentSummary(), artifact.getVisibility(), toolInvocationId, artifact.getSourceName(),
-                available ? ArtifactAccessState.AVAILABLE.name() : ArtifactAccessState.NOT_FOUND.name(),
+                accessState.name(),
                 previewSupported, available, preview);
+    }
+
+    /**
+     * 历史事实仍保留 Artifact 身份，但展示 capability 必须以当前存储状态为准，
+     * 不能因为账本行尚未软删除就向前端承诺一个已经无法读取的文件。
+     */
+    private ArtifactAccessState currentAccessState(ArtifactLedgerEntity artifact) {
+        if (Integer.valueOf(1).equals(artifact.getDeleted())) {
+            return ArtifactAccessState.NOT_FOUND;
+        }
+        ArtifactContentLocator locator = new ArtifactContentLocator(artifact.getStorageType(),
+                artifact.getStorageKey(), artifact.getStorageRef());
+        if (locator.isEmpty()) {
+            return ArtifactAccessState.UNAVAILABLE;
+        }
+        try {
+            artifactContentStore.inspect(locator);
+            return ArtifactAccessState.AVAILABLE;
+        } catch (RuntimeException ignored) {
+            return ArtifactAccessState.UNAVAILABLE;
+        }
     }
 
     private void appendTerminalEntries(List<ReplayTimelineEntry> entries, RunLedgerEntity run,

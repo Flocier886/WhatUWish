@@ -94,6 +94,29 @@ body {
   margin-left: auto;
   display: flex;
   align-items: center;
+  gap: 8px;
+}
+
+.topbar-tool-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink-soft);
+  background: var(--surface);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 680;
+}
+
+.topbar-tool-button:hover,
+.topbar-tool-button-active {
+  border-color: rgba(63,109,246,.34);
+  color: var(--brand-blue);
+  background: rgba(237,243,255,.78);
 }
 
 .credit-pill {

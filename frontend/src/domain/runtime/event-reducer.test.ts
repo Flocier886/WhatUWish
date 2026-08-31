@@ -66,6 +66,25 @@ describe('runtimeReducer', () => {
     expect(state.eventsByRunId[run.runId][0].eventId).toBe('runtime-fact-1');
   });
 
+  it('保留 Image Runtime 阶段事实但不把图片正文、上游 URL、prompt 或 locator 写入 Artifact 状态', () => {
+    let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
+    const image = makeEvent(1, 'ARTIFACT_CREATED', {
+      artifactId: 'image-1', reference: 'artifact:image-1', name: 'generated.png', artifactType: 'image',
+      mimeType: 'image/png', visibility: 'VISIBLE', accessState: 'AVAILABLE', previewSupported: true,
+      downloadSupported: true, preview: { kind: 'image', schemaVersion: 'v1' },
+      prompt: 'secret prompt', storageKey: 'private/key', storageRef: 'private/ref', url: 'https://upstream.example/image',
+      base64: 'data:image/png;base64,secret', content: 'image bytes',
+    } as never);
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: image });
+
+    const stored = state.artifactsById['image-1'];
+    expect(stored.preview).toEqual({ kind: 'image', schemaVersion: 'v1' });
+    expect(JSON.stringify(stored)).not.toContain('secret prompt');
+    expect(JSON.stringify(stored)).not.toContain('private/key');
+    expect(JSON.stringify(stored)).not.toContain('upstream.example');
+    expect(JSON.stringify(stored)).not.toContain('base64');
+  });
+
   it('安全接收 TOOL_STARTED 并丢弃扩展字段', () => {
     let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
     const started = makeEvent(1, 'TOOL_STARTED', {

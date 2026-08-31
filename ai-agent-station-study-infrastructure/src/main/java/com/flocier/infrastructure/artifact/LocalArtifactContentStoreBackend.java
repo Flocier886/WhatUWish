@@ -1,7 +1,9 @@
 package com.flocier.infrastructure.artifact;
 
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentWriteRequest;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentStoreException;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactObjectKeyBuilder;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactStorageType;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactStoredContent;
 import org.springframework.beans.factory.annotation.Value;
@@ -10,12 +12,13 @@ import org.springframework.stereotype.Component;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.Path;
 import java.util.Set;
 
 /** Python Local Artifact storage 的受控只读 Backend。 */
 @Component
-public class LocalArtifactContentStoreBackend implements ArtifactContentStoreBackend {
+public class LocalArtifactContentStoreBackend implements ArtifactContentStoreBackend, ArtifactContentWriterBackend {
     private final Path root;
 
     public LocalArtifactContentStoreBackend(@Value("${artifact.content.local-root:}") String configuredRoot) {
@@ -69,6 +72,19 @@ public class LocalArtifactContentStoreBackend implements ArtifactContentStoreBac
         }
     }
 
+    @Override
+    public ArtifactStoredContent write(ArtifactContentWriteRequest request) {
+        if (request == null || request.getContent() == null) throw new ArtifactContentStoreException("ARTIFACT_UNAVAILABLE");
+        Path path = resolveWritePath(request.getStorageKey());
+        try {
+            Files.createDirectories(path.getParent());
+            Files.write(path, request.getContent(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            return new ArtifactStoredContent(Files.size(path));
+        } catch (IOException exception) {
+            throw new ArtifactContentStoreException("ARTIFACT_UNAVAILABLE", exception);
+        }
+    }
+
     private Path resolve(ArtifactContentLocator locator) {
         if (locator == null || locator.preferredKey() == null || locator.preferredKey().isBlank()) {
             throw new ArtifactContentStoreException("ARTIFACT_UNAVAILABLE");
@@ -77,6 +93,18 @@ public class LocalArtifactContentStoreBackend implements ArtifactContentStoreBac
         if (!candidate.startsWith(root) || !Files.isRegularFile(candidate)) {
             throw new ArtifactContentStoreException("ARTIFACT_UNAVAILABLE");
         }
+        return candidate;
+    }
+
+    private Path resolveWritePath(String storageKey) {
+        if (storageKey == null || storageKey.isBlank()) throw new ArtifactContentStoreException("ARTIFACT_UNAVAILABLE");
+        try {
+            new ArtifactObjectKeyBuilder("").validateStorageKey(storageKey);
+        } catch (IllegalArgumentException exception) {
+            throw new ArtifactContentStoreException("ARTIFACT_UNAVAILABLE", exception);
+        }
+        Path candidate = root.resolve(storageKey.replace('\\', '/')).normalize();
+        if (!candidate.startsWith(root)) throw new ArtifactContentStoreException("ARTIFACT_UNAVAILABLE");
         return candidate;
     }
 }

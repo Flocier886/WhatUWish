@@ -7,7 +7,7 @@ import { complexMarkdown } from '@/test/fixtures/complexMarkdown';
 
 function ReaderFixture({ content }: { content: string }) {
   const rootRef = useRef<HTMLDivElement>(null);
-  return <div ref={rootRef} data-testid="root"><MarkdownArtifactRenderer content={content} scrollRootRef={rootRef} /></div>;
+  return <div ref={rootRef} data-testid="root"><MarkdownArtifactRenderer preview={{ kind: 'text', content }} scrollRootRef={rootRef} /></div>;
 }
 
 describe('MarkdownArtifactRenderer', () => {
