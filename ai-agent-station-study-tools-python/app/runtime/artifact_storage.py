@@ -12,9 +12,10 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
-from typing import BinaryIO
+from typing import Any, BinaryIO, Mapping
 from uuid import uuid4
 
+from app.runtime.configuration import config_section, load_application_configuration
 from app.runtime.models import ToolContext
 
 
@@ -78,29 +79,57 @@ class ArtifactStorageSettings:
 
     @classmethod
     def from_environment(cls) -> "ArtifactStorageSettings":
-        active_type = os.getenv("AI_AGENT_ARTIFACT_STORAGE_TYPE", LOCAL_STORAGE_TYPE).strip() or LOCAL_STORAGE_TYPE
+        """保留给显式环境集成测试和旧部署入口的兼容构造方式。"""
+        values = {
+            "type": os.getenv("AI_AGENT_ARTIFACT_STORAGE_TYPE", ""),
+            "local-root": os.getenv("AI_AGENT_ARTIFACT_STORAGE_DIR", ""),
+            "s3-enabled": os.getenv("AI_AGENT_ARTIFACT_S3_ENABLED", ""),
+            "s3-endpoint": os.getenv("AI_AGENT_ARTIFACT_S3_ENDPOINT", ""),
+            "s3-bucket": os.getenv("AI_AGENT_ARTIFACT_S3_BUCKET", ""),
+            "s3-region": os.getenv("AI_AGENT_ARTIFACT_S3_REGION", ""),
+            "s3-path-style": os.getenv("AI_AGENT_ARTIFACT_S3_PATH_STYLE", ""),
+            "s3-access-key": os.getenv("AI_AGENT_ARTIFACT_S3_ACCESS_KEY", ""),
+            "s3-secret-key": os.getenv("AI_AGENT_ARTIFACT_S3_SECRET_KEY", ""),
+            "s3-prefix": os.getenv("AI_AGENT_ARTIFACT_S3_PREFIX", ""),
+            "s3-connect-timeout-seconds": os.getenv("AI_AGENT_ARTIFACT_S3_CONNECT_TIMEOUT_SECONDS", ""),
+            "s3-read-timeout-seconds": os.getenv("AI_AGENT_ARTIFACT_S3_READ_TIMEOUT_SECONDS", ""),
+        }
+        return cls._from_values(values)
+
+    @classmethod
+    def load(cls) -> "ArtifactStorageSettings":
+        """从统一 YAML/本机覆盖/环境变量合并配置加载正式 Storage 运行时。"""
+        return cls.from_configuration(load_application_configuration())
+
+    @classmethod
+    def from_configuration(cls, configuration: Mapping[str, Any]) -> "ArtifactStorageSettings":
+        return cls._from_values(config_section(configuration, "artifact-storage"))
+
+    @classmethod
+    def _from_values(cls, values: Mapping[str, Any]) -> "ArtifactStorageSettings":
+        active_type = _configured_text(values, "type", LOCAL_STORAGE_TYPE)
         if active_type not in {LOCAL_STORAGE_TYPE, S3_STORAGE_TYPE}:
             raise ArtifactStorageError("Artifact storage type 配置无效。")
         enabled_default = active_type == S3_STORAGE_TYPE
-        s3_enabled = _environment_bool("AI_AGENT_ARTIFACT_S3_ENABLED", enabled_default)
+        s3_enabled = _configured_bool(values, "s3-enabled", enabled_default)
         if active_type == S3_STORAGE_TYPE and not s3_enabled:
             raise ArtifactStorageError("S3 Artifact storage 未启用。")
         settings = cls(
             active_type=active_type,
-            local_root=str(artifact_storage_root()),
+            local_root=str(_configured_storage_root(_configured_text(values, "local-root", ""))),
             s3_enabled=s3_enabled,
-            s3_endpoint=os.getenv("AI_AGENT_ARTIFACT_S3_ENDPOINT", "").strip(),
-            s3_bucket=os.getenv("AI_AGENT_ARTIFACT_S3_BUCKET", "").strip(),
-            s3_region=os.getenv("AI_AGENT_ARTIFACT_S3_REGION", DEFAULT_S3_REGION).strip() or DEFAULT_S3_REGION,
-            s3_path_style=_environment_bool("AI_AGENT_ARTIFACT_S3_PATH_STYLE", True),
-            s3_access_key=os.getenv("AI_AGENT_ARTIFACT_S3_ACCESS_KEY", "").strip(),
-            s3_secret_key=os.getenv("AI_AGENT_ARTIFACT_S3_SECRET_KEY", "").strip(),
-            s3_prefix=_normalize_object_prefix(os.getenv("AI_AGENT_ARTIFACT_S3_PREFIX", "")),
-            s3_connect_timeout_seconds=_positive_environment_int(
-                "AI_AGENT_ARTIFACT_S3_CONNECT_TIMEOUT_SECONDS", DEFAULT_S3_CONNECT_TIMEOUT_SECONDS
+            s3_endpoint=_configured_text(values, "s3-endpoint", ""),
+            s3_bucket=_configured_text(values, "s3-bucket", ""),
+            s3_region=_configured_text(values, "s3-region", DEFAULT_S3_REGION),
+            s3_path_style=_configured_bool(values, "s3-path-style", True),
+            s3_access_key=_configured_text(values, "s3-access-key", ""),
+            s3_secret_key=_configured_text(values, "s3-secret-key", ""),
+            s3_prefix=_normalize_object_prefix(_configured_text(values, "s3-prefix", "")),
+            s3_connect_timeout_seconds=_configured_positive_int(
+                values, "s3-connect-timeout-seconds", DEFAULT_S3_CONNECT_TIMEOUT_SECONDS
             ),
-            s3_read_timeout_seconds=_positive_environment_int(
-                "AI_AGENT_ARTIFACT_S3_READ_TIMEOUT_SECONDS", DEFAULT_S3_READ_TIMEOUT_SECONDS
+            s3_read_timeout_seconds=_configured_positive_int(
+                values, "s3-read-timeout-seconds", DEFAULT_S3_READ_TIMEOUT_SECONDS
             ),
         )
         if settings.s3_enabled:
@@ -385,10 +414,7 @@ def scope_from_tool_context(context: ToolContext) -> ArtifactStorageScope:
 
 
 def artifact_storage_root() -> Path:
-    configured = os.getenv("AI_AGENT_ARTIFACT_STORAGE_DIR", "").strip()
-    root = Path(configured).expanduser() if configured else DEFAULT_ARTIFACT_STORAGE_ROOT
-    root.mkdir(parents=True, exist_ok=True)
-    return root.resolve()
+    return Path(ArtifactStorageSettings.load().local_root)
 
 
 def artifact_retention_seconds() -> int:
@@ -412,7 +438,7 @@ def artifact_preview_limit() -> int:
 
 
 def artifact_storage_runtime() -> ArtifactStorageRuntime:
-    return _runtime_for_settings(ArtifactStorageSettings.from_environment())
+    return _runtime_for_settings(ArtifactStorageSettings.load())
 
 
 @lru_cache(maxsize=8)
@@ -598,26 +624,39 @@ def _s3_metadata(artifact_id: str, mime_type: str, file_hash: str) -> dict[str, 
     return {"artifactid": artifact_id, "mimetype": mime_type, "sha256": file_hash}
 
 
-def _environment_bool(name: str, default: bool) -> bool:
-    raw = os.getenv(name)
-    if raw is None or not raw.strip():
+def _configured_storage_root(configured: str) -> Path:
+    root = Path(configured).expanduser() if configured else DEFAULT_ARTIFACT_STORAGE_ROOT
+    root.mkdir(parents=True, exist_ok=True)
+    return root.resolve()
+
+
+def _configured_text(values: Mapping[str, Any], key: str, default: str) -> str:
+    value = str(values.get(key, "")).strip()
+    return value or default
+
+
+def _configured_bool(values: Mapping[str, Any], key: str, default: bool) -> bool:
+    raw = values.get(key)
+    if raw is None or not str(raw).strip():
         return default
-    normalized = raw.strip().lower()
+    if isinstance(raw, bool):
+        return raw
+    normalized = str(raw).strip().lower()
     if normalized in {"true", "1", "yes", "on"}:
         return True
     if normalized in {"false", "0", "no", "off"}:
         return False
-    raise ArtifactStorageError(f"{name} 必须是布尔值。")
+    raise ArtifactStorageError(f"Artifact storage {key} 必须是布尔值。")
 
 
-def _positive_environment_int(name: str, default: int) -> int:
-    raw = os.getenv(name, "").strip()
-    if not raw:
+def _configured_positive_int(values: Mapping[str, Any], key: str, default: int) -> int:
+    raw = values.get(key)
+    if raw is None or not str(raw).strip():
         return default
     try:
         value = int(raw)
     except ValueError as exc:
-        raise ArtifactStorageError(f"{name} 必须是正整数。") from exc
+        raise ArtifactStorageError(f"Artifact storage {key} 必须是正整数。") from exc
     if value <= 0:
-        raise ArtifactStorageError(f"{name} 必须是正整数。")
+        raise ArtifactStorageError(f"Artifact storage {key} 必须是正整数。")
     return value

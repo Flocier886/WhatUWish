@@ -53,6 +53,29 @@ _ENVIRONMENT_OVERRIDES: dict[str, tuple[str, str]] = {
     "REPORT_DELTA_BATCH_CHARS": ("report-runtime", "delta-batch-chars"),
     "REPORT_DELTA_INTERVAL_MS": ("report-runtime", "delta-interval-ms"),
     "REPORT_MAX_DELTA_CHARS": ("report-runtime", "max-delta-chars"),
+    # 图片生成模型与普通调研/报告模型可以共用连接配置，但图片任务的耗时和
+    # 输入输出预算必须独立收紧。凭据只在服务端 YAML 或部署环境中出现。
+    "IMAGE_GENERATION_PROVIDER": ("image-generation-runtime", "provider"),
+    "IMAGE_GENERATION_MODEL": ("image-generation-runtime", "model"),
+    "IMAGE_GENERATION_BASE_URL": ("image-generation-runtime", "api-base"),
+    "IMAGE_GENERATION_API_KEY": ("image-generation-runtime", "api-key"),
+    "IMAGE_GENERATION_TIMEOUT_SECONDS": ("image-generation-runtime", "timeout-seconds"),
+    "IMAGE_GENERATION_MAX_REFERENCE_BYTES": ("image-generation-runtime", "max-reference-bytes"),
+    "IMAGE_GENERATION_MAX_OUTPUT_COUNT": ("image-generation-runtime", "max-output-count"),
+    # Artifact Storage 必须与 Java 内容访问端使用语义一致的配置来源。默认值可
+    # 提交，S3 endpoint、bucket 与凭据只写本机 local YAML 或部署环境变量。
+    "AI_AGENT_ARTIFACT_STORAGE_TYPE": ("artifact-storage", "type"),
+    "AI_AGENT_ARTIFACT_STORAGE_DIR": ("artifact-storage", "local-root"),
+    "AI_AGENT_ARTIFACT_S3_ENABLED": ("artifact-storage", "s3-enabled"),
+    "AI_AGENT_ARTIFACT_S3_ENDPOINT": ("artifact-storage", "s3-endpoint"),
+    "AI_AGENT_ARTIFACT_S3_BUCKET": ("artifact-storage", "s3-bucket"),
+    "AI_AGENT_ARTIFACT_S3_REGION": ("artifact-storage", "s3-region"),
+    "AI_AGENT_ARTIFACT_S3_PATH_STYLE": ("artifact-storage", "s3-path-style"),
+    "AI_AGENT_ARTIFACT_S3_ACCESS_KEY": ("artifact-storage", "s3-access-key"),
+    "AI_AGENT_ARTIFACT_S3_SECRET_KEY": ("artifact-storage", "s3-secret-key"),
+    "AI_AGENT_ARTIFACT_S3_PREFIX": ("artifact-storage", "s3-prefix"),
+    "AI_AGENT_ARTIFACT_S3_CONNECT_TIMEOUT_SECONDS": ("artifact-storage", "s3-connect-timeout-seconds"),
+    "AI_AGENT_ARTIFACT_S3_READ_TIMEOUT_SECONDS": ("artifact-storage", "s3-read-timeout-seconds"),
     "PYTHON_TOOL_SERVER_HOST": ("server", "host"),
     "PYTHON_TOOL_SERVER_PORT": ("server", "port"),
 }

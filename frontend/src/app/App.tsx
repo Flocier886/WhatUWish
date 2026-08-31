@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowDown, Menu, Sparkles, X } from 'lucide-react';
+import { ArrowDown, ImagePlus, Menu, Sparkles, X } from 'lucide-react';
 import { useRef } from 'react';
 import { useRuntimeConsole } from './useRuntimeConsole';
 import { TaskComposer } from '@/features/agents/TaskComposer';
@@ -10,6 +10,7 @@ import { projectRuntimeOperations } from '@/domain/runtime/runtime-operation';
 import { RuntimeWorkspace } from '@/features/runtime-workspace/RuntimeWorkspace';
 import type { RuntimeWorkspaceTarget } from '@/features/runtime-workspace/runtime-workspace-target';
 import { useRuntimeWorkspaceSelection } from '@/features/runtime-workspace/useRuntimeWorkspaceSelection';
+import { ImageGenerationWorkbench } from '@/features/image-generation-workbench/ImageGenerationWorkbench';
 
 export function App() {
   const { state, sessions, activeEvents, startRun, selectSession, createSession } = useRuntimeConsole();
@@ -25,6 +26,7 @@ export function App() {
   });
   const [workspaceCollapsed, setWorkspaceCollapsed] = useState(false);
   const [workspaceFocused, setWorkspaceFocused] = useState(false);
+  const [showImageWorkbench, setShowImageWorkbench] = useState(false);
   const conversationRef = useRef<HTMLDivElement>(null);
   const { onScroll, hasUnreadOutput, returnToLatest } = useFollowLatestOutput(conversationRef, `${state.selectedRunId ?? ''}:${activeEvents.length}:${state.streamState}`);
   const sessionRunIds = useMemo(() => state.runIdsBySession[state.activeSessionId] ?? [], [state.activeSessionId, state.runIdsBySession]);
@@ -102,10 +104,20 @@ export function App() {
         <header className="chat-topbar">
           <button className="mobile-nav-button" aria-label="打开会话导航" onClick={() => setMobileNavOpen(true)}><Menu size={19} /></button>
           <div className="topbar-title"><span>{activeSessionTitle}</span><small>AI 生成内容仅供参考，请结合运行记录核验</small></div>
-          <div className="topbar-actions"><span className="credit-pill"><Sparkles size={15} /> 运行工作台</span></div>
+          <div className="topbar-actions">
+            <button
+              className={`topbar-tool-button ${showImageWorkbench ? 'topbar-tool-button-active' : ''}`}
+              type="button"
+              aria-pressed={showImageWorkbench}
+              aria-label={showImageWorkbench ? '返回对话工作台' : '打开图片生成工作台'}
+              title={showImageWorkbench ? '返回对话工作台' : '打开图片生成工作台'}
+              onClick={() => setShowImageWorkbench((current) => !current)}
+            ><ImagePlus size={16} />图片生成</button>
+            <span className="credit-pill"><Sparkles size={15} /> 运行工作台</span>
+          </div>
         </header>
         <main className="chat-main">
-          <div className={`runtime-content-grid ${workspaceFocused ? 'runtime-content-focused' : ''}`}>
+          {showImageWorkbench ? <ImageGenerationWorkbench /> : <div className={`runtime-content-grid ${workspaceFocused ? 'runtime-content-focused' : ''}`}>
             <div className="runtime-conversation-pane">
               <div className="conversation-scroll" ref={conversationRef} onScroll={onScroll}>
                 <ConversationStream state={state} operationsByRunId={operationsByRunId} workspaceTarget={workspace.target} onWorkspaceSelect={selectWorkspaceTarget} onSuggestionSelect={setSuggestedTask} />
@@ -134,7 +146,7 @@ export function App() {
               onCollapsedChange={setWorkspaceCollapsed}
               onFocusedChange={setWorkspaceFocused}
             />
-          </div>
+          </div>}
         </main>
       </div>
     </div>

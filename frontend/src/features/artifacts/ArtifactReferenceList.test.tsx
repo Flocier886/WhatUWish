@@ -24,7 +24,7 @@ const markdownArtifact: ArtifactReference = {
 
 function dataSource(content = '# Preview title'): ArtifactContentDataSource {
   return {
-    loadPreview: vi.fn().mockResolvedValue(content),
+    loadPreview: vi.fn().mockResolvedValue({ kind: 'text', content }),
     buildDownloadHref: vi.fn((runId, artifactId) => `/api/v1/artifacts/runs/${runId}/${artifactId}/download`),
   };
 }
@@ -130,5 +130,36 @@ describe('ArtifactReferenceList', () => {
     await user.click(overlay);
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(trigger).toHaveFocus();
+  });
+
+  it('仅在 image/v1 精确命中时通过受控 Blob 打开图片，不根据 MIME 或工具名称猜测', async () => {
+    const createObjectURL = vi.fn().mockReturnValue('blob:generated-image');
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', { createObjectURL, revokeObjectURL });
+    const source: ArtifactContentDataSource = {
+      loadPreview: vi.fn().mockResolvedValue({ kind: 'binary', blob: new Blob(['image'], { type: 'image/png' }) }),
+      buildDownloadHref: vi.fn(() => '/download'),
+    };
+    const imageArtifact: ArtifactReference = {
+      ...markdownArtifact,
+      artifactId: 'image-1',
+      name: 'generated.png',
+      artifactType: 'image',
+      mimeType: 'image/png',
+      preview: { kind: 'image', schemaVersion: 'v1' },
+    };
+    const first = render(<ArtifactReferenceList artifacts={[imageArtifact]} dataSource={source} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: '预览文件 generated.png' }));
+    const image = await screen.findByRole('img', { name: 'Artifact 图片预览' });
+    expect(image).toHaveAttribute('src', 'blob:generated-image');
+    expect(source.loadPreview).toHaveBeenCalledWith('run-1', 'image-1', expect.any(AbortSignal));
+    await userEvent.setup().click(screen.getByRole('button', { name: '关闭文件预览' }));
+    await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith('blob:generated-image'));
+    first.unmount();
+
+    const { unmount } = render(<ArtifactReferenceList artifacts={[{ ...imageArtifact, preview: { kind: 'image', schemaVersion: 'v2' } }]} dataSource={source} />);
+    const previewButtons = screen.queryAllByRole('button', { name: '预览文件 generated.png' });
+    expect(previewButtons).toHaveLength(0);
+    unmount();
   });
 });

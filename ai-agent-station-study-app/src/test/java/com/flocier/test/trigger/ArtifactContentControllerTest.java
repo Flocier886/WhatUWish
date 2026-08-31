@@ -60,12 +60,34 @@ public class ArtifactContentControllerTest {
 
     @Test
     public void shouldReturnPlainMarkdownPreview() throws Exception {
-        when(service.preview("run-1", "artifact-1")).thenReturn("# Preview");
+        when(service.preview("run-1", "artifact-1")).thenReturn(
+                ArtifactContentAccessService.ArtifactPreview.text(ArtifactPreviewDescriptor.markdownV1(), "# Preview"));
 
-        mockMvc.perform(get("/api/v1/artifacts/runs/run-1/artifact-1/preview"))
+        MvcResult result = mockMvc.perform(get("/api/v1/artifacts/runs/run-1/artifact-1/preview"))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+
+        mockMvc.perform(asyncDispatch(result))
                 .andExpect(status().isOk())
                 .andExpect(content().contentType("text/plain;charset=UTF-8"))
                 .andExpect(content().string("# Preview"));
+    }
+
+    @Test
+    public void shouldStreamBinaryImagePreviewWithExactMimeType() throws Exception {
+        byte[] png = new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47};
+        when(service.preview("run-1", "artifact-image")).thenReturn(
+                ArtifactContentAccessService.ArtifactPreview.binary(ArtifactPreviewDescriptor.imageV1(), "image/png",
+                        new ByteArrayInputStream(png)));
+
+        MvcResult result = mockMvc.perform(get("/api/v1/artifacts/runs/run-1/artifact-image/preview"))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+
+        mockMvc.perform(asyncDispatch(result))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith("image/png"))
+                .andExpect(content().bytes(png));
     }
 
     @Test

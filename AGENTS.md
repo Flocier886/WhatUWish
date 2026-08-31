@@ -8,6 +8,7 @@
 - `docs/artifact-content-access-release-handoff.md`
 - `docs/artifact-renderer-experience-release-handoff.md`
 - `docs/artifact-object-storage-runtime-release-handoff.md`
+- `docs/image-generation-rich-tool-release-handoff.md`
 - `docs/rich-tool-fast-follow-intent.md`（后续 Report / 生图工具的非承诺性意向记录）
 - `docs/project-packaging-review-context.md`（源码梳理、项目包装与面试准备的长期上下文）
 
@@ -43,6 +44,7 @@
 - “Artifact 文件服务、交付体验与运行过程 UI 产品化”的第一个小阶段已完成：后端拥有的 metadata / Markdown preview / 流式 download、存储 Port 与 Local Adapter、Live/final/Replay 统一交付投影、前端文件卡片、软删除降级和真实端到端验收均已具备。以 `docs/artifact-content-access-release-handoff.md` 为当前权威交接。
 - 第二个小阶段“Artifact Renderer 与交付区阅读体验产品化”已完成：后端版本化 `markdown/v1` 预览描述、统一预览策略、前端 Content Gateway、请求状态机、精确版本 Registry、独立 Reader、安全 Markdown 长文排版和真实软删除末态验收均已具备。以 `docs/artifact-renderer-experience-release-handoff.md` 为当前权威交接。
 - 第三个小阶段“Artifact 对象存储运行时与历史迁移”已完成实现、定向回归、前端全量回归和真实 MinIO/Reader 验证，当前等待用户最终验收与提交批准；尚未提交、推送、归档或进入下一阶段。审查范围、真实验证事实和不得隐藏的已知问题以 `docs/artifact-object-storage-runtime-release-handoff.md` 为准。
+- 图片生成 Rich Tool 阶段已完成实现、定向回归和真实 Agent/工作台验收：Agent 文生图、工作台文生图、单参考图编辑、遮罩编辑、Artifact `image/v1` Reader/download、Live/History Replay、客户端断开后回放以及物理不可用降级均有证据；当前等待用户代码审核与提交批准。上游能力矩阵、真实验收标识、未验证分支和已修复中间故障以 `docs/image-generation-rich-tool-release-handoff.md` 为准，未经批准不得提交、推送或归档。
 - 下一阶段仍应等待第三阶段代码审核、用户验收和明确批准后再启动。多用户/租户治理、用户删除 UI、统一运行过程 UI 与第二个 Rich Tool 应分别立项，禁止恢复 Java 通过 `artifact_read` 读取正文充当用户预览的旧方案。
 - 开始开发前必须阅读 `docs/frontend-ledger-output-handoff.md`、`docs/deepsearch-rich-python-stage-handoff.md` 和新的总交接文档；如需新增 API、SSE 事件或前端状态模型，应先审计已有 `AutoAgentExecuteResultEntity`、`ResponseBodyEmitter`、Execution Replay/Ledger Read 服务及其调用入口，再制定新的 OpenSpec 变更。
 - 前端只消费后端拥有的 Runtime Event / Replay 与文件服务 API，不得直接读取数据库、Artifact 本地 storage、`storageKey`、`storageRef` 或 Artifact 正文。新增 Rich Tool 时坚持“专属业务投影表 + 通用运行事实账本 + Artifact Ledger + 受控展示投影”的分层，不为动态阶段恢复 `stages_json` 权威字段。

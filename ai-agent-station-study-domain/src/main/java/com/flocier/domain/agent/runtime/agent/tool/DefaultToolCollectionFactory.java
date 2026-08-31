@@ -20,6 +20,10 @@ import com.flocier.domain.agent.runtime.agent.tool.rich.report.ReportInputArtifa
 import com.flocier.domain.agent.runtime.agent.tool.rich.report.ReportRuntimeFactService;
 import com.flocier.domain.agent.runtime.agent.tool.rich.report.ReportStreamClient;
 import com.flocier.domain.agent.runtime.agent.tool.rich.report.ReportTool;
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationInputArtifactResolver;
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationRuntimeFactService;
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationStreamClient;
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationTool;
 import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
 import com.flocier.domain.ledger.service.LedgerFactService;
 import com.flocier.domain.agent.runtime.skill.SkillExecutor;
@@ -56,6 +60,12 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
     private ReportRuntimeFactService reportRuntimeFactService;
     @Resource
     private RuntimeEventPublisher runtimeEventPublisher;
+    @Resource
+    private ImageGenerationStreamClient imageGenerationStreamClient;
+    @Resource
+    private ImageGenerationInputArtifactResolver imageGenerationInputArtifactResolver;
+    @Resource
+    private ImageGenerationRuntimeFactService imageGenerationRuntimeFactService;
     @Resource
     private SkillRegistry skillRegistry;
     @Resource
@@ -130,6 +140,17 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
                     ledgerFactService,
                     reportRuntimeFactService,
                     runtimeEventPublisher
+            );
+            case "rich_image_generation" -> new ImageGenerationTool(
+                    toolName,
+                    description(toolName, config),
+                    params(config),
+                    asString(config.get("pythonService")),
+                    asString(config.get("pythonEndpoint")),
+                    imageGenerationStreamClient,
+                    imageGenerationInputArtifactResolver,
+                    ledgerFactService,
+                    imageGenerationRuntimeFactService
             );
             case "mcp" -> new McpToolAdapter(
                     toolName,

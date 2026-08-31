@@ -3,6 +3,7 @@ server:
 
 artifact:
   content:
+    write-storage-type: s3_object_storage
     s3:
       enabled: true
       endpoint: http://192.168.100.128:9000
@@ -189,6 +190,27 @@ reactor:
               "outputType": {"type": "string", "enum": ["markdown", "html", "ppt"], "description": "markdown、网页 HTML 或 HTML Slides；ppt 不是 .pptx 文件。"}
             },
             "required": ["task", "inputArtifactIds", "outputType"]
+          }
+        },
+        "image_generation_tool": {
+          "name": "image_generation_tool",
+          "type": "rich_image_generation",
+          "description": "生成或编辑正式图片 Artifact。无参考图时执行文生图；基于当前 Run 可访问图片编辑时，提供 referenceArtifactIds，局部编辑可按对应顺序提供 maskArtifactIds。支持一次生成多张图片。不要传图片 Base64、URL、路径或模型密钥；结果会返回可预览下载的 Artifact ID。",
+          "enabled": true,
+          "pythonService": "http://localhost:18081",
+          "pythonEndpoint": "/api/v1/rich-tools/image-generation/stream",
+          "params": {
+            "type": "object",
+            "properties": {
+              "prompt": {"type": "string", "minLength": 1, "maxLength": 2400, "description": "要生成或编辑的图片描述；编辑时明确保留内容、修改目标和风格。"},
+              "mode": {"type": "string", "enum": ["images", "edits"], "description": "可选。images 为文生图，edits 为图生图；不传时由是否存在参考图自动决定。"},
+              "referenceArtifactIds": {"type": "array", "maxItems": 10, "items": {"type": "string"}, "description": "当前 Run 中可访问的 PNG/JPEG/WEBP/GIF/BMP 图片 Artifact ID，按参考顺序传入。"},
+              "maskArtifactIds": {"type": "array", "maxItems": 10, "items": {"type": "string"}, "description": "可选遮罩图片 Artifact ID，按顺序对应 referenceArtifactIds；红色半透明区域表示唯一允许编辑区域。"},
+              "outputFileName": {"type": "string", "maxLength": 160, "description": "输出图片的基础文件名，省略时使用默认名称。"},
+              "size": {"type": "string", "maxLength": 32, "description": "可选图片尺寸，需由当前服务端模型支持。"},
+              "n": {"type": "integer", "minimum": 1, "maximum": 10, "description": "期望生成张数，最终受服务端输出预算约束。"}
+            },
+            "required": ["prompt"]
           }
         },
         "directory_list": {
@@ -384,6 +406,7 @@ reactor:
           "web_fetch",
           "deep_search_tool",
           "report_tool",
+          "image_generation_tool",
           "directory_list",
           "file_search",
           "file_read",

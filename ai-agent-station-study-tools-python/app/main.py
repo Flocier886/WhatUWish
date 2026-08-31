@@ -37,6 +37,11 @@ async def handle_request_validation_error(request, exc: RequestValidationError):
             "Report 请求不符合输入契约。",
             "Report",
         ),
+        "/api/v1/rich-tools/image-generation/stream": (
+            "image_generation_request_invalid",
+            "图片生成请求不符合输入契约。",
+            "Image Generation",
+        ),
     }
     profile = error_profiles.get(request.url.path)
     if profile is None:

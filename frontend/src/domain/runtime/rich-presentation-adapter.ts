@@ -40,9 +40,9 @@ const strings = (value: unknown): string[] => Array.isArray(value)
 
 const stageLabels: Record<string, string> = {
   inputs_resolved: '已解析输入材料',
-  generation_started: '开始生成报告',
-  completed: '报告完成',
-  failed: '报告未完成',
+  generation_started: '开始生成',
+  completed: '已完成',
+  failed: '未完成',
   research_started: '开始研究',
   plan_started: '制定研究计划',
   iteration_started: '开始新一轮研究',
@@ -127,6 +127,21 @@ const adapters = new Map<string, RichPresentationAdapter>([
         : []),
       ...(string(payload.presentationData.fileName) ? [{ label: '交付文件', value: string(payload.presentationData.fileName) }] : []),
       ...(string(payload.presentationData.artifactId) ? [{ label: 'Artifact ID', value: string(payload.presentationData.artifactId) }] : []),
+    ],
+  }))],
+  ['image.progress.v1@1', adapter('image-progress', 'append', (payload) => ({
+    label: payload.stage === 'artifact_created' ? '图片已登记' : stageLabel(payload.stage),
+    summary: payload.message,
+    details: [
+      { label: '状态', value: runtimeStageStatusLabel(payload.status) },
+      ...(string(payload.presentationData.mode) ? [{ label: '生成模式', value: string(payload.presentationData.mode) === 'edits' ? '图生图/编辑' : '文生图' }] : []),
+      ...(string(payload.presentationData.size) ? [{ label: '图片尺寸', value: string(payload.presentationData.size) }] : []),
+      ...(typeof payload.presentationData.referenceCount === 'number' ? [{ label: '参考图', value: `${number(payload.presentationData.referenceCount)} 张` }] : []),
+      ...(typeof payload.presentationData.maskCount === 'number' ? [{ label: '遮罩图', value: `${number(payload.presentationData.maskCount)} 张` }] : []),
+      ...(typeof payload.presentationData.generatedCount === 'number' ? [{ label: '已生成', value: `${number(payload.presentationData.generatedCount)} 张` }] : []),
+      ...(string(payload.presentationData.fileName) ? [{ label: '交付图片', value: string(payload.presentationData.fileName) }] : []),
+      ...(string(payload.presentationData.artifactId) ? [{ label: 'Artifact ID', value: string(payload.presentationData.artifactId) }] : []),
+      ...(payload.presentationData.usedFallback === true ? [{ label: '接口兼容', value: '已使用备用接口' }] : []),
     ],
   }))],
   ['deep_search.progress.v1@1', adapter('progress', 'replace', (payload) => ({

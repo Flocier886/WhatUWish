@@ -43,7 +43,7 @@ public class ArtifactContentAccessServiceTest {
         assertEquals("markdown", metadata.getPreview().getKind());
         assertEquals("v1", metadata.getPreview().getSchemaVersion());
         assertTrue(metadata.isDownloadSupported());
-        assertEquals("# Research result", service.preview("run-a", "artifact-a", trusted()));
+        assertEquals("# Research result", service.preview("run-a", "artifact-a", trusted()).getText());
         try (var stream = service.download("run-a", "artifact-a", trusted()).getStream()) {
             assertEquals("# Research result", new String(stream.readAllBytes(), StandardCharsets.UTF_8));
         }
@@ -147,8 +147,69 @@ public class ArtifactContentAccessServiceTest {
 
         assertEquals("html", htmlMetadata.getPreview().getKind());
         assertEquals("html-slides", slidesMetadata.getPreview().getKind());
-        assertEquals("<h1>Report</h1>", service.preview("run-a", "html", trusted()));
-        assertEquals("<section>Slide 1</section>", service.preview("run-a", "slides", trusted()));
+        assertEquals("<h1>Report</h1>", service.preview("run-a", "html", trusted()).getText());
+        assertEquals("<section>Slide 1</section>", service.preview("run-a", "slides", trusted()).getText());
+    }
+
+    @Test
+    public void shouldExposeDeclaredImageAsBinaryPreviewWithoutLeakingLocator() throws Exception {
+        InMemoryArtifactLedgerRepository repository = new InMemoryArtifactLedgerRepository();
+        byte[] png = new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47};
+        writeBytes("session-a/run-a/generated.png", png);
+        ArtifactLedgerEntity image = artifact("run-a", "image-1", "session-a/run-a/generated.png");
+        image.setArtifactName("generated.png");
+        image.setFileName("generated.png");
+        image.setArtifactType("image");
+        image.setMimeType("image/png");
+        image.setFileSize((long) png.length);
+        image.setMetadataJson("{\"preview\":{\"kind\":\"image\",\"schemaVersion\":\"v1\"}}");
+        repository.save(image);
+        ArtifactContentAccessService service = service(repository);
+
+        ArtifactDeliveryFile metadata = service.metadata("run-a", "image-1", trusted());
+        ArtifactContentAccessService.ArtifactPreview preview = service.preview("run-a", "image-1", trusted());
+
+        assertTrue(metadata.isPreviewSupported());
+        assertEquals("image", metadata.getPreview().getKind());
+        assertTrue(preview.isBinary());
+        assertEquals("image/png", preview.getMimeType());
+        try (var stream = preview.getStream()) {
+            assertEquals(java.util.Arrays.toString(png), java.util.Arrays.toString(stream.readAllBytes()));
+        }
+        assertFalse(metadata.toString().contains("session-a/run-a/generated.png"));
+    }
+
+    @Test
+    public void shouldRejectSvgAndMissingPhysicalImagePreviewWithoutLeakingLocator() {
+        InMemoryArtifactLedgerRepository repository = new InMemoryArtifactLedgerRepository();
+        try {
+            write("session-a/run-a/generated.svg", "<svg></svg>");
+        } catch (Exception exception) {
+            throw new IllegalStateException(exception);
+        }
+        ArtifactLedgerEntity svg = artifact("run-a", "svg-1", "session-a/run-a/generated.svg");
+        svg.setArtifactName("generated.svg");
+        svg.setFileName("generated.svg");
+        svg.setArtifactType("image");
+        svg.setMimeType("image/svg+xml");
+        svg.setFileSize(12L);
+        svg.setMetadataJson("{\"preview\":{\"kind\":\"image\",\"schemaVersion\":\"v1\"}}");
+        repository.save(svg);
+        ArtifactLedgerEntity missing = artifact("run-a", "image-missing", "session-a/run-a/missing.png");
+        missing.setArtifactType("image");
+        missing.setMimeType("image/png");
+        missing.setFileSize(12L);
+        missing.setMetadataJson("{\"preview\":{\"kind\":\"image\",\"schemaVersion\":\"v1\"}}");
+        repository.save(missing);
+        ArtifactContentAccessService service = service(repository);
+
+        assertFalse(service.metadata("run-a", "svg-1", trusted()).isPreviewSupported());
+        assertTrue(service.metadata("run-a", "svg-1", trusted()).isDownloadSupported());
+        assertState(ArtifactAccessState.UNAVAILABLE, () -> service.preview("run-a", "svg-1", trusted()));
+        ArtifactDeliveryFile unavailable = service.metadata("run-a", "image-missing", trusted());
+        assertEquals(ArtifactAccessState.UNAVAILABLE, unavailable.getAccessState());
+        assertFalse(unavailable.isPreviewSupported());
+        assertFalse(unavailable.toString().contains("session-a/run-a/missing.png"));
     }
 
     @Test

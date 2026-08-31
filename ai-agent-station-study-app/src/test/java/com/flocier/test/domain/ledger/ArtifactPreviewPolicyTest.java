@@ -54,4 +54,25 @@ public class ArtifactPreviewPolicyTest {
                 ArtifactAccessState.AVAILABLE, "text/html+slides", "slides.html", 128L,
                 ArtifactPreviewDescriptor.htmlV1()));
     }
+
+    @Test
+    public void shouldDescribeOnlyExplicitAndBudgetedRasterImageProfile() {
+        Assert.assertEquals(ArtifactPreviewDescriptor.imageV1(), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "image/png", "generated.png", 128L,
+                ArtifactPreviewDescriptor.imageV1()));
+        Assert.assertEquals(ArtifactPreviewDescriptor.imageV1(), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "image/jpeg; charset=binary", "generated.jpeg",
+                ArtifactPreviewPolicy.IMAGE_PREVIEW_LIMIT_BYTES, ArtifactPreviewDescriptor.imageV1()));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "image/png", "generated.png", 128L));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "image/svg+xml", "generated.svg", 128L,
+                ArtifactPreviewDescriptor.imageV1()));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "image/png", "generated.png",
+                ArtifactPreviewPolicy.IMAGE_PREVIEW_LIMIT_BYTES + 1, ArtifactPreviewDescriptor.imageV1()));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.UNAVAILABLE, "image/png", "generated.png", 128L,
+                ArtifactPreviewDescriptor.imageV1()));
+    }
 }

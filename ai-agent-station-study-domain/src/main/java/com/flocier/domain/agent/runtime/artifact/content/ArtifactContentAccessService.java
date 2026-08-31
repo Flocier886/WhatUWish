@@ -29,7 +29,7 @@ public class ArtifactContentAccessService {
         }
     }
 
-    public String preview(String runId, String artifactId, ArtifactAccessSubject subject) {
+    public ArtifactPreview preview(String runId, String artifactId, ArtifactAccessSubject subject) {
         ResolvedArtifact resolved = resolve(runId, artifactId, subject);
         try {
             ArtifactStoredContent storedContent = artifactContentStore.inspect(resolved.getLocator());
@@ -43,11 +43,19 @@ public class ArtifactContentAccessService {
             if (preview == null) {
                 throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
             }
-            return new String(artifactContentStore.readPreview(resolved.getLocator(),
-                    Math.toIntExact(ArtifactPreviewPolicy.PREVIEW_LIMIT_BYTES)), java.nio.charset.StandardCharsets.UTF_8);
+            if (ArtifactPreviewPolicy.isBinaryPreview(preview)) {
+                return ArtifactPreview.binary(preview, normalizedMime(resolved.getArtifact().getMimeType()),
+                        artifactContentStore.openDownload(resolved.getLocator()));
+            }
+            return ArtifactPreview.text(preview, new String(artifactContentStore.readPreview(resolved.getLocator(),
+                    Math.toIntExact(ArtifactPreviewPolicy.PREVIEW_LIMIT_BYTES)), java.nio.charset.StandardCharsets.UTF_8));
         } catch (ArtifactContentStoreException exception) {
             throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
         }
+    }
+
+    private String normalizedMime(String mimeType) {
+        return StringUtils.defaultIfBlank(mimeType, "application/octet-stream").split(";", 2)[0].trim();
     }
 
     public ArtifactDownload download(String runId, String artifactId, ArtifactAccessSubject subject) {
@@ -101,5 +109,23 @@ public class ArtifactContentAccessService {
         String fileName;
         String mimeType;
         InputStream stream;
+    }
+
+    @Value
+    public static class ArtifactPreview {
+        ArtifactPreviewDescriptor descriptor;
+        String mimeType;
+        String text;
+        InputStream stream;
+
+        public static ArtifactPreview text(ArtifactPreviewDescriptor descriptor, String text) {
+            return new ArtifactPreview(descriptor, "text/plain", text, null);
+        }
+
+        public static ArtifactPreview binary(ArtifactPreviewDescriptor descriptor, String mimeType, InputStream stream) {
+            return new ArtifactPreview(descriptor, mimeType, null, stream);
+        }
+
+        public boolean isBinary() { return stream != null; }
     }
 }

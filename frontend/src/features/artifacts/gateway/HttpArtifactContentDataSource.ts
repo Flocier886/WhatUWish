@@ -1,5 +1,5 @@
 import { apiUrl } from '@/gateways/api-base';
-import { ArtifactContentError, type ArtifactContentDataSource, type ArtifactContentErrorCode } from './ArtifactContentDataSource';
+import { ArtifactContentError, type ArtifactContentDataSource, type ArtifactContentErrorCode, type ArtifactPreviewContent } from './ArtifactContentDataSource';
 
 const errorByStatus: Partial<Record<number, ArtifactContentErrorCode>> = {
   403: 'FORBIDDEN',
@@ -12,11 +12,11 @@ function artifactPath(runId: string, artifactId: string): string {
 }
 
 export class HttpArtifactContentDataSource implements ArtifactContentDataSource {
-  async loadPreview(runId: string, artifactId: string, signal: AbortSignal): Promise<string> {
+  async loadPreview(runId: string, artifactId: string, signal: AbortSignal): Promise<ArtifactPreviewContent> {
     let response: Response;
     try {
       response = await fetch(apiUrl(`${artifactPath(runId, artifactId)}/preview`), {
-        headers: { Accept: 'text/markdown, text/plain;q=0.9' },
+        headers: { Accept: 'text/markdown, text/plain;q=0.9, image/png, image/jpeg, image/webp, image/gif, image/bmp' },
         signal,
       });
     } catch (error) {
@@ -25,7 +25,11 @@ export class HttpArtifactContentDataSource implements ArtifactContentDataSource 
     }
     if (!response.ok) throw new ArtifactContentError(errorByStatus[response.status] ?? 'NETWORK_ERROR');
     try {
-      return await response.text();
+      const mimeType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
+      if (mimeType && ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/bmp'].includes(mimeType)) {
+        return { kind: 'binary', blob: await response.blob() };
+      }
+      return { kind: 'text', content: await response.text() };
     } catch (error) {
       if (signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) throw error;
       throw new ArtifactContentError('NETWORK_ERROR');

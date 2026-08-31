@@ -33,7 +33,8 @@ function isolatedDocument(content: string): string {
  * iframe 与主应用隔离；CSP 仅允许 master Report 实际需要的 unpkg/jsDelivr 静态样式与 ECharts 脚本，
  * 仍禁止连接接口、表单、对象和导航，Slides 的本地脚本可在沙箱内完成翻页。
  */
-export function SandboxedHtmlArtifactRenderer({ content }: ArtifactRendererProps) {
+export function SandboxedHtmlArtifactRenderer({ preview }: ArtifactRendererProps) {
+  const content = preview.kind === 'text' ? preview.content : '';
   return <iframe
     className={styles.frame}
     title="隔离的 HTML Artifact 预览"

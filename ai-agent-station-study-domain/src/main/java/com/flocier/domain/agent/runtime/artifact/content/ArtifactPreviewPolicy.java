@@ -6,15 +6,20 @@ import java.util.Locale;
 
 /** Artifact 预览格式、访问状态和大小预算的唯一判定策略。 */
 public final class ArtifactPreviewPolicy {
+    /** 文本预览在内存中读取，维持较小预算以避免长文直接进入 Reader 请求。 */
     public static final long PREVIEW_LIMIT_BYTES = 64L * 1024L;
+    /**
+     * 图片预览使用受控二进制流，不会作为文本一次性读入内存；单独保留更贴近正式图片交付的大小预算。
+     * 超出预算的图片仍可下载，但不进入内联预览，避免异常大对象长期占用浏览器 Reader。
+     */
+    public static final long IMAGE_PREVIEW_LIMIT_BYTES = 20L * 1024L * 1024L;
 
     private ArtifactPreviewPolicy() {
     }
 
     public static ArtifactPreviewDescriptor describe(ArtifactAccessState accessState, String mimeType,
                                                      String fileName, Long size) {
-        if (accessState != ArtifactAccessState.AVAILABLE || size == null || size < 0
-                || size > PREVIEW_LIMIT_BYTES) {
+        if (!isAvailableSize(accessState, size, PREVIEW_LIMIT_BYTES)) {
             return null;
         }
         if (isMarkdown(mimeType, fileName)) {
@@ -34,7 +39,7 @@ public final class ArtifactPreviewPolicy {
             return describe(accessState, mimeType, fileName, size);
         }
         if (accessState != ArtifactAccessState.AVAILABLE || size == null || size < 0
-                || size > PREVIEW_LIMIT_BYTES || !ArtifactPreviewDescriptor.V1.equals(declared.getSchemaVersion())) {
+                || !ArtifactPreviewDescriptor.V1.equals(declared.getSchemaVersion())) {
             return null;
         }
         if (ArtifactPreviewDescriptor.MARKDOWN_KIND.equals(declared.getKind()) && isMarkdown(mimeType, fileName)) {
@@ -46,6 +51,10 @@ public final class ArtifactPreviewPolicy {
         }
         if (ArtifactPreviewDescriptor.HTML_SLIDES_KIND.equals(declared.getKind()) && isHtmlSlides(mimeType, fileName)) {
             return ArtifactPreviewDescriptor.htmlSlidesV1();
+        }
+        if (ArtifactPreviewDescriptor.IMAGE_KIND.equals(declared.getKind()) && isPreviewableRasterImage(mimeType)) {
+            return isAvailableSize(accessState, size, IMAGE_PREVIEW_LIMIT_BYTES)
+                    ? ArtifactPreviewDescriptor.imageV1() : null;
         }
         return null;
     }
@@ -67,5 +76,21 @@ public final class ArtifactPreviewPolicy {
     public static boolean isHtmlSlides(String mimeType, String fileName) {
         String mime = StringUtils.defaultString(mimeType).trim().toLowerCase(Locale.ROOT);
         return "text/html+slides".equals(mime) || "application/vnd.flocier.html-slides".equals(mime);
+    }
+
+    /** SVG 不走本阶段预览：它可携带脚本/外部引用，当前仅允许受控下载。 */
+    public static boolean isPreviewableRasterImage(String mimeType) {
+        String mime = StringUtils.defaultString(mimeType).split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+        return "image/png".equals(mime) || "image/jpeg".equals(mime) || "image/webp".equals(mime)
+                || "image/gif".equals(mime) || "image/bmp".equals(mime);
+    }
+
+    public static boolean isBinaryPreview(ArtifactPreviewDescriptor descriptor) {
+        return descriptor != null && ArtifactPreviewDescriptor.IMAGE_KIND.equals(descriptor.getKind())
+                && ArtifactPreviewDescriptor.V1.equals(descriptor.getSchemaVersion());
+    }
+
+    private static boolean isAvailableSize(ArtifactAccessState accessState, Long size, long limitBytes) {
+        return accessState == ArtifactAccessState.AVAILABLE && size != null && size >= 0 && size <= limitBytes;
     }
 }

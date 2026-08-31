@@ -1,6 +1,8 @@
 from pathlib import Path
 
 from app.research.settings import ResearchRuntimeSettings
+from app.image_generation.settings import ImageGenerationSettings
+from app.runtime.artifact_storage import ArtifactStorageSettings, S3_STORAGE_TYPE
 from app.runtime.configuration import load_application_configuration
 from app.tools.search_provider import SearchProviderSettings
 
@@ -74,3 +76,57 @@ def test_legacy_openai_environment_variables_only_fill_missing_yaml_values(tmp_p
     settings = ResearchRuntimeSettings.from_configuration(configuration)
     assert settings.model == "yaml-model"
     assert settings.base_url == "https://llm.example/v1"
+
+
+def test_image_generation_runtime_uses_yaml_defaults_and_environment_override(tmp_path: Path) -> None:
+    _write(tmp_path / "config" / "application.yaml", """
+research-runtime:
+  model: inherited-image-model
+  api-base: https://image.example/v1
+  api-key: inherited-secret
+image-generation-runtime:
+  timeout-seconds: 900
+  max-reference-bytes: 10485760
+  max-output-count: 4
+""")
+
+    configuration = load_application_configuration(
+        root=tmp_path,
+        environ={
+            "IMAGE_GENERATION_MODEL": "deployment-image-model",
+            "IMAGE_GENERATION_MAX_OUTPUT_COUNT": "6",
+        },
+    )
+    settings = ImageGenerationSettings.from_configuration(configuration)
+
+    assert settings.model == "deployment-image-model"
+    assert settings.max_output_count == 6
+    assert settings.timeout_seconds == 900
+    assert "inherited-secret" not in str(settings.safe_metadata())
+
+
+def test_artifact_storage_uses_yaml_and_environment_override_without_exposing_s3_details(tmp_path: Path) -> None:
+    _write(tmp_path / "config" / "application.yaml", """
+artifact-storage:
+  type: s3_object_storage
+  s3-enabled: true
+  s3-endpoint: http://object-store.example
+  s3-bucket: artifact-bucket
+  s3-access-key: yaml-access
+  s3-secret-key: yaml-secret
+  s3-prefix: yaml-prefix
+""")
+
+    configuration = load_application_configuration(
+        root=tmp_path,
+        environ={
+            "AI_AGENT_ARTIFACT_S3_PREFIX": "runtime-prefix",
+            "AI_AGENT_ARTIFACT_S3_READ_TIMEOUT_SECONDS": "45",
+        },
+    )
+    settings = ArtifactStorageSettings.from_configuration(configuration)
+
+    assert settings.active_type == S3_STORAGE_TYPE
+    assert settings.s3_prefix == "runtime-prefix"
+    assert settings.s3_read_timeout_seconds == 45
+    assert settings.s3_secret_key == "yaml-secret"

@@ -41,14 +41,22 @@ public class ArtifactContentController {
     }
 
     @GetMapping("/preview")
-    public ResponseEntity<?> preview(@PathVariable("runId") String runId,
-                                     @PathVariable("artifactId") String artifactId) {
-        try {
-            return ResponseEntity.ok().contentType(new MediaType("text", "plain", StandardCharsets.UTF_8))
-                    .body(artifactContentApplicationService.preview(runId, artifactId));
-        } catch (ArtifactContentAccessException exception) {
-            return accessError(exception.getState());
-        }
+    public ResponseEntity<StreamingResponseBody> preview(@PathVariable("runId") String runId,
+                                                          @PathVariable("artifactId") String artifactId) {
+        ArtifactContentAccessService.ArtifactPreview preview = artifactContentApplicationService.preview(runId, artifactId);
+        StreamingResponseBody body = output -> {
+            if (!preview.isBinary()) {
+                output.write(preview.getText().getBytes(StandardCharsets.UTF_8));
+                return;
+            }
+            try (var input = preview.getStream()) {
+                input.transferTo(output);
+            }
+        };
+        MediaType contentType = preview.isBinary()
+                ? parseMediaType(preview.getMimeType())
+                : new MediaType("text", "plain", StandardCharsets.UTF_8);
+        return ResponseEntity.ok().contentType(contentType).body(body);
     }
 
     @GetMapping("/download")

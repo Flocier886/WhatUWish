@@ -6,6 +6,7 @@ import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeBinding;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeDescriptor;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeSource;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessState;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewDescriptor;
 import com.flocier.domain.agent.runtime.event.ArtifactCreatedPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
 import com.flocier.domain.agent.runtime.event.RuntimeReplayEventMapper;
@@ -90,6 +91,47 @@ public class ArtifactDeliveryProjectionConsistencyTest {
         Assert.assertFalse(payload.isPreviewSupported());
         Assert.assertFalse(payload.isDownloadSupported());
         Assert.assertNull(payload.getPreview());
+    }
+
+    @Test
+    public void shouldKeepExplicitImagePreviewAcrossLiveFinalAndReplayWithoutStorageFields() {
+        ArtifactLedgerEntity ledger = ledgerArtifact();
+        ledger.setArtifactId("image-1");
+        ledger.setArtifactName("generated.png");
+        ledger.setFileName("generated.png");
+        ledger.setArtifactType("image");
+        ledger.setMimeType("image/png");
+        ledger.setMetadataJson("{\"preview\":{\"kind\":\"image\",\"schemaVersion\":\"v1\"}}");
+        ArtifactCreatedPayload live = (ArtifactCreatedPayload) new RuntimeEventMapper()
+                .artifactCreated(ledger, "agent-1").getPayload();
+        ArtifactReplayEntry replayEntry = new ArtifactReplayEntry(
+                new ReplayEntryMetadata("artifact:image-1", 1, Instant.EPOCH, "run-1", false),
+                "llm-1", "tool-1", "image-1", "generated.png", "image", "image/png", 128L,
+                "safe image summary", "visible", "tool-1", "image_generation_tool",
+                ArtifactAccessState.AVAILABLE.name(), true, true,
+                ArtifactPreviewDescriptor.imageV1());
+        ArtifactCreatedPayload replay = (ArtifactCreatedPayload) new RuntimeReplayEventMapper().project(run(),
+                RunReplayTimeline.builder().runId("run-1").sessionId("session-1")
+                        .entries(List.of(replayEntry)).build()).getEvents().get(0).getPayload();
+        ArtifactRuntimeBinding binding = runtimeBinding();
+        binding.getDescriptor().setArtifactId("image-1");
+        binding.getDescriptor().setName("generated.png");
+        binding.getDescriptor().setFileName("generated.png");
+        binding.getDescriptor().setArtifactType("image");
+        binding.getDescriptor().setMimeType("image/png");
+        binding.getDescriptor().setMetadata(java.util.Map.of("preview", java.util.Map.of("kind", "image", "schemaVersion", "v1")));
+        ArtifactDeliveryFileEntity finalFile = ArtifactDeliveryFileEntity.from(binding);
+
+        Assert.assertEquals(ArtifactPreviewDescriptor.imageV1(), live.getPreview());
+        Assert.assertEquals(ArtifactPreviewDescriptor.imageV1(), replay.getPreview());
+        Assert.assertEquals(ArtifactPreviewDescriptor.imageV1(), finalFile.getPreview());
+        Assert.assertTrue(live.isPreviewSupported());
+        Assert.assertTrue(replay.isPreviewSupported());
+        Assert.assertTrue(finalFile.isPreviewSupported());
+        String publicJson = JSON.toJSONString(List.of(live, replay, finalFile));
+        Assert.assertFalse(publicJson.contains("storageKey"));
+        Assert.assertFalse(publicJson.contains("storageRef"));
+        Assert.assertFalse(publicJson.contains("private/artifacts"));
     }
 
     private ArtifactLedgerEntity ledgerArtifact() {

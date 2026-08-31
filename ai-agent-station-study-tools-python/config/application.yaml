@@ -55,3 +55,24 @@ report-runtime:
   delta-batch-chars: 480
   delta-interval-ms: 350
   max-delta-chars: 120000
+
+# 图片生成保留独立运行预算。model、api-base、api-key 仅可在
+# application.local.yaml 或 IMAGE_GENERATION_* 部署环境变量中设置，前端与 Java
+# 请求均不可传入或覆盖这些敏感连接信息。
+image-generation-runtime:
+  provider: openai-compatible
+  # 图片生成可能经历 Responses / native edits / legacy / chat 兼容降级，不能沿用
+  # 普通短请求的超时；真实值由服务端配置，单元测试使用 mock upstream。
+  timeout-seconds: 900
+  max-reference-bytes: 10485760
+  max-output-count: 10
+
+# Artifact 默认写入本地。若启用 MinIO/S3，请只在 application.local.yaml 或
+# AI_AGENT_ARTIFACT_* 环境变量中提供 endpoint、bucket 和凭据，保证 Python
+# 生成端与 Java 文件访问端落到同一后端；不得将这些私有信息提交到仓库。
+artifact-storage:
+  type: local_artifact_storage
+  s3-region: us-east-1
+  s3-path-style: true
+  s3-connect-timeout-seconds: 5
+  s3-read-timeout-seconds: 30

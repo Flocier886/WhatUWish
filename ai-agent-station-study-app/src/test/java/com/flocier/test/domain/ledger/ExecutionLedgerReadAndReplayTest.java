@@ -2,6 +2,10 @@ package com.flocier.test.domain.ledger;
 
 import com.flocier.domain.agent.runtime.artifact.ArtifactReplayResolver;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessState;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentStore;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentStoreException;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactStoredContent;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.ledger.model.entity.LlmInvocationLedgerEntity;
 import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
@@ -111,6 +115,37 @@ public class ExecutionLedgerReadAndReplayTest {
         Assert.assertFalse(artifact.isDownloadSupported());
     }
 
+    @Test
+    public void shouldKeepPhysicallyUnavailableArtifactAsUnavailableReplayFact() {
+        Fixture fixture = new Fixture();
+        fixture.runRepository.save(run("run-missing-replay"));
+        fixture.artifactRepository.save(ArtifactLedgerEntity.builder()
+                .artifactId("artifact-missing-replay")
+                .runId("run-missing-replay")
+                .artifactRole("output")
+                .visibility("visible")
+                .artifactType("image")
+                .artifactName("missing.png")
+                .fileName("missing.png")
+                .mimeType("image/png")
+                .storageType("s3")
+                .storageKey("missing/replay.png")
+                .storageRef("missing/replay.png")
+                .metadataJson("{\"preview\":{\"kind\":\"image\",\"schemaVersion\":\"v1\"}}")
+                .createdAt(Instant.now())
+                .build());
+
+        ArtifactReplayEntry artifact = fixture.replayService.replayRun("run-missing-replay").getEntries().stream()
+                .filter(ArtifactReplayEntry.class::isInstance)
+                .map(ArtifactReplayEntry.class::cast)
+                .findFirst()
+                .orElseThrow();
+
+        Assert.assertEquals(ArtifactAccessState.UNAVAILABLE.name(), artifact.getAccessState());
+        Assert.assertFalse(artifact.isPreviewSupported());
+        Assert.assertFalse(artifact.isDownloadSupported());
+    }
+
     private static RunLedgerEntity run(String runId) {
         Instant now = Instant.now();
         return RunLedgerEntity.builder().runId(runId).sessionId("session-replay").status("COMPLETED")
@@ -142,8 +177,28 @@ public class ExecutionLedgerReadAndReplayTest {
         private final ExecutionLedgerReadService readService = new ExecutionLedgerReadService(
                 runRepository, llmRepository, toolRepository, artifactRepository);
         private final DefaultToolReplayProjector defaultProjector = new DefaultToolReplayProjector();
+        private final ArtifactContentStore artifactContentStore = new ArtifactContentStore() {
+            @Override
+            public ArtifactStoredContent inspect(ArtifactContentLocator locator) {
+                if (locator == null || locator.preferredKey().startsWith("missing/")) {
+                    throw new ArtifactContentStoreException("ARTIFACT_UNAVAILABLE");
+                }
+                return new ArtifactStoredContent(1L);
+            }
+
+            @Override
+            public java.io.InputStream openDownload(ArtifactContentLocator locator) {
+                throw new UnsupportedOperationException("不应在回放阶段读取 Artifact 内容");
+            }
+
+            @Override
+            public byte[] readPreview(ArtifactContentLocator locator, int maxBytes) {
+                throw new UnsupportedOperationException("不应在回放阶段读取 Artifact 内容");
+            }
+        };
         private final ReplayProjector replayProjector = new ReplayProjector(
-                new ToolReplayProjectorRegistry(List.of(defaultProjector), defaultProjector), new ArtifactReplayResolver());
+                new ToolReplayProjectorRegistry(List.of(defaultProjector), defaultProjector), new ArtifactReplayResolver(),
+                artifactContentStore);
         private final ExecutionReplayService replayService = new ExecutionReplayService(readService, replayProjector);
     }
 }

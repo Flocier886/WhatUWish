@@ -57,8 +57,8 @@ export function ArtifactPreviewDialog({ artifact, dataSource, open, returnFocusR
         </header>
         <div ref={scrollRootRef} className={styles.scrollRoot} data-testid="artifact-reader-scroll-root">
           {preview.status === 'LOADING' && <div className={styles.state} role="status"><LoaderCircle className={styles.spinner} size={22} />正在加载文件内容</div>}
-          {preview.status === 'READY' && preview.content?.trim() === '' && <div className={styles.state} role="status">这个文件没有可显示的内容。</div>}
-          {preview.status === 'READY' && preview.content !== undefined && preview.content.trim() !== '' && Renderer && <Renderer content={preview.content} scrollRootRef={scrollRootRef} />}
+          {preview.status === 'READY' && preview.value?.kind === 'text' && preview.value.content.trim() === '' && <div className={styles.state} role="status">这个文件没有可显示的内容。</div>}
+          {preview.status === 'READY' && preview.value && (preview.value.kind === 'binary' || preview.value.content.trim() !== '') && Renderer && <Renderer preview={preview.value} scrollRootRef={scrollRootRef} />}
           {preview.status !== 'IDLE' && preview.status !== 'LOADING' && preview.status !== 'READY' && <div className={styles.state} role="alert">
             <p>{statusMessage[preview.status]}</p>
             {(preview.status === 'NETWORK_ERROR' || preview.status === 'UNAVAILABLE') && <button type="button" className={styles.retryButton} onClick={preview.retry}><RefreshCw size={16} />重试</button>}
