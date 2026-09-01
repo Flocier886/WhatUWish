@@ -2,12 +2,16 @@ package com.flocier.test.domain.llm;
 
 import com.flocier.domain.agent.reactor.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
-import com.flocier.domain.agent.runtime.agent.tool.DefaultMcpToolAccessor;
 import com.flocier.domain.agent.runtime.agent.tool.DefaultToolCollectionFactory;
 import com.flocier.domain.agent.runtime.agent.tool.DefaultToolRunner;
+import com.flocier.domain.agent.runtime.agent.tool.McpToolAccessor;
+import com.flocier.domain.agent.runtime.agent.tool.mcp.McpToolDefinition;
 import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolClient;
+import com.flocier.domain.agent.runtime.agent.tool.impl.RagRetrievalTool;
 import com.flocier.domain.agent.runtime.llm.LLM;
+import com.flocier.domain.agent.service.armory.support.RagAdvanceAdvisorBeansProvider;
+import com.flocier.domain.agent.service.rag.retrieval.EnhancedRagRetriever;
 import com.flocier.domain.agent.runtime.skill.DefaultSkillParser;
 import com.flocier.domain.agent.runtime.skill.DefaultSkillRegistry;
 import com.flocier.domain.agent.runtime.skill.SkillExecutor;
@@ -18,6 +22,7 @@ import com.flocier.domain.agent.runtime.skill.SkillYamlParser;
 import org.junit.Test;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.ai.vectorstore.VectorStore;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -30,6 +35,90 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class DefaultToolCollectionFactoryTest {
+
+    @Test
+    public void shouldCreateConfiguredEnhancedRagRetrievalTool() {
+        ReactorConfig reactorConfig = new ReactorConfig();
+        ReflectionTestUtils.setField(reactorConfig, "toolConfigMap", Map.of(
+                "rag_retrieval_tool", Map.of(
+                        "type", "rag_retrieval",
+                        "enabled", true,
+                        "description", "查询内部知识库",
+                        "params", Map.of("type", "object"),
+                        "vectorTopK", 12,
+                        "keywordTopK", 12,
+                        "rerankTopK", 5,
+                        "queryRewrite", true,
+                        "rerank", true
+                )
+        ));
+        ReflectionTestUtils.setField(reactorConfig, "toolDefaults", Map.of(
+                "enabledTools", List.of("rag_retrieval_tool")
+        ));
+        ReflectionTestUtils.setField(reactorConfig, "skillRuntimeOptions", SkillRuntimeOptions.builder()
+                .enabled(false).reactEnabled(true).masterStyleToolsEnabled(true).build());
+
+        McpToolAccessor mcpToolAccessor = Mockito.mock(McpToolAccessor.class);
+        Mockito.when(mcpToolAccessor.listTools()).thenReturn(List.of());
+        RagAdvanceAdvisorBeansProvider provider = Mockito.mock(RagAdvanceAdvisorBeansProvider.class);
+        Mockito.when(provider.getQueryRewriter("OpenAiQueryRewriter"))
+                .thenReturn((query, context) -> query);
+        Mockito.when(provider.getKeywordRetriever("EsBm25KeywordRetriever"))
+                .thenReturn((query, topK, context) -> List.of());
+        Mockito.when(provider.getReranker("BgeRerankerV2M3Client"))
+                .thenReturn((query, candidates, context) -> List.of());
+
+        DefaultToolCollectionFactory factory = new DefaultToolCollectionFactory();
+        ReflectionTestUtils.setField(factory, "reactorConfig", reactorConfig);
+        ReflectionTestUtils.setField(factory, "mcpToolAccessor", mcpToolAccessor);
+        ReflectionTestUtils.setField(factory, "vectorStore", Mockito.mock(VectorStore.class));
+        ReflectionTestUtils.setField(factory, "ragAdvanceAdvisorBeansProvider", provider);
+
+        ToolCollection collection = factory.create(AgentContext.builder().build());
+
+        assertTrue(collection.getRequired("rag_retrieval_tool") instanceof RagRetrievalTool);
+        assertTrue(collection.exportToolDefinitions().containsKey("rag_retrieval_tool"));
+        Mockito.verify(provider).getQueryRewriter("OpenAiQueryRewriter");
+        Mockito.verify(provider).getKeywordRetriever("EsBm25KeywordRetriever");
+        Mockito.verify(provider).getReranker("BgeRerankerV2M3Client");
+    }
+
+    @Test
+    public void shouldReplaceStaticMcpPlaceholderWithDiscoveredTool() {
+        ReactorConfig reactorConfig = new ReactorConfig();
+        ReflectionTestUtils.setField(reactorConfig, "toolConfigMap", Map.of(
+                "old_mcp_placeholder", Map.of("type", "mcp", "enabled", true)
+        ));
+        ReflectionTestUtils.setField(reactorConfig, "toolDefaults", Map.of(
+                "enabledTools", List.of("old_mcp_placeholder")
+        ));
+        ReflectionTestUtils.setField(reactorConfig, "skillRuntimeOptions", SkillRuntimeOptions.builder()
+                .enabled(false).reactEnabled(true).masterStyleToolsEnabled(true).build());
+
+        McpToolDefinition definition = McpToolDefinition.builder()
+                .mcpId("server-1")
+                .remoteToolName("search")
+                .exposedToolName("mcp__server-1__search")
+                .description("search through MCP")
+                .transportType("stdio")
+                .inputSchema(Map.of("type", "object", "properties", Map.of(
+                        "query", Map.of("type", "string")
+                )))
+                .build();
+        McpToolAccessor accessor = Mockito.mock(McpToolAccessor.class);
+        Mockito.when(accessor.listTools()).thenReturn(List.of(definition));
+
+        DefaultToolCollectionFactory factory = new DefaultToolCollectionFactory();
+        ReflectionTestUtils.setField(factory, "reactorConfig", reactorConfig);
+        ReflectionTestUtils.setField(factory, "mcpToolAccessor", accessor);
+
+        ToolCollection collection = factory.create(AgentContext.builder().build());
+
+        assertEquals(1, collection.listTools().size());
+        assertTrue(collection.getOptional("mcp__server-1__search").isPresent());
+        assertFalse(collection.getOptional("old_mcp_placeholder").isPresent());
+        assertTrue(collection.exportToolDefinitions().containsKey("mcp__server-1__search"));
+    }
 
     @Test
     public void shouldCreateRealPythonToolCollectionFromReactorConfig() {
@@ -73,7 +162,9 @@ public class DefaultToolCollectionFactoryTest {
 
         DefaultToolCollectionFactory factory = new DefaultToolCollectionFactory();
         ReflectionTestUtils.setField(factory, "reactorConfig", reactorConfig);
-        ReflectionTestUtils.setField(factory, "mcpToolAccessor", new DefaultMcpToolAccessor());
+        McpToolAccessor mcpToolAccessor = Mockito.mock(McpToolAccessor.class);
+        Mockito.when(mcpToolAccessor.listTools()).thenReturn(List.of());
+        ReflectionTestUtils.setField(factory, "mcpToolAccessor", mcpToolAccessor);
         ReflectionTestUtils.setField(factory, "pythonToolClient", new PythonToolClient());
         DefaultSkillRegistry skillRegistry = new DefaultSkillRegistry(
                 reactorConfig.getSkillRuntimeOptions(),
@@ -102,6 +193,13 @@ public class DefaultToolCollectionFactoryTest {
         assertTrue(toolCollection.describeTools().contains("skill_grep_tool"));
         assertTrue(toolCollection.describeTools().contains("skill_script_runner_tool"));
         assertFalse(toolCollection.describeTools().contains("skill_execute_tool"));
+
+        String skillToolDescription = toolCollection.getRequired("skill_tool").description();
+        assertTrue(skillToolDescription.contains("根据用户的自然语言意图匹配"));
+        assertTrue(skillToolDescription.contains("github-deep-research"));
+        assertTrue(skillToolDescription.contains("分析仓库架构"));
+        assertTrue(skillToolDescription.contains("comprehensive analysis"));
+        assertTrue(skillToolDescription.contains("github_api(python)"));
     }
 
     private Map<String, Object> mapOf(Object... values) {

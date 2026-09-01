@@ -253,6 +253,56 @@ public class AgentRepository implements IAgentRepository {
     }
 
     @Override
+    public List<AiClientToolMcpVO> queryEnabledAiClientToolMcpVOList() {
+        List<AiClientToolMcp> enabled = aiClientToolMcpDao.queryEnabledMcps();
+        if (enabled == null || enabled.isEmpty()) {
+            return List.of();
+        }
+        List<AiClientToolMcpVO> result = new ArrayList<>();
+        for (AiClientToolMcp item : enabled) {
+            if (item == null || StringUtils.isBlank(item.getMcpId())) {
+                continue;
+            }
+            try {
+                result.add(toMcpVO(item));
+            } catch (Exception exception) {
+                log.error("解析启用 MCP 配置失败: mcpId={}, transportType={}, reason={}",
+                        item.getMcpId(), item.getTransportType(), exception.getMessage(), exception);
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    private AiClientToolMcpVO toMcpVO(AiClientToolMcp item) throws Exception {
+        AiClientToolMcpVO result = AiClientToolMcpVO.builder()
+                .mcpId(item.getMcpId())
+                .mcpName(item.getMcpName())
+                .transportType(item.getTransportType())
+                .transportConfig(item.getTransportConfig())
+                .requestTimeout(item.getRequestTimeout())
+                .build();
+        String transportType = item.getTransportType();
+        String transportConfig = item.getTransportConfig();
+        if ("sse".equalsIgnoreCase(transportType)) {
+            result.setTransportConfigSse(new ObjectMapper().readValue(
+                    transportConfig, AiClientToolMcpVO.TransportConfigSse.class));
+        } else if ("stdio".equalsIgnoreCase(transportType)) {
+            Map<String, AiClientToolMcpVO.TransportConfigStdio.Stdio> stdio = JSON.parseObject(
+                    transportConfig, new TypeReference<>() { });
+            AiClientToolMcpVO.TransportConfigStdio config = new AiClientToolMcpVO.TransportConfigStdio();
+            config.setStdio(stdio);
+            result.setTransportConfigStdio(config);
+        } else if ("streamableHttp".equalsIgnoreCase(transportType)
+                || "streamable_http".equalsIgnoreCase(transportType)) {
+            result.setTransportConfigStreamableHttp(new ObjectMapper().readValue(
+                    transportConfig, AiClientToolMcpVO.TransportConfigStreamableHttp.class));
+        } else {
+            throw new IllegalArgumentException("不支持的 MCP transportType: " + transportType);
+        }
+        return result;
+    }
+
+    @Override
     public List<AiClientSystemPromptVO> AiClientSystemPromptVOByClientIds(List<String> clientIdList) {
         if (clientIdList == null || clientIdList.isEmpty()) {
             return List.of();

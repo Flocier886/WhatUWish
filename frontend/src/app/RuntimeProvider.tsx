@@ -1,13 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type PropsWithChildren } from 'react';
 import { createInitialState, runtimeReducer, type RuntimeAction } from '@/domain/runtime/event-reducer';
-import type { ImageGenerationWorkbenchCommand, RunReplay, RunSummary, RuntimeConsoleState, SessionSummary, StartRunCommand } from '@/domain/runtime/types';
+import type { RunReplay, RuntimeConsoleState, SessionSummary, StartRunCommand } from '@/domain/runtime/types';
 import type { RuntimeDataSource } from '@/gateways/RuntimeDataSource';
 import { RuntimeEventApiDataSource } from '@/gateways/RuntimeEventApiDataSource';
 
 interface RuntimeContextValue {
   state: RuntimeConsoleState;
   startRun(command: StartRunCommand): Promise<void>;
-  startImageGenerationRun(command: ImageGenerationWorkbenchCommand): Promise<RunSummary | undefined>;
   selectRun(runId: string): void;
   refreshAgents(): Promise<void>;
   refreshRuns(sessionId?: string): Promise<void>;
@@ -119,23 +118,6 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     }
   }, [dataSource, dispatchIfMounted, subscribe, refreshSessions]);
 
-  const startImageGenerationRun = useCallback(async (command: ImageGenerationWorkbenchCommand) => {
-    if (!dataSource.startImageGenerationRun) {
-      dispatchIfMounted({ type: 'STREAM_STATE_CHANGED', state: 'ERROR', message: '当前运行数据源不支持图片工作台。' });
-      return undefined;
-    }
-    try {
-      const run = await dataSource.startImageGenerationRun(command);
-      dispatchIfMounted({ type: 'RUN_CREATED', run });
-      void refreshSessions();
-      subscribe(run.runId);
-      return run;
-    } catch {
-      dispatchIfMounted({ type: 'STREAM_STATE_CHANGED', state: 'ERROR', message: '无法创建图片生成 Run，请检查输入后重试。' });
-      return undefined;
-    }
-  }, [dataSource, dispatchIfMounted, refreshSessions, subscribe]);
-
   const selectSession = useCallback(async (sessionId: string) => {
     selectedSessionId.current = sessionId;
     dispatchIfMounted({ type: 'SESSION_SELECTED', sessionId });
@@ -176,7 +158,6 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
   const value = useMemo<RuntimeContextValue>(() => ({
     state,
     startRun,
-    startImageGenerationRun,
     selectRun: (runId) => dispatchIfMounted({ type: 'RUN_SELECTED', runId }),
     refreshAgents,
     refreshRuns,
@@ -184,7 +165,7 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     sessions,
     selectSession,
     createSession,
-  }), [state, startRun, startImageGenerationRun, dispatchIfMounted, refreshAgents, refreshRuns, loadReplay, sessions, selectSession, createSession]);
+  }), [state, startRun, dispatchIfMounted, refreshAgents, refreshRuns, loadReplay, sessions, selectSession, createSession]);
 
   return <RuntimeContext.Provider value={value}>{children}</RuntimeContext.Provider>;
 }

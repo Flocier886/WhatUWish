@@ -37,11 +37,11 @@ public class ReportInputArtifactResolver {
         for (String artifactId : request.getInputArtifactIds()) {
             ArtifactLedgerEntity artifact = artifactLedgerRepository.findByArtifactId(artifactId)
                     .orElseThrow(() -> new ReportStreamException("report_input_not_found", "指定的输入 Artifact 不存在或不可访问"));
-            if (!runId.equals(artifact.getRunId()) || !context.getSessionId().equals(artifact.getSessionId())
+            if (!context.getSessionId().equals(artifact.getSessionId())
                     || Integer.valueOf(1).equals(artifact.getDeleted())
                     || !"visible".equalsIgnoreCase(artifact.getVisibility())
                     || !"output".equalsIgnoreCase(artifact.getArtifactRole())) {
-                throw new ReportStreamException("report_input_forbidden", "指定的输入 Artifact 不属于当前可访问运行");
+                throw new ReportStreamException("report_input_forbidden", "指定的输入 Artifact 不属于当前可访问会话");
             }
             Long size = artifact.getFileSize() == null ? artifact.getSize() : artifact.getFileSize();
             if (size == null || size < 0 || size > MAX_SINGLE_ARTIFACT_BYTES || !isSupportedText(artifact)

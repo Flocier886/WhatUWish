@@ -36,4 +36,5 @@ public class LlmRuntimeAutoConfigurationTest {
             assertEquals(Double.valueOf(0.8), settings.getModels().get("default-chat").getExtParams().get("top_p"));
         });
     }
+
 }

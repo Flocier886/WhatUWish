@@ -40,6 +40,15 @@ public class MysqlImageGenerationExecutionRepository implements IImageGeneration
         return Optional.ofNullable(dao.queryByToolInvocationId(toolInvocationId)).map(this::toEntity);
     }
 
+    @Override public List<ImageGenerationExecutionEntity> findPageByExecutionSourceAndSession(String executionSource, String sessionId, int offset, int limit) {
+        List<ImageGenerationExecutionPO> values = dao.queryPageByExecutionSourceAndSession(executionSource, sessionId, offset, limit);
+        return values == null ? List.of() : values.stream().map(this::toEntity).toList();
+    }
+
+    @Override public long countByExecutionSourceAndSession(String executionSource, String sessionId) {
+        return dao.countByExecutionSourceAndSession(executionSource, sessionId);
+    }
+
     @Override public List<ImageGenerationExecutionInputArtifactEntity> findInputsByImageGenerationExecutionId(String executionId) {
         List<ImageGenerationExecutionInputArtifactPO> values = dao.queryInputsByImageGenerationExecutionId(executionId);
         return values == null ? List.of() : values.stream().map(this::toInputEntity).toList();
@@ -47,7 +56,7 @@ public class MysqlImageGenerationExecutionRepository implements IImageGeneration
 
     private ImageGenerationExecutionPO toPo(ImageGenerationExecutionEntity value) {
         return ImageGenerationExecutionPO.builder()
-                .imageGenerationExecutionId(value.getImageGenerationExecutionId()).toolInvocationId(value.getToolInvocationId())
+                .imageGenerationExecutionId(value.getImageGenerationExecutionId()).executionSource(value.getExecutionSource()).toolInvocationId(value.getToolInvocationId())
                 .pythonExecutionId(value.getPythonExecutionId()).runId(value.getRunId()).sessionId(value.getSessionId())
                 .requestId(value.getRequestId()).generationMode(value.getGenerationMode()).requestedSize(value.getRequestedSize())
                 .requestedOutputCount(value.getRequestedOutputCount()).generatedOutputCount(value.getGeneratedOutputCount())
@@ -66,7 +75,7 @@ public class MysqlImageGenerationExecutionRepository implements IImageGeneration
 
     private ImageGenerationExecutionEntity toEntity(ImageGenerationExecutionPO value) {
         return ImageGenerationExecutionEntity.builder()
-                .imageGenerationExecutionId(value.getImageGenerationExecutionId()).toolInvocationId(value.getToolInvocationId())
+                .imageGenerationExecutionId(value.getImageGenerationExecutionId()).executionSource(value.getExecutionSource()).toolInvocationId(value.getToolInvocationId())
                 .pythonExecutionId(value.getPythonExecutionId()).runId(value.getRunId()).sessionId(value.getSessionId())
                 .requestId(value.getRequestId()).generationMode(value.getGenerationMode()).requestedSize(value.getRequestedSize())
                 .requestedOutputCount(value.getRequestedOutputCount()).generatedOutputCount(value.getGeneratedOutputCount())

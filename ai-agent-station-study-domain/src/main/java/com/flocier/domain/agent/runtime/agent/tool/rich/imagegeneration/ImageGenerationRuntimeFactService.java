@@ -9,6 +9,7 @@ import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeSource;
 import com.flocier.domain.ledger.adapter.repository.IImageGenerationExecutionRepository;
 import com.flocier.domain.ledger.model.entity.ImageGenerationExecutionEntity;
 import com.flocier.domain.ledger.model.entity.ImageGenerationExecutionInputArtifactEntity;
+import com.flocier.domain.ledger.model.entity.ImageGenerationExecutionSource;
 import com.flocier.domain.ledger.model.entity.RuntimeEventLedgerEntity;
 import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
 import com.flocier.domain.ledger.service.rich.RichRuntimeProgressCommand;
@@ -46,6 +47,7 @@ public class ImageGenerationRuntimeFactService {
         Instant now = Instant.now();
         ImageGenerationExecutionEntity execution = ImageGenerationExecutionEntity.builder()
                 .imageGenerationExecutionId(UUID.randomUUID().toString())
+                .executionSource(ImageGenerationExecutionSource.AGENT_RUNTIME)
                 .toolInvocationId(invocation.getToolInvocationId())
                 .runId(invocation.getRunId())
                 .sessionId(invocation.getSessionId())

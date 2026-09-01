@@ -1,10 +1,13 @@
 -- Image Generation Rich Tool 专属执行投影与有序输入 Artifact 关联。
 -- 部署包含本变更的应用前执行；输出图片继续以 artifact_ledger 为权威，不在本表复制 locator、URL 或图片字节。
 
+SET NAMES utf8mb4;
+
 CREATE TABLE IF NOT EXISTS image_generation_execution (
     id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键',
     image_generation_execution_id VARCHAR(64) NOT NULL COMMENT '图片生成专属执行记录标识',
-    tool_invocation_id VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '一对一关联的通用工具调用账本标识',
+    execution_source VARCHAR(32) NOT NULL COMMENT '执行来源：AGENT_RUNTIME 或 WORKBENCH',
+    tool_invocation_id VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL COMMENT 'Runtime 一对一关联的通用工具调用账本标识；工作台执行为空',
     python_execution_id VARCHAR(160) NULL COMMENT 'Python SSE 执行关联标识',
     run_id VARCHAR(64) NULL COMMENT '所属运行标识',
     session_id VARCHAR(64) NULL COMMENT '所属会话标识',
@@ -29,6 +32,7 @@ CREATE TABLE IF NOT EXISTS image_generation_execution (
     UNIQUE KEY uk_image_generation_execution_id (image_generation_execution_id) COMMENT '图片生成专属执行记录唯一标识约束',
     UNIQUE KEY uk_image_generation_execution_tool_invocation (tool_invocation_id) COMMENT '每个工具调用仅有一个图片生成专属执行记录',
     KEY idx_image_generation_execution_run (run_id, started_at) COMMENT '按运行查询图片生成执行的索引',
+    KEY idx_image_generation_execution_source_session_time (execution_source, session_id, started_at, image_generation_execution_id) COMMENT '按来源、会话和时间分页查询图片执行的索引',
     KEY idx_image_generation_execution_status_time (status, started_at) COMMENT '按状态和开始时间查询的索引',
     CONSTRAINT fk_image_generation_execution_tool_invocation FOREIGN KEY (tool_invocation_id)
         REFERENCES tool_invocation_ledger (tool_invocation_id)

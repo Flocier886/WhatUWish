@@ -6,6 +6,7 @@ import com.flocier.domain.agent.runtime.agent.tool.DefaultToolRunner;
 import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
+import com.flocier.domain.agent.runtime.agent.tool.PreparedToolExecution;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEventDraft;
 import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
@@ -49,6 +50,26 @@ public class DefaultToolRunnerLifecycleTest {
         Assert.assertEquals(List.of(RuntimeEventType.TOOL_STARTED, RuntimeEventType.TOOL_RESULT),
                 fixture.events.stream().map(RuntimeEventDraft::getEventType).toList());
         Assert.assertEquals(invocations.get(0).getToolInvocationId(), fixture.events.get(0).factKey().split(":", 2)[1]);
+    }
+
+    @Test
+    public void shouldPrepareBeforeExecutionAndKeepOneLifecycle() {
+        Fixture fixture = new Fixture(false, false);
+        PreparedToolExecution prepared = fixture.runner.prepare(new ToolCollection(List.of(new SuccessfulTool())),
+                fixture.request("successful_tool", "call-prepared"), fixture.context());
+
+        Assert.assertTrue(prepared.isReady());
+        Assert.assertNotNull(prepared.getInvocation());
+        Assert.assertEquals("RUNNING", prepared.getInvocation().getStatus());
+        Assert.assertEquals(List.of(RuntimeEventType.TOOL_STARTED),
+                fixture.events.stream().map(RuntimeEventDraft::getEventType).toList());
+
+        ToolExecutionResult result = fixture.runner.execute(prepared, fixture.context());
+
+        Assert.assertTrue(result.isSuccess());
+        Assert.assertEquals(1, fixture.toolRepository.findByRunId("run-lifecycle").size());
+        Assert.assertEquals(List.of(RuntimeEventType.TOOL_STARTED, RuntimeEventType.TOOL_RESULT),
+                fixture.events.stream().map(RuntimeEventDraft::getEventType).toList());
     }
 
     @Test

@@ -13,6 +13,7 @@ import lombok.NoArgsConstructor;
 public class ImageGenerationExecutionPO {
     private Long id;
     private String imageGenerationExecutionId;
+    private String executionSource;
     private String toolInvocationId;
     private String pythonExecutionId;
     private String runId;

@@ -3,7 +3,7 @@ package com.flocier.domain.agent.service.armory.node.factory.element.keywordRetr
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
-import com.flocier.domain.agent.service.armory.node.factory.element.RagAnswerAdvanceAdvisor;
+import com.flocier.domain.agent.service.rag.retrieval.EnhancedRagRetriever;
 import com.flocier.domain.agent.service.armory.support.DefaultRagAdvanceAdvisorBeansProvider;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
@@ -32,7 +32,7 @@ import java.util.Objects;
  */
 @Slf4j
 @Component("EsBm25KeywordRetriever")
-public class EsBm25KeywordRetriever implements RagAnswerAdvanceAdvisor.KeywordRetriever {
+public class EsBm25KeywordRetriever implements EnhancedRagRetriever.KeywordRetriever {
 
     @Value("${bm25.es.base-url:http://192.168.100.128:9200}")
     private String baseUrl;
@@ -72,6 +72,7 @@ public class EsBm25KeywordRetriever implements RagAnswerAdvanceAdvisor.KeywordRe
             if (response.statusCode() / 100 != 2) {
                 log.warn("[EsBm25KeywordRetriever] keyword recall fallback: non-2xx HTTP | uri={} | status={} | bodySnippet={}",
                         uri, response.statusCode(), snippet(response.body(), 800));
+                markFallback(context, "non_2xx_response");
                 return List.of();
             }
 
@@ -84,6 +85,7 @@ public class EsBm25KeywordRetriever implements RagAnswerAdvanceAdvisor.KeywordRe
         } catch (Exception e) {
             log.warn("[EsBm25KeywordRetriever] keyword recall fallback: request failed | index={} | topK={}",
                     this.indexName, topK, e);
+            markFallback(context, "request_failed");
             return List.of();
         }
     }
@@ -186,6 +188,18 @@ public class EsBm25KeywordRetriever implements RagAnswerAdvanceAdvisor.KeywordRe
         if (value != null) {
             metadata.put(key, value);
         }
+    }
+
+    /**
+     * 当前 Retriever 保持旧有的“失败时返回空结果”契约，同时留下受控标记，
+     * 供共享检索内核将真实降级投影给 Tool/运行记录，而不泄露 HTTP 细节。
+     */
+    private static void markFallback(Map<String, Object> context, String reason) {
+        if (context == null) {
+            return;
+        }
+        context.put("qa_keyword_fallback", true);
+        context.put("qa_keyword_failure", reason);
     }
 
     private HttpClient httpClient() {

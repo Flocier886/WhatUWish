@@ -13,6 +13,7 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class ImageGenerationExecutionEntity {
     private String imageGenerationExecutionId;
+    private String executionSource;
     private String toolInvocationId;
     private String pythonExecutionId;
     private String runId;

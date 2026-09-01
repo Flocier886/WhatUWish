@@ -45,6 +45,20 @@ def test_java_tool_config_declares_the_same_web_search_contract(config_path: Pat
 
 
 @pytest.mark.parametrize("config_path", JAVA_CONFIGS)
+def test_java_tool_config_exposes_only_public_artifact_read_contract(config_path: Path):
+    tools = read_embedded_json(config_path, "tools", "defaults")
+    defaults = read_embedded_json(config_path, "defaults", "skill")
+
+    artifact_read = tools["artifact_read"]
+    assert artifact_read["type"] == "artifact_read"
+    assert artifact_read["pythonEndpoint"] == "/api/v1/tools/execute"
+    assert artifact_read["params"]["required"] == ["artifactId"]
+    assert set(artifact_read["params"]["properties"]) == {"artifactId", "offset", "limit"}
+    assert artifact_read["params"]["additionalProperties"] is False
+    assert "artifact_read" in defaults["enabledTools"]
+
+
+@pytest.mark.parametrize("config_path", JAVA_CONFIGS)
 def test_java_tool_config_declares_the_same_deep_search_contract(config_path: Path):
     tools = read_embedded_json(config_path, "tools", "defaults")
     defaults = read_embedded_json(config_path, "defaults", "skill")
@@ -66,8 +80,11 @@ def test_java_tool_config_declares_the_same_deep_search_contract(config_path: Pa
     assert properties["preferredDomains"]["maxItems"] == 8
     assert all(properties[field].get("description") for field in properties)
     assert "不用于简单单事实查询" in research["description"]
-    assert "Python 自主规划" in research["description"]
+    assert "互补查询拆分" in research["description"]
+    assert "有限补查判断" in research["description"]
     assert "terminal_completed" in research["description"]
+    assert "terminal_partial" in research["description"]
+    assert "report_tool.inputArtifactIds" in research["description"]
     assert "researchOutcome" in research["description"]
     assert "deep_search_tool" in defaults["enabledTools"]
     assert "research_gather_tool" not in defaults["enabledTools"]

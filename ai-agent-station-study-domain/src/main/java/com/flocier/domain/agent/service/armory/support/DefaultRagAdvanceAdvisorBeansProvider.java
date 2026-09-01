@@ -3,7 +3,7 @@ package com.flocier.domain.agent.service.armory.support;
 import com.flocier.domain.agent.model.vo.AiQueryRewriterTypeEnumVO;
 import com.flocier.domain.agent.model.vo.AiRerankerTypeEnumVO;
 import com.flocier.domain.agent.model.vo.AiKeywordRetrieverTypeEnumVO;
-import com.flocier.domain.agent.service.armory.node.factory.element.RagAnswerAdvanceAdvisor;
+import com.flocier.domain.agent.service.rag.retrieval.EnhancedRagRetriever;
 import com.flocier.domain.agent.service.armory.node.factory.element.keywordRetriever.EsBm25KeywordRetriever;
 import com.flocier.domain.agent.service.armory.node.factory.element.queryRewriter.OpenAiQueryRewriter;
 import com.flocier.domain.agent.service.armory.node.factory.element.rerank.BgeRerankerV2M3Client;
@@ -29,21 +29,21 @@ public class DefaultRagAdvanceAdvisorBeansProvider implements RagAdvanceAdvisorB
     }
 
     @Override
-    public RagAnswerAdvanceAdvisor.QueryRewriter getQueryRewriter(String typeCode) {
+    public EnhancedRagRetriever.QueryRewriter getQueryRewriter(String typeCode) {
         return switch (AiQueryRewriterTypeEnumVO.getByCode(typeCode.trim())) {
             case OPENAI_QUERY_REWRITER -> openAiQueryRewriter;
         };
     }
 
     @Override
-    public RagAnswerAdvanceAdvisor.KeywordRetriever getKeywordRetriever(String typeCode) {
+    public EnhancedRagRetriever.KeywordRetriever getKeywordRetriever(String typeCode) {
         return switch (AiKeywordRetrieverTypeEnumVO.getByCode(typeCode.trim())) {
             case ES_BM25_KEYWORD_RETRIEVER -> esBm25KeywordRetriever;
         };
     }
 
     @Override
-    public RagAnswerAdvanceAdvisor.Reranker getReranker(String typeCode) {
+    public EnhancedRagRetriever.Reranker getReranker(String typeCode) {
         return switch (AiRerankerTypeEnumVO.getByCode(typeCode.trim())) {
             case BGE_RERANKER_V2_M3_CLIENT -> bgeRerankerV2M3Client;
         };

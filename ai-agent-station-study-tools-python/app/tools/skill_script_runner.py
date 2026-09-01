@@ -15,6 +15,9 @@ from app.tools.base import BasePythonTool
 from app.tools.observation import script_observation
 
 
+SUPPORTED_RUNTIMES = {"python", "node", "shell", "powershell", "bat"}
+
+
 @dataclass
 class PreparedSkillWorkspace:
     """脚本执行前准备好的临时 skill 工作区。"""
@@ -46,11 +49,10 @@ class SkillScriptRunnerTool(BasePythonTool):
         skill_name = str(args.get("skillName") or "")
         skill_version = str(args.get("skillVersion") or "")
         action_name = str(args.get("actionName") or args.get("scriptName") or "")
-        runtime = str(args.get("runtime") or "python").lower()
+        runtime = str(args.get("runtime") or "python").strip().lower()
         artifact_policy = str(args.get("artifactPolicy") or "none")
 
-        if runtime != "python":
-            # 当前第一版只开放 python，其他 runtime 先返回 blocked，避免隐式扩权。
+        if runtime not in SUPPORTED_RUNTIMES:
             return self._result(
                 request_id,
                 skill_execution_id,
@@ -66,7 +68,7 @@ class SkillScriptRunnerTool(BasePythonTool):
                 "Unsupported script runtime.",
                 {},
                 [],
-                "Use a python action or adapt the skill package.",
+                "Use one of the supported runtimes: python, node, shell, powershell or bat.",
                 "script_runtime_unsupported",
                 f"Unsupported runtime: {runtime}",
             )
@@ -129,11 +131,14 @@ class SkillScriptRunnerTool(BasePythonTool):
                     "SKILL_OUTPUT_DIR": str(prepared_workspace.output_dir),
                 }
             )
-            # 使用当前 Python 解释器执行脚本，cwd 固定在临时 skill 副本，避免污染原始 skill 包。
+            # 根据注册 runtime 选择解释器；cwd 固定在临时 skill 副本，避免污染原始 skill 包。
+            command = self._build_command(runtime, prepared_workspace.script_path, argv)
             completed = subprocess.run(
-                [sys.executable, str(prepared_workspace.script_path), *argv],
+                command,
                 input=json.dumps(payload, ensure_ascii=False),
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 capture_output=True,
                 cwd=str(prepared_workspace.skill_root),
                 timeout=timeout_seconds,
@@ -163,6 +168,16 @@ class SkillScriptRunnerTool(BasePythonTool):
             )
         except ModuleNotFoundError as exc:
             return self._dependency_missing(request_id, skill_execution_id, skill_name, skill_version, action_name, runtime, str(exc))
+        except FileNotFoundError as exc:
+            return self._runtime_unavailable(
+                request_id,
+                skill_execution_id,
+                skill_name,
+                skill_version,
+                action_name,
+                runtime,
+                str(exc),
+            )
         except Exception as exc:
             return self._result(
                 request_id,
@@ -269,6 +284,76 @@ class SkillScriptRunnerTool(BasePythonTool):
         if not resolved.exists() or not resolved.is_file():
             raise ValueError(f"script file not found: {script_path}")
         return resolved
+
+    def _build_command(self, runtime: str, script_path: Path, argv: list[str]) -> list[str]:
+        """按 master-style runtime 约定构造脚本命令，不经过 shell 字符串拼接。"""
+        normalized_runtime = (runtime or "").strip().lower()
+        if normalized_runtime not in SUPPORTED_RUNTIMES:
+            raise ValueError(f"Unsupported runtime: {runtime}")
+
+        if normalized_runtime == "python":
+            executable = self._resolve_executable(
+                "SKILL_PYTHON_BIN",
+                [sys.executable, "python", "python3"],
+            )
+            return [executable, str(script_path), *argv]
+        if normalized_runtime == "node":
+            executable = self._resolve_executable("SKILL_NODE_BIN", ["node"])
+            return [executable, str(script_path), *argv]
+        if normalized_runtime == "shell":
+            executable = self._resolve_executable("SKILL_SHELL_BIN", self._shell_candidates())
+            return [executable, str(script_path), *argv]
+        if normalized_runtime == "powershell":
+            executable = self._resolve_executable("SKILL_POWERSHELL_BIN", ["pwsh", "powershell"])
+            return [
+                executable,
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(script_path),
+                *argv,
+            ]
+
+        executable = self._resolve_executable("SKILL_BAT_BIN", [os.environ.get("ComSpec"), "cmd"])
+        return [executable, "/c", str(script_path), *argv]
+
+    def _resolve_executable(self, env_key: str, candidates: list[str | None]) -> str:
+        """优先使用显式运行时配置，否则从当前进程 PATH 中解析可执行文件。"""
+        override = os.getenv(env_key)
+        if override:
+            resolved_override = shutil.which(override)
+            if resolved_override:
+                return resolved_override
+            override_path = Path(override).expanduser()
+            if override_path.is_file():
+                return str(override_path.resolve())
+            raise FileNotFoundError(f"Runtime executable configured by {env_key} was not found: {override}")
+
+        for candidate in candidates:
+            if not candidate:
+                continue
+            resolved = shutil.which(candidate)
+            if resolved:
+                return resolved
+            candidate_path = Path(candidate).expanduser()
+            if candidate_path.is_file():
+                return str(candidate_path.resolve())
+        raise FileNotFoundError(f"Runtime executable not found for {env_key}")
+
+    def _shell_candidates(self) -> list[str | None]:
+        """Windows 优先使用 Git Bash，避免命中未安装发行版的 WSL bash 占位程序。"""
+        candidates: list[str | None] = []
+        if os.name == "nt":
+            git = shutil.which("git")
+            if git:
+                git_root = Path(git).resolve().parents[1]
+                candidates.extend([
+                    str(git_root / "bin" / "bash.exe"),
+                    str(git_root / "usr" / "bin" / "bash.exe"),
+                ])
+        candidates.extend(["bash", "sh"])
+        return candidates
 
     def _prepare_workspace(self, skill_base_path: Path, script_path: str, arguments_json: str) -> PreparedSkillWorkspace:
         """复制 skill 包到临时工作区，并写入脚本参数文件。"""
@@ -474,6 +559,37 @@ class SkillScriptRunnerTool(BasePythonTool):
             [],
             "Install the declared dependency or mark the package as adaptable.",
             "script_dependency_missing",
+            message,
+        )
+
+    def _runtime_unavailable(
+        self,
+        request_id: str,
+        skill_execution_id: str,
+        skill_name: str,
+        skill_version: str,
+        action_name: str,
+        runtime: str,
+        message: str,
+    ) -> ToolExecuteResponse:
+        """构造运行时解释器未安装或配置错误时的可恢复 blocked 结果。"""
+        return self._result(
+            request_id,
+            skill_execution_id,
+            skill_name,
+            skill_version,
+            action_name,
+            runtime,
+            False,
+            "blocked",
+            None,
+            "",
+            message,
+            "Script runtime is unavailable.",
+            {},
+            [],
+            f"Install the {runtime} runtime or configure its SKILL_*_BIN environment variable.",
+            "script_runtime_unavailable",
             message,
         )
 

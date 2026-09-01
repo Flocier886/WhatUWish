@@ -55,7 +55,7 @@ public class RuntimeEventMapper {
         return new RuntimeEventDraft(RuntimeEventType.TOOL_RESULT, instant(invocation.getFinishedAt()),
                 invocation.getSessionId(), invocation.getRunId(), invocation.getRequestId(), agentId(invocation.getExt()),
                 new ToolResultPayload(invocation.getToolInvocationId(), invocation.getToolCallId(), invocation.getLlmInvocationId(),
-                        invocation.getStepNo(), invocation.getToolName(), status,
+                        invocation.getStepNo(), invocation.getDispatchOrder(), invocation.getToolName(), status,
                         invocation.getLlmInvocationId() == null ? "ORPHAN" : "PERSISTED",
                         RuntimeEventToolPresentation.arguments(invocation.getToolName(), invocation.getRequestSummary()),
                         RuntimeEventToolPresentation.observation(invocation.getToolName(),
@@ -71,7 +71,7 @@ public class RuntimeEventMapper {
         return new RuntimeEventDraft(RuntimeEventType.TOOL_STARTED, instant(invocation.getStartedAt()),
                 invocation.getSessionId(), invocation.getRunId(), invocation.getRequestId(), agentId(invocation.getExt()),
                 new ToolStartedPayload(invocation.getToolInvocationId(), invocation.getToolCallId(),
-                        invocation.getLlmInvocationId(), invocation.getStepNo(), invocation.getToolName(), "RUNNING",
+                        invocation.getLlmInvocationId(), invocation.getStepNo(), invocation.getDispatchOrder(), invocation.getToolName(), "RUNNING",
                         invocation.getLlmInvocationId() == null ? "ORPHAN" : "PERSISTED",
                         RuntimeEventToolPresentation.arguments(invocation.getToolName(), invocation.getRequestSummary())));
     }

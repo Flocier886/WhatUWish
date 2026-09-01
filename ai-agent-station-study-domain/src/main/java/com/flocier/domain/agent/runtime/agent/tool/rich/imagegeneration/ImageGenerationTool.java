@@ -27,7 +27,7 @@ public class ImageGenerationTool implements RichTool {
     private final Object params;
     private final String pythonService;
     private final String pythonEndpoint;
-    private final ImageGenerationStreamClient streamClient;
+    private final ImageGenerationExecutionKernel executionKernel;
     private final ImageGenerationInputArtifactResolver inputArtifactResolver;
     private final LedgerFactService ledgerFactService;
     private final ImageGenerationRuntimeFactService runtimeFactService;
@@ -38,7 +38,7 @@ public class ImageGenerationTool implements RichTool {
             Object params,
             String pythonService,
             String pythonEndpoint,
-            ImageGenerationStreamClient streamClient,
+            ImageGenerationExecutionKernel executionKernel,
             ImageGenerationInputArtifactResolver inputArtifactResolver,
             LedgerFactService ledgerFactService,
             ImageGenerationRuntimeFactService runtimeFactService
@@ -48,7 +48,7 @@ public class ImageGenerationTool implements RichTool {
         this.params = params;
         this.pythonService = pythonService;
         this.pythonEndpoint = pythonEndpoint;
-        this.streamClient = streamClient;
+        this.executionKernel = executionKernel;
         this.inputArtifactResolver = inputArtifactResolver;
         this.ledgerFactService = ledgerFactService;
         this.runtimeFactService = runtimeFactService;
@@ -63,13 +63,25 @@ public class ImageGenerationTool implements RichTool {
         if (!(input instanceof ToolInvokeRequest request)) {
             return failed(null, Instant.now(), "image_generation_request_invalid", "image_generation_tool 只接受受控工具调用请求。");
         }
-        return executeRich(request, context);
+        Instant startedAt = Instant.now();
+        return executeRich(request, context,
+                ledgerFactService.startToolInvocation(context, request, name, TOOL_TYPE), startedAt);
     }
 
     @Override
+    public String richToolType() { return TOOL_TYPE; }
+
+    /** 兼容既有 Rich Tool 定向测试与非批次调用入口。 */
     public ToolExecutionResult executeRich(ToolInvokeRequest request, AgentContext context) {
-        Instant startedAt = Instant.now();
-        ToolInvocationLedgerEntity invocation = ledgerFactService.startToolInvocation(context, request, name, TOOL_TYPE);
+        return execute(request, context) instanceof ToolExecutionResult result ? result : failed(request, Instant.now(),
+                "image_generation_execution_error", "图片生成未返回受控执行结果。");
+    }
+
+    @Override
+    public ToolExecutionResult executeRich(ToolInvokeRequest request,
+                                           AgentContext context,
+                                           ToolInvocationLedgerEntity invocation,
+                                           Instant startedAt) {
         ToolExecutionResult executionResult;
         try {
             ImageGenerationStartRequest startRequest = ImageGenerationStartRequest.from(request, invocation.getToolInvocationId());
@@ -78,7 +90,7 @@ public class ImageGenerationTool implements RichTool {
             runtimeFactService.start(invocation, startRequest);
 
             List<String> registeredArtifactIds = new ArrayList<>();
-            ImageGenerationFinalResult result = streamClient.stream(
+            ImageGenerationFinalResult result = executionKernel.execute(
                     pythonService,
                     pythonEndpoint,
                     startRequest,

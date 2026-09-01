@@ -1,6 +1,6 @@
 package com.flocier.test.domain;
 
-import com.flocier.domain.agent.service.armory.node.factory.element.RagAnswerAdvanceAdvisor;
+import com.flocier.domain.agent.service.rag.retrieval.EnhancedRagRetriever;
 import com.flocier.domain.agent.service.armory.node.factory.element.rerank.BgeRerankerV2M3Client;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.Before;
@@ -58,13 +58,13 @@ public class BgeRerankerV2M3ClientTest {
         candidates.add(doc("MySQL是关系型数据库"));
         candidates.add(doc("RabbitMQ是消息队列"));
 
-        List<RagAnswerAdvanceAdvisor.ScoredDocument> scored =
+        List<EnhancedRagRetriever.ScoredDocument> scored =
                 reranker.rerank(query, candidates, new HashMap<>());
 
         assertFalse("需要可连通的 rerank 服务，否则列表为空或全为降级分数", scored.isEmpty());
         assertEquals(3, scored.size());
 
-        RagAnswerAdvanceAdvisor.ScoredDocument top = scored.get(0);
+        EnhancedRagRetriever.ScoredDocument top = scored.get(0);
         assertTrue("最高分应对应 Redis 文档", top.getScore() > 0.5);
         assertEquals("Redis是内存数据库", top.getDocument().getText());
 
@@ -73,7 +73,7 @@ public class BgeRerankerV2M3ClientTest {
 
     @Test
     public void test_rerank_emptyCandidates_returnsEmpty() {
-        List<RagAnswerAdvanceAdvisor.ScoredDocument> scored =
+        List<EnhancedRagRetriever.ScoredDocument> scored =
                 reranker.rerank("任意问题", List.of(), new HashMap<>());
         assertTrue(scored.isEmpty());
     }
@@ -81,7 +81,7 @@ public class BgeRerankerV2M3ClientTest {
     @Test
     public void test_rerank_blankQuery_returnsFallbackOrder() {
         List<Document> candidates = List.of(doc("a"), doc("b"));
-        List<RagAnswerAdvanceAdvisor.ScoredDocument> scored =
+        List<EnhancedRagRetriever.ScoredDocument> scored =
                 reranker.rerank("   ", candidates, new HashMap<>());
         assertEquals(2, scored.size());
         assertEquals(0d, scored.get(0).getScore(), 0d);

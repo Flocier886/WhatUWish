@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from pydantic import Field, field_validator
 
-from app.research.models import ResearchModel
+from app.runtime.models import RuntimeModel
 from app.runtime.artifact_storage import StoredArtifact
 
 
@@ -55,7 +55,7 @@ class ReportPhase(str, Enum):
     FAILED = "failed"
 
 
-class ReportInputArtifact(ResearchModel):
+class ReportInputArtifact(RuntimeModel):
     """Java 已授权的内部 Artifact 定位，只能在 Java-Python 私有协议中出现。"""
 
     artifact_id: str = Field(alias="artifactId", min_length=1, max_length=80)
@@ -66,7 +66,7 @@ class ReportInputArtifact(ResearchModel):
     storage_key: str = Field(alias="storageKey", min_length=1, max_length=320)
 
 
-class ReportStartRequest(ResearchModel):
+class ReportStartRequest(RuntimeModel):
     task: str = Field(min_length=1, max_length=1200)
     input_artifacts: list[ReportInputArtifact] = Field(alias="inputArtifacts", min_length=1, max_length=12)
     output_file_name: str = Field(alias="outputFileName", min_length=1, max_length=160)
@@ -90,7 +90,7 @@ class ReportStartRequest(ResearchModel):
         return values
 
 
-class ReportProgressEvent(ResearchModel):
+class ReportProgressEvent(RuntimeModel):
     schema_version: Literal[REPORT_PROGRESS_EVENT_VERSION] = Field(default=REPORT_PROGRESS_EVENT_VERSION, alias="schemaVersion")
     event_id: str = Field(alias="eventId", min_length=1, max_length=80)
     execution_id: str = Field(alias="executionId", min_length=1, max_length=160)
@@ -102,7 +102,7 @@ class ReportProgressEvent(ResearchModel):
     data: dict[str, Any] = Field(default_factory=dict)
 
 
-class ReportContentDelta(ResearchModel):
+class ReportContentDelta(RuntimeModel):
     schema_version: Literal[REPORT_DELTA_EVENT_VERSION] = Field(default=REPORT_DELTA_EVENT_VERSION, alias="schemaVersion")
     execution_id: str = Field(alias="executionId", min_length=1, max_length=160)
     output_type: ReportOutputType = Field(alias="outputType")
@@ -110,7 +110,7 @@ class ReportContentDelta(ResearchModel):
     content: str = Field(min_length=1, max_length=4000)
 
 
-class ReportArtifactDescriptor(ResearchModel):
+class ReportArtifactDescriptor(RuntimeModel):
     """终态内部 descriptor。其 storage 字段只能由 Java Artifact Runtime 消费。"""
 
     schema_version: Literal[REPORT_ARTIFACT_VERSION] = Field(default=REPORT_ARTIFACT_VERSION, alias="schemaVersion")
@@ -151,7 +151,7 @@ class ReportArtifactDescriptor(ResearchModel):
         )
 
 
-class ReportResult(ResearchModel):
+class ReportResult(RuntimeModel):
     schema_version: Literal[REPORT_RESULT_VERSION] = Field(default=REPORT_RESULT_VERSION, alias="schemaVersion")
     execution_id: str = Field(alias="executionId", min_length=1, max_length=160)
     report_execution_id: str = Field(alias="reportExecutionId", min_length=1, max_length=160)

@@ -22,6 +22,7 @@ export interface RuntimeOperation {
   toolCallId?: string;
   parentLlmInvocationId?: string;
   stepNo?: number;
+  dispatchOrder?: number;
   association?: 'PERSISTED' | 'INFERRED' | 'ORPHAN';
   state: RuntimeOperationState;
   lifecycleStartMissing: boolean;
@@ -69,6 +70,7 @@ function applyStarted(operation: MutableRuntimeOperation, event: RuntimeEvent): 
   operation.toolCallId = payload.toolCallId;
   operation.parentLlmInvocationId = payload.parentLlmInvocationId;
   operation.stepNo = payload.stepNo;
+  operation.dispatchOrder = payload.dispatchOrder;
   operation.association = payload.association;
   operation.argumentsSummary = payload.argumentsSummary;
   operation.lifecycleStartMissing = false;
@@ -107,6 +109,7 @@ function applyResult(operation: MutableRuntimeOperation, event: RuntimeEvent): v
   operation.toolCallId = payload.toolCallId ?? operation.toolCallId;
   operation.parentLlmInvocationId = payload.parentLlmInvocationId ?? operation.parentLlmInvocationId;
   operation.stepNo = payload.stepNo ?? operation.stepNo;
+  operation.dispatchOrder = payload.dispatchOrder ?? operation.dispatchOrder;
   operation.association = payload.association ?? operation.association;
   operation.argumentsSummary = payload.argumentsSummary ?? operation.argumentsSummary;
   operation.observation = payload.observation;
@@ -156,6 +159,7 @@ export function projectRuntimeOperations(
   });
 
   return [...operations.values()]
-    .sort((left, right) => left.firstSequence - right.firstSequence)
+    .sort((left, right) => (left.dispatchOrder ?? left.firstSequence) - (right.dispatchOrder ?? right.firstSequence)
+      || left.firstSequence - right.firstSequence)
     .map(publicOperation);
 }

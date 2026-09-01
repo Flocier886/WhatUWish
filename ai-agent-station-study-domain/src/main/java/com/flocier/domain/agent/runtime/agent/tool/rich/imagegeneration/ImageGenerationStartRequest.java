@@ -26,6 +26,12 @@ public class ImageGenerationStartRequest {
 
     public static ImageGenerationStartRequest from(ToolInvokeRequest request, String executionId) {
         Map<String, Object> arguments = request == null || request.getArguments() == null ? Map.of() : request.getArguments();
+        return fromArguments(arguments, executionId);
+    }
+
+    /** 工作台使用同一受控请求模型，但不需要构造 Tool Invocation。 */
+    public static ImageGenerationStartRequest fromArguments(Map<String, Object> arguments, String executionId) {
+        arguments = arguments == null ? Map.of() : arguments;
         String prompt = normalized(arguments.get("prompt"), 2400);
         if (!StringUtils.hasText(prompt)) {
             throw new ImageGenerationStreamException("image_generation_request_invalid", "image_generation_tool 需要非空 prompt 参数");

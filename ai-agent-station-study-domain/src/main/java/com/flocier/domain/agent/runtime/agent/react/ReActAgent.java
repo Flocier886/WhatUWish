@@ -12,6 +12,7 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
 import com.flocier.domain.agent.runtime.agent.tool.ToolCollectionFactory;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
+import com.flocier.domain.agent.runtime.agent.tool.PreparedToolExecution;
 import com.flocier.domain.agent.runtime.agent.tool.ToolRunner;
 import com.flocier.domain.agent.runtime.llm.LLM;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
@@ -29,6 +30,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -49,6 +51,8 @@ public class ReActAgent extends AbstractThinkActAgent {
     private ToolCollectionFactory toolCollectionFactory;
     @Resource
     private ToolRunner toolRunner;
+    @Resource
+    private ReActToolBatchExecutor toolBatchExecutor;
 
     @Override
     protected void initialize(AgentContext context) {
@@ -127,6 +131,7 @@ public class ReActAgent extends AbstractThinkActAgent {
                 context.getCurrentStep(),
                 thinkResult.getToolCalls().size());
 
+        List<PreparedToolExecution> preparedExecutions = new ArrayList<>();
         int dispatchOrder = 0;
         for (ToolCall toolCall : thinkResult.getToolCalls()) {
             if (toolCall == null || toolCall.getFunction() == null) {
@@ -139,11 +144,23 @@ public class ReActAgent extends AbstractThinkActAgent {
                     toolCall.getFunction().getName(),
                     toolCall.getId(),
                     toolCall.getFunction().getArguments());
-            ToolExecutionResult executionResult = toolRunner.run(toolCollection, invokeRequest, context);
+            preparedExecutions.add(toolRunner.prepare(toolCollection, invokeRequest, context));
+        }
+
+        List<CompletableFuture<ToolExecutionResult>> executionFutures = preparedExecutions.stream()
+                .map(prepared -> prepared.isReady()
+                        ? CompletableFuture.supplyAsync(() -> executePrepared(prepared, context), toolExecutor())
+                        : CompletableFuture.completedFuture(prepared.getPreparationFailure()))
+                .toList();
+        CompletableFuture.allOf(executionFutures.toArray(new CompletableFuture[0])).join();
+
+        for (int index = 0; index < preparedExecutions.size(); index++) {
+            PreparedToolExecution prepared = preparedExecutions.get(index);
+            ToolExecutionResult executionResult = executionFutures.get(index).join();
             context.appendToolExecutionResult(executionResult);
             context.appendMemory(LlmMessage.builder()
                     .role(LlmMessageRole.TOOL)
-                    .toolCallId(toolCall.getId())
+                    .toolCallId(prepared.getRequest().getToolCallId())
                     .content(buildToolResponseContent(executionResult))
                     .build());
 
@@ -169,6 +186,39 @@ public class ReActAgent extends AbstractThinkActAgent {
                 context.getCurrentStep(),
                 shorten(context.getLastObservation()));
         emit(context, "status", "react act step " + context.getCurrentStep() + " completed");
+    }
+
+    private ToolExecutionResult executePrepared(PreparedToolExecution prepared, AgentContext context) {
+        try {
+            return toolRunner.execute(prepared, context);
+        } catch (RuntimeException exception) {
+            log.error("react prepared tool execution failed unexpectedly, toolName={}, toolCallId={}",
+                    prepared.getRequest().getToolName(), prepared.getRequest().getToolCallId(), exception);
+            return ToolExecutionResult.builder()
+                    .toolName(prepared.getRequest().getToolName())
+                    .toolCallId(prepared.getRequest().getToolCallId())
+                    .sourceType(prepared.getRequest().getSourceHint())
+                    .success(false)
+                    .status("failed")
+                    .errorCode("tool_execute_error")
+                    .errorMessage(exception.getMessage())
+                    .arguments(new LinkedHashMap<>(prepared.getRequest().getArguments()))
+                    .metadata(new LinkedHashMap<>(prepared.getRequest().getMetadata()))
+                    .outputText("工具执行异常。")
+                    .llmObservation("工具 " + prepared.getRequest().getToolName() + " 执行异常，请基于已完成的其他工具结果继续决策。")
+                    .structuredOutput(Map.of("toolName", prepared.getRequest().getToolName(), "errorCode", "tool_execute_error"))
+                    .ledgerFacts(List.of())
+                    .artifactRefs(List.of())
+                    .attributes(new LinkedHashMap<>())
+                    .startedAt(prepared.getStartedAt())
+                    .finishedAt(java.time.Instant.now())
+                    .durationMs(java.time.Duration.between(prepared.getStartedAt(), java.time.Instant.now()).toMillis())
+                    .build();
+        }
+    }
+
+    private java.util.concurrent.Executor toolExecutor() {
+        return toolBatchExecutor == null ? Runnable::run : toolBatchExecutor;
     }
 
     @Override

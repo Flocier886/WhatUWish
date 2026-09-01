@@ -125,7 +125,7 @@ public class RuntimeReplayEventMapper {
         events.add(toolEvent(run, tool, nextSequence(sequence), "tool:" + toolInvocationId + ":started",
                 occurredAt(tool.getStartedAt(), run), RuntimeEventType.TOOL_STARTED,
                 new ToolStartedPayload(toolInvocationId, tool.getToolCallId(), tool.getLlmInvocationId(), tool.getStepNo(),
-                        toolName, "RUNNING", association,
+                        tool.getDispatchOrder(), toolName, "RUNNING", association,
                         RuntimeEventToolPresentation.arguments(toolName, tool.getArgumentsSummary()))));
 
         String status = terminalToolStatus(tool.getStatus(), tool.getFinishedAt(), incomplete);
@@ -138,7 +138,7 @@ public class RuntimeReplayEventMapper {
         events.add(toolEvent(run, tool, nextSequence(sequence), tool.getMetadata().getEventId(),
                 occurredAt(tool.getFinishedAt(), run), RuntimeEventType.TOOL_RESULT,
                 new ToolResultPayload(toolInvocationId, tool.getToolCallId(), tool.getLlmInvocationId(), tool.getStepNo(),
-                        toolName, status, association,
+                        tool.getDispatchOrder(), toolName, status, association,
                         RuntimeEventToolPresentation.arguments(toolName, tool.getArgumentsSummary()),
                         RuntimeEventToolPresentation.observation(toolName,
                                 requiredText(tool.getObservation(), MISSING_OBSERVATION, incomplete)),

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import time
+import traceback
+from pathlib import Path
 from typing import Callable
 
 from app.report.artifact_adapter import ReportArtifactAdapter
@@ -23,6 +26,9 @@ from app.report.report_core import report, sanitize_report_html_content
 from app.report.settings import ReportRuntimeSettings
 from app.runtime.artifact_storage import ArtifactStorageScope, persist_text
 from app.runtime.errors import ToolExecutionError
+
+
+logger = logging.getLogger(__name__)
 
 
 class DeltaAggregator:
@@ -146,6 +152,11 @@ class ReportService:
                 artifact=descriptor,
             )
         except ToolExecutionError as exc:
+            logger.warning(
+                "Report execution failed: executionId=%s errorCode=%s",
+                request.execution_id,
+                exc.error_code,
+            )
             publisher.emit(ReportPhase.FAILED, ReportStatus.FAILED, exc.error_message, {"errorCode": exc.error_code})
             return ReportResult(
                 executionId=request.execution_id,
@@ -155,7 +166,13 @@ class ReportService:
                 outputType=request.output_type,
                 errorCode=exc.error_code,
             )
-        except Exception:
+        except Exception as exc:
+            logger.error(
+                "Report execution failed unexpectedly: executionId=%s exceptionType=%s traceback=%s",
+                request.execution_id,
+                type(exc).__name__,
+                _safe_traceback_locations(exc),
+            )
             publisher.emit(ReportPhase.FAILED, ReportStatus.FAILED, "Report 服务出现未预期错误。")
             return ReportResult(
                 executionId=request.execution_id,
@@ -202,3 +219,11 @@ def _input_limitations(statistics: dict[str, int], settings: ReportRuntimeSettin
     if statistics["inputChars"] > int(settings.max_input_chars * 0.8):
         limitations.append("输入材料超过报告上下文预算，已按输出格式的既定文件顺序截断。")
     return limitations
+
+
+def _safe_traceback_locations(exc: Exception) -> str:
+    """保留定位所需调用栈，不把异常消息或源码行写进日志。"""
+    return " <- ".join(
+        f"{Path(frame.filename).name}:{frame.lineno} in {frame.name}"
+        for frame in traceback.extract_tb(exc.__traceback__)
+    )

@@ -1,6 +1,6 @@
 package com.flocier.domain.agent.service.armory.support;
 
-import com.flocier.domain.agent.service.armory.node.factory.element.RagAnswerAdvanceAdvisor;
+import com.flocier.domain.agent.service.rag.retrieval.EnhancedRagRetriever;
 
 /**
  * 将配置中的 {@code queryRewriterType} / {@code keywordRetrieverType} / {@code rerankerType}
@@ -11,9 +11,9 @@ import com.flocier.domain.agent.service.armory.node.factory.element.RagAnswerAdv
  */
 public interface RagAdvanceAdvisorBeansProvider {
 
-    RagAnswerAdvanceAdvisor.QueryRewriter getQueryRewriter(String typeCode);
+    EnhancedRagRetriever.QueryRewriter getQueryRewriter(String typeCode);
 
-    RagAnswerAdvanceAdvisor.KeywordRetriever getKeywordRetriever(String typeCode);
+    EnhancedRagRetriever.KeywordRetriever getKeywordRetriever(String typeCode);
 
-    RagAnswerAdvanceAdvisor.Reranker getReranker(String typeCode);
+    EnhancedRagRetriever.Reranker getReranker(String typeCode);
 }

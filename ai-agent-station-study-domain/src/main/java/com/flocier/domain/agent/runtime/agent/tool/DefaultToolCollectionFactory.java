@@ -11,18 +11,25 @@ import com.flocier.domain.agent.runtime.agent.tool.impl.SkillReadTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.SkillScriptRunnerTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.SkillTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.McpToolAdapter;
+import com.flocier.domain.agent.runtime.agent.tool.mcp.McpToolDefinition;
+import com.flocier.domain.agent.runtime.agent.tool.impl.ArtifactReadTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolClient;
+import com.flocier.domain.agent.runtime.agent.tool.impl.RagRetrievalTool;
+import com.flocier.domain.agent.runtime.artifact.ArtifactReadAccessResolver;
+import com.flocier.domain.agent.service.armory.support.RagAdvanceAdvisorBeansProvider;
+import com.flocier.domain.agent.service.rag.retrieval.EnhancedRagRetriever;
 import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.DeepSearchStreamClient;
 import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.DeepSearchRuntimeFactService;
 import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.DeepSearchTool;
 import com.flocier.domain.agent.runtime.agent.tool.rich.report.ReportInputArtifactResolver;
+import com.flocier.domain.agent.runtime.agent.tool.rich.report.ReportInputArtifactCandidateResolver;
 import com.flocier.domain.agent.runtime.agent.tool.rich.report.ReportRuntimeFactService;
 import com.flocier.domain.agent.runtime.agent.tool.rich.report.ReportStreamClient;
 import com.flocier.domain.agent.runtime.agent.tool.rich.report.ReportTool;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationInputArtifactResolver;
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationExecutionKernel;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationRuntimeFactService;
-import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationStreamClient;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationTool;
 import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
 import com.flocier.domain.ledger.service.LedgerFactService;
@@ -32,6 +39,9 @@ import com.flocier.domain.agent.runtime.skill.SkillRegistry;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.ai.vectorstore.SearchRequest;
+import org.springframework.ai.vectorstore.VectorStore;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -47,6 +57,13 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
     @Resource
     private PythonToolClient pythonToolClient;
     @Resource
+    private ArtifactReadAccessResolver artifactReadAccessResolver;
+    @Resource
+    @Qualifier("vectorStore")
+    private VectorStore vectorStore;
+    @Resource
+    private RagAdvanceAdvisorBeansProvider ragAdvanceAdvisorBeansProvider;
+    @Resource
     private DeepSearchStreamClient deepSearchStreamClient;
     @Resource
     private LedgerFactService ledgerFactService;
@@ -57,11 +74,13 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
     @Resource
     private ReportInputArtifactResolver reportInputArtifactResolver;
     @Resource
+    private ReportInputArtifactCandidateResolver reportInputArtifactCandidateResolver;
+    @Resource
     private ReportRuntimeFactService reportRuntimeFactService;
     @Resource
     private RuntimeEventPublisher runtimeEventPublisher;
     @Resource
-    private ImageGenerationStreamClient imageGenerationStreamClient;
+    private ImageGenerationExecutionKernel imageGenerationExecutionKernel;
     @Resource
     private ImageGenerationInputArtifactResolver imageGenerationInputArtifactResolver;
     @Resource
@@ -93,10 +112,16 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
                 throw new IllegalStateException("Tool type is missing: " + toolName);
             }
 
+            // MCP 工具由数据库启用配置和 tools/list 动态发现，旧 YAML 只作为兼容占位并跳过。
+            if ("mcp".equals(type)) {
+                continue;
+            }
+
             tools.add(createTool(toolName, type, config));
         }
 
         appendSkillToolsIfNecessary(context, tools, configuredTools);
+        appendMcpTools(tools);
 
         return new ToolCollection(tools);
     }
@@ -119,6 +144,16 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
                     asString(config.get("pythonEndpoint")),
                     pythonToolClient
             );
+            case "artifact_read" -> new ArtifactReadTool(
+                    toolName,
+                    description(toolName, config),
+                    params(config),
+                    asString(config.get("pythonService")),
+                    asString(config.get("pythonEndpoint")),
+                    pythonToolClient,
+                    artifactReadAccessResolver
+            );
+            case "rag_retrieval" -> createRagRetrievalTool(toolName, config);
             case "rich_python" -> new DeepSearchTool(
                     toolName,
                     description(toolName, config),
@@ -136,6 +171,7 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
                     asString(config.get("pythonService")),
                     asString(config.get("pythonEndpoint")),
                     reportStreamClient,
+                    reportInputArtifactCandidateResolver,
                     reportInputArtifactResolver,
                     ledgerFactService,
                     reportRuntimeFactService,
@@ -147,21 +183,14 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
                     params(config),
                     asString(config.get("pythonService")),
                     asString(config.get("pythonEndpoint")),
-                    imageGenerationStreamClient,
+                    imageGenerationExecutionKernel,
                     imageGenerationInputArtifactResolver,
                     ledgerFactService,
                     imageGenerationRuntimeFactService
             );
-            case "mcp" -> new McpToolAdapter(
-                    toolName,
-                    description(toolName, config),
-                    params(config),
-                    asString(config.get("mcpToolKey")),
-                    mcpToolAccessor
-            );
             case "skill" -> new SkillTool(
                     toolName,
-                    description(toolName, config),
+                    skillToolDescription(toolName, config),
                     params(config),
                     skillRegistry,
                     reactorConfig.getSkillRuntimeOptions()
@@ -216,6 +245,46 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
             );
             default -> throw new IllegalStateException("Unsupported tool type: " + type + ", tool=" + toolName);
         };
+    }
+
+    /**
+     * RAG 的查询改写、向量、BM25、RRF 与精排配置只由服务端掌控，
+     * 模型调用时仅能选择 query、knowledgeTag 与最终 topK。
+     */
+    private BaseTool createRagRetrievalTool(String toolName, Map<String, Object> config) {
+        int vectorTopK = boundedPositiveInteger(config.get("vectorTopK"), 12, 1, 48);
+        int keywordTopK = boundedPositiveInteger(config.get("keywordTopK"), 12, 0, 48);
+        int rerankTopK = boundedPositiveInteger(config.get("rerankTopK"), 5, 1, 12);
+        EnhancedRagRetriever.QueryRewriter queryRewriter = enabled(config.get("queryRewrite"), true)
+                ? ragAdvanceAdvisorBeansProvider.getQueryRewriter("OpenAiQueryRewriter") : null;
+        EnhancedRagRetriever.KeywordRetriever keywordRetriever = keywordTopK > 0
+                ? ragAdvanceAdvisorBeansProvider.getKeywordRetriever("EsBm25KeywordRetriever") : null;
+        EnhancedRagRetriever.Reranker reranker = enabled(config.get("rerank"), true)
+                ? ragAdvanceAdvisorBeansProvider.getReranker("BgeRerankerV2M3Client") : null;
+        EnhancedRagRetriever retriever = new EnhancedRagRetriever(
+                vectorStore,
+                SearchRequest.builder().topK(vectorTopK).build(),
+                keywordRetriever,
+                keywordTopK,
+                queryRewriter,
+                reranker,
+                rerankTopK
+        );
+        return new RagRetrievalTool(toolName, description(toolName, config), params(config), retriever, rerankTopK);
+    }
+
+    private void appendMcpTools(List<BaseTool> tools) {
+        for (McpToolDefinition definition : mcpToolAccessor.listTools()) {
+            if (definition == null || !StringUtils.hasText(definition.getExposedToolName())) {
+                continue;
+            }
+            boolean duplicate = tools.stream().anyMatch(tool -> definition.getExposedToolName().equals(tool.name()));
+            if (duplicate) {
+                throw new IllegalStateException("Dynamic MCP tool conflicts with existing tool: "
+                        + definition.getExposedToolName());
+            }
+            tools.add(new McpToolAdapter(definition, mcpToolAccessor));
+        }
     }
 
     /**
@@ -375,6 +444,25 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
         return StringUtils.hasText(description) ? description : toolName;
     }
 
+    /**
+     * 将已注册 skill 的轻量摘要直接暴露在 skill_tool 描述中。
+     *
+     * <p>LLM 在首轮决策前只会看到工具定义；如果这里只描述“可以查看 skill”，
+     * 模型并不知道有哪些 skill，也就无法稳定地从用户自然语言中选择对应能力。
+     * 完整 SKILL.md 仍由 skill_tool 按需读取，避免把所有正文注入初始上下文。</p>
+     */
+    private String skillToolDescription(String toolName, Map<String, Object> config) {
+        String baseDescription = description(toolName, config);
+        String skillDescription = skillRegistry == null ? "" : skillRegistry.buildSkillDescription();
+        if (!StringUtils.hasText(skillDescription)) {
+            return baseDescription;
+        }
+        return baseDescription
+                + "\n请根据用户的自然语言意图匹配下列可用 skill；匹配后先调用 skill_tool 读取完整说明，再按说明使用相关工具。"
+                + "\n当前可用 skills：\n"
+                + skillDescription;
+    }
+
     private String asString(Object raw) {
         return raw == null ? null : String.valueOf(raw);
     }
@@ -395,5 +483,26 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
             return bool;
         }
         return Boolean.parseBoolean(String.valueOf(raw));
+    }
+
+    private boolean enabled(Object raw, boolean defaultValue) {
+        return asBoolean(raw, defaultValue);
+    }
+
+    private int boundedPositiveInteger(Object raw, int defaultValue, int minimum, int maximum) {
+        int value = defaultValue;
+        if (raw instanceof Number number) {
+            value = number.intValue();
+        } else if (raw != null && StringUtils.hasText(String.valueOf(raw))) {
+            try {
+                value = Integer.parseInt(String.valueOf(raw).trim());
+            } catch (NumberFormatException exception) {
+                throw new IllegalStateException("Invalid integer tool configuration: " + raw, exception);
+            }
+        }
+        if (value < minimum || value > maximum) {
+            throw new IllegalStateException("Tool configuration value must be within " + minimum + " and " + maximum + ": " + value);
+        }
+        return value;
     }
 }

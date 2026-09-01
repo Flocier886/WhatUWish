@@ -39,6 +39,7 @@ public class ReportTool implements RichTool {
     private final String pythonService;
     private final String pythonEndpoint;
     private final ReportStreamClient streamClient;
+    private final ReportInputArtifactCandidateResolver inputArtifactCandidateResolver;
     private final ReportInputArtifactResolver inputArtifactResolver;
     private final LedgerFactService ledgerFactService;
     private final ReportRuntimeFactService runtimeFactService;
@@ -51,6 +52,7 @@ public class ReportTool implements RichTool {
             String pythonService,
             String pythonEndpoint,
             ReportStreamClient streamClient,
+            ReportInputArtifactCandidateResolver inputArtifactCandidateResolver,
             ReportInputArtifactResolver inputArtifactResolver,
             LedgerFactService ledgerFactService,
             ReportRuntimeFactService runtimeFactService,
@@ -62,6 +64,7 @@ public class ReportTool implements RichTool {
         this.pythonService = pythonService;
         this.pythonEndpoint = pythonEndpoint;
         this.streamClient = streamClient;
+        this.inputArtifactCandidateResolver = inputArtifactCandidateResolver;
         this.inputArtifactResolver = inputArtifactResolver;
         this.ledgerFactService = ledgerFactService;
         this.runtimeFactService = runtimeFactService;
@@ -88,19 +91,40 @@ public class ReportTool implements RichTool {
         if (!(input instanceof ToolInvokeRequest request)) {
             return failed(null, Instant.now(), "report_request_invalid", "report_tool 只接受受控工具调用请求。");
         }
-        return executeRich(request, context);
+        Instant startedAt = Instant.now();
+        return executeRich(request, context,
+                ledgerFactService.startToolInvocation(context, request, name, TOOL_TYPE), startedAt);
     }
 
     @Override
+    public String richToolType() {
+        return TOOL_TYPE;
+    }
+
+    /** 兼容既有 Rich Tool 定向测试与非批次调用入口。 */
     public ToolExecutionResult executeRich(ToolInvokeRequest request, AgentContext context) {
-        Instant startedAt = Instant.now();
-        ToolInvocationLedgerEntity invocation = ledgerFactService.startToolInvocation(context, request, name, TOOL_TYPE);
+        return execute(request, context) instanceof ToolExecutionResult result ? result : failed(request, Instant.now(),
+                "report_execution_error", "Report 未返回受控执行结果。");
+    }
+
+    @Override
+    public ToolExecutionResult executeRich(ToolInvokeRequest request,
+                                           AgentContext context,
+                                           ToolInvocationLedgerEntity invocation,
+                                           Instant startedAt) {
         ToolExecutionResult executionResult;
+        boolean runtimeStarted = false;
         try {
             ReportStartRequest startRequest = ReportStartRequest.from(request, invocation.getToolInvocationId());
+            if (startRequest.getInputArtifactIds().isEmpty()) {
+                startRequest = startRequest.withInputArtifactIds(
+                        inputArtifactCandidateResolver.resolveCurrentResearchArtifactIds(context)
+                );
+            }
             List<ReportInputArtifactDescriptor> inputArtifacts = inputArtifactResolver.resolve(context, startRequest);
             startRequest = startRequest.withResolvedInputs(inputArtifacts);
             runtimeFactService.start(invocation, startRequest);
+            runtimeStarted = true;
 
             AtomicReference<String> registeredArtifactId = new AtomicReference<>();
             LiveDeltaBudget liveDeltaBudget = new LiveDeltaBudget();
@@ -127,7 +151,9 @@ public class ReportTool implements RichTool {
             );
         } catch (ReportStreamException exception) {
             executionResult = failed(request, startedAt, exception.getErrorCode(), exception.getMessage());
-            runtimeFactService.finish(invocation, null, false, exception.getErrorCode(), executionResult.getErrorMessage());
+            if (runtimeStarted) {
+                runtimeFactService.finish(invocation, null, false, exception.getErrorCode(), executionResult.getErrorMessage());
+            }
         } catch (RuntimeException exception) {
             log.error("report rich tool failed, toolCallId={}, requestId={}", request.getToolCallId(), request.getRequestId(), exception);
             executionResult = failed(
@@ -136,13 +162,15 @@ public class ReportTool implements RichTool {
                     "report_execution_error",
                     "Report 在获得可信终态前执行失败。"
             );
-            runtimeFactService.finish(
-                    invocation,
-                    null,
-                    false,
-                    executionResult.getErrorCode(),
-                    executionResult.getErrorMessage()
-            );
+            if (runtimeStarted) {
+                runtimeFactService.finish(
+                        invocation,
+                        null,
+                        false,
+                        executionResult.getErrorCode(),
+                        executionResult.getErrorMessage()
+                );
+            }
         }
         ToolInvocationLedgerEntity finished = ledgerFactService.finishToolInvocation(invocation, executionResult);
         log.info(

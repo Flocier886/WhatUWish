@@ -6,10 +6,13 @@ import com.flocier.domain.agent.runtime.agent.tool.DefaultToolRunner;
 import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
+import com.flocier.domain.agent.runtime.agent.tool.PreparedToolExecution;
 import com.flocier.domain.agent.runtime.agent.tool.ToolRunner;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
+
+import java.time.Instant;
 
 /**
  * 工具执行入口只负责在 Rich Tool 与普通 Tool Runner 之间分流。
@@ -24,10 +27,23 @@ public class RichToolRunner implements ToolRunner {
 
     @Override
     public ToolExecutionResult run(ToolCollection toolCollection, ToolInvokeRequest request, AgentContext context) {
+        return execute(prepare(toolCollection, request, context), context);
+    }
+
+    @Override
+    public PreparedToolExecution prepare(ToolCollection toolCollection, ToolInvokeRequest request, AgentContext context) {
         BaseTool tool = toolCollection.getOptional(request.getToolName()).orElse(null);
         if (tool instanceof RichTool richTool) {
-            return richTool.executeRich(request, context);
+            return defaultToolRunner.prepareResolved(tool, request, context, richTool.richToolType(), Instant.now());
         }
-        return defaultToolRunner.run(toolCollection, request, context);
+        return defaultToolRunner.prepare(toolCollection, request, context);
+    }
+
+    @Override
+    public ToolExecutionResult execute(PreparedToolExecution prepared, AgentContext context) {
+        if (prepared != null && prepared.isReady() && prepared.getTool() instanceof RichTool richTool) {
+            return richTool.executeRich(prepared.getRequest(), context, prepared.getInvocation(), prepared.getStartedAt());
+        }
+        return defaultToolRunner.execute(prepared, context);
     }
 }

@@ -4,7 +4,7 @@
 web-search:
   # api-key: "在这里填写 Tavily API Key"
 
-research-runtime:
+deepsearch-runtime:
   # model: "在这里填写模型名"
   # api-base: "在这里填写 OpenAI Compatible Base URL"
   # api-key: "在这里填写模型 API Key"

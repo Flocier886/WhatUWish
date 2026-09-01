@@ -42,7 +42,7 @@ pip install -r requirements.txt
 web-search:
   api-key: "你的 Tavily API Key"
 
-research-runtime:
+deepsearch-runtime:
   model: "你的模型名"
   api-base: "你的 OpenAI Compatible Base URL"
   api-key: "你的模型 API Key"
@@ -109,11 +109,11 @@ curl http://localhost:18081/api/v1/health
   - 关键参数：`query`、`limit`
 - `deep_search_tool`
   - 独立 Rich Research Agent，只通过 `POST /api/v1/rich-tools/deep-search/stream` 提供服务；它不注册到普通 `/api/v1/tools/execute` 工具目录
-  - Java 仅负责路由、SSE 接收、Tool Invocation ledger 与面向 ReAct 的终态 observation；Python 负责研究规划、检索、抓取、证据核验、内部恢复与研究产物交付
-  - Java 调用参数：`topic`、`questions`、`researchDepth`、`language`、`preferredDomains`。搜索、抓取与迭代预算由 Python 依据研究深度裁决，调用方不直接传递内部预算
+  - Java 仅负责路由、SSE 接收、Tool Invocation ledger 与面向 ReAct 的终态 observation；Python 负责查询需求分析、互补查询拆分、检索、安全抓取、有限补查与研究材料交付
+  - Java 调用参数：`topic`、`questions`、`researchDepth`、`language`、`preferredDomains`。搜索与抓取预算由 Python 依据研究深度裁决，调用方不直接传递内部预算
   - `terminal_completed` / `terminal_partial` 都是当前研究范围的终态交付，主 ReAct 应消费结论、限制和 artifact，而不是重调同一范围
 
-`research_gather_tool` 及其 `ResearchGatherService` 现为 DeepSearch 的内部证据基础设施，不再注册为主 Agent 的公开工具。它负责复用搜索、抓取、来源筛选和证据校验，不再被当作可直接交付给用户的调研能力。
+旧的 `research_gather_tool` 与 Research 多节点工作流已删除；DeepSearch 直接复用通用搜索与安全抓取能力，不再被当作可直接交付给用户的第二条调研链路。
 
 ## 网页检索与抓取配置
 
@@ -142,39 +142,34 @@ WEB_FETCH_MAX_RESPONSE_BYTES=2097152
 
 ## DeepSearch 调研配置
 
-`deep_search_tool` 同时依赖上面的搜索 Provider 和 Python 自己的 Research LLM 配置。模型凭证应写在本机覆盖文件，不能从 Java 工具请求、Java YAML、ledger、SSE 或日志摘要传递：
+`deep_search_tool` 同时依赖上面的搜索 Provider 和 Python 自己的 DeepSearch Writer 配置。模型凭证应写在本机覆盖文件，不能从 Java 工具请求、Java YAML、ledger、SSE 或日志摘要传递：
 
 ```yaml
-research-runtime:
+deepsearch-runtime:
   model: "你的模型名"
   api-base: "你的 OpenAI Compatible Base URL"
   api-key: "你的模型 API Key"
 ```
 
-`application.yaml` 中的 `research-runtime` 统一定义模型调用超时、重试、temperature、输出 token、调用/上下文预算，以及 DeepSearch 的搜索、候选、抓取和最大循环上限。`DeepSearch` 自己只保留 quick / standard / deep 的产品策略，不能再建立第二套配置。运行时实际轮数仍是：服务上限、研究深度上限、请求上限三者的最小值。
+`application.yaml` 中的 `deepsearch-runtime` 定义模型调用、搜索、候选和抓取上限。最终 Writer 使用 `240s` 单次超时、`0` 次自动重试、`3200` 输出 token 和 `48000` 字符材料上限；它是多来源长文本综合，不使用普通短请求的 60 秒预算。`quick`、`standard`、`deep` 分别具有 `1/2/3` 轮检索机会，总预算为 `3/5/3`、`6/6/5`、`10/8/8`（查询数 / 每查询候选数 / 最大抓取数）；后续轮次只在 master reasoning 判断当前材料不足时发生，最终综合只执行一次。
 
-容器或 CI 可使用 `RESEARCH_LLM_*` 与 `RESEARCH_MAX_*` 环境变量覆盖 YAML；为兼容已有部署，缺少 YAML 值时仍会从 `OPENAI_MODEL`、`OPENAI_BASE_URL`、`OPENAI_API_KEY` 兜底。它不会读取 Java 的 YAML、内存对象或数据库配置。
+容器或 CI 可使用 `DEEPSEARCH_LLM_*` 与 `DEEPSEARCH_*` 环境变量覆盖 YAML。为兼容已有部署，缺少新段时仍可读取旧 `research-runtime`，但新 `deepsearch-runtime` 优先；它不会读取 Java YAML、内存对象或数据库配置。
 
-DeepSearch 的节点以版本化 JSON 协作：`ResearchPlan.v2`、`SourceSelection.v2`、`EvidenceMapping.v2`、每轮 `SufficiencyReview.v2` 与 `DeepSearchReport.v1`。计划阶段按问题维度、来源类型、语言和时效性组织互补查询；选择阶段把直接相关性、原始/官方来源、发布日期线索、机构可识别性、覆盖互补性、来源多样性和 Provider rank 作为明确优先级；证据阶段要求每条局部主张都绑定可定位摘录、证据类型与支持/矛盾关系。Python 保留搜索、抓取、URL/SSRF 校验、预算、`sourceId`、摘录定位和 artifact 写入权力；一次 ground 调用的全部来源共享 `RESEARCH_LLM_MAX_CONTEXT_CHARS`，不会让每个来源各自占满上限。它生成 `research_evidence_package` artifact；其中只保存研究事实、可验证证据、覆盖审查、限制与受控来源索引，不保存网页全文、完整 Python 内部 LLM prompt、原始回答、token 明细或凭证。这些内部调用的完整审计 ledger 属于后续独立演进。
-
-### Research Agent v2 内部工作状态
-
-独立 Rich DeepSearch 的内部协议为：
+独立 Rich DeepSearch 的内部主链为：
 
 ```text
-ResearchBrief.v1
-  -> ResearchPlan.v2（只执行一次）
-  -> SourceSelection.v2
-  -> EvidenceMapping.v2
-  -> SufficiencyReview.v2（产生可追溯 gapId）
-  -> 由 gapId 驱动的下一轮补查或结束
-  -> DeepSearchReport.v1
-  -> research_evidence_package artifact
+规范化 topic/questions
+  -> master 查询需求分析与互补查询拆分
+  -> 并发搜索、URL 去重和确定性选源
+  -> 有界安全抓取
+  -> master reasoning 有限补查（未达轮次且材料不足时）
+  -> master answer 一次来源综合 Writer
+  -> research_source_package Artifact
 ```
 
-`ResearchBrief` 由 Python 根据请求确定性构建。用户没有提供 `questions` 时，它会生成并明确标记为通用研究范围的问题，不会把它伪装成用户原话。四个模型节点均使用完整的阶段方法 Prompt：系统和交付边界、输入字段语义、研究方法、质量门槛、反例和保守失败规则；运行时动态事实始终通过 user payload 传递，而不拼接进 prompt。
+Writer 的最终写作 Prompt 直接迁入隔壁 master 的 `deepsearch.yaml#answer_prompt`，本项目只填充用户问题、来源材料、当前时间和输出长度四个占位符。Python 保留搜索、URL/SSRF 校验、预算、`sourceId`、安全抓取和 Artifact 写入权力，不再执行 Planner、LLM 选源、quote 映射、覆盖审查或多轮补查。
 
-`ResearchPlan.v2` 为每个问题保留信息缺口、研究维度、期望来源类型和时效要求，后续选源、证据映射和覆盖复查都会接收同一策略。选源记录其问题归属、来源角色和互补贡献；证据记录局部主张、限定语、研究维度、可定位摘录与支持/矛盾关系；review 逐问题记录 coverage、来源类型缺口、时效与冲突，并为可补查问题产出稳定 `gapId`、证据类型和非重复查询理由。`quick`、`standard`、`deep` 分别最多运行 1、2、3 轮；第二、三轮只能消费上一轮未关闭的 gap，证据充分时提前结束，最终轮只能记录限制而不得继续搜索。
+当 Writer 成功时，工具返回 `terminal_completed` 和研究材料 Artifact；当已抓取来源存在但 Writer 超时、网络失败、上游不可用或返回无效内容时，仍生成来源材料 Artifact 并返回 `terminal_partial`。终态只包含受控失败码和限制说明，不包含上游正文、Prompt、原始响应或凭证。
 
 ## 独立 Rich DeepSearch API
 
@@ -182,15 +177,9 @@ ResearchBrief.v1
 
 事件、最终结果和 artifact descriptor 不会包含完整网页正文、完整 prompt、原始模型回答、token 明细、认证头、密钥、内部堆栈或本地绝对路径。artifact 只有在原子发布、大小/MIME/hash 已完成后才发送。SSE 断开会触发协作式取消；已经原子发布的 artifact 保留，尚未开始的 LLM、网络与文件副作用不会继续启动。
 
-Python 仍掌握预算、搜索、SSRF 安全抓取、引用定位、去重和 artifact 写入。Java/前端的稳定契约保持为 `researchSummary`、`researchTrace` 和 artifact 元数据；附加的 `researchBrief`、`researchPlan`、`coverageReview` 是无正文的结构化投影，不能成为前端依赖 Python 内部 prompt 的渠道。manifest 也不保存完整网页正文、完整 prompt、模型原始响应、token 明细、Provider 请求载荷或密钥。
+Python 仍掌握预算、搜索、SSRF 安全抓取、去重和 Artifact 写入。Java/前端的稳定契约保持为版本化 DeepSearch SSE/result、受控 presentation 与 Artifact 元数据；前端不消费 Python 内部 Prompt、抓取正文或存储 locator。
 
-离线 mock 测试验证协议、安全边界和工作流约束，不代表真实模型研究质量。配置真实 Tavily 与 Research LLM 后，应至少按技术规范、时效事实、存在冲突的主题三类场景人工检查：查询是否互补、来源组合是否合理、claim 是否不超出 quote、冲突是否保留，以及停止或补搜是否有明确理由。
-
-## DeepSearch 工作流加固（当前）
-
-DeepSearch 的 `quick`、`standard`、`deep` 仍分别最多执行 1、2、3 轮研究，但它们不再是“单次少量搜索”的别名：默认预算分别为 3/5/3、6/6/5、10/8/8（搜索查询数 / 每查询候选数 / 最大抓取数）。请求中的 `maxIterations`、`maxSearches`、`maxResultsPerSearch`、`maxFetches` 只能收紧当前深度和服务端硬上限，不能放宽。
-
-同一轮的多个计划查询会有界并发执行，并在按计划顺序稳定合并后进入选源。多 Provider 是候选发现能力，不是证据真实性评级：当前正式 adapter 仍是 Tavily，但可在本地配置同类型 Provider 集合；单个 Provider 失败只记录受控限制，不会抹掉其他上游候选。
+离线 Mock 测试验证协议、安全边界和降级语义，不代表真实模型研究质量。配置真实 Tavily 与 Writer 后，应至少人工检查：查询与来源组合是否合理、综合内容是否不超出来源材料、成功分支是否生成 Artifact，以及 Writer 受控失败时是否仍交付来源材料。
 
 ```yaml
 # config/application.local.yaml
@@ -212,16 +201,16 @@ web-content:
   reader-timeout-seconds: 20
   reader-min-content-chars: 240
 
-research-runtime:
+deepsearch-runtime:
   search-concurrency: 5
   fetch-concurrency: 4
 ```
 
 启用 `jina_reader` 后，Python 仍会先校验原始公开 URL；Reader 超时、返回错误或正文过短时会安全回退到 `SafeWebFetcher` 直连。Reader 成功只表示获得了更可读的材料，不表示来源已经可信或已形成证据。
 
-流式阶段事件是追加事实，当前主要包括：`search_started`、`search_completed`、`source_selection_completed`、`fetch_started`、`fetch_completed`、`evidence_verified`、`coverage_reviewed`、`artifact_created` 和终态事件。事件不包含网页全文、完整 prompt、模型原文、token、密钥或绝对路径。后续 Java Progress Ledger / Replay / 前端将以这些事实构建实时状态与完整历史，不能用完成事件覆盖开始事件。
+流式阶段事件是追加事实，当前主要包括：`research_started`、`search_started`、`search_completed`、`fetch_started`、`fetch_completed`、`artifact_created` 和终态事件。事件不包含网页全文、完整 Prompt、模型原文、token、密钥或绝对路径。Java Progress Ledger / Replay / 前端将以这些事实构建实时状态与完整历史，不能用完成事件覆盖开始事件。
 
-真实验收前，先配置 Tavily 与 Research LLM，再以多来源问题运行一次 Rich API。验收时检查：查询是否互补、候选和抓取数量是否符合预算、空选源是否被明确标为后备抓取、每条事实性结论是否可回到 quote、零证据是否有具体停止原因，以及 Prompt/网页正文是否没有出现在结果和事件中。离线 mock 测试只保证协议和约束，不保证真实模型质量。
+真实验收前，先配置 Tavily 与 DeepSearch Writer，再以多来源问题运行一次 Rich API。验收时检查：查询、候选和抓取数量是否符合预算，综合完成时是否生成 Artifact，Writer 超时或不可用时是否以 `terminal_partial` 交付来源材料，以及 Prompt/网页正文是否没有出现在结果和事件中。离线 Mock 测试只保证协议和约束，不保证真实模型质量。
 
 ## 响应结构
 
