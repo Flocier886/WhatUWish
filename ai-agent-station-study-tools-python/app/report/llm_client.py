@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 
 from app.report.settings import ReportRuntimeSettings
-from app.research.llm_client import _safe_upstream_error_detail
+from app.runtime.http_utils import safe_upstream_error_detail
 from app.runtime.errors import ToolExecutionError
 
 
@@ -69,6 +69,8 @@ class OpenAiCompatibleReportLlmClient:
                             break
                         try:
                             body = json.loads(raw_data)
+                            if not isinstance(body, dict):
+                                raise ValueError("response body invalid")
                             choices = body.get("choices")
                             if not isinstance(choices, list):
                                 raise ValueError("choices missing")
@@ -76,7 +78,10 @@ class OpenAiCompatibleReportLlmClient:
                             # 该帧 choices 为空且不携带正文，直接忽略即可。
                             if not choices:
                                 continue
-                            delta = choices[0].get("delta")
+                            choice = choices[0]
+                            if not isinstance(choice, dict):
+                                raise ValueError("choice invalid")
+                            delta = choice.get("delta")
                             # OpenAI-compatible SSE 的首帧常常只声明 role，没有正文；
                             # 它是合法帧，不能把它误判为协议异常。
                             if delta is None:
@@ -84,7 +89,9 @@ class OpenAiCompatibleReportLlmClient:
                             if not isinstance(delta, dict):
                                 raise ValueError("delta invalid")
                             content = delta.get("content")
-                        except (KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError) as exc:
+                            if content is not None and not isinstance(content, str):
+                                raise ValueError("content invalid")
+                        except (AttributeError, KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError) as exc:
                             raise ToolExecutionError("report_llm_response_invalid", "报告模型流式响应格式无效") from exc
                         if isinstance(content, str) and content:
                             received_content = True
@@ -104,7 +111,7 @@ class OpenAiCompatibleReportLlmClient:
             raise ToolExecutionError("report_llm_authentication_failed", "报告模型认证失败", {"httpStatus": response.status_code})
         if response.status_code == 429 or response.status_code >= 500:
             raise ToolExecutionError("report_llm_request_failed", "报告模型暂时不可用", {"httpStatus": response.status_code})
-        detail = _safe_upstream_error_detail(response)
+        detail = safe_upstream_error_detail(response)
         suffix = f"：{detail}" if detail else ""
         raise ToolExecutionError("report_llm_request_rejected", f"报告模型返回 HTTP {response.status_code}{suffix}", {"httpStatus": response.status_code})
 

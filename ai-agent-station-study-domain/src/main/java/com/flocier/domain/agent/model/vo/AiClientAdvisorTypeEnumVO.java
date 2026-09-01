@@ -2,6 +2,7 @@ package com.flocier.domain.agent.model.vo;
 
 import com.flocier.domain.agent.service.armory.support.RagAdvanceAdvisorBeansProvider;
 import com.flocier.domain.agent.service.armory.node.factory.element.RagAnswerAdvanceAdvisor;
+import com.flocier.domain.agent.service.rag.retrieval.EnhancedRagRetriever;
 import com.flocier.domain.agent.service.armory.node.factory.element.RagAnswerAdvisor;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -60,17 +61,17 @@ public enum AiClientAdvisorTypeEnumVO {
                     .filterExpression(cfg.getFilterExpression())
                     .build();
 
-            RagAnswerAdvanceAdvisor.QueryRewriter queryRewriter = null;
+            EnhancedRagRetriever.QueryRewriter queryRewriter = null;
             if (StringUtils.hasText(cfg.getQueryRewriterType())) {
                 queryRewriter = ragAdvanceBeans.getQueryRewriter(cfg.getQueryRewriterType().trim());
             }
 
-            RagAnswerAdvanceAdvisor.Reranker reranker = null;
+            EnhancedRagRetriever.Reranker reranker = null;
             if (StringUtils.hasText(cfg.getRerankerType())) {
                 reranker = ragAdvanceBeans.getReranker(cfg.getRerankerType().trim());
             }
 
-            RagAnswerAdvanceAdvisor.KeywordRetriever keywordRetriever = null;
+            EnhancedRagRetriever.KeywordRetriever keywordRetriever = null;
             if (StringUtils.hasText(cfg.getKeywordRetrieverType())) {
                 keywordRetriever = ragAdvanceBeans.getKeywordRetriever(cfg.getKeywordRetrieverType().trim());
             }

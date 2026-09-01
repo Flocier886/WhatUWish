@@ -83,7 +83,7 @@ public class RuntimeEventSessionRegistry {
             }
         }
 
-        private void publish(RuntimeEventDraft draft) {
+        private synchronized void publish(RuntimeEventDraft draft) {
             if (!sameIdentity(draft)) {
                 log.warn("runtime event identity mismatch, runId={}, eventType={}", draft.getRunId(), draft.getEventType());
                 return;

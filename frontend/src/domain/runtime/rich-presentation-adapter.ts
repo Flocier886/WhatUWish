@@ -69,6 +69,7 @@ const stopReasonLabels: Record<string, string> = {
   coverage_sufficient: '核心问题已获得充分覆盖',
   coverage_incomplete: '仍有问题未被充分覆盖',
   coverage_unavailable: '当前无法完成证据覆盖检查',
+  source_materials_delivered: '已交付公开来源材料',
   no_verified_evidence_budget_exhausted: '检索预算已用尽且没有可核验证据',
   research_budget_exhausted: '研究预算已用尽',
   missing_coverage_gap: '无法确定下一步需要补充的证据',
@@ -199,7 +200,7 @@ const adapters = new Map<string, RichPresentationAdapter>([
     summary: string(payload.presentationData.summary, payload.message),
     details: [
       { label: '研究结果', value: outcomeLabel(payload.presentationData.researchOutcome) },
-      { label: '证据数量', value: String(number(payload.presentationData.evidenceCount)) },
+      { label: '来源数量', value: String(number(payload.presentationData.evidenceCount)) },
       { label: '完成原因', value: stopReasonLabel(payload.presentationData.stopReason) },
       ...strings(payload.presentationData.limitations).map((limitation, index) => ({ label: `限制 ${index + 1}`, value: limitation })),
     ],

@@ -43,8 +43,13 @@ public class DefaultToolRunner implements ToolRunner {
 
     @Override
     public ToolExecutionResult run(ToolCollection toolCollection, ToolInvokeRequest request, AgentContext context) {
+        return execute(prepare(toolCollection, request, context), context);
+    }
+
+    @Override
+    public PreparedToolExecution prepare(ToolCollection toolCollection, ToolInvokeRequest request, AgentContext context) {
         Instant startedAt = Instant.now();
-        log.info("tool run start, toolName={}, toolCallId={}, requestId={}, sessionId={}, runId={}, step={}, arguments={}",
+        log.info("tool execution prepared, toolName={}, toolCallId={}, requestId={}, sessionId={}, runId={}, step={}, arguments={}",
                 request.getToolName(),
                 request.getToolCallId(),
                 request.getRequestId(),
@@ -61,7 +66,7 @@ public class DefaultToolRunner implements ToolRunner {
             try {
                 invocation = startInvocation(context, request, request.getToolName(), request.getSourceHint());
             } catch (RuntimeException ledgerException) {
-                return ledgerStartFailure(request, startedAt, ledgerException);
+                return PreparedToolExecution.failed(request, startedAt, ledgerStartFailure(request, startedAt, ledgerException));
             }
             ToolExecutionResult result = buildInfrastructureFailureResult(
                     request,
@@ -72,21 +77,60 @@ public class DefaultToolRunner implements ToolRunner {
             );
             logFailure(context, request, result, e, false);
             finishInvocation(context, request, invocation, result);
-            return result;
+            return PreparedToolExecution.failed(request, startedAt, result);
         }
 
+        return prepareResolved(tool, request, context, resolveSourceType(tool, request), startedAt);
+    }
+
+    /** 供 Rich Tool 分流器复用的预备入口，避免 ReAct 自行了解来源类型或账本生命周期。 */
+    public PreparedToolExecution prepareResolved(BaseTool tool,
+                                                 ToolInvokeRequest request,
+                                                 AgentContext context,
+                                                 String sourceType,
+                                                 Instant startedAt) {
         ToolInvocationLedgerEntity invocation;
         try {
-            invocation = startInvocation(context, request, tool.name(), resolveSourceType(tool, request));
+            invocation = startInvocation(context, request, tool.name(), sourceType);
         } catch (RuntimeException e) {
-            return ledgerStartFailure(request, startedAt, e);
+            return PreparedToolExecution.failed(request, startedAt, ledgerStartFailure(request, startedAt, e));
         }
         if (invocation != null && !"RUNNING".equalsIgnoreCase(invocation.getStatus())) {
-            return buildInfrastructureFailureResult(request, startedAt, "tool_invocation_already_finished",
+            return PreparedToolExecution.failed(request, startedAt, buildInfrastructureFailureResult(request, startedAt, "tool_invocation_already_finished",
                     "Tool invocation already reached terminal status: " + invocation.getStatus(),
-                    "该工具调用标识已经完成，运行时已阻止重复执行。请基于已有结果继续决策。");
+                    "该工具调用标识已经完成，运行时已阻止重复执行。请基于已有结果继续决策。"));
         }
+        return PreparedToolExecution.ready(request, tool, invocation, startedAt);
+    }
 
+    @Override
+    public ToolExecutionResult execute(PreparedToolExecution prepared, AgentContext context) {
+        if (prepared == null) {
+            Instant now = Instant.now();
+            return ToolExecutionResult.builder()
+                    .toolName("unknown_tool")
+                    .success(false)
+                    .status("failed")
+                    .errorCode("tool_prepare_missing")
+                    .errorMessage("Prepared tool execution is required")
+                    .outputText("工具调用未能完成可信预备，因此运行时没有执行该工具。")
+                    .llmObservation("工具调用未能完成可信预备，因此运行时没有执行该工具。")
+                    .structuredOutput(Map.of("errorCode", "tool_prepare_missing"))
+                    .ledgerFacts(List.of())
+                    .artifactRefs(List.of())
+                    .attributes(new LinkedHashMap<>())
+                    .startedAt(now)
+                    .finishedAt(now)
+                    .durationMs(0L)
+                    .build();
+        }
+        if (!prepared.isReady()) {
+            return prepared.getPreparationFailure();
+        }
+        ToolInvokeRequest request = prepared.getRequest();
+        BaseTool tool = prepared.getTool();
+        ToolInvocationLedgerEntity invocation = prepared.getInvocation();
+        Instant startedAt = prepared.getStartedAt();
         try {
             Object payload = tool.execute(request, context);
             Instant finishedAt = Instant.now();
@@ -275,10 +319,23 @@ public class DefaultToolRunner implements ToolRunner {
         if (tool instanceof McpToolAdapter) {
             return "mcp";
         }
-        if ("skill_execute_tool".equals(tool.name()) || "skill_tool".equals(tool.name())) {
+        if (isSkillRuntimeTool(tool.name())) {
             return "skill";
         }
         return "java";
+    }
+
+    private boolean isSkillRuntimeTool(String toolName) {
+        return switch (toolName == null ? "" : toolName) {
+            case "skill_tool",
+                 "skill_read_tool",
+                 "skill_list_directory_tool",
+                 "skill_glob_tool",
+                 "skill_grep_tool",
+                 "skill_script_runner_tool",
+                 "skill_execute_tool" -> true;
+            default -> false;
+        };
     }
 
     private Map<String, Object> copyMap(Map<String, Object> source) {

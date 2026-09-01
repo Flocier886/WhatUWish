@@ -88,13 +88,27 @@ public class DeepSearchTool implements RichTool {
             return failed(null, Instant.now(), "invalid_deep_search_input",
                     "DeepSearchTool only accepts ToolInvokeRequest input");
         }
-        return executeRich(request, context);
+        Instant startedAt = Instant.now();
+        return executeRich(request, context,
+                ledgerFactService.startToolInvocation(context, request, name, TOOL_TYPE), startedAt);
     }
 
     @Override
+    public String richToolType() {
+        return TOOL_TYPE;
+    }
+
+    /** 兼容既有 Rich Tool 定向测试与非批次调用入口。 */
     public ToolExecutionResult executeRich(ToolInvokeRequest request, AgentContext context) {
-        Instant startedAt = Instant.now();
-        ToolInvocationLedgerEntity invocation = ledgerFactService.startToolInvocation(context, request, name, TOOL_TYPE);
+        return execute(request, context) instanceof ToolExecutionResult result ? result : failed(request, Instant.now(),
+                "deep_search_execution_error", "DeepSearch 未返回受控执行结果。");
+    }
+
+    @Override
+    public ToolExecutionResult executeRich(ToolInvokeRequest request,
+                                           AgentContext context,
+                                           ToolInvocationLedgerEntity invocation,
+                                           Instant startedAt) {
         log.info("deep search invocation started, invocationId={}, toolCallId={}, runId={}, requestId={}",
                 invocation.getToolInvocationId(), request.getToolCallId(), invocation.getRunId(), request.getRequestId());
         ToolExecutionResult executionResult;
@@ -242,19 +256,23 @@ public class DeepSearchTool implements RichTool {
 
     private String buildObservation(DeepSearchFinalResult result, DeepSearchEventSummary events) {
         StringBuilder text = new StringBuilder();
-        text.append("DeepSearch 当前研究范围已完成并交付证据包。")
+        text.append("DeepSearch 当前研究范围已完成并交付来源材料包。")
                 .append("研究摘要：").append(limit(result.getSummary(), 1600));
         String outcome = firstNonBlank(result.getResearchOutcome(), "evidence_limited");
         if ("evidence_sufficient".equalsIgnoreCase(outcome)) {
-            text.append("\n证据状态：当前范围的已核验证据充分。");
+            text.append("\n材料状态：已基于抓取来源形成研究摘要，仍需按来源链接核对关键事实。");
         } else if ("evidence_insufficient".equalsIgnoreCase(outcome)) {
-            text.append("\n证据状态：未获得可核验证据，请如实说明限制并使用已交付的证据不足包。");
+            text.append("\n材料状态：未形成足够的公开来源材料，请如实说明限制。");
         } else {
-            text.append("\n证据状态：有可用已核验证据，但仍有限制；必须在后续回答或报告中保留这些限制。");
+            text.append("\n材料状态：已交付可用来源材料，但自动综合或材料范围仍有限制；后续回答必须保留这些限制。");
         }
-        text.append("\n来源候选数：").append(size(result.getSources()))
-                .append("；已核验证据数：").append(size(result.getEvidence()))
-                .append("；已接收阶段事件：").append(events.getProgressCount() + events.getArtifactCount()).append("。");
+        int candidateSourceCount = size(result.getSources());
+        int fetchedSourceCount = fetchedSourceCount(result);
+        text.append("\n来源候选数：").append(candidateSourceCount);
+        if (fetchedSourceCount > 0) {
+            text.append("；成功抓取来源数：").append(fetchedSourceCount);
+        }
+        text.append("；已接收阶段事件：").append(events.getProgressCount() + events.getArtifactCount()).append("。");
         if (result.getLimitations() != null && !result.getLimitations().isEmpty()) {
             text.append("\n限制：").append(limit(String.join("；", result.getLimitations()), 700));
         }
@@ -263,10 +281,29 @@ public class DeepSearchTool implements RichTool {
         }
         List<String> artifactIds = artifactIds(result);
         if (!artifactIds.isEmpty()) {
-            text.append("\n已生成研究产物引用：").append(String.join(", ", artifactIds))
-                    .append("。请基于该证据包和上述限制完成当前回答，或交给后续报告交付能力；不要重调相同研究范围。");
+            text.append("\n已交付本次研究材料。若用户需要正式报告，可直接调用 report_tool，")
+                    .append("该工具会受控使用本次已交付的研究材料；无需先读取全文或手工传递内部文件信息。")
+                    .append("请基于该来源材料包和上述限制完成当前回答，")
+                    .append("或交给后续报告交付能力；不要重调相同研究范围。");
         }
         return limit(text.toString(), OBSERVATION_MAX_LENGTH);
+    }
+
+    /**
+     * Python 新主链会返回全部候选来源，每项通过 status 标识是否真的抓取成功。
+     * 不能把候选数当成交付材料数，否则 ReAct 会高估当前资料覆盖度。
+     */
+    private int fetchedSourceCount(DeepSearchFinalResult result) {
+        if (result == null || result.getSources() == null || result.getSources().isEmpty()) {
+            return 0;
+        }
+        int count = 0;
+        for (Map<String, Object> source : result.getSources()) {
+            if (source != null && "fetched".equalsIgnoreCase(String.valueOf(source.get("status")))) {
+                count++;
+            }
+        }
+        return count;
     }
 
     /** Python 可以用合法的最终 result 表达业务失败；这与传输或协议失败不同，但都不能伪装成研究完成。 */

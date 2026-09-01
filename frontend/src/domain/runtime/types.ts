@@ -104,6 +104,7 @@ export interface ToolStartedPayload {
   toolCallId?: string;
   parentLlmInvocationId?: string;
   stepNo?: number;
+  dispatchOrder?: number;
   toolName: string;
   status: 'RUNNING';
   association?: 'PERSISTED' | 'INFERRED' | 'ORPHAN';
@@ -114,6 +115,7 @@ export interface ToolResultPayload {
   toolCallId?: string;
   parentLlmInvocationId?: string;
   stepNo?: number;
+  dispatchOrder?: number;
   toolName: string;
   status: 'SUCCEEDED' | 'PARTIAL_SUCCESS' | 'FAILED';
   association?: 'PERSISTED' | 'INFERRED' | 'ORPHAN';
@@ -188,18 +190,6 @@ export interface StartRunCommand {
   sessionId: string;
   task: string;
   maxStep?: number;
-}
-
-/** 图片工作台的受控提交载荷：文件只在 multipart 上传期间存在，不会写入 Runtime 状态。 */
-export interface ImageGenerationWorkbenchCommand {
-  sessionId: string;
-  prompt: string;
-  mode: 'images' | 'edits';
-  size?: string;
-  count?: number;
-  outputFileName?: string;
-  references: File[];
-  masks: File[];
 }
 
 export interface RuntimeIssue {

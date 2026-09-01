@@ -173,11 +173,34 @@ public class DeepSearchRichToolSupportTest {
         ToolExecutionResult result = tool.executeRich(request(), context());
 
         Assert.assertTrue(result.isSuccess());
-        Assert.assertTrue(result.getLlmObservation().contains("当前研究范围已完成并交付证据包"));
-        Assert.assertTrue(result.getLlmObservation().contains("有可用已核验证据"));
+        Assert.assertTrue(result.getLlmObservation().contains("当前研究范围已完成并交付来源材料包"));
+        Assert.assertTrue(result.getLlmObservation().contains("已交付可用来源材料"));
         Assert.assertTrue(result.getLlmObservation().contains("不要重调相同研究范围"));
         Assert.assertTrue(result.getLlmObservation().contains("后续报告交付能力"));
+        Assert.assertTrue(result.getLlmObservation().contains("直接调用 report_tool"));
+        Assert.assertFalse(result.getLlmObservation().contains("inputArtifactIds"));
+        Assert.assertFalse(result.getLlmObservation().contains("artifact_read"));
         Assert.assertFalse(result.getLlmObservation().contains("缩小范围"));
+    }
+
+    @Test
+    public void shouldSeparateFetchedSourceCountFromCandidateSourceCountInObservation() {
+        InMemoryToolInvocationLedgerRepository tools = new InMemoryToolInvocationLedgerRepository();
+        LedgerFactService ledgerFactService = new LedgerFactService(recordingService(tools), null);
+        DeepSearchFinalResult pythonResult = finalResult("completed", "已形成研究摘要", "research_completed");
+        pythonResult.setSources(List.of(
+                Map.of("sourceId", "candidate-1", "status", "fetched"),
+                Map.of("sourceId", "candidate-2", "status", "fetch_failed"),
+                Map.of("sourceId", "candidate-3", "status", "candidate")
+        ));
+        DeepSearchStreamClient client = (service, endpoint, request, consumer) -> pythonResult;
+        DeepSearchTool tool = new DeepSearchTool("deep_search_tool", "deep search", Map.of(), "http://unused", "/unused", client, ledgerFactService);
+
+        ToolExecutionResult result = tool.executeRich(request(), context());
+
+        Assert.assertTrue(result.isSuccess());
+        Assert.assertTrue(result.getLlmObservation().contains("来源候选数：3；成功抓取来源数：1"));
+        Assert.assertFalse(result.getLlmObservation().contains("已交付来源数：3"));
     }
 
     @Test

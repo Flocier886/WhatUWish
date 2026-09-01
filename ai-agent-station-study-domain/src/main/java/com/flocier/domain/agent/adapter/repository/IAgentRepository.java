@@ -15,6 +15,9 @@ public interface IAgentRepository {
 
     List<AiClientToolMcpVO> AiClientToolMcpVOByClientIds(List<String> clientIdList);
 
+    /** 新 ReAct Runtime 直接使用全部启用的 MCP，不引入 client 绑定。 */
+    List<AiClientToolMcpVO> queryEnabledAiClientToolMcpVOList();
+
     List<AiClientSystemPromptVO> AiClientSystemPromptVOByClientIds(List<String> clientIdList);
 
     Map<String,AiClientSystemPromptVO> queryAiClientSystemPromptMapByClientIds(List<String> clientIdList);

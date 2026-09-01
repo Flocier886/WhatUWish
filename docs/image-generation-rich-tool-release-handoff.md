@@ -1,9 +1,97 @@
-# 图片生成 Rich Tool 阶段交接
+# 图片生成 Rich Tool 与工作台解耦阶段交接
 
-> **当前状态：实现、定向回归与真实服务验收均已完成，等待用户代码审核与提交批准。**
+> **当前状态：`decouple-image-workbench-from-runtime-tool` 已完成实现、定向回归、公开边界审计和最小真实服务验收，等待用户代码/视觉审核与提交批准。**
 >
-> 本文记录的是本阶段已完成的代码和验收事实，不代表已经获得用户的提交、推送、归档或下一阶段开发授权。
-> 当前 OpenSpec 变更为 `add-image-generation-rich-tool`，在用户明确批准前不得自动提交、推送或归档。
+> 本文记录已验证事实和明确未验证边界，不代表已经获得用户的提交、推送、归档或下一阶段开发授权。在用户明确批准前不得自动提交、推送、归档、清理工作树或启动 Maven 下载依赖。
+
+## 0. 2026-08-31 工作台解耦增量（当前权威）
+
+本次 OpenSpec 变更为 `decouple-image-workbench-from-runtime-tool`。本文后续所有将“图片工作台”描述为
+Runtime Run / Runtime SSE / Runtime Replay 主路径的文字，均是上一个图片 Rich Tool 阶段的历史基线，不再代表
+当前代码。
+
+当前两个入口的职责边界为：
+
+```text
+Agent Runtime
+  -> image_generation_tool（Runtime Adapter）
+  -> Tool Invocation / Runtime Fact / Live / Replay / LLM observation
+  -> 共享 ImageGenerationExecutionKernel
+  -> Python 图片核心 / Artifact Storage
+
+图片工作台
+  -> 直接 multipart 长请求 + 本地创作状态 / 独立分页 history
+  -> WORKBENCH image_generation_execution + executionId Artifact scope
+  -> 共享 ImageGenerationExecutionKernel
+  -> Python 图片核心 / Artifact Storage
+```
+
+### 0.1 已验证的完成事实
+
+- `image_generation_execution` 已扩展为共享图片业务执行投影：`execution_source` 区分
+  `AGENT_RUNTIME` 与 `WORKBENCH`；工作台 execution 的 `tool_invocation_id` 为 `NULL`，不创建 synthetic
+  Tool Invocation 或 Agent Run。兼容 ALTER 脚本为
+  `docs/sql/image-generation-workbench-decoupling.sql`，包含旧 Runtime 行回填、非空约束放宽及稳定分页索引。
+- `ImageGenerationExecutionKernel` / `DefaultImageGenerationExecutionKernel` 收口 Java/Python 图片流协议、
+  请求规范化、顺序和终态校验、图片输出一致性与错误处理。`ImageGenerationTool` 仅作为 Runtime Adapter；
+  `WorkbenchImageGenerationExecutionService` 仅作为工作台 Adapter，两者不互相调用。
+- 工作台执行会登记有序 reference / mask input Artifact、创建 `WORKBENCH` execution、调用共享内核、
+  登记 output Artifact 并以 `executionId` 作为 Artifact 内容访问 scope。它不会写入 Tool Invocation、
+  Runtime Event、Runtime Replay 或 Run Ledger；Artifact Ledger 只用于权威文件事实。
+- 工作台 API 已改为：`POST /generations`、`GET /history` 以及以
+  `executionId + artifactId` 表达 scope 的 metadata / preview / download。公开 DTO 不返回 Runtime `runId`、
+  storage key/ref、对象 key、上游 URL、Base64、原始模型响应、模型配置或凭证。
+- 前端工作台不再使用 `RuntimeDataSource.startImageGenerationRun`、`useRuntimeConsole`、`loadReplay`、
+  `RuntimeOperationList`、`ArtifactReferenceList` 或按 `agentId` 筛选 Run。它以本地“请求 / generating /
+  成功画廊 / 受控失败”状态和工作台来源 history 展示创作批次；历史下一页只增量追加。
+- 图片预览和下载仍只经过受控 Artifact API。预览、切换与卸载均释放临时 Blob/Object URL；React 状态不保存
+  图片 Base64、持久对象 URL、模型响应或模型配置。
+- 已在本地开发库完成兼容迁移：新增并回填 `execution_source`、将 `tool_invocation_id` 放宽为可空、建立
+  `idx_image_generation_execution_source_session_time` 分页索引，并核验表/关键字段中文注释正常。
+
+### 0.2 本次定向验证证据
+
+- Python：现有 `.venv` 执行 `pytest app/tests/test_image_generation.py -q`，结果 `12 passed`。
+- Java：`ImageGenerationWorkbenchControllerTest`（4）、`WorkbenchImageGenerationExecutionServiceTest`（4）、
+  `ImageGenerationRichToolSupportTest`（5）、`ImageGenerationExecutionRepositoryTest`（3）的 surefire 报告均为
+  `Failures: 0, Errors: 0`。本次复跑始终使用 Maven `-o`，未下载依赖；完整 reactor 在终端输出窗口结束前未
+  返回最终退出码，因此不把这次重跑额外表述为新的完整 Maven 成功证据。
+- 前端：图片工作台组件和数据源定向测试 `8 passed`，`npm run build` 通过。唯一构建提示是既有 Vite 主 chunk
+  超过 500 kB 的建议，未在本变更引入无关分包改动。
+- 安全审计：工作台前端目录未引用 Runtime Console / Replay / 通用 Runtime 展示组件；数据源只调用
+  `/generations`、`/history` 和 `executionId + artifactId` 的受控内容路由。敏感字段仅出现在服务端 Artifact
+  写入和 Python 私有协议边界，前端将其列为递归拒绝字段。
+- 真实服务：完整 Java 应用以开发 profile 启动于本机 `8091`，既有 Python 图片服务在 `18081` 可用；本次只做了
+  一次 Maven 离线 reactor package，不执行 `mvn install` 或任何联网依赖下载。
+- 工作台文生图：`COMPLETED`，生成 1 个 `image/png` Artifact；同一 execution scope 的 preview 与 download
+  均为 `image/png` 且字节数一致。history 首页返回该批次，第二页为空，分页和时间排序正常。
+- 工作台单参考图编辑：`COMPLETED`，登记 1 个 reference input Artifact 和 1 个 output Artifact。
+- 工作台遮罩编辑：`COMPLETED`，登记 1 个 reference、1 个有序 mask input Artifact 与 1 个 output Artifact。
+- Agent Runtime 文生图：ReAct 运行完成，Live SSE 包含 `TOOL_STARTED`、`TOOL_PROGRESS`、`TOOL_RESULT`、
+  `ARTIFACT_CREATED` 与 `RUN_COMPLETED`；同一 Run 的 History Replay 为 `COMPLETED`、`historical=true`，并保留
+  Tool/Artifact 事实。用该 Runtime session 查询工作台 history 返回 0 条，证明两类入口按来源隔离。
+
+### 0.3 本阶段尚未完成项及完成条件
+
+- 用户尚未完成本次代码审核、视觉验收与提交批准。完成条件：用户明确确认后，再按指令决定提交、推送和 OpenSpec
+  归档；当前不得自动进行这些动作。
+
+### 0.4 发现但不属于本阶段的问题
+
+- 原有图片 Rich Tool 的 provider 能力矩阵仍以本文第 3.4 节为准；本次没有改写 Python 图片核心，也没有将
+  多参考图编辑、chat 多模态 fallback 或同请求多输出伪造为已经真实成功。
+- 直接 multipart 长请求依赖部署侧的连接/代理时限。本阶段不为此引入工作台 SSE；若真实部署出现时限问题，
+  应以独立 OpenSpec 设计可恢复的工作台过程通道。
+- 当前项目仍是本地单用户信任边界，用户/租户级文件授权、删除 UI、素材库、版本树、多轮创作记忆和普通聊天附件
+  不属于本阶段。
+
+### 0.5 已修复且不应重复挂账的中间故障
+
+- 前端新增编辑/下载测试最初受到 JSDOM 默认 Canvas 与浏览器导航模拟限制；已通过测试专用 Canvas / anchor
+  stub 覆盖，未向生产代码加入测试兼容分支。
+- 代码审核中发现工作台组件被压缩为超长行；已恢复为当前可读实现并重新通过前端测试和生产构建。
+- 兼容迁移末尾曾批量修改所有字段字符集，导致被 input Artifact 表外键引用的主键列与引用列排序规则不兼容。
+  核心迁移已成功落库；脚本现改为只重写表注释和保持原排序规则的主键注释，避免后续同类迁移失败。
 
 ## 1. 本阶段目的与边界
 

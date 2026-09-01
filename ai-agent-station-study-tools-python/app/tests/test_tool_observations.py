@@ -59,7 +59,11 @@ def test_artifact_read_observation_contains_artifact_preview(tmp_path, monkeypat
     )
     assert saved.success is True
 
-    response = ArtifactReadTool().execute(request("artifact_read", {"storageKey": saved.structured["storageKey"]}))
+    response = ArtifactReadTool().execute(request("artifact_read", {
+        "artifactId": saved.structured["artifactId"],
+        "storageType": saved.structured["storageType"],
+        "storageKey": saved.structured["storageKey"],
+    }))
 
     assert response.success is True
     assert "产物正文" in response.llm_observation
@@ -83,27 +87,26 @@ def test_artifact_save_and_read_should_close_reference_loop(tmp_path, monkeypatc
     assert saved_artifact.file_name == save_response.structured["fileName"]
     assert saved_artifact.artifact_id == save_response.structured["artifactId"]
     assert saved_artifact.storage_key == save_response.structured["storageKey"]
-    assert saved_artifact.storage_type == "local_artifact_storage"
+    assert saved_artifact.storage_type == save_response.structured["storageType"]
     assert saved_artifact.storage_ref == save_response.structured["storageRef"]
     assert saved_artifact.source_type == "artifact_save"
     assert saved_artifact.source_name == "artifact_save"
     assert saved_artifact.file_size == save_response.structured["fileSize"]
     assert saved_artifact.mime_type == save_response.structured["mimeType"]
 
-    read_by_storage_key = ArtifactReadTool().execute(
-        request("artifact_read", {"storageKey": saved_artifact.storage_key})
+    read_by_private_locator = ArtifactReadTool().execute(
+        request("artifact_read", {
+            "artifactId": saved_artifact.artifact_id,
+            "storageType": saved_artifact.storage_type,
+            "storageKey": saved_artifact.storage_key,
+        })
     )
-    assert read_by_storage_key.success is True
-    assert "产物闭环内容" in read_by_storage_key.llm_observation
-    assert read_by_storage_key.artifacts == []
+    assert read_by_private_locator.success is True
+    assert "产物闭环内容" in read_by_private_locator.llm_observation
+    assert "storageKey" not in read_by_private_locator.llm_observation
+    assert read_by_private_locator.artifacts == []
 
-    read_by_artifact_id = ArtifactReadTool().execute(
-        request("artifact_read", {"artifactId": saved_artifact.artifact_id})
-    )
-    assert read_by_artifact_id.success is True
-    assert "产物闭环内容" in read_by_artifact_id.llm_observation
-
-    legacy_read = ArtifactReadTool().execute(request("artifact_read", {"name": "tool-summary.txt"}))
+    legacy_read = ArtifactReadTool().execute(request("artifact_read", {"artifactId": saved_artifact.artifact_id}))
     assert legacy_read.success is False
     assert legacy_read.error_code == "invalid_argument"
 
@@ -123,7 +126,7 @@ def test_file_write_returns_artifact_metadata(tmp_path, monkeypatch):
     assert artifact.source_name == "file_write"
     assert artifact.artifact_id
     assert artifact.storage_key
-    assert artifact.storage_type == "local_artifact_storage"
+    assert artifact.storage_type == response.structured["storageType"]
     assert artifact.storage_ref == response.structured["storageRef"]
     assert artifact.file_size == response.structured["fileSize"]
     assert artifact.mime_type == response.structured["mimeType"]

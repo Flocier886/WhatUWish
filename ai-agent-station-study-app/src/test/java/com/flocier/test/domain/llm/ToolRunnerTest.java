@@ -8,6 +8,8 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import com.flocier.domain.agent.runtime.agent.tool.impl.McpToolAdapter;
+import com.flocier.domain.agent.runtime.agent.tool.McpToolAccessor;
+import com.flocier.domain.agent.runtime.agent.tool.mcp.McpToolDefinition;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolClient;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolResponseEntity;
@@ -300,7 +302,7 @@ public class ToolRunnerTest {
     }
 
     @Test
-    public void shouldPreserveSourceTypeForPythonAndMcpPlaceholders() {
+    public void shouldPreserveSourceTypeForPythonAndMcpTools() {
         PythonToolClient pythonToolClient = Mockito.mock(PythonToolClient.class);
         PythonToolResponseEntity pythonResponse = new PythonToolResponseEntity();
         pythonResponse.setSuccess(true);
@@ -337,13 +339,22 @@ public class ToolRunnerTest {
         Assert.assertEquals("python", pythonResult.getSourceType());
         Assert.assertTrue(pythonResult.isSuccess());
 
-        ToolCollection mcpTools = new ToolCollection(List.of(
-                new McpToolAdapter("mcp_echo_tool", "mcp", Map.of(), "mcp-key", key -> Map.of("key", key))
-        ));
+        McpToolDefinition mcpDefinition = McpToolDefinition.builder()
+                .mcpId("mcp-key")
+                .remoteToolName("echo")
+                .exposedToolName("mcp__mcp-key__echo")
+                .description("mcp")
+                .transportType("stdio")
+                .inputSchema(Map.of("type", "object"))
+                .build();
+        McpToolAccessor mcpAccessor = Mockito.mock(McpToolAccessor.class);
+        Mockito.when(mcpAccessor.execute(Mockito.eq(mcpDefinition), Mockito.any(), Mockito.any()))
+                .thenReturn(ToolResultPayload.success("echo", "MCP 已返回 echo。", Map.of("echo", true)));
+        ToolCollection mcpTools = new ToolCollection(List.of(new McpToolAdapter(mcpDefinition, mcpAccessor)));
         ToolExecutionResult mcpResult = toolRunner.run(
                 mcpTools,
                 ToolInvokeRequest.builder()
-                        .toolName("mcp_echo_tool")
+                        .toolName("mcp__mcp-key__echo")
                         .toolCallId("call-mcp")
                         .build(),
                 AgentContext.builder().build()
@@ -394,6 +405,29 @@ public class ToolRunnerTest {
         Assert.assertEquals(1, result.getLedgerFacts().size());
     }
 
+    @Test
+    public void shouldClassifyAllMasterStyleSkillToolsAsSkillSource() {
+        List<String> skillToolNames = List.of(
+                "skill_tool",
+                "skill_read_tool",
+                "skill_list_directory_tool",
+                "skill_glob_tool",
+                "skill_grep_tool",
+                "skill_script_runner_tool",
+                "skill_execute_tool"
+        );
+
+        for (String toolName : skillToolNames) {
+            ToolExecutionResult result = toolRunner.run(
+                    new ToolCollection(List.of(new NamedSuccessTool(toolName))),
+                    ToolInvokeRequest.builder().toolName(toolName).toolCallId("call-" + toolName).build(),
+                    AgentContext.builder().build()
+            );
+            Assert.assertEquals(toolName, "skill", result.getSourceType());
+            Assert.assertTrue(toolName, result.isSuccess());
+        }
+    }
+
     private static class CustomJavaTool implements BaseTool {
 
         @Override
@@ -421,6 +455,34 @@ public class ToolRunnerTest {
                     .structuredOutput(Map.of("done", true))
                     .ledgerFacts(List.of(Map.of("factType", "custom_java_tool_done")))
                     .build();
+        }
+    }
+
+    private static class NamedSuccessTool implements BaseTool {
+        private final String name;
+
+        private NamedSuccessTool(String name) {
+            this.name = name;
+        }
+
+        @Override
+        public String name() {
+            return name;
+        }
+
+        @Override
+        public String description() {
+            return "skill runtime tool";
+        }
+
+        @Override
+        public Object params() {
+            return Map.of("type", "object");
+        }
+
+        @Override
+        public Object execute(Object input, AgentContext context) {
+            return ToolResultPayload.success("ok", "Skill 工具执行成功。", Map.of("toolName", name));
         }
     }
 }

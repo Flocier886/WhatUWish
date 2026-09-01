@@ -15,11 +15,18 @@ import org.springframework.stereotype.Repository;
 public class InMemoryImageGenerationExecutionRepository implements IImageGenerationExecutionRepository {
 
     private final ConcurrentHashMap<String, ImageGenerationExecutionEntity> executions = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, String> executionIdsByToolInvocation = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, List<ImageGenerationExecutionInputArtifactEntity>> inputs = new ConcurrentHashMap<>();
 
     @Override public void save(ImageGenerationExecutionEntity entity) {
-        if (entity == null || executions.putIfAbsent(entity.getToolInvocationId(), copy(entity)) != null) {
+        if (entity == null || entity.getImageGenerationExecutionId() == null
+                || executions.putIfAbsent(entity.getImageGenerationExecutionId(), copy(entity)) != null) {
             throw new IllegalStateException("Image generation execution already exists");
+        }
+        if (entity.getToolInvocationId() != null
+                && executionIdsByToolInvocation.putIfAbsent(entity.getToolInvocationId(), entity.getImageGenerationExecutionId()) != null) {
+            executions.remove(entity.getImageGenerationExecutionId());
+            throw new IllegalStateException("Image generation tool invocation already has an execution");
         }
     }
 
@@ -39,7 +46,7 @@ public class InMemoryImageGenerationExecutionRepository implements IImageGenerat
 
     @Override public void update(ImageGenerationExecutionEntity entity) {
         if (entity == null) throw new IllegalStateException("Image generation execution does not exist");
-        executions.compute(entity.getToolInvocationId(), (ignored, current) -> {
+        executions.compute(entity.getImageGenerationExecutionId(), (ignored, current) -> {
             if (current == null) throw new IllegalStateException("Image generation execution does not exist");
             long expectedVersion = (current.getVersionNo() == null ? 0L : current.getVersionNo()) + 1L;
             if (entity.getVersionNo() == null || entity.getVersionNo() != expectedVersion) {
@@ -50,7 +57,22 @@ public class InMemoryImageGenerationExecutionRepository implements IImageGenerat
     }
 
     @Override public Optional<ImageGenerationExecutionEntity> findByToolInvocationId(String toolInvocationId) {
-        return Optional.ofNullable(executions.get(toolInvocationId)).map(this::copy);
+        String executionId = executionIdsByToolInvocation.get(toolInvocationId);
+        return Optional.ofNullable(executionId == null ? null : executions.get(executionId)).map(this::copy);
+    }
+
+    @Override public List<ImageGenerationExecutionEntity> findPageByExecutionSourceAndSession(String executionSource, String sessionId, int offset, int limit) {
+        return executions.values().stream()
+                .filter(value -> java.util.Objects.equals(executionSource, value.getExecutionSource())
+                        && java.util.Objects.equals(sessionId, value.getSessionId()))
+                .sorted(Comparator.comparing(ImageGenerationExecutionEntity::getStartedAt, Comparator.nullsLast(Comparator.reverseOrder()))
+                        .thenComparing(ImageGenerationExecutionEntity::getImageGenerationExecutionId, Comparator.reverseOrder()))
+                .skip(Math.max(offset, 0)).limit(Math.max(limit, 0)).map(this::copy).toList();
+    }
+
+    @Override public long countByExecutionSourceAndSession(String executionSource, String sessionId) {
+        return executions.values().stream().filter(value -> java.util.Objects.equals(executionSource, value.getExecutionSource())
+                && java.util.Objects.equals(sessionId, value.getSessionId())).count();
     }
 
     @Override public List<ImageGenerationExecutionInputArtifactEntity> findInputsByImageGenerationExecutionId(String executionId) {
@@ -59,7 +81,7 @@ public class InMemoryImageGenerationExecutionRepository implements IImageGenerat
 
     private ImageGenerationExecutionEntity copy(ImageGenerationExecutionEntity value) {
         return ImageGenerationExecutionEntity.builder()
-                .imageGenerationExecutionId(value.getImageGenerationExecutionId()).toolInvocationId(value.getToolInvocationId())
+                .imageGenerationExecutionId(value.getImageGenerationExecutionId()).executionSource(value.getExecutionSource()).toolInvocationId(value.getToolInvocationId())
                 .pythonExecutionId(value.getPythonExecutionId()).runId(value.getRunId()).sessionId(value.getSessionId())
                 .requestId(value.getRequestId()).generationMode(value.getGenerationMode()).requestedSize(value.getRequestedSize())
                 .requestedOutputCount(value.getRequestedOutputCount()).generatedOutputCount(value.getGeneratedOutputCount())

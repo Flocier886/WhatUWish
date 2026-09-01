@@ -1,6 +1,6 @@
 package com.flocier.domain.agent.service.armory.node.factory.element.queryRewriter;
 
-import com.flocier.domain.agent.service.armory.node.factory.element.RagAnswerAdvanceAdvisor;
+import com.flocier.domain.agent.service.rag.retrieval.EnhancedRagRetriever;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.openai.OpenAiChatModel;
@@ -16,16 +16,16 @@ import java.util.Objects;
 /**
  * 基于 OpenAI ChatModel 的 Query Rewriter。
  *
- * - 固定使用模型：gpt-4.1
+ * - 使用 {@code rag.query-rewriter.model} 指定的模型；未配置时默认 gpt-5.5
  * - base-url / api-key 从 Spring 配置读取（application-dev.yml 中 spring.ai.openai.*）
  * - 输出：单行、可用于检索的改写 query（不输出解释）
  *
  * 由 Spring 注册为 Bean（{@link org.springframework.stereotype.Component}），配置通过 {@code @Value} 注入。
  */
 @Component("OpenAiQueryRewriter")
-public class OpenAiQueryRewriter implements RagAnswerAdvanceAdvisor.QueryRewriter {
+public class OpenAiQueryRewriter implements EnhancedRagRetriever.QueryRewriter {
 
-    private static final String MODEL = "gpt-4.1";
+    private static final String DEFAULT_MODEL = "gpt-5.5";
 
     private static final String REWRITE_SYSTEM_PROMPT = """
             你是用于 RAG 检索的「查询改写」模块。
@@ -43,6 +43,13 @@ public class OpenAiQueryRewriter implements RagAnswerAdvanceAdvisor.QueryRewrite
 
     @Value("${spring.ai.openai.api-key}")
     private String apiKey;
+
+    /**
+     * 查询改写是 RAG 主链的一部分，不能把已不可用的模型名硬编码在领域实现中。
+     * 环境可用模型变化时只需调整配置，不影响旧 Advisor 与 ReAct Tool 的共享内核。
+     */
+    @Value("${rag.query-rewriter.model:" + DEFAULT_MODEL + "}")
+    private String model = DEFAULT_MODEL;
 
     private volatile OpenAiChatModel chatModel;
 
@@ -105,7 +112,7 @@ public class OpenAiQueryRewriter implements RagAnswerAdvanceAdvisor.QueryRewrite
             this.chatModel = OpenAiChatModel.builder()
                     .openAiApi(openAiApi)
                     .defaultOptions(OpenAiChatOptions.builder()
-                            .model(MODEL)
+                            .model(StringUtils.hasText(this.model) ? this.model.trim() : DEFAULT_MODEL)
                             .temperature(0.2)
                             .build())
                     .build();

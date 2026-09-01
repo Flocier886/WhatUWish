@@ -1,6 +1,16 @@
+"""跨 Python Rich Tool 共用的基础协议模型。"""
+
+from __future__ import annotations
+
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class RuntimeModel(BaseModel):
+    """对外 JSON 使用 camelCase，Python 代码保持 snake_case。"""
+
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
 
 class ToolContext(BaseModel):
@@ -12,7 +22,7 @@ class ToolContext(BaseModel):
     step: int | None = None
     agent_id: str | None = Field(default=None, alias="agentId")
 
-    model_config = {"populate_by_name": True}
+    model_config = ConfigDict(populate_by_name=True)
 
 
 class ToolExecuteRequest(BaseModel):
@@ -20,7 +30,7 @@ class ToolExecuteRequest(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
     context: ToolContext = Field(default_factory=ToolContext)
 
-    model_config = {"populate_by_name": True}
+    model_config = ConfigDict(populate_by_name=True)
 
 
 class ToolArtifact(BaseModel):
@@ -43,7 +53,7 @@ class ToolArtifact(BaseModel):
     file_hash: str | None = Field(default=None, alias="fileHash")
     metadata: dict[str, Any] = Field(default_factory=dict)
 
-    model_config = {"populate_by_name": True}
+    model_config = ConfigDict(populate_by_name=True)
 
 
 class ToolExecuteResponse(BaseModel):
@@ -58,4 +68,4 @@ class ToolExecuteResponse(BaseModel):
     error_message: str | None = Field(default=None, alias="errorMessage")
     metadata: dict[str, Any] = Field(default_factory=dict)
 
-    model_config = {"populate_by_name": True}
+    model_config = ConfigDict(populate_by_name=True)

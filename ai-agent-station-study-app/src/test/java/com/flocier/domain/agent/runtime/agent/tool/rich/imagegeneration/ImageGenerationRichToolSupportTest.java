@@ -170,7 +170,8 @@ public class ImageGenerationRichToolSupportTest {
     }
 
     private static ImageGenerationTool tool(Fixture fixture, ImageGenerationStreamClient client) {
-        return new ImageGenerationTool("image_generation_tool", "image", Map.of(), "http://unused", "/unused", client,
+        return new ImageGenerationTool("image_generation_tool", "image", Map.of(), "http://unused", "/unused",
+                new DefaultImageGenerationExecutionKernel(client),
                 new ImageGenerationInputArtifactResolver(fixture.artifacts), fixture.ledgerFactService, fixture.runtimeFactService);
     }
 

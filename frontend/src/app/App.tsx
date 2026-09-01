@@ -117,7 +117,7 @@ export function App() {
           </div>
         </header>
         <main className="chat-main">
-          {showImageWorkbench ? <ImageGenerationWorkbench /> : <div className={`runtime-content-grid ${workspaceFocused ? 'runtime-content-focused' : ''}`}>
+          {showImageWorkbench ? <ImageGenerationWorkbench sessionId={state.activeSessionId} /> : <div className={`runtime-content-grid ${workspaceFocused ? 'runtime-content-focused' : ''}`}>
             <div className="runtime-conversation-pane">
               <div className="conversation-scroll" ref={conversationRef} onScroll={onScroll}>
                 <ConversationStream state={state} operationsByRunId={operationsByRunId} workspaceTarget={workspace.target} onWorkspaceSelect={selectWorkspaceTarget} onSuggestionSelect={setSuggestedTask} />

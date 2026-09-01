@@ -30,6 +30,11 @@ public class SkillRegistryValidationTest {
         Assert.assertEquals("runtime/skills", fixture.getSourceId());
         Assert.assertFalse(registry.listValidationReports().isEmpty());
         Assert.assertTrue(registry.listPackageSources().contains("runtime/skills"));
+
+        SkillDefinition githubResearch = registry.getRequiredSkill("github-deep-research");
+        Assert.assertTrue(githubResearch.isEnabled());
+        Assert.assertEquals("python", registry.getRequiredScript("github-deep-research", "github_api").getRuntime());
+        Assert.assertEquals("scripts/github_api.py", registry.getRequiredScript("github-deep-research", "github_api").getRelativePath());
     }
 
     private SkillRuntimeOptions options() {

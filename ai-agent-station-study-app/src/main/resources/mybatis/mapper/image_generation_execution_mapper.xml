@@ -4,6 +4,7 @@
     <resultMap id="ImageGenerationExecutionMap" type="com.flocier.infrastructure.dao.po.ImageGenerationExecutionPO">
         <id column="id" property="id"/>
         <result column="image_generation_execution_id" property="imageGenerationExecutionId"/>
+        <result column="execution_source" property="executionSource"/>
         <result column="tool_invocation_id" property="toolInvocationId"/>
         <result column="python_execution_id" property="pythonExecutionId"/>
         <result column="run_id" property="runId"/><result column="session_id" property="sessionId"/><result column="request_id" property="requestId"/>
@@ -22,12 +23,12 @@
     </resultMap>
     <insert id="insert" parameterType="com.flocier.infrastructure.dao.po.ImageGenerationExecutionPO">
         INSERT INTO image_generation_execution (
-            image_generation_execution_id, tool_invocation_id, python_execution_id, run_id, session_id, request_id,
+            image_generation_execution_id, execution_source, tool_invocation_id, python_execution_id, run_id, session_id, request_id,
             generation_mode, requested_size, requested_output_count, generated_output_count, reference_artifact_count,
             mask_artifact_count, used_fallback, status, final_summary, error_code, error_message, started_at, finished_at,
             version_no, create_time, update_time
         ) VALUES (
-            #{imageGenerationExecutionId}, #{toolInvocationId}, #{pythonExecutionId}, #{runId}, #{sessionId}, #{requestId},
+            #{imageGenerationExecutionId}, #{executionSource}, #{toolInvocationId}, #{pythonExecutionId}, #{runId}, #{sessionId}, #{requestId},
             #{generationMode}, #{requestedSize}, #{requestedOutputCount}, #{generatedOutputCount}, #{referenceArtifactCount},
             #{maskArtifactCount}, #{usedFallback}, #{status}, #{finalSummary}, #{errorCode}, #{errorMessage}, #{startedAt}, #{finishedAt},
             #{versionNo}, #{createTime}, #{updateTime}
@@ -45,10 +46,20 @@
         UPDATE image_generation_execution SET python_execution_id = #{pythonExecutionId}, generated_output_count = #{generatedOutputCount},
             used_fallback = #{usedFallback}, status = #{status}, final_summary = #{finalSummary}, error_code = #{errorCode},
             error_message = #{errorMessage}, finished_at = #{finishedAt}, version_no = #{versionNo}, update_time = #{updateTime}
-        WHERE tool_invocation_id = #{toolInvocationId} AND version_no = #{versionNo} - 1
+        WHERE image_generation_execution_id = #{imageGenerationExecutionId} AND version_no = #{versionNo} - 1
     </update>
     <select id="queryByToolInvocationId" resultMap="ImageGenerationExecutionMap">
         SELECT * FROM image_generation_execution WHERE tool_invocation_id = #{toolInvocationId}
+    </select>
+    <select id="queryPageByExecutionSourceAndSession" resultMap="ImageGenerationExecutionMap">
+        SELECT * FROM image_generation_execution
+        WHERE execution_source = #{executionSource} AND session_id = #{sessionId}
+        ORDER BY started_at DESC, image_generation_execution_id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+    <select id="countByExecutionSourceAndSession" resultType="long">
+        SELECT COUNT(1) FROM image_generation_execution
+        WHERE execution_source = #{executionSource} AND session_id = #{sessionId}
     </select>
     <select id="queryInputsByImageGenerationExecutionId" resultMap="ImageGenerationExecutionInputArtifactMap">
         SELECT * FROM image_generation_execution_input_artifact

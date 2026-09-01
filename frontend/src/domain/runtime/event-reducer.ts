@@ -73,6 +73,7 @@ function sanitizeToolStarted(payload: Partial<ToolStartedPayload>): ToolStartedP
   if (typeof payload.toolCallId === 'string' && payload.toolCallId.trim()) sanitized.toolCallId = payload.toolCallId.trim();
   if (typeof payload.parentLlmInvocationId === 'string' && payload.parentLlmInvocationId.trim()) sanitized.parentLlmInvocationId = payload.parentLlmInvocationId.trim();
   if (typeof payload.stepNo === 'number' && Number.isInteger(payload.stepNo) && payload.stepNo >= 0) sanitized.stepNo = payload.stepNo;
+  if (typeof payload.dispatchOrder === 'number' && Number.isInteger(payload.dispatchOrder) && payload.dispatchOrder >= 0) sanitized.dispatchOrder = payload.dispatchOrder;
   if (payload.association && associations.has(payload.association)) sanitized.association = payload.association;
   if (typeof payload.argumentsSummary === 'string' && payload.argumentsSummary.trim()) sanitized.argumentsSummary = payload.argumentsSummary.trim();
   return sanitized;

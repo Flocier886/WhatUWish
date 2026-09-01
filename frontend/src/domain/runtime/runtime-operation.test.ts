@@ -157,4 +157,21 @@ describe('projectRuntimeOperations', () => {
 
     expect(projectRuntimeOperations(live)).toEqual(projectRuntimeOperations([...events].reverse()));
   });
+
+  it('优先按 dispatchOrder 排列并在旧回放缺失时回退首次事件 sequence', () => {
+    const events: RuntimeEvent[] = [
+      event(1, 'TOOL_STARTED', { toolInvocationId: 'tool-second', toolName: 'slow_tool', status: 'RUNNING', dispatchOrder: 1 }),
+      event(2, 'TOOL_RESULT', { toolInvocationId: 'tool-second', toolName: 'slow_tool', status: 'SUCCEEDED', observation: '后发先完成', dispatchOrder: 1 }),
+      event(3, 'TOOL_STARTED', { toolInvocationId: 'tool-first', toolName: 'fast_tool', status: 'RUNNING', dispatchOrder: 0 }),
+      event(4, 'TOOL_RESULT', { toolInvocationId: 'tool-first', toolName: 'fast_tool', status: 'SUCCEEDED', observation: '先发后完成', dispatchOrder: 0 }),
+      event(5, 'TOOL_STARTED', { toolInvocationId: 'legacy-tool', toolName: 'legacy_tool', status: 'RUNNING' }),
+    ];
+
+    const projected = projectRuntimeOperations(events);
+
+    expect(projected.map((operation) => operation.operationId)).toEqual(['tool-first', 'tool-second', 'legacy-tool']);
+    expect(projected[0].dispatchOrder).toBe(0);
+    expect(projected[1].dispatchOrder).toBe(1);
+    expect(projected[2].dispatchOrder).toBeUndefined();
+  });
 });

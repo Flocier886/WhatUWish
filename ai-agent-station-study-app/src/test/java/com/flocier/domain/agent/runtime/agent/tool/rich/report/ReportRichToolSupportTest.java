@@ -5,6 +5,8 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeLedgerRecorder;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeRegistrationService;
+import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeDescriptor;
+import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeSource;
 import com.flocier.domain.agent.runtime.event.RuntimeEventDraft;
 import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
 import com.flocier.domain.agent.runtime.event.RuntimeEventType;
@@ -74,7 +76,7 @@ public class ReportRichToolSupportTest {
     }
 
     @Test
-    public void shouldResolveOnlyCurrentRunVisibleTextArtifacts() {
+    public void shouldResolveVisibleTextArtifactsFromCurrentSession() {
         InMemoryArtifactLedgerRepository artifacts = new InMemoryArtifactLedgerRepository();
         artifacts.save(inputArtifact("input-1", "run-1", "session-1", "text/markdown", "notes.md", 128L));
         ReportInputArtifactResolver resolver = new ReportInputArtifactResolver(artifacts);
@@ -96,12 +98,79 @@ public class ReportRichToolSupportTest {
         }
 
         artifacts.save(inputArtifact("input-other-run", "run-2", "session-1", "text/plain", "other.txt", 128L));
+        List<ReportInputArtifactDescriptor> historicalResolved = resolver.resolve(
+                context,
+                startRequest(List.of("input-other-run"))
+        );
+        Assert.assertEquals(List.of("input-other-run"), historicalResolved.stream()
+                .map(ReportInputArtifactDescriptor::getArtifactId)
+                .toList());
+
+        artifacts.save(inputArtifact("input-other-session", "run-2", "session-2", "text/plain", "other-session.txt", 128L));
         try {
-            resolver.resolve(context, startRequest(List.of("input-other-run")));
-            Assert.fail("跨 Run Artifact 不得作为当前 Report 输入");
+            resolver.resolve(context, startRequest(List.of("input-other-session")));
+            Assert.fail("其他会话的 Artifact 不得作为 Report 输入");
         } catch (ReportStreamException exception) {
             Assert.assertEquals("report_input_forbidden", exception.getErrorCode());
         }
+    }
+
+    @Test
+    public void shouldDiscoverOnlyCurrentRunDeepSearchResearchArtifacts() {
+        AgentContext context = context();
+        registerResearchArtifact(context, "research-1", "run-1", "deep_search_tool", "research_source_package", "output", "visible");
+        registerResearchArtifact(context, "report-1", "run-1", "report_tool", "report", "output", "visible");
+        registerResearchArtifact(context, "research-other-run", "run-2", "deep_search_tool", "research_source_package", "output", "visible");
+        registerResearchArtifact(context, "research-internal", "run-1", "deep_search_tool", "research_source_package", "output", "internal");
+        registerResearchArtifact(context, "research-input", "run-1", "deep_search_tool", "research_source_package", "input", "visible");
+
+        List<String> candidates = new ReportInputArtifactCandidateResolver().resolveCurrentResearchArtifactIds(context);
+
+        Assert.assertEquals(List.of("research-1"), candidates);
+    }
+
+    @Test
+    public void shouldAutomaticallyResolveCurrentResearchArtifactForReport() {
+        Fixture fixture = new Fixture();
+        fixture.artifacts.save(inputArtifact("research-1", "run-1", "session-1", "text/markdown", "research.md", 128L));
+        registerResearchArtifact(fixture.context, "research-1", "run-1", "deep_search_tool", "research_source_package", "output", "visible");
+        ReportStreamClient client = (service, endpoint, request, eventConsumer, deltaConsumer) -> {
+            Assert.assertEquals(List.of("research-1"), request.getInputArtifactIds());
+            Assert.assertEquals("research-1", request.getInputArtifacts().get(0).getArtifactId());
+            eventConsumer.accept(event(request.getExecutionId(), 1, "inputs_resolved", "running", "inputs", Map.of("inputArtifactCount", 1)));
+            eventConsumer.accept(event(request.getExecutionId(), 2, "generation_started", "running", "generation", Map.of("outputType", "markdown")));
+            eventConsumer.accept(event(request.getExecutionId(), 3, "artifact_created", "running", "artifact", Map.of("artifact", outputArtifact())));
+            eventConsumer.accept(event(request.getExecutionId(), 4, "completed", "completed", "报告交付完成", Map.of("outputType", "markdown")));
+            return finalResult(request.getExecutionId());
+        };
+        ReportTool tool = reportTool(fixture, client);
+
+        ToolExecutionResult result = tool.executeRich(automaticRequest(), fixture.context);
+
+        Assert.assertTrue(result.isSuccess());
+        String invocationId = fixture.tools.findByRunId("run-1").get(0).getToolInvocationId();
+        String reportExecutionId = fixture.executions.findByToolInvocationId(invocationId).orElseThrow().getReportExecutionId();
+        Assert.assertEquals(List.of("research-1"), fixture.executions.findInputsByReportExecutionId(reportExecutionId).stream()
+                .map(item -> item.getArtifactId()).toList());
+        Assert.assertFalse(result.getLlmObservation().contains("private/research-1"));
+    }
+
+    @Test
+    public void shouldRejectAutomaticReportWithoutCurrentResearchArtifact() {
+        Fixture fixture = new Fixture();
+        ReportStreamClient client = (service, endpoint, request, eventConsumer, deltaConsumer) -> {
+            Assert.fail("没有研究材料时不得调用 Python Report 服务");
+            return null;
+        };
+
+        ToolExecutionResult result = reportTool(fixture, client).executeRich(automaticRequest(), fixture.context);
+
+        Assert.assertFalse(result.isSuccess());
+        Assert.assertEquals("report_input_missing", result.getErrorCode());
+        Assert.assertEquals("failed", fixture.tools.findByRunId("run-1").get(0).getStatus());
+        Assert.assertTrue(fixture.executions.findByToolInvocationId(
+                fixture.tools.findByRunId("run-1").get(0).getToolInvocationId()
+        ).isEmpty());
     }
 
     @Test
@@ -128,18 +197,7 @@ public class ReportRichToolSupportTest {
             )));
             return finalResult(request.getExecutionId());
         };
-        ReportTool tool = new ReportTool(
-                "report_tool",
-                "report",
-                Map.of(),
-                "http://unused",
-                "/unused",
-                client,
-                new ReportInputArtifactResolver(fixture.artifacts),
-                fixture.ledgerFactService,
-                fixture.runtimeFactService,
-                fixture.runtimeEventPublisher
-        );
+        ReportTool tool = reportTool(fixture, client);
 
         ToolExecutionResult result = tool.executeRich(request(), fixture.context);
 
@@ -207,6 +265,65 @@ public class ReportRichToolSupportTest {
                         "outputType", "markdown"
                 ))
                 .build();
+    }
+
+    private static ToolInvokeRequest automaticRequest() {
+        return ToolInvokeRequest.builder()
+                .toolName("report_tool")
+                .toolCallId("call-1")
+                .requestId("request-1")
+                .sessionId("session-1")
+                .step(2)
+                .arguments(Map.of(
+                        "task", "根据本次调研材料生成报告",
+                        "outputFileName", "report",
+                        "outputType", "markdown"
+                ))
+                .build();
+    }
+
+    private static ReportTool reportTool(Fixture fixture, ReportStreamClient client) {
+        return new ReportTool(
+                "report_tool",
+                "report",
+                Map.of(),
+                "http://unused",
+                "/unused",
+                client,
+                new ReportInputArtifactCandidateResolver(),
+                new ReportInputArtifactResolver(fixture.artifacts),
+                fixture.ledgerFactService,
+                fixture.runtimeFactService,
+                fixture.runtimeEventPublisher
+        );
+    }
+
+    private static void registerResearchArtifact(
+            AgentContext context,
+            String artifactId,
+            String runId,
+            String toolName,
+            String artifactType,
+            String artifactRole,
+            String visibility
+    ) {
+        context.requireArtifactRuntimeRegistry().register(
+                ArtifactRuntimeSource.builder()
+                        .runId(runId)
+                        .sessionId(context.getSessionId())
+                        .requestId(context.getRequestId())
+                        .toolCallId("call-" + artifactId)
+                        .toolName(toolName)
+                        .build(),
+                ArtifactRuntimeDescriptor.builder()
+                        .artifactId(artifactId)
+                        .artifactType(artifactType)
+                        .artifactRole(artifactRole)
+                        .visibility(visibility)
+                        .storageType("local_artifact_storage")
+                        .storageKey("private/" + artifactId)
+                        .build()
+        );
     }
 
     private static ReportStreamEvent event(

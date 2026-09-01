@@ -17,6 +17,10 @@ import org.junit.jupiter.api.Test;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -129,6 +133,40 @@ class RuntimeEventSessionRegistryTest {
         assertFalse(events.get(0).getEventId().isBlank());
         assertFalse(events.get(0).getEventId().equals(events.get(1).getEventId()));
         assertEquals(null, draft.factKey());
+    }
+
+    @Test
+    void serializesConcurrentPublicationForOneRun() throws Exception {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeEventScope scope = new RuntimeEventScope("session", "run", "request", "agent");
+        List<RuntimeEvent> events = java.util.Collections.synchronizedList(new ArrayList<>());
+        registry.subscribe(scope, new RuntimeEventSubscriber() {
+            @Override public void onEvent(RuntimeEvent event) { events.add(event); }
+        });
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        for (int index = 0; index < 2; index++) {
+            final int eventNo = index;
+            executor.submit(() -> {
+                ready.countDown();
+                try {
+                    start.await(3, TimeUnit.SECONDS);
+                    registry.publish(draft(scope, RuntimeEventType.RUN_STATUS,
+                            new RunStatusPayload("RUNNING", "parallel-" + eventNo)));
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+        }
+        assertEquals(true, ready.await(3, TimeUnit.SECONDS));
+        start.countDown();
+        executor.shutdown();
+        assertEquals(true, executor.awaitTermination(3, TimeUnit.SECONDS));
+
+        assertEquals(2, events.size());
+        assertEquals(1L, events.get(0).getSequence());
+        assertEquals(2L, events.get(1).getSequence());
     }
 
     private RuntimeEventDraft draft(RuntimeEventScope scope, RuntimeEventType type, RuntimeEventPayload payload) {

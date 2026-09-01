@@ -58,6 +58,27 @@ public class SkillScriptDiscovererTest {
         Assert.assertEquals("scripts_yaml", summarize.getDeclarationSource());
     }
 
+    @Test
+    public void shouldDiscoverAllMasterStyleScriptRuntimes() throws Exception {
+        Path skill = Files.createTempDirectory("skill-script-discoverer-runtimes-");
+        Path scriptsDir = skill.resolve("scripts");
+        Files.createDirectories(scriptsDir);
+        Files.writeString(scriptsDir.resolve("python_demo.py"), "print('ok')\n", StandardCharsets.UTF_8);
+        Files.writeString(scriptsDir.resolve("node_demo.js"), "console.log('ok');\n", StandardCharsets.UTF_8);
+        Files.writeString(scriptsDir.resolve("shell_demo.sh"), "echo ok\n", StandardCharsets.UTF_8);
+        Files.writeString(scriptsDir.resolve("powershell_demo.ps1"), "Write-Output ok\n", StandardCharsets.UTF_8);
+        Files.writeString(scriptsDir.resolve("bat_demo.cmd"), "@echo off\necho ok\n", StandardCharsets.UTF_8);
+
+        Map<String, SkillScriptDefinition> scripts = new SkillScriptDiscoverer()
+                .discover(skill, allRuntimeOptions(), new SkillPathGuard());
+
+        Assert.assertEquals("python", scripts.get("python_demo").getRuntime());
+        Assert.assertEquals("node", scripts.get("node_demo").getRuntime());
+        Assert.assertEquals("shell", scripts.get("shell_demo").getRuntime());
+        Assert.assertEquals("powershell", scripts.get("powershell_demo").getRuntime());
+        Assert.assertEquals("bat", scripts.get("bat_demo").getRuntime());
+    }
+
     private Path createSkillPackage(String name) throws Exception {
         Path skill = Files.createTempDirectory("skill-script-discoverer-" + name + "-");
         Path scripts = skill.resolve("scripts");
@@ -72,6 +93,14 @@ public class SkillScriptDiscovererTest {
                 .defaultScriptTimeoutSeconds(30)
                 .maxScriptTimeoutSeconds(120)
                 .allowedScriptRuntimes(List.of("python"))
+                .build();
+    }
+
+    private SkillRuntimeOptions allRuntimeOptions() {
+        return SkillRuntimeOptions.builder()
+                .defaultScriptTimeoutSeconds(30)
+                .maxScriptTimeoutSeconds(120)
+                .allowedScriptRuntimes(List.of("python", "node", "shell", "powershell", "bat"))
                 .build();
     }
 }

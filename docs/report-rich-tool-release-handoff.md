@@ -1,5 +1,40 @@
 # Report Rich Tool 阶段交接
 
+> **当前补充更新（2026-08-31，`stabilize-artifact-tool-handoffs`）：** 已完成 DeepSearch -> Report 的
+> 运行时受控 Artifact handoff，目的不是把两个工具强制串联，而是消除“LLM 从 observation 转抄 Artifact ID、再手工
+> 填入 Report 参数”的不稳定中转步骤。
+>
+> 当前 `report_tool` 保留显式 `inputArtifactIds` 的精确选择模式；当该参数缺省时，Java 仅从当前
+> `AgentContext.artifactRuntimeRegistry` 中筛选由 `deep_search_tool` 生成、类型为
+> `research_source_package`、`visible + output`、且属于当前 Run 的 Artifact。随后仍由原有
+> `ReportInputArtifactResolver` 从 `artifact_ledger` 校验 Run / Session、软删除、文本类型、大小预算和
+> locator 完整性，最后才私下向 Python 传递已授权的输入 descriptor。自动模式不会扫描 Session 历史、不会混入
+> 普通文件/旧报告/图片，也不会暴露 `storageType`、`storageKey` 或 `storageRef`。
+>
+> 已通过离线 Java 定向回归：`ReportRichToolSupportTest` 6 项、`DeepSearchRichToolSupportTest` 13 项均通过；
+> `mvn -o -pl ai-agent-station-study-domain -am compile` 通过。已覆盖显式优先、自动发现、空候选、跨 Run 排除、
+> 实际输入关联持久化和 locator 不进入 LLM observation。仍待用户以正常启动方式进行真实自然任务验收：从“调研后
+> 交付正式报告”的用户请求验证 Agent 直接调用 Report，且不再要求转抄 Artifact ID 或调用 `artifact_read`。
+>
+> 本次不重构 `PythonToolAdapter`。普通 Python Tool 应按“纯通用 / 边界型普通 / Rich Tool”重新治理的事项已
+> 记录为后续独立变更：优先审计 `artifact_save`、文件写入、`web_fetch` 及一切可能将 locator、路径或受控 Artifact
+> 身份回显到 observation 的工具；不得在本次 Report handoff 中偷换为全工具重构。未经用户批准，不提交、推送或归档。
+
+> **当前补充更新（2026-08-31，`harden-report-stream-diagnostics`）：** 本次真实 Runtime 调用中，Report
+> 于 `inputs_resolved -> generation_started` 后等待约 97.5 秒收到上游 HTTP 200，随即被旧 Python 流解析逻辑收敛为
+> `report_internal_error`。该历史请求没有记录原始上游帧，因此不能倒推并断言当时 provider 的精确 payload；已确认的
+> 代码缺口是 `choices[0]` 或其 `delta` 非对象时触发的未捕获 `AttributeError`，再被最外层吞掉。
+>
+> 本次已完成的修复：Report SSE 客户端现校验 JSON 根、`choices`、首个 choice、`delta` 与正文类型，非法形态统一返回
+> `report_llm_response_invalid`；Python 服务端记录 execution ID、稳定错误码及不含异常消息/源码行的调用栈位置，外部
+> SSE/Java/前端继续只接收受控错误码和安全摘要。定向测试 `21 passed`、OpenSpec strict 校验通过，并以当前 provider
+> 完成最小真实流请求验证，正常接收到正文。
+>
+> 本次尚未完成的验收是用户重启 Python 服务后的完整 Runtime `report_tool` 复测：应使用真实输入 Artifact 核验
+> `inputs_resolved -> generation_started -> artifact_created -> completed`；若 provider 再返回非标准帧，终端应出现
+> `report_llm_response_invalid` 的受控日志而非 `report_internal_error`。本补充不修改 Report 主链、Prompt、Artifact、
+> Java、Ledger、Live、Replay 或当前图片工作台未提交改动。未经用户批准，不提交、推送或归档。
+
 > **当前权威更新（2026-08-29）：** 原 `add-report-rich-tool` 的 Java、Artifact、Ledger、Live、Replay 和
 > Reader 接入仍保留，但其 Python Report 主链已经被后续审查否决。纠偏变更
 > `restore-report-master-core-parity` 已将公开 master 的 `report / markdown_report / html_report / ppt_report`

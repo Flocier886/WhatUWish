@@ -26,7 +26,7 @@ public class DefaultToolReplayProjector implements ToolReplayProjector {
                 new ReplayEntryMetadata("tool:" + tool.getToolInvocationId(), sequence,
                         tool.getFinishedAt() == null ? tool.getStartedAt() : tool.getFinishedAt(), tool.getRunId(),
                         view.getAssociation().name().equals("ORPHAN")),
-                view.getParentLlmInvocationId(), tool.getToolInvocationId(), tool.getToolCallId(), tool.getStepNo(),
+                view.getParentLlmInvocationId(), tool.getToolInvocationId(), tool.getToolCallId(), tool.getStepNo(), tool.getDispatchOrder(),
                 tool.getToolName(), tool.getStatus(), view.getAssociation().name(), controlledArguments(tool), observation,
                 failed ? tool.getErrorCode() : null, failed ? tool.getErrorMessage() : null,
                 tool.getStartedAt(), tool.getFinishedAt());

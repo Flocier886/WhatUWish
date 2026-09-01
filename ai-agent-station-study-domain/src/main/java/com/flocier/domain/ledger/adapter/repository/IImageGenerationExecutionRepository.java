@@ -11,5 +11,7 @@ public interface IImageGenerationExecutionRepository {
     void saveInputArtifacts(List<ImageGenerationExecutionInputArtifactEntity> inputs);
     void update(ImageGenerationExecutionEntity entity);
     Optional<ImageGenerationExecutionEntity> findByToolInvocationId(String toolInvocationId);
+    List<ImageGenerationExecutionEntity> findPageByExecutionSourceAndSession(String executionSource, String sessionId, int offset, int limit);
+    long countByExecutionSourceAndSession(String executionSource, String sessionId);
     List<ImageGenerationExecutionInputArtifactEntity> findInputsByImageGenerationExecutionId(String imageGenerationExecutionId);
 }

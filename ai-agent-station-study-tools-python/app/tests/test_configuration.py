@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from app.research.settings import ResearchRuntimeSettings
+from app.deepsearch.settings import DeepSearchRuntimeSettings
 from app.image_generation.settings import ImageGenerationSettings
 from app.runtime.artifact_storage import ArtifactStorageSettings, S3_STORAGE_TYPE
 from app.runtime.configuration import load_application_configuration
@@ -36,7 +36,7 @@ research-runtime:
 
     configuration = load_application_configuration(root=tmp_path, environ={})
     search = SearchProviderSettings.from_configuration(configuration)
-    research = ResearchRuntimeSettings.from_configuration(configuration)
+    research = DeepSearchRuntimeSettings.from_configuration(configuration)
 
     assert search.api_key == "tavily-secret"
     assert research.model == "local-model"
@@ -73,9 +73,24 @@ def test_legacy_openai_environment_variables_only_fill_missing_yaml_values(tmp_p
         environ={"OPENAI_MODEL": "ignored-model", "OPENAI_BASE_URL": "https://llm.example/v1", "OPENAI_API_KEY": "legacy-key"},
     )
 
-    settings = ResearchRuntimeSettings.from_configuration(configuration)
+    settings = DeepSearchRuntimeSettings.from_configuration(configuration)
     assert settings.model == "yaml-model"
     assert settings.base_url == "https://llm.example/v1"
+
+
+def test_deepsearch_writer_defaults_keep_a_single_long_synthesis_budget() -> None:
+    settings = DeepSearchRuntimeSettings.from_configuration({
+        "deepsearch-runtime": {
+            "model": "writer-model",
+            "api-base": "https://llm.example/v1",
+            "api-key": "writer-secret",
+        }
+    })
+
+    assert settings.timeout_seconds == 240.0
+    assert settings.max_retries == 0
+    assert settings.max_output_tokens == 3200
+    assert settings.max_context_chars == 48_000
 
 
 def test_image_generation_runtime_uses_yaml_defaults_and_environment_override(tmp_path: Path) -> None:

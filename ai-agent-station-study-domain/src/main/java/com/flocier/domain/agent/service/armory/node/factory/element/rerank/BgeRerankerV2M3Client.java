@@ -3,7 +3,7 @@ package com.flocier.domain.agent.service.armory.node.factory.element.rerank;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
-import com.flocier.domain.agent.service.armory.node.factory.element.RagAnswerAdvanceAdvisor;
+import com.flocier.domain.agent.service.rag.retrieval.EnhancedRagRetriever;
 import com.flocier.domain.agent.service.armory.support.DefaultRagAdvanceAdvisorBeansProvider;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
@@ -30,14 +30,14 @@ import java.util.Objects;
  * <ul>
  *   <li>{@code rerank.base-url} — 例如 {@code http://192.168.x.x:6006}</li>
  *   <li>{@code rerank.api-key} — Bearer Token，需与容器侧一致</li>
- *   <li>{@code rerank.max-candidates} — 单次 HTTP 请求送入 rerank 服务的最大候选数（用于控制延迟与负载；与 {@link RagAnswerAdvanceAdvisor} 构造参数 {@code rerankTopK} 无关，后者表示精排后保留条数）</li>
+ *   <li>{@code rerank.max-candidates} — 单次 HTTP 请求送入 rerank 服务的最大候选数（用于控制延迟与负载；与 {@link EnhancedRagRetriever} 的最终保留条数无关）</li>
  * </ul>
  *
  * <p>由 Spring 注册为 Bean；装配时通过 {@link DefaultRagAdvanceAdvisorBeansProvider} 按配置 code 注入。</p>
  */
 @Slf4j
 @Component("BgeRerankerV2M3Client")
-public class BgeRerankerV2M3Client implements RagAnswerAdvanceAdvisor.Reranker {
+public class BgeRerankerV2M3Client implements EnhancedRagRetriever.Reranker {
 
     /** 与镜像 README 中请求的 model 字段一致 */
     private static final String MODEL = "bge-reranker-v2-m3";
@@ -79,7 +79,7 @@ public class BgeRerankerV2M3Client implements RagAnswerAdvanceAdvisor.Reranker {
     }
 
     @Override
-    public List<RagAnswerAdvanceAdvisor.ScoredDocument> rerank(String query, List<Document> candidates, Map<String, Object> context) {
+    public List<EnhancedRagRetriever.ScoredDocument> rerank(String query, List<Document> candidates, Map<String, Object> context) {
         if (candidates == null || candidates.isEmpty()) {
             return List.of();
         }
@@ -87,7 +87,7 @@ public class BgeRerankerV2M3Client implements RagAnswerAdvanceAdvisor.Reranker {
         String q = query == null ? "" : query.trim();
         if (!StringUtils.hasText(q)) {
             log.warn("[BgeRerankerV2M3Client] rerank fallback: blank query | candidates={}", candidates.size());
-            return fallbackScores(candidates);
+            return fallbackScores(candidates, context, "blank_query");
         }
 
         int cap = effectiveMaxCandidates();
@@ -126,24 +126,24 @@ public class BgeRerankerV2M3Client implements RagAnswerAdvanceAdvisor.Reranker {
             if (response.statusCode() / 100 != 2) {
                 log.warn("[BgeRerankerV2M3Client] rerank fallback: non-2xx HTTP | uri={} | status={} | bodySnippet={}",
                         uri, response.statusCode(), snippet(response.body(), 800));
-                return fallbackScores(slice);
+                return fallbackScores(slice, context, "non_2xx_response");
             }
 
             JSONObject root = JSON.parseObject(response.body());
             if (root == null) {
                 log.warn("[BgeRerankerV2M3Client] rerank fallback: JSON root null | uri={} | bodySnippet={}",
                         uri, snippet(response.body(), 800));
-                return fallbackScores(slice);
+                return fallbackScores(slice, context, "empty_response");
             }
 
             JSONArray results = root.getJSONArray("results");
             if (results == null || results.isEmpty()) {
                 log.warn("[BgeRerankerV2M3Client] rerank fallback: empty or missing results[] | uri={} | bodySnippet={}",
                         uri, snippet(response.body(), 800));
-                return fallbackScores(slice);
+                return fallbackScores(slice, context, "empty_response");
             }
 
-            List<RagAnswerAdvanceAdvisor.ScoredDocument> out = new ArrayList<>(results.size());
+            List<EnhancedRagRetriever.ScoredDocument> out = new ArrayList<>(results.size());
             for (int i = 0; i < results.size(); i++) {
                 JSONObject item = results.getJSONObject(i);
                 if (item == null) {
@@ -154,13 +154,13 @@ public class BgeRerankerV2M3Client implements RagAnswerAdvanceAdvisor.Reranker {
                 if (index < 0 || index >= slice.size()) {
                     continue;
                 }
-                out.add(new RagAnswerAdvanceAdvisor.ScoredDocument(slice.get(index), score));
+                out.add(new EnhancedRagRetriever.ScoredDocument(slice.get(index), score));
             }
 
             if (out.isEmpty()) {
                 log.warn("[BgeRerankerV2M3Client] rerank fallback: parsed results but no valid index/score pairs | uri={} | sliceSize={} | rawResultsSize={} | bodySnippet={}",
                         uri, slice.size(), results.size(), snippet(response.body(), 800));
-                return fallbackScores(slice);
+                return fallbackScores(slice, context, "invalid_response");
             }
 
             if (context != null) {
@@ -173,7 +173,7 @@ public class BgeRerankerV2M3Client implements RagAnswerAdvanceAdvisor.Reranker {
             String uriForLog = normalizeBaseUrl(this.baseUrl) + RERANK_PATH;
             log.warn("[BgeRerankerV2M3Client] rerank fallback: request failed | uri={} | sliceSize={}",
                     uriForLog, slice.size(), e);
-            return fallbackScores(slice);
+            return fallbackScores(slice, context, "request_failed");
         }
     }
 
@@ -196,10 +196,16 @@ public class BgeRerankerV2M3Client implements RagAnswerAdvanceAdvisor.Reranker {
         }
     }
 
-    private static List<RagAnswerAdvanceAdvisor.ScoredDocument> fallbackScores(List<Document> slice) {
-        List<RagAnswerAdvanceAdvisor.ScoredDocument> list = new ArrayList<>(slice.size());
+    private static List<EnhancedRagRetriever.ScoredDocument> fallbackScores(List<Document> slice,
+                                                                              Map<String, Object> context,
+                                                                              String reason) {
+        if (context != null) {
+            context.put("qa_rerank_fallback", true);
+            context.put("qa_rerank_failure", reason);
+        }
+        List<EnhancedRagRetriever.ScoredDocument> list = new ArrayList<>(slice.size());
         for (Document d : slice) {
-            list.add(new RagAnswerAdvanceAdvisor.ScoredDocument(d, 0d));
+            list.add(new EnhancedRagRetriever.ScoredDocument(d, 0d));
         }
         return list;
     }

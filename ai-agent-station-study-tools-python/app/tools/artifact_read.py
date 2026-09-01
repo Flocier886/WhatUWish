@@ -2,10 +2,8 @@ from pathlib import PurePosixPath
 
 from app.runtime.artifact_storage import (
     ArtifactStorageError,
-    artifact_storage_runtime,
     inspect_artifact,
     read_artifact_range,
-    resolve_artifact_key,
 )
 from app.runtime.errors import ToolExecutionError
 from app.runtime.models import ToolExecuteRequest, ToolExecuteResponse
@@ -17,10 +15,10 @@ DEFAULT_READ_LIMIT = MAX_READ_LIMIT
 
 
 class ArtifactReadTool(BasePythonTool):
-    """按稳定 artifact 引用读取供 Agent 决策使用的 UTF-8 文本片段。"""
+    """按 Java 已授权的私有 locator 读取供 Agent 决策使用的 UTF-8 文本片段。"""
 
     name = "artifact_read"
-    description = "按 storageType 与 storageKey 或 artifactId 分段读取已登记 artifact 的 UTF-8 文本内容。"
+    description = "读取 Java 已授权的 Artifact 文本片段。"
 
     def execute(self, request: ToolExecuteRequest) -> ToolExecuteResponse:
         try:
@@ -42,14 +40,9 @@ class ArtifactReadTool(BasePythonTool):
             return self.success(
                 output=f"已读取 artifact：{file_name}\n{returned}",
                 output_limit=limit,
-                llm_observation=self._observation(
-                    file_name, storage_type, storage_key, artifact_id, stored.size,
-                    offset, returned, has_more, next_offset,
-                ),
+                llm_observation=self._observation(file_name, artifact_id, stored.size, offset, returned, has_more, next_offset),
                 structured={
                     "artifactId": artifact_id,
-                    "storageType": storage_type,
-                    "storageKey": storage_key,
                     "fileName": file_name,
                     "contentLength": stored.size,
                     "offset": offset,
@@ -76,19 +69,10 @@ class ArtifactReadTool(BasePythonTool):
             )
 
     def _resolve_target(self, request: ToolExecuteRequest) -> tuple[str, str, str | None]:
-        storage_type = self._optional(request.arguments, "storageType")
-        if storage_type is None:
-            storage_type = artifact_storage_runtime().settings.active_type
-        storage_key = self._optional(request.arguments, "storageKey")
-        artifact_id = self._optional(request.arguments, "artifactId")
-        if storage_key:
-            return storage_type, storage_key, artifact_id or self._artifact_id_from_key(storage_key)
-        if artifact_id:
-            resolved = resolve_artifact_key(artifact_id, storage_type)
-            if resolved is None:
-                raise ArtifactStorageError("Artifact 不存在。")
-            return storage_type, resolved, artifact_id
-        raise ToolExecutionError("invalid_argument", "请提供 storageKey 或 artifactId。")
+        artifact_id = self.require_argument(request.arguments, "artifactId")
+        storage_type = self.require_argument(request.arguments, "storageType")
+        storage_key = self.require_argument(request.arguments, "storageKey")
+        return storage_type, storage_key, artifact_id
 
     @staticmethod
     def _complete_utf8_prefix(raw: bytes, limit: int) -> bytes:
@@ -111,13 +95,11 @@ class ArtifactReadTool(BasePythonTool):
         return name
 
     @staticmethod
-    def _observation(file_name: str, storage_type: str, storage_key: str, artifact_id: str | None,
+    def _observation(file_name: str, artifact_id: str | None,
                      content_length: int, offset: int, returned: str, has_more: bool, next_offset: int) -> str:
         lines = [
             f"已读取 artifact：{file_name}",
             f"artifactId: {artifact_id or 'unknown'}",
-            f"storageType: {storage_type}",
-            f"storageKey: {storage_key}",
             f"内容总长度：{content_length} 字节；本次起点：{offset}；返回：{len(returned)} 字符。",
             "",
             returned,
@@ -127,17 +109,3 @@ class ArtifactReadTool(BasePythonTool):
         else:
             lines.append("\n已到达 artifact 末尾。")
         return "\n".join(lines)
-
-    @staticmethod
-    def _optional(arguments: dict, key: str) -> str | None:
-        value = arguments.get(key)
-        return str(value).strip() if value is not None and str(value).strip() else None
-
-    @staticmethod
-    def _artifact_id_from_key(storage_key: str) -> str | None:
-        parts = PurePosixPath(storage_key).parts
-        if len(parts) >= 4 and parts[-1] == "content" and parts[-3] == "artifacts":
-            return parts[-2]
-        name = parts[-1] if parts else ""
-        separator = name.find("-")
-        return name[:separator] if separator > 0 else None

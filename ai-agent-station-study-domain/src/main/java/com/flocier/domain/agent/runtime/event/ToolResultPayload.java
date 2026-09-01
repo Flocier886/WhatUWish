@@ -11,6 +11,7 @@ public final class ToolResultPayload implements RuntimeEventPayload {
     private final String toolCallId;
     private final String parentLlmInvocationId;
     private final Integer stepNo;
+    private final Integer dispatchOrder;
     private final String toolName;
     private final String status;
     private final String association;
@@ -23,10 +24,18 @@ public final class ToolResultPayload implements RuntimeEventPayload {
     public ToolResultPayload(String toolInvocationId, String toolCallId, String parentLlmInvocationId, Integer stepNo,
                              String toolName, String status, String association, String argumentsSummary,
                              String observation, String errorCode, String errorMessage, List<String> artifactIds) {
+        this(toolInvocationId, toolCallId, parentLlmInvocationId, stepNo, null, toolName, status, association,
+                argumentsSummary, observation, errorCode, errorMessage, artifactIds);
+    }
+
+    public ToolResultPayload(String toolInvocationId, String toolCallId, String parentLlmInvocationId, Integer stepNo,
+                             Integer dispatchOrder, String toolName, String status, String association, String argumentsSummary,
+                             String observation, String errorCode, String errorMessage, List<String> artifactIds) {
         this.toolInvocationId = toolInvocationId;
         this.toolCallId = toolCallId;
         this.parentLlmInvocationId = parentLlmInvocationId;
         this.stepNo = stepNo;
+        this.dispatchOrder = dispatchOrder;
         this.toolName = toolName;
         this.status = status;
         this.association = association;

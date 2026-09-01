@@ -22,6 +22,9 @@ import java.util.Map;
 @Configuration
 public class ReactorConfig {
 
+    private static final java.util.List<String> DEFAULT_SKILL_SCRIPT_RUNTIMES =
+            java.util.List.of("python", "node", "shell", "powershell", "bat");
+
     private static final String DEFAULT_REACT_SYSTEM_PROMPT =
             "你是一个 ReAct Agent。\n"
                     + "当前任务：{{task}}\n"
@@ -102,7 +105,7 @@ public class ReactorConfig {
             .maxExecutionSteps(3)
             .defaultScriptTimeoutSeconds(30)
             .maxScriptTimeoutSeconds(120)
-            .allowedScriptRuntimes(java.util.List.of("python"))
+            .allowedScriptRuntimes(DEFAULT_SKILL_SCRIPT_RUNTIMES)
             .compatibilityCheckEnabled(true)
             .allowFullContentRead(true)
             .scriptActionsEnabled(true)
@@ -237,7 +240,7 @@ public class ReactorConfig {
                     .maxExecutionSteps(3)
                     .defaultScriptTimeoutSeconds(30)
                     .maxScriptTimeoutSeconds(120)
-                    .allowedScriptRuntimes(java.util.List.of("python"))
+                    .allowedScriptRuntimes(DEFAULT_SKILL_SCRIPT_RUNTIMES)
                     .compatibilityCheckEnabled(true)
                     .allowFullContentRead(true)
                     .scriptActionsEnabled(true)
@@ -258,7 +261,10 @@ public class ReactorConfig {
                 .maxExecutionSteps(defaultInt(asInteger(root.get("maxExecutionSteps")), 3))
                 .defaultScriptTimeoutSeconds(defaultInt(asInteger(root.get("defaultScriptTimeoutSeconds")), 30))
                 .maxScriptTimeoutSeconds(defaultInt(asInteger(root.get("maxScriptTimeoutSeconds")), 120))
-                .allowedScriptRuntimes(defaultStringList(root.get("allowedScriptRuntimes"), java.util.List.of("python")))
+                .allowedScriptRuntimes(defaultStringList(
+                        root.get("allowedScriptRuntimes"),
+                        DEFAULT_SKILL_SCRIPT_RUNTIMES
+                ))
                 .compatibilityCheckEnabled(asBoolean(root.get("compatibilityCheckEnabled"), true))
                 .allowFullContentRead(asBoolean(root.get("allowFullContentRead"), true))
                 .scriptActionsEnabled(asBoolean(root.get("scriptActionsEnabled"), true))

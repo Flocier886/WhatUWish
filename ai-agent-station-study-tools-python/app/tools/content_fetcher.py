@@ -59,8 +59,8 @@ class ContentFetchSettings:
         )
 
 
-class ResearchContentFetcher:
-    """供证据层使用的正文抓取器，Reader 异常始终回退到安全直连。"""
+class ContentFetcher:
+    """正文抓取器，Reader 异常始终回退到安全直连。"""
 
     def __init__(
         self,

@@ -28,9 +28,6 @@ public class ReportStartRequest {
             throw new ReportStreamException("report_request_invalid", "report_tool 需要非空 task 参数");
         }
         List<String> artifactIds = stringList(arguments.get("inputArtifactIds"));
-        if (artifactIds.isEmpty()) {
-            throw new ReportStreamException("report_request_invalid", "report_tool 需要至少一个 inputArtifactIds");
-        }
         if (artifactIds.size() > 12 || artifactIds.size() != artifactIds.stream().distinct().count()) {
             throw new ReportStreamException("report_request_invalid", "inputArtifactIds 数量或唯一性不符合约束");
         }
@@ -66,6 +63,21 @@ public class ReportStartRequest {
                 .outputType(outputType)
                 .executionId(executionId)
                 .inputArtifacts(List.copyOf(resolved))
+                .build();
+    }
+
+    public ReportStartRequest withInputArtifactIds(List<String> artifactIds) {
+        if (artifactIds == null || artifactIds.isEmpty() || artifactIds.size() > 12
+                || artifactIds.size() != artifactIds.stream().distinct().count()) {
+            throw new ReportStreamException("report_input_missing", "当前任务没有可供 Report 使用的研究材料。");
+        }
+        return ReportStartRequest.builder()
+                .task(task)
+                .inputArtifactIds(List.copyOf(artifactIds))
+                .outputFileName(outputFileName)
+                .outputType(outputType)
+                .executionId(executionId)
+                .inputArtifacts(List.of())
                 .build();
     }
 

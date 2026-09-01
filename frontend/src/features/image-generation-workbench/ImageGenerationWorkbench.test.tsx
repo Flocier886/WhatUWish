@@ -1,125 +1,138 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ImageGenerationWorkbench } from './ImageGenerationWorkbench';
+import type { ImageGenerationWorkbenchDataSource } from './ImageGenerationWorkbenchDataSource';
 
-const startImageGenerationRun = vi.fn();
-const loadReplay = vi.fn();
-const selectRun = vi.fn();
-let runtimeState = {
-  activeSessionId: 'session-image', selectedRunId: undefined as string | undefined,
-  runIdsBySession: { 'session-image': [] as string[] }, runsById: {}, eventsByRunId: {}, artifactsById: {}, streamState: 'IDLE' as const,
-};
+function source(overrides: Partial<ImageGenerationWorkbenchDataSource> = {}): ImageGenerationWorkbenchDataSource {
+  return {
+    generate: vi.fn().mockResolvedValue({ executionId: 'execution-1', status: 'completed', summary: '图片生成完成', artifacts: [{ artifactId: 'artifact-1', name: 'output.png', accessState: 'AVAILABLE', previewSupported: true, downloadSupported: true, preview: { kind: 'image', schemaVersion: 'v1' } }] }),
+    history: vi.fn().mockResolvedValue({ sessionId: 'session-image', pageNo: 1, pageSize: 12, total: 0, hasMore: false, items: [] }),
+    loadPreview: vi.fn().mockResolvedValue(new Blob(['image'], { type: 'image/png' })),
+    download: vi.fn().mockResolvedValue(new Blob(['image'], { type: 'image/png' })),
+    ...overrides,
+  };
+}
 
-vi.mock('@/app/useRuntimeConsole', () => ({
-  useRuntimeConsole: () => ({
-    state: runtimeState,
-    startImageGenerationRun,
-    loadReplay,
-    selectRun,
-  }),
-}));
+function stubObjectUrls() {
+  const createObjectURL = vi.fn((_: Blob) => 'blob:workbench-image');
+  const revokeObjectURL = vi.fn();
+  vi.stubGlobal('URL', { createObjectURL, revokeObjectURL });
+  return { createObjectURL, revokeObjectURL };
+}
+
+function installImageLoader() {
+  class TestImage {
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    naturalWidth = 640;
+    naturalHeight = 480;
+
+    set src(_: string) {
+      queueMicrotask(() => this.onload?.());
+    }
+  }
+
+  vi.stubGlobal('Image', TestImage);
+}
+
+function stubCanvasWithoutMask() {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+}
 
 describe('ImageGenerationWorkbench', () => {
   afterEach(() => {
+    cleanup();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-    startImageGenerationRun.mockReset();
-    loadReplay.mockReset();
-    selectRun.mockReset();
-    runtimeState = {
-      activeSessionId: 'session-image', selectedRunId: undefined,
-      runIdsBySession: { 'session-image': [] }, runsById: {}, eventsByRunId: {}, artifactsById: {}, streamState: 'IDLE',
-    };
   });
 
-  it('多参考图编辑时为未绘制项补透明 mask，维持与参考图的有序关联', async () => {
-    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:test-image') });
-    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
-    vi.stubGlobal('Image', class {
-      naturalWidth = 100;
-      naturalHeight = 100;
-      onload: (() => void) | null = null;
-      onerror: (() => void) | null = null;
-      set src(_value: string) { queueMicrotask(() => this.onload?.()); }
+  it('通过直接工作台请求更新本地生成结果，而不调用 Runtime Replay', async () => {
+    stubObjectUrls();
+    const dataSource = source();
+    render(<ImageGenerationWorkbench sessionId="session-image" dataSource={dataSource} />);
+    fireEvent.change(screen.getByPlaceholderText('描述希望生成的画面、主体和风格'), { target: { value: '雨夜城市海报' } });
+    fireEvent.click(screen.getByRole('button', { name: '生成' }));
+    await waitFor(() => expect(dataSource.generate).toHaveBeenCalledTimes(1));
+    expect(dataSource.generate).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'session-image', prompt: '雨夜城市海报', mode: 'images' }));
+    expect(await screen.findByText('图片生成完成')).toBeInTheDocument();
+    expect(dataSource.loadPreview).toHaveBeenCalledWith('execution-1', 'artifact-1', expect.any(AbortSignal));
+  });
+
+  it('直接请求失败时只更新当前生成项，保留已恢复的历史批次', async () => {
+    const dataSource = source({
+      generate: vi.fn().mockRejectedValue(new Error('上游图片服务暂时不可用')),
+      history: vi.fn().mockResolvedValue({
+        sessionId: 'session-image', pageNo: 1, pageSize: 12, total: 1, hasMore: false,
+        items: [{ executionId: 'history-1', status: 'completed', summary: '此前的作品', artifacts: [], startedAt: '2026-08-31T08:00:00Z' }],
+      }),
     });
-    Object.defineProperty(HTMLCanvasElement.prototype, 'setPointerCapture', { configurable: true, value: vi.fn() });
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-      getImageData: () => ({ data: new Uint8ClampedArray([0, 0, 0, 255]) }),
-      globalCompositeOperation: 'source-over', strokeStyle: '', lineWidth: 0, lineCap: 'round',
-      beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(), clearRect: vi.fn(), drawImage: vi.fn(),
-    } as unknown as CanvasRenderingContext2D);
-    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,iVBORw0KGgo=');
-    startImageGenerationRun.mockResolvedValue({ runId: 'image-run-1' });
+    render(<ImageGenerationWorkbench sessionId="session-image" dataSource={dataSource} />);
+    expect((await screen.findAllByText('此前的作品')).length).toBeGreaterThan(0);
 
-    render(<ImageGenerationWorkbench />);
-    fireEvent.change(screen.getByLabelText('生成模式'), { target: { value: 'edits' } });
-    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
-    const first = new File(['one'], 'one.png', { type: 'image/png' });
-    const second = new File(['two'], 'two.png', { type: 'image/png' });
-    fireEvent.change(input, { target: { files: [first, second] } });
-
-    const image = await screen.findByAltText('参考图片');
-    fireEvent.load(image);
-    const canvas = document.querySelector('canvas') as HTMLCanvasElement;
-    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 0, width: 1, height: 1, top: 0, right: 1, bottom: 1, left: 0, toJSON: () => ({}) });
-    fireEvent.pointerDown(canvas, { clientX: 0, clientY: 0, pointerId: 1 });
-    fireEvent.pointerUp(canvas, { pointerId: 1 });
-    fireEvent.change(screen.getByPlaceholderText('描述需要保留和需要修改的内容'), { target: { value: '替换其中的主体' } });
+    fireEvent.change(screen.getByPlaceholderText('描述希望生成的画面、主体和风格'), { target: { value: '失败请求' } });
     fireEvent.click(screen.getByRole('button', { name: '生成' }));
 
-    await waitFor(() => expect(startImageGenerationRun).toHaveBeenCalledTimes(1));
-    const command = startImageGenerationRun.mock.calls[0][0];
-    expect(command.references.map((file: File) => file.name)).toEqual(['one.png', 'two.png']);
-    expect(command.masks).toHaveLength(2);
-    expect(command.masks.every((file: File) => file.type === 'image/png')).toBe(true);
+    expect(await screen.findByText('上游图片服务暂时不可用')).toBeInTheDocument();
+    expect(screen.getAllByText('此前的作品').length).toBeGreaterThan(0);
+    expect(dataSource.loadPreview).not.toHaveBeenCalled();
   });
 
-  it('选择历史图片 Run 时从服务端 Replay 恢复，而不依赖浏览器缓存', async () => {
-    runtimeState = {
-      ...runtimeState,
-      runIdsBySession: { 'session-image': ['image-run-history'] },
-      runsById: {
-        'image-run-history': {
-          runId: 'image-run-history', requestId: 'request-history', sessionId: 'session-image', agentId: 'image_generation_workbench',
-          task: '历史海报生成', status: 'COMPLETED', startedAt: '2026-08-29T12:00:00Z',
-        },
-      },
-      eventsByRunId: { 'image-run-history': [] },
-    };
-    render(<ImageGenerationWorkbench />);
+  it('编辑模式保留参考图顺序，并仍通过独立工作台数据源提交 multipart 请求', async () => {
+    stubObjectUrls();
+    installImageLoader();
+    stubCanvasWithoutMask();
+    const dataSource = source({
+      generate: vi.fn().mockResolvedValue({ executionId: 'edit-1', status: 'completed', summary: '编辑完成', artifacts: [] }),
+    });
+    const { container } = render(<ImageGenerationWorkbench sessionId="session-image" dataSource={dataSource} />);
 
-    fireEvent.click(screen.getByRole('button', { name: /历史海报生成/ }));
+    fireEvent.change(screen.getByRole('combobox', { name: '生成模式' }), { target: { value: 'edits' } });
+    const referenceOne = new File(['first'], 'first.png', { type: 'image/png' });
+    const referenceTwo = new File(['second'], 'second.png', { type: 'image/png' });
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(input).not.toBeNull();
+    fireEvent.change(input!, { target: { files: [referenceOne, referenceTwo] } });
+    expect(await screen.findByText('1. first.png')).toBeInTheDocument();
+    expect(screen.getByText('2. second.png')).toBeInTheDocument();
 
-    await waitFor(() => expect(loadReplay).toHaveBeenCalledWith('image-run-history'));
-    expect(selectRun).toHaveBeenCalledWith('image-run-history');
+    fireEvent.change(screen.getByPlaceholderText('描述需要保留和需要修改的内容'), { target: { value: '把背景改成黄昏' } });
+    fireEvent.click(screen.getByRole('button', { name: '生成' }));
+
+    await waitFor(() => expect(dataSource.generate).toHaveBeenCalledTimes(1));
+    expect(dataSource.generate).toHaveBeenCalledWith(expect.objectContaining({
+      mode: 'edits',
+      references: [referenceOne, referenceTwo],
+      masks: [],
+    }));
   });
 
-  it('运行部分失败时仍展示已登记的 output Artifact', () => {
-    const artifact = {
-      artifactId: 'artifact-image-1', runId: 'image-run-partial', reference: 'artifact-image-1', name: '已生成图片.png',
-      artifactType: 'image', mimeType: 'image/png', visibility: 'VISIBLE' as const, accessState: 'AVAILABLE' as const,
-      previewSupported: true, downloadSupported: true, preview: { kind: 'image', schemaVersion: 'v1' },
-    };
-    runtimeState = {
-      ...runtimeState,
-      runIdsBySession: { 'session-image': ['image-run-partial'] },
-      runsById: {
-        'image-run-partial': {
-          runId: 'image-run-partial', requestId: 'request-partial', sessionId: 'session-image', agentId: 'image_generation_workbench',
-          task: '多图编辑', status: 'FAILED', startedAt: '2026-08-29T12:00:00Z', error: { message: '后续图片生成失败' },
-        },
-      },
-      eventsByRunId: {
-        'image-run-partial': [{
-          schemaVersion: 'v1', eventId: 'artifact-event-1', sequence: 1, eventType: 'ARTIFACT_CREATED', occurredAt: '2026-08-29T12:01:00Z',
-          sessionId: 'session-image', runId: 'image-run-partial', requestId: 'request-partial', agentId: 'image_generation_workbench', payload: artifact,
-        }],
-      },
-      artifactsById: { [artifact.artifactId]: artifact },
-    };
-    render(<ImageGenerationWorkbench />);
+  it('结果卡通过 executionId 获取 Blob，下载和卸载后释放临时 Object URL', async () => {
+    const { createObjectURL, revokeObjectURL } = stubObjectUrls();
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const dataSource = source();
+    const view = render(<ImageGenerationWorkbench sessionId="session-image" dataSource={dataSource} />);
+    fireEvent.change(screen.getByPlaceholderText('描述希望生成的画面、主体和风格'), { target: { value: '日落海报' } });
+    fireEvent.click(screen.getByRole('button', { name: '生成' }));
 
-    expect(screen.getAllByText('FAILED')).toHaveLength(2);
-    expect(screen.getByText('已生成图片.png')).toBeInTheDocument();
+    await screen.findByRole('img', { name: 'output.png' });
+    fireEvent.click(screen.getByRole('button', { name: '下载 output.png' }));
+    await waitFor(() => expect(dataSource.download).toHaveBeenCalledWith('execution-1', 'artifact-1'));
+    await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith('blob:workbench-image'));
+
+    view.unmount();
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:workbench-image');
+  });
+
+  it('历史分页只追加工作台 execution 批次', async () => {
+    const history = vi.fn()
+      .mockResolvedValueOnce({ sessionId: 'session-image', pageNo: 1, pageSize: 12, total: 2, hasMore: true, items: [{ executionId: 'history-1', status: 'completed', summary: '第一张图', artifacts: [], startedAt: '2026-08-31T08:00:00Z' }] })
+      .mockResolvedValueOnce({ sessionId: 'session-image', pageNo: 2, pageSize: 12, total: 2, hasMore: false, items: [{ executionId: 'history-2', status: 'completed', summary: '第二张图', artifacts: [], startedAt: '2026-08-30T08:00:00Z' }] });
+    const dataSource = source({ history });
+    render(<ImageGenerationWorkbench sessionId="session-image" dataSource={dataSource} />);
+    expect((await screen.findAllByText('第一张图')).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: '加载更多' }));
+    expect(await screen.findByText('第二张图')).toBeInTheDocument();
+    expect(history).toHaveBeenNthCalledWith(2, 'session-image', 2, 12);
   });
 });

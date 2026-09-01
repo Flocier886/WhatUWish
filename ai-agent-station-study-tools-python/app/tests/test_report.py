@@ -6,6 +6,7 @@ import asyncio
 import json
 
 import httpx
+import pytest
 
 from app.api import routes
 from app.main import app
@@ -18,6 +19,7 @@ from app.report.prompts import FIX_HTML_PROMPT, HTML_PROMPT, HTML_TASK_TEMPLATE,
 from app.report.service import DeltaAggregator, ReportService, sanitize_output
 from app.report.settings import ReportRuntimeSettings
 from app.runtime.artifact_storage import StoredArtifact
+from app.runtime.errors import ToolExecutionError
 
 
 def settings() -> ReportRuntimeSettings:
@@ -345,6 +347,75 @@ def test_report_llm_client_accepts_role_only_first_sse_frame():
     client = OpenAiCompatibleReportLlmClient(settings(), transport=httpx.MockTransport(handler))
 
     assert "".join(client.stream(system_prompt="system", user_prompt="material")) == "正文"
+
+
+@pytest.mark.parametrize("frame", [
+    'data: ["not-an-object"]',
+    'data: {"choices":["not-an-object"]}',
+    'data: {"choices":[{"delta":"not-an-object"}]}',
+    'data: {"choices":[{"delta":{"content":["not-text"]}}]}',
+])
+def test_report_llm_client_classifies_invalid_sse_shapes_without_echoing_payload(frame):
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=f"{frame}\ndata: [DONE]\n",
+            headers={"content-type": "text/event-stream"},
+        )
+
+    client = OpenAiCompatibleReportLlmClient(settings(), transport=httpx.MockTransport(handler))
+
+    with pytest.raises(ToolExecutionError) as raised:
+        list(client.stream(system_prompt="private system prompt", user_prompt="private user material"))
+
+    assert raised.value.error_code == "report_llm_response_invalid"
+    assert "not-an-object" not in raised.value.error_message
+
+
+def test_report_llm_client_classifies_empty_sse_stream_as_invalid_response():
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content="data: [DONE]\n", headers={"content-type": "text/event-stream"})
+
+    client = OpenAiCompatibleReportLlmClient(settings(), transport=httpx.MockTransport(handler))
+
+    with pytest.raises(ToolExecutionError) as raised:
+        list(client.stream(system_prompt="system", user_prompt="material"))
+
+    assert raised.value.error_code == "report_llm_response_invalid"
+
+
+def test_report_service_logs_classified_stream_error_without_internal_fallback(monkeypatch, caplog):
+    class InvalidStreamClient:
+        def stream(self, **_kwargs):
+            raise ToolExecutionError("report_llm_response_invalid", "报告模型流式响应格式无效")
+            yield "unreachable"
+
+    monkeypatch.setattr("app.report.artifact_adapter.read_artifact_range", lambda *_args: b"evidence")
+    caplog.set_level("WARNING", logger="app.report.service")
+
+    result = ReportService(settings(), llm_client=InvalidStreamClient()).run(start_request(), emit=lambda _event: None)
+
+    assert result.error_code == "report_llm_response_invalid"
+    assert "executionId=report-test-1" in caplog.text
+    assert "errorCode=report_llm_response_invalid" in caplog.text
+    assert "report_internal_error" not in caplog.text
+
+
+def test_report_service_logs_unexpected_failure_without_request_or_artifact_secrets(monkeypatch, caplog):
+    def unexpected_failure(_self, _artifacts):
+        raise RuntimeError("private-prompt private/storage/key test-secret")
+
+    monkeypatch.setattr(ReportArtifactAdapter, "download_all_files", unexpected_failure)
+    caplog.set_level("ERROR", logger="app.report.service")
+
+    result = ReportService(settings()).run(start_request(), emit=lambda _event: None)
+
+    assert result.error_code == "report_internal_error"
+    assert "executionId=report-test-1" in caplog.text
+    assert "RuntimeError" in caplog.text
+    assert "private-prompt" not in caplog.text
+    assert "private/storage/key" not in caplog.text
+    assert "test-secret" not in caplog.text
 
 
 def test_report_stream_route_emits_versioned_progress_delta_artifact_and_result(monkeypatch):

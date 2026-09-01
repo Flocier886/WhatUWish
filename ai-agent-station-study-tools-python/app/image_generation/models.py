@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from pydantic import Field, field_validator, model_validator
 
-from app.research.models import ResearchModel
+from app.runtime.models import RuntimeModel
 from app.runtime.artifact_storage import StoredArtifact
 
 IMAGE_PROGRESS_EVENT_VERSION = "image_generation_progress_event.v1"
@@ -36,7 +36,7 @@ class ImageGenerationPhase(str, Enum):
     FAILED = "failed"
 
 
-class ImageInputArtifact(ResearchModel):
+class ImageInputArtifact(RuntimeModel):
     """Java 已完成可见性和定位校验的图片 Artifact；不得作为公开 DTO 使用。"""
 
     artifact_id: str = Field(alias="artifactId", min_length=1, max_length=80)
@@ -56,7 +56,7 @@ class ImageInputArtifact(ResearchModel):
         return normalized
 
 
-class ImageGenerationStartRequest(ResearchModel):
+class ImageGenerationStartRequest(RuntimeModel):
     prompt: str = Field(min_length=1, max_length=2400)
     mode: ImageGenerationMode | None = None
     reference_artifacts: list[ImageInputArtifact] = Field(default_factory=list, alias="referenceArtifacts", max_length=10)
@@ -97,7 +97,7 @@ class ImageGenerationStartRequest(ResearchModel):
         return self
 
 
-class ImageGenerationProgressEvent(ResearchModel):
+class ImageGenerationProgressEvent(RuntimeModel):
     schema_version: Literal[IMAGE_PROGRESS_EVENT_VERSION] = Field(default=IMAGE_PROGRESS_EVENT_VERSION, alias="schemaVersion")
     event_id: str = Field(alias="eventId", min_length=1, max_length=80)
     execution_id: str = Field(alias="executionId", min_length=1, max_length=160)
@@ -109,7 +109,7 @@ class ImageGenerationProgressEvent(ResearchModel):
     data: dict[str, Any] = Field(default_factory=dict)
 
 
-class ImageArtifactDescriptor(ResearchModel):
+class ImageArtifactDescriptor(RuntimeModel):
     """Python -> Java 私有 Artifact descriptor；locator 不得向浏览器投影。"""
     schema_version: Literal[IMAGE_ARTIFACT_VERSION] = Field(default=IMAGE_ARTIFACT_VERSION, alias="schemaVersion")
     artifact_id: str = Field(alias="artifactId")
@@ -149,7 +149,7 @@ class ImageArtifactDescriptor(ResearchModel):
         )
 
 
-class ImageGenerationResult(ResearchModel):
+class ImageGenerationResult(RuntimeModel):
     schema_version: Literal[IMAGE_RESULT_VERSION] = Field(default=IMAGE_RESULT_VERSION, alias="schemaVersion")
     execution_id: str = Field(alias="executionId", min_length=1, max_length=160)
     image_execution_id: str = Field(alias="imageExecutionId", min_length=1, max_length=160)

@@ -12,6 +12,7 @@ public final class ToolReplayEntry implements ReplayTimelineEntry {
     private final String toolInvocationId;
     private final String toolCallId;
     private final Integer stepNo;
+    private final Integer dispatchOrder;
     private final String toolName;
     private final String status;
     private final String association;
@@ -25,7 +26,7 @@ public final class ToolReplayEntry implements ReplayTimelineEntry {
     public ToolReplayEntry(ReplayEntryMetadata metadata, String llmInvocationId, String toolInvocationId,
                            String toolCallId, Integer stepNo, String toolName, String status, String association,
                            String argumentsSummary, String observation, String errorCode, String errorMessage) {
-        this(metadata, llmInvocationId, toolInvocationId, toolCallId, stepNo, toolName, status, association,
+        this(metadata, llmInvocationId, toolInvocationId, toolCallId, stepNo, null, toolName, status, association,
                 argumentsSummary, observation, errorCode, errorMessage, null, null);
     }
 
@@ -33,11 +34,20 @@ public final class ToolReplayEntry implements ReplayTimelineEntry {
                            String toolCallId, Integer stepNo, String toolName, String status, String association,
                            String argumentsSummary, String observation, String errorCode, String errorMessage,
                            Instant startedAt, Instant finishedAt) {
+        this(metadata, llmInvocationId, toolInvocationId, toolCallId, stepNo, null, toolName, status, association,
+                argumentsSummary, observation, errorCode, errorMessage, startedAt, finishedAt);
+    }
+
+    public ToolReplayEntry(ReplayEntryMetadata metadata, String llmInvocationId, String toolInvocationId,
+                           String toolCallId, Integer stepNo, Integer dispatchOrder, String toolName, String status,
+                           String association, String argumentsSummary, String observation, String errorCode,
+                           String errorMessage, Instant startedAt, Instant finishedAt) {
         this.metadata = metadata;
         this.llmInvocationId = llmInvocationId;
         this.toolInvocationId = toolInvocationId;
         this.toolCallId = toolCallId;
         this.stepNo = stepNo;
+        this.dispatchOrder = dispatchOrder;
         this.toolName = toolName;
         this.status = status;
         this.association = association;
