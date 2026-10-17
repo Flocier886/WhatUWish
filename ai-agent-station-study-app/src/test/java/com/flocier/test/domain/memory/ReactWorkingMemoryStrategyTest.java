@@ -35,7 +35,7 @@ public class ReactWorkingMemoryStrategyTest {
     }
 
     @Test
-    public void ledgerBootstrapIsSavedOnceAndMaxStepDoesNotWriteTurn() throws Exception {
+    public void ledgerBootstrapIsSavedOnceAndMaxStepKeepsCommittedBuildingMessages() throws Exception {
         InMemorySessionWorkingMemoryRepository repository = new InMemorySessionWorkingMemoryRepository();
         MemoryFacade memory = Mockito.mock(MemoryFacade.class);
         Mockito.when(memory.buildMemoryPrompt(Mockito.eq("session"), Mockito.anyString(), Mockito.anyString()))
@@ -46,7 +46,7 @@ public class ReactWorkingMemoryStrategyTest {
         Assert.assertTrue(ready.get(0).getContent().contains("ledger history"));
 
         strategy(repository, memory, true).execute(command(), AgentContext.builder().build());
-        Assert.assertEquals(3, repository.loadReadyMessages("session", "later").size());
+        Assert.assertEquals(5, repository.loadReadyMessages("session", "later").size());
         Mockito.verify(memory, Mockito.times(1))
                 .buildMemoryPrompt(Mockito.eq("session"), Mockito.anyString(), Mockito.anyString());
     }
@@ -66,7 +66,9 @@ public class ReactWorkingMemoryStrategyTest {
             List<LlmMessage> compressed = List.of(message(LlmMessageRole.USER, "summary"),
                     message(LlmMessageRole.USER, "current task"));
             repository.replaceReadyProjection("session", "compact-id", compressed);
-            context.setWorkingMemoryPreloadSize(compressed.size());
+            repository.appendMessage("session", "segment-after-compact", (String) context.getAttribute("runId"),
+                    0, message(LlmMessageRole.ASSISTANT, "react final"));
+            context.setAttribute("workingMemory.segmentId", "segment-after-compact");
             List<LlmMessage> snapshot = new ArrayList<>(compressed);
             snapshot.add(message(LlmMessageRole.ASSISTANT, "react final"));
             context.setReactMemorySnapshot(snapshot);
@@ -107,6 +109,15 @@ public class ReactWorkingMemoryStrategyTest {
             DefaultReactWorkflowStrategyFactory.DynamicContext dynamic = invocation.getArgument(1);
             AgentContext context = dynamic.getAgentContext();
             List<LlmMessage> snapshot = new ArrayList<>(context.getWorkingMemoryMessages());
+            String segmentId = context.getRequestId();
+            String runId = context.getAttribute("runId");
+            if (Boolean.TRUE.equals(context.getAttribute("workingMemory.ledgerBootstrap"))) {
+                repository.appendMessage("session", segmentId, runId, 0, snapshot.get(0));
+            }
+            int seq = Boolean.TRUE.equals(context.getAttribute("workingMemory.ledgerBootstrap")) ? 1 : 0;
+            repository.appendMessage("session", segmentId, runId, seq++, message(LlmMessageRole.USER, context.getTask()));
+            repository.appendMessage("session", segmentId, runId, seq, message(LlmMessageRole.ASSISTANT, "react final"));
+            context.setAttribute("workingMemory.segmentId", segmentId);
             snapshot.add(message(LlmMessageRole.USER, context.getTask()));
             snapshot.add(message(LlmMessageRole.ASSISTANT, "react final"));
             context.setWorkingMemoryPreloadSize(Boolean.TRUE.equals(context.getAttribute("workingMemory.ledgerBootstrap"))

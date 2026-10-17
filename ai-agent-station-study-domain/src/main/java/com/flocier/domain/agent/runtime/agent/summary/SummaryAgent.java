@@ -74,7 +74,6 @@ public class SummaryAgent extends AbstractSummaryAgent {
                 .role(LlmMessageRole.ASSISTANT)
                 .content(finalSummary)
                 .build());
-        emit(context, "result", finalSummary);
         return finalSummary;
     }
 

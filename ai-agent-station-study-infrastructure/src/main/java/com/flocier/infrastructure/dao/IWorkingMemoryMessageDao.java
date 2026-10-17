@@ -11,5 +11,6 @@ import java.util.List;
 public interface IWorkingMemoryMessageDao {
     /** 按所属轮次和消息顺序恢复原生模型消息。 */
     List<WorkingMemoryMessage> selectByTurnIds(@Param("turnIds") List<Long> turnIds);
+    WorkingMemoryMessage selectByTurnAndSeq(@Param("turnId") long turnId, @Param("seqNo") int seqNo);
     void insert(WorkingMemoryMessage message);
 }

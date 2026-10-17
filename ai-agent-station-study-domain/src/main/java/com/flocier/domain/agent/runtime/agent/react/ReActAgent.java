@@ -21,10 +21,12 @@ import com.flocier.domain.agent.runtime.llm.message.ToolCall;
 import com.flocier.domain.agent.runtime.llm.toolask.ToolAskRequest;
 import com.flocier.domain.agent.runtime.llm.toolask.ToolAskResponse;
 import com.flocier.domain.agent.runtime.memory.SessionContextCompactionService;
+import com.flocier.domain.agent.runtime.memory.SessionWorkingMemoryRepository;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
+import org.springframework.beans.factory.annotation.Value;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -33,6 +35,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 
 @Slf4j
 @Component
@@ -57,14 +61,22 @@ public class ReActAgent extends AbstractThinkActAgent {
     private ReActToolBatchExecutor toolBatchExecutor;
     @Resource
     private SessionContextCompactionService contextCompactionService;
+    @Resource
+    private SessionWorkingMemoryRepository workingMemoryRepository;
+    @Value("${memory.working.enabled:true}")
+    private boolean workingMemoryEnabled;
 
     @Override
     protected void initialize(AgentContext context) {
         super.initialize(context);
-        // READY 工作记忆优先于当前内存；Ledger 冷启动过渡消息计入首轮新增内容。
+        // 已提交投影直接预装；Ledger 冷启动过渡消息需要先写入当前增量段。
         if (context.getWorkingMemoryMessages() != null && !context.getWorkingMemoryMessages().isEmpty()) {
             context.getMemory().clear();
-            context.getMemory().addAll(context.getWorkingMemoryMessages());
+            if (Boolean.TRUE.equals(context.getAttribute("workingMemory.ledgerBootstrap"))) {
+                for (LlmMessage message : context.getWorkingMemoryMessages()) appendPersisted(context, message);
+            } else {
+                context.getMemory().addAll(context.getWorkingMemoryMessages());
+            }
         }
         context.setWorkingMemoryPreloadSize(Boolean.TRUE.equals(context.getAttribute("workingMemory.ledgerBootstrap"))
                 ? 0 : context.getMemory().size());
@@ -78,7 +90,7 @@ public class ReActAgent extends AbstractThinkActAgent {
         context.setAttribute(REACT_SYSTEM_PROMPT_KEY, buildSystemPrompt(context));
         String userTask = buildUserTaskMessage(context);
         if (StringUtils.hasText(userTask)) {
-            context.appendMemory(LlmMessage.builder().role(LlmMessageRole.USER).content(userTask).build());
+            appendPersisted(context, LlmMessage.builder().role(LlmMessageRole.USER).content(userTask).build());
         }
         context.setAttribute(REACT_TRACE_KEY, new ArrayList<String>());
         emit(context, "status", "react agent started");
@@ -99,6 +111,11 @@ public class ReActAgent extends AbstractThinkActAgent {
                 context.getMemory().addAll(compacted);
                 context.setWorkingMemoryMessages(new ArrayList<>(compacted));
                 context.setWorkingMemoryPreloadSize(compacted.size());
+                context.setAttribute("workingMemory.compactionIndex",
+                        ((Integer) context.getAttribute("workingMemory.compactionIndex") == null ? 0
+                                : (Integer) context.getAttribute("workingMemory.compactionIndex")) + 1);
+                context.setAttribute("workingMemory.segmentId", "");
+                context.setAttribute("workingMemory.nextSeq", 0);
             }
         } catch (Exception e) {
             log.warn("working memory compaction failed, requestId={}", context.getRequestId(), e);
@@ -135,7 +152,7 @@ public class ReActAgent extends AbstractThinkActAgent {
                 thinkResult.getFinishReason(),
                 shorten(thinkResult.getThought()));
         context.replaceLastToolCalls(thinkResult.getToolCalls());
-        context.appendMemory(LlmMessage.builder()
+        appendPersisted(context, LlmMessage.builder()
                 .role(LlmMessageRole.ASSISTANT)
                 .content(safe(thinkResult.getThought()))
                 .toolCalls(thinkResult.getToolCalls())
@@ -189,12 +206,12 @@ public class ReActAgent extends AbstractThinkActAgent {
         for (int index = 0; index < preparedExecutions.size(); index++) {
             PreparedToolExecution prepared = preparedExecutions.get(index);
             ToolExecutionResult executionResult = executionFutures.get(index).join();
-            context.appendToolExecutionResult(executionResult);
-            context.appendMemory(LlmMessage.builder()
+            appendPersisted(context, LlmMessage.builder()
                     .role(LlmMessageRole.TOOL)
                     .toolCallId(prepared.getRequest().getToolCallId())
                     .content(buildToolResponseContent(executionResult))
                     .build());
+            context.appendToolExecutionResult(executionResult);
 
             if (!observation.isEmpty()) {
                 observation.append("\n");
@@ -263,13 +280,13 @@ public class ReActAgent extends AbstractThinkActAgent {
                         : "llm_completed");
             }
         }
-        String result = super.finalizeRun(context, thinkResult);
+        String result = resolveResult(context, thinkResult);
+        context.setResult(result);
         context.setAttribute(REACT_RESULT_KEY, result);
         log.info("react finalize, requestId={}, finishReason={}, result={}",
                 context.getRequestId(),
                 context.getFinishReason(),
                 shorten(result));
-        emit(context, "complete", context.getFinishReason());
         return result;
     }
 
@@ -385,6 +402,26 @@ public class ReActAgent extends AbstractThinkActAgent {
 
     private String buildToolResponseContent(ToolExecutionResult executionResult) {
         return resolveToolObservation(executionResult);
+    }
+
+    /** 并发工具只在主线程的有序汇总处追加，数据库序号与模型输入顺序一致。 */
+    private void appendPersisted(AgentContext context, LlmMessage message) {
+        if (workingMemoryEnabled) {
+            String segmentId = context.getAttribute("workingMemory.segmentId");
+            if (!StringUtils.hasText(segmentId)) {
+                Integer compactIndex = context.getAttribute("workingMemory.compactionIndex");
+                segmentId = compactIndex == null || compactIndex == 0 ? context.getRequestId()
+                        : "wm-segment-" + UUID.nameUUIDFromBytes(
+                                (context.getRequestId() + ":" + compactIndex).getBytes(StandardCharsets.UTF_8));
+            }
+            Integer nextSeq = context.getAttribute("workingMemory.nextSeq");
+            int seqNo = nextSeq == null ? 0 : nextSeq;
+            workingMemoryRepository.appendMessage(context.getSessionId(), segmentId,
+                    (String) context.getAttribute("runId"), seqNo, message);
+            context.setAttribute("workingMemory.segmentId", segmentId);
+            context.setAttribute("workingMemory.nextSeq", seqNo + 1);
+        }
+        context.appendMemory(message);
     }
 
     /**

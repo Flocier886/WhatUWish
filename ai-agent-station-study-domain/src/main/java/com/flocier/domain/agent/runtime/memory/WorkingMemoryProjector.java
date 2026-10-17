@@ -74,4 +74,30 @@ public class WorkingMemoryProjector {
         }
         return result;
     }
+
+    /** BUILDING 尾部可能停在并发工具批次中间，只恢复完整配对的消息前缀。 */
+    public List<LlmMessage> hydrateSafePrefix(List<WorkingMemoryMessage> rows) {
+        List<LlmMessage> messages = hydrate(rows);
+        for (int i = 0; i < messages.size(); i++) {
+            LlmMessage current = messages.get(i);
+            if (current.getRole() != LlmMessageRole.ASSISTANT || current.getToolCalls() == null
+                    || current.getToolCalls().isEmpty()) {
+                if (current.getRole() == LlmMessageRole.TOOL) return messages.subList(0, i);
+                continue;
+            }
+            List<String> pending = current.getToolCalls().stream()
+                    .filter(call -> call != null && call.getId() != null)
+                    .map(ToolCall::getId).toList();
+            if (pending.size() != current.getToolCalls().size()) return messages.subList(0, i);
+            java.util.Set<String> remaining = new java.util.HashSet<>(pending);
+            int next = i + 1;
+            while (next < messages.size() && messages.get(next).getRole() == LlmMessageRole.TOOL) {
+                if (!remaining.remove(messages.get(next).getToolCallId())) return messages.subList(0, i);
+                next++;
+            }
+            if (!remaining.isEmpty()) return messages.subList(0, i);
+            i = next - 1;
+        }
+        return messages;
+    }
 }

@@ -93,6 +93,51 @@ public class ReactWorkingMemoryLiveTest {
         }
     }
 
+    @Test
+    public void realReactRunContinuesInNewSegmentAfterCompaction() throws Exception {
+        String session = "wm-react-compact-" + UUID.randomUUID();
+        String oldRequest = session + "-old";
+        String request = session + "-current";
+        List<LlmMessage> history = new ArrayList<>();
+        for (int i = 0; i < 12; i++) {
+            history.add(LlmMessage.builder().role(LlmMessageRole.USER)
+                    .content("Earlier question " + i + " " + "context ".repeat(150)).build());
+            history.add(LlmMessage.builder().role(LlmMessageRole.ASSISTANT)
+                    .content("Earlier answer " + i + " " + "verified detail ".repeat(100)).build());
+        }
+        Assert.assertTrue(repository.persistTurn(session, oldRequest, UUID.randomUUID().toString(), history));
+
+        Object originalWindow = ReflectionTestUtils.getField(compactionService, "contextWindow");
+        Object originalKeepTokens = ReflectionTestUtils.getField(compactionService, "keepMinTokens");
+        Object originalKeepMessages = ReflectionTestUtils.getField(compactionService, "keepMinTextMessages");
+        try {
+            ReflectionTestUtils.setField(compactionService, "contextWindow", 1000);
+            ReflectionTestUtils.setField(compactionService, "keepMinTokens", 100);
+            ReflectionTestUtils.setField(compactionService, "keepMinTextMessages", 2);
+            String task = "请直接用一句中文回答：当前任务是压缩后的续写验证。不需要调用工具。";
+            AgentContext context = AgentContext.builder().sessionId(session).requestId(request)
+                    .query(task).task(task).maxStep(2).build();
+            ExecuteCommandEntity command = ExecuteCommandEntity.builder()
+                    .aiAgentId("react-live").sessionId(session).message(task).maxStep(2).build();
+            strategy.execute(command, context);
+
+            String activeSegment = context.getAttribute("workingMemory.segmentId");
+            Assert.assertNotNull(activeSegment);
+            Assert.assertNotEquals(request, activeSegment);
+            Assert.assertEquals(2, turnDao.selectByRequestId(oldRequest).getStatus().intValue());
+            Assert.assertEquals(2, turnDao.selectByRequestId(request).getStatus().intValue());
+            Assert.assertEquals(1, turnDao.selectByRequestId(activeSegment).getStatus().intValue());
+            List<LlmMessage> reloaded = repository.loadReadyMessages(session, "next-request");
+            Assert.assertTrue(compactor.isSummary(reloaded.get(0)));
+            Assert.assertEquals(context.getReactMemorySnapshot().size(), reloaded.size());
+            Assert.assertEquals(LlmMessageRole.ASSISTANT, reloaded.get(reloaded.size() - 1).getRole());
+        } finally {
+            ReflectionTestUtils.setField(compactionService, "contextWindow", originalWindow);
+            ReflectionTestUtils.setField(compactionService, "keepMinTokens", originalKeepTokens);
+            ReflectionTestUtils.setField(compactionService, "keepMinTextMessages", originalKeepMessages);
+        }
+    }
+
     private void run(String session, String turn, String task) throws Exception {
         AgentContext context = AgentContext.builder()
                 .sessionId(session).requestId(session + "-" + turn)
