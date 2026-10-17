@@ -12,6 +12,7 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolRunner;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
 import com.flocier.domain.agent.runtime.llm.message.ToolCall;
+import com.flocier.infrastructure.persistent.memory.InMemorySessionWorkingMemoryRepository;
 import org.junit.Assert;
 import org.junit.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -32,6 +33,9 @@ public class ReActAgentToolBatchConcurrencyTest {
         TestableReActAgent agent = new TestableReActAgent();
         ReflectionTestUtils.setField(agent, "toolRunner", runner);
         ReflectionTestUtils.setField(agent, "toolBatchExecutor", new ReActToolBatchExecutor());
+        InMemorySessionWorkingMemoryRepository memory = new InMemorySessionWorkingMemoryRepository();
+        ReflectionTestUtils.setField(agent, "workingMemoryRepository", memory);
+        ReflectionTestUtils.setField(agent, "workingMemoryEnabled", true);
 
         AgentContext context = AgentContext.builder()
                 .requestId("request-batch").sessionId("session-batch").currentStep(1).build();
@@ -40,12 +44,20 @@ public class ReActAgentToolBatchConcurrencyTest {
         ReactThinkResult thinkResult = ReactThinkResult.builder()
                 .toolCalls(List.of(call("call-first", "slow_tool"), call("call-second", "fast_tool")))
                 .build();
+        memory.appendMessage("session-batch", "request-batch", null, 0,
+                com.flocier.domain.agent.runtime.llm.message.LlmMessage.builder()
+                        .role(LlmMessageRole.ASSISTANT).toolCalls(thinkResult.getToolCalls()).build());
+        context.setAttribute("workingMemory.segmentId", "request-batch");
+        context.setAttribute("workingMemory.nextSeq", 1);
 
         agent.invokeAct(context, thinkResult);
 
         Assert.assertTrue("同批独立工具应在 worker 中重叠执行", runner.maxConcurrent.get() >= 2);
         Assert.assertEquals(List.of("call-second", "call-first"), runner.completionOrder);
         Assert.assertEquals(List.of("call-first", "call-second"), context.getMemory().stream()
+                .filter(message -> message.getRole() == LlmMessageRole.TOOL)
+                .map(message -> message.getToolCallId()).toList());
+        Assert.assertEquals(List.of("call-first", "call-second"), memory.loadReadyMessages("session-batch", "later").stream()
                 .filter(message -> message.getRole() == LlmMessageRole.TOOL)
                 .map(message -> message.getToolCallId()).toList());
         Assert.assertTrue(context.getLastObservation().indexOf("[call-first]")

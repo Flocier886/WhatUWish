@@ -38,6 +38,9 @@ public class ReactAgentWorkflowExecuteStrategy {
 
     public void execute(ExecuteCommandEntity commandEntity, AgentContext agentContext) throws Exception {
         prepareLedgerContext(commandEntity, agentContext);
+        if (workingMemoryEnabled && workingMemoryRepository.hasRequest(agentContext.getRequestId())) {
+            throw new IllegalStateException("working memory request already exists: " + agentContext.getRequestId());
+        }
         ledgerFactService.recordRunStarted(agentContext, commandEntity.getAiAgentId(), "react_workflow");
         StrategyHandler<ExecuteCommandEntity, DefaultReactWorkflowStrategyFactory.DynamicContext, String> handler =
                 defaultReactWorkflowStrategyFactory.workflowStrategyHandler();
@@ -45,11 +48,7 @@ public class ReactAgentWorkflowExecuteStrategy {
             // 新会话读 READY 原生消息；尚无投影时把有预算的 Ledger 历史带入首轮。
             List<LlmMessage> working = List.of();
             if (workingMemoryEnabled) {
-                try {
-                    working = workingMemoryRepository.loadReadyMessages(commandEntity.getSessionId(), agentContext.getRequestId());
-                } catch (Exception e) {
-                    log.warn("load working memory failed, sessionId={}", commandEntity.getSessionId(), e);
-                }
+                working = workingMemoryRepository.loadReadyMessages(commandEntity.getSessionId(), agentContext.getRequestId());
             }
             if (working.isEmpty()) {
                 String history = memoryFacade.buildMemoryPrompt(commandEntity.getSessionId(),
@@ -70,23 +69,17 @@ public class ReactAgentWorkflowExecuteStrategy {
                             .agentContext(agentContext)
                             .build()
             );
-            ledgerFactService.recordRunFinished(agentContext, "COMPLETED", result, null, null);
-            // 只在整条工作流成功后保存主 ReAct 后缀，不把 SummaryAgent 终答写成第二条记忆。
+            // 新消息已逐条写入；整条工作流成功时只确认当前活动段。
             if (workingMemoryEnabled && agentContext.getReactMemorySnapshot() != null
                     && !"max_step_reached".equals(agentContext.getFinishReason())
                     && hasReactFinalAnswer(agentContext)) {
-                int start = Math.max(0, Math.min(agentContext.getWorkingMemoryPreloadSize() == null
-                        ? 0 : agentContext.getWorkingMemoryPreloadSize(), agentContext.getReactMemorySnapshot().size()));
-                List<LlmMessage> delta = agentContext.getReactMemorySnapshot().subList(start,
-                        agentContext.getReactMemorySnapshot().size());
-                try {
-                    workingMemoryRepository.persistTurn(commandEntity.getSessionId(), agentContext.getRequestId(),
-                            (String) agentContext.getAttribute("runId"), delta);
-                } catch (Exception e) {
-                    log.warn("persist working memory failed, sessionId={}", commandEntity.getSessionId(), e);
-                }
+                String segmentId = agentContext.getAttribute("workingMemory.segmentId");
+                if (StringUtils.hasText(segmentId)) workingMemoryRepository.completeSegment(segmentId);
             }
-            if (agentContext.getResultWriter() != null && agentContext.getAttribute("react.workflow.result.written") == null) {
+            ledgerFactService.recordRunFinished(agentContext, "COMPLETED", result, null, null);
+            if (agentContext.getPrinter() != null) agentContext.getPrinter().send("result", result);
+            if (agentContext.getPrinter() != null) agentContext.getPrinter().send("complete", agentContext.getFinishReason());
+            if (agentContext.getResultWriter() != null) {
                 agentContext.getResultWriter().write(summaryResult(agentContext, result, commandEntity.getSessionId()));
                 agentContext.getResultWriter().write(AutoAgentExecuteResultEntity.createCompleteResult(commandEntity.getSessionId()));
             }

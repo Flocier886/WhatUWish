@@ -27,6 +27,10 @@
         <foreach collection="turnIds" item="turnId" open="(" separator="," close=")">#{turnId}</foreach>
         ORDER BY turn_id ASC, seq_no ASC
     </select>
+    <select id="selectByTurnAndSeq" resultMap="messageMap">
+        SELECT * FROM ai_agent_working_memory_message
+        WHERE turn_id = #{turnId} AND seq_no = #{seqNo} AND deleted = 0 LIMIT 1
+    </select>
     <insert id="insert" parameterType="com.flocier.domain.agent.runtime.memory.WorkingMemoryMessage">
         INSERT INTO ai_agent_working_memory_message
         (session_id, memory_scope, turn_id, request_id, origin_message_key, run_id, seq_no, role, content,

@@ -70,6 +70,62 @@ public class SessionWorkingMemoryMysqlTest {
         }
     }
 
+    @Test
+    public void incrementalMessagesSurviveReloadAndCompactionInvalidatesBuildingAtomically() {
+        String suffix = UUID.randomUUID().toString();
+        String session = "wm-incremental-" + suffix;
+        String request = "wm-run-" + suffix;
+        String run = suffix;
+        repository.appendMessage(session, request, run, 0, message(LlmMessageRole.USER, "question"));
+        Assert.assertEquals(0, turnDao.selectByRequestId(request).getStatus().intValue());
+        Assert.assertEquals("question", repository.loadReadyMessages(session, "later").get(0).getContent());
+        repository.appendMessage(session, request, run, 0, message(LlmMessageRole.USER, "question"));
+        try {
+            repository.appendMessage(session, request, run, 0, message(LlmMessageRole.USER, "other"));
+            Assert.fail("conflicting message should fail");
+        } catch (IllegalStateException expected) {
+            Assert.assertEquals(1, turnDao.selectByRequestId(request).getMessageCount().intValue());
+        }
+        String compact = "wm-compacted-" + suffix;
+        Assert.assertTrue(repository.replaceReadyProjection(session, compact,
+                List.of(message(LlmMessageRole.USER, "summary"))));
+        Assert.assertEquals(2, turnDao.selectByRequestId(request).getStatus().intValue());
+        String nextSegment = "wm-segment-" + suffix;
+        repository.appendMessage(session, nextSegment, run, 0, message(LlmMessageRole.ASSISTANT, "answer"));
+        repository.completeSegment(nextSegment);
+        Assert.assertEquals(1, turnDao.selectByRequestId(nextSegment).getStatus().intValue());
+        Assert.assertEquals(List.of("summary", "answer"), repository.loadReadyMessages(session, "later").stream()
+                .map(LlmMessage::getContent).toList());
+    }
+
+    @Test
+    public void failedCompactionRestoresReadyAndBuildingInOneTransaction() {
+        String suffix = UUID.randomUUID().toString();
+        String session = "wm-rollback-" + suffix;
+        String ready = "wm-ready-" + suffix;
+        String building = "wm-building-" + suffix;
+        String failed = "wm-failed-" + suffix;
+        Assert.assertTrue(repository.persistTurn(session, ready, suffix,
+                List.of(message(LlmMessageRole.USER, "old task"))));
+        repository.appendMessage(session, building, suffix, 0,
+                message(LlmMessageRole.USER, "current task"));
+
+        LlmMessage invalid = LlmMessage.builder().role(LlmMessageRole.TOOL)
+                .toolCallId("x".repeat(200)).content("bad").build();
+        try {
+            repository.replaceReadyProjection(session, failed,
+                    List.of(message(LlmMessageRole.USER, "summary"), invalid));
+            Assert.fail("Expected the invalid message to roll back the whole replacement");
+        } catch (org.springframework.dao.DataAccessException expected) {
+            Assert.assertEquals(1, turnDao.selectByRequestId(ready).getStatus().intValue());
+            Assert.assertEquals(0, turnDao.selectByRequestId(building).getStatus().intValue());
+            Assert.assertNull(turnDao.selectByRequestId(failed));
+            Assert.assertEquals(List.of("old task", "current task"),
+                    repository.loadReadyMessages(session, "later").stream()
+                            .map(LlmMessage::getContent).toList());
+        }
+    }
+
     private LlmMessage message(LlmMessageRole role, String content) {
         return LlmMessage.builder().role(role).content(content).build();
     }

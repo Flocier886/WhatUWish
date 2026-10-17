@@ -25,6 +25,11 @@
         WHERE session_id = #{sessionId} AND memory_scope = 'main' AND status = 1 AND deleted = 0
         ORDER BY turn_seq ASC
     </select>
+    <select id="selectLoadable" resultMap="turnMap">
+        SELECT * FROM ai_agent_working_memory_turn
+        WHERE session_id = #{sessionId} AND memory_scope = 'main' AND status IN (0, 1) AND deleted = 0
+        ORDER BY turn_seq ASC
+    </select>
     <select id="selectMaxSeq" resultType="java.lang.Integer">
         SELECT MAX(turn_seq) FROM ai_agent_working_memory_turn
         WHERE session_id = #{sessionId} AND memory_scope = 'main' AND deleted = 0
@@ -40,5 +45,19 @@
     <update id="invalidateReady">
         UPDATE ai_agent_working_memory_turn SET status = 2
         WHERE session_id = #{sessionId} AND memory_scope = 'main' AND status = 1 AND deleted = 0
+    </update>
+    <update id="invalidateLoadable">
+        UPDATE ai_agent_working_memory_turn SET status = 2
+        WHERE session_id = #{sessionId} AND memory_scope = 'main' AND status IN (0, 1) AND deleted = 0
+          AND id IN <foreach collection="turnIds" item="turnId" open="(" separator="," close=")">#{turnId}</foreach>
+    </update>
+    <update id="advanceBuilding">
+        UPDATE ai_agent_working_memory_turn
+        SET message_count = message_count + 1, token_estimate = token_estimate + #{tokenEstimate}
+        WHERE id = #{turnId} AND status = 0 AND message_count = #{seqNo} AND deleted = 0
+    </update>
+    <update id="completeBuilding">
+        UPDATE ai_agent_working_memory_turn SET status = 1, finished_at = NOW(3)
+        WHERE request_id = #{segmentId} AND status = 0 AND deleted = 0
     </update>
 </mapper>

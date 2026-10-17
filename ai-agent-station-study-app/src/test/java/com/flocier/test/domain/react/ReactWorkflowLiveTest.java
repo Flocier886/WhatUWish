@@ -5,6 +5,7 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.react.ReActAgent;
 import com.flocier.domain.agent.runtime.agent.summary.SummaryAgent;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
+import com.flocier.domain.agent.runtime.memory.SessionWorkingMemoryRepository;
 import com.flocier.domain.agent.service.execute.react.ReactAgentWorkflowExecuteStrategy;
 import org.junit.Assert;
 import org.junit.Test;
@@ -16,6 +17,7 @@ import org.springframework.test.context.junit4.SpringRunner;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 @RunWith(SpringRunner.class)
 @SpringBootTest
@@ -24,13 +26,16 @@ public class ReactWorkflowLiveTest {
 
     @Autowired
     private ReactAgentWorkflowExecuteStrategy reactAgentWorkflowExecuteStrategy;
+    @Autowired
+    private SessionWorkingMemoryRepository workingMemoryRepository;
 
     @Test
     public void shouldRunReactWorkflowThroughRealLlm() throws Exception {
         List<Object> outputs = new ArrayList<>();
+        String requestId = "react-workflow-live-" + UUID.randomUUID();
         AgentContext context = AgentContext.builder()
-                .requestId("react-workflow-live-test")
-                .sessionId("react-workflow-live-test")
+                .requestId(requestId)
+                .sessionId(requestId)
                 .query("请调用工具整理一句简短中文结论，再输出最终回答。")
                 .task("请调用工具整理一句简短中文结论，再输出最终回答。")
                 .maxStep(3)
@@ -61,5 +66,12 @@ public class ReactWorkflowLiveTest {
         Assert.assertNotNull(trace);
         Assert.assertFalse(trace.isEmpty());
         Assert.assertFalse(outputs.isEmpty());
+        var persisted = workingMemoryRepository.loadReadyMessages(requestId, "later-request");
+        Assert.assertEquals(context.getReactMemorySnapshot().size(), persisted.size());
+        Assert.assertEquals(context.getMemory().stream()
+                        .filter(message -> message.getRole() == LlmMessageRole.TOOL)
+                        .map(message -> message.getToolCallId()).toList(),
+                persisted.stream().filter(message -> message.getRole() == LlmMessageRole.TOOL)
+                        .map(message -> message.getToolCallId()).toList());
     }
 }
