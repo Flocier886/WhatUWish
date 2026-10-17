@@ -39,6 +39,13 @@ public class AgentContext {
      * 用于在主链路中单独承载从账本或短期记忆中提取出的上下文提示。
      */
     private String memoryPrompt;
+    /** 已持久化工作记忆或冷启动 Ledger 过渡消息。 */
+    @Builder.Default
+    private List<LlmMessage> workingMemoryMessages = new CopyOnWriteArrayList<>();
+    /** 最近一次运行中压缩后的前缀长度，收口时只追加其后缀。 */
+    private Integer workingMemoryPreloadSize;
+    /** 进入 SummaryAgent 前冻结的主 ReAct 消息；后置摘要不写入工作记忆。 */
+    private List<LlmMessage> reactMemorySnapshot;
     private Integer maxStep;
     private Integer currentStep;
     private Boolean completed;

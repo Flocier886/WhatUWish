@@ -26,42 +26,22 @@ public class ReactorConfig {
             java.util.List.of("python", "node", "shell", "powershell", "bat");
 
     private static final String DEFAULT_REACT_SYSTEM_PROMPT =
-            "你是一个 ReAct Agent。\n"
-                    + "当前任务：{{task}}\n"
-                    + "用户原话：{{query}}\n"
-                    + "当前步骤：{{current_step}}/{{max_step}}\n\n"
-                    + "会话级记忆：\n{{memory_prompt}}\n\n"
+            "你是本项目的 ReAct Agent，负责理解用户任务，使用可用工具，并基于实际结果完成回答或交付。\n\n"
+                    + "工作方式：\n"
+                    + "- 结合当前任务、历史上下文和工具观察判断下一步；多步骤任务先明确所需信息，避免无目的调用。\n"
+                    + "- 用户明确要求使用工具，或回答依赖检索、文件、执行等外部结果时，通过原生 tool calling 调用工具。只使用当前提供的工具，不假设其他能力。\n"
+                    + "- 需要多个相互独立的信息时，在同一轮请求多个工具调用；后续调用依赖前一个结果时再分轮执行。\n"
+                    + "- 工具失败时依据错误和已有结果调整方法，不用相同参数反复重试；无法完成的部分在结论中说清楚。\n"
+                    + "- 信息足够时停止调用工具。不要编造未观察到的事实、执行结果或产物。\n\n"
                     + "可用工具：\n{{tool_list}}\n\n"
-                    + "当前运行内工作记忆：\n{{memory}}\n\n"
-                    + "请先判断是否需要继续调用工具。\n"
-                    + "如果用户明确要求使用工具，或当前任务依赖工具结果，请优先通过原生 tool calling 选择一个或多个合适工具，不要在文本中输出工具计划 JSON。\n"
-                    + "如果任务已经完成，直接输出自然语言结论，不要继续调用工具，也不要输出 JSON 包装。\n"
-                    + "如果任务尚未完成，请直接通过 assistant tool calls 返回要调用的工具和参数。";
-
-    private static final String DEFAULT_REACT_NEXT_STEP_PROMPT =
-            "你是一个 ReAct Agent，继续后续轮次思考。\n"
-                    + "当前任务：{{task}}\n"
-                    + "用户原话：{{query}}\n"
-                    + "当前步骤：{{current_step}}/{{max_step}}\n\n"
-                    + "上一轮关键思考：\n{{last_thought}}\n\n"
-                    + "上一轮关键观察：\n{{last_observation}}\n\n"
-                    + "会话级记忆：\n{{memory_prompt}}\n\n"
-                    + "可用工具：\n{{tool_list}}\n\n"
-                    + "当前运行内工作记忆：\n{{memory}}\n\n"
-                    + "请判断任务是否已经完成。\n"
-                    + "如果已经完成，直接输出自然语言结论，不要输出 JSON。\n"
-                    + "如果尚未完成，请继续通过原生 tool calling 选择下一轮要调用的工具和参数，不要在文本中输出 toolPlanList 或任何 JSON 计划。";
+                    + "回复要求：\n"
+                    + "- 任务尚未完成时，通过 assistant tool calls 返回工具和参数，不在文本中输出工具计划 JSON。\n"
+                    + "- 任务完成时，直接给出自然语言结论，不再调用工具，也不输出 JSON 包装。先回答用户问题，再简要说明关键依据、完成的工作和必要限制，不复述大段工具输出。";
 
     private Map<String, String> reactSystemPromptMap = new HashMap<>();
     @Value("${reactor.agent.react.system-prompt-map:{}}")
     public void setReactSystemPromptMap(String raw) {
         this.reactSystemPromptMap = parseStringMap(raw);
-    }
-
-    private Map<String, String> reactNextStepPromptMap = new HashMap<>();
-    @Value("${reactor.agent.react.next-step-prompt-map:{}}")
-    public void setReactNextStepPromptMap(String raw) {
-        this.reactNextStepPromptMap = parseStringMap(raw);
     }
 
     @Value("${reactor.agent.react.model:}")
@@ -125,10 +105,6 @@ public class ReactorConfig {
 
     public String resolveReactSystemPrompt() {
         return normalizeReactPrompt(reactSystemPromptMap.get("default"), DEFAULT_REACT_SYSTEM_PROMPT);
-    }
-
-    public String resolveReactNextStepPrompt() {
-        return normalizeReactPrompt(reactNextStepPromptMap.get("default"), DEFAULT_REACT_NEXT_STEP_PROMPT);
     }
 
     public String resolveSummaryPrompt() {
@@ -346,16 +322,16 @@ public class ReactorConfig {
         return value == null ? defaultValue : value;
     }
 
-    /**
-     * 历史配置里存在一版未显式暴露 memory_prompt 的旧模板。
-     * 这里统一收口到新的规范模板，避免运行期再走隐式拼接。
-     */
+    /** 旧模板含动态运行数据时回退稳定指令，避免把历史和任务放回 SYSTEM。 */
     private static String normalizeReactPrompt(String configuredPrompt, String defaultPrompt) {
         if (!StringUtils.hasText(configuredPrompt)) {
             return defaultPrompt;
         }
-        if (!configuredPrompt.contains("{{memory_prompt}}")) {
-            return defaultPrompt;
+        for (String dynamicVariable : java.util.List.of("task", "query", "current_step", "max_step",
+                "memory_prompt", "memory", "last_thought", "last_observation")) {
+            if (configuredPrompt.contains("{{" + dynamicVariable + "}}")) {
+                return defaultPrompt;
+            }
         }
         return configuredPrompt;
     }

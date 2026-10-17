@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.flocier.infrastructure.dao.IWorkingMemoryMessageDao">
+    <resultMap id="messageMap" type="com.flocier.domain.agent.runtime.memory.WorkingMemoryMessage">
+        <id column="id" property="id"/>
+        <result column="session_id" property="sessionId"/>
+        <result column="memory_scope" property="memoryScope"/>
+        <result column="turn_id" property="turnId"/>
+        <result column="request_id" property="requestId"/>
+        <result column="origin_message_key" property="originMessageKey"/>
+        <result column="run_id" property="runId"/>
+        <result column="seq_no" property="seqNo"/>
+        <result column="role" property="role"/>
+        <result column="content" property="content"/>
+        <result column="reasoning_content" property="reasoningContent"/>
+        <result column="tool_call_id" property="toolCallId"/>
+        <result column="tool_calls_json" property="toolCallsJson"/>
+        <result column="base64_image" property="base64Image"/>
+        <result column="message_kind" property="messageKind"/>
+        <result column="visibility" property="visibility"/>
+        <result column="token_estimate" property="tokenEstimate"/>
+    </resultMap>
+    <!-- 按轮次和序号恢复模型消息，ASSISTANT 工具调用与 TOOL 结果均保留。 -->
+    <select id="selectByTurnIds" resultMap="messageMap">
+        SELECT * FROM ai_agent_working_memory_message
+        WHERE deleted = 0 AND turn_id IN
+        <foreach collection="turnIds" item="turnId" open="(" separator="," close=")">#{turnId}</foreach>
+        ORDER BY turn_id ASC, seq_no ASC
+    </select>
+    <insert id="insert" parameterType="com.flocier.domain.agent.runtime.memory.WorkingMemoryMessage">
+        INSERT INTO ai_agent_working_memory_message
+        (session_id, memory_scope, turn_id, request_id, origin_message_key, run_id, seq_no, role, content,
+         reasoning_content, tool_call_id, tool_calls_json, base64_image, message_kind, visibility, token_estimate)
+        VALUES (#{sessionId}, #{memoryScope}, #{turnId}, #{requestId}, #{originMessageKey}, #{runId}, #{seqNo},
+                #{role}, #{content}, #{reasoningContent}, #{toolCallId}, #{toolCallsJson}, #{base64Image},
+                #{messageKind}, #{visibility}, #{tokenEstimate})
+    </insert>
+</mapper>
