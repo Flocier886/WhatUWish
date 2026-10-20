@@ -16,6 +16,8 @@ import com.flocier.domain.agent.runtime.agent.tool.impl.ArtifactReadTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolClient;
 import com.flocier.domain.agent.runtime.agent.tool.impl.RagRetrievalTool;
+import com.flocier.domain.agent.runtime.agent.tool.impl.SessionSearchTool;
+import com.flocier.domain.agent.runtime.memory.SessionSearchService;
 import com.flocier.domain.agent.runtime.artifact.ArtifactReadAccessResolver;
 import com.flocier.domain.agent.service.armory.support.RagAdvanceAdvisorBeansProvider;
 import com.flocier.domain.agent.service.rag.retrieval.EnhancedRagRetriever;
@@ -38,6 +40,7 @@ import com.flocier.domain.agent.runtime.skill.SkillPathGuard;
 import com.flocier.domain.agent.runtime.skill.SkillRegistry;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.util.StringUtils;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.ai.vectorstore.SearchRequest;
@@ -91,6 +94,10 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
     private SkillExecutor skillExecutor;
     @Resource
     private SkillPathGuard skillPathGuard;
+    @Resource
+    private SessionSearchService sessionSearchService;
+    @Value("${memory.working.enabled:true}")
+    private boolean workingMemoryEnabled;
 
     @Override
     public ToolCollection create(AgentContext context) {
@@ -121,6 +128,9 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
         }
 
         appendSkillToolsIfNecessary(context, tools, configuredTools);
+        if (workingMemoryEnabled && !hasTool(tools, SessionSearchTool.NAME)) {
+            tools.add(new SessionSearchTool(sessionSearchService));
+        }
         appendMcpTools(tools);
 
         return new ToolCollection(tools);
