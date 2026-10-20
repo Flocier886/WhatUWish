@@ -9,6 +9,8 @@ import com.flocier.domain.agent.runtime.agent.tool.mcp.McpToolDefinition;
 import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolClient;
 import com.flocier.domain.agent.runtime.agent.tool.impl.RagRetrievalTool;
+import com.flocier.domain.agent.runtime.agent.tool.impl.SessionSearchTool;
+import com.flocier.domain.agent.runtime.memory.SessionSearchService;
 import com.flocier.domain.agent.runtime.llm.LLM;
 import com.flocier.domain.agent.service.armory.support.RagAdvanceAdvisorBeansProvider;
 import com.flocier.domain.agent.service.rag.retrieval.EnhancedRagRetriever;
@@ -35,6 +37,27 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class DefaultToolCollectionFactoryTest {
+
+    @Test
+    public void shouldRegisterSessionSearchOnlyWhenWorkingMemoryEnabled() {
+        ReactorConfig config = new ReactorConfig();
+        ReflectionTestUtils.setField(config, "toolConfigMap", Map.of());
+        ReflectionTestUtils.setField(config, "toolDefaults", Map.of("enabledTools", List.of()));
+        ReflectionTestUtils.setField(config, "skillRuntimeOptions", SkillRuntimeOptions.builder()
+                .enabled(false).reactEnabled(true).masterStyleToolsEnabled(true).build());
+        McpToolAccessor accessor = Mockito.mock(McpToolAccessor.class);
+        Mockito.when(accessor.listTools()).thenReturn(List.of());
+        DefaultToolCollectionFactory factory = new DefaultToolCollectionFactory();
+        ReflectionTestUtils.setField(factory, "reactorConfig", config);
+        ReflectionTestUtils.setField(factory, "mcpToolAccessor", accessor);
+        ReflectionTestUtils.setField(factory, "sessionSearchService", Mockito.mock(SessionSearchService.class));
+        ReflectionTestUtils.setField(factory, "workingMemoryEnabled", true);
+        ToolCollection enabled = factory.create(AgentContext.builder().build());
+        assertTrue(enabled.getRequired(SessionSearchTool.NAME) instanceof SessionSearchTool);
+        assertTrue(enabled.exportToolDefinitions().containsKey(SessionSearchTool.NAME));
+        ReflectionTestUtils.setField(factory, "workingMemoryEnabled", false);
+        assertFalse(factory.create(AgentContext.builder().build()).getOptional(SessionSearchTool.NAME).isPresent());
+    }
 
     @Test
     public void shouldCreateConfiguredEnhancedRagRetrievalTool() {
