@@ -31,7 +31,7 @@ public class SkillGlobTool extends AbstractSkillPathTool {
     public Object execute(Object input, AgentContext context) {
         try {
             Map<String, Object> args = arguments(input);
-            SkillDefinition skill = requireSkill(args);
+            SkillDefinition skill = requireSkill(args, context);
             Path path = resolveSkillPath(skill, stringValue(args.get("path")));
             String pattern = stringValue(args.get("pattern"));
             if (pattern == null || pattern.isBlank()) {
@@ -41,7 +41,10 @@ public class SkillGlobTool extends AbstractSkillPathTool {
             int max = Math.max(1, options.getMaxSearchMatches());
             try (var stream = Files.walk(path)) {
                 List<String> matches = stream
-                        .filter(Files::isRegularFile)
+                        .filter(Files::isRegularFile).filter(item -> {
+                            try { pathGuard.assertPathUnderRoot(item, skill.getBasePath()); return true; }
+                            catch (IllegalArgumentException denied) { return false; }
+                        })
                         .map(item -> skill.getBasePath().relativize(item.toAbsolutePath().normalize()))
                         .filter(matcher::matches)
                         .map(item -> item.toString().replace('\\', '/'))

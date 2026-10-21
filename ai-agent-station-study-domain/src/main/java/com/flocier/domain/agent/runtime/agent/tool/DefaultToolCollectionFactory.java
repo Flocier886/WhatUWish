@@ -136,9 +136,21 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
         return new ToolCollection(tools);
     }
 
-    /**
-     * 根据配置中的工具类型创建对应的运行时工具实例。
-     */
+    /** 复盘单独创建工具实例，不发现 MCP、不构建业务工具、不绑定父上下文。 */
+    public ToolCollection createSkillReviewTools(com.flocier.domain.agent.runtime.memory.review.SkillReviewFiles files) {
+        List<BaseTool> tools = new ArrayList<>();
+        Map<String, Map<String, Object>> configs = reactorConfig.getToolConfigMap();
+        addIfMissing(tools, "skill_tool", "skill", configs.getOrDefault("skill_tool", defaultSkillToolConfig()));
+        addIfMissing(tools, "skill_read_tool", "skill_read", configs.getOrDefault("skill_read_tool", defaultSkillReadToolConfig()));
+        addIfMissing(tools, "skill_list_directory_tool", "skill_list_directory", configs.getOrDefault("skill_list_directory_tool", defaultSkillListDirectoryToolConfig()));
+        addIfMissing(tools, "skill_glob_tool", "skill_glob", configs.getOrDefault("skill_glob_tool", defaultSkillGlobToolConfig()));
+        addIfMissing(tools, "skill_grep_tool", "skill_grep", configs.getOrDefault("skill_grep_tool", defaultSkillGrepToolConfig()));
+        tools.add(new com.flocier.domain.agent.runtime.agent.tool.impl.SkillWriteTool(files, false));
+        tools.add(new com.flocier.domain.agent.runtime.agent.tool.impl.SkillWriteTool(files, true));
+        return new ToolCollection(tools);
+    }
+
+    /** 根据配置中的工具类型创建对应的运行时工具实例。 */
     private BaseTool createTool(String toolName, String type, Map<String, Object> config) {
         return switch (type) {
             case "java" -> new EchoTool(

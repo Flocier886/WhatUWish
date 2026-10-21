@@ -1,6 +1,17 @@
 # 记忆板块分步升级路线
 
-更新时间：2026-10-17
+更新时间：2026-10-21
+
+## 当前继续入口
+
+四步路线已推进至第四步：主流程稳定消息入口、新工作记忆与压缩、逐条先持久化再追加、旧会话查询均已有实现；Skill 后台复盘已完成代码、上轮 57 项定向离线测试，以及本轮真实数据库部署和模型新建/更新/无变更闭环；本轮三类共 12 项测试通过，用户已批准提交当前阶段。
+
+- 工作记忆与压缩：`docs/react-working-memory-stage-handoff.md`。
+- 逐条持久化和 Ledger 边界：`docs/react-working-memory-incremental-handoff.md`。
+- 较老记忆查询：`docs/working-memory-session-search-handoff.md`。
+- 当前 Skill 复盘阶段：`docs/memory-skill-review-handoff.md`、OpenSpec `add-memory-skill-review`，真实服务层闭环与隔离验证已有证据；本次按用户指令仅提交当前分支，推送、合并和归档等待另行指令。
+
+下文第一步的验证数字及限制保留为当时历史证据；当前状态以以上对应阶段交接为准。
 
 ## 目标与参考
 
@@ -10,15 +21,15 @@
 实现优先简单、可读、接近参考流程；不为每条记忆增加复杂的检查点或双写状态机。
 
 当前不实现依赖用户身份和跨会话归属的稳定偏好/事实记忆。现有 Ledger 仍记录运行事实，Artifact
-仍保存可复用产物；工作记忆是模型继续对话的上下文投影，不替代这两者。普通成功轮次可在收口时写入
-工作记忆增量；运行中触发压缩时，应立即同步数据库投影和本轮内存上下文。
+仍保存可复用产物；工作记忆是模型继续对话的上下文投影，不替代这两者。当前工作记忆逐条先写数据库、
+再追加运行时上下文，成功收口完成轮次状态；运行中触发压缩时同步数据库投影和本轮上下文，不再依赖成功结束后批量写入。
 
 ## 四步顺序
 
 | 步骤 | 范围与交付 | 参考与本项目对接点 | 完成条件 |
 | --- | --- | --- | --- |
 | 1. 主流程消息入口 | 统一稳定 SYSTEM；Ledger 历史、当前用户输入、assistant/tool 过程作为独立消息进入主 ReAct；清除首步/后续步动态 SYSTEM 模板 | master `BaseAgent` 的稳定 SYSTEM 与消息续接；本项目 `ReactAgentWorkflowExecuteStrategy`、`ReActAgent`、`ReactorConfig`、`DomainMessageConverter` | 同一 Run 各次模型调用的 SYSTEM 一致；后续调用保留真实 tool call 与 TOOL observation；历史不进入 SYSTEM、不重复注入任务；现有 Ledger/SSE 合同不变 |
-| 2. 新工作记忆与压缩 | 新建独立 session/turn/message 存储；启动时加载可用记忆，空时从 Ledger 过渡；成功轮次写入增量；达到阈值时运行中压缩并同步库和上下文 | master `SessionWorkingMemoryServiceImpl`、`SessionContextCompactionServiceImpl`、`ReactTurnCloseSupport`；本项目阶段 1 消息入口与 `MemoryFacade` | 跨 Run 续接、重启重载、压缩后继续执行均能验证；压缩旧消息保留供查询；不把失败轮次伪装为成功记忆 |
+| 2. 新工作记忆与压缩 | 独立 session/turn/message 存储；启动时加载可用记忆，空时从 Ledger 过渡；消息逐条先持久化再追加；达到阈值时运行中压缩并同步库和上下文 | master `SessionWorkingMemoryServiceImpl`、`SessionContextCompactionServiceImpl`、`ReactTurnCloseSupport`；持久化时机按本项目需求适配 | 跨 Run 续接、重启重载、压缩后继续执行均能验证；压缩旧消息保留供查询；不把失败轮次伪装为成功记忆 |
 | 3. 较老记忆查询 | 优先采用 master 的 `session_search` 思路，直接查询工作记忆中的旧消息，支持发现、定位和读取；单用户版简化 owner/userId | master `WorkingMemorySessionSearchService`、`SessionSearchTool`；本项目 `DefaultToolCollectionFactory` 与 tool observation | 压缩前的旧消息可被工具找到并按位置读回；模型能看到可用于下一步的结果；无需先建设向量索引 |
 | 4. 记忆 Skill 沉淀 | 成功任务达到触发条件后后台复盘，把可复用流程写为 `SKILL.md`，刷新 Skill Registry | master 的成功轮次复盘/fork；本项目 `skill_tool` 系列与 `DefaultSkillRegistry.refresh()` | 生成/更新的 Skill 可被后续运行发现和使用；去掉 master 对偏好存储及 owner 的硬依赖；失败复盘不影响主 Run |
 
@@ -36,15 +47,15 @@
 本项目当前为 `ReActAgent -> SummaryAgent -> ReactWorkflowFinishNode`。ReAct 已生成一份结果，
 SummaryAgent 又读取本轮消息、轨迹和工具观察生成一份高度相似的终答；它同时负责解析交付 Artifact
 选择，结果进入 `fileList/artifactRefs` 等既有交付合同。ReAct、SummaryAgent 和 FinishNode 均有结果输出
-动作。后续接入工作记忆前，需要商讨并明确哪条 assistant 终答是本轮唯一权威结果，避免跨 Run 记忆
-保存两份重复或不一致的答案。
+动作。当前工作记忆和复盘快照只保留 SummaryAgent 前的 ReAct 消息，已避免把后置摘要重复存入工作记忆。
+主流程的重复生成与多处结果输出仍需后续单独讨论收口。
 
 候选方向是借鉴 master 让 ReAct 直接生成唯一终答，再以非生成式的收口逻辑完成终答校验、Artifact
 选择、一次最终结果输出、Ledger 结束和工作记忆写入。此处不能只删除 `summaryAgent.run()`：必须迁移
 SummaryAgent 当前承担的 Artifact 交付职责，并核对 Live SSE、History Replay、前端文件卡片与软删除降级
 所依赖的现有合同。master 的 `$$$` 文件点名与前端映射协议和本项目的 Artifact Registry/交付协议不同，
-借鉴其职责划分时应保留本项目已有的后端权威投影。是否在第二步前单列主流程收口、终答与文件选择
-具体如何迁移、失败/步数耗尽时如何收口，均待下一轮设计讨论和真实验收，不视为已批准的实现方案。
+借鉴其职责划分时应保留本项目已有的后端权威投影。终答与文件选择具体如何迁移、失败/步数耗尽时如何收口，
+均待后续独立设计讨论和真实验收，不视为已批准的实现方案，也不是本轮 Skill 复盘的前置改造。
 
 新版 master 的子 Agent 通过主 Agent 可见的 `Agent` 工具派发，内部运行隔离的 `ReactImplAgent`；
 它可以独立于 Plan-Execute 使用，也不是本轮四步记忆升级的前提。若未来引入，需要单独设计子上下文
@@ -60,7 +71,7 @@ TOOL 及 toolCallId 关联。第一步复用这些能力，不建立新数据库
 
 第一步的 OpenSpec 变更为 `prepare-react-working-memory-messages`。
 
-## 阶段交接状态
+## 第一步历史交接状态（后续进展见文首）
 
 ### 已验证的完成事实
 
@@ -72,12 +83,12 @@ TOOL 及 toolCallId 关联。第一步复用这些能力，不建立新数据库
 ### 本阶段尚未完成及完成条件
 
 - 第一步仍待用户代码审核；真实外部模型和完整前端工作台运行尚未在本次验证。需要这类验收时，应检查多步工具调用的实际模型表现、最终摘要与 History Replay 是否维持原有行为。模型不再直接看见数值形式的 `current_step/max_step`，这一差异也应在真实多步任务中观察。
-- 第二至四步均未开发，完成条件见上表，后续各自建立变更和验收记录。
+- 当时第二至四步均未开发；这一历史状态已由文首后续阶段交接更新，不能继续作为当前待办。
 
 ### 发现但不属于本阶段的问题
 
 - 稳定偏好/事实记忆需要清晰的用户身份和作用域，当前本地单用户阶段暂缓。
-- 工作记忆压缩阈值、旧消息查询参数和 Skill 复盘触发策略留待对应阶段核对 master 后确定。
+- 当时待定的压缩、查询和复盘参数现已在各自阶段核对 master 并确定，具体以对应交接和配置为准。
 - ReAct 后置 SummaryAgent 的终答重复、Artifact 选择和多处结果输出需要在后续主流程收口时一起设计；详见上文“后续 ReAct 主流程收口”。当前第一步没有删除 SummaryAgent，也没有调整交付合同。
 
 ### 已修复且不应重复挂账的中间故障

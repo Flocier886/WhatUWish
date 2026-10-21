@@ -2,6 +2,7 @@ package com.flocier.domain.ledger.service;
 
 import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
+import com.flocier.domain.agent.runtime.agent.AgentRunMode;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.event.RuntimeEventDraft;
@@ -62,6 +63,7 @@ public class LedgerFactService {
 
     /** 兼容旧入口：记录执行开始。 */
     public void recordRunStarted(AgentContext context, String agentId, String triggerSource) {
+        if (AgentRunMode.isReview(context)) return;
         RunLedgerEntity entity = ledgerRecordingService.recordRunStarted(context, agentId, triggerSource);
         if (entity != null) {
             publishSafely(runtimeEventMapper.runStarted(entity, context));
@@ -70,6 +72,7 @@ public class LedgerFactService {
 
     /** 兼容旧入口：记录执行结束。 */
     public void recordRunFinished(AgentContext context, String status, String summary, String errorCode, String errorMessage) {
+        if (AgentRunMode.isReview(context)) return;
         RunLedgerEntity entity = ledgerRecordingService.recordRunFinished(context, status, summary, errorCode, errorMessage);
         if (entity != null) {
             publishSafely(runtimeEventMapper.runFinished(entity));
@@ -78,6 +81,7 @@ public class LedgerFactService {
 
     /** 兼容旧入口：记录 Tool 调用。 */
     public ToolInvocationLedgerEntity recordToolCall(AgentContext context, ToolInvokeRequest request, ToolExecutionResult result) {
+        if (AgentRunMode.isReview(context)) return null;
         ToolInvocationLedgerEntity entity = ledgerRecordingService.recordToolCall(context, request, result);
         if (entity != null) {
             publishSafely(runtimeEventMapper.toolResult(entity, result));
@@ -90,6 +94,7 @@ public class LedgerFactService {
                                                            ToolInvokeRequest request,
                                                            String toolName,
                                                            String toolType) {
+        if (AgentRunMode.isReview(context)) return null;
         ToolInvocationLedgerEntity entity = ledgerRecordingService.startToolInvocation(context, request, toolName, toolType);
         if (entity != null) {
             publishSafely(runtimeEventMapper.toolStarted(entity));
@@ -109,6 +114,7 @@ public class LedgerFactService {
 
     /** 兼容旧入口：记录 LLM 调用。 */
     public LlmInvocationLedgerEntity recordLlmCall(LlmRequest request, LlmResponse response) {
+        if (AgentRunMode.isReview(request.getAttributes())) return null;
         LlmInvocationLedgerEntity entity = ledgerRecordingService.recordLlmCall(request, response);
         if (entity != null) {
             publishSafely(runtimeEventMapper.llmResponse(entity, response));
@@ -118,6 +124,7 @@ public class LedgerFactService {
 
     /** 兼容旧入口：记录 ToolAsk 调用。 */
     public LlmInvocationLedgerEntity recordToolAsk(ToolAskRequest request, ToolAskResponse response) {
+        if (AgentRunMode.isReview(request.getAttributes())) return null;
         LlmInvocationLedgerEntity entity = ledgerRecordingService.recordToolAsk(request, response);
         if (entity != null) {
             publishSafely(runtimeEventMapper.llmResponse(entity, response == null ? null : response.getThought()));

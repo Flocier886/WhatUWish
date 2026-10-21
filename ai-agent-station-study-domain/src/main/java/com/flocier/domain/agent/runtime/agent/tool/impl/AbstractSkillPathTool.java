@@ -59,11 +59,22 @@ abstract class AbstractSkillPathTool implements BaseTool {
         return skillRegistry.getRequiredSkill(skillName);
     }
 
+    /** 仅复盘允许定位尚未注册的新包，主任务仍沿用 Registry 合同。 */
+    protected SkillDefinition requireSkill(Map<String, Object> args, AgentContext context) {
+        if (com.flocier.domain.agent.runtime.agent.AgentRunMode.isReview(context)) {
+            context.getSkillReviewState().checkActive();
+            return com.flocier.domain.agent.runtime.memory.review.SkillReviewFiles.resolvePackage(
+                    stringValue(args.get("skill_name")), skillRegistry, options, pathGuard);
+        }
+        return requireSkill(args);
+    }
+
     /**
      * 把模型传入的相对路径锁定到当前 skill 包根目录下。
      */
     protected Path resolveSkillPath(SkillDefinition skill, String rawPath) {
         String relative = StringUtils.hasText(rawPath) ? rawPath : ".";
+        if (Path.of(relative).isAbsolute() || relative.contains(":")) throw new IllegalArgumentException("path 必须为包内相对路径");
         return pathGuard.assertPathUnderRoot(skill.getBasePath().resolve(relative), skill.getBasePath());
     }
 

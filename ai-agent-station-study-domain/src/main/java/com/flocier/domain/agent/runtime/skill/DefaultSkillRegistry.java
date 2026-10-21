@@ -60,7 +60,7 @@ public class DefaultSkillRegistry implements SkillRegistry {
             if (!StringUtils.hasText(directory)) {
                 continue;
             }
-            Path root = resolveSkillRoot(directory);
+            Path root = SkillPathGuard.resolveConfiguredRoot(directory);
             roots.add(root);
             if (!Files.isDirectory(root)) {
                 log.info("skill root not found, skip scan. root={}", root);
@@ -201,27 +201,4 @@ public class DefaultSkillRegistry implements SkillRegistry {
         return value == null ? "" : value;
     }
 
-    /**
-     * 统一解析 skill 根目录。
-     * 在 IDEA/JUnit 从 `ai-agent-station-study-app` 模块目录启动时，
-     * 相对路径 `runtime/skills` 会先落到模块目录下，这里增加一次父目录回退，
-     * 以便正确定位到项目根目录下的 `runtime/skills`。
-     */
-    private Path resolveSkillRoot(String directory) {
-        Path candidate = Paths.get(directory).toAbsolutePath().normalize();
-        if (Files.isDirectory(candidate)) {
-            return candidate;
-        }
-        if (Paths.get(directory).isAbsolute()) {
-            return candidate;
-        }
-        Path current = Paths.get("").toAbsolutePath().normalize();
-        if (current.getParent() != null) {
-            Path parentCandidate = current.getParent().resolve(directory).toAbsolutePath().normalize();
-            if (Files.isDirectory(parentCandidate)) {
-                return parentCandidate;
-            }
-        }
-        return candidate;
-    }
 }
