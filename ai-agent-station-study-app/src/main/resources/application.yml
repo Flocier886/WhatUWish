@@ -4,6 +4,14 @@ spring:
   profiles:
     active: dev
 
+# 沿用 master 的默认复盘预算；部署独立审计表后才可建立执行记录。
+memory:
+  skill-review:
+    enabled: ${MEMORY_SKILL_REVIEW_ENABLED:true}
+    nudge-interval: 5
+    max-steps: 6
+    timeout-seconds: 90
+
 # Java 与 Python Tool Runtime 共享的 Artifact 根目录；生产可用 AI_AGENT_ARTIFACT_STORAGE_DIR 覆盖。
 # 此配置只由 LocalArtifactContentStore 使用，绝不下发给前端。
 artifact:

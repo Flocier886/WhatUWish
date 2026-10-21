@@ -33,6 +33,8 @@ public class ReactAgentWorkflowExecuteStrategy {
     private MemoryFacade memoryFacade;
     @Resource
     private SessionWorkingMemoryRepository workingMemoryRepository;
+    @Resource
+    private com.flocier.domain.agent.runtime.memory.review.BackgroundSkillReviewService skillReviewService;
     @Value("${memory.working.enabled:true}")
     private boolean workingMemoryEnabled;
 
@@ -82,6 +84,12 @@ public class ReactAgentWorkflowExecuteStrategy {
             if (agentContext.getResultWriter() != null) {
                 agentContext.getResultWriter().write(summaryResult(agentContext, result, commandEntity.getSessionId()));
                 agentContext.getResultWriter().write(AutoAgentExecuteResultEntity.createCompleteResult(commandEntity.getSessionId()));
+            }
+            // 交付完成才尝试后台复盘；调度失败不得进入主流程 FAILED 分支。
+            try {
+                if (skillReviewService != null) skillReviewService.maybeScheduleAfterSuccess(agentContext);
+            } catch (Exception reviewError) {
+                log.warn("Skill 复盘调度失败，主结果已成功交付", reviewError);
             }
         } catch (Exception e) {
             ledgerFactService.recordRunFinished(agentContext, "FAILED", null, "react_workflow_execute_failed", e.getMessage());

@@ -2,6 +2,7 @@ package com.flocier.domain.agent.runtime.agent.tool;
 
 import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
+import com.flocier.domain.agent.runtime.agent.AgentRunMode;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeLedgerRecorder;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeCollector;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeFormatter;
@@ -58,6 +59,9 @@ public class DefaultToolRunner implements ToolRunner {
                 request.getStep(),
                 request.getArguments());
 
+        try { AgentRunMode.checkTool(context, request.getToolName()); }
+        catch (RuntimeException e) { return PreparedToolExecution.failed(request, startedAt,
+                buildInfrastructureFailureResult(request, startedAt, "review_tool_denied", e.getMessage(), e.getMessage())); }
         BaseTool tool;
         try {
             tool = toolCollection.getRequired(request.getToolName());
@@ -89,6 +93,10 @@ public class DefaultToolRunner implements ToolRunner {
                                                  AgentContext context,
                                                  String sourceType,
                                                  Instant startedAt) {
+        // 分流器直接进入此方法时也先校验权限，避免将拒绝误报为账本故障。
+        try { AgentRunMode.checkTool(context, tool.name()); }
+        catch (RuntimeException e) { return PreparedToolExecution.failed(request, startedAt,
+                buildInfrastructureFailureResult(request, startedAt, "review_tool_denied", e.getMessage(), e.getMessage())); }
         ToolInvocationLedgerEntity invocation;
         try {
             invocation = startInvocation(context, request, tool.name(), sourceType);
@@ -132,6 +140,7 @@ public class DefaultToolRunner implements ToolRunner {
         ToolInvocationLedgerEntity invocation = prepared.getInvocation();
         Instant startedAt = prepared.getStartedAt();
         try {
+            AgentRunMode.checkTool(context, tool.name());
             Object payload = tool.execute(request, context);
             Instant finishedAt = Instant.now();
             ToolPayloadView payloadView = normalizePayload(tool.name(), payload);
@@ -157,7 +166,7 @@ public class DefaultToolRunner implements ToolRunner {
                     .attributes(new LinkedHashMap<>())
                     .build();
             enrichSkillAttributes(payload, result);
-            registerArtifactsAndEnrichObservation(context, request, result);
+            if (!AgentRunMode.isReview(context)) registerArtifactsAndEnrichObservation(context, request, result);
             log.info("tool run finished, toolName={}, toolCallId={}, requestId={}, runId={}, success={}, status={}, durationMs={}, observation={}",
                     result.getToolName(),
                     result.getToolCallId(),
@@ -168,7 +177,7 @@ public class DefaultToolRunner implements ToolRunner {
                     result.getDurationMs(),
                     preview(result.getPreferredObservationText()));
             ToolInvocationLedgerEntity finishedInvocation = finishInvocation(context, request, invocation, result);
-            recordArtifacts(context, request, result, finishedInvocation);
+            if (!AgentRunMode.isReview(context)) recordArtifacts(context, request, result, finishedInvocation);
             return result;
         } catch (Exception e) {
             ToolExecutionResult result = buildInfrastructureFailureResult(

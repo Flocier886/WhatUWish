@@ -22,6 +22,11 @@ import java.util.concurrent.CopyOnWriteArrayList;
 @NoArgsConstructor
 @AllArgsConstructor
 public class AgentContext {
+    /** 单次运行模式由服务端设置；普通调用保持原有主链行为。 */
+    @Builder.Default
+    private AgentRunMode runMode = AgentRunMode.MAIN;
+    /** 仅后台复盘持有的读取版本、文件变更与取消状态。 */
+    private com.flocier.domain.agent.runtime.memory.review.SkillReviewState skillReviewState;
     /** 当前 ReAct 决策已落账的父 LLM invocation 标识。 */
     public static final String CURRENT_LLM_INVOCATION_ID_ATTRIBUTE = "currentLlmInvocationId";
 

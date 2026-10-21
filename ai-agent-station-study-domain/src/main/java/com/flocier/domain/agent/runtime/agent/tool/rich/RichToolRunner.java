@@ -1,6 +1,7 @@
 package com.flocier.domain.agent.runtime.agent.tool.rich;
 
 import com.flocier.domain.agent.runtime.agent.AgentContext;
+import com.flocier.domain.agent.runtime.agent.AgentRunMode;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
 import com.flocier.domain.agent.runtime.agent.tool.DefaultToolRunner;
 import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
@@ -32,6 +33,7 @@ public class RichToolRunner implements ToolRunner {
 
     @Override
     public PreparedToolExecution prepare(ToolCollection toolCollection, ToolInvokeRequest request, AgentContext context) {
+        if (AgentRunMode.isReview(context)) return defaultToolRunner.prepare(toolCollection, request, context);
         BaseTool tool = toolCollection.getOptional(request.getToolName()).orElse(null);
         if (tool instanceof RichTool richTool) {
             return defaultToolRunner.prepareResolved(tool, request, context, richTool.richToolType(), Instant.now());
@@ -41,6 +43,7 @@ public class RichToolRunner implements ToolRunner {
 
     @Override
     public ToolExecutionResult execute(PreparedToolExecution prepared, AgentContext context) {
+        if (AgentRunMode.isReview(context)) return defaultToolRunner.execute(prepared, context);
         if (prepared != null && prepared.isReady() && prepared.getTool() instanceof RichTool richTool) {
             return richTool.executeRich(prepared.getRequest(), context, prepared.getInvocation(), prepared.getStartedAt());
         }

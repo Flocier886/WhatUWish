@@ -20,6 +20,28 @@ import java.util.List;
 
 public class ReactWorkingMemoryStrategyTest {
     @Test
+    public void reviewDispatchFailureCannotChangeDeliveredMainSuccess() throws Exception {
+        InMemorySessionWorkingMemoryRepository repository = new InMemorySessionWorkingMemoryRepository();
+        ReactAgentWorkflowExecuteStrategy strategy = strategy(repository, Mockito.mock(MemoryFacade.class), false);
+        com.flocier.domain.agent.runtime.memory.review.BackgroundSkillReviewService reviews = Mockito.mock(
+                com.flocier.domain.agent.runtime.memory.review.BackgroundSkillReviewService.class);
+        Mockito.doThrow(new IllegalStateException("调度异常")).when(reviews).maybeScheduleAfterSuccess(Mockito.any());
+        ReflectionTestUtils.setField(strategy, "skillReviewService", reviews);
+        LedgerFactService ledger = (LedgerFactService) ReflectionTestUtils.getField(strategy, "ledgerFactService");
+        AgentContext context = AgentContext.builder().build();
+        com.flocier.domain.agent.runtime.printer.Printer printer = Mockito.mock(com.flocier.domain.agent.runtime.printer.Printer.class);
+        context.setPrinter(printer);
+        strategy.execute(command(), context);
+        org.mockito.InOrder order = Mockito.inOrder(ledger, printer, reviews);
+        order.verify(ledger).recordRunFinished(Mockito.eq(context), Mockito.eq("COMPLETED"), Mockito.anyString(), Mockito.isNull(), Mockito.isNull());
+        order.verify(printer).send("result", "summary result");
+        order.verify(printer).send("complete", "llm_completed");
+        order.verify(reviews).maybeScheduleAfterSuccess(context);
+        Mockito.verify(ledger, Mockito.never()).recordRunFinished(Mockito.any(), Mockito.eq("FAILED"), Mockito.any(), Mockito.any(), Mockito.any());
+        Assert.assertFalse(repository.loadReadyMessages("session", "later").isEmpty());
+    }
+
+    @Test
     public void readyProjectionWinsOverLedgerAndOnlyNewReactMessagesAreSaved() throws Exception {
         InMemorySessionWorkingMemoryRepository repository = new InMemorySessionWorkingMemoryRepository();
         repository.persistTurn("session", "old", "old-run", List.of(message(LlmMessageRole.USER, "old task"),

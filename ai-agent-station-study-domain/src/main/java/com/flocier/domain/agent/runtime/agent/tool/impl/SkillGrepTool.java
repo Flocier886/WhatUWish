@@ -32,7 +32,7 @@ public class SkillGrepTool extends AbstractSkillPathTool {
     public Object execute(Object input, AgentContext context) {
         try {
             Map<String, Object> args = arguments(input);
-            SkillDefinition skill = requireSkill(args);
+            SkillDefinition skill = requireSkill(args, context);
             Path path = resolveSkillPath(skill, stringValue(args.get("path")));
             String rawPattern = stringValue(args.get("pattern"));
             if (rawPattern == null || rawPattern.isBlank()) {
@@ -48,7 +48,10 @@ public class SkillGrepTool extends AbstractSkillPathTool {
                 files = List.of(path);
             } else if (Files.isDirectory(path)) {
                 try (var stream = Files.walk(path)) {
-                    files = stream.filter(Files::isRegularFile).toList();
+                    files = stream.filter(Files::isRegularFile).filter(item -> {
+                            try { pathGuard.assertPathUnderRoot(item, skill.getBasePath()); return true; }
+                            catch (IllegalArgumentException denied) { return false; }
+                        }).toList();
                 }
             } else {
                 return failed("skill_grep_path_not_found", "Skill path not found: " + relative(skill, path));

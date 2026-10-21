@@ -6,6 +6,7 @@ import com.flocier.domain.agent.reactor.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.RuntimeDependencies;
 import com.flocier.domain.agent.runtime.agent.AbstractThinkActAgent;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
+import com.flocier.domain.agent.runtime.agent.AgentRunMode;
 import com.flocier.domain.agent.runtime.agent.react.plan.ReactThinkResult;
 import com.flocier.domain.agent.runtime.agent.react.prompt.ReactPromptTemplateRenderer;
 import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
@@ -45,7 +46,7 @@ public class ReActAgent extends AbstractThinkActAgent {
     public static final String REACT_TRACE_KEY = "react.trace";
     public static final String REACT_RESULT_KEY = "react.result";
     public static final String REACT_LAST_PROMPT_KEY = "react.lastPrompt";
-    private static final String REACT_SYSTEM_PROMPT_KEY = "react.systemPrompt";
+    public static final String REACT_SYSTEM_PROMPT_KEY = "react.systemPrompt";
 
     @Resource
     private LLM llm;
@@ -87,8 +88,8 @@ public class ReActAgent extends AbstractThinkActAgent {
         if (context.getToolCollection() == null) {
             context.setToolCollection(toolCollectionFactory.create(context));
         }
-        context.setAttribute(REACT_SYSTEM_PROMPT_KEY, buildSystemPrompt(context));
-        String userTask = buildUserTaskMessage(context);
+        if (!AgentRunMode.isReview(context)) context.setAttribute(REACT_SYSTEM_PROMPT_KEY, buildSystemPrompt(context));
+        String userTask = AgentRunMode.isReview(context) ? null : buildUserTaskMessage(context);
         if (StringUtils.hasText(userTask)) {
             appendPersisted(context, LlmMessage.builder().role(LlmMessageRole.USER).content(userTask).build());
         }
@@ -98,9 +99,10 @@ public class ReActAgent extends AbstractThinkActAgent {
 
     @Override
     protected ReactThinkResult think(AgentContext context) {
+        if (AgentRunMode.isReview(context)) context.getSkillReviewState().checkActive();
         String prompt = context.getAttribute(REACT_SYSTEM_PROMPT_KEY);
         // 每次模型决策前同步压缩；只有数据库投影替换成功才调整本轮消息和增量基准。
-        try {
+        if (!AgentRunMode.isReview(context)) try {
             List<LlmMessage> compacted = contextCompactionService.applyIfNeeded(
                     context.getSessionId(), context.getRequestId(), prompt,
                     requiredToolCollection(context).describeTools()
@@ -131,13 +133,14 @@ public class ReActAgent extends AbstractThinkActAgent {
                 .model(resolveReactorConfig().getReactModelName())
                 .maxStep(context.getMaxStep())
                 .currentStep(context.getCurrentStep())
-                .toolDescriptionText(requiredToolCollection(context).describeTools())
-                .toolDefinitions(requiredToolCollection(context).exportToolDefinitions())
+                .toolDescriptionText(toolDescriptions(context))
+                .toolDefinitions(toolDefinitions(context))
                 .temperature(resolveReactorConfig().getReactTemperature())
                 .messages(buildToolAskMessages(context, prompt))
                 .attributes(buildLedgerAttributes(context, "react_tool_ask"))
                 .build());
 
+        if (AgentRunMode.isReview(context)) context.getSkillReviewState().checkActive();
         Object ledgerInvocationId = response == null || response.getMetadata() == null
                 ? null
                 : response.getMetadata().get("ledgerLlmInvocationId");
@@ -198,7 +201,8 @@ public class ReActAgent extends AbstractThinkActAgent {
 
         List<CompletableFuture<ToolExecutionResult>> executionFutures = preparedExecutions.stream()
                 .map(prepared -> prepared.isReady()
-                        ? CompletableFuture.supplyAsync(() -> executePrepared(prepared, context), toolExecutor())
+                        ? CompletableFuture.supplyAsync(() -> executePrepared(prepared, context),
+                                AgentRunMode.isReview(context) ? Runnable::run : toolExecutor())
                         : CompletableFuture.completedFuture(prepared.getPreparationFailure()))
                 .toList();
         CompletableFuture.allOf(executionFutures.toArray(new CompletableFuture[0])).join();
@@ -212,6 +216,7 @@ public class ReActAgent extends AbstractThinkActAgent {
                     .content(buildToolResponseContent(executionResult))
                     .build());
             context.appendToolExecutionResult(executionResult);
+            if (AgentRunMode.isReview(context)) context.getSkillReviewState().toolResult(executionResult.getToolName(), executionResult.isSuccess());
 
             if (!observation.isEmpty()) {
                 observation.append("\n");
@@ -406,7 +411,7 @@ public class ReActAgent extends AbstractThinkActAgent {
 
     /** 并发工具只在主线程的有序汇总处追加，数据库序号与模型输入顺序一致。 */
     private void appendPersisted(AgentContext context, LlmMessage message) {
-        if (workingMemoryEnabled) {
+        if (workingMemoryEnabled && !AgentRunMode.isReview(context)) {
             String segmentId = context.getAttribute("workingMemory.segmentId");
             if (!StringUtils.hasText(segmentId)) {
                 Integer compactIndex = context.getAttribute("workingMemory.compactionIndex");
@@ -441,6 +446,7 @@ public class ReActAgent extends AbstractThinkActAgent {
     private Map<String, Object> buildLedgerAttributes(AgentContext context, String scene) {
         Map<String, Object> attributes = new HashMap<>();
         attributes.put("mode", "toolAsk");
+        attributes.put(AgentRunMode.ATTRIBUTE, context.getRunMode().name());
         attributes.put("scene", scene);
         putIfPresent(attributes, "agentId", context.getAttribute("agentId"));
         putIfPresent(attributes, "runId", context.getAttribute("runId"));
@@ -449,6 +455,17 @@ public class ReActAgent extends AbstractThinkActAgent {
         attributes.put("traceId", StringUtils.hasText(context.getTraceId()) ? context.getTraceId() : context.getRequestId());
         attributes.put("step", context.getCurrentStep());
         return attributes;
+    }
+
+    /** 保留父请求定义前缀，执行权限由运行模式及独立集合控制。 */
+    private String toolDescriptions(AgentContext context) {
+        String frozen = context.getAttribute("review.toolDescriptions");
+        return AgentRunMode.isReview(context) && frozen != null ? frozen : requiredToolCollection(context).describeTools();
+    }
+
+    private Map<String, Object> toolDefinitions(AgentContext context) {
+        Map<String, Object> frozen = context.getAttribute("review.toolDefinitions");
+        return AgentRunMode.isReview(context) && frozen != null ? frozen : requiredToolCollection(context).exportToolDefinitions();
     }
 
     private String shorten(String text) {

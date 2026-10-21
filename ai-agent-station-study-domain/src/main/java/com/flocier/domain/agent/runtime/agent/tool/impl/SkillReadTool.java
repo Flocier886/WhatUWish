@@ -30,14 +30,16 @@ public class SkillReadTool extends AbstractSkillPathTool {
     public Object execute(Object input, AgentContext context) {
         try {
             Map<String, Object> args = arguments(input);
-            SkillDefinition skill = requireSkill(args);
+            SkillDefinition skill = requireSkill(args, context);
             Path path = resolveSkillPath(skill, stringValue(args.get("path")));
             if (!Files.isRegularFile(path)) {
                 return failed("skill_file_not_found", "Skill file not found: " + relative(skill, path));
             }
             int startLine = Math.max(1, intValue(args.get("start_line"), 1));
             int lineCount = Math.max(1, intValue(args.get("line_count"), 120));
-            List<String> lines = Files.readAllLines(path, StandardCharsets.UTF_8);
+            List<String> lines = com.flocier.domain.agent.runtime.agent.AgentRunMode.isReview(context)
+                    ? com.flocier.domain.agent.runtime.memory.review.SkillReviewFiles.read(context, path).lines().toList()
+                    : Files.readAllLines(path, StandardCharsets.UTF_8);
             int from = Math.min(startLine - 1, lines.size());
             int to = Math.min(from + lineCount, lines.size());
             StringBuilder content = new StringBuilder();

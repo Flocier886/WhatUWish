@@ -30,7 +30,7 @@ public class SkillListDirectoryTool extends AbstractSkillPathTool {
     public Object execute(Object input, AgentContext context) {
         try {
             Map<String, Object> args = arguments(input);
-            SkillDefinition skill = requireSkill(args);
+            SkillDefinition skill = requireSkill(args, context);
             Path path = resolveSkillPath(skill, stringValue(args.get("path")));
             if (!Files.isDirectory(path)) {
                 return failed("skill_directory_not_found", "Skill directory not found: " + relative(skill, path));
