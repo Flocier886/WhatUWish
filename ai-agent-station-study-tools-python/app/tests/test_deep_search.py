@@ -183,3 +183,67 @@ def test_legacy_runtime_config_remains_supported():
         "research-runtime": {"model": "legacy", "api-base": "https://legacy.example/v1", "api-key": "legacy"},
     })
     assert value.model == "legacy"
+
+
+def test_master_chapters_process_materials_before_final_writer(monkeypatch):
+    class ChapterWriter:
+        def __init__(self):
+            self.final_prompts: list[str] = []
+            self.chapter_threads: list[str] = []
+
+        def write(self, prompt, _materials):
+            if prompt.startswith("你是专业的研究报告结构规划"):
+                return '[{"title":"背景","content":"研究背景","search_queries":["背景查询"]},{"title":"案例","content":"研究案例","search_queries":["案例查询"]}]'
+            if prompt.startswith("你是wwz自研的Deep Search模块的章节撰写助手"):
+                self.chapter_threads.append(__import__("threading").current_thread().name)
+                return "## 局部结论\n\n本章结论来自 [src]。"
+            self.final_prompts.append(prompt)
+            return "# 最终报告\n\n已合并章节结论。"
+
+    class ChapterProvider:
+        def search(self, query, _limit):
+            return [SearchHit(query, f"https://official.example/{query}", "official.example", "snippet", "stub", 1)]
+
+    class ChapterFetcher:
+        def fetch(self, url, _timeout, _max_bytes):
+            return FetchedResponse(url, 200, "text/plain", f"RAW BODY {url}".encode(), 0)
+
+    writer = ChapterWriter()
+    stub_artifact(monkeypatch)
+    result = DeepSearchService(ChapterProvider(), ChapterFetcher(), writer, settings()).run_rich(
+        DeepSearchStartRequest(topic="章节研究", researchDepth=ResearchDepth.STANDARD),
+        publisher=DeepSearchEventPublisher(DeepSearchExecutionContext.create("chapter-input")),
+    )
+
+    assert result.status is DeepSearchStatus.COMPLETED
+    assert len(writer.chapter_threads) == 2
+    assert writer.final_prompts
+    assert "局部结论" in writer.final_prompts[-1]
+    assert "RAW BODY" not in writer.final_prompts[-1]
+    assert all(item.get("chapterId") for item in result.sources)
+
+
+def test_failed_chapter_does_not_clear_successful_chapter(monkeypatch):
+    class ChapterWriter:
+        def write(self, prompt, _materials):
+            if prompt.startswith("你是专业的研究报告结构规划"):
+                return '[{"title":"成功章","content":"成功研究","search_queries":["good"]},{"title":"失败章","content":"失败研究","search_queries":["bad"]}]'
+            if prompt.startswith("你是wwz自研的Deep Search模块的章节撰写助手"):
+                return "成功章节摘要"
+            return "最终报告"
+
+    class ChapterProvider:
+        def search(self, query, _limit):
+            if query == "bad":
+                raise ToolExecutionError("provider_failed", "provider failed")
+            return [SearchHit("成功来源", "https://official.example/good", "official.example", "snippet", "stub", 1)]
+
+    stub_artifact(monkeypatch)
+    result = DeepSearchService(ChapterProvider(), Fetcher(), ChapterWriter(), settings()).run_rich(
+        DeepSearchStartRequest(topic="章节失败隔离"),
+        publisher=DeepSearchEventPublisher(DeepSearchExecutionContext.create("chapter-failure")),
+    )
+
+    assert result.status is DeepSearchStatus.COMPLETED
+    assert result.sources
+    assert any("研究章节" in item for item in result.limitations)
