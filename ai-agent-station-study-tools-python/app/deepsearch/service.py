@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from typing import Protocol
@@ -14,7 +15,7 @@ from app.deepsearch.llm_client import DeepSearchWriter, OpenAiCompatibleDeepSear
 from app.deepsearch.models import (
     DEEP_SEARCH_ARTIFACT_VERSION, CandidateSource, DeepSearchArtifactDescriptor, DeepSearchBudget,
     DeepSearchCallerAction, DeepSearchDeliveryDisposition, DeepSearchDeliveryMode, DeepSearchPhase,
-    DeepSearchReport, DeepSearchResearchOutcome, DeepSearchResult, DeepSearchRunResult, DeepSearchRunState,
+    DeepSearchChapter, DeepSearchReport, DeepSearchResearchOutcome, DeepSearchResult, DeepSearchRunResult, DeepSearchRunState,
     DeepSearchStartRequest, DeepSearchStatus, FetchResult, ResearchDepth, SourceStatus,
 )
 from app.deepsearch.presentation import build_presentation
@@ -22,6 +23,9 @@ from app.deepsearch.prompts import (
     query_decompose_prompt,
     query_decompose_think_prompt,
     reasoning_prompt,
+    chapter_reflection_prompt,
+    chapter_structure_prompt,
+    chapter_summary_prompt,
     writer_prompt,
 )
 from app.deepsearch.settings import DeepSearchRuntimeSettings
@@ -69,48 +73,46 @@ class DeepSearchService:
                  publisher: DeepSearchEventPublisher, cancellation: DeepSearchCancellationToken) -> DeepSearchRunResult:
         budget = _budget(request.research_depth, self.settings)
         state = DeepSearchRunState(request=request, budget=budget)
-        first_query_limit = min(5, budget.max_searches)
-        pending_queries = self._decompose_queries(state, first_query_limit)
+        chapters = self._decompose_chapters(state, min(5, budget.max_searches), min(3, budget.max_results_per_search))
+        state.chapters = chapters
+        self._allocate_chapter_fetch_budgets(chapters, budget.max_fetches)
+        pending_queries = [query for chapter in chapters for query in chapter.queries]
         publisher.emit(DeepSearchPhase.RESEARCH_STARTED, DeepSearchStatus.RUNNING, "DeepSearch 已启动，正在整理公开研究来源。", {
             "researchDepth": request.research_depth.value, "queryCount": len(pending_queries),
+            "chapterCount": len(chapters),
         })
-        for iteration in range(1, _round_limit(request.research_depth) + 1):
-            cancellation.raise_if_cancelled()
-            if not pending_queries:
-                break
-            remaining_queries = budget.max_searches - len(state.queries)
-            active_queries = _unique_queries(pending_queries, state.queries)[:remaining_queries]
-            if not active_queries:
-                break
-            state.queries.extend(active_queries)
-            publisher.emit(DeepSearchPhase.SEARCH_STARTED, DeepSearchStatus.RUNNING, "正在并发搜索公开来源。", {
-                "iteration": iteration, "queryCount": len(active_queries),
-            })
-            newly_found = self._search(active_queries, state, cancellation)
-            state.sources.extend(newly_found)
-            publisher.emit(DeepSearchPhase.SEARCH_COMPLETED, DeepSearchStatus.RUNNING, "公开来源搜索完成。", {
-                "iteration": iteration, "queryCount": len(active_queries), "sourceCount": len(newly_found),
+        cancellation.raise_if_cancelled()
+        self._run_chapters(state, cancellation)
+        state.sources = [source for chapter in chapters for source in chapter.sources]
+        state.fetched = [item for chapter in chapters for item in chapter.fetched]
+        state.queries = [query for chapter in chapters for query in chapter.queries]
+
+        publisher.emit(DeepSearchPhase.SEARCH_STARTED, DeepSearchStatus.RUNNING, "正在并发搜索各研究章节的公开来源。", {
+            "iteration": 1, "queryCount": len(state.queries), "chapterCount": len(chapters),
+        })
+        publisher.emit(DeepSearchPhase.SEARCH_COMPLETED, DeepSearchStatus.RUNNING, "各研究章节搜索完成。", {
+            "iteration": 1, "queryCount": len(state.queries), "sourceCount": len(state.sources),
+            "chapterCount": len(chapters),
+        }, build_presentation(DeepSearchPhase.SEARCH_COMPLETED, state, {
+            "iteration": 1, "queries": state.queries, "sources": state.sources,
+        }))
+        if any(chapter.reflection_performed for chapter in chapters):
+            publisher.emit(DeepSearchPhase.SEARCH_COMPLETED, DeepSearchStatus.RUNNING, "章节反思补查完成。", {
+                "iteration": 2, "queryCount": len(state.queries), "sourceCount": len(state.sources),
+                "chapterCount": len(chapters),
             }, build_presentation(DeepSearchPhase.SEARCH_COMPLETED, state, {
-                "iteration": iteration, "queries": active_queries, "sources": newly_found,
+                "iteration": 2, "queries": state.queries, "sources": state.sources,
             }))
-
-            remaining_fetches = budget.max_fetches - len(state.fetched)
-            selected = _select_sources(newly_found, remaining_fetches, request.preferred_domains)
-            if selected:
-                cancellation.raise_if_cancelled()
-                publisher.emit(DeepSearchPhase.FETCH_STARTED, DeepSearchStatus.RUNNING, "正在抓取已排序来源的公开正文。", {
-                    "iteration": iteration, "selectedCount": len(selected),
-                })
-                state.fetched.extend(self._fetch(selected, state, cancellation))
-                publisher.emit(DeepSearchPhase.FETCH_COMPLETED, DeepSearchStatus.RUNNING, "来源正文抓取完成。", {
-                    "iteration": iteration, "selectedCount": len(selected), "fetchedCount": len(state.fetched),
-                }, build_presentation(DeepSearchPhase.FETCH_COMPLETED, state, {
-                    "iteration": iteration, "selectedSources": selected,
-                }))
-
-            if iteration == _round_limit(request.research_depth) or not state.fetched:
-                break
-            pending_queries = self._next_query(state)
+        if state.fetched:
+            publisher.emit(DeepSearchPhase.FETCH_STARTED, DeepSearchStatus.RUNNING, "正在整理各研究章节抓取的公开正文。", {
+                "iteration": 1, "selectedCount": len(state.fetched), "chapterCount": len(chapters),
+            })
+            publisher.emit(DeepSearchPhase.FETCH_COMPLETED, DeepSearchStatus.RUNNING, "各研究章节正文处理完成。", {
+                "iteration": 1, "selectedCount": len(state.fetched), "fetchedCount": len(state.fetched),
+                "chapterCount": len(chapters),
+            }, build_presentation(DeepSearchPhase.FETCH_COMPLETED, state, {
+                "iteration": 1, "selectedSources": state.sources,
+            }))
 
         if not state.sources:
             raise ToolExecutionError("deep_search_no_sources", "当前公开搜索未返回可用来源，无法形成研究材料。")
@@ -136,6 +138,172 @@ class DeepSearchService:
         }))
         return DeepSearchRunResult(state=state, report=report, artifact=artifact, disposition=disposition)
 
+    def _decompose_chapters(self, state: DeepSearchRunState, max_chapters: int,
+                            max_search_queries: int) -> list[DeepSearchChapter]:
+        """优先使用 master 的章节结构；旧查询拆分仅作为兼容回退。"""
+        task = _research_task(state.request)
+        try:
+            response = self.writer.write(
+                chapter_structure_prompt(task, max_chapters, max_search_queries), ""
+            ).strip()
+            chapters = _parse_chapters(response, max_chapters, max_search_queries)
+            if chapters:
+                return chapters
+        except ToolExecutionError as exc:
+            state.limitations.append("章节规划未完成（" + _writer_failure_label(exc.error_code) + "），已使用受控回退。")
+
+        state.used_legacy_query_fallback = True
+        queries = self._decompose_queries(state, min(5, state.budget.max_searches))
+        return [DeepSearchChapter(
+            chapter_id="C1", title=state.request.topic, content=task, order=1,
+            queries=queries or [state.request.topic],
+        )]
+
+    @staticmethod
+    def _allocate_chapter_fetch_budgets(chapters: list[DeepSearchChapter], total: int) -> None:
+        if not chapters:
+            return
+        base, remainder = divmod(total, len(chapters))
+        for index, chapter in enumerate(chapters):
+            chapter.fetch_budget = base + (1 if index < remainder else 0)
+
+    def _run_chapters(self, state: DeepSearchRunState,
+                      cancellation: DeepSearchCancellationToken) -> None:
+        max_workers = min(max(1, self.settings.search_concurrency), len(state.chapters))
+        with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="deepsearch-chapter") as executor:
+            futures = [executor.submit(self._process_chapter, chapter, state, cancellation)
+                       for chapter in state.chapters]
+            for future in as_completed(futures):
+                cancellation.raise_if_cancelled()
+                future.result()
+
+    def _process_chapter(self, chapter: DeepSearchChapter, state: DeepSearchRunState,
+                         cancellation: DeepSearchCancellationToken) -> None:
+        chapter.status = "running"
+        try:
+            cancellation.raise_if_cancelled()
+            chapter.queries = _unique_queries(chapter.queries or [chapter.content], [])[:state.budget.max_searches]
+            chapter.sources = self._search_chapter(chapter, state, cancellation)
+            selected = _select_sources(chapter.sources, chapter.fetch_budget, state.request.preferred_domains)
+            chapter.fetched = self._fetch_chapter(selected, chapter, state, cancellation) if selected else []
+            if not chapter.fetched:
+                chapter.status = "failed"
+                chapter.error_code = "deep_search_chapter_no_fetchable_sources"
+                state.limitations.append("研究章节「" + chapter.title[:80] + "」没有可抓取来源，已保留其他章节结果。")
+                return
+            chapter.summary = self.writer.write(
+                chapter_summary_prompt(state.request.topic, chapter.title, chapter.content, chapter.order,
+                                       _chapter_materials(chapter, self.settings.max_context_chars), 1200), ""
+            ).strip()
+            if not chapter.summary:
+                chapter.status = "failed"
+                chapter.error_code = "deep_search_chapter_summary_empty"
+                state.limitations.append("研究章节「" + chapter.title[:80] + "」摘要为空，已保留来源材料。")
+                return
+
+            reflection_enabled = state.used_legacy_query_fallback or os.getenv("DEEPSEARCH_LIGHT_REFLECTION", "0").lower() in {"1", "true", "yes"}
+            if reflection_enabled and chapter.fetch_budget > len(chapter.fetched):
+                self._reflect_chapter(chapter, state, cancellation)
+            chapter.status = "completed"
+        except ToolExecutionError as exc:
+            if exc.error_code == "deep_search_cancelled":
+                raise
+            chapter.status = "failed"
+            chapter.error_code = exc.error_code
+            state.limitations.append("研究章节「" + chapter.title[:80] + "」未完成，已保留其他章节结果。")
+
+    def _search_chapter(self, chapter: DeepSearchChapter, state: DeepSearchRunState,
+                        cancellation: DeepSearchCancellationToken) -> list[CandidateSource]:
+        candidates: dict[str, CandidateSource] = {}
+
+        def search(query: str) -> tuple[str, list[SearchHit]]:
+            cancellation.raise_if_cancelled()
+            return query, self.search_provider.search(query, state.budget.max_results_per_search)
+
+        with ThreadPoolExecutor(max_workers=min(self.settings.search_concurrency, len(chapter.queries)),
+                                thread_name_prefix="deepsearch-chapter-search") as executor:
+            futures = [executor.submit(search, query) for query in chapter.queries]
+            for future in as_completed(futures):
+                try:
+                    _query, hits = future.result()
+                except ToolExecutionError:
+                    state.limitations.append("部分章节搜索请求未完成，已基于其余来源继续整理。")
+                    continue
+                for hit in hits:
+                    url = normalize_public_http_url(hit.url)
+                    if not url or url in candidates:
+                        continue
+                    candidates[url] = CandidateSource(
+                        sourceId=_source_id(url), title=hit.title, url=url,
+                        domain=(urlsplit(url).hostname or hit.domain).lower(),
+                        snippet=hit.snippet, provider=hit.provider, rank=hit.rank,
+                        chapterId=chapter.chapter_id,
+                    )
+        return sorted(candidates.values(), key=lambda item: (item.rank, item.url))
+
+    def _fetch_chapter(self, selected: list[CandidateSource], chapter: DeepSearchChapter,
+                       state: DeepSearchRunState,
+                       cancellation: DeepSearchCancellationToken) -> list[FetchResult]:
+        results: dict[str, FetchResult] = {}
+
+        def fetch(source: CandidateSource) -> tuple[CandidateSource, FetchResult]:
+            cancellation.raise_if_cancelled()
+            response = self.fetcher.fetch(source.url, 20.0, 2 * 1024 * 1024)
+            raw_text = response.content.decode("utf-8", errors="replace")
+            title, content, _ = WebFetchTool._extract_content(raw_text, response.content_type, response.final_url)
+            bounded = content[:100_000]
+            if not bounded.strip():
+                raise ToolExecutionError("content_empty", "来源正文为空")
+            return source, FetchResult(sourceId=source.source_id, finalUrl=response.final_url,
+                                       title=title or source.title, content=bounded,
+                                       contentType=response.content_type, truncated=len(content) > len(bounded),
+                                       contentHash=hashlib.sha256(bounded.encode("utf-8")).hexdigest(),
+                                       chapterId=chapter.chapter_id)
+
+        with ThreadPoolExecutor(max_workers=min(self.settings.fetch_concurrency, len(selected)),
+                                thread_name_prefix="deepsearch-chapter-fetch") as executor:
+            futures = {executor.submit(fetch, source): source for source in selected}
+            for future in as_completed(futures):
+                source = futures[future]
+                try:
+                    source, result = future.result()
+                    source.status = SourceStatus.FETCHED
+                    results[source.source_id] = result
+                except ToolExecutionError as exc:
+                    source.status = SourceStatus.FETCH_FAILED
+                    source.fetch_error_code = exc.error_code
+                    message = "部分章节来源无法抓取，已保留其余已获取材料。"
+                    if message not in state.limitations:
+                        state.limitations.append(message)
+        return [results[source.source_id] for source in selected if source.source_id in results]
+
+    def _reflect_chapter(self, chapter: DeepSearchChapter, state: DeepSearchRunState,
+                         cancellation: DeepSearchCancellationToken) -> None:
+        assessment = self.writer.write(
+            reasoning_prompt(f"{state.request.topic} / 章节：{chapter.title}", chapter.queries, chapter.summary), ""
+        )
+        payload = _parse_reasoning(assessment)
+        if payload.get("is_answer") in {1, "1", True}:
+            return
+        query = " ".join(str(payload.get("rewrite_query") or "").split())
+        if not query or query.casefold() in {item.casefold() for item in chapter.queries}:
+            return
+        chapter.queries.append(query)
+        chapter.reflection_performed = True
+        cancellation.raise_if_cancelled()
+        extra_sources = self._search_chapter(chapter, state, cancellation)
+        known = {item.url for item in chapter.sources}
+        chapter.sources.extend(item for item in extra_sources if item.url not in known)
+        remaining = chapter.fetch_budget - len(chapter.fetched)
+        selected = _select_sources([item for item in extra_sources if item.url not in known], remaining, state.request.preferred_domains)
+        extra_fetched = self._fetch_chapter(selected, chapter, state, cancellation)
+        chapter.fetched.extend(extra_fetched)
+        if extra_fetched:
+            chapter.summary = self.writer.write(
+                chapter_reflection_prompt(state.request.topic, chapter.title, chapter.content, chapter.order,
+                                          chapter.summary, _chapter_materials(chapter, self.settings.max_context_chars), 1200), ""
+            ).strip() or chapter.summary
+
     def _decompose_queries(self, state: DeepSearchRunState, limit: int) -> list[str]:
         try:
             task = _research_task(state.request)
@@ -148,81 +316,6 @@ class DeepSearchService:
         except ToolExecutionError as exc:
             state.limitations.append("查询拆分未完成（" + _writer_failure_label(exc.error_code) + "），已按原始研究范围继续搜索。")
         return _queries(state.request, limit)
-
-    def _next_query(self, state: DeepSearchRunState) -> list[str]:
-        if len(state.queries) >= state.budget.max_searches:
-            return []
-        try:
-            assessment = self.writer.write(
-                reasoning_prompt(_research_task(state.request), state.queries, _writer_materials(state, self.settings.max_context_chars)),
-                "",
-            )
-            payload = _parse_reasoning(assessment)
-            if payload.get("is_answer") in {1, "1", True}:
-                return []
-            query = " ".join(str(payload.get("rewrite_query") or "").split())
-            if query and query not in state.queries:
-                return [query]
-            state.limitations.append("补查判断未返回新的可用查询，已基于当前来源形成交付。")
-        except ToolExecutionError as exc:
-            state.limitations.append("补查判断未完成（" + _writer_failure_label(exc.error_code) + "），已基于当前来源形成交付。")
-        return []
-
-    def _search(self, queries: list[str], state: DeepSearchRunState,
-                cancellation: DeepSearchCancellationToken) -> list[CandidateSource]:
-        candidates: dict[str, CandidateSource] = {}
-        known_urls = {source.url for source in state.sources}
-        failures: list[str] = []
-        def search(query: str) -> tuple[str, list[SearchHit]]:
-            cancellation.raise_if_cancelled()
-            return query, self.search_provider.search(query, state.budget.max_results_per_search)
-        with ThreadPoolExecutor(max_workers=min(self.settings.search_concurrency, len(queries)), thread_name_prefix="deepsearch-search") as executor:
-            futures = [executor.submit(search, query) for query in queries]
-            for future in as_completed(futures):
-                try:
-                    _query, hits = future.result()
-                except ToolExecutionError as exc:
-                    failures.append(exc.error_code)
-                    continue
-                for hit in hits:
-                    url = normalize_public_http_url(hit.url)
-                    if not url or url in candidates or url in known_urls:
-                        continue
-                    candidates[url] = CandidateSource(
-                        sourceId=_source_id(url), title=hit.title, url=url, domain=(urlsplit(url).hostname or hit.domain).lower(),
-                        snippet=hit.snippet, provider=hit.provider, rank=hit.rank,
-                    )
-        if failures:
-            state.limitations.append("部分搜索请求未完成，已基于其余公开来源继续整理。")
-        if not candidates and failures:
-            raise ToolExecutionError("search_provider_request_failed", "网页搜索 Provider 未返回可用候选。")
-        return sorted(candidates.values(), key=lambda item: (item.rank, item.url))
-
-    def _fetch(self, selected: list[CandidateSource], state: DeepSearchRunState,
-               cancellation: DeepSearchCancellationToken) -> list[FetchResult]:
-        results: dict[str, FetchResult] = {}
-        def fetch(source: CandidateSource) -> tuple[CandidateSource, FetchResult]:
-            cancellation.raise_if_cancelled()
-            response = self.fetcher.fetch(source.url, 20.0, 2 * 1024 * 1024)
-            raw_text = response.content.decode("utf-8", errors="replace")
-            title, content, _ = WebFetchTool._extract_content(raw_text, response.content_type, response.final_url)
-            bounded = content[:100_000]
-            if not bounded.strip():
-                raise ToolExecutionError("content_empty", "来源正文为空")
-            return source, FetchResult(sourceId=source.source_id, finalUrl=response.final_url, title=title or source.title,
-                                       content=bounded, contentType=response.content_type, truncated=len(content) > len(bounded),
-                                       contentHash=hashlib.sha256(bounded.encode("utf-8")).hexdigest())
-        with ThreadPoolExecutor(max_workers=min(self.settings.fetch_concurrency, len(selected)), thread_name_prefix="deepsearch-fetch") as executor:
-            futures = [executor.submit(fetch, source) for source in selected]
-            for future in as_completed(futures):
-                try:
-                    source, result = future.result()
-                    source.status = SourceStatus.FETCHED
-                    results[source.source_id] = result
-                except ToolExecutionError as exc:
-                    # source identity is still exposed through the selected list; no upstream body is logged or returned.
-                    state.limitations.append("部分公开来源无法抓取，已保留其余已获取材料。")
-        return [results[source.source_id] for source in selected if source.source_id in results]
 
     def _write_or_materialize(self, state: DeepSearchRunState) -> tuple[DeepSearchReport, DeepSearchDeliveryDisposition]:
         materials = _writer_materials(state, self.settings.max_context_chars)
@@ -277,10 +370,6 @@ def _budget(depth: ResearchDepth, settings: DeepSearchRuntimeSettings) -> DeepSe
     return DeepSearchBudget(min(defaults[0], settings.max_searches), min(defaults[1], settings.max_results_per_search), min(defaults[2], settings.max_fetches))
 
 
-def _round_limit(depth: ResearchDepth) -> int:
-    return {ResearchDepth.QUICK: 1, ResearchDepth.STANDARD: 2, ResearchDepth.DEEP: 3}[depth]
-
-
 def _queries(request: DeepSearchStartRequest, limit: int) -> list[str]:
     base = request.topic
     raw = request.questions or [base]
@@ -313,6 +402,46 @@ def _parse_markdown_queries(value: str) -> list[str]:
         if stripped.startswith("- "):
             queries.append(stripped[2:])
     return _unique_queries(queries, [])
+
+
+def _parse_chapters(value: str, max_chapters: int, max_search_queries: int) -> list[DeepSearchChapter]:
+    """解析 master 章节 Prompt 的 JSON，并兼容其 chapters/items 外壳。"""
+    payload = value.strip()
+    if payload.startswith("```"):
+        payload = payload.split("\n", 1)[1] if "\n" in payload else ""
+        payload = payload.rsplit("```", 1)[0].strip()
+    try:
+        parsed = json.loads(payload)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return []
+    if isinstance(parsed, dict):
+        parsed = parsed.get("chapters") or parsed.get("items") or []
+    if not isinstance(parsed, list):
+        return []
+    chapters: list[DeepSearchChapter] = []
+    for item in parsed:
+        if isinstance(item, str):
+            title = content = " ".join(item.split())
+            raw_queries = [content]
+        elif isinstance(item, dict):
+            title = " ".join(str(item.get("title") or item.get("name") or "").split())
+            content = " ".join(str(item.get("content") or item.get("description") or title).split())
+            raw_queries = item.get("search_queries") or item.get("queries") or [content]
+        else:
+            continue
+        if not title:
+            continue
+        queries = _unique_queries(
+            [" ".join(str(query or "").split()) for query in (raw_queries if isinstance(raw_queries, list) else [raw_queries])],
+            [],
+        )[:max_search_queries]
+        chapters.append(DeepSearchChapter(
+            chapter_id=f"C{len(chapters) + 1}", title=title[:240], content=(content or title)[:600],
+            order=len(chapters) + 1, queries=queries or [content or title],
+        ))
+        if len(chapters) >= max_chapters:
+            break
+    return chapters
 
 
 def _parse_reasoning(value: str) -> dict[str, object]:
@@ -353,12 +482,27 @@ def _select_sources(sources: list[CandidateSource], limit: int, preferred_domain
 
 
 def _writer_materials(state: DeepSearchRunState, limit: int) -> str:
-    per_source = max(1200, (limit - 1500) // max(1, len(state.fetched)))
-    blocks = [f"研究主题：{state.request.topic}", f"用户问题：{'；'.join(state.request.questions) or '未单列问题'}", "", "已抓取来源："]
-    source_by_id = {item.source_id: item for item in state.sources}
-    for fetched in state.fetched:
-        source = source_by_id[fetched.source_id]
-        blocks.extend([f"## [{source.source_id}] {fetched.title}", f"URL: {fetched.final_url}", fetched.content[:per_source], ""])
+    per_chapter = max(1600, (limit - 1800) // max(1, len(state.chapters)))
+    blocks = [f"研究主题：{state.request.topic}", f"用户问题：{'；'.join(state.request.questions) or '未单列问题'}", "", "已完成的章节研究整理："]
+    for chapter in sorted(state.chapters, key=lambda item: item.order):
+        blocks.extend([f"## 章节 {chapter.order}：{chapter.title}", f"研究任务：{chapter.content}",
+                       f"查询：{'；'.join(chapter.queries)}", chapter.summary[:per_chapter] or "（本章摘要不可用）"])
+        for fetched in chapter.fetched:
+            blocks.extend([f"来源 [{fetched.source_id}]：{fetched.title}", f"URL: {fetched.final_url}"])
+        blocks.append("")
+    return "\n".join(blocks)[:limit]
+
+
+def _chapter_materials(chapter: DeepSearchChapter, limit: int) -> str:
+    per_source = max(1800, (limit - 1200) // max(1, len(chapter.fetched)))
+    blocks = [f"章节主题：{chapter.title}", f"章节任务：{chapter.content}",
+              f"章节查询：{'；'.join(chapter.queries)}", "", "本章节检索材料："]
+    for fetched in chapter.fetched:
+        blocks.extend([
+            f"## [{fetched.source_id}] {fetched.title}",
+            f"URL: {fetched.final_url}",
+            fetched.content[:per_source], "",
+        ])
     return "\n".join(blocks)[:limit]
 
 
@@ -372,7 +516,8 @@ def _source_material_markdown(state: DeepSearchRunState, writer_failure_code: st
 
 
 def _source_payload(sources: list[CandidateSource]) -> list[dict[str, str]]:
-    return [{"sourceId": item.source_id, "title": item.title, "url": item.url, "domain": item.domain, "status": item.status.value} for item in sources[:48]]
+    return [{"sourceId": item.source_id, "title": item.title, "url": item.url, "domain": item.domain,
+             "status": item.status.value, "chapterId": item.chapter_id} for item in sources[:48]]
 
 
 def _source_id(url: str) -> str:

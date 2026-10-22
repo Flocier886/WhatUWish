@@ -113,6 +113,7 @@ class CandidateSource(RuntimeModel):
     rank: int = Field(ge=1)
     status: SourceStatus = SourceStatus.CANDIDATE
     fetch_error_code: str | None = Field(default=None, alias="fetchErrorCode")
+    chapter_id: str | None = Field(default=None, alias="chapterId")
 
 
 class FetchResult(RuntimeModel):
@@ -123,6 +124,7 @@ class FetchResult(RuntimeModel):
     content_type: str = Field(alias="contentType")
     truncated: bool = False
     content_hash: str = Field(alias="contentHash")
+    chapter_id: str | None = Field(default=None, alias="chapterId")
 
 
 class DeepSearchArtifactDescriptor(RuntimeModel):
@@ -186,13 +188,33 @@ class DeepSearchBudget:
 
 
 @dataclass
+class DeepSearchChapter:
+    """新版 master 的 ChapterState 在本项目运行时中的最小适配。"""
+
+    chapter_id: str
+    title: str
+    content: str
+    order: int
+    queries: list[str] = field(default_factory=list)
+    sources: list[CandidateSource] = field(default_factory=list)
+    fetched: list[FetchResult] = field(default_factory=list)
+    summary: str = ""
+    status: str = "pending"
+    error_code: str | None = None
+    fetch_budget: int = 0
+    reflection_performed: bool = False
+
+
+@dataclass
 class DeepSearchRunState:
     request: DeepSearchStartRequest
     budget: DeepSearchBudget
     queries: list[str] = field(default_factory=list)
     sources: list[CandidateSource] = field(default_factory=list)
     fetched: list[FetchResult] = field(default_factory=list)
+    chapters: list[DeepSearchChapter] = field(default_factory=list)
     limitations: list[str] = field(default_factory=list)
+    used_legacy_query_fallback: bool = False
 
 
 @dataclass(frozen=True)

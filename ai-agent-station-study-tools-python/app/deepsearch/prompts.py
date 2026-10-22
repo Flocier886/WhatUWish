@@ -214,6 +214,88 @@ Output：
 """
 
 
+# 以下三段直接迁自 ai-agent-master/reactor_tool/prompt/deepsearch.yaml。
+# 仅保留本项目 writer 接口需要的字符串渲染方式，不改变提示词的研究规则。
+MASTER_CHAPTER_STRUCTURE_PROMPT = """你是专业的研究报告结构规划和信息检索规划专家。请根据用户问题一次性生成报告章节结构，并为每个章节生成搜索关键词。
+
+要求：
+- title 是章节展示标题，不是搜索关键词。
+- content 是章节需要研究的具体任务，必须比 title 更具体。
+- search_queries 是可以直接提交给搜索引擎的关键词，必须服务于当前章节研究任务。
+- 搜索关键词必要时加入实体、时间范围、技术方向或其他限定条件。
+- 每个章节最多生成 {max_search_queries} 个搜索关键词，关键词之间不能重复。
+- 每个章节只覆盖一个明确方面，章节之间不要重复。
+- 不要生成超过 {max_queries} 个章节。
+- 只输出 JSON 数组，不要输出 Markdown、解释或代码围栏。
+
+输出格式：
+[
+  {{"title": "章节标题", "content": "章节研究任务", "search_queries": ["实际搜索关键词"]}}
+]
+
+用户问题：{query}
+当前日期：{current_date}
+"""
+
+MASTER_CHAPTER_SUMMARY_PROMPT = """你是wwz自研的Deep Search模块的章节撰写助手。请围绕「章节主题」撰写一份信息密集的中文章节内容。
+
+## 总体要求
+- 全程使用中文。
+- 严格基于给定知识库内容，禁止编造。
+- 客观中立，不做主观推测。
+- 内容尽量丰富，不少于{response_length}字。
+- 关键结论使用 markdown 引用：[[编号]](链接)。
+
+## 章节任务
+- 用户总问题：{query}
+- 当前章节序号：{chapter_order}
+- 当前章节主题：{chapter_title}
+- 当前章节研究任务：{chapter_content}
+- 只撰写与本章主题直接相关的内容，不要越界覆盖其他章节。
+
+## 输出要求
+- 使用 Markdown，可用 ## / ### 子标题。
+- 先给出本章核心结论，再展开事实、数据、多方观点与必要背景。
+- 若知识库不足，明确写明信息缺口，不要硬凑。
+
+## 知识库内容
+```
+{sub_qa}
+```
+
+当前日期：{current_time}
+请输出本章完整内容：
+"""
+
+MASTER_CHAPTER_REFLECTION_PROMPT = """你是wwz自研的Deep Search模块的章节修订助手。请在保留已有章节要点的基础上，用新检索材料补充缺失信息。
+
+## 总体要求
+- 全程使用中文，客观中立，禁止编造。
+- 不要删除原章节中的关键事实，只补充、修正、丰富。
+- 内容尽量达到不少于{response_length}字。
+- 关键结论使用 markdown 引用：[[编号]](链接)。
+
+## 章节任务
+- 用户总问题：{query}
+- 当前章节序号：{chapter_order}
+- 当前章节主题：{chapter_title}
+- 当前章节研究任务：{chapter_content}
+
+## 原章节内容
+```
+{previous_summary}
+```
+
+## 新检索材料
+```
+{sub_qa}
+```
+
+当前日期：{current_time}
+请输出更新后的完整章节内容：
+"""
+
+
 def writer_prompt(topic: str, materials: str) -> str:
     """以 master 的最终回答 Prompt 直接渲染单次 Writer 输入。"""
     return MASTER_ANSWER_PROMPT.format(
@@ -242,4 +324,41 @@ def reasoning_prompt(query: str, sub_queries: list[str], content: str) -> str:
         query=query,
         sub_queries=", ".join(sub_queries),
         content=content,
+    )
+
+
+def chapter_structure_prompt(query: str, max_queries: int, max_search_queries: int) -> str:
+    return MASTER_CHAPTER_STRUCTURE_PROMPT.format(
+        query=query,
+        current_date=datetime.now().strftime("%Y-%m-%d"),
+        max_queries=max_queries,
+        max_search_queries=max_search_queries,
+    )
+
+
+def chapter_summary_prompt(query: str, chapter_title: str, chapter_content: str,
+                           chapter_order: int, materials: str, response_length: int = 1200) -> str:
+    return MASTER_CHAPTER_SUMMARY_PROMPT.format(
+        query=query,
+        chapter_title=chapter_title,
+        chapter_content=chapter_content or chapter_title,
+        chapter_order=chapter_order,
+        sub_qa=materials,
+        current_time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        response_length=response_length,
+    )
+
+
+def chapter_reflection_prompt(query: str, chapter_title: str, chapter_content: str,
+                              chapter_order: int, previous_summary: str, materials: str,
+                              response_length: int = 1200) -> str:
+    return MASTER_CHAPTER_REFLECTION_PROMPT.format(
+        query=query,
+        chapter_title=chapter_title,
+        chapter_content=chapter_content or chapter_title,
+        chapter_order=chapter_order,
+        previous_summary=previous_summary,
+        sub_qa=materials,
+        current_time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        response_length=response_length,
     )
