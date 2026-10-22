@@ -2,6 +2,7 @@
 
 本文件用于给新的 Codex 窗口提供项目级协作约定。执行具体功能前，请先阅读相关需求文档，尤其是当前版本交接文档：
 
+- `docs/post-memory-development-roadmap.md`（2026-10-21 用户确认的新窗口继续入口：memory 阶段完成，后续先做 DeepSearch 分支信息处理与 writer 减负，再优先移植新版 master 的新工具；以下旧阶段状态应结合各后续交接核对，不得反推尚未提交或重做已完成能力）
 - `docs/frontend-ledger-output-handoff.md`
 - `docs/ledger-memory-artifact-upgrade-handoff.md`
 - `docs/rich-tool-runtime-release-handoff.md`
@@ -17,7 +18,7 @@
 - 默认使用中文生成规格、计划、任务、说明和代码注释，除非现有文件或外部协议明确要求英文。
 - 优先保持改动轻量、聚焦、高质量。不要为了显得完整而盲目新增对象、链路或抽象。
 - 允许做必要的“减法”：如果已有 demo 级代码职责混乱、重复或阻碍正式化设计，可以在说明理由后清洗、合并或删除。
-- 参考隔壁 `D:\JavaStudy\ai-agent-master` 的设计时，需要理解职责和流程后再融合到本项目，不能机械照搬。
+- 参考项目以完整新版 `D:\JavaStudy\ai-agent-master-02\ai-agent-master` 为准，旧 `ai-agent-master` 曾混合新旧版本。理解职责和流程后，优先搬用适用的代码、参数和完整 prompt，再按本项目做必要适配；用户明确允许直接复用，不要求从零实现。
 - 工具层是 agent 能力的一部分，不是测试辅助层。Java 工具和 Python 工具都要按正式运行时能力开发。
 - ReAct 决策依赖模型实际可见的 observation/context。工具返回不能只给“成功/失败”这类空泛文本，必须保留能支持下一步决策的关键信息。
 - ledger、memory、artifact、observation/context 的职责必须清晰分离，避免把数据库记录、运行时产物和 LLM 可见上下文混在一起。
