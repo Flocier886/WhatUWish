@@ -78,11 +78,10 @@ def test_storage_scope_allows_rich_tool_to_persist_without_tool_context(tmp_path
 
 def test_s3_active_mode_should_fail_closed_when_configuration_is_incomplete(tmp_path, monkeypatch):
     monkeypatch.setenv("AI_AGENT_ARTIFACT_STORAGE_DIR", str(tmp_path / "storage"))
-    monkeypatch.setenv("AI_AGENT_ARTIFACT_STORAGE_TYPE", "s3_object_storage")
-    monkeypatch.delenv("AI_AGENT_ARTIFACT_S3_ENDPOINT", raising=False)
-    monkeypatch.delenv("AI_AGENT_ARTIFACT_S3_BUCKET", raising=False)
-    monkeypatch.delenv("AI_AGENT_ARTIFACT_S3_ACCESS_KEY", raising=False)
-    monkeypatch.delenv("AI_AGENT_ARTIFACT_S3_SECRET_KEY", raising=False)
+    # 隔离本机 application.local.yaml 的真实 MinIO 配置，才能验证缺参时拒绝写入。
+    monkeypatch.setattr("app.runtime.artifact_storage.load_application_configuration",
+                        lambda: {"artifact-storage": {"type": "s3_object_storage",
+                                                      "local-root": str(tmp_path / "storage")}})
 
     with pytest.raises(ValueError, match="必要配置不完整"):
         persist_text("must not fall back", "report.txt", context("session-a", "run-a"))

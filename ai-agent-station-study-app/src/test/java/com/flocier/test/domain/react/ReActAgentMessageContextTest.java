@@ -1,6 +1,7 @@
 package com.flocier.test.domain.react;
 
 import com.flocier.domain.agent.reactor.config.ReactorConfig;
+import com.flocier.domain.agent.model.entity.ExecuteCommandEntity;
 import com.flocier.domain.agent.runtime.RuntimeDependencies;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.react.ReActAgent;
@@ -18,6 +19,9 @@ import com.flocier.domain.agent.runtime.llm.message.ToolCall;
 import com.flocier.domain.agent.runtime.llm.toolask.ToolAskRequest;
 import com.flocier.domain.agent.runtime.llm.toolask.ToolAskResponse;
 import com.flocier.domain.agent.runtime.memory.SessionContextCompactionService;
+import com.flocier.domain.agent.service.execute.react.step.ReactWorkflowRootNode;
+import com.flocier.domain.agent.service.execute.react.step.ReactWorkflowRunAgentsNode;
+import com.flocier.domain.agent.service.execute.react.step.factory.DefaultReactWorkflowStrategyFactory;
 import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
@@ -28,6 +32,19 @@ import java.util.List;
 import java.util.Map;
 
 public class ReActAgentMessageContextTest {
+
+    @Test
+    public void workflowRootKeepsPreparedFileManifestForModelMessage() throws Exception {
+        ReactWorkflowRootNode root = new ReactWorkflowRootNode();
+        ReactWorkflowRunAgentsNode next = Mockito.mock(ReactWorkflowRunAgentsNode.class);
+        ReflectionTestUtils.setField(root, "reactWorkflowRunAgentsNode", next);
+        AgentContext context = AgentContext.builder().task("分析资料\ninputs/file-notes.md").build();
+        ExecuteCommandEntity command = ExecuteCommandEntity.builder()
+                .sessionId("session").message("分析资料").maxStep(3).build();
+        root.apply(command, DefaultReactWorkflowStrategyFactory.DynamicContext.builder()
+                .agentContext(context).build());
+        Assert.assertEquals("分析资料\ninputs/file-notes.md", context.getTask());
+    }
 
     @Test
     public void continuesNativeMessagesWithStableSystemAndLedgerHistory() {

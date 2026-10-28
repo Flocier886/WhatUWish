@@ -1720,6 +1720,20 @@ body,
   font-size: 11px;
 }
 
+.composer-upload-list, .composer-files-panel { padding: 4px 14px 10px; border-top: 1px solid #ecebea; }
+.composer-upload-item, .composer-existing-file { display: flex; align-items: center; gap: 8px; min-height: 34px; color: #3d4146; font-size: 12px; }
+.composer-upload-item + .composer-upload-item, .composer-existing-file + .composer-existing-file { border-top: 1px solid #f0efee; }
+.composer-upload-item small, .composer-existing-file small { flex: 0 0 auto; color: #777d83; }
+.composer-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-upload-item button, .composer-existing-file button, .composer-files-heading button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 0; background: transparent; color: #4b555e; cursor: pointer; }
+.composer-upload-item button, .composer-existing-file button { width: 28px; height: 28px; flex: 0 0 28px; }
+.composer-existing-file label { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.composer-existing-file input { accent-color: #268075; }
+.composer-files-heading { display: flex; align-items: center; justify-content: space-between; min-height: 32px; font-size: 12px; }
+.composer-files-heading button { min-height: 30px; padding: 0 8px; font-size: 12px; }
+.composer-files-empty { padding: 10px 0; color: #74787d; font-size: 12px; }
+.composer-files-empty button { margin-left: 8px; color: #176f68; border: 0; background: transparent; cursor: pointer; }
+
 .agent-picker-menu {
   bottom: calc(100% + 8px);
   z-index: 90;
@@ -1826,3 +1840,9 @@ body,
     min-height: 0;
   }
 }
+.conversation-input-files { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+.conversation-input-files button { max-width: 100%; min-height: 34px; display: inline-flex; align-items: center; gap: 7px; padding: 5px 9px; border: 1px solid #d7dfe1; border-radius: 5px; background: #f8faf9; color: #34424a; font-size: 12px; cursor: pointer; }
+.conversation-input-files button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conversation-input-files button small { flex: none; color: #68777d; }
+.conversation-input-files button:disabled { opacity: .55; cursor: default; }
+.conversation-input-image { display: block; max-width: min(100%, 360px); max-height: 240px; margin-top: 8px; object-fit: contain; background: #fff; }

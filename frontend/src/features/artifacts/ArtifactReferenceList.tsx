@@ -45,6 +45,7 @@ export function ArtifactReferenceList({ artifacts, compact = false, heading = 'å
         canPreview={canPreview}
         previewUnavailable={available && artifact.previewSupported === true && !canPreview}
         downloadHref={downloadHref}
+        dataSource={dataSource}
         onPreview={(trigger) => selectArtifact(artifact, trigger)}
         onSelect={onSelectArtifact ? () => onSelectArtifact(artifact) : undefined}
       />;

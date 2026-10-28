@@ -15,6 +15,7 @@ import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -97,6 +98,17 @@ public class S3ArtifactContentStoreBackend implements ArtifactContentStoreBacken
                             .build(),
                     RequestBody.fromBytes(request.getContent()));
             return new ArtifactStoredContent(request.getContent().length);
+        } catch (RuntimeException exception) {
+            throw unavailable();
+        }
+    }
+
+    /** S3 对象写入失败补偿；目标 bucket 和 key 均由服务端配置与 locator 决定。 */
+    @Override
+    public void remove(ArtifactContentLocator locator) {
+        String key = storageKey(locator);
+        try {
+            client.deleteObject(DeleteObjectRequest.builder().bucket(properties.getBucket()).key(key).build());
         } catch (RuntimeException exception) {
             throw unavailable();
         }

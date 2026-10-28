@@ -7,6 +7,9 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.summary.SummaryAgent;
 import com.flocier.domain.agent.runtime.artifact.ArtifactSelectionResult;
 import com.flocier.domain.agent.runtime.memory.MemoryFacade;
+import com.flocier.domain.agent.runtime.file.ConversationFileRecord;
+import com.flocier.domain.agent.runtime.file.ConversationRunInputRecorder;
+import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
 import com.flocier.domain.agent.runtime.memory.SessionWorkingMemoryRepository;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
@@ -34,6 +37,10 @@ public class ReactAgentWorkflowExecuteStrategy {
     @Resource
     private SessionWorkingMemoryRepository workingMemoryRepository;
     @Resource
+    private ConversationRunInputRecorder conversationRunInputRecorder;
+    @Resource
+    private RunWorkspaceService runWorkspaceService;
+    @Resource
     private com.flocier.domain.agent.runtime.memory.review.BackgroundSkillReviewService skillReviewService;
     @Value("${memory.working.enabled:true}")
     private boolean workingMemoryEnabled;
@@ -47,6 +54,12 @@ public class ReactAgentWorkflowExecuteStrategy {
         StrategyHandler<ExecuteCommandEntity, DefaultReactWorkflowStrategyFactory.DynamicContext, String> handler =
                 defaultReactWorkflowStrategyFactory.workflowStrategyHandler();
         try {
+            List<ConversationFileRecord> selectedFiles = agentContext.getAttribute("conversation.selectedFiles");
+            // 文件先物化且校验成功，再写入本轮 input 事实；模型看到的路径必须真实可读。
+            List<RunWorkspaceService.MaterializedFile> workspaceFiles = runWorkspaceService.prepare(agentContext, selectedFiles);
+            if (selectedFiles != null && !selectedFiles.isEmpty()) {
+                conversationRunInputRecorder.record(agentContext, selectedFiles);
+            }
             // 新会话读 READY 原生消息；尚无投影时把有预算的 Ledger 历史带入首轮。
             List<LlmMessage> working = List.of();
             if (workingMemoryEnabled) {
@@ -61,7 +74,7 @@ public class ReactAgentWorkflowExecuteStrategy {
                     agentContext.setAttribute("workingMemory.ledgerBootstrap", Boolean.TRUE);
                 }
             }
-            agentContext.setTask(commandEntity.getMessage());
+            agentContext.setTask(withFileManifest(commandEntity.getMessage(), workspaceFiles));
             agentContext.setMemoryPrompt("");
             agentContext.setWorkingMemoryMessages(working);
 
@@ -94,7 +107,24 @@ public class ReactAgentWorkflowExecuteStrategy {
         } catch (Exception e) {
             ledgerFactService.recordRunFinished(agentContext, "FAILED", null, "react_workflow_execute_failed", e.getMessage());
             throw e;
+        } finally {
+            try { runWorkspaceService.finish(agentContext); }
+            catch (Exception cleanup) { log.warn("Run 工作区清理失败, runId={}", agentContext.getAttribute("runId"), cleanup); }
         }
+    }
+
+    /** 把已物化文件的安全清单加入本轮用户消息，不把 locator 或宿主绝对路径交给模型。 */
+    private String withFileManifest(String task, List<RunWorkspaceService.MaterializedFile> files) {
+        if (files == null || files.isEmpty()) return task;
+        StringBuilder manifest = new StringBuilder(task).append("\n\n本轮已准备的用户文件（工作区相对路径；用 workspace_list/read/glob/grep 定位和读取）：\n");
+        for (RunWorkspaceService.MaterializedFile file : files) {
+            manifest.append("- fileId=").append(file.fileId())
+                    .append("; name=").append(com.alibaba.fastjson.JSON.toJSONString(file.name()))
+                    .append("; mime=").append(file.mimeType())
+                    .append("; bytes=").append(file.size())
+                    .append("; path=").append(file.path()).append('\n');
+        }
+        return manifest.toString();
     }
 
     /**

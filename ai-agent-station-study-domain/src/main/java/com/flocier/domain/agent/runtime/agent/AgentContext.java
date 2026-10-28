@@ -72,8 +72,10 @@ public class AgentContext {
     @Builder.Default
     private ArtifactRuntimeRegistry artifactRuntimeRegistry = new ArtifactRuntimeRegistry();
 
+    /** 工作区结束时用 null 删除属性；ConcurrentHashMap 不允许保存 null 值。 */
     public <T> void setAttribute(String key, T value) {
-        attributes.put(key, value);
+        if (value == null) attributes.remove(key);
+        else attributes.put(key, value);
     }
 
     @SuppressWarnings("unchecked")

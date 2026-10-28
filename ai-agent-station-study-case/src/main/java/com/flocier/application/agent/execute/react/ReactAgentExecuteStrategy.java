@@ -16,6 +16,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.UUID;
+import java.util.List;
 
 @Slf4j
 @Service("reactAgentExecuteStrategy")
@@ -44,6 +45,9 @@ public class ReactAgentExecuteStrategy implements IExecuteStrategy {
                 .build();
         agentContext.setAttribute("runId", runId);
         agentContext.setAttribute("agentId", request.getAiAgentId());
+        if (request.getSelectedFiles() != null && !request.getSelectedFiles().isEmpty()) {
+            agentContext.setAttribute("conversation.selectedFiles", List.copyOf(request.getSelectedFiles()));
+        }
         log.info("react execute start, agentId={}, sessionId={}, runId={}, requestId={}, traceId={}, maxStep={}",
                 request.getAiAgentId(),
                 request.getSessionId(),

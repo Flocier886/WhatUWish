@@ -85,6 +85,17 @@ public class LocalArtifactContentStoreBackend implements ArtifactContentStoreBac
         }
     }
 
+    /** 本地对象写入失败补偿；正常软移除不调用此方法，历史 Run 仍可能引用原字节。 */
+    @Override
+    public void remove(ArtifactContentLocator locator) {
+        Path path = resolveWritePath(locator == null ? null : locator.getStorageKey());
+        try {
+            Files.deleteIfExists(path);
+        } catch (IOException exception) {
+            throw new ArtifactContentStoreException("ARTIFACT_UNAVAILABLE", exception);
+        }
+    }
+
     private Path resolve(ArtifactContentLocator locator) {
         if (locator == null || locator.preferredKey() == null || locator.preferredKey().isBlank()) {
             throw new ArtifactContentStoreException("ARTIFACT_UNAVAILABLE");

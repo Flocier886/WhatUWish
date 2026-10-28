@@ -8,6 +8,12 @@ import com.flocier.domain.agent.runtime.event.RuntimeReplayAssembler;
 import com.flocier.domain.agent.runtime.event.ToolProgressPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeReplayEventMapper;
 import com.flocier.domain.ledger.adapter.repository.IRuntimeEventLedgerRepository;
+import com.flocier.domain.ledger.adapter.repository.IArtifactLedgerRepository;
+import com.flocier.domain.agent.runtime.file.ConversationFileRepository;
+import com.flocier.domain.agent.runtime.file.ConversationFileRecord;
+import com.flocier.domain.agent.runtime.file.ConversationFileSession;
+import com.flocier.domain.agent.runtime.event.InputFilePayload;
+import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.ledger.model.entity.LedgerRunQueryEntity;
 import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.ledger.model.entity.RuntimeEventLedgerEntity;
@@ -31,6 +37,61 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class RuntimeHistoryQueryServiceTest {
+
+    @Test
+    void fileSessionIsExcludedFromPublicHistoryBeforeAnyFileIsSelected() {
+        LedgerQueryService ledgerQuery = mock(LedgerQueryService.class);
+        ExecutionReplayService replayService = mock(ExecutionReplayService.class);
+        IArtifactLedgerRepository artifacts = mock(IArtifactLedgerRepository.class);
+        ConversationFileRepository files = mock(ConversationFileRepository.class);
+        var protectedSession = com.flocier.domain.ledger.model.entity.SessionLedgerEntity.builder()
+                .sessionId("protected-session").startedAt(Instant.EPOCH).lastActiveAt(Instant.EPOCH).build();
+        when(ledgerQuery.queryRecentSessions(any())).thenReturn(List.of(protectedSession));
+        when(files.findSession("protected-session")).thenReturn(Optional.of(
+                new ConversationFileSession("protected-session", "hash", Instant.EPOCH, Instant.MAX)));
+        RuntimeHistoryQueryService service = new RuntimeHistoryQueryService(ledgerQuery, replayService,
+                new RuntimeReplayEventMapper(), new RichRuntimeReplayProjectorRegistry(List.of()),
+                new RuntimeReplayAssembler(), artifacts, files);
+        assertTrue(service.hasFileSession("protected-session"));
+        assertTrue(service.listSessions(50).isEmpty());
+    }
+
+    @Test
+    void inputReplayRequiresExplicitProjectionAndKeepsOrderAfterRemoval() {
+        LedgerQueryService ledgerQuery = mock(LedgerQueryService.class);
+        ExecutionReplayService replayService = mock(ExecutionReplayService.class);
+        IArtifactLedgerRepository artifacts = mock(IArtifactLedgerRepository.class);
+        ConversationFileRepository files = mock(ConversationFileRepository.class);
+        RunLedgerEntity run = run("run-files", "session-files", "compare files", Map.of());
+        ArtifactLedgerEntity second = ArtifactLedgerEntity.builder().artifactId("input-b")
+                .runId(run.getRunId()).artifactRole("input").sourceType("user_upload")
+                .sourceId("file-b").fileName("b.txt").mimeType("text/plain").fileSize(2L)
+                .metadataJson("{\"inputOrder\":2}").createdAt(Instant.EPOCH).build();
+        ArtifactLedgerEntity first = ArtifactLedgerEntity.builder().artifactId("input-a")
+                .runId(run.getRunId()).artifactRole("input").sourceType("user_upload")
+                .sourceId("file-a").fileName("a.txt").mimeType("text/plain").fileSize(1L)
+                .metadataJson("{\"inputOrder\":1}").createdAt(Instant.EPOCH).build();
+        when(ledgerQuery.queryRunView(run.getRunId())).thenReturn(Optional.of(
+                com.flocier.domain.ledger.model.entity.LedgerRunView.builder().run(run).build()));
+        when(replayService.replayRun(run.getRunId())).thenReturn(timeline(run));
+        when(artifacts.findByRunId(run.getRunId())).thenReturn(List.of(second, first));
+        when(files.findFile("file-a")).thenReturn(Optional.of(new ConversationFileRecord("file-a",
+                run.getSessionId(), "a.txt", "text/plain", 1, "hash", "local_artifact_storage",
+                "key", "READY", Instant.EPOCH, null)));
+        RuntimeHistoryQueryService service = new RuntimeHistoryQueryService(ledgerQuery, replayService,
+                new RuntimeReplayEventMapper(), new RichRuntimeReplayProjectorRegistry(List.of()),
+                new RuntimeReplayAssembler(), artifacts, files);
+
+        assertFalse(service.findRun(run.getRunId()).orElseThrow().getEvents().stream()
+                .anyMatch(event -> "INPUT_FILE".equals(event.getEventType())));
+        var events = service.findRun(run.getRunId(), true).orElseThrow().getEvents();
+        assertEquals(List.of("INPUT_FILE", "INPUT_FILE", "RUN_COMPLETED"),
+                events.stream().map(item -> item.getEventType()).toList());
+        assertEquals("file-a", ((InputFilePayload) events.get(0).getPayload()).getFileId());
+        assertEquals("AVAILABLE", ((InputFilePayload) events.get(0).getPayload()).getStatus());
+        assertEquals("UNAVAILABLE", ((InputFilePayload) events.get(1).getPayload()).getStatus());
+        assertEquals(List.of(1L, 2L, 3L), events.stream().map(item -> item.getSequence()).toList());
+    }
 
     @Test
     void runDetailUsesTheFirstClassRunQueryInsteadOfLegacyExtension() {
@@ -195,7 +256,9 @@ class RuntimeHistoryQueryServiceTest {
                 replayService,
                 new RuntimeReplayEventMapper(),
                 new RichRuntimeReplayProjectorRegistry(List.of(projector)),
-                new RuntimeReplayAssembler()
+                new RuntimeReplayAssembler(),
+                mock(com.flocier.domain.ledger.adapter.repository.IArtifactLedgerRepository.class),
+                mock(com.flocier.domain.agent.runtime.file.ConversationFileRepository.class)
         );
     }
 

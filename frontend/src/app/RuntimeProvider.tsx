@@ -6,7 +6,7 @@ import { RuntimeEventApiDataSource } from '@/gateways/RuntimeEventApiDataSource'
 
 interface RuntimeContextValue {
   state: RuntimeConsoleState;
-  startRun(command: StartRunCommand): Promise<void>;
+  startRun(command: StartRunCommand): Promise<boolean>;
   selectRun(runId: string): void;
   refreshAgents(): Promise<void>;
   refreshRuns(sessionId?: string): Promise<void>;
@@ -18,14 +18,27 @@ interface RuntimeContextValue {
 
 const RuntimeContext = createContext<RuntimeContextValue | undefined>(undefined);
 const defaultDataSource = new RuntimeEventApiDataSource();
+const activeSessionKey = 'runtime-active-session-id';
+
+/** 刷新后恢复本标签页上次查看的会话；文件内容仍须经过独立令牌校验。 */
+function initialRuntimeState() {
+  let sessionId: string | null = null;
+  try { sessionId = window.sessionStorage.getItem(activeSessionKey); } catch { /* 禁用存储时使用默认会话。 */ }
+  return createInitialState(sessionId || undefined);
+}
 
 export function RuntimeProvider({ children, dataSource = defaultDataSource }: PropsWithChildren<{ dataSource?: RuntimeDataSource }>) {
-  const [state, dispatch] = useReducer(runtimeReducer, undefined, () => createInitialState());
+  const [state, dispatch] = useReducer(runtimeReducer, undefined, initialRuntimeState);
   const controllers = useRef(new Map<string, AbortController>());
   const terminalRunIds = useRef(new Set<string>());
   const selectedSessionId = useRef(state.activeSessionId);
   const mounted = useRef(true);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
+
+  useEffect(() => {
+    try { window.sessionStorage.setItem(activeSessionKey, state.activeSessionId); }
+    catch { /* 浏览器禁用存储时仍允许当前标签页继续使用。 */ }
+  }, [state.activeSessionId]);
 
   const dispatchIfMounted = useCallback((action: RuntimeAction) => {
     if (mounted.current) dispatch(action);
@@ -113,8 +126,11 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
       dispatchIfMounted({ type: 'RUN_CREATED', run });
       void refreshSessions();
       subscribe(run.runId);
-    } catch {
-      dispatchIfMounted({ type: 'STREAM_STATE_CHANGED', state: 'ERROR', message: '无法创建新的 Run，请检查输入后重试。' });
+      return true;
+    } catch (cause) {
+      dispatchIfMounted({ type: 'STREAM_STATE_CHANGED', state: 'ERROR', message:
+        cause instanceof Error ? cause.message : '无法创建新的 Run，请检查输入后重试。' });
+      return false;
     }
   }, [dataSource, dispatchIfMounted, subscribe, refreshSessions]);
 

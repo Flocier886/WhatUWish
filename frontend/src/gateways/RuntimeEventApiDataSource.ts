@@ -1,6 +1,7 @@
 import type { AgentSummary, ConversationSnapshot, ReportContentDeltaPayload, RunReplay, RunSummary, RuntimeEvent, SessionSummary, StartRunCommand, ToolProgressPayload } from '@/domain/runtime/types';
 import type { RuntimeDataSource } from './RuntimeDataSource';
 import { apiUrl } from './api-base';
+import { fileSessionToken, pendingFileSessions, rememberFileSession } from './conversationFileSession';
 
 type ApiResponse<T> = { code?: string | number; info?: string; data?: T };
 type RuntimeAgentResponse = {
@@ -17,9 +18,10 @@ type RuntimeRunResponse = {
   historical?: unknown; dataIncomplete?: unknown; events?: unknown;
 };
 type RuntimeSessionHistoryResponse = { session?: RuntimeSessionResponse; replays?: RuntimeRunResponse[]; historical?: unknown };
+type IssuedFileSession = { sessionId?: unknown; token?: unknown; expiresAt?: unknown };
 
 const eventTypes = new Set<RuntimeEvent['eventType']>([
-  'RUN_STARTED', 'RUN_STATUS', 'LLM_RESPONSE', 'TOOL_STARTED', 'TOOL_PROGRESS', 'REPORT_CONTENT_DELTA', 'TOOL_RESULT', 'ARTIFACT_CREATED', 'RUN_COMPLETED', 'RUN_FAILED',
+  'RUN_STARTED', 'INPUT_FILE', 'RUN_STATUS', 'LLM_RESPONSE', 'TOOL_STARTED', 'TOOL_PROGRESS', 'REPORT_CONTENT_DELTA', 'TOOL_RESULT', 'ARTIFACT_CREATED', 'RUN_COMPLETED', 'RUN_FAILED',
 ]);
 
 function ensureRuntimeEvent(candidate: unknown, run: RunSummary): RuntimeEvent {
@@ -139,13 +141,21 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
     return body.data.map(mapRuntimeAgent).filter((agent) => Boolean(agent.agentId));
   }
 
+  /** Run 请求只提交有序 fileId；文件会话令牌走请求头，后端负责重新校验归属与状态。 */
   async startRun(command: StartRunCommand): Promise<RunSummary> {
+    const token = fileSessionToken(command.sessionId);
+    if (command.fileIds?.length && !token) throw new Error('此会话没有可用的文件访问凭据。');
     const response = await fetch(apiUrl('/api/v1/runtime-events/run'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-      body: JSON.stringify({ aiAgentId: command.agentId, message: command.task, sessionId: command.sessionId, maxStep: command.maxStep }),
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...(token ? { 'X-File-Session-Token': token } : {}) },
+      body: JSON.stringify({ aiAgentId: command.agentId, message: command.task, sessionId: command.sessionId,
+        maxStep: command.maxStep, fileIds: command.fileIds ?? [] }),
     });
-    if (!response.ok || !response.body) throw new Error(`无法建立运行输出连接（HTTP ${response.status}）。`);
+    if (!response.ok || !response.body) {
+      const failure = await response.json().catch(() => undefined) as ApiResponse<unknown> | undefined;
+      throw new Error(failure?.info && failure.info !== failure.code
+        ? failure.info : `无法建立运行输出连接（HTTP ${response.status}）。`);
+    }
     const runId = response.headers.get('X-Run-Id');
     const requestId = response.headers.get('X-Request-Id');
     if (!runId || !requestId) {
@@ -210,27 +220,40 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
     }
   }
 
+  /** 合并公开历史与本标签页已签发的文件会话；受控会话由浏览器持有令牌后才能读取详情。 */
   async listSessions(): Promise<SessionSummary[]> {
     const response = await fetch(apiUrl('/api/v1/runtime-events/sessions?limit=50'), { headers: { Accept: 'application/json' } });
     const remote = (await readApi<RuntimeSessionResponse[]>(response)).map(mapSession);
     const remoteIds = new Set(remote.map((session) => session.sessionId));
     remote.forEach((session) => this.sessions.set(session.sessionId, session));
+    pendingFileSessions().filter((id) => !remoteIds.has(id) && fileSessionToken(id)).forEach((id) => {
+      if (!this.sessions.has(id)) this.sessions.set(id, { sessionId: id, title: '新建对话',
+        updatedAt: new Date().toISOString(), runCount: 0, messageCount: 0 });
+    });
     // 新 Run 的 Session 可能尚在后端异步落账，列表刷新不能因此丢掉当前窗口。
     const localOnly = [...this.sessions.values()].filter((session) => !remoteIds.has(session.sessionId));
     return [...remote, ...localOnly].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
+  /** 通过后端签发文件会话，允许用户先上传附件、再创建 Agent Run。 */
   async createSession(): Promise<SessionSummary> {
-    const sessionId = globalThis.crypto?.randomUUID?.() ?? `session-${Date.now()}`;
+    const response = await fetch(apiUrl('/api/v1/conversation-files/sessions'), { method: 'POST', headers: { Accept: 'application/json' } });
+    const issued = await readApi<IssuedFileSession>(response);
+    const sessionId = stringValue(issued.sessionId);
+    const token = stringValue(issued.token);
+    if (!sessionId || !token) throw new Error('文件会话签发结果无效。');
+    rememberFileSession(sessionId, token);
     const session = { sessionId, title: '新建对话', updatedAt: new Date().toISOString(), runCount: 0, messageCount: 0 };
     this.sessions.set(sessionId, session);
     return session;
   }
 
+  /** 历史读取携带该会话令牌；Replay 中的输入文件展示仍只包含安全元数据。 */
   async getConversation(sessionId: string): Promise<ConversationSnapshot> {
     const pending = this.sessions.get(sessionId);
-    if (pending && pending.runCount === 0) return { session: pending, replays: [] };
-    const response = await fetch(apiUrl(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}?limit=100`), { headers: { Accept: 'application/json' } });
+    const token = fileSessionToken(sessionId);
+    const response = await fetch(apiUrl(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}?limit=100`), { headers: { Accept: 'application/json', ...(token ? { 'X-File-Session-Token': token } : {}) } });
+    if (response.status === 404 && pending && pending.runCount === 0) return { session: pending, replays: [] };
     const detail = await readApi<RuntimeSessionHistoryResponse>(response);
     if (!detail?.session || !Array.isArray(detail.replays)) throw new Error('历史会话详情缺少必要字段。');
     const session = mapSession(detail.session);
@@ -248,7 +271,9 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
   }
 
   async getRunReplay(runId: string): Promise<RunReplay> {
-    const response = await fetch(apiUrl(`/api/v1/runtime-events/runs/${encodeURIComponent(runId)}`), { headers: { Accept: 'application/json' } });
+    const sessionId = this.runs.get(runId)?.sessionId;
+    const token = sessionId ? fileSessionToken(sessionId) : undefined;
+    const response = await fetch(apiUrl(`/api/v1/runtime-events/runs/${encodeURIComponent(runId)}`), { headers: { Accept: 'application/json', ...(token ? { 'X-File-Session-Token': token } : {}) } });
     const replay = mapHistoricalRun(await readApi<RuntimeRunResponse>(response));
     if (replay.run.runId !== runId) throw new Error('历史 Run 详情与请求的 runId 不一致。');
     this.runs.set(runId, replay.run);

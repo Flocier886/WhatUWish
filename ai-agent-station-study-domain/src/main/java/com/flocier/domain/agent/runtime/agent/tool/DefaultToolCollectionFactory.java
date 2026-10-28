@@ -10,6 +10,9 @@ import com.flocier.domain.agent.runtime.agent.tool.impl.SkillListDirectoryTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.SkillReadTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.SkillScriptRunnerTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.SkillTool;
+import com.flocier.domain.agent.runtime.agent.tool.impl.WorkspaceFileTool;
+import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
+import com.flocier.domain.agent.runtime.file.WorkspaceArtifactRegistrationService;
 import com.flocier.domain.agent.runtime.agent.tool.impl.McpToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.mcp.McpToolDefinition;
 import com.flocier.domain.agent.runtime.agent.tool.impl.ArtifactReadTool;
@@ -96,6 +99,10 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
     private SkillPathGuard skillPathGuard;
     @Resource
     private SessionSearchService sessionSearchService;
+    @Resource
+    private RunWorkspaceService runWorkspaceService;
+    @Resource
+    private WorkspaceArtifactRegistrationService workspaceArtifactRegistrationService;
     @Value("${memory.working.enabled:true}")
     private boolean workingMemoryEnabled;
 
@@ -128,6 +135,17 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
         }
 
         appendSkillToolsIfNecessary(context, tools, configuredTools);
+        // 仅在本轮工作区已准备好时注册 workspace_*，避免模型获得不可执行的工具。
+        // skill_* 仍只面向技能包，不与用户文件工作区混用。
+        if (context != null && context.getAttribute(RunWorkspaceService.ROOT_ATTRIBUTE) != null) {
+            for (String workspaceTool : List.of("workspace_list", "workspace_glob", "workspace_grep",
+                    "workspace_read", "workspace_write", "workspace_edit", "workspace_register")) {
+                if (!hasTool(tools, workspaceTool)) {
+                    tools.add(new WorkspaceFileTool(workspaceTool, runWorkspaceService,
+                            workspaceArtifactRegistrationService));
+                }
+            }
+        }
         if (workingMemoryEnabled && !hasTool(tools, SessionSearchTool.NAME)) {
             tools.add(new SessionSearchTool(sessionSearchService));
         }

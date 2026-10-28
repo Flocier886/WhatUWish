@@ -3,6 +3,21 @@ spring:
     name: ai-agent-station-study-app
   profiles:
     active: dev
+  servlet:
+    multipart:
+      max-file-size: 32MB
+      max-request-size: 33MB
+
+conversation:
+  files:
+    session-lifetime-days: ${AI_AGENT_FILE_SESSION_LIFETIME_DAYS:30}
+    max-file-bytes: ${AI_AGENT_FILE_MAX_BYTES:33554432}
+    max-files-per-session: ${AI_AGENT_FILE_MAX_PER_SESSION:50}
+    max-concurrent-uploads: ${AI_AGENT_FILE_MAX_CONCURRENT_UPLOADS:4}
+    workspace-root: ${AI_AGENT_FILE_WORKSPACE_ROOT:data/run-workspaces}
+    workspace-max-file-bytes: ${AI_AGENT_FILE_WORKSPACE_MAX_FILE_BYTES:33554432}
+    workspace-max-total-bytes: ${AI_AGENT_FILE_WORKSPACE_MAX_TOTAL_BYTES:134217728}
+    workspace-max-files: ${AI_AGENT_FILE_WORKSPACE_MAX_FILES:100}
 
 # 沿用 master 的默认复盘预算；部署独立审计表后才可建立执行记录。
 memory:

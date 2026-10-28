@@ -1,21 +1,54 @@
-import { Bot, Check, ChevronDown, LoaderCircle, Paperclip, Send, SlidersHorizontal, Sparkles, Wrench } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Bot, Check, ChevronDown, FileText, LoaderCircle, Paperclip, RefreshCw, Send, SlidersHorizontal, Sparkles, Trash2, Wrench, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import type { AgentSummary } from '@/domain/runtime/types';
+import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
+import { fileSessionToken } from '@/gateways/conversationFileSession';
+import { useAttachmentUploads } from './useAttachmentUploads';
+import { ConversationFilePreviewDialog } from './ConversationFilePreviewDialog';
 
 function agentStrategyLabel(agent?: AgentSummary) {
   if (!agent) return '请选择一个 Agent';
   return agent.strategy === 'REACT' ? 'ReAct · 适合多步推理和工具执行' : '兼容模式 · 保留旧版执行流程';
 }
 
-export function TaskComposer({ agents, selectedAgentId, onSelect, submitting, onSubmit, suggestedTask, onSuggestedTaskUsed }: { agents: AgentSummary[]; selectedAgentId?: string; onSelect(agentId: string): void; submitting: boolean; onSubmit(task: string, maxStep: number): Promise<void>; suggestedTask?: string; onSuggestedTaskUsed?(): void }) {
+export function TaskComposer({ agents, selectedAgentId, sessionId = '', onSelect, onCreateSession, submitting, onSubmit, suggestedTask, onSuggestedTaskUsed }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; onSelect(agentId: string): void; onCreateSession?(): Promise<void>; submitting: boolean; onSubmit(task: string, maxStep: number, fileIds?: string[]): Promise<boolean | void>; suggestedTask?: string; onSuggestedTaskUsed?(): void }) {
   const [task, setTask] = useState('');
   const [maxStep, setMaxStep] = useState(8);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const [agentMenuOpen, setAgentMenuOpen] = useState(false);
   const agentPickerRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [filesOpen, setFilesOpen] = useState(false);
+  const [existingFiles, setExistingFiles] = useState<ConversationFile[]>([]);
+  const [selectedExisting, setSelectedExisting] = useState<string[]>([]);
+  const [fileError, setFileError] = useState<string>();
+  const [previewFile, setPreviewFile] = useState<ConversationFile>();
+  const uploads = useAttachmentUploads(sessionId);
+  const hasFileAccess = Boolean(sessionId && fileSessionToken(sessionId));
+  const queued = uploads.order.map((id) => uploads.queue[id]).filter((item) => Boolean(item));
+  const blockedByUpload = queued.some((item) => item.status === 'pending' || item.status === 'uploading' || item.status === 'error');
+  // 新上传和会话已有文件分开管理；发送时只按用户选择顺序合并去重后的 READY fileId。
+  const queuedFileIds = queued.filter((item) => item.status === 'success' && item.uploadedFile?.status === 'READY')
+    .map((item) => item.uploadedFile!.fileId);
+  const selectedFileIds = [...queuedFileIds, ...selectedExisting.filter((id) => !queuedFileIds.includes(id))];
   const selectableAgents = useMemo(() => agents.filter((agent) => agent.availability === 'AVAILABLE'), [agents]);
   const selectedAgent = selectableAgents.find((agent) => agent.agentId === selectedAgentId);
+
+  const refreshFiles = useCallback(async () => {
+    if (!hasFileAccess) return;
+    try { setExistingFiles(await conversationFileApi.list(sessionId)); setFileError(undefined); }
+    catch (cause) { setFileError(cause instanceof Error ? cause.message : '无法加载会话文件。'); }
+  }, [hasFileAccess, sessionId]);
+
+  useEffect(() => {
+    setExistingFiles([]);
+    setSelectedExisting([]);
+    setFilesOpen(false);
+    setPreviewFile(undefined);
+  }, [sessionId]);
+
+  useEffect(() => { if (filesOpen) void refreshFiles(); }, [filesOpen, refreshFiles]);
 
   useEffect(() => {
     if (!suggestedTask) return;
@@ -34,14 +67,36 @@ export function TaskComposer({ agents, selectedAgentId, onSelect, submitting, on
     return () => window.removeEventListener('mousedown', closeOnOutsideClick);
   }, [agentMenuOpen]);
 
+  /** 上传仍在进行或已失败时阻止发送；请求失败保留消息与附件，方便用户重试。 */
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!selectedAgentId) { setError('请选择一个可用 Agent 后再发送消息。'); return; }
     if (!task.trim()) { setError('请输入消息。'); return; }
     setError(undefined);
     setNotice(undefined);
-    await onSubmit(task, maxStep);
-    setTask('');
+    if (blockedByUpload) { setError('请先完成、重试或移除待上传文件。'); return; }
+    try {
+      const sent = selectedFileIds.length ? await onSubmit(task, maxStep, selectedFileIds) : await onSubmit(task, maxStep);
+      if (sent === false) { setError('发送失败，消息和附件已保留，请重试。'); return; }
+      setTask('');
+      setSelectedExisting([]);
+      uploads.clearSucceeded();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '发送失败，消息和附件已保留。');
+    }
+  }
+
+  function chooseFiles(event: ChangeEvent<HTMLInputElement>) {
+    uploads.add(Array.from(event.target.files ?? []));
+    event.target.value = '';
+  }
+
+  async function removeSessionFile(file: ConversationFile) {
+    try {
+      await conversationFileApi.remove(sessionId, file.fileId);
+      setExistingFiles((current) => current.map((item) => item.fileId === file.fileId ? { ...item, status: 'REMOVED', downloadSupported: false, preview: null } : item));
+      setSelectedExisting((current) => current.filter((id) => id !== file.fileId));
+    } catch (cause) { setFileError(cause instanceof Error ? cause.message : '移除文件失败。'); }
   }
 
   function selectAgent(agentId: string) {
@@ -54,8 +109,30 @@ export function TaskComposer({ agents, selectedAgentId, onSelect, submitting, on
     <div className="composer-input-shell">
       <label className="sr-only" htmlFor="task-input">消息</label>
       <textarea id="task-input" value={task} onChange={(event) => { setTask(event.target.value); setNotice(undefined); }} maxLength={2000} rows={2} placeholder="有问题，尽管问；也可以描述一个需要 Agent 执行的任务..." />
+      {queued.length > 0 && <div className="composer-upload-list" aria-label="本轮附件">
+        {queued.map((item) => <div className="composer-upload-item" key={item.id}>
+          <FileText size={15} /><span className="composer-file-name">{item.file.name}</span>
+          <small>{item.status === 'uploading' ? `${item.progress}%` : item.status === 'pending' ? '等待上传' : item.status === 'success' ? '已就绪' : item.error}</small>
+          {item.status === 'error' && <button type="button" aria-label={`重试 ${item.file.name}`} title="重试上传" onClick={() => uploads.retry(item.id)}><RefreshCw size={15} /></button>}
+          <button type="button" aria-label={`移除本轮附件 ${item.file.name}`} title="移除本轮附件" onClick={() => uploads.remove(item.id)}><X size={15} /></button>
+        </div>)}
+      </div>}
+      {filesOpen && <div className="composer-files-panel">
+        {!hasFileAccess ? <div className="composer-files-empty">此历史会话没有文件访问凭据。{onCreateSession && <button type="button" onClick={() => { void onCreateSession(); }}>新建对话</button>}</div> : <>
+          <div className="composer-files-heading"><strong>会话文件</strong><button type="button" onClick={() => fileInputRef.current?.click()}><Paperclip size={14} />上传</button></div>
+          {fileError && <p role="alert" className="field-error">{fileError}</p>}
+          {existingFiles.filter((file) => !queuedFileIds.includes(file.fileId)).length === 0 && <p className="composer-files-empty">暂无可复用文件</p>}
+          {existingFiles.filter((file) => !queuedFileIds.includes(file.fileId)).map((file) => <div className="composer-existing-file" key={file.fileId}>
+            <label><input type="checkbox" checked={selectedExisting.includes(file.fileId)} disabled={file.status !== 'READY'} onChange={(event) => setSelectedExisting((current) => event.target.checked ? [...current, file.fileId] : current.filter((id) => id !== file.fileId))} />
+              <span className="composer-file-name">{file.name}</span><small>{file.status === 'READY' ? `${file.size.toLocaleString()} B` : file.status === 'REMOVED' ? '已移除' : '不可用'}</small></label>
+            {file.status === 'READY' && <button type="button" title="查看文件" aria-label={`查看 ${file.name}`} onClick={() => setPreviewFile(file)}><FileText size={15} /></button>}
+            {file.status === 'READY' && <button type="button" title="移除会话文件" aria-label={`移除会话文件 ${file.name}`} onClick={() => { void removeSessionFile(file); }}><Trash2 size={15} /></button>}
+          </div>)}
+        </>}
+      </div>}
       <div className="composer-toolbar">
-        <button className="composer-tool-chip" type="button" onClick={() => setNotice('附件上传会在后续正式接口接入；当前可以直接描述文件或产物需求。')}><Paperclip size={15} /> 附件</button>
+        <input ref={fileInputRef} type="file" multiple hidden onChange={chooseFiles} aria-label="选择附件" />
+        <button className="composer-tool-chip" type="button" aria-expanded={filesOpen} onClick={() => setFilesOpen((open) => !open)}><Paperclip size={15} /> 附件{selectedFileIds.length > 0 ? ` ${selectedFileIds.length}` : ''}</button>
         <button className="composer-tool-chip" type="button" onClick={() => setNotice('当前会使用所选 Agent 的执行策略；深度思考作为视觉入口先保留。')}><Sparkles size={15} /> 深度思考</button>
         <button className="composer-tool-chip" type="button" onClick={() => setNotice('工具调用会由 Agent 在运行过程中自动选择，并在对话流里展示摘要。')}><Wrench size={15} /> 工具</button>
 
@@ -81,9 +158,10 @@ export function TaskComposer({ agents, selectedAgentId, onSelect, submitting, on
 
         <label className="step-control"><SlidersHorizontal size={14} /><span>步数</span><input aria-label="最大步数" type="number" value={maxStep} min={1} max={20} onChange={(event) => setMaxStep(Number(event.target.value))} /></label>
         <span className="composer-spacer" />
-        <button className="command-button" type="submit" disabled={submitting || selectableAgents.length === 0} aria-label={submitting ? '正在发送' : '发送消息'}>{submitting ? <LoaderCircle className="spin" size={18} /> : <Send size={18} />}<span>{submitting ? '发送中' : '发送'}</span></button>
+        <button className="command-button" type="submit" disabled={submitting || blockedByUpload || selectableAgents.length === 0} aria-label={submitting ? '正在发送' : '发送消息'}>{submitting ? <LoaderCircle className="spin" size={18} /> : <Send size={18} />}<span>{submitting ? '发送中' : '发送'}</span></button>
       </div>
     </div>
     <p className="composer-hint">{error ? <span className="field-error" role="alert">{error}</span> : (notice ?? `当前使用：${selectedAgent ? agentStrategyLabel(selectedAgent) : '尚未选择 Agent'}。发送后，Agent 会持续更新过程与最终结果。`)}</p>
+    <ConversationFilePreviewDialog file={previewFile} onClose={() => setPreviewFile(undefined)} />
   </form>;
 }
