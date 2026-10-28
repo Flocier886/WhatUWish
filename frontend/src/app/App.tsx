@@ -87,11 +87,11 @@ export function App() {
     window.sessionStorage.setItem('runtime-workspace-width', String(Math.round(width)));
   };
 
-  const submit = async (task: string, maxStep: number) => {
-    if (!selectedAgentId) return;
+  const submit = async (task: string, maxStep: number, fileIds?: string[]) => {
+    if (!selectedAgentId) return false;
     setSubmitting(true);
-    await startRun({ agentId: selectedAgentId, sessionId: state.activeSessionId, task, maxStep });
-    setSubmitting(false);
+    try { return await startRun({ agentId: selectedAgentId, sessionId: state.activeSessionId, task, maxStep, fileIds }); }
+    finally { setSubmitting(false); }
   };
 
   const activeSessionTitle = sessions.find((session) => session.sessionId === state.activeSessionId)?.title ?? '新对话';
@@ -123,7 +123,7 @@ export function App() {
                 <ConversationStream state={state} operationsByRunId={operationsByRunId} workspaceTarget={workspace.target} onWorkspaceSelect={selectWorkspaceTarget} onSuggestionSelect={setSuggestedTask} />
               </div>
               {hasUnreadOutput && <button className="return-latest-button" type="button" onClick={returnToLatest}><ArrowDown size={15} /> 返回最新输出</button>}
-              <TaskComposer agents={state.agents} selectedAgentId={selectedAgentId} onSelect={setSelectedAgentId} submitting={submitting} onSubmit={submit} suggestedTask={suggestedTask} onSuggestedTaskUsed={() => setSuggestedTask('')} />
+              <TaskComposer agents={state.agents} selectedAgentId={selectedAgentId} sessionId={state.activeSessionId} onSelect={setSelectedAgentId} onCreateSession={createSession} submitting={submitting} onSubmit={submit} suggestedTask={suggestedTask} onSuggestedTaskUsed={() => setSuggestedTask('')} />
             </div>
             <RuntimeWorkspace
               view={workspace.view}

@@ -75,4 +75,19 @@ public class ArtifactPreviewPolicyTest {
                 ArtifactAccessState.UNAVAILABLE, "image/png", "generated.png", 128L,
                 ArtifactPreviewDescriptor.imageV1()));
     }
+
+    @Test
+    public void textProfileRequiresSafeMimeAndBudget() {
+        Assert.assertEquals(ArtifactPreviewDescriptor.textV1(), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "text/plain", "notes.txt", 12L,
+                ArtifactPreviewDescriptor.textV1()));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "application/octet-stream", "notes.txt", 12L,
+                ArtifactPreviewDescriptor.textV1()));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "text/plain", "notes.txt",
+                ArtifactPreviewPolicy.PREVIEW_LIMIT_BYTES + 1, ArtifactPreviewDescriptor.textV1()));
+        Assert.assertFalse(ArtifactPreviewPolicy.isUtf8Text(new byte[]{(byte) 0xc3, (byte) 0x28}));
+        Assert.assertFalse(ArtifactPreviewPolicy.matchesRasterSignature("image/png", new byte[]{1, 2, 3}));
+    }
 }

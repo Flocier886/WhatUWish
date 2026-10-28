@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { RuntimeProvider, useRuntimeContext } from './RuntimeProvider';
 import type { RuntimeDataSource } from '@/gateways/RuntimeDataSource';
@@ -104,7 +104,25 @@ function Probe() {
   );
 }
 
+function SessionProbe() {
+  const { state, createSession } = useRuntimeContext();
+  return <><button type="button" onClick={() => void createSession()}>创建文件会话</button>
+    <output data-testid="active-session">{state.activeSessionId}</output></>;
+}
+
 describe('RuntimeProvider', () => {
+  it('刷新重建 Provider 后恢复本标签页选中的文件会话', async () => {
+    window.sessionStorage.removeItem('runtime-active-session-id');
+    const source = createDataSource();
+    const first = render(<RuntimeProvider dataSource={source}><SessionProbe /></RuntimeProvider>);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '创建文件会话' })); });
+    await waitFor(() => expect(screen.getByTestId('active-session')).toHaveTextContent('session-created'));
+    await act(async () => { first.unmount(); });
+    await act(async () => { render(<RuntimeProvider dataSource={source}><SessionProbe /></RuntimeProvider>); });
+    expect(screen.getByTestId('active-session')).toHaveTextContent('session-created');
+    window.sessionStorage.removeItem('runtime-active-session-id');
+  });
+
   it('SSE 异常后以包含终态的 Replay 原子回补已提交的 Progress', async () => {
     const getRunReplay = vi.fn(async () => replay([progressEvent, completedEvent]));
     const dataSource = createDataSource({

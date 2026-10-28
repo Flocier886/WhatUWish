@@ -87,6 +87,7 @@ public final class RuntimeEventDraft {
         if (payload instanceof ToolStartedPayload value) return eventType + ":" + value.getToolInvocationId();
         if (payload instanceof ToolResultPayload value) return eventType + ":" + value.getToolInvocationId();
         if (payload instanceof ArtifactCreatedPayload value) return eventType + ":" + value.getArtifactId();
+        if (payload instanceof InputFilePayload value) return eventType + ":" + value.getFileId();
         if (payload instanceof ToolProgressPayload value) {
             return hasText(value.getRuntimeEventId()) ? eventType + ":" + value.getRuntimeEventId() : null;
         }

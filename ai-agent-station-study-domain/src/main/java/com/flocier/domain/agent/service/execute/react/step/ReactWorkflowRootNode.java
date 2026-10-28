@@ -6,6 +6,7 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.service.execute.react.step.factory.DefaultReactWorkflowStrategyFactory;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.util.UUID;
 
@@ -29,7 +30,9 @@ public class ReactWorkflowRootNode extends AbstractReactWorkflowNode {
             agentContext.setTraceId(agentContext.getRequestId());
         }
         agentContext.setQuery(requestParameter.getMessage());
-        agentContext.setTask(requestParameter.getMessage());
+        if (!StringUtils.hasText(agentContext.getTask())) {
+            agentContext.setTask(requestParameter.getMessage());
+        }
         agentContext.setMaxStep(requestParameter.getMaxStep());
         if (agentContext.getCurrentStep() == null) {
             agentContext.setCurrentStep(1);

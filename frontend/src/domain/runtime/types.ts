@@ -4,6 +4,7 @@ export type RunStatus = 'QUEUED' | 'CONNECTING' | 'RUNNING' | 'COMPLETED' | 'FAI
 
 export type RuntimeEventType =
   | 'RUN_STARTED'
+  | 'INPUT_FILE'
   | 'RUN_STATUS'
   | 'LLM_RESPONSE'
   | 'TOOL_STARTED'
@@ -76,6 +77,15 @@ export interface RunSummary {
 export interface ArtifactPreviewDescriptor {
   kind: string;
   schemaVersion: string;
+}
+
+export interface InputFilePayload {
+  fileId: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  order: number;
+  status: 'AVAILABLE' | 'UNAVAILABLE';
 }
 
 export interface ArtifactReference {
@@ -152,6 +162,7 @@ export interface RunFailedPayload { status: 'FAILED'; errorCode?: string; errorM
 
 export type RuntimePayload =
   | RunStartedPayload
+  | InputFilePayload
   | RunStatusPayload
   | LlmResponsePayload
   | ToolStartedPayload
@@ -190,6 +201,7 @@ export interface StartRunCommand {
   sessionId: string;
   task: string;
   maxStep?: number;
+  fileIds?: string[];
 }
 
 export interface RuntimeIssue {

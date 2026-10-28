@@ -2,6 +2,10 @@ package com.flocier.domain.agent.runtime.artifact.content;
 
 import org.apache.commons.lang3.StringUtils;
 
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
 /** Artifact 预览格式、访问状态和大小预算的唯一判定策略。 */
@@ -56,7 +60,49 @@ public final class ArtifactPreviewPolicy {
             return isAvailableSize(accessState, size, IMAGE_PREVIEW_LIMIT_BYTES)
                     ? ArtifactPreviewDescriptor.imageV1() : null;
         }
+        if (ArtifactPreviewDescriptor.TEXT_KIND.equals(declared.getKind()) && isPlainText(mimeType)) {
+            return isAvailableSize(accessState, size, PREVIEW_LIMIT_BYTES)
+                    ? ArtifactPreviewDescriptor.textV1() : null;
+        }
         return null;
+    }
+
+    public static boolean isPlainText(String mimeType) {
+        String mime = StringUtils.defaultString(mimeType).split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+        return "text/plain".equals(mime) || "text/csv".equals(mime);
+    }
+
+    public static boolean isUtf8Text(byte[] content) {
+        if (content == null) return false;
+        for (byte value : content) if (value == 0) return false;
+        try {
+            StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(content));
+            return true;
+        } catch (CharacterCodingException ignored) {
+            return false;
+        }
+    }
+
+    public static boolean matchesRasterSignature(String mimeType, byte[] bytes) {
+        if (bytes == null) return false;
+        String mime = StringUtils.defaultString(mimeType).split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+        if ("image/png".equals(mime)) return startsWith(bytes, new byte[]{(byte) 137, 80, 78, 71, 13, 10, 26, 10});
+        if ("image/jpeg".equals(mime)) return startsWith(bytes, new byte[]{(byte) 255, (byte) 216, (byte) 255});
+        if ("image/gif".equals(mime)) return startsWith(bytes, "GIF87a".getBytes(StandardCharsets.US_ASCII))
+                || startsWith(bytes, "GIF89a".getBytes(StandardCharsets.US_ASCII));
+        if ("image/bmp".equals(mime)) return startsWith(bytes, "BM".getBytes(StandardCharsets.US_ASCII));
+        return "image/webp".equals(mime) && bytes.length >= 12
+                && startsWith(bytes, "RIFF".getBytes(StandardCharsets.US_ASCII))
+                && new String(bytes, 8, 4, StandardCharsets.US_ASCII).equals("WEBP");
+    }
+
+    private static boolean startsWith(byte[] bytes, byte[] prefix) {
+        if (bytes.length < prefix.length) return false;
+        for (int i = 0; i < prefix.length; i++) if (bytes[i] != prefix[i]) return false;
+        return true;
     }
 
     public static boolean isMarkdown(String mimeType, String fileName) {

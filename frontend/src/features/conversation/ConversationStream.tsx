@@ -1,6 +1,8 @@
-import { Bot, ChevronDown, CircleAlert, LoaderCircle, Sparkles } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import type { ArtifactReference, RunSummary, RuntimeConsoleState } from '@/domain/runtime/types';
+import { Bot, ChevronDown, CircleAlert, FileText, LoaderCircle, Sparkles } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import type { ArtifactReference, InputFilePayload, RunSummary, RuntimeConsoleState } from '@/domain/runtime/types';
+import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
+import { ConversationFilePreviewDialog } from '@/features/agents/ConversationFilePreviewDialog';
 import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import { ArtifactReferenceList } from '@/features/artifacts/ArtifactReferenceList';
@@ -18,6 +20,25 @@ const welcomeSuggestions = [
   '解释 Agent 调用了哪些工具',
 ];
 
+/** 输入图片只在后端 metadata 明确给出 image/v1 时直显，其他类型仍走 Reader/下载。 */
+function InputFileImage({ sessionId, file }: { sessionId: string; file: InputFilePayload }) {
+  const [imageUrl, setImageUrl] = useState<string>();
+  useEffect(() => {
+    if (file.status !== 'AVAILABLE') { setImageUrl(undefined); return; }
+    let active = true;
+    let url: string | undefined;
+    void conversationFileApi.metadata(sessionId, file.fileId).then(async (metadata) => {
+      if (metadata.preview?.kind !== 'image' || metadata.preview.schemaVersion !== 'v1') return;
+      const blob = await conversationFileApi.content(sessionId, file.fileId, 'preview');
+      if (!active) return;
+      url = URL.createObjectURL(blob);
+      setImageUrl(url);
+    }).catch(() => { if (active) setImageUrl(undefined); });
+    return () => { active = false; if (url) URL.revokeObjectURL(url); };
+  }, [file.fileId, file.status, sessionId]);
+  return imageUrl ? <img className="conversation-input-image" src={imageUrl} alt={file.name} /> : null;
+}
+
 function ProcessTrace({ events, hiddenCount }: { events: RuntimeConsoleState['eventsByRunId'][string]; hiddenCount: number }) {
   const [open, setOpen] = useState(false);
   const processEvents = events.filter((event) => event.eventType === 'LLM_RESPONSE').slice(0, hiddenCount);
@@ -34,7 +55,19 @@ function ProcessTrace({ events, hiddenCount }: { events: RuntimeConsoleState['ev
 }
 
 function RunConversation({ run, state, operations, workspaceTarget, onWorkspaceSelect }: { run: RunSummary; state: RuntimeConsoleState; operations: RuntimeOperation[]; workspaceTarget?: RuntimeWorkspaceTarget; onWorkspaceSelect: (target: RuntimeWorkspaceTarget) => void }) {
+  const [previewFile, setPreviewFile] = useState<ConversationFile>();
+  const [fileError, setFileError] = useState<string>();
   const events = useMemo(() => state.eventsByRunId[run.runId] ?? [], [run.runId, state.eventsByRunId]);
+  const inputFiles = useMemo(() => events.filter((event) => event.eventType === 'INPUT_FILE')
+    .map((event) => event.payload as InputFilePayload).sort((a, b) => a.order - b.order), [events]);
+  const openInput = async (file: InputFilePayload) => {
+    try {
+      setFileError(undefined);
+      setPreviewFile(await conversationFileApi.metadata(run.sessionId, file.fileId));
+    } catch (cause) {
+      setFileError(cause instanceof Error ? cause.message : '文件当前不可访问。');
+    }
+  };
   const artifacts = useMemo<ArtifactReference[]>(() => {
     const ids = new Set<string>();
     return events.flatMap((event) => {
@@ -57,7 +90,14 @@ function RunConversation({ run, state, operations, workspaceTarget, onWorkspaceS
     .sort((left, right) => left.toolInvocationId.localeCompare(right.toolInvocationId)), [run.runId, state.reportDraftsByToolInvocationId]);
 
   return <article className="conversation-run">
-    <div className="conversation-message conversation-user"><span className="conversation-avatar user-avatar">你</span><div className="message-bubble"><p>{run.task}</p></div></div>
+    <div className="conversation-message conversation-user"><span className="conversation-avatar user-avatar">你</span><div className="message-bubble"><p>{run.task}</p>
+      {inputFiles.length > 0 && <div className="conversation-input-files" aria-label="本轮输入文件">{inputFiles.map((file) =>
+        <button type="button" key={file.fileId} disabled={file.status !== 'AVAILABLE'}
+          title={file.status === 'AVAILABLE' ? `查看 ${file.name}` : '文件已移除或不可用'}
+          onClick={() => { void openInput(file); }}><FileText size={15} /><span>{file.name}</span><small>{file.size.toLocaleString()} B</small></button>)}</div>}
+      {inputFiles.map((file) => <InputFileImage key={file.fileId} sessionId={run.sessionId} file={file} />)}
+      {fileError && <small role="alert">{fileError}</small>}
+    </div></div>
     <div className="conversation-message conversation-agent"><span className="conversation-avatar agent-avatar"><Bot size={15} /></span><div className="agent-message-content">
       {isActive && <div className="agent-live-status" role="status" aria-live="polite">
         <span className="live-status-icon"><LoaderCircle size={14} /></span><span>{view.statusLabel}</span><span className="live-status-dots" aria-hidden="true"><i /><i /><i /></span>
@@ -72,6 +112,7 @@ function RunConversation({ run, state, operations, workspaceTarget, onWorkspaceS
       {view.isFinal && <div className="answer-finalized"><Sparkles size={12} /><span>回答已整理完成</span></div>}
       {run.error && <div className="agent-error"><CircleAlert size={15} /><span>{run.error.message}</span></div>}
     </div></div>
+    <ConversationFilePreviewDialog file={previewFile} onClose={() => setPreviewFile(undefined)} />
   </article>;
 }
 

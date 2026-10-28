@@ -1,10 +1,15 @@
 package com.flocier.test.domain.ledger;
 
+import com.flocier.application.agent.file.ConversationFileService;
+import com.flocier.application.agent.file.ConversationFileSessionService;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactStorageType;
 import com.flocier.infrastructure.artifact.ArtifactS3Configuration;
 import com.flocier.infrastructure.artifact.ArtifactS3Properties;
+import com.flocier.infrastructure.artifact.RoutingArtifactContentStore;
+import com.flocier.infrastructure.artifact.RoutingArtifactContentWriter;
 import com.flocier.infrastructure.artifact.S3ArtifactContentStoreBackend;
+import com.flocier.infrastructure.persistent.memory.InMemoryConversationFileRepository;
 import org.junit.Assume;
 import org.junit.Test;
 import software.amazon.awssdk.core.sync.RequestBody;
@@ -12,6 +17,8 @@ import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 
 import java.nio.charset.StandardCharsets;
+import java.io.ByteArrayInputStream;
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 
@@ -19,6 +26,45 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 public class MinioArtifactStorageIntegrationTest {
+
+    @Test
+    public void shouldKeepDistinctConversationUploadsAndOriginalBytesInMinio() throws Exception {
+        Assume.assumeTrue("true".equalsIgnoreCase(System.getenv("AI_AGENT_ARTIFACT_S3_INTEGRATION")));
+        ArtifactS3Properties properties = new ArtifactS3Properties(
+                required("AI_AGENT_ARTIFACT_S3_ENDPOINT"), required("AI_AGENT_ARTIFACT_S3_BUCKET"),
+                value("AI_AGENT_ARTIFACT_S3_REGION", "us-east-1"), true,
+                required("AI_AGENT_ARTIFACT_S3_ACCESS_KEY"), required("AI_AGENT_ARTIFACT_S3_SECRET_KEY"),
+                value("AI_AGENT_ARTIFACT_S3_PREFIX", "integration-java"), 5, 30);
+        try (S3Client client = new ArtifactS3Configuration().artifactS3Client(properties)) {
+            S3ArtifactContentStoreBackend backend = new S3ArtifactContentStoreBackend(client, properties);
+            RoutingArtifactContentWriter writer = new RoutingArtifactContentWriter(List.of(backend));
+            InMemoryConversationFileRepository repository = new InMemoryConversationFileRepository();
+            ConversationFileSessionService sessions = new ConversationFileSessionService(repository, 1);
+            ConversationFileService files = new ConversationFileService(sessions, repository, writer, writer,
+                    new RoutingArtifactContentStore(List.of(backend)), ArtifactStorageType.S3,
+                    value("AI_AGENT_ARTIFACT_S3_PREFIX", "integration-java"), 1024, 3, 1);
+            var session = sessions.create();
+            var uploaded = new java.util.ArrayList<String>();
+            try {
+                byte[][] originals = {{0, 1, -1, 10}, {7, 8, 9}};
+                for (byte[] original : originals) {
+                    var file = files.upload(session.sessionId(), session.token(), "same.bin",
+                            "application/octet-stream", original.length, new ByteArrayInputStream(original));
+                    uploaded.add(file.fileId());
+                    try (var stream = files.download(session.sessionId(), session.token(), file.fileId())) {
+                        assertArrayEquals(original, stream.readAllBytes());
+                    }
+                }
+                assertEquals(2, files.list(session.sessionId(), session.token()).size());
+                org.junit.Assert.assertNotEquals(uploaded.get(0), uploaded.get(1));
+            } finally {
+                for (String fileId : uploaded) {
+                    var record = repository.findFile(fileId).orElseThrow();
+                    backend.remove(new ArtifactContentLocator(record.storageType(), record.storageKey(), null));
+                }
+            }
+        }
+    }
 
     @Test
     public void shouldPutHeadGetAndCloseAgainstExplicitMinioEnvironment() throws Exception {
@@ -46,11 +92,14 @@ public class MinioArtifactStorageIntegrationTest {
                     )).build(), RequestBody.fromBytes(content));
             S3ArtifactContentStoreBackend backend = new S3ArtifactContentStoreBackend(client, properties);
             ArtifactContentLocator locator = new ArtifactContentLocator(ArtifactStorageType.S3, key, key);
-
-            assertEquals(content.length, backend.inspect(locator).getSize());
-            assertArrayEquals(content, backend.readPreview(locator, 4096));
-            try (var input = backend.openDownload(locator)) {
-                assertArrayEquals(content, input.readAllBytes());
+            try {
+                assertEquals(content.length, backend.inspect(locator).getSize());
+                assertArrayEquals(content, backend.readPreview(locator, 4096));
+                try (var input = backend.openDownload(locator)) {
+                    assertArrayEquals(content, input.readAllBytes());
+                }
+            } finally {
+                backend.remove(locator);
             }
         }
     }
