@@ -19,6 +19,8 @@ import com.flocier.domain.agent.runtime.llm.message.ToolCall;
 import com.flocier.domain.agent.runtime.llm.toolask.ToolAskRequest;
 import com.flocier.domain.agent.runtime.llm.toolask.ToolAskResponse;
 import com.flocier.domain.agent.runtime.memory.SessionContextCompactionService;
+import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
+import com.flocier.domain.agent.service.execute.react.ReactAgentWorkflowExecuteStrategy;
 import com.flocier.domain.agent.service.execute.react.step.ReactWorkflowRootNode;
 import com.flocier.domain.agent.service.execute.react.step.ReactWorkflowRunAgentsNode;
 import com.flocier.domain.agent.service.execute.react.step.factory.DefaultReactWorkflowStrategyFactory;
@@ -44,6 +46,18 @@ public class ReActAgentMessageContextTest {
         root.apply(command, DefaultReactWorkflowStrategyFactory.DynamicContext.builder()
                 .agentContext(context).build());
         Assert.assertEquals("分析资料\ninputs/file-notes.md", context.getTask());
+    }
+
+    @Test
+    public void materialManifestUsesUserUploadedFilesFence() {
+        ReactAgentWorkflowExecuteStrategy workflow = new ReactAgentWorkflowExecuteStrategy();
+        String content = ReflectionTestUtils.invokeMethod(workflow, "withFileManifest", "请分析文件",
+                List.of(new RunWorkspaceService.MaterializedFile("file-id", "facts.pdf",
+                        "application/pdf", 1024L, "inputs/file-id-facts.pdf")));
+        Assert.assertTrue(content.contains("<user_uploaded_files>"));
+        Assert.assertTrue(content.contains("inputs/file-id-facts.pdf"));
+        Assert.assertTrue(content.contains("</user_uploaded_files>"));
+        Assert.assertFalse(content.contains("storageKey"));
     }
 
     @Test

@@ -45,6 +45,9 @@ public class PythonToolResponseEntity {
      */
     private List<Map<String, Object>> artifacts = new ArrayList<>();
 
+    /** 仅材料服务间合同使用：Local 输出原字节，Java 校验后自行存储。 */
+    private List<Map<String, Object>> materialOutputs = new ArrayList<>();
+
     /**
      * 失败时的错误码。
      */

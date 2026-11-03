@@ -18,6 +18,11 @@ import com.flocier.domain.agent.runtime.agent.tool.mcp.McpToolDefinition;
 import com.flocier.domain.agent.runtime.agent.tool.impl.ArtifactReadTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolClient;
+import com.flocier.domain.agent.runtime.agent.tool.impl.MaterialTool;
+import com.flocier.domain.agent.runtime.file.MaterialFileAccessResolver;
+import com.alibaba.fastjson.JSON;
+import org.springframework.core.io.ClassPathResource;
+import java.nio.charset.StandardCharsets;
 import com.flocier.domain.agent.runtime.agent.tool.impl.RagRetrievalTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.SessionSearchTool;
 import com.flocier.domain.agent.runtime.memory.SessionSearchService;
@@ -103,6 +108,20 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
     private RunWorkspaceService runWorkspaceService;
     @Resource
     private WorkspaceArtifactRegistrationService workspaceArtifactRegistrationService;
+    @Resource
+    private MaterialFileAccessResolver materialFileAccessResolver;
+    @Resource
+    private com.flocier.domain.agent.runtime.artifact.content.ArtifactContentWriter materialArtifactWriter;
+    @Resource
+    private com.flocier.domain.agent.runtime.artifact.content.ArtifactContentRemover materialArtifactRemover;
+    @Value("${artifact.content.write-storage-type:local_artifact_storage}")
+    private String materialArtifactStorageType;
+    @Value("${artifact.content.write-prefix:}")
+    private String materialArtifactPrefix;
+    @Value("${conversation.material.enabled:true}")
+    private boolean materialEnabled;
+    @Value("${conversation.material.python-service:http://localhost:18081}")
+    private String materialPythonService;
     @Value("${memory.working.enabled:true}")
     private boolean workingMemoryEnabled;
 
@@ -152,6 +171,23 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
         appendMcpTools(tools);
 
         return new ToolCollection(tools);
+    }
+
+    /** 从 master Python 工具 schema 的受控投影加载材料工具，避免手写缩水参数表。 */
+    private void appendMaterialTools(List<BaseTool> tools) {
+        try (var input = new ClassPathResource("material-tool-catalog.json").getInputStream()) {
+            String json = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+            Map<String, Object> catalog = JSON.parseObject(json, Map.class);
+            for (var entry : catalog.entrySet()) {
+                if (hasTool(tools, entry.getKey())) continue;
+                Map<?, ?> definition = (Map<?, ?>) entry.getValue();
+                tools.add(new MaterialTool(entry.getKey(), String.valueOf(definition.get("description")),
+                        definition.get("params"), materialPythonService, pythonToolClient, materialFileAccessResolver,
+                        materialArtifactWriter, materialArtifactRemover, materialArtifactStorageType, materialArtifactPrefix));
+            }
+        } catch (Exception failure) {
+            throw new IllegalStateException("材料工具目录无法加载", failure);
+        }
     }
 
     /** 复盘单独创建工具实例，不发现 MCP、不构建业务工具、不绑定父上下文。 */

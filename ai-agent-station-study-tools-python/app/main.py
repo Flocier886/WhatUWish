@@ -1,4 +1,6 @@
 import logging
+import os
+import secrets
 
 from fastapi import FastAPI
 from fastapi.exception_handlers import request_validation_exception_handler
@@ -21,6 +23,17 @@ app = FastAPI(
 )
 
 app.include_router(router)
+
+
+@app.middleware("http")
+async def authenticate_material_bridge(request, call_next):
+    """在 FastAPI 解析 multipart 之前拒绝未认证请求，避免未授权文件落入上传缓冲区。"""
+    if request.url.path == "/api/v1/material/execute":
+        expected = os.getenv("AI_AGENT_MATERIAL_BRIDGE_TOKEN", "")
+        actual = request.headers.get("X-Material-Bridge-Token", "")
+        if not expected or not secrets.compare_digest(actual, expected):
+            return JSONResponse(status_code=403, content={"detail": "材料服务认证失败"})
+    return await call_next(request)
 
 
 @app.exception_handler(RequestValidationError)

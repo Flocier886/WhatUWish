@@ -9,6 +9,12 @@ spring:
       max-request-size: 33MB
 
 conversation:
+  material:
+    enabled: ${AI_AGENT_MATERIAL_ENABLED:true}
+    python-service: ${AI_AGENT_MATERIAL_PYTHON_SERVICE:http://localhost:18081}
+    # Java/Python 必须设置同一非空随机密钥；未配置时材料端点拒绝执行。
+    bridge-token: ${AI_AGENT_MATERIAL_BRIDGE_TOKEN:}
+    timeout-seconds: ${AI_AGENT_MATERIAL_TIMEOUT_SECONDS:180}
   files:
     session-lifetime-days: ${AI_AGENT_FILE_SESSION_LIFETIME_DAYS:30}
     max-file-bytes: ${AI_AGENT_FILE_MAX_BYTES:33554432}

@@ -76,12 +76,22 @@ public class LocalArtifactContentStoreBackend implements ArtifactContentStoreBac
     public ArtifactStoredContent write(ArtifactContentWriteRequest request) {
         if (request == null || request.getContent() == null) throw new ArtifactContentStoreException("ARTIFACT_UNAVAILABLE");
         Path path = resolveWritePath(request.getStorageKey());
+        Path temporary = null;
         try {
             Files.createDirectories(path.getParent());
-            Files.write(path, request.getContent(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-            return new ArtifactStoredContent(Files.size(path));
+            // 先写同目录临时文件，目标仅在完整写入后出现；已有目标不能被覆盖或误清理。
+            temporary = Files.createTempFile(path.getParent(), ".artifact-write-", ".tmp");
+            Files.write(temporary, request.getContent(), StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
+            long size = Files.size(temporary);
+            if (size != request.getContent().length) throw new IOException("incomplete artifact write");
+            Files.move(temporary, path);
+            return new ArtifactStoredContent(size);
         } catch (IOException exception) {
             throw new ArtifactContentStoreException("ARTIFACT_UNAVAILABLE", exception);
+        } finally {
+            if (temporary != null) {
+                try { Files.deleteIfExists(temporary); } catch (IOException ignored) { }
+            }
         }
     }
 

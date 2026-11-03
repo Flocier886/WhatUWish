@@ -11,6 +11,8 @@ import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 运行中正式 Artifact 的统一登记入口。
@@ -62,6 +64,33 @@ public class ArtifactRuntimeRegistrationService {
         ArtifactRuntimeRegistrationResult result = register(request);
         publishCreatedAfterCommit(result, request.getContext());
         return result;
+    }
+
+    /** 材料工具一次可能生成多个文件；先整批校验，数据库事务失败时回滚并延后发布事件。 */
+    @Transactional
+    public List<ArtifactRuntimeRegistrationResult> registerBatchAndPublish(
+            AgentContext context, ToolInvocationLedgerEntity invocation,
+            ArtifactRuntimeSource source, List<ArtifactRuntimeDescriptor> descriptors) {
+        List<ArtifactRuntimeRegistrationResult> results = new ArrayList<>();
+        // 先校验整批描述，再写入第一条账本，避免尾部无效对象造成部分登记。
+        for (ArtifactRuntimeDescriptor descriptor : descriptors) {
+            validate(ArtifactRuntimeRegistrationRequest.builder()
+                    .context(context).toolInvocation(invocation).source(source).descriptor(descriptor).build());
+        }
+        for (ArtifactRuntimeDescriptor descriptor : descriptors) {
+            String key = ledgerRecorder.idempotencyKeyFor(source, descriptor);
+            ArtifactLedgerEntity existing = artifactRepository.findByIdempotencyKey(key).orElse(null);
+            ArtifactLedgerEntity artifact = existing == null
+                    ? ledgerRecorder.recordBinding(invocation, runtimeResult(invocation),
+                    ArtifactRuntimeBinding.builder().source(source).descriptor(descriptor).build())
+                    : existing;
+            if (artifact == null) throw new IllegalStateException("材料产物账本登记失败");
+            results.add(new ArtifactRuntimeRegistrationResult(artifact, existing == null));
+        }
+        // 批次账本写完后才更新运行期 Registry；数据库提交失败仍需调用方撤回声明。
+        for (ArtifactRuntimeDescriptor descriptor : descriptors) context.requireArtifactRuntimeRegistry().register(source, descriptor);
+        for (ArtifactRuntimeRegistrationResult result : results) publishCreatedAfterCommit(result, context);
+        return List.copyOf(results);
     }
 
     private void validate(ArtifactRuntimeRegistrationRequest request) {

@@ -90,6 +90,14 @@ _ENVIRONMENT_OVERRIDES: dict[str, tuple[str, str]] = {
     "AI_AGENT_ARTIFACT_S3_PREFIX": ("artifact-storage", "s3-prefix"),
     "AI_AGENT_ARTIFACT_S3_CONNECT_TIMEOUT_SECONDS": ("artifact-storage", "s3-connect-timeout-seconds"),
     "AI_AGENT_ARTIFACT_S3_READ_TIMEOUT_SECONDS": ("artifact-storage", "s3-read-timeout-seconds"),
+    # OCR 与普通调研模型独立配置；兼容 master 的 OCR_TYPE/VLM/DeepSeek 环境变量。
+    "OCR_TYPE": ("material-ocr", "type"),
+    "VLM_MODEL_BASE_URL": ("material-ocr", "api-base"),
+    "VLM_API_KEY": ("material-ocr", "api-key"),
+    "VLM_MODEL_NAME": ("material-ocr", "model"),
+    "DEEPSEEK_OCR_BASE_URL": ("material-ocr", "deepseek-api-base"),
+    "DEEPSEEK_OCR_API_KEY": ("material-ocr", "deepseek-api-key"),
+    "DEEPSEEK_OCR_MODEL_NAME": ("material-ocr", "deepseek-model"),
     "PYTHON_TOOL_SERVER_HOST": ("server", "host"),
     "PYTHON_TOOL_SERVER_PORT": ("server", "port"),
 }

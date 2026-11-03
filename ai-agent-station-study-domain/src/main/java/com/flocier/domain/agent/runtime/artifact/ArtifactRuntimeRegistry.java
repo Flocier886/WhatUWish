@@ -56,6 +56,14 @@ public class ArtifactRuntimeRegistry {
                 .toList();
     }
 
+    /** 仅在材料产物整批登记失败时撤回本轮运行期声明，防止末态误交付。 */
+    public synchronized void removeByToolCallId(String toolCallId) {
+        if (StringUtils.isNotBlank(toolCallId)) {
+            bindings.removeIf(item -> item.getSource() != null
+                    && toolCallId.equals(item.getSource().getToolCallId()));
+        }
+    }
+
     public synchronized List<ArtifactRuntimeBinding> listVisibleBindings() {
         return bindings.stream().filter(ArtifactRuntimeBinding::isVisible).toList();
     }

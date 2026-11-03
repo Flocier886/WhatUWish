@@ -116,7 +116,9 @@ public class ReactAgentWorkflowExecuteStrategy {
     /** 把已物化文件的安全清单加入本轮用户消息，不把 locator 或宿主绝对路径交给模型。 */
     private String withFileManifest(String task, List<RunWorkspaceService.MaterializedFile> files) {
         if (files == null || files.isEmpty()) return task;
-        StringBuilder manifest = new StringBuilder(task).append("\n\n本轮已准备的用户文件（工作区相对路径；用 workspace_list/read/glob/grep 定位和读取）：\n");
+        // 沿用 master 的 user_uploaded_files 围栏语义；文件只在本轮用户消息中列出。
+        StringBuilder manifest = new StringBuilder(task).append("\n\n<user_uploaded_files>\n")
+                .append("本轮用户上传/可用的文件如下（已物化到本轮工作区；可用 workspace_list / workspace_read 定位文本，或按类型调用 docread / 数据处理工具）：\n");
         for (RunWorkspaceService.MaterializedFile file : files) {
             manifest.append("- fileId=").append(file.fileId())
                     .append("; name=").append(com.alibaba.fastjson.JSON.toJSONString(file.name()))
@@ -124,7 +126,7 @@ public class ReactAgentWorkflowExecuteStrategy {
                     .append("; bytes=").append(file.size())
                     .append("; path=").append(file.path()).append('\n');
         }
-        return manifest.toString();
+        return manifest.append("</user_uploaded_files>").toString();
     }
 
     /**
