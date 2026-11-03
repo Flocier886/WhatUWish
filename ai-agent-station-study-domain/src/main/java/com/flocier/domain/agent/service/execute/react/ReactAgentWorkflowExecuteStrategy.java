@@ -74,7 +74,8 @@ public class ReactAgentWorkflowExecuteStrategy {
                     agentContext.setAttribute("workingMemory.ledgerBootstrap", Boolean.TRUE);
                 }
             }
-            agentContext.setTask(withFileManifest(commandEntity.getMessage(), workspaceFiles));
+            agentContext.setTask(withFileManifest(commandEntity.getMessage(), workspaceFiles,
+                    runWorkspaceService.hasFiles(agentContext)));
             agentContext.setMemoryPrompt("");
             agentContext.setWorkingMemoryMessages(working);
 
@@ -114,11 +115,12 @@ public class ReactAgentWorkflowExecuteStrategy {
     }
 
     /** 把已物化文件的安全清单加入本轮用户消息，不把 locator 或宿主绝对路径交给模型。 */
-    private String withFileManifest(String task, List<RunWorkspaceService.MaterializedFile> files) {
-        if (files == null || files.isEmpty()) return task;
+    private String withFileManifest(String task, List<RunWorkspaceService.MaterializedFile> files, boolean hasWorkspaceFiles) {
+        if ((files == null || files.isEmpty()) && !hasWorkspaceFiles) return task;
+        if (files == null || files.isEmpty()) return task + "\n\n会话工作区保留了先前的文件；如需继续使用，请先调用 workspace_list 定位。";
         // 沿用 master 的 user_uploaded_files 围栏语义；文件只在本轮用户消息中列出。
         StringBuilder manifest = new StringBuilder(task).append("\n\n<user_uploaded_files>\n")
-                .append("本轮用户上传/可用的文件如下（已物化到本轮工作区；可用 workspace_list / workspace_read 定位文本，或按类型调用 docread / 数据处理工具）：\n");
+                .append("本轮明确引用的文件如下（已物化到会话工作区；此前的工作文件可用 workspace_list 查找）：\n");
         for (RunWorkspaceService.MaterializedFile file : files) {
             manifest.append("- fileId=").append(file.fileId())
                     .append("; name=").append(com.alibaba.fastjson.JSON.toJSONString(file.name()))

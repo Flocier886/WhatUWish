@@ -33,6 +33,10 @@ class ToolExecuteRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+class MaterialExecuteRequest(ToolExecuteRequest):
+    workspace_root: str = Field(alias="workspaceRoot")
+
+
 class ToolArtifact(BaseModel):
     artifact_id: str | None = Field(default=None, alias="artifactId")
     name: str
@@ -64,7 +68,7 @@ class ToolExecuteResponse(BaseModel):
     structured: dict[str, Any] = Field(default_factory=dict)
     ledger_facts: list[dict[str, Any]] = Field(default_factory=list, alias="ledgerFacts")
     artifacts: list[ToolArtifact] = Field(default_factory=list)
-    # 仅服务间材料桥使用：Local 产物由 Java 保存到自己的 Artifact Store。
+    # 材料工具返回本轮工作区生成路径，由 Java 保存为正式 Artifact。
     material_outputs: list[dict[str, str]] = Field(default_factory=list, alias="materialOutputs")
     error_code: str | None = Field(default=None, alias="errorCode")
     error_message: str | None = Field(default=None, alias="errorMessage")

@@ -76,7 +76,21 @@ curl http://localhost:18081/api/v1/health
 - `GET /api/v1/health`
 - `GET /api/v1/tools`
 - `POST /api/v1/tools/execute`
+- `POST /api/v1/material/execute`：Java 传入当前会话的 `workspaceRoot` 和相对文件路径，Python 直接读写共享目录
 - `POST /api/v1/rich-tools/deep-search/stream`
+
+材料工具要求 Java 与 Python 进程能看到同一绝对路径的会话工作区。Java 的
+`AI_AGENT_FILE_WORKSPACE_ROOT` 默认为项目运行目录下的 `data/run-workspaces`；
+本机分别启动时，两进程须访问同一磁盘。分容器部署时给两端挂载同一共享卷，
+并把 Java 的 `AI_AGENT_FILE_WORKSPACE_ROOT` 设置为两容器中相同的绝对路径，
+例如 `/data/run-workspaces`。材料请求仍使用两端相同的
+`AI_AGENT_MATERIAL_BRIDGE_TOKEN` 认证；目录未共享时调用明确失败。
+材料生成文件由 Java 从工作区写入配置的 Local/S3 Artifact Store，Python 不再
+通过 HTTP 回传文件字节。
+同一会话的 `inputs/` 与 `outputs/` 跨 Run 保留；Run 结束只释放上下文。
+过期会话目录由 Java 定时回收，默认每日扫描一次，`workspace-cleanup-interval-ms`
+可调整扫描间隔。多 Java 实例部署时还需保证同一会话只在一个实例上运行，
+否则进程内的会话占用无法防止跨实例同时写同一目录。
 
 ## 当前工具清单
 

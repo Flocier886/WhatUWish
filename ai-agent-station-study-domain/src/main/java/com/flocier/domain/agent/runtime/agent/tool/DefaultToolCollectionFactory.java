@@ -164,6 +164,7 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
                             workspaceArtifactRegistrationService));
                 }
             }
+            if (materialEnabled) appendMaterialTools(tools);
         }
         if (workingMemoryEnabled && !hasTool(tools, SessionSearchTool.NAME)) {
             tools.add(new SessionSearchTool(sessionSearchService));
@@ -173,7 +174,7 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
         return new ToolCollection(tools);
     }
 
-    /** 从 master Python 工具 schema 的受控投影加载材料工具，避免手写缩水参数表。 */
+    /** 从材料目录读取模型可见定义，各名称复用同一执行适配器。 */
     private void appendMaterialTools(List<BaseTool> tools) {
         try (var input = new ClassPathResource("material-tool-catalog.json").getInputStream()) {
             String json = new String(input.readAllBytes(), StandardCharsets.UTF_8);

@@ -12,6 +12,9 @@ import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewDescript
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewPolicy;
 import com.flocier.domain.agent.runtime.file.ConversationFileRecord;
 import com.flocier.domain.agent.runtime.file.ConversationFileRepository;
+import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
+import jakarta.annotation.Resource;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,7 +36,9 @@ import java.util.concurrent.Semaphore;
  * 文件字节交给 Artifact Content Port，文件身份和状态由会话文件仓储保存；两者不等同于 Run 的输入 Artifact。
  */
 @Service
+@Slf4j
 public class ConversationFileService {
+    @Resource private RunWorkspaceService workspace;
     private final ConversationFileSessionService sessions;
     private final ConversationFileRepository repository;
     private final ArtifactContentWriter writer;
@@ -138,6 +143,9 @@ public class ConversationFileService {
             throw new ConversationFileAccessException("FILE_NOT_READY");
         }
         repository.releaseFileSlot(sessionId);
+        // 数据库状态先撤销访问；物理副本清理失败时后续工作区读取仍会按状态拒绝。
+        try { if (workspace != null) workspace.removeInput(file); }
+        catch (RuntimeException cleanup) { log.warn("会话输入副本清理失败, fileId={}", fileId, cleanup); }
     }
 
     public ConversationFileRecord requireReady(String sessionId, String token, String fileId) {

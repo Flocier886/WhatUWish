@@ -10,6 +10,7 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolClient;
 import com.flocier.domain.agent.runtime.agent.tool.impl.RagRetrievalTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.SessionSearchTool;
+import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
 import com.flocier.domain.agent.runtime.memory.SessionSearchService;
 import com.flocier.domain.agent.runtime.llm.LLM;
 import com.flocier.domain.agent.service.armory.support.RagAdvanceAdvisorBeansProvider;
@@ -37,6 +38,50 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class DefaultToolCollectionFactoryTest {
+
+    @Test
+    public void shouldExposeMaterialToolsOnlyForEnabledRunWorkspace() {
+        ReactorConfig config = new ReactorConfig();
+        ReflectionTestUtils.setField(config, "toolConfigMap", Map.of());
+        ReflectionTestUtils.setField(config, "toolDefaults", Map.of("enabledTools", List.of()));
+        ReflectionTestUtils.setField(config, "skillRuntimeOptions", SkillRuntimeOptions.builder()
+                .enabled(false).reactEnabled(true).masterStyleToolsEnabled(true).build());
+        McpToolAccessor accessor = Mockito.mock(McpToolAccessor.class);
+        Mockito.when(accessor.listTools()).thenReturn(List.of());
+        DefaultToolCollectionFactory factory = new DefaultToolCollectionFactory();
+        ReflectionTestUtils.setField(factory, "reactorConfig", config);
+        ReflectionTestUtils.setField(factory, "mcpToolAccessor", accessor);
+        ReflectionTestUtils.setField(factory, "workingMemoryEnabled", false);
+        ReflectionTestUtils.setField(factory, "materialEnabled", true);
+
+        AgentContext context = AgentContext.builder().build();
+        assertFalse(factory.create(context).getOptional("csv_processor").isPresent());
+
+        context.setAttribute(RunWorkspaceService.ROOT_ATTRIBUTE, Path.of("run-workspace"));
+        ToolCollection materials = factory.create(context);
+        assertTrue(materials.getOptional("csv_processor").isPresent());
+        List<String> names = List.of("pdf_reader", "pdf_structure", "citation_extractor", "word_reader",
+                "excel_reader", "csv_processor", "html_processor", "markdown_processor", "text_processor",
+                "image_ocr", "data_clean", "data_merge", "data_transform", "data_aggregate",
+                "data_validate", "sql_query");
+        assertEquals(16, names.stream().filter(name -> materials.getOptional(name).isPresent()).count());
+        assertEquals(1, names.stream().map(name -> materials.getRequired(name).getClass()).distinct().count());
+        assertTrue(materials.getRequired("pdf_reader").description().contains("use pdf_structure"));
+        assertTrue(materials.getRequired("data_clean").description().contains("fill_value (not value)"));
+        assertTrue(materials.getRequired("sql_query").description().contains("Read-only SQL SELECT"));
+        Map<?, ?> pdfSchema = (Map<?, ?>) materials.getRequired("pdf_reader").params();
+        assertTrue(((List<?>) pdfSchema.get("required")).isEmpty());
+        Map<?, ?> pdfProperties = (Map<?, ?>) pdfSchema.get("properties");
+        assertTrue(pdfProperties.containsKey("merge_files"));
+        assertTrue(String.valueOf(((Map<?, ?>) pdfProperties.get("file_path")).get("description"))
+                .contains("会话工作区"));
+        String definitions = com.alibaba.fastjson.JSON.toJSONString(materials.exportToolDefinitions());
+        assertFalse(definitions.contains("本轮相对路径"));
+        assertFalse(definitions.contains("minio://"));
+
+        ReflectionTestUtils.setField(factory, "materialEnabled", false);
+        assertFalse(factory.create(context).getOptional("csv_processor").isPresent());
+    }
 
     @Test
     public void shouldRegisterSessionSearchOnlyWhenWorkingMemoryEnabled() {

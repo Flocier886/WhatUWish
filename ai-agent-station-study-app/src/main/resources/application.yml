@@ -21,6 +21,7 @@ conversation:
     max-files-per-session: ${AI_AGENT_FILE_MAX_PER_SESSION:50}
     max-concurrent-uploads: ${AI_AGENT_FILE_MAX_CONCURRENT_UPLOADS:4}
     workspace-root: ${AI_AGENT_FILE_WORKSPACE_ROOT:data/run-workspaces}
+    workspace-cleanup-interval-ms: ${AI_AGENT_FILE_WORKSPACE_CLEANUP_INTERVAL_MS:86400000}
     workspace-max-file-bytes: ${AI_AGENT_FILE_WORKSPACE_MAX_FILE_BYTES:33554432}
     workspace-max-total-bytes: ${AI_AGENT_FILE_WORKSPACE_MAX_TOTAL_BYTES:134217728}
     workspace-max-files: ${AI_AGENT_FILE_WORKSPACE_MAX_FILES:100}

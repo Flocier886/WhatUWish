@@ -53,7 +53,7 @@ public class ReActAgentMessageContextTest {
         ReactAgentWorkflowExecuteStrategy workflow = new ReactAgentWorkflowExecuteStrategy();
         String content = ReflectionTestUtils.invokeMethod(workflow, "withFileManifest", "请分析文件",
                 List.of(new RunWorkspaceService.MaterializedFile("file-id", "facts.pdf",
-                        "application/pdf", 1024L, "inputs/file-id-facts.pdf")));
+                        "application/pdf", 1024L, "inputs/file-id-facts.pdf")), true);
         Assert.assertTrue(content.contains("<user_uploaded_files>"));
         Assert.assertTrue(content.contains("inputs/file-id-facts.pdf"));
         Assert.assertTrue(content.contains("</user_uploaded_files>"));

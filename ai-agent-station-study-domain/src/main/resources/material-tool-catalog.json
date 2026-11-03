@@ -1,6 +1,6 @@
 {
   "pdf_reader": {
-    "description": "Professional PDF processor: extract text (full or by page range), detect and extract tables, save embedded images, search text across pages, extract bookmarks/outline, convert pages to images, split/merge/extract pages, get page dimensions and metadata. Handles scanned PDFs with OCR detection.",
+    "description": "PDF toolkit: operation=read|extract_tables|extract_images|extract_links|search|page_info|outline|convert_to_images|split|merge|extract_pages|metadata. Prefer read for text; use pdf_structure for academic outline.",
     "params": {
       "type": "object",
       "properties": {
@@ -25,7 +25,7 @@
         },
         "file_path": {
           "type": "string",
-          "description": "仅接受本轮 inputs/ 或 outputs/ 相对路径，或同会话有权限的 Artifact ID。"
+          "description": "Path to the PDF file. 接受会话工作区 inputs/ 或 outputs/ 相对路径，或同会话可见的 Artifact ID。"
         },
         "start_page": {
           "type": "integer",
@@ -64,11 +64,11 @@
         },
         "output_path": {
           "type": "string",
-          "description": "仅接受本轮 inputs/ 或 outputs/ 相对路径；生成文件写入 outputs/。"
+          "description": "Output file path for merge/extract_pages operations. 生成文件只能写入会话工作区 outputs/ 相对路径。"
         },
         "output_dir": {
           "type": "string",
-          "description": "仅接受本轮 inputs/ 或 outputs/ 相对路径；生成文件写入 outputs/。"
+          "description": "Output directory for split/convert_to_images/extract_images. 生成文件只能写入会话工作区 outputs/ 相对路径。"
         },
         "image_format": {
           "type": "string",
@@ -89,7 +89,7 @@
           "items": {
             "type": "string"
           },
-          "description": "List of PDF file paths to merge (in order). 每项必须是本轮相对路径。"
+          "description": "List of PDF file paths to merge (in order). 每项必须是会话工作区相对路径。"
         },
         "extract_metadata": {
           "type": "boolean",
@@ -106,20 +106,18 @@
           "maximum": 500000
         }
       },
-      "required": [
-        "file_path"
-      ],
+      "required": [],
       "additionalProperties": false
     }
   },
   "pdf_structure": {
-    "description": "Analyze a PDF's structure: page count, title, outline/bookmarks, heuristic section headings, and detected figures/tables with page numbers. Use before summarizing or navigating an academic paper.",
+    "description": "Analyze PDF structure: page count, title, outline/bookmarks, heuristic section headings, figures/tables. Use before summarizing academic papers.",
     "params": {
       "type": "object",
       "properties": {
         "file_path": {
           "type": "string",
-          "description": "仅接受本轮 inputs/ 或 outputs/ 相对路径，或同会话有权限的 Artifact ID。"
+          "description": "Path to the PDF file. 接受会话工作区 inputs/ 或 outputs/ 相对路径，或同会话可见的 Artifact ID。"
         }
       },
       "required": [
@@ -129,13 +127,13 @@
     }
   },
   "citation_extractor": {
-    "description": "Extract the reference list from an academic PDF. Returns each entry with its marker (e.g. [1]), full text, and any DOI/URL detected.",
+    "description": "Extract reference/bibliography list from an academic PDF (marker, full text, DOI/URL when detected).",
     "params": {
       "type": "object",
       "properties": {
         "file_path": {
           "type": "string",
-          "description": "仅接受本轮 inputs/ 或 outputs/ 相对路径，或同会话有权限的 Artifact ID。"
+          "description": "Path to the PDF file. 接受会话工作区 inputs/ 或 outputs/ 相对路径，或同会话可见的 Artifact ID。"
         }
       },
       "required": [
@@ -145,13 +143,13 @@
     }
   },
   "word_reader": {
-    "description": "Extract text from Word documents: .docx and .docm (structure, headings, tables) via python-docx; legacy binary .doc (Word 97–2003) as plain text via pyantiword with optional LibreOffice fallback.",
+    "description": "Read Word documents (.docx/.docm structure; legacy .doc plain text). Extract paragraphs, headings, tables, optional headers/footers.",
     "params": {
       "type": "object",
       "properties": {
         "file_path": {
           "type": "string",
-          "description": "仅接受本轮 inputs/ 或 outputs/ 相对路径，或同会话有权限的 Artifact ID。"
+          "description": "Path to the Word document (.docx, .docm, or legacy .doc). 接受会话工作区 inputs/ 或 outputs/ 相对路径，或同会话可见的 Artifact ID。"
         },
         "extract_tables": {
           "type": "boolean",
@@ -176,13 +174,13 @@
     }
   },
   "excel_reader": {
-    "description": "Read data from Excel files (.xlsx) with support for sheet selection, cell range extraction, and flexible output formats.",
+    "description": "Read Excel .xlsx/.xlsm: sheet by name/index, optional cell_range, output_format=records|dict|list.",
     "params": {
       "type": "object",
       "properties": {
         "file_path": {
           "type": "string",
-          "description": "仅接受本轮 inputs/ 或 outputs/ 相对路径，或同会话有权限的 Artifact ID。"
+          "description": "Path to the Excel file (.xlsx) to read. 接受会话工作区 inputs/ 或 outputs/ 相对路径，或同会话可见的 Artifact ID。"
         },
         "sheet_name": {
           "type": "string",
@@ -225,7 +223,7 @@
     }
   },
   "csv_processor": {
-    "description": "Read, query, write, analyze statistics, and convert CSV/TSV files using delimiter sniffing and UTF-8/Latin-1 encoding handling.",
+    "description": "CSV/TSV processor: operation=read|query|write|stats|convert. Read rows, filter/query, write output, compute stats, or convert formats.",
     "params": {
       "type": "object",
       "properties": {
@@ -242,7 +240,7 @@
         },
         "file_path": {
           "type": "string",
-          "description": "仅接受本轮 inputs/ 或 outputs/ 相对路径，或同会话有权限的 Artifact ID。"
+          "description": "Path to CSV/TSV: existing file for read/query/stats/convert; destination for write (write target must be under outputs/). Use write only when the user explicitly asked to save or export a file. 接受会话工作区 inputs/ 或 outputs/ 相对路径，或同会话可见的 Artifact ID。"
         },
         "delimiter": {
           "type": "string",
@@ -297,7 +295,7 @@
         },
         "output_path": {
           "type": "string",
-          "description": "仅接受本轮 inputs/ 或 outputs/ 相对路径；生成文件写入 outputs/。"
+          "description": "Output file path (convert). 生成文件只能写入会话工作区 outputs/ 相对路径。"
         },
         "output_format": {
           "type": "string",
@@ -392,7 +390,7 @@
     }
   },
   "html_processor": {
-    "description": "Read and analyze HTML files: plain text, links, tables, meta tags, and conversion to Markdown or plain text.",
+    "description": "HTML processor: operation=read|extract_links|extract_tables|extract_metadata|convert. Extract text/links/tables/meta or convert to markdown/plain_text.",
     "params": {
       "type": "object",
       "properties": {
@@ -409,7 +407,7 @@
         },
         "file_path": {
           "type": "string",
-          "description": "仅接受本轮 inputs/ 或 outputs/ 相对路径，或同会话有权限的 Artifact ID。"
+          "description": "Path to the HTML file. 接受会话工作区 inputs/ 或 outputs/ 相对路径，或同会话可见的 Artifact ID。"
         },
         "table_index": {
           "type": "integer",
@@ -426,7 +424,7 @@
         },
         "output_path": {
           "type": "string",
-          "description": "仅接受本轮 inputs/ 或 outputs/ 相对路径；生成文件写入 outputs/。"
+          "description": "Optional path to write converted output. 生成文件只能写入会话工作区 outputs/ 相对路径。"
         }
       },
       "required": [
@@ -437,7 +435,7 @@
     }
   },
   "markdown_processor": {
-    "description": "Professional Markdown document processor: read/parse structure, write/create/append markdown files, insert/replace/delete sections, build tables and lists, apply templates (story/report/article/meeting/readme/changelog), merge multiple files, format/prettify, generate TOC, and convert to HTML/plain text. Use this tool to directly create and edit markdown documents without writing code.",
+    "description": "Markdown processor: read/write/create/append/section edit/merge/convert/format/template. Use for structured markdown authoring and TOC/link extraction.",
     "params": {
       "type": "object",
       "properties": {
@@ -466,7 +464,7 @@
         },
         "file_path": {
           "type": "string",
-          "description": "仅接受本轮 inputs/ 或 outputs/ 相对路径，或同会话有权限的 Artifact ID。"
+          "description": "Path to the Markdown file (for read/write/append/prepend/insert/replace/delete/format/convert/merge output). 接受会话工作区 inputs/ 或 outputs/ 相对路径，或同会话可见的 Artifact ID。"
         },
         "content": {
           "type": "string",
@@ -533,14 +531,14 @@
         },
         "output_path": {
           "type": "string",
-          "description": "仅接受本轮 inputs/ 或 outputs/ 相对路径；生成文件写入 outputs/。"
+          "description": "Optional path to write output (for convert/generate_toc). 生成文件只能写入会话工作区 outputs/ 相对路径。"
         },
         "merge_files": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "List of file paths to merge (for merge operation). 每项必须是本轮相对路径。"
+          "description": "List of file paths to merge (for merge operation). 每项必须是会话工作区相对路径。"
         },
         "separator": {
           "type": "string",
@@ -599,7 +597,7 @@
         },
         "file_path_2": {
           "type": "string",
-          "description": "仅接受本轮 inputs/ 或 outputs/ 相对路径，或同会话有权限的 Artifact ID。"
+          "description": "Second file for operations that need two paths. 接受会话工作区 inputs/ 或 outputs/ 相对路径。"
         }
       },
       "required": [
@@ -609,7 +607,7 @@
     }
   },
   "text_processor": {
-    "description": "Professional text-file processor: read/write with encoding auto-detection (UTF-8, UTF-16/32, GB18030/GBK/Big5, Japanese/Korean, Windows code pages), regex search with capture groups, find-and-replace (single/all/regex), insert lines at position, append/prepend content, text transforms (uppercase/lowercase/title/strip/wrap/indent/dedent/sort/reverse/unique/number_lines), extract by pattern/line-range/markers, split file by delimiter or lines, join/concatenate multiple files, stats, head/tail, unified diff, detect_encoding, try_decodings. Use this tool for any text file manipulation without writing code.",
+    "description": "Text file processor: read/write/search/replace/insert/transform/stats/diff with encoding detection.",
     "params": {
       "type": "object",
       "properties": {
@@ -638,11 +636,11 @@
         },
         "file_path": {
           "type": "string",
-          "description": "仅接受本轮 inputs/ 或 outputs/ 相对路径，或同会话有权限的 Artifact ID。"
+          "description": "Path to the text file. 接受会话工作区 inputs/ 或 outputs/ 相对路径，或同会话可见的 Artifact ID。"
         },
         "file_path_2": {
           "type": "string",
-          "description": "仅接受本轮 inputs/ 或 outputs/ 相对路径，或同会话有权限的 Artifact ID。"
+          "description": "Second file path for diff operation. 接受会话工作区 inputs/ 或 outputs/ 相对路径。"
         },
         "encoding": {
           "type": "string",
@@ -777,14 +775,14 @@
         },
         "output_dir": {
           "type": "string",
-          "description": "仅接受本轮 inputs/ 或 outputs/ 相对路径；生成文件写入 outputs/。"
+          "description": "Output directory for split operation. 生成文件只能写入会话工作区 outputs/ 相对路径。"
         },
         "source_files": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "List of file paths to join/concatenate. 每项必须是本轮相对路径。"
+          "description": "List of file paths to join/concatenate. 每项必须是会话工作区相对路径。"
         },
         "separator": {
           "type": "string",
@@ -831,13 +829,13 @@
     }
   },
   "image_ocr": {
-    "description": "从图片提取文字。需要服务端 OCR_TYPE 和对应后端配置。",
+    "description": "Extract text from an image (PNG/JPG/WEBP/...) via cloud OCR. Pass workspace file_path. Optional lang=ch|en|ch_en or custom prompt. Backend selected by OCR_TYPE (vlm-ocr / deepseek-ocr).",
     "params": {
       "type": "object",
       "properties": {
         "file_path": {
           "type": "string",
-          "description": "仅接受本轮 inputs/ 或 outputs/ 相对路径，或同会话有权限的 Artifact ID。"
+          "description": "图片文件路径 接受会话工作区 inputs/ 或 outputs/ 相对路径，或同会话可见的 Artifact ID。"
         },
         "lang": {
           "type": "string",
@@ -855,7 +853,7 @@
     }
   },
   "data_clean": {
-    "description": "Clean and preprocess tabular data by removing duplicates, handling missing values, trimming whitespace, and normalizing data types.",
+    "description": "Clean tabular data: dedupe, fill/drop missing, trim whitespace, normalize types. For fill_missing with a literal value, pass fill_value (not value). Input via data / source_path / artifact.",
     "params": {
       "type": "object",
       "properties": {
@@ -969,11 +967,11 @@
         },
         "artifact": {
           "type": "string",
-          "description": "同会话有权限的 Artifact ID，或本轮相对路径"
+          "description": "Artifact reference to tabular data stored outside the message payload. Use instead of inlining large datasets. 同会话可见的 Artifact ID，或会话工作区相对路径。"
         },
         "source_path": {
           "type": "string",
-          "description": "仅接受本轮 inputs/ 或 outputs/ 相对路径，或同会话有权限的 Artifact ID。"
+          "description": "Path to a local JSON/JSONL/CSV/Parquet file. Convenience alias for 'artifact'. 接受会话工作区 inputs/ 或 outputs/ 相对路径，或同会话可见的 Artifact ID。"
         },
         "max_rows": {
           "type": "integer",
@@ -1003,7 +1001,7 @@
     }
   },
   "data_merge": {
-    "description": "Merge and join multiple datasets with support for inner, outer, left, and right joins, as well as concatenation operations.",
+    "description": "Merge/join tabular datasets: operation=merge|concat, how=inner|outer|left|right|cross. Provide left_data/right_data or left_artifact/right_artifact or datasets list.",
     "params": {
       "type": "object",
       "properties": {
@@ -1019,7 +1017,7 @@
               "type": "string"
             }
           ],
-          "description": "内联行记录或本轮相对路径/授权 Artifact ID"
+          "description": "Left dataset as list of records. 内联行记录、会话工作区路径或授权 Artifact ID。"
         },
         "right_data": {
           "oneOf": [
@@ -1033,7 +1031,7 @@
               "type": "string"
             }
           ],
-          "description": "内联行记录或本轮相对路径/授权 Artifact ID"
+          "description": "Right dataset as list of records. 内联行记录、会话工作区路径或授权 Artifact ID。"
         },
         "datasets": {
           "type": "array",
@@ -1050,15 +1048,15 @@
               }
             ]
           },
-          "description": "内联记录集或授权 Artifact ID/相对路径列表"
+          "description": "Multiple datasets for concatenation (alternative to left/right). Each entry may be either an inline array of records or an artifact-ref object. 内联记录集或会话工作区路径/授权 Artifact ID 列表。"
         },
         "left_artifact": {
           "type": "string",
-          "description": "同会话有权限的 Artifact ID，或本轮相对路径"
+          "description": "Artifact reference to tabular data stored outside the message payload. Use instead of inlining large datasets. 同会话可见的 Artifact ID，或会话工作区相对路径。"
         },
         "right_artifact": {
           "type": "string",
-          "description": "同会话有权限的 Artifact ID，或本轮相对路径"
+          "description": "Artifact reference to tabular data stored outside the message payload. Use instead of inlining large datasets. 同会话可见的 Artifact ID，或会话工作区相对路径。"
         },
         "max_rows": {
           "type": "integer",
@@ -1182,11 +1180,11 @@
         },
         "artifact": {
           "type": "string",
-          "description": "同会话有权限的 Artifact ID，或本轮相对路径"
+          "description": "Artifact reference to tabular data stored outside the message payload. Use instead of inlining large datasets. 同会话可见的 Artifact ID，或会话工作区相对路径。"
         },
         "source_path": {
           "type": "string",
-          "description": "仅接受本轮 inputs/ 或 outputs/ 相对路径，或同会话有权限的 Artifact ID。"
+          "description": "Path to a local JSON/JSONL/CSV/Parquet file. Convenience alias for 'artifact'. 接受会话工作区 inputs/ 或 outputs/ 相对路径，或同会话可见的 Artifact ID。"
         }
       },
       "required": [],
@@ -1194,7 +1192,7 @@
     }
   },
   "data_transform": {
-    "description": "Transform tabular data with operations including column renaming, type casting, value mapping, derived columns, and string transformations.",
+    "description": "Transform tabular data: rename columns, cast types, map values, derive columns, string upper/lower/strip. Pass transformations=[{type, ...}] (operations is accepted as alias).",
     "params": {
       "type": "object",
       "properties": {
@@ -1336,11 +1334,11 @@
         },
         "artifact": {
           "type": "string",
-          "description": "同会话有权限的 Artifact ID，或本轮相对路径"
+          "description": "Artifact reference to tabular data stored outside the message payload. Use instead of inlining large datasets. 同会话可见的 Artifact ID，或会话工作区相对路径。"
         },
         "source_path": {
           "type": "string",
-          "description": "仅接受本轮 inputs/ 或 outputs/ 相对路径，或同会话有权限的 Artifact ID。"
+          "description": "Path to a local JSON/JSONL/CSV/Parquet file. Convenience alias for 'artifact'. 接受会话工作区 inputs/ 或 outputs/ 相对路径，或同会话可见的 Artifact ID。"
         },
         "max_rows": {
           "type": "integer",
@@ -1370,7 +1368,7 @@
     }
   },
   "data_aggregate": {
-    "description": "Aggregate and summarize tabular data with group by operations, aggregation functions (sum, avg, count, min, max), and pivot tables.",
+    "description": "Aggregate tabular data: operation=groupby|pivot|describe|value_counts|rolling. Supports sum/avg/count/min/max and pivot tables. Input via data (records), source_path, or artifact.",
     "params": {
       "type": "object",
       "properties": {
@@ -1537,11 +1535,11 @@
         },
         "artifact": {
           "type": "string",
-          "description": "同会话有权限的 Artifact ID，或本轮相对路径"
+          "description": "Artifact reference to tabular data stored outside the message payload. Use instead of inlining large datasets. 同会话可见的 Artifact ID，或会话工作区相对路径。"
         },
         "source_path": {
           "type": "string",
-          "description": "仅接受本轮 inputs/ 或 outputs/ 相对路径，或同会话有权限的 Artifact ID。"
+          "description": "Path to a local JSON/JSONL/CSV/Parquet file. Convenience alias for 'artifact'. 接受会话工作区 inputs/ 或 outputs/ 相对路径，或同会话可见的 Artifact ID。"
         },
         "max_rows": {
           "type": "integer",
@@ -1571,7 +1569,7 @@
     }
   },
   "data_validate": {
-    "description": "Validate tabular data against schemas and rules including type checks, range validation, required fields, patterns, and uniqueness constraints.",
+    "description": "Validate tabular data against schema/rules: types, ranges, required fields, regex patterns, uniqueness. Returns validation report (not a transformed table).",
     "params": {
       "type": "object",
       "properties": {
@@ -1687,11 +1685,11 @@
         },
         "artifact": {
           "type": "string",
-          "description": "同会话有权限的 Artifact ID，或本轮相对路径"
+          "description": "Artifact reference to tabular data stored outside the message payload. Use instead of inlining large datasets. 同会话可见的 Artifact ID，或会话工作区相对路径。"
         },
         "source_path": {
           "type": "string",
-          "description": "仅接受本轮 inputs/ 或 outputs/ 相对路径，或同会话有权限的 Artifact ID。"
+          "description": "Path to a local JSON/JSONL/CSV/Parquet file. Convenience alias for 'artifact'. 接受会话工作区 inputs/ 或 outputs/ 相对路径，或同会话可见的 Artifact ID。"
         },
         "max_rows": {
           "type": "integer",
@@ -1721,7 +1719,7 @@
     }
   },
   "sql_query": {
-    "description": "Execute SQL queries on tabular data. Supports SELECT queries with JOINs, WHERE clauses, GROUP BY, ORDER BY, and aggregations.",
+    "description": "Read-only SQL SELECT on tabular data (JOIN/WHERE/GROUP BY/ORDER BY/aggregates). Provide query + tables map or data/source_path (registered as table 'data'). Destructive SQL is rejected.",
     "params": {
       "type": "object",
       "properties": {
@@ -1731,7 +1729,7 @@
         },
         "tables": {
           "type": "object",
-          "description": "表名到内联记录集或授权 Artifact ID/相对路径的映射",
+          "description": "Named tables as mapping of table_name to rows. Each value may be an inline array of records or an artifact-ref object. 表名映射到内联记录集、会话工作区路径或授权 Artifact ID。",
           "additionalProperties": {
             "oneOf": [
               {
@@ -1755,11 +1753,11 @@
         },
         "artifact": {
           "type": "string",
-          "description": "同会话有权限的 Artifact ID，或本轮相对路径"
+          "description": "Artifact reference to tabular data stored outside the message payload. Use instead of inlining large datasets. 同会话可见的 Artifact ID，或会话工作区相对路径。"
         },
         "source_path": {
           "type": "string",
-          "description": "仅接受本轮 inputs/ 或 outputs/ 相对路径，或同会话有权限的 Artifact ID。"
+          "description": "Path to a local JSON/JSONL/CSV/Parquet file. Convenience alias for 'artifact'. 接受会话工作区 inputs/ 或 outputs/ 相对路径，或同会话可见的 Artifact ID。"
         },
         "max_rows": {
           "type": "integer",

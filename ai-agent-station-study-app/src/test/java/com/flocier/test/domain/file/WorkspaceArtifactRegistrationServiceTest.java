@@ -17,12 +17,14 @@ import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
 import com.flocier.domain.ledger.service.LedgerRecordingService;
 import com.flocier.infrastructure.artifact.LocalArtifactContentStoreBackend;
 import com.flocier.infrastructure.artifact.RoutingArtifactContentStore;
+import com.flocier.infrastructure.persistent.memory.InMemoryConversationFileRepository;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import java.nio.file.Files;
 import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -40,6 +42,7 @@ public class WorkspaceArtifactRegistrationServiceTest {
     public void registersOriginalImageBytesOnceWithTrustedInvocationAndPreview() throws Exception {
         var backend = new LocalArtifactContentStoreBackend(temporary.newFolder("store").getPath());
         var workspace = new RunWorkspaceService(new RoutingArtifactContentStore(List.of(backend)),
+                new InMemoryConversationFileRepository(),
                 temporary.newFolder("runs").getPath());
         var context = AgentContext.builder().sessionId("session").requestId("request").traceId("trace").build();
         context.setAttribute("runId", "run");
@@ -52,9 +55,11 @@ public class WorkspaceArtifactRegistrationServiceTest {
             var savedByKey = new java.util.HashMap<String, ArtifactLedgerEntity>();
             var writes = new AtomicInteger();
             var written = new AtomicReference<ArtifactContentWriteRequest>();
+            var versions = new ArrayList<byte[]>();
             ArtifactContentWriter writer = request -> {
                 writes.incrementAndGet();
                 written.set(request);
+                versions.add(request.getContent().clone());
                 return new ArtifactStoredContent(request.getContent().length);
             };
             IArtifactLedgerRepository artifacts = mock(IArtifactLedgerRepository.class);
@@ -83,6 +88,14 @@ public class WorkspaceArtifactRegistrationServiceTest {
             assertEquals("image", JSON.parseObject(saved.get().getMetadataJson())
                     .getJSONObject("preview").getString("kind"));
             assertEquals("output", saved.get().getArtifactRole());
+
+            String firstArtifactId = saved.get().getArtifactId();
+            Files.write(path, new byte[]{(byte) 137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3});
+            assertEquals(true, registration.register(context, path, "call").get("created"));
+            assertNotEquals(firstArtifactId, saved.get().getArtifactId());
+            assertEquals(2, writes.get());
+            assertArrayEquals(png, versions.get(0));
+            assertArrayEquals(Files.readAllBytes(path), versions.get(1));
 
             var markdown = workspace.writable(context, "outputs/readme.md");
             Files.writeString(markdown, "# Report");
