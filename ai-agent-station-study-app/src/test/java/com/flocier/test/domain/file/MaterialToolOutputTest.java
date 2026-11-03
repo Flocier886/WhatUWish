@@ -14,10 +14,13 @@ import com.flocier.domain.ledger.adapter.repository.IArtifactLedgerRepository;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.agent.runtime.file.MaterialFileAccessResolver;
 import org.junit.Test;
+import org.junit.Rule;
+import org.junit.rules.TemporaryFolder;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.nio.charset.StandardCharsets;
-import java.util.Base64;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.net.http.HttpClient;
@@ -30,8 +33,9 @@ import static org.junit.Assert.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-/** Local 材料产物由 Java 保存，写入失败时不得向 Agent 宣称 Artifact 已交付。 */
+/** 共享工作区产物由 Java 保存，写入失败时不得向 Agent 宣称 Artifact 已交付。 */
 public class MaterialToolOutputTest {
+    @Rule public TemporaryFolder temporary = new TemporaryFolder();
     @Test
     public void materialBridgeUsesDedicatedTimeoutAndFailsClosedOnTimeout() throws Exception {
         PythonToolClient client = new PythonToolClient();
@@ -39,18 +43,18 @@ public class MaterialToolOutputTest {
         ReflectionTestUtils.setField(client, "httpClient", transport);
         ReflectionTestUtils.setField(client, "materialBridgeToken", "test-secret");
         ReflectionTestUtils.setField(client, "materialTimeoutSeconds", 3);
-        ReflectionTestUtils.setField(client, "artifactWriteStorageType", "local_artifact_storage");
         when(transport.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                 .thenThrow(new HttpTimeoutException("timed out"));
         var response = client.executeMaterial("http://unused.invalid", "csv_processor",
                 ToolInvokeRequest.builder().toolName("csv_processor").arguments(Map.of()).build(),
-                AgentContext.builder().build(), new MaterialFileAccessResolver.Prepared(Map.of(), List.of()));
+                AgentContext.builder().build(), new MaterialFileAccessResolver.Prepared(Map.of(), List.of(), "C:/shared/run"));
 
         assertFalse(response.isSuccess());
         assertEquals("material_transport_error", response.getErrorCode());
         var request = org.mockito.ArgumentCaptor.forClass(HttpRequest.class);
         verify(transport).send(request.capture(), any(HttpResponse.BodyHandler.class));
         assertEquals(Duration.ofSeconds(3), request.getValue().timeout().orElseThrow());
+        assertEquals("application/json", request.getValue().headers().firstValue("Content-Type").orElseThrow());
     }
 
     @Test
@@ -59,13 +63,12 @@ public class MaterialToolOutputTest {
         HttpClient transport = mock(HttpClient.class);
         ReflectionTestUtils.setField(client, "httpClient", transport);
         ReflectionTestUtils.setField(client, "materialBridgeToken", "test-secret");
-        ReflectionTestUtils.setField(client, "artifactWriteStorageType", "local_artifact_storage");
         when(transport.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                 .thenThrow(new InterruptedException("stopped"));
         try {
             var response = client.executeMaterial("http://unused.invalid", "csv_processor",
                     ToolInvokeRequest.builder().toolName("csv_processor").arguments(Map.of()).build(),
-                    AgentContext.builder().build(), new MaterialFileAccessResolver.Prepared(Map.of(), List.of()));
+                    AgentContext.builder().build(), new MaterialFileAccessResolver.Prepared(Map.of(), List.of(), "C:/shared/run"));
             assertFalse(response.isSuccess());
             assertEquals("material_interrupted", response.getErrorCode());
             assertTrue(Thread.currentThread().isInterrupted());
@@ -75,12 +78,13 @@ public class MaterialToolOutputTest {
     }
 
     @Test
-    public void storesReturnedBytesOnJavaSideAndPreservesArtifactId() throws Exception {
+    public void storesSharedWorkspaceFileOnJavaSideAndPreservesArtifactId() throws Exception {
         byte[] content = "a,b\n1,2\n".getBytes(StandardCharsets.UTF_8);
-        PythonToolResponseEntity response = response(content);
+        Path root = workspaceWithOutput(content);
+        PythonToolResponseEntity response = response();
         MaterialFileAccessResolver access = mock(MaterialFileAccessResolver.class);
         when(access.prepare(any(), anyString(), anyMap())).thenReturn(
-                new MaterialFileAccessResolver.Prepared(Map.of(), List.of()));
+                new MaterialFileAccessResolver.Prepared(Map.of(), List.of(), root.toString()));
         PythonToolClient client = mock(PythonToolClient.class);
         when(client.executeMaterial(anyString(), anyString(), any(), any(), any())).thenReturn(response);
         ArtifactContentWriter writer = mock(ArtifactContentWriter.class);
@@ -98,12 +102,13 @@ public class MaterialToolOutputTest {
 
     @Test
     public void failsClosedWhenJavaStoreCannotPersistOutput() throws Exception {
+        Path root = workspaceWithOutput("data".getBytes(StandardCharsets.UTF_8));
         MaterialFileAccessResolver access = mock(MaterialFileAccessResolver.class);
         when(access.prepare(any(), anyString(), anyMap())).thenReturn(
-                new MaterialFileAccessResolver.Prepared(Map.of(), List.of()));
+                new MaterialFileAccessResolver.Prepared(Map.of(), List.of(), root.toString()));
         PythonToolClient client = mock(PythonToolClient.class);
         when(client.executeMaterial(anyString(), anyString(), any(), any(), any()))
-                .thenReturn(response("data".getBytes(StandardCharsets.UTF_8)));
+                .thenReturn(response());
         ArtifactContentWriter writer = mock(ArtifactContentWriter.class);
         when(writer.write(any())).thenThrow(new IllegalStateException("store unavailable"));
         ArtifactContentRemover remover = mock(ArtifactContentRemover.class);
@@ -115,6 +120,26 @@ public class MaterialToolOutputTest {
         assertTrue(result.getArtifactRefs().isEmpty());
         assertEquals("material_output_failed", result.getErrorCode());
         verify(remover, never()).remove(any());
+    }
+
+    @Test
+    public void refusesOutputPathOutsideSharedRunDirectory() throws Exception {
+        Path root = workspaceWithOutput("data".getBytes(StandardCharsets.UTF_8));
+        MaterialFileAccessResolver access = mock(MaterialFileAccessResolver.class);
+        when(access.prepare(any(), anyString(), anyMap())).thenReturn(
+                new MaterialFileAccessResolver.Prepared(Map.of(), List.of(), root.toString()));
+        PythonToolResponseEntity invalid = response();
+        invalid.setMaterialOutputs(List.of(Map.of("artifactId", "sample-id", "fileName", "data.csv",
+                "relativePath", "outputs/../../private/data.csv")));
+        PythonToolClient client = mock(PythonToolClient.class);
+        when(client.executeMaterial(anyString(), anyString(), any(), any(), any())).thenReturn(invalid);
+        ArtifactContentWriter writer = mock(ArtifactContentWriter.class);
+        ToolResultPayload result = (ToolResultPayload) tool(client, access, writer,
+                mock(ArtifactContentRemover.class)).execute(
+                ToolInvokeRequest.builder().toolName("data_clean").arguments(Map.of()).build(),
+                AgentContext.builder().build());
+        assertFalse(result.isSuccess());
+        verify(writer, never()).write(any());
     }
 
     @Test
@@ -163,13 +188,20 @@ public class MaterialToolOutputTest {
         verify(remover, never()).remove(any());
     }
 
-    private PythonToolResponseEntity response(byte[] content) {
+    private Path workspaceWithOutput(byte[] content) throws Exception {
+        Path root = temporary.newFolder("workspace").toPath();
+        Files.createDirectory(root.resolve("outputs"));
+        Files.write(root.resolve("outputs/data.csv"), content);
+        return root;
+    }
+
+    private PythonToolResponseEntity response() {
         PythonToolResponseEntity response = new PythonToolResponseEntity();
         response.setSuccess(true);
         response.setOutput("done");
         response.setLlmObservation("done");
         response.setMaterialOutputs(List.of(Map.of("artifactId", "sample-id", "fileName", "data.csv",
-                "contentBase64", Base64.getEncoder().encodeToString(content))));
+                "relativePath", "outputs/data.csv")));
         return response;
     }
 

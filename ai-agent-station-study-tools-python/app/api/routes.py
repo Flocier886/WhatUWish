@@ -5,7 +5,7 @@ from queue import Queue
 from threading import Thread
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Form
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from app.deepsearch.execution import DeepSearchCancellationToken, DeepSearchEventPublisher, DeepSearchExecutionContext
@@ -24,44 +24,19 @@ from app.report.models import ReportContentDelta, ReportProgressEvent, ReportSta
 from app.report.service import create_report_service
 from app.image_generation.models import ImageGenerationProgressEvent, ImageGenerationStartRequest
 from app.image_generation.service import create_image_generation_service
-from app.runtime.models import ToolExecuteRequest, ToolExecuteResponse
+from app.runtime.models import MaterialExecuteRequest, ToolExecuteRequest, ToolExecuteResponse
 from app.runtime.registry import TOOL_REGISTRY
 from app.material.service import execute_material
-from app.runtime.models import ToolContext
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
 @router.post("/api/v1/material/execute", response_model=ToolExecuteResponse)
-async def execute_material_tool(
-    tool_name: str = Form(alias="toolName"),
-    arguments_json: str = Form(alias="argumentsJson"),
-    context_json: str = Form(alias="contextJson"),
-    output_transport: str = Form(default="python_store", alias="outputTransport"),
-    files: list[UploadFile] = File(default=[]),
-) -> ToolExecuteResponse:
-    """Java 授权后用 multipart 传原始字节；模型参数不包含存储凭据。"""
-    try:
-        arguments = json.loads(arguments_json)
-        context = ToolContext.model_validate_json(context_json)
-        if not isinstance(arguments, dict) or len(files) > 20 or output_transport not in {"python_store", "java_store"}:
-            raise ValueError("材料参数或文件数量无效")
-    except (ValueError, TypeError) as exc:
-        raise HTTPException(status_code=400, detail="材料请求格式无效") from exc
-    delivered = []
-    total = 0
-    try:
-        for item in files:
-            content = await item.read(32 * 1024 * 1024 + 1)
-            total += len(content)
-            if not content or len(content) > 32 * 1024 * 1024 or total > 64 * 1024 * 1024:
-                raise HTTPException(status_code=413, detail="材料超过输入预算")
-            delivered.append((item.filename or "file.bin", content))
-    finally:
-        for item in files:
-            await item.close()
-    return await asyncio.to_thread(execute_material, tool_name, arguments, context, delivered, output_transport)
+async def execute_material_tool(payload: MaterialExecuteRequest) -> ToolExecuteResponse:
+    """Java 注入当前 Run 工作区，Python 直接在共享目录处理文件。"""
+    return await asyncio.to_thread(execute_material, payload.tool_name, payload.arguments,
+                                   payload.context, payload.workspace_root)
 
 
 @router.get("/api/v1/health")

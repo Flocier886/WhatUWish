@@ -27,7 +27,7 @@ app.include_router(router)
 
 @app.middleware("http")
 async def authenticate_material_bridge(request, call_next):
-    """在 FastAPI 解析 multipart 之前拒绝未认证请求，避免未授权文件落入上传缓冲区。"""
+    """材料工作区入口只接受已认证的 Java 服务调用。"""
     if request.url.path == "/api/v1/material/execute":
         expected = os.getenv("AI_AGENT_MATERIAL_BRIDGE_TOKEN", "")
         actual = request.headers.get("X-Material-Bridge-Token", "")

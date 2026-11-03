@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -19,7 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** 材料工具的唯一文件授权入口：模型只提交本轮相对路径或同会话可见 Artifact ID。 */
+/** 材料工具的文件入口：模型只提交会话工作区相对路径或同会话可见 Artifact ID。 */
 @Service
 @RequiredArgsConstructor
 public class MaterialFileAccessResolver {
@@ -100,7 +101,7 @@ public class MaterialFileAccessResolver {
                     throw new IllegalArgumentException("材料类型与所选工具不匹配");
             }
         }
-        return new Prepared(prepared, List.copyOf(files));
+        return new Prepared(prepared, List.copyOf(files), workspace.root(context).toString());
     }
 
     private Object mapDataset(AgentContext context, Object value, List<DeliveredFile> files) {
@@ -147,17 +148,17 @@ public class MaterialFileAccessResolver {
         }
         if (!(value instanceof String text) || text.isBlank()) throw new IllegalArgumentException("材料文件引用无效");
         if (text.startsWith("@input/") || text.startsWith("@output/"))
-            throw new IllegalArgumentException("材料内部令牌只能由服务端生成");
+            throw new IllegalArgumentException("材料工具不再接受旧文件令牌");
         if (OUTPUT_KEYS.contains(key) || "file_path".equals(key) && mutateSource && isNewFileOperation(context, text)) {
             workspace.writable(context, text);
-            return outputToken(text);
+            return outputPath(text);
         }
         if ("file_path".equals(key) && mutateSource && text.startsWith("outputs/")) {
             // 后续调用可以读取该文件，但写入内核始终操作隔离副本，不修改 Run 原文件。
             workspace.readable(context, text);
         }
         if (files.size() >= MAX_FILES) throw new IllegalArgumentException("材料文件数量超过上限");
-        byte[] bytes;
+        Path path;
         String name;
         if ((ARTIFACT_KEYS.contains(key) || "source_path".equals(key) || "file_path".equals(key))
                 && !text.startsWith("inputs/") && !text.startsWith("outputs/")) {
@@ -176,54 +177,51 @@ public class MaterialFileAccessResolver {
                 throw new IllegalArgumentException("Artifact 大小或存储描述不受支持");
             if ("file_path".equals(key) && mutateSource)
                 throw new IllegalArgumentException("不能直接修改 Artifact；请先复制到本轮 outputs/");
-            try (InputStream stream = contentStore.openDownload(new ArtifactContentLocator(
-                    artifact.getStorageType(), artifact.getStorageKey(), null))) {
-                bytes = readBounded(stream, size);
-            } catch (IOException failure) { throw new IllegalArgumentException("Artifact 内容不可读取", failure); }
             name = artifact.getFileName() == null ? "artifact.bin" : artifact.getFileName();
+            String safeName = name.replaceAll("[^\\p{L}\\p{N}._-]", "_");
+            String relative = "inputs/artifacts/" + artifact.getArtifactId() + "-" + safeName;
+            path = workspace.readable(context, relative);
+            try {
+                Files.createDirectories(path.getParent());
+                if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+                    Path staging = Files.createTempFile(path.getParent(), ".material-", ".part");
+                    try {
+                        try (InputStream source = contentStore.openDownload(new ArtifactContentLocator(
+                                artifact.getStorageType(), artifact.getStorageKey(), null));
+                             OutputStream target = Files.newOutputStream(staging)) {
+                            copyBounded(source, target, size);
+                        }
+                        try { Files.move(staging, path); }
+                        catch (java.nio.file.FileAlreadyExistsException concurrent) {
+                            // 同一 Run 的另一工具已完成物化，下面统一核对目标大小。
+                        }
+                    } finally {
+                        Files.deleteIfExists(staging);
+                    }
+                }
+                if (Files.size(path) != size) throw new IOException("Artifact 大小不符");
+            } catch (Exception failure) { throw new IllegalArgumentException("Artifact 内容不可读取", failure); }
         } else {
             if (!text.startsWith("inputs/") && !text.startsWith("outputs/"))
                 throw new IllegalArgumentException("只接受本轮工作区相对路径");
-            Path path = workspace.readable(context, text);
+            path = workspace.readable(context, text);
             if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new IllegalArgumentException("材料文件不存在");
-            if (text.startsWith("inputs/")) {
-                List<RunWorkspaceService.MaterializedFile> manifest = context.getAttribute(RunWorkspaceService.FILES_ATTRIBUTE);
-                if (manifest == null || manifest.stream().noneMatch(file -> file.path().equals(text)))
-                    throw new IllegalArgumentException("输入文件不在本轮已选清单中");
-                RunWorkspaceService.MaterializedFile selected = manifest.stream()
-                        .filter(file -> file.path().equals(text)).findFirst().orElseThrow();
-                // getAttribute 是泛型方法；直接作为 String.valueOf 实参会误选 char[] 重载。
-                Object runIdAttribute = context.getAttribute("runId");
-                String runId = String.valueOf(runIdAttribute);
-                String identity = "conversation-file:input:" + runId + ":" + selected.fileId();
-                String inputId = java.util.UUID.nameUUIDFromBytes(identity.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
-                ArtifactLedgerEntity inputArtifact = artifacts.findByArtifactId(inputId).orElseThrow(() ->
-                        new IllegalArgumentException("本轮输入文件尚未登记"));
-                if (!runId.equals(inputArtifact.getRunId())
-                        || !context.getSessionId().equals(inputArtifact.getSessionId())
-                        || !"input".equalsIgnoreCase(inputArtifact.getArtifactRole())
-                        || Integer.valueOf(1).equals(inputArtifact.getDeleted()))
-                    throw new IllegalArgumentException("本轮输入文件授权失效");
-            }
             try {
                 long size = Files.size(path);
                 if (size <= 0 || size > MAX_FILE_BYTES) throw new IllegalArgumentException("材料文件大小超限");
-                try (InputStream stream = Files.newInputStream(path)) { bytes = readBounded(stream, size); }
             } catch (IOException failure) { throw new IllegalArgumentException("材料文件不可读取", failure); }
             name = path.getFileName().toString();
-            if (text.startsWith("inputs/")) {
-                List<RunWorkspaceService.MaterializedFile> selectedFiles = context.getAttribute(RunWorkspaceService.FILES_ATTRIBUTE);
-                RunWorkspaceService.MaterializedFile selected = selectedFiles.stream().filter(file -> file.path().equals(text))
-                        .findFirst().orElseThrow();
-                name = selected.name();
-            }
+            if (text.startsWith("inputs/") && !text.startsWith("inputs/artifacts/"))
+                name = workspace.inputName(context, path);
         }
-        long total = bytes.length;
-        for (DeliveredFile file : files) total += file.content().length;
-        if (total > MAX_TOTAL_BYTES) throw new IllegalArgumentException("本次材料总大小超过上限");
-        String token = "@input/" + files.size();
-        files.add(new DeliveredFile(name, bytes));
-        return token;
+        try {
+            long total = Files.size(path);
+            for (DeliveredFile file : files) total += Files.size(workspace.readable(context, file.path()));
+            if (total > MAX_TOTAL_BYTES) throw new IllegalArgumentException("本次材料总大小超过上限");
+        } catch (IOException failure) { throw new IllegalArgumentException("材料文件不可读取", failure); }
+        String relative = workspace.relative(context, path);
+        files.add(new DeliveredFile(name, relative));
+        return relative;
     }
 
     private boolean isNewFileOperation(AgentContext context, String text) {
@@ -232,13 +230,13 @@ public class MaterialFileAccessResolver {
         return !Files.exists(target, LinkOption.NOFOLLOW_LINKS);
     }
 
-    private String outputToken(String text) {
+    private String outputPath(String text) {
         if (text == null || !text.startsWith("outputs/") || text.contains("\\") || text.contains("..")
                 || text.contains(":") || text.contains("//")) throw new IllegalArgumentException("生成文件只允许 outputs/ 相对路径");
         String relative = text.substring("outputs/".length());
         if (relative.isBlank() || relative.endsWith("/") || relative.startsWith("/"))
             throw new IllegalArgumentException("生成文件路径无效");
-        return "@output/" + relative;
+        return text;
     }
 
     private boolean isInternalKey(String key) {
@@ -246,12 +244,18 @@ public class MaterialFileAccessResolver {
                 "request_id", "fileInfo", "file_store").contains(key);
     }
 
-    private byte[] readBounded(InputStream stream, long expectedSize) throws IOException {
-        byte[] data = stream.readNBytes((int) Math.min(MAX_FILE_BYTES + 1, expectedSize + 1));
-        if (data.length != expectedSize || stream.read() != -1) throw new IllegalArgumentException("材料读取大小不符");
-        return data;
+    private void copyBounded(InputStream source, OutputStream target, long expectedSize) throws IOException {
+        byte[] buffer = new byte[8192];
+        long total = 0;
+        int count;
+        while ((count = source.read(buffer)) != -1) {
+            total += count;
+            if (total > expectedSize || total > MAX_FILE_BYTES) throw new IOException("材料读取大小不符");
+            target.write(buffer, 0, count);
+        }
+        if (total != expectedSize) throw new IOException("材料读取大小不符");
     }
 
-    public record DeliveredFile(String fileName, byte[] content) { }
-    public record Prepared(Map<String, Object> arguments, List<DeliveredFile> files) { }
+    public record DeliveredFile(String fileName, String path) { }
+    public record Prepared(Map<String, Object> arguments, List<DeliveredFile> files, String workspaceRoot) { }
 }

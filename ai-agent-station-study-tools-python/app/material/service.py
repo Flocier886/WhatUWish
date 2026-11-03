@@ -1,31 +1,25 @@
-"""在独立临时目录运行 master 材料内核；仅接收 Java 授权交付的字节。"""
+"""在 Java/Python 共享的会话工作区运行材料处理内核。"""
 
 from __future__ import annotations
 
 import json
-import base64
+from contextlib import contextmanager
 import os
 import re
 import shutil
-import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
 
 from app.material.docread._compat import ToolContext, ToolResult
-from app.runtime.artifact_storage import _guess_artifact_mime, persist_file, remove_unregistered_artifact
-from app.runtime.models import ToolArtifact, ToolContext as RuntimeToolContext, ToolExecuteResponse
+from app.runtime.models import ToolContext as RuntimeToolContext, ToolExecuteResponse
 
-_MAX_INPUT = 32 * 1024 * 1024
-_MAX_TOTAL = 64 * 1024 * 1024
 _MAX_OUTPUT = 32 * 1024 * 1024
 _MAX_OUTPUT_TOTAL = 64 * 1024 * 1024
 _MAX_EXPANDED = 128 * 1024 * 1024
 _MAX_XLSX_CELLS = 200_000
 _MAX_PDF_PAGES = 200
 _MAX_RESULT = 16_000
-_TOKEN = re.compile(r"^@input/([0-9]+)$")
-_OUTPUT = re.compile(r"^@output/([A-Za-z0-9_./-]+)$")
 _PATH_KEYS = frozenset({"file_path", "file_path_2", "source_path", "source_files", "merge_files", "output_path", "output_dir", "artifact", "left_artifact", "right_artifact", "datasets", "tables", "data", "left_data", "right_data"})
 _WRITE_OPERATIONS = {
     "text_processor": {"write", "append", "prepend", "insert", "replace", "transform", "join"},
@@ -36,32 +30,14 @@ _WRITE_OPERATIONS = {
 }
 
 
-def _preview_metadata(path: Path, file_name: str) -> dict[str, Any]:
-    """只对验证过格式和内容的文件声明 Reader 预览；其他文件保持下载。"""
-    mime = _guess_artifact_mime(file_name)
-    size = path.stat().st_size
-    kind: str | None = None
-    if mime in {"text/markdown", "text/html", "text/plain", "text/csv"} and size <= 64 * 1024:
-        content = path.read_bytes()
-        if b"\x00" not in content:
-            try:
-                content.decode("utf-8")
-                kind = {"text/markdown": "markdown", "text/html": "html"}.get(mime, "text")
-            except UnicodeDecodeError:
-                pass
-    elif mime in {"image/png", "image/jpeg", "image/gif", "image/bmp", "image/webp"} and size <= 20 * 1024 * 1024:
-        with path.open("rb") as handle:
-            header = handle.read(16)
-        signatures = {
-            "image/png": header.startswith(b"\x89PNG\r\n\x1a\n"),
-            "image/jpeg": header.startswith(b"\xff\xd8\xff"),
-            "image/gif": header.startswith((b"GIF87a", b"GIF89a")),
-            "image/bmp": header.startswith(b"BM"),
-            "image/webp": header.startswith(b"RIFF") and header[8:12] == b"WEBP",
-        }
-        if signatures[mime]:
-            kind = "image"
-    return {"preview": {"kind": kind, "schemaVersion": "v1"}} if kind else {}
+@contextmanager
+def _open_workspace(workspace_root: str):
+    if not workspace_root or not Path(workspace_root).is_absolute():
+        raise ValueError("共享工作区路径无效")
+    root = Path(workspace_root).resolve()
+    if not (root / "inputs").is_dir() or not (root / "outputs").is_dir():
+        raise ValueError("共享工作区不可用，请检查 Java/Python 的目录挂载")
+    yield root
 
 
 def _tool(name: str):
@@ -91,48 +67,45 @@ def _tool(name: str):
     raise ValueError("未知材料工具")
 
 
-def _resolve(value: Any, key: str, inputs: dict[str, Path], output_root: Path, mutate_source: bool) -> Any:
-    """参数中的文件引用必须由服务内令牌定位，拒绝调用方自行构造路径。"""
+def _resolve(value: Any, key: str, root: Path, output_root: Path, mutate_source: bool) -> Any:
+    """把 Java 已校验的相对路径定位到同一会话工作区。"""
     if isinstance(value, list):
         if key == "artifact" and all(isinstance(row, dict) for row in value):
             return value
         if key in {"data", "left_data", "right_data"} and all(isinstance(row, dict) for row in value):
             return value
-        return [_resolve(item, key, inputs, output_root, mutate_source) for item in value]
+        return [_resolve(item, key, root, output_root, mutate_source) for item in value]
     if isinstance(value, dict):
         if key == "tables":
-            return {name: _resolve(item, "artifact", inputs, output_root, False) for name, item in value.items()}
+            return {name: _resolve(item, "artifact", root, output_root, False) for name, item in value.items()}
         if _has_locator(value):
             raise ValueError("材料输入不接受 URI 或存储定位信息")
         if key in {"artifact", "left_artifact", "right_artifact", "datasets"}:
             raise ValueError("材料输入需使用已授权的文件引用或内联行记录")
         if key in {"data", "left_data", "right_data", "datasets"}:
             return value
-        return {name: _resolve(item, name, inputs, output_root, mutate_source) for name, item in value.items()}
+        return {name: _resolve(item, name, root, output_root, mutate_source) for name, item in value.items()}
     if not isinstance(value, str):
         return value
-    match = _TOKEN.fullmatch(value)
-    if match:
-        path = inputs.get(match.group(1))
-        if path is None:
-            raise ValueError("材料输入令牌未对应已交付文件")
-        if key == "file_path" and mutate_source:
-            writable = output_root / path.name
-            shutil.copyfile(path, writable)
-            return str(writable)
-        return str(path)
-    match = _OUTPUT.fullmatch(value)
-    if match and key in {"output_path", "output_dir", "file_path"}:
-        relative = Path(match.group(1))
-        if ".." in relative.parts or relative.is_absolute():
-            raise ValueError("输出路径越界")
-        target = (output_root / relative).resolve()
-        if not target.is_relative_to(output_root):
-            raise ValueError("输出路径越界")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        return str(target)
     if key in _PATH_KEYS:
-        raise ValueError("材料文件参数需要 Java 侧授权后的引用")
+        relative = Path(value.replace("\\", "/"))
+        if relative.is_absolute() or ".." in relative.parts:
+            raise ValueError("材料路径超出工作区")
+        target = (root / relative).resolve()
+        if not target.is_relative_to(root):
+            raise ValueError("材料路径超出工作区")
+        if key in {"output_path", "output_dir"} or (key == "file_path" and not target.exists()):
+            if not target.is_relative_to(output_root):
+                raise ValueError("生成文件只能写入 outputs/")
+            target.parent.mkdir(parents=True, exist_ok=True)
+        elif not target.is_file():
+            raise ValueError("材料文件不存在")
+        if key == "file_path" and mutate_source and target.is_relative_to(root / "inputs"):
+            writable = output_root / target.name
+            if not writable.exists():
+                shutil.copyfile(target, writable)
+            return str(writable)
+        return str(target)
     return value
 
 
@@ -156,7 +129,7 @@ def _sanitize(value: Any, root: Path) -> Any:
     if isinstance(value, str):
         if value.startswith("file://"):
             value = value[7:]
-        value = value.replace(str(root), "[运行临时目录]")
+        value = value.replace(str(root) + os.sep, "")
         if re.search(r"(?:[A-Za-z]:[/\\]|file://|minio://|s3://)", value):
             return "[内部路径已隐藏]"
         return value[:_MAX_RESULT]
@@ -197,32 +170,17 @@ def _check_expansion(name: str, clean: dict[str, Any]) -> None:
 
 
 def execute_material(name: str, arguments: dict[str, Any], context: RuntimeToolContext,
-                     delivered: list[tuple[str, bytes]], output_transport: str = "python_store") -> ToolExecuteResponse:
-    """将授权字节映射到 master 工具，再把新文件持久化为正式 Artifact。"""
-    produced: list[ToolArtifact] = []
+                     workspace_root: str) -> ToolExecuteResponse:
+    """解析共享工作区中的文件，并把新输出路径交给 Java 登记。"""
     try:
         tool = _tool(name)
-        if output_transport not in {"python_store", "java_store"}:
-            raise ValueError("材料输出交付模式无效")
-        total = sum(len(data) for _, data in delivered)
-        if total > _MAX_TOTAL or any(not data or len(data) > _MAX_INPUT for _, data in delivered):
-            raise ValueError("材料输入超过大小预算或为空")
-        with tempfile.TemporaryDirectory(prefix="material-") as temporary:
-            root = Path(temporary).resolve()
+        with _open_workspace(workspace_root) as root:
             input_root, output_root = root / "inputs", root / "outputs"
-            input_root.mkdir()
-            output_root.mkdir()
-            inputs: dict[str, Path] = {}
-            for index, (name_hint, content) in enumerate(delivered):
-                safe_suffix = Path(name_hint).suffix.lower()
-                if not re.fullmatch(r"\.[a-z0-9]{1,12}", safe_suffix):
-                    safe_suffix = ".bin"
-                target = input_root / f"{index}{safe_suffix}"
-                target.write_bytes(content)
-                inputs[str(index)] = target
+            before = {path.relative_to(output_root): (path.stat().st_size, path.stat().st_mtime_ns)
+                      for path in output_root.rglob("*") if path.is_file() and not path.is_symlink()}
             operation = str(arguments.get("operation") or "read").lower()
             mutate_source = operation in _WRITE_OPERATIONS.get(name, set())
-            if name == "csv_processor" and operation == "write" and str(arguments.get("file_path", "")).startswith("@input/"):
+            if name == "csv_processor" and operation == "write" and not str(arguments.get("file_path", "")).startswith("outputs/"):
                 raise ValueError("CSV 写入目标必须是 outputs/ 下的文件")
             clean = {}
             for key, value in arguments.items():
@@ -230,7 +188,7 @@ def execute_material(name: str, arguments: dict[str, Any], context: RuntimeToolC
                 if key == "data" and name in {"text_processor", "csv_processor"}:
                     clean[key] = value
                 else:
-                    clean[key] = _resolve(value, key, inputs, output_root, mutate_source)
+                    clean[key] = _resolve(value, key, root, output_root, mutate_source)
             if name == "pdf_reader":
                 from app.material.docread.pdf_reader import normalize_pdf_reader_params
                 clean = normalize_pdf_reader_params(clean)
@@ -304,38 +262,26 @@ def execute_material(name: str, arguments: dict[str, Any], context: RuntimeToolC
                     # 上游默认预览可包含超长单元格；模型只看有界样例，完整行仍在 spill 文件。
                     result["preview"] = _sanitize(result["preview"][:10], root)
             material_outputs: list[dict[str, str]] = []
-            # 同名文件可以位于不同子目录；结果路径必须对应实际持久化对象，而非按 basename 猜测。
-            stored_by_path: dict[Path, ToolArtifact | dict[str, str]] = {}
-            # 输出仅从隔离 outputs 目录收集；输入副本即使被内核改写也不回写原文件。
+            stored_by_path: dict[Path, dict[str, str]] = {}
             output_bytes = 0
             for path in sorted(output_root.rglob("*")):
                 if path.is_symlink():
                     raise ValueError("生成文件包含符号链接")
                 if not path.is_file():
                     continue
+                stat = path.stat()
+                relative = path.relative_to(output_root)
+                if before.get(relative) == (stat.st_size, stat.st_mtime_ns):
+                    continue
                 size = path.stat().st_size
                 output_bytes += size
-                if len(produced) + len(material_outputs) >= 40 or size == 0 or size > _MAX_OUTPUT or output_bytes > _MAX_OUTPUT_TOTAL:
+                if len(material_outputs) >= 40 or size == 0 or size > _MAX_OUTPUT or output_bytes > _MAX_OUTPUT_TOTAL:
                     raise ValueError("生成文件超出数量或大小预算")
-                if output_transport == "java_store":
-                    # Python/Java 可在不同主机：Local 字节只在可信响应中回传，由 Java 写入本机 Store。
-                    import uuid
-                    artifact_id = uuid.uuid4().hex
-                    material_outputs.append({"artifactId": artifact_id, "fileName": path.name,
-                                             "contentBase64": base64.b64encode(path.read_bytes()).decode("ascii")})
-                    stored_by_path[path.resolve()] = material_outputs[-1]
-                else:
-                    stored = persist_file(path, path.name, context)
-                    # 存储成功后立即纳入补偿清单；后续预览判定或响应映射失败仍要清理新对象。
-                    produced.append(ToolArtifact(artifactId=stored.artifact_id, name=stored.file_name,
-                                                 artifactType="file", artifactRole="output", visibility="visible",
-                                                 sourceType="material_tool", sourceName=name,
-                                                 fileName=stored.file_name, storageType=stored.storage_type,
-                                                 storageRef=stored.storage_ref, storageKey=stored.storage_key,
-                                                 contentSummary=f"{name} 生成文件", mimeType=stored.mime_type,
-                                                 fileSize=stored.file_size, fileHash=stored.file_hash))
-                    produced[-1].metadata = _preview_metadata(path, stored.file_name)
-                    stored_by_path[path.resolve()] = produced[-1]
+                import uuid
+                output = {"artifactId": uuid.uuid4().hex, "fileName": path.name,
+                          "relativePath": path.relative_to(root).as_posix()}
+                material_outputs.append(output)
+                stored_by_path[path.resolve()] = output
             if isinstance(result, dict):
                 # 校验 spill 确已进入正式存储；不能因匹配失败而丢弃 URI 后假报成功。
                 for field in ("artifact", "valid_artifact"):
@@ -351,29 +297,23 @@ def execute_material(name: str, arguments: dict[str, Any], context: RuntimeToolC
                     matching = stored_by_path.get(path)
                     if matching is None:
                         raise ValueError("数据处理 spill 文件未能持久化")
-                    result[field] = {"artifactId": (matching.artifact_id if isinstance(matching, ToolArtifact)
-                                                     else matching["artifactId"]),
+                    result[field] = {"artifactId": matching["artifactId"],
                                      "kind": ref.get("kind", "jsonl")}
             safe = _sanitize(result, root)
             encoded = json.dumps(safe, ensure_ascii=False, default=str)
             observation = encoded[:_MAX_RESULT]
             if len(encoded) > _MAX_RESULT:
                 observation += f"…[结果已截断，原长度 {len(encoded)} 字符；请缩小读取范围或使用已登记 Artifact 继续处理]"
-            output_ids = [a.artifact_id for a in produced] + [item["artifactId"] for item in material_outputs]
+            output_ids = [item["artifactId"] for item in material_outputs]
             if output_ids:
                 observation += "\n生成的 Artifact ID: " + ", ".join(output_ids)
-                observation += "\n可将上述 Artifact ID 作为后续材料或数据工具的 artifact 参数继续使用。"
+                observation += "\n生成文件路径: " + ", ".join(item["relativePath"] for item in material_outputs)
+                observation += "\n本轮可直接用上述路径继续处理；后续 Run 可使用 Artifact ID。"
             summary = safe if len(encoded) <= _MAX_RESULT else _bounded_summary(safe)
             return ToolExecuteResponse(success=True, output=observation, llmObservation=observation,
                                        structured={"result": summary},
-                                       artifacts=produced, materialOutputs=material_outputs)
+                                       materialOutputs=material_outputs)
     except Exception as exc:
-        # 未返回 Java 的对象不会被登记；逐一补偿本次已持久化的产物。
-        for artifact in produced:
-            try:
-                remove_unregistered_artifact(artifact.storage_key, artifact.storage_type)
-            except Exception:
-                pass
         # 不向模型或客户端泄露真实路径、凭据及内部异常栈。
         message = str(exc)
         if os.path.isabs(message) or "material-" in message:

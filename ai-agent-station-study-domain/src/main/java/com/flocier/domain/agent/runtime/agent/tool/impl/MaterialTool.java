@@ -16,7 +16,9 @@ import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewPolicy;
 
 import java.security.MessageDigest;
 import java.util.ArrayList;
-import java.util.Base64;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -24,7 +26,7 @@ import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** 以 master 参数与描述为模型接口，执行前统一授权文件并映射到隔离 Python 服务。 */
+/** 在当前会话工作区执行材料工具，并登记本轮生成的文件。 */
 public class MaterialTool implements BaseTool {
     private static final Logger log = LoggerFactory.getLogger(MaterialTool.class);
     private static final java.util.Set<String> NAMES = java.util.Set.of("pdf_reader", "pdf_structure", "citation_extractor",
@@ -76,12 +78,11 @@ public class MaterialTool implements BaseTool {
             }
             List<Map<String, Object>> artifacts = new ArrayList<>(response.getArtifacts() == null
                     ? List.of() : response.getArtifacts());
+            if (!artifacts.isEmpty()) throw new IllegalStateException("材料服务返回了不受支持的直接产物");
             if (response.getMaterialOutputs() != null && !response.getMaterialOutputs().isEmpty()) {
                 try {
-                    if (!"local_artifact_storage".equals(writeStorageType) || !artifacts.isEmpty())
-                        throw new IllegalStateException("材料输出存储合同不一致");
                     for (Map<String, Object> output : response.getMaterialOutputs())
-                        artifacts.add(persistLocalOutput(output));
+                        artifacts.add(persistWorkspaceOutput(output, prepared.workspaceRoot()));
                 } catch (Exception failure) {
                     // 批量产物只要有一个落盘失败，回收本次已写入但未登记的对象。
                     for (Map<String, Object> artifact : artifacts) {
@@ -111,15 +112,29 @@ public class MaterialTool implements BaseTool {
         }
     }
 
-    /** Local 输出由 Java 写入本机 Artifact Store，避免跨服务共享目录的隐含前提。 */
-    private Map<String, Object> persistLocalOutput(Map<String, Object> output) throws Exception {
+    /** Python 返回相对路径；Java 从会话工作区读取并写入已有 Local/S3 内容 Port。 */
+    private Map<String, Object> persistWorkspaceOutput(Map<String, Object> output, String workspaceRoot) throws Exception {
         String id = String.valueOf(output.get("artifactId"));
         String fileName = String.valueOf(output.get("fileName"));
-        String encoded = String.valueOf(output.get("contentBase64"));
+        String relative = String.valueOf(output.get("relativePath"));
         if (!id.matches("[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
                 || fileName.isBlank() || fileName.contains("/") || fileName.contains("\\")
-                || encoded.length() > 45_000_000) throw new IllegalArgumentException("材料输出描述无效");
-        byte[] content = Base64.getDecoder().decode(encoded);
+                || !relative.startsWith("outputs/") || relative.contains("\\"))
+            throw new IllegalArgumentException("材料输出描述无效");
+        Path root = Path.of(workspaceRoot).toAbsolutePath().normalize();
+        Path path = root.resolve(relative).normalize();
+        if (!path.startsWith(root.resolve("outputs")) || !path.getFileName().toString().equals(fileName))
+            throw new IllegalArgumentException("材料输出路径无效");
+        Path current = root;
+        for (Path part : root.relativize(path)) {
+            current = current.resolve(part);
+            if (Files.isSymbolicLink(current)) throw new IllegalArgumentException("材料输出不能包含符号链接");
+        }
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+            throw new IllegalArgumentException("材料输出文件不存在");
+        long size = Files.size(path);
+        if (size == 0 || size > 32L * 1024 * 1024) throw new IllegalArgumentException("材料输出文件大小无效");
+        byte[] content = Files.readAllBytes(path);
         if (content.length == 0 || content.length > 32 * 1024 * 1024)
             throw new IllegalArgumentException("材料输出文件大小无效");
         String key = keys.build(id);

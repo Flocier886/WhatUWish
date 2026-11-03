@@ -120,6 +120,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', onSelect
       {filesOpen && <div className="composer-files-panel">
         {!hasFileAccess ? <div className="composer-files-empty">此历史会话没有文件访问凭据。{onCreateSession && <button type="button" onClick={() => { void onCreateSession(); }}>新建对话</button>}</div> : <>
           <div className="composer-files-heading"><strong>会话文件</strong><button type="button" onClick={() => fileInputRef.current?.click()}><Paperclip size={14} />上传</button></div>
+          <p className="composer-files-empty">勾选文件会在本轮明确引用；已在工作区使用过的文件可在后续对话中继续访问。</p>
           {fileError && <p role="alert" className="field-error">{fileError}</p>}
           {existingFiles.filter((file) => !queuedFileIds.includes(file.fileId)).length === 0 && <p className="composer-files-empty">暂无可复用文件</p>}
           {existingFiles.filter((file) => !queuedFileIds.includes(file.fileId)).map((file) => <div className="composer-existing-file" key={file.fileId}>

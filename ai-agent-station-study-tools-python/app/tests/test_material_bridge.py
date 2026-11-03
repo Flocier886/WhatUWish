@@ -1,17 +1,19 @@
-"""材料工具的授权入口、原始字节交接、解析及稳定结果回归。"""
+"""材料工具共享工作区、解析与稳定结果回归。"""
 
 import asyncio
 import io
 import json
+import shutil
+import tempfile
+from pathlib import Path
 
 import httpx
 import pytest
 
 from app.main import app
-from app.material.service import execute_material
-from app.runtime.artifact_storage import (
-    read_artifact_range, reset_artifact_storage_runtime, resolve_artifact_key,
-)
+from app.material.catalog import catalog
+from app.material.service import execute_material as execute_in_workspace
+from app.runtime.artifact_storage import reset_artifact_storage_runtime
 from app.runtime.models import ToolContext
 
 
@@ -22,6 +24,10 @@ def isolated_storage(tmp_path, monkeypatch):
     reset_artifact_storage_runtime()
     yield
     reset_artifact_storage_runtime()
+    for root in _WORKSPACES:
+        shutil.rmtree(root, ignore_errors=True)
+    _WORKSPACES.clear()
+    _OUTPUT_PATHS.clear()
 
 
 def _context() -> ToolContext:
@@ -29,33 +35,86 @@ def _context() -> ToolContext:
                        requestId="material-request", toolCallId="material-call")
 
 
-def test_material_route_requires_service_token_before_parsing_upload(monkeypatch):
+_WORKSPACES: list[Path] = []
+_OUTPUT_PATHS: dict[str, Path] = {}
+
+
+def test_java_material_catalog_matches_executable_python_schema():
+    resource = (Path(__file__).resolve().parents[3] / "ai-agent-station-study-domain"
+                / "src/main/resources/material-tool-catalog.json")
+    definitions = json.loads(resource.read_text(encoding="utf-8"))
+    assert definitions == catalog()
+    assert definitions["pdf_reader"]["params"]["required"] == []
+    assert "本轮相对路径" not in json.dumps(definitions, ensure_ascii=False)
+    assert "minio://" not in json.dumps(definitions, ensure_ascii=False)
+
+
+def _workspace() -> Path:
+    root = Path(tempfile.mkdtemp(prefix="material-test-")).resolve()
+    (root / "inputs").mkdir()
+    (root / "outputs").mkdir()
+    _WORKSPACES.append(root)
+    return root
+
+
+def execute_material(name, arguments, context, delivered):
+    """现有解析回归以测试文件构造工作区，不经过 HTTP 文件上传。"""
+    root = _workspace()
+    paths = {}
+    for index, (filename, content) in enumerate(delivered):
+        path = root / "inputs" / f"{index}-{filename}"
+        path.write_bytes(content)
+        paths[f"@input/{index}"] = path.relative_to(root).as_posix()
+
+    def replace(value):
+        if isinstance(value, str):
+            if value.startswith("@output/"):
+                return "outputs/" + value[len("@output/"):]
+            return paths.get(value, value)
+        if isinstance(value, list):
+            return [replace(item) for item in value]
+        if isinstance(value, dict):
+            return {key: replace(item) for key, item in value.items()}
+        return value
+
+    response = execute_in_workspace(name, replace(arguments), context, str(root))
+    for item in response.material_outputs:
+        _OUTPUT_PATHS[item["artifactId"]] = root / item["relativePath"]
+    return response
+
+
+def _output_content(response, index=0):
+    return _OUTPUT_PATHS[response.material_outputs[index]["artifactId"]].read_bytes()
+
+
+def test_material_route_requires_service_token_before_parsing_request(monkeypatch):
     monkeypatch.setenv("AI_AGENT_MATERIAL_BRIDGE_TOKEN", "test-only-secret")
 
     async def invoke(headers):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                     base_url="http://test") as client:
             return await client.post("/api/v1/material/execute", headers=headers,
-                                     content=b"untrusted multipart body")
+                                     content=b"untrusted request")
 
     assert asyncio.run(invoke({})).status_code == 403
     assert asyncio.run(invoke({"X-Material-Bridge-Token": "wrong"})).status_code == 403
     assert asyncio.run(invoke({"X-Material-Bridge-Token": "test-only-secret"})).status_code == 422
 
 
-def test_material_route_maps_authorized_bytes_without_a_running_service(monkeypatch):
+def test_material_route_reads_shared_workspace_without_upload(monkeypatch):
     monkeypatch.setenv("AI_AGENT_MATERIAL_BRIDGE_TOKEN", "test-only-secret")
+    root = _workspace()
+    (root / "inputs/sales.csv").write_bytes(b"name,amount\nAda,4\n")
 
     async def invoke():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                     base_url="http://test") as client:
             return await client.post("/api/v1/material/execute",
                 headers={"X-Material-Bridge-Token": "test-only-secret"},
-                data={"toolName": "csv_processor", "argumentsJson": json.dumps({
-                    "operation": "read", "file_path": "@input/0"}),
-                    "contextJson": _context().model_dump_json(by_alias=True),
-                    "outputTransport": "java_store"},
-                files=[("files", ("sales.csv", b"name,amount\nAda,4\n", "text/csv"))])
+                json={"toolName": "csv_processor", "arguments": {
+                    "operation": "read", "file_path": "inputs/sales.csv"},
+                    "context": _context().model_dump(by_alias=True),
+                    "workspaceRoot": str(root)})
 
     response = asyncio.run(invoke())
     assert response.status_code == 200, response.text
@@ -75,14 +134,14 @@ def test_csv_read_and_nested_locator_rejection():
     assert "private" not in denied.llm_observation
 
 
-def test_material_input_size_budget_rejects_oversize_bytes(monkeypatch):
-    from app.material import service
-
-    monkeypatch.setattr(service, "_MAX_INPUT", 2)
-    response = execute_material("csv_processor", {"operation": "read", "file_path": "@input/0"},
-                                _context(), [("rows.csv", b"a,b")])
+def test_material_rejects_path_outside_shared_workspace(tmp_path):
+    root = _workspace()
+    outside = tmp_path / "private.csv"
+    outside.write_bytes(b"secret")
+    response = execute_in_workspace("csv_processor", {"operation": "read",
+        "file_path": str(outside)}, _context(), str(root))
     assert not response.success
-    assert "预算" in response.llm_observation
+    assert "工作区" in response.llm_observation
 
 
 def test_pdf_word_and_excel_original_bytes_are_parsed():
@@ -128,7 +187,7 @@ def test_pdf_merge_accepts_master_merge_files_without_primary_file_path():
     document.close()
     response = execute_material("pdf_reader", {"operation": "merge",
         "merge_files": ["@input/0", "@input/1"]}, _context(),
-        [("first.pdf", pdf_bytes), ("second.pdf", pdf_bytes)], "java_store")
+        [("first.pdf", pdf_bytes), ("second.pdf", pdf_bytes)])
     assert response.success, response.error_message
     assert len(response.material_outputs) == 1
 
@@ -152,12 +211,10 @@ def test_dataprep_spill_is_stable_and_can_be_reused():
     response = execute_material("data_clean", {"data": [{"name": "Ada", "amount": 4}],
         "operations": [{"type": "trim_whitespace"}], "force_spill": True}, _context(), [])
     assert response.success, response.error_message
-    assert len(response.artifacts) == 1
-    artifact_id = response.artifacts[0].artifact_id
+    assert len(response.material_outputs) == 1
+    artifact_id = response.material_outputs[0]["artifactId"]
     assert response.structured["result"]["artifact"]["artifactId"] == artifact_id
-    key = resolve_artifact_key(artifact_id)
-    assert key is not None
-    content = read_artifact_range(key, 0, 4096)
+    content = _output_content(response)
     assert json.loads(content.decode("utf-8").strip())["amount"] == 4
     continued = execute_material("sql_query", {"query": "SELECT SUM(amount) AS total FROM data",
         "artifact": "@input/0"}, _context(), [("continued.jsonl", content)])
@@ -165,39 +222,35 @@ def test_dataprep_spill_is_stable_and_can_be_reused():
     assert '"total": 4' in continued.llm_observation
 
 
-def test_local_output_can_return_bytes_to_java_without_shared_directory():
-    import base64
-
+def test_material_output_returns_shared_path_without_encoded_bytes():
     response = execute_material("data_clean", {"data": [{"amount": 4}],
         "operations": [{"type": "trim_whitespace"}], "force_spill": True},
-        _context(), [], "java_store")
+        _context(), [])
     assert response.success, response.error_message
     assert response.artifacts == []
     assert len(response.material_outputs) == 1
     output = response.material_outputs[0]
     assert output["artifactId"] == response.structured["result"]["artifact"]["artifactId"]
-    assert json.loads(base64.b64decode(output["contentBase64"]).decode("utf-8").strip())["amount"] == 4
+    assert output["relativePath"].startswith("outputs/")
+    assert "contentBase64" not in output
+    assert json.loads(_output_content(response).decode("utf-8").strip())["amount"] == 4
 
 
-def test_python_store_removes_new_object_if_response_construction_fails(monkeypatch, tmp_path):
-    from app.material import service
-    from app.runtime.artifact_storage import artifact_storage_root
-
-    def fail_after_persist(*_args):
-        raise RuntimeError("response mapping failed")
-
-    monkeypatch.setattr(service, "_sanitize", fail_after_persist)
-    response = execute_material("csv_processor", {"operation": "write",
-        "file_path": "@output/result.csv", "data": [{"name": "Ada"}]},
-        _context(), [], "python_store")
-    assert not response.success
-    assert list(artifact_storage_root().rglob("*.csv")) == []
+def test_later_read_uses_same_output_without_redeclaring_it():
+    root = _workspace()
+    written = execute_in_workspace("csv_processor", {"operation": "write",
+        "file_path": "outputs/result.csv", "data": [{"name": "Ada"}]}, _context(), str(root))
+    assert written.success and len(written.material_outputs) == 1
+    read = execute_in_workspace("csv_processor", {"operation": "read",
+        "file_path": "outputs/result.csv"}, _context(), str(root))
+    assert read.success and "Ada" in read.llm_observation
+    assert read.material_outputs == []
 
 
 def test_large_inline_result_spills_instead_of_silent_truncation():
     records = [{"name": f"row-{index}", "description": "x" * 90} for index in range(200)]
     response = execute_material("data_clean", {"data": records,
-        "operations": [{"type": "trim_whitespace"}]}, _context(), [], "java_store")
+        "operations": [{"type": "trim_whitespace"}]}, _context(), [])
     assert response.success, response.error_message
     assert response.structured["result"]["spilled"] is True
     assert response.structured["result"]["row_count"] == 200
@@ -209,7 +262,7 @@ def test_large_valid_rows_are_spilled_without_losing_ledger_summary():
     records.append({"id": None, "note": "invalid"})
     response = execute_material("data_validate", {"data": records,
         "schema": {"columns": {"id": {"required": True, "nullable": False}}},
-        "return_valid_rows": True}, _context(), [], "java_store")
+        "return_valid_rows": True}, _context(), [])
     assert response.success, response.error_message
     assert response.structured["result"]["summary"]["invalid_rows"] == 1
     assert response.structured["result"]["valid_artifact"]["artifactId"] == response.material_outputs[0]["artifactId"]
@@ -353,44 +406,45 @@ def test_write_creates_artifact_without_modifying_input():
     response = execute_material("text_processor", {"operation": "append",
         "file_path": "@input/0", "data": "after\n"}, _context(), [("note.txt", source)])
     assert response.success, response.error_message
-    assert len(response.artifacts) == 1
+    assert len(response.material_outputs) == 1
     assert source == b"before\n"
-    key = resolve_artifact_key(response.artifacts[0].artifact_id)
-    assert b"after" in read_artifact_range(key, 0, 100)
-    assert response.artifacts[0].metadata == {"preview": {"kind": "text", "schemaVersion": "v1"}}
+    assert b"after" in _output_content(response)
+    assert response.material_outputs[0]["relativePath"].startswith("outputs/")
 
 
-def test_generated_markdown_declares_safe_reader_preview():
-    from app.material.service import _preview_metadata
-    from pathlib import Path
-    import tempfile
+def test_mutating_prior_input_reuses_existing_output_copy():
+    root = _workspace()
+    source = root / "inputs" / "file-id-note.txt"
+    source.write_text("original\n", encoding="utf-8")
+    arguments = {"operation": "append", "file_path": "inputs/file-id-note.txt", "data": "first\n"}
+    first = execute_in_workspace("text_processor", arguments, _context(), str(root))
+    assert first.success, first.error_message
+    second = execute_in_workspace("text_processor", {**arguments, "data": "second\n"},
+                                  _context(), str(root))
+    assert second.success, second.error_message
+    assert source.read_text(encoding="utf-8") == "original\n"
+    assert (root / "outputs" / source.name).read_text(encoding="utf-8") == "original\nfirst\nsecond\n"
 
-    with tempfile.TemporaryDirectory() as directory:
-        target = Path(directory) / "summary.md"
-        target.write_text("# Summary\n", encoding="utf-8")
-        preview = _preview_metadata(target, target.name)
-    assert preview["preview"] == {"kind": "markdown", "schemaVersion": "v1"}
 
-
-def test_generated_csv_declares_safe_reader_preview():
+def test_generated_csv_is_available_at_shared_path():
     response = execute_material("csv_processor", {"operation": "write",
         "file_path": "@output/summary.csv", "data": [{"name": "Ada"}]},
         _context(), [])
     assert response.success, response.error_message
-    assert response.artifacts[0].mime_type == "text/csv"
-    assert response.artifacts[0].metadata == {"preview": {"kind": "text", "schemaVersion": "v1"}}
+    assert response.material_outputs[0]["relativePath"] == "outputs/summary.csv"
+    assert b"Ada" in _output_content(response)
 
 
 def test_csv_write_requires_controlled_output_path():
     response = execute_material("csv_processor", {"operation": "write",
         "file_path": "@output/table.csv", "data": [{"name": "Ada", "amount": 4}]},
-        _context(), [], "java_store")
+        _context(), [])
     assert response.success, response.error_message
     assert len(response.material_outputs) == 1
 
     denied = execute_material("csv_processor", {"operation": "write",
         "file_path": "@input/0", "data": [{"name": "Ada"}]},
-        _context(), [("input.csv", b"name\nBob\n")], "java_store")
+        _context(), [("input.csv", b"name\nBob\n")])
     assert not denied.success
 
 

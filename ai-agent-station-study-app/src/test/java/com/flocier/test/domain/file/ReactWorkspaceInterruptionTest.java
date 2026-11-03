@@ -11,6 +11,7 @@ import com.flocier.domain.agent.service.execute.react.step.factory.DefaultReactW
 import com.flocier.domain.ledger.service.LedgerFactService;
 import com.flocier.infrastructure.artifact.LocalArtifactContentStoreBackend;
 import com.flocier.infrastructure.artifact.RoutingArtifactContentStore;
+import com.flocier.infrastructure.persistent.memory.InMemoryConversationFileRepository;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -31,10 +32,11 @@ public class ReactWorkspaceInterruptionTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    public void interruptedWorkflowCleansPreparedRunWorkspace() throws Exception {
+    public void interruptedWorkflowKeepsSessionFilesAndReleasesWorkspace() throws Exception {
         var backend = new LocalArtifactContentStoreBackend(temporary.newFolder("store").getPath());
         var runs = temporary.newFolder("runs").toPath();
-        var workspace = new RunWorkspaceService(new RoutingArtifactContentStore(List.of(backend)), runs.toString());
+        var workspace = new RunWorkspaceService(new RoutingArtifactContentStore(List.of(backend)),
+                new InMemoryConversationFileRepository(), runs.toString());
         var entered = new CountDownLatch(1);
         var finished = new CountDownLatch(1);
         var failure = new AtomicReference<Throwable>();
@@ -73,8 +75,6 @@ public class ReactWorkspaceInterruptionTest {
         }
         assertTrue(failure.get() instanceof InterruptedException);
         assertThrows(IllegalArgumentException.class, () -> workspace.root(context));
-        try (var paths = Files.list(runs)) {
-            assertEquals(0, paths.count());
-        }
+        try (var paths = Files.list(runs)) { assertEquals(1, paths.count()); }
     }
 }

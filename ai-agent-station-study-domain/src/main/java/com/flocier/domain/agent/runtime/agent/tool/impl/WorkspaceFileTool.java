@@ -24,7 +24,7 @@ import java.util.regex.Pattern;
 
 /**
  * 面向 Agent 的 workspace_* 工具组，参考 master 的文件发现、读取和编辑语义。
- * 与 skill_* 工具访问技能包不同，这组工具只作用于当前 Run 的 inputs/ 与 outputs/。
+ * 与 skill_* 工具访问技能包不同，这组工具只作用于当前会话的 inputs/ 与 outputs/。
  */
 public class WorkspaceFileTool implements BaseTool {
     private static final int MAX_READ_CHARS = 12000;
@@ -49,12 +49,12 @@ public class WorkspaceFileTool implements BaseTool {
     @Override public String description() {
         String boundary = " 路径只用工作区相对路径；输入位于 inputs/，生成文件写在 outputs/。不要传宿主绝对路径。";
         return switch (name) {
-            case "workspace_list" -> "列出本轮工作区文件和目录，可用 path、max_depth 限定范围。" + boundary;
+            case "workspace_list" -> "列出会话工作区文件和目录，包括前几轮留下的文件；可用 path、max_depth 限定范围。" + boundary;
             case "workspace_glob" -> "按 glob 模式发现工作区文件，返回相对路径和截断状态。" + boundary;
             case "workspace_grep" -> "在工作区文本文件中搜索关键字或正则，返回路径、行号和匹配文本。" + boundary;
             case "workspace_read" -> "按 start_line、line_count 有界读取 UTF-8 文本，结果带行号和续读位置；同范围内容未变化时返回 unchanged，请复用先前结果。二进制文件请交给相应格式工具。" + boundary;
-            case "workspace_write" -> "向 outputs/ 写入 UTF-8 文本。写入后的文件是工作文件，需调用 workspace_register 才会交付。" + boundary;
-            case "workspace_edit" -> "编辑 outputs/ 中已有文本文件。先用 workspace_read 读取；old_string 默认必须唯一，批量替换时设 replace_all=true。不要复制读取结果的行号前缀。" + boundary;
+            case "workspace_write" -> "向 outputs/ 写入可跨轮继续使用的 UTF-8 文本。需调用 workspace_register 才会交付。" + boundary;
+            case "workspace_edit" -> "编辑已读取的文本文件；输入文件首次编辑会生成 outputs/ 工作副本。old_string 默认必须唯一，批量替换时设 replace_all=true。" + boundary;
             case "workspace_register" -> "把 outputs/ 中已有文件显式登记为可交付产物，支持文本和二进制文件。" + boundary;
             default -> name;
         };
@@ -125,7 +125,8 @@ public class WorkspaceFileTool implements BaseTool {
         List<Map<String, Object>> entries = new ArrayList<>();
         boolean truncated = false;
         try (var paths = Files.walk(root, depth)) {
-            var iterator = paths.filter(path -> !path.equals(root) && !Files.isSymbolicLink(path)).iterator();
+            var iterator = paths.filter(path -> !path.equals(root) && !Files.isSymbolicLink(path)
+                    && workspace.visible(context, path)).iterator();
             while (iterator.hasNext()) {
                 Path path = iterator.next();
                 if (entries.size() >= MAX_LIST) { truncated = true; break; }
@@ -152,7 +153,7 @@ public class WorkspaceFileTool implements BaseTool {
             while (iterator.hasNext()) {
                 Path path = iterator.next();
                 if (++scanned > MAX_SCAN) { truncated = true; break; }
-                if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
+                if (workspace.visible(context, path) && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
                         && pattern.matcher(root.relativize(path).toString().replace('\\', '/')).matches()) {
                     if (files.size() >= MAX_RESULTS) { truncated = true; break; }
                     files.add(workspace.relative(context, path));
@@ -180,7 +181,7 @@ public class WorkspaceFileTool implements BaseTool {
             while (iterator.hasNext()) {
                 Path path = iterator.next();
                 if (++scanned > MAX_SCAN) { truncated = true; break; }
-                if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
+                if (!workspace.visible(context, path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
                 if (Files.size(path) > MAX_WRITE_CHARS * 4L) { skipped++; continue; }
                 try { requireUtf8Text(path); }
                 catch (IllegalArgumentException binary) { skipped++; continue; }
@@ -253,7 +254,9 @@ public class WorkspaceFileTool implements BaseTool {
 
     /** 基于已读且未变更的文件做精确替换；默认要求匹配唯一，避免短字符串误改多处。 */
     private Map<String, Object> edit(AgentContext context, Map<String, Object> args) throws IOException {
-        Path path = workspace.writable(context, required(args, "path"));
+        String requested = required(args, "path");
+        boolean inputCopy = requested.startsWith("inputs/") && !requested.startsWith("inputs/artifacts/");
+        Path path = inputCopy ? workspace.readable(context, requested) : workspace.writable(context, requested);
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.size(path) > MAX_INPUT_READ_BYTES) {
             throw new IllegalArgumentException("可编辑文件不存在或过大");
         }
@@ -274,8 +277,17 @@ public class WorkspaceFileTool implements BaseTool {
                 + original.substring(original.indexOf(oldText) + oldText.length());
         if (updated.length() > MAX_WRITE_CHARS) throw new IllegalArgumentException("编辑后文件超过 200000 字符");
         byte[] bytes = updated.getBytes(StandardCharsets.UTF_8);
-        workspace.checkWriteBudget(context, path, bytes.length);
-        Files.write(path, bytes, StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS);
+        if (inputCopy) {
+            Path copy = workspace.writable(context, "outputs/" + path.getFileName());
+            if (Files.exists(copy, LinkOption.NOFOLLOW_LINKS))
+                throw new IllegalArgumentException("该输入已有工作副本，请读取并编辑 outputs/" + path.getFileName());
+            workspace.checkWriteBudget(context, copy, bytes.length);
+            Files.write(copy, bytes, StandardOpenOption.CREATE_NEW, LinkOption.NOFOLLOW_LINKS);
+            path = copy;
+        } else {
+            workspace.checkWriteBudget(context, path, bytes.length);
+            Files.write(path, bytes, StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS);
+        }
         readStates.mark(context, path);
         return Map.of("path", workspace.relative(context, path), "charsBefore", original.length(),
                 "charsAfter", updated.length(), "replacements", all ? occurrences : 1, "registered", false);
