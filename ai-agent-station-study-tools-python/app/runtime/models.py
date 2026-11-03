@@ -64,6 +64,8 @@ class ToolExecuteResponse(BaseModel):
     structured: dict[str, Any] = Field(default_factory=dict)
     ledger_facts: list[dict[str, Any]] = Field(default_factory=list, alias="ledgerFacts")
     artifacts: list[ToolArtifact] = Field(default_factory=list)
+    # 仅服务间材料桥使用：Local 产物由 Java 保存到自己的 Artifact Store。
+    material_outputs: list[dict[str, str]] = Field(default_factory=list, alias="materialOutputs")
     error_code: str | None = Field(default=None, alias="errorCode")
     error_message: str | None = Field(default=None, alias="errorMessage")
     metadata: dict[str, Any] = Field(default_factory=dict)

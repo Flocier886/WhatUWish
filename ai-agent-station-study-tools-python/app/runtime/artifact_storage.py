@@ -176,6 +176,11 @@ class ArtifactStorageBackend(ABC):
         """根据稳定 artifactId 解析对应的 storageKey；不存在时返回 None。"""
         raise NotImplementedError
 
+    @abstractmethod
+    def remove(self, storage_key: str) -> None:
+        """只供未登记新产物的失败补偿使用，不参与正常软删除。"""
+        raise NotImplementedError
+
 
 class LocalArtifactStorageBackend(ArtifactStorageBackend):
     storage_type = LOCAL_STORAGE_TYPE
@@ -189,8 +194,11 @@ class LocalArtifactStorageBackend(ArtifactStorageBackend):
         target, storage_key = self._target(file_name, scope, artifact_id)
         target.parent.mkdir(parents=True, exist_ok=True)
         temp_target = _temporary_target(target)
-        temp_target.write_bytes(content)
-        os.replace(temp_target, target)
+        try:
+            temp_target.write_bytes(content)
+            os.replace(temp_target, target)
+        finally:
+            temp_target.unlink(missing_ok=True)
         return self._stored(artifact_id, storage_key, target, file_name)
 
     def persist_file(self, source: Path, file_name: str, scope: ArtifactStorageScope,
@@ -200,8 +208,11 @@ class LocalArtifactStorageBackend(ArtifactStorageBackend):
         target, storage_key = self._target(file_name, scope, artifact_id)
         target.parent.mkdir(parents=True, exist_ok=True)
         temp_target = _temporary_target(target)
-        shutil.copy2(source, temp_target)
-        os.replace(temp_target, target)
+        try:
+            shutil.copy2(source, temp_target)
+            os.replace(temp_target, target)
+        finally:
+            temp_target.unlink(missing_ok=True)
         return self._stored(artifact_id, storage_key, target, file_name)
 
     def inspect(self, storage_key: str) -> ArtifactStoredContent:
@@ -222,6 +233,9 @@ class LocalArtifactStorageBackend(ArtifactStorageBackend):
         safe_id = _validate_artifact_id(artifact_id)
         matches = sorted(self.root.rglob(f"{safe_id}-*"), key=lambda item: item.stat().st_mtime, reverse=True)
         return self.storage_key_for_path(matches[0]) if matches else None
+
+    def remove(self, storage_key: str) -> None:
+        self.resolve_path(storage_key).unlink(missing_ok=True)
 
     def resolve_path(self, storage_key: str) -> Path:
         normalized = _normalize_local_storage_key(storage_key)
@@ -255,7 +269,7 @@ class LocalArtifactStorageBackend(ArtifactStorageBackend):
             storage_ref=storage_key,
             file_name=_safe_file_name(logical_file_name),
             file_size=target.stat().st_size,
-            mime_type=mimetypes.guess_type(target.name)[0] or "application/octet-stream",
+            mime_type=_guess_artifact_mime(logical_file_name),
             file_hash=_sha256(target),
         )
 
@@ -272,7 +286,7 @@ class S3ArtifactStorageBackend(ArtifactStorageBackend):
                       artifact_id: str) -> StoredArtifact:
         del scope
         file_hash = hashlib.sha256(content).hexdigest()
-        mime_type = mimetypes.guess_type(file_name)[0] or "application/octet-stream"
+        mime_type = _guess_artifact_mime(file_name)
         storage_key = build_s3_object_key(artifact_id, self.settings.s3_prefix)
         try:
             self.client.put_object(
@@ -295,7 +309,7 @@ class S3ArtifactStorageBackend(ArtifactStorageBackend):
             raise FileNotFoundError(source)
         file_size = source.stat().st_size
         file_hash = _sha256(source)
-        mime_type = mimetypes.guess_type(file_name)[0] or "application/octet-stream"
+        mime_type = _guess_artifact_mime(file_name)
         storage_key = build_s3_object_key(artifact_id, self.settings.s3_prefix)
         try:
             with source.open("rb") as handle:
@@ -341,6 +355,13 @@ class S3ArtifactStorageBackend(ArtifactStorageBackend):
 
     def resolve_key(self, artifact_id: str) -> str | None:
         return build_s3_object_key(artifact_id, self.settings.s3_prefix)
+
+    def remove(self, storage_key: str) -> None:
+        key = _normalize_s3_storage_key(storage_key, self.settings.s3_prefix)
+        try:
+            self.client.delete_object(Bucket=self.settings.s3_bucket, Key=key)
+        except Exception as exc:
+            raise ArtifactStorageError("S3 Artifact 清理失败。") from exc
 
     def _verify_upload(self, storage_key: str, artifact_id: str, expected_size: int,
                        mime_type: str, file_hash: str) -> None:
@@ -457,12 +478,34 @@ def persist_text(content: str, file_name: str, scope: ArtifactStorageScope | Too
 
 def persist_file(source: Path, file_name: str | None, scope: ArtifactStorageScope | ToolContext) -> StoredArtifact:
     active = artifact_storage_runtime().active_backend()
-    return active.persist_file(source, file_name or source.name, _storage_scope(scope), uuid4().hex)
+    artifact_id = uuid4().hex
+    try:
+        return active.persist_file(source, file_name or source.name, _storage_scope(scope), artifact_id)
+    except Exception:
+        # 上传后校验失败也可能留下物理对象；新随机 ID 从未进入账本，可以安全补偿。
+        try:
+            key = active.resolve_key(artifact_id)
+            if key:
+                active.remove(key)
+        except Exception:
+            pass
+        raise
 
 
 def persist_bytes(content: bytes, file_name: str, scope: ArtifactStorageScope | ToolContext) -> StoredArtifact:
     active = artifact_storage_runtime().active_backend()
-    return active.persist_bytes(content, file_name, _storage_scope(scope), uuid4().hex)
+    artifact_id = uuid4().hex
+    try:
+        return active.persist_bytes(content, file_name, _storage_scope(scope), artifact_id)
+    except Exception:
+        # 与 persist_file 一致：校验失败后只回收本次随机 ID 对应的对象。
+        try:
+            key = active.resolve_key(artifact_id)
+            if key:
+                active.remove(key)
+        except Exception:
+            pass
+        raise
 
 
 def inspect_artifact(storage_key: str, storage_type: str | None = None) -> ArtifactStoredContent:
@@ -476,6 +519,11 @@ def read_artifact_range(storage_key: str, offset: int, limit: int,
 
 def resolve_artifact_key(artifact_id: str, storage_type: str | None = None) -> str | None:
     return artifact_storage_runtime().backend(storage_type).resolve_key(artifact_id)
+
+
+def remove_unregistered_artifact(storage_key: str, storage_type: str) -> None:
+    """材料调用失败时清理仅由本次调用创建、尚未提交账本的对象。"""
+    artifact_storage_runtime().backend(storage_type).remove(storage_key)
 
 
 # 以下 Path helper 仅保留给 Local Backend 测试和历史内部调用；正式工具读取使用上面的 Port。
@@ -550,6 +598,13 @@ def _safe_file_name(raw_file_name: str, max_length: int | None = None) -> str:
     suffix = Path(name).suffix
     base_length = max_length - len(suffix)
     return name[:max_length] if base_length <= 0 else name[:base_length] + suffix
+
+
+def _guess_artifact_mime(file_name: str) -> str:
+    """统一跨平台 MIME；Windows 可能把 CSV 错认作旧 Excel 二进制文件。"""
+    if Path(file_name).suffix.lower() == ".csv":
+        return "text/csv"
+    return mimetypes.guess_type(file_name)[0] or "application/octet-stream"
 
 
 def _safe_partition(value: str, max_length: int = 80) -> str:

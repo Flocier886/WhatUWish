@@ -69,3 +69,10 @@ artifact-storage:
   s3-path-style: true
   s3-connect-timeout-seconds: 5
   s3-read-timeout-seconds: 30
+
+# OCR 是可选的独立模型能力；未填写 type 时 image_ocr 明确返回不可用。
+# 可在 application.local.yaml 填 type: vlm-ocr / deepseek-ocr，及对应的
+# api-base/api-key/model 或 deepseek-api-base/deepseek-api-key/deepseek-model。
+# 同名 VLM_*、DEEPSEEK_OCR_*、OCR_TYPE 环境变量兼容新版 master。
+material-ocr:
+  type:

@@ -56,6 +56,21 @@ public class ArtifactRuntimeRegistrationServiceTest {
         Assert.assertEquals(1, fixture.published.size());
     }
 
+    @Test
+    public void materialBatchFailsWithoutPublishingPartialRuntimeBindings() {
+        Fixture fixture = new Fixture();
+        ArtifactRuntimeDescriptor valid = fixture.request().getDescriptor();
+        ArtifactRuntimeDescriptor invalid = ArtifactRuntimeDescriptor.builder()
+                .artifactId("invalid-without-storage").build();
+
+        Assert.assertThrows(IllegalArgumentException.class, () ->
+                fixture.service.registerBatchAndPublish(fixture.context, fixture.invocation,
+                        fixture.source, List.of(valid, invalid)));
+        Assert.assertTrue(fixture.artifacts.findByToolInvocationId("tool-invocation").isEmpty());
+        Assert.assertTrue(fixture.context.requireArtifactRuntimeRegistry().listBindings().isEmpty());
+        Assert.assertTrue(fixture.published.isEmpty());
+    }
+
     private static final class Fixture {
         private final InMemoryArtifactLedgerRepository artifacts = new InMemoryArtifactLedgerRepository();
         private final List<RuntimeEventDraft> published = new ArrayList<>();
