@@ -75,7 +75,21 @@ public class LedgerFactService {
         if (AgentRunMode.isReview(context)) return;
         RunLedgerEntity entity = ledgerRecordingService.recordRunFinished(context, status, summary, errorCode, errorMessage);
         if (entity != null) {
-            publishSafely(runtimeEventMapper.runFinished(entity));
+            List<String> artifactIds = List.of();
+            if (ledgerQueryService != null) {
+                try {
+                    Optional<LedgerRunView> view = ledgerQueryService.queryRunView(entity.getRunId());
+                    if (view != null && view.isPresent()) {
+                        artifactIds = view.get().getArtifacts().stream()
+                                .filter(artifact -> artifact.getDeleted() == null || artifact.getDeleted() == 0)
+                                .filter(artifact -> "visible".equalsIgnoreCase(artifact.getVisibility()))
+                                .map(ArtifactLedgerEntity::getArtifactId).distinct().toList();
+                    }
+                } catch (RuntimeException failure) {
+                    log.warn("运行终态产物聚合失败，runId={}", entity.getRunId(), failure);
+                }
+            }
+            publishSafely(runtimeEventMapper.runFinished(entity, artifactIds));
         }
     }
 

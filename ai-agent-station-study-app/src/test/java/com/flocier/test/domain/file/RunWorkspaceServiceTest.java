@@ -92,11 +92,13 @@ public class RunWorkspaceServiceTest {
         ConversationFileRecord file = stored(storage, "original".getBytes(), "source.txt");
         AgentContext first = AgentContext.builder().sessionId("session").build();
         String input = workspaces.prepare(first, List.of(file)).get(0).path();
+        assertEquals(List.of(input), workspaces.authorizedInputPaths(first));
         Path root = workspaces.root(first);
         workspaces.finish(first);
         assertTrue(repository.changeStatus(file.fileId(), "READY", "REMOVED", Instant.now()));
         AgentContext next = AgentContext.builder().sessionId("session").build();
         workspaces.prepare(next, List.of());
+        assertTrue(workspaces.authorizedInputPaths(next).isEmpty());
         assertFalse(call("workspace_list", workspaces, next, Map.of()).getLlmObservation().contains(input));
         assertThrows(IllegalArgumentException.class, () -> workspaces.readable(next, input));
         workspaces.removeInput(file);

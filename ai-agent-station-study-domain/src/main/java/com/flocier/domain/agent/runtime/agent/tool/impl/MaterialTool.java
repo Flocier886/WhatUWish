@@ -70,7 +70,8 @@ public class MaterialTool implements BaseTool {
         try {
             MaterialFileAccessResolver.Prepared prepared = access.prepare(context, name, request.getArguments());
             PythonToolResponseEntity response = client.executeMaterial(pythonService, name, request, context, prepared);
-            if (response == null || !response.isSuccess()) {
+            ensureNotInterrupted();
+            if (response == null || (!response.isSuccess() && !"code_execution".equals(name))) {
                 String message = response == null || response.getErrorMessage() == null
                         ? "材料处理未返回结果" : response.getErrorMessage();
                 return ToolResultPayload.failure(response == null || response.getErrorCode() == null
@@ -81,8 +82,11 @@ public class MaterialTool implements BaseTool {
             if (!artifacts.isEmpty()) throw new IllegalStateException("材料服务返回了不受支持的直接产物");
             if (response.getMaterialOutputs() != null && !response.getMaterialOutputs().isEmpty()) {
                 try {
-                    for (Map<String, Object> output : response.getMaterialOutputs())
+                    for (Map<String, Object> output : response.getMaterialOutputs()) {
+                        ensureNotInterrupted();
                         artifacts.add(persistWorkspaceOutput(output, prepared.workspaceRoot()));
+                    }
+                    ensureNotInterrupted();
                 } catch (Exception failure) {
                     // 批量产物只要有一个落盘失败，回收本次已写入但未登记的对象。
                     for (Map<String, Object> artifact : artifacts) {
@@ -94,7 +98,10 @@ public class MaterialTool implements BaseTool {
                 }
             }
             return ToolResultPayload.builder()
-                    .success(true).status("success")
+                    .success(response.isSuccess())
+                    .status(response.getStatus() == null ? (response.isSuccess() ? "success" : "failed") : response.getStatus())
+                    .errorCode(response.getErrorCode())
+                    .errorMessage(response.getErrorMessage())
                     .toolResult(response.getOutput())
                     .llmObservation(response.getLlmObservation())
                     .structuredOutput(response.getStructured() == null ? Map.of() : new LinkedHashMap<>(response.getStructured()))
@@ -103,6 +110,9 @@ public class MaterialTool implements BaseTool {
                     .artifactRefs(artifacts.stream()
                             .map(item -> String.valueOf(item.get("artifactId"))).toList())
                     .build();
+        } catch (InterruptedException failure) {
+            Thread.currentThread().interrupt();
+            return ToolResultPayload.failure("material_interrupted", "材料处理已中断", "材料处理已中断，未交付本次产物。");
         } catch (IllegalArgumentException failure) {
             return ToolResultPayload.failure("material_access_denied", failure.getMessage(), "材料访问失败：" + failure.getMessage());
         } catch (Exception failure) {
@@ -110,6 +120,10 @@ public class MaterialTool implements BaseTool {
             return ToolResultPayload.failure("material_output_failed", "材料输出持久化失败",
                     "材料输出持久化失败，本次结果不可作为已交付文件使用。");
         }
+    }
+
+    private void ensureNotInterrupted() throws InterruptedException {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedException("材料处理已中断");
     }
 
     /** Python 返回相对路径；Java 从会话工作区读取并写入已有 Local/S3 内容 Port。 */
@@ -137,6 +151,9 @@ public class MaterialTool implements BaseTool {
         byte[] content = Files.readAllBytes(path);
         if (content.length == 0 || content.length > 32 * 1024 * 1024)
             throw new IllegalArgumentException("材料输出文件大小无效");
+        String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
+        if ("code_execution".equals(name) && !hash.equals(output.get("sha256")))
+            throw new IllegalArgumentException("代码执行输出在采集后发生变化");
         String key = keys.build(id);
         String mime = java.net.URLConnection.guessContentTypeFromName(fileName);
         // 与 Python 存储侧保持一致，避免 CSV 在不同宿主环境被误认为旧 Excel 格式。
@@ -157,14 +174,13 @@ public class MaterialTool implements BaseTool {
             }
             throw failure;
         }
-        String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
         Map<String, Object> descriptor = new LinkedHashMap<>();
         descriptor.put("artifactId", id);
         descriptor.put("name", fileName);
         descriptor.put("artifactType", "file");
         descriptor.put("artifactRole", "output");
         descriptor.put("visibility", "visible");
-        descriptor.put("sourceType", "material_tool");
+        descriptor.put("sourceType", "code_execution".equals(name) ? "code_execution" : "material_tool");
         descriptor.put("sourceName", name);
         descriptor.put("fileName", fileName);
         descriptor.put("storageType", writeStorageType);

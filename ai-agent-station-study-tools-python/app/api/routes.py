@@ -27,14 +27,36 @@ from app.image_generation.service import create_image_generation_service
 from app.runtime.models import MaterialExecuteRequest, ToolExecuteRequest, ToolExecuteResponse
 from app.runtime.registry import TOOL_REGISTRY
 from app.material.service import execute_material
+from app.code_execution.direct_code_execution import ExecutionCancellation, execute_code
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
 @router.post("/api/v1/material/execute", response_model=ToolExecuteResponse)
-async def execute_material_tool(payload: MaterialExecuteRequest) -> ToolExecuteResponse:
+async def execute_material_tool(payload: MaterialExecuteRequest, request: Request) -> ToolExecuteResponse:
     """Java 注入当前 Run 工作区，Python 直接在共享目录处理文件。"""
+    if payload.tool_name == "code_execution":
+        cancellation = ExecutionCancellation()
+        execution = asyncio.create_task(asyncio.to_thread(execute_code, payload, cancellation))
+        async def wait_for_disconnect() -> None:
+            while True:
+                message = await request.receive()
+                if message["type"] == "http.disconnect":
+                    return
+
+        disconnected = asyncio.create_task(wait_for_disconnect())
+        try:
+            done, _ = await asyncio.wait({execution, disconnected}, return_when=asyncio.FIRST_COMPLETED)
+            if disconnected in done and execution not in done:
+                await asyncio.to_thread(cancellation.cancel)
+            return await execution
+        except asyncio.CancelledError:
+            await asyncio.to_thread(cancellation.cancel)
+            raise
+        finally:
+            disconnected.cancel()
+            await asyncio.gather(disconnected, return_exceptions=True)
     return await asyncio.to_thread(execute_material, payload.tool_name, payload.arguments,
                                    payload.context, payload.workspace_root)
 
