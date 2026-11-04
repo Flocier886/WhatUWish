@@ -43,6 +43,7 @@ const stageLabels: Record<string, string> = {
   generation_started: '开始生成',
   completed: '已完成',
   failed: '未完成',
+  analysis_finished: '分析结束，文件登记中',
   research_started: '开始研究',
   plan_started: '制定研究计划',
   iteration_started: '开始新一轮研究',
@@ -114,6 +115,16 @@ const adapter = (
 ): RichPresentationAdapter => ({ slotKey, mergePolicy, present });
 
 const adapters = new Map<string, RichPresentationAdapter>([
+  ['code_interpreter.step.v1@1', adapter('code-interpreter-steps', 'append', (payload) => ({
+    label: payload.stage === 'step' ? `执行步骤 ${number(payload.presentationData.step)}` : stageLabel(payload.stage),
+    summary: payload.message,
+    details: [
+      { label: '状态', value: runtimeStageStatusLabel(payload.status) },
+      ...(string(payload.presentationData.thought) ? [{ label: '思路', value: string(payload.presentationData.thought) }] : []),
+      ...(string(payload.presentationData.code) ? [{ label: '代码', value: string(payload.presentationData.code) }] : []),
+      ...(string(payload.presentationData.observation) ? [{ label: '执行观察', value: string(payload.presentationData.observation) }] : []),
+    ],
+  }))],
   ['report.progress.v1@1', adapter('report-progress', 'append', (payload) => ({
     label: stageLabel(payload.stage),
     summary: payload.message,

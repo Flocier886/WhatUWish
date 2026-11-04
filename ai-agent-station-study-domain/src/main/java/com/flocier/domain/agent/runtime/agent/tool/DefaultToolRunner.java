@@ -7,16 +7,12 @@ import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeLedgerRecorder;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeCollector;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeFormatter;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeSource;
-import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeRegistrationService;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentRemover;
+import com.flocier.domain.agent.runtime.artifact.WorkspaceArtifactDeliveryService;
 import com.flocier.domain.agent.runtime.agent.tool.impl.McpToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.impl.MaterialTool;
 import com.flocier.domain.agent.runtime.skill.SkillExecutionResult;
 import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
-import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
-import com.flocier.domain.ledger.adapter.repository.IArtifactLedgerRepository;
 import com.flocier.domain.ledger.service.LedgerFactService;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
@@ -48,11 +44,7 @@ public class DefaultToolRunner implements ToolRunner {
     @Resource
     private ArtifactRuntimeFormatter artifactRuntimeFormatter;
     @Resource
-    private ArtifactRuntimeRegistrationService artifactRuntimeRegistrationService;
-    @Resource
-    private ArtifactContentRemover materialArtifactRemover;
-    @Resource
-    private IArtifactLedgerRepository materialArtifactRepository;
+    private WorkspaceArtifactDeliveryService workspaceArtifactDeliveryService;
 
     @Override
     public ToolExecutionResult run(ToolCollection toolCollection, ToolInvokeRequest request, AgentContext context) {
@@ -182,7 +174,7 @@ public class DefaultToolRunner implements ToolRunner {
             if (!AgentRunMode.isReview(context) && !(tool instanceof MaterialTool))
                 registerArtifactsAndEnrichObservation(context, request, result);
             if (!AgentRunMode.isReview(context) && tool instanceof MaterialTool)
-                registerMaterialArtifacts(context, request, result, invocation);
+                workspaceArtifactDeliveryService.register(context, request, result, invocation);
             // 产物登记可能把材料工具结果改成失败；日志必须记录最终可见的状态。
             log.info("tool run finished, toolName={}, toolCallId={}, requestId={}, runId={}, success={}, status={}, durationMs={}, observation={}",
                     result.getToolName(),
@@ -280,78 +272,6 @@ public class DefaultToolRunner implements ToolRunner {
                                  ToolInvocationLedgerEntity toolInvocation) {
         if (artifactRuntimeLedgerRecorder != null) {
             artifactRuntimeLedgerRecorder.recordToolArtifacts(context, request, result, toolInvocation);
-        }
-    }
-
-    /** 材料产物走完整批次登记；失败时撤回声明并补偿清理未被账本引用的物理对象。 */
-    private void registerMaterialArtifacts(AgentContext context, ToolInvokeRequest request,
-                                           ToolExecutionResult result, ToolInvocationLedgerEntity invocation) {
-        if (result.getArtifactDescriptors() == null || result.getArtifactDescriptors().isEmpty()) return;
-        try {
-            if (invocation == null || artifactRuntimeRegistrationService == null)
-                throw new IllegalStateException("材料产物缺少可信工具调用");
-            ArtifactRuntimeSource source = ArtifactRuntimeSource.from(context, request, result.getToolName());
-            var descriptors = artifactRuntimeCollector.collect(request, result, context);
-            if (descriptors.size() != result.getArtifactDescriptors().size())
-                throw new IllegalStateException("材料产物描述不完整");
-            var registered = artifactRuntimeRegistrationService.registerBatchAndPublish(
-                    context, invocation, source, descriptors);
-            if (registered.size() != descriptors.size())
-                throw new IllegalStateException("材料产物未全部登记");
-            if ("code_execution".equals(result.getToolName())) {
-                List<String> ids = registered.stream().map(item -> item.getArtifact().getArtifactId()).toList();
-                result.setArtifactRefs(ids);
-                String prefix = result.getLlmObservation() == null ? "" : result.getLlmObservation();
-                result.setLlmObservation(prefix + "\n已登记" + (result.isSuccess() ? "" : "的部分")
-                        + "产物 Artifact ID：" + String.join("、", ids));
-            }
-        } catch (RuntimeException failure) {
-            log.warn("material artifact registration failed, toolCallId={}", request.getToolCallId(), failure);
-            cleanupUnregisteredMaterialObjects(result.getArtifactDescriptors(), context, request);
-            result.setSuccess(false);
-            result.setStatus("failed");
-            result.setErrorCode("material_artifact_registration_failed");
-            result.setErrorMessage("材料产物登记失败");
-            result.setOutputText("材料解析已完成，但产物登记失败；本次结果不可作为已交付文件使用。");
-            result.setLlmObservation("材料解析已完成，但产物登记失败；本次 Artifact ID 不可使用，请重试。");
-            result.setStructuredOutput(Map.of("errorCode", "material_artifact_registration_failed"));
-            result.setArtifactDescriptors(List.of());
-            result.setArtifactRefs(List.of());
-            context.requireArtifactRuntimeRegistry().removeByToolCallId(request.getToolCallId());
-        }
-    }
-
-    /** 只清理本次工具声明且账本不存在的对象；幂等重试已登记对象和部分落账对象均不可删除。 */
-    private void cleanupUnregisteredMaterialObjects(List<Map<String, Object>> descriptors,
-                                                     AgentContext context, ToolInvokeRequest request) {
-        if (descriptors == null || materialArtifactRepository == null || materialArtifactRemover == null) return;
-        String runId = context == null ? null : context.getAttribute("runId");
-        String toolCallId = request == null ? null : request.getToolCallId();
-        List<ArtifactLedgerEntity> committed;
-        try {
-            committed = runId == null || toolCallId == null ? List.of()
-                    : materialArtifactRepository.findByRunIdAndToolCallId(runId, toolCallId);
-        } catch (RuntimeException lookupFailure) {
-            log.warn("material artifact compensation skipped after ledger lookup failure", lookupFailure);
-            return;
-        }
-        for (Map<String, Object> descriptor : descriptors) {
-            if (descriptor == null) continue;
-            Object id = descriptor.get("artifactId");
-            Object type = descriptor.get("storageType");
-            Object key = descriptor.get("storageKey");
-            if (!(id instanceof String artifactId) || artifactId.isBlank()
-                    || !(type instanceof String storageType) || storageType.isBlank()
-                    || !(key instanceof String storageKey) || storageKey.isBlank()) continue;
-            try {
-                if (materialArtifactRepository.findByArtifactId(artifactId).isPresent()
-                        || committed.stream().anyMatch(item -> storageType.equals(item.getStorageType())
-                        && storageKey.equals(item.getStorageKey()))) continue;
-                materialArtifactRemover.remove(new ArtifactContentLocator(storageType, storageKey, null));
-            } catch (RuntimeException cleanupFailure) {
-                // 查询失败时宁可留下待回收孤儿对象，也不能误删已有账本引用的内容。
-                log.warn("material artifact compensation skipped, artifactId={}", artifactId, cleanupFailure);
-            }
         }
     }
 

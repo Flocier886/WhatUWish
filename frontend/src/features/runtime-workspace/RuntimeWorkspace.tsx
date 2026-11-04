@@ -58,7 +58,9 @@ function StageDetails({ operation, stageId }: { operation: RuntimeOperation; sta
     <section><h3>{stage.label}</h3><p>{stage.summary}</p></section>
     {stage.unavailable && <p className={styles.notice}>当前客户端不了解该版本的展示协议，原始数据不会直接显示。</p>}
     {stage.details.length > 0 && <div className={styles.sourceList}>{stage.details.map((item, index) => <article key={`${item.label}-${index}`}>
-      <div><strong>{item.label}</strong>{item.description && <small>{item.description}</small>}<span>{item.value}</span></div>
+      <div><strong>{item.label}</strong>{item.description && <small>{item.description}</small>}{item.label === '代码'
+        ? <pre className={styles.codeDetail}><code>{item.value}</code></pre>
+        : <span>{item.value}</span>}</div>
       {item.href && <a href={item.href} target="_blank" rel="noreferrer noopener" aria-label={`打开来源 ${item.label}`}>查看来源</a>}
     </article>)}</div>}
   </div>;

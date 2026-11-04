@@ -2,7 +2,9 @@ package com.flocier.test.domain.file;
 
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
-import com.flocier.domain.agent.runtime.agent.tool.DefaultToolRunner;
+import com.flocier.domain.agent.runtime.artifact.WorkspaceArtifactDeliveryService;
+import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeCollector;
+import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeRegistrationService;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import com.flocier.domain.agent.runtime.agent.tool.impl.MaterialTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.CodeExecutionTool;
@@ -259,18 +261,16 @@ public class MaterialToolOutputTest {
 
     @Test
     public void compensationOnlyRemovesObjectsWithoutLedgerIdentity() {
-        DefaultToolRunner runner = new DefaultToolRunner();
         ArtifactContentRemover remover = mock(ArtifactContentRemover.class);
         IArtifactLedgerRepository repository = mock(IArtifactLedgerRepository.class);
-        ReflectionTestUtils.setField(runner, "materialArtifactRemover", remover);
-        ReflectionTestUtils.setField(runner, "materialArtifactRepository", repository);
+        WorkspaceArtifactDeliveryService delivery = delivery(remover, repository);
         when(repository.findByArtifactId("existing-id")).thenReturn(
                 java.util.Optional.of(ArtifactLedgerEntity.builder().artifactId("existing-id").build()));
         when(repository.findByArtifactId("new-id")).thenReturn(java.util.Optional.empty());
 
         AgentContext context = AgentContext.builder().build();
         context.setAttribute("runId", "run-1");
-        ReflectionTestUtils.invokeMethod(runner, "cleanupUnregisteredMaterialObjects", List.of(
+        ReflectionTestUtils.invokeMethod(delivery, "cleanupUnregistered", List.of(
                 Map.of("artifactId", "existing-id", "storageType", "s3_object_storage",
                         "storageKey", "v1/artifacts/existing-id/content"),
                 Map.of("artifactId", "new-id", "storageType", "s3_object_storage",
@@ -283,11 +283,9 @@ public class MaterialToolOutputTest {
 
     @Test
     public void compensationPreservesObjectReferencedByAnotherLedgerId() {
-        DefaultToolRunner runner = new DefaultToolRunner();
         ArtifactContentRemover remover = mock(ArtifactContentRemover.class);
         IArtifactLedgerRepository repository = mock(IArtifactLedgerRepository.class);
-        ReflectionTestUtils.setField(runner, "materialArtifactRemover", remover);
-        ReflectionTestUtils.setField(runner, "materialArtifactRepository", repository);
+        WorkspaceArtifactDeliveryService delivery = delivery(remover, repository);
         when(repository.findByRunIdAndToolCallId("run-1", "call-1")).thenReturn(List.of(
                 ArtifactLedgerEntity.builder().artifactId("ledger-id")
                         .storageType("s3_object_storage")
@@ -295,12 +293,18 @@ public class MaterialToolOutputTest {
         AgentContext context = AgentContext.builder().build();
         context.setAttribute("runId", "run-1");
 
-        ReflectionTestUtils.invokeMethod(runner, "cleanupUnregisteredMaterialObjects", List.of(
+        ReflectionTestUtils.invokeMethod(delivery, "cleanupUnregistered", List.of(
                 Map.of("artifactId", "new-id", "storageType", "s3_object_storage",
                         "storageKey", "v1/artifacts/new-id/content")), context,
                 ToolInvokeRequest.builder().toolCallId("call-1").build());
 
         verify(remover, never()).remove(any());
+    }
+
+    private WorkspaceArtifactDeliveryService delivery(ArtifactContentRemover remover,
+                                                       IArtifactLedgerRepository repository) {
+        return new WorkspaceArtifactDeliveryService(mock(ArtifactRuntimeCollector.class),
+                mock(ArtifactRuntimeRegistrationService.class), repository, remover);
     }
 
     private Path workspaceWithOutput(byte[] content) throws Exception {

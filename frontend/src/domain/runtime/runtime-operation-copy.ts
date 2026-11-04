@@ -9,6 +9,8 @@ const toolLabels: Record<string, string> = {
   skill_script_runner_tool: '运行脚本',
   web_search: '搜索网页',
   web_fetch: '读取网页',
+  code_execution: '执行 Python',
+  code_interpreter: '多步代码分析',
 };
 
 export function runtimeToolLabel(toolName: string, rich = false): string {

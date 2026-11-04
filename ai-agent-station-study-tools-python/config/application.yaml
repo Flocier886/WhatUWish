@@ -33,6 +33,10 @@ deepsearch-runtime:
   search-concurrency: 5
   fetch-concurrency: 4
 
+# 多步代码分析复用已有模型连接；需要独立模型时在本机配置或环境变量覆盖。
+code-interpreter-runtime:
+  max-output-tokens: 4096
+
 # Report 通过独立模型运行时生成正式 Artifact。模型、api-base、api-key 仅可在
 # application.local.yaml 或 REPORT_LLM_* 环境变量中配置，绝不从 Java 请求读取。
 report-runtime:
