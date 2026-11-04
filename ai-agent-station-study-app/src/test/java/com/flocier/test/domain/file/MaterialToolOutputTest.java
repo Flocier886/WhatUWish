@@ -5,6 +5,7 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.DefaultToolRunner;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import com.flocier.domain.agent.runtime.agent.tool.impl.MaterialTool;
+import com.flocier.domain.agent.runtime.agent.tool.impl.CodeExecutionTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolClient;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolResponseEntity;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentRemover;
@@ -28,6 +29,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 
 import static org.junit.Assert.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -98,6 +101,118 @@ public class MaterialToolOutputTest {
         assertEquals("sample-id", result.getArtifactRefs().get(0));
         assertEquals("local_artifact_storage", result.getArtifactDescriptors().get(0).get("storageType"));
         verify(writer).write(argThat(write -> java.util.Arrays.equals(content, write.getContent())));
+    }
+
+    @Test
+    public void codeExecutionKeepsFailureObservationAndPartialFileCandidate() throws Exception {
+        Path root = workspaceWithOutput("partial".getBytes(StandardCharsets.UTF_8));
+        MaterialFileAccessResolver access = mock(MaterialFileAccessResolver.class);
+        when(access.prepare(any(), anyString(), anyMap())).thenReturn(
+                new MaterialFileAccessResolver.Prepared(Map.of("source", "raise RuntimeError('boom')"),
+                        List.of(), root.toString()));
+        PythonToolResponseEntity response = response();
+        response.setSuccess(false);
+        response.setStatus("failed");
+        response.setErrorCode("code_runtime_error");
+        response.setErrorMessage("boom");
+        response.setLlmObservation("stdout: before failure\nstderr: boom");
+        response.setMaterialOutputs(List.of(Map.of("artifactId", "sample-id", "fileName", "data.csv",
+                "relativePath", "outputs/data.csv", "sha256", sha256("partial".getBytes(StandardCharsets.UTF_8)))));
+        PythonToolClient client = mock(PythonToolClient.class);
+        when(client.executeMaterial(anyString(), eq("code_execution"), any(), any(), any()))
+                .thenReturn(response);
+        ArtifactContentWriter writer = mock(ArtifactContentWriter.class);
+        when(writer.write(any())).thenReturn(new ArtifactStoredContent(7));
+        CodeExecutionTool tool = new CodeExecutionTool("http://python", client, access, writer,
+                mock(ArtifactContentRemover.class), "local_artifact_storage", "");
+
+        ToolResultPayload result = (ToolResultPayload) tool.execute(
+                ToolInvokeRequest.builder().toolName("code_execution").arguments(Map.of("source", "x"))
+                        .build(), AgentContext.builder().build());
+
+        assertFalse(result.isSuccess());
+        assertEquals("code_runtime_error", result.getErrorCode());
+        assertTrue(result.getLlmObservation().contains("before failure"));
+        assertEquals("sample-id", result.getArtifactDescriptors().get(0).get("artifactId"));
+        verify(writer).write(any());
+    }
+
+    @Test
+    public void codeExecutionRejectsOutputChangedAfterPythonSnapshot() throws Exception {
+        Path root = workspaceWithOutput("changed".getBytes(StandardCharsets.UTF_8));
+        MaterialFileAccessResolver access = mock(MaterialFileAccessResolver.class);
+        when(access.prepare(any(), anyString(), anyMap())).thenReturn(
+                new MaterialFileAccessResolver.Prepared(Map.of(), List.of(), root.toString()));
+        PythonToolClient client = mock(PythonToolClient.class);
+        PythonToolResponseEntity response = response();
+        response.setMaterialOutputs(List.of(Map.of("artifactId", "sample-id", "fileName", "data.csv",
+                "relativePath", "outputs/data.csv", "sha256", sha256("original".getBytes(StandardCharsets.UTF_8)))));
+        when(client.executeMaterial(anyString(), eq("code_execution"), any(), any(), any())).thenReturn(response);
+        ArtifactContentWriter writer = mock(ArtifactContentWriter.class);
+        CodeExecutionTool tool = new CodeExecutionTool("http://python", client, access, writer,
+                mock(ArtifactContentRemover.class), "local_artifact_storage", "");
+
+        ToolResultPayload result = (ToolResultPayload) tool.execute(
+                ToolInvokeRequest.builder().toolName("code_execution").arguments(Map.of("source", "print(1)"))
+                        .build(), AgentContext.builder().build());
+        assertFalse(result.isSuccess());
+        assertTrue(result.getArtifactRefs().isEmpty());
+        verify(writer, never()).write(any());
+    }
+
+    @Test
+    public void codeExecutionDoesNotPersistAfterInterruptedHttpCall() throws Exception {
+        Path root = workspaceWithOutput("data".getBytes(StandardCharsets.UTF_8));
+        MaterialFileAccessResolver access = mock(MaterialFileAccessResolver.class);
+        when(access.prepare(any(), anyString(), anyMap())).thenReturn(
+                new MaterialFileAccessResolver.Prepared(Map.of(), List.of(), root.toString()));
+        PythonToolClient client = mock(PythonToolClient.class);
+        when(client.executeMaterial(anyString(), eq("code_execution"), any(), any(), any()))
+                .thenAnswer(invocation -> {
+                    Thread.currentThread().interrupt();
+                    return response();
+                });
+        ArtifactContentWriter writer = mock(ArtifactContentWriter.class);
+        CodeExecutionTool tool = new CodeExecutionTool("http://python", client, access, writer,
+                mock(ArtifactContentRemover.class), "local_artifact_storage", "");
+        try {
+            ToolResultPayload result = (ToolResultPayload) tool.execute(
+                    ToolInvokeRequest.builder().toolName("code_execution").arguments(Map.of("source", "print(1)"))
+                            .build(), AgentContext.builder().build());
+            assertFalse(result.isSuccess());
+            assertEquals("material_interrupted", result.getErrorCode());
+            assertTrue(result.getArtifactRefs().isEmpty());
+            verify(writer, never()).write(any());
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    public void failedSecondOutputCompensatesFirstObject() throws Exception {
+        Path root = workspaceWithOutput("first".getBytes(StandardCharsets.UTF_8));
+        Files.write(root.resolve("outputs/second.csv"), "second".getBytes(StandardCharsets.UTF_8));
+        MaterialFileAccessResolver access = mock(MaterialFileAccessResolver.class);
+        when(access.prepare(any(), anyString(), anyMap())).thenReturn(
+                new MaterialFileAccessResolver.Prepared(Map.of(), List.of(), root.toString()));
+        PythonToolClient client = mock(PythonToolClient.class);
+        PythonToolResponseEntity response = response();
+        response.setMaterialOutputs(List.of(
+                Map.of("artifactId", "first-id", "fileName", "data.csv", "relativePath", "outputs/data.csv"),
+                Map.of("artifactId", "second-id", "fileName", "second.csv", "relativePath", "outputs/second.csv")));
+        when(client.executeMaterial(anyString(), anyString(), any(), any(), any())).thenReturn(response);
+        ArtifactContentWriter writer = mock(ArtifactContentWriter.class);
+        when(writer.write(any())).thenReturn(new ArtifactStoredContent(5))
+                .thenThrow(new IllegalStateException("second write failed"));
+        ArtifactContentRemover remover = mock(ArtifactContentRemover.class);
+
+        ToolResultPayload result = (ToolResultPayload) tool(client, access, writer, remover).execute(
+                ToolInvokeRequest.builder().toolName("data_clean").arguments(Map.of()).build(),
+                AgentContext.builder().build());
+        assertFalse(result.isSuccess());
+        assertTrue(result.getArtifactRefs().isEmpty());
+        verify(remover, times(1)).remove(argThat(locator ->
+                locator.getStorageKey().contains("first-id")));
     }
 
     @Test
@@ -203,6 +318,10 @@ public class MaterialToolOutputTest {
         response.setMaterialOutputs(List.of(Map.of("artifactId", "sample-id", "fileName", "data.csv",
                 "relativePath", "outputs/data.csv")));
         return response;
+    }
+
+    private String sha256(byte[] content) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
     }
 
     private MaterialTool tool(PythonToolClient client, MaterialFileAccessResolver access,

@@ -199,10 +199,15 @@ public class ReActAgent extends AbstractThinkActAgent {
             preparedExecutions.add(toolRunner.prepare(toolCollection, invokeRequest, context));
         }
 
+        // code_execution 与本轮其他工作区工具共享文件，必须按模型给出的顺序执行。
+        boolean serialWorkspaceExecution = preparedExecutions.stream().anyMatch(prepared ->
+                "code_execution".equals(prepared.getRequest().getToolName()));
         List<CompletableFuture<ToolExecutionResult>> executionFutures = preparedExecutions.stream()
                 .map(prepared -> prepared.isReady()
-                        ? CompletableFuture.supplyAsync(() -> executePrepared(prepared, context),
-                                AgentRunMode.isReview(context) ? Runnable::run : toolExecutor())
+                        ? (serialWorkspaceExecution
+                            ? CompletableFuture.completedFuture(executePrepared(prepared, context))
+                            : CompletableFuture.supplyAsync(() -> executePrepared(prepared, context),
+                                    AgentRunMode.isReview(context) ? Runnable::run : toolExecutor()))
                         : CompletableFuture.completedFuture(prepared.getPreparationFailure()))
                 .toList();
         CompletableFuture.allOf(executionFutures.toArray(new CompletableFuture[0])).join();

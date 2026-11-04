@@ -298,7 +298,13 @@ public class DefaultToolRunner implements ToolRunner {
                     context, invocation, source, descriptors);
             if (registered.size() != descriptors.size())
                 throw new IllegalStateException("材料产物未全部登记");
-            // Python 已返回有界内容和 Artifact ID；避免再追加 artifact_read 文本读取建议。
+            if ("code_execution".equals(result.getToolName())) {
+                List<String> ids = registered.stream().map(item -> item.getArtifact().getArtifactId()).toList();
+                result.setArtifactRefs(ids);
+                String prefix = result.getLlmObservation() == null ? "" : result.getLlmObservation();
+                result.setLlmObservation(prefix + "\n已登记" + (result.isSuccess() ? "" : "的部分")
+                        + "产物 Artifact ID：" + String.join("、", ids));
+            }
         } catch (RuntimeException failure) {
             log.warn("material artifact registration failed, toolCallId={}", request.getToolCallId(), failure);
             cleanupUnregisteredMaterialObjects(result.getArtifactDescriptors(), context, request);

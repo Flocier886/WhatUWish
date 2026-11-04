@@ -8,3 +8,8 @@ deepsearch-runtime:
   # model: "在这里填写模型名"
   # api-base: "在这里填写 OpenAI Compatible Base URL"
   # api-key: "在这里填写模型 API Key"
+
+code-execution:
+  # backend: e2b
+  # e2b-api-key: "在这里填写 E2B API Key"
+  # e2b-template: "构建后的 E2B 模板别名，未填写时使用 SDK 默认模板"

@@ -93,6 +93,8 @@ public class MaterialFileAccessResolver {
                 prepared.put(key, entry.getValue());
             }
         }
+        if ("code_execution".equals(toolName))
+            prepared.put("__authorizedInputPaths", workspace.authorizedInputPaths(context));
         Set<String> allowedSuffixes = TOOL_SUFFIXES.get(toolName);
         if (allowedSuffixes != null) {
             for (DeliveredFile file : files) {
@@ -241,7 +243,7 @@ public class MaterialFileAccessResolver {
 
     private boolean isInternalKey(String key) {
         return Set.of("uri", "storageType", "storageKey", "storageRef", "workspace_root", "workspaceRoot",
-                "request_id", "fileInfo", "file_store").contains(key);
+                "request_id", "fileInfo", "file_store", "__authorizedInputPaths").contains(key);
     }
 
     private void copyBounded(InputStream source, OutputStream target, long expectedSize) throws IOException {

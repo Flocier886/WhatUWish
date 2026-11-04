@@ -1,8 +1,31 @@
 # 用户材料全链路与新版 master 对齐：大阶段方向记录
 
-进度更新（2026-11-03）：第一包、第二包材料工具及共享会话工作区修正已具备实现和代表性真实验证；用户已确认本次修正阶段结算。当前已验证范围、Live 终态产物 ID 差异及部署限制见 `docs/session-workspace-lifecycle-handoff.md`。下一包按第 3 节先探索自由分析与执行；下文保留规划时的原始语义。
+进度更新（2026-11-04）：第一包、第二包及共享会话工作区修正的实施任务已完成；3A 本地开发链与真实 E2B 执行已验证，OpenSpec 实施任务 10/10，用户最终验收与生产部署策略尚待确认，详见 `docs/controlled-code-execution-3a-handoff.md`。各包用户审核、验收和部署状态仍分别以专题交接与 Git 事实为准。用户确认后续按下方第 0 节的总体顺序逐阶段开发。当前会话工作区的已验证范围、Live 终态产物 ID 差异及部署限制见 `docs/session-workspace-lifecycle-handoff.md`。第 1—6 节保留 2026-10-24 规划时的原始语义；与第 0 节的后续顺序冲突时，以第 0 节为准。
 
 记录日期：2026-10-24。当前分支：261024-flocier-user-material-workflow。本文记录本轮商定的产品方向、能力包和开发约定，供后续窗口继续；它不是首包实施规格，也不表示候选功能均已获准开发或完成验收。本轮不修改业务功能。
+
+## 0. 2026-11-04 后续开发顺序（当前继续入口）
+
+当前分支为 `261104-flocier-analysis-delivery-workflow`。第一包文件入口和第二包材料理解/处理已形成实施及代表性验证记录，分别见 `docs/conversation-files-first-package-handoff.md`、`docs/conversation-material-reading-and-dataprep-handoff.md`；会话工作区以 `docs/session-workspace-lifecycle-handoff.md` 的较新合同为准。下面是后续能力的**规划顺序**，不是已批准的 OpenSpec、任务完成或用户验收记录。每个小阶段启动前仍须对照 master 当前源码确定准确边界、依赖、验收条件，再单独立项和交接。
+
+| 顺序 | 阶段目标及完成条件 | master 搬运与本项目适配重点 |
+| --- | --- | --- |
+| 3A 受控代码执行 | Agent 对会话内真实 CSV、Excel 等材料执行 Python，得到计算值、stdout/stderr、失败原因和生成文件；超时及隔离行为可验证。 | 优先搬当前 master 主工具集合实际装配的 `code_execution`、`direct_code_execution.py`、`python_sandbox_executor.py`、runner、权限策略、本地/E2B 后端及关键测试。接已有会话工作区、Java 工具运行时、Artifact Content Port 和 Ledger；明确生产沙箱部署条件，不把本地子进程等同于可信隔离。 |
+| 3B 多步自由分析 | Agent 能在受预算约束的循环中生成代码、执行、观察、修正，最终交付结论、数据文件和图表；不能以单次示例执行代替。 | 搬 `code_interpreter.py`、`CIAgent`、完整 `code_interpreter.yaml`、模型适配和执行/权限测试。master 有 Java `CodeInterpreterTool`，但当前默认主工具集合装配的是 `code_execution`；本项目需明确两者的工具发现、使用场景、过程观察与取消语义。先用用户上传材料验收。 |
+| 3C 现有检索材料进入分析 | 已有 `web_fetch` 与 DeepSearch 产生的、同会话可见且可访问的来源材料能够经授权进入分析工作区；来源、工具调用和分析产物可追溯、可回放。 | 本项目 `web_fetch` 会产生 source Artifact，而第二包材料解析器当前仅接受 visible output Artifact。为分析输入补受控解析和物化，不把 URL、`storageKey`、宿主路径交给模型；保留已有 DeepSearch/Report 职责，不重做搜索主链。第三包以“上传文件或既有搜索来源→分析→安全交付”闭环结束。 |
+| 4A 公域搜索增强 | 现有 `web_search`、`web_fetch`、`deep_search_tool` 在多 Provider、过滤、失败切换和来源提炼上形成可验证提升；当前 DeepSearch 能力不重复开发。 | 本项目搜索 Provider 当前实际只实现 Tavily；对照 master Java `WebSearchTool` 的 Grok/GPT/Exa/Tavily/Brave 方案、`WebFetchTool` 和 Python 搜索内核，优先搬可用代码、参数、错误语义与测试，适配既有搜索来源事实、observation 和 Rich Runtime 合同。外部 Provider 须按真实配置验证。 |
+| 4B 首批平台原生只读检索 | X、Reddit 的搜索/详情/评论或时间线有真实只读闭环；取得 OpenCLI 执行内核后，再逐站验证无需登录的 Hacker News 等公开来源。 | 搬 master `HostCliTool`、CLI 执行 Port、白名单、超时和只读限制，安装并核对外部 `twitter-cli`、`rdt-cli`。OpenCLI 站点须取得匹配执行源码和 manifest 后按实际命令验证；生成的前端目录只作候选清单，不能当作运行成功证据。检索结果需保留平台、原始链接、作者/时间等可得来源事实及失败原因。 |
+| 4C 浏览器与登录态平台 | 在浏览器连接、用户身份及站点访问条件具备后，逐站接入并验收 YouTube、B 站、小红书、雪球等所需的公开或登录态只读能力；不得因站点首页可访问就宣称其命令可用。 | 对照 master `BrowserTool`/`AgentBrowserTool`、Relay、OpenCLI 运行时与前端目录。先解决本项目缺少稳定 `userId` 和浏览器会话归属的问题，再接登录态、凭据隔离、连接状态及访问授权；按站点的真实搜索、详情、字幕/评论或行情命令逐项验证。不为只读检索开放发布、评论、点赞、交易等副作用操作。 |
+| 5 丰富产物交付 | 基于已有 Report、图片、Artifact 文件服务和 Reader，按真实任务交付可阅读、可下载、可回放的更多格式。前面各阶段的基本图表、数据文件和结论已必须正常交付，不等到此阶段才补文件链。 | 逐项核对 master `document_generate`、`slides_generate`、`chart_generator`、`canvas` 与 PDF/DOCX/PPTX/Excel/HTML 链路；区分可直接搬运、接已有 Report 和暂缓的部分。保持后端预览策略、版本化 Renderer、Live/终态/Replay 一致。 |
+| 6 独立评估私有检索与问数 | 在用户材料、自由分析、多源搜索和交付主线可用后，另行确定多模态 MRAG、Table RAG、NL2SQL 的需求、数据授权和部署成本。 | 核对本项目已有 RAG 与 master 的索引、向量/关键词召回、schema/列值检索及业务数据库执行差异；不把整套基础设施作为 3—5 阶段的共同前置。其他外部服务、GenUI、多 Agent/HITL 仍需分别评估。 |
+
+### 依赖和搬运事实
+
+- 第三包优先使用第一、第二包已有的文件/会话工作区，不以新增平台搜索或 OpenCLI 为前置。3C 在既有检索能力上完成来源到分析的闭环；之后再扩展来源种类。每个小阶段都要验证模型实际可见的 observation、文件原字节、失败/超时、Artifact 登记以及 Live/Replay，而不只验证工具 HTTP 成功。
+- 当前本地新版 master 根目录的 `.gitignore` 明确忽略 `adapter-host/` 和 `browser-extension/`，这两个目录在本地副本中不存在；README、Dockerfile、NOTICE 却引用它们。Java OpenCLI 接入层、Relay 与前端生成目录可供搬运，实际站点适配器源码不能从此副本直接复制。后续应从 NOTICE 所指的上游 OpenCLI 获取与 master 约定匹配的版本，核对 `cli-manifest.json`、构建、许可和真实命令，再决定具体站点的接入与验收；不得仅凭 README 或 UI 目录宣称已支持。
+- X/Reddit 的 Java `host_cli` 实现存在于本地 master，执行依赖外部 `twitter-cli`、`rdt-cli`。小红书在手工工具目录中有命令描述，雪球在 README 中有 OpenCLI 示例；这些描述不等于当前副本已具备可运行的站点内核。公开站点、登录站点、外部服务、CLI/MCP 的来源与配置须逐一审计，优先搬用确实存在的实现，不把产品说明反向当作源码事实。
+- 当前项目没有 master `BrowserTool` 所需的稳定用户身份；文件会话令牌也不是跨会话浏览器账号身份。4C 的登录态归属是明确的接入前提。若 OpenCLI 源码或浏览器依赖暂不可用，4B 的独立 X/Reddit 工作及第 5 阶段可继续，不得用占位 UI 或无结果调用冒充 4C 完成。
+- 第 3—5 阶段都沿用本项目 Ledger、Memory、Artifact、Runtime Event/Replay 和 Content API 的权威边界。搜索来源、代码运行事实与交付文件分别建模；前端只消费后端受控投影和内容合同。每个小阶段交接分别记录已验证完成事实、本阶段未完成及条件、阶段外问题、已修复中间故障。提交、推送、归档及最终验收仍依用户后续指令和证据确认。
 
 ## 1. 目标与优先级
 
@@ -19,9 +42,9 @@
 - 当前前端任务输入区的附件入口仍是占位提示，主请求对象也没有完整的附件合同；用户文件尚不能沿任务输入自然进入 Agent。后续先用真实代码盘点确认每一处缺口，不能凭本段概述推断实现细节。
 - 旧交接文档中“待审核、待提交”等记录保留其记录时语义。新分支已经由用户自行创建，本轮只写方向；历史阶段的验收、提交和归档状态须分别以对应专题交接及当前 Git 事实核对，不能因进入本路线而自动改写。
 
-## 3. 四个能力包与连接关系
+## 3. 原始四包方向与连接关系（历史记录）
 
-四包是一条端到端能力链的讨论框架，不是四个已批准的 OpenSpec，也不是必须机械顺序上线的独立系统。每包的具体边界、接口和验收条件在启动该包前对照新版 master 再定。
+以下保留 2026-10-24 的四包讨论框架。后续实际开发顺序已细化为第 0 节；本节不再作为第三包以后各阶段的排期入口。每包的具体边界、接口和验收条件在启动该包前仍须对照新版 master 再定。
 
 ### 第一包：文件工作台与 Agent 可见性
 

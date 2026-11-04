@@ -19,6 +19,7 @@ import com.flocier.domain.agent.runtime.agent.tool.impl.ArtifactReadTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolClient;
 import com.flocier.domain.agent.runtime.agent.tool.impl.MaterialTool;
+import com.flocier.domain.agent.runtime.agent.tool.impl.CodeExecutionTool;
 import com.flocier.domain.agent.runtime.file.MaterialFileAccessResolver;
 import com.alibaba.fastjson.JSON;
 import org.springframework.core.io.ClassPathResource;
@@ -122,6 +123,8 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
     private boolean materialEnabled;
     @Value("${conversation.material.python-service:http://localhost:18081}")
     private String materialPythonService;
+    @Value("${conversation.code-execution.enabled:false}")
+    private boolean codeExecutionEnabled;
     @Value("${memory.working.enabled:true}")
     private boolean workingMemoryEnabled;
 
@@ -165,6 +168,9 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
                 }
             }
             if (materialEnabled) appendMaterialTools(tools);
+            if (codeExecutionEnabled && !hasTool(tools, "code_execution"))
+                tools.add(new CodeExecutionTool(materialPythonService, pythonToolClient, materialFileAccessResolver,
+                        materialArtifactWriter, materialArtifactRemover, materialArtifactStorageType, materialArtifactPrefix));
         }
         if (workingMemoryEnabled && !hasTool(tools, SessionSearchTool.NAME)) {
             tools.add(new SessionSearchTool(sessionSearchService));

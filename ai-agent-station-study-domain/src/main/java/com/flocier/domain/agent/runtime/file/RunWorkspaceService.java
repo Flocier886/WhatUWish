@@ -25,7 +25,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 同一会话跨 Run 复用的工作区，参考 master WorkspaceService 与 SessionFileMaterializer。
- * inputs/ 保存曾选用的上传原件，outputs/ 保存可继续编辑的工作文件。
+ * inputs/ 保存从上传原件物化的副本，outputs/ 保存可继续编辑的工作文件。
  */
 @Service
 public class RunWorkspaceService {
@@ -145,6 +145,16 @@ public class RunWorkspaceService {
                 .filter(file -> file.ready() && path.equals(sessionRoot(file.sessionId()).resolve(inputPath(file))))
                 .map(ConversationFileRecord::displayName)
                 .findFirst().orElseThrow(() -> new IllegalArgumentException("会话输入文件已移除或不可用"));
+    }
+
+    /** 代码执行只接收当前会话仍为 READY 且已物化的上传输入。 */
+    public List<String> authorizedInputPaths(AgentContext context) {
+        Path root = root(context);
+        return files.listFiles(context.getSessionId()).stream()
+                .filter(ConversationFileRecord::ready)
+                .map(this::inputPath)
+                .filter(relative -> Files.isRegularFile(root.resolve(relative), LinkOption.NOFOLLOW_LINKS))
+                .distinct().toList();
     }
 
     /** 只给提示词一个存在性信号，具体文件仍由 Agent 按需列举。 */

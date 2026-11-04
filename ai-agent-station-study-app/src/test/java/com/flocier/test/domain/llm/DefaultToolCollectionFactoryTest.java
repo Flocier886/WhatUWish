@@ -79,6 +79,12 @@ public class DefaultToolCollectionFactoryTest {
         assertFalse(definitions.contains("本轮相对路径"));
         assertFalse(definitions.contains("minio://"));
 
+        ReflectionTestUtils.setField(factory, "codeExecutionEnabled", true);
+        ToolCollection withCode = factory.create(context);
+        assertTrue(withCode.getOptional("code_execution").isPresent());
+        assertTrue(withCode.exportToolDefinitions().containsKey("code_execution"));
+        ReflectionTestUtils.setField(factory, "codeExecutionEnabled", false);
+
         ReflectionTestUtils.setField(factory, "materialEnabled", false);
         assertFalse(factory.create(context).getOptional("csv_processor").isPresent());
     }

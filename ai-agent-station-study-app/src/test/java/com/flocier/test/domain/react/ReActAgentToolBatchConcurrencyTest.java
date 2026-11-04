@@ -28,6 +28,27 @@ import java.util.stream.Collectors;
 public class ReActAgentToolBatchConcurrencyTest {
 
     @Test
+    public void shouldSerializeBatchContainingCodeExecution() {
+        BatchToolRunner runner = new BatchToolRunner();
+        TestableReActAgent agent = new TestableReActAgent();
+        ReflectionTestUtils.setField(agent, "toolRunner", runner);
+        ReflectionTestUtils.setField(agent, "toolBatchExecutor", new ReActToolBatchExecutor());
+        AgentContext context = AgentContext.builder()
+                .requestId("request-code").sessionId("session-code").currentStep(1).build();
+        context.setToolCollection(new ToolCollection(List.of()));
+        context.setAttribute(ReActAgent.REACT_TRACE_KEY, new ArrayList<String>());
+        ReactThinkResult thinkResult = ReactThinkResult.builder()
+                .toolCalls(List.of(call("call-first", "slow_tool"), call("call-code", "code_execution"),
+                        call("call-last", "fast_tool")))
+                .build();
+
+        agent.invokeAct(context, thinkResult);
+
+        Assert.assertEquals(1, runner.maxConcurrent.get());
+        Assert.assertEquals(List.of("call-first", "call-code", "call-last"), runner.completionOrder);
+    }
+
+    @Test
     public void shouldExecuteBatchConcurrentlyButMergeObservationsInModelOrder() {
         BatchToolRunner runner = new BatchToolRunner();
         TestableReActAgent agent = new TestableReActAgent();

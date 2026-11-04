@@ -26,6 +26,10 @@ public class RuntimeEventMapper {
     }
 
     public RuntimeEventDraft runFinished(RunLedgerEntity run) {
+        return runFinished(run, List.of());
+    }
+
+    public RuntimeEventDraft runFinished(RunLedgerEntity run, List<String> artifactIds) {
         boolean failed = "FAILED".equalsIgnoreCase(run.getStatus());
         if (failed) {
             return draft(RuntimeEventType.RUN_FAILED, run, run.getFinishedAt(),
@@ -33,7 +37,7 @@ public class RuntimeEventMapper {
         }
         return draft(RuntimeEventType.RUN_COMPLETED, run, run.getFinishedAt(),
                 new RunCompletedPayload("COMPLETED", RuntimeEventToolPresentation.summary(
-                        firstNonBlank(run.getSummary(), "运行完成")), List.of(), null));
+                        firstNonBlank(run.getSummary(), "运行完成")), artifactIds, null));
     }
 
     public RuntimeEventDraft llmResponse(LlmInvocationLedgerEntity invocation, LlmResponse response) {

@@ -1,6 +1,6 @@
 # Agent Collaboration Notes
 
-当前功能拓展大阶段的方向入口是 `docs/user-material-workflow-master-alignment-roadmap.md`，首包实施状态请从 `docs/conversation-files-first-package-handoff.md` 与 `openspec/changes/align-master-conversation-files-and-workspace/tasks.md` 继续。首包 22/22 项已完成，实现、定向回归和真实环境闭环均有记录，仍待用户审核与验收；以下较早记录应结合专题交接与当前 Git 状态核对。
+当前功能拓展大阶段的方向入口是 `docs/user-material-workflow-master-alignment-roadmap.md` 第 0 节（2026-11-04 后续开发顺序）。第一包、第二包与会话工作区修正的实施和代表性验证已记录，分别从 `docs/conversation-files-first-package-handoff.md`、`docs/conversation-material-reading-and-dataprep-handoff.md`、`docs/session-workspace-lifecycle-handoff.md` 核对；任务进度不等于用户最终验收。3A 请从 `docs/controlled-code-execution-3a-handoff.md` 和 `openspec/changes/add-controlled-code-execution-3a/tasks.md` 继续，实施任务 10/10，用户最终验收与生产部署策略尚待确认。后续按总路线的小阶段顺序分别立项；以下较早记录须结合专题交接与当前 Git 状态核对。
 
 本文件用于给新的 Codex 窗口提供项目级协作约定。执行具体功能前，请先阅读相关需求文档，尤其是当前版本交接文档：
 
