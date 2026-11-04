@@ -20,6 +20,10 @@ import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolClient;
 import com.flocier.domain.agent.runtime.agent.tool.impl.MaterialTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.CodeExecutionTool;
+import com.flocier.domain.agent.runtime.agent.tool.rich.codeinterpreter.CodeInterpreterTool;
+import com.flocier.domain.agent.runtime.agent.tool.rich.codeinterpreter.CodeInterpreterStreamClient;
+import com.flocier.domain.agent.runtime.artifact.WorkspaceArtifactDeliveryService;
+import com.flocier.domain.agent.runtime.file.WorkspaceOutputPersistence;
 import com.flocier.domain.agent.runtime.file.MaterialFileAccessResolver;
 import com.alibaba.fastjson.JSON;
 import org.springframework.core.io.ClassPathResource;
@@ -44,6 +48,7 @@ import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGen
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationTool;
 import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
 import com.flocier.domain.ledger.service.LedgerFactService;
+import com.flocier.domain.ledger.service.rich.RichRuntimeProgressRecordingService;
 import com.flocier.domain.agent.runtime.skill.SkillExecutor;
 import com.flocier.domain.agent.runtime.skill.SkillPathGuard;
 import com.flocier.domain.agent.runtime.skill.SkillRegistry;
@@ -79,6 +84,12 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
     private DeepSearchStreamClient deepSearchStreamClient;
     @Resource
     private LedgerFactService ledgerFactService;
+    @Resource
+    private RichRuntimeProgressRecordingService richProgressRecordingService;
+    @Resource
+    private CodeInterpreterStreamClient codeInterpreterStreamClient;
+    @Resource
+    private WorkspaceArtifactDeliveryService workspaceArtifactDeliveryService;
     @Resource
     private DeepSearchRuntimeFactService deepSearchRuntimeFactService;
     @Resource
@@ -125,6 +136,8 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
     private String materialPythonService;
     @Value("${conversation.code-execution.enabled:false}")
     private boolean codeExecutionEnabled;
+    @Value("${conversation.code-interpreter.enabled:false}")
+    private boolean codeInterpreterEnabled;
     @Value("${memory.working.enabled:true}")
     private boolean workingMemoryEnabled;
 
@@ -171,6 +184,12 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
             if (codeExecutionEnabled && !hasTool(tools, "code_execution"))
                 tools.add(new CodeExecutionTool(materialPythonService, pythonToolClient, materialFileAccessResolver,
                         materialArtifactWriter, materialArtifactRemover, materialArtifactStorageType, materialArtifactPrefix));
+            if (codeInterpreterEnabled && !hasTool(tools, "code_interpreter"))
+                tools.add(new CodeInterpreterTool(materialPythonService, codeInterpreterStreamClient,
+                        materialFileAccessResolver,
+                        new WorkspaceOutputPersistence(materialArtifactWriter, materialArtifactRemover,
+                                materialArtifactStorageType, materialArtifactPrefix),
+                        workspaceArtifactDeliveryService, ledgerFactService, richProgressRecordingService));
         }
         if (workingMemoryEnabled && !hasTool(tools, SessionSearchTool.NAME)) {
             tools.add(new SessionSearchTool(sessionSearchService));

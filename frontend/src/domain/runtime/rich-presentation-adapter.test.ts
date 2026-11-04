@@ -36,3 +36,16 @@ describe('rich image presentation adapter', () => {
     expect(projection.view.unavailable).toBe(true);
   });
 });
+
+describe('code interpreter step presentation', () => {
+  it('shows code and observation from the versioned contract only', () => {
+    const projection = projectRichPresentation({ ...imageProgress({
+      step: 2, thought: '修正统计', code: 'print(5)', observation: '5', storageKey: 'private/key',
+    }), toolName: 'code_interpreter', stage: 'step', message: '代码分析步骤 2',
+    presentationKind: 'code_interpreter.step.v1' });
+    expect(projection.view.label).toBe('执行步骤 2');
+    expect(projection.view.details.find((item) => item.label === '代码')?.value).toBe('print(5)');
+    expect(projection.view.details.find((item) => item.label === '执行观察')?.value).toBe('5');
+    expect(JSON.stringify(projection.view)).not.toContain('private/key');
+  });
+});

@@ -93,7 +93,7 @@ public class MaterialFileAccessResolver {
                 prepared.put(key, entry.getValue());
             }
         }
-        if ("code_execution".equals(toolName))
+        if ("code_execution".equals(toolName) || "code_interpreter".equals(toolName))
             prepared.put("__authorizedInputPaths", workspace.authorizedInputPaths(context));
         Set<String> allowedSuffixes = TOOL_SUFFIXES.get(toolName);
         if (allowedSuffixes != null) {

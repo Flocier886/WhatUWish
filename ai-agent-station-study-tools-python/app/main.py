@@ -28,7 +28,7 @@ app.include_router(router)
 @app.middleware("http")
 async def authenticate_material_bridge(request, call_next):
     """材料工作区入口只接受已认证的 Java 服务调用。"""
-    if request.url.path == "/api/v1/material/execute":
+    if request.url.path in {"/api/v1/material/execute", "/api/v1/material/code-interpreter/stream"}:
         expected = os.getenv("AI_AGENT_MATERIAL_BRIDGE_TOKEN", "")
         actual = request.headers.get("X-Material-Bridge-Token", "")
         if not expected or not secrets.compare_digest(actual, expected):
@@ -54,6 +54,11 @@ async def handle_request_validation_error(request, exc: RequestValidationError):
             "image_generation_request_invalid",
             "图片生成请求不符合输入契约。",
             "Image Generation",
+        ),
+        "/api/v1/material/code-interpreter/stream": (
+            "code_interpreter_request_invalid",
+            "代码分析请求不符合输入契约。",
+            "Code Interpreter",
         ),
     }
     profile = error_profiles.get(request.url.path)

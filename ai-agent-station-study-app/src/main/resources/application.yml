@@ -11,6 +11,8 @@ spring:
 conversation:
   code-execution:
     enabled: ${AI_AGENT_CODE_EXECUTION_TOOL_ENABLED:false}
+  code-interpreter:
+    enabled: ${AI_AGENT_CODE_INTERPRETER_TOOL_ENABLED:false}
   material:
     enabled: ${AI_AGENT_MATERIAL_ENABLED:true}
     python-service: ${AI_AGENT_MATERIAL_PYTHON_SERVICE:http://localhost:18081}

@@ -1,7 +1,7 @@
 import asyncio
 import json
 import logging
-from queue import Queue
+from queue import Queue, Empty
 from threading import Thread
 from typing import Any
 
@@ -28,9 +28,70 @@ from app.runtime.models import MaterialExecuteRequest, ToolExecuteRequest, ToolE
 from app.runtime.registry import TOOL_REGISTRY
 from app.material.service import execute_material
 from app.code_execution.direct_code_execution import ExecutionCancellation, execute_code
+from app.code_execution.code_interpreter import InterpreterCancellation, run_interpreter
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+@router.post("/api/v1/material/code-interpreter/stream")
+async def stream_code_interpreter(payload: MaterialExecuteRequest, request: Request) -> StreamingResponse:
+    """Only the authenticated Java material bridge can start a session-bound analysis."""
+    cancellation = InterpreterCancellation()
+    queue: Queue[dict[str, Any] | None] = Queue(maxsize=16)
+
+    def work() -> None:
+        try:
+            for event in run_interpreter(payload, cancellation):
+                while not cancellation.is_cancelled():
+                    try:
+                        queue.put(event, timeout=0.2)
+                        break
+                    except Exception:
+                        continue
+        finally:
+            while not cancellation.is_cancelled():
+                try:
+                    queue.put(None, timeout=0.2)
+                    break
+                except Exception:
+                    continue
+
+    Thread(target=work, name="code-interpreter", daemon=True).start()
+
+    async def wait_for_disconnect() -> None:
+        while True:
+            message = await request.receive()
+            if message["type"] == "http.disconnect":
+                cancellation.cancel()
+                return
+
+    async def events():
+        disconnected = asyncio.create_task(wait_for_disconnect())
+        try:
+            while True:
+                if cancellation.is_cancelled():
+                    break
+                try:
+                    event = await asyncio.to_thread(queue.get, True, 0.25)
+                except Empty:
+                    continue
+                if event is None:
+                    break
+                event["sessionId"] = payload.context.session_id
+                event["runId"] = payload.context.run_id
+                event["toolCallId"] = payload.context.tool_call_id
+                yield "event: " + event["type"] + "\ndata: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+        except asyncio.CancelledError:
+            cancellation.cancel()
+            raise
+        finally:
+            cancellation.cancel()
+            disconnected.cancel()
+            await asyncio.gather(disconnected, return_exceptions=True)
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @router.post("/api/v1/material/execute", response_model=ToolExecuteResponse)
