@@ -169,10 +169,13 @@ def test_file_write_should_return_structured_failure_when_artifact_storage_is_un
 
 def test_web_search_observation_contains_real_source_summary(monkeypatch):
     class StubSearchProvider:
-        def search(self, query: str, limit: int) -> list[SearchHit]:
+        def search_first_with_summary(self, query: str, limit: int, allowed, blocked):
+            from app.tools.search_provider import SearchResult
+
             assert query == "agent tool observation"
             assert limit == 2
-            return [
+            assert allowed == blocked == ()
+            return SearchResult([
                 SearchHit(
                     title="真实研究来源",
                     url="https://example.com/research",
@@ -181,7 +184,7 @@ def test_web_search_observation_contains_real_source_summary(monkeypatch):
                     provider="tavily",
                     rank=1,
                 )
-            ]
+            ])
 
     monkeypatch.setattr("app.tools.web_search.create_search_provider", lambda: StubSearchProvider())
     response = WebSearchTool().execute(request("web_search", {"query": "agent tool observation", "limit": 2}))
@@ -191,4 +194,4 @@ def test_web_search_observation_contains_real_source_summary(monkeypatch):
     assert "URL:" in response.llm_observation
     assert "example.com (tavily)" in response.llm_observation
     assert "占位" not in response.llm_observation
-    assert response.metadata == {"limit": 2, "resultCount": 1}
+    assert response.metadata == {"limit": 2, "resultCount": 1, "provider": "tavily"}

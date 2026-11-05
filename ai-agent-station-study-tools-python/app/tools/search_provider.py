@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
@@ -24,7 +25,7 @@ DEFAULT_SEARCH_TIMEOUT_SECONDS = 15.0
 DEFAULT_PROVIDER_CONCURRENCY = 3
 DEFAULT_TRANSIENT_RETRIES = 2
 DEFAULT_RETRY_DELAY_SECONDS = 0.35
-SUPPORTED_PROVIDERS = {"tavily"}
+SUPPORTED_PROVIDERS = {"grok", "gpt", "exa", "tavily", "brave"}
 logger = logging.getLogger(__name__)
 
 
@@ -57,10 +58,17 @@ class SearchHit:
         return result
 
 
+@dataclass(frozen=True)
+class SearchResult:
+    hits: list[SearchHit]
+    summary: str | None = None
+    provider: str | None = None
+
+
 class SearchProvider(Protocol):
     """单个搜索上游的最小协议，便于离线替身和后续新 adapter 共用。"""
 
-    def search(self, query: str, limit: int) -> list[SearchHit]:
+    def search(self, query: str, limit: int, allowed_domains: tuple[str, ...] = (), blocked_domains: tuple[str, ...] = ()) -> list[SearchHit]:
         """返回受统一 URL 约束的候选，不做正文抓取。"""
 
 
@@ -72,6 +80,7 @@ class SearchProviderSettings:
     api_base: str
     api_key: str
     timeout_seconds: float
+    model: str = ""
 
     @classmethod
     def load(cls) -> "SearchProviderSettings":
@@ -118,6 +127,7 @@ class SearchProviderSettings:
         provider = str(values.get("provider", "")).strip().lower()
         api_base = str(values.get("api-base", "")).strip()
         api_key = str(values.get("api-key", "")).strip()
+        model = str(values.get("model", "")).strip()
         try:
             timeout_seconds = float(values.get("timeout-seconds", DEFAULT_SEARCH_TIMEOUT_SECONDS))
         except (TypeError, ValueError) as exc:
@@ -126,9 +136,11 @@ class SearchProviderSettings:
             raise ToolExecutionError("search_provider_not_configured", "网页搜索 Provider 未配置；请在 config/application.local.yaml 的 web-search 段设置 api-key")
         if provider not in SUPPORTED_PROVIDERS:
             raise ToolExecutionError("search_provider_not_supported", f"不支持的网页搜索 Provider: {provider}")
+        if provider in {"grok", "gpt"} and not model:
+            raise ToolExecutionError("search_provider_invalid_config", f"web-search {provider} 必须配置 model")
         if timeout_seconds <= 0:
             raise ToolExecutionError("search_provider_invalid_config", "web-search.timeout-seconds 必须大于 0")
-        return cls(provider=provider, api_base=api_base, api_key=api_key, timeout_seconds=timeout_seconds)
+        return cls(provider=provider, api_base=api_base, api_key=api_key, timeout_seconds=timeout_seconds, model=model)
 
 
 class TavilySearchProvider:
@@ -145,8 +157,12 @@ class TavilySearchProvider:
         self._transport = transport
         self._sleeper = sleeper
 
-    def search(self, query: str, limit: int) -> list[SearchHit]:
+    def search(self, query: str, limit: int, allowed_domains: tuple[str, ...] = (), blocked_domains: tuple[str, ...] = ()) -> list[SearchHit]:
         body = {"query": query, "max_results": limit, "search_depth": "basic", "include_answer": False}
+        if allowed_domains:
+            body["include_domains"] = list(allowed_domains)
+        if blocked_domains:
+            body["exclude_domains"] = list(blocked_domains)
         timeout = httpx.Timeout(self._settings.timeout_seconds, connect=min(self._settings.timeout_seconds, 5.0))
         response = self._request_with_retry(body, timeout, query_length=len(query))
         try:
@@ -295,6 +311,48 @@ class SearchProviderSet:
             raise ToolExecutionError(code, message, {"providerFailures": failures})
         return self._merge(indexed_hits, limit)
 
+    def search_first(self, query: str, limit: int, allowed_domains: tuple[str, ...] = (), blocked_domains: tuple[str, ...] = ()) -> list[SearchHit]:
+        return self.search_first_with_summary(query, limit, allowed_domains, blocked_domains).hits
+
+    def search_first_with_summary(self, query: str, limit: int, allowed_domains: tuple[str, ...] = (), blocked_domains: tuple[str, ...] = ()) -> SearchResult:
+        """普通搜索沿 master 的优先级逐个尝试；研究搜索仍使用 search 聚合。"""
+        self._diagnostics.last_failures = []
+        summary_only: str | None = None
+        summary_provider: str | None = None
+        for index, provider in enumerate(self._providers):
+            try:
+                if hasattr(provider, "search_with_summary"):
+                    result = provider.search_with_summary(query, limit, allowed_domains, blocked_domains)
+                else:
+                    result = SearchResult(provider.search(query, limit, allowed_domains, blocked_domains))
+                filtered = filter_hits(result.hits, allowed_domains, blocked_domains)
+                if filtered:
+                    return SearchResult(self._merge({index: filtered}, limit), result.summary, filtered[0].provider)
+                if result.summary and not summary_only:
+                    summary_only = result.summary
+                    summary_provider = result.provider
+                self._diagnostics.last_failures.append(f"provider[{index}]=search_provider_no_results")
+            except ToolExecutionError as exc:
+                self._diagnostics.last_failures.append(f"provider[{index}]={exc.error_code}")
+            except Exception:
+                logger.exception("WebSearch provider[%s] failed unexpectedly", index)
+                self._diagnostics.last_failures.append(f"provider[{index}]=unexpected_failure")
+        failures = self.last_failures
+        codes = [item.rsplit("=", 1)[-1] for item in failures]
+        if summary_only:
+            return SearchResult([], summary_only, summary_provider)
+        if codes and all(code == "search_provider_no_results" for code in codes):
+            return SearchResult([])
+        if "search_provider_auth_failed" in codes:
+            code, message = "search_provider_auth_failed", "网页搜索 Provider 认证失败，且其他上游没有可用来源"
+        elif "search_provider_rate_limited" in codes:
+            code, message = "search_provider_rate_limited", "网页搜索 Provider 被限流，且其他上游没有可用来源"
+        elif "search_provider_timeout" in codes:
+            code, message = "search_provider_timeout", "网页搜索 Provider 请求超时，且其他上游没有可用来源"
+        else:
+            code, message = "search_provider_no_results", "所有网页搜索 Provider 均未返回符合条件的公开来源"
+        raise ToolExecutionError(code, message, {"providerFailures": failures})
+
     @staticmethod
     def _merge(indexed_hits: Mapping[int, list[SearchHit]], limit: int) -> list[SearchHit]:
         # 先按 Provider 配置顺序稳定遍历，之后才按 URL 去重；网络完成顺序不会影响结果。
@@ -326,12 +384,56 @@ class SearchProviderSet:
 
 
 def create_search_provider() -> SearchProvider:
-    """从正式配置构建 Provider 集合；当前实现 Tavily，结构预留其他上游。"""
+    """从正式配置构建 Provider 集合，保留配置顺序。"""
+    from app.tools.search_provider_adapters import BraveSearchProvider, ExaSearchProvider, GptSearchProvider, GrokSearchProvider
+
+    adapters = {"grok": GrokSearchProvider, "gpt": GptSearchProvider, "exa": ExaSearchProvider,
+                "tavily": TavilySearchProvider, "brave": BraveSearchProvider}
     providers: list[SearchProvider] = []
     for settings in SearchProviderSettings.load_many():
-        if settings.provider == "tavily":
-            providers.append(TavilySearchProvider(settings))
+        providers.append(adapters[settings.provider](settings))
     return SearchProviderSet(providers)
+
+
+_DOMAIN_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$", re.IGNORECASE)
+
+
+def parse_domain_filters(allowed: Any, blocked: Any) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    def parse(value: Any, name: str) -> tuple[str, ...]:
+        if value is None:
+            return ()
+        if not isinstance(value, list) or len(value) > 20:
+            raise ToolExecutionError("invalid_argument", f"{name} 必须是最多 20 个域名的数组")
+        result = []
+        for item in value:
+            if not isinstance(item, str) or not _DOMAIN_RE.fullmatch(item.strip()):
+                raise ToolExecutionError("invalid_argument", f"{name} 包含无效域名")
+            result.append(item.strip().lower())
+        return tuple(dict.fromkeys(result))
+
+    allowed_domains = parse(allowed, "allowed_domains")
+    blocked_domains = parse(blocked, "blocked_domains")
+    if allowed_domains and blocked_domains:
+        raise ToolExecutionError("invalid_argument", "allowed_domains 与 blocked_domains 不能同时指定")
+    return allowed_domains, blocked_domains
+
+
+def filter_hits(hits: list[SearchHit], allowed: tuple[str, ...], blocked: tuple[str, ...]) -> list[SearchHit]:
+    def matches(host: str, domain: str) -> bool:
+        return host == domain or host.endswith("." + domain)
+
+    result = []
+    for hit in hits:
+        url = normalize_public_http_url(hit.url)
+        if not url:
+            continue
+        host = (urlsplit(url).hostname or "").lower()
+        if allowed and not any(matches(host, domain) for domain in allowed):
+            continue
+        if blocked and any(matches(host, domain) for domain in blocked):
+            continue
+        result.append(hit)
+    return result
 
 
 def normalize_public_http_url(value: Any) -> str | None:
