@@ -29,7 +29,8 @@ class OpenAiCompatibleDeepSearchWriter:
             "model": self._settings.model,
             "temperature": self._settings.temperature,
             "max_tokens": self._settings.max_output_tokens,
-            "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": materials}],
+            "messages": ([{"role": "system", "content": system_prompt}] if system_prompt else [])
+            + [{"role": "user", "content": materials}],
         }
         timeout = httpx.Timeout(self._settings.timeout_seconds, connect=min(10.0, self._settings.timeout_seconds))
         last_error: ToolExecutionError | None = None

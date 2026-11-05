@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 
 from bs4 import BeautifulSoup
 
+from app.deepsearch.llm_client import OpenAiCompatibleDeepSearchWriter
+from app.deepsearch.settings import DeepSearchRuntimeSettings
 from app.runtime.artifact_storage import ArtifactStorageError, persist_text
 from app.runtime.context import clip_text
 from app.runtime.errors import ToolExecutionError
@@ -17,6 +20,10 @@ from app.tools.web_security import SafeWebFetcher
 DEFAULT_FETCH_TIMEOUT_SECONDS = 15.0
 DEFAULT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 DEFAULT_OBSERVATION_LIMIT = 500
+MAX_PROMPT_CHARS = 1000
+MAX_EXTRACT_INPUT_CHARS = 100_000
+MAX_EXTRACT_OUTPUT_CHARS = 5000
+MAX_EXTRACT_TIMEOUT_SECONDS = 90
 
 
 class WebFetchTool(BasePythonTool):
@@ -28,6 +35,10 @@ class WebFetchTool(BasePythonTool):
     def execute(self, request: ToolExecuteRequest) -> ToolExecuteResponse:
         try:
             url = self.require_argument(request.arguments, "url")
+            prompt = request.arguments.get("prompt")
+            if prompt is not None and (not isinstance(prompt, str) or len(prompt.strip()) > MAX_PROMPT_CHARS):
+                raise ToolExecutionError("invalid_argument", f"prompt 必须是最多 {MAX_PROMPT_CHARS} 字符的字符串")
+            prompt = prompt.strip() if prompt else ""
             timeout_seconds = self._resolve_timeout(request)
             max_response_bytes = self._positive_env_int("WEB_FETCH_MAX_RESPONSE_BYTES", DEFAULT_MAX_RESPONSE_BYTES)
             fetched = SafeWebFetcher().fetch(url, timeout_seconds, max_response_bytes)
@@ -57,10 +68,17 @@ class WebFetchTool(BasePythonTool):
                     "extractor": extractor,
                 },
             )
+            extraction = self._extract_with_prompt(prompt, content) if prompt else None
+            observation = self._observation(title, fetched.final_url, content, stored)
+            if extraction is not None:
+                extracted_text, degraded, error_code = extraction
+                observation += "\n按问题提炼" + ("（模型失败，以下为原文摘录）" if degraded else "") + "：\n" + extracted_text
+                if error_code:
+                    observation += f"\n提炼错误类别：{error_code}"
 
             return self.success(
                 output=f"已抓取网页并登记 artifact：{title}",
-                llm_observation=self._observation(title, fetched.final_url, content, stored),
+                llm_observation=observation,
                 structured={
                     "url": url,
                     "finalUrl": fetched.final_url,
@@ -69,6 +87,8 @@ class WebFetchTool(BasePythonTool):
                     "sourceContentChars": len(content),
                     "extractor": extractor,
                     "artifactId": stored.artifact_id,
+                    **({"extractedContent": extraction[0], "extractDegraded": extraction[1],
+                        "extractErrorCode": extraction[2]} if extraction else {}),
                 },
                 artifacts=[artifact],
                 metadata={
@@ -87,6 +107,25 @@ class WebFetchTool(BasePythonTool):
                 f"网页正文已提取，但无法登记 artifact：{exc}",
                 llm_observation="网页正文已提取，但 artifact storage 写入失败；当前内容不可作为可追踪来源使用。请检查存储配置后重试该 URL。",
             )
+
+    @staticmethod
+    def _extract_with_prompt(prompt: str, content: str) -> tuple[str, bool, str | None]:
+        # 原文已经持久化；模型结果只作为 observation，失败不会丢失来源文件。
+        # 对齐 master WebFetchTool.applyPromptToContent 的完整用户 prompt。
+        model_prompt = (f"Web page content:\n---\n{content[:MAX_EXTRACT_INPUT_CHARS]}\n---\n\n"
+                        f"{prompt}\n\nProvide a concise response based only on the content above.\n"
+                        "- Prefer short quotes; do not dump the entire page\n"
+                        "- Use quotation marks for exact language from the source\n")
+        try:
+            settings = DeepSearchRuntimeSettings.load()
+            extract_settings = replace(settings, timeout_seconds=min(settings.timeout_seconds, MAX_EXTRACT_TIMEOUT_SECONDS),
+                                       max_retries=0, max_output_tokens=min(settings.max_output_tokens, 1500))
+            answer = OpenAiCompatibleDeepSearchWriter(extract_settings).write("", model_prompt)
+            return clip_text(answer, MAX_EXTRACT_OUTPUT_CHARS), False, None
+        except ToolExecutionError as exc:
+            return clip_text(content, DEFAULT_OBSERVATION_LIMIT), True, exc.error_code
+        except Exception:
+            return clip_text(content, DEFAULT_OBSERVATION_LIMIT), True, "web_fetch_extract_failed"
 
     @staticmethod
     def _observation(title: str, final_url: str, content: str, stored) -> str:

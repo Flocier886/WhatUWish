@@ -130,6 +130,8 @@ def test_web_fetch_registers_complete_page_as_artifact_with_bounded_observation(
             )
 
     monkeypatch.setattr("app.tools.web_fetch.SafeWebFetcher", StubFetcher)
+    monkeypatch.setenv("AI_AGENT_ARTIFACT_STORAGE_TYPE", "local_artifact_storage")
+    monkeypatch.setenv("AI_AGENT_ARTIFACT_S3_ENABLED", "false")
     monkeypatch.setenv("AI_AGENT_ARTIFACT_STORAGE_DIR", str(tmp_path / "storage"))
 
     response = WebFetchTool().execute(ToolExecuteRequest(toolName="web_fetch", arguments={"url": "https://public.example/start"}))
@@ -175,3 +177,80 @@ def test_web_fetch_does_not_claim_success_when_artifact_storage_fails(monkeypatc
     assert response.success is False
     assert response.error_code == "artifact_storage_error"
     assert response.artifacts == []
+
+
+@pytest.mark.parametrize("degraded", [False, True])
+def test_web_fetch_prompt_preserves_source_artifact_and_reports_extract_state(monkeypatch, tmp_path, degraded):
+    class StubFetcher:
+        def fetch(self, url, timeout_seconds, max_response_bytes):
+            return FetchedResponse("https://public.example/page", 200, "text/plain", b"Primary source fact.", 0)
+
+    monkeypatch.setattr("app.tools.web_fetch.SafeWebFetcher", StubFetcher)
+    monkeypatch.setattr("app.tools.web_fetch.WebFetchTool._extract_with_prompt", staticmethod(lambda prompt, content: (
+        ("Primary source fact.", True, "deep_search_writer_timeout") if degraded else ("Extracted fact.", False, None))))
+    monkeypatch.setenv("AI_AGENT_ARTIFACT_STORAGE_TYPE", "local_artifact_storage")
+    monkeypatch.setenv("AI_AGENT_ARTIFACT_S3_ENABLED", "false")
+    monkeypatch.setenv("AI_AGENT_ARTIFACT_STORAGE_DIR", str(tmp_path / "storage"))
+    response = WebFetchTool().execute(ToolExecuteRequest(
+        toolName="web_fetch", arguments={"url": "https://public.example/page", "prompt": "What is the fact?"}))
+    assert response.success
+    assert response.structured["extractDegraded"] is degraded
+    assert response.structured["artifactId"] == response.artifacts[0].artifact_id
+    assert resolve_storage_key(response.artifacts[0].storage_key).read_text(encoding="utf-8") == "Primary source fact."
+    assert "按问题提炼" in response.llm_observation
+
+
+def test_web_fetch_prompt_uses_existing_writer_and_degrades_on_model_error(monkeypatch):
+    calls = []
+
+    class Writer:
+        def __init__(self, settings):
+            calls.append(settings)
+
+        def write(self, system_prompt, materials):
+            assert system_prompt == ""
+            assert materials == ("Web page content:\n---\nPrimary source fact.\n---\n\nWhat happened?\n\n"
+                                 "Provide a concise response based only on the content above.\n"
+                                 "- Prefer short quotes; do not dump the entire page\n"
+                                 "- Use quotation marks for exact language from the source\n")
+            return "Extracted fact."
+
+    from app.deepsearch.settings import DeepSearchRuntimeSettings
+
+    settings = DeepSearchRuntimeSettings("openai-compatible", "test-model", "https://model.example", "test-key")
+    monkeypatch.setattr("app.tools.web_fetch.DeepSearchRuntimeSettings.load", lambda: settings)
+    monkeypatch.setattr("app.tools.web_fetch.OpenAiCompatibleDeepSearchWriter", Writer)
+    assert WebFetchTool._extract_with_prompt("What happened?", "Primary source fact.") == ("Extracted fact.", False, None)
+    assert len(calls) == 1
+    assert calls[0].timeout_seconds == 90
+    assert calls[0].max_output_tokens == 1500
+    assert calls[0].max_retries == 0
+
+    def failed_load():
+        raise ToolExecutionError("deep_search_llm_not_configured", "model unavailable")
+
+    monkeypatch.setattr("app.tools.web_fetch.DeepSearchRuntimeSettings.load", failed_load)
+    result = WebFetchTool._extract_with_prompt("What happened?", "Primary source fact.")
+    assert result == ("Primary source fact.", True, "deep_search_llm_not_configured")
+
+
+def test_web_fetch_writer_sends_master_prompt_as_user_message():
+    import json
+
+    from app.deepsearch.llm_client import OpenAiCompatibleDeepSearchWriter
+    from app.deepsearch.settings import DeepSearchRuntimeSettings
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert body["messages"] == [{"role": "user", "content": "Web page content:\n---\nSource.\n---\n\nExtract.\n\n"
+                                     "Provide a concise response based only on the content above.\n"
+                                     "- Prefer short quotes; do not dump the entire page\n"
+                                     "- Use quotation marks for exact language from the source\n"}]
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Extracted."}}]})
+
+    settings = DeepSearchRuntimeSettings("openai-compatible", "test-model", "https://model.example/v1", "test-key")
+    writer = OpenAiCompatibleDeepSearchWriter(settings, httpx.MockTransport(handler))
+    assert writer.write("", "Web page content:\n---\nSource.\n---\n\nExtract.\n\n"
+                        "Provide a concise response based only on the content above.\n"
+                        "- Prefer short quotes; do not dump the entire page\n"
+                        "- Use quotation marks for exact language from the source\n") == "Extracted."
