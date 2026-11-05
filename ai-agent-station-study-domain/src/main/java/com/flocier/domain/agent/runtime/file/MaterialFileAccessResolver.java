@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -62,9 +63,26 @@ public class MaterialFileAccessResolver {
                 "build_list", "merge", "template").contains(operation);
         mutateSource |= "csv_processor".equals(toolName) && "write".equals(operation);
         Map<String, Object> prepared = new LinkedHashMap<>();
+        Set<String> sourceIds = new LinkedHashSet<>();
+        Set<String> sourcePaths = new LinkedHashSet<>();
         for (var entry : input.entrySet()) {
             String key = entry.getKey();
             if (isInternalKey(key)) throw new IllegalArgumentException("材料工具不接受内部存储定位参数");
+            if ("sourceArtifactIds".equals(key)) {
+                if (!"code_execution".equals(toolName) && !"code_interpreter".equals(toolName))
+                    throw new IllegalArgumentException("该工具不接受检索来源");
+                if (!(entry.getValue() instanceof List<?> ids) || ids.size() > MAX_FILES)
+                    throw new IllegalArgumentException("检索来源 ID 列表无效或超过上限");
+                for (Object id : ids) {
+                    if (!(id instanceof String text)
+                            || !(text.matches("[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+                            || text.matches("[A-Fa-f0-9-]{36}")) || !sourceIds.add(text))
+                        throw new IllegalArgumentException("检索来源 ID 重复或格式无效");
+                    String path = (String) mapFileField(context, key, text, files, false);
+                    sourcePaths.add(path);
+                }
+                continue;
+            }
             if ("csv_processor".equals(toolName) && "write".equals(operation)
                     && "file_path".equals(key) && !(entry.getValue() instanceof String value
                     && value.startsWith("outputs/")))
@@ -93,8 +111,11 @@ public class MaterialFileAccessResolver {
                 prepared.put(key, entry.getValue());
             }
         }
-        if ("code_execution".equals(toolName) || "code_interpreter".equals(toolName))
-            prepared.put("__authorizedInputPaths", workspace.authorizedInputPaths(context));
+        if ("code_execution".equals(toolName) || "code_interpreter".equals(toolName)) {
+            Set<String> authorized = new LinkedHashSet<>(workspace.authorizedInputPaths(context));
+            authorized.addAll(sourcePaths);
+            prepared.put("__authorizedInputPaths", List.copyOf(authorized));
+        }
         Set<String> allowedSuffixes = TOOL_SUFFIXES.get(toolName);
         if (allowedSuffixes != null) {
             for (DeliveredFile file : files) {
@@ -162,7 +183,8 @@ public class MaterialFileAccessResolver {
         if (files.size() >= MAX_FILES) throw new IllegalArgumentException("材料文件数量超过上限");
         Path path;
         String name;
-        if ((ARTIFACT_KEYS.contains(key) || "source_path".equals(key) || "file_path".equals(key))
+        if ((ARTIFACT_KEYS.contains(key) || "source_path".equals(key) || "file_path".equals(key)
+                || "sourceArtifactIds".equals(key))
                 && !text.startsWith("inputs/") && !text.startsWith("outputs/")) {
             if (!text.matches("[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
                     && !text.matches("[A-Fa-f0-9-]{36}"))
@@ -170,8 +192,9 @@ public class MaterialFileAccessResolver {
             ArtifactLedgerEntity artifact = artifacts.findByArtifactId(text).orElseThrow(() ->
                     new IllegalArgumentException("Artifact 不存在或无权访问"));
             if (!context.getSessionId().equals(artifact.getSessionId()) || Integer.valueOf(1).equals(artifact.getDeleted())
-                    || !"output".equalsIgnoreCase(artifact.getArtifactRole())
-                    || !"visible".equalsIgnoreCase(artifact.getVisibility())) {
+                    || !"visible".equalsIgnoreCase(artifact.getVisibility())
+                    || ("sourceArtifactIds".equals(key) ? !isAnalysisSource(artifact)
+                    : !"output".equalsIgnoreCase(artifact.getArtifactRole()))) {
                 throw new IllegalArgumentException("Artifact 不属于当前可访问会话");
             }
             long size = artifact.getFileSize() == null ? -1 : artifact.getFileSize();
@@ -230,6 +253,17 @@ public class MaterialFileAccessResolver {
         if (!text.startsWith("outputs/")) return false;
         Path target = workspace.writable(context, text);
         return !Files.exists(target, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    private boolean isAnalysisSource(ArtifactLedgerEntity artifact) {
+        return ("source".equalsIgnoreCase(artifact.getArtifactRole())
+                && "web_page".equalsIgnoreCase(artifact.getArtifactType())
+                && "web_fetch".equalsIgnoreCase(artifact.getSourceType())
+                && "web_fetch".equalsIgnoreCase(artifact.getSourceName()))
+                || ("output".equalsIgnoreCase(artifact.getArtifactRole())
+                && "research_source_package".equalsIgnoreCase(artifact.getArtifactType())
+                && "deep_search".equalsIgnoreCase(artifact.getSourceType())
+                && "deep_search_tool".equalsIgnoreCase(artifact.getSourceName()));
     }
 
     private String outputPath(String text) {

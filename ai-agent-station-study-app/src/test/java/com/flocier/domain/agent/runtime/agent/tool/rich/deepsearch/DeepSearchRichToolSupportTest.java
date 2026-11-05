@@ -178,6 +178,9 @@ public class DeepSearchRichToolSupportTest {
         Assert.assertTrue(result.getLlmObservation().contains("不要重调相同研究范围"));
         Assert.assertTrue(result.getLlmObservation().contains("后续报告交付能力"));
         Assert.assertTrue(result.getLlmObservation().contains("直接调用 report_tool"));
+        Assert.assertTrue(result.getLlmObservation().contains("Artifact ID：artifact-1"));
+        Assert.assertTrue(result.getLlmObservation().contains("sourceArtifactIds"));
+        Assert.assertTrue(result.getLlmObservation().contains("inputs/artifacts/<Artifact ID>-deepsearch-source-package.md"));
         Assert.assertFalse(result.getLlmObservation().contains("inputArtifactIds"));
         Assert.assertFalse(result.getLlmObservation().contains("artifact_read"));
         Assert.assertFalse(result.getLlmObservation().contains("缩小范围"));

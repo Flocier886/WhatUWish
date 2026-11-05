@@ -26,7 +26,8 @@ public class CodeInterpreterTool implements RichTool {
     private static final String NAME = "code_interpreter";
     private static final String DESCRIPTION = "委托独立代码分析 Agent 在当前会话的已授权输入上多步编写、执行和修正 Python。"
             + "适合 CSV/Excel 分析、图表和报告；内部过程会逐步返回。"
-            + "读取 inputs/，将交付文件写入 outputs/；调用时只提供分析任务和可选 Markdown 报告名。";
+            + "读取 inputs/，将交付文件写入 outputs/；可用 sourceArtifactIds 指定 web_fetch 或 DeepSearch 来源 Artifact ID。"
+            + "内部 Agent 完成分析和文件写入后，本工具才登记输出并返回 Artifact ID；最终向用户报告 ID 属于调用本工具的 Agent。";
 
     private final String pythonService;
     private final CodeInterpreterStreamClient streamClient;
@@ -177,8 +178,11 @@ public class CodeInterpreterTool implements RichTool {
 
     private static Map<String, Object> paramsDefinition() {
         Map<String, Object> properties = new LinkedHashMap<>();
-        properties.put("task", Map.of("type", "string", "description", "需要独立多步分析并完成的任务"));
+        properties.put("task", Map.of("type", "string", "description",
+                "内部 Agent 要完成的分析、文件写入和结论任务；输出 Artifact ID 在本工具成功结束后自动登记并返回，不要求内部 Agent 预先取得"));
         properties.put("fileName", Map.of("type", "string", "description", "可选 Markdown 报告文件名，以 .md 结尾"));
+        properties.put("sourceArtifactIds", Map.of("type", "array", "items", Map.of("type", "string"),
+                "description", "可选：web_fetch 网页或 DeepSearch 来源包的 Artifact ID；分析 Agent 可读取物化后的 inputs/artifacts/ 文件"));
         return Map.of("type", "object", "properties", properties, "required", List.of("task"),
                 "additionalProperties", false);
     }

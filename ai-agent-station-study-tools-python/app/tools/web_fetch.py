@@ -69,8 +69,6 @@ class WebFetchTool(BasePythonTool):
                     "sourceContentChars": len(content),
                     "extractor": extractor,
                     "artifactId": stored.artifact_id,
-                    "storageType": stored.storage_type,
-                    "storageKey": stored.storage_key,
                 },
                 artifacts=[artifact],
                 metadata={
@@ -97,11 +95,10 @@ class WebFetchTool(BasePythonTool):
             f"最终 URL：{final_url}",
             f"正文长度：{len(content)} 字符；完整内容已保存为 artifact。",
             f"artifactId: {stored.artifact_id}",
-            f"storageType: {stored.storage_type}",
-            f"storageKey: {stored.storage_key}",
+            f"代码分析导入后路径：inputs/artifacts/{stored.artifact_id}-web-page.txt",
             "摘要：",
             clip_text(content, DEFAULT_OBSERVATION_LIMIT),
-            "后续建议：如需正文细节，请用 artifact_read 并传入 artifactId 或 storageKey 分段读取；如需补充来源，优先抓取另一条候选 URL。",
+            "后续建议：如需正文细节，请用 artifact_read 并传入 artifactId 分段读取；如需代码分析，可将该 ID 放入 sourceArtifactIds。",
         ])
 
     def _resolve_timeout(self, request: ToolExecuteRequest) -> float:

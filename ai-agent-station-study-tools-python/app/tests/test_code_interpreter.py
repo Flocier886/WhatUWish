@@ -72,6 +72,108 @@ def test_multistep_failure_recovery_and_output(workspace: Path, monkeypatch):
     assert (workspace / "outputs" / "代码分析报告.md").read_text(encoding="utf-8") == "完整分析报告"
 
 
+def test_retrieved_source_is_readable_by_multistep_sandbox(workspace: Path, monkeypatch):
+    source = workspace / "inputs" / "artifacts" / "deep-source-deepsearch-source-package.md"
+    source.parent.mkdir()
+    source.write_text("# 来源目录\n- source fact: 42", encoding="utf-8")
+    monkeypatch.setattr(interpreter, "_model_config", lambda: ("test", "https://unused/v1", "test", 1024))
+
+    class FakeModel:
+        model_id = "test"
+
+        def __init__(self, **kwargs):
+            pass
+
+        def generate_stream(self, messages, **kwargs):
+            code = ("from pathlib import Path\n"
+                    "text = Path('inputs/artifacts/deep-source-deepsearch-source-package.md').read_text(encoding='utf-8')\n"
+                    "print(text)\n"
+                    "Path('outputs/3c-report.md').write_text(text, encoding='utf-8')")
+            yield ChatMessageStreamDelta(content=f"Task: 分析\nThought: 读取来源\nCode:\n<code>\n{code}\n</code>")
+
+        def generate(self, messages, **kwargs):
+            return ChatMessage.from_dict({"role": "assistant", "content": '{"is_final": true}'})
+
+    monkeypatch.setattr(interpreter, "OpenAIServerModel", FakeModel)
+    payload = request(workspace)
+    payload.arguments["__authorizedInputPaths"] = [source.relative_to(workspace).as_posix()]
+    payload.arguments["fileName"] = "3c-report.md"
+    events = list(interpreter.run_interpreter(payload, interpreter.InterpreterCancellation()))
+    assert events[-1]["status"] == "success", events[-1]
+    assert "source fact: 42" in events[0]["observation"]
+    assert [item["relativePath"] for item in events[-1]["materialOutputs"]] == ["outputs/3c-report.md"]
+    assert (workspace / "outputs" / "3c-report.md").read_text(encoding="utf-8") == source.read_text(encoding="utf-8")
+
+
+def test_output_artifact_id_request_finishes_after_report_is_written(workspace: Path, monkeypatch):
+    source = workspace / "inputs" / "artifacts" / "source-web-page.txt"
+    source.parent.mkdir()
+    source.write_text("Example source", encoding="utf-8")
+    monkeypatch.setattr(interpreter, "_model_config", lambda: ("test", "https://unused/v1", "test", 1024))
+
+    class FakeModel:
+        model_id = "test"
+
+        def __init__(self, **kwargs):
+            self.calls = 0
+
+        def generate_stream(self, messages, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                code = ("text = read_text_file(resolve_input_path('inputs/artifacts/source-web-page.txt'))\n"
+                        "print(len(text))")
+            else:
+                code = ("report = f'# 来源分析\\n\\n字符数：{len(text)}'\n"
+                        "write_text_file(build_output_path('source-report.md'), report)\n"
+                        "print('报告已写入，字符数：', len(text))")
+            yield ChatMessageStreamDelta(content=f"Task: 分析\nThought: 执行\nCode:\n<code>\n{code}\n</code>")
+
+        def generate(self, messages, **kwargs):
+            scope = str(messages[0].content)
+            assert "not an internal completion condition" in scope
+            completed = (workspace / "outputs" / "source-report.md").is_file()
+            return ChatMessage.from_dict({"role": "assistant",
+                                          "content": json.dumps({"is_final": completed})})
+
+    monkeypatch.setattr(interpreter, "OpenAIServerModel", FakeModel)
+    payload = request(workspace, "读取来源并写报告，返回输出文件 Artifact ID 和字符数")
+    payload.arguments["__authorizedInputPaths"] = [source.relative_to(workspace).as_posix()]
+    payload.arguments["fileName"] = "source-report.md"
+
+    events = list(interpreter.run_interpreter(payload, interpreter.InterpreterCancellation()))
+
+    assert events[-1]["status"] == "success", events[-1]
+    assert events[-1]["stepCount"] == 2
+    assert [item["relativePath"] for item in events[-1]["materialOutputs"]] == ["outputs/source-report.md"]
+    assert "14" in (workspace / "outputs" / "source-report.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(os.getenv("RUN_LIVE_CODE_INTERPRETER") != "1", reason="requires configured model")
+def test_live_output_id_handoff_after_source_report(workspace: Path, monkeypatch):
+    source = workspace / "inputs" / "artifacts" / "source-web-page.txt"
+    source.parent.mkdir()
+    source.write_text(
+        "This domain is for use in documentation examples without needing permission. "
+        "This is not a service; avoid relying on it for testing and monitoring purposes.",
+        encoding="utf-8",
+    )
+    payload = request(workspace,
+        "只使用 inputs/artifacts/source-web-page.txt 实际读取正文，以 Python len 计算字符数并注明有无尾随换行；"
+        "将来源 https://example.com/、原文和统计结果写入 outputs/3c-source-report.md。"
+        "返回输出报告的 Artifact ID 和实际计算结果。")
+    payload.arguments["__authorizedInputPaths"] = [source.relative_to(workspace).as_posix()]
+    payload.arguments["fileName"] = "3c-source-report.md"
+
+    events = list(interpreter.run_interpreter(payload, interpreter.InterpreterCancellation()))
+
+    assert events[-1]["status"] == "success", events[-1]
+    assert events[-1]["stepCount"] < interpreter.MAX_STEPS
+    assert [item["relativePath"] for item in events[-1]["materialOutputs"]] == ["outputs/3c-source-report.md"]
+    report = (workspace / "outputs" / "3c-source-report.md").read_text(encoding="utf-8")
+    assert "156" in report
+    assert "https://example.com/" in report
+
+
 def test_missing_model_is_explicit_failure(workspace: Path, monkeypatch):
     (workspace / "inputs" / "sales.csv").write_text("amount\n2\n", encoding="utf-8")
     monkeypatch.setattr(interpreter, "_model_config", lambda: (_ for _ in ()).throw(ValueError("模型未配置")))
