@@ -120,6 +120,138 @@ public class MaterialFileAccessResolverTest {
     }
 
     @Test
+    public void authorizesRetrievedSourcesForCodeToolsWithoutForwardingIds() throws Exception {
+        Fixture fixture = new Fixture();
+        try {
+            byte[] content = "source facts".getBytes(StandardCharsets.UTF_8);
+            ArtifactLedgerEntity webpage = artifact("web-source", "session-material", 0);
+            webpage.setArtifactRole("source");
+            webpage.setArtifactType("web_page");
+            webpage.setSourceType("web_fetch");
+            webpage.setSourceName("web_fetch");
+            webpage.setFileName("web-page.txt");
+            webpage.setFileSize((long) content.length);
+            webpage.setRunId("previous-run");
+            fixture.artifacts.save(webpage);
+            ArtifactLedgerEntity packageFile = artifact("deep-source", "session-material", 0);
+            packageFile.setArtifactType("research_source_package");
+            packageFile.setSourceType("deep_search");
+            packageFile.setSourceName("deep_search_tool");
+            packageFile.setFileName("deepsearch-source-package.md");
+            packageFile.setFileSize((long) content.length);
+            packageFile.setRunId("previous-run");
+            fixture.artifacts.save(packageFile);
+            when(fixture.store.openDownload(org.mockito.ArgumentMatchers.any()))
+                    .thenAnswer(ignored -> new ByteArrayInputStream(content));
+
+            var direct = fixture.resolver.prepare(fixture.context, "code_execution",
+                    Map.of("source", "print('ok')", "sourceArtifactIds", List.of("web-source")));
+            assertFalse(direct.arguments().containsKey("sourceArtifactIds"));
+            List<?> directPaths = (List<?>) direct.arguments().get("__authorizedInputPaths");
+            assertEquals(1, directPaths.size());
+            assertTrue(String.valueOf(directPaths.get(0)).startsWith("inputs/artifacts/web-source-"));
+            assertEquals("source facts", Files.readString(fixture.workspace.readable(fixture.context,
+                    String.valueOf(directPaths.get(0)))));
+
+            var multistep = fixture.resolver.prepare(fixture.context, "code_interpreter",
+                    Map.of("task", "analyze", "sourceArtifactIds", List.of("web-source", "deep-source")));
+            assertFalse(multistep.arguments().containsKey("sourceArtifactIds"));
+            assertEquals(2, ((List<?>) multistep.arguments().get("__authorizedInputPaths")).size());
+            assertThrows(IllegalArgumentException.class, () -> fixture.resolver.prepare(fixture.context,
+                    "code_execution", Map.of("source", "print(1)", "sourceArtifactIds", List.of("web-source", "web-source"))));
+        } finally { fixture.close(); }
+    }
+
+    @Test
+    public void rematerializesRetrievedSourceAfterPriorRunFinishes() throws Exception {
+        Fixture fixture = new Fixture();
+        AgentContext next = AgentContext.builder().sessionId("session-material").build();
+        try {
+            byte[] content = "prior run source".getBytes(StandardCharsets.UTF_8);
+            ArtifactLedgerEntity webpage = artifact("prior-web", "session-material", 0);
+            webpage.setRunId("old-run");
+            webpage.setArtifactRole("source");
+            webpage.setArtifactType("web_page");
+            webpage.setSourceType("web_fetch");
+            webpage.setSourceName("web_fetch");
+            webpage.setFileSize((long) content.length);
+            fixture.artifacts.save(webpage);
+            when(fixture.store.openDownload(org.mockito.ArgumentMatchers.any()))
+                    .thenAnswer(ignored -> new ByteArrayInputStream(content));
+            var first = fixture.resolver.prepare(fixture.context, "code_execution",
+                    Map.of("source", "print(1)", "sourceArtifactIds", List.of("prior-web")));
+            String path = String.valueOf(((List<?>) first.arguments().get("__authorizedInputPaths")).get(0));
+            Path root = fixture.workspace.root(fixture.context);
+            fixture.workspace.finish(fixture.context);
+            assertFalse(Files.exists(root.resolve(path)));
+            next.setAttribute("runId", "new-run");
+            fixture.workspace.prepare(next, List.of());
+            var prepared = fixture.resolver.prepare(next, "code_execution",
+                    Map.of("source", "print(1)", "sourceArtifactIds", List.of("prior-web")));
+            String nextPath = String.valueOf(((List<?>) prepared.arguments().get("__authorizedInputPaths")).get(0));
+            assertEquals(path, nextPath);
+            assertEquals("prior run source", Files.readString(fixture.workspace.readable(next, nextPath)));
+            org.mockito.Mockito.verify(fixture.store, org.mockito.Mockito.times(2))
+                    .openDownload(org.mockito.ArgumentMatchers.any());
+        } finally {
+            fixture.workspace.finish(next);
+            fixture.close();
+        }
+    }
+
+    @Test
+    public void rejectsUnauthorizedRetrievedSourcesBeforeCodeRuns() throws Exception {
+        Fixture fixture = new Fixture();
+        try {
+            ArtifactLedgerEntity wrongSession = artifact("other-source", "other-session", 0);
+            wrongSession.setArtifactType("research_source_package");
+            wrongSession.setSourceType("deep_search");
+            wrongSession.setSourceName("deep_search_tool");
+            fixture.artifacts.save(wrongSession);
+            ArtifactLedgerEntity deleted = artifact("deleted-source", "session-material", 1);
+            deleted.setArtifactType("research_source_package");
+            deleted.setSourceType("deep_search");
+            deleted.setSourceName("deep_search_tool");
+            fixture.artifacts.save(deleted);
+            fixture.artifacts.save(artifact("plain-output", "session-material", 0));
+            for (String id : List.of("other-source", "deleted-source", "plain-output")) {
+                assertThrows(IllegalArgumentException.class, () -> fixture.resolver.prepare(fixture.context,
+                        "code_execution", Map.of("source", "print(1)", "sourceArtifactIds", List.of(id))));
+            }
+            assertThrows(IllegalArgumentException.class, () -> fixture.resolver.prepare(fixture.context,
+                    "code_execution", Map.of("source", "print(1)", "sourceArtifactIds", List.of("inputs/private.txt"))));
+        } finally { fixture.close(); }
+    }
+
+    @Test
+    public void rejectsOversizedOrUnreadableRetrievedSource() throws Exception {
+        Fixture fixture = new Fixture();
+        try {
+            ArtifactLedgerEntity tooLarge = analysisWebSource("too-large", "session-material", 0);
+            tooLarge.setFileSize(32L * 1024 * 1024 + 1);
+            fixture.artifacts.save(tooLarge);
+            assertThrows(IllegalArgumentException.class, () -> fixture.resolver.prepare(fixture.context,
+                    "code_execution", Map.of("source", "print(1)", "sourceArtifactIds", List.of("too-large"))));
+
+            ArtifactLedgerEntity unavailable = analysisWebSource("unavailable", "session-material", 0);
+            fixture.artifacts.save(unavailable);
+            when(fixture.store.openDownload(org.mockito.ArgumentMatchers.any()))
+                    .thenThrow(new IllegalStateException("storage offline"));
+            assertThrows(IllegalArgumentException.class, () -> fixture.resolver.prepare(fixture.context,
+                    "code_interpreter", Map.of("task", "analyze", "sourceArtifactIds", List.of("unavailable"))));
+        } finally { fixture.close(); }
+    }
+
+    private static ArtifactLedgerEntity analysisWebSource(String id, String sessionId, int deleted) {
+        ArtifactLedgerEntity source = artifact(id, sessionId, deleted);
+        source.setArtifactRole("source");
+        source.setArtifactType("web_page");
+        source.setSourceType("web_fetch");
+        source.setSourceName("web_fetch");
+        return source;
+    }
+
+    @Test
     public void rejectsSymlinkAndParentEscapeBeforeResolvingPaths() throws Exception {
         Fixture fixture = new Fixture();
         try {

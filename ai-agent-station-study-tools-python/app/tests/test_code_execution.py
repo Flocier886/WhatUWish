@@ -48,6 +48,19 @@ def test_csv_calculation_and_changed_output_only(workspace: Path):
     assert (workspace / "outputs" / "result.csv").exists()
 
 
+def test_retrieved_source_file_can_be_analyzed_and_delivered(workspace: Path):
+    source = workspace / "inputs" / "artifacts" / "web-source-web-page.txt"
+    source.parent.mkdir()
+    source.write_text("source fact: 42", encoding="utf-8")
+    result = run(workspace, "from pathlib import Path\n"
+                 "text = Path('inputs/artifacts/web-source-web-page.txt').read_text(encoding='utf-8')\n"
+                 "print(text)\n"
+                 "Path('outputs/source-analysis.txt').write_text(text, encoding='utf-8')")
+    assert result.success, result.llm_observation
+    assert "source fact: 42" in result.structured["stdout"]
+    assert [item["relativePath"] for item in result.material_outputs] == ["outputs/source-analysis.txt"]
+
+
 def test_excel_calculation(workspace: Path):
     from openpyxl import Workbook
 

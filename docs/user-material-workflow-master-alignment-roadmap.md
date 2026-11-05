@@ -1,6 +1,6 @@
 # 用户材料全链路与新版 master 对齐：大阶段方向记录
 
-进度更新（2026-11-04）：第一包、第二包及共享会话工作区修正的实施任务已完成；3A 本地开发链与真实 E2B 执行已验证，OpenSpec 实施任务 10/10，用户最终验收与生产部署策略尚待确认，详见 `docs/controlled-code-execution-3a-handoff.md`。各包用户审核、验收和部署状态仍分别以专题交接与 Git 事实为准。用户确认后续按下方第 0 节的总体顺序逐阶段开发。当前会话工作区的已验证范围、Live 终态产物 ID 差异及部署限制见 `docs/session-workspace-lifecycle-handoff.md`。第 1—6 节保留 2026-10-24 规划时的原始语义；与第 0 节的后续顺序冲突时，以第 0 节为准。
+进度更新（2026-11-04）：第一包、第二包及共享会话工作区修正的实施任务已完成；3A 本地开发链与真实 E2B 执行已验证，详见 `docs/controlled-code-execution-3a-handoff.md`。3B 多步分析和 3C 检索来源进入分析的实施记录分别见 `docs/multistep-code-interpreter-3b-handoff.md`、`docs/retrieved-source-analysis-3c-handoff.md`；3C 的网页与 DeepSearch 来源真实闭环已验证，用户审核、最终验收、提交及归档状态仍以专题交接与 Git 事实为准。用户确认后续按下方第 0 节的总体顺序逐阶段开发。当前会话工作区的已验证范围、Live 终态产物 ID 差异及部署限制见 `docs/session-workspace-lifecycle-handoff.md`。第 1—6 节保留 2026-10-24 规划时的原始语义；与第 0 节的后续顺序冲突时，以第 0 节为准。
 
 记录日期：2026-10-24。当前分支：261024-flocier-user-material-workflow。本文记录本轮商定的产品方向、能力包和开发约定，供后续窗口继续；它不是首包实施规格，也不表示候选功能均已获准开发或完成验收。本轮不修改业务功能。
 

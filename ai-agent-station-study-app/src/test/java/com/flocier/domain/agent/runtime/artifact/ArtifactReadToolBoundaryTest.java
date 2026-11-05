@@ -47,6 +47,21 @@ public class ArtifactReadToolBoundaryTest {
 
         repository.save(artifact("artifact-other-session", "run-2", "session-2", "text/plain", "other.txt", 16L));
         assertAccessFailure(resolver, "artifact-other-session", "artifact_read_forbidden");
+
+        ArtifactLedgerEntity webSource = artifact("web-source", "run-0", "session-1", "text/plain", "web-page.txt", 32L);
+        webSource.setArtifactRole("source");
+        webSource.setArtifactType("web_page");
+        webSource.setSourceType("web_fetch");
+        webSource.setSourceName("web_fetch");
+        repository.save(webSource);
+        Assert.assertEquals("web-source", resolver.resolve(context(), "web-source").getArtifactId());
+        webSource.setDeleted(1);
+        repository.save(webSource);
+        assertAccessFailure(resolver, "web-source", "artifact_read_forbidden");
+        webSource.setDeleted(0);
+        webSource.setSourceName("another_tool");
+        repository.save(webSource);
+        assertAccessFailure(resolver, "web-source", "artifact_read_forbidden");
     }
 
     @Test

@@ -28,6 +28,17 @@ import static org.mockito.Mockito.*;
 
 public class CodeInterpreterRichToolTest {
     @Test
+    public void toolContractLeavesArtifactIdsToPostAnalysisDelivery() {
+        var tool = tool(mock(CodeInterpreterStreamClient.class), mock(MaterialFileAccessResolver.class),
+                mock(WorkspaceOutputPersistence.class), mock(WorkspaceArtifactDeliveryService.class),
+                mock(LedgerFactService.class));
+
+        assertTrue(tool.description().contains("本工具才登记输出并返回 Artifact ID"));
+        assertTrue(String.valueOf(((Map<?, ?>) ((Map<?, ?>) tool.params()).get("properties"))
+                .get("task")).contains("不要求内部 Agent 预先取得"));
+    }
+
+    @Test
     public void richRunnerDispatchesInterpreterThroughRichContract() {
         var defaultRunner = mock(DefaultToolRunner.class);
         var richRunner = new RichToolRunner(defaultRunner);

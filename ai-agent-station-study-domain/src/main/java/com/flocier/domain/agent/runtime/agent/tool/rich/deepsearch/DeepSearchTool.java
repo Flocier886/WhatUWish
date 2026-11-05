@@ -281,7 +281,10 @@ public class DeepSearchTool implements RichTool {
         }
         List<String> artifactIds = artifactIds(result);
         if (!artifactIds.isEmpty()) {
-            text.append("\n已交付本次研究材料。若用户需要正式报告，可直接调用 report_tool，")
+            text.append("\n已交付研究材料 Artifact ID：").append(String.join(", ", artifactIds)).append("。")
+                    .append("如需代码分析，可将该 ID 放入 code_execution 或 code_interpreter 的 sourceArtifactIds；")
+                    .append("导入后读取 inputs/artifacts/<Artifact ID>-deepsearch-source-package.md。")
+                    .append("若用户需要正式报告，可直接调用 report_tool，")
                     .append("该工具会受控使用本次已交付的研究材料；无需先读取全文或手工传递内部文件信息。")
                     .append("请基于该来源材料包和上述限制完成当前回答，")
                     .append("或交给后续报告交付能力；不要重调相同研究范围。");

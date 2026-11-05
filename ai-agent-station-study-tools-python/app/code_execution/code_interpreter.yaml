@@ -91,6 +91,7 @@ final_answer:
     3. Consider quality and accuracy of the results
     4. Be objective in your assessment
     5. Provide clear justification if task is deemed incomplete
+    6. For an output file Artifact ID requested by the task, check whether the file was written and the analysis concluded. The outer tool registers output files and returns their Artifact IDs only after this agent finishes; that ID is not an internal completion condition. Input/source Artifact IDs already supplied in the task remain ordinary task facts.
     
     Note: Focus solely on determining task completion status based on concrete evidence from the execution process.
     
@@ -147,6 +148,7 @@ task_template: |-
   - 你需要明确告诉系统这就是输入文件或输出文件
   16. 如果看到权限相关报错，优先检查文件 I/O 相关代码，把越权路径改回授权目录；必要时再切换到 helper 写法，不要重写无关的业务分析逻辑。
   17. 严禁删除、清空、批量改写文件，也不要覆盖输入文件。
+  18. 输出文件的 Artifact ID 要等本 Agent 结束后由外层工具登记才能得到。若任务要求返回输出文件 ID，你在内部只需完成分析、写入 outputs/ 文件并给出结论；不必查询或生成该 ID，也不要因暂时没有 ID 而重复执行。已有输入来源 Artifact ID 仍可用于报告来源说明。
   
 
   你的任务如下：

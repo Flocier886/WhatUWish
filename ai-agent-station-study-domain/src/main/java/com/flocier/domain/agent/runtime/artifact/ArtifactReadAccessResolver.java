@@ -37,7 +37,7 @@ public class ArtifactReadAccessResolver {
         if (!context.getSessionId().equals(artifact.getSessionId())
                 || Integer.valueOf(1).equals(artifact.getDeleted())
                 || !"visible".equalsIgnoreCase(artifact.getVisibility())
-                || !"output".equalsIgnoreCase(artifact.getArtifactRole())) {
+                || !("output".equalsIgnoreCase(artifact.getArtifactRole()) || isWebFetchSource(artifact))) {
             throw new ArtifactReadAccessException("artifact_read_forbidden", "指定的 Artifact 不属于当前可访问运行。");
         }
 
@@ -55,5 +55,12 @@ public class ArtifactReadAccessResolver {
         String mime = StringUtils.defaultString(artifact.getMimeType()).split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
         String fileName = StringUtils.defaultString(artifact.getFileName()).toLowerCase(Locale.ROOT);
         return TEXT_MIME_TYPES.contains(mime) || TEXT_SUFFIXES.stream().anyMatch(fileName::endsWith);
+    }
+
+    private boolean isWebFetchSource(ArtifactLedgerEntity artifact) {
+        return "source".equalsIgnoreCase(artifact.getArtifactRole())
+                && "web_page".equalsIgnoreCase(artifact.getArtifactType())
+                && "web_fetch".equalsIgnoreCase(artifact.getSourceType())
+                && "web_fetch".equalsIgnoreCase(artifact.getSourceName());
     }
 }

@@ -143,7 +143,13 @@ def test_web_fetch_registers_complete_page_as_artifact_with_bounded_observation(
     assert len(response.artifacts) == 1
     artifact = response.artifacts[0]
     assert artifact.artifact_id == response.structured["artifactId"]
-    assert artifact.storage_key == response.structured["storageKey"]
+    assert "storageKey" not in response.structured
+    assert "storageType" not in response.structured
+    assert "storageKey" not in response.llm_observation
+    assert "storageType" not in response.llm_observation
+    assert "artifact_read" in response.llm_observation
+    assert "sourceArtifactIds" in response.llm_observation
+    assert f"inputs/artifacts/{artifact.artifact_id}-web-page.txt" in response.llm_observation
     assert resolve_storage_key(artifact.storage_key).read_text(encoding="utf-8") == extracted_content
     assert "Second fact." not in response.llm_observation
     assert extracted_content[:500] in response.llm_observation

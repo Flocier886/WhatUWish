@@ -1,5 +1,12 @@
 # 3B 多步代码分析交接（2026-11-04）
 
+## 2026-11-05 输出 Artifact ID 交接边界修正
+
+- 依据 `openspec/changes/clarify-code-interpreter-artifact-handoff/` 修正原失败 Run `fd17ed84-4928-4d6a-bda5-ec2f784e852f` 暴露的任务分工。原任务的内部 Agent 第一步实际读取 156 字符、第二步写出报告；主 Agent 却把最终输出 Artifact ID 的要求放进内部 `task`。内部 Agent 当时只可见工作区路径，第三步发生一次自然语言终答解析错误，后续重复输出“写入工具未返回 ID”，最终耗尽十步。不能将其描述为输入文件读取或沙箱故障，也不能断言终答判定每一步的具体理由，因为未保存判定模型原始回复。
+- Java `code_interpreter` 工具说明与 `task` 参数说明现明确：内部 Agent 完成分析、写文件和结论后，工具外层才登记并向主 Agent 返回 Artifact ID。Python 的 master 风格任务模板与 `FinalAnswerCheck` 提示同步限定内部完成条件；即使委托包含最终输出 ID，也只按已完成的分析与文件写入判断，不在内部预造 ID。输入来源 Artifact ID 仍可作为来源事实。CIAgent 循环、十步预算、沙箱权限、Java 登记时序、Live/Replay 合同均未改。
+- 定向验证：Python `test_code_interpreter.py` 8 通过、3 个需外部条件用例跳过；新增回归覆盖含最终 ID 要求的两步分析收口。已配置真实模型在本地沙箱复测同类委托，实际写出 `outputs/3c-source-report.md`，报告含 156 字符统计和来源 URL，内部 3 步成功结束；首步仍有一次代码格式解析错误，随后模型自行修正。Java `CodeInterpreterRichToolTest` 与 `WorkspaceArtifactDeliveryServiceTest` 合计 7/7，通过成功登记后 observation 返回 ID、登记失败撤回 ID 的测试。OpenSpec 严格校验通过。
+- 本轮尚未重启 Java/Python 服务做完整 Agent Run，故真实模型复测只证明 Python 内部收口，Java ID 交付由定向测试和此前 3B/3C 真实 Run 支撑；不能将本轮称作新增的完整端到端验收。用户代码审核、最终验收、提交、推送及归档仍待进行。
+
 ## 2026-11-04 Java Rich Tool 分层修正
 
 - 已修正：`code_interpreter` 改为本站 `RichTool`，由 `RichToolRunner` 分流，工具自身完成同一 Tool Invocation 的步骤、文件交付、终态；Java 来源类型为 `rich_code_interpreter`。普通 Runner 的 3B 特判、`ThreadLocal` 与通用 `PythonToolClient` 内的 3B SSE 已移除。新版 master 的工具自持多步流与结果语义仍是参考，本站采用已有 Rich Tool 接口适配。
