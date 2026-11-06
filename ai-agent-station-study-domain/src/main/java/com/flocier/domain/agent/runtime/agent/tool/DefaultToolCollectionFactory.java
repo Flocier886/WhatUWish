@@ -20,6 +20,9 @@ import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolClient;
 import com.flocier.domain.agent.runtime.agent.tool.impl.MaterialTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.CodeExecutionTool;
+import com.flocier.domain.agent.runtime.agent.tool.impl.HostCliTool;
+import com.flocier.domain.agent.adapter.port.cli.CliExecutionPort;
+import com.flocier.types.agent.config.HostCliProperties;
 import com.flocier.domain.agent.runtime.agent.tool.rich.codeinterpreter.CodeInterpreterTool;
 import com.flocier.domain.agent.runtime.agent.tool.rich.codeinterpreter.CodeInterpreterStreamClient;
 import com.flocier.domain.agent.runtime.artifact.WorkspaceArtifactDeliveryService;
@@ -121,6 +124,10 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
     @Resource
     private WorkspaceArtifactRegistrationService workspaceArtifactRegistrationService;
     @Resource
+    private CliExecutionPort cliExecutionPort;
+    @Resource
+    private HostCliProperties hostCliProperties;
+    @Resource
     private MaterialFileAccessResolver materialFileAccessResolver;
     @Resource
     private com.flocier.domain.agent.runtime.artifact.content.ArtifactContentWriter materialArtifactWriter;
@@ -190,6 +197,7 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
                         new WorkspaceOutputPersistence(materialArtifactWriter, materialArtifactRemover,
                                 materialArtifactStorageType, materialArtifactPrefix),
                         workspaceArtifactDeliveryService, ledgerFactService, richProgressRecordingService));
+            appendHostCliTool(tools, context);
         }
         if (workingMemoryEnabled && !hasTool(tools, SessionSearchTool.NAME)) {
             tools.add(new SessionSearchTool(sessionSearchService));
@@ -197,6 +205,29 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
         appendMcpTools(tools);
 
         return new ToolCollection(tools);
+    }
+
+    /** 只把当前后端实际可解析的白名单 CLI 暴露给当前会话 Agent。 */
+    private void appendHostCliTool(List<BaseTool> tools, AgentContext context) {
+        if (hasTool(tools, HostCliTool.TOOL_NAME) || hostCliProperties == null
+                || !hostCliProperties.isEnabled() || cliExecutionPort == null) {
+            return;
+        }
+        try {
+            runWorkspaceService.root(context);
+        } catch (IllegalArgumentException unavailable) {
+            return;
+        }
+        List<String> available = new ArrayList<>();
+        for (String candidate : hostCliProperties.getAllow() == null ? List.<String>of() : hostCliProperties.getAllow()) {
+            if (StringUtils.hasText(candidate) && cliExecutionPort.isResolvable(candidate.trim())) {
+                available.add(candidate.trim());
+            }
+        }
+        if (!available.isEmpty()) {
+            tools.add(new HostCliTool(available, cliExecutionPort, hostCliProperties, reactorConfig,
+                    runWorkspaceService, workspaceArtifactRegistrationService));
+        }
     }
 
     /** 从材料目录读取模型可见定义，各名称复用同一执行适配器。 */

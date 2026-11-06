@@ -63,6 +63,10 @@ public class ReactorConfig {
     @Value("${reactor.agent.summary.prompt:}")
     private String summaryPrompt;
 
+    /** 与新版 master 一致，供宿主 CLI 与 Web Fetch 子进程复用可选代理。 */
+    @Value("${autobots.autoagent.web_fetch_proxy:}")
+    private String webFetchProxy;
+
     private Map<String, Map<String, Object>> toolConfigMap = new LinkedHashMap<>();
     @Value("${reactor.tool.tools:{}}")
     public void setToolConfigMap(String raw) {

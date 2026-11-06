@@ -10,6 +10,7 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolClient;
 import com.flocier.domain.agent.runtime.agent.tool.impl.RagRetrievalTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.SessionSearchTool;
+import com.flocier.domain.agent.adapter.port.cli.CliExecutionPort;
 import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
 import com.flocier.domain.agent.runtime.memory.SessionSearchService;
 import com.flocier.domain.agent.runtime.llm.LLM;
@@ -22,6 +23,7 @@ import com.flocier.domain.agent.runtime.skill.SkillMarkdownParser;
 import com.flocier.domain.agent.runtime.skill.SkillPathGuard;
 import com.flocier.domain.agent.runtime.skill.SkillRuntimeOptions;
 import com.flocier.domain.agent.runtime.skill.SkillYamlParser;
+import com.flocier.types.agent.config.HostCliProperties;
 import org.junit.Test;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -38,6 +40,45 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class DefaultToolCollectionFactoryTest {
+
+    @Test
+    public void shouldExposeOnlyResolvableHostCliForPreparedWorkspace() {
+        ReactorConfig config = new ReactorConfig();
+        ReflectionTestUtils.setField(config, "toolConfigMap", Map.of());
+        ReflectionTestUtils.setField(config, "toolDefaults", Map.of("enabledTools", List.of()));
+        ReflectionTestUtils.setField(config, "skillRuntimeOptions", SkillRuntimeOptions.builder()
+                .enabled(false).reactEnabled(true).masterStyleToolsEnabled(true).build());
+        McpToolAccessor accessor = Mockito.mock(McpToolAccessor.class);
+        Mockito.when(accessor.listTools()).thenReturn(List.of());
+        CliExecutionPort cli = Mockito.mock(CliExecutionPort.class);
+        Mockito.when(cli.isResolvable("twitter")).thenReturn(true);
+        Mockito.when(cli.isResolvable("rdt")).thenReturn(false);
+        RunWorkspaceService workspace = Mockito.mock(RunWorkspaceService.class);
+        HostCliProperties properties = new HostCliProperties();
+        properties.setAllow(List.of("twitter", "rdt"));
+
+        DefaultToolCollectionFactory factory = new DefaultToolCollectionFactory();
+        ReflectionTestUtils.setField(factory, "reactorConfig", config);
+        ReflectionTestUtils.setField(factory, "mcpToolAccessor", accessor);
+        ReflectionTestUtils.setField(factory, "cliExecutionPort", cli);
+        ReflectionTestUtils.setField(factory, "hostCliProperties", properties);
+        ReflectionTestUtils.setField(factory, "runWorkspaceService", workspace);
+        ReflectionTestUtils.setField(factory, "materialEnabled", false);
+        ReflectionTestUtils.setField(factory, "workingMemoryEnabled", false);
+
+        AgentContext context = AgentContext.builder().sessionId("session").build();
+        assertFalse(factory.create(context).getOptional("host_cli").isPresent());
+        context.setAttribute(RunWorkspaceService.ROOT_ATTRIBUTE, Path.of("run-workspace"));
+        Mockito.when(workspace.root(context)).thenReturn(Path.of("run-workspace"));
+        ToolCollection tools = factory.create(context);
+        assertTrue(tools.getOptional("host_cli").isPresent());
+        Map<?, ?> params = (Map<?, ?>) tools.getRequired("host_cli").params();
+        Map<?, ?> fields = (Map<?, ?>) params.get("properties");
+        assertEquals(List.of("twitter"), ((Map<?, ?>) fields.get("tool")).get("enum"));
+
+        properties.setEnabled(false);
+        assertFalse(factory.create(context).getOptional("host_cli").isPresent());
+    }
 
     @Test
     public void shouldExposeMaterialToolsOnlyForEnabledRunWorkspace() {

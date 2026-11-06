@@ -75,6 +75,20 @@ public class WorkspaceArtifactRegistrationService {
      * 保存原始字节、记录可见 output Artifact，再发布交付事件；登记失败时尝试回收新写入对象。
      */
     public Map<String, Object> register(AgentContext context, Path path, String toolCallId) throws Exception {
+        return register(context, path, toolCallId, "workspace_register", "workspace_register");
+    }
+
+    /**
+     * 宿主 CLI 新建的工作区文件由当前 host_cli invocation 直接登记，
+     * 复用同一内容存储、幂等键、Artifact Ledger 和交付事件流程。
+     */
+    public Map<String, Object> registerHostCliOutput(AgentContext context, Path path, String toolCallId) throws Exception {
+        workspace.writable(context, workspace.relative(context, path));
+        return register(context, path, toolCallId, "host_cli", "host_cli");
+    }
+
+    private Map<String, Object> register(AgentContext context, Path path, String toolCallId,
+                                         String invocationToolName, String sourceName) throws Exception {
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new IllegalArgumentException("待登记文件不存在");
         long size = Files.size(path);
         if (size <= 0 || size > maxBytes) throw new IllegalArgumentException("待登记文件为空或超过配置上限");
@@ -83,7 +97,7 @@ public class WorkspaceArtifactRegistrationService {
         if (runId == null || runId.isBlank()) throw new IllegalArgumentException("Run 身份缺失");
         ToolInvocationLedgerEntity invocation = invocations.findByRunId(runId).stream()
                 .filter(item -> toolCallId != null && toolCallId.equals(item.getToolCallId())
-                        && "workspace_register".equals(item.getToolName()))
+                        && invocationToolName.equals(item.getToolName()))
                 .findFirst().orElseThrow(() -> new IllegalArgumentException("产物登记缺少可信工具调用"));
         byte[] content = Files.readAllBytes(path);
         String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
@@ -104,8 +118,8 @@ public class WorkspaceArtifactRegistrationService {
                     .artifactId(artifactId).runId(runId).sessionId(context.getSessionId())
                     .requestId(context.getRequestId()).traceId(context.getTraceId()).toolCallId(toolCallId)
                     .toolInvocationId(invocation.getToolInvocationId())
-                    .artifactRole("output").visibility("visible").sourceType("workspace_register")
-                    .sourceId(relative).sourceName("workspace_register")
+                    .artifactRole("output").visibility("visible").sourceType(sourceName)
+                    .sourceId(relative).sourceName(sourceName)
                     .artifactType("file").artifactName(path.getFileName().toString())
                     .fileName(path.getFileName().toString()).storageType(storageType).storageKey(key)
                     .mimeType(mime).size(size).fileSize(size).fileHash(hash)

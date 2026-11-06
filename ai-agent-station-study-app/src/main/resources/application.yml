@@ -13,6 +13,7 @@ conversation:
     enabled: ${AI_AGENT_CODE_EXECUTION_TOOL_ENABLED:false}
   code-interpreter:
     enabled: ${AI_AGENT_CODE_INTERPRETER_TOOL_ENABLED:false}
+
   material:
     enabled: ${AI_AGENT_MATERIAL_ENABLED:true}
     python-service: ${AI_AGENT_MATERIAL_PYTHON_SERVICE:http://localhost:18081}
@@ -29,6 +30,17 @@ conversation:
     workspace-max-file-bytes: ${AI_AGENT_FILE_WORKSPACE_MAX_FILE_BYTES:33554432}
     workspace-max-total-bytes: ${AI_AGENT_FILE_WORKSPACE_MAX_TOTAL_BYTES:134217728}
     workspace-max-files: ${AI_AGENT_FILE_WORKSPACE_MAX_FILES:100}
+
+# 仅当白名单程序在当前 Java Backend 的 PATH 中可用时，host_cli 才会加入会话工具集合。
+reactor:
+  host-cli:
+    enabled: ${AI_AGENT_HOST_CLI_ENABLED:true}
+    allow:
+      - twitter
+      - rdt
+    default-timeout-ms: ${AI_AGENT_HOST_CLI_DEFAULT_TIMEOUT_MS:120000}
+    max-timeout-ms: ${AI_AGENT_HOST_CLI_MAX_TIMEOUT_MS:300000}
+    max-output-chars: ${AI_AGENT_HOST_CLI_MAX_OUTPUT_CHARS:200000}
 
 # 沿用 master 的默认复盘预算；部署独立审计表后才可建立执行记录。
 memory:
