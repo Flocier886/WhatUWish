@@ -14,16 +14,27 @@
 | 3B 多步自由分析 | Agent 能在受预算约束的循环中生成代码、执行、观察、修正，最终交付结论、数据文件和图表；不能以单次示例执行代替。 | 搬 `code_interpreter.py`、`CIAgent`、完整 `code_interpreter.yaml`、模型适配和执行/权限测试。master 有 Java `CodeInterpreterTool`，但当前默认主工具集合装配的是 `code_execution`；本项目需明确两者的工具发现、使用场景、过程观察与取消语义。先用用户上传材料验收。 |
 | 3C 现有检索材料进入分析 | 已有 `web_fetch` 与 DeepSearch 产生的、同会话可见且可访问的来源材料能够经授权进入分析工作区；来源、工具调用和分析产物可追溯、可回放。 | 本项目 `web_fetch` 会产生 source Artifact，而第二包材料解析器当前仅接受 visible output Artifact。为分析输入补受控解析和物化，不把 URL、`storageKey`、宿主路径交给模型；保留已有 DeepSearch/Report 职责，不重做搜索主链。第三包以“上传文件或既有搜索来源→分析→安全交付”闭环结束。 |
 | 4A 公域搜索增强 | 现有 `web_search`、`web_fetch`、`deep_search_tool` 在多 Provider、过滤、失败切换和来源提炼上形成可验证提升；当前 DeepSearch 能力不重复开发。 | 本项目搜索 Provider 当前实际只实现 Tavily；对照 master Java `WebSearchTool` 的 Grok/GPT/Exa/Tavily/Brave 方案、`WebFetchTool` 和 Python 搜索内核，优先搬可用代码、参数、错误语义与测试，适配既有搜索来源事实、observation 和 Rich Runtime 合同。外部 Provider 须按真实配置验证。 |
-| 4B 首批平台原生只读检索 | X、Reddit 的搜索/详情/评论或时间线有真实只读闭环；取得 OpenCLI 执行内核后，再逐站验证无需登录的 Hacker News 等公开来源。 | 搬 master `HostCliTool`、CLI 执行 Port、白名单、超时和只读限制，安装并核对外部 `twitter-cli`、`rdt-cli`。OpenCLI 站点须取得匹配执行源码和 manifest 后按实际命令验证；生成的前端目录只作候选清单，不能当作运行成功证据。检索结果需保留平台、原始链接、作者/时间等可得来源事实及失败原因。 |
-| 4C 浏览器与登录态平台 | 在浏览器连接、用户身份及站点访问条件具备后，逐站接入并验收 YouTube、B 站、小红书、雪球等所需的公开或登录态只读能力；不得因站点首页可访问就宣称其命令可用。 | 对照 master `BrowserTool`/`AgentBrowserTool`、Relay、OpenCLI 运行时与前端目录。先解决本项目缺少稳定 `userId` 和浏览器会话归属的问题，再接登录态、凭据隔离、连接状态及访问授权；按站点的真实搜索、详情、字幕/评论或行情命令逐项验证。不为只读检索开放发布、评论、点赞、交易等副作用操作。 |
-| 5 丰富产物交付 | 基于已有 Report、图片、Artifact 文件服务和 Reader，按真实任务交付可阅读、可下载、可回放的更多格式。前面各阶段的基本图表、数据文件和结论已必须正常交付，不等到此阶段才补文件链。 | 逐项核对 master `document_generate`、`slides_generate`、`chart_generator`、`canvas` 与 PDF/DOCX/PPTX/Excel/HTML 链路；区分可直接搬运、接已有 Report 和暂缓的部分。保持后端预览策略、版本化 Renderer、Live/终态/Replay 一致。 |
-| 6 独立评估私有检索与问数 | 在用户材料、自由分析、多源搜索和交付主线可用后，另行确定多模态 MRAG、Table RAG、NL2SQL 的需求、数据授权和部署成本。 | 核对本项目已有 RAG 与 master 的索引、向量/关键词召回、schema/列值检索及业务数据库执行差异；不把整套基础设施作为 3—5 阶段的共同前置。其他外部服务、GenUI、多 Agent/HITL 仍需分别评估。 |
+| 4B 宿主平台 CLI | 对齐 master 当前实际装配的 `host_cli`：Agent 在会话工作区调用已安装的 `twitter`、`rdt`，按各 CLI 已有只读命令搜索、读取帖子/评论或时间线，并获得原始输出和执行状态。以代表性真实命令验证，不增设每个命令必须组合成固定工作流的要求。 | 直接参考 master `HostCliTool`、CLI 执行 Port、`HostProcessCliAdapter`、白名单、超时、代理和现有只读限制；适配本站 `BaseTool`、会话工作区、observation/Ledger 与文件登记合同。保留 CLI 原始 stdout/stderr、退出码、超时等信息，不预先建统一社交来源模型。只在对应可执行程序实际存在时向 Agent 装配工具。 |
+| 4C OpenCLI 浏览器与其余平台来源 | 对齐 master 的用户本机浏览器 Relay、AgentBrowser 与 OpenCLI 站点能力；Hacker News、GitHub、RSS、Stack Exchange、V2EX、YouTube、B 站、小红书、雪球、Telegram、微博、LinkedIn 等逐项核对实际命令或已有其他入口，按可用的站点能力和访问条件验收。README 提及但缺执行实现的站点保留缺口，不自行发明另一套平台工具。 | 参考 master `BrowserTool`/`AgentBrowserTool`、Relay、OpenCLI 运行时与前端连接体验。master 的 `BrowserTool` 要求 OpenCLI 可执行程序、稳定 `userId` 和在线 Relay；`AgentBrowserTool` 要求 OpenCLI 及配置好的云端浏览器服务。本地 master 副本缺少被忽略的内核和扩展，须补齐匹配版本后核对命令；浏览器工具本身的功能范围以 master 真实实现为准，站点检索先用只读场景验收，不额外收紧其通用能力。 |
+| 4D E2B 可视桌面与用户接管 | Agent 遇到登录、按钮、验证码等需人工操作的界面时，可请求用户接管 E2B 沙箱桌面；用户在工作区查看并操作，确认完成后 Agent 恢复执行。桌面打开/关闭、超时、归属、恢复事实及 Live/Replay 有真实闭环。 | 以 master 桌面 E2B 模板、`desktop_session/open|close`、`RequestDesktopControlTool`、Java 暂停/恢复控制和前端桌面预览为依据搬运，并接本项目的会话身份及运行事实。它与 4C 的用户本机浏览器 Relay 是两条不同链路；3A 默认模板及 `require_desktop=False` 仅证明代码执行，不能当作本行验收。 |
+| 5 丰富产物与画布交付 | 基于已有 Report、图片、Artifact 文件服务和 Reader，按真实任务交付可阅读、可下载、可回放的更多格式和交互内容。前面各阶段的基本图表、数据文件和结论已必须正常交付，不等到此阶段才补文件链。 | 逐项核对 master `document_generate`、`slides_generate`、`excel_generator`、`chart_generator`、模板/主题工具、`canvas`、GenUI 与 PDF/DOCX/PPTX/Excel/HTML 链路；有明确用户价值的能力不得只因旧路线未列名而跳过。保持后端预览策略、版本化 Renderer、Live/终态/Replay 一致。 |
+| 6 Agent 协作、交互控制与工具发现 | 对齐 master 的同步/后台子 Agent、任务查询/停止/指导、Task/Plan Mode、AskUserQuestion 及工具按需发现；逐条核对本站已有机制后分小阶段实现与验收。 | 以 master 工具工厂、运行时、前端交互、Ledger/Replay 和真实任务闭环为依据，明确哪些能力可搬、哪些需按本站身份、会话与运行时事实适配；不要把“已有 MCP/会话功能”误算为这些控制能力全部完成。 |
+| 7 独立评估私有检索与问数 | 在用户材料、自由分析、多源搜索、交付及协作主线可用后，另行确定多模态 MRAG、Table RAG、NL2SQL 的需求、数据授权和部署成本；明确用户批准的暂缓范围。 | 核对本项目已有 RAG 与 master 的索引、向量/关键词召回、schema/列值检索及业务数据库执行差异；不把整套基础设施作为前述阶段的共同前置。其他外部服务也须先按功能价值和源码证据归档，不能默默忽略。 |
+
+### 第 4 阶段完整性门槛（2026-11-05 补记）
+
+第 4 阶段不能以 X/Reddit 两站或 `host_cli` 装配成功宣称完成。4A 是已实施的公域搜索；4B、4C、4D 均须分别立项、真实验证、交接。逐项证据与待核对来源见 `docs/stage-4-master-capability-inventory.md`。每次立项先从 master README 的目标能力出发，查工具工厂的实际装配、Java/Python/前端调用、OpenCLI 站点执行内核、配置与测试；按 master 对应版本实际提供的命令和产品入口验证代表性场景，不给所有站点加一套统一搜索、详情、评论或来源对象的额外合同。master README 列出的主要来源（RSS、GitHub、Reddit、Hacker News、Stack Exchange、V2EX、X、Telegram、YouTube、B 站、小红书、微博、雪球，以及来源表的 LinkedIn）必须逐项标记“已真实验证、已实现但待外部条件验证、缺少执行实现、经用户确认不纳入”，不得因目录或 README 提及就标记完成，也不得默默删去。若重要来源的内核、账号或网络条件仍缺失，第 4 阶段结束报告必须列出未闭环项及所需条件，不能把缺口包装成已对齐。
+
+本地 master 可直接核对的事实：`HostCliTool` 默认装配候选为 `twitter`、`rdt`；`BrowserTool`/`AgentBrowserTool`、Browser Relay、`RequestDesktopControlTool` 和桌面会话源码存在。OpenCLI 的 `adapter-host/`、`browser-extension/`、`cli-manifest.json` 在本地副本缺失；前端生成目录包含 Hacker News、YouTube、B 站等站点，却不能证明命令运行。master README 另外提及 Telegram、微博、雪球等，其实现和真实可达性须另行核对。3A 真实 E2B 仅使用默认 `code-interpreter-v1` 模板，桌面模板、noVNC 和用户接管尚未在本站验证。以上是盘点起点，不能替代逐站验收。
+
+本项目向 master 的总体功能对齐还覆盖产物/画布（第 5 阶段）及主 Agent 协作与控制、工具按需发现（第 6 阶段）。第 4 阶段收口时应同步核对 master 其余核心能力并列出后续阶段和缺口；仅 MRAG、NL2SQL 等用户明确认可可暂缓或经核对价值较低的能力，才进入明确的延后清单。每项延后都要写明依据和用户决定，不把“未核对”视作“可忽略”。
 
 ### 依赖和搬运事实
 
 - 第三包优先使用第一、第二包已有的文件/会话工作区，不以新增平台搜索或 OpenCLI 为前置。3C 在既有检索能力上完成来源到分析的闭环；之后再扩展来源种类。每个小阶段都要验证模型实际可见的 observation、文件原字节、失败/超时、Artifact 登记以及 Live/Replay，而不只验证工具 HTTP 成功。
 - 当前本地新版 master 根目录的 `.gitignore` 明确忽略 `adapter-host/` 和 `browser-extension/`，这两个目录在本地副本中不存在；README、Dockerfile、NOTICE 却引用它们。Java OpenCLI 接入层、Relay 与前端生成目录可供搬运，实际站点适配器源码不能从此副本直接复制。后续应从 NOTICE 所指的上游 OpenCLI 获取与 master 约定匹配的版本，核对 `cli-manifest.json`、构建、许可和真实命令，再决定具体站点的接入与验收；不得仅凭 README 或 UI 目录宣称已支持。
 - X/Reddit 的 Java `host_cli` 实现存在于本地 master，执行依赖外部 `twitter-cli`、`rdt-cli`。小红书在手工工具目录中有命令描述，雪球在 README 中有 OpenCLI 示例；这些描述不等于当前副本已具备可运行的站点内核。公开站点、登录站点、外部服务、CLI/MCP 的来源与配置须逐一审计，优先搬用确实存在的实现，不把产品说明反向当作源码事实。
+- 平台原生检索不是只有 X/Reddit；4B 对齐 master 独立宿主 CLI，OpenCLI 站点及浏览器链在 4C 核对。完整覆盖范围、站点状态和收口条件以上述第 4 阶段完整性门槛为准，不能从产品文案推断。
 - 当前项目没有 master `BrowserTool` 所需的稳定用户身份；文件会话令牌也不是跨会话浏览器账号身份。4C 的登录态归属是明确的接入前提。若 OpenCLI 源码或浏览器依赖暂不可用，4B 的独立 X/Reddit 工作及第 5 阶段可继续，不得用占位 UI 或无结果调用冒充 4C 完成。
 - 第 3—5 阶段都沿用本项目 Ledger、Memory、Artifact、Runtime Event/Replay 和 Content API 的权威边界。搜索来源、代码运行事实与交付文件分别建模；前端只消费后端受控投影和内容合同。每个小阶段交接分别记录已验证完成事实、本阶段未完成及条件、阶段外问题、已修复中间故障。提交、推送、归档及最终验收仍依用户后续指令和证据确认。
 

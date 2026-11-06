@@ -39,6 +39,51 @@ public class WorkspaceArtifactRegistrationServiceTest {
     @Rule public TemporaryFolder temporary = new TemporaryFolder();
 
     @Test
+    public void registersHostCliOutputAgainstTrustedInvocation() throws Exception {
+        var backend = new LocalArtifactContentStoreBackend(temporary.newFolder("host-cli-store").getPath());
+        var workspace = new RunWorkspaceService(new RoutingArtifactContentStore(List.of(backend)),
+                new InMemoryConversationFileRepository(), temporary.newFolder("host-cli-runs").getPath());
+        var context = AgentContext.builder().sessionId("session").requestId("request").traceId("trace").build();
+        context.setAttribute("runId", "run");
+        workspace.prepare(context, List.of());
+        try {
+            var output = workspace.writable(context, "outputs/search.txt");
+            Files.writeString(output, "原始搜索结果");
+            ArtifactContentWriter writer = request -> new ArtifactStoredContent(request.getContent().length);
+            IArtifactLedgerRepository artifacts = mock(IArtifactLedgerRepository.class);
+            when(artifacts.findByIdempotencyKey(anyString())).thenReturn(Optional.empty());
+            IToolInvocationLedgerRepository invocations = mock(IToolInvocationLedgerRepository.class);
+            when(invocations.findByRunId("run")).thenReturn(List.of(ToolInvocationLedgerEntity.builder()
+                    .toolInvocationId("cli-invocation").toolCallId("cli-call").toolName("host_cli").build()));
+            LedgerRecordingService ledger = mock(LedgerRecordingService.class);
+            AtomicReference<ArtifactLedgerEntity> saved = new AtomicReference<>();
+            when(ledger.recordArtifact(any())).thenAnswer(call -> {
+                ArtifactLedgerEntity entity = call.getArgument(0);
+                saved.set(entity);
+                return entity;
+            });
+            var registration = new WorkspaceArtifactRegistrationService(workspace, writer,
+                    mock(ArtifactContentRemover.class), artifacts, invocations, ledger,
+                    new RuntimeEventMapper(), RuntimeEventPublisher.noop(), "local_artifact_storage", "");
+
+            assertThrows(IllegalArgumentException.class,
+                    () -> registration.registerHostCliOutput(context, output, "other-call"));
+            var result = registration.registerHostCliOutput(context, output, "cli-call");
+            assertEquals("outputs/search.txt", result.get("path"));
+            assertEquals(saved.get().getArtifactId(), result.get("artifactId"));
+            assertEquals("cli-invocation", saved.get().getToolInvocationId());
+            assertEquals("host_cli", saved.get().getSourceName());
+            assertEquals("visible", saved.get().getVisibility());
+            var inputFile = workspace.root(context).resolve("inputs/forbidden.txt");
+            Files.writeString(inputFile, "not output");
+            assertThrows(IllegalArgumentException.class,
+                    () -> registration.registerHostCliOutput(context, inputFile, "cli-call"));
+        } finally {
+            workspace.finish(context);
+        }
+    }
+
+    @Test
     public void registersOriginalImageBytesOnceWithTrustedInvocationAndPreview() throws Exception {
         var backend = new LocalArtifactContentStoreBackend(temporary.newFolder("store").getPath());
         var workspace = new RunWorkspaceService(new RoutingArtifactContentStore(List.of(backend)),
