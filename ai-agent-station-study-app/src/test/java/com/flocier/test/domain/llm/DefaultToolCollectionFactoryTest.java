@@ -124,7 +124,14 @@ public class DefaultToolCollectionFactoryTest {
         ToolCollection withCode = factory.create(context);
         assertTrue(withCode.getOptional("code_execution").isPresent());
         assertTrue(withCode.exportToolDefinitions().containsKey("code_execution"));
+        assertTrue(withCode.getOptional("bash").isPresent());
+        ReflectionTestUtils.setField(factory, "desktopControlEnabled", true);
+        ToolCollection withDesktop = factory.create(context);
+        assertTrue(withDesktop.getOptional("bash").isPresent());
+        assertTrue(withDesktop.getOptional("RequestDesktopControl").isPresent());
+        assertTrue(withDesktop.exportToolDefinitions().containsKey("bash"));
         ReflectionTestUtils.setField(factory, "codeExecutionEnabled", false);
+        assertFalse(factory.create(context).getOptional("bash").isPresent());
 
         ReflectionTestUtils.setField(factory, "materialEnabled", false);
         assertFalse(factory.create(context).getOptional("csv_processor").isPresent());

@@ -11,6 +11,15 @@ import com.flocier.domain.agent.runtime.file.ConversationFileRecord;
 import com.flocier.domain.agent.runtime.file.ConversationRunInputRecorder;
 import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
 import com.flocier.domain.agent.runtime.memory.SessionWorkingMemoryRepository;
+import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRecord;
+import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRepository;
+import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRequiredException;
+import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlStatuses;
+import com.flocier.domain.agent.runtime.desktopcontrol.DesktopSessionPort;
+import com.flocier.domain.agent.runtime.event.DesktopControlPayload;
+import com.flocier.domain.agent.runtime.event.RuntimeEventDraft;
+import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
+import com.flocier.domain.agent.runtime.event.RuntimeEventType;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
 import com.flocier.domain.agent.service.execute.react.step.factory.DefaultReactWorkflowStrategyFactory;
@@ -21,6 +30,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.UUID;
 import java.util.List;
+import java.time.Instant;
 import org.springframework.util.StringUtils;
 import org.springframework.beans.factory.annotation.Value;
 
@@ -36,6 +46,12 @@ public class ReactAgentWorkflowExecuteStrategy {
     private MemoryFacade memoryFacade;
     @Resource
     private SessionWorkingMemoryRepository workingMemoryRepository;
+    @Resource
+    private DesktopControlRepository desktopControlRepository;
+    @Resource
+    private DesktopSessionPort desktopSessionPort;
+    @Resource
+    private RuntimeEventPublisher runtimeEventPublisher;
     @Resource
     private ConversationRunInputRecorder conversationRunInputRecorder;
     @Resource
@@ -64,6 +80,31 @@ public class ReactAgentWorkflowExecuteStrategy {
             List<LlmMessage> working = List.of();
             if (workingMemoryEnabled) {
                 working = workingMemoryRepository.loadReadyMessages(commandEntity.getSessionId(), agentContext.getRequestId());
+            }
+            String resumeControlId = agentContext.getAttribute("desktopControl.resumeId");
+            if (StringUtils.hasText(resumeControlId)) {
+                DesktopControlRecord resumed = desktopControlRepository.findByControlId(resumeControlId)
+                        .orElseThrow(() -> new IllegalStateException("续跑接管记录不存在"));
+                if (!commandEntity.getSessionId().equals(resumed.getSessionId()))
+                    throw new IllegalStateException("续跑会话不匹配");
+                boolean paired = false;
+                List<LlmMessage> restored = new java.util.ArrayList<>(working);
+                for (int i = restored.size() - 1; i >= 0; i--) {
+                    LlmMessage message = restored.get(i);
+                    if (message.getRole() == LlmMessageRole.TOOL
+                            && resumed.getToolCallId().equals(message.getToolCallId())) {
+                        restored.set(i, LlmMessage.builder().role(LlmMessageRole.TOOL)
+                                .toolCallId(message.getToolCallId())
+                                .content("用户已完成桌面操作。reason=" + resumed.getReason()
+                                        + " controlId=" + resumed.getControlId()
+                                        + "。请检查操作结果并继续原任务。")
+                                .build());
+                        paired = true;
+                        break;
+                    }
+                }
+                if (!paired) throw new IllegalStateException("续跑缺少已配对的桌面工具观察");
+                working = restored;
             }
             if (working.isEmpty()) {
                 String history = memoryFacade.buildMemoryPrompt(commandEntity.getSessionId(),
@@ -104,6 +145,38 @@ public class ReactAgentWorkflowExecuteStrategy {
                 if (skillReviewService != null) skillReviewService.maybeScheduleAfterSuccess(agentContext);
             } catch (Exception reviewError) {
                 log.warn("Skill 复盘调度失败，主结果已成功交付", reviewError);
+            }
+        } catch (DesktopControlRequiredException waiting) {
+            DesktopControlRecord record = new DesktopControlRecord();
+            record.setControlId("dc_" + UUID.randomUUID().toString().replace("-", ""));
+            record.setSessionId(agentContext.getSessionId());
+            record.setOwnerKey("code:" + agentContext.getSessionId());
+            record.setSourceRunId(agentContext.getAttribute("runId"));
+            record.setSourceRequestId(agentContext.getRequestId());
+            record.setToolInvocationId(agentContext.getAttribute("desktopControl.toolInvocationId"));
+            record.setToolCallId(waiting.getToolCallId());
+            record.setReason(waiting.getReason());
+            record.setStreamUrl(waiting.getStreamUrl());
+            record.setHoldUntil(waiting.getHoldUntil());
+            record.setStatus(DesktopControlStatuses.PENDING);
+            record.setAgentId(commandEntity.getAiAgentId());
+            record.setMaxStep(commandEntity.getMaxStep());
+            try {
+                desktopControlRepository.insert(record);
+                if (workingMemoryEnabled) {
+                    String segmentId = agentContext.getAttribute("workingMemory.segmentId");
+                    if (StringUtils.hasText(segmentId)) workingMemoryRepository.completeSegment(segmentId);
+                }
+                runtimeEventPublisher.publish(new RuntimeEventDraft(RuntimeEventType.DESKTOP_CONTROL,
+                        Instant.now(), record.getSessionId(), record.getSourceRunId(),
+                        record.getSourceRequestId(), record.getAgentId(), DesktopControlPayload.from(record)));
+                ledgerFactService.recordRunFinished(agentContext, "WAITING_USER_INPUT", null, null, null);
+            } catch (RuntimeException failure) {
+                try { desktopControlRepository.markFailed(record.getControlId()); }
+                catch (RuntimeException statusFailure) { log.warn("桌面接管标记失败, controlId={}", record.getControlId(), statusFailure); }
+                try { desktopSessionPort.close(record.getSourceRequestId(), record.getSessionId(), record.getOwnerKey()); }
+                catch (RuntimeException cleanup) { log.warn("桌面 hold 释放失败, controlId={}", record.getControlId(), cleanup); }
+                throw failure;
             }
         } catch (Exception e) {
             ledgerFactService.recordRunFinished(agentContext, "FAILED", null, "react_workflow_execute_failed", e.getMessage());

@@ -30,6 +30,8 @@ public class RuntimeEventMapper {
     }
 
     public RuntimeEventDraft runFinished(RunLedgerEntity run, List<String> artifactIds) {
+        if ("WAITING_USER_INPUT".equalsIgnoreCase(run.getStatus()))
+            return draft(RuntimeEventType.RUN_WAITING_USER_INPUT, run, run.getFinishedAt(), new RunWaitingUserInputPayload());
         boolean failed = "FAILED".equalsIgnoreCase(run.getStatus());
         if (failed) {
             return draft(RuntimeEventType.RUN_FAILED, run, run.getFinishedAt(),
@@ -117,7 +119,8 @@ public class RuntimeEventMapper {
 
     private boolean isSucceeded(String invocationStatus, String resultStatus) {
         String status = firstNonBlank(invocationStatus, resultStatus);
-        return "SUCCESS".equalsIgnoreCase(status) || "SUCCEEDED".equalsIgnoreCase(status) || "RECORDED".equalsIgnoreCase(status);
+        return "SUCCESS".equalsIgnoreCase(status) || "SUCCEEDED".equalsIgnoreCase(status)
+                || "RECORDED".equalsIgnoreCase(status) || "WAITING_USER_INPUT".equalsIgnoreCase(status);
     }
 
     private String presentationStatus(String invocationStatus, String resultStatus) {

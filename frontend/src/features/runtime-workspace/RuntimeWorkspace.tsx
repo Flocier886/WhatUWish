@@ -1,10 +1,12 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { Activity, ArrowLeft, Download, Files, Focus, PanelRightClose, PanelRightOpen, Pin, RotateCcw, X } from 'lucide-react';
+import { Activity, ArrowLeft, Download, Files, Focus, Monitor, PanelRightClose, PanelRightOpen, Pin, RotateCcw, X } from 'lucide-react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
 import { runtimeAssociationLabel, runtimeOperationStateLabel, runtimeStageStatusLabel, runtimeToolLabel } from '@/domain/runtime/runtime-operation-copy';
-import type { ArtifactReference } from '@/domain/runtime/types';
+import type { ArtifactReference, DesktopControlPayload } from '@/domain/runtime/types';
+import { DesktopPreviewPanel } from './DesktopPreviewPanel';
 import { ArtifactReferenceList } from '@/features/artifacts/ArtifactReferenceList';
 import { HttpArtifactContentDataSource } from '@/features/artifacts/gateway/HttpArtifactContentDataSource';
 import type { RuntimeWorkspaceTarget, RuntimeWorkspaceView } from './runtime-workspace-target';
@@ -20,6 +22,8 @@ interface RuntimeWorkspaceProps {
   sessionRunIds: string[];
   operationsByRunId: Record<string, RuntimeOperation[]>;
   artifactsById: Record<string, ArtifactReference>;
+  desktopControls?: DesktopControlPayload[];
+  onCompleteDesktopControl?: (controlId: string) => Promise<boolean>;
   width: number;
   collapsed: boolean;
   focused: boolean;
@@ -84,7 +88,7 @@ function ArtifactDetails({ artifact, runId }: { artifact: ArtifactReference; run
 
 function resolveOperation(props: RuntimeWorkspaceProps): RuntimeOperation | undefined {
   const { target } = props;
-  if (!target || target.kind === 'artifact') return undefined;
+  if (!target || target.kind === 'artifact' || target.kind === 'desktop') return undefined;
   return props.operationsByRunId[target.runId]?.find((item) => item.operationId === target.operationId);
 }
 
@@ -153,6 +157,12 @@ function FilesWorkspaceContent(props: RuntimeWorkspaceProps) {
 }
 
 function WorkspaceContent({ props, mobile }: { props: RuntimeWorkspaceProps; mobile: boolean }) {
+  if (props.view === 'desktop') {
+    const control = props.desktopControls?.find((item) => item.controlId === (props.target?.kind === 'desktop' ? props.target.controlId : ''));
+    return control ? <DesktopPreviewPanel control={control} onClose={props.onResumeFollowing}
+      onComplete={props.onCompleteDesktopControl ?? (async () => false)} />
+      : <div className={styles.empty}>桌面接管记录当前不可用。</div>;
+  }
   if (props.view === 'files') return <FilesWorkspaceContent {...props} />;
   return <ActivityWorkspaceContent props={props} mobile={mobile} />;
 }
@@ -160,8 +170,10 @@ function WorkspaceContent({ props, mobile }: { props: RuntimeWorkspaceProps; mob
 function titleFor(props: RuntimeWorkspaceProps, mobile = false): string {
   const { target } = props;
   if (props.view === 'files') return target?.kind === 'artifact' ? props.artifactsById[target.artifactId]?.name ?? '文件交付' : '文件交付';
+  if (props.view === 'desktop') return '桌面预览';
   if (!target) return '运行动态';
   if (target.kind === 'artifact') return props.artifactsById[target.artifactId]?.name ?? '文件详情';
+  if (target.kind === 'desktop') return '桌面预览';
   const operation = props.operationsByRunId[target.runId]?.find((item) => item.operationId === target.operationId);
   if (target.kind === 'stage') return mobile ? operation?.stages.find((item) => item.stageId === target.stageId)?.label ?? '阶段详情' : '深度研究动态';
   return operation?.isRich ? '深度研究详情' : operation?.toolName ?? '工具详情';
@@ -180,7 +192,7 @@ function Header({ props, mobile = false }: { props: RuntimeWorkspaceProps; mobil
             className={styles.parentLink}
             onClick={() => props.onSelect({ kind: 'operation', runId: stageTarget.runId, operationId: stageTarget.operationId })}
           ><ArrowLeft size={13} /><span>返回{parentOperation?.isRich ? '研究概览' : '工具概览'}</span></button>
-        : <span>{props.view === 'files' ? '当前会话交付' : props.following ? '正在跟随最新' : '已固定详情'}{!props.following && props.view === 'activity' && <Pin size={11} />}</span>}
+        : <span>{props.view === 'files' ? '当前会话交付' : props.view === 'desktop' ? '用户接管' : props.following ? '正在跟随最新' : '已固定详情'}{!props.following && props.view === 'activity' && <Pin size={11} />}</span>}
       <h2>{titleFor(props, mobile)}</h2>
       {mobile && stageTarget && <small>{parentOperation?.isRich ? '深度研究' : parentOperation?.toolName} / 过程阶段</small>}
     </div>
@@ -193,13 +205,26 @@ function Header({ props, mobile = false }: { props: RuntimeWorkspaceProps; mobil
 }
 
 function WorkspaceTabs(props: RuntimeWorkspaceProps) {
-  return <div className={styles.viewTabs} role="tablist" aria-label="工作台视图">
+  return <div className={`${styles.viewTabs} ${props.desktopControls?.some((item) => item.status === 'PENDING') ? styles.withDesktop : ''}`} role="tablist" aria-label="工作台视图">
     <button type="button" role="tab" aria-selected={props.view === 'activity'} onClick={() => props.onViewChange('activity')}><Activity size={15} /><span>动态</span>{props.hasNewActivity && <i aria-label="有新动态" />}</button>
     <button type="button" role="tab" aria-selected={props.view === 'files'} onClick={() => props.onViewChange('files')}><Files size={15} /><span>文件</span><small>{sessionArtifacts(props).length}</small></button>
+    {props.desktopControls?.some((item) => item.status === 'PENDING') && <button type="button" role="tab" aria-selected={props.view === 'desktop'} onClick={() => {
+      const control = props.desktopControls?.find((item) => item.status === 'PENDING');
+      if (control) props.onSelect({ kind: 'desktop', runId: control.sourceRunId, controlId: control.controlId });
+    }}><Monitor size={15} /><span>桌面</span></button>}
   </div>;
 }
 
 export function RuntimeWorkspace(props: RuntimeWorkspaceProps) {
+  const [compact, setCompact] = useState(() => typeof window !== 'undefined'
+    && Boolean(window.matchMedia?.('(max-width: 980px)').matches));
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const query = window.matchMedia('(max-width: 980px)');
+    const update = () => setCompact(query.matches);
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
   const beginResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
     event.currentTarget.setPointerCapture(event.pointerId);
     const startX = event.clientX;
@@ -214,7 +239,7 @@ export function RuntimeWorkspace(props: RuntimeWorkspaceProps) {
     <aside className={`${styles.desktop} ${props.collapsed ? styles.collapsed : ''}`} style={{ width: props.collapsed ? 48 : props.width }} aria-label="运行详情工作区">
       {!props.collapsed && <button type="button" className={styles.resizeHandle} aria-label="调整运行详情宽度" onPointerDown={beginResize} />}
       <button type="button" className={styles.collapseButton} onClick={() => props.onCollapsedChange(!props.collapsed)} aria-label={props.collapsed ? '展开运行详情' : '折叠运行详情'} title={props.collapsed ? '展开运行详情' : '折叠运行详情'}>{props.collapsed ? <PanelRightOpen size={18} /> : <PanelRightClose size={18} />}</button>
-      {!props.collapsed && <><Header props={props} /><WorkspaceTabs {...props} /><div className={styles.scroll}><WorkspaceContent props={props} mobile={false} /></div></>}
+      {!props.collapsed && !compact && <><Header props={props} /><WorkspaceTabs {...props} /><div className={styles.scroll}><WorkspaceContent props={props} mobile={false} /></div></>}
     </aside>
     <Dialog.Root open={props.mobileOpen} onOpenChange={props.onMobileOpenChange}>
       <Dialog.Portal><Dialog.Overlay className={styles.overlay} /><Dialog.Content className={styles.mobile} aria-describedby={undefined} onCloseAutoFocus={(event) => { event.preventDefault(); props.onMobileCloseAutoFocus(); }}><Dialog.Title className={styles.visuallyHidden}>{titleFor(props, true)}</Dialog.Title><Header props={props} mobile /><WorkspaceTabs {...props} /><div className={styles.scroll}><WorkspaceContent props={props} mobile /></div></Dialog.Content></Dialog.Portal>

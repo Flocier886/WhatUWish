@@ -28,7 +28,8 @@ app.include_router(router)
 @app.middleware("http")
 async def authenticate_material_bridge(request, call_next):
     """材料工作区入口只接受已认证的 Java 服务调用。"""
-    if request.url.path in {"/api/v1/material/execute", "/api/v1/material/code-interpreter/stream"}:
+    if request.url.path in {"/api/v1/material/execute", "/api/v1/material/code-interpreter/stream",
+                            "/api/v1/material/desktop-session/open", "/api/v1/material/desktop-session/close"}:
         expected = os.getenv("AI_AGENT_MATERIAL_BRIDGE_TOKEN", "")
         actual = request.headers.get("X-Material-Bridge-Token", "")
         if not expected or not secrets.compare_digest(actual, expected):

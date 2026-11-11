@@ -147,6 +147,7 @@ function addRun(state: RuntimeConsoleState, run: RunSummary): RuntimeConsoleStat
 }
 
 function applyTerminalEvent(run: RunSummary, event: RuntimeEvent): RunSummary {
+  if (event.eventType === 'RUN_WAITING_USER_INPUT') return { ...run, status: 'WAITING_USER_INPUT', finishedAt: event.occurredAt };
   if (event.eventType === 'RUN_COMPLETED') {
     const payload = event.payload as { summary: string };
     return { ...run, status: 'COMPLETED', summary: payload.summary, finishedAt: event.occurredAt };
@@ -168,7 +169,8 @@ function ingestEvent(state: RuntimeConsoleState, event: RuntimeEvent): RuntimeCo
   }
   const run = state.runsById[event.runId];
   if (!run) return reportEventIssue(state, event, '收到的事件未关联到当前已知 Run。');
-  if (isTerminalStatus(run.status) && event.eventType !== 'RUN_COMPLETED' && event.eventType !== 'RUN_FAILED') return state;
+  if (isTerminalStatus(run.status) && event.eventType !== 'RUN_COMPLETED' && event.eventType !== 'RUN_FAILED'
+    && event.eventType !== 'RUN_WAITING_USER_INPUT') return state;
   let acceptedEvent = event;
   if (event.eventType === 'TOOL_STARTED') {
     const payload = sanitizeToolStarted(event.payload as Partial<ToolStartedPayload>);
@@ -199,7 +201,8 @@ function ingestEvent(state: RuntimeConsoleState, event: RuntimeEvent): RuntimeCo
     ...state,
     eventsByRunId: { ...state.eventsByRunId, [event.runId]: events },
     runsById: { ...state.runsById, [event.runId]: updatedRun },
-    streamState: acceptedEvent.eventType === 'RUN_COMPLETED' || acceptedEvent.eventType === 'RUN_FAILED' ? 'IDLE' : 'STREAMING',
+    streamState: acceptedEvent.eventType === 'RUN_COMPLETED' || acceptedEvent.eventType === 'RUN_FAILED'
+      || acceptedEvent.eventType === 'RUN_WAITING_USER_INPUT' ? 'IDLE' : 'STREAMING',
   };
   let nextWithDraft = next;
   if (acceptedEvent.eventType === 'REPORT_CONTENT_DELTA') {

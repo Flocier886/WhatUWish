@@ -8,8 +8,12 @@ import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeRegistrationServ
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import com.flocier.domain.agent.runtime.agent.tool.impl.MaterialTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.CodeExecutionTool;
+import com.flocier.domain.agent.runtime.agent.tool.impl.BashTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolClient;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolResponseEntity;
+import com.flocier.domain.agent.runtime.skill.SkillDefinition;
+import com.flocier.domain.agent.runtime.skill.SkillRegistry;
+import com.flocier.domain.agent.runtime.skill.SkillRuntimeOptions;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentRemover;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentWriter;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactStoredContent;
@@ -60,6 +64,85 @@ public class MaterialToolOutputTest {
         verify(transport).send(request.capture(), any(HttpResponse.BodyHandler.class));
         assertEquals(Duration.ofSeconds(3), request.getValue().timeout().orElseThrow());
         assertEquals("application/json", request.getValue().headers().firstValue("Content-Type").orElseThrow());
+    }
+
+    @Test
+    public void bashBridgeAllowsMasterCommandTimeout() throws Exception {
+        PythonToolClient client = new PythonToolClient();
+        HttpClient transport = mock(HttpClient.class);
+        ReflectionTestUtils.setField(client, "httpClient", transport);
+        ReflectionTestUtils.setField(client, "materialBridgeToken", "test-secret");
+        ReflectionTestUtils.setField(client, "materialTimeoutSeconds", 180);
+        when(transport.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                .thenThrow(new HttpTimeoutException("timed out"));
+        client.executeMaterial("http://unused.invalid", "bash",
+                ToolInvokeRequest.builder().toolName("bash")
+                        .arguments(Map.of("command", "sleep 1", "timeout_sec", 600)).build(),
+                AgentContext.builder().build(),
+                new MaterialFileAccessResolver.Prepared(Map.of(), List.of(), "C:/shared/run"));
+        var captured = org.mockito.ArgumentCaptor.forClass(HttpRequest.class);
+        verify(transport).send(captured.capture(), any(HttpResponse.BodyHandler.class));
+        assertEquals(Duration.ofSeconds(660), captured.getValue().timeout().orElseThrow());
+    }
+
+    @Test
+    public void bashRegistersOutputAndPreservesCommandFailureDetails() throws Exception {
+        byte[] content = "from bash".getBytes(StandardCharsets.UTF_8);
+        Path root = workspaceWithOutput(content);
+        MaterialFileAccessResolver access = mock(MaterialFileAccessResolver.class);
+        when(access.prepare(any(), eq("bash"), anyMap())).thenReturn(
+                new MaterialFileAccessResolver.Prepared(Map.of("command", "exit 7"), List.of(), root.toString()));
+        PythonToolResponseEntity response = response();
+        response.setStatus("failed");
+        response.setLlmObservation("bash 退出码：7。\nstderr:\ncommand failed");
+        response.setStructured(Map.of("exitCode", 7, "stderr", "command failed"));
+        response.setMaterialOutputs(List.of(Map.of("artifactId", "sample-id", "fileName", "data.csv",
+                "relativePath", "outputs/data.csv", "sha256", sha256(content))));
+        PythonToolClient client = mock(PythonToolClient.class);
+        when(client.executeMaterial(anyString(), eq("bash"), any(), any(), any())).thenReturn(response);
+        ArtifactContentWriter writer = mock(ArtifactContentWriter.class);
+        when(writer.write(any())).thenReturn(new ArtifactStoredContent(content.length));
+        BashTool tool = new BashTool("http://python", client, access, writer,
+                mock(ArtifactContentRemover.class), "local_artifact_storage", "", null, null);
+        ToolResultPayload result = (ToolResultPayload) tool.execute(
+                ToolInvokeRequest.builder().toolName("bash").arguments(Map.of("command", "exit 7")).build(),
+                AgentContext.builder().build());
+        assertTrue(result.isSuccess());
+        assertEquals("failed", result.getStatus());
+        assertTrue(result.getLlmObservation().contains("command failed"));
+        assertTrue(result.getLlmObservation().contains("勿再调用 workspace_register"));
+        assertEquals("sample-id", result.getArtifactDescriptors().get(0).get("artifactId"));
+        verify(writer).write(any());
+    }
+
+    @Test
+    public void bashSendsOnlyRegisteredSkillPathsThroughMaterialBridge() throws Exception {
+        Path workspace = workspaceWithOutput("data".getBytes(StandardCharsets.UTF_8));
+        Path library = temporary.newFolder("skill-library").toPath();
+        Path registered = Files.createDirectories(library.resolve("demo"));
+        MaterialFileAccessResolver access = mock(MaterialFileAccessResolver.class);
+        when(access.prepare(any(), eq("bash"), anyMap())).thenReturn(
+                new MaterialFileAccessResolver.Prepared(Map.of("command", "python skills/demo/scripts/run.py"),
+                        List.of(), workspace.toString()));
+        SkillRegistry registry = mock(SkillRegistry.class);
+        when(registry.listSkills()).thenReturn(List.of(SkillDefinition.builder()
+                .name("demo").basePath(registered).enabled(true).build()));
+        SkillRuntimeOptions options = SkillRuntimeOptions.builder()
+                .enabled(true).directories(List.of(library.toString())).build();
+        PythonToolClient client = mock(PythonToolClient.class);
+        PythonToolResponseEntity response = new PythonToolResponseEntity();
+        response.setSuccess(true);
+        when(client.executeMaterial(anyString(), eq("bash"), any(), any(), any())).thenReturn(response);
+        BashTool tool = new BashTool("http://python", client, access,
+                mock(ArtifactContentWriter.class), mock(ArtifactContentRemover.class),
+                "local_artifact_storage", "", registry, options);
+        tool.execute(ToolInvokeRequest.builder().toolName("bash")
+                .arguments(Map.of("command", "python skills/demo/scripts/run.py")).build(),
+                AgentContext.builder().build());
+        var prepared = org.mockito.ArgumentCaptor.forClass(MaterialFileAccessResolver.Prepared.class);
+        verify(client).executeMaterial(anyString(), eq("bash"), any(), any(), prepared.capture());
+        assertEquals(Map.of("demo", registered.toString()), prepared.getValue().arguments().get("__skillPaths"));
+        assertEquals(library.toString(), prepared.getValue().arguments().get("__skillLibraryRoot"));
     }
 
     @Test

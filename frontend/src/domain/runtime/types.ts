@@ -1,6 +1,6 @@
 export type AgentStrategy = 'REACT' | 'LEGACY';
 export type AgentAvailability = 'AVAILABLE' | 'UNAVAILABLE';
-export type RunStatus = 'QUEUED' | 'CONNECTING' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'DISCONNECTED';
+export type RunStatus = 'QUEUED' | 'CONNECTING' | 'RUNNING' | 'WAITING_USER_INPUT' | 'COMPLETED' | 'FAILED' | 'DISCONNECTED';
 
 export type RuntimeEventType =
   | 'RUN_STARTED'
@@ -12,6 +12,8 @@ export type RuntimeEventType =
   | 'REPORT_CONTENT_DELTA'
   | 'TOOL_RESULT'
   | 'ARTIFACT_CREATED'
+  | 'DESKTOP_CONTROL'
+  | 'RUN_WAITING_USER_INPUT'
   | 'RUN_COMPLETED'
   | 'RUN_FAILED';
 
@@ -159,6 +161,19 @@ export interface ReportContentDeltaPayload {
 export type ArtifactCreatedPayload = Omit<ArtifactReference, 'runId'>;
 export interface RunCompletedPayload { status: 'COMPLETED'; summary: string; artifactIds?: string[]; artifactSelection?: 'explicit' | 'fallback' }
 export interface RunFailedPayload { status: 'FAILED'; errorCode?: string; errorMessage: string }
+export interface DesktopControlPayload {
+  presentationSchemaVersion: 'v1';
+  controlId: string;
+  sourceRunId: string;
+  resumeRunId?: string;
+  toolCallId: string;
+  reason: string;
+  streamUrl?: string;
+  holdUntil?: number;
+  status: 'PENDING' | 'RESUME_PENDING' | 'RESUMING' | 'COMPLETED' | 'FAILED' | 'EXPIRED' | 'CANCELLED';
+  resumeRequestId?: string;
+}
+export interface RunWaitingUserInputPayload { status: 'WAITING_USER_INPUT'; message: string }
 
 export type RuntimePayload =
   | RunStartedPayload
@@ -171,7 +186,9 @@ export type RuntimePayload =
   | ToolResultPayload
   | ArtifactCreatedPayload
   | RunCompletedPayload
-  | RunFailedPayload;
+  | RunFailedPayload
+  | DesktopControlPayload
+  | RunWaitingUserInputPayload;
 
 export interface RuntimeEvent<TPayload extends RuntimePayload = RuntimePayload> {
   schemaVersion: 'v1';
@@ -235,4 +252,4 @@ export interface RuntimeConsoleState {
   issues: RuntimeIssue[];
 }
 
-export const isTerminalStatus = (status: RunStatus): boolean => status === 'COMPLETED' || status === 'FAILED';
+export const isTerminalStatus = (status: RunStatus): boolean => status === 'COMPLETED' || status === 'FAILED' || status === 'WAITING_USER_INPUT';

@@ -1,4 +1,4 @@
-import type { AgentSummary, ConversationSnapshot, RunReplay, RunSummary, RuntimeEvent, SessionSummary, StartRunCommand } from '@/domain/runtime/types';
+import type { AgentSummary, ConversationSnapshot, DesktopControlPayload, RunReplay, RunSummary, RuntimeEvent, SessionSummary, StartRunCommand } from '@/domain/runtime/types';
 
 export interface RuntimeDataSource {
   listSessions(): Promise<SessionSummary[]>;
@@ -9,4 +9,7 @@ export interface RuntimeDataSource {
   subscribeRunEvents(runId: string, listener: (event: RuntimeEvent) => void, signal: AbortSignal): Promise<void>;
   listRuns(sessionId: string): Promise<RunSummary[]>;
   getRunReplay(runId: string): Promise<RunReplay>;
+  listDesktopControls?(sessionId: string): Promise<DesktopControlPayload[]>;
+  completeDesktopControl?(sessionId: string, controlId: string): Promise<DesktopControlPayload>;
+  resumeDesktopControl?(sessionId: string, resumeRequestId: string, agentId: string): Promise<RunSummary>;
 }

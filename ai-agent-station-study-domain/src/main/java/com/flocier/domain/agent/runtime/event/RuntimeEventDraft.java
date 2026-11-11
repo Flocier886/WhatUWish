@@ -88,10 +88,12 @@ public final class RuntimeEventDraft {
         if (payload instanceof ToolResultPayload value) return eventType + ":" + value.getToolInvocationId();
         if (payload instanceof ArtifactCreatedPayload value) return eventType + ":" + value.getArtifactId();
         if (payload instanceof InputFilePayload value) return eventType + ":" + value.getFileId();
+        if (payload instanceof DesktopControlPayload value) return eventType + ":" + value.getControlId();
         if (payload instanceof ToolProgressPayload value) {
             return hasText(value.getRuntimeEventId()) ? eventType + ":" + value.getRuntimeEventId() : null;
         }
-        if (payload instanceof RunStartedPayload || payload instanceof RunCompletedPayload || payload instanceof RunFailedPayload) {
+        if (payload instanceof RunStartedPayload || payload instanceof RunCompletedPayload
+                || payload instanceof RunFailedPayload || payload instanceof RunWaitingUserInputPayload) {
             return eventType + ":run";
         }
         return null;

@@ -1,4 +1,4 @@
-import type { AgentSummary, ConversationSnapshot, ReportContentDeltaPayload, RunReplay, RunSummary, RuntimeEvent, SessionSummary, StartRunCommand, ToolProgressPayload } from '@/domain/runtime/types';
+import type { AgentSummary, ConversationSnapshot, DesktopControlPayload, ReportContentDeltaPayload, RunReplay, RunSummary, RuntimeEvent, SessionSummary, StartRunCommand, ToolProgressPayload } from '@/domain/runtime/types';
 import type { RuntimeDataSource } from './RuntimeDataSource';
 import { apiUrl } from './api-base';
 import { fileSessionToken, pendingFileSessions, rememberFileSession } from './conversationFileSession';
@@ -21,7 +21,7 @@ type RuntimeSessionHistoryResponse = { session?: RuntimeSessionResponse; replays
 type IssuedFileSession = { sessionId?: unknown; token?: unknown; expiresAt?: unknown };
 
 const eventTypes = new Set<RuntimeEvent['eventType']>([
-  'RUN_STARTED', 'INPUT_FILE', 'RUN_STATUS', 'LLM_RESPONSE', 'TOOL_STARTED', 'TOOL_PROGRESS', 'REPORT_CONTENT_DELTA', 'TOOL_RESULT', 'ARTIFACT_CREATED', 'RUN_COMPLETED', 'RUN_FAILED',
+  'RUN_STARTED', 'INPUT_FILE', 'RUN_STATUS', 'LLM_RESPONSE', 'TOOL_STARTED', 'TOOL_PROGRESS', 'REPORT_CONTENT_DELTA', 'TOOL_RESULT', 'ARTIFACT_CREATED', 'DESKTOP_CONTROL', 'RUN_WAITING_USER_INPUT', 'RUN_COMPLETED', 'RUN_FAILED',
 ]);
 
 function ensureRuntimeEvent(candidate: unknown, run: RunSummary): RuntimeEvent {
@@ -112,7 +112,8 @@ function mapHistoricalRun(item: RuntimeRunResponse): RunReplay {
   const requestId = stringValue(item.requestId); const agentId = stringValue(item.agentId);
   if (!runId || !sessionId || !requestId || !agentId) throw new Error('历史 Run 缺少稳定关联字段。');
   const run: RunSummary = { runId, sessionId, requestId, agentId, task: stringValue(item.task),
-    status: item.status === 'FAILED' ? 'FAILED' : item.status === 'COMPLETED' ? 'COMPLETED' : 'RUNNING',
+    status: item.status === 'FAILED' ? 'FAILED' : item.status === 'COMPLETED' ? 'COMPLETED'
+      : item.status === 'WAITING_USER_INPUT' ? 'WAITING_USER_INPUT' : 'RUNNING',
     startedAt: dateValue(item.startedAt), finishedAt: dateValue(item.finishedAt), summary: stringValue(item.summary) || undefined,
     error: stringValue(item.errorMessage) ? { code: stringValue(item.errorCode) || undefined, message: stringValue(item.errorMessage) } : undefined,
     isHistorical: item.historical !== false, dataIncomplete: item.dataIncomplete === true };
@@ -196,7 +197,7 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
       let terminal = false;
       const deliver = (event: RuntimeEvent) => {
         listener(event);
-        terminal = event.eventType === 'RUN_COMPLETED' || event.eventType === 'RUN_FAILED';
+        terminal = event.eventType === 'RUN_COMPLETED' || event.eventType === 'RUN_FAILED' || event.eventType === 'RUN_WAITING_USER_INPUT';
       };
       while (!signal.aborted) {
         const part = await reader.read();
@@ -278,6 +279,41 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
     if (replay.run.runId !== runId) throw new Error('历史 Run 详情与请求的 runId 不一致。');
     this.runs.set(runId, replay.run);
     return replay;
+  }
+
+  async listDesktopControls(sessionId: string): Promise<DesktopControlPayload[]> {
+    const token = fileSessionToken(sessionId);
+    const response = await fetch(apiUrl(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}/desktop-controls`),
+      { headers: { Accept: 'application/json', ...(token ? { 'X-File-Session-Token': token } : {}) } });
+    return readApi<DesktopControlPayload[]>(response);
+  }
+
+  async completeDesktopControl(sessionId: string, controlId: string): Promise<DesktopControlPayload> {
+    const token = fileSessionToken(sessionId);
+    const response = await fetch(apiUrl(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}/desktop-controls/${encodeURIComponent(controlId)}/complete`), {
+      method: 'POST', headers: { Accept: 'application/json', ...(token ? { 'X-File-Session-Token': token } : {}) },
+    });
+    return readApi<DesktopControlPayload>(response);
+  }
+
+  async resumeDesktopControl(sessionId: string, resumeRequestId: string, agentId: string): Promise<RunSummary> {
+    const token = fileSessionToken(sessionId);
+    const response = await fetch(apiUrl(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}/desktop-controls/resume`), {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream',
+        ...(token ? { 'X-File-Session-Token': token } : {}) }, body: JSON.stringify({ resumeRequestId }),
+    });
+    if (!response.ok || !response.body) throw new Error(`无法连接桌面续跑（HTTP ${response.status}）。`);
+    const runId = response.headers.get('X-Run-Id');
+    const requestId = response.headers.get('X-Request-Id');
+    if (!runId || !requestId) {
+      await response.body.cancel();
+      throw new Error('续跑连接缺少 Run 关联信息。');
+    }
+    const run: RunSummary = { runId, requestId, sessionId, agentId, task: '', status: 'CONNECTING',
+      startedAt: new Date().toISOString() };
+    this.streams.set(runId, { response, run });
+    this.runs.set(runId, run);
+    return run;
   }
 
   private ensureSession(sessionId: string, task = '新建对话'): SessionSummary {

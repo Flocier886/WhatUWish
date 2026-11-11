@@ -10,6 +10,9 @@ import com.flocier.application.agent.file.ConversationFileSessionService;
 import com.flocier.application.agent.runtimeevent.RuntimeAgentCatalog;
 import com.flocier.application.agent.runtimeevent.RuntimeAgentDescriptor;
 import com.flocier.application.agent.runtimeevent.RuntimeAgentExecutionService;
+import com.flocier.application.agent.desktopcontrol.DesktopControlApplicationService;
+import com.flocier.domain.agent.runtime.event.DesktopControlPayload;
+import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRecord;
 import com.flocier.application.agent.runtimeevent.RuntimeEventScope;
 import com.flocier.application.agent.runtimeevent.RuntimeEventSessionRegistry;
 import com.flocier.application.agent.runtimeevent.RuntimeEventSseEmitterSubscription;
@@ -48,6 +51,7 @@ public class RuntimeEventController {
     @Resource private RuntimeHistoryQueryService runtimeHistoryQueryService;
     @Resource private ConversationFileSessionService conversationFileSessionService;
     @Resource private ConversationFileService conversationFileService;
+    @Resource private DesktopControlApplicationService desktopControlApplicationService;
 
     /**
      * 返回 Runtime Event API 实际可以启动的能力，不读取旧 ai_agent 配置表。
@@ -134,6 +138,57 @@ public class RuntimeEventController {
         runtimeAgentExecutionService.dispatch(command);
         return emitter;
     }
+
+    @GetMapping("sessions/{sessionId}/desktop-controls")
+    public Response<List<DesktopControlPayload>> desktopControls(@PathVariable("sessionId") String sessionId,
+            @RequestHeader(name = "X-File-Session-Token", required = false) String fileToken) {
+        conversationFileSessionService.requireForRun(sessionId, fileToken, false);
+        return Response.<List<DesktopControlPayload>>builder().code("0000").info("查询成功")
+                .data(desktopControlApplicationService.list(sessionId)).build();
+    }
+
+    @PostMapping("sessions/{sessionId}/desktop-controls/{controlId}/complete")
+    public Response<DesktopControlPayload> completeDesktopControl(@PathVariable("sessionId") String sessionId,
+            @PathVariable("controlId") String controlId,
+            @RequestHeader(name = "X-File-Session-Token", required = false) String fileToken) {
+        conversationFileSessionService.requireForRun(sessionId, fileToken, false);
+        DesktopControlRecord record = desktopControlApplicationService.complete(sessionId, controlId);
+        return Response.<DesktopControlPayload>builder().code("0000").info("操作已完成")
+                .data(DesktopControlPayload.from(record)).build();
+    }
+
+    @PostMapping(value = "sessions/{sessionId}/desktop-controls/resume", produces = "text/event-stream")
+    public ResponseBodyEmitter resumeDesktopControl(@PathVariable("sessionId") String sessionId,
+            @RequestBody DesktopResumeRequest request,
+            @RequestHeader(name = "X-File-Session-Token", required = false) String fileToken,
+            HttpServletResponse response) throws Exception {
+        conversationFileSessionService.requireForRun(sessionId, fileToken, false);
+        DesktopControlRecord record = desktopControlApplicationService.requireResume(request.resumeRequestId());
+        if (!sessionId.equals(record.getSessionId())) throw new IllegalArgumentException("会话不匹配");
+        runtimeAgentCatalog.requireAvailableAgent(record.getAgentId());
+        response.setContentType("text/event-stream");
+        response.setCharacterEncoding("UTF-8");
+        response.setHeader("Cache-Control", "no-cache");
+        response.setHeader("X-Run-Id", record.getResumeRunId());
+        response.setHeader("X-Request-Id", record.getResumeRequestId());
+        ResponseBodyEmitter emitter = new ResponseBodyEmitter(0L);
+        RuntimeEventScope scope = new RuntimeEventScope(sessionId, record.getResumeRunId(),
+                record.getResumeRequestId(), record.getAgentId());
+        RuntimeEventSseEmitterSubscription.open(emitter, runtimeEventSessionRegistry, scope);
+        try {
+            desktopControlApplicationService.claimResume(sessionId, record.getResumeRequestId());
+            runtimeAgentExecutionService.dispatchResume(AgentExecuteCommand.builder()
+                    .aiAgentId(record.getAgentId()).sessionId(sessionId).message("")
+                    .maxStep(record.getMaxStep()).requestId(record.getResumeRequestId())
+                    .runId(record.getResumeRunId()).resumeControlId(record.getControlId()).build());
+        } catch (RuntimeException failure) {
+            emitter.completeWithError(failure);
+            throw failure;
+        }
+        return emitter;
+    }
+
+    public record DesktopResumeRequest(String resumeRequestId) { }
 
     @ExceptionHandler(ConversationFileAccessException.class)
     public ResponseEntity<Response<Void>> handleFileAccess(ConversationFileAccessException exception) {

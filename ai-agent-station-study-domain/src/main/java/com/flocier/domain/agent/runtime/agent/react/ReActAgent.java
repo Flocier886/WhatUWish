@@ -15,6 +15,9 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.PreparedToolExecution;
 import com.flocier.domain.agent.runtime.agent.tool.ToolRunner;
+import com.flocier.domain.agent.runtime.agent.tool.impl.RequestDesktopControlTool;
+import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRequiredException;
+import com.flocier.domain.agent.runtime.desktopcontrol.DesktopSessionPort;
 import com.flocier.domain.agent.runtime.llm.LLM;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
@@ -176,6 +179,20 @@ public class ReActAgent extends AbstractThinkActAgent {
             return;
         }
 
+        boolean desktopRequested = thinkResult.getToolCalls().stream().anyMatch(call -> call != null
+                && call.getFunction() != null && RequestDesktopControlTool.NAME.equals(call.getFunction().getName()));
+        if (desktopRequested && thinkResult.getToolCalls().size() != 1) {
+            for (ToolCall call : thinkResult.getToolCalls()) {
+                if (call != null && call.getId() != null) {
+                    appendPersisted(context, LlmMessage.builder().role(LlmMessageRole.TOOL).toolCallId(call.getId())
+                            .content("RequestDesktopControl 必须是本轮唯一 tool call；本轮工具均未执行，请单独重试。")
+                            .build());
+                }
+            }
+            context.setLastObservation("RequestDesktopControl 必须是本轮唯一 tool call");
+            return;
+        }
+
         StringBuilder observation = new StringBuilder();
         ToolCollection toolCollection = requiredToolCollection(context);
         log.info("react act start, requestId={}, step={}, toolCalls={}",
@@ -237,6 +254,14 @@ public class ReActAgent extends AbstractThinkActAgent {
                     executionResult.isSuccess(),
                     shorten(resolveToolObservation(executionResult)));
             emit(context, "tool", executionResult);
+            if (RequestDesktopControlTool.NAME.equals(executionResult.getToolName())
+                    && executionResult.isSuccess() && "waiting_user_input".equals(executionResult.getStatus())) {
+                DesktopSessionPort.OpenedDesktop opened = context.getAttribute(RequestDesktopControlTool.OPENED_ATTRIBUTE);
+                if (opened == null) throw new IllegalStateException("桌面打开结果丢失");
+                Object reason = prepared.getRequest().getArguments().get("reason");
+                throw new DesktopControlRequiredException(String.valueOf(reason), opened.url(),
+                        opened.holdUntil(), executionResult.getToolCallId());
+            }
         }
 
         context.setLastObservation(observation.toString());

@@ -13,7 +13,7 @@ import { useRuntimeWorkspaceSelection } from '@/features/runtime-workspace/useRu
 import { ImageGenerationWorkbench } from '@/features/image-generation-workbench/ImageGenerationWorkbench';
 
 export function App() {
-  const { state, sessions, activeEvents, startRun, selectSession, createSession } = useRuntimeConsole();
+  const { state, sessions, activeEvents, startRun, selectSession, createSession, desktopControls, completeDesktopControl } = useRuntimeConsole();
   const [selectedAgentId, setSelectedAgentId] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
@@ -37,6 +37,8 @@ export function App() {
   const workspaceTargets = useMemo<RuntimeWorkspaceTarget[]>(() => {
     const targets: RuntimeWorkspaceTarget[] = [];
     sessionRunIds.forEach((runId) => {
+      desktopControls.filter((control) => control.sourceRunId === runId).forEach((control) =>
+        targets.push({ kind: 'desktop', runId, controlId: control.controlId }));
       operationsByRunId[runId]?.forEach((operation) => {
         targets.push({ kind: 'operation', runId, operationId: operation.operationId });
         operation.stages.forEach((stage) => targets.push({ kind: 'stage', runId, operationId: operation.operationId, stageId: stage.stageId }));
@@ -44,7 +46,7 @@ export function App() {
       Object.values(state.artifactsById).filter((artifact) => artifact.runId === runId).forEach((artifact) => targets.push({ kind: 'artifact', runId, artifactId: artifact.artifactId }));
     });
     return targets;
-  }, [operationsByRunId, sessionRunIds, state.artifactsById]);
+  }, [operationsByRunId, sessionRunIds, state.artifactsById, desktopControls]);
   const latestActivityTarget = useMemo<RuntimeWorkspaceTarget | undefined>(() => {
     for (let index = sessionRunIds.length - 1; index >= 0; index -= 1) {
       const runId = sessionRunIds[index];
@@ -72,6 +74,21 @@ export function App() {
     return undefined;
   }, [sessionRunIds, state.artifactsById, state.eventsByRunId]);
   const workspace = useRuntimeWorkspaceSelection(state.activeSessionId, workspaceTargets, latestActivityTarget, latestArtifactTarget);
+  const lastAutoOpenedDesktop = useRef('');
+
+  useEffect(() => {
+    const pending = desktopControls.find((control) => control.status === 'PENDING'
+      && (control.holdUntil === undefined || control.holdUntil > Date.now() / 1000) && control.streamUrl);
+    if (!pending) {
+      lastAutoOpenedDesktop.current = '';
+      return;
+    }
+    const key = `${state.activeSessionId}:${pending.controlId}`;
+    if (lastAutoOpenedDesktop.current === key) return;
+    lastAutoOpenedDesktop.current = key;
+    setWorkspaceCollapsed(false);
+    workspace.select({ kind: 'desktop', runId: pending.sourceRunId, controlId: pending.controlId });
+  }, [desktopControls, state.activeSessionId, workspace]);
 
   const selectWorkspaceTarget = (target: RuntimeWorkspaceTarget) => {
     setWorkspaceCollapsed(false);
@@ -120,7 +137,7 @@ export function App() {
           {showImageWorkbench ? <ImageGenerationWorkbench sessionId={state.activeSessionId} /> : <div className={`runtime-content-grid ${workspaceFocused ? 'runtime-content-focused' : ''}`}>
             <div className="runtime-conversation-pane">
               <div className="conversation-scroll" ref={conversationRef} onScroll={onScroll}>
-                <ConversationStream state={state} operationsByRunId={operationsByRunId} workspaceTarget={workspace.target} onWorkspaceSelect={selectWorkspaceTarget} onSuggestionSelect={setSuggestedTask} />
+                <ConversationStream state={state} operationsByRunId={operationsByRunId} desktopControls={desktopControls} onCompleteDesktopControl={completeDesktopControl} workspaceTarget={workspace.target} onWorkspaceSelect={selectWorkspaceTarget} onSuggestionSelect={setSuggestedTask} />
               </div>
               {hasUnreadOutput && <button className="return-latest-button" type="button" onClick={returnToLatest}><ArrowDown size={15} /> 返回最新输出</button>}
               <TaskComposer agents={state.agents} selectedAgentId={selectedAgentId} sessionId={state.activeSessionId} onSelect={setSelectedAgentId} onCreateSession={createSession} submitting={submitting} onSubmit={submit} suggestedTask={suggestedTask} onSuggestedTaskUsed={() => setSuggestedTask('')} />
@@ -133,6 +150,8 @@ export function App() {
               sessionRunIds={sessionRunIds}
               operationsByRunId={operationsByRunId}
               artifactsById={state.artifactsById}
+              desktopControls={desktopControls}
+              onCompleteDesktopControl={completeDesktopControl}
               width={workspaceWidth}
               collapsed={workspaceCollapsed}
               focused={workspaceFocused}

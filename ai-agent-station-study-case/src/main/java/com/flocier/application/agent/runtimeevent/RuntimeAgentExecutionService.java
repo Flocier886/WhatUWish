@@ -2,6 +2,7 @@ package com.flocier.application.agent.runtimeevent;
 
 import com.flocier.application.agent.execute.AgentExecuteCommand;
 import com.flocier.application.agent.execute.react.ReactAgentExecuteStrategy;
+import com.flocier.application.agent.desktopcontrol.DesktopControlApplicationService;
 import com.flocier.application.agent.stream.NoopAgentSessionStream;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
@@ -24,11 +25,28 @@ public class RuntimeAgentExecutionService {
     @Resource
     private ReactAgentExecuteStrategy reactAgentExecuteStrategy;
     @Resource
+    private DesktopControlApplicationService desktopControlApplicationService;
+    @Resource
     private ThreadPoolExecutor threadPoolExecutor;
 
     public void dispatch(AgentExecuteCommand command) {
         RuntimeAgentDescriptor agent = runtimeAgentCatalog.requireAvailableAgent(command.getAiAgentId());
         threadPoolExecutor.execute(() -> executeReact(command, agent));
+    }
+
+    public void dispatchResume(AgentExecuteCommand command) {
+        RuntimeAgentDescriptor agent = runtimeAgentCatalog.requireAvailableAgent(command.getAiAgentId());
+        threadPoolExecutor.execute(() -> {
+            boolean success = false;
+            try {
+                reactAgentExecuteStrategy.execute(command, new NoopAgentSessionStream());
+                success = true;
+            } catch (Exception e) {
+                log.error("desktop resume failed, controlId={}, runId={}", command.getResumeControlId(), command.getRunId(), e);
+            } finally {
+                desktopControlApplicationService.finish(command.getResumeControlId(), success);
+            }
+        });
     }
 
     private void executeReact(AgentExecuteCommand command, RuntimeAgentDescriptor agent) {

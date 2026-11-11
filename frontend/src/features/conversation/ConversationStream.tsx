@@ -1,6 +1,7 @@
 import { Bot, ChevronDown, CircleAlert, FileText, LoaderCircle, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import type { ArtifactReference, InputFilePayload, RunSummary, RuntimeConsoleState } from '@/domain/runtime/types';
+import type { ArtifactReference, DesktopControlPayload, InputFilePayload, RunSummary, RuntimeConsoleState } from '@/domain/runtime/types';
+import { DesktopControlCard } from './DesktopControlCard';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
 import { ConversationFilePreviewDialog } from '@/features/agents/ConversationFilePreviewDialog';
 import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
@@ -54,7 +55,7 @@ function ProcessTrace({ events, hiddenCount }: { events: RuntimeConsoleState['ev
   </div>;
 }
 
-function RunConversation({ run, state, operations, workspaceTarget, onWorkspaceSelect }: { run: RunSummary; state: RuntimeConsoleState; operations: RuntimeOperation[]; workspaceTarget?: RuntimeWorkspaceTarget; onWorkspaceSelect: (target: RuntimeWorkspaceTarget) => void }) {
+function RunConversation({ run, state, operations, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect }: { run: RunSummary; state: RuntimeConsoleState; operations: RuntimeOperation[]; desktopControls?: DesktopControlPayload[]; onCompleteDesktopControl?: (controlId: string) => Promise<boolean>; workspaceTarget?: RuntimeWorkspaceTarget; onWorkspaceSelect: (target: RuntimeWorkspaceTarget) => void }) {
   const [previewFile, setPreviewFile] = useState<ConversationFile>();
   const [fileError, setFileError] = useState<string>();
   const events = useMemo(() => state.eventsByRunId[run.runId] ?? [], [run.runId, state.eventsByRunId]);
@@ -90,19 +91,22 @@ function RunConversation({ run, state, operations, workspaceTarget, onWorkspaceS
     .sort((left, right) => left.toolInvocationId.localeCompare(right.toolInvocationId)), [run.runId, state.reportDraftsByToolInvocationId]);
 
   return <article className="conversation-run">
-    <div className="conversation-message conversation-user"><span className="conversation-avatar user-avatar">你</span><div className="message-bubble"><p>{run.task}</p>
+    {run.task && <div className="conversation-message conversation-user"><span className="conversation-avatar user-avatar">你</span><div className="message-bubble"><p>{run.task}</p>
       {inputFiles.length > 0 && <div className="conversation-input-files" aria-label="本轮输入文件">{inputFiles.map((file) =>
         <button type="button" key={file.fileId} disabled={file.status !== 'AVAILABLE'}
           title={file.status === 'AVAILABLE' ? `查看 ${file.name}` : '文件已移除或不可用'}
           onClick={() => { void openInput(file); }}><FileText size={15} /><span>{file.name}</span><small>{file.size.toLocaleString()} B</small></button>)}</div>}
       {inputFiles.map((file) => <InputFileImage key={file.fileId} sessionId={run.sessionId} file={file} />)}
       {fileError && <small role="alert">{fileError}</small>}
-    </div></div>
+    </div></div>}
     <div className="conversation-message conversation-agent"><span className="conversation-avatar agent-avatar"><Bot size={15} /></span><div className="agent-message-content">
       {isActive && <div className="agent-live-status" role="status" aria-live="polite">
         <span className="live-status-icon"><LoaderCircle size={14} /></span><span>{view.statusLabel}</span><span className="live-status-dots" aria-hidden="true"><i /><i /><i /></span>
       </div>}
       <RuntimeOperationList runId={run.runId} operations={operations} active={isActive} selected={workspaceTarget} onSelect={onWorkspaceSelect} />
+      {desktopControls.map((control) => <DesktopControlCard key={control.controlId} control={control}
+        onOpen={() => onWorkspaceSelect({ kind: 'desktop', runId: run.runId, controlId: control.controlId })}
+        onComplete={() => onCompleteDesktopControl?.(control.controlId) ?? Promise.resolve(false)} />)}
       <ReportLiveDraftView drafts={reportDrafts} />
       <ArtifactReferenceList artifacts={artifacts} compact onSelectArtifact={(artifact) => onWorkspaceSelect({ kind: 'artifact', runId: run.runId, artifactId: artifact.artifactId })} />
       <ProcessTrace events={events} hiddenCount={view.processCount} />
@@ -116,7 +120,7 @@ function RunConversation({ run, state, operations, workspaceTarget, onWorkspaceS
   </article>;
 }
 
-export function ConversationStream({ state, operationsByRunId = {}, workspaceTarget, onWorkspaceSelect = () => undefined, onSuggestionSelect }: { state: RuntimeConsoleState; operationsByRunId?: Record<string, RuntimeOperation[]>; workspaceTarget?: RuntimeWorkspaceTarget; onWorkspaceSelect?: (target: RuntimeWorkspaceTarget) => void; onSuggestionSelect?(suggestion: string): void }) {
+export function ConversationStream({ state, operationsByRunId = {}, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect = () => undefined, onSuggestionSelect }: { state: RuntimeConsoleState; operationsByRunId?: Record<string, RuntimeOperation[]>; desktopControls?: DesktopControlPayload[]; onCompleteDesktopControl?: (controlId: string) => Promise<boolean>; workspaceTarget?: RuntimeWorkspaceTarget; onWorkspaceSelect?: (target: RuntimeWorkspaceTarget) => void; onSuggestionSelect?(suggestion: string): void }) {
   const runs = useMemo(() => (state.runIdsBySession[state.activeSessionId] ?? []).map((runId) => state.runsById[runId]).filter((run): run is RunSummary => Boolean(run)).sort((left, right) => (left.startedAt ?? '').localeCompare(right.startedAt ?? '')), [state]);
   if (runs.length === 0) return <section className="conversation-welcome">
     <span className="welcome-kicker">新对话</span>
@@ -126,5 +130,5 @@ export function ConversationStream({ state, operationsByRunId = {}, workspaceTar
       {welcomeSuggestions.map((suggestion) => <button key={suggestion} type="button" onClick={() => onSuggestionSelect?.(suggestion)}>{suggestion}</button>)}
     </div>
   </section>;
-  return <section className="conversation-stream" aria-label="当前会话消息"><div className="conversation-date">本次对话</div>{runs.map((run) => <RunConversation key={run.runId} run={run} state={state} operations={operationsByRunId[run.runId] ?? []} workspaceTarget={workspaceTarget} onWorkspaceSelect={onWorkspaceSelect} />)}</section>;
+  return <section className="conversation-stream" aria-label="当前会话消息"><div className="conversation-date">本次对话</div>{runs.map((run) => <RunConversation key={run.runId} run={run} state={state} operations={operationsByRunId[run.runId] ?? []} desktopControls={desktopControls.filter((control) => control.sourceRunId === run.runId)} onCompleteDesktopControl={onCompleteDesktopControl} workspaceTarget={workspaceTarget} onWorkspaceSelect={onWorkspaceSelect} />)}</section>;
 }

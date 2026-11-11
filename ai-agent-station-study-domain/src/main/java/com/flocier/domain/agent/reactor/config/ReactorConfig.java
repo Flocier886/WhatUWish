@@ -48,7 +48,7 @@ public class ReactorConfig {
     @Value("${reactor.agent.react.model:}")
     private String reactModelName;
 
-    @Value("${reactor.agent.react.max-step:6}")
+    @Value("${reactor.agent.react.max-step:10}")
     private Integer reactMaxSteps;
 
     @Value("${reactor.agent.react.temperature:0.2}")

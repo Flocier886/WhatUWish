@@ -23,6 +23,7 @@ function isSummaryResponse(event: RuntimeEvent): boolean {
 function statusForEvent(event: RuntimeEvent | undefined, run: RunSummary): Pick<RunPresentation, 'phase' | 'statusLabel'> {
   if (run.status === 'FAILED') return { phase: 'FAILED', statusLabel: '本次运行未能完成' };
   if (run.status === 'COMPLETED') return { phase: 'COMPLETED', statusLabel: '已完成' };
+  if (run.status === 'WAITING_USER_INPUT') return { phase: 'IDLE', statusLabel: '等待用户操作桌面' };
   if (event && isSummaryResponse(event)) return { phase: 'SUMMARIZING', statusLabel: '正在整理最终回答' };
   if (event?.eventType === 'TOOL_RESULT') return { phase: 'USING_TOOL', statusLabel: '正在分析工具返回的信息' };
   return { phase: 'THINKING', statusLabel: '正在分析你的问题' };
@@ -37,7 +38,8 @@ export function deriveRunPresentation(events: RuntimeEvent[], run: RunSummary): 
   const llmResponses = ordered.filter((event) => event.eventType === 'LLM_RESPONSE');
   const summaryResponse = [...llmResponses].reverse().find(isSummaryResponse);
   const visibleResponse = summaryResponse ?? llmResponses.at(-1);
-  const finalText = run.summary || String((visibleResponse?.payload as LlmResponsePayload | undefined)?.text ?? '');
+  const finalText = run.status === 'WAITING_USER_INPUT' ? ''
+    : run.summary || String((visibleResponse?.payload as LlmResponsePayload | undefined)?.text ?? '');
   const latestProcessEvent = ordered.at(-1);
   const status = statusForEvent(summaryResponse ?? latestProcessEvent, run);
 
@@ -47,7 +49,7 @@ export function deriveRunPresentation(events: RuntimeEvent[], run: RunSummary): 
       ? llmResponses.length
       : llmResponses.filter((event) => event.eventId !== visibleResponse?.eventId).length,
     finalText,
-    finalEventId: run.summary ? undefined : visibleResponse?.eventId,
+    finalEventId: run.summary || run.status === 'WAITING_USER_INPUT' ? undefined : visibleResponse?.eventId,
     isStreaming: Boolean(visibleResponse) && !run.summary && !run.error && !run.isHistorical,
     isFinal: Boolean(run.summary) || run.status === 'COMPLETED',
   };

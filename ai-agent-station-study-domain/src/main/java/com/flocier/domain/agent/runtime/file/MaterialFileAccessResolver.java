@@ -111,7 +111,7 @@ public class MaterialFileAccessResolver {
                 prepared.put(key, entry.getValue());
             }
         }
-        if ("code_execution".equals(toolName) || "code_interpreter".equals(toolName)) {
+        if ("code_execution".equals(toolName) || "code_interpreter".equals(toolName) || "bash".equals(toolName)) {
             Set<String> authorized = new LinkedHashSet<>(workspace.authorizedInputPaths(context));
             authorized.addAll(sourcePaths);
             prepared.put("__authorizedInputPaths", List.copyOf(authorized));

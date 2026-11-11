@@ -93,7 +93,7 @@ public class WorkspaceOutputPersistence {
         if (content.length == 0 || content.length > 32 * 1024 * 1024)
             throw new IllegalArgumentException("材料输出文件大小无效");
         String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
-        if (("code_execution".equals(toolName) || "code_interpreter".equals(toolName))
+        if (("code_execution".equals(toolName) || "code_interpreter".equals(toolName) || "bash".equals(toolName))
                 && !hash.equals(output.get("sha256")))
             throw new IllegalArgumentException("代码执行输出在采集后发生变化");
         String key = keys.build(id);
@@ -121,6 +121,7 @@ public class WorkspaceOutputPersistence {
         descriptor.put("artifactRole", "output");
         descriptor.put("visibility", "visible");
         descriptor.put("sourceType", "code_execution".equals(toolName) || "code_interpreter".equals(toolName)
+                || "bash".equals(toolName)
                 ? toolName : "material_tool");
         descriptor.put("sourceName", toolName);
         descriptor.put("fileName", fileName);

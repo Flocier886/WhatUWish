@@ -1,6 +1,12 @@
 # 复制为 application.local.yaml 后填写真实值。
 # application.local.yaml 已被 Git 忽略，绝不能提交密钥。
 
+# Java 后端从同一私密文件可选导入 Kernel 配置；agent Profile 需在 Kernel 云端 Project 创建。
+# reactor:
+#   agent-browser:
+#     enabled: true
+#     api-key: "在这里填写 Kernel API Key"
+
 web-search:
   # 仅使用现有 Tavily 时：api-key: "在这里填写 Tavily API Key"
   # 多源模式会覆盖默认单 Tavily 配置，按以下顺序逐个尝试普通搜索；
@@ -33,3 +39,4 @@ code-execution:
   # backend: e2b
   # e2b-api-key: "在这里填写 E2B API Key"
   # e2b-template: "构建后的 E2B 模板别名，未填写时使用 SDK 默认模板"
+  # e2b-allow-public-traffic: true # noVNC 直连需要；公开 URL 持有者可访问沙箱端口

@@ -99,7 +99,7 @@ public class PythonToolClient {
             payload.put("workspaceRoot", prepared.workspaceRoot());
             HttpRequest httpRequest = HttpRequest.newBuilder()
                     .uri(URI.create(normalizeUrl(baseUrl, "/api/v1/material/execute")))
-                    .timeout(Duration.ofSeconds(Math.max(1, materialTimeoutSeconds)))
+                    .timeout(Duration.ofSeconds(materialCallTimeout(toolName, request)))
                     .header("Content-Type", "application/json")
                     .header("X-Material-Bridge-Token", materialBridgeToken)
                     .POST(HttpRequest.BodyPublishers.ofString(JSON.toJSONString(payload)))
@@ -115,6 +115,14 @@ public class PythonToolClient {
             log.warn("material tool failed, toolName={}", toolName, failure);
             return materialFailure("material_transport_error", "材料服务不可用或处理超时");
         }
+    }
+
+    private int materialCallTimeout(String toolName, ToolInvokeRequest request) {
+        if (!"bash".equals(toolName) || request == null || request.getArguments() == null)
+            return Math.max(1, materialTimeoutSeconds);
+        Object requested = request.getArguments().get("timeout_sec");
+        int commandSeconds = requested instanceof Number number ? number.intValue() : 120;
+        return Math.max(Math.max(1, materialTimeoutSeconds), Math.min(600, Math.max(1, commandSeconds)) + 60);
     }
 
     private PythonToolResponseEntity materialFailure(String code, String message) {
