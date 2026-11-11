@@ -120,7 +120,7 @@ def get_e2b_sandbox_db_path() -> str:
 
 
 def build_e2b_create_kwargs(exec_timeout_seconds: float) -> dict[str, Any]:
-    """Create 参数沿用当前 template / timeout / proxy，不改沙箱规格。"""
+    """Create 参数沿用当前 template / timeout / proxy，并显式处理桌面公网访问。"""
     kwargs: dict[str, Any] = {
         "timeout": get_e2b_sandbox_timeout_seconds(exec_timeout_seconds),
         "lifecycle": {"on_timeout": "pause"},
@@ -128,6 +128,13 @@ def build_e2b_create_kwargs(exec_timeout_seconds: float) -> dict[str, Any]:
     template = get_e2b_template()
     if template:
         kwargs["template"] = template
+    public_traffic = (os.getenv("E2B_ALLOW_PUBLIC_TRAFFIC") or _code_execution_config("e2b-allow-public-traffic") or "").strip().lower()
+    if public_traffic in {"true", "1", "yes"}:
+        kwargs["network"] = {"allow_public_traffic": True}
+    elif public_traffic in {"false", "0", "no"}:
+        kwargs["network"] = {"allow_public_traffic": False}
+    elif public_traffic:
+        raise ValueError("E2B_ALLOW_PUBLIC_TRAFFIC must be true or false")
     proxy = get_e2b_proxy()
     if proxy:
         kwargs["proxy"] = proxy

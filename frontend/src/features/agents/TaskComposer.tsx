@@ -5,6 +5,7 @@ import { conversationFileApi, type ConversationFile } from '@/gateways/Conversat
 import { fileSessionToken } from '@/gateways/conversationFileSession';
 import { useAttachmentUploads } from './useAttachmentUploads';
 import { ConversationFilePreviewDialog } from './ConversationFilePreviewDialog';
+import { AgentBrowserControl, BrowserRelayControl } from './BrowserControls';
 
 function agentStrategyLabel(agent?: AgentSummary) {
   if (!agent) return '请选择一个 Agent';
@@ -13,7 +14,7 @@ function agentStrategyLabel(agent?: AgentSummary) {
 
 export function TaskComposer({ agents, selectedAgentId, sessionId = '', onSelect, onCreateSession, submitting, onSubmit, suggestedTask, onSuggestedTaskUsed }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; onSelect(agentId: string): void; onCreateSession?(): Promise<void>; submitting: boolean; onSubmit(task: string, maxStep: number, fileIds?: string[]): Promise<boolean | void>; suggestedTask?: string; onSuggestedTaskUsed?(): void }) {
   const [task, setTask] = useState('');
-  const [maxStep, setMaxStep] = useState(8);
+  const [maxStep, setMaxStep] = useState(10);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const [agentMenuOpen, setAgentMenuOpen] = useState(false);
@@ -136,6 +137,8 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', onSelect
         <button className="composer-tool-chip" type="button" aria-expanded={filesOpen} onClick={() => setFilesOpen((open) => !open)}><Paperclip size={15} /> 附件{selectedFileIds.length > 0 ? ` ${selectedFileIds.length}` : ''}</button>
         <button className="composer-tool-chip" type="button" onClick={() => setNotice('当前会使用所选 Agent 的执行策略；深度思考作为视觉入口先保留。')}><Sparkles size={15} /> 深度思考</button>
         <button className="composer-tool-chip" type="button" onClick={() => setNotice('工具调用会由 Agent 在运行过程中自动选择，并在对话流里展示摘要。')}><Wrench size={15} /> 工具</button>
+        <BrowserRelayControl />
+        <AgentBrowserControl />
 
         <div className="agent-picker" ref={agentPickerRef}>
           <button className="agent-picker-trigger" type="button" aria-haspopup="listbox" aria-expanded={agentMenuOpen} onClick={() => setAgentMenuOpen((open) => !open)} disabled={selectableAgents.length === 0}>

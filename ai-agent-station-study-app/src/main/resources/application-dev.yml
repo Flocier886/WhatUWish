@@ -1,6 +1,12 @@
 server:
   port: 8091
 
+conversation:
+  code-execution:
+    enabled: true
+  desktop-control:
+    enabled: true
+
 artifact:
   content:
     write-storage-type: s3_object_storage
@@ -74,6 +80,13 @@ spring:
       sync_rag_es: ai.agent.sync.rag.es
 
 reactor:
+  opencli:
+    enabled: true
+    command: node
+    prefix-args:
+      - ${AI_AGENT_OPENCLI_ENTRY:D:/JavaStudy/ai-agent-station-study/.local-opencli/adapter-host/dist/src/main.js}
+  browser-relay:
+    enabled: true
   embedding:
     # 默认与聊天模型共用同一套 OpenAI 兼容来源；若 embedding 需要走独立服务，直接改这里即可。
     base-url: https://api.gpt.ge/
@@ -470,7 +483,7 @@ reactor:
   agent:
     react:
       model: default-chat
-      max-step: 6
+      max-step: 10
       temperature: 0.2
       system-prompt-map: >-
         {

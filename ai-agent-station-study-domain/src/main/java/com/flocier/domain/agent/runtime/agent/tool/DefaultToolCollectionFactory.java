@@ -20,9 +20,18 @@ import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolClient;
 import com.flocier.domain.agent.runtime.agent.tool.impl.MaterialTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.CodeExecutionTool;
+import com.flocier.domain.agent.runtime.agent.tool.impl.BashTool;
+import com.flocier.domain.agent.runtime.agent.tool.impl.RequestDesktopControlTool;
+import com.flocier.domain.agent.runtime.desktopcontrol.DesktopSessionPort;
 import com.flocier.domain.agent.runtime.agent.tool.impl.HostCliTool;
+import com.flocier.domain.agent.runtime.agent.tool.impl.OpenCliBrowserTool;
 import com.flocier.domain.agent.adapter.port.cli.CliExecutionPort;
+import com.flocier.domain.agent.adapter.port.BrowserRelaySocketPort;
+import com.flocier.domain.agent.adapter.port.AgentBrowserSessionPort;
+import com.flocier.domain.agent.browser.LocalBrowserOwner;
 import com.flocier.types.agent.config.HostCliProperties;
+import com.flocier.types.agent.config.OpenCliProperties;
+import com.flocier.types.agent.config.BrowserRelayProperties;
 import com.flocier.domain.agent.runtime.agent.tool.rich.codeinterpreter.CodeInterpreterTool;
 import com.flocier.domain.agent.runtime.agent.tool.rich.codeinterpreter.CodeInterpreterStreamClient;
 import com.flocier.domain.agent.runtime.artifact.WorkspaceArtifactDeliveryService;
@@ -60,6 +69,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.util.StringUtils;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 
@@ -122,11 +133,25 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
     @Resource
     private RunWorkspaceService runWorkspaceService;
     @Resource
+    private DesktopSessionPort desktopSessionPort;
+    @Resource
     private WorkspaceArtifactRegistrationService workspaceArtifactRegistrationService;
     @Resource
     private CliExecutionPort cliExecutionPort;
     @Resource
     private HostCliProperties hostCliProperties;
+    @Resource
+    private OpenCliProperties openCliProperties;
+    @Resource
+    private BrowserRelayProperties browserRelayProperties;
+    @Resource
+    private LocalBrowserOwner localBrowserOwner;
+    @Autowired
+    private ObjectProvider<BrowserRelaySocketPort> browserRelaySocketPorts;
+    @Autowired
+    private ObjectProvider<AgentBrowserSessionPort> agentBrowserSessionPorts;
+    @Value("${server.port:8100}")
+    private int serverPort;
     @Resource
     private MaterialFileAccessResolver materialFileAccessResolver;
     @Resource
@@ -143,6 +168,8 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
     private String materialPythonService;
     @Value("${conversation.code-execution.enabled:false}")
     private boolean codeExecutionEnabled;
+    @Value("${conversation.desktop-control.enabled:false}")
+    private boolean desktopControlEnabled;
     @Value("${conversation.code-interpreter.enabled:false}")
     private boolean codeInterpreterEnabled;
     @Value("${memory.working.enabled:true}")
@@ -191,6 +218,12 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
             if (codeExecutionEnabled && !hasTool(tools, "code_execution"))
                 tools.add(new CodeExecutionTool(materialPythonService, pythonToolClient, materialFileAccessResolver,
                         materialArtifactWriter, materialArtifactRemover, materialArtifactStorageType, materialArtifactPrefix));
+            if (desktopControlEnabled && codeExecutionEnabled && !hasTool(tools, RequestDesktopControlTool.NAME))
+                tools.add(new RequestDesktopControlTool(desktopSessionPort));
+            if (codeExecutionEnabled && !hasTool(tools, BashTool.NAME))
+                tools.add(new BashTool(materialPythonService, pythonToolClient, materialFileAccessResolver,
+                        materialArtifactWriter, materialArtifactRemover, materialArtifactStorageType, materialArtifactPrefix,
+                        skillRegistry, reactorConfig.getSkillRuntimeOptions()));
             if (codeInterpreterEnabled && !hasTool(tools, "code_interpreter"))
                 tools.add(new CodeInterpreterTool(materialPythonService, codeInterpreterStreamClient,
                         materialFileAccessResolver,
@@ -198,6 +231,7 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
                                 materialArtifactStorageType, materialArtifactPrefix),
                         workspaceArtifactDeliveryService, ledgerFactService, richProgressRecordingService));
             appendHostCliTool(tools, context);
+            appendBrowserTools(tools);
         }
         if (workingMemoryEnabled && !hasTool(tools, SessionSearchTool.NAME)) {
             tools.add(new SessionSearchTool(sessionSearchService));
@@ -227,6 +261,27 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
         if (!available.isEmpty()) {
             tools.add(new HostCliTool(available, cliExecutionPort, hostCliProperties, reactorConfig,
                     runWorkspaceService, workspaceArtifactRegistrationService));
+        }
+    }
+
+    /**
+     * 按当前运行环境装配浏览器工具：本机需扩展在线，远端需 Kernel 已配置。
+     * 两者均要求 OpenCLI 可解析，避免把不可执行的能力暴露给 Agent。
+     */
+    private void appendBrowserTools(List<BaseTool> tools) {
+        if (openCliProperties == null || !openCliProperties.isEnabled() || cliExecutionPort == null
+                || !cliExecutionPort.isResolvable(openCliProperties.getCommand())) return;
+        BrowserRelaySocketPort relay = browserRelaySocketPorts.getIfAvailable();
+        AgentBrowserSessionPort sessions = agentBrowserSessionPorts.getIfAvailable();
+        String relayUrl = "http://127.0.0.1:" + serverPort + "/internal/browser/rpc";
+        if (browserRelayProperties != null && browserRelayProperties.isEnabled() && relay != null
+                && relay.isOnline(localBrowserOwner.requireOwnerId()) && !hasTool(tools, "browser")) {
+            tools.add(new OpenCliBrowserTool(false, cliExecutionPort, openCliProperties, browserRelayProperties,
+                    relay, sessions, localBrowserOwner, runWorkspaceService, workspaceArtifactRegistrationService, relayUrl));
+        }
+        if (sessions != null && sessions.isConfigured() && !hasTool(tools, "agent_browser")) {
+            tools.add(new OpenCliBrowserTool(true, cliExecutionPort, openCliProperties, browserRelayProperties,
+                    relay, sessions, localBrowserOwner, runWorkspaceService, workspaceArtifactRegistrationService, relayUrl));
         }
     }
 

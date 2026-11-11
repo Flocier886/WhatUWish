@@ -16,10 +16,15 @@
 | 4A 公域搜索增强 | 现有 `web_search`、`web_fetch`、`deep_search_tool` 在多 Provider、过滤、失败切换和来源提炼上形成可验证提升；当前 DeepSearch 能力不重复开发。 | 本项目搜索 Provider 当前实际只实现 Tavily；对照 master Java `WebSearchTool` 的 Grok/GPT/Exa/Tavily/Brave 方案、`WebFetchTool` 和 Python 搜索内核，优先搬可用代码、参数、错误语义与测试，适配既有搜索来源事实、observation 和 Rich Runtime 合同。外部 Provider 须按真实配置验证。 |
 | 4B 宿主平台 CLI | 对齐 master 当前实际装配的 `host_cli`：Agent 在会话工作区调用已安装的 `twitter`、`rdt`，按各 CLI 已有只读命令搜索、读取帖子/评论或时间线，并获得原始输出和执行状态。以代表性真实命令验证，不增设每个命令必须组合成固定工作流的要求。 | 直接参考 master `HostCliTool`、CLI 执行 Port、`HostProcessCliAdapter`、白名单、超时、代理和现有只读限制；适配本站 `BaseTool`、会话工作区、observation/Ledger 与文件登记合同。保留 CLI 原始 stdout/stderr、退出码、超时等信息，不预先建统一社交来源模型。只在对应可执行程序实际存在时向 Agent 装配工具。 |
 | 4C OpenCLI 浏览器与其余平台来源 | 对齐 master 的用户本机浏览器 Relay、AgentBrowser 与 OpenCLI 站点能力；Hacker News、GitHub、RSS、Stack Exchange、V2EX、YouTube、B 站、小红书、雪球、Telegram、微博、LinkedIn 等逐项核对实际命令或已有其他入口，按可用的站点能力和访问条件验收。README 提及但缺执行实现的站点保留缺口，不自行发明另一套平台工具。 | 参考 master `BrowserTool`/`AgentBrowserTool`、Relay、OpenCLI 运行时与前端连接体验。master 的 `BrowserTool` 要求 OpenCLI 可执行程序、稳定 `userId` 和在线 Relay；`AgentBrowserTool` 要求 OpenCLI 及配置好的云端浏览器服务。本地 master 副本缺少被忽略的内核和扩展，须补齐匹配版本后核对命令；浏览器工具本身的功能范围以 master 真实实现为准，站点检索先用只读场景验收，不额外收紧其通用能力。 |
-| 4D E2B 可视桌面与用户接管 | Agent 遇到登录、按钮、验证码等需人工操作的界面时，可请求用户接管 E2B 沙箱桌面；用户在工作区查看并操作，确认完成后 Agent 恢复执行。桌面打开/关闭、超时、归属、恢复事实及 Live/Replay 有真实闭环。 | 以 master 桌面 E2B 模板、`desktop_session/open|close`、`RequestDesktopControlTool`、Java 暂停/恢复控制和前端桌面预览为依据搬运，并接本项目的会话身份及运行事实。它与 4C 的用户本机浏览器 Relay 是两条不同链路；3A 默认模板及 `require_desktop=False` 仅证明代码执行，不能当作本行验收。 |
+| 4D E2B 可视桌面与用户接管 | Agent 遇到登录、按钮、验证码等需人工操作的界面时，可请求用户接管 E2B 沙箱桌面；用户在工作区查看并操作，确认完成后 Agent 恢复执行。Agent 还能通过同沙箱 `bash` 检查桌面/文件状态并继续操作。桌面打开/关闭、超时、归属、恢复事实及 Live/Replay 有真实闭环。 | 以 master 桌面 E2B 模板、`desktop_session/open|close`、`RequestDesktopControlTool`、`BashTool`、Java 暂停/恢复控制和前端桌面预览为依据搬运，并接本项目的会话身份及运行事实。它与 4C 的用户本机浏览器 Relay 是两条不同链路；3A 默认模板及 `require_desktop=False` 仅证明代码执行，不能当作本行验收。 |
+| 4E 工作台体验对照改造 | 4D 后单独审计并分批改造主工作台的任务输入、会话导航、运行过程、工具详情、搜索来源、文件阅读与移动端交互；以真实用户路径比较 master，形成可操作的差异清单并逐项验收。 | 前端结构可按本站 React 运行事实合同调整，但产品交互、状态反馈、信息层次和操作效率以 master 为主要目标。后续 5/6 阶段新增能力的界面继续随功能同步完成，不把这些能力的前端留到最后。 |
 | 5 丰富产物与画布交付 | 基于已有 Report、图片、Artifact 文件服务和 Reader，按真实任务交付可阅读、可下载、可回放的更多格式和交互内容。前面各阶段的基本图表、数据文件和结论已必须正常交付，不等到此阶段才补文件链。 | 逐项核对 master `document_generate`、`slides_generate`、`excel_generator`、`chart_generator`、模板/主题工具、`canvas`、GenUI 与 PDF/DOCX/PPTX/Excel/HTML 链路；有明确用户价值的能力不得只因旧路线未列名而跳过。保持后端预览策略、版本化 Renderer、Live/终态/Replay 一致。 |
 | 6 Agent 协作、交互控制与工具发现 | 对齐 master 的同步/后台子 Agent、任务查询/停止/指导、Task/Plan Mode、AskUserQuestion 及工具按需发现；逐条核对本站已有机制后分小阶段实现与验收。 | 以 master 工具工厂、运行时、前端交互、Ledger/Replay 和真实任务闭环为依据，明确哪些能力可搬、哪些需按本站身份、会话与运行时事实适配；不要把“已有 MCP/会话功能”误算为这些控制能力全部完成。 |
 | 7 独立评估私有检索与问数 | 在用户材料、自由分析、多源搜索、交付及协作主线可用后，另行确定多模态 MRAG、Table RAG、NL2SQL 的需求、数据授权和部署成本；明确用户批准的暂缓范围。 | 核对本项目已有 RAG 与 master 的索引、向量/关键词召回、schema/列值检索及业务数据库执行差异；不把整套基础设施作为前述阶段的共同前置。其他外部服务也须先按功能价值和源码证据归档，不能默默忽略。 |
+
+### 产品级真实评测（2026-11-11 待启动）
+
+用户将在后续单独安排一次跨阶段产品测试；具体启动时间和评测范围以届时指令为准，不因某阶段的工具单测或一次 Agent 冒烟而视作已完成。评测前从公开可用的任务集选取适用样本，结合本站与 master 的已实现能力补充自造任务；覆盖真实材料分析、多源搜索、浏览器/桌面接管、Bash 与 skill、产物交付和多步失败恢复。逐题保存任务输入、工具调用顺序、模型实际观察、最终答案、Artifact 原字节及 Live/Replay；记录完成率、正确性、来源可信度、重复调用、无效步骤、耗时和失败原因，并与同版本 master 的代表性演示及可运行场景对照。外部账号、网络和额度导致的不可测项单独列出，不能计入成功或悄然删除。第 5 阶段的丰富产物能力若届时尚未完成，应明确分层评测当前能力，完成后再增加对应题目。当前 4D 的简单 Agent Bash 真实 Run 仅是这项评测的前置冒烟，不代替正式评测。
 
 ### 第 4 阶段完整性门槛（2026-11-05 补记）
 

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type PropsWithChildren } from 'react';
 import { createInitialState, runtimeReducer, type RuntimeAction } from '@/domain/runtime/event-reducer';
-import type { RunReplay, RuntimeConsoleState, SessionSummary, StartRunCommand } from '@/domain/runtime/types';
+import type { DesktopControlPayload, RunReplay, RuntimeConsoleState, SessionSummary, StartRunCommand } from '@/domain/runtime/types';
 import type { RuntimeDataSource } from '@/gateways/RuntimeDataSource';
 import { RuntimeEventApiDataSource } from '@/gateways/RuntimeEventApiDataSource';
 
@@ -14,6 +14,8 @@ interface RuntimeContextValue {
   sessions: SessionSummary[];
   selectSession(sessionId: string): Promise<void>;
   createSession(): Promise<void>;
+  desktopControls: DesktopControlPayload[];
+  completeDesktopControl(controlId: string): Promise<boolean>;
 }
 
 const RuntimeContext = createContext<RuntimeContextValue | undefined>(undefined);
@@ -34,6 +36,7 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
   const selectedSessionId = useRef(state.activeSessionId);
   const mounted = useRef(true);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [desktopControls, setDesktopControls] = useState<DesktopControlPayload[]>([]);
 
   useEffect(() => {
     try { window.sessionStorage.setItem(activeSessionKey, state.activeSessionId); }
@@ -82,6 +85,14 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
       if (selectedSessionId.current !== sessionId) return;
       dispatchIfMounted({ type: 'RUNS_LOADED', runs: snapshot.replays.map((replay) => replay.run) });
       snapshot.replays.forEach((replay) => dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events }));
+      if (dataSource.listDesktopControls) {
+        try {
+          const controls = await dataSource.listDesktopControls(sessionId);
+          if (selectedSessionId.current === sessionId) setDesktopControls(controls);
+        } catch {
+          if (selectedSessionId.current === sessionId) setDesktopControls([]);
+        }
+      }
     } catch {
       if (selectedSessionId.current === sessionId) {
         dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `conversation-${Date.now()}`, message: '无法加载此会话的历史记录，请稍后重试。' } });
@@ -95,7 +106,7 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     try {
       const replay = await dataSource.getRunReplay(runId);
       dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events });
-      const terminal = replay.events.some((event) => event.eventType === 'RUN_COMPLETED' || event.eventType === 'RUN_FAILED');
+      const terminal = replay.events.some((event) => event.eventType === 'RUN_COMPLETED' || event.eventType === 'RUN_FAILED' || event.eventType === 'RUN_WAITING_USER_INPUT');
       dispatchIfMounted({
         type: 'STREAM_STATE_CHANGED',
         state: terminal ? 'IDLE' : 'ERROR',
@@ -113,7 +124,11 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     terminalRunIds.current.delete(runId);
     dispatchIfMounted({ type: 'STREAM_STATE_CHANGED', state: 'CONNECTING' });
     void dataSource.subscribeRunEvents(runId, (event) => {
-      if (event.eventType === 'RUN_COMPLETED' || event.eventType === 'RUN_FAILED') terminalRunIds.current.add(runId);
+      if (event.eventType === 'RUN_COMPLETED' || event.eventType === 'RUN_FAILED' || event.eventType === 'RUN_WAITING_USER_INPUT') terminalRunIds.current.add(runId);
+      if (event.eventType === 'DESKTOP_CONTROL') {
+        const control = event.payload as DesktopControlPayload;
+        setDesktopControls((current) => [...current.filter((item) => item.controlId !== control.controlId), control]);
+      }
       dispatchIfMounted({ type: 'EVENT_RECEIVED', event });
     }, controller.signal).catch(() => {
       if (!controller.signal.aborted && !terminalRunIds.current.has(runId)) void recoverDisconnectedRun(runId);
@@ -134,8 +149,28 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     }
   }, [dataSource, dispatchIfMounted, subscribe, refreshSessions]);
 
+  const completeDesktopControl = useCallback(async (controlId: string) => {
+    if (!dataSource.completeDesktopControl || !dataSource.resumeDesktopControl) return false;
+    try {
+      const control = await dataSource.completeDesktopControl(state.activeSessionId, controlId);
+      setDesktopControls((current) => [...current.filter((item) => item.controlId !== controlId), control]);
+      if (!control.resumeRequestId) throw new Error('服务端未返回续跑标识');
+      const source = state.runsById[control.sourceRunId];
+      if (!source) throw new Error('无法定位源 Run');
+      const run = await dataSource.resumeDesktopControl(state.activeSessionId, control.resumeRequestId, source.agentId);
+      dispatchIfMounted({ type: 'RUN_CREATED', run });
+      subscribe(run.runId);
+      return true;
+    } catch (cause) {
+      dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `desktop-${Date.now()}`,
+        message: cause instanceof Error ? cause.message : '桌面续跑失败' } });
+      return false;
+    }
+  }, [dataSource, dispatchIfMounted, state.activeSessionId, state.runsById, subscribe]);
+
   const selectSession = useCallback(async (sessionId: string) => {
     selectedSessionId.current = sessionId;
+    setDesktopControls([]);
     dispatchIfMounted({ type: 'SESSION_SELECTED', sessionId });
     await hydrateSession(sessionId);
   }, [dispatchIfMounted, hydrateSession]);
@@ -181,7 +216,9 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     sessions,
     selectSession,
     createSession,
-  }), [state, startRun, dispatchIfMounted, refreshAgents, refreshRuns, loadReplay, sessions, selectSession, createSession]);
+    desktopControls,
+    completeDesktopControl,
+  }), [state, startRun, dispatchIfMounted, refreshAgents, refreshRuns, loadReplay, sessions, selectSession, createSession, desktopControls, completeDesktopControl]);
 
   return <RuntimeContext.Provider value={value}>{children}</RuntimeContext.Provider>;
 }

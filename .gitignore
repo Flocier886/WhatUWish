@@ -62,3 +62,6 @@ runtime/skills/**/output/
 /frontend/coverage/
 /frontend/playwright-report/
 /frontend/test-results/
+
+# Local upstream OpenCLI runtime and browser extension sources
+/.local-opencli/

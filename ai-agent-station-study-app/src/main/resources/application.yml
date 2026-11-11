@@ -1,6 +1,7 @@
 spring:
   config:
     name: ai-agent-station-study-app
+    import: optional:file:./ai-agent-station-study-tools-python/config/application.local.yaml
   profiles:
     active: dev
   servlet:
@@ -11,6 +12,8 @@ spring:
 conversation:
   code-execution:
     enabled: ${AI_AGENT_CODE_EXECUTION_TOOL_ENABLED:false}
+  desktop-control:
+    enabled: ${AI_AGENT_DESKTOP_CONTROL_ENABLED:false}
   code-interpreter:
     enabled: ${AI_AGENT_CODE_INTERPRETER_TOOL_ENABLED:false}
 
@@ -41,6 +44,31 @@ reactor:
     default-timeout-ms: ${AI_AGENT_HOST_CLI_DEFAULT_TIMEOUT_MS:120000}
     max-timeout-ms: ${AI_AGENT_HOST_CLI_MAX_TIMEOUT_MS:300000}
     max-output-chars: ${AI_AGENT_HOST_CLI_MAX_OUTPUT_CHARS:200000}
+  opencli:
+    enabled: ${AI_AGENT_OPENCLI_ENABLED:false}
+    command: ${AI_AGENT_OPENCLI_COMMAND:opencli}
+    prefix-args: []
+    extra-args: [-f, json]
+    default-timeout-ms: 180000
+    max-timeout-ms: 540000
+    max-output-chars: 200000
+    cache-dir: ${AI_AGENT_OPENCLI_CACHE_DIR:}
+    relay-url: ${AI_AGENT_OPENCLI_RELAY_URL:}
+  browser-relay:
+    enabled: ${AI_AGENT_BROWSER_RELAY_ENABLED:false}
+    path: /api/v1/browser/relay
+    pairing-ttl-seconds: 300
+    rpc-timeout-seconds: 60
+    internal-rpc-secret: ${ADAPTER_HOST_SECRET:}
+    local-owner-id: ${AI_AGENT_LOCAL_BROWSER_OWNER:local-developer}
+  agent-browser:
+    enabled: ${AI_AGENT_BROWSER_ENABLED:false}
+    api-key: ${KERNEL_API_KEY:}
+    base-url: https://api.onkernel.com
+    timeout-seconds: 259200
+    browser-name-prefix: rb
+    profile-name: agent
+    profile-save-changes: false
 
 # 沿用 master 的默认复盘预算；部署独立审计表后才可建立执行记录。
 memory:

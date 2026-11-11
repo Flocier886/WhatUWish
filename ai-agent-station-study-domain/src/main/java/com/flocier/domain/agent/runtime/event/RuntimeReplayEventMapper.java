@@ -79,6 +79,9 @@ public class RuntimeReplayEventMapper {
             events.add(failedFallback(run, nextSequence(sequence), incomplete));
         } else if (!terminal && isCompleted(run)) {
             events.add(completedFallback(run, artifactIds, nextSequence(sequence), incomplete));
+        } else if (!terminal && isWaiting(run)) {
+            events.add(fallbackEvent(run, "waiting:desktop-control", nextSequence(sequence),
+                    RuntimeEventType.RUN_WAITING_USER_INPUT, new RunWaitingUserInputPayload()));
         } else if (!terminal) {
             incomplete[0] = true;
         }
@@ -166,7 +169,7 @@ public class RuntimeReplayEventMapper {
             return "FAILED";
         }
         if ("SUCCESS".equalsIgnoreCase(status) || "SUCCEEDED".equalsIgnoreCase(status)
-                || "RECORDED".equalsIgnoreCase(status)) {
+                || "RECORDED".equalsIgnoreCase(status) || "WAITING_USER_INPUT".equalsIgnoreCase(status)) {
             return "SUCCEEDED";
         }
         if ("PARTIAL_SUCCESS".equalsIgnoreCase(status) || "PARTIAL-SUCCESS".equalsIgnoreCase(status)) {
@@ -230,7 +233,10 @@ public class RuntimeReplayEventMapper {
     private boolean isCompleted(RunLedgerEntity run) {
         return run != null && ("COMPLETED".equalsIgnoreCase(run.getStatus()) || "SUCCESS".equalsIgnoreCase(run.getStatus()));
     }
-    private boolean isTerminal(RunLedgerEntity run) { return isCompleted(run) || isFailed(run); }
+    private boolean isWaiting(RunLedgerEntity run) {
+        return run != null && "WAITING_USER_INPUT".equalsIgnoreCase(run.getStatus());
+    }
+    private boolean isTerminal(RunLedgerEntity run) { return isCompleted(run) || isFailed(run) || isWaiting(run); }
     private boolean isMissingIdentity(RunLedgerEntity run) {
         return run == null || !StringUtils.hasText(run.getSessionId()) || !StringUtils.hasText(run.getRunId())
                 || !StringUtils.hasText(run.getRequestId()) || !StringUtils.hasText(run.getAgentId());

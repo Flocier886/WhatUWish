@@ -14,6 +14,8 @@ import pytest
 import uvicorn
 
 from app.code_execution.direct_code_execution import ExecutionCancellation, execute_code
+from app.code_execution.bash_sandbox import execute_bash
+from app.code_execution.desktop_session import DesktopSessionRequest, open_desktop_session, close_desktop_session
 from app.code_execution.e2b_session_sync import session_remote_root
 from app.code_execution.user_sandbox_manager import get_user_sandbox_manager
 from app.main import app
@@ -70,6 +72,98 @@ def test_real_e2b_reads_input_and_returns_output(workspace: Path):
     assert "5" in result.structured["stdout"]
     assert (workspace / "outputs" / "result.csv").read_text(encoding="utf-8") == "value\n2\n3\n"
     assert [item["relativePath"] for item in result.material_outputs] == ["outputs/result.csv"]
+
+
+def test_real_e2b_code_bash_and_desktop_share_session(workspace: Path):
+    session_id = workspace.name.removeprefix("session-")
+    first = run(workspace, "from pathlib import Path\n"
+                "Path('outputs/from-code.txt').write_text('code-ready')", timeout=20)
+    assert first.success, first.llm_observation
+    owner = f"code:{session_id}"
+    sandbox_id = get_user_sandbox_manager()._load(owner)["sandbox_id"]
+    request = DesktopSessionRequest(requestId=str(uuid.uuid4()), sessionId=session_id,
+                                    ownerKey=owner, ttlSeconds=60)
+    opened = open_desktop_session(request)
+    try:
+        assert "/vnc.html" in opened["url"]
+        assert get_user_sandbox_manager()._load(owner)["sandbox_id"] == sandbox_id
+    finally:
+        close_desktop_session(request)
+
+    command = "cat outputs/from-code.txt && xdotool getdisplaygeometry && opencli --version && printf 'bash-ready' > outputs/from-bash.txt"
+    second = execute_bash(MaterialExecuteRequest(
+        toolName="bash", arguments={"command": command, "timeout_sec": 20,
+                                    "__authorizedInputPaths": []},
+        context={"sessionId": session_id, "runId": str(uuid.uuid4()),
+                 "toolCallId": str(uuid.uuid4())},
+        workspaceRoot=str(workspace),
+    ))
+    assert second.success, second.llm_observation
+    assert second.structured["exitCode"] == 0
+    assert "code-ready" in second.structured["stdout"]
+    assert (workspace / "outputs" / "from-bash.txt").read_text() == "bash-ready"
+    assert [item["relativePath"] for item in second.material_outputs] == ["outputs/from-bash.txt"]
+    assert get_user_sandbox_manager()._load(owner)["sandbox_id"] == sandbox_id
+
+    # Mirror master smoke: bind OpenCLI to the visible desktop Chromium and read a real page.
+    browser_command = """set -e
+opencli doctor >/dev/null
+profile_list="$(opencli profile list)"
+connected_profile="$(printf '%s\\n' "$profile_list" | awk '
+  /^Connected Browser Bridge profiles/ { connected = 1; next }
+  /^Disconnected saved profiles/ { exit }
+  connected && NF { print $1; exit }
+')"
+test -n "$connected_profile"
+opencli profile use "$connected_profile"
+browser_pid="$(pgrep -u user -f '^/usr/bin/chromium --no-sandbox --no-first-run --disable-dev-shm-usage .*--user-data-dir=/home/user/.opencli/chromium-visible' | head -n1)"
+window_id="$(xdotool search --onlyvisible --pid "$browser_pid" | head -n1)"
+xdotool windowactivate --sync "$window_id"
+opencli browser e2b-bash bind
+opencli browser e2b-bash open https://example.com
+opencli browser e2b-bash get title
+"""
+    browser = execute_bash(MaterialExecuteRequest(
+        toolName="bash", arguments={"command": browser_command, "timeout_sec": 90,
+                                    "__authorizedInputPaths": []},
+        context={"sessionId": session_id, "runId": str(uuid.uuid4()),
+                 "toolCallId": str(uuid.uuid4())},
+        workspaceRoot=str(workspace),
+    ))
+    assert browser.success, browser.llm_observation
+    assert browser.structured["exitCode"] == 0, browser.llm_observation
+    assert "Example Domain" in browser.structured["stdout"]
+    assert get_user_sandbox_manager()._load(owner)["sandbox_id"] == sandbox_id
+
+
+def test_real_e2b_bash_materializes_and_syncs_registered_skill(workspace: Path, tmp_path: Path):
+    skill = tmp_path / "skill-library" / "demo"
+    (skill / "scripts").mkdir(parents=True)
+    (skill / "SKILL.md").write_text("# demo", encoding="utf-8")
+    (skill / "data.txt").write_text("before", encoding="utf-8")
+    (skill / "scripts" / "run.py").write_text(
+        "from pathlib import Path\n"
+        "Path('skills/demo/data.txt').write_text('remote-edit')\n"
+        "Path('outputs/skill-result.txt').write_text('from-skill')\n"
+        "print('skill-executed')\n", encoding="utf-8")
+    session_id = workspace.name.removeprefix("session-")
+    result = execute_bash(MaterialExecuteRequest(
+        toolName="bash",
+        arguments={"command": "python skills/demo/scripts/run.py", "timeout_sec": 60,
+                   "__authorizedInputPaths": [], "__skillPaths": {"demo": str(skill)},
+                   "__skillLibraryRoot": str(skill.parent)},
+        context={"sessionId": session_id, "runId": str(uuid.uuid4()),
+                 "toolCallId": str(uuid.uuid4())},
+        workspaceRoot=str(workspace),
+    ))
+    assert result.success, result.llm_observation
+    assert result.structured["exitCode"] == 0, result.llm_observation
+    assert "skill-executed" in result.structured["stdout"]
+    assert result.structured["skillsMaterialized"] == ["demo"]
+    assert result.structured["skillsSyncedBack"] == ["demo"]
+    assert (skill / "data.txt").read_text(encoding="utf-8") == "remote-edit"
+    assert (workspace / "outputs" / "skill-result.txt").read_text(encoding="utf-8") == "from-skill"
+    assert [item["relativePath"] for item in result.material_outputs] == ["outputs/skill-result.txt"]
 
 
 def test_real_e2b_input_is_a_mutable_remote_copy(workspace: Path):

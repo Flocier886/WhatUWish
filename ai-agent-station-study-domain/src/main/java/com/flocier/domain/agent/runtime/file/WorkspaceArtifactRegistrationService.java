@@ -87,6 +87,15 @@ public class WorkspaceArtifactRegistrationService {
         return register(context, path, toolCallId, "host_cli", "host_cli");
     }
 
+    /** 浏览器截图沿用工作区产物登记链，并校验调用确实来自 browser/agent_browser。 */
+    public Map<String, Object> registerBrowserScreenshot(AgentContext context, Path path,
+                                                          String toolCallId, String toolName) throws Exception {
+        if (!"browser".equals(toolName) && !"agent_browser".equals(toolName))
+            throw new IllegalArgumentException("不支持的浏览器产物来源");
+        workspace.writable(context, workspace.relative(context, path));
+        return register(context, path, toolCallId, toolName, toolName);
+    }
+
     private Map<String, Object> register(AgentContext context, Path path, String toolCallId,
                                          String invocationToolName, String sourceName) throws Exception {
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new IllegalArgumentException("待登记文件不存在");

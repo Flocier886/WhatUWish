@@ -5,6 +5,8 @@ import com.flocier.application.agent.runtimeevent.history.dto.RuntimeRunReplayDT
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionHistoryDTO;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionSummaryDTO;
 import com.flocier.domain.agent.runtime.event.RuntimeEvent;
+import com.flocier.domain.agent.runtime.event.DesktopControlPayload;
+import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRepository;
 import com.flocier.domain.agent.runtime.event.InputFilePayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEventType;
 import com.flocier.domain.ledger.adapter.repository.IArtifactLedgerRepository;
@@ -25,6 +27,7 @@ import com.flocier.domain.ledger.service.ExecutionReplayService;
 import com.flocier.domain.ledger.service.LedgerQueryService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.util.StringUtils;
 
 import java.util.List;
@@ -50,6 +53,8 @@ public class RuntimeHistoryQueryService {
     private final RuntimeReplayAssembler runtimeReplayAssembler;
     private final IArtifactLedgerRepository artifactLedgerRepository;
     private final ConversationFileRepository conversationFileRepository;
+    @Autowired(required = false)
+    private DesktopControlRepository desktopControlRepository;
 
     /** 旧公开列表没有文件令牌入参，因此过滤所有受控文件会话，包括还没选文件的会话。 */
     public List<RuntimeSessionSummaryDTO> listSessions(Integer limit) {
@@ -112,6 +117,29 @@ public class RuntimeHistoryQueryService {
         String task = queryText(run);
         boolean dataIncomplete = projection.isDataIncomplete() || !StringUtils.hasText(task);
         List<RuntimeEvent> events = new ArrayList<>(projection.getEvents());
+        if (desktopControlRepository != null) {
+            var controls = desktopControlRepository.listBySessionId(run.getSessionId()).stream()
+                    .filter(item -> run.getRunId().equals(item.getSourceRunId())).toList();
+            if (!controls.isEmpty()) {
+                List<RuntimeEvent> combined = new ArrayList<>();
+                long sequence = 0;
+                for (RuntimeEvent event : events) {
+                    if (event.getEventType() == RuntimeEventType.RUN_WAITING_USER_INPUT) {
+                        for (var control : controls) {
+                            combined.add(new RuntimeEvent(RuntimeEvent.SCHEMA_VERSION_V1,
+                                    "history:" + run.getRunId() + ":desktop:" + control.getControlId(), ++sequence,
+                                    RuntimeEventType.DESKTOP_CONTROL, run.getFinishedAt(), run.getSessionId(),
+                                    run.getRunId(), run.getRequestId(), run.getAgentId(),
+                                    DesktopControlPayload.replay(control)));
+                        }
+                    }
+                    combined.add(new RuntimeEvent(event.getSchemaVersion(), event.getEventId(), ++sequence,
+                            event.getEventType(), event.getOccurredAt(), event.getSessionId(), event.getRunId(),
+                            event.getRequestId(), event.getAgentId(), event.getPayload()));
+                }
+                events = combined;
+            }
+        }
         // 输入事件只能在控制器通过文件令牌校验后投影；状态按当前会话文件记录重新计算。
         if (includeInputs) {
             List<ArtifactLedgerEntity> inputs = artifactLedgerRepository.findByRunId(run.getRunId()).stream()
@@ -173,6 +201,7 @@ public class RuntimeHistoryQueryService {
 
     private String normalizeRunStatus(String status) {
         if ("FAILED".equalsIgnoreCase(status)) return "FAILED";
+        if ("WAITING_USER_INPUT".equalsIgnoreCase(status)) return "WAITING_USER_INPUT";
         if ("COMPLETED".equalsIgnoreCase(status) || "SUCCESS".equalsIgnoreCase(status)) return "COMPLETED";
         return "RUNNING";
     }

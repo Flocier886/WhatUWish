@@ -28,10 +28,30 @@ from app.runtime.models import MaterialExecuteRequest, ToolExecuteRequest, ToolE
 from app.runtime.registry import TOOL_REGISTRY
 from app.material.service import execute_material
 from app.code_execution.direct_code_execution import ExecutionCancellation, execute_code
+from app.code_execution.bash_sandbox import execute_bash
 from app.code_execution.code_interpreter import InterpreterCancellation, run_interpreter
+from app.code_execution.desktop_session import (
+    DesktopSessionError, DesktopSessionRequest, close_desktop_session, open_desktop_session,
+)
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+@router.post("/api/v1/material/desktop-session/open")
+async def desktop_session_open(payload: DesktopSessionRequest) -> dict[str, Any]:
+    try:
+        return await asyncio.to_thread(open_desktop_session, payload)
+    except DesktopSessionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.post("/api/v1/material/desktop-session/close")
+async def desktop_session_close(payload: DesktopSessionRequest) -> dict[str, bool]:
+    try:
+        return await asyncio.to_thread(close_desktop_session, payload)
+    except DesktopSessionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
 @router.post("/api/v1/material/code-interpreter/stream")
@@ -97,6 +117,8 @@ async def stream_code_interpreter(payload: MaterialExecuteRequest, request: Requ
 @router.post("/api/v1/material/execute", response_model=ToolExecuteResponse)
 async def execute_material_tool(payload: MaterialExecuteRequest, request: Request) -> ToolExecuteResponse:
     """Java 注入当前 Run 工作区，Python 直接在共享目录处理文件。"""
+    if payload.tool_name == "bash":
+        return await asyncio.to_thread(execute_bash, payload)
     if payload.tool_name == "code_execution":
         cancellation = ExecutionCancellation()
         execution = asyncio.create_task(asyncio.to_thread(execute_code, payload, cancellation))

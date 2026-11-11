@@ -21,7 +21,7 @@ describe('TaskComposer', () => {
     render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false} onSelect={onSelect} onSubmit={onSubmit} />);
     await user.type(screen.getByLabelText('消息'), '生成行动建议');
     await user.click(screen.getByRole('button', { name: '发送消息' }));
-    expect(onSubmit).toHaveBeenCalledWith('生成行动建议', 8);
+    expect(onSubmit).toHaveBeenCalledWith('生成行动建议', 10);
     expect(screen.getByLabelText('消息')).toHaveValue('');
   });
 

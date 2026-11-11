@@ -20,6 +20,8 @@ public class AgentExecuteCommand {
     /** 新 Runtime Event v1 入口预先分配的稳定关联标识；legacy 入口可为空。 */
     private String requestId;
     private String runId;
+    /** 4D 恢复时用来替换原 RequestDesktopControl 的等待观察。 */
+    private String resumeControlId;
     /** Controller 已核验授权、归属和状态的本轮不可变快照。 */
     private List<ConversationFileRecord> selectedFiles;
 }

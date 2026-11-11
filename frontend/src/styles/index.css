@@ -559,6 +559,11 @@ body {
   background: #fff;
 }
 
+.browser-control { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.browser-control small { max-width: 74px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.browser-reset { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border: 0; border-radius: 6px; color: var(--ink-soft); background: transparent; }
+.browser-reset:hover { background: #ececec; }
+
 .composer-select-wrap {
   position: relative;
   min-width: min(242px, 100%);
@@ -1846,3 +1851,12 @@ body,
 .conversation-input-files button small { flex: none; color: #68777d; }
 .conversation-input-files button:disabled { opacity: .55; cursor: default; }
 .conversation-input-image { display: block; max-width: min(100%, 360px); max-height: 240px; margin-top: 8px; object-fit: contain; background: #fff; }
+/* 4D 桌面接管卡片与现有对话密度一致。 */
+.desktop-control-card { max-width: 520px; padding: 13px 15px; border: 1px solid #d7e1e2; border-radius: 8px; background: #f7fbfa; }
+.desktop-control-card-heading { display: flex; align-items: center; gap: 7px; color: #29484b; font-size: 13px; }
+.desktop-control-card-heading span { margin-left: auto; color: #64777a; font-size: 11px; }
+.desktop-control-card p { margin: 9px 0 12px; color: #47565a; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.desktop-control-card-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.desktop-control-card-actions button { min-height: 34px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border: 1px solid #b8cdcc; border-radius: 6px; color: #345c60; background: #fff; font-size: 12px; }
+.desktop-control-card-actions button:last-child { border-color: #295d64; color: #fff; background: #295d64; }
+.desktop-control-card-actions button:disabled { opacity: .55; cursor: default; }

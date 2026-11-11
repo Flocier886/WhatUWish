@@ -11,6 +11,7 @@ import com.flocier.domain.agent.runtime.artifact.WorkspaceArtifactDeliveryServic
 import com.flocier.domain.agent.runtime.agent.tool.impl.McpToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.impl.MaterialTool;
+import com.flocier.domain.agent.runtime.agent.tool.cli.OpenCliArgv;
 import com.flocier.domain.agent.runtime.skill.SkillExecutionResult;
 import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
 import com.flocier.domain.ledger.service.LedgerFactService;
@@ -61,7 +62,7 @@ public class DefaultToolRunner implements ToolRunner {
                 request.getSessionId(),
                 context == null ? null : context.getAttribute("runId"),
                 request.getStep(),
-                request.getArguments());
+                recordableArguments(request));
 
         try { AgentRunMode.checkTool(context, request.getToolName()); }
         catch (RuntimeException e) { return PreparedToolExecution.failed(request, startedAt,
@@ -156,7 +157,7 @@ public class DefaultToolRunner implements ToolRunner {
                     .status(resolveStatus(payloadView))
                     .errorCode(payloadView.errorCode())
                     .errorMessage(payloadView.errorMessage())
-                    .arguments(copyMap(request.getArguments()))
+                    .arguments(recordableArguments(request))
                     .metadata(copyMap(request.getMetadata()))
                     .outputText(payloadView.toolResult())
                     .llmObservation(payloadView.llmObservation())
@@ -186,6 +187,8 @@ public class DefaultToolRunner implements ToolRunner {
                     result.getDurationMs(),
                     preview(result.getPreferredObservationText()));
             ToolInvocationLedgerEntity finishedInvocation = finishInvocation(context, request, invocation, result);
+            if (context != null && "RequestDesktopControl".equals(tool.name()) && finishedInvocation != null)
+                context.setAttribute("desktopControl.toolInvocationId", finishedInvocation.getToolInvocationId());
             if (!AgentRunMode.isReview(context)) {
                 if (!(tool instanceof MaterialTool)) {
                     recordArtifacts(context, request, result, finishedInvocation);
@@ -235,8 +238,29 @@ public class DefaultToolRunner implements ToolRunner {
         if (ledgerFactService == null) {
             return null;
         }
-        return ledgerFactService.startToolInvocation(context, request, toolName,
+        ToolInvokeRequest recorded = request;
+        Map<String, Object> safeArguments = recordableArguments(request);
+        if (safeArguments != request.getArguments()) {
+            recorded = ToolInvokeRequest.builder().toolName(request.getToolName()).toolCallId(request.getToolCallId())
+                    .arguments(safeArguments).metadata(request.getMetadata()).sourceHint(request.getSourceHint())
+                    .requestId(request.getRequestId()).sessionId(request.getSessionId()).step(request.getStep()).build();
+        }
+        return ledgerFactService.startToolInvocation(context, recorded, toolName,
                 StringUtils.hasText(toolType) ? toolType : "unknown");
+    }
+
+    /** 敏感浏览器 argv 仅在执行链中使用；准备日志和调用 Ledger 只记录命令类别。 */
+    private Map<String, Object> recordableArguments(ToolInvokeRequest request) {
+        if (request == null || request.getArguments() == null) return Map.of();
+        if (!"browser".equals(request.getToolName()) && !"agent_browser".equals(request.getToolName()))
+            return request.getArguments();
+        Object raw = request.getArguments().get("args");
+        if (!(raw instanceof List<?> items)) return request.getArguments();
+        List<String> args = items.stream().map(String::valueOf).toList();
+        if (!OpenCliArgv.isSensitive(args)) return request.getArguments();
+        Map<String, Object> safe = new LinkedHashMap<>(request.getArguments());
+        safe.put("args", List.of("[redacted:" + OpenCliArgv.sensitiveKind(args) + "]"));
+        return safe;
     }
 
     private ToolInvocationLedgerEntity finishInvocation(AgentContext context, ToolInvokeRequest request,
