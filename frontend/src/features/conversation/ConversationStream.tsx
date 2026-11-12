@@ -1,4 +1,4 @@
-import { Bot, ChevronDown, CircleAlert, FileText, LoaderCircle, Sparkles } from 'lucide-react';
+import { Bot, Check, ChevronDown, CircleAlert, Copy, FileText, LoaderCircle, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { ArtifactReference, DesktopControlPayload, InputFilePayload, RunSummary, RuntimeConsoleState } from '@/domain/runtime/types';
 import { DesktopControlCard } from './DesktopControlCard';
@@ -58,6 +58,7 @@ function ProcessTrace({ events, hiddenCount }: { events: RuntimeConsoleState['ev
 function RunConversation({ run, state, operations, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect }: { run: RunSummary; state: RuntimeConsoleState; operations: RuntimeOperation[]; desktopControls?: DesktopControlPayload[]; onCompleteDesktopControl?: (controlId: string) => Promise<boolean>; workspaceTarget?: RuntimeWorkspaceTarget; onWorkspaceSelect: (target: RuntimeWorkspaceTarget) => void }) {
   const [previewFile, setPreviewFile] = useState<ConversationFile>();
   const [fileError, setFileError] = useState<string>();
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const events = useMemo(() => state.eventsByRunId[run.runId] ?? [], [run.runId, state.eventsByRunId]);
   const inputFiles = useMemo(() => events.filter((event) => event.eventType === 'INPUT_FILE')
     .map((event) => event.payload as InputFilePayload).sort((a, b) => a.order - b.order), [events]);
@@ -89,6 +90,12 @@ function RunConversation({ run, state, operations, desktopControls = [], onCompl
   const reportDrafts = useMemo(() => Object.values(state.reportDraftsByToolInvocationId)
     .filter((draft) => draft.runId === run.runId)
     .sort((left, right) => left.toolInvocationId.localeCompare(right.toolInvocationId)), [run.runId, state.reportDraftsByToolInvocationId]);
+  const copyAnswer = async () => {
+    try {
+      await navigator.clipboard.writeText(view.finalText);
+      setCopyState('copied');
+    } catch { setCopyState('failed'); }
+  };
 
   return <article className="conversation-run">
     {run.task && <div className="conversation-message conversation-user"><span className="conversation-avatar user-avatar">你</span><div className="message-bubble"><p>{run.task}</p>
@@ -113,7 +120,7 @@ function RunConversation({ run, state, operations, desktopControls = [], onCompl
       {(visibleText || isActive) && <div className={`agent-answer ${isRevealing ? 'agent-answer-streaming' : ''} ${!visibleText ? 'agent-answer-pending' : ''}`} data-testid="final-answer" aria-live="polite">
         {visibleText ? <SafeMarkdown content={visibleText} /> : <span>正在生成回答</span>}
       </div>}
-      {view.isFinal && <div className="answer-finalized"><Sparkles size={12} /><span>回答已整理完成</span></div>}
+      {view.isFinal && view.finalText && <div className="answer-actions"><span className="answer-finalized"><Sparkles size={12} />回答已整理完成</span><button type="button" onClick={() => { void copyAnswer(); }} aria-label="复制回答原文" title="复制回答原文">{copyState === 'copied' ? <Check size={16} /> : <Copy size={16} />}</button>{copyState !== 'idle' && <span role="status">{copyState === 'copied' ? '已复制' : '复制失败，请检查浏览器权限'}</span>}</div>}
       {run.error && <div className="agent-error"><CircleAlert size={15} /><span>{run.error.message}</span></div>}
     </div></div>
     <ConversationFilePreviewDialog file={previewFile} onClose={() => setPreviewFile(undefined)} />

@@ -13,4 +13,13 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: '打开图片生成工作台' }));
     expect(screen.getByRole('region', { name: '图片生成工作台' })).toBeInTheDocument();
   });
+
+  it('手机会话抽屉关闭后焦点回到打开按钮', async () => {
+    render(<RuntimeProvider dataSource={new DemoRuntimeDataSource()}><App /></RuntimeProvider>);
+    await waitFor(() => expect(screen.getByRole('button', { name: '打开会话导航' })).toBeInTheDocument());
+    const trigger = screen.getByRole('button', { name: '打开会话导航' });
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('dialog', { name: '会话导航' }).querySelector('.sheet-dismiss')!);
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
 });

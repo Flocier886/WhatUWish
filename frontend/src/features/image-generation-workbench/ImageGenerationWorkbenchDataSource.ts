@@ -47,6 +47,7 @@ export type WorkbenchGenerationCommand = {
   mode: 'images' | 'edits';
   size: string;
   count: number;
+  outputFileName?: string;
   references: File[];
   masks: File[];
 };
@@ -114,6 +115,7 @@ export class HttpImageGenerationWorkbenchDataSource implements ImageGenerationWo
     form.append('mode', command.mode);
     form.append('size', command.size);
     form.append('n', String(command.count));
+    if (command.outputFileName) form.append('outputFileName', command.outputFileName);
     command.references.forEach((file) => form.append('references', file));
     command.masks.forEach((file) => form.append('masks', file));
     let response: Response;

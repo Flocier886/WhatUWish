@@ -11,14 +11,17 @@ const toolLabels: Record<string, string> = {
   web_fetch: '读取网页',
   code_execution: '执行 Python',
   code_interpreter: '多步代码分析',
+  bash: '执行命令',
+  host_cli: '调用本机命令',
+  browser: '浏览器操作',
+  agent_browser: '云端浏览器操作',
 };
 
 export function runtimeToolLabel(toolName: string, rich = false): string {
   if (toolName === 'deep_search_tool') return '深度研究';
   if (toolName === 'report_tool') return '生成报告';
   if (toolName === 'image_generation_tool') return '生成图片';
-  if (rich) return '富工具执行';
-  return toolLabels[toolName] ?? toolName.replace(/_tool$/u, '').replaceAll('_', ' ');
+  return toolLabels[toolName] ?? (rich ? '富工具执行' : toolName.replace(/_tool$/u, '').replaceAll('_', ' '));
 }
 
 export function runtimeOperationStateLabel(state: RuntimeOperation['state']): string {

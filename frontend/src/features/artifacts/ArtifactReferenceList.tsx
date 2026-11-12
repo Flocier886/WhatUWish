@@ -21,7 +21,7 @@ function isAvailable(artifact: ArtifactReference): boolean {
   return artifact.accessState !== 'UNAVAILABLE' && artifact.accessState !== 'FORBIDDEN' && artifact.accessState !== 'NOT_FOUND';
 }
 
-export function ArtifactReferenceList({ artifacts, compact = false, heading = '关联 artifact', dataSource = defaultDataSource, onSelectArtifact }: ArtifactReferenceListProps) {
+export function ArtifactReferenceList({ artifacts, compact = false, heading = '关联文件', dataSource = defaultDataSource, onSelectArtifact }: ArtifactReferenceListProps) {
   const [selectedArtifact, setSelectedArtifact] = useState<ArtifactReference>();
   const triggerRef = useRef<HTMLButtonElement | undefined>(undefined);
   if (artifacts.length === 0) return null;

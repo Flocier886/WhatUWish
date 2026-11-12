@@ -50,8 +50,8 @@ export function BrowserRelayControl() {
   }
 
   return <span className="browser-control">
-    <button className="composer-tool-chip" type="button" disabled={busy} title={status.connected ? (status.tabTitle || status.tabUrl || '断开浏览器') : '连接本机 Chrome/Edge'} onClick={() => void toggle()}>
-      <Globe size={15} />{status.connected ? '已连接' : '连接浏览器'}
+    <button className="composer-tool-chip" type="button" disabled={busy} aria-label={status.connected ? '断开浏览器连接' : '连接浏览器'} title={status.connected ? (status.tabTitle || status.tabUrl || '断开浏览器') : '连接本机 Chrome/Edge'} onClick={() => void toggle()}>
+      <Globe size={15} /><span className="browser-control-label">{status.connected ? '已连接' : '连接浏览器'}</span>
     </button>
     {pairing && !status.connected && <small title={pairing.relayUrl}>码 {pairing.code}</small>}
     {error && <small className="field-error" title={error}>连接失败</small>}
@@ -91,8 +91,8 @@ export function AgentBrowserControl() {
   }
 
   return <span className="browser-control">
-    <button className="composer-tool-chip" type="button" disabled={busy} title={status?.lastUsedAt ? `最近使用：${new Date(status.lastUsedAt).toLocaleString('zh-CN')}` : '打开 Agent 浏览器'} onClick={() => void open()}>
-      <Cloud size={15} />{status?.exists ? 'Agent 浏览器' : '启动 Agent 浏览器'}
+    <button className="composer-tool-chip" type="button" disabled={busy} aria-label={status?.exists ? 'Agent 浏览器' : '启动 Agent 浏览器'} title={status?.lastUsedAt ? `最近使用：${new Date(status.lastUsedAt).toLocaleString('zh-CN')}` : '打开 Agent 浏览器'} onClick={() => void open()}>
+      <Cloud size={15} /><span className="browser-control-label">{status?.exists ? 'Agent 浏览器' : '启动 Agent 浏览器'}</span>
     </button>
     {status?.exists && <button className="browser-reset" type="button" disabled={busy} title="重置 Agent 浏览器" aria-label="重置 Agent 浏览器" onClick={() => void reset()}><RotateCcw size={14} /></button>}
     {error && <small className="field-error" title={error}>不可用</small>}

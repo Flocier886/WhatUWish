@@ -1,15 +1,6 @@
-import {
-  Brush,
-  Download,
-  Eraser,
-  ImagePlus,
-  LoaderCircle,
-  RotateCcw,
-  SendHorizontal,
-  Trash2,
-  X,
-} from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
+import { ArrowUp, Brush, Download, Eraser, ImagePlus, LoaderCircle, Paperclip, RefreshCw, Settings2, Trash2, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import {
   HttpImageGenerationWorkbenchDataSource,
   type ImageGenerationWorkbenchDataSource,
@@ -21,43 +12,35 @@ import styles from './ImageGenerationWorkbench.module.css';
 
 type Mode = 'images' | 'edits';
 type EditorTool = 'brush' | 'eraser';
-type Draft = {
-  id: string;
-  file: File;
-  objectUrl: string;
-  width: number;
-  height: number;
-  mask?: File;
-};
+type Draft = { id: string; file: File; objectUrl: string; width: number; height: number; mask?: File };
 type Batch = {
   id: string;
   executionId?: string;
   prompt: string;
+  referenceName?: string;
   status: string;
   summary?: string;
   errorMessage?: string;
+  requestedCount?: number;
+  generatedCount?: number;
   artifacts: WorkbenchImageArtifact[];
   createdAt?: string;
-  source: 'local' | 'history';
 };
+
 const PAGE_SIZE = 12;
 const supported = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/bmp']);
 const defaultDataSource = new HttpImageGenerationWorkbenchDataSource();
 const identifier = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
 function hasPaint(canvas: HTMLCanvasElement): boolean {
-  const context = canvas.getContext('2d');
-  if (!context) return false;
-  const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-  for (let index = 3; index < pixels.length; index += 4) {
-    if (pixels[index] > 0) return true;
-  }
+  const pixels = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data;
+  if (!pixels) return false;
+  for (let index = 3; index < pixels.length; index += 4) if (pixels[index] > 0) return true;
   return false;
 }
 
 function canvasBlob(canvas: HTMLCanvasElement): Blob {
-  const data = canvas.toDataURL('image/png');
-  const bytes = atob(data.split(',', 2)[1] || '');
+  const bytes = atob(canvas.toDataURL('image/png').split(',', 2)[1] || '');
   const value = new Uint8Array(bytes.length);
   for (let index = 0; index < bytes.length; index += 1) value[index] = bytes.charCodeAt(index);
   return new Blob([value], { type: 'image/png' });
@@ -67,48 +50,43 @@ function emptyMask(draft: Draft): File {
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, draft.width);
   canvas.height = Math.max(1, draft.height);
-  const name = draft.file.name.replace(/\.[^.]+$/, '') || 'reference';
-  return new File([canvasBlob(canvas)], `${name}-mask.png`, { type: 'image/png' });
+  return new File([canvasBlob(canvas)], `${draft.file.name.replace(/\.[^.]+$/, '') || 'reference'}-mask.png`, { type: 'image/png' });
 }
 
-function batch(item: WorkbenchHistoryItem): Batch {
+function historyBatch(item: WorkbenchHistoryItem): Batch {
   return {
-    id: `history-${item.executionId}`,
-    executionId: item.executionId,
-    prompt: item.summary || '图片生成',
-    status: item.status,
-    summary: item.summary,
-    errorMessage: item.errorMessage,
-    artifacts: item.artifacts ?? [],
-    createdAt: item.startedAt,
-    source: 'history',
+    id: `history-${item.executionId}`, executionId: item.executionId, prompt: item.summary || '图片生成',
+    status: item.status, summary: item.summary, errorMessage: item.errorMessage,
+    requestedCount: item.requestedCount, generatedCount: item.generatedCount,
+    artifacts: item.artifacts ?? [], createdAt: item.startedAt,
   };
 }
 
 function previewable(artifact: WorkbenchImageArtifact): boolean {
-  return artifact.accessState === 'AVAILABLE'
-    && artifact.previewSupported === true
-    && artifact.preview?.kind === 'image';
+  return artifact.accessState === 'AVAILABLE' && artifact.previewSupported === true
+    && artifact.preview?.kind === 'image' && artifact.preview.schemaVersion === 'v1';
 }
 
-function ImageCard({
-  executionId,
-  artifact,
-  dataSource,
-}: {
+function statusLabel(status: string): string {
+  if (status === 'generating') return '生成中';
+  if (status === 'completed') return '已完成';
+  if (status === 'failed') return '失败';
+  return status;
+}
+
+function ImageCard({ executionId, artifact, dataSource, onPreview }: {
   executionId: string;
   artifact: WorkbenchImageArtifact;
   dataSource: ImageGenerationWorkbenchDataSource;
+  onPreview: (src: string, name: string) => void;
 }) {
   const [url, setUrl] = useState<string>();
   const [failed, setFailed] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState(false);
 
   useEffect(() => {
-    if (!previewable(artifact)) {
-      setUrl(undefined);
-      return;
-    }
+    if (!previewable(artifact)) { setUrl(undefined); return; }
     const controller = new AbortController();
     let objectUrl: string | undefined;
     setFailed(false);
@@ -118,9 +96,7 @@ function ImageCard({
         objectUrl = URL.createObjectURL(blob);
         setUrl(objectUrl);
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setFailed(true);
-      });
+      .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => {
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
@@ -130,6 +106,7 @@ function ImageCard({
   const download = async () => {
     if (!artifact.downloadSupported || downloading) return;
     setDownloading(true);
+    setDownloadError(false);
     try {
       const objectUrl = URL.createObjectURL(await dataSource.download(executionId, artifact.artifactId));
       const anchor = document.createElement('a');
@@ -137,40 +114,24 @@ function ImageCard({
       anchor.download = artifact.name || 'image.png';
       anchor.click();
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
-    } catch {
-      setFailed(true);
-    } finally {
-      setDownloading(false);
-    }
+    } catch { setDownloadError(true); }
+    finally { setDownloading(false); }
   };
 
-  return (
-    <article className={styles.imageCard}>
-      <div className={styles.imagePreview}>
-        {url && <img src={url} alt={artifact.name || '生成图片'} />}
-        {!url && previewable(artifact) && !failed && (
-          <LoaderCircle className={styles.spinner} size={20} aria-label="正在加载图片" />
-        )}
-        {(!previewable(artifact) || failed) && (
-          <span>{artifact.accessState === 'NOT_FOUND' ? '图片已不可用' : '图片预览不可用'}</span>
-        )}
-      </div>
-      <footer>
-        <span title={artifact.name}>{artifact.name || '生成图片'}</span>
-        {artifact.downloadSupported && (
-          <button type="button" title="下载图片" aria-label={`下载 ${artifact.name || '生成图片'}`} disabled={downloading} onClick={() => { void download(); }}>
-            <Download size={15} />
-          </button>
-        )}
-      </footer>
-    </article>
-  );
+  const name = artifact.name || '生成图片';
+  return <article className={styles.imageCard}>
+    <div className={styles.imagePreview}>
+      {url && <button type="button" className={styles.previewButton} aria-label={`预览 ${name}`} onClick={() => onPreview(url, name)}><img src={url} alt={name} /></button>}
+      {!url && previewable(artifact) && !failed && <LoaderCircle className={styles.spinner} size={22} aria-label="正在加载图片" />}
+      {(!previewable(artifact) || failed) && <span>{artifact.accessState === 'NOT_FOUND' ? '图片已不可用' : '图片预览不可用'}</span>}
+      {artifact.downloadSupported && <button type="button" className={styles.downloadButton} title="下载图片" aria-label={`下载 ${name}`} disabled={downloading} onClick={() => { void download(); }}><Download size={16} /></button>}
+    </div>
+    <div className={styles.imageName} title={name}>{name}</div>
+    {downloadError && <small className={styles.error} role="alert">下载失败，请重试。</small>}
+  </article>;
 }
 
-export function ImageGenerationWorkbench({
-  sessionId,
-  dataSource = defaultDataSource,
-}: {
+export function ImageGenerationWorkbench({ sessionId, dataSource = defaultDataSource }: {
   sessionId: string;
   dataSource?: ImageGenerationWorkbenchDataSource;
 }) {
@@ -178,16 +139,20 @@ export function ImageGenerationWorkbench({
   const [prompt, setPrompt] = useState('');
   const [size, setSize] = useState('1024x1024');
   const [count, setCount] = useState(1);
+  const [batchMode, setBatchMode] = useState(true);
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [selectedId, setSelectedId] = useState<string>();
-  const [selectedBatchId, setSelectedBatchId] = useState<string>();
   const [local, setLocal] = useState<Batch[]>([]);
   const [history, setHistory] = useState<Batch[]>([]);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [historyError, setHistoryError] = useState<string>();
+  const [inputError, setInputError] = useState<string>();
   const [starting, setStarting] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [preview, setPreview] = useState<{ src: string; name: string }>();
   const [tool, setTool] = useState<EditorTool>('brush');
   const [brushSize, setBrushSize] = useState(36);
   const [drawing, setDrawing] = useState(false);
@@ -198,105 +163,99 @@ export function ImageGenerationWorkbench({
   const lastPoint = useRef<{ x: number; y: number } | undefined>(undefined);
   const selected = drafts.find((draft) => draft.id === selectedId);
 
-  useEffect(() => {
-    draftsRef.current = drafts;
-  }, [drafts]);
-  useEffect(() => () => {
-    draftsRef.current.forEach((draft) => URL.revokeObjectURL(draft.objectUrl));
-  }, []);
+  useEffect(() => { draftsRef.current = drafts; }, [drafts]);
+  useEffect(() => () => { draftsRef.current.forEach((draft) => URL.revokeObjectURL(draft.objectUrl)); }, []);
 
-  const loadHistory = async (nextPage: number, append: boolean) => {
+  const loadHistory = useCallback(async (nextPage: number, append: boolean) => {
     setLoadingHistory(true);
     setHistoryError(undefined);
     try {
       const result = await dataSource.history(sessionId, nextPage, PAGE_SIZE);
-      const incoming = result.items.map(batch);
+      const incoming = result.items.map(historyBatch);
       setHistory((current) => append
         ? [...current, ...incoming.filter((item) => !current.some((value) => value.executionId === item.executionId))]
         : incoming);
       setPage(result.pageNo);
       setHasMore(result.hasMore);
     } catch (error) {
-      setHistoryError(error instanceof Error ? error.message : '无法加载图片工作台历史。');
-    } finally {
-      setLoadingHistory(false);
-    }
-  };
+      setHistoryError(error instanceof Error ? error.message : '无法加载图片历史。');
+    } finally { setLoadingHistory(false); }
+  }, [dataSource, sessionId]);
 
   useEffect(() => {
     setLocal([]);
     setHistory([]);
-    setSelectedBatchId(undefined);
     void loadHistory(1, false);
-  }, [dataSource, sessionId]);
+  }, [loadHistory]);
 
   const batches = useMemo(() => {
     const localIds = new Set(local.map((item) => item.executionId).filter(Boolean));
     return [...local, ...history.filter((item) => !item.executionId || !localIds.has(item.executionId))];
   }, [history, local]);
-  const selectedBatch = batches.find((item) => item.id === selectedBatchId) ?? batches.at(0);
 
-  useEffect(() => {
-    if (!selectedBatchId && batches[0]) setSelectedBatchId(batches[0].id);
-    if (selectedBatchId && !batches.some((item) => item.id === selectedBatchId)) {
-      setSelectedBatchId(batches[0]?.id);
-    }
-  }, [batches, selectedBatchId]);
   useEffect(() => {
     const target = canvas.current;
     if (!target || !selected || !editorReady) return;
-    target.width = selected.width || 1;
-    target.height = selected.height || 1;
+    target.width = Math.max(1, selected.width);
+    target.height = Math.max(1, selected.height);
     const context = target.getContext('2d');
     if (!context) return;
     context.clearRect(0, 0, target.width, target.height);
     if (!selected.mask) return;
     const url = URL.createObjectURL(selected.mask);
     const image = new Image();
-    image.onload = () => {
-      context.drawImage(image, 0, 0, target.width, target.height);
-      URL.revokeObjectURL(url);
-    };
+    image.onload = () => { context.drawImage(image, 0, 0, target.width, target.height); URL.revokeObjectURL(url); };
     image.onerror = () => URL.revokeObjectURL(url);
     image.src = url;
   }, [editorReady, selected]);
 
   const addFiles = async (files: FileList | null) => {
-    const loaded = await Promise.all(
-      Array.from(files ?? [])
-        .filter((file) => supported.has(file.type))
-        .map(async (file) => {
-          const objectUrl = URL.createObjectURL(file);
-          const dimensions = await new Promise<{ width: number; height: number }>((resolve) => {
-            const image = new Image();
-            image.onload = () => resolve({ width: image.naturalWidth || 1, height: image.naturalHeight || 1 });
-            image.onerror = () => resolve({ width: 1, height: 1 });
-            image.src = objectUrl;
-          });
-          return { id: identifier(), file, objectUrl, ...dimensions };
-        }),
-    );
+    const incoming = Array.from(files ?? []);
+    if (incoming.some((file) => !supported.has(file.type))) setInputError('只支持 PNG、JPEG、WebP、GIF 和 BMP 图片。');
+    else setInputError(undefined);
+    const loaded = await Promise.all(incoming.filter((file) => supported.has(file.type)).map(async (file) => {
+      const objectUrl = URL.createObjectURL(file);
+      const dimensions = await new Promise<{ width: number; height: number }>((resolve) => {
+        const image = new Image();
+        image.onload = () => resolve({ width: image.naturalWidth || 1, height: image.naturalHeight || 1 });
+        image.onerror = () => resolve({ width: 1, height: 1 });
+        image.src = objectUrl;
+      });
+      return { id: identifier(), file, objectUrl, ...dimensions };
+    }));
+    if (loaded.length === 0) return;
     setDrafts((current) => [...current, ...loaded]);
-    setSelectedId((current) => current ?? loaded[0]?.id);
+    setSelectedId((current) => current ?? loaded[0].id);
+    setMode('edits');
+  };
+
+  const removeDraft = (id: string) => {
+    const next = drafts.filter((draft) => draft.id !== id);
+    const removed = drafts.find((draft) => draft.id === id);
+    if (removed) URL.revokeObjectURL(removed.objectUrl);
+    setDrafts(next);
+    if (selectedId === id) setSelectedId(next[0]?.id);
+    if (editing && selectedId === id) setEditing(false);
+    if (next.length === 0) setMode('images');
   };
 
   const persistMask = (): File | undefined => {
     const target = canvas.current;
-    if (!target || !selected || !hasPaint(target)) return undefined;
-    const name = selected.file.name.replace(/\.[^.]+$/, '') || 'reference';
-    const mask = new File([canvasBlob(target)], `${name}-mask.png`, { type: 'image/png' });
+    if (!target || !selected) return undefined;
+    if (!hasPaint(target)) {
+      setDrafts((current) => current.map((draft) => draft.id === selected.id ? { ...draft, mask: undefined } : draft));
+      return undefined;
+    }
+    const mask = new File([canvasBlob(target)], `${selected.file.name.replace(/\.[^.]+$/, '') || 'reference'}-mask.png`, { type: 'image/png' });
     setDrafts((current) => current.map((draft) => draft.id === selected.id ? { ...draft, mask } : draft));
     return mask;
   };
 
+  const closeEditor = () => { persistMask(); setEditing(false); setDrawing(false); };
   const point = (event: PointerEvent<HTMLCanvasElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
-    return {
-      x: (event.clientX - rect.left) * (event.currentTarget.width / rect.width),
-      y: (event.clientY - rect.top) * (event.currentTarget.height / rect.height),
-    };
+    return { x: (event.clientX - rect.left) * (event.currentTarget.width / rect.width), y: (event.clientY - rect.top) * (event.currentTarget.height / rect.height) };
   };
-
   const paint = (from: { x: number; y: number }, to: { x: number; y: number }) => {
     const context = canvas.current?.getContext('2d');
     if (!context) return;
@@ -312,26 +271,142 @@ export function ImageGenerationWorkbench({
 
   const submit = async () => {
     const value = prompt.trim();
-    if (!value || (mode === 'edits' && drafts.length === 0)) return;
+    if (starting || !value || (mode === 'edits' && drafts.length === 0)) return;
     const id = identifier();
-    setLocal((current) => [{ id, prompt: value, status: 'generating', artifacts: [], createdAt: new Date().toISOString(), source: 'local' }, ...current]);
-    setSelectedBatchId(id);
-    setPrompt('');
     setStarting(true);
+    setInputError(undefined);
     try {
-      const currentMask = persistMask();
+      const currentMask = editing ? persistMask() : undefined;
       const prepared = drafts.map((draft) => draft.id === selected?.id && currentMask ? { ...draft, mask: currentMask } : draft);
+      // 与 master 的批处理相同：多图编辑逐张提交，保留每张图的遮罩和独立结果。
+      if (mode === 'edits' && batchMode && prepared.length > 1) {
+        const requests = prepared.map((draft) => ({ draft, id: identifier() }));
+        setLocal((current) => [
+          ...requests.map(({ draft, id }) => ({ id, prompt: value, referenceName: draft.file.name, status: 'generating', artifacts: [], createdAt: new Date().toISOString() })),
+          ...current,
+        ]);
+        const succeeded = await Promise.all(requests.map(async ({ draft, id }) => {
+          try {
+            const result = await dataSource.generate({
+              sessionId, prompt: value, mode: 'edits', size, count,
+              outputFileName: draft.file.name.replace(/\.[^.]+$/, '') || draft.file.name,
+              references: [draft.file], masks: draft.mask ? [draft.mask] : [],
+            });
+            setLocal((current) => current.map((item) => item.id === id
+              ? { ...item, executionId: result.executionId, status: result.status, summary: result.summary, errorMessage: result.errorMessage, requestedCount: result.requestedCount, generatedCount: result.generatedCount, artifacts: result.artifacts ?? [] }
+              : item));
+            return result.status === 'completed';
+          } catch (error) {
+            setLocal((current) => current.map((item) => item.id === id
+              ? { ...item, status: 'failed', errorMessage: error instanceof Error ? error.message : '图片生成请求失败。' }
+              : item));
+            return false;
+          }
+        }));
+        if (succeeded.every(Boolean)) setPrompt('');
+        void loadHistory(1, false);
+        return;
+      }
+      setLocal((current) => [{ id, prompt: value, status: 'generating', artifacts: [], createdAt: new Date().toISOString() }, ...current]);
       const masks = mode === 'edits' && prepared.some((draft) => draft.mask)
-        ? prepared.map((draft) => draft.mask ?? emptyMask(draft))
-        : [];
+        ? prepared.map((draft) => draft.mask ?? emptyMask(draft)) : [];
       const result: WorkbenchGenerationResult = await dataSource.generate({ sessionId, prompt: value, mode, size, count, references: mode === 'edits' ? prepared.map((draft) => draft.file) : [], masks });
-      setLocal((current) => current.map((item) => item.id === id ? { ...item, executionId: result.executionId, status: result.status, summary: result.summary, errorMessage: result.errorMessage, artifacts: result.artifacts ?? [] } : item));
+      setLocal((current) => current.map((item) => item.id === id ? { ...item, executionId: result.executionId, status: result.status, summary: result.summary, errorMessage: result.errorMessage, requestedCount: result.requestedCount, generatedCount: result.generatedCount, artifacts: result.artifacts ?? [] } : item));
+      if (result.status !== 'failed') setPrompt('');
       void loadHistory(1, false);
     } catch (error) {
-      setLocal((current) => current.map((item) => item.id === id ? { ...item, status: 'failed', errorMessage: error instanceof Error ? error.message : '图片工作台请求失败。' } : item));
-    } finally {
-      setStarting(false);
-    }
+      setLocal((current) => current.map((item) => item.id === id ? { ...item, status: 'failed', errorMessage: error instanceof Error ? error.message : '图片生成请求失败。' } : item));
+    } finally { setStarting(false); }
   };
-  return <section className={styles.workbench} aria-label="图片生成工作台"><header className={styles.header}><div><span>RICH TOOL</span><h1>图片生成工作台</h1></div><p>独立提交创作请求，图片结果通过受控 Artifact 服务交付。</p></header><div className={styles.layout}><aside className={styles.controls}><label>生成模式<select aria-label="生成模式" value={mode} onChange={(event) => setMode(event.target.value as Mode)}><option value="images">文生图</option><option value="edits">图生图 / 编辑</option></select></label><label>图片尺寸<input value={size} onChange={(event) => setSize(event.target.value)} /></label><label>输出数量<input type="number" min="1" max="10" value={count} onChange={(event) => setCount(Math.max(1, Math.min(10, Number(event.target.value) || 1)))} /></label>{mode === 'edits' && <><button type="button" className={styles.upload} onClick={() => fileInput.current?.click()}><ImagePlus size={16} />添加参考图片</button><input ref={fileInput} hidden type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" multiple onChange={(event) => { void addFiles(event.target.files); event.currentTarget.value = ''; }} /><div className={styles.queue}>{drafts.map((draft, index) => <article key={draft.id} className={draft.id === selectedId ? styles.selected : ''}><button type="button" onClick={() => { persistMask(); setSelectedId(draft.id); setEditorReady(false); }}>{index + 1}. {draft.file.name}</button><button type="button" aria-label={`移除 ${draft.file.name}`} onClick={() => setDrafts((current) => { const item = current.find((value) => value.id === draft.id); if (item) URL.revokeObjectURL(item.objectUrl); return current.filter((value) => value.id !== draft.id); })}><X size={14} /></button></article>)}</div></>}</aside><main className={styles.canvasPane}>{mode === 'edits' && selected ? <><div className={styles.editorToolbar}><button type="button" className={tool === 'brush' ? styles.active : ''} onClick={() => setTool('brush')} title="绘制遮罩"><Brush size={15} /></button><button type="button" className={tool === 'eraser' ? styles.active : ''} onClick={() => setTool('eraser')} title="擦除遮罩"><Eraser size={15} /></button><input aria-label="遮罩笔刷大小" type="range" min="8" max="120" value={brushSize} onChange={(event) => setBrushSize(Number(event.target.value))} /><button type="button" title="清空遮罩" onClick={() => { const context = canvas.current?.getContext('2d'); if (canvas.current && context) context.clearRect(0, 0, canvas.current.width, canvas.current.height); setDrafts((current) => current.map((draft) => draft.id === selected.id ? { ...draft, mask: undefined } : draft)); }}><Trash2 size={15} /></button></div><div className={styles.editor}><img src={selected.objectUrl} alt="参考图片" onLoad={() => setEditorReady(true)} /><canvas ref={canvas} onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); const next = point(event); lastPoint.current = next; setDrawing(true); paint(next, next); }} onPointerMove={(event) => { if (!drawing || !lastPoint.current) return; const next = point(event); paint(lastPoint.current, next); lastPoint.current = next; }} onPointerUp={() => { setDrawing(false); lastPoint.current = undefined; persistMask(); }} /></div></> : <div className={styles.empty}><ImagePlus size={30} /><p>{mode === 'edits' ? '添加一张参考图片后可绘制红色编辑遮罩。' : '输入描述后开始生成正式图片 Artifact。'}</p></div>}<label className={styles.prompt}><textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder={mode === 'edits' ? '描述需要保留和需要修改的内容' : '描述希望生成的画面、主体和风格'} rows={4} /><button type="button" disabled={starting || !prompt.trim() || (mode === 'edits' && drafts.length === 0)} onClick={() => { void submit(); }}><SendHorizontal size={17} />生成</button></label></main><aside className={styles.results}><div className={styles.resultHeader}><h2>创作结果</h2>{selectedBatch && <span>{selectedBatch.status === 'generating' ? <LoaderCircle size={15} className={styles.spinner} /> : <RotateCcw size={15} />}{selectedBatch.status}</span>}</div>{selectedBatch ? <section className={styles.batch}><p className={styles.batchPrompt}>{selectedBatch.prompt}</p>{selectedBatch.summary && <p className={styles.muted}>{selectedBatch.summary}</p>}{selectedBatch.status === 'generating' && <p className={styles.muted}>图片正在生成，已完成的创作仍可继续查看。</p>}{selectedBatch.errorMessage && <p className={styles.error}>{selectedBatch.errorMessage}</p>}<div className={styles.gallery}>{selectedBatch.executionId && selectedBatch.artifacts.map((artifact) => <ImageCard key={artifact.artifactId} executionId={selectedBatch.executionId!} artifact={artifact} dataSource={dataSource} />)}</div></section> : <p className={styles.muted}>本次会话还没有图片生成记录。</p>}<div className={styles.history}><h3>历史创作</h3>{historyError && <p className={styles.error}>{historyError}</p>}{batches.map((item) => <button type="button" key={item.id} className={item.id === selectedBatch?.id ? styles.historySelected : ''} onClick={() => setSelectedBatchId(item.id)}><span>{item.prompt}<small>{item.createdAt ? new Date(item.createdAt).toLocaleString('zh-CN') : '刚刚'}</small></span><small>{item.status}</small></button>)}{hasMore && <button type="button" className={styles.loadMore} disabled={loadingHistory} onClick={() => { void loadHistory(page + 1, true); }}>{loadingHistory ? '正在加载' : '加载更多'}</button>}</div></aside></div></section>;
+
+  const onPromptKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit(); }
+  };
+
+  return <section className={styles.workbench} aria-label="图片生成工作台">
+    <div className={styles.content}>
+      <header className={styles.header}>
+        <h1>图片</h1>
+        <button type="button" className={styles.iconButton} aria-label="生成设置" title="生成设置" onClick={() => setSettingsOpen(true)}><Settings2 size={18} /></button>
+      </header>
+
+      <div className={styles.composer}>
+        <div className={styles.modeSwitch} role="group" aria-label="生成模式">
+          <button type="button" aria-pressed={mode === 'images'} className={mode === 'images' ? styles.modeActive : ''} onClick={() => setMode('images')}>文生图</button>
+          <button type="button" aria-pressed={mode === 'edits'} className={mode === 'edits' ? styles.modeActive : ''} onClick={() => setMode('edits')}>图生图 / 编辑</button>
+        </div>
+        <div className={styles.promptRow}>
+          <button type="button" className={styles.attachButton} aria-label="添加参考图片" title="添加参考图片" onClick={() => fileInput.current?.click()}><Paperclip size={18} /></button>
+          <input ref={fileInput} type="file" hidden accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" multiple onChange={(event) => { void addFiles(event.target.files); event.currentTarget.value = ''; }} />
+          <textarea aria-label="图片描述" value={prompt} onChange={(event) => setPrompt(event.target.value)} onKeyDown={onPromptKeyDown} placeholder={mode === 'edits' ? '描述如何修改这些图片' : '描述新图片'} rows={2} />
+          <button type="button" className={styles.generateButton} aria-label="生成" title="生成" disabled={starting || !prompt.trim() || (mode === 'edits' && drafts.length === 0)} onClick={() => { void submit(); }}>{starting ? <LoaderCircle className={styles.spinner} size={18} /> : <ArrowUp size={18} />}</button>
+        </div>
+        {inputError && <p className={styles.error} role="alert">{inputError}</p>}
+        {mode === 'edits' && drafts.length > 1 && <label className={styles.batchToggle}>
+          <input type="checkbox" checked={batchMode} onChange={(event) => setBatchMode(event.target.checked)} />
+          多图批处理
+        </label>}
+        {drafts.length > 0 && <div className={styles.references} aria-label="参考图片">
+          {drafts.map((draft, index) => <div className={styles.reference} key={draft.id}>
+            <img src={draft.objectUrl} alt={`参考图 ${index + 1}`} />
+            {draft.mask && <span className={styles.maskBadge}>已涂抹</span>}
+            <div className={styles.referenceActions}>
+              <button type="button" aria-label={`编辑 ${draft.file.name}`} title="编辑遮罩" onClick={() => { setSelectedId(draft.id); setEditorReady(false); setEditing(true); }}><Brush size={15} /></button>
+              <button type="button" aria-label={`移除 ${draft.file.name}`} title="移除参考图" onClick={() => removeDraft(draft.id)}><X size={15} /></button>
+            </div>
+          </div>)}
+          <button type="button" className={styles.addReference} aria-label="继续添加参考图片" title="继续添加参考图片" onClick={() => fileInput.current?.click()}><ImagePlus size={19} /></button>
+        </div>}
+      </div>
+
+      {(batches.length > 0 || loadingHistory || historyError) && <section className={styles.results} aria-label="我的图片">
+        <div className={styles.resultsHeader}><h2>我的图片</h2><button type="button" className={styles.refreshButton} aria-label="刷新图片历史" title="刷新图片历史" disabled={loadingHistory} onClick={() => { void loadHistory(1, false); }}><RefreshCw size={16} /></button></div>
+        {historyError && <p className={styles.error} role="alert">{historyError}</p>}
+        {batches.map((item) => <section className={styles.batch} key={item.id}>
+          <div className={styles.batchHeader}><p>{item.prompt}{item.referenceName && <small className={styles.referenceName}>{item.referenceName}</small>}</p><span data-status={item.status}>{item.status === 'generating' && <LoaderCircle className={styles.spinner} size={14} />}{statusLabel(item.status)}</span></div>
+          {item.errorMessage && <p className={styles.error} role="alert">{item.errorMessage}</p>}
+          {item.status === 'completed' && item.requestedCount != null && item.generatedCount != null && item.generatedCount < item.requestedCount &&
+            <p className={styles.error} role="status">请求 {item.requestedCount} 张，实际生成 {item.generatedCount} 张。</p>}
+          {item.summary && item.summary !== item.prompt && item.summary !== item.errorMessage && <p className={styles.summary}>{item.summary}</p>}
+          <div className={styles.gallery}>{item.executionId && item.artifacts.map((artifact) => <ImageCard key={artifact.artifactId} executionId={item.executionId!} artifact={artifact} dataSource={dataSource} onPreview={(src, name) => setPreview({ src, name })} />)}</div>
+        </section>)}
+        {hasMore && <button type="button" className={styles.loadMore} disabled={loadingHistory} onClick={() => { void loadHistory(page + 1, true); }}>{loadingHistory ? '正在加载' : '加载更多'}</button>}
+      </section>}
+    </div>
+
+    <Dialog.Root open={settingsOpen} onOpenChange={setSettingsOpen}>
+      <Dialog.Portal><Dialog.Overlay className={styles.overlay} /><Dialog.Content className={styles.settings} aria-describedby={undefined}>
+        <div className={styles.dialogHeader}><Dialog.Title>生成设置</Dialog.Title><Dialog.Close className={styles.iconButton} aria-label="关闭生成设置"><X size={18} /></Dialog.Close></div>
+        <label>图片尺寸<input aria-label="图片尺寸" value={size} onChange={(event) => setSize(event.target.value)} /></label>
+        <label>输出数量<input aria-label="输出数量" type="number" min={1} max={10} value={count} onChange={(event) => setCount(Math.max(1, Math.min(10, Number(event.target.value) || 1)))} /></label>
+      </Dialog.Content></Dialog.Portal>
+    </Dialog.Root>
+
+    <Dialog.Root open={editing && Boolean(selected)} onOpenChange={(open) => { if (!open) closeEditor(); }}>
+      <Dialog.Portal><Dialog.Overlay className={styles.editorOverlay} /><Dialog.Content className={styles.editorDialog} aria-describedby={undefined}>
+        <div className={styles.editorHeader}><Dialog.Title>{selected?.file.name ?? '编辑参考图片'}</Dialog.Title><button type="button" className={styles.iconButton} aria-label="关闭遮罩编辑" onClick={closeEditor}><X size={18} /></button></div>
+        <div className={styles.editorCanvas}>
+          {selected && <div className={styles.editorImage}><img src={selected.objectUrl} alt="编辑中的参考图片" onLoad={() => setEditorReady(true)} draggable={false} /><canvas ref={canvas}
+            onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); const next = point(event); lastPoint.current = next; setDrawing(true); paint(next, next); }}
+            onPointerMove={(event) => { if (!drawing || !lastPoint.current) return; const next = point(event); paint(lastPoint.current, next); lastPoint.current = next; }}
+            onPointerUp={() => { setDrawing(false); lastPoint.current = undefined; persistMask(); }}
+            onPointerCancel={() => { setDrawing(false); lastPoint.current = undefined; persistMask(); }} /></div>}
+        </div>
+        <div className={styles.editorToolbar}>
+          <div className={styles.toolGroup}><button type="button" aria-label="绘制遮罩" aria-pressed={tool === 'brush'} onClick={() => setTool('brush')}><Brush size={17} /></button><button type="button" aria-label="擦除遮罩" aria-pressed={tool === 'eraser'} onClick={() => setTool('eraser')}><Eraser size={17} /></button></div>
+          <input aria-label="遮罩笔刷大小" type="range" min={8} max={120} value={brushSize} onChange={(event) => setBrushSize(Number(event.target.value))} />
+          <button type="button" className={styles.iconButton} aria-label="清空遮罩" title="清空遮罩" onClick={() => { const context = canvas.current?.getContext('2d'); if (canvas.current && context) context.clearRect(0, 0, canvas.current.width, canvas.current.height); if (selected) setDrafts((current) => current.map((draft) => draft.id === selected.id ? { ...draft, mask: undefined } : draft)); }}><Trash2 size={17} /></button>
+          <button type="button" className={styles.doneButton} onClick={closeEditor}>完成</button>
+        </div>
+      </Dialog.Content></Dialog.Portal>
+    </Dialog.Root>
+
+    <Dialog.Root open={Boolean(preview)} onOpenChange={(open) => { if (!open) setPreview(undefined); }}>
+      <Dialog.Portal><Dialog.Overlay className={styles.previewOverlay} /><Dialog.Content className={styles.previewDialog} aria-describedby={undefined}>
+        <Dialog.Title className={styles.visuallyHidden}>{preview?.name ?? '图片预览'}</Dialog.Title>
+        <Dialog.Close className={styles.previewClose} aria-label="关闭图片预览"><X size={20} /></Dialog.Close>
+        {preview && <img src={preview.src} alt={preview.name} />}
+      </Dialog.Content></Dialog.Portal>
+    </Dialog.Root>
+  </section>;
 }

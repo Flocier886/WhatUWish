@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type RefObject } from 'react';
 import { ArrowDown, ImagePlus, Menu, Sparkles, X } from 'lucide-react';
 import { useRef } from 'react';
 import { useRuntimeConsole } from './useRuntimeConsole';
@@ -18,6 +18,7 @@ export function App() {
   const [submitting, setSubmitting] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [sessionSearchQuery, setSessionSearchQuery] = useState('');
   const [suggestedTask, setSuggestedTask] = useState('');
   const [workspaceWidth, setWorkspaceWidth] = useState(() => {
     const stored = typeof window === 'undefined' ? undefined : window.sessionStorage.getItem('runtime-workspace-width');
@@ -28,6 +29,11 @@ export function App() {
   const [workspaceFocused, setWorkspaceFocused] = useState(false);
   const [showImageWorkbench, setShowImageWorkbench] = useState(false);
   const conversationRef = useRef<HTMLDivElement>(null);
+  const mobileNavReturnFocusRef = useRef<HTMLElement | null>(null);
+  const previousMobileNavOpenRef = useRef(false);
+  const desktopSearchRef = useRef<HTMLInputElement>(null);
+  const mobileSearchRef = useRef<HTMLInputElement>(null);
+  const focusSearchOnMobileOpenRef = useRef(false);
   const { onScroll, hasUnreadOutput, returnToLatest } = useFollowLatestOutput(conversationRef, `${state.selectedRunId ?? ''}:${activeEvents.length}:${state.streamState}`);
   const sessionRunIds = useMemo(() => state.runIdsBySession[state.activeSessionId] ?? [], [state.activeSessionId, state.runIdsBySession]);
   const operationsByRunId = useMemo(() => Object.fromEntries(sessionRunIds.map((runId) => [
@@ -77,6 +83,35 @@ export function App() {
   const lastAutoOpenedDesktop = useRef('');
 
   useEffect(() => {
+    if (mobileNavOpen && focusSearchOnMobileOpenRef.current) {
+      mobileSearchRef.current?.focus();
+      focusSearchOnMobileOpenRef.current = false;
+    }
+    if (previousMobileNavOpenRef.current && !mobileNavOpen) mobileNavReturnFocusRef.current?.focus({ preventScroll: true });
+    previousMobileNavOpenRef.current = mobileNavOpen;
+  }, [mobileNavOpen]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setCollapsed(false);
+        if (window.matchMedia('(max-width: 760px)').matches) {
+          mobileNavReturnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          focusSearchOnMobileOpenRef.current = true;
+          setMobileNavOpen(true);
+        } else {
+          window.requestAnimationFrame(() => desktopSearchRef.current?.focus());
+        }
+      } else if (event.key === 'Escape') {
+        setMobileNavOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
     const pending = desktopControls.find((control) => control.status === 'PENDING'
       && (control.holdUntil === undefined || control.holdUntil > Date.now() / 1000) && control.streamUrl);
     if (!pending) {
@@ -112,14 +147,14 @@ export function App() {
   };
 
   const activeSessionTitle = sessions.find((session) => session.sessionId === state.activeSessionId)?.title ?? '新对话';
-  const navigation = <SessionSidebar sessions={sessions} activeSessionId={state.activeSessionId} collapsed={collapsed} onToggle={() => setCollapsed((value) => !value)} onCreate={() => { setMobileNavOpen(false); void createSession(); }} onSelect={(sessionId) => { void selectSession(sessionId); setMobileNavOpen(false); }} />;
+  const navigation = (searchInputRef: RefObject<HTMLInputElement | null>) => <SessionSidebar sessions={sessions} activeSessionId={state.activeSessionId} collapsed={collapsed} searchQuery={sessionSearchQuery} onSearchQueryChange={setSessionSearchQuery} searchInputRef={searchInputRef} onToggle={() => setCollapsed((value) => !value)} onCreate={() => { setMobileNavOpen(false); void createSession(); }} onSelect={(sessionId) => { void selectSession(sessionId); setMobileNavOpen(false); }} />;
 
   return <div className="chat-workspace">
     <div className="chat-layout">
-      {navigation}
+      {navigation(desktopSearchRef)}
       <div className="chat-content-shell">
         <header className="chat-topbar">
-          <button className="mobile-nav-button" aria-label="打开会话导航" onClick={() => setMobileNavOpen(true)}><Menu size={19} /></button>
+          <button className="mobile-nav-button" aria-label="打开会话导航" onClick={(event) => { mobileNavReturnFocusRef.current = event.currentTarget; setCollapsed(false); setMobileNavOpen(true); }}><Menu size={19} /></button>
           <div className="topbar-title"><span>{activeSessionTitle}</span><small>AI 生成内容仅供参考，请结合运行记录核验</small></div>
           <div className="topbar-actions">
             <button
@@ -169,9 +204,9 @@ export function App() {
         </main>
       </div>
     </div>
-    {mobileNavOpen && <div className="mobile-session-layer" role="dialog" aria-label="会话导航">
+    {mobileNavOpen && <><button type="button" className="mobile-session-backdrop" aria-label="点击遮罩关闭会话导航" onClick={() => setMobileNavOpen(false)} /><div className="mobile-session-layer" role="dialog" aria-modal="true" aria-label="会话导航">
       <button className="sheet-dismiss" aria-label="关闭会话导航" onClick={() => setMobileNavOpen(false)}><X size={18} /></button>
-      {navigation}
-    </div>}
+      {navigation(mobileSearchRef)}
+    </div></>}
   </div>;
 }

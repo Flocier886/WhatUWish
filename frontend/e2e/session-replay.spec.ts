@@ -1,4 +1,7 @@
 import { expect, test } from '@playwright/test';
+import { installDemoRuntimeFixture } from './demo-runtime-fixture';
+
+test.beforeEach(async ({ page }) => { await installDemoRuntimeFixture(page); });
 
 test('用户可新建并切换会话，消息不会混入其他会话', async ({ page }, testInfo) => {
   await page.goto('/');

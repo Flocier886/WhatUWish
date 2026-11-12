@@ -12,17 +12,17 @@ function operationsFor(state: ReturnType<typeof createInitialState>) {
 }
 
 describe('ConversationStream', () => {
-  it('通过统一 target 打开工具详情，不在主过程区内联 observation', async () => {
+  it('在对话中展开工具结果，并通过统一 target 打开工作区详情', async () => {
     const state = runtimeReducer(createInitialState(), { type: 'REPLAY_LOADED', run: historySuccessReplay.run, events: historySuccessReplay.events });
     const onWorkspaceSelect = vi.fn();
     render(<ConversationStream state={state} operationsByRunId={operationsFor(state)} onWorkspaceSelect={onWorkspaceSelect} />);
 
     expect(screen.getByText(historySuccessReplay.run.task)).toBeInTheDocument();
     expect(screen.getByText(/已完成反馈汇总/)).toBeInTheDocument();
-    await userEvent.setup().click(screen.getByRole('button', { name: '展开执行过程，共调用 1 个工具' }));
-    await userEvent.setup().click(screen.getByRole('button', { name: '查看工具详情 skill_grep_tool' }));
+    await userEvent.setup().click(screen.getByRole('button', { name: /搜索内容.*pattern=满意度/ }));
+    expect(screen.getByText(/48 条反馈中发现 19 条/)).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: '在工作区查看 搜索内容' }));
     expect(onWorkspaceSelect).toHaveBeenCalledWith({ kind: 'operation', runId: 'run-history-success', operationId: 'tool-history-1' });
-    expect(screen.queryByText(/48 条反馈中发现 19 条/)).not.toBeInTheDocument();
     expect(screen.queryByText(/artifact:feedback-summary-july/)).not.toBeInTheDocument();
   });
 
@@ -42,22 +42,33 @@ describe('ConversationStream', () => {
     expect(screen.queryByText(/反馈集中在节奏/)).not.toBeInTheDocument();
   });
 
+  it('终答可直接复制原文并显示结果', async () => {
+    const user = userEvent.setup();
+    const clipboardWrite = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+    const state = runtimeReducer(createInitialState(), { type: 'REPLAY_LOADED', run: historySuccessReplay.run, events: historySuccessReplay.events });
+    render(<ConversationStream state={state} />);
+    await user.click(screen.getByRole('button', { name: '复制回答原文' }));
+    expect(clipboardWrite).toHaveBeenCalledWith(expect.stringContaining('已完成反馈汇总'));
+    expect(await screen.findByRole('status')).toHaveTextContent('已复制');
+    clipboardWrite.mockRestore();
+  });
+
   it('只为真实 Operation 和 Artifact 渲染可用详情入口', () => {
     const state = runtimeReducer(createInitialState(), { type: 'REPLAY_LOADED', run: historySuccessReplay.run, events: historySuccessReplay.events });
     render(<ConversationStream state={state} operationsByRunId={operationsFor(state)} />);
-    expect(screen.getByRole('button', { name: '展开执行过程，共调用 1 个工具' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('button', { name: '执行过程 1 项操作已完成' })).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getAllByRole('button', { name: '查看文件详情 课程反馈聚合表.csv' })).toHaveLength(1);
     expect(screen.queryByRole('button', { name: '展开运行状态' })).not.toBeInTheDocument();
   });
 
-  it('终态过程组默认收缩，用户展开后以紧凑节点显示工具', async () => {
+  it('终态过程默认展示工具行，用户仍可收起整个过程', async () => {
     const state = runtimeReducer(createInitialState(), { type: 'REPLAY_LOADED', run: historySuccessReplay.run, events: historySuccessReplay.events });
     render(<ConversationStream state={state} operationsByRunId={operationsFor(state)} />);
-    const toggle = screen.getByRole('button', { name: '展开执行过程，共调用 1 个工具' });
-    expect(screen.queryByRole('button', { name: '查看工具详情 skill_grep_tool' })).not.toBeInTheDocument();
+    const toggle = screen.getByRole('button', { name: '执行过程 1 项操作已完成' });
+    expect(screen.getByRole('button', { name: '在工作区查看 搜索内容' })).toBeInTheDocument();
     await userEvent.setup().click(toggle);
-    expect(screen.getByRole('button', { name: '查看工具详情 skill_grep_tool' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '收起执行过程，共调用 1 个工具' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.queryByRole('button', { name: '在工作区查看 搜索内容' })).not.toBeInTheDocument();
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('renders the formal artifact delivery card for a historical replay', () => {
@@ -107,8 +118,8 @@ describe('ConversationStream', () => {
     const current = operations[run.runId][0];
     operations[run.runId] = [{ ...current, state: 'RUNNING' }];
     render(<ConversationStream state={state} operationsByRunId={operations} />);
-    expect(screen.getByRole('button', { name: '收起执行过程，共调用 1 个工具' })).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('button', { name: '查看工具详情 skill_grep_tool' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /正在执行任务.*正在搜索内容/ })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: '在工作区查看 搜索内容' })).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('正在');
   });
 });
