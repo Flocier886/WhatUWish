@@ -22,7 +22,7 @@ describe('HttpImageGenerationWorkbenchDataSource', () => {
 
     await source.generate({
       sessionId: 'session-1', prompt: '生成一张图', mode: 'edits', size: '1024x1024', count: 1,
-      references: [first, second], masks: [],
+      outputFileName: 'first', references: [first, second], masks: [],
     });
 
     const [target, init] = fetchMock.mock.calls[0] as [string, RequestInit];
@@ -32,6 +32,7 @@ describe('HttpImageGenerationWorkbenchDataSource', () => {
     expect(init.headers).toEqual({ Accept: 'application/json' });
     const form = init.body as FormData;
     expect(form.get('sessionId')).toBe('session-1');
+    expect(form.get('outputFileName')).toBe('first');
     expect(form.getAll('references')).toEqual([first, second]);
   });
 

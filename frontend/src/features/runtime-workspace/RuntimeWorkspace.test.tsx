@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
@@ -49,22 +49,46 @@ describe('RuntimeWorkspace', () => {
     expect(screen.getByRole('link', { name: '打开来源 公开文档' })).toHaveAttribute('rel', expect.stringContaining('noopener'));
   });
 
-  it('文件详情只显示公开元数据和下载，不默认加载正文', () => {
+  it('不同 Rich Tool 使用自己的工作区名称', () => {
     const runtimeProps = props();
-    render(<RuntimeWorkspace {...runtimeProps} view="files" target={{ kind: 'artifact', runId: 'run-1', artifactId: 'artifact-1' }} />);
-    expect(screen.getAllByText('带来源的研究报告')).not.toHaveLength(0);
-    expect(screen.getByRole('link', { name: '下载文件' })).toHaveAttribute('href', expect.stringContaining('/run-1/artifact-1/download'));
-    expect(screen.getByText(/正文不会在详情区默认加载/)).toBeInTheDocument();
+    render(<RuntimeWorkspace {...runtimeProps} operationsByRunId={{ 'run-1': [{ ...operation, toolName: 'code_interpreter' }] }} />);
+    expect(screen.getByRole('heading', { name: '多步代码分析详情' })).toBeInTheDocument();
+    expect(screen.getByLabelText('多步代码分析概览')).toBeInTheDocument();
   });
 
-  it('动态与文件一级视图通过受控回调切换，文件视图复用现有预览入口', async () => {
+  it('文件工作区直接加载后端许可的预览并保留放大和下载', async () => {
+    const previousFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn().mockResolvedValue({ ok: true, headers: new Headers({ 'content-type': 'text/markdown' }), text: async () => '# 可阅读的研究报告' });
+    const runtimeProps = props();
+    try {
+      render(<RuntimeWorkspace {...runtimeProps} view="files" target={{ kind: 'artifact', runId: 'run-1', artifactId: 'artifact-1' }} />);
+      expect(await screen.findByRole('heading', { name: '可阅读的研究报告' })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: '下载文件 研究报告.md' })).toHaveAttribute('href', expect.stringContaining('/run-1/artifact-1/download'));
+      expect(screen.getByRole('button', { name: '放大阅读 研究报告.md' })).toBeInTheDocument();
+    } finally { globalThis.fetch = previousFetch; }
+  });
+
+  it('文件失效时展示访问状态且不请求预览正文', async () => {
+    const previousFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn();
+    const runtimeProps = props();
+    try {
+      render(<RuntimeWorkspace {...runtimeProps} view="files" target={{ kind: 'artifact', runId: 'run-1', artifactId: 'artifact-1' }} artifactsById={{ 'artifact-1': { ...artifact, accessState: 'NOT_FOUND', previewSupported: false, downloadSupported: false } }} />);
+      expect(await screen.findByRole('alert')).toHaveTextContent('这个文件不存在或已被删除');
+      expect(screen.queryByRole('link', { name: '下载文件 研究报告.md' })).not.toBeInTheDocument();
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+    } finally { globalThis.fetch = previousFetch; }
+  });
+
+  it('动态与文件一级视图通过受控回调切换，文件视图保留放大入口', async () => {
     const runtimeProps = props();
     const { rerender } = render(<RuntimeWorkspace {...runtimeProps} />);
     await userEvent.setup().click(screen.getByRole('tab', { name: /文件/ }));
     expect(runtimeProps.onViewChange).toHaveBeenCalledWith('files');
     rerender(<RuntimeWorkspace {...runtimeProps} view="files" target={{ kind: 'artifact', runId: 'run-1', artifactId: 'artifact-1' }} />);
-    expect(screen.getByRole('button', { name: '预览文件 研究报告.md' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '放大阅读 研究报告.md' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '下载文件 研究报告.md' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('预览服务暂时不可用'));
   });
 
   it('折叠、专注与恢复跟随均由外部受控状态负责', async () => {

@@ -27,4 +27,16 @@ describe('SessionSidebar', () => {
     expect(screen.getByRole('button', { name: '展开会话导航' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '新建对话' })).not.toBeInTheDocument();
   });
+
+  it('按标题筛选已加载会话并展示空结果', async () => {
+    const user = userEvent.setup();
+    const onQuery = vi.fn();
+    const { rerender } = render(<SessionSidebar sessions={sessions} activeSessionId="session-1" collapsed={false} searchQuery="课程设计" onSearchQueryChange={onQuery} onToggle={vi.fn()} onCreate={vi.fn()} onSelect={vi.fn()} />);
+    expect(screen.getByRole('button', { name: /下周课程设计讨论/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /课程反馈行动建议/ })).not.toBeInTheDocument();
+    await user.type(screen.getByRole('searchbox', { name: '按标题搜索会话' }), 'x');
+    expect(onQuery).toHaveBeenCalledWith('课程设计x');
+    rerender(<SessionSidebar sessions={sessions} activeSessionId="session-1" collapsed={false} searchQuery="无匹配" onToggle={vi.fn()} onCreate={vi.fn()} onSelect={vi.fn()} />);
+    expect(screen.getByText('未找到匹配的会话')).toBeInTheDocument();
+  });
 });

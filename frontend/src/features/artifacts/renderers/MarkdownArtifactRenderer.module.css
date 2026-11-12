@@ -61,6 +61,14 @@
   .tocNavOpen { display: grid; }
 }
 
+@container (max-width: 660px) {
+  .layout { display: block; }
+  .toc { position: static; max-height: none; margin-bottom: 14px; overflow: visible; border: 1px solid #dfe2e6; border-radius: 5px; }
+  .tocToggle { display: block; }
+  .tocNav { display: none; max-height: 220px; overflow-y: auto; padding: 0 8px 8px; }
+  .tocNavOpen { display: grid; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .tocItem { transition: none; }
 }

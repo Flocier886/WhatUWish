@@ -152,6 +152,7 @@ def test_single_image_edit_keeps_native_multipart_mask_and_chat_fallback(monkeyp
         mode="edits",
         referenceArtifacts=[input_artifact("reference-1")],
         maskArtifacts=[input_artifact("mask-1", role="mask")],
+        n=2,
     )
 
     async def read_reference(_client, artifact, _adapter):
@@ -172,11 +173,35 @@ def test_single_image_edit_keeps_native_multipart_mask_and_chat_fallback(monkeyp
 
     assert primary["url"].endswith("/images/edits")
     assert primary["multipart"] is True
-    assert [item[0] for item in primary["body"]] == ["model", "prompt", "response_format", "image", "mask"]
+    assert [item[0] for item in primary["body"]] == ["model", "prompt", "response_format", "image", "n", "mask"]
+    assert ("n", (None, "2")) in primary["body"]
     assert fallback is not None and fallback["url"].endswith("/chat/completions")
 
 
-def test_multiple_reference_edit_keeps_responses_and_ordered_mask_contents(monkeypatch):
+def test_multiple_reference_edit_uses_native_image_array_in_order(monkeypatch):
+    request = start_request(referenceArtifacts=[input_artifact("ref-1"), input_artifact("ref-2")])
+    seen = []
+
+    async def image_bytes(_client, artifact, _adapter):
+        seen.append(artifact.artifact_id)
+        return PNG_BYTES, artifact.mime_type
+
+    async def data_url(_client, artifact, _adapter):
+        return f"data:image/png;base64,{artifact.artifact_id}"
+
+    monkeypatch.setattr(image_core, "_reference_to_image_bytes", image_bytes)
+    monkeypatch.setattr(image_core, "_reference_to_data_url", data_url)
+    primary, fallback = asyncio.run(image_core._build_generation_requests(
+        request, "edits", "https://image.example/v1", "image-test-model", object(), object(),
+    ))
+
+    assert primary["url"].endswith("/images/edits")
+    assert [item[0] for item in primary["body"]] == ["model", "prompt", "response_format", "image[]", "image[]"]
+    assert seen == ["ref-1", "ref-2"]
+    assert fallback is not None and fallback["url"].endswith("/chat/completions")
+
+
+def test_multiple_reference_with_mask_keeps_ordered_multimodal_contents(monkeypatch):
     request = start_request(
         referenceArtifacts=[input_artifact("ref-1"), input_artifact("ref-2")],
         maskArtifacts=[input_artifact("mask-1", role="mask")],

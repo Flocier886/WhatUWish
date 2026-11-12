@@ -1156,9 +1156,12 @@ body {
   }
 
   .topbar-title small,
-  .topbar-actions {
+  .credit-pill {
     display: none;
   }
+
+  .topbar-actions { display: flex; }
+  .topbar-tool-button { min-height: 34px; padding: 0 8px; font-size: 11px; }
 
   .mobile-nav-button {
     display: grid;
@@ -1851,6 +1854,32 @@ body,
 .conversation-input-files button small { flex: none; color: #68777d; }
 .conversation-input-files button:disabled { opacity: .55; cursor: default; }
 .conversation-input-image { display: block; max-width: min(100%, 360px); max-height: 240px; margin-top: 8px; object-fit: contain; background: #fff; }
+/* 搜索框直接接收输入；会话文件列表悬浮于输入区上方。 */
+.sidebar-search { border-radius: 8px; background: #fff; transition: border-color .15s, box-shadow .15s; }
+.sidebar-search:focus-within { border-color: #55918e; box-shadow: 0 0 0 3px rgba(70, 137, 132, .12); }
+.sidebar-search input { min-width: 0; flex: 1; height: 40px; padding: 0; border: 0; outline: 0; color: var(--ink); background: transparent; font: inherit; font-size: 13px; }
+.sidebar-search input::placeholder { color: var(--muted); }
+.sidebar-search input::-webkit-search-cancel-button { display: none; }
+.sidebar-search button { width: 28px; height: 28px; flex: 0 0 28px; display: grid; place-items: center; border: 0; border-radius: 5px; color: var(--muted); background: transparent; cursor: pointer; }
+.sidebar-search button:hover { color: var(--ink); background: var(--chat-surface-soft); }
+.composer-input-shell { position: relative; }
+.composer-files-panel { position: absolute; z-index: 20; right: 0; bottom: calc(100% + 8px); left: 0; max-height: min(360px, 48vh); overflow: auto; padding: 10px 14px; border: 1px solid var(--chat-border); border-radius: 8px; background: #fff; box-shadow: 0 16px 40px rgba(20, 33, 35, .18); }
+.session-search-empty { padding: 16px 8px; color: #748084; font-size: 12px; text-align: center; }
+.composer-toolbar { flex-wrap: wrap; }.agent-picker { min-width: 210px; max-width: 100%; }.composer-toolbar .command-button { margin-left: auto; }.composer-hint:empty { display: none; }
+.mobile-session-backdrop { display: none; }
+.answer-actions { min-height: 32px; display: flex; align-items: center; gap: 7px; margin-top: 8px; color: #68767a; font-size: 11px; }
+.answer-actions button { width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 6px; color: #627176; background: transparent; }.answer-actions button:hover { color: #245d62; background: #edf5f4; }.answer-actions button:focus-visible { outline: 2px solid #44858b; outline-offset: 2px; }
+@media (max-width: 760px) {
+  .mobile-session-backdrop { position: fixed; z-index: 49; inset: 0; display: block; width: 100%; border: 0; background: rgba(18,26,28,.42); }
+  .mobile-session-layer { z-index: 50; }
+  .composer-toolbar { gap: 5px; }
+  .composer-file-action, .browser-control > .composer-tool-chip { width: 34px; min-width: 34px; padding: 0; justify-content: center; }
+  .composer-file-action > span, .browser-control-label { display: none; }
+  .composer-file-action small { font-size: 10px; }
+  .agent-picker { min-width: min(100%, 190px); flex: 1 1 180px; }
+  .step-control { flex: 0 0 auto; }
+  .command-button { flex: 0 0 36px; }
+}
 /* 4D 桌面接管卡片与现有对话密度一致。 */
 .desktop-control-card { max-width: 520px; padding: 13px 15px; border: 1px solid #d7e1e2; border-radius: 8px; background: #f7fbfa; }
 .desktop-control-card-heading { display: flex; align-items: center; gap: 7px; color: #29484b; font-size: 13px; }

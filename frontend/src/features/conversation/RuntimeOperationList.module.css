@@ -1,49 +1,13 @@
-.processGroup { min-width: 0; margin: 10px 0 12px; overflow: hidden; border: 1px solid #e1e6eb; border-radius: 14px; background: rgba(250,251,252,.78); transition: border-color .18s ease, background .18s ease, box-shadow .18s ease; }
-.activeGroup { border-color: #cfdded; background: linear-gradient(180deg, #f7faff, #fbfcfd); box-shadow: 0 6px 20px rgba(50,83,118,.055); }
-.completedGroup { background: #fbfcfc; }
-.groupHeader { width: 100%; min-height: 54px; display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 0; color: #37414b; background: transparent; text-align: left; }
-.groupHeader:hover { background: rgba(239,244,249,.65); }
-.groupIcon { width: 28px; height: 28px; flex: 0 0 28px; display: grid; place-items: center; border-radius: 9px; color: #557aa1; background: #e9f1f9; }
-.completedGroup .groupIcon { color: #64816f; background: #edf5ef; }
-.groupCopy, .copy { min-width: 0; flex: 1; }
-.groupCopy strong, .groupCopy small, .copy strong, .copy small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.groupCopy strong { color: #303943; font-size: 12px; font-weight: 720; }
-.groupCopy small { margin-top: 3px; color: #7e8791; font-size: 10px; }
-.groupHint { color: #8b939c; font-size: 10px; }
-.groupChevron { color: #75808b; transition: transform .18s ease; }
-.groupHeader[aria-expanded="true"] .groupChevron { transform: rotate(180deg); }
-.timeline { position: relative; display: grid; gap: 1px; margin: 0; padding: 2px 10px 11px; list-style: none; animation: reveal .18s ease-out both; }
-.timelineItem { position: relative; min-width: 0; display: grid; grid-template-columns: 22px minmax(0, 1fr); }
-.timelineRail { position: relative; display: flex; justify-content: center; }
-.timelineRail::before { content: ''; position: absolute; top: 0; bottom: 0; width: 1px; background: #dce3ea; }
-.timelineItem:first-child .timelineRail::before { top: 18px; }
-.timelineItem:last-child .timelineRail::before { bottom: calc(100% - 19px); }
-.timelineRail > span { position: relative; z-index: 1; width: 7px; height: 7px; margin-top: 16px; border: 2px solid #f8fafb; border-radius: 50%; background: #8aa0b5; box-shadow: 0 0 0 1px #cbd6e0; }
-.itemSurface, .operationRow { min-width: 0; border: 1px solid transparent; border-radius: 9px; transition: border-color .15s ease, background .15s ease; }
-.operationRow { width: 100%; min-height: 39px; display: flex; align-items: center; gap: 8px; padding: 4px 7px; color: #414b55; background: transparent; text-align: left; }
-.operationRow:hover, .itemSurface:hover { border-color: #dce4eb; background: #fff; }
-.operationIcon, .richIcon { width: 25px; height: 25px; flex: 0 0 25px; display: grid; place-items: center; border-radius: 7px; color: #66798b; background: #edf1f4; }
-.richIcon { color: #416994; background: #e8f0fa; }
-.copy strong { color: #414a54; font-size: 11px; font-weight: 680; text-transform: capitalize; }
-.copy small { margin-top: 1px; color: #89919a; font-size: 9px; }
-.state { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; color: #737e89; font-size: 9px; }
-.failed .state { color: #a94f48; }
-.failed .timelineRail > span { background: #bd6d66; }
-.selected .operationRow, .selected .itemSurface { border-color: #a9bfd5; background: #f7faff; box-shadow: inset 2px 0 #668db5; }
-.itemMain { min-width: 0; display: flex; align-items: center; }
-.itemContent { min-width: 0; min-height: 42px; flex: 1; display: flex; align-items: center; gap: 8px; padding: 4px 7px; border: 0; color: #414b55; background: transparent; text-align: left; }
-.stageToggle { min-height: 27px; display: inline-flex; align-items: center; gap: 4px; margin-right: 5px; padding: 0 6px; border: 0; border-radius: 6px; color: #6d7e90; background: transparent; font-size: 9px; }
-.stageToggle:hover { color: #416b96; background: #edf3f9; }
-.stageToggle svg { transition: transform .16s ease; }
-.stageToggle[aria-expanded="true"] svg { transform: rotate(180deg); }
-.stageList { display: grid; margin: 0 7px 7px 39px; padding-left: 9px; border-left: 1px solid #dce5ee; animation: reveal .16s ease-out both; }
-.stageList button { min-width: 0; min-height: 35px; display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; gap: 7px; padding: 4px 5px; border: 0; border-radius: 6px; color: #56616c; background: transparent; text-align: left; }
-.stageList button:hover, .stageSelected { background: #f0f5fa !important; }
-.stageIndex { width: 17px; height: 17px; display: grid; place-items: center; border-radius: 50%; color: #67809a; background: #e8eef4; font-size: 8px; }
-.stageList strong, .stageList small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.stageList strong { font-size: 10px; font-weight: 650; }.stageList small { margin-top: 1px; color: #9299a1; font-size: 9px; }
-.spinning { animation: spin 1.2s linear infinite; }
-@keyframes spin { to { transform: rotate(360deg); } }
-@keyframes reveal { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: translateY(0); } }
-@media (max-width: 420px) { .groupHint, .state { display: none; }.groupHeader { padding-inline: 9px; }.timeline { padding-inline: 6px; }.timelineItem { grid-template-columns: 17px minmax(0,1fr); }.stageToggle span { display: none; }.stageList { margin-left: 31px; } }
-@media (prefers-reduced-motion: reduce) { .processGroup, .groupChevron, .itemSurface, .operationRow, .stageToggle svg { transition: none; }.timeline, .stageList, .spinning { animation: none; } }
+.processGroup { min-width: 0; margin: 12px 0 18px; border-top: 1px solid #e6e8e8; border-bottom: 1px solid #e6e8e8; }
+.groupHeader { width: 100%; min-height: 38px; display: flex; align-items: center; gap: 8px; padding: 6px 4px; border: 0; color: #576165; background: transparent; text-align: left; }
+.groupHeader strong { font-size: 13px; color: #30393b; }.groupHeader span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }.groupHeader > svg:last-child { transition: transform .18s; }.groupHeader[aria-expanded='true'] > svg:last-child { transform: rotate(180deg); }
+.toolList, .stageList { margin: 0; padding: 0; list-style: none; }.toolList { padding: 0 0 6px; }
+.toolItem { min-width: 0; border-top: 1px solid #eef0f0; }.toolHead, .stageHead { display: flex; align-items: stretch; min-width: 0; }.toolMain, .stageMain { min-width: 0; flex: 1; display: flex; align-items: center; gap: 9px; padding: 8px 4px; border: 0; color: #444e52; background: transparent; text-align: left; }.toolMain:hover, .stageMain:hover, .openWorkspace:hover { background: #f4f7f7; }
+.toolIcon { width: 27px; height: 27px; flex: 0 0 27px; display: grid; place-items: center; border-radius: 6px; color: #346f75; background: #eaf3f2; }.toolCopy, .stageCopy { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: 8px; }.toolCopy strong, .stageCopy strong { flex: 0 0 auto; color: #303a3d; font-size: 13px; font-weight: 650; }.toolCopy small, .stageCopy small { min-width: 0; overflow: hidden; color: #697478; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.toolStatus { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; color: #63806c; font-size: 11px; }.failed .toolStatus { color: #b2594e; }.duration { flex: 0 0 auto; color: #899298; font-size: 11px; }.chevron { flex: 0 0 auto; color: #879198; transition: transform .18s; }.toolMain[aria-expanded='true'] .chevron, .stageMain[aria-expanded='true'] > svg:last-child { transform: rotate(180deg); }
+.openWorkspace { width: 32px; flex: 0 0 32px; display: grid; place-items: center; border: 0; color: #68777d; background: transparent; }.selected .toolHead { background: #f1f7f6; }
+.toolDetails { margin: 0 32px 10px 40px; padding: 10px 12px; border-left: 2px solid #d7e7e5; color: #465257; background: #f9fbfa; font-size: 12px; line-height: 1.6; }.detailSection + .detailSection, .stageList + .detailSection { margin-top: 10px; }.detailSection > strong { display: block; margin-bottom: 3px; color: #67767a; font-size: 11px; }.detailSection p { white-space: pre-wrap; overflow-wrap: anywhere; }.observation { max-height: 300px; overflow: auto; overflow-wrap: anywhere; }.missingStart, .waiting { color: #7a8589; }.error { color: #a7453b; }
+.stageList { display: grid; gap: 2px; margin: 7px 0; }.stageItem { min-width: 0; border-top: 1px solid #e7eeee; }.stageMain { padding: 6px 3px; }.stageDot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: #70a4a0; }.stageCopy strong { font-size: 12px; }.stageCopy small { font-size: 11px; }.stageMain > svg:last-child { flex: 0 0 auto; transition: transform .18s; }.stageDetails { display: grid; gap: 8px; padding: 5px 8px 10px 15px; }.detailRow { min-width: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }.detailRow strong { color: #344247; font-size: 12px; }.detailRow span, .detailRow small { color: #68757a; font-size: 11px; }.detailRow a { width: fit-content; display: inline-flex; align-items: center; gap: 4px; color: #226b79; font-size: 12px; }
+.spinning { animation: spin 1.2s linear infinite; }@keyframes spin { to { transform: rotate(360deg); } }
+@media (max-width: 600px) { .toolCopy, .stageCopy { display: block; }.toolCopy strong, .toolCopy small, .stageCopy strong, .stageCopy small { display: block; }.toolCopy small, .stageCopy small { margin-top: 2px; }.toolStatus span, .duration { display: none; }.toolDetails { margin-left: 31px; margin-right: 0; }.groupHeader span { font-size: 11px; } }
+@media (prefers-reduced-motion: reduce) { .spinning { animation: none; }.chevron, .groupHeader > svg:last-child, .stageMain > svg:last-child { transition: none; } }

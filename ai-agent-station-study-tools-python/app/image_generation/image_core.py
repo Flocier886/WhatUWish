@@ -180,6 +180,14 @@ async def _build_generation_requests(
             "body": {"model": model_name, "messages": [{"role": "user", "content": chat_content}]},
         }
 
+    if not request.mask_artifacts:
+        primary_request = await _build_native_multi_edit_request(request, base_url, model_name, client, artifact_adapter)
+        _, chat_content = await _build_edit_contents(request, client, artifact_adapter)
+        return primary_request, {
+            "url": f"{base_url}/chat/completions",
+            "body": {"model": model_name, "messages": [{"role": "user", "content": chat_content}]},
+        }
+
     responses_content, chat_content = await _build_edit_contents(request, client, artifact_adapter)
     tool = {"type": "image_generation"}
     if request.size:
@@ -216,10 +224,32 @@ async def _build_native_edit_request(
     ]
     if request.size:
         files.append(("size", (None, request.size)))
+    files.append(("n", (None, str(request.n))))
     mask_artifact = request.mask_artifacts[0] if request.mask_artifacts else None
     if mask_artifact:
         mask_bytes, mask_mime = await _reference_to_image_bytes(client, mask_artifact, artifact_adapter)
         files.append(("mask", ("mask.png", mask_bytes, mask_mime)))
+    return {"url": f"{base_url}/images/edits", "body": files, "multipart": True}
+
+
+async def _build_native_multi_edit_request(
+    request: ImageGenerationStartRequest,
+    base_url: str,
+    model_name: str,
+    client: httpx.AsyncClient,
+    artifact_adapter: ImageArtifactAdapter,
+) -> dict[str, Any]:
+    """无蒙版多图参考沿用 master 的 image[] 原生编辑协议。"""
+    files = [
+        ("model", (None, model_name)),
+        ("prompt", (None, request.prompt)),
+        ("response_format", (None, "b64_json")),
+    ]
+    if request.size:
+        files.append(("size", (None, request.size)))
+    for reference in request.reference_artifacts:
+        image_bytes, image_mime = await _reference_to_image_bytes(client, reference, artifact_adapter)
+        files.append(("image[]", (reference.file_name, image_bytes, image_mime)))
     return {"url": f"{base_url}/images/edits", "body": files, "multipart": True}
 
 
