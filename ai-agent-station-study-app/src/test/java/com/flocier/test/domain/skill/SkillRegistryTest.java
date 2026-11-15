@@ -42,7 +42,8 @@ public class SkillRegistryTest {
         Assert.assertTrue(definition.getToolRequirements().contains("file_read"));
         Assert.assertTrue(definition.getToolRequirements().contains("artifact_save"));
         Assert.assertTrue(definition.getPromptTemplates().containsKey("system"));
-        Assert.assertTrue(definition.getContent().contains("技能定位"));
+        Assert.assertNull(definition.getContent());
+        Assert.assertTrue(java.nio.file.Files.exists(definition.getBasePath().resolve("SKILL.md")));
         Assert.assertTrue(registry.assertPathAllowed(resolveSkillRoot()
                         .resolve("workspace-readme-summarizer")
                         .resolve("SKILL.md"))

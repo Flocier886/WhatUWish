@@ -1,11 +1,14 @@
 package com.flocier.test.domain.react;
 
 import com.flocier.domain.agent.runtime.agent.AgentContext;
+import com.flocier.domain.agent.model.entity.ExecuteCommandEntity;
 import com.flocier.domain.agent.runtime.agent.react.ReActAgent;
-import com.flocier.domain.agent.runtime.agent.summary.SummaryAgent;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
+import com.flocier.domain.agent.service.execute.react.ReactAgentWorkflowExecuteStrategy;
 import org.junit.Assert;
+import org.junit.Assume;
+import org.junit.BeforeClass;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,80 +20,70 @@ import java.util.List;
 import java.util.UUID;
 
 @RunWith(SpringRunner.class)
-@SpringBootTest
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("dev")
 public class ReActSkillLiveTest {
 
     @Autowired
-    private ReActAgent reActAgent;
+    private ReactAgentWorkflowExecuteStrategy workflow;
 
-    @Autowired
-    private SummaryAgent summaryAgent;
+    @BeforeClass
+    public static void explicitOptIn() {
+        Assume.assumeTrue("真实模型验收需显式开启", Boolean.getBoolean("skill.migration.live"));
+    }
 
     @Test
-    public void shouldRunReactFlowWithMasterStyleSkillTools() {
-        String sessionId = "react-master-style-skill-live-" + UUID.randomUUID();
-        String task = "请使用 master-style skill 工具链完成一次测试："
-                + "先调用 skill_tool 查看可用 skill，再读取 master-style-fixture 的说明，"
-                + "必要时查看 references/guide.md，最后总结这个 skill 的用途。"
-                + "不要调用 skill_execute_tool。";
+    public void shouldRunReactFlowWithMasterStyleSkillTools() throws Exception {
+        String sessionId = "skill-read-" + UUID.randomUUID();
+        String task = "请查找 master-style-fixture 这个 skill，读取它的说明和 references/guide.md，"
+                + "最后简要总结它的用途，并引用参考资料中的一个具体信息。";
         AgentContext context = AgentContext.builder()
-                .requestId("react-master-style-skill-live-request-8")
+                .requestId("skill-read-" + UUID.randomUUID())
                 .sessionId(sessionId)
                 .query(task)
                 .task(task)
-                .maxStep(6)
+                .maxStep(10)
                 .build();
 
         assertReactFinished(context);
 
         Assert.assertNotNull(context.getToolExecutionResults());
         Assert.assertFalse(context.getToolExecutionResults().isEmpty());
-        Assert.assertTrue(hasSuccessfulTool(context, "skill_tool"));
-        Assert.assertTrue(hasSuccessfulTool(context, "skill_read_tool")
-                || hasSuccessfulTool(context, "skill_list_directory_tool")
-                || hasSuccessfulTool(context, "skill_grep_tool")
-                || hasSuccessfulTool(context, "skill_glob_tool"));
-        Assert.assertFalse(hasTool(context, "skill_execute_tool"));
+        Assert.assertTrue(hasSuccessfulTool(context, "skill_view"));
+        Assert.assertTrue(hasSuccessfulTool(context, "workspace_read"));
+        assertNoLegacyTools(context);
 
         assertToolCallingMemory(context);
         assertTraceRecorded(context);
     }
 
     @Test
-    public void shouldRunReactFlowAndExecuteRegisteredSkillScript() {
-        String sessionId = "react-master-style-skill-script-live-" + UUID.randomUUID();
-        String task = "请使用 master-style skill 工具链执行一次注册脚本测试："
-                + "先调用 skill_tool 找到 master-style-fixture，"
-                + "再调用 skill_script_runner_tool 执行它的 summarize 脚本，"
-                + "arguments.text 使用“这是一次 master 风格 skill runtime 测试”。"
-                + "不要调用 skill_execute_tool。";
+    public void shouldRunReactFlowAndExecuteRegisteredSkillScript() throws Exception {
+        String sessionId = "skill-script-" + UUID.randomUUID();
+        String task = "请找到并阅读 master-style-fixture skill，按其中的说明用 bash 执行 summarize 脚本，"
+                + "处理文字“这是一次 skill runtime 迁移测试”，并交付脚本生成的 summary.txt 文件。";
         AgentContext context = AgentContext.builder()
-                .requestId("react-master-style-skill-script-live-request-8")
+                .requestId("skill-script-" + UUID.randomUUID())
                 .sessionId(sessionId)
                 .query(task)
                 .task(task)
-                .maxStep(6)
+                .maxStep(10)
                 .build();
 
         assertReactFinished(context);
 
-        ToolExecutionResult scriptResult = findFirstTool(context, "skill_script_runner_tool");
+        ToolExecutionResult scriptResult = findFirstTool(context, "bash");
         Assert.assertNotNull(scriptResult);
         Assert.assertTrue(scriptResult.isSuccess());
-        Assert.assertFalse(hasTool(context, "skill_execute_tool"));
+        assertNoLegacyTools(context);
         Assert.assertNotNull(scriptResult.getArtifactRefs());
         Assert.assertFalse(scriptResult.getArtifactRefs().isEmpty());
     }
 
-    private void assertReactFinished(AgentContext context) {
-        String reactResult = reActAgent.run(context);
-        String finalSummary = summaryAgent.run(context);
-
-        Assert.assertNotNull(reactResult);
-        Assert.assertFalse(reactResult.isBlank());
-        Assert.assertNotNull(finalSummary);
-        Assert.assertFalse(finalSummary.isBlank());
+    private void assertReactFinished(AgentContext context) throws Exception {
+        workflow.execute(ExecuteCommandEntity.builder().aiAgentId("react-runtime")
+                .sessionId(context.getSessionId()).message(context.getTask()).maxStep(10).build(), context);
+        Assert.assertNotNull(context.getResult());
         Assert.assertNotNull(context.getAttribute("runId"));
     }
 
@@ -109,8 +102,14 @@ public class ReActSkillLiveTest {
         List<String> trace = context.getAttribute(ReActAgent.REACT_TRACE_KEY);
         Assert.assertNotNull(trace);
         Assert.assertFalse(trace.isEmpty());
-        Assert.assertNotNull(context.getAttribute(SummaryAgent.FINAL_SUMMARY_KEY));
         Assert.assertNotNull(context.getAttribute(ReActAgent.REACT_LAST_PROMPT_KEY));
+    }
+
+    private void assertNoLegacyTools(AgentContext context) {
+        for (String name : List.of("skill_tool", "skill_read_tool", "skill_list_directory_tool",
+                "skill_glob_tool", "skill_grep_tool", "skill_script_runner_tool")) {
+            Assert.assertFalse("旧 skill 工具仍被调用：" + name, hasTool(context, name));
+        }
     }
 
     private boolean hasSuccessfulTool(AgentContext context, String toolName) {

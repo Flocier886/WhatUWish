@@ -296,6 +296,12 @@ Java 按 `dev`、`prod`、`test` profile 加载项目运行配置，Python 服�
 
 本机 Python 私有覆盖文件 `ai-agent-station-study-tools-python/config/application.local.yaml` 已由根 `.gitignore` 忽略。公开同步前还需检查 Git 历史；从当前树排除文件，并不会自动删除既有提交中的配置内容。
 
+材料工具（含文档生成、Bash、代码执行）使用两端一致的服务间令牌。本机开发时，Java 在已忽略的 `ai-agent-station-study-app/config/application.local.yml` 设置 `conversation.material.bridge-token`，Python 在各自已忽略的 `config/application.local.yaml` 设置 `material-bridge.token`；两个值必须相同且非空。Java `dev` 配置会导入自己的本机文件，Python 由配置加载器读取自己的本机文件。部署时仍可在两个进程分别用 `AI_AGENT_MATERIAL_BRIDGE_TOKEN` 覆盖；更改配置后重启相应进程。普通 `web_search` 的 Java 请求超时由 `conversation.python-tool.web-search-timeout-seconds` 控制，默认 120 秒，以覆盖多来源顺序尝试。
+
+当前 Java `dev` 配置已开放 `code_execution`、Bash 和 E2B 桌面；Python 侧也须在自己的本机 YAML 中设置 `code-execution.enabled: true`。本机配置已填写。部署时可用 `AI_AGENT_CODE_EXECUTION_ENABLED` 覆盖；明确设为 `false` 会关闭 Python 执行入口。`code_interpreter` 是另一个默认关闭的多步工具，须两端分别显式启用，不随单步执行自动开放。
+
+Kernel 的 `reactor.agent-browser.enabled` 和 `api-key` 也在 Java 的本机私密配置中；Python 不读取或保存 Kernel Key。云端浏览器自身的站点登录态仍需另行管理。
+
 数据库脚本位于 `docs/sql/`。项目当前没有统一自动迁移框架；首次部署或升级时，应根据目标版本的阶段交接确认并按要求执行对应 SQL。
 
 本项目的本机 Java profile 与 Python 配置按当前开发环境维护。若从公开 GitHub 副本重新搭建环境，需要自行提供数据库、模型、搜索 Provider 和对象存储配置；公开副本不包含本项目私有开发配置。共享部署环境的密钥应由部署平台 Secret 管理。

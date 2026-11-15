@@ -101,6 +101,22 @@ def test_material_route_requires_service_token_before_parsing_request(monkeypatc
     assert asyncio.run(invoke({"X-Material-Bridge-Token": "test-only-secret"})).status_code == 422
 
 
+def test_material_route_uses_python_local_config_without_environment_token(monkeypatch):
+    monkeypatch.delenv("AI_AGENT_MATERIAL_BRIDGE_TOKEN", raising=False)
+    monkeypatch.setattr("app.main.load_application_configuration",
+                        lambda: {"material-bridge": {"token": "local-config-token"}})
+
+    async def invoke(token):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                    base_url="http://test") as client:
+            return await client.post("/api/v1/material/execute",
+                                     headers={"X-Material-Bridge-Token": token},
+                                     content=b"untrusted request")
+
+    assert asyncio.run(invoke("wrong")).status_code == 403
+    assert asyncio.run(invoke("local-config-token")).status_code == 422
+
+
 def test_material_route_reads_shared_workspace_without_upload(monkeypatch):
     monkeypatch.setenv("AI_AGENT_MATERIAL_BRIDGE_TOKEN", "test-only-secret")
     root = _workspace()

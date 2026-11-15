@@ -76,9 +76,9 @@ public class ConversationFileService {
      * 写入或登记失败时尝试移除对象并释放名额；调用方只有拿到返回的 fileId 才可将文件选入 Run。
      */
     @Transactional
-    public ConversationFileView upload(String sessionId, String token, String originalName,
+    public ConversationFileView upload(String sessionId, String originalName,
                                        String contentType, long declaredSize, InputStream input) throws IOException {
-        sessions.requireAccess(sessionId, token);
+        sessions.requireAccess(sessionId);
         if (declaredSize <= 0) throw new ConversationFileAccessException("FILE_EMPTY");
         if (declaredSize > maxFileBytes) throw new ConversationFileAccessException("FILE_TOO_LARGE");
         if (!uploads.tryAcquire()) throw new ConversationFileAccessException("FILE_UPLOAD_BUSY");
@@ -124,20 +124,20 @@ public class ConversationFileService {
         }
     }
 
-    /** 只返回当前令牌所属会话的安全展示字段，内部存储定位信息不进入响应。 */
-    public List<ConversationFileView> list(String sessionId, String token) {
-        sessions.requireAccess(sessionId, token);
+    /** 只返回指定会话的安全展示字段，内部存储定位信息不进入响应。 */
+    public List<ConversationFileView> list(String sessionId) {
+        sessions.requireAccess(sessionId);
         return repository.listFiles(sessionId).stream().map(this::view).toList();
     }
 
-    public ConversationFileView metadata(String sessionId, String token, String fileId) {
-        return view(requireOwned(sessionId, token, fileId));
+    public ConversationFileView metadata(String sessionId, String fileId) {
+        return view(requireOwned(sessionId, fileId));
     }
 
     /** 软移除会话文件并释放名额；历史 Run 已登记的输入事实不会随之删除。 */
     @Transactional
-    public void remove(String sessionId, String token, String fileId) {
-        ConversationFileRecord file = requireOwned(sessionId, token, fileId);
+    public void remove(String sessionId, String fileId) {
+        ConversationFileRecord file = requireOwned(sessionId, fileId);
         if ("REMOVED".equals(file.status())
                 || !repository.changeStatus(fileId, file.status(), "REMOVED", Instant.now())) {
             throw new ConversationFileAccessException("FILE_NOT_READY");
@@ -148,8 +148,8 @@ public class ConversationFileService {
         catch (RuntimeException cleanup) { log.warn("会话输入副本清理失败, fileId={}", fileId, cleanup); }
     }
 
-    public ConversationFileRecord requireReady(String sessionId, String token, String fileId) {
-        ConversationFileRecord file = requireOwned(sessionId, token, fileId);
+    public ConversationFileRecord requireReady(String sessionId, String fileId) {
+        ConversationFileRecord file = requireOwned(sessionId, fileId);
         if (!file.ready()) throw new ConversationFileAccessException("FILE_NOT_READY");
         return file;
     }
@@ -158,14 +158,14 @@ public class ConversationFileService {
      * 发送前按浏览器给出的顺序重新解析 fileId，拒绝重复、跨会话、非 READY 或内容已缺失的文件。
      * 返回的是服务端可信快照，浏览器不能提交 MIME、路径或 storageKey 代替它。
      */
-    public List<ConversationFileRecord> resolveSelection(String sessionId, String token, List<String> fileIds) {
+    public List<ConversationFileRecord> resolveSelection(String sessionId, List<String> fileIds) {
         if (fileIds == null || fileIds.isEmpty()) return List.of();
         if (fileIds.size() > maxFilesPerSession || fileIds.stream().anyMatch(id -> id == null || id.isBlank())
                 || new HashSet<>(fileIds).size() != fileIds.size()) {
             throw new ConversationFileAccessException("FILE_SELECTION_INVALID");
         }
         return fileIds.stream().map(id -> {
-            ConversationFileRecord file = requireReady(sessionId, token, id);
+            ConversationFileRecord file = requireReady(sessionId, id);
             try {
                 if (store.inspect(locator(file)).getSize() != file.fileSize()) {
                     repository.changeStatus(id, "READY", "UNAVAILABLE", null);
@@ -180,8 +180,8 @@ public class ConversationFileService {
     }
 
     /** 校验会话归属和 READY 状态后打开原始字节流；内容缺失时撤销新选择资格。 */
-    public InputStream download(String sessionId, String token, String fileId) {
-        ConversationFileRecord file = requireReady(sessionId, token, fileId);
+    public InputStream download(String sessionId, String fileId) {
+        ConversationFileRecord file = requireReady(sessionId, fileId);
         try {
             return store.openDownload(locator(file));
         } catch (ArtifactContentStoreException exception) {
@@ -191,12 +191,12 @@ public class ConversationFileService {
     }
 
     /** 仅对后端认定可预览的类型开放内容；图片走二进制流，文本受预览大小上限约束。 */
-    public Preview preview(String sessionId, String token, String fileId) {
-        ConversationFileRecord file = requireReady(sessionId, token, fileId);
+    public Preview preview(String sessionId, String fileId) {
+        ConversationFileRecord file = requireReady(sessionId, fileId);
         ArtifactPreviewDescriptor descriptor = previewDescriptor(file);
         if (descriptor == null) throw new ConversationFileAccessException("FILE_PREVIEW_UNSUPPORTED");
         if (ArtifactPreviewPolicy.isBinaryPreview(descriptor)) {
-            return new Preview(descriptor, file.mimeType(), download(sessionId, token, fileId));
+            return new Preview(descriptor, file.mimeType(), download(sessionId, fileId));
         }
         try {
             byte[] bytes = store.readPreview(locator(file), (int) ArtifactPreviewPolicy.PREVIEW_LIMIT_BYTES);
@@ -207,9 +207,9 @@ public class ConversationFileService {
         }
     }
 
-    /** 统一授权边界：先核对令牌，再用会话归属限制 fileId，避免凭猜测 ID 读取他人文件。 */
-    private ConversationFileRecord requireOwned(String sessionId, String token, String fileId) {
-        sessions.requireAccess(sessionId, token);
+    /** 本地单用户边界：核对会话和 fileId 归属。 */
+    private ConversationFileRecord requireOwned(String sessionId, String fileId) {
+        sessions.requireAccess(sessionId);
         ConversationFileRecord file = repository.findFile(fileId)
                 .orElseThrow(() -> new ConversationFileAccessException("FILE_NOT_FOUND"));
         if (!sessionId.equals(file.sessionId())) throw new ConversationFileAccessException("FILE_NOT_FOUND");

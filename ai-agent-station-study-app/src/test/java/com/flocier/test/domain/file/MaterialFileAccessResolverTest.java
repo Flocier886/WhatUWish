@@ -120,6 +120,32 @@ public class MaterialFileAccessResolverTest {
     }
 
     @Test
+    public void mapsDocumentImageIdsThroughAuthorizedArtifactAccess() throws Exception {
+        Fixture fixture = new Fixture();
+        try {
+            String id = UUID.randomUUID().toString().replace("-", "");
+            ArtifactLedgerEntity image = artifact(id, "session-material", 0);
+            image.setFileName("figure.png");
+            fixture.artifacts.save(image);
+            when(fixture.store.openDownload(org.mockito.ArgumentMatchers.any()))
+                    .thenAnswer(ignored -> new ByteArrayInputStream(new byte[8]));
+            var prepared = fixture.resolver.prepare(fixture.context, "document_generate", Map.of(
+                    "content", "![图](" + id + ")",
+                    "blocks", List.of(Map.of("type", "image", "file_id", id))));
+            String content = String.valueOf(prepared.arguments().get("content"));
+            assertTrue(content.contains("inputs/artifacts/" + id + "-figure.png"));
+            Map<?, ?> block = (Map<?, ?>) ((List<?>) prepared.arguments().get("blocks")).get(0);
+            assertEquals("inputs/artifacts/" + id + "-figure.png", block.get("path"));
+            assertFalse(block.containsKey("file_id"));
+            ArtifactLedgerEntity other = artifact(UUID.randomUUID().toString(), "another-session", 0);
+            fixture.artifacts.save(other);
+            assertThrows(IllegalArgumentException.class, () -> fixture.resolver.prepare(fixture.context,
+                    "document_generate", Map.of("blocks", List.of(Map.of("type", "image",
+                            "file_id", other.getArtifactId())))));
+        } finally { fixture.close(); }
+    }
+
+    @Test
     public void authorizesRetrievedSourcesForCodeToolsWithoutForwardingIds() throws Exception {
         Fixture fixture = new Fixture();
         try {

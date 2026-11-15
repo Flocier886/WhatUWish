@@ -56,10 +56,10 @@ public class RuntimeHistoryQueryService {
     @Autowired(required = false)
     private DesktopControlRepository desktopControlRepository;
 
-    /** 旧公开列表没有文件令牌入参，因此过滤所有受控文件会话，包括还没选文件的会话。 */
+    /** 当前本地单用户运行时按账本列出所有会话。 */
     public List<RuntimeSessionSummaryDTO> listSessions(Integer limit) {
         return ledgerQueryService.queryRecentSessions(LedgerSessionQueryEntity.builder().limit(normalizeLimit(limit)).build())
-                .stream().filter(session -> !hasFileSession(session.getSessionId()))
+                .stream()
                 .map(this::toSession).toList();
     }
 
@@ -89,23 +89,6 @@ public class RuntimeHistoryQueryService {
         if (!StringUtils.hasText(runId)) return Optional.empty();
         return ledgerQueryService.queryRunView(runId)
                 .map(view -> toRun(view.getRun(), executionReplayService.replayRun(runId), includeInputs));
-    }
-
-    public boolean hasUserInputs(String runId) {
-        return artifactLedgerRepository.findByRunId(runId).stream()
-                .anyMatch(item -> "input".equalsIgnoreCase(item.getArtifactRole())
-                        && "user_upload".equals(item.getSourceType()));
-    }
-
-    public boolean sessionHasUserInputs(String sessionId) {
-        return ledgerQueryService.queryRuns(LedgerRunQueryEntity.builder()
-                        .sessionId(sessionId).limit(Integer.MAX_VALUE).build()).stream()
-                .anyMatch(run -> hasUserInputs(run.getRunId()));
-    }
-
-    /** 供 HTTP 层判断详情读取是否必须校验文件会话令牌。 */
-    public boolean hasFileSession(String sessionId) {
-        return StringUtils.hasText(sessionId) && conversationFileRepository.findSession(sessionId).isPresent();
     }
 
     private RuntimeRunReplayDTO toRun(RunLedgerEntity run, RunReplayTimeline replay, boolean includeInputs) {

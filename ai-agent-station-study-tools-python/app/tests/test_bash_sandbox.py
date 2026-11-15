@@ -85,6 +85,16 @@ def test_bash_uses_same_owner_and_visible_desktop(runtime):
                                bash_sandbox.session_remote_root("test"), 15)]
 
 
+def test_bash_uses_python_config_when_process_flag_is_absent(runtime, monkeypatch):
+    from app.code_execution import sandbox_backend_config
+
+    root, _, _, _, _ = runtime
+    monkeypatch.delenv("AI_AGENT_CODE_EXECUTION_ENABLED")
+    monkeypatch.setattr(sandbox_backend_config, "_code_execution_config",
+                        lambda name: "true" if name == "enabled" else "")
+    assert execute(root, "check").success
+
+
 def test_failure_and_timeout_keep_execution_facts(runtime):
     root, _, _, _, _ = runtime
     failed = execute(root, "fail")
@@ -137,3 +147,20 @@ def test_local_bash_runs_registered_skill_and_keeps_library_edits(runtime, monke
     assert not root.joinpath("skills").exists()
     assert [item["relativePath"] for item in result.material_outputs] == ["outputs/result.txt"]
     assert manager.acquired == []
+
+
+def test_local_bash_runs_new_skill_before_registry_refresh(runtime, monkeypatch, tmp_path):
+    root, _, _, _, _ = runtime
+    library = tmp_path / "skill-library"
+    skill = library / "new-skill"
+    (skill / "scripts").mkdir(parents=True)
+    (skill / "SKILL.md").write_text("# new skill", encoding="utf-8")
+    (skill / "scripts" / "run.py").write_text("print('new-skill-ready')\n", encoding="utf-8")
+    monkeypatch.setattr(bash_sandbox, "get_sandbox_backend", lambda: "local")
+    monkeypatch.setenv("AI_AGENT_CODE_EXECUTION_ALLOW_LOCAL", "true")
+    result = execute(root, "python skills/new-skill/scripts/run.py",
+                     __skillPaths={}, __skillLibraryRoot=str(library))
+    assert result.success, result.llm_observation
+    assert result.structured["exitCode"] == 0
+    assert "new-skill-ready" in result.structured["stdout"]
+    assert result.structured["skillsMaterialized"] == ["new-skill"]

@@ -16,6 +16,12 @@ public class OpenCliArgvTest {
                 OpenCliArgv.rewrite(List.of("browser", "tabs"), List.of("-f", "json")));
         assertEquals(List.of("hackernews", "top", "--format=json"),
                 OpenCliArgv.rewrite(List.of("hackernews", "top", "--format=json"), List.of("-f", "json")));
+        assertEquals(List.of("--help"),
+                OpenCliArgv.rewrite(List.of("--help"), List.of("-f", "json")));
+        assertEquals(List.of("twitter", "--help"),
+                OpenCliArgv.rewrite(List.of("twitter", "--help"), List.of("-f", "json")));
+        assertEquals(List.of("twitter", "search", "--help", "-f", "yaml"),
+                OpenCliArgv.rewrite(List.of("twitter", "search", "--help", "-f", "yaml"), List.of("-f", "json")));
     }
 
     @Test

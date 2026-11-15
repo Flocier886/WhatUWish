@@ -17,6 +17,11 @@ public final class ArtifactPreviewPolicy {
      * 超出预算的图片仍可下载，但不进入内联预览，避免异常大对象长期占用浏览器 Reader。
      */
     public static final long IMAGE_PREVIEW_LIMIT_BYTES = 20L * 1024L * 1024L;
+    public static final long PDF_PREVIEW_LIMIT_BYTES = 20L * 1024L * 1024L;
+    public static final long OFFICE_PREVIEW_LIMIT_BYTES = 10L * 1024L * 1024L;
+    public static final long CSV_PREVIEW_LIMIT_BYTES = 2L * 1024L * 1024L;
+    /** 完整 HTML 页面可能包含内联样式和脚本；Reader 仍在隔离 iframe 内运行。 */
+    public static final long HTML_PREVIEW_LIMIT_BYTES = 1024L * 1024L;
 
     private ArtifactPreviewPolicy() {
     }
@@ -51,7 +56,8 @@ public final class ArtifactPreviewPolicy {
         }
         if (ArtifactPreviewDescriptor.HTML_KIND.equals(declared.getKind()) && isHtml(mimeType, fileName)
                 && !isHtmlSlides(mimeType, fileName)) {
-            return ArtifactPreviewDescriptor.htmlV1();
+            return isAvailableSize(accessState, size, HTML_PREVIEW_LIMIT_BYTES)
+                    ? ArtifactPreviewDescriptor.htmlV1() : null;
         }
         if (ArtifactPreviewDescriptor.HTML_SLIDES_KIND.equals(declared.getKind()) && isHtmlSlides(mimeType, fileName)) {
             return ArtifactPreviewDescriptor.htmlSlidesV1();
@@ -59,6 +65,20 @@ public final class ArtifactPreviewPolicy {
         if (ArtifactPreviewDescriptor.IMAGE_KIND.equals(declared.getKind()) && isPreviewableRasterImage(mimeType)) {
             return isAvailableSize(accessState, size, IMAGE_PREVIEW_LIMIT_BYTES)
                     ? ArtifactPreviewDescriptor.imageV1() : null;
+        }
+        if (ArtifactPreviewDescriptor.PDF_KIND.equals(declared.getKind()) && isPdf(mimeType, fileName)) {
+            return isAvailableSize(accessState, size, PDF_PREVIEW_LIMIT_BYTES)
+                    ? ArtifactPreviewDescriptor.pdfV1() : null;
+        }
+        if (ArtifactPreviewDescriptor.DOCX_KIND.equals(declared.getKind()) && isDocx(mimeType, fileName)) {
+            return isAvailableSize(accessState, size, OFFICE_PREVIEW_LIMIT_BYTES)
+                    ? ArtifactPreviewDescriptor.docxV1() : null;
+        }
+        if (ArtifactPreviewDescriptor.SPREADSHEET_KIND.equals(declared.getKind())) {
+            if (isXlsx(mimeType, fileName)) return isAvailableSize(accessState, size, OFFICE_PREVIEW_LIMIT_BYTES)
+                    ? ArtifactPreviewDescriptor.spreadsheetV1() : null;
+            if (isCsv(mimeType, fileName)) return isAvailableSize(accessState, size, CSV_PREVIEW_LIMIT_BYTES)
+                    ? ArtifactPreviewDescriptor.spreadsheetV1() : null;
         }
         if (ArtifactPreviewDescriptor.TEXT_KIND.equals(declared.getKind()) && isPlainText(mimeType)) {
             return isAvailableSize(accessState, size, PREVIEW_LIMIT_BYTES)
@@ -70,6 +90,39 @@ public final class ArtifactPreviewPolicy {
     public static boolean isPlainText(String mimeType) {
         String mime = StringUtils.defaultString(mimeType).split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
         return "text/plain".equals(mime) || "text/csv".equals(mime);
+    }
+
+    public static boolean isPdf(String mimeType, String fileName) {
+        String mime = StringUtils.defaultString(mimeType).split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+        String name = StringUtils.defaultString(fileName).toLowerCase(Locale.ROOT);
+        return "application/pdf".equals(mime) && name.endsWith(".pdf");
+    }
+
+    public static boolean isDocx(String mimeType, String fileName) {
+        return "application/vnd.openxmlformats-officedocument.wordprocessingml.document".equals(normalizedMime(mimeType))
+                && StringUtils.defaultString(fileName).toLowerCase(Locale.ROOT).endsWith(".docx");
+    }
+
+    public static boolean isXlsx(String mimeType, String fileName) {
+        return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".equals(normalizedMime(mimeType))
+                && StringUtils.defaultString(fileName).toLowerCase(Locale.ROOT).endsWith(".xlsx");
+    }
+
+    public static boolean isCsv(String mimeType, String fileName) {
+        return "text/csv".equals(normalizedMime(mimeType))
+                && StringUtils.defaultString(fileName).toLowerCase(Locale.ROOT).endsWith(".csv");
+    }
+
+    public static boolean matchesOfficeSignature(byte[] bytes) {
+        return startsWith(bytes, new byte[]{'P', 'K', 3, 4});
+    }
+
+    private static String normalizedMime(String mimeType) {
+        return StringUtils.defaultString(mimeType).split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+    }
+
+    public static boolean matchesPdfSignature(byte[] bytes) {
+        return startsWith(bytes, "%PDF-".getBytes(StandardCharsets.US_ASCII));
     }
 
     public static boolean isUtf8Text(byte[] content) {
@@ -132,7 +185,10 @@ public final class ArtifactPreviewPolicy {
     }
 
     public static boolean isBinaryPreview(ArtifactPreviewDescriptor descriptor) {
-        return descriptor != null && ArtifactPreviewDescriptor.IMAGE_KIND.equals(descriptor.getKind())
+        return descriptor != null && (ArtifactPreviewDescriptor.IMAGE_KIND.equals(descriptor.getKind())
+                || ArtifactPreviewDescriptor.PDF_KIND.equals(descriptor.getKind())
+                || ArtifactPreviewDescriptor.DOCX_KIND.equals(descriptor.getKind())
+                || ArtifactPreviewDescriptor.SPREADSHEET_KIND.equals(descriptor.getKind()))
                 && ArtifactPreviewDescriptor.V1.equals(descriptor.getSchemaVersion());
     }
 

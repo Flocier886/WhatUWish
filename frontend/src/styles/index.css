@@ -1,6 +1,17 @@
 @import "tailwindcss";
 @import "./theme.css";
 
+.genui-surface { --chat-text: var(--ink); --chat-text-soft: var(--muted); --chat-text-muted: var(--muted); --chat-accent: var(--blue); --chat-accent-muted: var(--muted-soft); --chat-accent-soft: var(--blue-soft); --chat-border: var(--border); --chat-border-strong: var(--border-strong); --chat-surface: var(--surface); --chat-surface-soft: var(--surface-soft); --chat-surface-muted: var(--surface-muted); --chat-interactive-hover: var(--surface-muted); --shadow-elevated: var(--shadow-soft); --shadow-xs: var(--shadow-card); width: 100%; min-width: 0; padding: 12px 0; }
+.genui-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; color: var(--ink); font-size: 12px; }
+.genui-toolbar > div { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.genui-toolbar button { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 4px 7px; border: 1px solid var(--border); border-radius: 5px; color: var(--ink-soft); background: var(--surface); }
+.genui-toolbar button:hover { background: var(--surface-muted); }
+.genui-issue { margin: 5px 0; color: var(--red); font-size: 12px; }
+.genui-root { min-width: 0; width: 100%; }
+.conversation-run { grid-template-columns: minmax(0, 1fr); }
+.conversation-message { min-width: 0; max-width: 100%; }
+.message-bubble, .agent-final { min-width: 0; overflow-wrap: anywhere; }
+
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; min-height: 100vh; background: #fff; color: var(--ink); }
 button, input, textarea, select { font: inherit; }

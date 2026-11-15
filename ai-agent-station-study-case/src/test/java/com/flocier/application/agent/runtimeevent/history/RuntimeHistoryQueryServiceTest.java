@@ -39,7 +39,7 @@ import static org.mockito.Mockito.when;
 class RuntimeHistoryQueryServiceTest {
 
     @Test
-    void fileSessionIsExcludedFromPublicHistoryBeforeAnyFileIsSelected() {
+    void localSingleUserHistoryIncludesFileSessionsBeforeAnyFileIsSelected() {
         LedgerQueryService ledgerQuery = mock(LedgerQueryService.class);
         ExecutionReplayService replayService = mock(ExecutionReplayService.class);
         IArtifactLedgerRepository artifacts = mock(IArtifactLedgerRepository.class);
@@ -52,8 +52,7 @@ class RuntimeHistoryQueryServiceTest {
         RuntimeHistoryQueryService service = new RuntimeHistoryQueryService(ledgerQuery, replayService,
                 new RuntimeReplayEventMapper(), new RichRuntimeReplayProjectorRegistry(List.of()),
                 new RuntimeReplayAssembler(), artifacts, files);
-        assertTrue(service.hasFileSession("protected-session"));
-        assertTrue(service.listSessions(50).isEmpty());
+        assertEquals("protected-session", service.listSessions(50).get(0).getSessionId());
     }
 
     @Test

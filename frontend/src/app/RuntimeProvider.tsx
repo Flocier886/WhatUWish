@@ -22,10 +22,11 @@ const RuntimeContext = createContext<RuntimeContextValue | undefined>(undefined)
 const defaultDataSource = new RuntimeEventApiDataSource();
 const activeSessionKey = 'runtime-active-session-id';
 
-/** 刷新后恢复本标签页上次查看的会话；文件内容仍须经过独立令牌校验。 */
+/** 刷新或新开标签页后恢复上次查看的会话；文件内容仍须经过独立令牌校验。 */
 function initialRuntimeState() {
   let sessionId: string | null = null;
-  try { sessionId = window.sessionStorage.getItem(activeSessionKey); } catch { /* 禁用存储时使用默认会话。 */ }
+  try { sessionId = window.localStorage.getItem(activeSessionKey) || window.sessionStorage.getItem(activeSessionKey); }
+  catch { /* 禁用存储时使用默认会话。 */ }
   return createInitialState(sessionId || undefined);
 }
 
@@ -39,8 +40,11 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
   const [desktopControls, setDesktopControls] = useState<DesktopControlPayload[]>([]);
 
   useEffect(() => {
-    try { window.sessionStorage.setItem(activeSessionKey, state.activeSessionId); }
-    catch { /* 浏览器禁用存储时仍允许当前标签页继续使用。 */ }
+    try { window.localStorage.setItem(activeSessionKey, state.activeSessionId); }
+    catch {
+      try { window.sessionStorage.setItem(activeSessionKey, state.activeSessionId); }
+      catch { /* 浏览器禁用存储时仍允许当前标签页继续使用。 */ }
+    }
   }, [state.activeSessionId]);
 
   const dispatchIfMounted = useCallback((action: RuntimeAction) => {
@@ -83,6 +87,8 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     try {
       const snapshot = await dataSource.getConversation(sessionId);
       if (selectedSessionId.current !== sessionId) return;
+      setSessions((current) => [snapshot.session, ...current.filter((item) => item.sessionId !== sessionId)]
+        .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)));
       dispatchIfMounted({ type: 'RUNS_LOADED', runs: snapshot.replays.map((replay) => replay.run) });
       snapshot.replays.forEach((replay) => dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events }));
       if (dataSource.listDesktopControls) {
@@ -95,12 +101,42 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
       }
     } catch {
       if (selectedSessionId.current === sessionId) {
-        dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `conversation-${Date.now()}`, message: '无法加载此会话的历史记录，请稍后重试。' } });
+        dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `conversation-${Date.now()}`, sessionId,
+          message: '无法加载此会话的历史记录，请稍后重试。' } });
       }
     }
   }, [dataSource, dispatchIfMounted]);
 
   useEffect(() => { void hydrateSession(state.activeSessionId); }, [hydrateSession, state.activeSessionId]);
+
+  const runningReplayIds = (state.runIdsBySession[state.activeSessionId] ?? [])
+    .filter((id) => {
+      const run = state.runsById[id];
+      return run && (run.status === 'RUNNING' || run.status === 'CONNECTING') && !controllers.current.has(id);
+    }).join(',');
+
+  // 页面重载后 POST SSE 已不存在；持续读取账本回放，直到 Run 落入终态。
+  useEffect(() => {
+    if (!runningReplayIds) return;
+    const sessionId = state.activeSessionId;
+    let stopped = false;
+    let pending = false;
+    const poll = async () => {
+      if (pending || stopped) return;
+      pending = true;
+      try {
+        for (const runId of runningReplayIds.split(',')) {
+          if (controllers.current.has(runId)) continue;
+          const replay = await dataSource.getRunReplay(runId);
+          if (stopped || selectedSessionId.current !== sessionId) return;
+          dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events });
+        }
+      } catch { /* 下一轮继续尝试；已显示的回放不受临时网络故障影响。 */ }
+      finally { pending = false; }
+    };
+    const timer = window.setInterval(() => { void poll(); }, 2000);
+    return () => { stopped = true; window.clearInterval(timer); };
+  }, [dataSource, dispatchIfMounted, runningReplayIds, state.activeSessionId]);
 
   const recoverDisconnectedRun = useCallback(async (runId: string) => {
     try {
@@ -109,8 +145,8 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
       const terminal = replay.events.some((event) => event.eventType === 'RUN_COMPLETED' || event.eventType === 'RUN_FAILED' || event.eventType === 'RUN_WAITING_USER_INPUT');
       dispatchIfMounted({
         type: 'STREAM_STATE_CHANGED',
-        state: terminal ? 'IDLE' : 'ERROR',
-        message: terminal ? undefined : '运行输出连接已断开，已回补已提交的过程。',
+        state: terminal ? 'IDLE' : 'CONNECTING',
+        message: terminal ? undefined : '实时连接已断开，正在通过历史回放跟踪运行。',
       });
     } catch {
       dispatchIfMounted({ type: 'STREAM_STATE_CHANGED', state: 'ERROR', message: '运行输出连接已断开，且无法回补已提交的过程。' });

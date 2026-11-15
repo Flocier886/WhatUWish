@@ -67,6 +67,23 @@ public class MaterialToolOutputTest {
     }
 
     @Test
+    public void docgenBridgeMatchesDocumentRenderingBudget() throws Exception {
+        PythonToolClient client = new PythonToolClient();
+        HttpClient transport = mock(HttpClient.class);
+        ReflectionTestUtils.setField(client, "httpClient", transport);
+        ReflectionTestUtils.setField(client, "materialBridgeToken", "test-secret");
+        ReflectionTestUtils.setField(client, "materialTimeoutSeconds", 180);
+        when(transport.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                .thenThrow(new HttpTimeoutException("timed out"));
+        client.executeMaterial("http://unused.invalid", "document_generate",
+                ToolInvokeRequest.builder().toolName("document_generate").arguments(Map.of()).build(),
+                AgentContext.builder().build(), new MaterialFileAccessResolver.Prepared(Map.of(), List.of(), "C:/shared/run"));
+        var request = org.mockito.ArgumentCaptor.forClass(HttpRequest.class);
+        verify(transport).send(request.capture(), any(HttpResponse.BodyHandler.class));
+        assertEquals(Duration.ofSeconds(240), request.getValue().timeout().orElseThrow());
+    }
+
+    @Test
     public void bashBridgeAllowsMasterCommandTimeout() throws Exception {
         PythonToolClient client = new PythonToolClient();
         HttpClient transport = mock(HttpClient.class);

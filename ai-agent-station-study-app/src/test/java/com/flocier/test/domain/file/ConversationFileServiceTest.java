@@ -48,48 +48,48 @@ public class ConversationFileServiceTest {
         var session = sessions.create();
         byte[] first = {0, 1, -1, 10};
         byte[] second = {9, 8, 7};
-        var a = files.upload(session.sessionId(), session.token(), "../image.png", "image/png", first.length,
+        var a = files.upload(session.sessionId(), "../image.png", "image/png", first.length,
                 new ByteArrayInputStream(first));
-        var b = files.upload(session.sessionId(), session.token(), "image.png", "image/png", second.length,
+        var b = files.upload(session.sessionId(), "image.png", "image/png", second.length,
                 new ByteArrayInputStream(second));
         assertEquals("image.png", a.name());
         assertEquals(a.name(), b.name());
         assertNotEquals(a.fileId(), b.fileId());
-        assertEquals(2, files.list(session.sessionId(), session.token()).size());
-        try (var stream = files.download(session.sessionId(), session.token(), a.fileId())) {
+        assertEquals(2, files.list(session.sessionId()).size());
+        try (var stream = files.download(session.sessionId(), a.fileId())) {
             assertArrayEquals(first, stream.readAllBytes());
         }
-        try (var stream = files.download(session.sessionId(), session.token(), b.fileId())) {
+        try (var stream = files.download(session.sessionId(), b.fileId())) {
             assertArrayEquals(second, stream.readAllBytes());
         }
         assertEquals(64, repository.findFile(a.fileId()).orElseThrow().fileHash().length());
     }
 
     @Test
-    public void tokenAndSessionOwnershipGuardContentAndRemoval() throws Exception {
+    public void sessionAndFileOwnershipGuardContentAndRemoval() throws Exception {
         var owner = sessions.create();
         var other = sessions.create();
         byte[] bytes = "# safe".getBytes(StandardCharsets.UTF_8);
-        var file = files.upload(owner.sessionId(), owner.token(), "readme.md", "text/markdown", bytes.length,
+        var file = files.upload(owner.sessionId(), "readme.md", "text/markdown", bytes.length,
                 new ByteArrayInputStream(bytes));
         assertEquals("markdown", file.preview().getKind());
-        assertCode("FILE_SESSION_FORBIDDEN", () -> files.list(owner.sessionId(), other.token()));
-        assertCode("FILE_NOT_FOUND", () -> files.download(other.sessionId(), other.token(), file.fileId()));
-        files.remove(owner.sessionId(), owner.token(), file.fileId());
-        assertCode("FILE_NOT_READY", () -> files.download(owner.sessionId(), owner.token(), file.fileId()));
-        assertEquals("REMOVED", files.metadata(owner.sessionId(), owner.token(), file.fileId()).status());
+        assertEquals(1, files.list(owner.sessionId()).size());
+        assertCode("FILE_NOT_FOUND", () -> files.download(other.sessionId(), file.fileId()));
+        files.remove(owner.sessionId(), file.fileId());
+        assertCode("FILE_NOT_READY", () -> files.download(owner.sessionId(), file.fileId()));
+        assertEquals("REMOVED", files.metadata(owner.sessionId(), file.fileId()).status());
     }
 
     @Test
     public void rejectsEmptyOversizedAndTruncatedUploadsBeforeStorage() throws Exception {
         var session = sessions.create();
-        assertCode("FILE_EMPTY", () -> files.upload(session.sessionId(), session.token(), "a.txt", "text/plain", 0,
+        assertCode("FILE_EMPTY", () -> files.upload(session.sessionId(), "a.txt", "text/plain", 0,
                 new ByteArrayInputStream(new byte[0])));
-        assertCode("FILE_TOO_LARGE", () -> files.upload(session.sessionId(), session.token(), "a.txt", "text/plain", 1025,
+        assertCode("FILE_TOO_LARGE", () -> files.upload(session.sessionId(), "a.txt", "text/plain", 1025,
                 new ByteArrayInputStream(new byte[1025])));
-        assertCode("FILE_SIZE_MISMATCH", () -> files.upload(session.sessionId(), session.token(), "a.txt", "text/plain", 3,
+        assertCode("FILE_SIZE_MISMATCH", () -> files.upload(session.sessionId(), "a.txt", "text/plain", 3,
                 new ByteArrayInputStream(new byte[2])));
-        assertTrue(files.list(session.sessionId(), session.token()).isEmpty());
+        assertTrue(files.list(session.sessionId()).isEmpty());
         assertFalse(Files.exists(temporary.getRoot().toPath().resolve("v1")));
     }
 
@@ -97,16 +97,16 @@ public class ConversationFileServiceTest {
     public void invalidDeclaredPreviewTypesRemainDownloadableWithoutInlinePreview() throws Exception {
         var session = sessions.create();
         byte[] invalidText = {(byte) 0xc3, (byte) 0x28};
-        var text = files.upload(session.sessionId(), session.token(), "notes.md", "text/markdown",
+        var text = files.upload(session.sessionId(), "notes.md", "text/markdown",
                 invalidText.length, new ByteArrayInputStream(invalidText));
         assertNull(text.preview());
         assertEquals("application/octet-stream", text.mimeType());
-        try (var stream = files.download(session.sessionId(), session.token(), text.fileId())) {
+        try (var stream = files.download(session.sessionId(), text.fileId())) {
             assertArrayEquals(invalidText, stream.readAllBytes());
         }
 
         byte[] forgedImage = "not an image".getBytes(StandardCharsets.UTF_8);
-        var image = files.upload(session.sessionId(), session.token(), "photo.png", "image/png",
+        var image = files.upload(session.sessionId(), "photo.png", "image/png",
                 forgedImage.length, new ByteArrayInputStream(forgedImage));
         assertNull(image.preview());
         assertEquals("application/octet-stream", image.mimeType());
@@ -116,17 +116,17 @@ public class ConversationFileServiceTest {
     public void sessionLimitCountsUnavailableFilesUntilTheyAreRemoved() throws Exception {
         var session = sessions.create();
         byte[] bytes = "data".getBytes(StandardCharsets.UTF_8);
-        var first = files.upload(session.sessionId(), session.token(), "one.txt", "text/plain", bytes.length,
+        var first = files.upload(session.sessionId(), "one.txt", "text/plain", bytes.length,
                 new ByteArrayInputStream(bytes));
         for (int index = 0; index < 2; index++) {
-            files.upload(session.sessionId(), session.token(), "next.txt", "text/plain", bytes.length,
+            files.upload(session.sessionId(), "next.txt", "text/plain", bytes.length,
                     new ByteArrayInputStream(bytes));
         }
-        assertCode("FILE_COUNT_LIMIT", () -> files.upload(session.sessionId(), session.token(),
+        assertCode("FILE_COUNT_LIMIT", () -> files.upload(session.sessionId(),
                 "four.txt", "text/plain", bytes.length, new ByteArrayInputStream(bytes)));
         assertTrue(repository.changeStatus(first.fileId(), "READY", "UNAVAILABLE", null));
-        files.remove(session.sessionId(), session.token(), first.fileId());
-        var replacement = files.upload(session.sessionId(), session.token(), "replacement.txt", "text/plain",
+        files.remove(session.sessionId(), first.fileId());
+        var replacement = files.upload(session.sessionId(), "replacement.txt", "text/plain",
                 bytes.length, new ByteArrayInputStream(bytes));
         assertEquals("READY", replacement.status());
     }
@@ -136,20 +136,20 @@ public class ConversationFileServiceTest {
         var owner = sessions.create();
         var foreign = sessions.create();
         byte[] bytes = "content".getBytes(StandardCharsets.UTF_8);
-        var a = files.upload(owner.sessionId(), owner.token(), "same.txt", "text/plain", bytes.length,
+        var a = files.upload(owner.sessionId(), "same.txt", "text/plain", bytes.length,
                 new ByteArrayInputStream(bytes));
-        var b = files.upload(owner.sessionId(), owner.token(), "same.txt", "text/plain", bytes.length,
+        var b = files.upload(owner.sessionId(), "same.txt", "text/plain", bytes.length,
                 new ByteArrayInputStream(bytes));
-        var other = files.upload(foreign.sessionId(), foreign.token(), "other.txt", "text/plain", bytes.length,
+        var other = files.upload(foreign.sessionId(), "other.txt", "text/plain", bytes.length,
                 new ByteArrayInputStream(bytes));
-        assertEquals(List.of(b.fileId(), a.fileId()), files.resolveSelection(owner.sessionId(), owner.token(),
+        assertEquals(List.of(b.fileId(), a.fileId()), files.resolveSelection(owner.sessionId(),
                 List.of(b.fileId(), a.fileId())).stream().map(item -> item.fileId()).toList());
-        assertCode("FILE_SELECTION_INVALID", () -> files.resolveSelection(owner.sessionId(), owner.token(),
+        assertCode("FILE_SELECTION_INVALID", () -> files.resolveSelection(owner.sessionId(),
                 List.of(a.fileId(), a.fileId())));
-        assertCode("FILE_NOT_FOUND", () -> files.resolveSelection(owner.sessionId(), owner.token(),
+        assertCode("FILE_NOT_FOUND", () -> files.resolveSelection(owner.sessionId(),
                 List.of(other.fileId())));
-        files.remove(owner.sessionId(), owner.token(), a.fileId());
-        assertCode("FILE_NOT_READY", () -> files.resolveSelection(owner.sessionId(), owner.token(),
+        files.remove(owner.sessionId(), a.fileId());
+        assertCode("FILE_NOT_READY", () -> files.resolveSelection(owner.sessionId(),
                 List.of(a.fileId())));
     }
 
@@ -163,9 +163,9 @@ public class ConversationFileServiceTest {
                 throw new IOException("upload interrupted");
             }
         };
-        assertThrows(IOException.class, () -> files.upload(session.sessionId(), session.token(),
+        assertThrows(IOException.class, () -> files.upload(session.sessionId(),
                 "interrupted.txt", "text/plain", 2, interrupted));
-        assertTrue(files.list(session.sessionId(), session.token()).isEmpty());
+        assertTrue(files.list(session.sessionId()).isEmpty());
         assertFalse(Files.exists(temporary.getRoot().toPath().resolve("v1")));
         assertTrue(repository.reserveFileSlot(session.sessionId(), 1));
         repository.releaseFileSlot(session.sessionId());
@@ -182,7 +182,7 @@ public class ConversationFileServiceTest {
                 new RoutingArtifactContentStore(java.util.List.of(backend)),
                 "local_artifact_storage", "", 1024, 1, 1);
         byte[] bytes = "recover".getBytes(StandardCharsets.UTF_8);
-        assertThrows(IllegalStateException.class, () -> failingFiles.upload(session.sessionId(), session.token(),
+        assertThrows(IllegalStateException.class, () -> failingFiles.upload(session.sessionId(),
                 "recover.txt", "text/plain", bytes.length, new ByteArrayInputStream(bytes)));
         assertTrue(repository.listFiles(session.sessionId()).isEmpty());
         assertTrue(repository.reserveFileSlot(session.sessionId(), 1));

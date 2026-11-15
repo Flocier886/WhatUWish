@@ -15,6 +15,8 @@ const toolLabels: Record<string, string> = {
   host_cli: '调用本机命令',
   browser: '浏览器操作',
   agent_browser: '云端浏览器操作',
+  canvas_publish: '发布 HTML 画布',
+  get_html_canvas_guide: '读取画布指南',
 };
 
 export function runtimeToolLabel(toolName: string, rich = false): string {

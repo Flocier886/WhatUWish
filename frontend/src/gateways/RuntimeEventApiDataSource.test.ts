@@ -56,6 +56,22 @@ describe('RuntimeEventApiDataSource', () => {
     expect(conversation.replays[0].events[0].eventType).toBe('RUN_COMPLETED');
   });
 
+  it('从后端统一历史恢复受控会话，无需浏览器令牌', async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/sessions?')) return Promise.resolve(new Response(JSON.stringify({ code: '0000', data: [
+        { sessionId: 'controlled-session', title: '搜索测试', updatedAt: '2026-11-14T12:00:00Z', runCount: 1 },
+      ] }), { status: 200 }));
+      return Promise.resolve(new Response(JSON.stringify({ code: '0000', data: {
+        session: { sessionId: 'controlled-session', title: '搜索测试', updatedAt: '2026-11-14T12:00:00Z', runCount: 1 }, replays: [],
+      } }), { status: 200 }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const source = new RuntimeEventApiDataSource();
+    expect(await source.listSessions()).toMatchObject([{ sessionId: 'controlled-session', title: '搜索测试', runCount: 1 }]);
+    await source.getConversation('controlled-session');
+    expect(fetchMock.mock.calls[1][1].headers).toEqual({ Accept: 'application/json' });
+  });
+
   it('历史映射接受 TOOL_STARTED 并保留给 reducer 做安全白名单清洗', async () => {
     const started = { schemaVersion: 'v1', eventId: 'history:run-a:tool-started', sequence: 1, eventType: 'TOOL_STARTED', occurredAt: '2026-08-16T12:00:00.000Z', sessionId: 'session-a', runId: 'run-a', requestId: 'request-a', agentId: 'react-runtime', payload: { toolInvocationId: 'tool-1', toolName: 'skill_read_tool', status: 'RUNNING', argumentsSummary: 'path=report.md' } };
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: '0000', data: { session: { sessionId: 'session-a', title: '历史会话', updatedAt: '2026-08-16T12:00:00.000Z', runCount: 1 }, replays: [{ runId: 'run-a', sessionId: 'session-a', requestId: 'request-a', agentId: 'react-runtime', task: '测试任务', status: 'RUNNING', historical: true, events: [started] }] } }), { status: 200 })));

@@ -83,6 +83,21 @@ describe('ArtifactReferenceList', () => {
     expect(source.loadPreview).not.toHaveBeenCalled();
   });
 
+  it('PPTX 保持下载，HTML Slides 明确使用在线 Reader', () => {
+    render(<ArtifactReferenceList artifacts={[
+      { ...markdownArtifact, artifactId: 'pptx', name: 'slides.pptx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        preview: undefined, previewSupported: false },
+      { ...markdownArtifact, artifactId: 'html-slides', name: 'slides.html',
+        mimeType: 'text/html+slides', preview: { kind: 'html-slides', schemaVersion: 'v1' } },
+    ]} dataSource={dataSource()} />);
+    expect(screen.getByText('PPTX 原件可下载；HTML 演示页需打开对应文件。')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '预览文件 slides.pptx' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '下载文件 slides.pptx' })).toBeInTheDocument();
+    expect(screen.getByText('HTML 演示页可在线预览。')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '预览文件 slides.html' })).toBeInTheDocument();
+  });
+
   it('为受控错误显示固定文案，不展示底层响应内容', async () => {
     const source = dataSource();
     vi.mocked(source.loadPreview).mockRejectedValue(new ArtifactContentError('NOT_FOUND'));

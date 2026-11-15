@@ -14,7 +14,7 @@ describe('HttpArtifactContentDataSource', () => {
     await expect(source.loadPreview('run / 1', 'artifact?#1', signal)).resolves.toEqual({ kind: 'text', content: '# report' });
     expect(fetchMock).toHaveBeenCalledWith(
       'http://127.0.0.1:8091/api/v1/artifacts/runs/run%20%2F%201/artifact%3F%231/preview',
-      { headers: { Accept: 'text/markdown, text/plain;q=0.9, image/png, image/jpeg, image/webp, image/gif, image/bmp' }, signal },
+      { headers: { Accept: 'text/markdown, text/plain;q=0.9, text/csv, image/png, image/jpeg, image/webp, image/gif, image/bmp, application/pdf, application/vnd.openxmlformats-officedocument.wordprocessingml.document, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }, signal },
     );
     expect(source.buildDownloadHref('run / 1', 'artifact?#1')).toBe(
       'http://127.0.0.1:8091/api/v1/artifacts/runs/run%20%2F%201/artifact%3F%231/download',
@@ -70,5 +70,31 @@ describe('HttpArtifactContentDataSource', () => {
     expect(result.kind).toBe('binary');
     if (result.kind === 'binary') expect(result.blob.type).toBe('image/png');
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/preview'), expect.objectContaining({ signal: expect.any(AbortSignal) }));
+  });
+
+  it('将已授权 PDF 预览读取为二进制内容', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(new Blob(['%PDF-1.7']), {
+      status: 200, headers: { 'content-type': 'application/pdf' },
+    })));
+    const result = await new HttpArtifactContentDataSource().loadPreview('run-1', 'pdf-1', new AbortController().signal);
+    expect(result.kind).toBe('binary');
+    if (result.kind === 'binary') expect(result.blob.type).toBe('application/pdf');
+  });
+
+  it('将 DOCX/XLSX 作为二进制预览，CSV 保持文本', async () => {
+    const source = new HttpArtifactContentDataSource();
+    for (const mime of ['application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']) {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(new Blob(['PK'], { type: mime }), {
+        status: 200, headers: { 'content-type': mime },
+      })));
+      await expect(source.loadPreview('run', 'file', new AbortController().signal))
+        .resolves.toMatchObject({ kind: 'binary' });
+    }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('名称,金额\n华东,42', {
+      status: 200, headers: { 'content-type': 'text/plain; charset=UTF-8' },
+    })));
+    await expect(source.loadPreview('run', 'csv', new AbortController().signal))
+      .resolves.toEqual({ kind: 'text', content: '名称,金额\n华东,42' });
   });
 });

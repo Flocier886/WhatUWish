@@ -19,6 +19,8 @@ import java.util.Map;
  *
  * <p>用于让 agent 按需查看 references、脚本说明或示例文件，默认带行号并受最大读取长度限制。</p>
  */
+/** @deprecated 使用 skill_view(file_path) 或 workspace_read(skills/...)。 */
+@Deprecated
 public class SkillReadTool extends AbstractSkillPathTool {
 
     public SkillReadTool(String name, String description, Object params, SkillRegistry skillRegistry,
@@ -41,20 +43,31 @@ public class SkillReadTool extends AbstractSkillPathTool {
                     ? com.flocier.domain.agent.runtime.memory.review.SkillReviewFiles.read(context, path).lines().toList()
                     : Files.readAllLines(path, StandardCharsets.UTF_8);
             int from = Math.min(startLine - 1, lines.size());
-            int to = Math.min(from + lineCount, lines.size());
+            int to = (int) Math.min((long) from + lineCount, lines.size());
             StringBuilder content = new StringBuilder();
+            int shownLines = 0;
+            boolean clippedByChars = false;
             for (int index = from; index < to; index++) {
-                content.append(index + 1).append(" | ").append(lines.get(index)).append('\n');
-                if (options.getMaxReadChars() > 0 && content.length() >= options.getMaxReadChars()) {
+                String line = (index + 1) + " | " + lines.get(index) + '\n';
+                int remaining = options.getMaxReadChars() <= 0
+                        ? line.length() : options.getMaxReadChars() - content.length();
+                if (remaining <= 0) {
+                    clippedByChars = true;
+                    break;
+                }
+                content.append(line, 0, Math.min(line.length(), remaining));
+                shownLines++;
+                if (remaining < line.length()) {
+                    clippedByChars = true;
                     break;
                 }
             }
-            boolean truncated = to < lines.size() || (options.getMaxReadChars() > 0 && content.length() >= options.getMaxReadChars());
+            boolean truncated = to < lines.size() || clippedByChars || from + shownLines < lines.size();
             Map<String, Object> output = new LinkedHashMap<>();
             output.put("skillName", skill.getName());
             output.put("path", relative(skill, path));
             output.put("startLine", startLine);
-            output.put("lineCount", to - from);
+            output.put("lineCount", shownLines);
             output.put("totalLines", lines.size());
             output.put("content", content.toString());
             output.put("truncated", truncated);
@@ -65,7 +78,7 @@ public class SkillReadTool extends AbstractSkillPathTool {
                             skill.getName(),
                             relativePath,
                             startLine,
-                            to - from,
+                            shownLines,
                             lines.size(),
                             truncated,
                             content.toString()

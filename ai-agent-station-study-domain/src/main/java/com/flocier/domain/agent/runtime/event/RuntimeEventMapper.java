@@ -2,6 +2,8 @@ package com.flocier.domain.agent.runtime.event;
 
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
+import com.flocier.domain.agent.runtime.agent.tool.canvas.CanvasPublishPresentation;
+import com.flocier.domain.agent.runtime.agent.tool.genui.GenUiPresentation;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessState;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFileMapper;
@@ -66,7 +68,8 @@ public class RuntimeEventMapper {
                         RuntimeEventToolPresentation.arguments(invocation.getToolName(), invocation.getRequestSummary()),
                         RuntimeEventToolPresentation.observation(invocation.getToolName(),
                                 firstNonBlank(observation, "工具未返回可展示 observation")),
-                        invocation.getErrorCode(), RuntimeEventToolPresentation.errorMessage(invocation.getErrorMessage()), List.of()));
+                        invocation.getErrorCode(), RuntimeEventToolPresentation.errorMessage(invocation.getErrorMessage()), List.of(),
+                        "SUCCEEDED".equals(status) ? toolPresentation(invocation.getToolName(), result) : null));
     }
 
     public RuntimeEventDraft toolStarted(ToolInvocationLedgerEntity invocation) {
@@ -129,6 +132,12 @@ public class RuntimeEventMapper {
             return "PARTIAL_SUCCESS";
         }
         return isSucceeded(invocationStatus, resultStatus) ? "SUCCEEDED" : "FAILED";
+    }
+
+    private java.util.Map<String, Object> toolPresentation(String toolName, ToolExecutionResult result) {
+        Object output = result == null ? null : result.getStructuredOutput();
+        if ("canvas_publish".equals(toolName)) return CanvasPublishPresentation.fromStructured(output);
+        return GenUiPresentation.fromStructured(toolName, output);
     }
 
     private String normalizeVisibility(String visibility) {

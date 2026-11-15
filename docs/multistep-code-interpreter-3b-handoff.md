@@ -1,5 +1,7 @@
 # 3B 多步代码分析交接（2026-11-04）
 
+当前材料桥令牌的本机配置方式见 `docs/local-runtime-readiness-audit-2026-11-13.md`；以下原始阶段记录中的环境变量方式仍适用于部署，但已不是本机启动的唯一方式。`code_interpreter` 两端启用开关仍按本阶段默认关闭的约定执行。
+
 ## 2026-11-05 输出 Artifact ID 交接边界修正
 
 - 依据 `openspec/changes/clarify-code-interpreter-artifact-handoff/` 修正原失败 Run `fd17ed84-4928-4d6a-bda5-ec2f784e852f` 暴露的任务分工。原任务的内部 Agent 第一步实际读取 156 字符、第二步写出报告；主 Agent 却把最终输出 Artifact ID 的要求放进内部 `task`。内部 Agent 当时只可见工作区路径，第三步发生一次自然语言终答解析错误，后续重复输出“写入工具未返回 ID”，最终耗尽十步。不能将其描述为输入文件读取或沙箱故障，也不能断言终答判定每一步的具体理由，因为未保存判定模型原始回复。

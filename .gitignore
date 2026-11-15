@@ -50,6 +50,7 @@ venv/
 *.log
 .env*
 ai-agent-station-study-tools-python/config/application.local.yaml
+ai-agent-station-study-app/config/application.local.yml
 .m2/
 .m2-temp/
 data/

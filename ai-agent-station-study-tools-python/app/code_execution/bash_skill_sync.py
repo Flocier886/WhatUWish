@@ -52,6 +52,20 @@ def skill_library_root(raw: object) -> Path | None:
     return root
 
 
+def library_skill_paths(root: Path | None, registered: dict[str, Path]) -> dict[str, Path]:
+    """与参考项目一致，bash 从库目录发现 skill，包含本轮新建而未刷新的包。"""
+    if root is None:
+        return registered
+    paths = dict(registered)
+    for child in sorted(root.iterdir()):
+        if not child.is_dir() or child.is_symlink() or child.name.startswith("."):
+            continue
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", child.name):
+            continue
+        paths.setdefault(child.name, child)
+    return paths
+
+
 def referenced_skills(command: str, paths: dict[str, Path]) -> list[str]:
     available = {name.lower(): name for name in paths}
     selected: list[str] = []

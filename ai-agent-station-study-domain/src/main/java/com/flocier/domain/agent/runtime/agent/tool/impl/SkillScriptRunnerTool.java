@@ -22,7 +22,9 @@ import java.util.UUID;
  * <p>模型只传 skill_name 和 script_name；真实 scriptPath 由 registry 解析后交给 Python runner，
  * 避免模型直接指定任意本机脚本路径。</p>
  */
+/** @deprecated 主 Agent 使用 bash 在统一沙箱执行 skills/ 脚本。 */
 @RequiredArgsConstructor
+@Deprecated
 public class SkillScriptRunnerTool implements BaseTool {
 
     private static final String PYTHON_TOOL_NAME = "skill_script_runner";

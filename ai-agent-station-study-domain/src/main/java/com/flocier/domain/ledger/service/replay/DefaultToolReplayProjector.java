@@ -2,6 +2,8 @@ package com.flocier.domain.ledger.service.replay;
 
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
+import com.flocier.domain.agent.runtime.agent.tool.canvas.CanvasPublishPresentation;
+import com.flocier.domain.agent.runtime.agent.tool.genui.GenUiPresentation;
 import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
 import com.flocier.domain.ledger.model.execution.ExecutionToolInvocation;
 import com.flocier.domain.ledger.model.replay.ReplayEntryMetadata;
@@ -29,7 +31,8 @@ public class DefaultToolReplayProjector implements ToolReplayProjector {
                 view.getParentLlmInvocationId(), tool.getToolInvocationId(), tool.getToolCallId(), tool.getStepNo(), tool.getDispatchOrder(),
                 tool.getToolName(), tool.getStatus(), view.getAssociation().name(), controlledArguments(tool), observation,
                 failed ? tool.getErrorCode() : null, failed ? tool.getErrorMessage() : null,
-                tool.getStartedAt(), tool.getFinishedAt());
+                tool.getStartedAt(), tool.getFinishedAt(),
+                failed ? null : presentation(tool));
     }
 
     private String controlledArguments(ToolInvocationLedgerEntity tool) {
@@ -43,6 +46,12 @@ public class DefaultToolReplayProjector implements ToolReplayProjector {
         } catch (RuntimeException ignored) {
             return tool.getRequestSummary();
         }
+    }
+
+    private java.util.Map<String, Object> presentation(ToolInvocationLedgerEntity tool) {
+        if ("canvas_publish".equals(tool.getToolName()))
+            return CanvasPublishPresentation.fromLedger(tool.getResponsePayloadJson());
+        return GenUiPresentation.fromLedger(tool.getToolName(), tool.getResponsePayloadJson());
     }
 
     private String observation(ToolInvocationLedgerEntity tool) {

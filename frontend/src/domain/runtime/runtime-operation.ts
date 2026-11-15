@@ -34,6 +34,7 @@ export interface RuntimeOperation {
   errorMessage?: string;
   stages: RuntimeOperationStage[];
   artifactIds: string[];
+  canvasPresentation?: Extract<NonNullable<ToolResultPayload['presentation']>, { kind: 'canvas.publish.v1' }>;
   isRich: boolean;
 }
 
@@ -118,6 +119,18 @@ function applyResult(operation: MutableRuntimeOperation, event: RuntimeEvent): v
   operation.state = payload.status;
   operation.updatedAt = event.occurredAt;
   payload.artifactIds?.forEach((artifactId) => addArtifactId(operation, artifactId));
+  if (operation.toolName === 'canvas_publish' && payload.status === 'SUCCEEDED'
+    && payload.presentation?.kind === 'canvas.publish.v1'
+    && payload.presentation.schemaVersion === '1'
+    && typeof payload.presentation.data?.artifactId === 'string'
+    && typeof payload.presentation.data?.title === 'string'
+    && typeof payload.presentation.data?.openInPanel === 'boolean') {
+    operation.canvasPresentation = {
+      kind: 'canvas.publish.v1', schemaVersion: '1',
+      data: { artifactId: payload.presentation.data.artifactId,
+        title: payload.presentation.data.title, openInPanel: payload.presentation.data.openInPanel },
+    };
+  }
 }
 
 function publicOperation(operation: MutableRuntimeOperation): RuntimeOperation {

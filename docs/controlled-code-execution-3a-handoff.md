@@ -1,5 +1,7 @@
 # 3A 受控代码执行交接（2026-11-04）
 
+当前本机启动配置已在 2026-11-13 核查：材料桥令牌和 Python 代码执行开关可由两端各自的本机私密文件提供，无需每次设置进程环境变量。以下原始阶段操作记录应结合 `docs/local-runtime-readiness-audit-2026-11-13.md` 阅读。
+
 本阶段按 `openspec/changes/add-controlled-code-execution-3a/` 实施。任务进度 **10/10**；本地开发闭环、真实 E2B Python 执行和 Python HTTP 断线取消已验证。生产策略与用户最终验收尚未完成；提交状态以 Git 为准，尚未推送或归档。参考源码、依赖和差异见变更内的 `master-migration-audit.md`。
 
 ## 已验证的完成事实

@@ -19,6 +19,8 @@ import java.util.Map;
  *
  * <p>用于让 agent 先了解 skill 包有哪些 references、assets、scripts，再决定下一步读取或搜索。</p>
  */
+/** @deprecated 使用 workspace_list(skills/...)。 */
+@Deprecated
 public class SkillListDirectoryTool extends AbstractSkillPathTool {
 
     public SkillListDirectoryTool(String name, String description, Object params, SkillRegistry skillRegistry,

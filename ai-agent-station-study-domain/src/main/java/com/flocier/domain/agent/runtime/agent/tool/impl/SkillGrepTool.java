@@ -21,6 +21,8 @@ import java.util.regex.Pattern;
  *
  * <p>用于检索 SKILL.md、references 或脚本资料中的关键词，返回路径、行号和命中文本。</p>
  */
+/** @deprecated 使用 workspace_grep(skills/...)。 */
+@Deprecated
 public class SkillGrepTool extends AbstractSkillPathTool {
 
     public SkillGrepTool(String name, String description, Object params, SkillRegistry skillRegistry,

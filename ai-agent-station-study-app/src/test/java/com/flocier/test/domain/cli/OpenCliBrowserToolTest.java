@@ -33,6 +33,16 @@ import static org.mockito.Mockito.*;
 public class OpenCliBrowserToolTest {
     @Rule public TemporaryFolder temp = new TemporaryFolder();
 
+    @Test public void bothBrowserEntrypointsDescribeScalableCommandDiscovery() throws Exception {
+        for (boolean remote : List.of(false, true)) {
+            Fixture f = new Fixture(remote);
+            String params = f.tool.params().toString();
+            assertTrue(params.contains("[--help] 看站点索引"));
+            assertTrue(params.contains("[<site>, <command>, --help, -f, yaml]"));
+            assertTrue(params.contains("list 输出全部站点详细说明，可能被截断"));
+        }
+    }
+
     @Test public void localBrowserKeepsCliFailureFactsAndRelayIdentity() throws Exception {
         Fixture f = new Fixture(false);
         when(f.relay.isOnline("local-developer")).thenReturn(true);

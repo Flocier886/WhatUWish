@@ -35,6 +35,20 @@ function progress(overrides: Partial<ToolProgressPayload> = {}): ToolProgressPay
 }
 
 describe('projectRuntimeOperations', () => {
+  it('Canvas 发布的版本化入口在 Live 与 Replay 保留标题和预览选择', () => {
+    const result = event(1, 'TOOL_RESULT', {
+      toolInvocationId: 'canvas-call', toolName: 'canvas_publish', status: 'SUCCEEDED', observation: '已发布',
+      artifactIds: ['artifact-canvas'],
+      presentation: { kind: 'canvas.publish.v1', schemaVersion: '1',
+        data: { artifactId: 'artifact-canvas', title: '中文页面', openInPanel: false } },
+    });
+    const live = projectRuntimeOperations([result])[0];
+    const replay = projectRuntimeOperations([{ ...result, eventId: 'history-canvas' }])[0];
+    expect(live.canvasPresentation).toEqual(replay.canvasPresentation);
+    expect(live.canvasPresentation?.data).toEqual({ artifactId: 'artifact-canvas', title: '中文页面', openInPanel: false });
+    expect(live.artifactIds).toEqual(['artifact-canvas']);
+  });
+
   it('将 Started、Progress、Result 和 Artifact 聚合为同一个 Operation', () => {
     const events: RuntimeEvent[] = [
       event(1, 'TOOL_STARTED', { toolInvocationId: 'tool-1', toolCallId: 'call-1', toolName: 'deep_search_tool', status: 'RUNNING', association: 'PERSISTED', argumentsSummary: 'AI 文件服务' }),

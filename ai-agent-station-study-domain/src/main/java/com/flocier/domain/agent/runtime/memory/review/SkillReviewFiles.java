@@ -104,7 +104,7 @@ public class SkillReviewFiles {
 
     private void requireUnchanged(SkillReviewState state, Path path, String current) throws Exception {
         SkillReviewState.ReadVersion read = state.version(path);
-        if (read == null) throw new IllegalArgumentException("修改已有文件前必须使用 skill_read_tool 读取");
+        if (read == null) throw new IllegalArgumentException("修改已有文件前必须使用 workspace_read 读取");
         if (!read.hash().equals(readVersion(path, current).hash())) throw new IllegalArgumentException("文件自读取后已改变，请重新读取后编辑");
     }
 

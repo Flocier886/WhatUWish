@@ -180,6 +180,49 @@ public class ArtifactContentAccessServiceTest {
     }
 
     @Test
+    public void shouldReadOfficeAndCsvOnlyThroughDeclaredRunBoundPreview() throws Exception {
+        InMemoryArtifactLedgerRepository repository = new InMemoryArtifactLedgerRepository();
+        byte[] zip = new byte[]{'P', 'K', 3, 4, 1, 2};
+        String csvText = "地区,金额\n华东,42";
+        for (String name : new String[]{"report.docx", "sales.xlsx"}) {
+            String key = "session-a/run-a/" + name;
+            writeBytes(key, zip);
+            ArtifactLedgerEntity office = artifact("run-a", name, key);
+            office.setFileName(name);
+            office.setMimeType(name.endsWith("docx")
+                    ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+            office.setMetadataJson("{\"preview\":{\"kind\":\""
+                    + (name.endsWith("docx") ? "docx" : "spreadsheet") + "\",\"schemaVersion\":\"v1\"}}");
+            repository.save(office);
+        }
+        write("session-a/run-a/sales.csv", csvText);
+        ArtifactLedgerEntity csv = artifact("run-a", "sales.csv", "session-a/run-a/sales.csv");
+        csv.setFileName("sales.csv");
+        csv.setMimeType("text/csv");
+        csv.setMetadataJson("{\"preview\":{\"kind\":\"spreadsheet\",\"schemaVersion\":\"v1\"}}");
+        repository.save(csv);
+        ArtifactContentAccessService service = service(repository);
+
+        assertEquals("docx", service.metadata("run-a", "report.docx", trusted()).getPreview().getKind());
+        assertEquals("spreadsheet", service.metadata("run-a", "sales.xlsx", trusted()).getPreview().getKind());
+        assertEquals("spreadsheet", service.metadata("run-a", "sales.csv", trusted()).getPreview().getKind());
+        try (var stream = service.preview("run-a", "report.docx", trusted()).getStream()) {
+            assertEquals(zip.length, stream.readAllBytes().length);
+        }
+        try (var stream = service.preview("run-a", "sales.xlsx", trusted()).getStream()) {
+            assertEquals(zip.length, stream.readAllBytes().length);
+        }
+        assertEquals(csvText, service.preview("run-a", "sales.csv", trusted()).getText());
+        assertState(ArtifactAccessState.NOT_FOUND,
+                () -> service.preview("run-b", "report.docx", trusted()));
+        assertState(ArtifactAccessState.FORBIDDEN,
+                () -> service.preview("run-a", "report.docx", new ArtifactAccessSubject("anonymous", false)));
+        Files.delete(root().resolve("session-a/run-a/sales.xlsx"));
+        assertFalse(service.metadata("run-a", "sales.xlsx", trusted()).isPreviewSupported());
+    }
+
+    @Test
     public void shouldRejectSvgAndMissingPhysicalImagePreviewWithoutLeakingLocator() {
         InMemoryArtifactLedgerRepository repository = new InMemoryArtifactLedgerRepository();
         try {

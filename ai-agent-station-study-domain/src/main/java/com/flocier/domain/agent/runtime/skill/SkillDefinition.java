@@ -29,6 +29,9 @@ public class SkillDefinition {
     private String title;
     /** skill 简介。 */
     private String description;
+    /** 检索和提示词索引使用的分类。 */
+    @Builder.Default
+    private String category = "general";
     /** 适用场景说明。 */
     private String scenario;
     /** 版本号。 */

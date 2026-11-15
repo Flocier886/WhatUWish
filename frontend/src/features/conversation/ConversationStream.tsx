@@ -12,6 +12,8 @@ import { deriveRunPresentation } from './run-presentation';
 import { RuntimeOperationList } from './RuntimeOperationList';
 import { ReportLiveDraftView } from './ReportLiveDraft';
 import type { RuntimeWorkspaceTarget } from '@/features/runtime-workspace/runtime-workspace-target';
+import { projectGenUiCanvases } from '@/features/genui/projectGenUiCanvases';
+import { GenUiCanvasView } from '@/features/genui/GenUiCanvasView';
 
 const welcomeSuggestions = [
   '帮我分析这次运行输出是否合理',
@@ -82,6 +84,7 @@ function RunConversation({ run, state, operations, desktopControls = [], onCompl
     });
   }, [events, run.runId, state.artifactsById]);
   const view = useMemo(() => deriveRunPresentation(events, run), [events, run]);
+  const genUiCanvases = useMemo(() => projectGenUiCanvases(events), [events]);
   const presentationEvents = view.finalEventId ? events.filter((event) => event.eventId === view.finalEventId) : [];
   const presentation = usePresentationQueue(presentationEvents, Boolean(run.summary || run.error || run.isHistorical));
   const visibleText = view.finalEventId ? presentation.textByEventId[view.finalEventId] ?? '' : view.finalText;
@@ -116,6 +119,8 @@ function RunConversation({ run, state, operations, desktopControls = [], onCompl
         onComplete={() => onCompleteDesktopControl?.(control.controlId) ?? Promise.resolve(false)} />)}
       <ReportLiveDraftView drafts={reportDrafts} />
       <ArtifactReferenceList artifacts={artifacts} compact onSelectArtifact={(artifact) => onWorkspaceSelect({ kind: 'artifact', runId: run.runId, artifactId: artifact.artifactId })} />
+      {genUiCanvases.map((canvas) => <GenUiCanvasView key={canvas.id} canvas={canvas}
+        onOpenWorkspace={() => onWorkspaceSelect({ kind: 'genui', runId: run.runId, canvasId: canvas.id })} />)}
       <ProcessTrace events={events} hiddenCount={view.processCount} />
       {(visibleText || isActive) && <div className={`agent-answer ${isRevealing ? 'agent-answer-streaming' : ''} ${!visibleText ? 'agent-answer-pending' : ''}`} data-testid="final-answer" aria-live="polite">
         {visibleText ? <SafeMarkdown content={visibleText} /> : <span>正在生成回答</span>}
@@ -129,6 +134,10 @@ function RunConversation({ run, state, operations, desktopControls = [], onCompl
 
 export function ConversationStream({ state, operationsByRunId = {}, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect = () => undefined, onSuggestionSelect }: { state: RuntimeConsoleState; operationsByRunId?: Record<string, RuntimeOperation[]>; desktopControls?: DesktopControlPayload[]; onCompleteDesktopControl?: (controlId: string) => Promise<boolean>; workspaceTarget?: RuntimeWorkspaceTarget; onWorkspaceSelect?: (target: RuntimeWorkspaceTarget) => void; onSuggestionSelect?(suggestion: string): void }) {
   const runs = useMemo(() => (state.runIdsBySession[state.activeSessionId] ?? []).map((runId) => state.runsById[runId]).filter((run): run is RunSummary => Boolean(run)).sort((left, right) => (left.startedAt ?? '').localeCompare(right.startedAt ?? '')), [state]);
+  const loadIssue = [...state.issues].reverse().find((issue) => issue.sessionId === state.activeSessionId && issue.id.startsWith('conversation-'));
+  if (runs.length === 0 && loadIssue) return <section className="conversation-welcome" role="alert">
+    <CircleAlert size={24} /><h1>无法打开此会话</h1><p>{loadIssue.message}</p>
+  </section>;
   if (runs.length === 0) return <section className="conversation-welcome">
     <span className="welcome-kicker">新对话</span>
     <h1>有什么可以一起推进的吗？</h1>

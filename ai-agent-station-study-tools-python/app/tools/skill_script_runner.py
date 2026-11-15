@@ -31,7 +31,7 @@ class PreparedSkillWorkspace:
 
 
 class SkillScriptRunnerTool(BasePythonTool):
-    """执行已声明的 skill 脚本 action。
+    """兼容旧 skill_script_runner action；主 Agent 已改用 bash 沙箱。
 
     这个工具只负责受控执行：脚本路径必须从 Java 侧已注册 action 传入，
     并且最终解析后必须停留在 skill 包根目录内。真实执行发生在临时

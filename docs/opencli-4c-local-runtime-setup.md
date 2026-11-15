@@ -47,7 +47,9 @@ OpenCLI 子进程既能访问 V2EX，又能直连本机 Relay。只在 PowerShel
 本站与 master 的配对 token 都仅存内存，后端重启后扩展旧 token 失效，需要重新配对；
 扩展自动重连机制无法跨过这次 token 失效。详情见 4C 交接。
 
-Kernel 云端浏览器不继承 Edge Cookie。需认证的站点要在 Kernel 实时画面中另行登录；当前使用的
+Kernel 的 `enabled` 与 API Key 位于 Java 自己被 Git 忽略的
+`ai-agent-station-study-app/config/application.local.yml` 的 `reactor.agent-browser` 段；
+Java `dev` 配置从仓库根目录或模块目录启动时均会读取它。Kernel 云端浏览器不继承 Edge Cookie。需认证的站点要在 Kernel 实时画面中另行登录；当前使用的
 `agent` Profile 配置 `profile-save-changes: false`，普通会话的登录不会自动保存为 Profile 模板。
 master 的做法是需要持久登录时用一次性 browser 以 `save_changes: true` 初始化 Profile 并完成登录，
 结束该 browser 保存后，正式服务继续使用 `save_changes: false`。本阶段尚未执行云端私域登录。

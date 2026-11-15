@@ -10,6 +10,8 @@ import com.flocier.domain.agent.runtime.agent.tool.impl.SkillListDirectoryTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.SkillReadTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.SkillScriptRunnerTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.SkillTool;
+import com.flocier.domain.agent.runtime.agent.tool.impl.SkillViewTool;
+import com.flocier.domain.agent.runtime.agent.tool.impl.SkillsSearchTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.WorkspaceFileTool;
 import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
 import com.flocier.domain.agent.runtime.file.WorkspaceArtifactRegistrationService;
@@ -19,6 +21,14 @@ import com.flocier.domain.agent.runtime.agent.tool.impl.ArtifactReadTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolClient;
 import com.flocier.domain.agent.runtime.agent.tool.impl.MaterialTool;
+import com.flocier.domain.agent.runtime.agent.tool.docgen.DocGenContracts;
+import com.flocier.domain.agent.runtime.agent.tool.docgen.DocGenMaterialTool;
+import com.flocier.domain.agent.runtime.agent.tool.canvas.CanvasPublishTool;
+import com.flocier.domain.agent.runtime.agent.tool.canvas.GetHtmlCanvasGuideTool;
+import com.flocier.domain.agent.runtime.agent.tool.genui.GetGenuiGuideTool;
+import com.flocier.domain.agent.runtime.agent.tool.genui.ListUiComponentsTool;
+import com.flocier.domain.agent.runtime.agent.tool.genui.EmitUiTreeTool;
+import com.flocier.domain.agent.runtime.agent.tool.genui.EmitUiPatchTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.CodeExecutionTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.BashTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.RequestDesktopControlTool;
@@ -64,6 +74,7 @@ import com.flocier.domain.ledger.service.rich.RichRuntimeProgressRecordingServic
 import com.flocier.domain.agent.runtime.skill.SkillExecutor;
 import com.flocier.domain.agent.runtime.skill.SkillPathGuard;
 import com.flocier.domain.agent.runtime.skill.SkillRegistry;
+import com.flocier.domain.agent.runtime.skill.SkillVirtualPaths;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Component;
 import org.springframework.beans.factory.annotation.Value;
@@ -207,14 +218,25 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
         // 仅在本轮工作区已准备好时注册 workspace_*，避免模型获得不可执行的工具。
         // skill_* 仍只面向技能包，不与用户文件工作区混用。
         if (context != null && context.getAttribute(RunWorkspaceService.ROOT_ATTRIBUTE) != null) {
+            SkillVirtualPaths skillPaths = new SkillVirtualPaths(reactorConfig.getSkillRuntimeOptions(), skillPathGuard);
             for (String workspaceTool : List.of("workspace_list", "workspace_glob", "workspace_grep",
                     "workspace_read", "workspace_write", "workspace_edit", "workspace_register")) {
                 if (!hasTool(tools, workspaceTool)) {
                     tools.add(new WorkspaceFileTool(workspaceTool, runWorkspaceService,
-                            workspaceArtifactRegistrationService));
+                            workspaceArtifactRegistrationService, skillPaths, null));
                 }
             }
-            if (materialEnabled) appendMaterialTools(tools);
+            if (materialEnabled) {
+                appendMaterialTools(tools);
+                appendDocGenTools(tools);
+            }
+            if (!hasTool(tools, "get_html_canvas_guide")) tools.add(new GetHtmlCanvasGuideTool());
+            if (!hasTool(tools, "canvas_publish"))
+                tools.add(new CanvasPublishTool(runWorkspaceService, workspaceArtifactRegistrationService));
+            if (!hasTool(tools, "get_genui_guide")) tools.add(new GetGenuiGuideTool());
+            if (!hasTool(tools, "list_ui_components")) tools.add(new ListUiComponentsTool());
+            if (!hasTool(tools, "emit_ui_tree")) tools.add(new EmitUiTreeTool());
+            if (!hasTool(tools, "emit_ui_patch")) tools.add(new EmitUiPatchTool());
             if (codeExecutionEnabled && !hasTool(tools, "code_execution"))
                 tools.add(new CodeExecutionTool(materialPythonService, pythonToolClient, materialFileAccessResolver,
                         materialArtifactWriter, materialArtifactRemover, materialArtifactStorageType, materialArtifactPrefix));
@@ -302,17 +324,25 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
         }
     }
 
+    private void appendDocGenTools(List<BaseTool> tools) {
+        for (var contract : DocGenContracts.all()) {
+            if (hasTool(tools, contract.getName())) continue;
+            tools.add(new DocGenMaterialTool(contract, materialPythonService, pythonToolClient,
+                    materialFileAccessResolver, materialArtifactWriter, materialArtifactRemover,
+                    materialArtifactStorageType, materialArtifactPrefix));
+        }
+    }
+
     /** 复盘单独创建工具实例，不发现 MCP、不构建业务工具、不绑定父上下文。 */
     public ToolCollection createSkillReviewTools(com.flocier.domain.agent.runtime.memory.review.SkillReviewFiles files) {
         List<BaseTool> tools = new ArrayList<>();
-        Map<String, Map<String, Object>> configs = reactorConfig.getToolConfigMap();
-        addIfMissing(tools, "skill_tool", "skill", configs.getOrDefault("skill_tool", defaultSkillToolConfig()));
-        addIfMissing(tools, "skill_read_tool", "skill_read", configs.getOrDefault("skill_read_tool", defaultSkillReadToolConfig()));
-        addIfMissing(tools, "skill_list_directory_tool", "skill_list_directory", configs.getOrDefault("skill_list_directory_tool", defaultSkillListDirectoryToolConfig()));
-        addIfMissing(tools, "skill_glob_tool", "skill_glob", configs.getOrDefault("skill_glob_tool", defaultSkillGlobToolConfig()));
-        addIfMissing(tools, "skill_grep_tool", "skill_grep", configs.getOrDefault("skill_grep_tool", defaultSkillGrepToolConfig()));
-        tools.add(new com.flocier.domain.agent.runtime.agent.tool.impl.SkillWriteTool(files, false));
-        tools.add(new com.flocier.domain.agent.runtime.agent.tool.impl.SkillWriteTool(files, true));
+        SkillVirtualPaths skillPaths = new SkillVirtualPaths(reactorConfig.getSkillRuntimeOptions(), skillPathGuard);
+        tools.add(new SkillViewTool(skillRegistry, skillPathGuard));
+        tools.add(new SkillsSearchTool(skillRegistry));
+        for (String name : List.of("workspace_list", "workspace_glob", "workspace_grep", "workspace_read",
+                "workspace_write", "workspace_edit")) {
+            tools.add(new WorkspaceFileTool(name, runWorkspaceService, null, skillPaths, files));
+        }
         return new ToolCollection(tools);
     }
 
@@ -378,11 +408,13 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
             );
             case "skill" -> new SkillTool(
                     toolName,
-                    skillToolDescription(toolName, config),
+                    description(toolName, config),
                     params(config),
                     skillRegistry,
                     reactorConfig.getSkillRuntimeOptions()
             );
+            case "skill_view" -> new SkillViewTool(skillRegistry, skillPathGuard);
+            case "skills_search" -> new SkillsSearchTool(skillRegistry);
             case "skill_execute" -> new SkillExecuteTool(
                     toolName,
                     description(toolName, config),
@@ -487,12 +519,8 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
                 || !reactorConfig.getSkillRuntimeOptions().isMasterStyleToolsEnabled()) {
             return;
         }
-        addIfMissing(tools, "skill_tool", "skill", configuredTools.getOrDefault("skill_tool", defaultSkillToolConfig()));
-        addIfMissing(tools, "skill_read_tool", "skill_read", configuredTools.getOrDefault("skill_read_tool", defaultSkillReadToolConfig()));
-        addIfMissing(tools, "skill_list_directory_tool", "skill_list_directory", configuredTools.getOrDefault("skill_list_directory_tool", defaultSkillListDirectoryToolConfig()));
-        addIfMissing(tools, "skill_glob_tool", "skill_glob", configuredTools.getOrDefault("skill_glob_tool", defaultSkillGlobToolConfig()));
-        addIfMissing(tools, "skill_grep_tool", "skill_grep", configuredTools.getOrDefault("skill_grep_tool", defaultSkillGrepToolConfig()));
-        addIfMissing(tools, "skill_script_runner_tool", "skill_script_runner", configuredTools.getOrDefault("skill_script_runner_tool", defaultSkillScriptRunnerToolConfig(configuredTools)));
+        addIfMissing(tools, "skills_search", "skills_search", Map.of());
+        addIfMissing(tools, "skill_view", "skill_view", Map.of());
         if (reactorConfig.getSkillRuntimeOptions().isLegacySkillExecuteToolEnabled()) {
             addIfMissing(tools, "skill_execute_tool", "skill_execute", configuredTools.getOrDefault("skill_execute_tool", defaultSkillExecuteToolConfig()));
         }
@@ -630,25 +658,6 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
     private String description(String toolName, Map<String, Object> config) {
         String description = asString(config.get("description"));
         return StringUtils.hasText(description) ? description : toolName;
-    }
-
-    /**
-     * 将已注册 skill 的轻量摘要直接暴露在 skill_tool 描述中。
-     *
-     * <p>LLM 在首轮决策前只会看到工具定义；如果这里只描述“可以查看 skill”，
-     * 模型并不知道有哪些 skill，也就无法稳定地从用户自然语言中选择对应能力。
-     * 完整 SKILL.md 仍由 skill_tool 按需读取，避免把所有正文注入初始上下文。</p>
-     */
-    private String skillToolDescription(String toolName, Map<String, Object> config) {
-        String baseDescription = description(toolName, config);
-        String skillDescription = skillRegistry == null ? "" : skillRegistry.buildSkillDescription();
-        if (!StringUtils.hasText(skillDescription)) {
-            return baseDescription;
-        }
-        return baseDescription
-                + "\n请根据用户的自然语言意图匹配下列可用 skill；匹配后先调用 skill_tool 读取完整说明，再按说明使用相关工具。"
-                + "\n当前可用 skills：\n"
-                + skillDescription;
     }
 
     private String asString(Object raw) {

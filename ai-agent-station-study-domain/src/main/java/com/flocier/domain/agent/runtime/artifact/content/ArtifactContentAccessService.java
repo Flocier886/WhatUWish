@@ -44,11 +44,21 @@ public class ArtifactContentAccessService {
                 throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
             }
             if (ArtifactPreviewPolicy.isBinaryPreview(preview)) {
+                if (ArtifactPreviewDescriptor.SPREADSHEET_KIND.equals(preview.getKind())
+                        && ArtifactPreviewPolicy.isCsv(resolved.getArtifact().getMimeType(), resolved.getArtifact().getFileName())) {
+                    byte[] bytes = artifactContentStore.readPreview(resolved.getLocator(),
+                            Math.toIntExact(ArtifactPreviewPolicy.CSV_PREVIEW_LIMIT_BYTES));
+                    if (!ArtifactPreviewPolicy.isUtf8Text(bytes))
+                        throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
+                    return ArtifactPreview.text(preview, new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
+                }
                 return ArtifactPreview.binary(preview, normalizedMime(resolved.getArtifact().getMimeType()),
                         artifactContentStore.openDownload(resolved.getLocator()));
             }
             return ArtifactPreview.text(preview, new String(artifactContentStore.readPreview(resolved.getLocator(),
-                    Math.toIntExact(ArtifactPreviewPolicy.PREVIEW_LIMIT_BYTES)), java.nio.charset.StandardCharsets.UTF_8));
+                    Math.toIntExact(ArtifactPreviewDescriptor.HTML_KIND.equals(preview.getKind())
+                            ? ArtifactPreviewPolicy.HTML_PREVIEW_LIMIT_BYTES : ArtifactPreviewPolicy.PREVIEW_LIMIT_BYTES)),
+                    java.nio.charset.StandardCharsets.UTF_8));
         } catch (ArtifactContentStoreException exception) {
             throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
         }

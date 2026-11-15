@@ -86,8 +86,9 @@ History 查询通过 `DeepSearchRuntimeReplayProjector` 重验已持久化的 pr
 `deep_search.artifact.v1` 仅表示相关过程状态，并通过相同 `artifactId` 折叠。
 
 Live SSE 在未收到终态时异常断开，`RuntimeProvider` 会读取单 Run History Replay 并原子替换该
-Run 已见事件。若 Replay 已终态，运行状态随之结束；若尚未终态，只显示“连接已断开，已回补已提交
-的过程”，不得声称重新获得实时订阅。主动取消不触发回补；回补失败保留已经展示的事件。
+Run 已见事件。若 Replay 已终态，运行状态随之结束。2026-11-14 起若仍在执行，则每 2 秒读取一次
+权威 Replay，直到终态；页面重载后也按此方式跟踪。该路径是轮询回放，并未重新获得 SSE 实时订阅。
+主动取消不触发单次回补；回补失败保留已经展示的事件。
 
 真实开发环境已验证：Live SSE 收到 `TOOL_PROGRESS`；过程事实先写入 MySQL 后发布；History Replay
 返回相同稳定 ID 和受控 presentation；研究 artifact 的过程事实与正式 artifact 共享 `artifactId`；

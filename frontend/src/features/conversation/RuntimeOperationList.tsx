@@ -15,7 +15,7 @@ function StateIcon({ state }: { state: RuntimeOperation['state'] }) {
 function ToolIcon({ name }: { name: string }) {
   if (name === 'deep_search_tool' || name === 'web_search') return <Search size={16} />;
   if (name === 'web_fetch' || name === 'browser' || name === 'agent_browser') return <Globe size={16} />;
-  if (name === 'report_tool') return <FileText size={16} />;
+  if (name === 'report_tool' || name === 'canvas_publish') return <FileText size={16} />;
   if (name === 'image_generation_tool') return <Image size={16} />;
   if (name === 'bash' || name === 'host_cli' || name === 'code_execution' || name === 'code_interpreter') return <Terminal size={16} />;
   return <Wrench size={16} />;
@@ -81,6 +81,11 @@ function OperationItem({ operation, runId, selected, onSelect }: { operation: Ru
       {operation.lifecycleStartMissing && <p className={styles.missingStart}>历史记录缺少开始事件，现按已有结果展示。</p>}
       {operation.argumentsSummary && <div className={styles.detailSection}><strong>参数</strong><p>{operation.argumentsSummary}</p></div>}
       {operation.stages.length > 0 && <ol className={styles.stageList}>{operation.stages.map((stage) => <StageItem key={stage.stageId} stage={stage} operation={operation} runId={runId} onSelect={onSelect} />)}</ol>}
+      {operation.canvasPresentation && <button type="button" className={styles.openWorkspace}
+        onClick={() => onSelect({ kind: 'artifact', runId, artifactId: operation.canvasPresentation!.data.artifactId })}
+        aria-label={"打开画布 " + operation.canvasPresentation.data.title}>
+        <ExternalLink size={14} /> 打开画布：{operation.canvasPresentation.data.title}
+      </button>}
       {operation.observation && <div className={styles.detailSection}><strong>结果</strong><div className={styles.observation}><SafeMarkdown content={operation.observation} variant="compact" /></div></div>}
       {operation.errorMessage && <p className={styles.error}>{operation.errorMessage}</p>}
       {!operation.observation && !operation.errorMessage && operation.stages.length === 0 && <p className={styles.waiting}>{operation.state === 'RUNNING' ? '等待工具输出…' : '暂无可展示的工具结果。'}</p>}

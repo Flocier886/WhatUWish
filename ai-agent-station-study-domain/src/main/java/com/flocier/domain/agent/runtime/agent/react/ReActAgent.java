@@ -16,6 +16,8 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.PreparedToolExecution;
 import com.flocier.domain.agent.runtime.agent.tool.ToolRunner;
 import com.flocier.domain.agent.runtime.agent.tool.impl.RequestDesktopControlTool;
+import com.flocier.domain.agent.runtime.agent.tool.impl.SkillViewTool;
+import com.flocier.domain.agent.runtime.skill.SkillPromptIndexBuilder;
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRequiredException;
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopSessionPort;
 import com.flocier.domain.agent.runtime.llm.LLM;
@@ -337,8 +339,16 @@ public class ReActAgent extends AbstractThinkActAgent {
                         + "\n  description: " + tool.description()
                         + "\n  params: " + tool.params())
                 .collect(java.util.stream.Collectors.joining("\n"));
-        return promptTemplateRenderer.render(resolveReactorConfig().resolveReactSystemPrompt(),
+        String rendered = promptTemplateRenderer.render(resolveReactorConfig().resolveReactSystemPrompt(),
                 Map.of("tool_list", toolList));
+        String prompt = com.flocier.domain.agent.runtime.agent.react.prompt.IntentGatedPrompt
+                .select(context.getQuery(), requiredToolCollection(context)).appendTo(rendered);
+        return requiredToolCollection(context).getOptional("skill_view")
+                .filter(SkillViewTool.class::isInstance)
+                .map(SkillViewTool.class::cast)
+                .map(view -> prompt.contains(SkillPromptIndexBuilder.OPEN)
+                        ? prompt : prompt.stripTrailing() + "\n\n" + view.promptIndex())
+                .orElse(prompt);
     }
 
     /** 当前 USER 只追加一次；query 与 task 不同时一起保留以免丢失原话。 */

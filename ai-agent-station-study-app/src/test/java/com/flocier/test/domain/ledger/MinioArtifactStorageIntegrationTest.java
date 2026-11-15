@@ -48,14 +48,14 @@ public class MinioArtifactStorageIntegrationTest {
             try {
                 byte[][] originals = {{0, 1, -1, 10}, {7, 8, 9}};
                 for (byte[] original : originals) {
-                    var file = files.upload(session.sessionId(), session.token(), "same.bin",
+                    var file = files.upload(session.sessionId(), "same.bin",
                             "application/octet-stream", original.length, new ByteArrayInputStream(original));
                     uploaded.add(file.fileId());
-                    try (var stream = files.download(session.sessionId(), session.token(), file.fileId())) {
+                    try (var stream = files.download(session.sessionId(), file.fileId())) {
                         assertArrayEquals(original, stream.readAllBytes());
                     }
                 }
-                assertEquals(2, files.list(session.sessionId(), session.token()).size());
+                assertEquals(2, files.list(session.sessionId()).size());
                 org.junit.Assert.assertNotEquals(uploaded.get(0), uploaded.get(1));
             } finally {
                 for (String fileId : uploaded) {

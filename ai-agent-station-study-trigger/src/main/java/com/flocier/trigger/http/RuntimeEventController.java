@@ -28,7 +28,6 @@ import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -81,27 +80,18 @@ public class RuntimeEventController {
 
     @GetMapping("sessions/{sessionId}")
     public ResponseEntity<Response<RuntimeSessionHistoryDTO>> sessionDetail(
-            @PathVariable("sessionId") String sessionId, @RequestParam(name = "limit", required = false) Integer limit,
-            @RequestHeader(name = "X-File-Session-Token", required = false) String fileToken) {
-        boolean includeInputs = fileToken != null && !fileToken.isBlank();
-        // 受控会话即便尚无 input Artifact，也不能绕过令牌读取其历史详情。
-        if (includeInputs || runtimeHistoryQueryService.hasFileSession(sessionId))
-            conversationFileSessionService.requireAccess(sessionId, fileToken);
-        return runtimeHistoryQueryService.findSession(sessionId, limit, includeInputs)
+            @PathVariable("sessionId") String sessionId, @RequestParam(name = "limit", required = false) Integer limit) {
+        return runtimeHistoryQueryService.findSession(sessionId, limit, true)
                 .map(detail -> ResponseEntity.ok(Response.<RuntimeSessionHistoryDTO>builder()
                         .code("0000").info("查询成功").data(detail).build()))
                 .orElseGet(() -> notFound("未找到该会话历史"));
     }
 
     @GetMapping("runs/{runId}")
-    public ResponseEntity<Response<RuntimeRunReplayDTO>> runDetail(@PathVariable("runId") String runId,
-            @RequestHeader(name = "X-File-Session-Token", required = false) String fileToken) {
+    public ResponseEntity<Response<RuntimeRunReplayDTO>> runDetail(@PathVariable("runId") String runId) {
         var bare = runtimeHistoryQueryService.findRun(runId);
         if (bare.isEmpty()) return notFound("未找到该运行历史");
-        boolean includeInputs = fileToken != null && !fileToken.isBlank();
-        if (includeInputs || runtimeHistoryQueryService.hasFileSession(bare.get().getSessionId()))
-            conversationFileSessionService.requireAccess(bare.get().getSessionId(), fileToken);
-        return (includeInputs ? runtimeHistoryQueryService.findRun(runId, true) : bare)
+        return runtimeHistoryQueryService.findRun(runId, true)
                 .map(detail -> ResponseEntity.ok(Response.<RuntimeRunReplayDTO>builder()
                         .code("0000").info("查询成功").data(detail).build()))
                 .orElseGet(() -> notFound("未找到该运行历史"));
@@ -109,14 +99,13 @@ public class RuntimeEventController {
 
     @PostMapping(value = "run", produces = "text/event-stream")
     public ResponseBodyEmitter run(@RequestBody AutoAgentRequestDTO request,
-                                   @RequestHeader(name = "X-File-Session-Token", required = false) String fileToken,
                                    HttpServletResponse response) throws Exception {
         // 在写入 SSE 响应前验证目录，避免不支持的 agentId 建立一条永远不会产出事件的连接。
         runtimeAgentCatalog.requireAvailableAgent(request.getAiAgentId());
-        conversationFileSessionService.requireForRun(request.getSessionId(), fileToken,
+        conversationFileSessionService.requireForRun(request.getSessionId(),
                 request.getFileIds() != null && !request.getFileIds().isEmpty());
         // 请求只携带 fileId；服务端在建立 SSE Run 前固定已授权、仍可用的有序文件快照。
-        var selectedFiles = conversationFileService.resolveSelection(request.getSessionId(), fileToken,
+        var selectedFiles = conversationFileService.resolveSelection(request.getSessionId(),
                 request.getFileIds());
         response.setContentType("text/event-stream");
         response.setCharacterEncoding("UTF-8");
@@ -140,18 +129,16 @@ public class RuntimeEventController {
     }
 
     @GetMapping("sessions/{sessionId}/desktop-controls")
-    public Response<List<DesktopControlPayload>> desktopControls(@PathVariable("sessionId") String sessionId,
-            @RequestHeader(name = "X-File-Session-Token", required = false) String fileToken) {
-        conversationFileSessionService.requireForRun(sessionId, fileToken, false);
+    public Response<List<DesktopControlPayload>> desktopControls(@PathVariable("sessionId") String sessionId) {
+        conversationFileSessionService.requireForRun(sessionId, false);
         return Response.<List<DesktopControlPayload>>builder().code("0000").info("查询成功")
                 .data(desktopControlApplicationService.list(sessionId)).build();
     }
 
     @PostMapping("sessions/{sessionId}/desktop-controls/{controlId}/complete")
     public Response<DesktopControlPayload> completeDesktopControl(@PathVariable("sessionId") String sessionId,
-            @PathVariable("controlId") String controlId,
-            @RequestHeader(name = "X-File-Session-Token", required = false) String fileToken) {
-        conversationFileSessionService.requireForRun(sessionId, fileToken, false);
+            @PathVariable("controlId") String controlId) {
+        conversationFileSessionService.requireForRun(sessionId, false);
         DesktopControlRecord record = desktopControlApplicationService.complete(sessionId, controlId);
         return Response.<DesktopControlPayload>builder().code("0000").info("操作已完成")
                 .data(DesktopControlPayload.from(record)).build();
@@ -160,9 +147,8 @@ public class RuntimeEventController {
     @PostMapping(value = "sessions/{sessionId}/desktop-controls/resume", produces = "text/event-stream")
     public ResponseBodyEmitter resumeDesktopControl(@PathVariable("sessionId") String sessionId,
             @RequestBody DesktopResumeRequest request,
-            @RequestHeader(name = "X-File-Session-Token", required = false) String fileToken,
             HttpServletResponse response) throws Exception {
-        conversationFileSessionService.requireForRun(sessionId, fileToken, false);
+        conversationFileSessionService.requireForRun(sessionId, false);
         DesktopControlRecord record = desktopControlApplicationService.requireResume(request.resumeRequestId());
         if (!sessionId.equals(record.getSessionId())) throw new IllegalArgumentException("会话不匹配");
         runtimeAgentCatalog.requireAvailableAgent(record.getAgentId());

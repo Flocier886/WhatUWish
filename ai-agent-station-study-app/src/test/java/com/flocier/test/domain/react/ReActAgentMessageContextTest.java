@@ -11,6 +11,11 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolRunner;
+import com.flocier.domain.agent.runtime.agent.tool.impl.SkillViewTool;
+import com.flocier.domain.agent.runtime.skill.SkillDefinition;
+import com.flocier.domain.agent.runtime.skill.SkillPathGuard;
+import com.flocier.domain.agent.runtime.skill.SkillRegistry;
+import com.flocier.domain.agent.runtime.skill.SkillRuntimeOptions;
 import com.flocier.domain.agent.runtime.llm.LLM;
 import com.flocier.domain.agent.runtime.llm.convert.DomainMessageConverter;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
@@ -82,9 +87,9 @@ public class ReActAgentMessageContextTest {
         Assert.assertEquals(first.get(0).getContent(), second.get(0).getContent());
         Assert.assertFalse(first.get(0).getContent().contains("先前讨论了报告"));
         Assert.assertFalse(first.get(0).getContent().contains("请用工具完成任务"));
-        Assert.assertTrue(first.get(0).getContent().contains("在同一轮请求多个工具调用"));
-        Assert.assertTrue(first.get(0).getContent().contains("不用相同参数反复重试"));
-        Assert.assertTrue(first.get(0).getContent().contains("不复述大段工具输出"));
+        Assert.assertTrue(first.get(0).getContent().contains("在同一次回复中同时请求这些工具"));
+        Assert.assertTrue(first.get(0).getContent().contains("相同失败入参不反复重试"));
+        Assert.assertTrue(first.get(0).getContent().contains("禁止重贴 tool 大输出"));
         Assert.assertTrue(first.get(1).getContent().contains("先前讨论了报告"));
         Assert.assertEquals("请用工具完成任务", first.get(2).getContent());
         Assert.assertEquals(List.of(LlmMessageRole.SYSTEM, LlmMessageRole.USER, LlmMessageRole.USER,
@@ -97,6 +102,27 @@ public class ReActAgentMessageContextTest {
         Assert.assertEquals("call-b", second.get(5).getToolCallId());
         Assert.assertEquals("observation-call-b", second.get(5).getContent());
         Assert.assertEquals(6, new DomainMessageConverter().toSpringMessages(second).size());
+    }
+
+    @Test
+    public void injectsSkillIndexOnceIntoActualModelSystemMessage() {
+        LLM llm = Mockito.mock(LLM.class);
+        Mockito.when(llm.toolAsk(Mockito.any())).thenReturn(
+                ToolAskResponse.builder().completed(true).thought("已完成").build());
+        SkillRegistry registry = Mockito.mock(SkillRegistry.class);
+        Mockito.when(registry.listSkills()).thenReturn(List.of(
+                SkillDefinition.builder().name("research-helper").description("查找研究资料")
+                        .content("SECRET-BODY").build()));
+        AgentContext context = context("", "查找研究资料");
+        context.setToolCollection(new ToolCollection(List.of(new SkillViewTool(registry, new SkillPathGuard()))));
+        Assert.assertEquals("已完成", agent(llm, new ReactorConfig()).run(context));
+        ArgumentCaptor<ToolAskRequest> request = ArgumentCaptor.forClass(ToolAskRequest.class);
+        Mockito.verify(llm).toolAsk(request.capture());
+        String system = request.getValue().getMessages().get(0).getContent();
+        Assert.assertTrue(system.contains("research-helper"));
+        Assert.assertTrue(system.contains("skills_search"));
+        Assert.assertFalse(system.contains("SECRET-BODY"));
+        Assert.assertEquals(system.indexOf("<available_skills>"), system.lastIndexOf("<available_skills>"));
     }
 
     @Test
@@ -117,7 +143,7 @@ public class ReActAgentMessageContextTest {
                 messages.stream().map(LlmMessage::getRole).toList());
         Assert.assertFalse(messages.get(0).getContent().contains("{{task}}"));
         Assert.assertFalse(messages.get(0).getContent().contains("当前问题"));
-        Assert.assertTrue(messages.get(0).getContent().contains("tool_a"));
+        Assert.assertTrue(messages.get(0).getContent().contains("# 角色"));
         Assert.assertEquals("当前问题", messages.get(1).getContent());
     }
 

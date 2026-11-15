@@ -18,9 +18,10 @@ from app.code_execution.e2b_session_sync import (
     session_remote_root,
     snapshot_remote_files,
 )
-from app.code_execution.sandbox_backend_config import get_sandbox_backend
+from app.code_execution.sandbox_backend_config import code_execution_enabled, get_sandbox_backend
 from app.code_execution.bash_skill_sync import (
     changed_local_skills,
+    library_skill_paths,
     local_skill_view,
     push_e2b_skills,
     registered_skill_paths,
@@ -117,7 +118,7 @@ def execute_bash(request: MaterialExecuteRequest) -> ToolExecuteResponse:
 
 
 def _prepare(request: MaterialExecuteRequest) -> tuple[str, int, Path, list[str], str, dict[str, Path], Path | None]:
-    if os.getenv("AI_AGENT_CODE_EXECUTION_ENABLED", "").lower() not in {"1", "true", "yes"}:
+    if not code_execution_enabled():
         raise ValueError("代码执行服务未启用")
     backend = get_sandbox_backend()
     if backend == "local" and os.getenv("AI_AGENT_CODE_EXECUTION_ALLOW_LOCAL", "").lower() not in {"1", "true", "yes"}:
@@ -159,6 +160,7 @@ def _prepare(request: MaterialExecuteRequest) -> tuple[str, int, Path, list[str]
             raise ValueError("授权输入文件超过大小上限")
     skills = registered_skill_paths(args.get("__skillPaths"))
     library_root = skill_library_root(args.get("__skillLibraryRoot"))
+    skills = library_skill_paths(library_root, skills)
     return command, timeout, root, authorized, backend, skills, library_root
 
 

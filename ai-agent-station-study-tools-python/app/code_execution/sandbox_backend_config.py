@@ -28,6 +28,12 @@ _E2B_DESKTOP_CHROMIUM_HEALTH_CHECK = (
 )
 
 
+def code_execution_enabled() -> bool:
+    override = os.getenv("AI_AGENT_CODE_EXECUTION_ENABLED", "").strip()
+    value = override or _code_execution_config("enabled")
+    return value.lower() in {"1", "true", "yes"}
+
+
 def get_sandbox_backend() -> SandboxBackendName:
     raw = (os.getenv("CODE_SANDBOX_BACKEND") or _code_execution_config("backend") or _DEFAULT_BACKEND).strip().lower()
     if raw in {"local", "e2b"}:

@@ -1,7 +1,6 @@
 spring:
   config:
     name: ai-agent-station-study-app
-    import: optional:file:./ai-agent-station-study-tools-python/config/application.local.yaml
   profiles:
     active: dev
   servlet:
@@ -20,9 +19,12 @@ conversation:
   material:
     enabled: ${AI_AGENT_MATERIAL_ENABLED:true}
     python-service: ${AI_AGENT_MATERIAL_PYTHON_SERVICE:http://localhost:18081}
-    # Java/Python 必须设置同一非空随机密钥；未配置时材料端点拒绝执行。
+    # Java 开发私密配置与 Python 私密配置须填写相同令牌；环境变量可用于部署覆盖。
     bridge-token: ${AI_AGENT_MATERIAL_BRIDGE_TOKEN:}
     timeout-seconds: ${AI_AGENT_MATERIAL_TIMEOUT_SECONDS:180}
+  python-tool:
+    # 普通搜索会按配置顺序尝试多个来源，整个 Java 请求需覆盖其失败切换时间。
+    web-search-timeout-seconds: ${AI_AGENT_WEB_SEARCH_TOOL_TIMEOUT_SECONDS:120}
   files:
     session-lifetime-days: ${AI_AGENT_FILE_SESSION_LIFETIME_DAYS:30}
     max-file-bytes: ${AI_AGENT_FILE_MAX_BYTES:33554432}

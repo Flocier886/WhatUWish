@@ -34,6 +34,9 @@ deepsearch-runtime:
   fetch-concurrency: 4
 
 # 多步代码分析复用已有模型连接；需要独立模型时在本机配置或环境变量覆盖。
+code-execution:
+  enabled: false
+
 code-interpreter-runtime:
   max-output-tokens: 4096
 
