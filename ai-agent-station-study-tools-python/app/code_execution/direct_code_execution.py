@@ -24,7 +24,7 @@ from app.code_execution.python_sandbox_executor import (
     PythonSandboxExecutionError,
     PythonSandboxExecutor,
 )
-from app.code_execution.sandbox_backend_config import get_sandbox_backend
+from app.code_execution.sandbox_backend_config import code_execution_enabled, get_sandbox_backend
 from app.runtime.models import MaterialExecuteRequest, ToolExecuteResponse
 
 _MAX_SOURCE = 100_000
@@ -165,7 +165,7 @@ def execute_code(request: MaterialExecuteRequest,
 
 
 def _prepare(request: MaterialExecuteRequest) -> tuple[str, dict[str, Any], int, Path, str, list[str]]:
-    if os.getenv("AI_AGENT_CODE_EXECUTION_ENABLED", "").lower() not in {"1", "true", "yes"}:
+    if not code_execution_enabled():
         raise ValueError("代码执行服务未启用")
     if request.tool_name != "code_execution":
         raise ValueError("代码执行工具名无效")

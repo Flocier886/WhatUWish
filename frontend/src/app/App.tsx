@@ -11,6 +11,8 @@ import { RuntimeWorkspace } from '@/features/runtime-workspace/RuntimeWorkspace'
 import type { RuntimeWorkspaceTarget } from '@/features/runtime-workspace/runtime-workspace-target';
 import { useRuntimeWorkspaceSelection } from '@/features/runtime-workspace/useRuntimeWorkspaceSelection';
 import { ImageGenerationWorkbench } from '@/features/image-generation-workbench/ImageGenerationWorkbench';
+import { GenUiActionBridge } from '@/features/genui/GenUiActionBridge';
+import { projectGenUiCanvases } from '@/features/genui/projectGenUiCanvases';
 
 export function App() {
   const { state, sessions, activeEvents, startRun, selectSession, createSession, desktopControls, completeDesktopControl } = useRuntimeConsole();
@@ -40,9 +42,13 @@ export function App() {
     runId,
     projectRuntimeOperations(state.eventsByRunId[runId] ?? [], state.artifactsById),
   ])), [sessionRunIds, state.artifactsById, state.eventsByRunId]);
+  const genUiCanvasesByRunId = useMemo(() => Object.fromEntries(sessionRunIds.map((runId) => [
+    runId, projectGenUiCanvases(state.eventsByRunId[runId] ?? []),
+  ])), [sessionRunIds, state.eventsByRunId]);
   const workspaceTargets = useMemo<RuntimeWorkspaceTarget[]>(() => {
     const targets: RuntimeWorkspaceTarget[] = [];
     sessionRunIds.forEach((runId) => {
+      genUiCanvasesByRunId[runId]?.forEach((canvas) => targets.push({ kind: 'genui', runId, canvasId: canvas.id }));
       desktopControls.filter((control) => control.sourceRunId === runId).forEach((control) =>
         targets.push({ kind: 'desktop', runId, controlId: control.controlId }));
       operationsByRunId[runId]?.forEach((operation) => {
@@ -52,7 +58,7 @@ export function App() {
       Object.values(state.artifactsById).filter((artifact) => artifact.runId === runId).forEach((artifact) => targets.push({ kind: 'artifact', runId, artifactId: artifact.artifactId }));
     });
     return targets;
-  }, [operationsByRunId, sessionRunIds, state.artifactsById, desktopControls]);
+  }, [operationsByRunId, genUiCanvasesByRunId, sessionRunIds, state.artifactsById, desktopControls]);
   const latestActivityTarget = useMemo<RuntimeWorkspaceTarget | undefined>(() => {
     for (let index = sessionRunIds.length - 1; index >= 0; index -= 1) {
       const runId = sessionRunIds[index];
@@ -81,6 +87,7 @@ export function App() {
   }, [sessionRunIds, state.artifactsById, state.eventsByRunId]);
   const workspace = useRuntimeWorkspaceSelection(state.activeSessionId, workspaceTargets, latestActivityTarget, latestArtifactTarget);
   const lastAutoOpenedDesktop = useRef('');
+  const lastAutoOpenedCanvas = useRef('');
 
   useEffect(() => {
     if (mobileNavOpen && focusSearchOnMobileOpenRef.current) {
@@ -125,6 +132,24 @@ export function App() {
     workspace.select({ kind: 'desktop', runId: pending.sourceRunId, controlId: pending.controlId });
   }, [desktopControls, state.activeSessionId, workspace]);
 
+  useEffect(() => {
+    for (let runIndex = sessionRunIds.length - 1; runIndex >= 0; runIndex -= 1) {
+      const runId = sessionRunIds[runIndex];
+      if (state.runsById[runId]?.isHistorical) continue;
+      const publication = [...(operationsByRunId[runId] ?? [])].reverse()
+        .find((operation) => operation.canvasPresentation?.data.openInPanel
+          && state.artifactsById[operation.canvasPresentation.data.artifactId]);
+      if (!publication?.canvasPresentation) continue;
+      const artifactId = publication.canvasPresentation.data.artifactId;
+      const key = state.activeSessionId + ":" + runId + ":" + publication.operationId;
+      if (lastAutoOpenedCanvas.current === key) break;
+      lastAutoOpenedCanvas.current = key;
+      setWorkspaceCollapsed(false);
+      workspace.select({ kind: 'artifact', runId, artifactId });
+      break;
+    }
+  }, [operationsByRunId, sessionRunIds, state.activeSessionId, state.artifactsById, state.runsById, workspace]);
+
   const selectWorkspaceTarget = (target: RuntimeWorkspaceTarget) => {
     setWorkspaceCollapsed(false);
     workspace.select(target);
@@ -150,6 +175,7 @@ export function App() {
   const navigation = (searchInputRef: RefObject<HTMLInputElement | null>) => <SessionSidebar sessions={sessions} activeSessionId={state.activeSessionId} collapsed={collapsed} searchQuery={sessionSearchQuery} onSearchQueryChange={setSessionSearchQuery} searchInputRef={searchInputRef} onToggle={() => setCollapsed((value) => !value)} onCreate={() => { setMobileNavOpen(false); void createSession(); }} onSelect={(sessionId) => { void selectSession(sessionId); setMobileNavOpen(false); }} />;
 
   return <div className="chat-workspace">
+    <GenUiActionBridge busy={submitting || state.streamState === 'STREAMING'} sendMessage={(message) => { void submit(message, 20); }} />
     <div className="chat-layout">
       {navigation(desktopSearchRef)}
       <div className="chat-content-shell">
@@ -184,6 +210,7 @@ export function App() {
               hasNewActivity={workspace.hasNewActivity}
               sessionRunIds={sessionRunIds}
               operationsByRunId={operationsByRunId}
+              genUiCanvasesByRunId={genUiCanvasesByRunId}
               artifactsById={state.artifactsById}
               desktopControls={desktopControls}
               onCompleteDesktopControl={completeDesktopControl}

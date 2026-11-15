@@ -8,8 +8,9 @@ public enum AgentRunMode {
     MAIN, SKILL_REVIEW;
 
     public static final String ATTRIBUTE = "agentRunMode";
-    public static final Set<String> REVIEW_TOOLS = Set.of("skill_tool", "skill_read_tool",
-            "skill_list_directory_tool", "skill_glob_tool", "skill_grep_tool", "skill_write_tool", "skill_edit_tool");
+    public static final Set<String> REVIEW_TOOLS = Set.of("skill_view", "skills_search",
+            "workspace_list", "workspace_glob", "workspace_grep", "workspace_read",
+            "workspace_write", "workspace_edit");
 
     public static boolean isReview(AgentContext context) {
         return context != null && context.getRunMode() == SKILL_REVIEW;

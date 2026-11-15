@@ -12,6 +12,15 @@ function operationsFor(state: ReturnType<typeof createInitialState>) {
 }
 
 describe('ConversationStream', () => {
+  it('会话读取失败时显示原因，而不是空白欢迎页', () => {
+    const state = runtimeReducer(createInitialState('controlled-session'), { type: 'ISSUE_REPORTED', issue: {
+      id: 'conversation-1', sessionId: 'controlled-session', message: '无法加载此会话的历史记录。',
+    } });
+    render(<ConversationStream state={state} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('无法加载此会话的历史记录。');
+    expect(screen.queryByText('有什么可以一起推进的吗？')).not.toBeInTheDocument();
+  });
+
   it('在对话中展开工具结果，并通过统一 target 打开工作区详情', async () => {
     const state = runtimeReducer(createInitialState(), { type: 'REPLAY_LOADED', run: historySuccessReplay.run, events: historySuccessReplay.events });
     const onWorkspaceSelect = vi.fn();

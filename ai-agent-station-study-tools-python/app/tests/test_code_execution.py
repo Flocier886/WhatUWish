@@ -34,6 +34,20 @@ def run(root: Path, source: str, **arguments):
     ))
 
 
+def test_python_config_enables_code_execution_without_process_flag(workspace: Path, monkeypatch):
+    from app.code_execution import sandbox_backend_config
+
+    monkeypatch.delenv("AI_AGENT_CODE_EXECUTION_ENABLED")
+    monkeypatch.setattr(sandbox_backend_config, "_code_execution_config",
+                        lambda name: "true" if name == "enabled" else "")
+    assert run(workspace, "print(7)").success
+
+    monkeypatch.setenv("AI_AGENT_CODE_EXECUTION_ENABLED", "false")
+    denied = run(workspace, "print(8)")
+    assert not denied.success
+    assert "未启用" in denied.error_message
+
+
 def test_csv_calculation_and_changed_output_only(workspace: Path):
     (workspace / "inputs" / "sales.csv").write_text("value\n2\n3\n", encoding="utf-8")
     (workspace / "outputs" / "old.txt").write_text("old", encoding="utf-8")

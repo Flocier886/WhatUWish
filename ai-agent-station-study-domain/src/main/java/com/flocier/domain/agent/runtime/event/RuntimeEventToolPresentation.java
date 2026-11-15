@@ -28,6 +28,8 @@ public final class RuntimeEventToolPresentation {
     }
 
     public static String arguments(String toolName, String arguments) {
+        if ("emit_ui_tree".equals(toolName)) return "发布交互画布";
+        if ("emit_ui_patch".equals(toolName)) return "更新交互画布";
         if (ARTIFACT_READ_TOOL.equals(toolName)) {
             return ARTIFACT_READ_ARGUMENTS;
         }

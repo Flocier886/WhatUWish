@@ -98,7 +98,10 @@ public class WorkspaceOutputPersistence {
             throw new IllegalArgumentException("代码执行输出在采集后发生变化");
         String key = keys.build(id);
         String mime = URLConnection.guessContentTypeFromName(fileName);
-        if (fileName.toLowerCase(Locale.ROOT).endsWith(".csv")) mime = "text/csv";
+        String lowerName = fileName.toLowerCase(Locale.ROOT);
+        if (lowerName.endsWith(".csv")) mime = "text/csv";
+        if (lowerName.endsWith(".docx")) mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        if (lowerName.endsWith(".xlsx")) mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
         if (mime == null) mime = "application/octet-stream";
         ArtifactContentLocator locator = new ArtifactContentLocator(storageType, key, null);
         boolean written = false;
@@ -136,12 +139,25 @@ public class WorkspaceOutputPersistence {
         if (ArtifactPreviewPolicy.isPreviewableRasterImage(mime)
                 && ArtifactPreviewPolicy.matchesRasterSignature(mime, content))
             preview = ArtifactPreviewDescriptor.imageV1();
+        else if (ArtifactPreviewPolicy.isPdf(mime, fileName)
+                && ArtifactPreviewPolicy.matchesPdfSignature(content))
+            preview = ArtifactPreviewDescriptor.pdfV1();
+        else if (ArtifactPreviewPolicy.isDocx(mime, fileName)
+                && ArtifactPreviewPolicy.matchesOfficeSignature(content))
+            preview = ArtifactPreviewDescriptor.docxV1();
+        else if (ArtifactPreviewPolicy.isXlsx(mime, fileName)
+                && ArtifactPreviewPolicy.matchesOfficeSignature(content))
+            preview = ArtifactPreviewDescriptor.spreadsheetV1();
+        else if (ArtifactPreviewPolicy.isCsv(mime, fileName)
+                && content.length <= ArtifactPreviewPolicy.CSV_PREVIEW_LIMIT_BYTES
+                && ArtifactPreviewPolicy.isUtf8Text(content))
+            preview = ArtifactPreviewDescriptor.spreadsheetV1();
         else if ("text/markdown".equals(mime)
                 && content.length <= ArtifactPreviewPolicy.PREVIEW_LIMIT_BYTES
                 && ArtifactPreviewPolicy.isUtf8Text(content))
             preview = ArtifactPreviewDescriptor.markdownV1();
         else if ("text/html".equals(mime)
-                && content.length <= ArtifactPreviewPolicy.PREVIEW_LIMIT_BYTES
+                && content.length <= ArtifactPreviewPolicy.HTML_PREVIEW_LIMIT_BYTES
                 && ArtifactPreviewPolicy.isUtf8Text(content))
             preview = ArtifactPreviewDescriptor.htmlV1();
         else if (ArtifactPreviewPolicy.isPlainText(mime)

@@ -148,7 +148,7 @@ public class DefaultToolRunner implements ToolRunner {
             AgentRunMode.checkTool(context, tool.name());
             Object payload = tool.execute(request, context);
             Instant finishedAt = Instant.now();
-            ToolPayloadView payloadView = normalizePayload(tool.name(), payload);
+            ToolPayloadView payloadView = normalizePayload(tool.name(), payload, context);
             ToolExecutionResult result = ToolExecutionResult.builder()
                     .toolName(tool.name())
                     .toolCallId(request.getToolCallId())
@@ -374,6 +374,8 @@ public class DefaultToolRunner implements ToolRunner {
     private boolean isSkillRuntimeTool(String toolName) {
         return switch (toolName == null ? "" : toolName) {
             case "skill_tool",
+                 "skill_view",
+                 "skills_search",
                  "skill_read_tool",
                  "skill_list_directory_tool",
                  "skill_glob_tool",
@@ -425,9 +427,9 @@ public class DefaultToolRunner implements ToolRunner {
         return copied;
     }
 
-    private ToolPayloadView normalizePayload(String toolName, Object payload) {
+    private ToolPayloadView normalizePayload(String toolName, Object payload, AgentContext context) {
         if (payload instanceof ToolResultPayload resultPayload) {
-            return fromToolPayload(toolName, resultPayload);
+            return fromToolPayload(toolName, resultPayload, context);
         }
         if (payload instanceof SkillExecutionResult skillResult) {
             return fromSkillResult(skillResult);
@@ -435,12 +437,12 @@ public class DefaultToolRunner implements ToolRunner {
         return fromLegacyPayload(payload);
     }
 
-    private ToolPayloadView fromToolPayload(String toolName, ToolResultPayload payload) {
-        String llmObservation = firstNonBlank(
+    private ToolPayloadView fromToolPayload(String toolName, ToolResultPayload payload, AgentContext context) {
+        String llmObservation = ToolObservationBudget.apply(context, toolName, firstNonBlank(
                 payload.getLlmObservation(),
                 payload.getToolResult(),
                 payload.getErrorMessage()
-        );
+        ));
         Object structuredOutput = payload.getStructuredOutput() == null
                 ? Map.of()
                 : payload.getStructuredOutput();

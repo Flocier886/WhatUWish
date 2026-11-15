@@ -17,7 +17,6 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestPart;
@@ -29,7 +28,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
-/** 用户文件 HTTP 边界：接收会话令牌，仅公开安全元数据和受控预览/下载。 */
+/** 本地单用户文件 HTTP 边界：按会话和文件身份读取安全元数据与受控内容。 */
 @RestController
 @RequestMapping("/api/v1/conversation-files")
 @CrossOrigin(origins = "*", allowedHeaders = "*", methods = {RequestMethod.GET, RequestMethod.POST,
@@ -45,48 +44,42 @@ public class ConversationFileController {
     }
 
     @GetMapping("/sessions/{sessionId}")
-    public Response<SessionStatus> session(@PathVariable("sessionId") String sessionId,
-                                           @RequestHeader("X-File-Session-Token") String token) {
-        sessions.requireAccess(sessionId, token);
+    public Response<SessionStatus> session(@PathVariable("sessionId") String sessionId) {
+        sessions.requireAccess(sessionId);
         return success(new SessionStatus(sessionId));
     }
 
     /** Run 创建前上传文件；只把 multipart 原始流交给应用服务，不接受客户端指定的存储地址。 */
     @PostMapping(value = "/sessions/{sessionId}/files", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public Response<ConversationFileView> upload(@PathVariable("sessionId") String sessionId,
-                                                 @RequestHeader("X-File-Session-Token") String token,
                                                  @RequestPart("file") MultipartFile file) throws IOException {
         if (file == null) throw new ConversationFileAccessException("FILE_EMPTY");
         try (var stream = file.getInputStream()) {
-            return success(files.upload(sessionId, token, file.getOriginalFilename(), file.getContentType(),
+            return success(files.upload(sessionId, file.getOriginalFilename(), file.getContentType(),
                     file.getSize(), stream));
         }
     }
 
     @GetMapping("/sessions/{sessionId}/files")
-    public Response<List<ConversationFileView>> list(@PathVariable("sessionId") String sessionId,
-                                                      @RequestHeader("X-File-Session-Token") String token) {
-        return success(files.list(sessionId, token));
+    public Response<List<ConversationFileView>> list(@PathVariable("sessionId") String sessionId) {
+        return success(files.list(sessionId));
     }
 
     @GetMapping("/sessions/{sessionId}/files/{fileId}")
-    public Response<ConversationFileView> metadata(@PathVariable("sessionId") String sessionId, @PathVariable("fileId") String fileId,
-                                                    @RequestHeader("X-File-Session-Token") String token) {
-        return success(files.metadata(sessionId, token, fileId));
+    public Response<ConversationFileView> metadata(@PathVariable("sessionId") String sessionId, @PathVariable("fileId") String fileId) {
+        return success(files.metadata(sessionId, fileId));
     }
 
     @DeleteMapping("/sessions/{sessionId}/files/{fileId}")
-    public Response<Void> remove(@PathVariable("sessionId") String sessionId, @PathVariable("fileId") String fileId,
-                                 @RequestHeader("X-File-Session-Token") String token) {
-        files.remove(sessionId, token, fileId);
+    public Response<Void> remove(@PathVariable("sessionId") String sessionId, @PathVariable("fileId") String fileId) {
+        files.remove(sessionId, fileId);
         return success(null);
     }
 
     /** 预览须先通过会话授权和服务端类型策略；响应禁止 MIME 嗅探与缓存。 */
     @GetMapping("/sessions/{sessionId}/files/{fileId}/preview")
-    public ResponseEntity<StreamingResponseBody> preview(@PathVariable("sessionId") String sessionId, @PathVariable("fileId") String fileId,
-                                                          @RequestHeader("X-File-Session-Token") String token) {
-        ConversationFileService.Preview preview = files.preview(sessionId, token, fileId);
+    public ResponseEntity<StreamingResponseBody> preview(@PathVariable("sessionId") String sessionId, @PathVariable("fileId") String fileId) {
+        ConversationFileService.Preview preview = files.preview(sessionId, fileId);
         StreamingResponseBody body = output -> {
             try (var input = preview.stream()) {
                 input.transferTo(output);
@@ -99,10 +92,9 @@ public class ConversationFileController {
 
     /** 原字节流以附件形式下载，不把内部 storageKey 或对象存储 URL 暴露给浏览器。 */
     @GetMapping("/sessions/{sessionId}/files/{fileId}/download")
-    public ResponseEntity<StreamingResponseBody> download(@PathVariable("sessionId") String sessionId, @PathVariable("fileId") String fileId,
-                                                           @RequestHeader("X-File-Session-Token") String token) {
-        ConversationFileView file = files.metadata(sessionId, token, fileId);
-        var input = files.download(sessionId, token, fileId);
+    public ResponseEntity<StreamingResponseBody> download(@PathVariable("sessionId") String sessionId, @PathVariable("fileId") String fileId) {
+        ConversationFileView file = files.metadata(sessionId, fileId);
+        var input = files.download(sessionId, fileId);
         StreamingResponseBody body = output -> {
             try (input) {
                 input.transferTo(output);

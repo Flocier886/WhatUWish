@@ -16,7 +16,7 @@ export class HttpArtifactContentDataSource implements ArtifactContentDataSource 
     let response: Response;
     try {
       response = await fetch(apiUrl(`${artifactPath(runId, artifactId)}/preview`), {
-        headers: { Accept: 'text/markdown, text/plain;q=0.9, image/png, image/jpeg, image/webp, image/gif, image/bmp' },
+        headers: { Accept: 'text/markdown, text/plain;q=0.9, text/csv, image/png, image/jpeg, image/webp, image/gif, image/bmp, application/pdf, application/vnd.openxmlformats-officedocument.wordprocessingml.document, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
         signal,
       });
     } catch (error) {
@@ -26,7 +26,9 @@ export class HttpArtifactContentDataSource implements ArtifactContentDataSource 
     if (!response.ok) throw new ArtifactContentError(errorByStatus[response.status] ?? 'NETWORK_ERROR');
     try {
       const mimeType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
-      if (mimeType && ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/bmp'].includes(mimeType)) {
+      if (mimeType && ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/bmp', 'application/pdf',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'].includes(mimeType)) {
         return { kind: 'binary', blob: await response.blob() };
       }
       return { kind: 'text', content: await response.text() };

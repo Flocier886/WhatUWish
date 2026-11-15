@@ -21,6 +21,12 @@ export function ArtifactReferenceItem({ artifact, canPreview, previewUnavailable
   const available = artifact.accessState !== 'UNAVAILABLE' && artifact.accessState !== 'FORBIDDEN' && artifact.accessState !== 'NOT_FOUND';
   const accessLabel = available ? '可访问' : artifact.accessState === 'FORBIDDEN' ? '无权限' : artifact.accessState === 'NOT_FOUND' ? '已删除' : '暂不可用';
   const sizeLabel = artifact.size === undefined ? undefined : artifact.size < 1024 ? `${artifact.size} B` : artifact.size < 1024 * 1024 ? `${(artifact.size / 1024).toFixed(1)} KB` : `${(artifact.size / 1024 / 1024).toFixed(1)} MB`;
+  const isPresentation = artifact.mimeType === 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+  const capabilityLabel = !available ? '文件当前不可访问。'
+    : previewUnavailable ? '当前客户端不支持在线预览。'
+      : artifact.preview?.kind === 'html-slides' ? 'HTML 演示页可在线预览。'
+        : isPresentation ? 'PPTX 原件可下载；HTML 演示页需打开对应文件。'
+          : canPreview ? '支持在线预览' : '可下载交付';
   return <article className={styles.card}>
     <span className={styles.icon}>{artifact.visibility === 'RESTRICTED' ? <LockKeyhole size={16} /> : <FileKey size={16} />}</span>
     <div className={styles.content}>
@@ -28,7 +34,7 @@ export function ArtifactReferenceItem({ artifact, canPreview, previewUnavailable
       <p>{artifact.summary ?? '未提供摘要。'}</p>
       {image.status === 'READY' && image.value?.kind === 'binary' && <img className={styles.inlineImage} src={image.value.objectUrl} alt={artifact.name} />}
       <div className={styles.metadata}><span>{artifact.artifactType}</span>{artifact.mimeType && <span>{artifact.mimeType}</span>}{sizeLabel && <span>{sizeLabel}</span>}{artifact.sourceStage && <span>来源：{artifact.sourceStage}</span>}</div>
-      <div className={styles.footer}><span className={styles.capability}>{!available ? '文件当前不可访问。' : previewUnavailable ? '当前客户端不支持在线预览。' : canPreview ? '支持在线预览' : '可下载交付'}</span><div className={styles.actions}>
+      <div className={styles.footer}><span className={styles.capability}>{capabilityLabel}</span><div className={styles.actions}>
         {onSelect && <button type="button" className={styles.iconButton} aria-label={`查看文件详情 ${artifact.name}`} title="查看文件详情" onClick={onSelect}><Info size={16} /></button>}
         {available && canPreview && <button type="button" className={styles.iconButton} aria-label={`预览文件 ${artifact.name}`} title="预览文件" onClick={(event) => onPreview(event.currentTarget)}><Eye size={16} /></button>}
         {available && artifact.downloadSupported !== false && downloadHref && <a className={styles.iconButton} aria-label={`下载文件 ${artifact.name}`} title="下载文件" href={downloadHref}><Download size={16} /></a>}

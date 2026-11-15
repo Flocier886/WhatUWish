@@ -51,7 +51,7 @@ public class DefaultSkillParser implements SkillParser {
         }
 
         SkillMarkdownParser.ParsedSkillMarkdown markdown =
-                skillMarkdownParser.parseWithFrontMatter(markdownPath, options.getMaxReadChars());
+                skillMarkdownParser.parseWithFrontMatter(markdownPath, 0);
         SkillYamlParser.ParsedSkillYaml parsedYaml = parseOptionalYaml(skillDirectory.resolve("skill.yaml"));
 
         Map<String, String> markdownMeta = markdown.getFrontMatter();
@@ -66,12 +66,13 @@ public class DefaultSkillParser implements SkillParser {
                 .name(skillName)
                 .title(firstNonBlank(markdownMeta.get("title"), yamlScalars.get("title"), skillName))
                 .description(description)
+                .category(firstNonBlank(markdownMeta.get("category"), yamlScalars.get("category"), "general"))
                 .scenario(firstNonBlank(markdownMeta.get("scenario"), yamlScalars.get("scenario"), description))
                 .version(firstNonBlank(markdownMeta.get("version"), yamlScalars.get("version"), "1.0.0"))
                 .sourceId("runtime/skills")
                 .owner(firstNonBlank(markdownMeta.get("owner"), yamlScalars.get("owner")))
                 .basePath(skillDirectory.toAbsolutePath().normalize())
-                .content(markdown.getRawContent())
+                .content(null)
                 .instructionSummary(skillMarkdownParser.summarize(markdown.getBody(), description, 300))
                 .contentRef(skillDirectory.resolve("SKILL.md").toString())
                 .promptTemplates(readPromptTemplates(skillDirectory, parsedYaml))

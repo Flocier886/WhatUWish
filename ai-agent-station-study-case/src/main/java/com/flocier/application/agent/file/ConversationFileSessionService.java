@@ -5,24 +5,16 @@ import com.flocier.domain.agent.runtime.file.ConversationFileSession;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Base64;
-import java.util.HexFormat;
 import java.util.UUID;
 
 /**
- * Run 前文件会话的临时授权边界：服务端只保存令牌摘要，明文令牌仅在签发时返回。
- * 它保护文件入口和受控历史，不代表已有登录用户或多租户身份系统。
+ * Run 前文件会话的身份记录；当前本地单用户阶段不签发浏览器访问令牌。
  */
 @Service
 public class ConversationFileSessionService {
     private final ConversationFileRepository repository;
-    private final SecureRandom random = new SecureRandom();
     private final Duration lifetime;
 
     public ConversationFileSessionService(ConversationFileRepository repository,
@@ -32,47 +24,31 @@ public class ConversationFileSessionService {
         this.lifetime = Duration.ofDays(lifetimeDays);
     }
 
-    /** 签发独立于 Run 的会话 ID 和随机令牌，使用户可以先上传、后发送任务。 */
+    /** 签发独立于 Run 的会话 ID，使用户可以先上传、后发送任务。 */
     public IssuedSession create() {
         String sessionId = UUID.randomUUID().toString();
-        byte[] secret = new byte[32];
-        random.nextBytes(secret);
-        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(secret);
         Instant now = Instant.now();
         Instant expiresAt = now.plus(lifetime);
-        repository.createSession(new ConversationFileSession(sessionId, hash(token), now, expiresAt));
-        return new IssuedSession(sessionId, token, expiresAt);
+        // 旧表仍要求 token_hash 非空；字段仅保留兼容，不再参与访问判断。
+        repository.createSession(new ConversationFileSession(sessionId, "0".repeat(64), now, expiresAt));
+        return new IssuedSession(sessionId);
     }
 
-    /** 核对令牌摘要和有效期；sessionId 本身不是文件访问凭据。 */
-    public void requireAccess(String sessionId, String token) {
-        if (sessionId == null || sessionId.isBlank() || token == null || token.isBlank()) {
+    /** 本地单用户阶段只确认文件会话存在；未来用户身份应在统一入口校验归属。 */
+    public void requireAccess(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) {
             throw new ConversationFileAccessException("FILE_SESSION_FORBIDDEN");
         }
-        ConversationFileSession session = repository.findSession(sessionId)
-                .orElseThrow(() -> new ConversationFileAccessException("FILE_SESSION_FORBIDDEN"));
-        byte[] expected = session.tokenHash().getBytes(StandardCharsets.US_ASCII);
-        byte[] actual = hash(token).getBytes(StandardCharsets.US_ASCII);
-        if (session.expiresAt() == null || !Instant.now().isBefore(session.expiresAt())
-                || !MessageDigest.isEqual(expected, actual)) {
+        if (repository.findSession(sessionId).isEmpty()) {
             throw new ConversationFileAccessException("FILE_SESSION_FORBIDDEN");
         }
     }
 
-    /** 新文件会话的所有 Run 均需令牌；没有文件会话记录的旧纯文本 Run 仍可发送。 */
-    public void requireForRun(String sessionId, String token, boolean hasFiles) {
-        if (hasFiles || repository.findSession(sessionId).isPresent()) requireAccess(sessionId, token);
+    /** 新文件会话须存在；没有文件会话记录的旧纯文本 Run 仍可发送。 */
+    public void requireForRun(String sessionId, boolean hasFiles) {
+        if (hasFiles || repository.findSession(sessionId).isPresent()) requireAccess(sessionId);
     }
 
-    private String hash(String token) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                    .digest(token.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("SHA-256 unavailable", exception);
-        }
-    }
-
-    public record IssuedSession(String sessionId, String token, Instant expiresAt) {
+    public record IssuedSession(String sessionId) {
     }
 }

@@ -87,6 +87,12 @@ public class WorkspaceArtifactRegistrationService {
         return register(context, path, toolCallId, "host_cli", "host_cli");
     }
 
+    /** 发布既有 HTML 时沿用工作区登记合同，并核对当前 canvas_publish 调用身份。 */
+    public Map<String, Object> registerCanvasHtml(AgentContext context, Path path, String toolCallId) throws Exception {
+        workspace.writable(context, workspace.relative(context, path));
+        return register(context, path, toolCallId, "canvas_publish", "canvas_publish");
+    }
+
     /** 浏览器截图沿用工作区产物登记链，并校验调用确实来自 browser/agent_browser。 */
     public Map<String, Object> registerBrowserScreenshot(AgentContext context, Path path,
                                                           String toolCallId, String toolName) throws Exception {
@@ -161,6 +167,19 @@ public class WorkspaceArtifactRegistrationService {
         if (ArtifactPreviewPolicy.isPreviewableRasterImage(mime)
                 && ArtifactPreviewPolicy.matchesRasterSignature(mime, content)) {
             preview = ArtifactPreviewDescriptor.imageV1();
+        } else if (ArtifactPreviewPolicy.isPdf(mime, relative)
+                && ArtifactPreviewPolicy.matchesPdfSignature(content)) {
+            preview = ArtifactPreviewDescriptor.pdfV1();
+        } else if (ArtifactPreviewPolicy.isDocx(mime, relative)
+                && ArtifactPreviewPolicy.matchesOfficeSignature(content)) {
+            preview = ArtifactPreviewDescriptor.docxV1();
+        } else if (ArtifactPreviewPolicy.isXlsx(mime, relative)
+                && ArtifactPreviewPolicy.matchesOfficeSignature(content)) {
+            preview = ArtifactPreviewDescriptor.spreadsheetV1();
+        } else if (ArtifactPreviewPolicy.isCsv(mime, relative)
+                && content.length <= ArtifactPreviewPolicy.CSV_PREVIEW_LIMIT_BYTES
+                && ArtifactPreviewPolicy.isUtf8Text(content)) {
+            preview = ArtifactPreviewDescriptor.spreadsheetV1();
         } else if (ArtifactPreviewPolicy.isPlainText(mime)
                 && content.length <= ArtifactPreviewPolicy.PREVIEW_LIMIT_BYTES
                 && ArtifactPreviewPolicy.isUtf8Text(content)) {
@@ -170,7 +189,7 @@ public class WorkspaceArtifactRegistrationService {
                 && ArtifactPreviewPolicy.isUtf8Text(content)) {
             preview = ArtifactPreviewDescriptor.markdownV1();
         } else if ("text/html".equals(mime)
-                && content.length <= ArtifactPreviewPolicy.PREVIEW_LIMIT_BYTES
+                && content.length <= ArtifactPreviewPolicy.HTML_PREVIEW_LIMIT_BYTES
                 && ArtifactPreviewPolicy.isUtf8Text(content)) {
             preview = ArtifactPreviewDescriptor.htmlV1();
         }
@@ -196,6 +215,12 @@ public class WorkspaceArtifactRegistrationService {
                 ? (name.endsWith(".csv") ? "text/csv" : "text/plain") : "application/octet-stream";
         if (name.endsWith(".html") || name.endsWith(".htm")) return ArtifactPreviewPolicy.isUtf8Text(content)
                 ? "text/html" : "application/octet-stream";
+        if (name.endsWith(".pdf")) return ArtifactPreviewPolicy.matchesPdfSignature(content)
+                ? "application/pdf" : "application/octet-stream";
+        if (name.endsWith(".docx")) return ArtifactPreviewPolicy.matchesOfficeSignature(content)
+                ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : "application/octet-stream";
+        if (name.endsWith(".xlsx")) return ArtifactPreviewPolicy.matchesOfficeSignature(content)
+                ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "application/octet-stream";
         String detected = Files.probeContentType(path);
         return detected == null || detected.isBlank() ? "application/octet-stream" : detected;
     }

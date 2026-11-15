@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from app.material.docread._compat import ToolContext, ToolResult
+from app.docgen.runtime import RUNNERS as DOCGEN_RUNNERS, execute_docgen
 from app.runtime.models import ToolContext as RuntimeToolContext, ToolExecuteResponse
 
 _MAX_OUTPUT = 32 * 1024 * 1024
@@ -42,6 +43,8 @@ def _open_workspace(workspace_root: str):
 
 def _tool(name: str):
     """延迟加载解析内核，缺少 OCR 依赖不会阻断其余十五个工具。"""
+    if name in DOCGEN_RUNNERS:
+        return name
     from app.material.docread.csv_processor import CSVProcessorTool
     from app.material.docread.excel_reader import ExcelReaderTool
     from app.material.docread.html_processor import HTMLProcessorTool
@@ -185,7 +188,9 @@ def execute_material(name: str, arguments: dict[str, Any], context: RuntimeToolC
             clean = {}
             for key, value in arguments.items():
                 # 文本/CSV 写入的 data 是正文或行记录，只有 dataprep 的同名字段才是文件引用。
-                if key == "data" and name in {"text_processor", "csv_processor"}:
+                if name in DOCGEN_RUNNERS and key not in {"output_path", "source_path"}:
+                    clean[key] = value
+                elif key == "data" and name in {"text_processor", "csv_processor"}:
                     clean[key] = value
                 else:
                     clean[key] = _resolve(value, key, root, output_root, mutate_source)
@@ -213,7 +218,9 @@ def execute_material(name: str, arguments: dict[str, Any], context: RuntimeToolC
                 _check_expansion(name, clean)
             kernel_context = ToolContext(session_id=context.session_id, request_id=context.request_id,
                                          temp_dir=str(output_root), extra={"temp_dir": str(output_root)})
-            if name == "pdf_structure":
+            if name in DOCGEN_RUNNERS:
+                result = execute_docgen(name, clean, root, context.request_id)
+            elif name == "pdf_structure":
                 from app.material.docread.pdf_research_core import extract_structure
                 result = extract_structure(clean["file_path"])
             elif name == "citation_extractor":

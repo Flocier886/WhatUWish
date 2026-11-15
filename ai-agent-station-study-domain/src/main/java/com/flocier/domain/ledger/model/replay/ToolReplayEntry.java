@@ -1,6 +1,7 @@
 package com.flocier.domain.ledger.model.replay;
 
 import java.time.Instant;
+import java.util.Map;
 import lombok.Getter;
 
 /** 通用工具调用的回放展示条目，不携带完整请求或响应原文。 */
@@ -22,6 +23,7 @@ public final class ToolReplayEntry implements ReplayTimelineEntry {
     private final String errorMessage;
     private final Instant startedAt;
     private final Instant finishedAt;
+    private final Map<String, Object> presentation;
 
     public ToolReplayEntry(ReplayEntryMetadata metadata, String llmInvocationId, String toolInvocationId,
                            String toolCallId, Integer stepNo, String toolName, String status, String association,
@@ -42,6 +44,14 @@ public final class ToolReplayEntry implements ReplayTimelineEntry {
                            String toolCallId, Integer stepNo, Integer dispatchOrder, String toolName, String status,
                            String association, String argumentsSummary, String observation, String errorCode,
                            String errorMessage, Instant startedAt, Instant finishedAt) {
+        this(metadata, llmInvocationId, toolInvocationId, toolCallId, stepNo, dispatchOrder, toolName,
+                status, association, argumentsSummary, observation, errorCode, errorMessage, startedAt, finishedAt, null);
+    }
+
+    public ToolReplayEntry(ReplayEntryMetadata metadata, String llmInvocationId, String toolInvocationId,
+                           String toolCallId, Integer stepNo, Integer dispatchOrder, String toolName, String status,
+                           String association, String argumentsSummary, String observation, String errorCode,
+                           String errorMessage, Instant startedAt, Instant finishedAt, Map<String, Object> presentation) {
         this.metadata = metadata;
         this.llmInvocationId = llmInvocationId;
         this.toolInvocationId = toolInvocationId;
@@ -57,5 +67,6 @@ public final class ToolReplayEntry implements ReplayTimelineEntry {
         this.errorMessage = errorMessage;
         this.startedAt = startedAt;
         this.finishedAt = finishedAt;
+        this.presentation = presentation;
     }
 }

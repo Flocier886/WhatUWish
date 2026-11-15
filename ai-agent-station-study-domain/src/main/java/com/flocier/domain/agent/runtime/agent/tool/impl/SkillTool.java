@@ -11,6 +11,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.util.StringUtils;
 
 import java.util.LinkedHashMap;
+import java.nio.file.Files;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
@@ -19,7 +21,9 @@ import java.util.Map;
  *
  * <p>空参只返回摘要；传入 `skill_name` 后才返回单个 skill 的完整说明，避免污染初始上下文。</p>
  */
+/** @deprecated 使用 skills_search 和 skill_view。 */
 @RequiredArgsConstructor
+@Deprecated
 public class SkillTool implements BaseTool {
 
     private final String name;
@@ -141,8 +145,19 @@ public class SkillTool implements BaseTool {
         result.put("scripts", includeScripts ? scriptSummaries(skill) : List.of());
         result.put("references", includeReferences ? skill.getReferences() : List.of());
         result.put("assets", includeReferences ? skill.getAssets() : List.of());
-        result.put("content", includeContent && skillRuntimeOptions.isAllowFullContentRead() ? skill.getContent() : null);
+        result.put("content", includeContent && skillRuntimeOptions.isAllowFullContentRead() ? readContent(skill) : null);
         return result;
+    }
+
+    private String readContent(SkillDefinition skill) {
+        if (skill.getBasePath() == null) return skill.getContent();
+        try {
+            String text = Files.readString(skill.getBasePath().resolve("SKILL.md"), StandardCharsets.UTF_8);
+            int limit = skillRuntimeOptions.getMaxReadChars();
+            return limit > 0 && text.length() > limit ? text.substring(0, limit) : text;
+        } catch (java.io.IOException failure) {
+            throw new IllegalStateException("Skill document unavailable: " + skill.getName(), failure);
+        }
     }
 
     private List<Map<String, Object>> scriptSummaries(SkillDefinition skill) {

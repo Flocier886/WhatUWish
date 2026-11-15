@@ -293,7 +293,9 @@ public class SkillExecutor {
     }
 
     private boolean isSkillEntrypoint(String toolName) {
-        return "skill_tool".equals(toolName)
+        return "skill_view".equals(toolName)
+                || "skills_search".equals(toolName)
+                || "skill_tool".equals(toolName)
                 || "skill_read_tool".equals(toolName)
                 || "skill_list_directory_tool".equals(toolName)
                 || "skill_glob_tool".equals(toolName)

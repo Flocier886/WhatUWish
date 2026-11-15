@@ -2,7 +2,6 @@ import { Bot, Check, ChevronDown, FileText, FolderOpen, LoaderCircle, Paperclip,
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import type { AgentSummary } from '@/domain/runtime/types';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
-import { fileSessionToken } from '@/gateways/conversationFileSession';
 import { useAttachmentUploads } from './useAttachmentUploads';
 import { ConversationFilePreviewDialog } from './ConversationFilePreviewDialog';
 import { AgentBrowserControl, BrowserRelayControl } from './BrowserControls';
@@ -28,7 +27,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', onSelect
   const [fileError, setFileError] = useState<string>();
   const [previewFile, setPreviewFile] = useState<ConversationFile>();
   const uploads = useAttachmentUploads(sessionId);
-  const hasFileAccess = Boolean(sessionId && fileSessionToken(sessionId));
+  const hasFileAccess = Boolean(sessionId);
   const queued = uploads.order.map((id) => uploads.queue[id]).filter((item) => Boolean(item));
   const blockedByUpload = queued.some((item) => item.status === 'pending' || item.status === 'uploading' || item.status === 'error');
   // 新上传和会话已有文件分开管理；发送时只按用户选择顺序合并去重后的 READY fileId。

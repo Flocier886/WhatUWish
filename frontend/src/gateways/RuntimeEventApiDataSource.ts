@@ -1,7 +1,6 @@
 import type { AgentSummary, ConversationSnapshot, DesktopControlPayload, ReportContentDeltaPayload, RunReplay, RunSummary, RuntimeEvent, SessionSummary, StartRunCommand, ToolProgressPayload } from '@/domain/runtime/types';
 import type { RuntimeDataSource } from './RuntimeDataSource';
 import { apiUrl } from './api-base';
-import { fileSessionToken, pendingFileSessions, rememberFileSession } from './conversationFileSession';
 
 type ApiResponse<T> = { code?: string | number; info?: string; data?: T };
 type RuntimeAgentResponse = {
@@ -18,7 +17,7 @@ type RuntimeRunResponse = {
   historical?: unknown; dataIncomplete?: unknown; events?: unknown;
 };
 type RuntimeSessionHistoryResponse = { session?: RuntimeSessionResponse; replays?: RuntimeRunResponse[]; historical?: unknown };
-type IssuedFileSession = { sessionId?: unknown; token?: unknown; expiresAt?: unknown };
+type IssuedFileSession = { sessionId?: unknown };
 
 const eventTypes = new Set<RuntimeEvent['eventType']>([
   'RUN_STARTED', 'INPUT_FILE', 'RUN_STATUS', 'LLM_RESPONSE', 'TOOL_STARTED', 'TOOL_PROGRESS', 'REPORT_CONTENT_DELTA', 'TOOL_RESULT', 'ARTIFACT_CREATED', 'DESKTOP_CONTROL', 'RUN_WAITING_USER_INPUT', 'RUN_COMPLETED', 'RUN_FAILED',
@@ -132,7 +131,6 @@ async function readApi<T>(response: Response): Promise<T> {
 export class RuntimeEventApiDataSource implements RuntimeDataSource {
   private readonly streams = new Map<string, { response: Response; run: RunSummary }>();
   private readonly sessions = new Map<string, SessionSummary>();
-  private readonly runs = new Map<string, RunSummary>();
 
   async listAgents(): Promise<AgentSummary[]> {
     const response = await fetch(apiUrl('/api/v1/runtime-events/agents'), { headers: { Accept: 'application/json' } });
@@ -142,13 +140,11 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
     return body.data.map(mapRuntimeAgent).filter((agent) => Boolean(agent.agentId));
   }
 
-  /** Run 请求只提交有序 fileId；文件会话令牌走请求头，后端负责重新校验归属与状态。 */
+  /** Run 请求只提交有序 fileId；后端负责重新校验文件归属与状态。 */
   async startRun(command: StartRunCommand): Promise<RunSummary> {
-    const token = fileSessionToken(command.sessionId);
-    if (command.fileIds?.length && !token) throw new Error('此会话没有可用的文件访问凭据。');
     const response = await fetch(apiUrl('/api/v1/runtime-events/run'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...(token ? { 'X-File-Session-Token': token } : {}) },
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
       body: JSON.stringify({ aiAgentId: command.agentId, message: command.task, sessionId: command.sessionId,
         maxStep: command.maxStep, fileIds: command.fileIds ?? [] }),
     });
@@ -173,7 +169,6 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
       startedAt: new Date().toISOString(),
     };
     this.streams.set(runId, { response, run });
-    this.runs.set(runId, run);
     const session = this.ensureSession(command.sessionId, command.task);
     this.sessions.set(command.sessionId, {
       ...session,
@@ -221,16 +216,12 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
     }
   }
 
-  /** 合并公开历史与本标签页已签发的文件会话；受控会话由浏览器持有令牌后才能读取详情。 */
+  /** 本地单用户历史由后端账本统一列出。 */
   async listSessions(): Promise<SessionSummary[]> {
     const response = await fetch(apiUrl('/api/v1/runtime-events/sessions?limit=50'), { headers: { Accept: 'application/json' } });
     const remote = (await readApi<RuntimeSessionResponse[]>(response)).map(mapSession);
     const remoteIds = new Set(remote.map((session) => session.sessionId));
     remote.forEach((session) => this.sessions.set(session.sessionId, session));
-    pendingFileSessions().filter((id) => !remoteIds.has(id) && fileSessionToken(id)).forEach((id) => {
-      if (!this.sessions.has(id)) this.sessions.set(id, { sessionId: id, title: '新建对话',
-        updatedAt: new Date().toISOString(), runCount: 0, messageCount: 0 });
-    });
     // 新 Run 的 Session 可能尚在后端异步落账，列表刷新不能因此丢掉当前窗口。
     const localOnly = [...this.sessions.values()].filter((session) => !remoteIds.has(session.sessionId));
     return [...remote, ...localOnly].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -241,19 +232,16 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
     const response = await fetch(apiUrl('/api/v1/conversation-files/sessions'), { method: 'POST', headers: { Accept: 'application/json' } });
     const issued = await readApi<IssuedFileSession>(response);
     const sessionId = stringValue(issued.sessionId);
-    const token = stringValue(issued.token);
-    if (!sessionId || !token) throw new Error('文件会话签发结果无效。');
-    rememberFileSession(sessionId, token);
+    if (!sessionId) throw new Error('文件会话签发结果无效。');
     const session = { sessionId, title: '新建对话', updatedAt: new Date().toISOString(), runCount: 0, messageCount: 0 };
     this.sessions.set(sessionId, session);
     return session;
   }
 
-  /** 历史读取携带该会话令牌；Replay 中的输入文件展示仍只包含安全元数据。 */
+  /** 历史读取由后端统一投影；Replay 中的输入文件展示只包含安全元数据。 */
   async getConversation(sessionId: string): Promise<ConversationSnapshot> {
     const pending = this.sessions.get(sessionId);
-    const token = fileSessionToken(sessionId);
-    const response = await fetch(apiUrl(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}?limit=100`), { headers: { Accept: 'application/json', ...(token ? { 'X-File-Session-Token': token } : {}) } });
+    const response = await fetch(apiUrl(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}?limit=100`), { headers: { Accept: 'application/json' } });
     if (response.status === 404 && pending && pending.runCount === 0) return { session: pending, replays: [] };
     const detail = await readApi<RuntimeSessionHistoryResponse>(response);
     if (!detail?.session || !Array.isArray(detail.replays)) throw new Error('历史会话详情缺少必要字段。');
@@ -262,7 +250,6 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
     const replays = detail.replays.map(mapHistoricalRun);
     if (replays.some((replay) => replay.run.sessionId !== sessionId)) throw new Error('历史会话包含了其他 Session 的 Run。');
     this.sessions.set(sessionId, session);
-    replays.forEach((replay) => this.runs.set(replay.run.runId, replay.run));
     return { session, replays };
   }
 
@@ -272,35 +259,29 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
   }
 
   async getRunReplay(runId: string): Promise<RunReplay> {
-    const sessionId = this.runs.get(runId)?.sessionId;
-    const token = sessionId ? fileSessionToken(sessionId) : undefined;
-    const response = await fetch(apiUrl(`/api/v1/runtime-events/runs/${encodeURIComponent(runId)}`), { headers: { Accept: 'application/json', ...(token ? { 'X-File-Session-Token': token } : {}) } });
+    const response = await fetch(apiUrl(`/api/v1/runtime-events/runs/${encodeURIComponent(runId)}`), { headers: { Accept: 'application/json' } });
     const replay = mapHistoricalRun(await readApi<RuntimeRunResponse>(response));
     if (replay.run.runId !== runId) throw new Error('历史 Run 详情与请求的 runId 不一致。');
-    this.runs.set(runId, replay.run);
     return replay;
   }
 
   async listDesktopControls(sessionId: string): Promise<DesktopControlPayload[]> {
-    const token = fileSessionToken(sessionId);
     const response = await fetch(apiUrl(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}/desktop-controls`),
-      { headers: { Accept: 'application/json', ...(token ? { 'X-File-Session-Token': token } : {}) } });
+      { headers: { Accept: 'application/json' } });
     return readApi<DesktopControlPayload[]>(response);
   }
 
   async completeDesktopControl(sessionId: string, controlId: string): Promise<DesktopControlPayload> {
-    const token = fileSessionToken(sessionId);
     const response = await fetch(apiUrl(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}/desktop-controls/${encodeURIComponent(controlId)}/complete`), {
-      method: 'POST', headers: { Accept: 'application/json', ...(token ? { 'X-File-Session-Token': token } : {}) },
+      method: 'POST', headers: { Accept: 'application/json' },
     });
     return readApi<DesktopControlPayload>(response);
   }
 
   async resumeDesktopControl(sessionId: string, resumeRequestId: string, agentId: string): Promise<RunSummary> {
-    const token = fileSessionToken(sessionId);
     const response = await fetch(apiUrl(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}/desktop-controls/resume`), {
-      method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream',
-        ...(token ? { 'X-File-Session-Token': token } : {}) }, body: JSON.stringify({ resumeRequestId }),
+      method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      body: JSON.stringify({ resumeRequestId }),
     });
     if (!response.ok || !response.body) throw new Error(`无法连接桌面续跑（HTTP ${response.status}）。`);
     const runId = response.headers.get('X-Run-Id');
@@ -312,7 +293,6 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
     const run: RunSummary = { runId, requestId, sessionId, agentId, task: '', status: 'CONNECTING',
       startedAt: new Date().toISOString() };
     this.streams.set(runId, { response, run });
-    this.runs.set(runId, run);
     return run;
   }
 

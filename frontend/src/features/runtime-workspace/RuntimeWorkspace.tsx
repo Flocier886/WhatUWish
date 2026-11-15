@@ -11,6 +11,8 @@ import { ArtifactPreviewContent } from '@/features/artifacts/ArtifactPreviewCont
 import { ArtifactPreviewDialog } from '@/features/artifacts/ArtifactPreviewDialog';
 import { HttpArtifactContentDataSource } from '@/features/artifacts/gateway/HttpArtifactContentDataSource';
 import type { RuntimeWorkspaceTarget, RuntimeWorkspaceView } from './runtime-workspace-target';
+import type { GenUiCanvas } from '@/features/genui/projectGenUiCanvases';
+import { GenUiCanvasView } from '@/features/genui/GenUiCanvasView';
 import styles from './RuntimeWorkspace.module.css';
 
 const artifactDataSource = new HttpArtifactContentDataSource();
@@ -22,6 +24,7 @@ interface RuntimeWorkspaceProps {
   hasNewActivity: boolean;
   sessionRunIds: string[];
   operationsByRunId: Record<string, RuntimeOperation[]>;
+  genUiCanvasesByRunId?: Record<string, GenUiCanvas[]>;
   artifactsById: Record<string, ArtifactReference>;
   desktopControls?: DesktopControlPayload[];
   onCompleteDesktopControl?: (controlId: string) => Promise<boolean>;
@@ -84,13 +87,17 @@ function ArtifactDetails({ artifact, runId, onPreview }: { artifact: ArtifactRef
 
 function resolveOperation(props: RuntimeWorkspaceProps): RuntimeOperation | undefined {
   const { target } = props;
-  if (!target || target.kind === 'artifact' || target.kind === 'desktop') return undefined;
+  if (!target || target.kind === 'artifact' || target.kind === 'desktop' || target.kind === 'genui') return undefined;
   return props.operationsByRunId[target.runId]?.find((item) => item.operationId === target.operationId);
 }
 
 function ActivityWorkspaceContent({ props, mobile }: { props: RuntimeWorkspaceProps; mobile: boolean }) {
   const { target } = props;
   if (!target || target.kind === 'artifact') return <div className={styles.empty}>运行工具后，这里会跟随展示当前动态。</div>;
+  if (target.kind === 'genui') {
+    const canvas = props.genUiCanvasesByRunId?.[target.runId]?.find((item) => item.id === target.canvasId);
+    return canvas ? <GenUiCanvasView canvas={canvas} /> : <div className={styles.empty}>画布当前不可用。</div>;
+  }
   const operation = resolveOperation(props);
   if (!operation) return <div className={styles.empty}>这个工具操作已不在当前会话投影中。</div>;
   if (mobile || !operation.isRich || operation.stages.length === 0) {
@@ -173,6 +180,7 @@ function titleFor(props: RuntimeWorkspaceProps, mobile = false): string {
   if (!target) return '运行动态';
   if (target.kind === 'artifact') return props.artifactsById[target.artifactId]?.name ?? '文件详情';
   if (target.kind === 'desktop') return '桌面预览';
+  if (target.kind === 'genui') return '交互画布';
   const operation = props.operationsByRunId[target.runId]?.find((item) => item.operationId === target.operationId);
   if (target.kind === 'stage') return mobile ? operation?.stages.find((item) => item.stageId === target.stageId)?.label ?? '阶段详情' : operation?.toolName === 'deep_search_tool' ? '深度研究动态' : `${runtimeToolLabel(operation?.toolName ?? '', true)}动态`;
   return operation?.isRich ? `${runtimeToolLabel(operation.toolName, true)}详情` : runtimeToolLabel(operation?.toolName ?? '工具详情');

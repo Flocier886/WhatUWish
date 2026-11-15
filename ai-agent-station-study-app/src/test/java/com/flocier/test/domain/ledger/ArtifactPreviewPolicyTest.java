@@ -42,6 +42,12 @@ public class ArtifactPreviewPolicyTest {
         Assert.assertEquals(ArtifactPreviewDescriptor.htmlV1(), ArtifactPreviewPolicy.describe(
                 ArtifactAccessState.AVAILABLE, "text/html", "report.html", 128L,
                 ArtifactPreviewDescriptor.htmlV1()));
+        Assert.assertEquals(ArtifactPreviewDescriptor.htmlV1(), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "text/html", "canvas.html",
+                ArtifactPreviewPolicy.HTML_PREVIEW_LIMIT_BYTES, ArtifactPreviewDescriptor.htmlV1()));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "text/html", "canvas.html",
+                ArtifactPreviewPolicy.HTML_PREVIEW_LIMIT_BYTES + 1, ArtifactPreviewDescriptor.htmlV1()));
         Assert.assertEquals(ArtifactPreviewDescriptor.htmlSlidesV1(), ArtifactPreviewPolicy.describe(
                 ArtifactAccessState.AVAILABLE, "text/html+slides", "slides.html", 128L,
                 ArtifactPreviewDescriptor.htmlSlidesV1()));
@@ -77,6 +83,23 @@ public class ArtifactPreviewPolicyTest {
     }
 
     @Test
+    public void shouldPreviewOnlyDeclaredValidPdfWithinBudget() {
+        Assert.assertEquals(ArtifactPreviewDescriptor.pdfV1(), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "application/pdf", "report.pdf", 1024L,
+                ArtifactPreviewDescriptor.pdfV1()));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "application/pdf", "report.pdf", 1024L));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "application/pdf", "report.txt", 1024L,
+                ArtifactPreviewDescriptor.pdfV1()));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "application/pdf", "report.pdf",
+                ArtifactPreviewPolicy.PDF_PREVIEW_LIMIT_BYTES + 1, ArtifactPreviewDescriptor.pdfV1()));
+        Assert.assertTrue(ArtifactPreviewPolicy.matchesPdfSignature("%PDF-1.7".getBytes()));
+        Assert.assertFalse(ArtifactPreviewPolicy.matchesPdfSignature("not a pdf".getBytes()));
+    }
+
+    @Test
     public void textProfileRequiresSafeMimeAndBudget() {
         Assert.assertEquals(ArtifactPreviewDescriptor.textV1(), ArtifactPreviewPolicy.describe(
                 ArtifactAccessState.AVAILABLE, "text/plain", "notes.txt", 12L,
@@ -89,5 +112,36 @@ public class ArtifactPreviewPolicyTest {
                 ArtifactPreviewPolicy.PREVIEW_LIMIT_BYTES + 1, ArtifactPreviewDescriptor.textV1()));
         Assert.assertFalse(ArtifactPreviewPolicy.isUtf8Text(new byte[]{(byte) 0xc3, (byte) 0x28}));
         Assert.assertFalse(ArtifactPreviewPolicy.matchesRasterSignature("image/png", new byte[]{1, 2, 3}));
+    }
+
+    @Test
+    public void officeProfilesRequireExactTypeNameBudgetAndAvailableContent() {
+        String word = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        String excel = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+        Assert.assertEquals(ArtifactPreviewDescriptor.docxV1(), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, word, "report.docx", 1024L, ArtifactPreviewDescriptor.docxV1()));
+        Assert.assertEquals(ArtifactPreviewDescriptor.spreadsheetV1(), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, excel, "sales.xlsx", 1024L, ArtifactPreviewDescriptor.spreadsheetV1()));
+        Assert.assertEquals(ArtifactPreviewDescriptor.spreadsheetV1(), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "text/csv; charset=UTF-8", "sales.csv", 1024L,
+                ArtifactPreviewDescriptor.spreadsheetV1()));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, word, "report.doc", 1024L, ArtifactPreviewDescriptor.docxV1()));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, excel, "sales.csv", 1024L, ArtifactPreviewDescriptor.spreadsheetV1()));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, word, "report.docx", 1024L));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.UNAVAILABLE, word, "report.docx", 1024L, ArtifactPreviewDescriptor.docxV1()));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, word, "report.docx", null, ArtifactPreviewDescriptor.docxV1()));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, word, "report.docx",
+                ArtifactPreviewPolicy.OFFICE_PREVIEW_LIMIT_BYTES + 1, ArtifactPreviewDescriptor.docxV1()));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "text/csv", "sales.csv",
+                ArtifactPreviewPolicy.CSV_PREVIEW_LIMIT_BYTES + 1, ArtifactPreviewDescriptor.spreadsheetV1()));
+        Assert.assertTrue(ArtifactPreviewPolicy.matchesOfficeSignature(new byte[]{'P', 'K', 3, 4, 0}));
+        Assert.assertFalse(ArtifactPreviewPolicy.matchesOfficeSignature("not an office file".getBytes()));
     }
 }

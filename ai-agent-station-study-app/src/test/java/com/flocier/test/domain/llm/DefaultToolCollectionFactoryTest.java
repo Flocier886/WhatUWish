@@ -67,6 +67,8 @@ public class DefaultToolCollectionFactoryTest {
         ReflectionTestUtils.setField(factory, "workingMemoryEnabled", false);
 
         AgentContext context = AgentContext.builder().sessionId("session").build();
+        assertFalse(factory.create(context).getOptional("skills_search").isPresent());
+        assertFalse(factory.create(context).getOptional("skill_view").isPresent());
         assertFalse(factory.create(context).getOptional("host_cli").isPresent());
         context.setAttribute(RunWorkspaceService.ROOT_ATTRIBUTE, Path.of("run-workspace"));
         Mockito.when(workspace.root(context)).thenReturn(Path.of("run-workspace"));
@@ -106,6 +108,10 @@ public class DefaultToolCollectionFactoryTest {
                 "image_ocr", "data_clean", "data_merge", "data_transform", "data_aggregate",
                 "data_validate", "sql_query");
         assertEquals(16, names.stream().filter(name -> materials.getOptional(name).isPresent()).count());
+        List<String> docgen = List.of("document_generate", "slides_generate", "excel_generator",
+                "chart_generator", "checklist_generate", "template_filler", "document_template", "theme_designer");
+        assertEquals(8, docgen.stream().filter(name -> materials.getOptional(name).isPresent()).count());
+        assertTrue(materials.getRequired("document_generate").description().contains("PDF, DOCX, HTML"));
         assertEquals(1, names.stream().map(name -> materials.getRequired(name).getClass()).distinct().count());
         assertTrue(materials.getRequired("pdf_reader").description().contains("use pdf_structure"));
         assertTrue(materials.getRequired("data_clean").description().contains("fill_value (not value)"));
@@ -305,23 +311,22 @@ public class DefaultToolCollectionFactoryTest {
 
         ToolCollection toolCollection = factory.create(AgentContext.builder().build());
 
-        assertEquals(8, toolCollection.listTools().size());
+        assertEquals(4, toolCollection.listTools().size());
         assertTrue(toolCollection.describeTools().contains("web_fetch"));
         assertTrue(toolCollection.describeTools().contains("file_read"));
-        assertTrue(toolCollection.describeTools().contains("skill_tool"));
-        assertTrue(toolCollection.describeTools().contains("skill_read_tool"));
-        assertTrue(toolCollection.describeTools().contains("skill_list_directory_tool"));
-        assertTrue(toolCollection.describeTools().contains("skill_glob_tool"));
-        assertTrue(toolCollection.describeTools().contains("skill_grep_tool"));
-        assertTrue(toolCollection.describeTools().contains("skill_script_runner_tool"));
+        assertTrue(toolCollection.describeTools().contains("skills_search"));
+        assertTrue(toolCollection.describeTools().contains("skill_view"));
+        for (String legacy : List.of("skill_tool", "skill_read_tool", "skill_list_directory_tool",
+                "skill_glob_tool", "skill_grep_tool", "skill_script_runner_tool"))
+            assertFalse(toolCollection.exportToolDefinitions().containsKey(legacy));
         assertFalse(toolCollection.describeTools().contains("skill_execute_tool"));
 
-        String skillToolDescription = toolCollection.getRequired("skill_tool").description();
-        assertTrue(skillToolDescription.contains("根据用户的自然语言意图匹配"));
-        assertTrue(skillToolDescription.contains("github-deep-research"));
-        assertTrue(skillToolDescription.contains("分析仓库架构"));
-        assertTrue(skillToolDescription.contains("comprehensive analysis"));
-        assertTrue(skillToolDescription.contains("github_api(python)"));
+        String index = ((com.flocier.domain.agent.runtime.agent.tool.impl.SkillViewTool)
+                toolCollection.getRequired("skill_view")).promptIndex();
+        assertTrue(index.contains("github-deep-research"));
+        assertTrue(index.contains("分析仓库架构"));
+        assertTrue(index.contains("skills_search"));
+        assertFalse(toolCollection.getRequired("skill_view").description().contains("github-deep-research"));
     }
 
     private Map<String, Object> mapOf(Object... values) {

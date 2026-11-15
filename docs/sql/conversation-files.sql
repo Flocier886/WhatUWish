@@ -1,12 +1,12 @@
 -- 用户文件在 Run 创建前保存；会话文件身份和每轮 Artifact 输入事实分离。
 CREATE TABLE IF NOT EXISTS conversation_file_session (
     session_id VARCHAR(128) NOT NULL COMMENT '服务端签发的文件会话 ID',
-    token_hash CHAR(64) NOT NULL COMMENT '随机访问令牌的 SHA-256，不保存明文',
+    token_hash CHAR(64) NOT NULL COMMENT '旧版令牌字段，当前单用户运行时仅写兼容占位值',
     active_file_count INT NOT NULL DEFAULT 0 COMMENT '已预留且未移除的文件名额',
     created_at DATETIME(3) NOT NULL COMMENT '文件会话创建时间',
-    expires_at DATETIME(3) NOT NULL COMMENT '文件会话令牌过期时间',
+    expires_at DATETIME(3) NOT NULL COMMENT '旧版令牌有效期字段，当前不参与访问判断',
     PRIMARY KEY (session_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='会话文件授权范围';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='会话文件身份与名额记录';
 
 CREATE TABLE IF NOT EXISTS conversation_file (
     file_id VARCHAR(128) NOT NULL COMMENT '不可变文件身份，可跨 Run 复用',

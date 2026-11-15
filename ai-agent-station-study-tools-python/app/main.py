@@ -25,12 +25,20 @@ app = FastAPI(
 app.include_router(router)
 
 
+def _material_bridge_token() -> str:
+    override = os.getenv("AI_AGENT_MATERIAL_BRIDGE_TOKEN", "").strip()
+    if override:
+        return override
+    settings = config_section(load_application_configuration(), "material-bridge")
+    return str(settings.get("token") or "").strip()
+
+
 @app.middleware("http")
 async def authenticate_material_bridge(request, call_next):
     """材料工作区入口只接受已认证的 Java 服务调用。"""
     if request.url.path in {"/api/v1/material/execute", "/api/v1/material/code-interpreter/stream",
                             "/api/v1/material/desktop-session/open", "/api/v1/material/desktop-session/close"}:
-        expected = os.getenv("AI_AGENT_MATERIAL_BRIDGE_TOKEN", "")
+        expected = _material_bridge_token()
         actual = request.headers.get("X-Material-Bridge-Token", "")
         if not expected or not secrets.compare_digest(actual, expected):
             return JSONResponse(status_code=403, content={"detail": "材料服务认证失败"})

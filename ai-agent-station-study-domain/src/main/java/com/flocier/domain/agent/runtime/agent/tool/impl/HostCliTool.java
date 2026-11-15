@@ -65,7 +65,8 @@ public class HostCliTool implements BaseTool {
     public String description() {
         return "在当前会话工作区运行已安装的宿主 CLI，不经 shell。可用程序："
                 + String.join(", ", availableTools)
-                + "。参数按 CLI 原生 argv 提供；twitter 与 rdt 的已知写入命令会被拒绝。";
+                + "。参数按 CLI 原生 argv 提供；twitter 与 rdt 的已知写入命令会被拒绝。"
+                + "宿主 CLI 不共享已连接浏览器的登录态；需要使用浏览器登录态访问站点时，若 browser 可用，应优先使用 browser。";
     }
 
     @Override

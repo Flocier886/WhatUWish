@@ -126,17 +126,17 @@ public class SkillReviewLiveTest {
             evidence.put("skillName", skill.getName());
             evidence.put("createdContent", original);
 
-            AgentContext second = execute(SESSION, "update", "请先空参调用 skill_tool 发现可用 Skill，"
-                    + "再通过 skill_read_tool 读取 " + skill.getName() + " 的 SKILL.md。"
+            AgentContext second = execute(SESSION, "update", "请调用 skills_search 查找可用 Skill，"
+                    + "再通过 skill_view 读取 " + skill.getName() + " 的 SKILL.md。"
                     + "在已有流程上补充一条经实践验证的重要改进：回滚成功不能只看单次健康探测，"
                     + "至少连续三次探测成功且确认版本号已恢复后才能宣布恢复。"
                     + "请结合读取的流程简短答复这条补充，不执行部署，也不写文件。");
             Map<String, Object> updated = awaitReview(jdbc, second);
             rounds.add(checkRound(jdbc, second, updated));
             Assert.assertTrue("后续主任务没有成功发现 Skill", second.getToolExecutionResults().stream()
-                    .anyMatch(t -> "skill_tool".equals(t.getToolName()) && t.isSuccess()));
+                    .anyMatch(t -> "skills_search".equals(t.getToolName()) && t.isSuccess()));
             Assert.assertTrue("后续主任务没有成功读取 Skill", second.getToolExecutionResults().stream()
-                    .anyMatch(t -> "skill_read_tool".equals(t.getToolName()) && t.isSuccess()
+                    .anyMatch(t -> "skill_view".equals(t.getToolName()) && t.isSuccess()
                             && t.getLlmObservation().contains(skill.getName())));
             Assert.assertEquals("SUCCESS", updated.get("status"));
             Assert.assertTrue("真实复盘没有更新已有 Skill", ((Number) updated.get("changed_file_count")).intValue() > 0);

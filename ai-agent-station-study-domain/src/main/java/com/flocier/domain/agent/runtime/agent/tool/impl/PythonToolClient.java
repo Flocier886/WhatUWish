@@ -28,6 +28,8 @@ public class PythonToolClient {
     private String materialBridgeToken;
     @Value("${conversation.material.timeout-seconds:180}")
     private int materialTimeoutSeconds;
+    @Value("${conversation.python-tool.web-search-timeout-seconds:120}")
+    private int webSearchTimeoutSeconds;
 
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
@@ -46,7 +48,8 @@ public class PythonToolClient {
         try {
             HttpRequest httpRequest = HttpRequest.newBuilder()
                     .uri(URI.create(url))
-                    .timeout(Duration.ofSeconds(15))
+                    .timeout(Duration.ofSeconds("web_search".equals(toolName)
+                            ? Math.max(15, webSearchTimeoutSeconds) : 15))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(requestBody))
                     .build();
@@ -118,6 +121,9 @@ public class PythonToolClient {
     }
 
     private int materialCallTimeout(String toolName, ToolInvokeRequest request) {
+        if (com.flocier.domain.agent.runtime.agent.tool.docgen.DocGenContracts.all().stream()
+                .anyMatch(tool -> tool.getName().equals(toolName)))
+            return Math.max(240, materialTimeoutSeconds);
         if (!"bash".equals(toolName) || request == null || request.getArguments() == null)
             return Math.max(1, materialTimeoutSeconds);
         Object requested = request.getArguments().get("timeout_sec");

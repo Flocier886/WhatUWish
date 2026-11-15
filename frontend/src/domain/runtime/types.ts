@@ -136,6 +136,13 @@ export interface ToolResultPayload {
   errorCode?: string;
   errorMessage?: string;
   artifactIds?: string[];
+    presentation?: {
+      kind: 'canvas.publish.v1'; schemaVersion: '1';
+      data: { artifactId: string; title: string; openInPanel: boolean };
+    } | {
+      kind: 'genui.tree.v1' | 'genui.patch.v1'; schemaVersion: string;
+      data: Record<string, unknown>;
+    };
 }
 export interface ToolProgressPayload {
   runtimeEventId: string;
@@ -224,6 +231,7 @@ export interface StartRunCommand {
 export interface RuntimeIssue {
   id: string;
   runId?: string;
+  sessionId?: string;
   message: string;
 }
 

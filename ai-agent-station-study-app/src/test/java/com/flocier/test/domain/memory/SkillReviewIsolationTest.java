@@ -98,9 +98,9 @@ public class SkillReviewIsolationTest {
         when(llm.toolAsk(any())).thenAnswer(call -> {
             ToolAskRequest request = call.getArgument(0); requests.add(request);
             ToolAskResponse response = requests.size() == 1 ? ToolAskResponse.builder().thought("整理流程")
-                    .toolCalls(List.of(toolCall("write", "skill_write_tool", Map.of("skill_name", "isolated-skill", "path", "SKILL.md", "content", content)),
-                            toolCall("read", "skill_read_tool", Map.of("skill_name", "isolated-skill", "path", "SKILL.md")),
-                            toolCall("edit", "skill_edit_tool", Map.of("skill_name", "isolated-skill", "path", "SKILL.md", "old_string", "原流程", "new_string", "改进流程"))))
+                    .toolCalls(List.of(toolCall("write", "workspace_write", Map.of("path", "skills/isolated-skill/SKILL.md", "content", content)),
+                            toolCall("read", "workspace_read", Map.of("path", "skills/isolated-skill/SKILL.md")),
+                            toolCall("edit", "workspace_edit", Map.of("path", "skills/isolated-skill/SKILL.md", "old_string", "原流程", "new_string", "改进流程"))))
                     .build() : ToolAskResponse.builder().completed(true).thought("已保存 Skill").build();
             ledger.recordToolAsk(request, response); return response;
         });
@@ -167,7 +167,7 @@ public class SkillReviewIsolationTest {
         assertFalse(runner.run(snapshot, row, new SkillReviewState()));
         doAnswer(call -> { AgentContext c = call.getArgument(0); c.setFinishReason("max_step_reached"); return "unfinished"; }).when(agent).run(any());
         assertFalse(runner.run(snapshot, row, new SkillReviewState()));
-        doAnswer(call -> { AgentContext c = call.getArgument(0); c.getSkillReviewState().toolResult("skill_edit_tool", false); c.appendMemory(LlmMessage.builder().role(LlmMessageRole.ASSISTANT).content("已完成").build()); return "已完成"; }).when(agent).run(any());
+        doAnswer(call -> { AgentContext c = call.getArgument(0); c.getSkillReviewState().toolResult("workspace_edit", false); c.appendMemory(LlmMessage.builder().role(LlmMessageRole.ASSISTANT).content("已完成").build()); return "已完成"; }).when(agent).run(any());
         assertFalse(runner.run(snapshot, row, new SkillReviewState()));
     }
 

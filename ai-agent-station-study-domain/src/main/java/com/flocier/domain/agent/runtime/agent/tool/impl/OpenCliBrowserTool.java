@@ -65,12 +65,16 @@ public final class OpenCliBrowserTool implements BaseTool {
     }
 
     @Override public String name() { return remote ? "agent_browser" : "browser"; }
-    @Override public String description() { return remote ? "远程操作当前用户的 Agent 浏览器。" : "远程操作用户的浏览器。"; }
+    @Override public String description() {
+        return remote
+                ? "通过 OpenCLI 操作当前用户的 Agent 云端浏览器；云端登录态与本机浏览器独立。"
+                : "通过 OpenCLI 操作已连接的用户浏览器，调用当前浏览器可访问的站点命令。";
+    }
 
     @Override public Object params() {
         return Map.of("type", "object", "properties", Map.of(
                 "args", Map.of("type", "array", "items", Map.of("type", "string"),
-                        "description", "CLI argv 参数数组。先用 list 查看命令，再用 <site> --help 或 <site> <command> --help 查询参数。"),
+                        "description", "CLI argv 参数数组，每项单独传入。未知站点名用 [--help] 看站点索引；已知站点用 [<site>, --help] 看命令，再用 [<site>, <command>, --help, -f, yaml] 看参数。list 输出全部站点详细说明，可能被截断。"),
                 "timeout_ms", Map.of("type", "integer", "description", "超时毫秒，默认 180000")),
                 "required", List.of("args"));
     }

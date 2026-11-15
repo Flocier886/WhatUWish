@@ -146,7 +146,7 @@ public class RuntimeReplayEventMapper {
                         RuntimeEventToolPresentation.observation(toolName,
                                 requiredText(tool.getObservation(), MISSING_OBSERVATION, incomplete)),
                         tool.getErrorCode(), RuntimeEventToolPresentation.errorMessage(tool.getErrorMessage()),
-                        artifactIdsByTool.getOrDefault(toolInvocationId, List.of()))));
+                        artifactIdsByTool.getOrDefault(toolInvocationId, List.of()), tool.getPresentation())));
         return List.copyOf(events);
     }
 

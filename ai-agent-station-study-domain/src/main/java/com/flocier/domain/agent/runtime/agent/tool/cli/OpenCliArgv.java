@@ -10,7 +10,8 @@ public final class OpenCliArgv {
     public static List<String> rewrite(List<String> args, List<String> extraArgs) {
         List<String> out = new ArrayList<>(args == null ? List.of() : args);
         if (out.isEmpty()) return out;
-        if (!"browser".equals(out.get(0)) && !hasFormat(out) && extraArgs != null) out.addAll(extraArgs);
+        // OpenCLI 帮助有独立的紧凑文本格式；强制 JSON 会展开整站命令详情。
+        if (!"browser".equals(out.get(0)) && !isHelp(out) && !hasFormat(out) && extraArgs != null) out.addAll(extraArgs);
         return out;
     }
 
@@ -38,5 +39,9 @@ public final class OpenCliArgv {
             if ("-f".equals(arg) || "--format".equals(arg) || arg != null && arg.startsWith("--format=")) return true;
         }
         return false;
+    }
+
+    private static boolean isHelp(List<String> args) {
+        return args.contains("--help") || args.contains("-h");
     }
 }

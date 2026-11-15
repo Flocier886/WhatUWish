@@ -91,6 +91,23 @@ public class ArtifactContentControllerTest {
     }
 
     @Test
+    public void shouldStreamOfficePreviewWithExactMimeType() throws Exception {
+        byte[] office = new byte[]{'P', 'K', 3, 4, 1};
+        String mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        when(service.preview("run-1", "artifact-docx")).thenReturn(
+                ArtifactContentAccessService.ArtifactPreview.binary(ArtifactPreviewDescriptor.docxV1(), mime,
+                        new ByteArrayInputStream(office)));
+
+        MvcResult result = mockMvc.perform(get("/api/v1/artifacts/runs/run-1/artifact-docx/preview"))
+                .andExpect(request().asyncStarted()).andReturn();
+
+        mockMvc.perform(asyncDispatch(result))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(mime))
+                .andExpect(content().bytes(office));
+    }
+
+    @Test
     public void shouldStreamAttachmentWithSanitizedFileName() throws Exception {
         byte[] content = "download-body".getBytes(StandardCharsets.UTF_8);
         when(service.download("run-1", "artifact-1")).thenReturn(

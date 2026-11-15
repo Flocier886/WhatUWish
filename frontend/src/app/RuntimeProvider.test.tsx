@@ -110,9 +110,30 @@ function SessionProbe() {
     <output data-testid="active-session">{state.activeSessionId}</output></>;
 }
 
+function SessionOrderProbe() {
+  const { sessions } = useRuntimeContext();
+  return <output data-testid="session-order">{sessions.map((session) => session.sessionId).join(',')}</output>;
+}
+
 describe('RuntimeProvider', () => {
+  it('默认会话详情晚到时仍保持最近会话在列表最前', async () => {
+    window.localStorage.removeItem('runtime-active-session-id');
+    window.sessionStorage.removeItem('runtime-active-session-id');
+    const source = createDataSource({
+      listSessions: async () => [
+        { sessionId: 'recent', title: '最近会话', updatedAt: '2026-11-14T12:00:00Z', runCount: 1 },
+      ],
+      getConversation: async (sessionId) => ({ session: {
+        sessionId, title: '旧默认会话', updatedAt: '2026-07-25T12:00:00Z', runCount: 0,
+      }, replays: [] }),
+    });
+    render(<RuntimeProvider dataSource={source}><SessionOrderProbe /></RuntimeProvider>);
+    await waitFor(() => expect(screen.getByTestId('session-order')).toHaveTextContent('recent,session-demo-001'));
+  });
+
   it('刷新重建 Provider 后恢复本标签页选中的文件会话', async () => {
     window.sessionStorage.removeItem('runtime-active-session-id');
+    window.localStorage.removeItem('runtime-active-session-id');
     const source = createDataSource();
     const first = render(<RuntimeProvider dataSource={source}><SessionProbe /></RuntimeProvider>);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '创建文件会话' })); });
@@ -121,6 +142,27 @@ describe('RuntimeProvider', () => {
     await act(async () => { render(<RuntimeProvider dataSource={source}><SessionProbe /></RuntimeProvider>); });
     expect(screen.getByTestId('active-session')).toHaveTextContent('session-created');
     window.sessionStorage.removeItem('runtime-active-session-id');
+    window.localStorage.removeItem('runtime-active-session-id');
+  });
+
+  it('新标签页恢复正在执行的 Run，并持续回放到终态', async () => {
+    window.localStorage.setItem('runtime-active-session-id', run.sessionId);
+    const getRunReplay = vi.fn(async () => ({ run: { ...run, status: 'COMPLETED' as const, isHistorical: true }, events: [progressEvent, completedEvent] }));
+    const source = createDataSource({
+      getConversation: async (sessionId) => ({
+        session: { sessionId, title: '搜索测试', updatedAt: '', runCount: 1 },
+        replays: [{ run: { ...run, status: 'RUNNING', isHistorical: true }, events: [progressEvent] }],
+      }),
+      getRunReplay,
+    });
+    try {
+      render(<RuntimeProvider dataSource={source}><Probe /></RuntimeProvider>);
+      await waitFor(() => expect(screen.getByTestId('runtime-state')).toHaveTextContent('RUNNING'));
+      await waitFor(() => expect(screen.getByTestId('runtime-state')).toHaveTextContent('COMPLETED|IDLE|2|runtime-fact-1,run-completed-1'), { timeout: 3500 });
+      expect(getRunReplay).toHaveBeenCalledWith(run.runId);
+    } finally {
+      window.localStorage.removeItem('runtime-active-session-id');
+    }
   });
 
   it('SSE 异常后以包含终态的 Replay 原子回补已提交的 Progress', async () => {
@@ -143,7 +185,7 @@ describe('RuntimeProvider', () => {
     expect(getRunReplay).toHaveBeenCalledTimes(1);
   });
 
-  it('回补后仍未终态时明确标记连接已断开', async () => {
+  it('回补后仍未终态时转为持续回放', async () => {
     const dataSource = createDataSource({
       getRunReplay: async () => replay([progressEvent]),
       subscribeRunEvents: async (_runId, listener) => {
@@ -156,7 +198,7 @@ describe('RuntimeProvider', () => {
     fireEvent.click(screen.getByRole('button', { name: '启动' }));
 
     await waitFor(() => {
-      expect(screen.getByTestId('runtime-state')).toHaveTextContent('RUNNING|ERROR|1|runtime-fact-1|运行输出连接已断开，已回补已提交的过程。');
+      expect(screen.getByTestId('runtime-state')).toHaveTextContent('RUNNING|CONNECTING|1|runtime-fact-1|实时连接已断开，正在通过历史回放跟踪运行。');
     });
   });
 

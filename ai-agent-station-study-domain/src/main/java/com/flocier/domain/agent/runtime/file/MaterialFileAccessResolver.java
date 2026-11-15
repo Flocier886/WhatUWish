@@ -20,6 +20,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** 材料工具的文件入口：模型只提交会话工作区相对路径或同会话可见 Artifact ID。 */
 @Service
@@ -28,6 +30,8 @@ public class MaterialFileAccessResolver {
     private static final long MAX_FILE_BYTES = 32L * 1024 * 1024;
     private static final long MAX_TOTAL_BYTES = 64L * 1024 * 1024;
     private static final int MAX_FILES = 20;
+    private static final Pattern MARKDOWN_IMAGE = Pattern.compile("(!\\[[^\\]]*\\]\\()([^\\s)]+)([^)]*\\))");
+    private static final Pattern FILE_UUID = Pattern.compile("(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})");
     private static final Set<String> PATH_KEYS = Set.of("file_path", "file_path_2", "source_path", "source_files", "merge_files");
     private static final Set<String> ARTIFACT_KEYS = Set.of("artifact", "left_artifact", "right_artifact");
     private static final Set<String> DATASET_KEYS = Set.of("data", "left_data", "right_data");
@@ -68,6 +72,15 @@ public class MaterialFileAccessResolver {
         for (var entry : input.entrySet()) {
             String key = entry.getKey();
             if (isInternalKey(key)) throw new IllegalArgumentException("材料工具不接受内部存储定位参数");
+            if (isDocGenImageGeneration(toolName) && Set.of("blocks", "slides", "cover").contains(key)) {
+                prepared.put(key, mapDocGenImages(context, entry.getValue(), files));
+                continue;
+            }
+            if ("document_generate".equals(toolName) && "content".equals(key)
+                    && entry.getValue() instanceof String markdown) {
+                prepared.put(key, mapDocGenMarkdownImages(context, markdown, files));
+                continue;
+            }
             if ("sourceArtifactIds".equals(key)) {
                 if (!"code_execution".equals(toolName) && !"code_interpreter".equals(toolName))
                     throw new IllegalArgumentException("该工具不接受检索来源");
@@ -87,6 +100,13 @@ public class MaterialFileAccessResolver {
                     && "file_path".equals(key) && !(entry.getValue() instanceof String value
                     && value.startsWith("outputs/")))
                 throw new IllegalArgumentException("CSV 写入目标只能在 outputs/ 下");
+            if ("data".equals(key) && ("chart_generator".equals(toolName)
+                    || "excel_generator".equals(toolName))) {
+                if (containsLocator(entry.getValue()))
+                    throw new IllegalArgumentException("文档数据包含未经授权的存储定位信息");
+                prepared.put(key, entry.getValue());
+                continue;
+            }
             if (PATH_KEYS.contains(key) || ARTIFACT_KEYS.contains(key) || OUTPUT_KEYS.contains(key)) {
                 prepared.put(key, mapFileField(context, key, entry.getValue(), files,
                         "file_path".equals(key) && mutateSource));
@@ -153,6 +173,48 @@ public class MaterialFileAccessResolver {
             for (Object item : list) if (containsLocator(item)) return true;
         }
         return false;
+    }
+
+    private boolean isDocGenImageGeneration(String toolName) {
+        return "document_generate".equals(toolName) || "slides_generate".equals(toolName);
+    }
+
+    private Object mapDocGenImages(AgentContext context, Object value, List<DeliveredFile> files) {
+        if (value instanceof List<?> list) {
+            List<Object> mapped = new ArrayList<>();
+            for (Object item : list) mapped.add(mapDocGenImages(context, item, files));
+            return mapped;
+        }
+        if (!(value instanceof Map<?, ?> map)) return value;
+        Map<String, Object> mapped = new LinkedHashMap<>();
+        for (var entry : map.entrySet()) {
+            String key = String.valueOf(entry.getKey());
+            if (isInternalKey(key)) throw new IllegalArgumentException("材料工具不接受内部存储定位参数");
+            if (("file_id".equals(key) || "image_file_id".equals(key)) && entry.getValue() instanceof String id) {
+                String path = (String) mapFileField(context, "artifact", id, files, false);
+                mapped.put("file_id".equals(key) ? "path" : "image_path", path);
+            } else if (Set.of("path", "image_path", "logo_path").contains(key)
+                    && entry.getValue() instanceof String path) {
+                mapped.put(key, mapFileField(context, "source_path", path, files, false));
+            } else {
+                mapped.put(key, mapDocGenImages(context, entry.getValue(), files));
+            }
+        }
+        return mapped;
+    }
+
+    private String mapDocGenMarkdownImages(AgentContext context, String markdown, List<DeliveredFile> files) {
+        Matcher matcher = MARKDOWN_IMAGE.matcher(markdown);
+        StringBuffer mapped = new StringBuffer();
+        while (matcher.find()) {
+            String source = matcher.group(2);
+            Matcher id = FILE_UUID.matcher(source);
+            if (!id.find() || (!source.equals(id.group()) && !source.contains("/files/"))) continue;
+            String path = (String) mapFileField(context, "artifact", id.group(), files, false);
+            matcher.appendReplacement(mapped, Matcher.quoteReplacement(matcher.group(1) + path + matcher.group(3)));
+        }
+        matcher.appendTail(mapped);
+        return mapped.toString();
     }
 
     private Object mapFileField(AgentContext context, String key, Object value,

@@ -37,11 +37,11 @@ Round 4: "{topic} issues", "{topic} roadmap", "site:github.com {topic}"
 ### Research Rounds
 
 **Round 1 - GitHub API**
-Run the registered `github_api` script with `skill_script_runner_tool`; do not read or execute an arbitrary filesystem path. Pass the CLI values through `argv`:
-```json
-{"skill_name":"github-deep-research","script_name":"github_api","argv":["<owner>","<repo>","summary"]}
-{"skill_name":"github-deep-research","script_name":"github_api","argv":["<owner>","<repo>","readme"]}
-{"skill_name":"github-deep-research","script_name":"github_api","argv":["<owner>","<repo>","tree"]}
+Read this skill with `skill_view`, then run its script through `bash` in the sandbox:
+```bash
+python skills/github-deep-research/scripts/github_api.py <owner> <repo> summary
+python skills/github-deep-research/scripts/github_api.py <owner> <repo> readme
+python skills/github-deep-research/scripts/github_api.py <owner> <repo> tree
 ```
 
 **Available commands (the last argument of `github_api.py`):**

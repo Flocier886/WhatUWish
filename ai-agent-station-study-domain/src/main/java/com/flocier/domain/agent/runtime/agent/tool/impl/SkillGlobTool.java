@@ -20,6 +20,8 @@ import java.util.Map;
  *
  * <p>只返回匹配文件路径，不读取内容，适合先定位资料文件或脚本辅助文件。</p>
  */
+/** @deprecated 使用 workspace_glob(skills/...)。 */
+@Deprecated
 public class SkillGlobTool extends AbstractSkillPathTool {
 
     public SkillGlobTool(String name, String description, Object params, SkillRegistry skillRegistry,

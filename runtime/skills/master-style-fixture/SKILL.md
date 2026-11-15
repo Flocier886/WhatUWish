@@ -1,6 +1,6 @@
 ---
 name: master-style-fixture
-description: A lightweight master-style skill fixture for validating manifest reading, reference search, and registered script execution.
+description: A lightweight skill fixture for validating discovery, reference reading, and sandbox script execution.
 ---
 
 # Master Style Fixture
@@ -9,10 +9,10 @@ Use this skill when validating the master-style skill runtime.
 
 ## Workflow
 
-1. Read this `SKILL.md` with `skill_tool`.
-2. Inspect `references/guide.md` with skill-scoped file tools.
-3. Run the registered `summarize` script with `skill_script_runner_tool`.
+1. Use `skill_view(name="master-style-fixture")` to read this guide.
+2. Inspect `skills/master-style-fixture/references/guide.md` with `workspace_read`.
+3. Run `python skills/master-style-fixture/scripts/summarize.py "<text>"` with `bash`.
 
 ## Scripts
 
-- `summarize`: reads structured arguments from stdin and returns a JSON summary.
+- `summarize`: accepts text as a command-line argument and writes `outputs/summary.txt`.
