@@ -344,6 +344,12 @@ npm run dev
 3. 在对话和工作区查看来源、工具过程、研究阶段与生成的文件。
 4. 打开 Reader 阅读、下载原文件，或回到历史会话继续追问。
 
-浏览器平台能力需配置对应 OpenCLI 命令端和浏览器会话；桌面接管需配置 E2B。图片创作可以在 Agent 任务中使用，也可以进入独立图片工作台。
+### 浏览器平台接入
+
+仓库内的 `.local-opencli/adapter-host` 和 `.local-opencli/browser-extension` 是配套的 OpenCLI 命令端与浏览器扩展源码。Node.js 需为 20.18.1 或更新版本。在两个目录分别执行 `npm ci --ignore-scripts` 和 `npm run build`；命令端入口为 `.local-opencli/adapter-host/dist/src/main.js`。在 Chrome 或 Edge 的扩展管理页启用开发者模式，将 `.local-opencli/browser-extension` 作为已解压的扩展加载。
+
+在 Java 本地配置中启用 `reactor.opencli.enabled` 与 `reactor.browser-relay.enabled`，将 `reactor.opencli.command` 设为 `node`，并在 `reactor.opencli.prefix-args` 中填入命令端入口的本机绝对路径。启动后端和工作台后，在工作台连接浏览器；扩展弹窗手动配对时，API 地址应指向 Java 后端。登录态平台使用所连接浏览器的当前会话。
+
+桌面接管需配置 E2B。图片创作可以在 Agent 任务中使用，也可以进入独立图片工作台。
 
 <!-- 后续补充：场景截图、演示视频与可公开的在线体验地址。 -->
