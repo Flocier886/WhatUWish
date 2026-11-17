@@ -1,339 +1,333 @@
-# AI Agent Station Study
+<p align="center"><img src="assets/brand/whatuwish-logo-v1.png" alt="WhatUWish 小精灵 Logo" width="104" height="104"></p>
 
-一个面向 Agent 工程化实践的全栈项目，使用 Java 构建 Agent Runtime，以 Python 承载工具与多阶段 Rich Tool，以 React 工作台呈现实时执行、历史回放和文件交付。
+<h1 align="center">WhatUWish</h1>
 
-项目关注的不只是“让模型调用工具”，还包括工具结果怎样支持模型继续决策、运行事实怎样可靠保存、用户怎样理解一次运行，以及生成文件怎样安全地预览和下载。当前主线围绕 ReAct、运行账本与记忆、DeepSearch / Report / Image Generation 和 Artifact 工作台持续演进。
+<p align="center"><strong>全网情报研究与数据分析 Agent</strong></p>
 
-> 本项目仍在开发中，运行能力、部署前提和未完成边界以当前代码与 `docs/` 内的专题交接为准。仓库默认配置不应包含 API Key、密码或个人环境地址。
+<p align="center">
+  从分散的网页、社区讨论和个人文件中找到线索，<br>
+  把线索变成有来源的判断、有计算过程的分析，以及真正能打开、编辑和交付的作品。
+</p>
 
-## 项目亮点
+<p align="center">
+  <img src="https://img.shields.io/badge/Java-17-ED8B00?style=flat-square&logo=openjdk&logoColor=white" alt="Java 17">
+  <img src="https://img.shields.io/badge/Spring%20Boot-3.4.3-6DB33F?style=flat-square&logo=springboot&logoColor=white" alt="Spring Boot 3.4.3">
+  <img src="https://img.shields.io/badge/Spring%20AI-1.1.0-6DB33F?style=flat-square" alt="Spring AI 1.1.0">
+  <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=111827" alt="React 19">
+  <img src="https://img.shields.io/badge/Python-FastAPI-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python FastAPI">
+</p>
 
-### 面向决策的 ReAct 工具循环
+<p align="center">
+  <a href="#为什么是-whatuwish">产品定位</a> ·
+  <a href="#真实任务可以怎么做">场景展示</a> ·
+  <a href="#核心能力">核心能力</a> ·
+  <a href="#一次任务如何完成">工作流程</a> ·
+  <a href="#系统架构">系统架构</a> ·
+  <a href="#快速开始">快速开始</a>
+</p>
 
-Agent 根据当前任务、会话记忆和工具 observation 决定下一步。工具结果不仅返回成功或失败，还保留后续推理所需的摘要、证据、限制和产物引用。普通工具与 Python 工具都通过正式运行时接入，不把工具层当作测试辅助代码。
+<!-- 产品首屏：assets/readme/workbench-overview.png。使用真实工作台截图，展示会话、执行过程与交付区。 -->
 
-项目保留 Auto、Flow、Fixed 等既有执行策略，同时将新的能力建设集中在 ReAct Runtime。Skill 运行时采用 master-style 工具链，包含 Skill 发现、读取、目录浏览、搜索和受控脚本运行；旧的子空间执行链路默认禁用。
+## 为什么是 WhatUWish
 
-### 运行事实与模型上下文分层
+想判断一个方向值不值得做，信息可能散落在新闻、论坛、社交平台、开源社区和手边的表格里。搜索只能给出候选链接；一次聊天总结也难回答“依据来自哪里、数据怎么算的、下一步能不能继续做”。
 
-项目把不同问题交给不同的数据模型处理，避免把数据库记录、模型输入和用户展示混为一谈：
+**WhatUWish 让 Agent 沿着问题自主寻找信息、验证证据、处理材料，并把研究直接推进到可使用的成果。** 它既能搜索公开网页、追踪社区原生内容，也能阅读会话中上传的 PDF、文档和表格；需要计算时进入代码与数据工作区，需要表达时生成报告、图表、演示文稿、图片或交互画布。
 
-| 模型 | 负责回答的问题 |
-| --- | --- |
-| Run / Tool Invocation Ledger | 一次运行发生了什么，工具请求和受控终态是什么 |
-| Runtime Event Ledger | Rich Tool 在执行期间产生了哪些有序、可回放的过程事实 |
-| DeepSearch / Report / Image Execution | 各 Rich Tool 自己的业务状态与执行结果 |
-| Artifact Ledger | 真实文件的身份、来源、可见性、存储与可用性是什么 |
-| Memory | 后续 Agent 执行可以复用哪些会话或长期经验 |
-| Observation / Context | 模型当前决策需要看到哪些信息 |
-| Runtime Event / Replay DTO | 前端可以安全展示哪些运行过程与结果 |
+这里的“完成任务”不只是一段回答。来源会成为可以回看的研究材料，分析会留下文件与执行过程，生成物可以在工作台直接阅读或下载；下次打开同一会话，Agent 还能继续使用历史、文件和沉淀下来的 Skill。
 
-Rich Tool 的业务投影与通用运行事件账本分开保存；前端读取后端拥有的 Live / Replay 投影，不直接查询数据库或根据工具名称猜测动态 JSON。
+> **一句话：从全网线索到可信判断，再到可以拿走的成果。**
 
-#### 工作记忆怎样参与下一次执行
+## 真实任务可以怎么做
 
-跨 Run 的记忆不是把整段历史无差别拼回 Prompt。运行时先依据会话和任务读取可用工作记忆，再将相关内容纳入当前 ReAct 上下文；运行中的记忆压缩与逐条持久化控制上下文长度，并保留后续恢复和追溯所需的结构。历史会话查询、当前 Run 事实和经验沉淀分别处理，避免把一个“大历史字符串”当作所有场景的存储模型。
+下面的任务示例对应项目已有的工具链，各场景已预留真实运行截图位置。
 
-Skill 经验沉淀也不直接把工具原始输出当成偏好。后台复盘链路基于运行结果提取可复用经验，并通过独立 Skill 存储进入后续工具发现流程。相关能力仍以记忆阶段交接记录为准。
+### 1. 全网技术与产品情报
 
-#### Rich Tool 过程如何保持可靠
+一个技术方向的热度不能只看搜索排名。WhatUWish 可以把公开网页的报道，与 Hacker News、X、Reddit、GitHub Trending、Stack Overflow 等社区入口中的一手讨论放在一起研究：先找候选，继续读取正文与评论，区分发布方观点、使用者反馈和可核对事实，再整理为带来源的研究材料。
 
-Rich Tool 常常跨越搜索、抓取、模型生成和文件保存等多个阶段。项目把 Python 执行协议适配到 Java Runtime，再由 Java 校验事件顺序、稳定身份和终态，并把受控事实写入通用账本。发布给浏览器的事件以成功持久化的事实为基础，因此 Live 流和 Replay 可以使用同一来源重建。
+复杂问题交给 DeepSearch 拆成互补查询，并发搜索、筛选来源、抓取正文、核对证据和有限补查；简单问题则直接搜索和抓取。研究材料可继续进入报告或数据分析，不需要从聊天记录中手工复制。
 
-```text
-Python Rich Tool SSE
-  -> Java 协议适配与事件校验
-  -> Runtime Event Ledger 追加事实
-  -> Live SSE 投影
-  -> Replay Mapper 重建相同展示合同
-```
+> **试试这样问：**“研究最近一个月开源 AI 浏览器项目的变化。对照官网、GitHub 趋势和社区讨论，整理主要方案、真实反馈、争议点及来源，最后给我一份可继续加工的研究材料。”
 
-Python 原始 SSE、Prompt、完整模型响应和网页正文不作为普通用户的运行展示载荷。事件包含受限、版本化的 presentation 数据；客户端遇到未知版本时应降级展示，而不是把原始 JSON 暴露出来。
+<!-- 真实截图：assets/readme/research-sources.png（多来源检索与引用）；assets/readme/deepsearch-timeline.png（DeepSearch 阶段）。 -->
 
-#### Artifact 怎样从工具结果变成可交付文件
+### 2. 社区舆情与竞品对照
 
-Artifact 不等于某段工具输出里出现的文件名。只有工具显式声明、拥有稳定身份和必要元数据的真实文件才登记到 Artifact Ledger。Ledger 记录来源 Run、工具调用、可见性、角色、内部存储定位和删除 / 可用状态；运行事件与前端文件卡只接收经过筛选的公开投影。
+面对新品发布、行业事件或竞品更新，可以同时观察媒体报道、社区帖文、评论和平台热榜。Agent 根据问题选择对应平台的浏览器或 CLI 能力，读取原生页面内容，把来源链接、内容摘要和观察结果带回同一任务；再用 DeepSearch 扩大检索覆盖，形成“发生了什么、不同群体怎么说、哪些结论仍需验证”的分析。
 
-用户的预览和下载由 Java 内容访问服务重新检查 Run 作用域、Artifact 是否可交付、软删除状态和当前物理内容状态，然后路由到本地或 S3 兼容 Store。文件 Renderer 由后端 `preview.kind` 与 `preview.schemaVersion` 驱动。工具的 Rich Tool 过程则使用独立 `presentation` 合同，两者不能互相推断或替代。
+这条能力适合追踪技术社区、新消费产品和内容平台的讨论，不把多个平台的搜索结果简单拼成一段没有出处的摘要。
 
-这条边界让文件读取与 Agent 决策各自使用合适的内容粒度：模型需要时可经 `artifact_read` 读取受限正文片段；用户主动打开文件时走预览 API；下载始终走受控流式文件服务。
+> **试试这样问：**“对比两款产品最近一次版本发布后的用户反馈，分开整理官方更新、媒体报道和社区讨论，指出共识、分歧与值得跟进的问题。”
 
-#### 搜索与知识库解决不同问题
+<!-- 真实截图：assets/readme/community-research.png（平台内容、来源列表与分析结论）。 -->
 
-DeepSearch 面向公开互联网资料的发现、证据整理和研究交付；RAG 工具面向已经入库的内部知识。Agent 根据任务选择相应工具，不用内部知识检索代替最新公开信息搜索，也不会要求用户自行构造向量检索或 BM25 的底层参数。
+### 3. 把自己的文件带入研究
 
-现有 RAG 路径包含查询改写、向量召回、可选 BM25 关键词召回、RRF 融合与可选 Rerank。PgVector、Elasticsearch、RabbitMQ 和 BGE 服务均依部署和配置启用，不是每种本地运行模式都必须启动的依赖。
+上传产品说明、研究 PDF、访谈记录、CSV 或 Excel 后，本轮任务可以直接引用这些会话文件。材料工具负责阅读、抽取、清理、转换、合并、聚合和校验；表格还可以通过只读 SQL 查询。网页正文与 DeepSearch 来源包也能进入同一 Run 工作区，与用户文件一起被分析。
 
-### Agent 配置装配与既有执行策略
+当简单读取不够时，Agent 可以运行 Python 代码或多步 Code Interpreter：尝试分析、观察输出、修正计算，再把结果导出为图表、表格和文档。这样“网上怎么说”和“我的数据说明什么”能在同一条链路里对照。
 
-项目保留一套从持久化配置装配 AI Client 的管理能力：Agent 关联 Client、模型、System Prompt、Advisor 和 MCP 工具配置；装配流程将配置转换为运行时可使用的 Spring AI Client。管理端 API 提供这些配置对象的创建、更新、查询和删除入口。
+> **试试这样问：**“附件是我们的测试数据和竞品功能表。结合公开评价，分析最受关注的差异，用实际数据做对照，生成图表、结论摘要和可下载的分析文件。”
 
-旧执行策略体现了项目从固定链路逐步演进到自主工具循环的过程：
+<!-- 真实截图：assets/readme/files-and-analysis.png（会话文件选择、代码分析、图表及文件交付）。 -->
 
-| 执行方式 | 主要行为 | 适合的任务形态 |
+### 4. 从研究结果直接创作
+
+研究完成后，可以让 Agent 基于已有来源材料和会话文件继续制作 Markdown、HTML、PDF、Word、PPTX、Excel 和 PNG 图表。Report 工具能自动发现当前任务的研究材料，也能按 Artifact ID 精确指定输入，生成正式 Markdown、HTML 或可预览的 HTML Slides。
+
+需要可操作的表达时，可以发布 HTML Canvas，或让 GenUI 根据受控组件协议生成和更新图表、表单、教学内容及 3D 视图。视觉内容可由 Agent 生成图片，也可在独立图片工作台进行文生图、参考图编辑和遮罩编辑。
+
+> **试试这样问：**“把前面的研究做成一份面向团队的方案报告、一页交互式指标对比画布和一张用于分享的封面图。报告保留来源，所有文件都放进交付区。”
+
+<!-- 真实截图：assets/readme/report-and-slides.png、assets/readme/genui-canvas.png、assets/readme/image-workbench.png。 -->
+
+### 5. 人机协作完成复杂网页任务
+
+浏览器遇到登录、验证码或需要人判断的页面时，Agent 可以请求桌面接管。工作台展示等待中的远端桌面；用户完成操作后提交继续，Agent 在同一工作环境里接着查看页面和处理文件。源 Run、接管过程与续跑 Run 有关联，任务不会因为人工参与而断成互不相干的几段。
+
+> **试试这样问：**“查看这个需要登录的页面，遇到登录步骤让我接管；完成后继续提取页面信息，并与我上传的表格核对。”
+
+<!-- 真实截图：assets/readme/desktop-handoff.png（请求接管、人工操作、续跑结果）。 -->
+
+### 6. 用内部知识校验公开信息
+
+公开网页适合追踪新变化，内部知识库适合回答“我们过去怎么做、现有资料怎么说”。WhatUWish 可以先用 DeepSearch 了解外部方案，再对已入库的内部文档做增强 RAG 检索；向量和关键词两路召回经过融合与精排后，只把相关证据交给 Agent。用户可按知识标签缩小范围，让外部趋势与内部约束在一份分析中相遇。
+
+> **试试这样问：**“先研究最近的方案变化，再查我们的内部技术资料。指出哪些做法可以直接借鉴、哪些与现有架构冲突，并分别列出外部和内部依据。”
+
+<!-- 真实截图：assets/readme/public-and-private-evidence.png（DeepSearch 来源与 RAG 证据对照）。 -->
+
+### 7. 从已有成果继续做下一版
+
+一次任务生成的研究材料、文档和图表不需要在下一轮重新输入。用户可以回到会话，复用文件，要求 Agent 根据新的问题补查来源、修改分析或制作另一种交付物。会话搜索找回较早讨论，Skill 发现找回已经沉淀的方法；Live 过程和历史回放让“为什么改成这一版”也有迹可循。
+
+> **试试这样问：**“沿用上次的研究材料，把结论改成面向非技术同事的版本。补上这周的新信息，保留已有图表，并导出可以分享的页面。”
+
+<!-- 真实截图：assets/readme/continue-a-session.png（会话历史、旧文件复用与新交付）。 -->
+
+## 信息从哪里来
+
+WhatUWish 把信息源看成任务可选择的能力，而不是让用户提前整理成一份大文本。Agent 可以根据目标决定先广泛发现、再阅读原文，或直接进入已经入库的资料和用户文件。
+
+| 信息类型 | 可用入口 | 在任务中的作用 |
 | --- | --- | --- |
-| Auto | 由分析、执行和质量监督等角色协作，并根据结果继续或结束 | 需要多角色协作的既有自动执行流程 |
-| Flow | 先规划任务步骤，再按配置逐步调用 Client / MCP 并总结 | 步骤相对明确的流程编排 |
-| Fixed | 按预先配置的 Client 顺序执行 | 链路稳定、过程简单的串联任务 |
-| ReAct | 主 Agent 观察当前任务与工具结果，自主决定工具调用和停止时机 | 需要动态选择工具的开放任务 |
+| 公开互联网 | Web 搜索、网页正文抓取、DeepSearch | 发现候选、核对原文、形成带来源的研究材料 |
+| 技术与开源社区 | Hacker News、GitHub Trending、Stack Overflow、V2EX 等平台读取 | 观察开发者讨论、趋势项目和具体问题 |
+| 社交与内容平台 | X、Reddit、YouTube、B 站、小红书、微博等平台入口 | 读取帖子、视频信息、评论或热榜中的原生内容 |
+| 其他垂直信息 | 雪球等平台入口 | 获取特定领域的公开动态与页面资料 |
+| 内部资料 | 已入库知识的 RAG 检索 | 对照内部文档、规范和历史沉淀 |
+| 用户自己的材料 | 会话上传与复用的文档、表格、图片 | 把真实业务数据带入研究和生成流程 |
+| 既有成果 | 同会话 Artifact、历史消息、Skill 包 | 在已有结论、文件和方法上继续工作 |
 
-这些执行方式共存于一个持续演进的代码库中，并不意味着所有入口共享同一套运行合同。新版 Runtime Event 工作台与旧 SSE API 的职责不同；调用时应按具体 API 和 Agent Runtime 类型选择入口。
+公开搜索、平台读取和知识库检索的职责不同：搜索帮助发现，平台工具进入原生内容，RAG 从已入库资料寻找依据。Agent 可以组合它们，但最终交付仍保留各自来源，不把不同渠道的结果混成无法检查的一段话。
 
-### MCP 与外部工具
+## 核心能力
 
-Spring AI MCP 接入允许 Client 配置外部 MCP Server 工具。既有 Flow 路径可在规划和执行中使用 MCP；ReAct Runtime 则使用注册到自身工具目录的能力。MCP 配置与运行时工具目录具有不同作用域，不应默认认为某个旧 Agent 配置的 MCP 工具会自动出现在新版 Runtime Agent 中。
+### 01 / 多来源发现：搜索、平台内容与 DeepSearch
 
-### RAG 的检索流程
+- **公开网页**：普通搜索提供标题、摘要、链接及 Provider 信息；网页抓取提取正文，并将原文作为来源文件保存。支持域名范围控制。
+- **深度研究**：DeepSearch 从研究问题拆分开始，执行多查询并发检索、来源筛选、正文抓取、证据综合和按需补查；提供 quick、standard、deep 研究深度。
+- **原生平台内容**：浏览器、云端浏览器和宿主 CLI 按运行环境装配，让 Agent 能使用平台自身的搜索、阅读和交互能力，而不只依赖通用搜索引擎摘要。
+- **内部知识**：RAG 工具面向已经入库的资料，执行 Query Rewrite、PgVector 向量召回、BM25 关键词召回、RRF 融合与 BGE Rerank，并支持知识标签筛选。公开最新信息与内部知识各有入口，Agent 可在任务中结合两种证据。
 
-知识增强链路从管理端文档上传开始：文档解析与分块后写入向量存储；启用异步索引时，RabbitMQ 消息驱动 Elasticsearch 文本索引更新。查询阶段可以组合向量召回和 BM25 关键词召回，再经 RRF 融合与 Rerank 形成面向 Agent 的证据摘要。
+### 02 / 真正处理材料：会话文件、数据工具与代码分析
+
+- 会话文件可上传、选择和复用；PDF、DOCX、Excel、CSV、HTML、Markdown 与文本可以进入材料阅读链路。
+- 数据处理覆盖清理、转换、合并、分组聚合、校验和只读 SQL；处理结果可以继续供后续工具使用。
+- 受控代码执行保留标准输出、错误输出、退出状态和生成文件；Code Interpreter 能在多步循环里边执行边修正。
+- 网页来源、用户文件和工具生成物具有不同身份；材料进入工作区后仍能追溯来自哪个会话、Run 和工具。
+
+### 03 / 多形态交付：文档、图片与交互画布
+
+- **报告与文档**：研究材料、已有文本 Artifact 或会话材料可作为输入，生成 Markdown、HTML、HTML Slides；文档工具还能制作 PDF、DOCX、PPTX、XLSX 与 PNG 图表。
+- **图片创作**：Agent 内部与独立工作台都支持图片生成；可使用参考图编辑或遮罩限定修改区域，结果登记为可预览和下载的图片 Artifact。
+- **HTML Canvas**：把工作区生成的 HTML 发布到会话画布，直接在工作台打开。
+- **GenUI**：Agent 通过 UI Tree 和增量 Patch 组织可交互界面；工作台按组件合同呈现图表、表单和 3D 内容，并支持画布导出。
+- **跨格式阅读**：Markdown、文本、HTML、图片、PDF、DOCX、CSV 和 XLSX 在工作台有对应 Reader；PPTX 等原文件可下载。
+
+### 04 / 记忆会进化：跨 Run 续接与经验沉淀
+
+WhatUWish 的记忆不是把全部历史塞回模型。ReAct 工作记忆按消息逐条持久化；新 Run 可以恢复同会话的有效上下文，长任务按预算压缩，工具批次按模型发起顺序收敛。即使一次任务被打断，后续运行仍有可恢复的会话脉络。
+
+当当前上下文不够时，Agent 可用 `session_search` 搜索较早会话，再按命中位置滚动阅读具体片段。这让过去讨论过的约束、结论和用户材料能被按需找回，而无需每轮装载整个历史。
+
+成功任务还可以触发独立的后台 Skill 复盘：识别有复用价值的方法，受控更新或创建 Skill 文件，刷新注册中心，供之后的任务发现和调用。复盘与主任务的消息、账本、事件和产物隔离，用户看到的是主任务本身的运行事实。
+
+### 05 / Skill 与工具生态：需要什么，再加载什么
+
+Agent 通过 `skills_search` 搜索名称、描述和标签，再用 `skill_view` 读取需要的技能正文及包内资料。初始提示只包含有预算的技能索引，避免把所有 Skill 内容一次性注入上下文。
+
+Skill 包可以包含 `SKILL.md`、参考资料、资源和脚本。运行时提供包内读取、目录浏览、搜索及受控脚本入口；已有的 smart-search、OpenCLI 使用与浏览器技能，以及 GitHub 深度研究技能，展示了信息源策略与操作流程如何从一次任务变成可复用能力。
+
+Java 原生工具、Python 工具、MCP、浏览器和 Skill 统一进入 ReAct 的工具选择与 observation 链路。新增能力可以成为正式运行时工具，而不需要把所有逻辑写进一段巨大的系统提示词。
+
+### 06 / ReAct 执行：会观察、会调整的多步任务
+
+Agent 按“决策 → 调用工具 → 观察结果 → 继续或收敛”推进任务。工具 observation 保留对下一步有用的来源、计算结果、文件身份和错误信息；模型可以据此继续搜索、改用材料工具、补做计算或直接交付。
+
+同一轮互不依赖的工具调用可以并发执行，完成后仍按模型发起顺序写回 observation。普通工具和 Rich Tool 共用工具运行与执行账本，长时间运行的 DeepSearch、报告、代码分析和图片创作还会持续给出阶段进度。
+
+### 07 / 过程可看、结果可回：Ledger 与 Artifact
+
+运行账本分别记录 Run、Step、模型调用、工具调用、阶段事件和 Artifact。Rich Tool 的过程先持久化，再推送 Live SSE；历史回放从同一批已保存事实重建。因此用户可以在工作台看到任务正在做什么，稍后也能回到同一会话检查来源、工具结果和交付文件。
+
+Artifact 是有身份的真实文件，不是一句“文件已生成”。文件服务按 Run 和 Artifact 提供元信息、预览与流式下载；Local 和 S3 兼容存储通过同一访问入口接入，工作台不暴露存储内部路径。
+
+### 08 / 工作台：对话之外的研究工作区
+
+React 工作台把任务输入、附件、会话历史、实时过程、来源、画布和文件交付放进同一操作路径。用户可以从当前 Run 跳到历史回放，打开 Reader 检查文档和数据，继续追问或复用已有材料；独立图片工作台承接不依赖 Agent 会话的创作任务。
+
+<!-- 功能截图：assets/readme/runtime-and-replay.png、assets/readme/artifact-reader.png、assets/readme/skills-and-memory.png。 -->
+
+### 工作台里会看到什么
+
+| 区域 | 使用体验 |
+| --- | --- |
+| 任务输入 | 写下目标、选择 Agent、设置步骤预算，并为本轮选择要使用的会话文件 |
+| 会话与历史 | 找回以前的任务，继续同一话题，或查看某次 Run 的完整回放 |
+| 运行过程 | 观察搜索、研究、代码分析、报告与生图的阶段进度和工具结果 |
+| 来源与材料 | 查看研究来源、上传文件与本轮工作区里可以继续使用的材料 |
+| 文件交付 | 在文件卡中打开 Reader、检查内容、下载原文件 |
+| 画布 | 查看发布的 HTML 或 Agent 生成的交互式 GenUI |
+| 图片工作台 | 独立创建、编辑和回看图片，不必先发起一条 Agent 研究任务 |
+
+Reader 不是浏览器里的一个通用附件链接：Markdown 和文本支持长文阅读，HTML 使用隔离预览，图片可以直接查看，PDF 与 DOCX 有文档阅读界面，CSV / XLSX 可切换工作表并搜索、浏览有界数据。用户拿到的是原始文件，也能先在工作台判断它是否符合预期。
+
+## 一次任务如何完成
 
 ```text
-文档上传 -> 文本解析 -> 分块 -> pgvector
-                                  └-> RabbitMQ -> Elasticsearch（可选）
-
-用户问题 -> 查询改写 -> 向量 / BM25 召回 -> RRF 融合 -> Rerank（可选） -> 受控证据 observation
+提出问题 + 选择会话文件
+        ↓
+ReAct 判断任务 → 搜索网页 / 读取平台 / DeepSearch / RAG / Skill
+        ↓
+来源材料与用户文件进入受控 Run 工作区
+        ↓
+阅读、数据处理、代码分析，必要时人工接管浏览器
+        ↓
+报告 / 图表 / 文档 / 图片 / HTML Canvas / GenUI
+        ↓
+Artifact 登记 → 工作台预览与下载 → 同会话继续 / 历史回放
 ```
 
-知识标签与检索预算由服务端能力和已有知识库配置决定。Agent 不应猜测标签，也不应让模型直接构造 ES 查询或向量数据库表达式。
+**来源有出处。** 搜索候选、抓取后的网页正文、研究来源包和用户上传文件分开记录；下一步工具能使用真正的材料，而不是只能引用模型对材料的印象。
 
-### 从搜索到研究交付的 DeepSearch
+**执行有反馈。** 工具结果面向下一次决策提供可用信息。长任务的阶段进度、普通工具的结果和中途错误都进入受控运行投影。
 
-DeepSearch 由独立 Python 服务执行，覆盖查询需求分析、并发检索、来源筛选、安全网页抓取、证据整理、有限补查和研究摘要。研究结果及来源材料保存为 Artifact，模型 observation 保留继续决策所需的摘要和指引；完整网页正文不会直接塞入首次工具观察。
+**交付有文件。** 工作区输出经过检查和登记后成为 Artifact；用户可以在 Reader 中阅读，或下载原文件继续编辑。
 
-Java Runtime 消费 Python SSE 协议后，先持久化运行事实，再向前端发布过程事件。Live SSE 与 History Replay 使用一致的事件身份和版本化展示合同。客户端断开后可以读取已提交的历史事实回补界面。
+**会话能继续。** 工作记忆恢复当前任务脉络，`session_search` 找回更早的讨论，Skill 把可复用的方法带入未来任务。
 
-### 基于材料生成正式交付物的 Report
+### 为什么这条链路能持续工作
 
-Report 可以使用当前运行中可访问的文本 Artifact 作为输入，并生成 Markdown、HTML 或 HTML Slides。生成后的文件登记为正式 Artifact，可进入运行事件、最终交付区和历史回放。HTML Slides 是可预览的 HTML 幻灯片交付物，不应误认为 PowerPoint `.pptx` 文件。
+| 对象 | 记录的内容 | 带来的能力 |
+| --- | --- | --- |
+| Session | 连续讨论、会话文件与历史 Run | 在一项长期任务中复用材料和上下文 |
+| Run / Step | 一次执行及其逐步推进 | 区分不同轮次，定位执行到哪一步 |
+| Tool Invocation | 工具请求、观察结果与终态 | 让 Agent 下一步有真实依据，也让用户能复查 |
+| Runtime Event | Rich Tool 有序的过程事实 | 同一事实支撑实时展示和历史回放 |
+| Working Memory | 模型下次需要的对话与工具观察 | 跨 Run 续接，并控制上下文预算 |
+| Artifact | 来源或交付文件的身份与状态 | 稳定预览、下载、引用和再次加工 |
+| Skill | 可复用的任务方法与辅助资料 | 让经验在后续任务里按需被发现 |
 
-### Agent 与独立工作台共用的图片生成
+这些对象彼此关联，但不互相冒充。比如，网页搜索结果只是候选线索；抓取后的正文才是可供继续阅读的来源材料；报告生成后还需要登记真实文件，才会进入交付区。这样的区分让一次复杂任务能够从“找到什么”一直走到“交出了什么”。
 
-图片生成核心支持文生图、参考图编辑和遮罩编辑等已接入路径。Agent Runtime 将其作为 Rich Tool 使用，生成结果进入 Run 的工具事实与 Artifact 交付；独立图片工作台则提供 multipart 创作请求、创作历史和图片文件访问。
-
-两种入口共享图片执行内核，但保持不同的运行语义：工作台创作不创建合成 Agent Run 或 Tool Invocation；图片预览和下载仍通过受控 Artifact API 完成。
-
-### Artifact 文件服务与阅读体验
-
-Artifact 内容访问由 Java 后端授权与存储适配器负责。Live、最终交付区和 Replay 使用统一文件投影；前端根据后端提供的预览类型与版本选择已注册 Renderer。当前重点覆盖安全 Markdown 阅读与图片预览，未知类型保持通用文件交付，不按 MIME、扩展名或工具名随意推测内容。
-
-存储实现支持本地开发和 S3 兼容对象存储。`storageKey`、`storageRef`、对象 key、本地路径及 Artifact 正文不作为面向浏览器的字段公开。
-
-## 架构概览
+## 系统架构
 
 ```mermaid
 flowchart LR
-    Browser[React 工作台]
-    Java[Java Agent Runtime / API]
-    Python[Python Tool Service]
-    MySQL[(MySQL)]
-    Redis[(Redis)]
-    Vector[(PostgreSQL / pgvector)]
-    Store[(Local / S3 兼容 Artifact Store)]
-    LLM[模型与外部 Provider]
-
-    Browser -->|HTTP / SSE / Replay| Java
-    Java -->|工具执行 / Rich Tool SSE| Python
-    Java --> MySQL
-    Java --> Redis
-    Java --> Vector
-    Java --> Store
-    Python --> Store
-    Java --> LLM
-    Python --> LLM
+    UI["React 工作台<br/>会话 / 过程 / Reader / Canvas"] -->|HTTP + SSE| Java["Java Agent Runtime<br/>ReAct / Memory / Ledger"]
+    Java -->|工具调用 + Rich Tool 流| Python["Python Tool Runtime<br/>搜索 / 材料 / 分析 / 生成"]
+    Java -->|检索| Knowledge["PgVector / BM25 / Rerank"]
+    Java -->|平台操作| Browser["OpenCLI / Browser / Host CLI"]
+    Python -->|外部能力| External["搜索 Provider / 模型 / E2B"]
+    Java --> DB[("MySQL<br/>会话与运行事实")]
+    Java --> Files[("Local / S3 兼容存储<br/>Artifact 内容")]
+    Java --> Skills["Skill Registry"]
+    DB -->|Replay 投影| UI
+    Files -->|受控预览与下载| Java
 ```
 
-主要目录：
+Java 负责 Agent 决策、工具装配、会话与记忆、运行事实、文件身份和前端展示协议；Python 承载研究、材料处理、代码执行、文档与图片等执行内核。前端只消费 Java 的 API、SSE 和内容服务。模型看到的 observation、数据库保存的事实和用户看到的过程展示各有用途，文件正文不会因为要展示进度就被塞进事件流。
+
+### 服务如何协作
+
+1. **React 工作台**发起任务，上传或选择会话文件，并订阅当前 Run 的 SSE；用户还可以查询历史、预览文件和接管桌面。
+2. **Java Runtime**准备会话工作区、加载工作记忆、装配可用工具，让 ReAct 在每一步选择下一项操作。
+3. **Python Tool Runtime**执行搜索、深度研究、材料处理、代码分析、文档制作和图片任务；浏览器、宿主 CLI、MCP 与 Skill 则通过各自适配器加入工具集合。
+4. **Ledger 与 Artifact 服务**记录模型和工具事实、接收 Rich Tool 的阶段事件，检查生成文件并提供有身份的交付入口。
+5. **展示投影**把已经保存的运行事实转换为工作台可读的 Live 和 Replay 内容；Reader 按后端声明的文件预览类型读取内容。
+
+ReAct 看到的是经过控制的 observation，而非全部数据库记录；工作台看到的是稳定的展示合同，而非工具私有 JSON。二者分别服务于“下一步该做什么”和“用户现在应看到什么”。
+
+### 项目结构
 
 ```text
-ai-agent-station-study/
-├── ai-agent-station-study-api/             # API 契约与 DTO
-├── ai-agent-station-study-app/             # Spring Boot 应用与环境配置
-├── ai-agent-station-study-case/            # 用例组装与执行入口
-├── ai-agent-station-study-domain/          # Agent、Runtime、Ledger、Memory、Artifact 等领域逻辑
-├── ai-agent-station-study-infrastructure/  # 数据库、缓存、外部服务和存储适配
-├── ai-agent-station-study-trigger/         # HTTP / SSE 控制器
-├── ai-agent-station-study-types/           # 公共类型
-├── ai-agent-station-study-tools-python/     # FastAPI 工具与 Rich Tool 服务
-├── frontend/                               # React + TypeScript 运行工作台
-├── runtime/skills/                         # Agent 可使用的 Skill
-└── docs/                                    # 交接文档、SQL、运维与设计资料
+仓库根目录/
+├── WhatUWish-api/             API 契约与 DTO
+├── WhatUWish-app/             Spring Boot 启动、配置与集成测试
+├── WhatUWish-case/            会话、执行和文件等应用用例
+├── WhatUWish-domain/          ReAct、工具、记忆、Skill、Ledger、Artifact
+├── WhatUWish-infrastructure/  MySQL、存储、外部服务与平台适配
+├── WhatUWish-trigger/         HTTP、SSE、文件访问与浏览器控制入口
+├── WhatUWish-types/           公共类型与配置
+├── WhatUWish-tools-python/    FastAPI 工具服务与执行内核
+├── frontend/                  React 工作台与跨格式 Reader
+├── runtime/skills/            可发现的 Skill 包
+└── docs/sql/                  功能数据库迁移脚本
 ```
 
-## 技术栈
+Java 是 Maven 多模块工程；Python 工具服务和 React 工作台分别启动。所有运行过程与文件访问都由 Java 后端向工作台提供统一入口。
 
-| 部分 | 技术 |
+### 技术组成
+
+| 层次 | 技术与职责 |
 | --- | --- |
-| Java 服务 | Java 17、Spring Boot 3.4.3、Spring AI 1.1.0、Maven |
-| Python 服务 | Python、FastAPI、Uvicorn、pytest、PyYAML |
-| Web 工作台 | React 19、TypeScript、Vite、Vitest、Playwright |
-| 关系数据 | MySQL 8 |
-| 缓存与会话辅助 | Redis / Redisson |
-| 向量检索 | PostgreSQL + pgvector |
-| 可选检索与消息服务 | Elasticsearch、RabbitMQ、BGE Reranker |
-| Artifact 存储 | 本地存储、S3 兼容存储（例如 MinIO） |
-| 模型与搜索 | OpenAI 兼容模型服务、配置的搜索 Provider |
+| Agent Runtime | Java 17、Spring Boot 3.4.3、Spring AI 1.1.0、ReAct |
+| 工具服务 | Python、FastAPI、Rich Tool SSE、材料与文档处理 |
+| 工作台 | React 19、TypeScript、Vite、ECharts、Three.js、跨格式 Reader |
+| 数据与检索 | MySQL、Redis、PostgreSQL / pgvector、Elasticsearch / BM25、BGE Rerank |
+| 文件与沙箱 | Local / S3 兼容对象存储、E2B、受控 Run 工作区 |
+| 扩展入口 | Java Tool、Python Tool、MCP、Skill、OpenCLI、浏览器与宿主 CLI |
 
-## 主要交互链路
-
-### Agent Runtime 与 Live / Replay
-
-```text
-浏览器提交任务
-  -> Java 创建 Run 并启动 ReAct 执行
-  -> Agent 根据当前上下文调用 Java / Python 工具
-  -> 工具返回 observation、结构化结果与可能的 Artifact
-  -> Tool Invocation / Artifact Ledger / Runtime Event 按职责持久化
-  -> Java 发布受控 SSE 投影
-  -> 前端更新运行节点、状态和交付文件
-  -> History Replay 从持久化事实重建同一运行视图
-```
-
-Live 和 Replay 都消费后端投影；Rich Tool 的过程展示使用版本化 `presentation` 合同，Artifact 文件预览使用独立的 `preview` 合同。展示合同不替代权威运行事实。
-
-### DeepSearch、Report 与 Artifact
-
-```text
-ReAct Agent
-  -> DeepSearch 搜索、筛选、抓取与研究整理
-  -> 研究摘要 + 来源材料 Artifact
-  -> 可选 Report 消费当前 Run 中的研究 Artifact
-  -> Markdown / HTML / HTML Slides Artifact
-  -> Live 交付区 / 最终 fileList / History Replay
-  -> 后端受控 preview / download API
-```
-
-工具 observation 面向模型的后续决策；用户阅读文件时走 Artifact 内容访问服务。两种读取场景分离，避免把完整文件正文混入 SSE 或 Replay。
-
-### 图片创作工作台
-
-独立图片工作台的请求、执行历史和 Artifact scope 以 `executionId` 为中心。工作台入口不会为了复用 Agent Runtime 展示组件而构造虚假的 Run，也不写入 Agent Tool Invocation 或 Runtime Event。Agent 入口继续使用 Tool Invocation、Run Ledger、Runtime Event 与 Agent Artifact 绑定。两种入口共享执行内核和安全内容服务，各自维护真实的业务身份。
-
-这一分层同时支持同一图片能力服务 Agent 工作和直接创作：Runtime 路径能参与 ReAct 决策并进入 Run Replay；工作台路径则有独立的分页历史、参考图片和遮罩输入登记、输出画廊及文件访问。
-
-## 工具接入约定
-
-项目新增工具时，先确定它属于普通工具还是有独立过程和交付价值的 Rich Tool，再确定模型需要看到的 observation 与用户需要看到的运行投影。Rich Tool 不应仅为了展示方便而增加一个动态 JSON 大字段；应让业务状态表、通用过程事实、Artifact Ledger 和展示投影各自保留明确责任。
-
-一条典型的 Rich Tool 接入路径是：
-
-1. 在 Python 侧实现业务执行、预算、输入校验、终态和受控错误语义。
-2. 定义稳定的 SSE 事件顺序、事件身份和协作式取消行为。
-3. 在 Java 侧增加专属工具适配器与业务执行投影；通用运行事件仍写入 Runtime Event Ledger。
-4. 让 observation 留下 Agent 下一步需要的信息，同时不把完整正文、凭证或上游原始响应放入工具结果。
-5. 只有展示价值稳定时才定义版本化 presentation；生成的真实文件再登记为 Artifact。
-6. 验证 Live 与 Replay 语义一致，并检查失败、断连、软删除和文件不可用等末态。
-
-普通工具保持简单，不需要为每个工具预建专属表或前端 Renderer。前端按后端投影合同渲染内容，不按工具名分支解析临时字段。
-
-## 主要 API
-
-| 方法 | 路径 | 用途 |
-| --- | --- | --- |
-| `POST` | `/api/v1/runtime-events/run` | 启动 Agent Runtime SSE 执行 |
-| `GET` | `/api/v1/runtime-events/agents` | 查询运行工作台可用 Agent |
-| `GET` | `/api/v1/runtime-events/sessions` | 查询会话列表 |
-| `GET` | `/api/v1/runtime-events/sessions/{sessionId}` | 查询会话历史 |
-| `GET` | `/api/v1/runtime-events/runs/{runId}` | 读取单次 Run Replay |
-| `GET` | `/api/v1/artifacts/runs/{runId}/{artifactId}` | 查询 Artifact metadata 与访问能力 |
-| `GET` | `/api/v1/artifacts/runs/{runId}/{artifactId}/preview` | 获取受支持的文件预览 |
-| `GET` | `/api/v1/artifacts/runs/{runId}/{artifactId}/download` | 流式下载 Artifact |
-| `POST` | `/api/v1/image-generation-workbench/generations` | 提交独立图片创作请求 |
-| `GET` | `/api/v1/image-generation-workbench/history` | 查询图片工作台历史 |
-| `GET` | `/api/v1/tools` | Python 工具服务能力目录 |
-| `POST` | `/api/v1/tools/execute` | 执行普通 Python 工具 |
-| `POST` | `/api/v1/rich-tools/deep-search/stream` | 执行 DeepSearch SSE |
-| `POST` | `/api/v1/rich-tools/report/stream` | 执行 Report SSE |
-| `POST` | `/api/v1/rich-tools/image-generation/stream` | 执行图片生成 Rich Tool SSE |
-
-管理端还提供 Agent、Client、Model、Prompt、Advisor、MCP、RAG 和 Draw.io 配置接口。详细参数以 `ai-agent-station-study-trigger` 中的 Controller 及 `ai-agent-station-study-api` DTO 为准。
-
-### 启动 Runtime 执行
-
-Runtime SSE 请求体沿用 Agent 请求 DTO 的核心字段。调用时使用 `/api/v1/runtime-events/run`，不要将旧的 `/api/v1/agent/auto_agent` 当作新版工作台运行入口：
-
-```http
-POST /api/v1/runtime-events/run
-Content-Type: application/json
-Accept: text/event-stream
-
-{
-  "aiAgentId": "runtime-agent-id",
-  "sessionId": "session-001",
-  "message": "调研主题并整理可追溯的结论",
-  "maxStep": 6
-}
-```
-
-响应通过 SSE 发布运行事件，并通过 `X-Run-Id`、`X-Request-Id` 响应头关联本次执行。具体事件字段以 Runtime Event v1 投影为准。浏览器工作台负责管理 SSE 状态和 Replay 回补；简单命令行调用可用支持 SSE 的 HTTP 客户端观察事件流。
-
-### 查询历史与文件
-
-会话历史由 `sessionId` 定位，单次执行的历史详情由 `runId` 定位。Artifact 内容 API 同时要求 Run 与 Artifact 身份，客户端不传物理路径：
-
-```text
-GET /api/v1/runtime-events/sessions/{sessionId}
-GET /api/v1/runtime-events/runs/{runId}
-GET /api/v1/artifacts/runs/{runId}/{artifactId}
-GET /api/v1/artifacts/runs/{runId}/{artifactId}/preview
-GET /api/v1/artifacts/runs/{runId}/{artifactId}/download
-```
-
-Artifact metadata 中的访问能力是当前投影，不是永久授权承诺；preview / download 仍由服务端重新检查文件状态和访问边界。被软删除或物理内容不可用的文件不会作为正常产物回退交付。
-
-## 本地开发
+## 快速开始
 
 ### 环境要求
 
-- JDK 17、Maven、Python 3、Node.js 和 npm。
-- MySQL 与 Redis；RAG 向量检索需要 PostgreSQL + pgvector。
-- 使用 BM25、异步索引或对应能力时，另需 Elasticsearch、RabbitMQ 或 BGE Reranker 服务。
-- Agent 与 Rich Tool 需要可用模型 API；DeepSearch 还需要搜索 Provider 凭证。
-- 项目包含 `xfg-wrench` BOM 依赖。若构建环境无法解析，请按 `pom.xml` 中的项目说明安装该依赖。
+- JDK 17、Maven、Python 3、Node.js 与 npm。
+- MySQL、Redis，以及开发配置中启用的检索或消息服务；要使用知识库检索，还需配置对应的 PgVector、Elasticsearch 和 Rerank 服务。
+- Java 与 Python 所需的模型服务和 API Key。搜索、图片、E2B、浏览器等能力按各自配置接入。
+- 数据库基础脚本位于 `docs/dev-ops/mysql/sql/xfg-frame-archetype.sql`，后续功能脚本位于 `docs/sql/`。已有数据库按当前版本执行对应迁移。
 
-### 1. 准备配置与数据库
+### 1. 配置服务
 
-Java 按 `dev`、`prod`、`test` profile 加载项目运行配置，Python 服务使用 `config/application.yaml` 和本机覆盖文件。该仓库的 GitCode 开发副本保留本机运行所需配置；制作 GitHub 公开副本时，应从发布副本中排除 Java 的 `application-dev.yml`、`application-prod.yml`、`application-test.yml`，以及 Python 的 `config/application.yaml`、`config/application.local.yaml` 和其他本机配置文件。公开副本只保留不含真实连接信息的示例模板，不要求开发者为了推送而改动本地运行配置。
+Java 本地配置示例：`WhatUWish-app/config/application.local.example.yml`。Python 本地配置示例：`WhatUWish-tools-python/config/application.local.example.yaml`。分别复制为同目录的 `application.local.yml` 和 `application.local.yaml`，填入自己的连接地址、模型与凭据。
 
-本机 Python 私有覆盖文件 `ai-agent-station-study-tools-python/config/application.local.yaml` 已由根 `.gitignore` 忽略。公开同步前还需检查 Git 历史；从当前树排除文件，并不会自动删除既有提交中的配置内容。
+材料与代码工具跨服务传输文件时，Java 的 `conversation.material.bridge-token` 和 Python 的 `material-bridge.token` 需要一致。启用代码执行或 Code Interpreter 时，按两端配置打开对应工具并配置 E2B。
 
-材料工具（含文档生成、Bash、代码执行）使用两端一致的服务间令牌。本机开发时，Java 在已忽略的 `ai-agent-station-study-app/config/application.local.yml` 设置 `conversation.material.bridge-token`，Python 在各自已忽略的 `config/application.local.yaml` 设置 `material-bridge.token`；两个值必须相同且非空。Java `dev` 配置会导入自己的本机文件，Python 由配置加载器读取自己的本机文件。部署时仍可在两个进程分别用 `AI_AGENT_MATERIAL_BRIDGE_TOKEN` 覆盖；更改配置后重启相应进程。普通 `web_search` 的 Java 请求超时由 `conversation.python-tool.web-search-timeout-seconds` 控制，默认 120 秒，以覆盖多来源顺序尝试。
-
-当前 Java `dev` 配置已开放 `code_execution`、Bash 和 E2B 桌面；Python 侧也须在自己的本机 YAML 中设置 `code-execution.enabled: true`。本机配置已填写。部署时可用 `AI_AGENT_CODE_EXECUTION_ENABLED` 覆盖；明确设为 `false` 会关闭 Python 执行入口。`code_interpreter` 是另一个默认关闭的多步工具，须两端分别显式启用，不随单步执行自动开放。
-
-Kernel 的 `reactor.agent-browser.enabled` 和 `api-key` 也在 Java 的本机私密配置中；Python 不读取或保存 Kernel Key。云端浏览器自身的站点登录态仍需另行管理。
-
-数据库脚本位于 `docs/sql/`。项目当前没有统一自动迁移框架；首次部署或升级时，应根据目标版本的阶段交接确认并按要求执行对应 SQL。
-
-本项目的本机 Java profile 与 Python 配置按当前开发环境维护。若从公开 GitHub 副本重新搭建环境，需要自行提供数据库、模型、搜索 Provider 和对象存储配置；公开副本不包含本项目私有开发配置。共享部署环境的密钥应由部署平台 Secret 管理。
-
-### 2. 构建和运行 Java 服务
-
-在仓库根目录构建：
-
-```bash
-mvn clean package -DskipTests
-```
-
-运行开发配置（默认 profile 为 `dev`，端口 `8091`）：
-
-```bash
-cd ai-agent-station-study-app
-mvn spring-boot:run -Dspring-boot.run.profiles=dev
-```
-
-### 3. 安装并运行 Python 工具服务
+### 2. 启动 Python Tool Runtime
 
 ```powershell
-cd ai-agent-station-study-tools-python
+cd WhatUWish-tools-python
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\start-local.ps1
 ```
 
-第一次启动时，脚本会在缺少本机配置的情况下从 `config/application.local.example.yaml` 创建 `config/application.local.yaml`。编辑该本机文件填写搜索 Provider、DeepSearch Research LLM、Report LLM、图片模型和 S3 兼容存储等所需配置。未使用的能力可不配置对应服务凭证。该文件由 Git 忽略，默认服务监听 `http://127.0.0.1:18081`，健康检查为 `GET /api/v1/health`。
+默认服务地址为 `http://127.0.0.1:18081`，可通过 `GET /api/v1/health` 检查。首次启动脚本会提示补齐本地配置。
 
-### 4. 安装并运行前端
+### 3. 启动 Java Backend
+
+在仓库根目录执行：
+
+```bash
+mvn -pl WhatUWish-app -am package -DskipTests
+java -jar WhatUWish-app/target/WhatUWish-app.jar --spring.profiles.active=dev
+```
+
+开发配置默认监听 `http://127.0.0.1:8091`。根 POM 依赖 `xfg-wrench` BOM；构建环境需能解析相应 Maven 依赖。
+
+### 4. 启动 React 工作台
 
 ```bash
 cd frontend
@@ -341,70 +335,15 @@ npm install
 npm run dev
 ```
 
-Vite 开发服务器默认监听 `http://127.0.0.1:5173`。前端通过 Vite 代理访问 Java API；如后端端口不同，检查 `frontend/vite.config.ts`。
+打开 `http://127.0.0.1:5173`。默认 API 地址为 `http://127.0.0.1:8091`；后端端口变化时可设置 `VITE_AGENT_API_BASE_URL`。
 
-## 测试与质量检查
+### 开始一个任务
 
-Java 多模块测试：
+1. 在工作台新建会话，选择 ReAct Agent，写下研究问题与期望交付物。
+2. 上传本地文件，或从会话文件中选择已有材料。
+3. 在对话和工作区查看来源、工具过程、研究阶段与生成的文件。
+4. 打开 Reader 阅读、下载原文件，或回到历史会话继续追问。
 
-```bash
-mvn test
-```
+浏览器平台能力需配置对应 OpenCLI 命令端和浏览器会话；桌面接管需配置 E2B。图片创作可以在 Agent 任务中使用，也可以进入独立图片工作台。
 
-Python 工具服务测试：
-
-```bash
-cd ai-agent-station-study-tools-python
-pytest
-```
-
-前端检查、单元测试和生产构建：
-
-```bash
-cd frontend
-npm run lint
-npm test -- --run
-npm run build
-```
-
-不同阶段采用定向验证、集成运行或真实服务验收，具体通过项与未验证范围见相应交接文档；单次测试通过不等于所有外部 Provider、部署配置和模型能力均已验收。
-
-涉及数据库结构的 Runtime 能力必须先将当前版本要求的 SQL 应用到目标数据库，再运行相应 Java / Python / 前端验证。Rich Tool 的端到端验收还应检查 Agent 收到的 observation、Artifact 归属、持久化后的 Replay，以及客户端断开和文件失效时的行为。
-
-## 安全与产品边界
-
-- GitCode 私有开发副本可以保留本机所需的运行配置；同步公开 GitHub 副本时，排除带连接信息的 Java profile 与 Python 默认 / 本机配置，不把真实模型 API Key、搜索 Key、数据库密码、RabbitMQ / MinIO 凭证、内网 IP 或个人部署地址带入公开树或历史。
-- 前端只消费后端提供的 API、SSE 和 Replay，不直接读数据库、Artifact 目录、`storageKey`、`storageRef` 或对象存储地址。
-- Tool observation、Ledger、Memory、Artifact 和 Runtime presentation 各自承担不同职责；不要用完整原始响应或文件正文充当用户事件。
-- 当前项目面向本地开发和单用户信任边界。多用户 / 多租户授权、用户删除 UI 和生产级文件治理仍需独立建设，不能把当前状态描述成已实现。
-- 本地 MinIO、模型服务和 Python Provider 凭证属于私有运行配置。密钥一旦进入 Git 历史，即使从当前文件删除，也仍可通过历史提交获取，应立即撤销并轮换；公开 GitHub 副本需要独立检查历史，不能只检查最新文件。
-
-## 当前范围
-
-已经形成并持续维护的产品链路包括 ReAct / Skill Runtime、Ledger 与 Memory、DeepSearch 研究交付、Report Artifact、图片生成 Runtime 与独立创作工作台、Artifact 文件服务和 Live / Replay 工作台。当前优先级、各阶段真实验收事实以及需要继续处理的问题集中记录在专题 handoff，README 不代替这些验收记录。
-
-以下能力仍需独立设计或完善，不应从已有组件推断为完成：
-
-- 多用户与租户归属、完整主体授权和用户删除界面。
-- 通用运行中 SSE 恢复订阅，以及所有工具统一的中断恢复策略。
-- 对所有文件格式提供专属阅读器；目前只对具有稳定合同的内容形态开放预览。
-- 所有模型 Provider 的每种参数组合、图片多模态与输出数量能力。
-- 完整生产级部署基线、自动化数据库迁移和密钥管理平台。
-
-部署、API、数据库脚本和实际验收均需对应到具体版本；公开展示时应以当前同步的代码和 handoff 为准，而不是根据路线图提前宣称能力。
-
-## 项目文档
-
-- [当前开发路线与交接入口](docs/post-memory-development-roadmap.md)
-- [前端 Runtime Event / Replay 约束](docs/frontend-ledger-output-handoff.md)
-- [DeepSearch Rich Tool Runtime](docs/rich-tool-runtime-release-handoff.md)
-- [Report Rich Tool](docs/report-rich-tool-release-handoff.md)
-- [Artifact 文件服务与交付体验](docs/artifact-content-access-release-handoff.md)
-- [Artifact Renderer 与阅读体验](docs/artifact-renderer-experience-release-handoff.md)
-- [Artifact 对象存储和历史迁移](docs/artifact-object-storage-runtime-release-handoff.md)
-- [图片生成 Rich Tool 与工作台](docs/image-generation-rich-tool-release-handoff.md)
-- 其他专题交接、数据库脚本和运维文档见 [`docs/`](docs/)。
-
-## 许可证与致谢
-
-根 `pom.xml` 声明 Apache License 2.0。项目实践参考 Spring AI、小傅哥的 DDD / xfg-wrench 工程及相关社区资料。第三方组件和参考内容请遵循各自许可证。
+<!-- 后续补充：场景截图、演示视频与可公开的在线体验地址。 -->

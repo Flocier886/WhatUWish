@@ -1,1 +1,1 @@
-docker stop ai-agent-station-study
+docker stop whatuwish-app

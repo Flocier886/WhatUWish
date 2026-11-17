@@ -3,9 +3,9 @@ version: '3.8'
 # docker-compose -f docker-compose-app.yml up -d
 # 你需要修改system为你自身系统的仓库名
 services:
-  ai-agent-station-study:
-    image: system/ai-agent-station-study:1.0
-    container_name: ai-agent-station-study
+  whatuwish-app:
+    image: system/whatuwish-app:1.0
+    container_name: whatuwish-app
     restart: on-failure
     ports:
       - "8091:8091"

@@ -185,7 +185,6 @@ body {
   gap: 10px;
 }
 
-.sidebar-brand-mark,
 .welcome-logo,
 .agent-avatar {
   display: grid;
@@ -198,8 +197,9 @@ body {
   width: 34px;
   height: 34px;
   flex: 0 0 34px;
-  border-radius: 12px;
-  box-shadow: 0 12px 28px rgba(63,109,246,.18);
+  border-radius: 6px;
+  background: #fff;
+  object-fit: cover;
 }
 
 .sidebar-brand strong,
