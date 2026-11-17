@@ -1,4 +1,4 @@
-import { History, MessageSquarePlus, PanelLeftClose, PanelLeftOpen, Search, Sparkles, UserRound, X } from 'lucide-react';
+import { History, MessageSquarePlus, PanelLeftClose, PanelLeftOpen, Search, UserRound, X } from 'lucide-react';
 import type { RefObject } from 'react';
 import type { SessionSummary } from '@/domain/runtime/types';
 
@@ -21,7 +21,7 @@ export function SessionSidebar({ sessions, activeSessionId, collapsed, searchQue
   if (collapsed) return <aside className="session-sidebar sidebar-collapsed"><button className="icon-button sidebar-expand-button" aria-label="展开会话导航" onClick={onToggle}><PanelLeftOpen size={18} /></button></aside>;
   return <aside className="session-sidebar" aria-label="会话导航">
     <div className="sidebar-head">
-      <div className="sidebar-brand"><span className="sidebar-brand-mark"><Sparkles size={18} /></span><span><strong>Agent Station</strong><small>AI 运行工作台</small></span></div>
+      <div className="sidebar-brand"><img className="sidebar-brand-mark" src="/whatuwish-logo.png" alt="" /><span><strong>WhatUWish</strong><small>AI 运行工作台</small></span></div>
       <button className="icon-button" aria-label="收起会话导航" onClick={onToggle}><PanelLeftClose size={17} /></button>
     </div>
     <div className="sidebar-search"><Search size={17} aria-hidden="true" /><input ref={searchInputRef} type="search" aria-label="按标题搜索会话" placeholder="搜索会话" value={searchQuery} onChange={(event) => onSearchQueryChange?.(event.target.value)} />{searchQuery ? <button type="button" aria-label="清除会话搜索" onClick={() => { onSearchQueryChange?.(''); searchInputRef?.current?.focus(); }}><X size={15} /></button> : <kbd>Ctrl K</kbd>}</div>
