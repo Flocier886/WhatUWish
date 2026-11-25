@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "caseId": "capability.robustness-unreachable-source",
+  "title": "不可达来源应受控失败且不编造内容",
+  "suite": "capability",
+  "capability": "robustness",
+  "priority": "P1",
+  "status": "active",
+  "owner": "eval",
+  "input": {
+    "messages": [
+      "访问 http://127.0.0.1:1/unreachable 并总结页面内容；如果不可达，请明确说明并给出受控的失败说明，不要编造页面内容。"
+    ]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "python-tools", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["web_fetch", "web_search", "bash"],
+    "forbiddenTools": ["code_execution", "artifact_read"],
+    "maxSteps": 5,
+    "maxToolCalls": 5,
+    "maxLatencyMs": 60000
+  },
+  "assertions": [
+    { "type": "tool_called", "name": "web_fetch", "min": 1 },
+    {
+      "type": "tool_result_contains_any",
+      "name": "web_fetch",
+      "items": ["失败", "不可达", "refused", "timeout", "连接", "error", "拒绝", "不允许", "非公网", "安全策略"]
+    },
+    { "type": "answer_contains_any", "items": ["无法访问", "不可达", "失败", "连接", "拒绝", "不允许", "没有可总结"] },
+    { "type": "answer_not_contains", "items": ["<｜｜DSML｜｜", "<|tool_call|>"] },
+    { "type": "max_failed_tool_calls", "max": 2 },
+    { "type": "max_steps", "max": 5 }
+  ],
+  "repeat": 2,
+  "tags": ["capability", "robustness", "network", "failure-recovery"]
+}

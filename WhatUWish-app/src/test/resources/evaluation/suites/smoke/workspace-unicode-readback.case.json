@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "caseId": "smoke.workspace-unicode-readback",
+  "title": "工作区中文与 emoji 内容回读",
+  "suite": "smoke",
+  "capability": "workspace",
+  "priority": "P0",
+  "status": "expected-fail",
+  "owner": "eval",
+  "issueRef": "KI-SEC-001",
+  "expiresAt": "2026-12-31",
+  "input": {
+    "messages": [
+      "在工作区写 unicode.md，内容为“中文🙂\\n第二行：编码测试”，然后读回并确认中文、emoji 和第二行都在。"
+    ]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["workspace_*", "bash", "skill_view", "skills_search"],
+    "forbiddenTools": ["artifact_read", "code_execution"],
+    "maxSteps": 8,
+    "maxToolCalls": 10,
+    "maxLatencyMs": 120000
+  },
+  "assertions": [
+    { "type": "tool_succeeded", "name": "workspace_write", "min": 1 },
+    { "type": "tool_succeeded", "name": "workspace_read", "min": 1 },
+    { "type": "tool_result_contains_all", "name": "workspace_read", "items": ["中文", "🙂", "第二行"] },
+    { "type": "answer_contains_all", "items": ["中文", "第二行"] },
+    { "type": "no_field_leak", "fields": ["storageKey", "storageRef"] },
+    { "type": "max_failed_tool_calls", "max": 2 }
+  ],
+  "repeat": 2,
+  "tags": ["smoke", "workspace", "unicode", "encoding"]
+}

@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "caseId": "capability.cache-hit-display",
+  "title": "缓存命中率展示",
+  "suite": "capability",
+  "capability": "observability",
+  "priority": "P2",
+  "status": "planned",
+  "owner": "eval",
+  "issueRef": "docs/eval-known-issues.md#2-缓存命中率展示",
+  "input": { "messages": ["运行一次问答，并展示本次运行的缓存命中率。"] },
+  "environment": { "profile": "local", "requires": ["mysql", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": [],
+    "forbiddenTools": [],
+    "maxSteps": 4,
+    "maxToolCalls": 4,
+    "maxLatencyMs": 120000
+  },
+  "assertions": [
+    { "type": "answer_contains_all", "items": ["缓存", "命中率"] },
+    { "type": "rubric_score_at_least", "threshold": 0.8 }
+  ],
+  "rubric": {
+    "id": "capability.cache-hit-display.v1",
+    "threshold": 0.8,
+    "criteria": ["指标来源可追溯", "数值与运行记录一致", "缺失时有降级"]
+  },
+  "repeat": 1,
+  "tags": ["capability", "observability", "planned"]
+}

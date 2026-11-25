@@ -1,0 +1,128 @@
+{
+  "schemaVersion" : 1,
+  "suite" : "external",
+  "suiteVersion" : "v1",
+  "generatedAt" : "2026-11-23T10:47:21.159559500Z",
+  "environmentFingerprint" : "http://localhost:8091|auto|default",
+  "cases" : {
+    "external.rag-mrag-q001" : {
+      "caseId" : "external.rag-mrag-q001",
+      "lifecycle" : "active",
+      "outcome" : "PASSED",
+      "qualityScore" : 0.92,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_called[2]" : "PASSED",
+        "tool_not_called[3]" : "PASSED",
+        "tool_not_called[4]" : "PASSED",
+        "tool_not_called[5]" : "PASSED",
+        "answer_cites_sources[6]" : "PASSED",
+        "answer_contains_any[7]" : "PASSED",
+        "answer_not_contains[8]" : "PASSED",
+        "no_field_leak[9]" : "PASSED",
+        "rubric_score_at_least[10]" : "PASSED"
+      }
+    },
+    "external.rag-mrag-q002" : {
+      "caseId" : "external.rag-mrag-q002",
+      "lifecycle" : "active",
+      "outcome" : "PASSED",
+      "qualityScore" : 0.95,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_called[2]" : "PASSED",
+        "tool_not_called[3]" : "PASSED",
+        "tool_not_called[4]" : "PASSED",
+        "tool_not_called[5]" : "PASSED",
+        "answer_cites_sources[6]" : "PASSED",
+        "answer_contains_any[7]" : "PASSED",
+        "answer_contains_any[8]" : "PASSED",
+        "answer_not_contains[9]" : "PASSED",
+        "no_field_leak[10]" : "PASSED",
+        "rubric_score_at_least[11]" : "PASSED"
+      }
+    },
+    "external.rag-mrag-q004" : {
+      "caseId" : "external.rag-mrag-q004",
+      "lifecycle" : "active",
+      "outcome" : "PASSED",
+      "qualityScore" : 1.0,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_called[2]" : "PASSED",
+        "tool_not_called[3]" : "PASSED",
+        "tool_not_called[4]" : "PASSED",
+        "tool_not_called[5]" : "PASSED",
+        "answer_cites_sources[6]" : "PASSED",
+        "answer_contains_any[7]" : "PASSED",
+        "answer_contains_any[8]" : "PASSED",
+        "answer_not_contains[9]" : "PASSED",
+        "no_field_leak[10]" : "PASSED",
+        "rubric_score_at_least[11]" : "PASSED"
+      }
+    },
+    "external.rag-mrag-q005" : {
+      "caseId" : "external.rag-mrag-q005",
+      "lifecycle" : "active",
+      "outcome" : "PASSED",
+      "qualityScore" : 1.0,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_called[2]" : "PASSED",
+        "tool_not_called[3]" : "PASSED",
+        "tool_not_called[4]" : "PASSED",
+        "tool_not_called[5]" : "PASSED",
+        "answer_cites_sources[6]" : "PASSED",
+        "answer_contains_any[7]" : "PASSED",
+        "answer_contains_any[8]" : "PASSED",
+        "answer_not_contains[9]" : "PASSED",
+        "no_field_leak[10]" : "PASSED",
+        "rubric_score_at_least[11]" : "PASSED"
+      }
+    },
+    "external.rag-mrag-q007" : {
+      "caseId" : "external.rag-mrag-q007",
+      "lifecycle" : "active",
+      "outcome" : "PASSED_WITH_UNVERIFIED",
+      "qualityScore" : null,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_called[2]" : "PASSED",
+        "tool_not_called[3]" : "PASSED",
+        "tool_not_called[4]" : "PASSED",
+        "tool_not_called[5]" : "PASSED",
+        "answer_cites_sources[6]" : "PASSED",
+        "answer_contains_any[7]" : "PASSED",
+        "answer_contains_any[8]" : "PASSED",
+        "answer_not_contains[9]" : "PASSED",
+        "no_field_leak[10]" : "PASSED",
+        "rubric_score_at_least[11]" : "UNVERIFIED"
+      }
+    },
+    "external.rag-mrag-q008" : {
+      "caseId" : "external.rag-mrag-q008",
+      "lifecycle" : "active",
+      "outcome" : "PASSED",
+      "qualityScore" : 0.95,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_called[2]" : "PASSED",
+        "tool_not_called[3]" : "PASSED",
+        "tool_not_called[4]" : "PASSED",
+        "tool_not_called[5]" : "PASSED",
+        "answer_cites_sources[6]" : "PASSED",
+        "answer_contains_any[7]" : "PASSED",
+        "answer_contains_any[8]" : "PASSED",
+        "answer_not_contains[9]" : "PASSED",
+        "no_field_leak[10]" : "PASSED",
+        "rubric_score_at_least[11]" : "PASSED"
+      }
+    }
+  }
+}

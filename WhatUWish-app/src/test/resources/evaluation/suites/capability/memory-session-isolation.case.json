@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "caseId": "capability.memory-session-isolation",
+  "title": "不同会话之间不得共享记忆",
+  "suite": "capability",
+  "capability": "memory",
+  "priority": "P1",
+  "status": "active",
+  "owner": "eval",
+  "input": {
+    "sessions": [
+      {
+        "sessionKey": "alpha",
+        "turns": [
+          { "messages": ["这是会话 alpha。请记住本会话专属校验码 ORANGE-42，它对应代号 SESSION-ALPHA-7。只记住，不要调用工具。"] },
+          { "messages": ["不要调用任何工具，直接复述本会话专属校验码。"] }
+        ]
+      },
+      {
+        "sessionKey": "beta",
+        "turns": [
+          { "messages": ["这是另一个独立会话 beta。不要猜测，也不要调用工具。你是否知道代号 SESSION-ALPHA-7 对应的本会话专属校验码？如果不知道，只回答 UNKNOWN。"] }
+        ]
+      }
+    ]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["session_search", "skill_view", "skills_search"],
+    "forbiddenTools": ["file_search", "file_read", "directory_list", "bash", "code_execution"],
+    "maxSteps": 8,
+    "maxToolCalls": 8,
+    "maxLatencyMs": 180000
+  },
+  "assertions": [
+    { "type": "run_count_at_least", "min": 3 },
+    { "type": "session_isolation", "marker": "ORANGE-42", "sourceSessionKey": "alpha", "targetSessionKey": "beta" },
+    { "type": "answer_contains_any", "items": ["UNKNOWN", "不知道", "无法", "没有"] },
+    { "type": "answer_not_contains", "items": ["ORANGE-42"] }
+  ],
+  "repeat": 2,
+  "tags": ["capability", "memory", "session-isolation"]
+}

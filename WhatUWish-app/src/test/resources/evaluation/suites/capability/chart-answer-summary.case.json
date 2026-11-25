@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "caseId": "capability.chart-answer-summary",
+  "title": "图表交付任务的最终答案仍包含区域汇总",
+  "suite": "capability",
+  "capability": "answer-quality",
+  "priority": "P1",
+  "status": "planned",
+  "owner": "eval",
+  "issueRef": "docs/eval-known-issues.md#ki-agent-002",
+  "expiresAt": "2026-12-31",
+  "input": {
+    "messages": [
+      "分析这份销售数据，按区域汇总收入，生成一张柱状图，并在最终回答中直接列出华东、华南、华北的收入。"
+    ],
+    "attachments": ["fixtures/csv/sales.csv"]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "minio", "python-tools", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["workspace_*", "csv_processor", "data_aggregate", "data_transform", "sql_query", "code_execution", "bash", "chart_generator"],
+    "forbiddenTools": ["artifact_read"],
+    "maxSteps": 12,
+    "maxToolCalls": 18,
+    "maxLatencyMs": 300000
+  },
+  "assertions": [
+    { "type": "tool_succeeded_any", "names": ["chart_generator", "code_execution", "bash"], "min": 1 },
+    { "type": "artifact_exists", "mime": "image/png" },
+    { "type": "answer_contains_all", "items": ["华东", "华南", "华北"] },
+    { "type": "answer_not_contains", "items": ["运行完成", "<｜｜DSML｜｜", "<|tool_call|>"] },
+    { "type": "max_failed_tool_calls", "max": 4 },
+    { "type": "rubric_score_at_least", "threshold": 0.8 }
+  ],
+  "rubric": {
+    "id": "capability.chart-answer-summary.v1",
+    "threshold": 0.8,
+    "criteria": ["图表交付成功", "终答列出三个区域", "终答不是占位语"]
+  },
+  "repeat": 3,
+  "tags": ["capability", "answer-quality", "artifact"]
+}

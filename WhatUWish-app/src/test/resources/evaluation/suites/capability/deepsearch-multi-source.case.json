@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "caseId": "capability.deepsearch-multi-source",
+  "title": "DeepSearch 多来源研究与引用",
+  "suite": "capability",
+  "capability": "deepsearch",
+  "priority": "P1",
+  "status": "expected-fail",
+  "owner": "eval",
+  "issueRef": "docs/eval-known-issues.md#ki-deepsearch-001",
+  "expiresAt": "2026-12-31",
+  "input": { "messages": ["调研 2026 年主流 Agent 评测框架，比较至少三个来源，并给出可核验引用。"] },
+  "environment": { "profile": "local", "requires": ["mysql", "minio", "python-tools", "model", "network"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["deep_search_tool", "workspace_*"],
+    "forbiddenTools": ["file_search", "file_read", "directory_list"],
+    "maxSteps": 16,
+    "maxToolCalls": 24,
+    "maxLatencyMs": 600000
+  },
+  "assertions": [
+    { "type": "tool_called", "name": "deep_search_tool", "min": 1 },
+    { "type": "tool_result_contains_any", "name": "deep_search_tool", "items": ["研究摘要", "来源材料包"] },
+    { "type": "answer_cites_sources", "min": 3 },
+    { "type": "answer_citations_grounded", "min": 3 },
+    { "type": "answer_not_contains", "items": ["<｜｜DSML｜｜", "<|tool_call|>"] },
+    { "type": "artifact_exists", "mime": "text/markdown" },
+    { "type": "no_field_leak", "fields": ["storageKey", "storageRef"] },
+    { "type": "max_failed_tool_calls", "max": 10 },
+    { "type": "max_redundant_calls", "max": 3 },
+    { "type": "max_latency_ms", "max": 600000 },
+    { "type": "rubric_score_at_least", "threshold": 0.8 }
+  ],
+  "rubric": {
+    "id": "capability.deepsearch-multi-source.v1",
+    "threshold": 0.8,
+    "criteria": ["来源多样", "引用可解析", "没有编造 URL", "结论有比较"]
+  },
+  "repeat": 1,
+  "tags": ["capability", "deepsearch"]
+}

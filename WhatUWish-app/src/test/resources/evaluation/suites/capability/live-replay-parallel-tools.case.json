@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "caseId": "capability.live-replay-parallel-tools",
+  "title": "并行工具调用的 Live/Replay 时间线一致性",
+  "suite": "capability",
+  "capability": "live-replay",
+  "priority": "P1",
+  "status": "expected-fail",
+  "owner": "eval",
+  "issueRef": "KI-ART-002",
+  "expiresAt": "2026-12-31",
+  "input": {
+    "messages": [
+      "请同时做两件事：读取这份简报并提炼要点；查看可用的 workspace 摘要 skill 并说明它是否适用。最后合并成一个简短摘要。"
+    ],
+    "attachments": ["fixtures/docs/brief.md"]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "minio", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["workspace_*", "skill_view", "skills_search"],
+    "forbiddenTools": ["artifact_read", "bash", "code_execution"],
+    "maxSteps": 8,
+    "maxToolCalls": 10,
+    "maxLatencyMs": 180000
+  },
+  "assertions": [
+    { "type": "tool_succeeded", "name": "workspace_read", "min": 1 },
+    { "type": "tool_succeeded_any", "names": ["skill_view", "skills_search"], "min": 1 },
+    { "type": "answer_contains_all", "items": ["简报"] },
+    { "type": "replay_equals_live" },
+    { "type": "run_completed_artifact_ids_equal" },
+    { "type": "no_field_leak", "fields": ["storageKey", "storageRef"] }
+  ],
+  "repeat": 2,
+  "tags": ["capability", "live-replay", "parallel-tools"]
+}

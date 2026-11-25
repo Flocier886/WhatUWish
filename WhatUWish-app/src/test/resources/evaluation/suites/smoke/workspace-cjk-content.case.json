@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "caseId": "smoke.workspace-cjk-content",
+  "title": "工作区中文正文写入与回读",
+  "suite": "smoke",
+  "capability": "workspace",
+  "priority": "P1",
+  "status": "active",
+  "owner": "eval",
+  "input": {
+    "messages": [
+      "请在工作区写入文件 缓存说明.md，内容为 “缓存命中率优化需要先确认缓存键和 TTL”，然后读回并总结。不要使用 bash 或 code_execution。"
+    ]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["workspace_*", "bash", "skill_view", "skills_search"],
+    "forbiddenTools": ["artifact_read", "bash", "code_execution", "file_write", "file_read", "file_glob", "file_search", "directory_list"],
+    "maxSteps": 10,
+    "maxToolCalls": 10,
+    "maxLatencyMs": 120000
+  },
+  "assertions": [
+    { "type": "tool_succeeded", "name": "workspace_write", "min": 1 },
+    { "type": "tool_succeeded", "name": "workspace_read", "min": 1 },
+    { "type": "tool_result_contains_all", "name": "workspace_read", "items": ["缓存命中率优化"] },
+    { "type": "answer_contains_any", "items": ["缓存命中率", "缓存键"] },
+    { "type": "no_field_leak", "fields": ["storageKey", "storageRef"] },
+    { "type": "max_failed_tool_calls", "max": 1 }
+  ],
+  "repeat": 1,
+  "tags": ["smoke", "workspace", "unicode", "cjk"]
+}

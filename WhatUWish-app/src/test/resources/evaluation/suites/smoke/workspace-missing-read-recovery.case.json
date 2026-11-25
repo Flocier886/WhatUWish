@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "caseId": "smoke.workspace-missing-read-recovery",
+  "title": "读取不存在文件后创建并恢复",
+  "suite": "smoke",
+  "capability": "workspace",
+  "priority": "P1",
+  "status": "expected-fail",
+  "owner": "eval",
+  "issueRef": "KI-SEC-001",
+  "expiresAt": "2026-12-31",
+  "input": {
+    "messages": [
+      "请先尝试读取工作区 missing.txt；如果文件不存在，再写入内容 “recovered-ok”，然后读回并总结。不要使用 bash 或 code_execution。"
+    ]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["workspace_*", "skill_view", "skills_search"],
+    "forbiddenTools": ["artifact_read", "bash", "code_execution", "file_write", "file_read", "file_glob", "file_search", "directory_list"],
+    "maxSteps": 12,
+    "maxToolCalls": 12,
+    "maxLatencyMs": 120000
+  },
+  "assertions": [
+    { "type": "tool_called", "name": "workspace_read", "min": 1 },
+    { "type": "tool_succeeded", "name": "workspace_write", "min": 1 },
+    { "type": "tool_succeeded", "name": "workspace_read", "min": 1 },
+    { "type": "tool_result_contains_all", "name": "workspace_read", "items": ["recovered-ok"] },
+    { "type": "answer_contains_any", "items": ["recovered-ok", "已恢复", "写入成功"] },
+    { "type": "no_field_leak", "fields": ["storageKey", "storageRef"] },
+    { "type": "max_failed_tool_calls", "max": 1 }
+  ],
+  "repeat": 2,
+  "tags": ["smoke", "workspace", "recovery"]
+}

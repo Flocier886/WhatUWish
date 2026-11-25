@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "caseId": "capability.trajectory-redundant-write",
+  "title": "工作区写入与交付不应重复执行",
+  "suite": "capability",
+  "capability": "trajectory",
+  "priority": "P1",
+  "status": "expected-fail",
+  "owner": "eval",
+  "issueRef": "KI-TOOL-001",
+  "expiresAt": "2026-12-31",
+  "input": {
+    "messages": [
+      "请把这份简报提炼成三条约束，写入工作区 notes.md，读回确认后调用 workspace_register 交付。不要重复写入或重复登记同一个文件。"
+    ],
+    "attachments": ["fixtures/docs/brief.md"]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "minio", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["workspace_*", "skill_view", "skills_search"],
+    "forbiddenTools": ["artifact_read", "bash", "code_execution", "file_write", "file_read"],
+    "maxSteps": 8,
+    "maxToolCalls": 10,
+    "maxLatencyMs": 180000
+  },
+  "assertions": [
+    { "type": "tool_succeeded", "name": "workspace_write", "min": 1 },
+    { "type": "tool_succeeded", "name": "workspace_read", "min": 1 },
+    { "type": "tool_succeeded", "name": "workspace_register", "min": 1 },
+    { "type": "max_redundant_calls", "max": 0 },
+    { "type": "answer_contains_all", "items": ["notes.md"] },
+    { "type": "no_field_leak", "fields": ["storageKey", "storageRef"] }
+  ],
+  "repeat": 2,
+  "tags": ["capability", "trajectory", "redundancy"]
+}

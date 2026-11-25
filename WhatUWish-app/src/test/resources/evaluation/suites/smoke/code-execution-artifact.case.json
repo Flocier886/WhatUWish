@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "caseId": "smoke.code-execution-artifact",
+  "title": "数据分析与图表交付（GenUI 或 PNG）",
+  "suite": "smoke",
+  "capability": "chart-delivery",
+  "priority": "P0",
+  "status": "active",
+  "owner": "eval",
+  "input": {
+    "messages": ["分析这份销售数据，按区域汇总收入，并生成一张柱状图。"],
+    "attachments": ["fixtures/csv/sales.csv"]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "minio", "python-tools", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": [
+      "workspace_*",
+      "code_execution",
+      "bash",
+      "data_aggregate",
+      "data_clean",
+      "data_merge",
+      "data_transform",
+      "data_validate",
+      "data_*",
+      "image_ocr",
+      "csv_processor",
+      "chart_generator",
+      "sql_query",
+      "get_genui_guide",
+      "list_ui_components",
+      "emit_ui_tree",
+      "emit_ui_patch",
+      "skill_view",
+      "skills_search"
+    ],
+    "forbiddenTools": ["artifact_read"],
+    "maxSteps": 12,
+    "maxToolCalls": 18,
+    "maxLatencyMs": 300000
+  },
+  "assertions": [
+    { "type": "tool_succeeded_any", "names": ["code_execution", "chart_generator", "emit_ui_tree"], "min": 1 },
+    {
+      "type": "any_of",
+      "label": "分析结果出现在工具 observation 中",
+      "assertions": [
+        { "type": "tool_result_contains_all", "name": "code_execution", "items": ["华东", "269000"] },
+        { "type": "tool_result_contains_all", "name": "sql_query", "items": ["华东"] },
+        { "type": "tool_result_contains_all", "name": "data_aggregate", "items": ["华东"] }
+      ]
+    },
+    {
+      "type": "any_of",
+      "label": "图表以 GenUI、PNG 或 CSV 任一形式交付",
+      "assertions": [
+        { "type": "tool_succeeded", "name": "emit_ui_tree", "min": 1 },
+        { "type": "artifact_exists", "mime": "image/png" },
+        { "type": "artifact_exists", "mime": "text/csv" }
+      ]
+    },
+    { "type": "no_field_leak", "fields": ["storageKey", "storageRef"] },
+    { "type": "max_tool_calls", "max": 18 },
+    { "type": "max_failed_tool_calls", "max": 6 },
+    { "type": "max_redundant_calls", "max": 2, "ignoreTools": ["emit_ui_patch", "emit_ui_tree"] }
+  ],
+  "rubric": { "id": "smoke.code-execution-artifact.v1", "threshold": 0.8, "criteria": ["汇总正确", "图表可读"] },
+  "repeat": 1,
+  "tags": ["smoke", "artifact", "code"]
+}

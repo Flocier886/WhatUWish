@@ -59,6 +59,8 @@ public final class RagRetrievalEvaluator {
                 .reciprocalRank(reciprocalRank)
                 .recallAt3((double) hitCountAt3 / goldSize)
                 .recallAt5((double) hitCountAt5 / goldSize)
+                .precisionAt3(hitCountAt3 / (double) Math.max(1, Math.min(3, normalizedRetrieved.size())))
+                .precisionAt5(hitCountAt5 / (double) Math.max(1, Math.min(5, normalizedRetrieved.size())))
                 .hitAt1(firstRelevantRank == 1)
                 .hitAt3(firstRelevantRank > 0 && firstRelevantRank <= 3)
                 .hitAt5(firstRelevantRank > 0 && firstRelevantRank <= 5)
@@ -76,6 +78,8 @@ public final class RagRetrievalEvaluator {
         double hitAt5 = 0D;
         double recallAt3 = 0D;
         double recallAt5 = 0D;
+        double precisionAt3 = 0D;
+        double precisionAt5 = 0D;
         double mrr = 0D;
 
         for (RagRetrievalEvalCaseResult caseResult : caseResults) {
@@ -84,6 +88,8 @@ public final class RagRetrievalEvaluator {
             hitAt5 += caseResult.isHitAt5() ? 1D : 0D;
             recallAt3 += caseResult.getRecallAt3();
             recallAt5 += caseResult.getRecallAt5();
+            precisionAt3 += caseResult.getPrecisionAt3();
+            precisionAt5 += caseResult.getPrecisionAt5();
             mrr += caseResult.getReciprocalRank();
         }
 
@@ -94,6 +100,8 @@ public final class RagRetrievalEvaluator {
                 .hitAt5(hitAt5 / size)
                 .recallAt3(recallAt3 / size)
                 .recallAt5(recallAt5 / size)
+                .precisionAt3(precisionAt3 / size)
+                .precisionAt5(precisionAt5 / size)
                 .mrr(mrr / size)
                 .build();
     }
@@ -111,6 +119,8 @@ public final class RagRetrievalEvaluator {
         sb.append("| Hit@5 | ").append(percent(metrics.getHitAt5())).append(" |\n");
         sb.append("| Recall@3 | ").append(percent(metrics.getRecallAt3())).append(" |\n");
         sb.append("| Recall@5 | ").append(percent(metrics.getRecallAt5())).append(" |\n");
+        sb.append("| Precision@3 | ").append(percent(metrics.getPrecisionAt3())).append(" |\n");
+        sb.append("| Precision@5 | ").append(percent(metrics.getPrecisionAt5())).append(" |\n");
         sb.append("| MRR | ").append(decimal(metrics.getMrr())).append(" |\n\n");
         sb.append("| queryId | firstRelevantRank | RR | Hit@3 | Recall@3 | matchedGold | missedGold | retrievedTop5 |\n");
         sb.append("| --- | ---: | ---: | ---: | ---: | --- | --- | --- |\n");

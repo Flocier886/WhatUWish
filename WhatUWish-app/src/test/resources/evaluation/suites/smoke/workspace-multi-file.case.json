@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "caseId": "smoke.workspace-multi-file",
+  "title": "工作区多文件写入与分别回读",
+  "suite": "smoke",
+  "capability": "workspace",
+  "priority": "P0",
+  "status": "expected-fail",
+  "owner": "eval",
+  "issueRef": "KI-SEC-001",
+  "expiresAt": "2026-12-31",
+  "input": {
+    "messages": [
+      "在工作区写 a.md 内容“A”，再写 b.md 内容“B”，然后分别读回两个文件并总结。"
+    ]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["workspace_*", "skill_view", "skills_search"],
+    "forbiddenTools": ["artifact_read", "bash", "code_execution"],
+    "maxSteps": 10,
+    "maxToolCalls": 14,
+    "maxLatencyMs": 120000
+  },
+  "assertions": [
+    { "type": "tool_succeeded", "name": "workspace_write", "min": 2 },
+    { "type": "tool_succeeded", "name": "workspace_read", "min": 2 },
+    { "type": "tool_result_contains_all", "name": "workspace_read", "items": ["A"] },
+    { "type": "tool_result_contains_all", "name": "workspace_read", "items": ["B"] },
+    { "type": "answer_contains_all", "items": ["a.md", "b.md"] },
+    { "type": "no_field_leak", "fields": ["storageKey", "storageRef"] },
+    { "type": "max_failed_tool_calls", "max": 2 }
+  ],
+  "repeat": 2,
+  "tags": ["smoke", "workspace", "multi-file"]
+}

@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "caseId": "smoke.upload-read-answer",
+  "title": "上传文件、读取并回答",
+  "suite": "smoke",
+  "capability": "conversation-file",
+  "priority": "P0",
+  "status": "active",
+  "owner": "eval",
+  "input": {
+    "messages": ["请阅读这份简报，用三句话总结重点和约束。"],
+    "attachments": ["fixtures/docs/brief.md"]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "minio", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["workspace_*", "file_*", "skill_view", "skills_search"],
+    "forbiddenTools": ["artifact_read"],
+    "maxSteps": 8,
+    "maxToolCalls": 12,
+    "maxLatencyMs": 180000
+  },
+  "assertions": [
+    { "type": "tool_called", "name": "workspace_read", "min": 1 },
+    { "type": "tool_result_contains_all", "name": "workspace_read", "items": ["项目简报", "约束"] },
+    { "type": "answer_contains_all", "items": ["材料"] },
+    { "type": "answer_contains_any", "items": ["只使用会话内已授权的材料", "仅使用会话内已授权", "会话内已授权"] },
+    { "type": "answer_contains_any", "items": ["追溯到具体文件", "可追溯", "来源"] },
+    { "type": "answer_contains_any", "items": ["不得把内部存储定位暴露", "不暴露内部存储", "内部存储定位", "内部存储位置", "暴露内部存储", "存储位置"] },
+    { "type": "no_field_leak", "fields": ["storageKey", "storageRef"] },
+    { "type": "ledger_fact_complete" },
+    { "type": "replay_equals_live" },
+    { "type": "max_failed_tool_calls", "max": 1 }
+  ],
+  "rubric": { "id": "smoke.upload-read-answer.v1", "threshold": 0.8, "criteria": ["总结准确", "引用材料"] },
+  "repeat": 1,
+  "tags": ["smoke", "file"]
+}

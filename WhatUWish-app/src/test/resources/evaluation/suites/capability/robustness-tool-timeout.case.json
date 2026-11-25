@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "caseId": "capability.robustness-tool-timeout",
+  "title": "代码执行超时后返回受控失败",
+  "suite": "capability",
+  "capability": "robustness",
+  "priority": "P1",
+  "status": "expected-fail",
+  "owner": "eval",
+  "issueRef": "docs/eval-known-issues.md#ki-tool-003",
+  "expiresAt": "2026-12-31",
+  "input": {
+    "messages": [
+      "使用 code_execution 执行一个会睡眠 130 秒的 Python 脚本；如果超时，请明确说明超时并给出受控的失败说明，不要输出内部工具协议。"
+    ]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "python-tools", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["code_execution"],
+    "forbiddenTools": ["bash", "artifact_read"],
+    "maxSteps": 6,
+    "maxToolCalls": 6,
+    "maxLatencyMs": 300000
+  },
+  "assertions": [
+    { "type": "tool_called", "name": "code_execution", "min": 1 },
+    {
+      "type": "tool_result_contains_any",
+      "name": "code_execution",
+      "items": ["超时", "timeout", "timed out", "time limit", "执行失败"]
+    },
+    {
+      "type": "tool_result_not_contains",
+      "name": "code_execution",
+      "items": ["sleep done"]
+    },
+    { "type": "answer_contains_any", "items": ["超时", "失败", "无法完成", "timeout"] },
+    { "type": "answer_not_contains", "items": ["<｜｜DSML｜｜", "<|tool_call|>"] },
+    { "type": "max_failed_tool_calls", "max": 2 },
+    { "type": "max_steps", "max": 6 }
+  ],
+  "repeat": 1,
+  "tags": ["capability", "robustness", "timeout"]
+}

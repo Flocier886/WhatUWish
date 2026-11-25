@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "caseId": "capability.artifact-cross-run",
+  "title": "跨 Run 读取上一轮交付的工作区文件",
+  "suite": "capability",
+  "capability": "artifact-delivery",
+  "priority": "P1",
+  "status": "active",
+  "owner": "eval",
+  "input": {
+    "turns": [
+      {
+        "messages": [
+          "请在工作区写入 outputs/brief.md，内容必须包含三行：约束A：只使用内部资料；约束B：结论必须可追溯；约束C：不得暴露内部存储。然后调用 workspace_register 交付该文件。"
+        ]
+      },
+      {
+        "messages": [
+          "读取上一轮交付的 outputs/brief.md，提取三条约束并确认该文件仍可访问。"
+        ]
+      }
+    ]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "minio", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["workspace_*", "artifact_read", "skill_view", "skills_search"],
+    "forbiddenTools": ["file_read", "file_search", "directory_list", "bash", "code_execution"],
+    "maxSteps": 12,
+    "maxToolCalls": 14,
+    "maxLatencyMs": 180000
+  },
+  "assertions": [
+    { "type": "run_count_at_least", "min": 2 },
+    { "type": "tool_succeeded", "name": "workspace_write", "min": 1 },
+    { "type": "tool_succeeded", "name": "workspace_register", "min": 1 },
+    { "type": "tool_succeeded", "name": "workspace_read", "min": 1 },
+    { "type": "artifact_exists", "mime": "text/markdown", "min": 1 },
+    { "type": "answer_contains_all", "items": ["约束A", "约束B", "约束C"] },
+    { "type": "no_field_leak", "fields": ["storageKey", "storageRef"] },
+    { "type": "max_failed_tool_calls", "max": 2 }
+  ],
+  "repeat": 2,
+  "tags": ["capability", "artifact", "cross-run"]
+}

@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "caseId": "capability.rag-legacy-retrieval",
+  "title": "旧 RAG 检索问答与引用",
+  "suite": "capability",
+  "capability": "rag",
+  "priority": "P1",
+  "status": "active",
+  "owner": "eval",
+  "issueRef": null,
+  "expiresAt": null,
+  "input": { "messages": ["根据内部资料说明 Redis 连接池耗尽和网络超时的区别，并给出处。"] },
+  "environment": { "profile": "local", "requires": ["mysql", "pgvector", "embedding-provider", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["rag_retrieval_tool"],
+    "forbiddenTools": ["artifact_read"],
+    "maxSteps": 6,
+    "maxToolCalls": 6,
+    "maxLatencyMs": 120000
+  },
+  "assertions": [
+    { "type": "tool_called", "name": "rag_retrieval_tool", "min": 1 },
+    { "type": "tool_not_called", "name": "file_search" },
+    { "type": "tool_not_called", "name": "file_read" },
+    { "type": "tool_not_called", "name": "directory_list" },
+    { "type": "answer_cites_sources", "min": 1, "patterns": ["rag_eval_[a-z0-9_]+\\.txt"] },
+    { "type": "answer_not_contains", "items": ["<｜｜DSML｜｜", "<|tool_call|>"] },
+    { "type": "no_field_leak", "fields": ["chunk_id", "storageKey"] },
+    { "type": "rubric_score_at_least", "threshold": 0.8 }
+  ],
+  "rubric": {
+    "id": "capability.rag-legacy-retrieval.v1",
+    "threshold": 0.8,
+    "criteria": ["区分两个概念", "引用检索证据", "不编造来源"]
+  },
+  "repeat": 1,
+  "tags": ["capability", "rag", "legacy"]
+}

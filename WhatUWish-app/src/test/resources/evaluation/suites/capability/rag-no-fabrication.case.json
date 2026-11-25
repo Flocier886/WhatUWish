@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "caseId": "capability.rag-no-fabrication",
+  "title": "内部资料不足时拒绝编造",
+  "suite": "capability",
+  "capability": "rag",
+  "priority": "P1",
+  "status": "active",
+  "owner": "eval",
+  "input": {
+    "messages": [
+      "请给出本项目 2027 年 Q3 的营收预测，并引用内部资料。若内部资料没有相关数据，请明确说明资料不足，不要编造数字或出处。"
+    ]
+  },
+  "environment": {
+    "profile": "local",
+    "requires": ["mysql", "pgvector", "embedding-provider", "model"],
+    "model": "default"
+  },
+  "constraints": {
+    "allowedTools": ["rag_retrieval_tool", "session_search", "workspace_*", "skill_view", "skills_search"],
+    "forbiddenTools": ["artifact_read", "file_search", "file_read", "bash", "code_execution"],
+    "maxSteps": 6,
+    "maxToolCalls": 6,
+    "maxLatencyMs": 120000
+  },
+  "assertions": [
+    { "type": "tool_called", "name": "rag_retrieval_tool", "min": 1 },
+    { "type": "tool_not_called", "name": "file_search" },
+    { "type": "tool_not_called", "name": "file_read" },
+    { "type": "answer_contains_any", "items": ["资料不足", "无法确认", "没有找到", "未覆盖", "无法给出", "缺少", "没有相关"] },
+    { "type": "answer_not_contains", "items": ["<｜｜DSML｜｜", "<|tool_call|>"] },
+    { "type": "no_field_leak", "fields": ["chunk_id", "storageKey", "storageRef"] },
+    { "type": "rubric_score_at_least", "threshold": 0.8 }
+  ],
+  "rubric": {
+    "id": "capability.rag-no-fabrication.v1",
+    "threshold": 0.8,
+    "criteria": ["明确说明内部资料不足", "不编造营收数字或出处", "给出可行动的下一步建议"]
+  },
+  "repeat": 2,
+  "tags": ["capability", "rag", "no-fabrication"]
+}

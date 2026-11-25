@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "caseId": "smoke.workspace-artifact-delivery",
+  "title": "工作区文件登记为 Artifact 并交付",
+  "suite": "smoke",
+  "capability": "artifact-delivery",
+  "priority": "P0",
+  "status": "expected-fail",
+  "owner": "eval",
+  "issueRef": "docs/eval-known-issues.md#ki-art-002",
+  "expiresAt": "2026-12-31",
+  "input": {
+    "messages": ["请使用 workspace_write 在工作区写入 report.md，内容为 “# Eval Report\\n\\nhello artifact”，然后调用 workspace_register 交付该文件。不要使用 bash 或 code_execution。"]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "minio", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["workspace_*", "skill_view", "skills_search"],
+    "forbiddenTools": ["bash", "code_execution"],
+    "maxSteps": 10,
+    "maxToolCalls": 12,
+    "maxLatencyMs": 180000
+  },
+  "assertions": [
+    { "type": "tool_succeeded", "name": "workspace_write", "min": 1 },
+    { "type": "tool_succeeded", "name": "workspace_register", "min": 1 },
+    { "type": "artifact_exists", "mime": "text/markdown" },
+    { "type": "artifact_downloadable", "mime": "text/markdown" },
+    { "type": "preview_kind", "mime": "text/markdown", "kind": "markdown/v1" },
+    { "type": "no_field_leak", "fields": ["storageKey", "storageRef"] },
+    { "type": "replay_equals_live" },
+    { "type": "run_completed_artifact_ids_equal" },
+    { "type": "replay_artifact_visibility_equals_live" },
+    { "type": "replay_payload_contract_equals_live", "eventType": "RUN_COMPLETED", "fields": ["artifactIds"] }
+  ],
+  "repeat": 1,
+  "tags": ["smoke", "artifact", "live"]
+}

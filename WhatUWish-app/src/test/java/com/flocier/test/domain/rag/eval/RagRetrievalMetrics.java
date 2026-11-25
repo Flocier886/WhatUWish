@@ -23,5 +23,9 @@ public class RagRetrievalMetrics {
 
     private double recallAt5;
 
+    private double precisionAt3;
+
+    private double precisionAt5;
+
     private double mrr;
 }

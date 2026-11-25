@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "caseId": "smoke.workspace-overwrite-readback",
+  "title": "工作区文件覆盖后回读只有最新版本",
+  "suite": "smoke",
+  "capability": "workspace",
+  "priority": "P0",
+  "status": "active",
+  "owner": "eval",
+  "input": {
+    "messages": [
+      "在工作区写 notes.md，内容先写“版本一”；然后用同一路径覆盖为“版本二”；最后读回 notes.md，确认最终只有版本二。"
+    ]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["workspace_*", "bash", "skill_view", "skills_search"],
+    "forbiddenTools": ["artifact_read", "bash", "code_execution"],
+    "maxSteps": 10,
+    "maxToolCalls": 12,
+    "maxLatencyMs": 180000
+  },
+  "assertions": [
+    { "type": "tool_called", "name": "workspace_write", "min": 2 },
+    { "type": "tool_succeeded", "name": "workspace_write", "min": 2 },
+    { "type": "tool_succeeded", "name": "workspace_read", "min": 1 },
+    { "type": "tool_result_contains_all", "name": "workspace_read", "items": ["版本二"] },
+    { "type": "tool_result_not_contains", "name": "workspace_read", "items": ["版本一"] },
+    { "type": "answer_contains_all", "items": ["版本二"] },
+    { "type": "no_field_leak", "fields": ["storageKey", "storageRef"] },
+    { "type": "max_failed_tool_calls", "max": 1 }
+  ],
+  "repeat": 1,
+  "tags": ["smoke", "workspace", "overwrite"]
+}

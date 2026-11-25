@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "caseId": "smoke.workspace-write-read",
+  "title": "会话工作区写入与回读",
+  "suite": "smoke",
+  "capability": "workspace",
+  "priority": "P0",
+  "status": "active",
+  "owner": "eval",
+  "input": {
+    "messages": ["在工作区写一个 notes.md，写入三行摘要，然后读回来确认内容一致。"],
+    "attachments": ["fixtures/docs/brief.md"]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "minio", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["workspace_*", "bash", "skill_view", "skills_search"],
+    "forbiddenTools": ["artifact_read"],
+    "maxSteps": 8,
+    "maxToolCalls": 10,
+    "maxLatencyMs": 180000
+  },
+  "assertions": [
+    { "type": "tool_called", "name": "workspace_write", "min": 1 },
+    { "type": "tool_called", "name": "workspace_read", "min": 1 },
+    { "type": "answer_contains_all", "items": ["notes.md"] },
+    { "type": "no_field_leak", "fields": ["storageKey", "storageRef"] },
+    { "type": "max_redundant_calls", "max": 2 }
+  ],
+  "repeat": 1,
+  "tags": ["smoke", "workspace"]
+}

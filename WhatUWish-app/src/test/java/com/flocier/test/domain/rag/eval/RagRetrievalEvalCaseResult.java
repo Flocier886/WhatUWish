@@ -33,6 +33,10 @@ public class RagRetrievalEvalCaseResult {
 
     private double recallAt5;
 
+    private double precisionAt3;
+
+    private double precisionAt5;
+
     private boolean hitAt1;
 
     private boolean hitAt3;

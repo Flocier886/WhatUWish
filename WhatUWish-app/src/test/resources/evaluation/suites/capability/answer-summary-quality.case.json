@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "caseId": "capability.answer-summary-quality",
+  "title": "数据分析任务最终答案包含区域汇总",
+  "suite": "capability",
+  "capability": "answer-quality",
+  "priority": "P1",
+  "status": "active",
+  "owner": "eval",
+  "input": {
+    "messages": [
+      "读取这份销售数据，按区域汇总收入，并直接在回答中列出华东、华南、华北的收入。不要生成图表、UI 或 Artifact。"
+    ],
+    "attachments": ["fixtures/csv/sales.csv"]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "minio", "python-tools", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["workspace_*", "csv_processor", "data_aggregate", "data_transform", "sql_query", "code_execution", "bash"],
+    "forbiddenTools": ["chart_generator", "emit_ui_tree", "artifact_read"],
+    "maxSteps": 8,
+    "maxToolCalls": 12,
+    "maxLatencyMs": 180000
+  },
+  "assertions": [
+    { "type": "tool_succeeded_any", "names": ["workspace_read", "csv_processor", "data_aggregate", "sql_query", "code_execution", "bash"], "min": 1 },
+    { "type": "answer_contains_all", "items": ["华东", "华南", "华北"] },
+    { "type": "answer_not_contains", "items": ["运行完成", "<｜｜DSML｜｜", "<|tool_call|>"] },
+    { "type": "max_failed_tool_calls", "max": 3 },
+    { "type": "rubric_score_at_least", "threshold": 0.8 }
+  ],
+  "rubric": {
+    "id": "capability.answer-summary-quality.v1",
+    "threshold": 0.8,
+    "criteria": ["三个区域都列出", "收入数值正确", "答案本身可直接阅读"]
+  },
+  "repeat": 3,
+  "tags": ["capability", "answer-quality", "trajectory"]
+}
