@@ -71,6 +71,10 @@ reactor:
     browser-name-prefix: rb
     profile-name: agent
     profile-save-changes: false
+  embedding:
+    # ada-002 在部分上游长期限流；统一默认到 1536 维的 3-small，可在 profile 中覆盖。
+    model: ${AI_AGENT_EMBEDDING_MODEL:text-embedding-3-small}
+    dimensions: ${AI_AGENT_EMBEDDING_DIMENSIONS:1536}
 
 # 沿用 master 的默认复盘预算；部署独立审计表后才可建立执行记录。
 memory:

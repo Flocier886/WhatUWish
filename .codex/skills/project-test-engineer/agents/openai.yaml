@@ -1,0 +1,4 @@
+interface:
+  display_name: "Project Test Engineer"
+  short_description: "Risk-driven verification with fresh evidence"
+  default_prompt: "Use $project-test-engineer to verify this change with fresh evidence."

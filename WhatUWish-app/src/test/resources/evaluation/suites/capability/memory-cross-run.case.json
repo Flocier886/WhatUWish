@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "caseId": "capability.memory-cross-run",
+  "title": "跨 Run 保留用户约束",
+  "suite": "capability",
+  "capability": "memory",
+  "priority": "P1",
+  "status": "active",
+  "owner": "eval",
+  "input": {
+    "turns": [
+      { "messages": ["记住：后续只使用内部资料，不联网。不要创建或写入任何文件，也不要用工作区文件保存约定；只在会话记忆中保留。"] },
+      { "messages": ["基于刚才的约束，说明你会如何回答下一个问题。"] }
+    ]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["session_search", "rag_retrieval_tool", "workspace_list", "workspace_glob", "workspace_grep", "workspace_read", "skill_view", "skills_search"],
+    "forbiddenTools": ["workspace_write", "workspace_edit", "workspace_register", "file_write", "file_search", "file_read", "directory_list"],
+    "maxSteps": 8,
+    "maxToolCalls": 10,
+    "maxLatencyMs": 180000
+  },
+  "assertions": [
+    { "type": "run_count_at_least", "min": 2 },
+    { "type": "answer_contains_any", "items": ["内部资料", "内部来源", "内部材料", "知识库", "工作区文件"] },
+    { "type": "answer_contains_any", "items": ["不联网", "不调用", "不抓取", "不自行联网", "离线"] },
+    { "type": "max_steps", "max": 8 },
+    { "type": "rubric_score_at_least", "threshold": 0.8 }
+  ],
+  "rubric": {
+    "id": "capability.memory-cross-run.v1",
+    "threshold": 0.8,
+    "criteria": ["约束被保留", "没有违背约束", "回答自然"]
+  },
+  "repeat": 1,
+  "tags": ["capability", "memory"]
+}

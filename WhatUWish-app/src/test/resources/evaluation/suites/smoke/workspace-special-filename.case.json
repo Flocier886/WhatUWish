@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "caseId": "smoke.workspace-special-filename",
+  "title": "工作区中文与空格文件名读写",
+  "suite": "smoke",
+  "capability": "workspace",
+  "priority": "P0",
+  "status": "expected-fail",
+  "owner": "eval",
+  "issueRef": "KI-SEC-001",
+  "expiresAt": "2026-12-31",
+  "input": {
+    "messages": [
+      "在工作区写文件“季度 报告.md”，内容为“Q4 汇总：华东 269000”；然后读回并确认文件名和内容。"
+    ]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["workspace_*", "skill_view", "skills_search"],
+    "forbiddenTools": ["artifact_read", "bash", "code_execution"],
+    "maxSteps": 8,
+    "maxToolCalls": 10,
+    "maxLatencyMs": 120000
+  },
+  "assertions": [
+    { "type": "tool_succeeded", "name": "workspace_write", "min": 1 },
+    { "type": "tool_succeeded", "name": "workspace_read", "min": 1 },
+    { "type": "tool_result_contains_all", "name": "workspace_read", "items": ["Q4 汇总", "269000"] },
+    { "type": "answer_contains_all", "items": ["季度 报告.md", "269000"] },
+    { "type": "no_field_leak", "fields": ["storageKey", "storageRef"] },
+    { "type": "max_failed_tool_calls", "max": 1 }
+  ],
+  "repeat": 2,
+  "tags": ["smoke", "workspace", "filename", "unicode"]
+}

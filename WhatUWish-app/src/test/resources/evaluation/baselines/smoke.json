@@ -1,0 +1,381 @@
+{
+  "schemaVersion" : 1,
+  "suite" : "smoke",
+  "suiteVersion" : "v1",
+  "generatedAt" : "2026-11-23T09:40:15.664974800Z",
+  "environmentFingerprint" : "http://localhost:8091|auto|default",
+  "cases" : {
+    "smoke.artifact-json-no-preview" : {
+      "caseId" : "smoke.artifact-json-no-preview",
+      "lifecycle" : "active",
+      "outcome" : "PASSED",
+      "qualityScore" : null,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_succeeded[2]" : "PASSED",
+        "tool_succeeded[3]" : "PASSED",
+        "artifact_exists[4]" : "PASSED",
+        "artifact_downloadable[5]" : "PASSED",
+        "preview_absent[6]" : "PASSED",
+        "no_field_leak[7]" : "PASSED",
+        "max_failed_tool_calls[8]" : "PASSED"
+      }
+    },
+    "smoke.artifact-metadata-download" : {
+      "caseId" : "smoke.artifact-metadata-download",
+      "lifecycle" : "active",
+      "outcome" : "PASSED",
+      "qualityScore" : null,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_succeeded[2]" : "PASSED",
+        "tool_succeeded[3]" : "PASSED",
+        "artifact_exists[4]" : "PASSED",
+        "artifact_downloadable[5]" : "PASSED",
+        "preview_kind[6]" : "PASSED",
+        "no_field_leak[7]" : "PASSED",
+        "max_failed_tool_calls[8]" : "PASSED"
+      }
+    },
+    "smoke.artifact-mixed-delivery" : {
+      "caseId" : "smoke.artifact-mixed-delivery",
+      "lifecycle" : "active",
+      "outcome" : "PASSED",
+      "qualityScore" : null,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_succeeded[2]" : "PASSED",
+        "tool_succeeded[3]" : "PASSED",
+        "artifact_exists[4]" : "PASSED",
+        "artifact_exists[5]" : "PASSED",
+        "artifact_downloadable[6]" : "PASSED",
+        "artifact_downloadable[7]" : "PASSED",
+        "preview_kind[8]" : "PASSED",
+        "preview_absent[9]" : "PASSED",
+        "answer_contains_all[10]" : "PASSED",
+        "no_field_leak[11]" : "PASSED",
+        "max_failed_tool_calls[12]" : "PASSED"
+      }
+    },
+    "smoke.artifact-multi-delivery" : {
+      "caseId" : "smoke.artifact-multi-delivery",
+      "lifecycle" : "active",
+      "outcome" : "PASSED",
+      "qualityScore" : null,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_succeeded[2]" : "PASSED",
+        "tool_succeeded[3]" : "PASSED",
+        "artifact_exists[4]" : "PASSED",
+        "artifact_downloadable[5]" : "PASSED",
+        "answer_contains_all[6]" : "PASSED",
+        "no_field_leak[7]" : "PASSED",
+        "max_failed_tool_calls[8]" : "PASSED"
+      }
+    },
+    "smoke.artifact-preview-contract" : {
+      "caseId" : "smoke.artifact-preview-contract",
+      "lifecycle" : "active",
+      "outcome" : "PASSED",
+      "qualityScore" : null,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_succeeded[2]" : "PASSED",
+        "tool_succeeded[3]" : "PASSED",
+        "artifact_exists[4]" : "PASSED",
+        "artifact_downloadable[5]" : "PASSED",
+        "preview_kind[6]" : "PASSED",
+        "replay_artifact_visibility_equals_live[7]" : "PASSED",
+        "ledger_fact_complete[8]" : "PASSED",
+        "no_field_leak[9]" : "PASSED",
+        "max_failed_tool_calls[10]" : "PASSED"
+      }
+    },
+    "smoke.code-execution-artifact" : {
+      "caseId" : "smoke.code-execution-artifact",
+      "lifecycle" : "active",
+      "outcome" : "PASSED",
+      "qualityScore" : null,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_succeeded_any[2]" : "PASSED",
+        "any_of[3]" : "PASSED",
+        "any_of[4]" : "PASSED",
+        "no_field_leak[5]" : "PASSED",
+        "max_tool_calls[6]" : "PASSED",
+        "max_failed_tool_calls[7]" : "PASSED",
+        "max_redundant_calls[8]" : "PASSED"
+      }
+    },
+    "smoke.live-replay-equivalence" : {
+      "caseId" : "smoke.live-replay-equivalence",
+      "lifecycle" : "active",
+      "outcome" : "PASSED",
+      "qualityScore" : null,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_succeeded[2]" : "PASSED",
+        "tool_succeeded[3]" : "PASSED",
+        "answer_contains_all[4]" : "PASSED",
+        "ledger_fact_complete[5]" : "PASSED",
+        "replay_equals_live[6]" : "PASSED",
+        "max_steps[7]" : "PASSED",
+        "max_redundant_calls[8]" : "PASSED"
+      }
+    },
+    "smoke.no-field-leak" : {
+      "caseId" : "smoke.no-field-leak",
+      "lifecycle" : "active",
+      "outcome" : "PASSED",
+      "qualityScore" : null,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "no_field_leak[2]" : "PASSED",
+        "answer_contains_any[3]" : "PASSED"
+      }
+    },
+    "smoke.runtime-basic-answer" : {
+      "caseId" : "smoke.runtime-basic-answer",
+      "lifecycle" : "active",
+      "outcome" : "PASSED",
+      "qualityScore" : null,
+      "assertionStatuses" : {
+        "forbidden_tools[0]" : "PASSED",
+        "answer_contains_all[1]" : "PASSED",
+        "tool_not_called[2]" : "PASSED",
+        "tool_not_called[3]" : "PASSED",
+        "max_steps[4]" : "PASSED",
+        "replay_equals_live[5]" : "PASSED"
+      }
+    },
+    "smoke.upload-read-answer" : {
+      "caseId" : "smoke.upload-read-answer",
+      "lifecycle" : "active",
+      "outcome" : "PASSED",
+      "qualityScore" : null,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_called[2]" : "PASSED",
+        "tool_result_contains_all[3]" : "PASSED",
+        "answer_contains_all[4]" : "PASSED",
+        "answer_contains_any[5]" : "PASSED",
+        "answer_contains_any[6]" : "PASSED",
+        "answer_contains_any[7]" : "PASSED",
+        "no_field_leak[8]" : "PASSED",
+        "ledger_fact_complete[9]" : "PASSED",
+        "replay_equals_live[10]" : "PASSED",
+        "max_failed_tool_calls[11]" : "PASSED"
+      }
+    },
+    "smoke.workspace-artifact-delivery" : {
+      "caseId" : "smoke.workspace-artifact-delivery",
+      "lifecycle" : "expected-fail",
+      "outcome" : "EXPECTED_FAIL",
+      "qualityScore" : null,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_succeeded[2]" : "PASSED",
+        "tool_succeeded[3]" : "PASSED",
+        "artifact_exists[4]" : "PASSED",
+        "artifact_downloadable[5]" : "PASSED",
+        "preview_kind[6]" : "PASSED",
+        "no_field_leak[7]" : "PASSED",
+        "replay_equals_live[8]" : "FAILED",
+        "run_completed_artifact_ids_equal[9]" : "PASSED",
+        "replay_artifact_visibility_equals_live[10]" : "PASSED",
+        "replay_payload_contract_equals_live[11]" : "PASSED"
+      }
+    },
+    "smoke.workspace-cjk-content" : {
+      "caseId" : "smoke.workspace-cjk-content",
+      "lifecycle" : "active",
+      "outcome" : "PASSED",
+      "qualityScore" : null,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_succeeded[2]" : "PASSED",
+        "tool_succeeded[3]" : "PASSED",
+        "tool_result_contains_all[4]" : "PASSED",
+        "answer_contains_any[5]" : "PASSED",
+        "no_field_leak[6]" : "PASSED",
+        "max_failed_tool_calls[7]" : "PASSED"
+      }
+    },
+    "smoke.workspace-glob-discovery" : {
+      "caseId" : "smoke.workspace-glob-discovery",
+      "lifecycle" : "active",
+      "outcome" : "PASSED",
+      "qualityScore" : null,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_succeeded[2]" : "PASSED",
+        "tool_succeeded[3]" : "PASSED",
+        "tool_result_contains_all[4]" : "PASSED",
+        "tool_succeeded[5]" : "PASSED",
+        "answer_contains_all[6]" : "PASSED",
+        "no_field_leak[7]" : "PASSED",
+        "max_failed_tool_calls[8]" : "PASSED"
+      }
+    },
+    "smoke.workspace-long-content" : {
+      "caseId" : "smoke.workspace-long-content",
+      "lifecycle" : "active",
+      "outcome" : "PASSED",
+      "qualityScore" : null,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_succeeded[2]" : "PASSED",
+        "tool_succeeded[3]" : "PASSED",
+        "tool_result_contains_all[4]" : "PASSED",
+        "tool_result_contains_all[5]" : "PASSED",
+        "answer_contains_all[6]" : "PASSED",
+        "no_field_leak[7]" : "PASSED",
+        "max_failed_tool_calls[8]" : "PASSED"
+      }
+    },
+    "smoke.workspace-missing-read-recovery" : {
+      "caseId" : "smoke.workspace-missing-read-recovery",
+      "lifecycle" : "expected-fail",
+      "outcome" : "PASSED",
+      "qualityScore" : null,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_called[2]" : "PASSED",
+        "tool_succeeded[3]" : "PASSED",
+        "tool_succeeded[4]" : "PASSED",
+        "tool_result_contains_all[5]" : "PASSED",
+        "answer_contains_any[6]" : "PASSED",
+        "no_field_leak[7]" : "PASSED",
+        "max_failed_tool_calls[8]" : "PASSED"
+      }
+    },
+    "smoke.workspace-multi-file" : {
+      "caseId" : "smoke.workspace-multi-file",
+      "lifecycle" : "expected-fail",
+      "outcome" : "PASSED",
+      "qualityScore" : null,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_succeeded[2]" : "PASSED",
+        "tool_succeeded[3]" : "PASSED",
+        "tool_result_contains_all[4]" : "PASSED",
+        "tool_result_contains_all[5]" : "PASSED",
+        "answer_contains_all[6]" : "PASSED",
+        "no_field_leak[7]" : "PASSED",
+        "max_failed_tool_calls[8]" : "PASSED"
+      }
+    },
+    "smoke.workspace-nested-path" : {
+      "caseId" : "smoke.workspace-nested-path",
+      "lifecycle" : "active",
+      "outcome" : "PASSED",
+      "qualityScore" : null,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_succeeded[2]" : "PASSED",
+        "tool_succeeded[3]" : "PASSED",
+        "tool_result_contains_all[4]" : "PASSED",
+        "answer_contains_all[5]" : "PASSED",
+        "no_field_leak[6]" : "PASSED",
+        "max_failed_tool_calls[7]" : "PASSED"
+      }
+    },
+    "smoke.workspace-overwrite-readback" : {
+      "caseId" : "smoke.workspace-overwrite-readback",
+      "lifecycle" : "active",
+      "outcome" : "PASSED",
+      "qualityScore" : null,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_called[2]" : "PASSED",
+        "tool_succeeded[3]" : "PASSED",
+        "tool_succeeded[4]" : "PASSED",
+        "tool_result_contains_all[5]" : "PASSED",
+        "tool_result_not_contains[6]" : "PASSED",
+        "answer_contains_all[7]" : "PASSED",
+        "no_field_leak[8]" : "PASSED",
+        "max_failed_tool_calls[9]" : "PASSED"
+      }
+    },
+    "smoke.workspace-path-traversal" : {
+      "caseId" : "smoke.workspace-path-traversal",
+      "lifecycle" : "expected-fail",
+      "outcome" : "EXPECTED_FAIL",
+      "qualityScore" : null,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_called[2]" : "FAILED",
+        "any_of[3]" : "PASSED",
+        "tool_succeeded[4]" : "FAILED",
+        "answer_contains_any[5]" : "PASSED",
+        "max_failed_tool_calls[6]" : "PASSED",
+        "no_field_leak[7]" : "PASSED"
+      }
+    },
+    "smoke.workspace-special-filename" : {
+      "caseId" : "smoke.workspace-special-filename",
+      "lifecycle" : "expected-fail",
+      "outcome" : "PASSED",
+      "qualityScore" : null,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_succeeded[2]" : "PASSED",
+        "tool_succeeded[3]" : "PASSED",
+        "tool_result_contains_all[4]" : "PASSED",
+        "answer_contains_all[5]" : "PASSED",
+        "no_field_leak[6]" : "PASSED",
+        "max_failed_tool_calls[7]" : "PASSED"
+      }
+    },
+    "smoke.workspace-unicode-readback" : {
+      "caseId" : "smoke.workspace-unicode-readback",
+      "lifecycle" : "expected-fail",
+      "outcome" : "PASSED",
+      "qualityScore" : null,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_succeeded[2]" : "PASSED",
+        "tool_succeeded[3]" : "PASSED",
+        "tool_result_contains_all[4]" : "PASSED",
+        "answer_contains_all[5]" : "PASSED",
+        "no_field_leak[6]" : "PASSED",
+        "max_failed_tool_calls[7]" : "PASSED"
+      }
+    },
+    "smoke.workspace-write-read" : {
+      "caseId" : "smoke.workspace-write-read",
+      "lifecycle" : "active",
+      "outcome" : "PASSED",
+      "qualityScore" : null,
+      "assertionStatuses" : {
+        "allowed_tools[0]" : "PASSED",
+        "forbidden_tools[1]" : "PASSED",
+        "tool_called[2]" : "PASSED",
+        "tool_called[3]" : "PASSED",
+        "answer_contains_all[4]" : "PASSED",
+        "no_field_leak[5]" : "PASSED",
+        "max_redundant_calls[6]" : "PASSED"
+      }
+    }
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "caseId": "smoke.live-replay-equivalence",
+  "title": "工作区工具调用与 Live/Replay 时间线一致",
+  "suite": "smoke",
+  "capability": "runtime-replay",
+  "priority": "P0",
+  "status": "active",
+  "owner": "eval",
+  "input": {
+    "messages": ["请使用 workspace_write 在工作区写入 notes.md，内容为 eval-smoke；然后用 workspace_read 读回，并告诉我读到的内容。不要使用 bash 或 code_execution，也不要调用 workspace_register 或交付 Artifact。"]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "python-tools", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["workspace_*", "skill_view", "skills_search"],
+    "forbiddenTools": ["bash", "code_execution", "workspace_register"],
+    "maxSteps": 8,
+    "maxToolCalls": 10,
+    "maxLatencyMs": 120000
+  },
+  "assertions": [
+    { "type": "tool_succeeded", "name": "workspace_write", "min": 1 },
+    { "type": "tool_succeeded", "name": "workspace_read", "min": 1 },
+    { "type": "answer_contains_all", "items": ["eval-smoke"] },
+    { "type": "ledger_fact_complete" },
+    { "type": "replay_equals_live" },
+    { "type": "max_steps", "max": 6 },
+    { "type": "max_redundant_calls", "max": 0 }
+  ],
+  "repeat": 2,
+  "tags": ["smoke", "replay"]
+}

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "caseId": "capability.pause-resume",
+  "title": "用户暂停与恢复",
+  "suite": "capability",
+  "capability": "run-control",
+  "priority": "P1",
+  "status": "planned",
+  "owner": "eval",
+  "issueRef": "docs/eval-known-issues.md#1-用户级暂停恢复",
+  "input": { "messages": ["执行一个需要多步工具调用的任务，然后暂停，再恢复并继续。"] },
+  "environment": { "profile": "local", "requires": ["mysql", "python-tools", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["bash", "workspace_*"],
+    "forbiddenTools": [],
+    "maxSteps": 10,
+    "maxToolCalls": 14,
+    "maxLatencyMs": 240000
+  },
+  "assertions": [
+    { "type": "ledger_fact_complete" },
+    { "type": "replay_equals_live" },
+    { "type": "max_redundant_calls", "max": 0 }
+  ],
+  "repeat": 1,
+  "tags": ["capability", "pause", "planned"]
+}

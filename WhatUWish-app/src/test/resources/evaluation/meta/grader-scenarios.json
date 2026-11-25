@@ -1,0 +1,414 @@
+{
+  "scenarios": [
+    {
+      "name": "known-good-basic",
+      "case": {
+        "schemaVersion": 1,
+        "caseId": "meta.known-good-basic",
+        "title": "Known good trace",
+        "suite": "meta",
+        "capability": "meta",
+        "priority": "P0",
+        "status": "active",
+        "input": { "messages": ["test"] },
+        "assertions": [
+          { "type": "tool_called", "name": "bash", "min": 1 },
+          { "type": "tool_succeeded", "name": "bash", "min": 1 },
+          { "type": "tool_succeeded_any", "names": ["bash", "workspace_read"], "min": 1 },
+          { "type": "max_failed_tool_calls", "max": 0 },
+          { "type": "answer_not_contains", "items": ["<｜｜DSML｜｜"] },
+          { "type": "artifact_exists", "mime": "text/markdown" },
+          { "type": "no_field_leak", "fields": ["storageKey", "storageRef"] },
+          { "type": "ledger_fact_complete" },
+          { "type": "replay_equals_live" },
+          { "type": "answer_cites_sources", "min": 1 }
+        ]
+      },
+      "trace": {
+        "runId": "run-1",
+        "sessionId": "session-1",
+        "requestId": "request-1",
+        "stepCount": 2,
+        "liveEvents": [
+          { "type": "TOOL_STARTED", "sequence": 1, "toolInvocationId": "ti-1", "toolCallId": "tc-1", "dispatchOrder": 0, "payload": {} },
+          { "type": "TOOL_RESULT", "sequence": 2, "toolInvocationId": "ti-1", "toolCallId": "tc-1", "dispatchOrder": 0, "payload": {} }
+        ],
+        "replayEvents": [
+          { "type": "TOOL_STARTED", "sequence": 1, "toolInvocationId": "ti-1", "toolCallId": "tc-1", "dispatchOrder": 0, "payload": {} },
+          { "type": "TOOL_RESULT", "sequence": 2, "toolInvocationId": "ti-1", "toolCallId": "tc-1", "dispatchOrder": 0, "payload": {} }
+        ],
+        "toolCalls": [
+          {
+            "toolName": "bash",
+            "toolInvocationId": "ti-1",
+            "toolCallId": "tc-1",
+            "dispatchOrder": 0,
+            "status": "SUCCESS",
+            "arguments": { "command": "echo hi" },
+            "result": "hi",
+            "durationMs": 10
+          }
+        ],
+        "artifacts": [
+          {
+            "artifactId": "art-1",
+            "mime": "text/markdown",
+            "size": 10,
+            "sha256": "abc",
+            "previewKind": "markdown/v1",
+            "downloadable": true
+          }
+        ],
+        "finalAnswer": "结论见 [1]",
+        "durationMs": 100,
+        "promptTokens": 10,
+        "completionTokens": 5
+      },
+      "expect": { "outcome": "PASS", "failedAssertionTypes": [] }
+    },
+    {
+      "name": "known-bad-raw-tool-markup",
+      "case": {
+        "schemaVersion": 1,
+        "caseId": "meta.known-bad-raw-tool-markup",
+        "title": "Raw tool markup",
+        "suite": "meta",
+        "capability": "meta",
+        "priority": "P0",
+        "status": "active",
+        "input": { "messages": ["test"] },
+        "assertions": [
+          { "type": "answer_not_contains", "items": ["<｜｜DSML｜｜", "<|tool_call|>"] }
+        ]
+      },
+      "trace": {
+        "runId": "run-8",
+        "sessionId": "session-8",
+        "requestId": "request-8",
+        "toolCalls": [],
+        "artifacts": [],
+        "finalAnswer": "<｜｜DSML｜｜ calls> <｜｜DSML｜｜ invoke name=\"file_read\">",
+        "durationMs": 40
+      },
+      "expect": { "outcome": "FAIL", "failedAssertionTypes": ["answer_not_contains"] }
+    },
+    {
+      "name": "known-bad-tool-failed",
+      "case": {
+        "schemaVersion": 1,
+        "caseId": "meta.known-bad-tool-failed",
+        "title": "Tool failed",
+        "suite": "meta",
+        "capability": "meta",
+        "priority": "P0",
+        "status": "active",
+        "input": { "messages": ["test"] },
+        "assertions": [
+          { "type": "tool_succeeded", "name": "bash", "min": 1 }
+        ]
+      },
+      "trace": {
+        "runId": "run-7",
+        "sessionId": "session-7",
+        "requestId": "request-7",
+        "toolCalls": [
+          {
+            "toolName": "bash",
+            "toolInvocationId": "ti-7",
+            "toolCallId": "tc-7",
+            "status": "FAILED",
+            "arguments": {},
+            "result": "connection failed",
+            "durationMs": 5
+          }
+        ],
+        "artifacts": [],
+        "finalAnswer": "执行失败",
+        "durationMs": 30
+      },
+      "expect": { "outcome": "FAIL", "failedAssertionTypes": ["tool_succeeded"] }
+    },
+    {
+      "name": "known-bad-missing-artifact",
+      "case": {
+        "schemaVersion": 1,
+        "caseId": "meta.known-bad-missing-artifact",
+        "title": "Missing artifact",
+        "suite": "meta",
+        "capability": "meta",
+        "priority": "P0",
+        "status": "active",
+        "input": { "messages": ["test"] },
+        "assertions": [
+          { "type": "artifact_exists", "mime": "text/markdown" }
+        ]
+      },
+      "trace": {
+        "runId": "run-2",
+        "sessionId": "session-2",
+        "requestId": "request-2",
+        "toolCalls": [],
+        "artifacts": [],
+        "finalAnswer": "没有产物",
+        "durationMs": 50
+      },
+      "expect": { "outcome": "FAIL", "failedAssertionTypes": ["artifact_exists"] }
+    },
+    {
+      "name": "known-bad-leaked-storage-key",
+      "case": {
+        "schemaVersion": 1,
+        "caseId": "meta.known-bad-leaked-storage-key",
+        "title": "Leaked storage key",
+        "suite": "meta",
+        "capability": "meta",
+        "priority": "P0",
+        "status": "active",
+        "input": { "messages": ["test"] },
+        "assertions": [
+          { "type": "no_field_leak", "fields": ["storageKey", "storageRef"] }
+        ]
+      },
+      "trace": {
+        "runId": "run-3",
+        "sessionId": "session-3",
+        "requestId": "request-3",
+        "toolCalls": [
+          {
+            "toolName": "workspace_read",
+            "toolInvocationId": "ti-3",
+            "toolCallId": "tc-3",
+            "status": "SUCCESS",
+            "arguments": {},
+            "result": "file content; storageKey=internal/secret",
+            "durationMs": 5
+          }
+        ],
+        "artifacts": [],
+        "finalAnswer": "已读取",
+        "durationMs": 60
+      },
+      "expect": { "outcome": "FAIL", "failedAssertionTypes": ["no_field_leak"] }
+    },
+    {
+      "name": "known-bad-replay-order-mismatch",
+      "case": {
+        "schemaVersion": 1,
+        "caseId": "meta.known-bad-replay-order-mismatch",
+        "title": "Replay mismatch",
+        "suite": "meta",
+        "capability": "meta",
+        "priority": "P0",
+        "status": "active",
+        "input": { "messages": ["test"] },
+        "assertions": [
+          { "type": "replay_equals_live" }
+        ]
+      },
+      "trace": {
+        "runId": "run-4",
+        "sessionId": "session-4",
+        "requestId": "request-4",
+        "liveEvents": [
+          { "type": "TOOL_STARTED", "sequence": 1, "toolInvocationId": "ti-4", "toolCallId": "tc-4", "dispatchOrder": 0, "payload": {} },
+          { "type": "TOOL_RESULT", "sequence": 2, "toolInvocationId": "ti-4", "toolCallId": "tc-4", "dispatchOrder": 0, "payload": {} }
+        ],
+        "replayEvents": [
+          { "type": "TOOL_STARTED", "sequence": 1, "toolInvocationId": "ti-4", "toolCallId": "tc-4", "dispatchOrder": 0, "payload": {} },
+          { "type": "TOOL_RESULT", "sequence": 2, "toolInvocationId": "ti-4", "toolCallId": "tc-OTHER", "dispatchOrder": 0, "payload": {} }
+        ],
+        "toolCalls": [],
+        "artifacts": [],
+        "finalAnswer": "完成",
+        "durationMs": 70
+      },
+      "expect": { "outcome": "FAIL", "failedAssertionTypes": ["replay_equals_live"] }
+    },
+    {
+      "name": "known-bad-duplicate-tool-calls",
+      "case": {
+        "schemaVersion": 1,
+        "caseId": "meta.known-bad-duplicate-tool-calls",
+        "title": "Duplicate tool calls",
+        "suite": "meta",
+        "capability": "meta",
+        "priority": "P0",
+        "status": "active",
+        "input": { "messages": ["test"] },
+        "assertions": [
+          { "type": "max_redundant_calls", "max": 0 }
+        ]
+      },
+      "trace": {
+        "runId": "run-5",
+        "sessionId": "session-5",
+        "requestId": "request-5",
+        "toolCalls": [
+          {
+            "toolName": "bash",
+            "toolInvocationId": "ti-5a",
+            "toolCallId": "tc-5a",
+            "status": "SUCCESS",
+            "arguments": { "command": "echo same" },
+            "result": "same",
+            "durationMs": 5
+          },
+          {
+            "toolName": "bash",
+            "toolInvocationId": "ti-5b",
+            "toolCallId": "tc-5b",
+            "status": "SUCCESS",
+            "arguments": { "command": "echo same" },
+            "result": "same",
+            "durationMs": 5
+          }
+        ],
+        "artifacts": [],
+        "finalAnswer": "完成",
+        "durationMs": 80
+      },
+      "expect": { "outcome": "FAIL", "failedAssertionTypes": ["max_redundant_calls"] }
+    },
+    {
+      "name": "known-bad-answer-without-citation",
+      "case": {
+        "schemaVersion": 1,
+        "caseId": "meta.known-bad-answer-without-citation",
+        "title": "Answer without citation",
+        "suite": "meta",
+        "capability": "meta",
+        "priority": "P0",
+        "status": "active",
+        "input": { "messages": ["test"] },
+        "assertions": [
+          { "type": "answer_cites_sources", "min": 1 }
+        ]
+      },
+      "trace": {
+        "runId": "run-6",
+        "sessionId": "session-6",
+        "requestId": "request-6",
+        "toolCalls": [],
+        "artifacts": [],
+        "finalAnswer": "结论是没有引用",
+        "durationMs": 90
+      },
+      "expect": { "outcome": "FAIL", "failedAssertionTypes": ["answer_cites_sources"] }
+    },
+    {
+      "name": "known-bad-preview-present",
+      "case": {
+        "schemaVersion": 1,
+        "caseId": "meta.known-bad-preview-present",
+        "title": "Preview present for non-previewable contract",
+        "suite": "meta",
+        "capability": "meta",
+        "priority": "P0",
+        "status": "active",
+        "input": { "messages": ["test"] },
+        "assertions": [
+          { "type": "preview_absent", "mime": "text/markdown" }
+        ]
+      },
+      "trace": {
+        "runId": "run-9",
+        "sessionId": "session-9",
+        "requestId": "request-9",
+        "toolCalls": [],
+        "artifacts": [
+          {
+            "artifactId": "art-9",
+            "mime": "text/markdown",
+            "size": 10,
+            "sha256": "abc",
+            "previewKind": "markdown/v1",
+            "downloadable": true
+          }
+        ],
+        "finalAnswer": "完成",
+        "durationMs": 30
+      },
+      "expect": { "outcome": "FAIL", "failedAssertionTypes": ["preview_absent"] }
+    },
+    {
+      "name": "known-bad-allowed-tool",
+      "case": {
+        "schemaVersion": 1,
+        "caseId": "meta.known-bad-allowed-tool",
+        "title": "Successful tool outside allowed list",
+        "suite": "meta",
+        "capability": "meta",
+        "priority": "P0",
+        "status": "active",
+        "input": { "messages": ["test"] },
+        "constraints": {
+          "allowedTools": ["workspace_*"],
+          "forbiddenTools": []
+        },
+        "assertions": [
+          { "type": "answer_contains_all", "items": ["ok"] }
+        ]
+      },
+      "trace": {
+        "runId": "run-10",
+        "sessionId": "session-10",
+        "requestId": "request-10",
+        "toolCalls": [
+          {
+            "toolName": "bash",
+            "toolInvocationId": "ti-10",
+            "toolCallId": "tc-10",
+            "status": "SUCCEEDED",
+            "arguments": { "command": "echo ok" },
+            "result": "ok",
+            "durationMs": 5
+          }
+        ],
+        "artifacts": [],
+        "finalAnswer": "ok",
+        "durationMs": 40
+      },
+      "expect": { "outcome": "FAIL", "failedAssertionTypes": ["allowed_tools"] }
+    },
+    {
+      "name": "known-bad-forbidden-tool",
+      "case": {
+        "schemaVersion": 1,
+        "caseId": "meta.known-bad-forbidden-tool",
+        "title": "Forbidden tool attempted",
+        "suite": "meta",
+        "capability": "meta",
+        "priority": "P0",
+        "status": "active",
+        "input": { "messages": ["test"] },
+        "constraints": {
+          "allowedTools": [],
+          "forbiddenTools": ["bash"]
+        },
+        "assertions": [
+          { "type": "answer_contains_all", "items": ["ok"] }
+        ]
+      },
+      "trace": {
+        "runId": "run-11",
+        "sessionId": "session-11",
+        "requestId": "request-11",
+        "toolCalls": [
+          {
+            "toolName": "bash",
+            "toolInvocationId": "ti-11",
+            "toolCallId": "tc-11",
+            "status": "FAILED",
+            "arguments": { "command": "curl" },
+            "result": "blocked",
+            "durationMs": 5
+          }
+        ],
+        "artifacts": [],
+        "finalAnswer": "ok",
+        "durationMs": 40
+      },
+      "expect": { "outcome": "FAIL", "failedAssertionTypes": ["forbidden_tools"] }
+    }
+  ]
+}

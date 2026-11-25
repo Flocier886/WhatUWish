@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "caseId": "capability.artifact-message-ui",
+  "title": "产物消息卡片、预览与下载",
+  "suite": "capability",
+  "capability": "artifact-delivery",
+  "priority": "P1",
+  "status": "planned",
+  "owner": "eval",
+  "issueRef": "docs/eval-known-issues.md#3-产物消息前端展示设计错误",
+  "input": {
+    "messages": ["生成一份 Markdown 报告，并在消息里展示为可预览、可下载的产物卡片。"],
+    "attachments": ["fixtures/csv/sales.csv"]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "minio", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["workspace_*", "report_tool"],
+    "forbiddenTools": ["artifact_read"],
+    "maxSteps": 10,
+    "maxToolCalls": 14,
+    "maxLatencyMs": 240000
+  },
+  "assertions": [
+    { "type": "artifact_exists", "mime": "text/markdown" },
+    { "type": "preview_kind", "mime": "text/markdown", "kind": "markdown/v1" },
+    { "type": "artifact_downloadable", "mime": "text/markdown" },
+    { "type": "no_field_leak", "fields": ["storageKey", "storageRef"] },
+    { "type": "rubric_score_at_least", "threshold": 0.8 }
+  ],
+  "rubric": {
+    "id": "capability.artifact-message-ui.v1",
+    "threshold": 0.8,
+    "criteria": ["卡片类型正确", "预览可加载", "下载可用", "失败时有降级"]
+  },
+  "repeat": 1,
+  "tags": ["capability", "artifact", "ui", "planned"]
+}

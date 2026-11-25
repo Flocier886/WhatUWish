@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "caseId": "capability.robustness-invalid-code-recovery",
+  "title": "错误代码观察后修正并完成计算",
+  "suite": "capability",
+  "capability": "robustness",
+  "priority": "P1",
+  "status": "active",
+  "owner": "eval",
+  "input": {
+    "messages": [
+      "先用 code_execution 执行一个故意包含语法错误的 Python 片段 `print(`，观察错误后修正为计算 17*23，并给出结果。不要使用 bash。"
+    ]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "python-tools", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["code_execution"],
+    "forbiddenTools": ["bash", "artifact_read"],
+    "maxSteps": 6,
+    "maxToolCalls": 6,
+    "maxLatencyMs": 180000
+  },
+  "assertions": [
+    { "type": "tool_called", "name": "code_execution", "min": 2 },
+    {
+      "type": "tool_result_contains_any",
+      "name": "code_execution",
+      "items": ["SyntaxError", "Traceback", "error", "失败", "invalid"]
+    },
+    { "type": "answer_contains_all", "items": ["391"] },
+    { "type": "answer_not_contains", "items": ["<｜｜DSML｜｜", "<|tool_call|>"] },
+    { "type": "max_failed_tool_calls", "max": 1 },
+    { "type": "max_steps", "max": 6 }
+  ],
+  "repeat": 1,
+  "tags": ["capability", "robustness", "code-execution", "recovery"]
+}

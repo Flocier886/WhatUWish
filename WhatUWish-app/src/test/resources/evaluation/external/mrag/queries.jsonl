@@ -1,0 +1,14 @@
+{"query_id":"q_001","question":"CPU 高但还不确定是锁竞争、自旋还是线程池排队时，先从热线程、blocked 线程和哪些调度信号入手？","requires_retrieval":true}
+{"query_id":"q_002","question":"只看到 GC 很频繁时，怎么区分是 Young GC 抖动、Full GC 风险、metaspace 压力，还是 promotion failure 这类更接近老年代问题？","requires_retrieval":true}
+{"query_id":"q_003","question":"内存上涨异常时，什么时候该去看 heap dump，什么时候更像 metaspace 或 G1 humongous objects，不该只看 JVM 参数？","requires_retrieval":true}
+{"query_id":"q_004","question":"Redis 请求慢时，怎么区分是连接池、网络超时、hotkey、bigkey，还是 commandTimeout 配置过紧或命中了只读副本？","requires_retrieval":true}
+{"query_id":"q_005","question":"数据库请求慢，像是 explain、锁等待、连接池打满混在一起时，先怎么拆？如果日志出现 Hikari timeout 或 Too many connections 又该怎么判断？","requires_retrieval":true}
+{"query_id":"q_006","question":"如果 SQL 已经走索引还慢，什么时候要考虑覆盖索引、回表成本、index merge，什么时候又该回到锁或事务隔离级别去看？","requires_retrieval":true}
+{"query_id":"q_007","question":"Pod 总是重启，但还没确定是镜像拉取、应用崩溃、探针失败、OOM、节点驱逐，还是 ErrImagePull / ImagePullBackOff 这种镜像侧问题时，优先怎么看？","requires_retrieval":true}
+{"query_id":"q_008","question":"启动慢到底是 Spring 自己慢、循环依赖、配置绑定失败，还是外部依赖第一次连太久、lazy-init 和 warmup 把成本延后了？","requires_retrieval":true}
+{"query_id":"q_009","question":"RabbitMQ 堆积时，ready、unacked、重试风暴、prefetch 过大、死信重投和 consumer cancelled 分别更像什么根因？","requires_retrieval":true}
+{"query_id":"q_010","question":"load 很高但 CPU 使用率不一定高，还可能和磁盘、inode、刷盘、iowait、run queue、No space left on device 或 fs freeze 有关时，该怎么判断？","requires_retrieval":true}
+{"query_id":"q_011","question":"MCP 里如果要选 Stdio、SSE、Streamable HTTP，还要考虑 499、SSE 重连、工具超时和执行重试的边界时，怎么选型？","requires_retrieval":true}
+{"query_id":"q_012","question":"为什么错误码、命令名、配置键这类 query 不能只靠语义召回，还要考虑 BM25、keyword 字段、term query 与 match query？","requires_retrieval":true}
+{"query_id":"q_013","question":"thread dump 里很多线程 blocked，就一定是死锁吗？如果不是，还可能是线程池排队、自旋竞争或锁等待边界问题吗？","requires_retrieval":true}
+{"query_id":"q_014","question":"告警很多时，阈值、for 持续时间、抑制窗口、去重键、group labels 和路由分别是在解决什么问题？","requires_retrieval":true}

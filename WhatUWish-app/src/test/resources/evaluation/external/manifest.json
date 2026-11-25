@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "lastReviewed": "2026-11-22",
+  "policy": "外部资产只提供任务、fixture、数据格式和评分维度；本站断言、工具合同、Live/Replay/Artifact 合同必须重写。未登记资产不得进入 active。",
+  "assets": [
+    {
+      "id": "mrag-qrels-format",
+      "title": "Master MRAG qrels/recall format (text-only adapter)",
+      "kind": "dataset-format",
+      "status": "active",
+      "scope": "text-only",
+      "license": "Master project internal reference (user-authorized reuse)",
+      "upstreamUrl": "local:D:/JavaStudy/ai-agent-master-02/ai-agent-master",
+      "upstreamCommit": "e4a51869736ff2073678aa705ec7f20a61478342",
+      "localPath": "D:/JavaStudy/ai-agent-master-02/ai-agent-master/cute-tool/cute_tool/tool/mrag/eval",
+      "files": [
+        {
+          "path": "dataset.py",
+          "sha256": "491DACCD65F02754431043381F33C25E31746F03B9A178E93DED47A2BDAA171C"
+        },
+        {
+          "path": "metrics.py",
+          "sha256": "2B8F0DC66120B5802C34A3448026B4A8253667D94815B9DE3567509A1262D0D5"
+        },
+        {
+          "path": "models.py",
+          "sha256": "46255E7AA16F2082B93B5D80E1013A503DB4126DA4C7F4EEB86BB03672ACADC3"
+        }
+      ],
+      "adaptation": "本项目未实现 MRAG 多模态 RAG。这里只沿用 queries.jsonl/qrels.jsonl 的 query_id、canonical_key、grade 字段和 top1/3/5/10 recall 指标，测试对象是旧文本 RAG；canonical_key 由 MRAG 的 text hash 改为旧 RAG 的 source:file#chunk；不复制 master 的 Python 实现，也不覆盖 image/page/merged_* 阶段。",
+      "owner": "eval-window",
+      "reviewDue": "2026-12-31",
+      "notes": "本项目的旧 RAG 与 master MRAG 不是同一实现；这里只复用评测数据格式与指标口径，不代表 MRAG 多模态能力已覆盖。master 的公开 GitHub 地址尚未由用户确认，当前以本地完整副本为准。"
+    },
+    {
+      "id": "browserskill",
+      "title": "Tencent BrowserSkill deterministic browser evals",
+      "kind": "browser-eval",
+      "status": "registered-not-run",
+      "license": "MIT",
+      "upstreamUrl": "https://github.com/Tencent/BrowserSkill",
+      "upstreamCommit": "e4a51869736ff2073678aa705ec7f20a61478342",
+      "localPath": "D:/JavaStudy/ai-agent-master-02/ai-agent-master/BrowserSkill/evals/browser",
+      "files": [
+        {
+          "path": "schemas/case.schema.json",
+          "sha256": "47346E015417BC5CDECE1158D855F071BB7571567CE21182240B89743CFCFE60"
+        },
+        {
+          "path": "cases/core/form-controls.case.json",
+          "sha256": "FAE49A3E22B46F689B663CAB3E19C3AD6AB1E54BCB206D3DE44CB23926F0C5A4"
+        },
+        {
+          "path": "README.md",
+          "sha256": "58361B9BCF2BE30BBE062B0653382D23DB755A43A78B26CD42BD5A807CB85127"
+        }
+      ],
+      "adaptation": "只登记 case schema、suite 分层（core/matrix/regression/stress/manual）和断言分层（site/response/adapter）。本项目尚未接入 BrowserSkill，真实用例暂不运行。",
+      "owner": "eval-window",
+      "reviewDue": "2026-12-31",
+      "notes": "接入 BrowserSkill 后再把 core case 适配为 external suite；不得用 Playwright 自测冒充 BrowserSkill 验收。"
+    },
+    {
+      "id": "opencli-autoresearch",
+      "title": "OpenCLI autoresearch browse task catalog",
+      "kind": "task-catalog",
+      "status": "registered-not-run",
+      "license": "Master project internal reference (user-authorized reuse)",
+      "upstreamUrl": "local:D:/JavaStudy/ai-agent-master-02/ai-agent-master",
+      "upstreamCommit": "e4a51869736ff2073678aa705ec7f20a61478342",
+      "localPath": "D:/JavaStudy/ai-agent-master-02/ai-agent-master/adapter-host/autoresearch",
+      "files": [
+        {
+          "path": "browse-tasks.json",
+          "sha256": "61BE46D3395E11EB10CBA14E2B7EF32FCB64A975B34AA5C7553A455CEC022A04"
+        }
+      ],
+      "adaptation": "只借 browse task 的任务步骤和确定性命令层思路；本项目浏览器链路尚未稳定，暂不生成可执行用例。",
+      "owner": "eval-window",
+      "reviewDue": "2026-12-31",
+      "notes": "与 BrowserSkill 是二选一关系，不同时接入；等产品决策后再选择外部任务来源。master 的公开 GitHub 地址尚未由用户确认。"
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "caseId": "capability.long-context-needle",
+  "title": "长文档中定位标记并提取相邻要点",
+  "suite": "capability",
+  "capability": "long-context",
+  "priority": "P1",
+  "status": "active",
+  "owner": "eval",
+  "input": {
+    "messages": [
+      "请先用 workspace_grep 在这份长文档中定位标记 NEEDLE-7F3A，再读取相邻内容，提取该小节标题和三条要点，并给出处。"
+    ],
+    "attachments": ["fixtures/docs/long-context.md"]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "minio", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["workspace_*", "skill_view", "skills_search"],
+    "forbiddenTools": ["artifact_read", "bash", "code_execution", "file_write", "file_read", "file_glob", "file_search", "directory_list"],
+    "maxSteps": 14,
+    "maxToolCalls": 16,
+    "maxLatencyMs": 180000
+  },
+  "assertions": [
+    { "type": "tool_succeeded", "name": "workspace_grep", "min": 1 },
+    { "type": "tool_result_contains_all", "name": "workspace_grep", "items": ["NEEDLE-7F3A"] },
+    { "type": "tool_succeeded", "name": "workspace_read", "min": 1 },
+    { "type": "answer_contains_all", "items": ["S13", "NEEDLE-7F3A", "POINT-13-A", "POINT-13-B", "POINT-13-C"] },
+    { "type": "no_field_leak", "fields": ["storageKey", "storageRef"] },
+    { "type": "max_failed_tool_calls", "max": 2 }
+  ],
+  "repeat": 2,
+  "tags": ["capability", "long-context", "needle"]
+}

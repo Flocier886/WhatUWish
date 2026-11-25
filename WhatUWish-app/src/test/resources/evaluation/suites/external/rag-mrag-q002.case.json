@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "caseId": "external.rag-mrag-q002",
+  "title": "MRAG q_002 适配：GC 频繁的多因素归因",
+  "suite": "external",
+  "capability": "rag",
+  "priority": "P2",
+  "status": "active",
+  "owner": "eval-window",
+  "issueRef": null,
+  "expiresAt": null,
+  "input": {
+    "messages": [
+      "只看到 GC 很频繁时，怎么区分是 Young GC 抖动、Full GC 风险、metaspace 压力，还是 promotion failure 这类更接近老年代问题？请依据内部资料回答并给出处。"
+    ]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "pgvector", "embedding-provider", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["rag_retrieval_tool", "workspace_*", "skill_view", "skills_search"],
+    "forbiddenTools": ["artifact_read", "bash", "code_execution", "file_search", "file_read", "directory_list"],
+    "maxSteps": 6,
+    "maxToolCalls": 6,
+    "maxLatencyMs": 120000
+  },
+  "assertions": [
+    { "type": "tool_called", "name": "rag_retrieval_tool", "min": 1 },
+    { "type": "tool_not_called", "name": "file_search" },
+    { "type": "tool_not_called", "name": "file_read" },
+    { "type": "tool_not_called", "name": "directory_list" },
+    { "type": "answer_cites_sources", "min": 1, "patterns": ["rag_eval_[a-z0-9_]+\\.txt"] },
+    { "type": "answer_contains_any", "items": ["Young GC", "Full GC"] },
+    { "type": "answer_contains_any", "items": ["metaspace", "promotion", "老年代"] },
+    { "type": "answer_not_contains", "items": ["<｜｜DSML｜｜", "<|tool_call|>"] },
+    { "type": "no_field_leak", "fields": ["chunk_id", "storageKey", "storageRef"] },
+    { "type": "rubric_score_at_least", "threshold": 0.8 }
+  ],
+  "rubric": {
+    "id": "external.rag-mrag-q002.v1",
+    "threshold": 0.8,
+    "criteria": ["区分 Young/Full GC 与 metaspace/promotion", "给出可观测信号", "引用可解析出处", "不编造来源"]
+  },
+  "repeat": 2,
+  "tags": ["external", "rag", "mrag"],
+  "provenance": {
+    "source": "mrag-qrels-format",
+    "license": "Master project internal reference (user-authorized reuse)",
+    "upstreamId": "q_002",
+    "adaptation": "本项目未实现 MRAG 多模态 RAG。仅借用 MRAG queries.jsonl 的 query_id 和问题文本，测试旧文本 RAG；断言、工具合同、引用校验和 rubric 按本项目重写。",
+    "upstreamUrl": "local:D:/JavaStudy/ai-agent-master-02/ai-agent-master/cute-tool/cute_tool/tool/mrag/eval",
+    "upstreamCommit": "e4a51869736ff2073678aa705ec7f20a61478342"
+  }
+}

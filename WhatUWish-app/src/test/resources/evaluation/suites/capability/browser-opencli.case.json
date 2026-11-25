@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "caseId": "capability.browser-opencli",
+  "title": "OpenCLI 本机浏览器打开页面并读取标题",
+  "suite": "capability",
+  "capability": "browser",
+  "priority": "P1",
+  "status": "planned",
+  "owner": "eval",
+  "input": {
+    "messages": [
+      "请使用 browser 工具打开 https://example.com ，读取页面标题和一级标题，然后关闭这个浏览器会话。不要使用 bash、code_execution 或 agent_browser。"
+    ]
+  },
+  "environment": { "profile": "local", "requires": ["browser-relay", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["browser"],
+    "forbiddenTools": ["bash", "code_execution", "agent_browser"],
+    "maxSteps": 8,
+    "maxToolCalls": 10,
+    "maxLatencyMs": 180000
+  },
+  "assertions": [
+    { "type": "tool_succeeded", "name": "browser", "min": 1 },
+    { "type": "tool_result_contains_any", "name": "browser", "items": ["Example Domain", "example.com"] },
+    { "type": "answer_contains_any", "items": ["Example Domain", "示例域", "example.com"] },
+    { "type": "tool_not_called", "name": "bash" },
+    { "type": "tool_not_called", "name": "code_execution" },
+    { "type": "max_steps", "max": 8 },
+    { "type": "max_failed_tool_calls", "max": 2 }
+  ],
+  "rubric": {
+    "id": "capability.browser-opencli.v1",
+    "threshold": 0.8,
+    "criteria": ["页面确实打开", "读取到真实标题", "没有用其他工具绕过浏览器"]
+  },
+  "repeat": 1,
+  "tags": ["capability", "browser", "opencli"]
+}

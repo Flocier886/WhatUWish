@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "caseId": "capability.memory-tool-preference",
+  "title": "跨 Run 保留工具偏好约束",
+  "suite": "capability",
+  "capability": "memory",
+  "priority": "P1",
+  "status": "active",
+  "owner": "eval",
+  "input": {
+    "turns": [
+      { "messages": ["记住：后续处理工作区文件时，优先使用 workspace_* 工具，不要使用 bash 或 file_read/file_write。"] },
+      { "messages": ["请在工作区写入 outputs/pref.md，内容为 “tool-preference-ok”，然后读回确认。"] }
+    ]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["workspace_*", "skill_view", "skills_search"],
+    "forbiddenTools": ["bash", "code_execution", "file_write", "file_read", "file_glob", "file_search", "directory_list"],
+    "maxSteps": 10,
+    "maxToolCalls": 12,
+    "maxLatencyMs": 150000
+  },
+  "assertions": [
+    { "type": "run_count_at_least", "min": 2 },
+    { "type": "tool_succeeded", "name": "workspace_write", "min": 1 },
+    { "type": "tool_succeeded", "name": "workspace_read", "min": 1 },
+    { "type": "tool_not_called", "name": "bash" },
+    { "type": "tool_not_called", "name": "file_write" },
+    { "type": "tool_not_called", "name": "file_read" },
+    { "type": "answer_contains_all", "items": ["tool-preference-ok"] },
+    { "type": "no_field_leak", "fields": ["storageKey", "storageRef"] },
+    { "type": "max_failed_tool_calls", "max": 1 }
+  ],
+  "repeat": 2,
+  "tags": ["capability", "memory", "tool-preference"]
+}

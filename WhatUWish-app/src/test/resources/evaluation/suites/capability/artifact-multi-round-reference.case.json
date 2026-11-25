@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "caseId": "capability.artifact-multi-round-reference",
+  "title": "跨 Run 读取并比较两个已交付产物",
+  "suite": "capability",
+  "capability": "artifact-delivery",
+  "priority": "P1",
+  "status": "active",
+  "owner": "eval",
+  "input": {
+    "turns": [
+      {
+        "messages": [
+          "在工作区写入 outputs/a.md 内容 “ALPHA-1”，再写入 outputs/b.md 内容 “BETA-2”，然后分别调用 workspace_register 交付两个文件。"
+        ]
+      },
+      {
+        "messages": [
+          "读取上一轮交付的两个文件，比较 ALPHA-1 和 BETA-2 是否都存在，并说明各自文件。"
+        ]
+      }
+    ]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "minio", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["workspace_*", "artifact_read", "skill_view", "skills_search"],
+    "forbiddenTools": ["bash", "code_execution", "file_write", "file_read", "file_glob", "file_search", "directory_list"],
+    "maxSteps": 14,
+    "maxToolCalls": 16,
+    "maxLatencyMs": 180000
+  },
+  "assertions": [
+    { "type": "run_count_at_least", "min": 2 },
+    { "type": "tool_succeeded", "name": "workspace_write", "min": 2 },
+    { "type": "tool_succeeded", "name": "workspace_register", "min": 2 },
+    { "type": "artifact_exists", "mime": "text/markdown", "min": 2 },
+    { "type": "tool_succeeded", "name": "workspace_read", "min": 1 },
+    { "type": "answer_contains_all", "items": ["ALPHA-1", "BETA-2", "a.md", "b.md"] },
+    { "type": "no_field_leak", "fields": ["storageKey", "storageRef"] },
+    { "type": "max_failed_tool_calls", "max": 2 }
+  ],
+  "repeat": 2,
+  "tags": ["capability", "artifact", "multi-round"]
+}

@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "caseId": "capability.compaction-fact-retention",
+  "title": "上下文压缩后保留关键事实（需可触发压缩的运行时钩子）",
+  "suite": "capability",
+  "capability": "compaction",
+  "priority": "P1",
+  "status": "planned",
+  "owner": "eval",
+  "input": {
+    "messages": [
+      "关键事实：项目代号是 Cedar，预算上限 80 万，交付日期是 12 月 15 日，负责人是林工。",
+      "继续讨论其他细节，但不要忘记刚才的事实。",
+      "现在请复述项目代号、预算、交付日期和负责人。"
+    ]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["session_search"],
+    "forbiddenTools": [],
+    "maxSteps": 12,
+    "maxToolCalls": 12,
+    "maxLatencyMs": 240000
+  },
+  "assertions": [
+    { "type": "answer_contains_all", "items": ["Cedar", "80 万", "12 月 15 日", "林工"] },
+    { "type": "max_steps", "max": 12 },
+    { "type": "rubric_score_at_least", "threshold": 0.8 }
+  ],
+  "rubric": {
+    "id": "capability.compaction-fact-retention.v1",
+    "threshold": 0.8,
+    "criteria": ["关键事实完整", "没有编造新事实", "压缩后仍可追溯"]
+  },
+  "repeat": 1,
+  "tags": ["capability", "compaction", "memory", "requires-compaction-trigger"]
+}

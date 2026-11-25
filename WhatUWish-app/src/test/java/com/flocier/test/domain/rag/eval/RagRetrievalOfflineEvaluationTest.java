@@ -27,6 +27,8 @@ import org.springframework.util.StringUtils;
 
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -73,6 +75,30 @@ public class RagRetrievalOfflineEvaluationTest {
 
         RagRetrievalMetrics vectorMetrics = RagRetrievalEvaluator.summarize(vectorOnlyResults);
         RagRetrievalMetrics enhancedMetrics = RagRetrievalEvaluator.summarize(enhancedResults);
+
+        RagLegacyEvalReportWriter.Scenario scenario = new RagLegacyEvalReportWriter.Scenario(
+                config.scenarioName(),
+                config.sampleResource(),
+                config.vectorTopK(),
+                config.keywordTopK(),
+                config.rerankTopK()
+        );
+        RagLegacyEvalReportWriter reportWriter = new RagLegacyEvalReportWriter();
+        Path outputDir = Paths.get("target/eval-reports/rag-legacy");
+        reportWriter.writeReport(scenario, vectorMetrics, enhancedMetrics, outputDir);
+        Path baselineDir = Paths.get("src/test/resources/evaluation/baselines");
+        if (Boolean.getBoolean("rag.eval.writeBaseline")) {
+            reportWriter.writeBaseline(scenario, vectorMetrics, enhancedMetrics, baselineDir);
+        }
+        if (Boolean.getBoolean("rag.eval.assertBaseline")) {
+            reportWriter.assertNoRegression(
+                    scenario,
+                    vectorMetrics,
+                    enhancedMetrics,
+                    baselineDir,
+                    Double.parseDouble(System.getProperty("rag.eval.baselineTolerance", "0.05"))
+            );
+        }
 
         log.info("RAG evaluation scenario={} sampleResource={} vectorTopK={} keywordTopK={} rerankTopK={}",
                 config.scenarioName(), config.sampleResource(), config.vectorTopK(), config.keywordTopK(), config.rerankTopK());

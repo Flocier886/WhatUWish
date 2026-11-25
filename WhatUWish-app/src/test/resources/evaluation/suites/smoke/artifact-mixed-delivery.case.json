@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "caseId": "smoke.artifact-mixed-delivery",
+  "title": "同一次运行交付 Markdown 与 JSON 产物",
+  "suite": "smoke",
+  "capability": "artifact-delivery",
+  "priority": "P1",
+  "status": "active",
+  "owner": "eval",
+  "input": {
+    "messages": [
+      "请在工作区写入 report.md 内容 “# 报告\\n\\n混合产物测试”，再写入 data.json 内容 {\"status\":\"ok\"}，然后分别调用 workspace_register 交付两个文件。不要使用 bash、code_execution、file_write 或 file_read。"
+    ]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "minio", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["workspace_*", "skill_view", "skills_search"],
+    "forbiddenTools": ["artifact_read", "bash", "code_execution", "file_write", "file_read", "file_glob", "file_search", "directory_list"],
+    "maxSteps": 14,
+    "maxToolCalls": 16,
+    "maxLatencyMs": 180000
+  },
+  "assertions": [
+    { "type": "tool_succeeded", "name": "workspace_write", "min": 2 },
+    { "type": "tool_succeeded", "name": "workspace_register", "min": 2 },
+    { "type": "artifact_exists", "mime": "text/markdown", "min": 1 },
+    { "type": "artifact_exists", "mime": "application/json", "min": 1 },
+    { "type": "artifact_downloadable", "mime": "text/markdown", "min": 1 },
+    { "type": "artifact_downloadable", "mime": "application/json", "min": 1 },
+    { "type": "preview_kind", "mime": "text/markdown", "kind": "markdown/v1" },
+    { "type": "preview_absent", "mime": "application/json" },
+    { "type": "answer_contains_all", "items": ["report.md", "data.json"] },
+    { "type": "no_field_leak", "fields": ["storageKey", "storageRef"] },
+    { "type": "max_failed_tool_calls", "max": 2 }
+  ],
+  "repeat": 1,
+  "tags": ["smoke", "artifact", "mixed-mime"]
+}

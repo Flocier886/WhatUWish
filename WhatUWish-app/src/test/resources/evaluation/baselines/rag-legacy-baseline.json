@@ -1,0 +1,29 @@
+{
+  "schemaVersion" : 1,
+  "generatedAt" : "2026-11-22T06:09:31.872392300Z",
+  "scenario" : "baseline",
+  "sampleResource" : "evaluation/rag-retrieval-samples.json",
+  "parameters" : {
+    "vectorTopK" : 12,
+    "keywordTopK" : 12,
+    "rerankTopK" : 8
+  },
+  "vectorOnly" : {
+    "sampleCount" : 14,
+    "hitAt1" : 1.0,
+    "hitAt3" : 1.0,
+    "hitAt5" : 1.0,
+    "recallAt3" : 0.5707482993197279,
+    "recallAt5" : 0.8394557823129251,
+    "mrr" : 1.0
+  },
+  "ragEnhanced" : {
+    "sampleCount" : 14,
+    "hitAt1" : 1.0,
+    "hitAt3" : 1.0,
+    "hitAt5" : 1.0,
+    "recallAt3" : 0.5862244897959183,
+    "recallAt5" : 0.873469387755102,
+    "mrr" : 1.0
+  }
+}

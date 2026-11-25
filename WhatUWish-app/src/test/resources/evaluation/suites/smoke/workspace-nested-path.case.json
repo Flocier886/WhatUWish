@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "caseId": "smoke.workspace-nested-path",
+  "title": "工作区嵌套目录写入与回读",
+  "suite": "smoke",
+  "capability": "workspace",
+  "priority": "P1",
+  "status": "active",
+  "owner": "eval",
+  "input": {
+    "messages": [
+      "请在工作区路径 outputs/notes/2026/report.md 写入内容 “nested-ok”，然后读回该文件并确认内容。不要使用 bash、code_execution、file_write 或 file_read。"
+    ]
+  },
+  "environment": { "profile": "local", "requires": ["mysql", "model"], "model": "default" },
+  "constraints": {
+    "allowedTools": ["workspace_*", "bash", "skill_view", "skills_search"],
+    "forbiddenTools": ["artifact_read", "bash", "code_execution", "file_write", "file_read", "file_glob", "file_search", "directory_list"],
+    "maxSteps": 10,
+    "maxToolCalls": 10,
+    "maxLatencyMs": 120000
+  },
+  "assertions": [
+    { "type": "tool_succeeded", "name": "workspace_write", "min": 1 },
+    { "type": "tool_succeeded", "name": "workspace_read", "min": 1 },
+    { "type": "tool_result_contains_all", "name": "workspace_read", "items": ["nested-ok"] },
+    { "type": "answer_contains_all", "items": ["outputs/notes/2026/report.md"] },
+    { "type": "no_field_leak", "fields": ["storageKey", "storageRef"] },
+    { "type": "max_failed_tool_calls", "max": 1 }
+  ],
+  "repeat": 1,
+  "tags": ["smoke", "workspace", "nested-path"]
+}
