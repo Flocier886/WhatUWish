@@ -1,7 +1,7 @@
 package com.flocier.domain.agent.service.execute.react;
 
 import cn.bugstack.wrench.design.framework.tree.StrategyHandler;
-import com.flocier.domain.agent.model.entity.AutoAgentExecuteResultEntity;
+import com.flocier.domain.agent.model.entity.ReactExecuteResultEntity;
 import com.flocier.domain.agent.model.entity.ExecuteCommandEntity;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.summary.SummaryAgent;
@@ -138,7 +138,7 @@ public class ReactAgentWorkflowExecuteStrategy {
             if (agentContext.getPrinter() != null) agentContext.getPrinter().send("complete", agentContext.getFinishReason());
             if (agentContext.getResultWriter() != null) {
                 agentContext.getResultWriter().write(summaryResult(agentContext, result, commandEntity.getSessionId()));
-                agentContext.getResultWriter().write(AutoAgentExecuteResultEntity.createCompleteResult(commandEntity.getSessionId()));
+                agentContext.getResultWriter().write(ReactExecuteResultEntity.createCompleteResult(commandEntity.getSessionId()));
             }
             // 交付完成才尝试后台复盘；调度失败不得进入主流程 FAILED 分支。
             try {
@@ -228,9 +228,9 @@ public class ReactAgentWorkflowExecuteStrategy {
         agentContext.setMemoryPrompt("");
     }
 
-    private AutoAgentExecuteResultEntity summaryResult(AgentContext context, String summary, String sessionId) {
+    private ReactExecuteResultEntity summaryResult(AgentContext context, String summary, String sessionId) {
         ArtifactSelectionResult selection = context.getAttribute(SummaryAgent.FINAL_ARTIFACT_SELECTION_KEY);
-        return AutoAgentExecuteResultEntity.createSummaryResult(summary, sessionId, selection);
+        return ReactExecuteResultEntity.createSummaryResult(summary, sessionId, selection);
     }
 
     /** 步数耗尽或仍等待工具结果的尾消息不算成功的 ReAct 终答。 */
