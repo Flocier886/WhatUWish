@@ -104,6 +104,7 @@ runtime/skills/**/output/
 ### Local scratch (2026-11-27 清理) ###
 /tmp/
 /temp_work/
+/WhatUWish-tools-python/temp_work/
 /outputs/
 /.mvn-temp-settings.xml
 /codex-maven-settings.xml
