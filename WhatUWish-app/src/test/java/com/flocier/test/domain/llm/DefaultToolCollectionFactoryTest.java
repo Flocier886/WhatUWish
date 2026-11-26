@@ -3,7 +3,6 @@ package com.flocier.test.domain.llm;
 import com.flocier.domain.agent.reactor.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.DefaultToolCollectionFactory;
-import com.flocier.domain.agent.runtime.agent.tool.DefaultToolRunner;
 import com.flocier.domain.agent.runtime.agent.tool.McpToolAccessor;
 import com.flocier.domain.agent.runtime.agent.tool.mcp.McpToolDefinition;
 import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
@@ -13,12 +12,10 @@ import com.flocier.domain.agent.runtime.agent.tool.impl.SessionSearchTool;
 import com.flocier.domain.agent.adapter.port.cli.CliExecutionPort;
 import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
 import com.flocier.domain.agent.runtime.memory.SessionSearchService;
-import com.flocier.domain.agent.runtime.llm.LLM;
 import com.flocier.domain.agent.service.armory.support.RagAdvanceAdvisorBeansProvider;
 import com.flocier.domain.agent.service.rag.retrieval.EnhancedRagRetriever;
 import com.flocier.domain.agent.runtime.skill.DefaultSkillParser;
 import com.flocier.domain.agent.runtime.skill.DefaultSkillRegistry;
-import com.flocier.domain.agent.runtime.skill.SkillExecutor;
 import com.flocier.domain.agent.runtime.skill.SkillMarkdownParser;
 import com.flocier.domain.agent.runtime.skill.SkillPathGuard;
 import com.flocier.domain.agent.runtime.skill.SkillRuntimeOptions;
@@ -262,17 +259,17 @@ public class DefaultToolCollectionFactoryTest {
                 "pythonEndpoint", "/api/v1/tools/execute",
                 "params", Map.of("type", "object")
         ));
-        tools.put("file_read", mapOf(
-                "name", "file_read",
+        tools.put("artifact_save", mapOf(
+                "name", "artifact_save",
                 "type", "python",
-                "description", "读取本地文件",
+                "description", "保存运行产物",
                 "enabled", true,
                 "pythonService", "http://localhost:18081",
                 "pythonEndpoint", "/api/v1/tools/execute",
                 "params", Map.of("type", "object")
         ));
         ReflectionTestUtils.setField(reactorConfig, "toolConfigMap", tools);
-        ReflectionTestUtils.setField(reactorConfig, "toolDefaults", Map.of("enabledTools", List.of("web_fetch", "file_read")));
+        ReflectionTestUtils.setField(reactorConfig, "toolDefaults", Map.of("enabledTools", List.of("web_fetch", "artifact_save")));
         ReflectionTestUtils.setField(reactorConfig, "skillRuntimeOptions", SkillRuntimeOptions.builder()
                 .enabled(true)
                 .directories(List.of(resolveSkillRoot().toString()))
@@ -301,19 +298,13 @@ public class DefaultToolCollectionFactoryTest {
         );
         skillRegistry.refresh();
         ReflectionTestUtils.setField(factory, "skillRegistry", skillRegistry);
-        ReflectionTestUtils.setField(factory, "skillExecutor", new SkillExecutor(
-                skillRegistry,
-                reactorConfig.getSkillRuntimeOptions(),
-                Mockito.mock(LLM.class),
-                new DefaultToolRunner()
-        ));
         ReflectionTestUtils.setField(factory, "skillPathGuard", new SkillPathGuard());
 
         ToolCollection toolCollection = factory.create(AgentContext.builder().build());
 
         assertEquals(4, toolCollection.listTools().size());
         assertTrue(toolCollection.describeTools().contains("web_fetch"));
-        assertTrue(toolCollection.describeTools().contains("file_read"));
+        assertTrue(toolCollection.describeTools().contains("artifact_save"));
         assertTrue(toolCollection.describeTools().contains("skills_search"));
         assertTrue(toolCollection.describeTools().contains("skill_view"));
         for (String legacy : List.of("skill_tool", "skill_read_tool", "skill_list_directory_tool",

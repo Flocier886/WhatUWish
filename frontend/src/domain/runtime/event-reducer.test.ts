@@ -89,7 +89,7 @@ describe('runtimeReducer', () => {
     let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
     const started = makeEvent(1, 'TOOL_STARTED', {
       toolInvocationId: ' tool-1 ',
-      toolName: ' skill_read_tool ',
+      toolName: ' skill_view ',
       status: 'RUNNING',
       association: 'PERSISTED',
       argumentsSummary: ' path=/workspace/report.md ',
@@ -101,7 +101,7 @@ describe('runtimeReducer', () => {
 
     expect(state.eventsByRunId[run.runId][0].payload).toEqual({
       toolInvocationId: 'tool-1',
-      toolName: 'skill_read_tool',
+      toolName: 'skill_view',
       status: 'RUNNING',
       association: 'PERSISTED',
       argumentsSummary: 'path=/workspace/report.md',
@@ -114,7 +114,7 @@ describe('runtimeReducer', () => {
     let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
     state = runtimeReducer(state, {
       type: 'EVENT_RECEIVED',
-      event: makeEvent(1, 'TOOL_STARTED', { toolInvocationId: 'tool-1', toolName: 'skill_read_tool', status: 'SUCCEEDED' } as never),
+      event: makeEvent(1, 'TOOL_STARTED', { toolInvocationId: 'tool-1', toolName: 'skill_view', status: 'SUCCEEDED' } as never),
     });
 
     expect(state.eventsByRunId[run.runId]).toEqual([]);

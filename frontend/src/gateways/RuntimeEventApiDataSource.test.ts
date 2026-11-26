@@ -73,7 +73,7 @@ describe('RuntimeEventApiDataSource', () => {
   });
 
   it('历史映射接受 TOOL_STARTED 并保留给 reducer 做安全白名单清洗', async () => {
-    const started = { schemaVersion: 'v1', eventId: 'history:run-a:tool-started', sequence: 1, eventType: 'TOOL_STARTED', occurredAt: '2026-08-16T12:00:00.000Z', sessionId: 'session-a', runId: 'run-a', requestId: 'request-a', agentId: 'react-runtime', payload: { toolInvocationId: 'tool-1', toolName: 'skill_read_tool', status: 'RUNNING', argumentsSummary: 'path=report.md' } };
+    const started = { schemaVersion: 'v1', eventId: 'history:run-a:tool-started', sequence: 1, eventType: 'TOOL_STARTED', occurredAt: '2026-08-16T12:00:00.000Z', sessionId: 'session-a', runId: 'run-a', requestId: 'request-a', agentId: 'react-runtime', payload: { toolInvocationId: 'tool-1', toolName: 'skill_view', status: 'RUNNING', argumentsSummary: 'path=report.md' } };
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: '0000', data: { session: { sessionId: 'session-a', title: '历史会话', updatedAt: '2026-08-16T12:00:00.000Z', runCount: 1 }, replays: [{ runId: 'run-a', sessionId: 'session-a', requestId: 'request-a', agentId: 'react-runtime', task: '测试任务', status: 'RUNNING', historical: true, events: [started] }] } }), { status: 200 })));
 
     const conversation = await new RuntimeEventApiDataSource().getConversation('session-a');

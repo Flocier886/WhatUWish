@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Cute Browser",
+  "name": "WhatUWish Browser",
   "version": "1.0.24",
-  "description": "Cute cloud browser relay. Pairs with the Cute web app and executes trusted OpenCLI commands in Chrome.",
+  "description": "WhatUWish cloud browser relay. Pairs with the WhatUWish web app and executes trusted OpenCLI commands in Chrome.",
   "permissions": [
     "debugger",
     "tabs",
@@ -35,7 +35,7 @@
     }
   ],
   "action": {
-    "default_title": "Cute Browser",
+    "default_title": "WhatUWish Browser",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon-16.png",

@@ -261,13 +261,13 @@ public class ArtifactRuntimeClosureTest {
 
     private ArtifactRuntimeSource source(String toolCallId) {
         return ArtifactRuntimeSource.builder().runId("run-1").requestId("request-1").sessionId("session-1")
-                .traceId("trace-1").step(1).toolCallId(toolCallId).toolName("file_write").build();
+                .traceId("trace-1").step(1).toolCallId(toolCallId).toolName("workspace_write").build();
     }
 
     private ArtifactRuntimeDescriptor descriptor(String artifactId, String fileName, String visibility, String role) {
         return ArtifactRuntimeDescriptor.builder().artifactId(artifactId).name(fileName).fileName(fileName)
-                .artifactType("file").artifactRole(role).visibility(visibility).sourceType("file_write")
-                .sourceName("file_write").storageType("local_artifact_storage").storageKey("session/run/" + artifactId + "-" + fileName)
+                .artifactType("file").artifactRole(role).visibility(visibility).sourceType("workspace_write")
+                .sourceName("workspace_write").storageType("local_artifact_storage").storageKey("session/run/" + artifactId + "-" + fileName)
                 .storageRef("session/run/" + artifactId + "-" + fileName).contentSummary("test artifact").fileSize(12L).build();
     }
 

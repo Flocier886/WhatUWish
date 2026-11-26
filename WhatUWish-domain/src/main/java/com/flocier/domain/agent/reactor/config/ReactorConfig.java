@@ -180,7 +180,6 @@ public class ReactorConfig {
             .allowFullContentRead(true)
             .scriptActionsEnabled(true)
             .masterStyleToolsEnabled(true)
-            .legacySkillExecuteToolEnabled(false)
             .build();
     @Value("${reactor.skill.runtime:{}}")
     public void setSkillRuntimeOptions(String raw) {
@@ -311,7 +310,6 @@ public class ReactorConfig {
                     .allowFullContentRead(true)
                     .scriptActionsEnabled(true)
                     .masterStyleToolsEnabled(true)
-                    .legacySkillExecuteToolEnabled(false)
                     .build();
         }
         Map<String, Object> root = JSON.parseObject(json, new TypeReference<Map<String, Object>>() {
@@ -335,7 +333,6 @@ public class ReactorConfig {
                 .allowFullContentRead(asBoolean(root.get("allowFullContentRead"), true))
                 .scriptActionsEnabled(asBoolean(root.get("scriptActionsEnabled"), true))
                 .masterStyleToolsEnabled(asBoolean(root.get("masterStyleToolsEnabled"), true))
-                .legacySkillExecuteToolEnabled(asBoolean(root.get("legacySkillExecuteToolEnabled"), false))
                 .build();
     }
 

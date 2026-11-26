@@ -1,7 +1,7 @@
-const PAIR_SOURCE = 'cute';
-const EXTENSION_SOURCE = 'cute-extension';
+const PAIR_SOURCE = 'whatuwish';
+const EXTENSION_SOURCE = 'whatuwish-extension';
 
-// Let an already-open Cute page know that the extension bridge is present.
+// Let an already-open WhatUWish page know that the extension bridge is present.
 // The page may have loaded before the extension was installed, so the
 // service worker can inject this script again after installation.
 window.postMessage(

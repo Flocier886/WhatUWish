@@ -3,7 +3,7 @@
  *
  * Two backends coexist this round:
  *   - `opencli` (default) — the vendored OpenCLI `Page` wrapped by OpenCliPage
- *   - `bsk`               — the CutePage / BskClient path
+ *   - `bsk`               — the WhatUWishPage / BskClient path
  *
  * Leaving `BROWSER_BACKEND` unset must behave exactly as before 021.
  */
@@ -26,6 +26,6 @@ export function resolveBackend(raw: string | undefined = process.env.BROWSER_BAC
 }
 
 export { OpenCliPage } from './opencli-page.js';
-export { CutePage, NotImplementedError } from './cute-page.js';
-export type { BskSessionHandle } from './cute-page.js';
+export { WhatUWishPage, NotImplementedError } from './whatuwish-page.js';
+export type { BskSessionHandle } from './whatuwish-page.js';
 export type { IPage } from './ipage.js';

@@ -39,7 +39,7 @@ public class SkillRegistryTest {
 
         SkillDefinition definition = registry.getRequiredSkill("workspace-readme-summarizer");
         Assert.assertEquals("workspace-readme-summarizer", definition.getSkillId());
-        Assert.assertTrue(definition.getToolRequirements().contains("file_read"));
+        Assert.assertTrue(definition.getToolRequirements().contains("workspace_read"));
         Assert.assertTrue(definition.getToolRequirements().contains("artifact_save"));
         Assert.assertTrue(definition.getPromptTemplates().containsKey("system"));
         Assert.assertNull(definition.getContent());

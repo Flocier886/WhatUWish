@@ -26,7 +26,7 @@ export function BrowserRelayControl() {
   // 扩展把配对结果回传给页面；只有成功才刷新连接状态。
   useEffect(() => {
     const receive = (event: MessageEvent) => {
-      if (event.source !== window || event.data?.source !== 'cute-extension' || event.data?.type !== 'browser-pair-result') return;
+      if (event.source !== window || event.data?.source !== 'whatuwish-extension' || event.data?.type !== 'browser-pair-result') return;
       if (event.data.ok) void refresh();
       else setError(event.data.error || '扩展配对失败');
     };
@@ -43,7 +43,7 @@ export function BrowserRelayControl() {
       } else {
         const next = await browserRelayApi.pairing();
         setPairing(next);
-        window.postMessage({ source: 'cute', type: 'browser-pair', token: next.token, relayUrl: next.relayUrl }, window.location.origin);
+        window.postMessage({ source: 'whatuwish', type: 'browser-pair', token: next.token, relayUrl: next.relayUrl }, window.location.origin);
       }
     } catch (cause) { setError(cause instanceof Error ? cause.message : '浏览器操作失败'); }
     finally { setBusy(false); }

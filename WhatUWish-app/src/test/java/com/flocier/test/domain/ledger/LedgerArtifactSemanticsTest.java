@@ -179,7 +179,7 @@ public class LedgerArtifactSemanticsTest {
                 .visibility("visible")
                 .sourceType("skill_generated_artifact")
                 .sourceId("skill-execution-schema")
-                .sourceName("skill_script_runner")
+                .sourceName("bash")
                 .artifactType("file")
                 .artifactName("legacy-summary.md")
                 .fileName("summary.md")
@@ -209,7 +209,7 @@ public class LedgerArtifactSemanticsTest {
         Assert.assertEquals("tool-call-schema", artifact.getToolCallId());
         Assert.assertEquals("output", artifact.getArtifactRole());
         Assert.assertEquals("visible", artifact.getVisibility());
-        Assert.assertEquals("skill_script_runner", artifact.getSourceName());
+        Assert.assertEquals("bash", artifact.getSourceName());
         Assert.assertEquals("summary.md", artifact.getFileName());
         Assert.assertEquals("artifacts/run-schema/summary.md", artifact.getStorageKey());
         Assert.assertEquals("https://example.test/download/summary.md", artifact.getDownloadUrl());

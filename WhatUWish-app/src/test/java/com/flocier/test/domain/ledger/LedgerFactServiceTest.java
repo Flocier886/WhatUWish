@@ -347,7 +347,7 @@ public class LedgerFactServiceTest {
         recordingService.recordRunStarted(context, "agent-4", "react");
 
         ToolInvokeRequest request = ToolInvokeRequest.builder()
-                .toolName("file_read")
+                .toolName("workspace_read")
                 .toolCallId("call-4")
                 .arguments(Map.of("path", "missing.txt"))
                 .requestId("req-4")
@@ -355,7 +355,7 @@ public class LedgerFactServiceTest {
                 .step(2)
                 .build();
         ToolExecutionResult result = ToolExecutionResult.builder()
-                .toolName("file_read")
+                .toolName("workspace_read")
                 .toolCallId("call-4")
                 .sourceType("python")
                 .success(false)
@@ -363,13 +363,13 @@ public class LedgerFactServiceTest {
                 .errorCode("file_not_found")
                 .errorMessage("File not found: missing.txt")
                 .outputText("file read failed")
-                .llmObservation("文件读取失败：目标文件不存在。建议先调用 directory_list 或 file_search 确认真实路径。")
+                .llmObservation("文件读取失败：目标文件不存在。建议先调用 workspace_list 或 workspace_glob 确认真实路径。")
                 .structuredOutput(Map.of(
                         "path", "missing.txt",
                         "matches", List.of()
                 ))
                 .ledgerFacts(List.of(Map.of(
-                        "factType", "file_read_failed",
+                        "factType", "workspace_read_failed",
                         "failureType", "not_found"
                 )))
                 .artifactRefs(List.of("artifacts/missing-debug.txt"))
@@ -386,7 +386,7 @@ public class LedgerFactServiceTest {
         Assert.assertEquals("artifacts/missing-debug.txt", runView.getToolInvocations().get(0).getArtifactRef());
         var invocation = runView.getToolInvocations().get(0);
         Assert.assertTrue(invocation.getExt().isEmpty());
-        Assert.assertTrue(invocation.getResponsePayloadJson().contains("文件读取失败：目标文件不存在。建议先调用 directory_list 或 file_search 确认真实路径。"));
+        Assert.assertTrue(invocation.getResponsePayloadJson().contains("文件读取失败：目标文件不存在。建议先调用 workspace_list 或 workspace_glob 确认真实路径。"));
         Assert.assertTrue(invocation.getResponsePayloadJson().contains("missing.txt"));
         Assert.assertFalse(invocation.getResponsePayloadJson().contains("\"ledgerFacts\":"));
         Assert.assertTrue(invocation.getResponsePayloadJson().contains("artifacts/missing-debug.txt"));

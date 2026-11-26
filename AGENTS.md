@@ -37,8 +37,8 @@
 
 - skill 板块已升级为 master-style skill runtime。
 - ledger / memory / artifact 正式化升级已完成，并已经过真实 ReAct 跨 Run artifact 闭环验证。
-- 默认 skill 使用链路是 `skills_search`、`skill_view`、`workspace_list/glob/grep/read/write/edit` 与 `bash`。原六个专属入口已标记废弃且不再默认注册，仅保留显式兼容路径；迁移证据见 `docs/skill-runtime-migration-handoff.md`。
-- 旧的 `skill_execute_tool` 子空间执行链路暂时保留，但默认禁用，后续只作为架构优化备选。
+- 默认 skill 使用链路是 `skills_search`、`skill_view`、`workspace_list/glob/grep/read/write/edit` 与 `bash`。原六个专属入口与 `skill_execute_tool` 子空间执行链路已在 2026-11-26 的第一刀清理中从代码与配置删除，不再保留兼容路径；历史迁移证据见 `docs/skill-runtime-migration-handoff.md`，本次删除与验证记录见 `docs/cleanup-refactor-roadmap.md`。
+- Python 工具只保留 `web_search`、`web_fetch`、`artifact_save`、`artifact_read`；早期 `directory_list`、`file_search`、`file_read`、`file_write`、`json_extract`、`skill_script_runner` 已删除。
 - Java/Python 工具 observation 已做过一轮质量修复，后续改 ledger/memory/artifact 时不能破坏这条经验：LLM 能看到什么，比数据库完整保存什么更直接影响 agent 行为。
 
 ## 当前开发阶段

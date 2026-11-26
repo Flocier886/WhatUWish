@@ -8,7 +8,7 @@
 - 需要把摘要结果保存下来，供后续 ledger、memory、replay 使用
 
 ## 建议用法
-- 优先使用 `file_read` 读取明确路径的 README
+- 优先使用 `workspace_read` 读取明确路径的 README
 - 如果任务要求保存结果，再使用 `artifact_save`
 - 最终回答应说明读取结论和保存结果
 

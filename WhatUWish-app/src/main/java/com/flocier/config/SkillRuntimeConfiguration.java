@@ -8,7 +8,7 @@ import org.springframework.context.annotation.Configuration;
 /**
  * Skill Runtime 相关配置。
  * 将 ReactorConfig 中解析出的 SkillRuntimeOptions 显式注册为 Spring Bean，
- * 供 SkillRegistry、SkillExecutor 等运行时组件统一注入使用。
+ * 供 SkillRegistry 等运行时组件统一注入使用。
  */
 @Configuration
 public class SkillRuntimeConfiguration {

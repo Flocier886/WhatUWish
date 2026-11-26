@@ -5,7 +5,7 @@ description: 读取指定 README 文件，整理中文摘要，并可通过产�
 scenario: 当 Agent 需要先理解某个 README，再形成可追踪的摘要产物时使用
 version: 1.0.0
 toolRequirements:
-  - file_read
+  - workspace_read
   - artifact_save
 tags:
   - workspace

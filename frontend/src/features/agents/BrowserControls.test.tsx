@@ -15,7 +15,7 @@ describe('BrowserRelayControl', () => {
     render(<BrowserRelayControl />);
     fireEvent.click(screen.getByRole('button', { name: '连接浏览器' }));
     await waitFor(() => expect(send).toHaveBeenCalledWith({
-      source: 'cute', type: 'browser-pair', token: 'token-1',
+      source: 'whatuwish', type: 'browser-pair', token: 'token-1',
       relayUrl: 'ws://localhost/api/v1/browser/relay',
     }, window.location.origin));
     expect(screen.getByText('码 123456')).toBeInTheDocument();
@@ -29,7 +29,7 @@ describe('BrowserRelayControl', () => {
     render(<BrowserRelayControl />);
     act(() => window.dispatchEvent(new MessageEvent('message', {
       source: window,
-      data: { source: 'cute-extension', type: 'browser-pair-result', ok: false, error: 'relay offline' },
+      data: { source: 'whatuwish-extension', type: 'browser-pair-result', ok: false, error: 'relay offline' },
     })));
     expect(await screen.findByTitle('relay offline')).toHaveTextContent('连接失败');
     vi.unstubAllGlobals();
