@@ -13,8 +13,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 /**
  * 为 Runtime Event API 调度非数据库注册的运行时 Agent。
  *
- * <p>该服务刻意不复用旧 {@code AgentDispatchService}：后者的职责是按旧 Agent
- * 配置表解析策略，而这里的 ReAct Runtime 已经是被目录明确声明的独立能力。</p>
+ * <p>ReAct Runtime 是由运行时目录明确声明的独立能力，不读取旧 Agent 配置表。</p>
  */
 @Slf4j
 @Service

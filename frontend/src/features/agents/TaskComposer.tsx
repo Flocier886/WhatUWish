@@ -8,7 +8,7 @@ import { AgentBrowserControl, BrowserRelayControl } from './BrowserControls';
 
 function agentStrategyLabel(agent?: AgentSummary) {
   if (!agent) return '请选择一个 Agent';
-  return agent.strategy === 'REACT' ? 'ReAct · 适合多步推理和工具执行' : '兼容模式 · 保留旧版执行流程';
+  return 'ReAct · 适合多步推理和工具执行';
 }
 
 export function TaskComposer({ agents, selectedAgentId, sessionId = '', onSelect, onCreateSession, submitting, onSubmit, suggestedTask, onSuggestedTaskUsed }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; onSelect(agentId: string): void; onCreateSession?(): Promise<void>; submitting: boolean; onSubmit(task: string, maxStep: number, fileIds?: string[]): Promise<boolean | void>; suggestedTask?: string; onSuggestedTaskUsed?(): void }) {
@@ -156,7 +156,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', onSelect
         <div className="agent-picker" ref={agentPickerRef}>
           <button className="agent-picker-trigger" type="button" aria-haspopup="listbox" aria-expanded={agentMenuOpen} onClick={() => setAgentMenuOpen((open) => !open)} disabled={selectableAgents.length === 0}>
             <Bot size={16} />
-            <span>{selectedAgent ? `${selectedAgent.name} · ${selectedAgent.strategy === 'REACT' ? 'ReAct' : '兼容模式'}` : '选择可用 Agent'}</span>
+            <span>{selectedAgent ? `${selectedAgent.name} · ReAct` : '选择可用 Agent'}</span>
             <ChevronDown size={15} />
           </button>
           {agentMenuOpen && <div className="agent-picker-menu" role="listbox" aria-label="选择可用 Agent">

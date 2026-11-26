@@ -1,7 +1,6 @@
 package com.flocier.test.domain.ledger;
 
 import com.flocier.application.agent.execute.react.ReactAgentExecuteStrategy;
-import com.flocier.application.agent.execute.workflow.WorkflowAgentExecuteStrategy;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
@@ -628,7 +627,6 @@ public class LedgerFactServiceTest {
     @Test
     public void shouldKeepRunLifecycleOwnerOutOfApplicationExecuteStrategies() {
         Assert.assertFalse(hasLedgerFactServiceField(ReactAgentExecuteStrategy.class));
-        Assert.assertFalse(hasLedgerFactServiceField(WorkflowAgentExecuteStrategy.class));
     }
 
     private boolean hasLedgerFactServiceField(Class<?> strategyClass) {

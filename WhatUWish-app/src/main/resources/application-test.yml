@@ -235,7 +235,6 @@ reactor:
           "runtime/skills"
         ],
         "reactEnabled": true,
-        "workflowEnabled": false,
         "maxReadChars": 16000,
         "maxListEntries": 20,
         "maxSearchMatches": 20,

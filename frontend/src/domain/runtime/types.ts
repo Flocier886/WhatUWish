@@ -1,4 +1,3 @@
-export type AgentStrategy = 'REACT' | 'LEGACY';
 export type AgentAvailability = 'AVAILABLE' | 'UNAVAILABLE';
 export type RunStatus = 'QUEUED' | 'CONNECTING' | 'RUNNING' | 'WAITING_USER_INPUT' | 'COMPLETED' | 'FAILED' | 'DISCONNECTED';
 
@@ -21,7 +20,6 @@ export interface AgentSummary {
   agentId: string;
   name: string;
   description?: string;
-  strategy: AgentStrategy;
   availability: AgentAvailability;
 }
 

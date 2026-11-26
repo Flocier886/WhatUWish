@@ -22,7 +22,6 @@ public class SkillRegistryTest {
                 .enabled(true)
                 .directories(List.of(resolveSkillRoot().toString()))
                 .reactEnabled(true)
-                .workflowEnabled(false)
                 .maxReadChars(16000)
                 .maxListEntries(20)
                 .maxSearchMatches(20)

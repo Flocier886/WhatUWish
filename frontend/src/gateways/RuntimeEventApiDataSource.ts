@@ -7,7 +7,6 @@ type RuntimeAgentResponse = {
   agentId?: unknown;
   displayName?: unknown;
   description?: unknown;
-  runtimeKind?: unknown;
   available?: unknown;
 };
 type RuntimeSessionResponse = { sessionId?: unknown; title?: unknown; updatedAt?: unknown; runCount?: unknown; latestQueryText?: unknown };
@@ -90,7 +89,6 @@ function mapRuntimeAgent(item: RuntimeAgentResponse): AgentSummary {
     agentId: String(item.agentId ?? ''),
     name: String(item.displayName ?? item.agentId ?? 'Runtime Agent'),
     description: typeof item.description === 'string' ? item.description : undefined,
-    strategy: String(item.runtimeKind ?? '').trim().toUpperCase() === 'REACT' ? 'REACT' : 'LEGACY',
     availability: item.available === true ? 'AVAILABLE' : 'UNAVAILABLE',
   };
 }

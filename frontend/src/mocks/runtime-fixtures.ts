@@ -3,10 +3,9 @@ import type { AgentSummary, RunReplay, RunSummary, RuntimeEvent, RuntimeEventTyp
 export const DEMO_SESSION_ID = 'session-demo-001';
 
 export const demoAgents: AgentSummary[] = [
-  { agentId: 'research-react-agent', name: '研究分析 Agent', description: '使用 ReAct 和已注册工具检索、归纳并输出可追溯结论。', strategy: 'REACT', availability: 'AVAILABLE' },
-  { agentId: 'course-ops-agent', name: '课程运营 Agent', description: '整理课程反馈、识别风险并生成行动建议。', strategy: 'REACT', availability: 'AVAILABLE' },
-  { agentId: 'legacy-flow-agent', name: '旧版流程 Agent', description: '保留用于兼容旧工作流；不提供完整 ReAct 时间线。', strategy: 'LEGACY', availability: 'AVAILABLE' },
-  { agentId: 'offline-agent', name: '离线 Agent', description: '当前不可执行，用于展示不可用状态。', strategy: 'REACT', availability: 'UNAVAILABLE' },
+  { agentId: 'research-react-agent', name: '研究分析 Agent', description: '使用 ReAct 和已注册工具检索、归纳并输出可追溯结论。', availability: 'AVAILABLE' },
+  { agentId: 'course-ops-agent', name: '课程运营 Agent', description: '整理课程反馈、识别风险并生成行动建议。', availability: 'AVAILABLE' },
+  { agentId: 'offline-agent', name: '离线 Agent', description: '当前不可执行，用于展示不可用状态。', availability: 'UNAVAILABLE' },
 ];
 
 const iso = (offsetSeconds: number) => new Date(Date.UTC(2026, 6, 23, 2, 0, offsetSeconds)).toISOString();
@@ -43,7 +42,7 @@ export const historyRuns: RunSummary[] = Array.from({ length: 10 }, (_, index) =
     runId,
     sessionId: number === 5 ? 'session-demo-003' : DEMO_SESSION_ID,
     requestId: `request-history-${number}`,
-    agentId: number % 3 === 0 ? 'legacy-flow-agent' : 'research-react-agent',
+    agentId: 'research-react-agent',
     task,
     status: failed ? 'FAILED' : 'COMPLETED',
     startedAt: iso(-number * 15),
