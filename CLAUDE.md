@@ -18,7 +18,7 @@
 ## 构建与验证
 
 - Java 编译：`mvn -o -q -DskipTests test-compile`
-- Java 测试：`mvn -o test -Dtest=<Class> -DfailIfNoTests=false`
+- Java 测试：`mvn -o test -DskipTests=false -Dtest=<Class> -Dsurefire.failIfNoSpecifiedTests=false`（`WhatUWish-app` 默认 `skipTests=true`，不显式关闭会静默跳过全部测试）
 - 前端：`cd frontend && npx vitest run` / `npm run build` / `npm run lint`
 - Python：`cd WhatUWish-tools-python && python -m pytest app/tests -q`
 - OpenSpec：`openspec validate --all`
