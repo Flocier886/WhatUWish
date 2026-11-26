@@ -11,7 +11,6 @@ describe('RuntimeEventApiDataSource', () => {
         agentId: 'react-runtime',
         displayName: 'ReAct Runtime',
         description: '独立运行时能力',
-        runtimeKind: 'REACT',
         available: true,
       }],
     }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
@@ -27,7 +26,6 @@ describe('RuntimeEventApiDataSource', () => {
       agentId: 'react-runtime',
       name: 'ReAct Runtime',
       description: '独立运行时能力',
-      strategy: 'REACT',
       availability: 'AVAILABLE',
     }]);
   });
@@ -35,7 +33,7 @@ describe('RuntimeEventApiDataSource', () => {
   it('保留后端对不可用运行时能力的明确状态', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
       code: '0000',
-      data: [{ agentId: 'future-runtime', displayName: 'Future Runtime', runtimeKind: 'REACT', available: false }],
+      data: [{ agentId: 'future-runtime', displayName: 'Future Runtime' }],
     }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
 
     const [agent] = await new RuntimeEventApiDataSource().listAgents();

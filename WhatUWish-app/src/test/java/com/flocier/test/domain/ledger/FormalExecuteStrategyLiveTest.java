@@ -3,8 +3,6 @@ package com.flocier.test.domain.ledger;
 import com.flocier.application.agent.execute.AgentExecuteCommand;
 import com.flocier.application.agent.execute.IExecuteStrategy;
 import com.flocier.application.agent.stream.AgentSessionStream;
-import com.flocier.domain.agent.adapter.repository.IAgentRepository;
-import com.flocier.domain.agent.model.vo.AiAgentVO;
 import com.flocier.domain.ledger.model.entity.LedgerRunQueryEntity;
 import com.flocier.domain.ledger.model.entity.LedgerRunView;
 import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
@@ -33,13 +31,7 @@ public class FormalExecuteStrategyLiveTest {
     private IExecuteStrategy reactExecuteStrategy;
 
     @Autowired
-    @Qualifier("workflowAgentExecuteStrategy")
-    private IExecuteStrategy workflowExecuteStrategy;
-
-    @Autowired
     private LedgerQueryService ledgerQueryService;
-    @Autowired
-    private IAgentRepository agentRepository;
 
     @Test
     public void shouldRunReactFormalEntryAndRecordUnifiedLedger() throws Exception {
@@ -55,31 +47,6 @@ public class FormalExecuteStrategyLiveTest {
 
         RunLedgerEntity run = latestRun(sessionId);
         assertFormalRun(sessionId, run, "react");
-
-        LedgerRunView runView = ledgerQueryService.queryRunView(run.getRunId()).orElse(null);
-        Assert.assertNotNull(runView);
-        Assert.assertNotNull(runView.getRun());
-        Assert.assertFalse(runView.getLlmInvocations().isEmpty());
-        Assert.assertFalse(runView.getArtifacts().isEmpty());
-        Assert.assertTrue(stream.hasEventType("message"));
-    }
-
-    @Test
-    public void shouldRunWorkflowFixedFormalEntryAndRecordUnifiedLedger() throws Exception {
-        String sessionId = "workflow-formal-live-" + UUID.randomUUID();
-        String agentId = resolveAgentIdForFixedWorkflow();
-        CapturingStream stream = new CapturingStream();
-
-        workflowExecuteStrategy.execute(AgentExecuteCommand.builder()
-                .aiAgentId(agentId)
-                .sessionId(sessionId)
-                .message("Summarize the difference between interface and abstract class in one concise Chinese paragraph.")
-                .maxStep(3)
-                .legacyStrategy("fixedAgentExecuteStrategy")
-                .build(), stream);
-
-        RunLedgerEntity run = latestRun(sessionId);
-        assertFormalRun(sessionId, run, "workflow");
 
         LedgerRunView runView = ledgerQueryService.queryRunView(run.getRunId()).orElse(null);
         Assert.assertNotNull(runView);
@@ -155,19 +122,6 @@ public class FormalExecuteStrategyLiveTest {
         Assert.assertFalse(sessionId.equals(run.getRequestId()));
         Assert.assertEquals(triggerSource, run.getTriggerSource());
         Assert.assertTrue("COMPLETED".equalsIgnoreCase(run.getStatus()) || "RUNNING".equalsIgnoreCase(run.getStatus()));
-    }
-
-    private String resolveAgentIdForFixedWorkflow() {
-        for (AiAgentVO agent : agentRepository.queryAvailableAgents()) {
-            if (agent == null || agent.getAgentId() == null) {
-                continue;
-            }
-            if (!agentRepository.queryAiClientsByAgentId(agent.getAgentId()).isEmpty()) {
-                return agent.getAgentId();
-            }
-        }
-        Assert.fail("No available agent with client flow configuration was found for workflow fixed live test.");
-        return null;
     }
 
     private static class CapturingStream implements AgentSessionStream {

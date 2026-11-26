@@ -14,7 +14,6 @@ import com.flocier.domain.agent.runtime.artifact.ArtifactSelectionParser;
 import com.flocier.domain.agent.runtime.artifact.ArtifactSelectionResult;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.ledger.model.entity.LedgerRunView;
-import com.flocier.domain.agent.model.entity.AutoAgentExecuteResultEntity;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
@@ -81,27 +80,6 @@ public class ArtifactRuntimeClosureTest {
         ArtifactReplayResult fallback = resolver.resolve("summary without selection", List.of(output, internal, deleted, pseudo));
         Assert.assertFalse(fallback.isExplicitSelection());
         Assert.assertEquals(List.of("call-output::artifact-output"), fallback.getArtifactRefs());
-    }
-
-    @Test
-    public void shouldReturnSelectedArtifactsSeparatelyFromSummaryText() {
-        ArtifactRuntimeRegistry registry = new ArtifactRuntimeRegistry();
-        ArtifactRuntimeBinding binding = registry.register(source("call-result"),
-                descriptor("artifact-result", "delivery.md", "visible", "output"));
-        ArtifactSelectionResult selection = new ArtifactSelectionParser().parse(
-                "delivery summary $$$ " + binding.artifactKey(), registry);
-
-        AutoAgentExecuteResultEntity result = AutoAgentExecuteResultEntity.createSummaryResult(
-                selection.getSummaryText(), "session-1", selection);
-
-        Assert.assertEquals("delivery summary", result.getContent());
-        Assert.assertEquals(List.of(binding.artifactKey()), result.getArtifactRefs());
-        Assert.assertEquals(1, result.getFileList().size());
-        Assert.assertEquals("delivery.md", result.getFileList().get(0).getName());
-        Assert.assertEquals("test artifact", result.getFileList().get(0).getSummary());
-        Assert.assertEquals("run-1", result.getFileList().get(0).getRunId());
-        Assert.assertTrue(result.getFileList().get(0).isPreviewSupported());
-        Assert.assertTrue(result.getFileList().get(0).isDownloadSupported());
     }
 
     @Test

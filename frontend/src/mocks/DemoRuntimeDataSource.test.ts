@@ -9,7 +9,7 @@ describe('DemoRuntimeDataSource', () => {
     const runs = await source.listRuns(DEMO_SESSION_ID);
     const conversation = await source.getConversation(DEMO_SESSION_ID);
     const replay = await source.getRunReplay('run-history-success');
-    expect(agents.some((agent) => agent.strategy === 'REACT')).toBe(true);
+    expect(agents.some((agent) => agent.availability === 'AVAILABLE')).toBe(true);
     expect(runs).toHaveLength(4);
     expect(conversation.replays).toHaveLength(4);
     expect(conversation.replays[0].run.sessionId).toBe(DEMO_SESSION_ID);

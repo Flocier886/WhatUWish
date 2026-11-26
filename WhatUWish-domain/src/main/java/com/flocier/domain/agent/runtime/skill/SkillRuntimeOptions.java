@@ -24,8 +24,6 @@ public class SkillRuntimeOptions {
     private List<String> directories = new ArrayList<>();
     /** 是否允许 ReAct 注入 skill 工具。 */
     private boolean reactEnabled;
-    /** 是否允许 workflow 注入 skill 工具。 */
-    private boolean workflowEnabled;
     /** 读取 skill 文档时的最大字符数。 */
     private int maxReadChars;
     /** skill 列表最大返回条数。 */

@@ -156,7 +156,7 @@ export function App() {
   };
 
   useEffect(() => {
-    if (!selectedAgentId) setSelectedAgentId(state.agents.find((agent) => agent.availability === 'AVAILABLE' && agent.strategy === 'REACT')?.agentId);
+    if (!selectedAgentId) setSelectedAgentId(state.agents.find((agent) => agent.availability === 'AVAILABLE')?.agentId);
   }, [selectedAgentId, state.agents]);
 
   const changeWorkspaceWidth = (width: number) => {
