@@ -100,3 +100,12 @@ runtime/skills/**/output/
 /.local-opencli/browser-extension/store-assets/
 /.local-opencli/**/*.test.*
 .claude/settings.local.json
+
+### Local scratch (2026-11-27 清理) ###
+/tmp/
+/temp_work/
+/outputs/
+/.mvn-temp-settings.xml
+/codex-maven-settings.xml
+/empty-search-summary.txt
+/recovery-summary.txt

@@ -2,7 +2,7 @@
 
 当前功能拓展大阶段的方向入口是 `docs/user-material-workflow-master-alignment-roadmap.md` 第 0 节（2026-11-04 后续开发顺序）。第一包、第二包与会话工作区修正的实施和代表性验证已记录，分别从 `docs/conversation-files-first-package-handoff.md`、`docs/conversation-material-reading-and-dataprep-handoff.md`、`docs/session-workspace-lifecycle-handoff.md` 核对；任务进度不等于用户最终验收。3A 请从 `docs/controlled-code-execution-3a-handoff.md` 和 `openspec/changes/archive/2026-11-26-add-controlled-code-execution-3a/tasks.md` 继续，实施任务 10/10，用户最终验收与生产部署策略尚待确认。后续按总路线的小阶段顺序分别立项；以下较早记录须结合专题交接与当前 Git 状态核对。
 
-2026-11-27 OpenSpec 归档已完成：55 个变更进入 `openspec/changes/archive/`，`openspec/specs/` 已建立 77 份 canonical 规格（`openspec validate --specs --strict` 全部通过）。仍留在 `openspec/changes/` 的 25 个变更、归档方式与依赖阻塞原因见 `docs/openspec-archive-handoff.md`。**补功能前先查 `docs/deferred-backlog.md`**：它汇总了各变更明确延后的能力、生产化前提和已被后续变更覆盖的 Non-Goals。归档变更的 proposal/design 仍完整保留，检索方法见该文档第 5 节。
+2026-11-27 OpenSpec 归档已完成：57 个变更进入 `openspec/changes/archive/`（含 2 个废弃归档），`openspec/specs/` 已建立 77 份 canonical 规格（`openspec validate --specs --strict` 全部通过）。仍留在 `openspec/changes/` 的 23 个变更、归档方式与依赖阻塞原因见 `docs/openspec-archive-handoff.md`。**补功能前先查 `docs/deferred-backlog.md`**：它汇总了各变更明确延后的能力、生产化前提和已被后续变更覆盖的 Non-Goals。归档变更的 proposal/design 仍完整保留，检索方法见该文档第 5 节。
 
 本文件用于给新的 Codex 窗口提供项目级协作约定。执行具体功能前，请先阅读相关需求文档，尤其是当前版本交接文档：
 
