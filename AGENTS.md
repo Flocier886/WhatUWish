@@ -4,6 +4,8 @@
 
 2026-11-27 OpenSpec 归档已完成：57 个变更进入 `openspec/changes/archive/`（含 2 个废弃归档），`openspec/specs/` 已建立 77 份 canonical 规格（`openspec validate --specs --strict` 全部通过）。仍留在 `openspec/changes/` 的 23 个变更、归档方式与依赖阻塞原因见 `docs/openspec-archive-handoff.md`。**补功能前先查 `docs/deferred-backlog.md`**：它汇总了各变更明确延后的能力、生产化前提和已被后续变更覆盖的 Non-Goals。归档变更的 proposal/design 仍完整保留，检索方法见该文档第 5 节。
 
+2026-11-27 Phase 4 结构整理第一、二批已完成（`62382da`、`25ddad0`、`b55479a`）：根目录临时产物移出仓库、空包删除、`BrowserPropertiesConfig` 移到 `trigger/config`。第三批（domain 包移动）需更谨慎，进度与既有问题（陈旧 `target` mapper XML、`ApiTest` 在 MOCK 环境下失败）见 `docs/phase4-structure-cleanup-handoff.md`。
+
 本文件用于给新的 Codex 窗口提供项目级协作约定。执行具体功能前，请先阅读相关需求文档，尤其是当前版本交接文档：
 
 - `docs/post-memory-development-roadmap.md`（2026-10-21 用户确认的新窗口继续入口：memory 阶段完成，后续先做 DeepSearch 分支信息处理与 writer 减负，再优先移植新版 master 的新工具；以下旧阶段状态应结合各后续交接核对，不得反推尚未提交或重做已完成能力）
