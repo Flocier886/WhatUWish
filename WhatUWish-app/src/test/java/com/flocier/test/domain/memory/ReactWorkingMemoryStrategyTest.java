@@ -3,6 +3,7 @@ package com.flocier.test.domain.memory;
 import cn.bugstack.wrench.design.framework.tree.StrategyHandler;
 import com.flocier.domain.agent.model.entity.ExecuteCommandEntity;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
+import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
 import com.flocier.domain.agent.runtime.memory.MemoryFacade;
@@ -148,11 +149,15 @@ public class ReactWorkingMemoryStrategyTest {
             context.setFinishReason(maxStep ? "max_step_reached" : "llm_completed");
             return "summary result";
         });
+        // 工作区在单元测试中不物化真实文件：prepare 返回空列表，hasFiles 为 false。
+        RunWorkspaceService runWorkspaceService = Mockito.mock(RunWorkspaceService.class);
+        Mockito.when(runWorkspaceService.prepare(Mockito.any(), Mockito.any())).thenReturn(List.of());
         ReactAgentWorkflowExecuteStrategy strategy = new ReactAgentWorkflowExecuteStrategy();
         ReflectionTestUtils.setField(strategy, "defaultReactWorkflowStrategyFactory", factory);
         ReflectionTestUtils.setField(strategy, "ledgerFactService", Mockito.mock(LedgerFactService.class));
         ReflectionTestUtils.setField(strategy, "memoryFacade", memory);
         ReflectionTestUtils.setField(strategy, "workingMemoryRepository", repository);
+        ReflectionTestUtils.setField(strategy, "runWorkspaceService", runWorkspaceService);
         ReflectionTestUtils.setField(strategy, "workingMemoryEnabled", true);
         return strategy;
     }
