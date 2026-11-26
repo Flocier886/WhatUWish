@@ -1,0 +1,41 @@
+# WhatUWish
+
+基于 Spring AI 的多模块 ReAct Agent 工作台：Java 17 + Python FastAPI + React。
+
+## 模块职责
+
+| 模块 | 职责 |
+| --- | --- |
+| WhatUWish-api | 对外接口与 DTO |
+| WhatUWish-trigger | HTTP / SSE 入口 |
+| WhatUWish-case | 应用编排（Runtime Event、Run 生命周期） |
+| WhatUWish-domain | Agent 运行时、ledger/memory/artifact、工具与技能 |
+| WhatUWish-infrastructure | 数据访问、对象存储、外部适配器 |
+| WhatUWish-types | 共享类型与异常 |
+| WhatUWish-tools-python | FastAPI 工具服务（web_search / web_fetch / artifact_* / rich tools） |
+| frontend | React + Vite 工作台 |
+
+## 构建与验证
+
+- Java 编译：`mvn -o -q -DskipTests test-compile`
+- Java 测试：`mvn -o test -Dtest=<Class> -DfailIfNoTests=false`
+- 前端：`cd frontend && npx vitest run` / `npm run build` / `npm run lint`
+- Python：`cd WhatUWish-tools-python && python -m pytest app/tests -q`
+- OpenSpec：`openspec validate --all`
+- 全量顺序验证：`/verify`
+
+## 硬约束
+
+- 不读取、不提交本地密钥配置：`application-dev.yml`、`application-prod.yml`、`application.local.yml`、`application.local.yaml`、`.env*`。
+- 不推送、不 `reset --hard`、不 `clean`、不 `mvn clean`（多窗口共享工作树，`target/` 为共享增量产物）。
+- 多窗口协作时只改自己负责的路径，提交前用 `git diff --cached --name-only` 核对；禁止 `git add -A` / `git add -u` / `git add .`。
+- ledger / memory / artifact 职责分离；工具 observation 是 agent 能力的一部分，不能只返回“成功/失败”。
+- 前端只消费后端 Runtime Event / Replay 与文件服务 API，不读数据库、`storageKey` 或 Artifact 正文。
+- 测试通过不等于用户验收；没有证据的结论写 `NOT_RUN` / `BLOCKED`，不伪造通过。
+
+## 入口
+
+- 协作约定与当前阶段：`AGENTS.md`
+- 功能交接：`docs/*-handoff.md`
+- 变更记录：`openspec/`（本地，不进 Git）
+- 测试与评测技能：`.claude/skills/project-test-engineer`、`.claude/skills/agent-eval-suite`

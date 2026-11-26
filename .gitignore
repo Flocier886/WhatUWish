@@ -99,3 +99,4 @@ runtime/skills/**/output/
 /.local-opencli/adapter-host/llms.txt
 /.local-opencli/browser-extension/store-assets/
 /.local-opencli/**/*.test.*
+.claude/settings.local.json

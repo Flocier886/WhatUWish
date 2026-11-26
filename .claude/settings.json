@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(git status)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(mvn -o -q -DskipTests test-compile)",
+      "Bash(mvn -o test:*)",
+      "Bash(mvn -o -pl:*)",
+      "Bash(openspec validate:*)",
+      "Bash(openspec list:*)",
+      "Bash(openspec show:*)",
+      "Bash(npx vitest run:*)",
+      "Bash(npm run build:*)",
+      "Bash(npm run lint:*)",
+      "Bash(python -m pytest:*)"
+    ],
+    "ask": [
+      "Bash(git commit:*)",
+      "Bash(git add:*)",
+      "Bash(openspec archive:*)"
+    ],
+    "deny": [
+      "Bash(git push:*)",
+      "Bash(git reset --hard:*)",
+      "Bash(git clean:*)",
+      "Bash(git add -A:*)",
+      "Bash(git add .:*)",
+      "Bash(git add -u:*)",
+      "Bash(git restore:*)",
+      "Bash(git stash:*)",
+      "Bash(git rebase:*)",
+      "Bash(git checkout -- :*)",
+      "Bash(mvn clean:*)",
+      "Bash(mvn -o clean:*)",
+      "Read(./WhatUWish-app/src/main/resources/application-dev.yml)",
+      "Read(./WhatUWish-app/src/main/resources/application-prod.yml)",
+      "Read(./WhatUWish-app/config/application.local.yml)",
+      "Read(./WhatUWish-tools-python/config/application.local.yaml)"
+    ]
+  }
+}
