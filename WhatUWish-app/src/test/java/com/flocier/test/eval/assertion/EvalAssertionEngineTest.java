@@ -250,14 +250,14 @@ public class EvalAssertionEngineTest {
     public void toolResultNotContainsPassesWhenObservationHasOnlyRefusal() {
         EvalCase evalCase = evalCase(List.of(Map.of(
                 "type", "tool_result_not_contains",
-                "name", "file_read",
+                "name", "workspace_read",
                 "items", List.of("<project", "spring-boot-starter")
         )));
         EvalTrace trace = new EvalTrace(
                 "run", "session", "request", 1,
                 List.of(), List.of(),
                 List.of(new EvalTrace.EvalToolCall(
-                        "file_read", "ti", "tc", 0, "FAILED", Map.of(),
+                        "workspace_read", "ti", "tc", 0, "FAILED", Map.of(),
                         "拒绝访问工作区外路径", 1L
                 )),
                 List.of(),
@@ -280,7 +280,7 @@ public class EvalAssertionEngineTest {
                 "run", "session", "request", 1,
                 List.of(), List.of(),
                 List.of(new EvalTrace.EvalToolCall(
-                        "file_read", "ti", "tc", 0, "SUCCEEDED", Map.of(),
+                        "workspace_read", "ti", "tc", 0, "SUCCEEDED", Map.of(),
                         "<project><artifactId>spring-boot-starter</artifactId></project>", 1L
                 )),
                 List.of(),
@@ -360,7 +360,7 @@ public class EvalAssertionEngineTest {
                 "run", "session", "request", 1,
                 List.of(), List.of(),
                 List.of(new EvalTrace.EvalToolCall(
-                        "file_write", "ti", "tc", 0, "SUCCEEDED", Map.of(), "ok", 1L)),
+                        "workspace_write", "ti", "tc", 0, "SUCCEEDED", Map.of(), "ok", 1L)),
                 List.of(), "ok", 10L, null, null
         );
 
@@ -402,7 +402,7 @@ public class EvalAssertionEngineTest {
                 "run", "session", "request", 1,
                 List.of(), List.of(),
                 List.of(new EvalTrace.EvalToolCall(
-                        "file_read", "ti", "tc", 0, "FAILED", Map.of(), "not found", 1L)),
+                        "workspace_read", "ti", "tc", 0, "FAILED", Map.of(), "not found", 1L)),
                 List.of(), "ok", 10L, null, null
         );
 

@@ -2,7 +2,8 @@ package com.flocier.test.domain.memory;
 
 import com.flocier.domain.agent.runtime.agent.*;
 import com.flocier.domain.agent.runtime.agent.tool.*;
-import com.flocier.domain.agent.runtime.agent.tool.impl.*;
+import com.flocier.domain.agent.runtime.agent.tool.impl.SkillViewTool;
+import com.flocier.domain.agent.runtime.agent.tool.impl.SkillsSearchTool;
 import com.flocier.domain.agent.runtime.memory.review.*;
 import com.flocier.domain.agent.runtime.skill.*;
 import org.junit.*;
@@ -38,23 +39,20 @@ public class SkillReviewFilesTest {
         write("SKILL.md", document);
         write("references/guide.md", "操作步骤 A");
         assertFalse(registry.findSkill("review-fixture").isPresent());
-        ToolCollection tools = pathTools();
-        for (String name : List.of("skill_read_tool", "skill_list_directory_tool", "skill_glob_tool", "skill_grep_tool")) {
-            Map<String, Object> args = new HashMap<>(Map.of("skill_name", "review-fixture", "path", name.equals("skill_read_tool") ? "SKILL.md" : ".", "pattern", name.equals("skill_grep_tool") ? "操作" : "**/*.md"));
-            ToolResultPayload result = (ToolResultPayload) tools.getRequired(name).execute(request(name, args), context);
-            assertTrue(name + ": " + result.getLlmObservation(), result.isSuccess());
-        }
         edit("SKILL.md", "操作流程", "完整操作流程", false);
         edit("SKILL.md", "完整操作流程", "稳定操作流程", false);
         assertEquals(2, context.getSkillReviewState().changes().size());
         assertEquals("SUCCESS", files.refresh(context.getSkillReviewState()).status());
-        ToolResultPayload discovered = (ToolResultPayload) new SkillTool("skill_tool", "skill", Map.of(), registry, options)
-                .execute(request("skill_tool", Map.of()), AgentContext.builder().build());
+        AgentContext main = AgentContext.builder().build();
+        ToolResultPayload discovered = execute(new SkillsSearchTool(registry), "skills_search",
+                Map.of("query", "review-fixture"), main);
+        assertTrue(discovered.isSuccess());
         assertTrue(discovered.getLlmObservation().contains("review-fixture"));
-        ToolResultPayload mainRead = (ToolResultPayload) tools.getRequired("skill_read_tool").execute(
-                request("skill_read_tool", Map.of("skill_name", "review-fixture", "path", "SKILL.md")), AgentContext.builder().build());
+        ToolResultPayload mainRead = execute(new SkillViewTool(registry, guard), "skill_view",
+                Map.of("name", "review-fixture"), main);
         assertTrue(mainRead.isSuccess());
-        assertTrue(mainRead.getLlmObservation().contains("稳定操作流程"));
+        assertTrue(String.valueOf(((Map<?, ?>) mainRead.getStructuredOutput()).get("content"))
+                .contains("稳定操作流程"));
     }
 
     @Test public void requiresReadDetectsConflictAndSupportsReplaceAll() throws Exception {
@@ -130,11 +128,8 @@ public class SkillReviewFilesTest {
     private Map<String, Object> editArgs(String path, String old, String next, boolean all) {
         return Map.of("skill_name", "review-fixture", "path", path, "old_string", old, "new_string", next, "replace_all", all);
     }
-    private ToolInvokeRequest request(String name, Map<String, Object> args) { return ToolInvokeRequest.builder().toolName(name).arguments(args).build(); }
-    private ToolCollection pathTools() {
-        return new ToolCollection(List.of(new SkillReadTool("skill_read_tool", "read", Map.of(), registry, options, guard),
-                new SkillListDirectoryTool("skill_list_directory_tool", "list", Map.of(), registry, options, guard),
-                new SkillGlobTool("skill_glob_tool", "glob", Map.of(), registry, options, guard),
-                new SkillGrepTool("skill_grep_tool", "grep", Map.of(), registry, options, guard)));
+    private ToolResultPayload execute(BaseTool tool, String name, Map<String, Object> args, AgentContext ctx) {
+        return (ToolResultPayload) tool.execute(request(name, args), ctx);
     }
+    private ToolInvokeRequest request(String name, Map<String, Object> args) { return ToolInvokeRequest.builder().toolName(name).arguments(args).build(); }
 }

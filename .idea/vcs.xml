@@ -2,5 +2,8 @@
 <project version="4">
   <component name="VcsDirectoryMappings">
     <mapping directory="$PROJECT_DIR$" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/tmp/cute-agent-latest" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/tmp/kernel-cli" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/tmp/opencli-v1.8.8" vcs="Git" />
   </component>
 </project>

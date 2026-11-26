@@ -63,9 +63,7 @@ public final class RuntimeEventToolPresentation {
     }
 
     private static boolean containsArtifactBodyOrLocalWriteArguments(String toolName) {
-        return "artifact_save".equals(toolName)
-                || "file_write".equals(toolName)
-                || "skill_script_runner".equals(toolName);
+        return "artifact_save".equals(toolName);
     }
 
     private static String limit(String value) {

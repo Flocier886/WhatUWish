@@ -5,8 +5,6 @@ description: 用于验证声明式脚本 action、结构化输出、artifact 引
 scenario: 当需要验证脚本化 skill runtime 行为时使用。
 version: 1.0.0
 owner: local-fixture
-toolRequirements:
-  - skill_script_runner
 tags:
   - fixture
   - script

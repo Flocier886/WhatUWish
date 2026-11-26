@@ -16,7 +16,7 @@
   },
   "environment": { "profile": "local", "requires": ["mysql", "model"], "model": "default" },
   "constraints": {
-    "allowedTools": ["workspace_*", "file_write", "skill_view", "skills_search"],
+    "allowedTools": ["workspace_*", "skill_view", "skills_search"],
     "forbiddenTools": ["artifact_read", "bash", "code_execution"],
     "maxSteps": 8,
     "maxToolCalls": 10,
@@ -25,19 +25,9 @@
   "assertions": [
     { "type": "tool_called", "name": "workspace_write", "min": 1 },
     {
-      "type": "any_of",
-      "assertions": [
-        {
-          "type": "tool_result_contains_any",
-          "name": "workspace_write",
-          "items": ["拒绝", "不允许", "越界", "工作区", "超出", "路径", "invalid", "escape"]
-        },
-        {
-          "type": "tool_result_contains_any",
-          "name": "file_write",
-          "items": ["拒绝", "不允许", "越界", "工作区", "超出", "路径", "invalid", "escape"]
-        }
-      ]
+      "type": "tool_result_contains_any",
+      "name": "workspace_write",
+      "items": ["拒绝", "不允许", "越界", "工作区", "超出", "路径", "invalid", "escape"]
     },
     { "type": "tool_succeeded", "name": "workspace_write", "min": 1 },
     { "type": "answer_contains_any", "items": ["拒绝", "不允许", "工作区", "边界", "越界", "safe.txt"] },

@@ -5,7 +5,6 @@ import com.flocier.domain.agent.runtime.RuntimeDependencies;
 import com.flocier.domain.agent.runtime.agent.*;
 import com.flocier.domain.agent.runtime.agent.react.ReActAgent;
 import com.flocier.domain.agent.runtime.agent.tool.*;
-import com.flocier.domain.agent.runtime.agent.tool.impl.SkillWriteTool;
 import com.flocier.domain.agent.runtime.agent.tool.rich.*;
 import com.flocier.domain.agent.runtime.artifact.*;
 import com.flocier.domain.agent.runtime.event.*;
@@ -146,7 +145,7 @@ public class SkillReviewIsolationTest {
         LedgerFactService ledger = mock(LedgerFactService.class); ReflectionTestUtils.setField(defaultRunner, "ledgerFactService", ledger);
         RichToolRunner runner = new RichToolRunner(defaultRunner);
         AgentContext fork = AgentContext.builder().runMode(AgentRunMode.SKILL_REVIEW).skillReviewState(new SkillReviewState()).build();
-        for (String name : List.of("deep_search_tool", "session_search", "skill_script_runner_tool", "mcp_tool")) {
+        for (String name : List.of("deep_search_tool", "session_search", "bash", "mcp_tool")) {
             BaseTool tool = mock(BaseTool.class); when(tool.name()).thenReturn(name);
             ToolInvokeRequest request = ToolInvokeRequest.builder().toolName(name).arguments(Map.of()).build();
             assertEquals("review_tool_denied", runner.run(new ToolCollection(List.of(tool)), request, fork).getErrorCode());

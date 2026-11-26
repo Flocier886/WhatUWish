@@ -65,7 +65,7 @@ public class ArtifactRuntimeLedgerTest {
     public void shouldNotCollectPlainStructuredOutputOrArtifactReadResult() {
         ArtifactRuntimeCollector collector = new ArtifactRuntimeCollector();
         ToolExecutionResult plainResult = ToolExecutionResult.builder()
-                .toolName("file_read")
+                .toolName("workspace_read")
                 .toolCallId("call-plain")
                 .sourceType("python")
                 .llmObservation("已读取文件内容")
@@ -85,7 +85,7 @@ public class ArtifactRuntimeLedgerTest {
                 .artifactDescriptors(List.of())
                 .build();
 
-        Assert.assertTrue(collector.collect(request("file_read", "call-plain"), plainResult, context()).isEmpty());
+        Assert.assertTrue(collector.collect(request("workspace_read", "call-plain"), plainResult, context()).isEmpty());
         Assert.assertTrue(collector.collect(request("artifact_read", "call-artifact-read"), artifactReadResult, context()).isEmpty());
     }
 
@@ -133,9 +133,9 @@ public class ArtifactRuntimeLedgerTest {
     @Test
     public void shouldKeepExplicitArtifactWhenToolFinishesWithFailure() {
         Fixture fixture = new Fixture();
-        ToolInvokeRequest request = request("file_write", "call-failed-after-save");
+        ToolInvokeRequest request = request("workspace_write", "call-failed-after-save");
         ToolExecutionResult result = ToolExecutionResult.builder()
-                .toolName("file_write")
+                .toolName("workspace_write")
                 .toolCallId("call-failed-after-save")
                 .sourceType("python")
                 .success(false)
@@ -144,7 +144,7 @@ public class ArtifactRuntimeLedgerTest {
                 .artifactDescriptors(List.of(completeDescriptor(
                         "artifact-survives-failure",
                         "saved-before-failure.md",
-                        "file_write",
+                        "workspace_write",
                         "artifacts/saved-before-failure.md",
                         64
                 )))

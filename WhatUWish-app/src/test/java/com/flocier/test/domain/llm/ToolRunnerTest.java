@@ -13,9 +13,6 @@ import com.flocier.domain.agent.runtime.agent.tool.mcp.McpToolDefinition;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolClient;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolResponseEntity;
-import com.flocier.domain.agent.runtime.agent.tool.impl.SkillExecuteTool;
-import com.flocier.domain.agent.runtime.skill.SkillExecutionResult;
-import com.flocier.domain.agent.runtime.skill.SkillExecutor;
 import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
@@ -81,9 +78,9 @@ public class ToolRunnerTest {
         pythonResponse.setStatus("failed");
         pythonResponse.setErrorCode("file_not_found");
         pythonResponse.setErrorMessage("File not found: README2.md");
-        pythonResponse.setLlmObservation("文件读取失败：目标文件不存在。建议先调用 directory_list 或 file_search 确认真实路径。");
+        pythonResponse.setLlmObservation("文件读取失败：目标文件不存在。建议先调用 workspace_list 或 workspace_glob 确认真实路径。");
         pythonResponse.setLedgerFacts(List.of(Map.of(
-                "factType", "file_read_failed",
+                "factType", "workspace_read_failed",
                 "failureType", "not_found"
         )));
         Mockito.when(pythonToolClient.execute(
@@ -96,7 +93,7 @@ public class ToolRunnerTest {
 
         ToolCollection pythonTools = new ToolCollection(List.of(
                 new PythonToolAdapter(
-                        "file_read",
+                        "workspace_read",
                         "read file from workspace",
                         Map.of("type", "object"),
                         "http://localhost:18081",
@@ -107,7 +104,7 @@ public class ToolRunnerTest {
         ToolExecutionResult pythonResult = toolRunner.run(
                 pythonTools,
                 ToolInvokeRequest.builder()
-                        .toolName("file_read")
+                        .toolName("workspace_read")
                         .toolCallId("call-py-fail")
                         .arguments(Map.of("path", "README2.md"))
                         .build(),
@@ -118,8 +115,8 @@ public class ToolRunnerTest {
         Assert.assertFalse(pythonResult.isSuccess());
         Assert.assertEquals("failed", pythonResult.getStatus());
         Assert.assertEquals("file_not_found", pythonResult.getErrorCode());
-        Assert.assertTrue(pythonResult.getLlmObservation().contains("directory_list"));
-        Assert.assertTrue(pythonResult.getLlmObservation().contains("file_search"));
+        Assert.assertTrue(pythonResult.getLlmObservation().contains("workspace_list"));
+        Assert.assertTrue(pythonResult.getLlmObservation().contains("workspace_glob"));
         Assert.assertEquals(1, pythonResult.getLedgerFacts().size());
         Assert.assertEquals("not_found", pythonResult.getLedgerFacts().get(0).get("failureType"));
     }
@@ -210,7 +207,7 @@ public class ToolRunnerTest {
         pythonResponse.setLlmObservation("搜索已执行完成，但没有找到目标内容。建议调整关键词或先查看目录结构。");
         pythonResponse.setStructured(Map.of("matches", List.of()));
         pythonResponse.setLedgerFacts(List.of(Map.of(
-                "factType", "file_search_empty",
+                "factType", "workspace_glob_empty",
                 "matchCount", 0
         )));
         Mockito.when(pythonToolClient.execute(
@@ -223,7 +220,7 @@ public class ToolRunnerTest {
 
         ToolCollection pythonTools = new ToolCollection(List.of(
                 new PythonToolAdapter(
-                        "file_search",
+                        "workspace_glob",
                         "search file content",
                         Map.of("type", "object"),
                         "http://localhost:18081",
@@ -234,7 +231,7 @@ public class ToolRunnerTest {
         ToolExecutionResult pythonResult = toolRunner.run(
                 pythonTools,
                 ToolInvokeRequest.builder()
-                        .toolName("file_search")
+                        .toolName("workspace_glob")
                         .toolCallId("call-py-empty")
                         .arguments(Map.of("query", "ledger", "path", "docs"))
                         .build(),
@@ -319,7 +316,7 @@ public class ToolRunnerTest {
 
         ToolCollection pythonTools = new ToolCollection(List.of(
                 new PythonToolAdapter(
-                        "file_read",
+                        "workspace_read",
                         "read file from workspace",
                         Map.of("type", "object"),
                         "http://localhost:18081",
@@ -330,7 +327,7 @@ public class ToolRunnerTest {
         ToolExecutionResult pythonResult = toolRunner.run(
                 pythonTools,
                 ToolInvokeRequest.builder()
-                        .toolName("file_read")
+                        .toolName("workspace_read")
                         .toolCallId("call-py")
                         .arguments(Map.of("path", "README.md"))
                         .build(),
@@ -364,57 +361,10 @@ public class ToolRunnerTest {
     }
 
     @Test
-    public void shouldProjectSkillPayloadIntoExecutionResult() {
-        SkillExecutor skillExecutor = Mockito.mock(SkillExecutor.class);
-        Mockito.when(skillExecutor.execute(
-                Mockito.anyString(),
-                Mockito.anyMap(),
-                Mockito.any(AgentContext.class),
-                Mockito.anyString()
-        )).thenReturn(SkillExecutionResult.builder()
-                .success(true)
-                .status("success")
-                .skillName("workspace-readme-summarizer")
-                .skillExecutionId("skill-exec-1")
-                .finalAnswer("Skill execution finished")
-                .llmObservation("Skill 已执行完成，可继续返回最终结果。")
-                .skillResultSummary("Skill execution finished")
-                .ledgerFacts(List.of(Map.of("factType", "skill_execution")))
-                .artifactRefs(List.of("artifacts/readme-summary.txt"))
-                .usedTools(List.of("file_read"))
-                .build());
-        SkillExecuteTool skillExecuteTool = new SkillExecuteTool(
-                "skill_execute_tool",
-                "skill",
-                Map.of("type", "object"),
-                skillExecutor
-        );
-        ToolExecutionResult result = toolRunner.run(
-                new ToolCollection(List.of(skillExecuteTool)),
-                ToolInvokeRequest.builder()
-                        .toolName("skill_execute_tool")
-                        .toolCallId("skill-call-1")
-                        .arguments(Map.of("skill_name", "workspace-readme-summarizer"))
-                        .build(),
-                AgentContext.builder().build()
-        );
-        Assert.assertEquals("skill", result.getSourceType());
-        Assert.assertEquals("workspace-readme-summarizer", result.getAttributes().get("skillName"));
-        Assert.assertEquals(1, result.getArtifactRefs().size());
-        Assert.assertEquals("Skill 已执行完成，可继续返回最终结果。", result.getLlmObservation());
-        Assert.assertEquals(1, result.getLedgerFacts().size());
-    }
-
-    @Test
     public void shouldClassifyAllMasterStyleSkillToolsAsSkillSource() {
         List<String> skillToolNames = List.of(
-                "skill_tool",
-                "skill_read_tool",
-                "skill_list_directory_tool",
-                "skill_glob_tool",
-                "skill_grep_tool",
-                "skill_script_runner_tool",
-                "skill_execute_tool"
+                "skills_search",
+                "skill_view"
         );
 
         for (String toolName : skillToolNames) {

@@ -25,8 +25,9 @@ test('搜索框直接输入，附件直接打开选择器，会话文件不挤�
     await expect(search).toBeFocused();
   }
 
+  const existingSessionChooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: '附件' }).click();
-  await expect(page.getByText('当前会话没有上传凭据，请先新建对话。')).toBeVisible();
+  await existingSessionChooser;
   if (testInfo.project.name === 'mobile') await page.getByRole('button', { name: '打开会话导航' }).click();
   await page.getByRole('button', { name: '新建对话' }).click();
   const fileChooser = page.waitForEvent('filechooser');

@@ -73,7 +73,7 @@ describe('projectRuntimeOperations', () => {
   });
 
   it('兼容缺少 Started、乱序输入和重复事件且不伪造 startedAt', () => {
-    const result = event(3, 'TOOL_RESULT', { toolInvocationId: 'tool-1', toolName: 'skill_read_tool', status: 'SUCCEEDED', observation: '读取完成' });
+    const result = event(3, 'TOOL_RESULT', { toolInvocationId: 'tool-1', toolName: 'skill_view', status: 'SUCCEEDED', observation: '读取完成' });
     const projected = projectRuntimeOperations([result, event(2, 'TOOL_PROGRESS', progress(), 'progress-2'), { ...result }]);
 
     expect(projected).toHaveLength(1);

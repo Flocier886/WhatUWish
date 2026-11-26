@@ -63,7 +63,7 @@ public class SkillReviewLiveTest {
         properties.add("memory.skill-review.timeout-seconds", () -> "240");
         properties.add("reactor.skill.runtime", () -> JSON.toJSONString(Map.of(
                 "enabled", true, "reactEnabled", true, "masterStyleToolsEnabled", true,
-                "legacySkillExecuteToolEnabled", false, "directories", List.of(SKILL_ROOT.toString()))));
+                "directories", List.of(SKILL_ROOT.toString()))));
     }
 
     @Test

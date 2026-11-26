@@ -12,7 +12,6 @@ import com.flocier.domain.agent.runtime.agent.tool.impl.McpToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.impl.MaterialTool;
 import com.flocier.domain.agent.runtime.agent.tool.cli.OpenCliArgv;
-import com.flocier.domain.agent.runtime.skill.SkillExecutionResult;
 import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
 import com.flocier.domain.ledger.service.LedgerFactService;
 import jakarta.annotation.Resource;
@@ -170,7 +169,6 @@ public class DefaultToolRunner implements ToolRunner {
                     .artifactDescriptors(copyArtifactDescriptors(payloadView.artifactDescriptors()))
                     .attributes(new LinkedHashMap<>())
                     .build();
-            enrichSkillAttributes(payload, result);
             // 材料产物先经账本批量登记；不能预先把尚未提交的 ID 写入运行 Registry。
             if (!AgentRunMode.isReview(context) && !(tool instanceof MaterialTool))
                 registerArtifactsAndEnrichObservation(context, request, result);
@@ -373,15 +371,7 @@ public class DefaultToolRunner implements ToolRunner {
 
     private boolean isSkillRuntimeTool(String toolName) {
         return switch (toolName == null ? "" : toolName) {
-            case "skill_tool",
-                 "skill_view",
-                 "skills_search",
-                 "skill_read_tool",
-                 "skill_list_directory_tool",
-                 "skill_glob_tool",
-                 "skill_grep_tool",
-                 "skill_script_runner_tool",
-                 "skill_execute_tool" -> true;
+            case "skill_view", "skills_search" -> true;
             default -> false;
         };
     }
@@ -431,9 +421,6 @@ public class DefaultToolRunner implements ToolRunner {
         if (payload instanceof ToolResultPayload resultPayload) {
             return fromToolPayload(toolName, resultPayload, context);
         }
-        if (payload instanceof SkillExecutionResult skillResult) {
-            return fromSkillResult(skillResult);
-        }
         return fromLegacyPayload(payload);
     }
 
@@ -460,21 +447,6 @@ public class DefaultToolRunner implements ToolRunner {
         );
     }
 
-    private ToolPayloadView fromSkillResult(SkillExecutionResult skillResult) {
-        return new ToolPayloadView(
-                skillResult.isSuccess(),
-                resolveStatus(skillResult.getStatus(), skillResult.isSuccess()),
-                skillResult.getErrorCode(),
-                skillResult.getErrorMessage(),
-                firstNonBlank(skillResult.getFinalAnswer(), skillResult.getSummary()),
-                firstNonBlank(skillResult.getLlmObservation(), skillResult.getFinalAnswer(), skillResult.getSummary()),
-                skillResult.getStructuredOutput() == null ? Map.of() : new LinkedHashMap<>(skillResult.getStructuredOutput()),
-                skillResult.getLedgerFacts(),
-                skillResult.getArtifactRefs(),
-                List.of()
-        );
-    }
-
     /**
      * 兼容层只做最小映射，不再给普通工具附加特化业务语义。
      */
@@ -493,17 +465,6 @@ public class DefaultToolRunner implements ToolRunner {
                 List.of(),
                 List.of()
         );
-    }
-
-    private void enrichSkillAttributes(Object payload, ToolExecutionResult result) {
-        if (!(payload instanceof SkillExecutionResult skillResult) || result == null) {
-            return;
-        }
-        // Skill 作为特殊工具执行时，会把子空间上下文带回主链路，便于 ledger 和后续分析复用。
-        result.putAttribute("skillName", skillResult.getSkillName());
-        result.putAttribute("skillExecutionId", skillResult.getSkillExecutionId());
-        result.putAttribute("skillResultSummary", skillResult.getSkillResultSummary());
-        result.putAttribute("usedTools", skillResult.getUsedTools());
     }
 
     private String resolveStatus(ToolPayloadView payloadView) {

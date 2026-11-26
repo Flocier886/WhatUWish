@@ -62,7 +62,7 @@ export const historySuccessReplay: RunReplay = {
   events: [
     event(historySuccess, 1, 'RUN_STARTED', { status: 'RUNNING', task: historySuccess.task }),
     event(historySuccess, 2, 'LLM_RESPONSE', { llmInvocationId: 'llm-history-1', stepNo: 1, model: 'gpt-5', scene: 'react-think', text: '我会先读取反馈目录，再归纳反复出现的问题。' }),
-    event(historySuccess, 3, 'TOOL_RESULT', { toolInvocationId: 'tool-history-1', toolName: 'skill_grep_tool', status: 'SUCCEEDED', association: 'PERSISTED', argumentsSummary: 'pattern=满意度|节奏|作业', observation: '在 48 条反馈中发现 19 条提到节奏偏快，12 条提到作业反馈延迟。', artifactIds: ['artifact-feedback-summary'] }),
+    event(historySuccess, 3, 'TOOL_RESULT', { toolInvocationId: 'tool-history-1', toolName: 'workspace_grep', status: 'SUCCEEDED', association: 'PERSISTED', argumentsSummary: 'pattern=满意度|节奏|作业', observation: '在 48 条反馈中发现 19 条提到节奏偏快，12 条提到作业反馈延迟。', artifactIds: ['artifact-feedback-summary'] }),
     event(historySuccess, 4, 'ARTIFACT_CREATED', { artifactId: 'artifact-feedback-summary', reference: 'artifact:feedback-summary-july', name: '课程反馈聚合表.csv', artifactType: 'dataset', mimeType: 'text/csv', size: 2840, summary: '按主题统计的 48 条课程反馈。', visibility: 'VISIBLE', sourceToolInvocationId: 'tool-history-1' }),
     event(historySuccess, 5, 'LLM_RESPONSE', { llmInvocationId: 'llm-history-2', stepNo: 2, model: 'gpt-5', scene: 'react-think', text: '反馈集中在节奏、作业反馈和案例关联度。我将输出可立即执行的优先级建议。' }),
     event(historySuccess, 6, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '已完成反馈汇总。建议：1. 将高密度模块拆分为两次课；2. 为作业建立 48 小时反馈承诺；3. 每周加入一个真实案例复盘。', artifactIds: ['artifact-feedback-summary'], artifactSelection: 'explicit' }),
@@ -74,7 +74,7 @@ export const historyFailureReplay: RunReplay = {
   events: [
     event(historyFailure, 1, 'RUN_STARTED', { status: 'RUNNING', task: historyFailure.task }),
     event(historyFailure, 2, 'LLM_RESPONSE', { llmInvocationId: 'llm-history-fail-1', stepNo: 1, model: 'gpt-5', scene: 'react-think', text: '我需要先检索本次任务的来源资料。' }),
-    event(historyFailure, 3, 'TOOL_RESULT', { toolInvocationId: 'tool-history-fail-1', toolName: 'skill_read_tool', status: 'FAILED', association: 'PERSISTED', observation: '等待来源服务响应超过 20 秒，未取得可供分析的内容。', errorCode: 'tool_timeout', errorMessage: '外部资料检索超时。' }),
+    event(historyFailure, 3, 'TOOL_RESULT', { toolInvocationId: 'tool-history-fail-1', toolName: 'skill_view', status: 'FAILED', association: 'PERSISTED', observation: '等待来源服务响应超过 20 秒，未取得可供分析的内容。', errorCode: 'tool_timeout', errorMessage: '外部资料检索超时。' }),
     event(historyFailure, 4, 'RUN_FAILED', { status: 'FAILED', errorCode: 'tool_timeout', errorMessage: '外部资料检索超时，未能完成本次分析。' }),
   ],
 };

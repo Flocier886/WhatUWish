@@ -1,12 +1,14 @@
 import type { RuntimeOperation } from './runtime-operation';
 
 const toolLabels: Record<string, string> = {
-  skill_tool: '使用技能',
-  skill_read_tool: '读取技能资料',
-  skill_list_directory_tool: '查看目录',
-  skill_glob_tool: '查找文件',
-  skill_grep_tool: '搜索内容',
-  skill_script_runner_tool: '运行脚本',
+  skills_search: '查找技能',
+  skill_view: '读取技能',
+  workspace_list: '查看目录',
+  workspace_glob: '查找文件',
+  workspace_grep: '搜索内容',
+  workspace_read: '读取文件',
+  workspace_write: '写入文件',
+  workspace_edit: '编辑文件',
   web_search: '搜索网页',
   web_fetch: '读取网页',
   code_execution: '执行 Python',

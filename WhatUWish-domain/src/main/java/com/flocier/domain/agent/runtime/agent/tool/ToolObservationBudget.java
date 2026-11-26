@@ -31,7 +31,7 @@ public final class ToolObservationBudget {
         Path root = context == null ? null : context.getAttribute(RunWorkspaceService.ROOT_ATTRIBUTE);
         if (root == null || toolName == null || toolName.isBlank()) return clipped(observation, cap);
         try {
-            Path dir = root.resolve(".cute/observations");
+            Path dir = root.resolve(".whatuwish/observations");
             Files.createDirectories(dir);
             Path file = dir.resolve(toolName + "-" + System.currentTimeMillis()
                     + "-" + SEQUENCE.incrementAndGet() + ".txt");
