@@ -1,4 +1,4 @@
-package com.flocier.domain.agent.browser;
+package com.flocier.trigger.config;
 
 import com.flocier.types.agent.config.AgentBrowserProperties;
 import com.flocier.types.agent.config.BrowserRelayProperties;
