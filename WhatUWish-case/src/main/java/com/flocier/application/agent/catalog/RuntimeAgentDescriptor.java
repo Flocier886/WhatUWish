@@ -1,4 +1,4 @@
-package com.flocier.application.agent.runtimeevent;
+package com.flocier.application.agent.catalog;
 
 /**
  * 面向运行时入口发布的 Agent 描述。

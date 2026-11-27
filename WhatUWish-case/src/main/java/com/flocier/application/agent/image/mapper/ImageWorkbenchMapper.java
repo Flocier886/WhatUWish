@@ -1,4 +1,4 @@
-package com.flocier.application.agent.image;
+package com.flocier.application.agent.image.mapper;
 
 import com.flocier.application.agent.image.command.ImageWorkbenchCommand;
 import com.flocier.application.agent.image.command.ImageWorkbenchUpload;
@@ -18,13 +18,13 @@ import java.util.List;
  *
  * <p>只做字段映射，不承载校验、存储或账本语义。</p>
  */
-final class ImageWorkbenchMapper {
+public final class ImageWorkbenchMapper {
 
     private ImageWorkbenchMapper() {
     }
 
     /** 把 HTTP 入口命令转换为领域命令；字节内容不做复制或解释。 */
-    static ImageWorkbenchGenerationCommand toDomainCommand(ImageWorkbenchCommand command) {
+    public static ImageWorkbenchGenerationCommand toDomainCommand(ImageWorkbenchCommand command) {
         if (command == null) {
             return null;
         }
@@ -40,7 +40,7 @@ final class ImageWorkbenchMapper {
                 .build();
     }
 
-    static ImageWorkbenchResultView toResultView(ImageWorkbenchResult result) {
+    public static ImageWorkbenchResultView toResultView(ImageWorkbenchResult result) {
         return ImageWorkbenchResultView.builder()
                 .executionId(result.getExecutionId())
                 .status(result.getStatus())
@@ -58,7 +58,7 @@ final class ImageWorkbenchMapper {
                 .build();
     }
 
-    static ImageWorkbenchHistoryPageView toHistoryPageView(ImageWorkbenchHistoryPage page) {
+    public static ImageWorkbenchHistoryPageView toHistoryPageView(ImageWorkbenchHistoryPage page) {
         return ImageWorkbenchHistoryPageView.builder()
                 .sessionId(page.getSessionId())
                 .pageNo(page.getPageNo())
