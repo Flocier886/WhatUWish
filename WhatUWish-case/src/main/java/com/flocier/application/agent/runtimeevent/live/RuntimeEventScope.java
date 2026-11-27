@@ -1,4 +1,4 @@
-package com.flocier.application.agent.runtimeevent;
+package com.flocier.application.agent.runtimeevent.live;
 
 /** 一次 Run 的固定展示身份。 */
 public final class RuntimeEventScope {

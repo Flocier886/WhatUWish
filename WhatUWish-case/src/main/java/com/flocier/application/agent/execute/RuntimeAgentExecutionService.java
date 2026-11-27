@@ -1,6 +1,7 @@
-package com.flocier.application.agent.runtimeevent;
+package com.flocier.application.agent.execute;
 
-import com.flocier.application.agent.execute.AgentExecuteCommand;
+import com.flocier.application.agent.catalog.RuntimeAgentCatalog;
+import com.flocier.application.agent.catalog.RuntimeAgentDescriptor;
 import com.flocier.application.agent.execute.react.ReactAgentExecuteStrategy;
 import com.flocier.application.agent.desktopcontrol.DesktopControlApplicationService;
 import com.flocier.application.agent.stream.NoopAgentSessionStream;

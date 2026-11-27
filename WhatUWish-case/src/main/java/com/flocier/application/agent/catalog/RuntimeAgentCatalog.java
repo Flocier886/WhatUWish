@@ -1,4 +1,4 @@
-package com.flocier.application.agent.runtimeevent;
+package com.flocier.application.agent.catalog;
 
 import com.flocier.types.exception.BizException;
 import org.springframework.stereotype.Service;

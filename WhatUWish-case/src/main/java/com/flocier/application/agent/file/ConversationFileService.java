@@ -2,7 +2,6 @@ package com.flocier.application.agent.file;
 
 import com.flocier.types.file.exception.ConversationFileAccessException;
 
-import com.flocier.types.artifact.model.ArtifactAccessState;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentRemover;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentStore;
@@ -12,6 +11,7 @@ import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentWriter;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactObjectKeyBuilder;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewDescriptor;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewPolicy;
+import com.flocier.domain.agent.runtime.file.ConversationFilePolicy;
 import com.flocier.domain.agent.runtime.file.ConversationFileRecord;
 import com.flocier.domain.agent.runtime.file.ConversationFileRepository;
 import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
@@ -23,13 +23,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
-import java.util.HexFormat;
 import java.util.List;
-import java.util.HashSet;
-import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
 
@@ -81,19 +76,17 @@ public class ConversationFileService {
     public ConversationFileView upload(String sessionId, String originalName,
                                        String contentType, long declaredSize, InputStream input) throws IOException {
         sessions.requireAccess(sessionId);
-        if (declaredSize <= 0) throw new ConversationFileAccessException("FILE_EMPTY");
-        if (declaredSize > maxFileBytes) throw new ConversationFileAccessException("FILE_TOO_LARGE");
+        ConversationFilePolicy.validateDeclaredSize(declaredSize, maxFileBytes);
         if (!uploads.tryAcquire()) throw new ConversationFileAccessException("FILE_UPLOAD_BUSY");
         try {
             byte[] content = input.readNBytes(maxFileBytes + 1);
-            if (content.length == 0) throw new ConversationFileAccessException("FILE_EMPTY");
-            if (content.length > maxFileBytes) throw new ConversationFileAccessException("FILE_TOO_LARGE");
-            if (content.length != declaredSize) throw new ConversationFileAccessException("FILE_SIZE_MISMATCH");
+            ConversationFilePolicy.validateContentLength(content.length, declaredSize, maxFileBytes);
             String fileId = UUID.randomUUID().toString();
             String key = keyBuilder.build(fileId);
-            String name = safeName(originalName);
-            String mime = safeContentMime(normalizeMime(contentType), name, content);
-            String hash = sha256(content);
+            String name = ConversationFilePolicy.safeName(originalName);
+            String mime = ConversationFilePolicy.effectiveMime(
+                    ConversationFilePolicy.normalizeMime(contentType), name, content);
+            String hash = ConversationFilePolicy.sha256(content);
             ArtifactContentLocator locator = new ArtifactContentLocator(storageType, key, null);
             if (!repository.reserveFileSlot(sessionId, maxFilesPerSession)) {
                 throw new ConversationFileAccessException("FILE_COUNT_LIMIT");
@@ -162,10 +155,7 @@ public class ConversationFileService {
      */
     public List<ConversationFileRecord> resolveSelection(String sessionId, List<String> fileIds) {
         if (fileIds == null || fileIds.isEmpty()) return List.of();
-        if (fileIds.size() > maxFilesPerSession || fileIds.stream().anyMatch(id -> id == null || id.isBlank())
-                || new HashSet<>(fileIds).size() != fileIds.size()) {
-            throw new ConversationFileAccessException("FILE_SELECTION_INVALID");
-        }
+        ConversationFilePolicy.validateSelection(fileIds, maxFilesPerSession);
         return fileIds.stream().map(id -> {
             ConversationFileRecord file = requireReady(sessionId, id);
             try {
@@ -195,7 +185,7 @@ public class ConversationFileService {
     /** 仅对后端认定可预览的类型开放内容；图片走二进制流，文本受预览大小上限约束。 */
     public Preview preview(String sessionId, String fileId) {
         ConversationFileRecord file = requireReady(sessionId, fileId);
-        ArtifactPreviewDescriptor descriptor = previewDescriptor(file);
+        ArtifactPreviewDescriptor descriptor = ConversationFilePolicy.previewDescriptor(file);
         if (descriptor == null) throw new ConversationFileAccessException("FILE_PREVIEW_UNSUPPORTED");
         if (ArtifactPreviewPolicy.isBinaryPreview(descriptor)) {
             return new Preview(descriptor, file.mimeType(), download(sessionId, fileId));
@@ -220,66 +210,12 @@ public class ConversationFileService {
 
     private ConversationFileView view(ConversationFileRecord file) {
         return new ConversationFileView(file.fileId(), file.sessionId(), file.displayName(), file.mimeType(),
-                file.fileSize(), file.status(), file.createdAt(), previewDescriptor(file), file.ready());
-    }
-
-    /** 生成版本化 Reader 合同；REMOVED/UNAVAILABLE 与不安全内容均没有预览描述。 */
-    private ArtifactPreviewDescriptor previewDescriptor(ConversationFileRecord file) {
-        if (!file.ready()) return null;
-        ArtifactAccessState state = ArtifactAccessState.AVAILABLE;
-        if (file.fileSize() <= ArtifactPreviewPolicy.PREVIEW_LIMIT_BYTES
-                && ArtifactPreviewPolicy.isPlainText(file.mimeType())) {
-            return ArtifactPreviewDescriptor.textV1();
-        }
-        if ("text/markdown".equals(file.mimeType()) || "text/x-markdown".equals(file.mimeType())) {
-            return ArtifactPreviewPolicy.describe(state, file.mimeType(), file.displayName(), file.fileSize());
-        }
-        if (ArtifactPreviewPolicy.isPreviewableRasterImage(file.mimeType())) {
-            return ArtifactPreviewPolicy.describe(state, file.mimeType(), file.displayName(), file.fileSize(),
-                    ArtifactPreviewDescriptor.imageV1());
-        }
-        return null;
-    }
-
-    /** 对文本 UTF-8 和栅格图片签名做校验；声明与字节不符时降为下载型内容。 */
-    private String safeContentMime(String mime, String name, byte[] content) {
-        boolean markdown = "text/markdown".equals(mime) || "text/x-markdown".equals(mime)
-                || ("application/octet-stream".equals(mime) && name.toLowerCase(Locale.ROOT).endsWith(".md"));
-        if (ArtifactPreviewPolicy.isPlainText(mime) || markdown) {
-            return ArtifactPreviewPolicy.isUtf8Text(content) ? (markdown ? "text/markdown" : mime)
-                    : "application/octet-stream";
-        }
-        if (ArtifactPreviewPolicy.isPreviewableRasterImage(mime)
-                && !ArtifactPreviewPolicy.matchesRasterSignature(mime, content)) {
-            return "application/octet-stream";
-        }
-        return mime;
+                file.fileSize(), file.status(), file.createdAt(),
+                ConversationFilePolicy.previewDescriptor(file), file.ready());
     }
 
     private ArtifactContentLocator locator(ConversationFileRecord file) {
         return new ArtifactContentLocator(file.storageType(), file.storageKey(), null);
-    }
-
-    private String safeName(String name) {
-        String value = name == null ? "" : name.replace('\\', '/');
-        value = value.substring(value.lastIndexOf('/') + 1).replaceAll("[\\p{Cntrl}]", "").trim();
-        if (value.isBlank() || ".".equals(value) || "..".equals(value)) return "attachment.bin";
-        return value.length() > 255 ? value.substring(0, 255) : value;
-    }
-
-    private String normalizeMime(String value) {
-        if (value == null || value.isBlank()) return "application/octet-stream";
-        String mime = value.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
-        return mime.length() <= 128 && mime.matches("[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+")
-                ? mime : "application/octet-stream";
-    }
-
-    private String sha256(byte[] value) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value));
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("SHA-256 unavailable", exception);
-        }
     }
 
     public record Preview(ArtifactPreviewDescriptor descriptor, String contentType, InputStream stream) {

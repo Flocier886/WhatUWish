@@ -1,5 +1,6 @@
-package com.flocier.application.agent.runtimeevent;
+package com.flocier.application.agent.stream;
 
+import com.flocier.application.agent.runtimeevent.live.RuntimeEventScope;
 import com.flocier.domain.agent.runtime.event.RunStatusPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEventDraft;
 import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;

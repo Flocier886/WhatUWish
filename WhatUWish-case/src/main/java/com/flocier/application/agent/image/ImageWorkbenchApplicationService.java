@@ -1,6 +1,7 @@
 package com.flocier.application.agent.image;
 
 import com.flocier.application.agent.image.command.ImageWorkbenchCommand;
+import com.flocier.application.agent.image.mapper.ImageWorkbenchMapper;
 import com.flocier.application.agent.image.result.ImageWorkbenchHistoryPageView;
 import com.flocier.application.agent.image.result.ImageWorkbenchResultView;
 import com.flocier.domain.agent.image.service.ImageWorkbenchGenerationService;

@@ -9,14 +9,17 @@
  *   <li>{@code auth}：注册、登录、刷新、改密与令牌校验的用例编排。</li>
  *   <li>{@code artifact}：文件访问 seam，按当前登录用户解析 Artifact 访问主体。</li>
  *   <li>{@code browser}：Agent 浏览器会话与扩展配对的用例编排；Socket / 实现在 domain port 之后。</li>
+ *   <li>{@code catalog}：Runtime Event API 可启动能力的目录与描述。</li>
  *   <li>{@code desktopcontrol}：桌面接管状态迁移与归属校验。</li>
- *   <li>{@code execute}：ReAct 执行策略与 Agent 上下文适配。</li>
- *   <li>{@code file}：Run 前会话文件的上传、选择、预览与下载编排。</li>
+ *   <li>{@code execute}：Agent 命令、执行策略与 Runtime Agent 调度。</li>
+ *   <li>{@code file}：Run 前会话文件的上传、选择、预览与下载编排；命名、MIME 与预览规则
+ *       位于 {@code domain.agent.runtime.file.ConversationFilePolicy}。</li>
  *   <li>{@code image}：图片工作台用例，仅做命令/视图映射，领域逻辑位于
  *       {@code domain.agent.image}。</li>
- *   <li>{@code runtimeevent}：Runtime Event 的实时订阅、历史查询与状态适配。</li>
- *   <li>{@code stream}：协议无关的会话输出端口与 Printer 适配；SSE 帧格式只在
- *       trigger 侧实现。</li>
+ *   <li>{@code runtimeevent.live}：实时事件的作用域、订阅注册表与发布适配。</li>
+ *   <li>{@code runtimeevent.history}：历史会话 / Run 查询与回放 DTO。</li>
+ *   <li>{@code stream}：协议无关的会话输出端口与 Printer 适配（含 RUN_STATUS 事件适配）；
+ *       SSE 帧格式只在 trigger 侧实现。</li>
  * </ul>
  *
  * <h2>边界约束</h2>

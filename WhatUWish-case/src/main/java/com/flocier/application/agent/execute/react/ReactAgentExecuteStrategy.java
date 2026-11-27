@@ -2,14 +2,15 @@ package com.flocier.application.agent.execute.react;
 
 import com.flocier.application.agent.execute.AgentExecuteCommand;
 import com.flocier.application.agent.execute.IExecuteStrategy;
+import com.flocier.application.agent.runtimeevent.live.RuntimeEventScope;
+import com.flocier.application.agent.stream.AgentSessionPrinter;
 import com.flocier.application.agent.stream.AgentSessionStream;
-import com.flocier.application.agent.runtimeevent.RuntimeEventScope;
-import com.flocier.application.agent.runtimeevent.RuntimeEventStatusPrinter;
+import com.flocier.application.agent.stream.RuntimeEventStatusPrinter;
+import com.flocier.application.agent.stream.StreamAgentResultWriter;
 import com.flocier.domain.agent.model.entity.ExecuteCommandEntity;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.printer.Printer;
 import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
-import com.flocier.domain.agent.runtime.stream.AgentResultWriter;
 import com.flocier.domain.agent.service.execute.react.ReactAgentWorkflowExecuteStrategy;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
@@ -31,7 +32,7 @@ public class ReactAgentExecuteStrategy implements IExecuteStrategy {
     public void execute(AgentExecuteCommand request, AgentSessionStream stream) throws Exception {
         String requestId = request.getRequestId() == null || request.getRequestId().isBlank() ? UUID.randomUUID().toString() : request.getRequestId();
         String runId = request.getRunId() == null || request.getRunId().isBlank() ? UUID.randomUUID().toString() : request.getRunId();
-        Printer printer = new RuntimeEventStatusPrinter(new com.flocier.application.agent.stream.AgentSessionPrinter(stream),
+        Printer printer = new RuntimeEventStatusPrinter(new AgentSessionPrinter(stream),
                 runtimeEventPublisher, new RuntimeEventScope(request.getSessionId(), runId, requestId, request.getAiAgentId()));
         AgentContext agentContext = AgentContext.builder()
                 .requestId(requestId)
@@ -90,22 +91,5 @@ public class ReactAgentExecuteStrategy implements IExecuteStrategy {
         }
         String normalized = text.replace('\n', ' ').replace('\r', ' ').trim();
         return normalized.length() <= 200 ? normalized : normalized.substring(0, 200) + "...";
-    }
-
-    private static class StreamAgentResultWriter implements AgentResultWriter {
-        private final AgentSessionStream stream;
-
-        private StreamAgentResultWriter(AgentSessionStream stream) {
-            this.stream = stream;
-        }
-
-        @Override
-        public void write(Object object) {
-            try {
-                stream.send("message", object);
-            } catch (Exception e) {
-                throw new RuntimeException(e);
-            }
-        }
     }
 }
