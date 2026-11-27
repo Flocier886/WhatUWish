@@ -4,8 +4,8 @@ import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentStoreException;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactStorageType;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactStoredContent;
-import com.flocier.infrastructure.artifact.ArtifactContentStoreBackend;
-import com.flocier.infrastructure.artifact.RoutingArtifactContentStore;
+import com.flocier.infrastructure.artifact.port.ArtifactContentStoreBackend;
+import com.flocier.infrastructure.artifact.service.RoutingArtifactContentStore;
 import org.junit.Test;
 
 import java.io.ByteArrayInputStream;

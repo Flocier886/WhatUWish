@@ -1,6 +1,6 @@
 package com.flocier.test.domain.ledger;
 
-import com.flocier.infrastructure.artifact.ArtifactS3Properties;
+import com.flocier.infrastructure.artifact.config.ArtifactS3Properties;
 import org.junit.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;

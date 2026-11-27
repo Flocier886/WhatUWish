@@ -1,4 +1,4 @@
-package com.flocier.infrastructure.artifact;
+package com.flocier.config;
 
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentStore;
 import com.flocier.domain.agent.runtime.artifact.migration.ArtifactMigrationService;

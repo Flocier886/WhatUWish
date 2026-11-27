@@ -7,8 +7,8 @@ import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentAccessSe
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
 import com.flocier.domain.agent.runtime.artifact.content.TrustedLocalArtifactAccessAuthorizer;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
-import com.flocier.infrastructure.artifact.LocalArtifactContentStoreBackend;
-import com.flocier.infrastructure.artifact.RoutingArtifactContentStore;
+import com.flocier.infrastructure.artifact.adapter.LocalArtifactContentStoreBackend;
+import com.flocier.infrastructure.artifact.service.RoutingArtifactContentStore;
 import com.flocier.infrastructure.adapter.repository.InMemoryArtifactLedgerRepository;
 import org.junit.Rule;
 import org.junit.Test;

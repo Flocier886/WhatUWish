@@ -1,4 +1,4 @@
-package com.flocier.infrastructure.artifact;
+package com.flocier.infrastructure.artifact.config;
 
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactObjectKeyBuilder;
 

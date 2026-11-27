@@ -33,7 +33,9 @@ public class LlmRuntimeAutoConfigurationTest {
             assertEquals("default-chat", settings.getDefaultModel());
             assertEquals("gpt-4o-mini", settings.getModels().get("default-chat").getModel());
             assertEquals("https://api.example.com", settings.getProviders().get("default-openai").getBaseUrl());
-            assertEquals(Double.valueOf(0.8), settings.getModels().get("default-chat").getExtParams().get("top_p"));
+            assertEquals(0.8d,
+                    ((Number) settings.getModels().get("default-chat").getExtParams().get("top_p")).doubleValue(),
+                    1e-9);
         });
     }
 

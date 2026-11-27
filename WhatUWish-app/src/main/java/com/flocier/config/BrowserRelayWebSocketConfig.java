@@ -1,4 +1,7 @@
-package com.flocier.trigger.http.browser;
+package com.flocier.config;
+
+import com.flocier.trigger.http.browser.BrowserRelayHandshakeInterceptor;
+import com.flocier.trigger.http.browser.BrowserRelayWebSocketHandler;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;

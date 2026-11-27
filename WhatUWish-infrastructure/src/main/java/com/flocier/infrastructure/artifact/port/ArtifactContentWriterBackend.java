@@ -1,4 +1,4 @@
-package com.flocier.infrastructure.artifact;
+package com.flocier.infrastructure.artifact.port;
 
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentWriteRequest;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;

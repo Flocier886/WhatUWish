@@ -3,7 +3,7 @@ package com.flocier.test.domain.ledger;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentStoreException;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactStorageType;
-import com.flocier.infrastructure.artifact.LocalArtifactContentStoreBackend;
+import com.flocier.infrastructure.artifact.adapter.LocalArtifactContentStoreBackend;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;

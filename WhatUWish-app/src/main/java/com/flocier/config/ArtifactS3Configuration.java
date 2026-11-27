@@ -1,4 +1,6 @@
-package com.flocier.infrastructure.artifact;
+package com.flocier.config;
+
+import com.flocier.infrastructure.artifact.config.ArtifactS3Properties;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
