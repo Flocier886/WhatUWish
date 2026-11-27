@@ -1,4 +1,6 @@
-package com.flocier.infrastructure.artifact;
+package com.flocier.infrastructure.artifact.adapter;
+
+import com.flocier.infrastructure.artifact.config.ArtifactS3Properties;
 
 import com.flocier.domain.agent.runtime.artifact.migration.ArtifactMigrationWriteException;
 import com.flocier.domain.agent.runtime.artifact.migration.ArtifactMigrationWriter;

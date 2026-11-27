@@ -19,8 +19,8 @@ import com.flocier.domain.ledger.adapter.repository.IToolInvocationLedgerReposit
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
 import com.flocier.domain.ledger.service.LedgerRecordingService;
-import com.flocier.infrastructure.artifact.LocalArtifactContentStoreBackend;
-import com.flocier.infrastructure.artifact.RoutingArtifactContentStore;
+import com.flocier.infrastructure.artifact.adapter.LocalArtifactContentStoreBackend;
+import com.flocier.infrastructure.artifact.service.RoutingArtifactContentStore;
 import com.flocier.infrastructure.adapter.repository.InMemoryConversationFileRepository;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;

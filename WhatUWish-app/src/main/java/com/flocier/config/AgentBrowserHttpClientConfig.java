@@ -1,4 +1,4 @@
-package com.flocier.infrastructure.adapter.port;
+package com.flocier.config;
 
 import java.net.http.HttpClient;
 import java.time.Duration;

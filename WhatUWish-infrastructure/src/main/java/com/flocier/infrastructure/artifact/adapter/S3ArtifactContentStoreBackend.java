@@ -1,4 +1,8 @@
-package com.flocier.infrastructure.artifact;
+package com.flocier.infrastructure.artifact.adapter;
+
+import com.flocier.infrastructure.artifact.config.ArtifactS3Properties;
+import com.flocier.infrastructure.artifact.port.ArtifactContentStoreBackend;
+import com.flocier.infrastructure.artifact.port.ArtifactContentWriterBackend;
 
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentWriteRequest;

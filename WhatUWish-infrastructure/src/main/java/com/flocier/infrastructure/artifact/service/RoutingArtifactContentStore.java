@@ -1,4 +1,6 @@
-package com.flocier.infrastructure.artifact;
+package com.flocier.infrastructure.artifact.service;
+
+import com.flocier.infrastructure.artifact.port.ArtifactContentStoreBackend;
 
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentStore;
