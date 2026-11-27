@@ -4,7 +4,7 @@
 
 2026-11-27 OpenSpec 归档已完成：57 个变更进入 `openspec/changes/archive/`（含 2 个废弃归档），`openspec/specs/` 已建立 77 份 canonical 规格（`openspec validate --specs --strict` 全部通过）。仍留在 `openspec/changes/` 的 23 个变更、归档方式与依赖阻塞原因见 `docs/openspec-archive-handoff.md`。**补功能前先查 `docs/deferred-backlog.md`**：它汇总了各变更明确延后的能力、生产化前提和已被后续变更覆盖的 Non-Goals。归档变更的 proposal/design 仍完整保留，检索方法见该文档第 5 节。
 
-2026-11-27 Phase 4 结构整理第一、二批已完成（`62382da`、`25ddad0`、`b55479a`）：根目录临时产物移出仓库、空包删除、`BrowserPropertiesConfig` 移到 `trigger/config`。第三批（domain 包移动）需更谨慎，进度与既有问题（陈旧 `target` mapper XML、`ApiTest` 在 MOCK 环境下失败）见 `docs/phase4-structure-cleanup-handoff.md`。
+2026-11-27 结构整理已完成两轮。第一轮（`62382da`、`25ddad0`、`b55479a`）清理根目录临时产物与空包；第二轮（`c45b924`、`b7e73d3`、`f900a78`、`8bc5c0a`）把 `adapter-host`/`browser-extension` 提升到仓库根目录、Java 私密配置收敛到 `application-dev.yml`、仓储适配器去掉 `Mysql` 前缀并归入 `adapter/repository`、`artifact` 按 port/adapter/service/config 分层、`@Configuration` 集中到 `WhatUWish-app` 的 `com.flocier.config`（`ReactorConfig` 因被 domain 直接注入而保留）。`case`、其余 domain、`trigger`、`types`、Python 侧按用户后续指导再动；进度与既有问题见 `docs/phase4-structure-cleanup-handoff.md` 第 6 节。
 
 本文件用于给新的 Codex 窗口提供项目级协作约定。执行具体功能前，请先阅读相关需求文档，尤其是当前版本交接文档：
 
