@@ -9,7 +9,7 @@ import com.flocier.domain.agent.runtime.file.ConversationFileRecord;
 import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
 import com.flocier.infrastructure.artifact.adapter.LocalArtifactContentStoreBackend;
 import com.flocier.infrastructure.artifact.service.RoutingArtifactContentStore;
-import com.flocier.infrastructure.adapter.repository.InMemoryConversationFileRepository;
+import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryConversationFileRepository;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;

@@ -1,4 +1,4 @@
-package com.flocier.infrastructure.adapter.repository;
+package com.flocier.infrastructure.adapter.repository.mysql;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;

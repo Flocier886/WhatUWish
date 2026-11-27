@@ -2,7 +2,7 @@ package com.flocier.test.domain.cli;
 
 import com.flocier.domain.agent.adapter.port.AgentBrowserSession;
 import com.flocier.infrastructure.adapter.port.AgentBrowserSessionAdapter;
-import com.flocier.infrastructure.adapter.repository.AgentBrowserSessionPersistenceService;
+import com.flocier.infrastructure.adapter.repository.mysql.AgentBrowserSessionPersistenceService;
 import com.flocier.infrastructure.dao.IAiAgentBrowserSessionDao;
 import com.flocier.types.agent.config.AgentBrowserProperties;
 import org.junit.Test;

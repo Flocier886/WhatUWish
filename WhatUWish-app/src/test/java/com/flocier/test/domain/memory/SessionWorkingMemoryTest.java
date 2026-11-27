@@ -10,7 +10,7 @@ import com.flocier.domain.agent.runtime.memory.SessionContextCompactionService;
 import com.flocier.domain.agent.runtime.memory.WorkingMemoryCompactor;
 import com.flocier.domain.agent.runtime.memory.WorkingMemoryProjector;
 import com.flocier.domain.agent.runtime.memory.SessionWorkingMemoryRepository;
-import com.flocier.infrastructure.adapter.repository.InMemorySessionWorkingMemoryRepository;
+import com.flocier.infrastructure.adapter.repository.inmemory.InMemorySessionWorkingMemoryRepository;
 import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;

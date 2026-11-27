@@ -1,4 +1,4 @@
-package com.flocier.infrastructure.adapter.repository;
+package com.flocier.infrastructure.adapter.repository.inmemory;
 
 import com.flocier.domain.ledger.adapter.repository.IRunLedgerRepository;
 import com.flocier.domain.ledger.model.entity.RunLedgerEntity;

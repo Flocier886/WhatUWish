@@ -1,4 +1,4 @@
-package com.flocier.infrastructure.adapter.repository;
+package com.flocier.infrastructure.adapter.repository.mysql;
 
 import com.flocier.domain.ledger.adapter.repository.IDeepSearchExecutionRepository;
 import com.flocier.domain.ledger.model.entity.DeepSearchExecutionEntity;
