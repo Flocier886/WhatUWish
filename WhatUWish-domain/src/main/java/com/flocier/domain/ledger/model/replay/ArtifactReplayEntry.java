@@ -1,6 +1,6 @@
 package com.flocier.domain.ledger.model.replay;
 
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessState;
+import com.flocier.types.artifact.model.ArtifactAccessState;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewPolicy;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewDescriptor;
 import lombok.Getter;

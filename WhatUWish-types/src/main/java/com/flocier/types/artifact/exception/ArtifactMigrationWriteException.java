@@ -1,4 +1,4 @@
-package com.flocier.domain.agent.runtime.artifact.migration;
+package com.flocier.types.artifact.exception;
 
 public class ArtifactMigrationWriteException extends RuntimeException {
     public ArtifactMigrationWriteException(String code) {

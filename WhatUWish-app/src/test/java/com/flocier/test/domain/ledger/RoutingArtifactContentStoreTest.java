@@ -1,7 +1,7 @@
 package com.flocier.test.domain.ledger;
 
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentStoreException;
+import com.flocier.types.artifact.exception.ArtifactContentStoreException;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactStorageType;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactStoredContent;
 import com.flocier.infrastructure.artifact.port.ArtifactContentStoreBackend;

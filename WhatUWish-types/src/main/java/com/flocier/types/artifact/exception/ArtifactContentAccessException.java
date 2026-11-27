@@ -1,4 +1,6 @@
-package com.flocier.domain.agent.runtime.artifact.content;
+package com.flocier.types.artifact.exception;
+
+import com.flocier.types.artifact.model.ArtifactAccessState;
 
 /** HTTP 层可映射的用户内容访问失败，不携带内部定位信息。 */
 public class ArtifactContentAccessException extends RuntimeException {

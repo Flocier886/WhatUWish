@@ -1,5 +1,7 @@
 package com.flocier.domain.agent.runtime.artifact.content;
 
+import com.flocier.types.artifact.model.ArtifactAccessState;
+
 import lombok.Value;
 
 /** 面向交付区的受控 Artifact 投影。 */

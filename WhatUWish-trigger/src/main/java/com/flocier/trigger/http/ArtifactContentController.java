@@ -2,8 +2,8 @@ package com.flocier.trigger.http;
 
 import com.flocier.api.response.Response;
 import com.flocier.application.agent.artifact.ArtifactContentApplicationService;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessState;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentAccessException;
+import com.flocier.types.artifact.model.ArtifactAccessState;
+import com.flocier.types.artifact.exception.ArtifactContentAccessException;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentAccessService;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
 import lombok.RequiredArgsConstructor;

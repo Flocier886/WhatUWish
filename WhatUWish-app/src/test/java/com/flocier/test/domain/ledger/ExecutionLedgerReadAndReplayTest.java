@@ -1,10 +1,10 @@
 package com.flocier.test.domain.ledger;
 
 import com.flocier.domain.agent.runtime.artifact.ArtifactReplayResolver;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessState;
+import com.flocier.types.artifact.model.ArtifactAccessState;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentStore;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentStoreException;
+import com.flocier.types.artifact.exception.ArtifactContentStoreException;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactStoredContent;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.ledger.model.entity.LlmInvocationLedgerEntity;

@@ -1,12 +1,14 @@
 package com.flocier.application.agent.imagegeneration.workbench;
 
+import com.flocier.types.imagegeneration.exception.WorkbenchImageGenerationException;
+
 import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.reactor.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationExecutionKernel;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationFinalResult;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationInputArtifactDescriptor;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationStartRequest;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessState;
+import com.flocier.types.artifact.model.ArtifactAccessState;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentAccessService;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentWriteRequest;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentWriter;

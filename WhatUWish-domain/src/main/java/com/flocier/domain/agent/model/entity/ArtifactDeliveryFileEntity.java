@@ -1,7 +1,7 @@
 package com.flocier.domain.agent.model.entity;
 
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeBinding;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessState;
+import com.flocier.types.artifact.model.ArtifactAccessState;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFileMapper;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewDescriptor;

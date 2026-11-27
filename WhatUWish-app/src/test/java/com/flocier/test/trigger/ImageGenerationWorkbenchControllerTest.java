@@ -2,14 +2,14 @@ package com.flocier.test.trigger;
 
 import com.flocier.application.agent.artifact.ArtifactContentApplicationService;
 import com.flocier.application.agent.imagegeneration.workbench.WorkbenchImageArtifact;
-import com.flocier.application.agent.imagegeneration.workbench.WorkbenchImageGenerationException;
+import com.flocier.types.imagegeneration.exception.WorkbenchImageGenerationException;
 import com.flocier.application.agent.imagegeneration.workbench.WorkbenchImageGenerationExecutionService;
 import com.flocier.application.agent.imagegeneration.workbench.WorkbenchImageGenerationHistoryItem;
 import com.flocier.application.agent.imagegeneration.workbench.WorkbenchImageGenerationHistoryPage;
 import com.flocier.application.agent.imagegeneration.workbench.WorkbenchImageGenerationHistoryService;
 import com.flocier.application.agent.imagegeneration.workbench.WorkbenchImageGenerationResult;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessState;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentAccessException;
+import com.flocier.types.artifact.model.ArtifactAccessState;
+import com.flocier.types.artifact.exception.ArtifactContentAccessException;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentAccessService;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewDescriptor;

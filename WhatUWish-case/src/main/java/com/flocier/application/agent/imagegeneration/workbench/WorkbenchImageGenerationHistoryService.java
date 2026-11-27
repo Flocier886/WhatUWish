@@ -1,7 +1,9 @@
 package com.flocier.application.agent.imagegeneration.workbench;
 
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessState;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentAccessException;
+import com.flocier.types.imagegeneration.exception.WorkbenchImageGenerationException;
+
+import com.flocier.types.artifact.model.ArtifactAccessState;
+import com.flocier.types.artifact.exception.ArtifactContentAccessException;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentAccessService;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewDescriptor;
