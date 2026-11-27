@@ -1,11 +1,11 @@
 # 复制为 application.local.yaml 后填写真实值。
 # application.local.yaml 已被 Git 忽略，绝不能提交密钥。
 
-# 须与 Java config/application.local.yml 的 conversation.material.bridge-token 完全一致。
+# 须与 Java application-dev.yml 的 conversation.material.bridge-token 完全一致。
 # material-bridge:
 #   token: "在这里填写两端共用的随机令牌"
 
-# Kernel Key 属于 Java 后端，写入 Java config/application.local.yml 的 reactor.agent-browser。
+# Kernel Key 属于 Java 后端，写入 Java application-dev.yml 的 reactor.agent-browser。
 
 web-search:
   # 仅使用现有 Tavily 时：api-key: "在这里填写 Tavily API Key"
