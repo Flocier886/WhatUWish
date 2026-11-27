@@ -18,7 +18,7 @@ from app.tool.report.core.report_core import html_report, markdown_report, ppt_r
 from app.tool.report.core.prompts import FIX_HTML_PROMPT, HTML_PROMPT, HTML_TASK_TEMPLATE, render_html_task, render_markdown_prompt, render_ppt_prompt
 from app.tool.report.service import DeltaAggregator, ReportService, sanitize_output
 from app.tool.report.settings import ReportRuntimeSettings
-from app.runtime.artifact_storage import StoredArtifact
+from app.runtime.artifact import StoredArtifact
 from app.runtime.errors import ToolExecutionError
 
 

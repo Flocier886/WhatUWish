@@ -8,7 +8,7 @@ from app.tool.deepsearch.models import DeepSearchDeliveryDisposition, DeepSearch
 from app.tool.deepsearch.synthesis.prompts import MASTER_ANSWER_PROMPT, writer_prompt
 from app.tool.deepsearch.service import DeepSearchService, _budget
 from app.tool.deepsearch.settings import DeepSearchRuntimeSettings
-from app.runtime.artifact_storage import StoredArtifact
+from app.runtime.artifact import StoredArtifact
 from app.runtime.errors import ToolExecutionError
 from app.tool.web.search_provider import SearchHit
 from app.tool.web.web_security import FetchedResponse

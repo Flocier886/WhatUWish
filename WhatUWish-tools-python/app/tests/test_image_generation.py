@@ -23,7 +23,7 @@ from app.tool.image_generation.models import (
 from app.tool.image_generation.service import ImageGenerationService
 from app.tool.image_generation.settings import ImageGenerationSettings
 from app.main import app
-from app.runtime.artifact_storage import StoredArtifact
+from app.runtime.artifact import StoredArtifact
 from app.runtime.errors import ToolExecutionError
 
 

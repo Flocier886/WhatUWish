@@ -1,4 +1,4 @@
-from app.runtime.artifact_storage import ArtifactStorageError, persist_text
+from app.runtime.artifact import ArtifactStorageError, persist_text
 from app.runtime.context import clip_text
 from app.runtime.errors import ToolExecutionError
 from app.runtime.models import ToolExecuteRequest, ToolExecuteResponse

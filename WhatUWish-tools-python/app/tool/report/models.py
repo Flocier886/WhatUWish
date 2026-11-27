@@ -10,7 +10,7 @@ from uuid import uuid4
 from pydantic import Field, field_validator
 
 from app.runtime.models import RuntimeModel
-from app.runtime.artifact_storage import StoredArtifact
+from app.runtime.artifact import StoredArtifact
 
 
 REPORT_PROGRESS_EVENT_VERSION = "report_progress_event.v1"

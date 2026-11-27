@@ -8,7 +8,7 @@ from typing import Any, Mapping
 
 from bs4 import BeautifulSoup
 
-from app.runtime.artifact_storage import ArtifactStorageError, persist_text
+from app.runtime.artifact import ArtifactStorageError, persist_text
 from app.runtime.configuration import load_application_configuration
 from app.runtime.context import clip_text
 from app.runtime.errors import ToolExecutionError
