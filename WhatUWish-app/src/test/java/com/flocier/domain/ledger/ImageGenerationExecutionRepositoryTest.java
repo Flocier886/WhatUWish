@@ -3,7 +3,7 @@ package com.flocier.domain.ledger;
 import com.flocier.domain.ledger.model.entity.ImageGenerationExecutionEntity;
 import com.flocier.domain.ledger.model.entity.ImageGenerationExecutionInputArtifactEntity;
 import com.flocier.domain.ledger.model.entity.ImageGenerationExecutionSource;
-import com.flocier.infrastructure.adapter.repository.InMemoryImageGenerationExecutionRepository;
+import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryImageGenerationExecutionRepository;
 import java.time.Instant;
 import java.util.List;
 import org.junit.Assert;

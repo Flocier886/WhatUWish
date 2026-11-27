@@ -1,4 +1,4 @@
-package com.flocier.infrastructure.adapter.repository;
+package com.flocier.infrastructure.adapter.repository.mysql;
 
 import com.flocier.domain.agent.runtime.file.ConversationFileRecord;
 import com.flocier.domain.agent.runtime.file.ConversationFileRepository;

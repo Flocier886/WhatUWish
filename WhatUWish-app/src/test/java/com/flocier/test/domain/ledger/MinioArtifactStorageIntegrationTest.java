@@ -9,7 +9,7 @@ import com.flocier.infrastructure.artifact.config.ArtifactS3Properties;
 import com.flocier.infrastructure.artifact.service.RoutingArtifactContentStore;
 import com.flocier.infrastructure.artifact.service.RoutingArtifactContentWriter;
 import com.flocier.infrastructure.artifact.adapter.S3ArtifactContentStoreBackend;
-import com.flocier.infrastructure.adapter.repository.InMemoryConversationFileRepository;
+import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryConversationFileRepository;
 import org.junit.Assume;
 import org.junit.Test;
 import software.amazon.awssdk.core.sync.RequestBody;

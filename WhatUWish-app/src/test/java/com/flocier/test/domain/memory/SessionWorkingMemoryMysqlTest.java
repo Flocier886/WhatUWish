@@ -4,7 +4,7 @@ import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
 import com.flocier.domain.agent.runtime.memory.WorkingMemoryProjector;
 import com.flocier.domain.agent.runtime.memory.SessionWorkingMemoryRepository;
-import com.flocier.infrastructure.adapter.repository.SessionWorkingMemoryAdapter;
+import com.flocier.infrastructure.adapter.repository.mysql.SessionWorkingMemoryAdapter;
 import com.flocier.infrastructure.dao.IWorkingMemoryCompactionDao;
 import com.flocier.infrastructure.dao.IWorkingMemoryMessageDao;
 import com.flocier.infrastructure.dao.IWorkingMemoryTurnDao;

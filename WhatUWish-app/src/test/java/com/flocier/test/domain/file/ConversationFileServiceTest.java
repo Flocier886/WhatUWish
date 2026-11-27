@@ -6,7 +6,7 @@ import com.flocier.application.agent.file.ConversationFileSessionService;
 import com.flocier.infrastructure.artifact.adapter.LocalArtifactContentStoreBackend;
 import com.flocier.infrastructure.artifact.service.RoutingArtifactContentStore;
 import com.flocier.infrastructure.artifact.service.RoutingArtifactContentWriter;
-import com.flocier.infrastructure.adapter.repository.InMemoryConversationFileRepository;
+import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryConversationFileRepository;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;

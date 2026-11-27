@@ -11,7 +11,7 @@ import com.flocier.domain.agent.service.execute.react.step.factory.DefaultReactW
 import com.flocier.domain.ledger.service.LedgerFactService;
 import com.flocier.infrastructure.artifact.adapter.LocalArtifactContentStoreBackend;
 import com.flocier.infrastructure.artifact.service.RoutingArtifactContentStore;
-import com.flocier.infrastructure.adapter.repository.InMemoryConversationFileRepository;
+import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryConversationFileRepository;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;

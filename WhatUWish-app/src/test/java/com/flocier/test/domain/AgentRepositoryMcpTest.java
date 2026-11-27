@@ -1,7 +1,7 @@
 package com.flocier.test.domain;
 
 import com.flocier.domain.agent.model.vo.AiClientToolMcpVO;
-import com.flocier.infrastructure.adapter.repository.AgentRepository;
+import com.flocier.infrastructure.adapter.repository.mysql.AgentRepository;
 import com.flocier.infrastructure.dao.IAiClientToolMcpDao;
 import com.flocier.infrastructure.dao.po.AiClientToolMcp;
 import org.junit.Test;

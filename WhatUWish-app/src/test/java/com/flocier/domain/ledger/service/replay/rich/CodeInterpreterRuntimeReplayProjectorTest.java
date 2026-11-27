@@ -4,7 +4,7 @@ import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.event.ToolProgressPayload;
 import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.ledger.model.entity.RuntimeEventLedgerEntity;
-import com.flocier.infrastructure.adapter.repository.InMemoryRuntimeEventLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryRuntimeEventLedgerRepository;
 import org.junit.Assert;
 import org.junit.Test;
 

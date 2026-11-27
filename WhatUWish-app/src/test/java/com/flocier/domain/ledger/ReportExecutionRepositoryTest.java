@@ -2,11 +2,11 @@ package com.flocier.domain.ledger;
 
 import com.flocier.domain.ledger.model.entity.ReportExecutionEntity;
 import com.flocier.domain.ledger.model.entity.ReportExecutionInputArtifactEntity;
-import com.flocier.infrastructure.adapter.repository.ReportExecutionRepository;
+import com.flocier.infrastructure.adapter.repository.mysql.ReportExecutionRepository;
 import com.flocier.infrastructure.dao.IReportExecutionDao;
 import com.flocier.infrastructure.dao.po.ReportExecutionInputArtifactPO;
 import com.flocier.infrastructure.dao.po.ReportExecutionPO;
-import com.flocier.infrastructure.adapter.repository.InMemoryReportExecutionRepository;
+import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryReportExecutionRepository;
 import org.junit.Assert;
 import org.junit.Test;
 

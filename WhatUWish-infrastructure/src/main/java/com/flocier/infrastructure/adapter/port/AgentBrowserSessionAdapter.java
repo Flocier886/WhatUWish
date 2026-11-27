@@ -10,7 +10,7 @@ import com.flocier.domain.agent.adapter.port.AgentBrowserLiveView;
 import com.flocier.domain.agent.adapter.port.AgentBrowserSession;
 import com.flocier.domain.agent.adapter.port.AgentBrowserSessionPort;
 import com.flocier.domain.agent.adapter.port.AgentBrowserSessionStatus;
-import com.flocier.infrastructure.adapter.repository.AgentBrowserSessionPersistenceService;
+import com.flocier.infrastructure.adapter.repository.mysql.AgentBrowserSessionPersistenceService;
 import com.flocier.infrastructure.dao.IAiAgentBrowserSessionDao;
 import com.flocier.infrastructure.dao.po.AiAgentBrowserSession;
 import com.flocier.types.agent.config.AgentBrowserProperties;

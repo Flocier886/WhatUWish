@@ -2,7 +2,7 @@ package com.flocier.domain.ledger.service.rich;
 
 import com.flocier.domain.agent.runtime.event.RuntimeEventDraft;
 import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
-import com.flocier.infrastructure.adapter.repository.InMemoryRuntimeEventLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryRuntimeEventLedgerRepository;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
