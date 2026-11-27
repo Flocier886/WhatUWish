@@ -26,7 +26,7 @@
 
 ## 硬约束
 
-- 不读取、不提交本地密钥配置：`application-dev.yml`、`application-prod.yml`、`application.local.yaml`、`.env*`。Java 私密配置只允许写在 `WhatUWish-app/src/main/resources/application-dev.yml`，不得另设 `config/application.local.yml`。
+- 不读取、不提交本地密钥配置：`application-dev.yml`、`application-prod.yml`、`application.local.yaml`、`.env*`。Java 私密配置只写在 `WhatUWish-app/src/main/resources/` 下对应环境的 profile 文件（`application-dev.yml`、`application-prod.yml`、`application-test.yml` 等），不得另设 `config/application.local.yml`。
 - 不推送、不 `reset --hard`、不 `clean`、不 `mvn clean`（多窗口共享工作树，`target/` 为共享增量产物）。
 - 多窗口协作时只改自己负责的路径，提交前用 `git diff --cached --name-only` 核对；禁止 `git add -A` / `git add -u` / `git add .`。
 - ledger / memory / artifact 职责分离；工具 observation 是 agent 能力的一部分，不能只返回“成功/失败”。
