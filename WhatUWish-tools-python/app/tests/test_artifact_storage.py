@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from app.runtime.artifact_storage import (
+from app.runtime.artifact import (
     ArtifactStorageScope,
     cleanup_expired_artifacts,
     persist_text,
@@ -86,7 +86,7 @@ def test_storage_scope_allows_rich_tool_to_persist_without_tool_context(tmp_path
 def test_s3_active_mode_should_fail_closed_when_configuration_is_incomplete(tmp_path, monkeypatch):
     monkeypatch.setenv("AI_AGENT_ARTIFACT_STORAGE_DIR", str(tmp_path / "storage"))
     # 隔离本机 application.local.yaml 的真实 MinIO 配置，才能验证缺参时拒绝写入。
-    monkeypatch.setattr("app.runtime.artifact_storage.load_application_configuration",
+    monkeypatch.setattr("app.runtime.artifact.settings.load_application_configuration",
                         lambda: {"artifact-storage": {"type": "s3_object_storage",
                                                       "local-root": str(tmp_path / "storage")}})
 

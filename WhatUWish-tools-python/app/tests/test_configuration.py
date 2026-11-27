@@ -2,7 +2,7 @@ from pathlib import Path
 
 from app.tool.deepsearch.settings import DeepSearchRuntimeSettings
 from app.tool.image_generation.settings import ImageGenerationSettings
-from app.runtime.artifact_storage import ArtifactStorageSettings, S3_STORAGE_TYPE
+from app.runtime.artifact import ArtifactStorageSettings, S3_STORAGE_TYPE
 from app.runtime.configuration import load_application_configuration
 from app.tool.web.search_provider import SearchProviderSettings
 

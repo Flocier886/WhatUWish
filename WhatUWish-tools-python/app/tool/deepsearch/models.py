@@ -9,7 +9,7 @@ from typing import Any
 
 from pydantic import Field, field_validator
 
-from app.runtime.artifact_storage import StoredArtifact
+from app.runtime.artifact import StoredArtifact
 from app.runtime.models import RuntimeModel
 
 

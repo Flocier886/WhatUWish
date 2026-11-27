@@ -1,6 +1,6 @@
 from pathlib import PurePosixPath
 
-from app.runtime.artifact_storage import (
+from app.runtime.artifact import (
     ArtifactStorageError,
     inspect_artifact,
     read_artifact_range,

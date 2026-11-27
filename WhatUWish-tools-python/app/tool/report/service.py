@@ -24,7 +24,7 @@ from app.tool.report.models import (
 )
 from app.tool.report.core.report_core import report, sanitize_report_html_content
 from app.tool.report.settings import ReportRuntimeSettings
-from app.runtime.artifact_storage import ArtifactStorageScope, persist_text
+from app.runtime.artifact import ArtifactStorageScope, persist_text
 from app.runtime.errors import ToolExecutionError
 
 

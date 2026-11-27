@@ -1,4 +1,4 @@
-from app.runtime.artifact_storage import persist_text
+from app.runtime.artifact import persist_text
 from app.runtime.models import ToolContext, ToolExecuteRequest
 from app.tool.artifact.artifact_read import ArtifactReadTool, MAX_READ_LIMIT
 

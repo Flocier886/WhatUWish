@@ -13,7 +13,7 @@ import pytest
 from app.main import app
 from app.tool.material.catalog import catalog
 from app.tool.material.service import execute_material as execute_in_workspace
-from app.runtime.artifact_storage import reset_artifact_storage_runtime
+from app.runtime.artifact import reset_artifact_storage_runtime
 from app.runtime.models import ToolContext
 
 

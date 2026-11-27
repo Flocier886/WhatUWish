@@ -3,7 +3,7 @@ import io
 
 import pytest
 
-from app.runtime.artifact_storage import (
+from app.runtime.artifact import (
     ArtifactStorageError,
     ArtifactStorageScope,
     ArtifactStorageSettings,

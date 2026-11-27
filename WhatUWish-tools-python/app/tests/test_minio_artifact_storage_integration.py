@@ -3,7 +3,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.runtime.artifact_storage import (
+from app.runtime.artifact import (
     ArtifactStorageScope,
     ArtifactStorageSettings,
     S3ArtifactStorageBackend,

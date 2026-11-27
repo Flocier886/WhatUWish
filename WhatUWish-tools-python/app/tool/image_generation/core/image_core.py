@@ -18,7 +18,7 @@ import httpx
 from app.tool.image_generation.adapters.artifact_adapter import ImageArtifactAdapter
 from app.tool.image_generation.models import ImageGenerationMode, ImageGenerationStartRequest
 from app.tool.image_generation.settings import ImageGenerationSettings
-from app.runtime.artifact_storage import StoredArtifact
+from app.runtime.artifact import StoredArtifact
 from app.runtime.errors import ToolExecutionError
 
 

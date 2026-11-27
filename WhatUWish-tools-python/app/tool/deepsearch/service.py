@@ -29,7 +29,7 @@ from app.tool.deepsearch.synthesis.prompts import (
     writer_prompt,
 )
 from app.tool.deepsearch.settings import DeepSearchRuntimeSettings
-from app.runtime.artifact_storage import ArtifactStorageError, ArtifactStorageScope, StoredArtifact, persist_text
+from app.runtime.artifact import ArtifactStorageError, ArtifactStorageScope, StoredArtifact, persist_text
 from app.runtime.errors import ToolExecutionError
 from app.tool.web.content_fetcher import ContentFetcher
 from app.tool.web.search_provider import SearchHit, SearchProvider, create_search_provider, normalize_public_http_url

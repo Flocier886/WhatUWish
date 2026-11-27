@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from app.tool.image_generation.models import ImageInputArtifact
 from app.tool.image_generation.settings import ImageGenerationSettings
-from app.runtime.artifact_storage import ArtifactStorageScope, persist_bytes, read_artifact_range
+from app.runtime.artifact import ArtifactStorageScope, persist_bytes, read_artifact_range
 from app.runtime.errors import ToolExecutionError
 
 

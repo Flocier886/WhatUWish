@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from app.runtime.errors import ToolExecutionError
-from app.runtime.artifact_storage import resolve_storage_key
+from app.runtime.artifact import resolve_storage_key
 from app.runtime.models import ToolExecuteRequest
 from app.tool.web.web_fetch import WebFetchTool
 from app.tool.web.web_security import FetchedResponse, SafeWebFetcher, validate_public_http_url

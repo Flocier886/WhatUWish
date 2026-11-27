@@ -13,7 +13,7 @@ from typing import Any
 
 from app.tool.report.models import ReportInputArtifact
 from app.tool.report.settings import ReportRuntimeSettings
-from app.runtime.artifact_storage import read_artifact_range
+from app.runtime.artifact import read_artifact_range
 from app.runtime.errors import ToolExecutionError
 
 
