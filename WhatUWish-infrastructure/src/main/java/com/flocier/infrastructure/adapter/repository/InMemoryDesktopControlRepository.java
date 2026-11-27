@@ -1,4 +1,4 @@
-package com.flocier.infrastructure.persistent.memory;
+package com.flocier.infrastructure.adapter.repository;
 
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRecord;
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRepository;

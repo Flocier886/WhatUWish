@@ -15,7 +15,7 @@ import java.util.Optional;
 
 @Repository
 @ConditionalOnProperty(prefix = "ledger.persistence", name = "type", havingValue = "mysql")
-public class MysqlDeepSearchExecutionRepository implements IDeepSearchExecutionRepository {
+public class DeepSearchExecutionRepository implements IDeepSearchExecutionRepository {
 
     @Resource
     private IDeepSearchExecutionDao dao;

@@ -20,7 +20,7 @@ import java.util.Optional;
 
 @Repository
 @ConditionalOnProperty(prefix = "ledger.persistence", name = "type", havingValue = "mysql")
-public class MysqlSessionLedgerRepository implements ISessionLedgerRepository {
+public class SessionLedgerRepository implements ISessionLedgerRepository {
 
     @Resource
     private ISessionLedgerDao sessionLedgerDao;

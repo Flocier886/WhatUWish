@@ -16,11 +16,11 @@ import com.flocier.domain.ledger.model.entity.LedgerRunView;
 import com.flocier.domain.ledger.service.LedgerQueryService;
 import com.flocier.domain.ledger.service.LedgerRecordingService;
 import com.flocier.domain.ledger.service.ExecutionLedgerReadService;
-import com.flocier.infrastructure.persistent.memory.InMemoryArtifactLedgerRepository;
-import com.flocier.infrastructure.persistent.memory.InMemoryLlmInvocationLedgerRepository;
-import com.flocier.infrastructure.persistent.memory.InMemoryRunLedgerRepository;
-import com.flocier.infrastructure.persistent.memory.InMemorySessionLedgerRepository;
-import com.flocier.infrastructure.persistent.memory.InMemoryToolInvocationLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.InMemoryArtifactLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.InMemoryLlmInvocationLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.InMemoryRunLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.InMemorySessionLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.InMemoryToolInvocationLedgerRepository;
 import org.junit.Assert;
 import org.junit.Test;
 

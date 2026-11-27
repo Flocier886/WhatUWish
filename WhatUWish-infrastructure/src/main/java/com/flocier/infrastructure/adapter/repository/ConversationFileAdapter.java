@@ -19,7 +19,7 @@ import java.util.Optional;
 @Repository
 @RequiredArgsConstructor
 @ConditionalOnProperty(prefix = "ledger.persistence", name = "type", havingValue = "mysql")
-public class MysqlConversationFileRepository implements ConversationFileRepository {
+public class ConversationFileAdapter implements ConversationFileRepository {
     private final IConversationFileDao dao;
 
     @Override

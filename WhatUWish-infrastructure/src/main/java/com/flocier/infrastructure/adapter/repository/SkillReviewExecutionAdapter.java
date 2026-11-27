@@ -10,7 +10,7 @@ import org.springframework.stereotype.Repository;
 @Repository
 @RequiredArgsConstructor
 @ConditionalOnProperty(prefix = "ledger.persistence", name = "type", havingValue = "mysql")
-public class MysqlSkillReviewExecutionRepository implements SkillReviewExecutionRepository {
+public class SkillReviewExecutionAdapter implements SkillReviewExecutionRepository {
     private final ISkillReviewExecutionDao dao;
     public void insert(SkillReviewExecution execution) { dao.insert(execution); }
     public void finish(SkillReviewExecution execution) {

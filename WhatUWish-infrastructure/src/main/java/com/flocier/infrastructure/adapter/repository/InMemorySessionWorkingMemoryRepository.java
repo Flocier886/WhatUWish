@@ -1,4 +1,4 @@
-package com.flocier.infrastructure.persistent.memory;
+package com.flocier.infrastructure.adapter.repository;
 
 import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
 import com.flocier.domain.agent.runtime.memory.SessionWorkingMemoryRepository;

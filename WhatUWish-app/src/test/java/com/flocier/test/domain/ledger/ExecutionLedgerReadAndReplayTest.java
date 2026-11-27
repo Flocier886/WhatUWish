@@ -20,10 +20,10 @@ import com.flocier.domain.ledger.service.ExecutionReplayService;
 import com.flocier.domain.ledger.service.replay.DefaultToolReplayProjector;
 import com.flocier.domain.ledger.service.replay.ReplayProjector;
 import com.flocier.domain.ledger.service.replay.ToolReplayProjectorRegistry;
-import com.flocier.infrastructure.persistent.memory.InMemoryArtifactLedgerRepository;
-import com.flocier.infrastructure.persistent.memory.InMemoryLlmInvocationLedgerRepository;
-import com.flocier.infrastructure.persistent.memory.InMemoryRunLedgerRepository;
-import com.flocier.infrastructure.persistent.memory.InMemoryToolInvocationLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.InMemoryArtifactLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.InMemoryLlmInvocationLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.InMemoryRunLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.InMemoryToolInvocationLedgerRepository;
 import org.junit.Assert;
 import org.junit.Test;
 

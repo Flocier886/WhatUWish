@@ -14,7 +14,7 @@ import java.util.Optional;
 @Repository
 @RequiredArgsConstructor
 @ConditionalOnProperty(prefix = "ledger.persistence", name = "type", havingValue = "mysql")
-public class MysqlDesktopControlRepository implements DesktopControlRepository {
+public class DesktopControlAdapter implements DesktopControlRepository {
     private final IDesktopControlDao dao;
 
     @Override public void insert(DesktopControlRecord record) { dao.insert(copy(record)); }

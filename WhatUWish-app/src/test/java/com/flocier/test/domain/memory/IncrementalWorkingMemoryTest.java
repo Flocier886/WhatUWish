@@ -3,7 +3,7 @@ package com.flocier.test.domain.memory;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
 import com.flocier.domain.agent.runtime.llm.message.ToolCall;
-import com.flocier.infrastructure.persistent.memory.InMemorySessionWorkingMemoryRepository;
+import com.flocier.infrastructure.adapter.repository.InMemorySessionWorkingMemoryRepository;
 import org.junit.Assert;
 import org.junit.Test;
 

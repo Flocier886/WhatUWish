@@ -2,10 +2,10 @@ package com.flocier.infrastructure.adapter.repository;
 
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.TypeReference;
-import com.flocier.domain.ledger.adapter.repository.ILlmInvocationLedgerRepository;
-import com.flocier.domain.ledger.model.entity.LlmInvocationLedgerEntity;
-import com.flocier.infrastructure.dao.ILlmInvocationLedgerDao;
-import com.flocier.infrastructure.dao.po.LlmInvocationLedgerPO;
+import com.flocier.domain.ledger.adapter.repository.IToolInvocationLedgerRepository;
+import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
+import com.flocier.infrastructure.dao.IToolInvocationLedgerDao;
+import com.flocier.infrastructure.dao.po.ToolInvocationLedgerPO;
 import jakarta.annotation.Resource;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
@@ -20,58 +20,67 @@ import java.util.Optional;
 
 @Repository
 @ConditionalOnProperty(prefix = "ledger.persistence", name = "type", havingValue = "mysql")
-public class MysqlLlmInvocationLedgerRepository implements ILlmInvocationLedgerRepository {
+public class ToolInvocationLedgerRepository implements IToolInvocationLedgerRepository {
 
     @Resource
-    private ILlmInvocationLedgerDao llmInvocationLedgerDao;
+    private IToolInvocationLedgerDao toolInvocationLedgerDao;
 
     @Override
-    public void save(LlmInvocationLedgerEntity entity) {
-        llmInvocationLedgerDao.insert(toPo(entity));
+    public void save(ToolInvocationLedgerEntity entity) {
+        toolInvocationLedgerDao.insert(toPo(entity));
     }
 
     @Override
-    public Optional<LlmInvocationLedgerEntity> findByIdempotencyKey(String idempotencyKey) {
-        return Optional.ofNullable(llmInvocationLedgerDao.queryByIdempotencyKey(idempotencyKey)).map(this::toEntity);
+    public void update(ToolInvocationLedgerEntity entity) {
+        if (entity == null || toolInvocationLedgerDao.update(toPo(entity)) != 1) {
+            throw new IllegalStateException("Tool invocation does not exist: "
+                    + (entity == null ? null : entity.getToolInvocationId()));
+        }
     }
 
     @Override
-    public List<LlmInvocationLedgerEntity> findByRunId(String runId) {
-        return llmInvocationLedgerDao.queryByRunId(runId).stream().map(this::toEntity).toList();
+    public Optional<ToolInvocationLedgerEntity> findByIdempotencyKey(String idempotencyKey) {
+        return Optional.ofNullable(toolInvocationLedgerDao.queryByIdempotencyKey(idempotencyKey)).map(this::toEntity);
     }
 
     @Override
-    public List<LlmInvocationLedgerEntity> findByRunIds(List<String> runIds) {
+    public List<ToolInvocationLedgerEntity> findByRunId(String runId) {
+        return toolInvocationLedgerDao.queryByRunId(runId).stream().map(this::toEntity).toList();
+    }
+
+    @Override
+    public List<ToolInvocationLedgerEntity> findByRunIds(List<String> runIds) {
         return runIds == null || runIds.isEmpty() ? List.of()
-                : llmInvocationLedgerDao.queryByRunIds(runIds).stream().map(this::toEntity).toList();
+                : toolInvocationLedgerDao.queryByRunIds(runIds).stream().map(this::toEntity).toList();
     }
 
     @Override
-    public List<LlmInvocationLedgerEntity> findByTraceId(String traceId, Integer limit) {
-        return llmInvocationLedgerDao.queryByTraceId(traceId, limit).stream().map(this::toEntity).toList();
+    public List<ToolInvocationLedgerEntity> findByTraceId(String traceId, Integer limit) {
+        return toolInvocationLedgerDao.queryByTraceId(traceId, limit).stream().map(this::toEntity).toList();
     }
 
-    private LlmInvocationLedgerPO toPo(LlmInvocationLedgerEntity entity) {
-        return LlmInvocationLedgerPO.builder()
+    private ToolInvocationLedgerPO toPo(ToolInvocationLedgerEntity entity) {
+        return ToolInvocationLedgerPO.builder()
+                .toolInvocationId(entity.getToolInvocationId())
+                .toolCallId(entity.getToolCallId())
                 .llmInvocationId(entity.getLlmInvocationId())
+                .dispatchOrder(entity.getDispatchOrder())
                 .runId(entity.getRunId())
                 .sessionId(entity.getSessionId())
                 .requestId(entity.getRequestId())
                 .traceId(entity.getTraceId())
                 .stepNo(entity.getStepNo())
-                .provider(entity.getProvider())
-                .model(entity.getModel())
-                .scene(entity.getScene())
-                .promptTemplateId(entity.getPromptTemplateId())
+                .toolName(entity.getToolName())
+                .toolType(entity.getToolType())
+                .toolVersion(entity.getToolVersion())
                 .requestSummary(entity.getRequestSummary())
                 .responseSummary(entity.getResponseSummary())
                 .requestPayloadJson(entity.getRequestPayloadJson())
                 .responsePayloadJson(entity.getResponsePayloadJson())
-                .inputTokens(entity.getInputTokens())
-                .outputTokens(entity.getOutputTokens())
-                .totalTokens(entity.getTotalTokens())
                 .latencyMs(entity.getLatencyMs())
                 .status(entity.getStatus())
+                .errorCode(entity.getErrorCode())
+                .errorMessage(entity.getErrorMessage())
                 .artifactRef(entity.getArtifactRef())
                 .idempotencyKey(entity.getIdempotencyKey())
                 .extJson(writeExt(entity.getExt()))
@@ -82,27 +91,28 @@ public class MysqlLlmInvocationLedgerRepository implements ILlmInvocationLedgerR
                 .build();
     }
 
-    private LlmInvocationLedgerEntity toEntity(LlmInvocationLedgerPO po) {
-        return LlmInvocationLedgerEntity.builder()
+    private ToolInvocationLedgerEntity toEntity(ToolInvocationLedgerPO po) {
+        return ToolInvocationLedgerEntity.builder()
+                .toolInvocationId(po.getToolInvocationId())
+                .toolCallId(po.getToolCallId())
                 .llmInvocationId(po.getLlmInvocationId())
+                .dispatchOrder(po.getDispatchOrder())
                 .runId(po.getRunId())
                 .sessionId(po.getSessionId())
                 .requestId(po.getRequestId())
                 .traceId(po.getTraceId())
                 .stepNo(po.getStepNo())
-                .provider(po.getProvider())
-                .model(po.getModel())
-                .scene(po.getScene())
-                .promptTemplateId(po.getPromptTemplateId())
+                .toolName(po.getToolName())
+                .toolType(po.getToolType())
+                .toolVersion(po.getToolVersion())
                 .requestSummary(po.getRequestSummary())
                 .responseSummary(po.getResponseSummary())
                 .requestPayloadJson(po.getRequestPayloadJson())
                 .responsePayloadJson(po.getResponsePayloadJson())
-                .inputTokens(po.getInputTokens())
-                .outputTokens(po.getOutputTokens())
-                .totalTokens(po.getTotalTokens())
                 .latencyMs(po.getLatencyMs())
                 .status(po.getStatus())
+                .errorCode(po.getErrorCode())
+                .errorMessage(po.getErrorMessage())
                 .artifactRef(po.getArtifactRef())
                 .idempotencyKey(po.getIdempotencyKey())
                 .ext(readExt(po.getExtJson()))

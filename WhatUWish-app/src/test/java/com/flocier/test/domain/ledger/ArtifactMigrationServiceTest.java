@@ -11,7 +11,7 @@ import com.flocier.domain.agent.runtime.artifact.migration.ArtifactMigrationWrit
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.infrastructure.artifact.ArtifactContentStoreBackend;
 import com.flocier.infrastructure.artifact.RoutingArtifactContentStore;
-import com.flocier.infrastructure.persistent.memory.InMemoryArtifactLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.InMemoryArtifactLedgerRepository;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.junit.Test;
 

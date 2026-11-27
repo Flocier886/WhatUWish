@@ -18,7 +18,7 @@ import java.util.Optional;
 
 @Repository
 @ConditionalOnProperty(prefix = "ledger.persistence", name = "type", havingValue = "mysql")
-public class MysqlReportExecutionRepository implements IReportExecutionRepository {
+public class ReportExecutionRepository implements IReportExecutionRepository {
 
     @Resource
     private IReportExecutionDao dao;
