@@ -1,7 +1,7 @@
 package com.flocier.trigger.http;
 
 import com.flocier.api.response.Response;
-import com.flocier.application.agent.file.ConversationFileAccessException;
+import com.flocier.types.file.exception.ConversationFileAccessException;
 import com.flocier.application.agent.file.ConversationFileService;
 import com.flocier.application.agent.file.ConversationFileSessionService;
 import com.flocier.application.agent.file.ConversationFileView;

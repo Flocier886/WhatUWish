@@ -5,7 +5,7 @@ import com.flocier.domain.agent.model.entity.ArtifactDeliveryFileEntity;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeBinding;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeDescriptor;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeSource;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessState;
+import com.flocier.types.artifact.model.ArtifactAccessState;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewDescriptor;
 import com.flocier.domain.agent.runtime.event.ArtifactCreatedPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;

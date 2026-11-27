@@ -4,7 +4,7 @@ import com.flocier.api.dto.AutoAgentRequestDTO;
 import com.flocier.api.dto.RuntimeAgentResponseDTO;
 import com.flocier.api.response.Response;
 import com.flocier.application.agent.execute.AgentExecuteCommand;
-import com.flocier.application.agent.file.ConversationFileAccessException;
+import com.flocier.types.file.exception.ConversationFileAccessException;
 import com.flocier.application.agent.file.ConversationFileService;
 import com.flocier.application.agent.file.ConversationFileSessionService;
 import com.flocier.application.agent.runtimeevent.RuntimeAgentCatalog;

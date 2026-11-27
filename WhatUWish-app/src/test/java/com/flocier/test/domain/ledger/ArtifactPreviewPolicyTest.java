@@ -1,6 +1,6 @@
 package com.flocier.test.domain.ledger;
 
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessState;
+import com.flocier.types.artifact.model.ArtifactAccessState;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewDescriptor;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewPolicy;
 import org.junit.Assert;

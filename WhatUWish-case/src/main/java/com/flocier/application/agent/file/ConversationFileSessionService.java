@@ -1,5 +1,7 @@
 package com.flocier.application.agent.file;
 
+import com.flocier.types.file.exception.ConversationFileAccessException;
+
 import com.flocier.domain.agent.runtime.file.ConversationFileRepository;
 import com.flocier.domain.agent.runtime.file.ConversationFileSession;
 import org.springframework.beans.factory.annotation.Value;

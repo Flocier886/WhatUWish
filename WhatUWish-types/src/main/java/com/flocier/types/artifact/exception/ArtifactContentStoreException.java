@@ -1,4 +1,4 @@
-package com.flocier.domain.agent.runtime.artifact.content;
+package com.flocier.types.artifact.exception;
 
 /** 存储 Adapter 向内容访问服务报告的受控失败。 */
 public class ArtifactContentStoreException extends RuntimeException {

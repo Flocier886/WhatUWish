@@ -1,10 +1,12 @@
 package com.flocier.application.agent.file;
 
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessState;
+import com.flocier.types.file.exception.ConversationFileAccessException;
+
+import com.flocier.types.artifact.model.ArtifactAccessState;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentRemover;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentStore;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentStoreException;
+import com.flocier.types.artifact.exception.ArtifactContentStoreException;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentWriteRequest;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentWriter;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactObjectKeyBuilder;

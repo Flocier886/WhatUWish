@@ -6,7 +6,7 @@ import com.flocier.infrastructure.artifact.port.ArtifactContentWriterBackend;
 
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentWriteRequest;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentStoreException;
+import com.flocier.types.artifact.exception.ArtifactContentStoreException;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactStorageType;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactStoredContent;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;

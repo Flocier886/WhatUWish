@@ -1,5 +1,7 @@
 package com.flocier.domain.agent.runtime.artifact.content;
 
+import com.flocier.types.artifact.model.ArtifactAccessState;
+
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeBinding;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeDescriptor;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeSource;

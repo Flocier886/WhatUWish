@@ -1,4 +1,4 @@
-package com.flocier.application.agent.imagegeneration.workbench;
+package com.flocier.types.imagegeneration.exception;
 
 import lombok.Getter;
 

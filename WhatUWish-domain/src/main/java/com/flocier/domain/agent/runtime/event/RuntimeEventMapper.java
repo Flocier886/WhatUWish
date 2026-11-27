@@ -4,7 +4,7 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.canvas.CanvasPublishPresentation;
 import com.flocier.domain.agent.runtime.agent.tool.genui.GenUiPresentation;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessState;
+import com.flocier.types.artifact.model.ArtifactAccessState;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFileMapper;
 import com.flocier.domain.agent.runtime.llm.response.LlmResponse;

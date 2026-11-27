@@ -1,6 +1,6 @@
 package com.flocier.trigger.http;
 
-import com.flocier.application.agent.file.ConversationFileAccessException;
+import com.flocier.types.file.exception.ConversationFileAccessException;
 import com.flocier.application.agent.file.ConversationFileSessionService;
 import com.flocier.application.agent.runtimeevent.history.RuntimeHistoryQueryService;
 import com.flocier.domain.agent.runtime.event.ToolResultPayload;

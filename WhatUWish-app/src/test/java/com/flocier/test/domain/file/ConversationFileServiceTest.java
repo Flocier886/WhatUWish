@@ -1,6 +1,6 @@
 package com.flocier.test.domain.file;
 
-import com.flocier.application.agent.file.ConversationFileAccessException;
+import com.flocier.types.file.exception.ConversationFileAccessException;
 import com.flocier.application.agent.file.ConversationFileService;
 import com.flocier.application.agent.file.ConversationFileSessionService;
 import com.flocier.infrastructure.artifact.adapter.LocalArtifactContentStoreBackend;

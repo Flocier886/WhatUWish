@@ -1,5 +1,7 @@
 package com.flocier.domain.agent.runtime.artifact.content;
 
+import com.flocier.types.artifact.model.ArtifactAccessState;
+
 import org.apache.commons.lang3.StringUtils;
 
 import java.nio.ByteBuffer;
