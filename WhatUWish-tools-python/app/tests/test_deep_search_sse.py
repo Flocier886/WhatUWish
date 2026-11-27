@@ -8,7 +8,7 @@ import json
 import httpx
 
 from app.api import routes
-from app.deepsearch.models import (
+from app.tool.deepsearch.models import (
     DeepSearchDeliveryDisposition,
     DeepSearchDeliveryMode,
     DeepSearchPhase,

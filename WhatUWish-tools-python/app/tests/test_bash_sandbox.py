@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.code_execution import bash_sandbox
+from app.tool.code_execution import bash_sandbox
 from app.runtime.models import MaterialExecuteRequest
 
 
@@ -86,7 +86,7 @@ def test_bash_uses_same_owner_and_visible_desktop(runtime):
 
 
 def test_bash_uses_python_config_when_process_flag_is_absent(runtime, monkeypatch):
-    from app.code_execution import sandbox_backend_config
+    from app.tool.code_execution.sandbox import sandbox_backend_config
 
     root, _, _, _, _ = runtime
     monkeypatch.delenv("AI_AGENT_CODE_EXECUTION_ENABLED")

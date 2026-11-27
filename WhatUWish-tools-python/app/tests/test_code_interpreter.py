@@ -14,7 +14,7 @@ import httpx
 import uvicorn
 from smolagents import ChatMessage, ChatMessageStreamDelta
 
-from app.code_execution import code_interpreter as interpreter
+from app.tool.code_execution import code_interpreter as interpreter
 from app.runtime.models import MaterialExecuteRequest
 
 
@@ -318,8 +318,8 @@ def test_live_csv_excel_multistep(workspace: Path, monkeypatch):
 
 @pytest.mark.skipif(os.getenv("RUN_LIVE_CODE_INTERPRETER_SOCKET") != "1", reason="requires E2B and real socket")
 def test_live_e2b_socket_disconnect_cancels_without_delivery(workspace: Path, monkeypatch):
-    from app.code_execution.e2b_session_sync import session_remote_root
-    from app.code_execution.user_sandbox_manager import get_user_sandbox_manager
+    from app.tool.code_execution.sandbox.e2b_session_sync import session_remote_root
+    from app.tool.code_execution.sandbox.user_sandbox_manager import get_user_sandbox_manager
     from app.main import app
 
     monkeypatch.setenv("CODE_SANDBOX_BACKEND", "e2b")

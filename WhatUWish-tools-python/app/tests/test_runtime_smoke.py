@@ -1,4 +1,4 @@
-from app.runtime.registry import TOOL_REGISTRY
+from app.tool.registry import TOOL_REGISTRY
 
 
 def test_registry_should_expose_only_current_tools():

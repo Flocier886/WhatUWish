@@ -2,16 +2,16 @@ from __future__ import annotations
 
 import httpx
 
-from app.deepsearch.execution import DeepSearchEventPublisher, DeepSearchExecutionContext
-from app.deepsearch.llm_client import OpenAiCompatibleDeepSearchWriter
-from app.deepsearch.models import DeepSearchDeliveryDisposition, DeepSearchDeliveryMode, DeepSearchPhase, DeepSearchStartRequest, DeepSearchStatus, ResearchDepth
-from app.deepsearch.prompts import MASTER_ANSWER_PROMPT, writer_prompt
-from app.deepsearch.service import DeepSearchService, _budget
-from app.deepsearch.settings import DeepSearchRuntimeSettings
+from app.tool.deepsearch.execution import DeepSearchEventPublisher, DeepSearchExecutionContext
+from app.tool.deepsearch.synthesis.llm_client import OpenAiCompatibleDeepSearchWriter
+from app.tool.deepsearch.models import DeepSearchDeliveryDisposition, DeepSearchDeliveryMode, DeepSearchPhase, DeepSearchStartRequest, DeepSearchStatus, ResearchDepth
+from app.tool.deepsearch.synthesis.prompts import MASTER_ANSWER_PROMPT, writer_prompt
+from app.tool.deepsearch.service import DeepSearchService, _budget
+from app.tool.deepsearch.settings import DeepSearchRuntimeSettings
 from app.runtime.artifact_storage import StoredArtifact
 from app.runtime.errors import ToolExecutionError
-from app.tools.search_provider import SearchHit
-from app.tools.web_security import FetchedResponse
+from app.tool.web.search_provider import SearchHit
+from app.tool.web.web_security import FetchedResponse
 
 
 class Provider:
@@ -43,7 +43,7 @@ def service(writer: Writer) -> DeepSearchService:
 
 
 def stub_artifact(monkeypatch):
-    monkeypatch.setattr("app.deepsearch.service.persist_text", lambda *_args, **_kwargs: StoredArtifact(
+    monkeypatch.setattr("app.tool.deepsearch.service.persist_text", lambda *_args, **_kwargs: StoredArtifact(
         artifact_id="artifact-test", storage_type="local_artifact_storage", storage_key="test/source.md",
         storage_ref="test/source.md", file_name="deepsearch-source-package.md", file_size=12,
         mime_type="text/markdown", file_hash="hash-test",

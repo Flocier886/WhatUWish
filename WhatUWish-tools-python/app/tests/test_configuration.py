@@ -1,10 +1,10 @@
 from pathlib import Path
 
-from app.deepsearch.settings import DeepSearchRuntimeSettings
-from app.image_generation.settings import ImageGenerationSettings
+from app.tool.deepsearch.settings import DeepSearchRuntimeSettings
+from app.tool.image_generation.settings import ImageGenerationSettings
 from app.runtime.artifact_storage import ArtifactStorageSettings, S3_STORAGE_TYPE
 from app.runtime.configuration import load_application_configuration
-from app.tools.search_provider import SearchProviderSettings
+from app.tool.web.search_provider import SearchProviderSettings
 
 
 def _write(path: Path, content: str) -> None:

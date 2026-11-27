@@ -5,8 +5,8 @@ import pytest
 
 from app.runtime.errors import ToolExecutionError
 from app.runtime.models import ToolExecuteRequest
-from app.tools.search_provider import SearchProviderSettings, TavilySearchProvider, normalize_public_http_url
-from app.tools.web_search import WebSearchTool
+from app.tool.web.search_provider import SearchProviderSettings, TavilySearchProvider, normalize_public_http_url
+from app.tool.web.web_search import WebSearchTool
 
 
 def settings() -> SearchProviderSettings:
@@ -150,7 +150,7 @@ def test_web_search_returns_controlled_missing_provider_failure(monkeypatch):
 
     # 运行时配置现在可来自 application.local.yaml；测试必须显式隔离生产
     # Provider，不能靠清空当前进程环境变量误判为“未配置”。
-    monkeypatch.setattr("app.tools.web_search.create_search_provider", missing_provider)
+    monkeypatch.setattr("app.tool.web.web_search.create_search_provider", missing_provider)
 
     response = WebSearchTool().execute(ToolExecuteRequest(toolName="web_search", arguments={"query": "agent research"}))
 

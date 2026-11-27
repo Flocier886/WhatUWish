@@ -11,8 +11,8 @@ import httpx
 import pytest
 
 from app.main import app
-from app.material.catalog import catalog
-from app.material.service import execute_material as execute_in_workspace
+from app.tool.material.catalog import catalog
+from app.tool.material.service import execute_material as execute_in_workspace
 from app.runtime.artifact_storage import reset_artifact_storage_runtime
 from app.runtime.models import ToolContext
 
@@ -286,7 +286,7 @@ def test_large_valid_rows_are_spilled_without_losing_ledger_summary():
 
 
 def test_ocr_missing_configuration_and_mocked_multimodal_request(tmp_path, monkeypatch):
-    from app.material.docread import image_ocr
+    from app.tool.material.docread import image_ocr
 
     image = tmp_path / "scan.png"
     image.write_bytes(b"image-placeholder")
@@ -352,7 +352,7 @@ def test_sql_rejects_mutating_cte_and_multiple_statements():
 
 
 def test_master_fill_value_contract_is_preserved():
-    from app.material.dataprep.data_clean import DataCleanTool
+    from app.tool.material.dataprep.data_clean import DataCleanTool
 
     properties = DataCleanTool().parameters["properties"]["operations"]["items"]["properties"]
     assert "fill_value" in properties and "value" not in properties
@@ -472,7 +472,7 @@ def test_unsupported_or_corrupt_file_reports_failure_without_storage_locator():
 
 
 def test_legacy_word_tries_libreoffice_when_pyantiword_is_missing(monkeypatch, tmp_path):
-    from app.material.docread import word_reader
+    from app.tool.material.docread.office import word_reader
 
     source = tmp_path / "legacy.doc"
     source.write_bytes(b"legacy document")

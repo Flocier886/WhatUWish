@@ -17,6 +17,13 @@ def context(session_id: str, run_id: str) -> ToolContext:
     return ToolContext(sessionId=session_id, runId=run_id, requestId="request-1")
 
 
+@pytest.fixture(autouse=True)
+def _isolate_local_storage(monkeypatch):
+    """开发机可能配置了真实 MinIO；本文件的用例只验证本地存储语义。"""
+    monkeypatch.setenv("AI_AGENT_ARTIFACT_STORAGE_TYPE", "local_artifact_storage")
+    monkeypatch.setenv("AI_AGENT_ARTIFACT_S3_ENABLED", "false")
+
+
 def test_storage_should_isolate_runs_and_resolve_stable_references(tmp_path, monkeypatch):
     monkeypatch.setenv("AI_AGENT_ARTIFACT_STORAGE_DIR", str(tmp_path / "storage"))
     first = persist_text("first", "report.txt", context("session-a", "run-a"))
