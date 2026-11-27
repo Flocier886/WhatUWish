@@ -50,8 +50,9 @@ class RuntimeHistoryQueryServiceTest {
         when(files.findSession("protected-session")).thenReturn(Optional.of(
                 new ConversationFileSession("protected-session", "hash", Instant.EPOCH, Instant.MAX)));
         RuntimeHistoryQueryService service = new RuntimeHistoryQueryService(ledgerQuery, replayService,
-                new RuntimeReplayEventMapper(), new RichRuntimeReplayProjectorRegistry(List.of()),
-                new RuntimeReplayAssembler(), artifacts, files);
+                new RuntimeHistoryReplayAssembler(new RuntimeReplayEventMapper(),
+                        new RichRuntimeReplayProjectorRegistry(List.of()), new RuntimeReplayAssembler(),
+                        artifacts, files));
         assertEquals("protected-session", service.listSessions(50).get(0).getSessionId());
     }
 
@@ -78,8 +79,9 @@ class RuntimeHistoryQueryServiceTest {
                 run.getSessionId(), "a.txt", "text/plain", 1, "hash", "local_artifact_storage",
                 "key", "READY", Instant.EPOCH, null)));
         RuntimeHistoryQueryService service = new RuntimeHistoryQueryService(ledgerQuery, replayService,
-                new RuntimeReplayEventMapper(), new RichRuntimeReplayProjectorRegistry(List.of()),
-                new RuntimeReplayAssembler(), artifacts, files);
+                new RuntimeHistoryReplayAssembler(new RuntimeReplayEventMapper(),
+                        new RichRuntimeReplayProjectorRegistry(List.of()), new RuntimeReplayAssembler(),
+                        artifacts, files));
 
         assertFalse(service.findRun(run.getRunId()).orElseThrow().getEvents().stream()
                 .anyMatch(event -> "INPUT_FILE".equals(event.getEventType())));
@@ -253,11 +255,13 @@ class RuntimeHistoryQueryServiceTest {
         return new RuntimeHistoryQueryService(
                 ledgerQuery,
                 replayService,
-                new RuntimeReplayEventMapper(),
-                new RichRuntimeReplayProjectorRegistry(List.of(projector)),
-                new RuntimeReplayAssembler(),
-                mock(com.flocier.domain.ledger.adapter.repository.IArtifactLedgerRepository.class),
-                mock(com.flocier.domain.agent.runtime.file.ConversationFileRepository.class)
+                new RuntimeHistoryReplayAssembler(
+                        new RuntimeReplayEventMapper(),
+                        new RichRuntimeReplayProjectorRegistry(List.of(projector)),
+                        new RuntimeReplayAssembler(),
+                        mock(com.flocier.domain.ledger.adapter.repository.IArtifactLedgerRepository.class),
+                        mock(com.flocier.domain.agent.runtime.file.ConversationFileRepository.class)
+                )
         );
     }
 
