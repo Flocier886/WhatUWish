@@ -107,5 +107,5 @@ Agent Eval:
 ## Multi-Window and Secrets
 
 - 修改前先看 `git status`，不要覆盖其他窗口的未提交改动。
-- `application-dev.yml`、`application-prod.yml` 和 `config/application.local.yml` 可能含私密配置且被 Git 忽略；不要把真实 key、token、密码写入测试、fixture 或报告。
+- `application-dev.yml`、`application-prod.yml` 可能含私密配置且被 Git 忽略；不要把真实 key、token、密码写入测试、fixture 或报告。Java 私密配置统一放在 `application-dev.yml`。
 - 共享数据库、对象存储和评测 baseline 属于协作资源；写操作前确认目标、备份和回滚路径。

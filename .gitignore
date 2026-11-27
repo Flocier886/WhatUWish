@@ -50,7 +50,6 @@ venv/
 *.log
 .env*
 WhatUWish-tools-python/config/application.local.yaml
-WhatUWish-app/config/application.local.yml
 WhatUWish-app/src/main/resources/application-dev.yml
 WhatUWish-app/src/main/resources/application-prod.yml
 WhatUWish-app/src/test/java/com/flocier/test/spring/ai/FlowAgentMCPTest.java
