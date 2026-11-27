@@ -1,13 +1,15 @@
-package com.flocier.application.agent.imagegeneration.workbench;
+package com.flocier.domain.agent.image.model;
 
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
+import java.time.Instant;
 import java.util.List;
 import lombok.Builder;
 import lombok.Value;
 
-/** 图片工作台直接长请求的受控结果，不携带 Runtime Run 或存储定位。 */
+/** 工作台单次创作的领域历史投影，不复用 Agent Run 语义。 */
 @Value
 @Builder
-public class WorkbenchImageGenerationResult {
+public class ImageWorkbenchHistoryItem {
     String executionId;
     String status;
     String summary;
@@ -20,5 +22,7 @@ public class WorkbenchImageGenerationResult {
     Boolean usedFallback;
     String errorCode;
     String errorMessage;
-    List<WorkbenchImageArtifact> artifacts;
+    Instant startedAt;
+    Instant finishedAt;
+    List<ArtifactDeliveryFile> artifacts;
 }

@@ -2,18 +2,17 @@ package com.flocier.trigger.http;
 
 import com.flocier.api.response.Response;
 import com.flocier.application.agent.artifact.ArtifactContentApplicationService;
-import com.flocier.application.agent.imagegeneration.workbench.WorkbenchImageGenerationCommand;
-import com.flocier.types.imagegeneration.exception.WorkbenchImageGenerationException;
-import com.flocier.application.agent.imagegeneration.workbench.WorkbenchImageGenerationExecutionService;
-import com.flocier.application.agent.imagegeneration.workbench.WorkbenchImageGenerationHistoryPage;
-import com.flocier.application.agent.imagegeneration.workbench.WorkbenchImageGenerationHistoryService;
-import com.flocier.application.agent.imagegeneration.workbench.WorkbenchImageGenerationResult;
-import com.flocier.application.agent.imagegeneration.workbench.WorkbenchImageInput;
-import com.flocier.application.agent.imagegeneration.workbench.WorkbenchImageArtifact;
-import com.flocier.types.artifact.model.ArtifactAccessState;
-import com.flocier.types.artifact.exception.ArtifactContentAccessException;
+import com.flocier.application.agent.image.ImageWorkbenchApplicationService;
+import com.flocier.application.agent.image.command.ImageWorkbenchCommand;
+import com.flocier.application.agent.image.command.ImageWorkbenchUpload;
+import com.flocier.application.agent.image.result.ImageWorkbenchArtifactView;
+import com.flocier.application.agent.image.result.ImageWorkbenchHistoryPageView;
+import com.flocier.application.agent.image.result.ImageWorkbenchResultView;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentAccessService;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
+import com.flocier.types.artifact.exception.ArtifactContentAccessException;
+import com.flocier.types.artifact.model.ArtifactAccessState;
+import com.flocier.types.imagegeneration.exception.WorkbenchImageGenerationException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -23,13 +22,11 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
@@ -38,15 +35,13 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 /** 图片工作台直接生成入口，不创建 Agent Runtime SSE 订阅或 Run。 */
 @RestController
 @RequestMapping("/api/v1/image-generation-workbench")
-@CrossOrigin(origins = "*", allowedHeaders = "*", methods = {RequestMethod.GET, RequestMethod.POST, RequestMethod.OPTIONS})
 @RequiredArgsConstructor
 public class ImageGenerationWorkbenchController {
-    private final WorkbenchImageGenerationExecutionService executionService;
-    private final WorkbenchImageGenerationHistoryService historyService;
+    private final ImageWorkbenchApplicationService imageWorkbenchApplicationService;
     private final ArtifactContentApplicationService artifactContentApplicationService;
 
     @PostMapping(value = "generations", consumes = MediaType.MULTIPART_FORM_DATA_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
-    public Response<WorkbenchImageGenerationResult> generate(
+    public Response<ImageWorkbenchResultView> generate(
             @RequestParam("sessionId") String sessionId,
             @RequestParam("prompt") String prompt,
             @RequestParam(name = "mode", required = false) String mode,
@@ -56,7 +51,7 @@ public class ImageGenerationWorkbenchController {
             @RequestParam(name = "references", required = false) List<MultipartFile> references,
             @RequestParam(name = "masks", required = false) List<MultipartFile> masks
     ) throws IOException {
-        WorkbenchImageGenerationResult result = executionService.execute(WorkbenchImageGenerationCommand.builder()
+        ImageWorkbenchResultView result = imageWorkbenchApplicationService.generate(ImageWorkbenchCommand.builder()
                 .sessionId(sessionId)
                 .prompt(prompt)
                 .mode(mode)
@@ -66,29 +61,29 @@ public class ImageGenerationWorkbenchController {
                 .references(inputs(references))
                 .masks(inputs(masks))
                 .build());
-        return Response.<WorkbenchImageGenerationResult>builder().code("0000").info("请求完成").data(result).build();
+        return Response.<ImageWorkbenchResultView>builder().code("0000").info("请求完成").data(result).build();
     }
 
     @GetMapping(value = "history", produces = MediaType.APPLICATION_JSON_VALUE)
-    public Response<WorkbenchImageGenerationHistoryPage> history(
+    public Response<ImageWorkbenchHistoryPageView> history(
             @RequestParam("sessionId") String sessionId,
             @RequestParam(name = "pageNo", required = false) Integer pageNo,
             @RequestParam(name = "pageSize", required = false) Integer pageSize
     ) {
-        return Response.<WorkbenchImageGenerationHistoryPage>builder()
+        return Response.<ImageWorkbenchHistoryPageView>builder()
                 .code("0000")
                 .info("查询成功")
-                .data(historyService.query(sessionId, pageNo, pageSize))
+                .data(imageWorkbenchApplicationService.queryHistory(sessionId, pageNo, pageSize))
                 .build();
     }
 
     @GetMapping(value = "executions/{executionId}/artifacts/{artifactId}", produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<Response<WorkbenchImageArtifact>> metadata(
+    public ResponseEntity<Response<ImageWorkbenchArtifactView>> metadata(
             @PathVariable("executionId") String executionId,
             @PathVariable("artifactId") String artifactId
     ) {
         ArtifactDeliveryFile delivery = artifactContentApplicationService.metadata(executionId, artifactId);
-        return ResponseEntity.ok(Response.<WorkbenchImageArtifact>builder()
+        return ResponseEntity.ok(Response.<ImageWorkbenchArtifactView>builder()
                 .code("0000")
                 .info("查询成功")
                 .data(toWorkbenchArtifact(delivery))
@@ -152,14 +147,14 @@ public class ImageGenerationWorkbenchController {
                 .build());
     }
 
-    private List<WorkbenchImageInput> inputs(List<MultipartFile> files) throws IOException {
+    private List<ImageWorkbenchUpload> inputs(List<MultipartFile> files) throws IOException {
         if (files == null || files.isEmpty()) return List.of();
-        java.util.ArrayList<WorkbenchImageInput> values = new java.util.ArrayList<>();
+        java.util.ArrayList<ImageWorkbenchUpload> values = new java.util.ArrayList<>();
         for (MultipartFile file : files) {
             if (file == null || file.isEmpty()) {
                 throw new WorkbenchImageGenerationException("image_generation_request_invalid", "上传图片不能为空。");
             }
-            values.add(WorkbenchImageInput.builder()
+            values.add(ImageWorkbenchUpload.builder()
                     .fileName(file.getOriginalFilename())
                     .declaredMimeType(file.getContentType())
                     .content(file.getBytes())
@@ -181,8 +176,8 @@ public class ImageGenerationWorkbenchController {
         return name.isBlank() ? "artifact.bin" : name;
     }
 
-    private WorkbenchImageArtifact toWorkbenchArtifact(ArtifactDeliveryFile delivery) {
-        return WorkbenchImageArtifact.builder()
+    private ImageWorkbenchArtifactView toWorkbenchArtifact(ArtifactDeliveryFile delivery) {
+        return ImageWorkbenchArtifactView.builder()
                 .artifactId(delivery.getArtifactId())
                 .name(delivery.getName())
                 .mimeType(delivery.getMimeType())

@@ -1,7 +1,7 @@
-package com.flocier.test.domain.cli;
+package com.flocier.test.application.browser;
 
-import com.flocier.domain.agent.browser.BrowserPairingView;
-import com.flocier.domain.agent.browser.BrowserRelayApplicationService;
+import com.flocier.application.agent.browser.BrowserPairingView;
+import com.flocier.application.agent.browser.BrowserRelayApplicationService;
 import com.flocier.domain.agent.adapter.port.BrowserRelaySocketPort;
 import com.flocier.types.agent.config.BrowserRelayProperties;
 import org.junit.Test;

@@ -1,4 +1,4 @@
-package com.flocier.domain.agent.browser;
+package com.flocier.application.agent.browser;
 
 import lombok.Builder;
 import lombok.Value;

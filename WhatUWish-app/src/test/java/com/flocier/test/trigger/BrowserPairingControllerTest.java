@@ -1,7 +1,7 @@
 package com.flocier.test.trigger;
 
-import com.flocier.domain.agent.browser.BrowserPairingView;
-import com.flocier.domain.agent.browser.BrowserRelayApplicationService;
+import com.flocier.application.agent.browser.BrowserPairingView;
+import com.flocier.application.agent.browser.BrowserRelayApplicationService;
 import com.flocier.domain.agent.browser.LocalBrowserOwner;
 import com.flocier.trigger.http.browser.BrowserPairingController;
 import com.flocier.types.agent.config.BrowserRelayProperties;

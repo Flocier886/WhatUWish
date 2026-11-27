@@ -1,17 +1,18 @@
-package com.flocier.application.agent.imagegeneration.workbench;
+package com.flocier.domain.agent.image.service;
 
-import com.flocier.types.imagegeneration.exception.WorkbenchImageGenerationException;
-
-import com.flocier.types.artifact.model.ArtifactAccessState;
-import com.flocier.types.artifact.exception.ArtifactContentAccessException;
+import com.flocier.domain.agent.image.model.ImageWorkbenchHistoryItem;
+import com.flocier.domain.agent.image.model.ImageWorkbenchHistoryPage;
+import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessSubject;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentAccessService;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewDescriptor;
 import com.flocier.domain.ledger.adapter.repository.IArtifactLedgerRepository;
 import com.flocier.domain.ledger.adapter.repository.IImageGenerationExecutionRepository;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.ledger.model.entity.ImageGenerationExecutionEntity;
 import com.flocier.domain.ledger.model.entity.ImageGenerationExecutionSource;
+import com.flocier.types.artifact.model.ArtifactAccessState;
+import com.flocier.types.artifact.exception.ArtifactContentAccessException;
+import com.flocier.types.imagegeneration.exception.WorkbenchImageGenerationException;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
@@ -20,7 +21,8 @@ import org.springframework.stereotype.Service;
 /** 按工作台来源恢复图片创作历史，不读取 Runtime Replay 或 Agent Run。 */
 @Service
 @RequiredArgsConstructor
-public class WorkbenchImageGenerationHistoryService {
+public class ImageWorkbenchHistoryService {
+
     private static final int DEFAULT_PAGE_SIZE = 12;
     private static final int MAX_PAGE_SIZE = 50;
 
@@ -28,7 +30,8 @@ public class WorkbenchImageGenerationHistoryService {
     private final IArtifactLedgerRepository artifactLedgerRepository;
     private final ArtifactContentAccessService artifactContentAccessService;
 
-    public WorkbenchImageGenerationHistoryPage query(String sessionId, Integer pageNo, Integer pageSize) {
+    /** 分页查询当前会话的工作台创作记录，并按 Artifact 当前状态投影交付能力。 */
+    public ImageWorkbenchHistoryPage query(String sessionId, Integer pageNo, Integer pageSize) {
         if (StringUtils.isBlank(sessionId)) {
             throw new WorkbenchImageGenerationException("image_generation_history_invalid", "图片工作台缺少会话标识。");
         }
@@ -40,13 +43,13 @@ public class WorkbenchImageGenerationHistoryService {
         long total = executionRepository.countByExecutionSourceAndSession(
                 ImageGenerationExecutionSource.WORKBENCH, sessionId);
         int offset = Math.toIntExact((long) (resolvedPageNo - 1) * resolvedPageSize);
-        List<WorkbenchImageGenerationHistoryItem> items = executionRepository
+        List<ImageWorkbenchHistoryItem> items = executionRepository
                 .findPageByExecutionSourceAndSession(
                         ImageGenerationExecutionSource.WORKBENCH, sessionId, offset, resolvedPageSize)
                 .stream()
                 .map(this::toItem)
                 .toList();
-        return WorkbenchImageGenerationHistoryPage.builder()
+        return ImageWorkbenchHistoryPage.builder()
                 .sessionId(sessionId)
                 .pageNo(resolvedPageNo)
                 .pageSize(resolvedPageSize)
@@ -56,8 +59,8 @@ public class WorkbenchImageGenerationHistoryService {
                 .build();
     }
 
-    private WorkbenchImageGenerationHistoryItem toItem(ImageGenerationExecutionEntity execution) {
-        return WorkbenchImageGenerationHistoryItem.builder()
+    private ImageWorkbenchHistoryItem toItem(ImageGenerationExecutionEntity execution) {
+        return ImageWorkbenchHistoryItem.builder()
                 .executionId(execution.getImageGenerationExecutionId())
                 .status(execution.getStatus())
                 .summary(execution.getFinalSummary())
@@ -76,45 +79,37 @@ public class WorkbenchImageGenerationHistoryService {
                 .build();
     }
 
-    private List<WorkbenchImageArtifact> outputArtifacts(String executionId) {
+    private List<ArtifactDeliveryFile> outputArtifacts(String executionId) {
         return artifactLedgerRepository.findByRunIdsIncludingDeleted(List.of(executionId)).stream()
                 .filter(artifact -> "output".equalsIgnoreCase(artifact.getArtifactRole()))
                 .map(artifact -> delivery(executionId, artifact))
                 .toList();
     }
 
-    private WorkbenchImageArtifact delivery(String executionId, ArtifactLedgerEntity artifact) {
+    private ArtifactDeliveryFile delivery(String executionId, ArtifactLedgerEntity artifact) {
         try {
-            ArtifactDeliveryFile delivery = artifactContentAccessService.metadata(
-                    executionId,
-                    artifact.getArtifactId(),
-                    com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessSubject.localTrustedSubject()
-            );
-            return WorkbenchImageArtifact.builder()
-                    .artifactId(delivery.getArtifactId())
-                    .name(delivery.getName())
-                    .mimeType(delivery.getMimeType())
-                    .size(delivery.getSize())
-                    .accessState(delivery.getAccessState().name())
-                    .preview(delivery.getPreview())
-                    .previewSupported(delivery.isPreviewSupported())
-                    .downloadSupported(delivery.isDownloadSupported())
-                    .build();
+            return artifactContentAccessService.metadata(
+                    executionId, artifact.getArtifactId(), ArtifactAccessSubject.localTrustedSubject());
         } catch (ArtifactContentAccessException exception) {
             return unavailable(artifact, exception.getState());
         }
     }
 
-    private WorkbenchImageArtifact unavailable(ArtifactLedgerEntity artifact, ArtifactAccessState state) {
-        return WorkbenchImageArtifact.builder()
-                .artifactId(artifact.getArtifactId())
-                .name(artifact.getArtifactName())
-                .mimeType(artifact.getMimeType())
-                .size(artifact.getFileSize())
-                .accessState(state.name())
-                .preview((ArtifactPreviewDescriptor) null)
-                .previewSupported(false)
-                .downloadSupported(false)
-                .build();
+    /** 物理内容缺失或软删除时不回退到其他读取路径，只降级为不可预览、不可下载。 */
+    private ArtifactDeliveryFile unavailable(ArtifactLedgerEntity artifact, ArtifactAccessState state) {
+        return new ArtifactDeliveryFile(
+                artifact.getArtifactId(),
+                artifact.getRunId(),
+                artifact.getArtifactName(),
+                artifact.getArtifactType(),
+                artifact.getMimeType(),
+                artifact.getFileSize(),
+                artifact.getContentSummary(),
+                artifact.getSourceName(),
+                state,
+                null,
+                false,
+                false
+        );
     }
 }

@@ -15,7 +15,6 @@ import com.flocier.domain.agent.runtime.event.DesktopControlPayload;
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRecord;
 import com.flocier.application.agent.runtimeevent.RuntimeEventScope;
 import com.flocier.application.agent.runtimeevent.RuntimeEventSessionRegistry;
-import com.flocier.application.agent.runtimeevent.RuntimeEventSseEmitterSubscription;
 import com.flocier.application.agent.runtimeevent.history.RuntimeHistoryQueryService;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeRunReplayDTO;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionHistoryDTO;

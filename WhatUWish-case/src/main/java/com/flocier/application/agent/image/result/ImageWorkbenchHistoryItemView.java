@@ -1,4 +1,4 @@
-package com.flocier.application.agent.imagegeneration.workbench;
+package com.flocier.application.agent.image.result;
 
 import java.time.Instant;
 import java.util.List;
@@ -8,7 +8,7 @@ import lombok.Value;
 /** 工作台单次图片创作的受控历史投影，不使用 Agent Run 语义。 */
 @Value
 @Builder
-public class WorkbenchImageGenerationHistoryItem {
+public class ImageWorkbenchHistoryItemView {
     String executionId;
     String status;
     String summary;
@@ -23,5 +23,5 @@ public class WorkbenchImageGenerationHistoryItem {
     String errorMessage;
     Instant startedAt;
     Instant finishedAt;
-    List<WorkbenchImageArtifact> artifacts;
+    List<ImageWorkbenchArtifactView> artifacts;
 }
