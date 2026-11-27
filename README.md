@@ -346,7 +346,7 @@ npm run dev
 
 ### 浏览器平台接入
 
-仓库内的 `.local-opencli/adapter-host` 和 `.local-opencli/browser-extension` 是配套的 OpenCLI 命令端与浏览器扩展源码。Node.js 需为 20.18.1 或更新版本。在两个目录分别执行 `npm ci --ignore-scripts` 和 `npm run build`；命令端入口为 `.local-opencli/adapter-host/dist/src/main.js`。在 Chrome 或 Edge 的扩展管理页启用开发者模式，将 `.local-opencli/browser-extension` 作为已解压的扩展加载。
+仓库内的 `adapter-host/` 和 `browser-extension/` 是配套的 OpenCLI 命令端与浏览器扩展源码。Node.js 需为 20.18.1 或更新版本。在两个目录分别执行 `npm ci --ignore-scripts` 和 `npm run build`；命令端入口为 `adapter-host/dist/src/main.js`。在 Chrome 或 Edge 的扩展管理页启用开发者模式，将 `browser-extension/` 作为已解压的扩展加载。
 
 在 Java 本地配置中启用 `reactor.opencli.enabled` 与 `reactor.browser-relay.enabled`，将 `reactor.opencli.command` 设为 `node`，并在 `reactor.opencli.prefix-args` 中填入命令端入口的本机绝对路径。启动后端和工作台后，在工作台连接浏览器；扩展弹窗手动配对时，API 地址应指向 Java 后端。登录态平台使用所连接浏览器的当前会话。
 
