@@ -301,7 +301,7 @@ Java 是 Maven 多模块工程；Python 工具服务和 React 工作台分别启
 
 ### 1. 配置服务
 
-Java 的私密配置统一写入 `WhatUWish-app/src/main/resources/application-dev.yml`（该文件被 Git 忽略，公共默认值见同目录的 `application.yml`）。Python 本地配置示例：`WhatUWish-tools-python/config/application.local.example.yaml`，复制为同目录的 `application.local.yaml`，填入自己的连接地址、模型与凭据。
+Java 的私密配置按环境写在 `WhatUWish-app/src/main/resources/application-<profile>.yml`（如 `application-dev.yml`、`application-prod.yml`；这些文件被 Git 忽略，公共默认值见同目录的 `application.yml`），不再另设 `config/application.local.yml`。Python 本地配置示例：`WhatUWish-tools-python/config/application.local.example.yaml`，复制为同目录的 `application.local.yaml`，填入自己的连接地址、模型与凭据。
 
 材料与代码工具跨服务传输文件时，Java 的 `conversation.material.bridge-token` 和 Python 的 `material-bridge.token` 需要一致。启用代码执行或 Code Interpreter 时，按两端配置打开对应工具并配置 E2B。
 
