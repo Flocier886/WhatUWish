@@ -21,7 +21,7 @@ import java.util.Optional;
 
 @Repository
 @ConditionalOnProperty(prefix = "ledger.persistence", name = "type", havingValue = "mysql")
-public class MysqlRunLedgerRepository implements IRunLedgerRepository {
+public class RunLedgerRepository implements IRunLedgerRepository {
 
     @Resource
     private IRunLedgerDao runLedgerDao;

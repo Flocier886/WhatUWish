@@ -20,7 +20,7 @@ import java.util.Optional;
 
 @Repository
 @ConditionalOnProperty(prefix = "ledger.persistence", name = "type", havingValue = "mysql")
-public class MysqlArtifactLedgerRepository implements IArtifactLedgerRepository {
+public class ArtifactLedgerRepository implements IArtifactLedgerRepository {
 
     @Resource
     private IArtifactLedgerDao artifactLedgerDao;

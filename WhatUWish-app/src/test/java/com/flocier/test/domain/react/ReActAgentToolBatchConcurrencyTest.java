@@ -12,7 +12,7 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolRunner;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
 import com.flocier.domain.agent.runtime.llm.message.ToolCall;
-import com.flocier.infrastructure.persistent.memory.InMemorySessionWorkingMemoryRepository;
+import com.flocier.infrastructure.adapter.repository.InMemorySessionWorkingMemoryRepository;
 import org.junit.Assert;
 import org.junit.Test;
 import org.springframework.test.util.ReflectionTestUtils;

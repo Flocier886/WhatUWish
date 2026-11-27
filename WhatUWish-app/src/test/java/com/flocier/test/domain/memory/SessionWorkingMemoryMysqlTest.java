@@ -4,7 +4,7 @@ import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
 import com.flocier.domain.agent.runtime.memory.WorkingMemoryProjector;
 import com.flocier.domain.agent.runtime.memory.SessionWorkingMemoryRepository;
-import com.flocier.infrastructure.adapter.repository.MysqlSessionWorkingMemoryRepository;
+import com.flocier.infrastructure.adapter.repository.SessionWorkingMemoryAdapter;
 import com.flocier.infrastructure.dao.IWorkingMemoryCompactionDao;
 import com.flocier.infrastructure.dao.IWorkingMemoryMessageDao;
 import com.flocier.infrastructure.dao.IWorkingMemoryTurnDao;
@@ -159,9 +159,9 @@ public class SessionWorkingMemoryMysqlTest {
             return new WorkingMemoryProjector();
         }
 
-        @Bean MysqlSessionWorkingMemoryRepository repository(IWorkingMemoryTurnDao turns,
+        @Bean SessionWorkingMemoryRepository repository(IWorkingMemoryTurnDao turns,
                 IWorkingMemoryMessageDao messages, IWorkingMemoryCompactionDao events, WorkingMemoryProjector projector) {
-            return new MysqlSessionWorkingMemoryRepository(turns, messages, events, projector);
+            return new SessionWorkingMemoryAdapter(turns, messages, events, projector);
         }
     }
 }

@@ -17,7 +17,7 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 @ConditionalOnProperty(prefix = "ledger.persistence", name = "type", havingValue = "mysql")
-public class MysqlImageGenerationExecutionRepository implements IImageGenerationExecutionRepository {
+public class ImageGenerationExecutionRepository implements IImageGenerationExecutionRepository {
 
     @Resource private IImageGenerationExecutionDao dao;
 

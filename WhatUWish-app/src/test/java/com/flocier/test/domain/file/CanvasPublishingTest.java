@@ -21,7 +21,7 @@ import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
 import com.flocier.domain.ledger.service.LedgerRecordingService;
 import com.flocier.infrastructure.artifact.LocalArtifactContentStoreBackend;
 import com.flocier.infrastructure.artifact.RoutingArtifactContentStore;
-import com.flocier.infrastructure.persistent.memory.InMemoryConversationFileRepository;
+import com.flocier.infrastructure.adapter.repository.InMemoryConversationFileRepository;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.HashMap;

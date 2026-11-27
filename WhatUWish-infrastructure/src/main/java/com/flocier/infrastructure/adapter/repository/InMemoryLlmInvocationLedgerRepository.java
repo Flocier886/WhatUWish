@@ -1,4 +1,4 @@
-package com.flocier.infrastructure.persistent.memory;
+package com.flocier.infrastructure.adapter.repository;
 
 import com.flocier.domain.ledger.adapter.repository.ILlmInvocationLedgerRepository;
 import com.flocier.domain.ledger.model.entity.LlmInvocationLedgerEntity;

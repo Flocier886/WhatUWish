@@ -9,7 +9,7 @@ import com.flocier.domain.agent.runtime.artifact.content.TrustedLocalArtifactAcc
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.infrastructure.artifact.LocalArtifactContentStoreBackend;
 import com.flocier.infrastructure.artifact.RoutingArtifactContentStore;
-import com.flocier.infrastructure.persistent.memory.InMemoryArtifactLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.InMemoryArtifactLedgerRepository;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;

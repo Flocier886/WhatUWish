@@ -15,11 +15,11 @@ import com.flocier.domain.ledger.adapter.repository.ISessionLedgerRepository;
 import com.flocier.domain.ledger.adapter.repository.IToolInvocationLedgerRepository;
 import com.flocier.domain.ledger.service.LedgerQueryService;
 import com.flocier.domain.ledger.service.LedgerRecordingService;
-import com.flocier.infrastructure.adapter.repository.MysqlArtifactLedgerRepository;
-import com.flocier.infrastructure.adapter.repository.MysqlLlmInvocationLedgerRepository;
-import com.flocier.infrastructure.adapter.repository.MysqlRunLedgerRepository;
-import com.flocier.infrastructure.adapter.repository.MysqlSessionLedgerRepository;
-import com.flocier.infrastructure.adapter.repository.MysqlToolInvocationLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.ArtifactLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.LlmInvocationLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.RunLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.SessionLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.ToolInvocationLedgerRepository;
 import jakarta.annotation.Resource;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.Assert;
@@ -149,28 +149,28 @@ public class LedgerFullFactMysqlPersistenceTest {
         }
 
         @Bean
-        MysqlSessionLedgerRepository mysqlSessionLedgerRepository() {
-            return new MysqlSessionLedgerRepository();
+        SessionLedgerRepository mysqlSessionLedgerRepository() {
+            return new SessionLedgerRepository();
         }
 
         @Bean
-        MysqlRunLedgerRepository mysqlRunLedgerRepository() {
-            return new MysqlRunLedgerRepository();
+        RunLedgerRepository mysqlRunLedgerRepository() {
+            return new RunLedgerRepository();
         }
 
         @Bean
-        MysqlLlmInvocationLedgerRepository mysqlLlmInvocationLedgerRepository() {
-            return new MysqlLlmInvocationLedgerRepository();
+        LlmInvocationLedgerRepository mysqlLlmInvocationLedgerRepository() {
+            return new LlmInvocationLedgerRepository();
         }
 
         @Bean
-        MysqlToolInvocationLedgerRepository mysqlToolInvocationLedgerRepository() {
-            return new MysqlToolInvocationLedgerRepository();
+        ToolInvocationLedgerRepository mysqlToolInvocationLedgerRepository() {
+            return new ToolInvocationLedgerRepository();
         }
 
         @Bean
-        MysqlArtifactLedgerRepository mysqlArtifactLedgerRepository() {
-            return new MysqlArtifactLedgerRepository();
+        ArtifactLedgerRepository mysqlArtifactLedgerRepository() {
+            return new ArtifactLedgerRepository();
         }
 
         @Bean

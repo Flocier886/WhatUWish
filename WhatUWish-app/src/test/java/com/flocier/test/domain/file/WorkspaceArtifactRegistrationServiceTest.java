@@ -17,7 +17,7 @@ import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
 import com.flocier.domain.ledger.service.LedgerRecordingService;
 import com.flocier.infrastructure.artifact.LocalArtifactContentStoreBackend;
 import com.flocier.infrastructure.artifact.RoutingArtifactContentStore;
-import com.flocier.infrastructure.persistent.memory.InMemoryConversationFileRepository;
+import com.flocier.infrastructure.adapter.repository.InMemoryConversationFileRepository;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;

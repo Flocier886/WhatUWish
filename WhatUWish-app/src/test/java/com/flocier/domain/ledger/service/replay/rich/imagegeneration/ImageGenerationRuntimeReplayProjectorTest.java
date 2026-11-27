@@ -5,7 +5,7 @@ import com.flocier.domain.agent.runtime.event.RuntimeEventType;
 import com.flocier.domain.agent.runtime.event.ToolProgressPayload;
 import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.ledger.model.entity.RuntimeEventLedgerEntity;
-import com.flocier.infrastructure.persistent.memory.InMemoryRuntimeEventLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.InMemoryRuntimeEventLedgerRepository;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;

@@ -4,7 +4,7 @@ import com.flocier.application.agent.desktopcontrol.DesktopControlApplicationSer
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRecord;
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlStatuses;
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopSessionPort;
-import com.flocier.infrastructure.persistent.memory.InMemoryDesktopControlRepository;
+import com.flocier.infrastructure.adapter.repository.InMemoryDesktopControlRepository;
 import org.junit.Test;
 
 import static org.junit.Assert.*;

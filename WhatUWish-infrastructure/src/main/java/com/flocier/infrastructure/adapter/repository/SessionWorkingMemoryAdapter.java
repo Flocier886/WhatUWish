@@ -25,7 +25,7 @@ import java.util.stream.Collectors;
 @Repository
 @RequiredArgsConstructor
 @ConditionalOnProperty(prefix = "ledger.persistence", name = "type", havingValue = "mysql")
-public class MysqlSessionWorkingMemoryRepository implements SessionWorkingMemoryRepository {
+public class SessionWorkingMemoryAdapter implements SessionWorkingMemoryRepository {
     private final IWorkingMemoryTurnDao turnDao;
     private final IWorkingMemoryMessageDao messageDao;
     private final IWorkingMemoryCompactionDao compactionDao;

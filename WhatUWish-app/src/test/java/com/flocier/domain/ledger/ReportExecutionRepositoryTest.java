@@ -2,11 +2,11 @@ package com.flocier.domain.ledger;
 
 import com.flocier.domain.ledger.model.entity.ReportExecutionEntity;
 import com.flocier.domain.ledger.model.entity.ReportExecutionInputArtifactEntity;
-import com.flocier.infrastructure.adapter.repository.MysqlReportExecutionRepository;
+import com.flocier.infrastructure.adapter.repository.ReportExecutionRepository;
 import com.flocier.infrastructure.dao.IReportExecutionDao;
 import com.flocier.infrastructure.dao.po.ReportExecutionInputArtifactPO;
 import com.flocier.infrastructure.dao.po.ReportExecutionPO;
-import com.flocier.infrastructure.persistent.memory.InMemoryReportExecutionRepository;
+import com.flocier.infrastructure.adapter.repository.InMemoryReportExecutionRepository;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -67,8 +67,8 @@ public class ReportExecutionRepositoryTest {
     @Test
     public void shouldMapMysqlProjectionAndTurnZeroRowUpdateIntoOptimisticLockConflict() throws Exception {
         InMemoryDao dao = new InMemoryDao();
-        MysqlReportExecutionRepository repository = new MysqlReportExecutionRepository();
-        Field field = MysqlReportExecutionRepository.class.getDeclaredField("dao");
+        ReportExecutionRepository repository = new ReportExecutionRepository();
+        Field field = ReportExecutionRepository.class.getDeclaredField("dao");
         field.setAccessible(true);
         field.set(repository, dao);
 

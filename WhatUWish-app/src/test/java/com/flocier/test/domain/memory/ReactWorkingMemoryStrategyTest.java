@@ -10,7 +10,7 @@ import com.flocier.domain.agent.runtime.memory.MemoryFacade;
 import com.flocier.domain.agent.service.execute.react.ReactAgentWorkflowExecuteStrategy;
 import com.flocier.domain.agent.service.execute.react.step.factory.DefaultReactWorkflowStrategyFactory;
 import com.flocier.domain.ledger.service.LedgerFactService;
-import com.flocier.infrastructure.persistent.memory.InMemorySessionWorkingMemoryRepository;
+import com.flocier.infrastructure.adapter.repository.InMemorySessionWorkingMemoryRepository;
 import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;

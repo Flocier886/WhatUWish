@@ -16,7 +16,7 @@ import java.util.Optional;
 
 @Repository
 @ConditionalOnProperty(prefix = "ledger.persistence", name = "type", havingValue = "mysql")
-public class MysqlRuntimeEventLedgerRepository implements IRuntimeEventLedgerRepository {
+public class RuntimeEventLedgerRepository implements IRuntimeEventLedgerRepository {
 
     @Resource
     private IRuntimeEventLedgerDao dao;
