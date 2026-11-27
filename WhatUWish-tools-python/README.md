@@ -13,10 +13,17 @@
 ```text
 WhatUWish-tools-python/
   app/
-    api/        # FastAPI 路由
-    deepsearch/ # DeepSearch 节点、状态机与研究结论编排
-    runtime/    # 工具执行上下文、模型、注册表
-    tools/      # 真实工具实现
+    api/        # FastAPI 路由与入口
+    runtime/    # 跨工具运行时：配置、上下文、模型、错误、Artifact 存储、LLM 连接
+    tool/       # 工具内核层
+      web/              # web_search / web_fetch；搜索 Provider、抓取安全与正文提取
+      artifact/         # artifact_save / artifact_read
+      deepsearch/       # DeepSearch Rich Tool；synthesis 为来源综合 Prompt 与客户端
+      report/           # Report Rich Tool；core 为核心生成，adapters 为模型/Artifact 窄适配
+      image_generation/ # Image Rich Tool；core 为生成核心，adapters 为 Artifact 窄适配
+      docgen/           # 文档生成；ir（中间表示）/ render（渲染）/ style（主题与字体）
+      material/         # 材料工具族；dataprep 与 docread 为解析内核
+      code_execution/   # 代码执行与沙箱；policy 为权限策略，sandbox 为本地/E2B 后端
     tests/      # Python 侧最小测试
     main.py
   config/
@@ -94,38 +101,31 @@ curl http://localhost:18081/api/v1/health
 
 ## 当前工具清单
 
-- `directory_list`
-  - 查看工作区目录结构
-  - 关键参数：`path`、`maxDepth`、`includeHidden`
-- `file_search`
-  - 在工作区中按关键词搜索文件内容
-  - 关键参数：`query`、`path`、`limit`、`glob`
-- `file_read`
-  - 读取工作区内文本文件
-  - 关键参数：`path`
-- `file_write`
-  - 向工作区内写入文本文件
-  - 关键参数：`path`、`content`、`mode`
-- `json_extract`
-  - 从 JSON 文本中抽取指定字段
-  - 关键参数：`content`、`fields`
-- `artifact_save`
-  - 保存文本产物并返回产物引用
-  - 关键参数：`name`、`content`、`artifactType`
-- `artifact_read`
-  - 按路径或名称读取已保存产物
-  - 关键参数：`path` 或 `name`
-- `web_fetch`
-  - 安全抓取单个公开网页正文，仅接受 HTML、Markdown 和纯文本响应
-  - 关键参数：`url`、`timeoutSeconds`
 - `web_search`
   - 调用已配置的真实 Search Provider，返回可供后续抓取的公开来源候选
   - 关键参数：`query`、`limit`
+- `web_fetch`
+  - 安全抓取单个公开网页正文，仅接受 HTML、Markdown 和纯文本响应
+  - 关键参数：`url`、`timeoutSeconds`、`prompt`（可选，按问题提炼）
+- `artifact_save`
+  - 保存文本产物并返回稳定 `artifactId` 与 `storageKey`
+  - 关键参数：`name`、`content`、`artifactType`
+- `artifact_read`
+  - 按 Java 已授权的私有 locator 读取 UTF-8 文本片段
+  - 关键参数：`artifactId`、`storageType`、`storageKey`、`offset`、`limit`
 - `deep_search_tool`
   - 独立 Rich Research Agent，只通过 `POST /api/v1/rich-tools/deep-search/stream` 提供服务；它不注册到普通 `/api/v1/tools/execute` 工具目录
   - Java 仅负责路由、SSE 接收、Tool Invocation ledger 与面向 ReAct 的终态 observation；Python 负责查询需求分析、互补查询拆分、检索、安全抓取、有限补查与研究材料交付
   - Java 调用参数：`topic`、`questions`、`researchDepth`、`language`、`preferredDomains`。搜索与抓取预算由 Python 依据研究深度裁决，调用方不直接传递内部预算
   - `terminal_completed` / `terminal_partial` 都是当前研究范围的终态交付，主 ReAct 应消费结论、限制和 artifact，而不是重调同一范围
+- `report` / `image_generation`
+  - 独立 Rich Tool，分别通过 `POST /api/v1/rich-tools/report/stream` 与 `POST /api/v1/rich-tools/image-generation/stream` 提供服务，不注册普通工具目录
+- 材料工具（`POST /api/v1/material/execute`，在 Java/Python 共享会话工作区执行）
+  - `pdf_reader`、`pdf_structure`、`citation_extractor`、`word_reader`、`excel_reader`、`csv_processor`、`html_processor`、`markdown_processor`、`text_processor`、`image_ocr`
+  - `data_clean`、`data_merge`、`data_transform`、`data_aggregate`、`data_validate`、`sql_query`
+- 材料入口的受控执行与文档生成
+  - `bash`、`code_execution`（本地或 E2B 沙箱）
+  - `document_generate`、`slides_generate`、`excel_generator`、`chart_generator`、`checklist_generate`、`template_filler`、`document_template`、`theme_designer`
 
 旧的 `research_gather_tool` 与 Research 多节点工作流已删除；DeepSearch 直接复用通用搜索与安全抓取能力，不再被当作可直接交付给用户的第二条调研链路。
 
@@ -265,7 +265,7 @@ deepsearch-runtime:
 - `AI_AGENT_ARTIFACT_STORAGE_DIR`：真实 artifact 文件的稳定存储根目录，默认是 Python 工具项目工作区下的 `data/artifact-storage`。
 - `AI_AGENT_ARTIFACT_RETENTION_SECONDS`：稳定 artifact 的保留秒数，默认 7 天；设置为 `0` 时关闭自动清理。
 
-`artifact_save`、`file_write` 与 `skill_script_runner` 会把可复用文件保存为 `sessionId/runId/artifactId-fileName` 形式的 `storageKey`。`storageKey` 是跨进程和历史回放使用的稳定引用；`storageRef` 为兼容字段，不再承载临时绝对路径。`artifact_read` 优先接受 `storageKey` 或 `artifactId`，读取动作不会产生新的 artifact。
+`artifact_save` 以及 Rich Tool / 材料工具写出的可复用文件统一登记为 `sessionId/runId/artifactId-fileName` 形式的 `storageKey`。`storageKey` 是跨进程和历史回放使用的稳定引用；`storageRef` 为兼容字段，不再承载临时绝对路径。`artifact_read` 优先接受 `storageKey` 或 `artifactId`，读取动作不会产生新的 artifact。
 
 说明：
 
@@ -298,10 +298,9 @@ Artifact 约定：
 ## 一个适合联调的复杂提示词
 
 ```text
-请先使用 directory_list 查看 WhatUWish-tools-python/app/tools 目录，
-再使用 file_search 搜索 artifact_save 的实现位置，
-接着读取对应文件并整理一段中文摘要，
-然后使用 artifact_save 保存为 tool-summary.txt，
+请先用 web_search 搜索 "Spring AI tool calling"，
+再用 web_fetch 读取最相关的一个公开网页并提炼三段要点，
+然后用 artifact_save 保存为 tool-summary.txt，
 最后通过 artifact_read 回读这个产物并告诉我结果。
 ```
 

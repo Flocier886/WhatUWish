@@ -22,7 +22,7 @@ sys.path.insert(0, str(_ROOT))
 sys.path.insert(0, str(_SCRIPT_DIR))
 
 from e2b import Template, default_build_logger  # noqa: E402
-from app.code_execution.sandbox_backend_config import (  # noqa: E402
+from app.tool.code_execution.sandbox_backend_config import (  # noqa: E402
     get_e2b_proxy,
     require_e2b_api_key,
 )

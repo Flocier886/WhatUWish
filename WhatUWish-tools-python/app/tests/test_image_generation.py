@@ -11,17 +11,17 @@ import httpx
 import pytest
 
 from app.api import routes
-from app.image_generation import image_core
-from app.image_generation.artifact_adapter import ImageArtifactAdapter
-from app.image_generation.image_core import GeneratedImage, PersistedGeneratedImage
-from app.image_generation.models import (
+from app.tool.image_generation.core import image_core
+from app.tool.image_generation.adapters.artifact_adapter import ImageArtifactAdapter
+from app.tool.image_generation.core.image_core import GeneratedImage, PersistedGeneratedImage
+from app.tool.image_generation.models import (
     ImageGenerationMode,
     ImageGenerationResult,
     ImageGenerationStartRequest,
     ImageGenerationStatus,
 )
-from app.image_generation.service import ImageGenerationService
-from app.image_generation.settings import ImageGenerationSettings
+from app.tool.image_generation.service import ImageGenerationService
+from app.tool.image_generation.settings import ImageGenerationSettings
 from app.main import app
 from app.runtime.artifact_storage import StoredArtifact
 from app.runtime.errors import ToolExecutionError
@@ -112,12 +112,12 @@ def test_start_request_normalizes_mode_and_enforces_mask_role():
 
 
 def test_master_core_is_embedded_without_runtime_master_path_bridge():
-    image_root = Path(__file__).resolve().parents[1] / "image_generation"
-    source_text = "\n".join(path.read_text(encoding="utf-8") for path in image_root.glob("*.py"))
+    image_root = Path(__file__).resolve().parents[1] / "tool" / "image_generation"
+    source_text = "\n".join(path.read_text(encoding="utf-8") for path in image_root.rglob("*.py"))
 
     assert "ai-agent-master" not in source_text
     assert "D:\\JavaStudy" not in source_text
-    core = (image_root / "image_core.py").read_text(encoding="utf-8")
+    core = (image_root / "core" / "image_core.py").read_text(encoding="utf-8")
     for function in (
         "def resolve_generation_mode",
         "def extract_generated_images",
@@ -305,7 +305,7 @@ def test_extracts_responses_legacy_chat_and_sanitizes_large_base64():
 def test_adapter_reads_only_authorized_descriptor_and_rejects_unsupported_type(monkeypatch):
     received = []
     monkeypatch.setattr(
-        "app.image_generation.artifact_adapter.read_artifact_range",
+        "app.tool.image_generation.adapters.artifact_adapter.read_artifact_range",
         lambda storage_key, offset, limit, storage_type: received.append((storage_key, offset, limit, storage_type)) or PNG_BYTES,
     )
     adapter = ImageArtifactAdapter(settings(), "image-test-1")
@@ -330,7 +330,7 @@ def test_service_emits_one_artifact_event_per_image_and_keeps_result_safe(monkey
     async def core(*_args, **_kwargs):
         return {"summary": "图片生成完成", "artifacts": generated, "mode": "images", "usedFallback": True}
 
-    monkeypatch.setattr("app.image_generation.service.generate_images", core)
+    monkeypatch.setattr("app.tool.image_generation.service.generate_images", core)
     messages = []
     result = ImageGenerationService(settings()).run(start_request(n=2), emit=messages.append)
 
@@ -347,8 +347,8 @@ def test_service_emits_one_artifact_event_per_image_and_keeps_result_safe(monkey
 def test_stream_route_emits_versioned_progress_artifact_and_result(monkeypatch):
     class StubService:
         def run(self, request, *, emit):
-            from app.image_generation.models import ImageGenerationPhase, ImageGenerationStatus
-            publisher = __import__("app.image_generation.models", fromlist=["ImageGenerationEventPublisher"]).ImageGenerationEventPublisher
+            from app.tool.image_generation.models import ImageGenerationPhase, ImageGenerationStatus
+            publisher = __import__("app.tool.image_generation.models", fromlist=["ImageGenerationEventPublisher"]).ImageGenerationEventPublisher
             events = publisher(request.execution_id, emit)
             events.emit(ImageGenerationPhase.INPUTS_RESOLVED, ImageGenerationStatus.RUNNING, "inputs")
             return ImageGenerationResult(

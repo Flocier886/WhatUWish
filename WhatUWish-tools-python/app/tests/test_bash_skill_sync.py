@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from app.code_execution import bash_skill_sync
+from app.tool.code_execution import bash_skill_sync
 
 
 def test_e2b_pushes_only_referenced_skill_and_skips_unchanged(tmp_path, monkeypatch):

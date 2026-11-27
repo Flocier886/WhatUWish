@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from app.runtime.registry import TOOL_REGISTRY
+from app.tool.registry import TOOL_REGISTRY
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]

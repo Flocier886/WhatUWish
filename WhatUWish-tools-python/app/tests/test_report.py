@@ -10,14 +10,14 @@ import pytest
 
 from app.api import routes
 from app.main import app
-from app.report.llm_client import OpenAiCompatibleReportLlmClient
-from app.report.models import ReportContentDelta, ReportOutputType, ReportStartRequest
-from app.report.artifact_adapter import ReportArtifactAdapter
-from app.report.llm_adapter import ReportLlmAdapter
-from app.report.report_core import html_report, markdown_report, ppt_report, sanitize_report_html_content
-from app.report.prompts import FIX_HTML_PROMPT, HTML_PROMPT, HTML_TASK_TEMPLATE, render_html_task, render_markdown_prompt, render_ppt_prompt
-from app.report.service import DeltaAggregator, ReportService, sanitize_output
-from app.report.settings import ReportRuntimeSettings
+from app.tool.report.adapters.llm_client import OpenAiCompatibleReportLlmClient
+from app.tool.report.models import ReportContentDelta, ReportOutputType, ReportStartRequest
+from app.tool.report.adapters.artifact_adapter import ReportArtifactAdapter
+from app.tool.report.adapters.llm_adapter import ReportLlmAdapter
+from app.tool.report.core.report_core import html_report, markdown_report, ppt_report, sanitize_report_html_content
+from app.tool.report.core.prompts import FIX_HTML_PROMPT, HTML_PROMPT, HTML_TASK_TEMPLATE, render_html_task, render_markdown_prompt, render_ppt_prompt
+from app.tool.report.service import DeltaAggregator, ReportService, sanitize_output
+from app.tool.report.settings import ReportRuntimeSettings
 from app.runtime.artifact_storage import StoredArtifact
 from app.runtime.errors import ToolExecutionError
 
@@ -81,7 +81,7 @@ def test_artifact_adapter_preserves_descriptor_order_and_master_truncation(monke
         received.append(storage_key)
         return {"private/a": b"first", "private/b": b"second"}[storage_key]
 
-    monkeypatch.setattr("app.report.artifact_adapter.read_artifact_range", read_range)
+    monkeypatch.setattr("app.tool.report.adapters.artifact_adapter.read_artifact_range", read_range)
     adapter = ReportArtifactAdapter(settings())
     request = start_request(inputArtifacts=[
         {"artifactId": "one", "fileName": "one.md", "mimeType": "text/markdown", "fileSize": 5, "storageType": "local_artifact_storage", "storageKey": "private/a"},
@@ -99,16 +99,16 @@ def test_artifact_adapter_preserves_descriptor_order_and_master_truncation(monke
 
 
 def test_master_core_and_prompt_source_are_embedded_without_runtime_bridge():
-    report_root = __import__("pathlib").Path(__file__).resolve().parents[1] / "report"
-    source_text = "\n".join(path.read_text(encoding="utf-8") for path in report_root.glob("*.py"))
+    report_root = __import__("pathlib").Path(__file__).resolve().parents[1] / "tool" / "report"
+    source_text = "\n".join(path.read_text(encoding="utf-8") for path in report_root.rglob("*.py"))
 
     assert "ai-agent-master" not in source_text
     assert "D:\\JavaStudy" not in source_text
     assert "master_report_prompts" not in source_text
-    assert "def report(" in (report_root / "report_core.py").read_text(encoding="utf-8")
-    assert "def markdown_report(" in (report_root / "report_core.py").read_text(encoding="utf-8")
-    assert "def html_report(" in (report_root / "report_core.py").read_text(encoding="utf-8")
-    assert "def ppt_report(" in (report_root / "report_core.py").read_text(encoding="utf-8")
+    assert "def report(" in (report_root / "core" / "report_core.py").read_text(encoding="utf-8")
+    assert "def markdown_report(" in (report_root / "core" / "report_core.py").read_text(encoding="utf-8")
+    assert "def html_report(" in (report_root / "core" / "report_core.py").read_text(encoding="utf-8")
+    assert "def ppt_report(" in (report_root / "core" / "report_core.py").read_text(encoding="utf-8")
 
 
 def test_master_prompt_contents_and_html_task_template_are_present():
@@ -290,8 +290,8 @@ def test_report_service_persists_final_artifact_and_keeps_locators_out_of_events
         mime_type="text/markdown",
         file_hash="hash-1",
     )
-    monkeypatch.setattr("app.report.artifact_adapter.read_artifact_range", lambda *_args: b"evidence")
-    monkeypatch.setattr("app.report.service.persist_text", lambda *_args: stored)
+    monkeypatch.setattr("app.tool.report.adapters.artifact_adapter.read_artifact_range", lambda *_args: b"evidence")
+    monkeypatch.setattr("app.tool.report.service.persist_text", lambda *_args: stored)
     messages = []
 
     result = ReportService(settings(), llm_client=StubClient()).run(start_request(), emit=messages.append)
@@ -390,8 +390,8 @@ def test_report_service_logs_classified_stream_error_without_internal_fallback(m
             raise ToolExecutionError("report_llm_response_invalid", "报告模型流式响应格式无效")
             yield "unreachable"
 
-    monkeypatch.setattr("app.report.artifact_adapter.read_artifact_range", lambda *_args: b"evidence")
-    caplog.set_level("WARNING", logger="app.report.service")
+    monkeypatch.setattr("app.tool.report.adapters.artifact_adapter.read_artifact_range", lambda *_args: b"evidence")
+    caplog.set_level("WARNING", logger="app.tool.report.service")
 
     result = ReportService(settings(), llm_client=InvalidStreamClient()).run(start_request(), emit=lambda _event: None)
 
@@ -406,7 +406,7 @@ def test_report_service_logs_unexpected_failure_without_request_or_artifact_secr
         raise RuntimeError("private-prompt private/storage/key test-secret")
 
     monkeypatch.setattr(ReportArtifactAdapter, "download_all_files", unexpected_failure)
-    caplog.set_level("ERROR", logger="app.report.service")
+    caplog.set_level("ERROR", logger="app.tool.report.service")
 
     result = ReportService(settings()).run(start_request(), emit=lambda _event: None)
 
@@ -421,7 +421,7 @@ def test_report_service_logs_unexpected_failure_without_request_or_artifact_secr
 def test_report_stream_route_emits_versioned_progress_delta_artifact_and_result(monkeypatch):
     class StreamStubService:
         def run(self, request, *, emit):
-            from app.report.models import ReportArtifactDescriptor, ReportPhase, ReportProgressEvent, ReportResult, ReportStatus
+            from app.tool.report.models import ReportArtifactDescriptor, ReportPhase, ReportProgressEvent, ReportResult, ReportStatus
             emit(ReportProgressEvent(eventId="evt-0001", executionId=request.execution_id, sequence=1, phase=ReportPhase.INPUTS_RESOLVED, status=ReportStatus.RUNNING, occurredAt="2026-01-01T00:00:00Z", summary="inputs"))
             emit(ReportContentDelta(executionId=request.execution_id, outputType=request.output_type, chunkIndex=1, content="draft"))
             artifact = ReportArtifactDescriptor(artifactId="output-1", name="report.md", artifactType="report", fileName="report.md", storageType="local_artifact_storage", storageKey="private/internal", storageRef="private-ref", mimeType="text/markdown", fileSize=10, fileHash="hash", contentSummary="done", metadata={"preview": {"kind": "markdown", "schemaVersion": "v1"}})

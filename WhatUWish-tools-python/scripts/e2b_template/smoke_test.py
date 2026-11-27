@@ -10,10 +10,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from e2b_code_interpreter import Sandbox  # noqa: E402
-from app.code_execution.sandbox_backend_config import (  # noqa: E402
+from app.tool.code_execution.sandbox_backend_config import (  # noqa: E402
     ensure_e2b_code_interpreter_ready, get_e2b_proxy, require_e2b_api_key,
 )
-from app.code_execution.desktop_session import _ensure_desktop_ready  # noqa: E402
+from app.tool.code_execution.desktop_session import _ensure_desktop_ready  # noqa: E402
 from template import TEMPLATE_ALIAS  # noqa: E402
 
 

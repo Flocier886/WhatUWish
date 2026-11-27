@@ -8,8 +8,8 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from app.code_execution import desktop_session
-from app.code_execution import sandbox_backend_config
+from app.tool.code_execution import desktop_session
+from app.tool.code_execution.sandbox import sandbox_backend_config
 from app.main import app
 
 

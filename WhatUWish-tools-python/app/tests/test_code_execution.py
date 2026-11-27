@@ -9,7 +9,7 @@ from dataclasses import replace
 
 import pytest
 
-from app.code_execution.direct_code_execution import ExecutionCancellation, execute_code
+from app.tool.code_execution.direct_code_execution import ExecutionCancellation, execute_code
 from app.runtime.models import MaterialExecuteRequest
 
 
@@ -35,7 +35,7 @@ def run(root: Path, source: str, **arguments):
 
 
 def test_python_config_enables_code_execution_without_process_flag(workspace: Path, monkeypatch):
-    from app.code_execution import sandbox_backend_config
+    from app.tool.code_execution.sandbox import sandbox_backend_config
 
     monkeypatch.delenv("AI_AGENT_CODE_EXECUTION_ENABLED")
     monkeypatch.setattr(sandbox_backend_config, "_code_execution_config",
@@ -199,7 +199,7 @@ def test_cancellation_stops_local_runner_and_discards_late_output(workspace: Pat
 
 
 def test_e2b_without_credentials_never_falls_back_to_local(workspace: Path, monkeypatch):
-    from app.code_execution import sandbox_backend_config
+    from app.tool.code_execution.sandbox import sandbox_backend_config
 
     monkeypatch.setenv("CODE_SANDBOX_BACKEND", "e2b")
     monkeypatch.delenv("E2B_API_KEY", raising=False)
@@ -246,7 +246,7 @@ def test_large_stdout_is_bounded_and_internal_result_path_hidden(workspace: Path
 
 
 def test_e2b_only_downloads_bounded_outputs(workspace: Path, monkeypatch):
-    from app.code_execution import e2b_session_sync as sync
+    from app.tool.code_execution.sandbox import e2b_session_sync as sync
 
     remote_root = "/home/user/workspace/sessions/test"
     data = {f"{remote_root}/outputs/result.csv": b"value\n5\n"}
@@ -276,8 +276,8 @@ def test_e2b_only_downloads_bounded_outputs(workspace: Path, monkeypatch):
 
 
 def test_e2b_executor_syncs_authorized_inputs_and_outputs(workspace: Path, monkeypatch):
-    from app.code_execution import e2b_sandbox_backend as e2b
-    from app.code_execution.code_interpreter_policy import build_permission_policy
+    from app.tool.code_execution.sandbox import e2b_sandbox_backend as e2b
+    from app.tool.code_execution.policy.code_interpreter_policy import build_permission_policy
 
     (workspace / "inputs" / "ready.csv").write_bytes(b"value\n5\n")
     (workspace / "inputs" / "revoked.csv").write_bytes(b"secret")

@@ -6,8 +6,8 @@ import pytest
 from app.runtime.errors import ToolExecutionError
 from app.runtime.artifact_storage import resolve_storage_key
 from app.runtime.models import ToolExecuteRequest
-from app.tools.web_fetch import WebFetchTool
-from app.tools.web_security import FetchedResponse, SafeWebFetcher, validate_public_http_url
+from app.tool.web.web_fetch import WebFetchTool
+from app.tool.web.web_security import FetchedResponse, SafeWebFetcher, validate_public_http_url
 
 
 def resolver_for(addresses: dict[str, str]):
@@ -129,7 +129,7 @@ def test_web_fetch_registers_complete_page_as_artifact_with_bounded_observation(
                 redirect_count=1,
             )
 
-    monkeypatch.setattr("app.tools.web_fetch.SafeWebFetcher", StubFetcher)
+    monkeypatch.setattr("app.tool.web.web_fetch.SafeWebFetcher", StubFetcher)
     monkeypatch.setenv("AI_AGENT_ARTIFACT_STORAGE_TYPE", "local_artifact_storage")
     monkeypatch.setenv("AI_AGENT_ARTIFACT_S3_ENABLED", "false")
     monkeypatch.setenv("AI_AGENT_ARTIFACT_STORAGE_DIR", str(tmp_path / "storage"))
@@ -169,8 +169,8 @@ def test_web_fetch_does_not_claim_success_when_artifact_storage_fails(monkeypatc
                 redirect_count=0,
             )
 
-    monkeypatch.setattr("app.tools.web_fetch.SafeWebFetcher", StubFetcher)
-    monkeypatch.setattr("app.tools.web_fetch.persist_text", lambda *args: (_ for _ in ()).throw(OSError("disk unavailable")))
+    monkeypatch.setattr("app.tool.web.web_fetch.SafeWebFetcher", StubFetcher)
+    monkeypatch.setattr("app.tool.web.web_fetch.persist_text", lambda *args: (_ for _ in ()).throw(OSError("disk unavailable")))
 
     response = WebFetchTool().execute(ToolExecuteRequest(toolName="web_fetch", arguments={"url": "https://public.example/start"}))
 
@@ -185,8 +185,8 @@ def test_web_fetch_prompt_preserves_source_artifact_and_reports_extract_state(mo
         def fetch(self, url, timeout_seconds, max_response_bytes):
             return FetchedResponse("https://public.example/page", 200, "text/plain", b"Primary source fact.", 0)
 
-    monkeypatch.setattr("app.tools.web_fetch.SafeWebFetcher", StubFetcher)
-    monkeypatch.setattr("app.tools.web_fetch.WebFetchTool._extract_with_prompt", staticmethod(lambda prompt, content: (
+    monkeypatch.setattr("app.tool.web.web_fetch.SafeWebFetcher", StubFetcher)
+    monkeypatch.setattr("app.tool.web.web_fetch.WebFetchTool._extract_with_prompt", staticmethod(lambda prompt, content: (
         ("Primary source fact.", True, "deep_search_writer_timeout") if degraded else ("Extracted fact.", False, None))))
     monkeypatch.setenv("AI_AGENT_ARTIFACT_STORAGE_TYPE", "local_artifact_storage")
     monkeypatch.setenv("AI_AGENT_ARTIFACT_S3_ENABLED", "false")
@@ -203,23 +203,24 @@ def test_web_fetch_prompt_preserves_source_artifact_and_reports_extract_state(mo
 def test_web_fetch_prompt_uses_existing_writer_and_degrades_on_model_error(monkeypatch):
     calls = []
 
-    class Writer:
-        def __init__(self, settings):
+    class Client:
+        def __init__(self, settings, **kwargs):
             calls.append(settings)
+            assert kwargs["error_prefix"] == "web_fetch_extract"
 
-        def write(self, system_prompt, materials):
+        def complete(self, system_prompt, user_prompt):
             assert system_prompt == ""
-            assert materials == ("Web page content:\n---\nPrimary source fact.\n---\n\nWhat happened?\n\n"
-                                 "Provide a concise response based only on the content above.\n"
-                                 "- Prefer short quotes; do not dump the entire page\n"
-                                 "- Use quotation marks for exact language from the source\n")
+            assert user_prompt == ("Web page content:\n---\nPrimary source fact.\n---\n\nWhat happened?\n\n"
+                                   "Provide a concise response based only on the content above.\n"
+                                   "- Prefer short quotes; do not dump the entire page\n"
+                                   "- Use quotation marks for exact language from the source\n")
             return "Extracted fact."
 
-    from app.deepsearch.settings import DeepSearchRuntimeSettings
+    from app.tool.web.web_fetch import WebExtractionSettings
 
-    settings = DeepSearchRuntimeSettings("openai-compatible", "test-model", "https://model.example", "test-key")
-    monkeypatch.setattr("app.tools.web_fetch.DeepSearchRuntimeSettings.load", lambda: settings)
-    monkeypatch.setattr("app.tools.web_fetch.OpenAiCompatibleDeepSearchWriter", Writer)
+    settings = WebExtractionSettings("test-model", "https://model.example", "test-key")
+    monkeypatch.setattr("app.tool.web.web_fetch.WebExtractionSettings.load", lambda: settings)
+    monkeypatch.setattr("app.tool.web.web_fetch.OpenAiCompatibleChatClient", Client)
     assert WebFetchTool._extract_with_prompt("What happened?", "Primary source fact.") == ("Extracted fact.", False, None)
     assert len(calls) == 1
     assert calls[0].timeout_seconds == 90
@@ -227,18 +228,18 @@ def test_web_fetch_prompt_uses_existing_writer_and_degrades_on_model_error(monke
     assert calls[0].max_retries == 0
 
     def failed_load():
-        raise ToolExecutionError("deep_search_llm_not_configured", "model unavailable")
+        raise ToolExecutionError("web_fetch_extract_not_configured", "model unavailable")
 
-    monkeypatch.setattr("app.tools.web_fetch.DeepSearchRuntimeSettings.load", failed_load)
+    monkeypatch.setattr("app.tool.web.web_fetch.WebExtractionSettings.load", failed_load)
     result = WebFetchTool._extract_with_prompt("What happened?", "Primary source fact.")
-    assert result == ("Primary source fact.", True, "deep_search_llm_not_configured")
+    assert result == ("Primary source fact.", True, "web_fetch_extract_not_configured")
 
 
 def test_web_fetch_writer_sends_master_prompt_as_user_message():
     import json
 
-    from app.deepsearch.llm_client import OpenAiCompatibleDeepSearchWriter
-    from app.deepsearch.settings import DeepSearchRuntimeSettings
+    from app.runtime.llm import OpenAiCompatibleChatClient
+    from app.tool.web.web_fetch import WebExtractionSettings
 
     def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
@@ -248,9 +249,13 @@ def test_web_fetch_writer_sends_master_prompt_as_user_message():
                                      "- Use quotation marks for exact language from the source\n"}]
         return httpx.Response(200, json={"choices": [{"message": {"content": "Extracted."}}]})
 
-    settings = DeepSearchRuntimeSettings("openai-compatible", "test-model", "https://model.example/v1", "test-key")
-    writer = OpenAiCompatibleDeepSearchWriter(settings, httpx.MockTransport(handler))
-    assert writer.write("", "Web page content:\n---\nSource.\n---\n\nExtract.\n\n"
-                        "Provide a concise response based only on the content above.\n"
-                        "- Prefer short quotes; do not dump the entire page\n"
-                        "- Use quotation marks for exact language from the source\n") == "Extracted."
+    settings = WebExtractionSettings("test-model", "https://model.example/v1", "test-key")
+    client = OpenAiCompatibleChatClient(
+        settings,
+        transport=httpx.MockTransport(handler),
+        error_prefix="web_fetch_extract",
+    )
+    assert client.complete("", "Web page content:\n---\nSource.\n---\n\nExtract.\n\n"
+                          "Provide a concise response based only on the content above.\n"
+                          "- Prefer short quotes; do not dump the entire page\n"
+                          "- Use quotation marks for exact language from the source\n") == "Extracted."

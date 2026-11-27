@@ -8,8 +8,8 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from app.deepsearch.execution import DeepSearchCancellationToken, DeepSearchEventPublisher, DeepSearchExecutionContext
-from app.deepsearch.models import (
+from app.tool.deepsearch.execution import DeepSearchCancellationToken, DeepSearchEventPublisher, DeepSearchExecutionContext
+from app.tool.deepsearch.models import (
     DeepSearchDeliveryDisposition,
     DeepSearchDeliveryMode,
     DeepSearchCallerAction,
@@ -19,18 +19,18 @@ from app.deepsearch.models import (
     DeepSearchStatus,
 )
 from app.runtime.errors import ToolExecutionError
-from app.deepsearch.service import create_deep_search_service, failure_caller_action, failure_disposition, research_scope_fingerprint
-from app.report.models import ReportContentDelta, ReportProgressEvent, ReportStartRequest
-from app.report.service import create_report_service
-from app.image_generation.models import ImageGenerationProgressEvent, ImageGenerationStartRequest
-from app.image_generation.service import create_image_generation_service
+from app.tool.deepsearch.service import create_deep_search_service, failure_caller_action, failure_disposition, research_scope_fingerprint
+from app.tool.report.models import ReportContentDelta, ReportProgressEvent, ReportStartRequest
+from app.tool.report.service import create_report_service
+from app.tool.image_generation.models import ImageGenerationProgressEvent, ImageGenerationStartRequest
+from app.tool.image_generation.service import create_image_generation_service
 from app.runtime.models import MaterialExecuteRequest, ToolExecuteRequest, ToolExecuteResponse
-from app.runtime.registry import TOOL_REGISTRY
-from app.material.service import execute_material
-from app.code_execution.direct_code_execution import ExecutionCancellation, execute_code
-from app.code_execution.bash_sandbox import execute_bash
-from app.code_execution.code_interpreter import InterpreterCancellation, run_interpreter
-from app.code_execution.desktop_session import (
+from app.tool.registry import TOOL_REGISTRY
+from app.tool.material.service import execute_material
+from app.tool.code_execution.direct_code_execution import ExecutionCancellation, execute_code
+from app.tool.code_execution.bash_sandbox import execute_bash
+from app.tool.code_execution.code_interpreter import InterpreterCancellation, run_interpreter
+from app.tool.code_execution.desktop_session import (
     DesktopSessionError, DesktopSessionRequest, close_desktop_session, open_desktop_session,
 )
 

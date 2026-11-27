@@ -13,11 +13,11 @@ from pathlib import Path
 import pytest
 import uvicorn
 
-from app.code_execution.direct_code_execution import ExecutionCancellation, execute_code
-from app.code_execution.bash_sandbox import execute_bash
-from app.code_execution.desktop_session import DesktopSessionRequest, open_desktop_session, close_desktop_session
-from app.code_execution.e2b_session_sync import session_remote_root
-from app.code_execution.user_sandbox_manager import get_user_sandbox_manager
+from app.tool.code_execution.direct_code_execution import ExecutionCancellation, execute_code
+from app.tool.code_execution.bash_sandbox import execute_bash
+from app.tool.code_execution.desktop_session import DesktopSessionRequest, open_desktop_session, close_desktop_session
+from app.tool.code_execution.sandbox.e2b_session_sync import session_remote_root
+from app.tool.code_execution.sandbox.user_sandbox_manager import get_user_sandbox_manager
 from app.main import app
 from app.runtime.models import MaterialExecuteRequest
 

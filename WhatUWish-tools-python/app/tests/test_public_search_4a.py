@@ -5,9 +5,9 @@ import pytest
 
 from app.runtime.errors import ToolExecutionError
 from app.runtime.models import ToolExecuteRequest
-from app.tools.search_provider import SearchHit, SearchProviderSet, SearchProviderSettings, parse_domain_filters
-from app.tools.search_provider_adapters import BraveSearchProvider, ExaSearchProvider, GptSearchProvider, GrokSearchProvider
-from app.tools.web_search import WebSearchTool
+from app.tool.web.search_provider import SearchHit, SearchProviderSet, SearchProviderSettings, parse_domain_filters
+from app.tool.web.search_provider import BraveSearchProvider, ExaSearchProvider, GptSearchProvider, GrokSearchProvider
+from app.tool.web.web_search import WebSearchTool
 
 
 def setting(provider: str) -> SearchProviderSettings:
@@ -110,12 +110,12 @@ def test_invalid_domain_filters_fail_before_search(allowed, blocked):
 def test_web_search_exposes_provider_and_sources(monkeypatch):
     class Provider:
         def search_first_with_summary(self, query, limit, allowed, blocked):
-            from app.tools.search_provider import SearchResult
+            from app.tool.web.search_provider import SearchResult
 
             assert (allowed, blocked) == (("example.org",), ())
             return SearchResult([hit("exa", "https://example.org/page")])
 
-    monkeypatch.setattr("app.tools.web_search.create_search_provider", lambda: Provider())
+    monkeypatch.setattr("app.tool.web.web_search.create_search_provider", lambda: Provider())
     response = WebSearchTool().execute(ToolExecuteRequest(
         toolName="web_search", arguments={"query": "research", "allowed_domains": ["example.org"]}))
     assert response.success and response.metadata["provider"] == "exa"
@@ -179,13 +179,13 @@ def test_native_search_summary_is_kept_with_or_without_citations(monkeypatch):
 
     class NativeProvider:
         def search_with_summary(self, query, limit, allowed=(), blocked=()):
-            from app.tools.search_provider import SearchResult
+            from app.tool.web.search_provider import SearchResult
 
             return SearchResult([], "Native research summary", "gpt")
 
     provider_set = SearchProviderSet([NativeProvider()])
     assert provider_set.search_first_with_summary("research", 2).provider == "gpt"
-    monkeypatch.setattr("app.tools.web_search.create_search_provider", lambda: provider_set)
+    monkeypatch.setattr("app.tool.web.web_search.create_search_provider", lambda: provider_set)
     response = WebSearchTool().execute(ToolExecuteRequest(toolName="web_search", arguments={"query": "research"}))
     assert response.success
     assert response.structured["summary"] == "Native research summary"
@@ -194,7 +194,7 @@ def test_native_search_summary_is_kept_with_or_without_citations(monkeypatch):
 
 
 def test_native_summary_falls_through_to_cited_provider():
-    from app.tools.search_provider import SearchResult
+    from app.tool.web.search_provider import SearchResult
 
     class NativeProvider:
         def search_with_summary(self, query, limit, allowed=(), blocked=()):

@@ -1,9 +1,9 @@
 from app.runtime import context as runtime_context
 from app.runtime.models import ToolExecuteRequest
-from app.tools.artifact_save import ArtifactSaveTool
-from app.tools.artifact_read import ArtifactReadTool
-from app.tools.search_provider import SearchHit
-from app.tools.web_search import WebSearchTool
+from app.tool.artifact.artifact_save import ArtifactSaveTool
+from app.tool.artifact.artifact_read import ArtifactReadTool
+from app.tool.web.search_provider import SearchHit
+from app.tool.web.web_search import WebSearchTool
 
 
 def request(tool_name: str, arguments: dict):
@@ -75,7 +75,7 @@ def test_artifact_save_should_return_structured_failure_when_storage_is_unavaila
     def unavailable(*_args, **_kwargs):
         raise OSError("storage unavailable")
 
-    monkeypatch.setattr("app.tools.artifact_save.persist_text", unavailable)
+    monkeypatch.setattr("app.tool.artifact.artifact_save.persist_text", unavailable)
 
     response = ArtifactSaveTool().execute(
         request("artifact_save", {"name": "report.txt", "content": "artifact content"})
@@ -90,7 +90,7 @@ def test_artifact_save_should_return_structured_failure_when_storage_is_unavaila
 def test_web_search_observation_contains_real_source_summary(monkeypatch):
     class StubSearchProvider:
         def search_first_with_summary(self, query: str, limit: int, allowed, blocked):
-            from app.tools.search_provider import SearchResult
+            from app.tool.web.search_provider import SearchResult
 
             assert query == "agent tool observation"
             assert limit == 2
@@ -106,7 +106,7 @@ def test_web_search_observation_contains_real_source_summary(monkeypatch):
                 )
             ])
 
-    monkeypatch.setattr("app.tools.web_search.create_search_provider", lambda: StubSearchProvider())
+    monkeypatch.setattr("app.tool.web.web_search.create_search_provider", lambda: StubSearchProvider())
     response = WebSearchTool().execute(request("web_search", {"query": "agent tool observation", "limit": 2}))
 
     assert response.success is True
