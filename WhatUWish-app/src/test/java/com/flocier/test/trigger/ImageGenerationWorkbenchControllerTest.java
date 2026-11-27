@@ -1,19 +1,18 @@
 package com.flocier.test.trigger;
 
 import com.flocier.application.agent.artifact.ArtifactContentApplicationService;
-import com.flocier.application.agent.imagegeneration.workbench.WorkbenchImageArtifact;
-import com.flocier.types.imagegeneration.exception.WorkbenchImageGenerationException;
-import com.flocier.application.agent.imagegeneration.workbench.WorkbenchImageGenerationExecutionService;
-import com.flocier.application.agent.imagegeneration.workbench.WorkbenchImageGenerationHistoryItem;
-import com.flocier.application.agent.imagegeneration.workbench.WorkbenchImageGenerationHistoryPage;
-import com.flocier.application.agent.imagegeneration.workbench.WorkbenchImageGenerationHistoryService;
-import com.flocier.application.agent.imagegeneration.workbench.WorkbenchImageGenerationResult;
-import com.flocier.types.artifact.model.ArtifactAccessState;
-import com.flocier.types.artifact.exception.ArtifactContentAccessException;
+import com.flocier.application.agent.image.ImageWorkbenchApplicationService;
+import com.flocier.application.agent.image.result.ImageWorkbenchArtifactView;
+import com.flocier.application.agent.image.result.ImageWorkbenchHistoryItemView;
+import com.flocier.application.agent.image.result.ImageWorkbenchHistoryPageView;
+import com.flocier.application.agent.image.result.ImageWorkbenchResultView;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentAccessService;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewDescriptor;
 import com.flocier.trigger.http.ImageGenerationWorkbenchController;
+import com.flocier.types.artifact.exception.ArtifactContentAccessException;
+import com.flocier.types.artifact.model.ArtifactAccessState;
+import com.flocier.types.imagegeneration.exception.WorkbenchImageGenerationException;
 import java.io.ByteArrayInputStream;
 import java.time.Instant;
 import java.util.List;
@@ -40,23 +39,21 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** 工作台 HTTP 合同只暴露 execution 和受控 Artifact，不回落到 Runtime API。 */
 public class ImageGenerationWorkbenchControllerTest {
-    private WorkbenchImageGenerationExecutionService executionService;
-    private WorkbenchImageGenerationHistoryService historyService;
+    private ImageWorkbenchApplicationService imageWorkbenchService;
     private ArtifactContentApplicationService artifactContentService;
     private MockMvc mockMvc;
 
     @Before
     public void setUp() {
-        executionService = mock(WorkbenchImageGenerationExecutionService.class);
-        historyService = mock(WorkbenchImageGenerationHistoryService.class);
+        imageWorkbenchService = mock(ImageWorkbenchApplicationService.class);
         artifactContentService = mock(ArtifactContentApplicationService.class);
         mockMvc = MockMvcBuilders.standaloneSetup(new ImageGenerationWorkbenchController(
-                executionService, historyService, artifactContentService)).build();
+                imageWorkbenchService, artifactContentService)).build();
     }
 
     @Test
     public void shouldSubmitDirectMultipartGenerationWithoutRuntimeIdentifiers() throws Exception {
-        when(executionService.execute(any())).thenReturn(WorkbenchImageGenerationResult.builder()
+        when(imageWorkbenchService.generate(any())).thenReturn(ImageWorkbenchResultView.builder()
                 .executionId("workbench-execution-1")
                 .status("completed")
                 .summary("图片生成完成")
@@ -81,7 +78,7 @@ public class ImageGenerationWorkbenchControllerTest {
 
     @Test
     public void shouldReturnControlledRequestValidationFailure() throws Exception {
-        when(executionService.execute(any())).thenThrow(new WorkbenchImageGenerationException(
+        when(imageWorkbenchService.generate(any())).thenThrow(new WorkbenchImageGenerationException(
                 "image_generation_request_invalid", "图片工作台缺少会话或生成描述。"));
 
         mockMvc.perform(multipart("/api/v1/image-generation-workbench/generations")
@@ -93,19 +90,20 @@ public class ImageGenerationWorkbenchControllerTest {
 
     @Test
     public void shouldReturnWorkbenchHistoryAndControlledImageMetadata() throws Exception {
-        when(historyService.query("workspace-session", 1, 12)).thenReturn(WorkbenchImageGenerationHistoryPage.builder()
-                .sessionId("workspace-session")
-                .pageNo(1)
-                .pageSize(12)
-                .total(1)
-                .hasMore(false)
-                .items(List.of(WorkbenchImageGenerationHistoryItem.builder()
-                        .executionId("workbench-execution-1")
-                        .status("completed")
-                        .startedAt(Instant.parse("2026-08-31T08:00:00Z"))
-                        .artifacts(List.of(artifact()))
-                        .build()))
-                .build());
+        when(imageWorkbenchService.queryHistory("workspace-session", 1, 12)).thenReturn(
+                ImageWorkbenchHistoryPageView.builder()
+                        .sessionId("workspace-session")
+                        .pageNo(1)
+                        .pageSize(12)
+                        .total(1)
+                        .hasMore(false)
+                        .items(List.of(ImageWorkbenchHistoryItemView.builder()
+                                .executionId("workbench-execution-1")
+                                .status("completed")
+                                .startedAt(Instant.parse("2026-08-31T08:00:00Z"))
+                                .artifacts(List.of(artifact()))
+                                .build()))
+                        .build());
         when(artifactContentService.metadata("workbench-execution-1", "artifact-1")).thenReturn(new ArtifactDeliveryFile(
                 "artifact-1", "workbench-execution-1", "output.png", "image", "image/png", 128L,
                 "图片", "image_generation_workbench", ArtifactAccessState.AVAILABLE,
@@ -158,8 +156,8 @@ public class ImageGenerationWorkbenchControllerTest {
                 .andExpect(content().string(not(containsString("storage"))));
     }
 
-    private WorkbenchImageArtifact artifact() {
-        return WorkbenchImageArtifact.builder()
+    private ImageWorkbenchArtifactView artifact() {
+        return ImageWorkbenchArtifactView.builder()
                 .artifactId("artifact-1")
                 .name("output.png")
                 .mimeType("image/png")

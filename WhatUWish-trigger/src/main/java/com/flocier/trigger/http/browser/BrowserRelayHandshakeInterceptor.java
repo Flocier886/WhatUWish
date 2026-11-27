@@ -9,7 +9,7 @@ import org.springframework.http.server.ServletServerHttpRequest;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.WebSocketHandler;
 import org.springframework.web.socket.server.HandshakeInterceptor;
-import com.flocier.domain.agent.browser.BrowserRelayApplicationService;
+import com.flocier.application.agent.browser.BrowserRelayApplicationService;
 
 import java.net.URI;
 import java.util.Map;

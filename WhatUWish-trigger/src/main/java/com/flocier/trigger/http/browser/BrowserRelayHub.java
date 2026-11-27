@@ -6,7 +6,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
-import com.flocier.domain.agent.browser.BrowserRelayApplicationService;
+import com.flocier.application.agent.browser.BrowserRelayApplicationService;
 import com.flocier.domain.agent.browser.model.BrowserCommand;
 import com.flocier.domain.agent.browser.model.BrowserCommandResult;
 import com.flocier.domain.agent.browser.model.BrowserConnectionStatus;

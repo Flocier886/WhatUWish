@@ -10,7 +10,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
 import com.flocier.api.response.Response;
-import com.flocier.domain.agent.browser.AgentBrowserApplicationService;
+import com.flocier.application.agent.browser.AgentBrowserApplicationService;
 import com.flocier.domain.agent.browser.LocalBrowserOwner;
 import com.flocier.domain.agent.adapter.port.AgentBrowserLiveView;
 import com.flocier.domain.agent.adapter.port.AgentBrowserSessionStatus;
