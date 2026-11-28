@@ -19,7 +19,7 @@ import java.util.Map;
  * 新 ReAct Runtime 的正式增强知识库检索工具。
  *
  * <p>工具只负责受控参数与 observation 投影，完整检索主链由
- * {@link EnhancedRagRetriever} 统一提供给旧 Advisor 和新 Runtime。</p>
+ * {@link EnhancedRagRetriever} 提供给 ReAct Runtime。</p>
  */
 @RequiredArgsConstructor
 public class RagRetrievalTool implements BaseTool {

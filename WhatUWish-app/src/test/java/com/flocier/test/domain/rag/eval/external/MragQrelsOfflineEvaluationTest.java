@@ -1,18 +1,12 @@
 package com.flocier.test.domain.rag.eval.external;
 
-import com.flocier.domain.agent.model.vo.AiClientAdvisorTypeEnumVO;
-import com.flocier.domain.agent.model.vo.AiClientAdvisorVO;
-import com.flocier.domain.agent.service.armory.node.factory.element.RagAnswerAdvanceAdvisor;
 import com.flocier.domain.agent.service.armory.support.RagAdvanceAdvisorBeansProvider;
+import com.flocier.domain.agent.service.rag.retrieval.EnhancedRagRetriever;
 import com.flocier.test.domain.rag.eval.RagRetrievalEvalSample;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.Assume;
 import org.junit.Test;
 import org.junit.runner.RunWith;
-import org.springframework.ai.chat.client.ChatClientRequest;
-import org.springframework.ai.chat.client.advisor.api.Advisor;
-import org.springframework.ai.chat.messages.UserMessage;
-import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
@@ -71,8 +65,8 @@ public class MragQrelsOfflineEvaluationTest {
                 .map(String::trim)
                 .filter(stage -> !stage.isBlank())
                 .collect(Collectors.toCollection(LinkedHashSet::new));
-        RagAnswerAdvanceAdvisor enhancedAdvisor = stagesToRun.contains("rag_enhanced")
-                ? buildEnhancedAdvisor(config)
+        EnhancedRagRetriever enhancedRetriever = stagesToRun.contains("rag_enhanced")
+                ? buildEnhancedRetriever(config)
                 : null;
         Map<String, List<String>> vectorOnlyRetrieved = new LinkedHashMap<>();
         Map<String, List<String>> enhancedRetrieved = new LinkedHashMap<>();
@@ -88,9 +82,9 @@ public class MragQrelsOfflineEvaluationTest {
             if (stagesToRun.contains("vector_only")) {
                 vectorOnlyRetrieved.put(query.queryId(), normalizeChunkIds(searchVectorOnly(sample, config)));
             }
-            if (enhancedAdvisor != null) {
+            if (enhancedRetriever != null) {
                 enhancedRetrieved.put(query.queryId(),
-                        normalizeChunkIds(searchWithEnhancedAdvisor(sample, enhancedAdvisor)));
+                        normalizeChunkIds(searchWithEnhancedRetriever(sample, enhancedRetriever)));
             }
         }
 
@@ -154,21 +148,15 @@ public class MragQrelsOfflineEvaluationTest {
         return Paths.get(classPathResource.getURI());
     }
 
-    private RagAnswerAdvanceAdvisor buildEnhancedAdvisor(EvaluationConfig config) {
-        AiClientAdvisorVO advisorConfig = AiClientAdvisorVO.builder()
-                .ragAnswerAdvance(AiClientAdvisorVO.RagAnswerAdvance.builder()
-                        .topK(config.vectorTopK())
-                        .keywordRetrieverType("EsBm25KeywordRetriever")
-                        .keywordTopK(config.keywordTopK())
-                        .queryRewriterType("OpenAiQueryRewriter")
-                        .rerankerType("BgeRerankerV2M3Client")
-                        .rerankTopK(config.rerankTopK())
-                        .build())
-                .build();
-
-        Advisor advisor = AiClientAdvisorTypeEnumVO.RAG_ANSWER_ADVANCE
-                .createAdvisor(advisorConfig, vectorStore, ragAdvanceAdvisorBeansProvider);
-        return (RagAnswerAdvanceAdvisor) advisor;
+    private EnhancedRagRetriever buildEnhancedRetriever(EvaluationConfig config) {
+        return new EnhancedRagRetriever(
+                vectorStore,
+                SearchRequest.builder().topK(config.vectorTopK()).build(),
+                ragAdvanceAdvisorBeansProvider.getKeywordRetriever("EsBm25KeywordRetriever"),
+                config.keywordTopK(),
+                ragAdvanceAdvisorBeansProvider.getQueryRewriter("OpenAiQueryRewriter"),
+                ragAdvanceAdvisorBeansProvider.getReranker("BgeRerankerV2M3Client"),
+                config.rerankTopK());
     }
 
     private List<Document> searchVectorOnly(RagRetrievalEvalSample sample, EvaluationConfig config) {
@@ -181,31 +169,13 @@ public class MragQrelsOfflineEvaluationTest {
         return vectorStore.similaritySearch(requestBuilder.build());
     }
 
-    private List<Document> searchWithEnhancedAdvisor(RagRetrievalEvalSample sample, RagAnswerAdvanceAdvisor advisor) {
+    private List<Document> searchWithEnhancedRetriever(RagRetrievalEvalSample sample, EnhancedRagRetriever retriever) {
         Map<String, Object> context = new HashMap<>();
         if (StringUtils.hasText(sample.getKnowledgeTag())) {
             context.put("qa_knowledge_tag", sample.getKnowledgeTag());
             context.put("qa_filter_expression", "knowledge == '" + sample.getKnowledgeTag() + "'");
         }
-
-        ChatClientRequest request = ChatClientRequest.builder()
-                .prompt(Prompt.builder().messages(new UserMessage(sample.getQuery())).build())
-                .context(context)
-                .build();
-
-        ChatClientRequest advised = advisor.before(request, null);
-        Object rawRetrieved = advised.context().get("qa_retrieved_documents");
-        if (!(rawRetrieved instanceof List<?> list)) {
-            return List.of();
-        }
-
-        List<Document> documents = new ArrayList<>();
-        for (Object item : list) {
-            if (item instanceof Document document) {
-                documents.add(document);
-            }
-        }
-        return documents;
+        return retriever.retrieve(sample.getQuery(), sample.getKnowledgeTag(), context).getFinalDocuments();
     }
 
     private List<String> normalizeChunkIds(List<Document> documents) {
