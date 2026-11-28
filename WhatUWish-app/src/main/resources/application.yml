@@ -32,7 +32,8 @@ auth:
 
 app:
   cors:
-    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:5173}
+    # 浏览器可能从 localhost 或 127.0.0.1 打开 dev 页面；两者都必须放行，否则会出现 Failed to fetch。
+    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
 
 conversation:
   code-execution:
