@@ -67,23 +67,33 @@
         SELECT * FROM session_ledger WHERE idempotency_key = #{idempotencyKey}
     </select>
 
+    <!-- 键集分页：排序时间倒序 + 唯一标识倒序，保证同时间戳下跨页稳定。 -->
+    <sql id="sessionCursor">
+        <if test="cursorSessionId != null">
+            AND (last_active_at &lt; #{cursorActiveAt}
+            OR (last_active_at = #{cursorActiveAt} AND session_id &lt; #{cursorSessionId}))
+        </if>
+    </sql>
+
     <select id="queryRecentActiveSessions" resultMap="SessionLedgerMap">
         SELECT * FROM session_ledger
-        ORDER BY last_active_at DESC, update_time DESC
+        ORDER BY last_active_at DESC, session_id DESC
         LIMIT #{limit}
     </select>
 
     <select id="queryRecentActiveSessionsByUser" resultMap="SessionLedgerMap">
         SELECT * FROM session_ledger
         WHERE user_id = #{userId}
-        ORDER BY last_active_at DESC, update_time DESC
+        <include refid="sessionCursor"/>
+        ORDER BY last_active_at DESC, session_id DESC
         LIMIT #{limit}
     </select>
 
     <select id="queryLegacySessions" resultMap="SessionLedgerMap">
         SELECT * FROM session_ledger
-        WHERE user_id IS NULL OR user_id = ''
-        ORDER BY last_active_at DESC, update_time DESC
+        WHERE (user_id IS NULL OR user_id = '')
+        <include refid="sessionCursor"/>
+        ORDER BY last_active_at DESC, session_id DESC
         LIMIT #{limit}
     </select>
 </mapper>

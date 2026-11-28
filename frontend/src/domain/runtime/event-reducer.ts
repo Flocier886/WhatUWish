@@ -6,7 +6,7 @@ export type RuntimeAction =
   | { type: 'AGENTS_LOADED'; agents: RuntimeConsoleState['agents'] }
   | { type: 'AGENTS_FAILED'; message: string }
   | { type: 'RUN_CREATED'; run: RunSummary }
-  | { type: 'RUNS_LOADED'; runs: RunSummary[] }
+  | { type: 'RUNS_LOADED'; runs: RunSummary[]; prepend?: boolean }
   | { type: 'EVENT_RECEIVED'; event: RuntimeEvent }
   | { type: 'REPLAY_LOADED'; run: RunSummary; events: RuntimeEvent[] }
   | { type: 'RUN_SELECTED'; runId: string }
@@ -228,9 +228,12 @@ export function runtimeReducer(state: RuntimeConsoleState, action: RuntimeAction
     case 'AGENTS_FAILED': return { ...state, agentsLoadState: 'ERROR', issues: [...state.issues, { id: `agents-${Date.now()}`, message: action.message }] };
     case 'RUN_CREATED': return addRun(state, action.run);
     case 'RUNS_LOADED': {
-      return action.runs.reduce((next, run) => {
+      // 更早的记录需要插到会话头部；倒序处理配合前插可保持输入顺序。
+      const ordered = action.prepend ? [...action.runs].reverse() : action.runs;
+      return ordered.reduce((next, run) => {
         const currentIds = next.runIdsBySession[run.sessionId] ?? [];
-        const ids = currentIds.includes(run.runId) ? currentIds : [...currentIds, run.runId];
+        const ids = currentIds.includes(run.runId) ? currentIds
+          : action.prepend ? [run.runId, ...currentIds] : [...currentIds, run.runId];
         return {
           ...next,
           runsById: { ...next.runsById, [run.runId]: { ...next.runsById[run.runId], ...run } },

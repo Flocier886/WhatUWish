@@ -2,6 +2,7 @@ package com.flocier.application.agent.runtimeevent.history;
 
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeRunReplayDTO;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionHistoryDTO;
+import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionPageDTO;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionSummaryDTO;
 import com.flocier.domain.ledger.model.entity.LedgerRunQueryEntity;
 import com.flocier.domain.ledger.model.entity.LedgerRunView;
@@ -17,6 +18,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -38,24 +40,42 @@ public class RuntimeHistoryQueryService {
     private static final int DEFAULT_LIMIT = 50;
     private static final int MAX_LIMIT = 100;
 
+    /** 与 SQL 一致：最近活跃时间倒序 + 会话标识倒序。 */
+    private static final Comparator<SessionLedgerEntity> SESSION_ORDER =
+            Comparator.comparing(SessionLedgerEntity::getLastActiveAt,
+                            Comparator.nullsLast(Comparator.reverseOrder()))
+                    .thenComparing(SessionLedgerEntity::getSessionId,
+                            Comparator.nullsLast(Comparator.reverseOrder()));
+
     private final LedgerQueryService ledgerQueryService;
     private final ExecutionReplayService executionReplayService;
     private final RuntimeHistoryReplayAssembler replayAssembler;
 
-    /** 按当前用户列出会话；管理员额外合并升级前的空归属历史。 */
+    /** 按当前用户列出第一页会话；管理员额外合并升级前的空归属历史。 */
     public List<RuntimeSessionSummaryDTO> listSessions(Integer limit) {
+        return listSessions(limit, null).getSessions();
+    }
+
+    /**
+     * 按当前用户分页列出会话。
+     * 管理员把本人会话与空归属历史放在同一游标顺序里合并，避免跨页重复或遗漏。
+     */
+    public RuntimeSessionPageDTO listSessions(Integer limit, String after) {
         AuthenticatedUser viewer = UserRequestContext.require();
         int normalized = normalizeLimit(limit);
-        List<SessionLedgerEntity> sessions =
-                new ArrayList<>(ledgerQueryService.queryRecentSessionsByUser(viewer.getUserId(), normalized));
+        RuntimeHistoryCursor.Cursor cursor = cursor(after);
+        int fetch = normalized + 1;
+        List<SessionLedgerEntity> sessions = new ArrayList<>(ledgerQueryService.queryRecentSessionsByUser(
+                viewer.getUserId(), fetch, cursorAt(cursor), cursorId(cursor)));
         if (viewer.isAdmin()) {
-            sessions.addAll(ledgerQueryService.queryLegacySessions(normalized));
+            sessions.addAll(ledgerQueryService.queryLegacySessions(fetch, cursorAt(cursor), cursorId(cursor)));
         }
-        return sessions.stream()
-                .sorted(Comparator.comparing(SessionLedgerEntity::getLastActiveAt,
-                        Comparator.nullsLast(Comparator.reverseOrder())))
-                .limit(normalized)
-                .map(this::toSession).toList();
+        sessions.sort(SESSION_ORDER);
+        boolean hasMore = sessions.size() > normalized;
+        List<SessionLedgerEntity> page = sessions.stream().limit(normalized).toList();
+        String nextCursor = hasMore ? nextCursor(page) : null;
+        return new RuntimeSessionPageDTO(page.stream().map(this::toSession).toList(), nextCursor,
+                hasMore && nextCursor != null);
     }
 
     public Optional<RuntimeSessionHistoryDTO> findSession(String sessionId, Integer limit) {
@@ -63,18 +83,31 @@ public class RuntimeHistoryQueryService {
     }
 
     public Optional<RuntimeSessionHistoryDTO> findSession(String sessionId, Integer limit, boolean includeInputs) {
+        return findSession(sessionId, limit, null, includeInputs);
+    }
+
+    public Optional<RuntimeSessionHistoryDTO> findSession(String sessionId, Integer limit, String after,
+                                                          boolean includeInputs) {
         if (!StringUtils.hasText(sessionId)) return Optional.empty();
         AuthenticatedUser viewer = UserRequestContext.require();
         Optional<SessionLedgerEntity> session = ledgerQueryService.querySession(sessionId);
         if (session.isEmpty() || !visibleTo(viewer, session.get().getUserId())) return Optional.empty();
-        List<RunLedgerEntity> runs = ledgerQueryService.queryRuns(LedgerRunQueryEntity.builder()
-                .sessionId(sessionId).limit(normalizeLimit(limit)).build());
-        Map<String, RunReplayTimeline> replayByRunId = executionReplayService.replaySession(sessionId, normalizeLimit(limit)).stream()
+        int normalized = normalizeLimit(limit);
+        RuntimeHistoryCursor.Cursor cursor = cursor(after);
+        List<RunLedgerEntity> fetched = ledgerQueryService.queryRuns(LedgerRunQueryEntity.builder()
+                .sessionId(sessionId).limit(normalized + 1)
+                .afterStartedAt(cursorAt(cursor)).afterRunId(cursorId(cursor))
+                .build());
+        boolean hasMore = fetched.size() > normalized;
+        List<RunLedgerEntity> runs = fetched.stream().limit(normalized).toList();
+        Map<String, RunReplayTimeline> replayByRunId = executionReplayService.replayRuns(runs).stream()
                 .collect(Collectors.toMap(RunReplayTimeline::getRunId, Function.identity(), (left, right) -> left));
         List<RuntimeRunReplayDTO> replays = runs.stream()
                 .map(run -> replayAssembler.toRun(run, replayByRunId.get(run.getRunId()), includeInputs))
                 .toList();
-        return Optional.of(new RuntimeSessionHistoryDTO(toSession(session.get()), replays, true));
+        String nextCursor = hasMore ? nextRunCursor(runs) : null;
+        return Optional.of(new RuntimeSessionHistoryDTO(toSession(session.get()), replays, true, nextCursor,
+                hasMore && nextCursor != null));
     }
 
     public Optional<RuntimeRunReplayDTO> findRun(String runId) {
@@ -99,6 +132,30 @@ public class RuntimeHistoryQueryService {
     /** 归属规则与其余边界共用：空归属为升级前历史数据，只对管理员可见。 */
     private boolean visibleTo(AuthenticatedUser viewer, String ownerUserId) {
         return OwnershipPolicy.canAccess(viewer.getUserId(), viewer.getRole(), ownerUserId);
+    }
+
+    private RuntimeHistoryCursor.Cursor cursor(String after) {
+        return StringUtils.hasText(after) ? RuntimeHistoryCursor.require(after) : null;
+    }
+
+    private Instant cursorAt(RuntimeHistoryCursor.Cursor cursor) {
+        return cursor == null ? null : cursor.at();
+    }
+
+    private String cursorId(RuntimeHistoryCursor.Cursor cursor) {
+        return cursor == null ? null : cursor.id();
+    }
+
+    private String nextCursor(List<SessionLedgerEntity> page) {
+        if (page.isEmpty()) return null;
+        SessionLedgerEntity last = page.get(page.size() - 1);
+        return RuntimeHistoryCursor.encode(last.getLastActiveAt(), last.getSessionId());
+    }
+
+    private String nextRunCursor(List<RunLedgerEntity> runs) {
+        if (runs.isEmpty()) return null;
+        RunLedgerEntity last = runs.get(runs.size() - 1);
+        return RuntimeHistoryCursor.encode(last.getStartedAt(), last.getRunId());
     }
 
     private RuntimeSessionSummaryDTO toSession(SessionLedgerEntity session) {

@@ -15,6 +15,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -70,7 +71,8 @@ public class LedgerQueryService {
         } else if (queryEntity.getRequestId() != null) {
             result = runLedgerRepository.findByRequestId(queryEntity.getRequestId()).map(List::of).orElse(List.of());
         } else if (queryEntity.getSessionId() != null) {
-            result = runLedgerRepository.findBySessionId(queryEntity.getSessionId(), queryEntity.getLimit());
+            result = runLedgerRepository.findBySessionId(queryEntity.getSessionId(), queryEntity.getAfterStartedAt(),
+                    queryEntity.getAfterRunId(), queryEntity.getLimit());
         } else if (queryEntity.getTraceId() != null) {
             result = runLedgerRepository.findByTraceId(queryEntity.getTraceId(), queryEntity.getLimit());
         } else {
@@ -96,14 +98,28 @@ public class LedgerQueryService {
 
     /** 按用户查询最近活跃的 session 列表。 */
     public List<SessionLedgerEntity> queryRecentSessionsByUser(String userId, Integer limit) {
-        List<SessionLedgerEntity> result = sessionLedgerRepository.findRecentActiveSessionsByUser(userId, limit);
+        return queryRecentSessionsByUser(userId, limit, null, null);
+    }
+
+    /** 按用户查询最近活跃的 session 列表，支持键集游标。 */
+    public List<SessionLedgerEntity> queryRecentSessionsByUser(String userId, Integer limit,
+                                                               Instant cursorActiveAt, String cursorSessionId) {
+        List<SessionLedgerEntity> result = sessionLedgerRepository.findRecentActiveSessionsByUser(userId,
+                cursorActiveAt, cursorSessionId, limit);
         log.info("ledger query recent sessions by user, userId={}, size={}", userId, result.size());
         return result;
     }
 
     /** 查询升级前未记录归属的 session；仅管理员可见。 */
     public List<SessionLedgerEntity> queryLegacySessions(Integer limit) {
-        List<SessionLedgerEntity> result = sessionLedgerRepository.findLegacySessions(limit);
+        return queryLegacySessions(limit, null, null);
+    }
+
+    /** 查询升级前未记录归属的 session，支持键集游标。 */
+    public List<SessionLedgerEntity> queryLegacySessions(Integer limit, Instant cursorActiveAt,
+                                                         String cursorSessionId) {
+        List<SessionLedgerEntity> result = sessionLedgerRepository.findLegacySessions(cursorActiveAt,
+                cursorSessionId, limit);
         log.info("ledger query legacy sessions result, size={}", result.size());
         return result;
     }

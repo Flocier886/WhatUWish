@@ -1,5 +1,6 @@
 package com.flocier.domain.ledger.service;
 
+import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.ledger.model.replay.RunReplayTimeline;
 import com.flocier.domain.ledger.service.replay.ReplayProjector;
 import lombok.RequiredArgsConstructor;
@@ -22,6 +23,17 @@ public class ExecutionReplayService {
 
     public List<RunReplayTimeline> replaySession(String sessionId, Integer limit) {
         return executionLedgerReadService.readSession(sessionId, limit).getRuns().stream()
+                .map(replayProjector::project)
+                .toList();
+    }
+
+    /** 只回放给定的一页 Run，避免分页查询后再次全量读取。 */
+    public List<RunReplayTimeline> replayRuns(List<RunLedgerEntity> runs) {
+        if (runs == null || runs.isEmpty()) {
+            return List.of();
+        }
+        String sessionId = runs.get(0).getSessionId();
+        return executionLedgerReadService.readRuns(sessionId, runs).getRuns().stream()
                 .map(replayProjector::project)
                 .toList();
     }

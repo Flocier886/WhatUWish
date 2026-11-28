@@ -1,5 +1,5 @@
 import type { RuntimeDataSource } from '@/gateways/RuntimeDataSource';
-import type { ConversationSnapshot, RunReplay, RunSummary, RuntimeEvent, SessionSummary, StartRunCommand } from '@/domain/runtime/types';
+import type { ConversationSnapshot, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand } from '@/domain/runtime/types';
 import { DEMO_SESSION_ID, createLiveReplay, demoAgents, historyRuns, replayFixtures } from './runtime-fixtures';
 
 const pause = (milliseconds: number) => new Promise<void>((resolve) => window.setTimeout(resolve, milliseconds));
@@ -14,7 +14,14 @@ export class DemoRuntimeDataSource implements RuntimeDataSource {
     ['session-demo-003', { sessionId: 'session-demo-003', title: '课程运营复盘', updatedAt: '2026-07-21T09:00:00Z', runCount: 1, messageCount: 2 }],
   ]);
 
-  async listSessions() { await pause(80); return [...this.sessions.values()].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)); }
+  async listSessions(after?: string): Promise<SessionPage> {
+    await pause(80);
+    if (after) return { sessions: [], hasMore: false };
+    return {
+      sessions: [...this.sessions.values()].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)),
+      hasMore: false,
+    };
+  }
 
   async createSession(): Promise<SessionSummary> {
     await pause(80);
@@ -24,12 +31,13 @@ export class DemoRuntimeDataSource implements RuntimeDataSource {
     return session;
   }
 
-  async getConversation(sessionId: string): Promise<ConversationSnapshot> {
+  async getConversation(sessionId: string, after?: string): Promise<ConversationSnapshot> {
     const session = this.sessions.get(sessionId);
     if (!session) throw new Error('未找到请求的会话。');
+    if (after) return { session, replays: [], hasMore: false };
     const runs = await this.listRuns(sessionId);
     const replays = await Promise.all(runs.map((run) => this.getRunReplay(run.runId)));
-    return { session, replays };
+    return { session, replays, hasMore: false };
   }
 
   async listAgents() { await pause(120); return demoAgents; }

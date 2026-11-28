@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { SessionSidebar } from './SessionSidebar';
@@ -38,5 +38,33 @@ describe('SessionSidebar', () => {
     expect(onQuery).toHaveBeenCalledWith('课程设计x');
     rerender(<SessionSidebar sessions={sessions} activeSessionId="session-1" collapsed={false} searchQuery="无匹配" onToggle={vi.fn()} onCreate={vi.fn()} onSelect={vi.fn()} />);
     expect(screen.getByText('未找到匹配的会话')).toBeInTheDocument();
+  });
+
+  it('滚动到接近底部时请求下一页，加载中展示状态且不重复触发', () => {
+    const onLoadMore = vi.fn();
+    const { rerender } = render(<SessionSidebar sessions={sessions} activeSessionId="session-1" collapsed={false} hasMore onLoadMore={onLoadMore} onToggle={vi.fn()} onCreate={vi.fn()} onSelect={vi.fn()} />);
+    const list = screen.getByRole('navigation');
+    Object.defineProperty(list, 'scrollHeight', { value: 600, configurable: true });
+    Object.defineProperty(list, 'clientHeight', { value: 200, configurable: true });
+    Object.defineProperty(list, 'scrollTop', { value: 340, configurable: true, writable: true });
+
+    fireEvent.scroll(list);
+    expect(onLoadMore).toHaveBeenCalledOnce();
+
+    rerender(<SessionSidebar sessions={sessions} activeSessionId="session-1" collapsed={false} hasMore loadingMore onLoadMore={onLoadMore} onToggle={vi.fn()} onCreate={vi.fn()} onSelect={vi.fn()} />);
+    expect(screen.getByRole('status')).toHaveTextContent('正在加载更早会话');
+    fireEvent.scroll(screen.getByRole('navigation'));
+    expect(onLoadMore).toHaveBeenCalledOnce();
+  });
+
+  it('没有更多会话时滚动不触发分页请求', () => {
+    const onLoadMore = vi.fn();
+    render(<SessionSidebar sessions={sessions} activeSessionId="session-1" collapsed={false} hasMore={false} onLoadMore={onLoadMore} onToggle={vi.fn()} onCreate={vi.fn()} onSelect={vi.fn()} />);
+    const list = screen.getByRole('navigation');
+    Object.defineProperty(list, 'scrollHeight', { value: 600, configurable: true });
+    Object.defineProperty(list, 'clientHeight', { value: 200, configurable: true });
+    Object.defineProperty(list, 'scrollTop', { value: 390, configurable: true, writable: true });
+    fireEvent.scroll(list);
+    expect(onLoadMore).not.toHaveBeenCalled();
   });
 });

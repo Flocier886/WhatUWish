@@ -49,7 +49,7 @@ describe('RuntimeEventApiDataSource', () => {
       return Promise.resolve(new Response(JSON.stringify({ code: '0000', data: { session: { sessionId: 'session-a', title: '历史会话', updatedAt: '2026-07-25T12:00:00.000Z', runCount: 1 }, replays: [{ runId: 'run-a', sessionId: 'session-a', requestId: 'request-a', agentId: 'react-runtime', task: '测试任务', status: 'COMPLETED', historical: true, dataIncomplete: false, events: [event] }] } }), { status: 200 }));
     }));
     const source = new RuntimeEventApiDataSource();
-    expect((await source.listSessions()).map((session) => session.sessionId)).toEqual(['session-a']);
+    expect((await source.listSessions()).sessions.map((session) => session.sessionId)).toEqual(['session-a']);
     const conversation = await source.getConversation('session-a');
     expect(conversation.replays[0].run.isHistorical).toBe(true);
     expect(conversation.replays[0].events[0].eventType).toBe('RUN_COMPLETED');
@@ -66,7 +66,7 @@ describe('RuntimeEventApiDataSource', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     const source = new RuntimeEventApiDataSource();
-    expect(await source.listSessions()).toMatchObject([{ sessionId: 'controlled-session', title: '搜索测试', runCount: 1 }]);
+    expect(await source.listSessions()).toMatchObject({ sessions: [{ sessionId: 'controlled-session', title: '搜索测试', runCount: 1 }], hasMore: false });
     await source.getConversation('controlled-session');
     expect(new Headers(fetchMock.mock.calls[1][1].headers).get('Accept')).toBe('application/json');
   });
@@ -87,5 +87,33 @@ describe('RuntimeEventApiDataSource', () => {
     const conversation = await new RuntimeEventApiDataSource().getConversation('session-a');
 
     expect(conversation.replays[0].events[0].eventType).toBe('REPORT_CONTENT_DELTA');
+  });
+
+  it('解析会话与 Run 分页游标并透传 after', async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/sessions?')) return Promise.resolve(new Response(JSON.stringify({ code: '0000', data: {
+        sessions: [{ sessionId: 'session-a', title: '分页会话', updatedAt: '2026-11-20T00:00:00Z', runCount: 1 }],
+        nextCursor: 'cursor-1', hasMore: true,
+      } }), { status: 200 }));
+      return Promise.resolve(new Response(JSON.stringify({ code: '0000', data: {
+        session: { sessionId: 'session-a', title: '分页会话', updatedAt: '2026-11-20T00:00:00Z', runCount: 1 },
+        replays: [], nextCursor: 'run-cursor-1', hasMore: true,
+      } }), { status: 200 }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const source = new RuntimeEventApiDataSource();
+
+    const first = await source.listSessions();
+    expect(first).toEqual({ sessions: [expect.objectContaining({ sessionId: 'session-a' })], nextCursor: 'cursor-1', hasMore: true });
+    expect(fetchMock.mock.calls[0][0]).toContain('limit=20');
+
+    const second = await source.listSessions('cursor-1');
+    expect(second.sessions.map((session) => session.sessionId)).toEqual(['session-a']);
+    expect(fetchMock.mock.calls[1][0]).toContain('after=cursor-1');
+
+    const conversation = await source.getConversation('session-a', 'run-cursor-1');
+    expect(conversation.nextCursor).toBe('run-cursor-1');
+    expect(conversation.hasMore).toBe(true);
+    expect(fetchMock.mock.calls[2][0]).toContain('after=run-cursor-1');
   });
 });

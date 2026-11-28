@@ -353,9 +353,46 @@ body {
 
 .session-list {
   display: grid;
+  flex: 1 1 auto;
+  min-height: 0;
+  align-content: start;
   gap: 4px;
   overflow-y: auto;
   padding-right: 2px;
+}
+
+.session-list-loading {
+  margin: 10px 0 4px;
+  color: var(--muted-soft);
+  font-size: 11px;
+  text-align: center;
+}
+
+.conversation-earlier {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0 16px;
+}
+
+.conversation-earlier button {
+  min-height: 30px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.conversation-earlier button:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--blue);
+}
+
+.conversation-earlier button:disabled {
+  cursor: progress;
+  opacity: .7;
 }
 
 .session-item {

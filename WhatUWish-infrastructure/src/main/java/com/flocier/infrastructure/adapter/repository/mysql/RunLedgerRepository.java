@@ -52,8 +52,10 @@ public class RunLedgerRepository implements IRunLedgerRepository {
     }
 
     @Override
-    public List<RunLedgerEntity> findBySessionId(String sessionId, Integer limit) {
-        return runLedgerDao.queryBySessionId(sessionId, limit).stream().map(this::toEntity).toList();
+    public List<RunLedgerEntity> findBySessionId(String sessionId, Instant cursorStartedAt, String cursorRunId,
+                                                 Integer limit) {
+        return runLedgerDao.queryBySessionId(sessionId, toLocalDateTime(cursorStartedAt), cursorRunId, limit)
+                .stream().map(this::toEntity).toList();
     }
 
     @Override

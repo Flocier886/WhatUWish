@@ -12,11 +12,30 @@ interface RuntimeContextValue {
   refreshRuns(sessionId?: string): Promise<void>;
   loadReplay(runId: string): Promise<RunReplay | undefined>;
   sessions: SessionSummary[];
+  sessionsHasMore: boolean;
+  sessionsLoadingMore: boolean;
+  loadMoreSessions(): Promise<void>;
+  runsHasMore: boolean;
+  runsLoadingEarlier: boolean;
+  loadEarlierRuns(): Promise<void>;
   selectSession(sessionId: string): Promise<void>;
   createSession(): Promise<void>;
   desktopControls: DesktopControlPayload[];
   completeDesktopControl(controlId: string): Promise<boolean>;
 }
+
+interface SessionPageState {
+  nextCursor?: string;
+  hasMore: boolean;
+  loading: boolean;
+}
+
+interface RunPageState extends SessionPageState {
+  sessionId: string;
+}
+
+const emptySessionPage: SessionPageState = { hasMore: false, loading: false };
+const emptyRunPage: RunPageState = { sessionId: '', hasMore: false, loading: false };
 
 const RuntimeContext = createContext<RuntimeContextValue | undefined>(undefined);
 const defaultDataSource = new RuntimeEventApiDataSource();
@@ -37,6 +56,10 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
   const selectedSessionId = useRef(state.activeSessionId);
   const mounted = useRef(true);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [sessionPage, setSessionPage] = useState<SessionPageState>(emptySessionPage);
+  const sessionPageRef = useRef<SessionPageState>(emptySessionPage);
+  const [runPage, setRunPage] = useState<RunPageState>(emptyRunPage);
+  const runPageRef = useRef<RunPageState>(emptyRunPage);
   const [desktopControls, setDesktopControls] = useState<DesktopControlPayload[]>([]);
 
   useEffect(() => {
@@ -62,16 +85,42 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
 
   useEffect(() => { void refreshAgents(); }, [refreshAgents]);
 
+  const applySessionPage = useCallback((page: SessionPageState) => {
+    sessionPageRef.current = page;
+    setSessionPage(page);
+  }, []);
+
   const refreshSessions = useCallback(async () => {
     try {
-      const loadedSessions = await dataSource.listSessions();
-      if (mounted.current) setSessions(loadedSessions);
+      const page = await dataSource.listSessions();
+      if (!mounted.current) return;
+      setSessions(page.sessions);
+      applySessionPage({ nextCursor: page.nextCursor, hasMore: page.hasMore, loading: false });
     } catch {
       dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `sessions-${Date.now()}`, message: '无法加载会话列表，请稍后重试。' } });
     }
-  }, [dataSource, dispatchIfMounted]);
+  }, [applySessionPage, dataSource, dispatchIfMounted]);
 
   useEffect(() => { void refreshSessions(); }, [refreshSessions]);
+
+  /** 滚动到侧栏底部时加载下一页；同一游标不会被并发重复请求。 */
+  const loadMoreSessions = useCallback(async () => {
+    const current = sessionPageRef.current;
+    if (!current.hasMore || current.loading || !current.nextCursor) return;
+    applySessionPage({ ...current, loading: true });
+    try {
+      const page = await dataSource.listSessions(current.nextCursor);
+      if (!mounted.current) return;
+      setSessions((existing) => {
+        const known = new Set(existing.map((session) => session.sessionId));
+        return [...existing, ...page.sessions.filter((session) => !known.has(session.sessionId))];
+      });
+      applySessionPage({ nextCursor: page.nextCursor, hasMore: page.hasMore, loading: false });
+    } catch {
+      applySessionPage({ ...current, loading: false });
+      dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `sessions-more-${Date.now()}`, message: '无法加载更多会话，请稍后重试。' } });
+    }
+  }, [applySessionPage, dataSource, dispatchIfMounted]);
 
   const refreshRuns = useCallback(async (sessionId = state.activeSessionId) => {
     try {
@@ -81,7 +130,10 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     }
   }, [dataSource, dispatchIfMounted, state.activeSessionId]);
 
-  useEffect(() => { void refreshRuns(); }, [refreshRuns]);
+  const applyRunPage = useCallback((page: RunPageState) => {
+    runPageRef.current = page;
+    setRunPage(page);
+  }, []);
 
   const hydrateSession = useCallback(async (sessionId: string) => {
     try {
@@ -89,8 +141,12 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
       if (selectedSessionId.current !== sessionId) return;
       setSessions((current) => [snapshot.session, ...current.filter((item) => item.sessionId !== sessionId)]
         .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)));
-      dispatchIfMounted({ type: 'RUNS_LOADED', runs: snapshot.replays.map((replay) => replay.run) });
-      snapshot.replays.forEach((replay) => dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events }));
+      // 会话 Run 列表保持时间正序，后续「加载更早记录」可以稳定前插。
+      const replays = [...snapshot.replays].sort((left, right) =>
+        (left.run.startedAt ?? '').localeCompare(right.run.startedAt ?? ''));
+      dispatchIfMounted({ type: 'RUNS_LOADED', runs: replays.map((replay) => replay.run) });
+      replays.forEach((replay) => dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events }));
+      applyRunPage({ sessionId, nextCursor: snapshot.nextCursor, hasMore: snapshot.hasMore, loading: false });
       if (dataSource.listDesktopControls) {
         try {
           const controls = await dataSource.listDesktopControls(sessionId);
@@ -101,13 +157,35 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
       }
     } catch {
       if (selectedSessionId.current === sessionId) {
+        applyRunPage({ sessionId, hasMore: false, loading: false });
         dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `conversation-${Date.now()}`, sessionId,
           message: '无法加载此会话的历史记录，请稍后重试。' } });
       }
     }
-  }, [dataSource, dispatchIfMounted]);
+  }, [applyRunPage, dataSource, dispatchIfMounted]);
 
   useEffect(() => { void hydrateSession(state.activeSessionId); }, [hydrateSession, state.activeSessionId]);
+
+  /** 会话详情按游标加载更早的 Run；重复点击不会并发请求。 */
+  const loadEarlierRuns = useCallback(async () => {
+    const current = runPageRef.current;
+    const sessionId = state.activeSessionId;
+    if (current.sessionId !== sessionId || !current.hasMore || current.loading || !current.nextCursor) return;
+    applyRunPage({ ...current, loading: true });
+    try {
+      const snapshot = await dataSource.getConversation(sessionId, current.nextCursor);
+      if (selectedSessionId.current !== sessionId) return;
+      const replays = [...snapshot.replays].sort((left, right) =>
+        (left.run.startedAt ?? '').localeCompare(right.run.startedAt ?? ''));
+      dispatchIfMounted({ type: 'RUNS_LOADED', runs: replays.map((replay) => replay.run), prepend: true });
+      replays.forEach((replay) => dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events }));
+      applyRunPage({ sessionId, nextCursor: snapshot.nextCursor, hasMore: snapshot.hasMore, loading: false });
+    } catch {
+      applyRunPage({ ...current, loading: false });
+      dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `history-earlier-${Date.now()}`, sessionId,
+        message: '无法加载更早的历史记录，请稍后重试。' } });
+    }
+  }, [applyRunPage, dataSource, dispatchIfMounted, state.activeSessionId]);
 
   const runningReplayIds = (state.runIdsBySession[state.activeSessionId] ?? [])
     .filter((id) => {
@@ -207,20 +285,22 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
   const selectSession = useCallback(async (sessionId: string) => {
     selectedSessionId.current = sessionId;
     setDesktopControls([]);
+    applyRunPage(emptyRunPage);
     dispatchIfMounted({ type: 'SESSION_SELECTED', sessionId });
     await hydrateSession(sessionId);
-  }, [dispatchIfMounted, hydrateSession]);
+  }, [applyRunPage, dispatchIfMounted, hydrateSession]);
 
   const createSession = useCallback(async () => {
     try {
       const session = await dataSource.createSession();
       if (mounted.current) setSessions((current) => [session, ...current.filter((item) => item.sessionId !== session.sessionId)]);
       selectedSessionId.current = session.sessionId;
+      applyRunPage(emptyRunPage);
       dispatchIfMounted({ type: 'SESSION_SELECTED', sessionId: session.sessionId });
     } catch {
       dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `create-session-${Date.now()}`, message: '无法创建新对话，请稍后重试。' } });
     }
-  }, [dataSource, dispatchIfMounted]);
+  }, [applyRunPage, dataSource, dispatchIfMounted]);
 
   const loadReplay = useCallback(async (runId: string) => {
     try {
@@ -250,11 +330,18 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     refreshRuns,
     loadReplay,
     sessions,
+    sessionsHasMore: sessionPage.hasMore,
+    sessionsLoadingMore: sessionPage.loading,
+    loadMoreSessions,
+    runsHasMore: runPage.sessionId === state.activeSessionId && runPage.hasMore,
+    runsLoadingEarlier: runPage.sessionId === state.activeSessionId && runPage.loading,
+    loadEarlierRuns,
     selectSession,
     createSession,
     desktopControls,
     completeDesktopControl,
-  }), [state, startRun, dispatchIfMounted, refreshAgents, refreshRuns, loadReplay, sessions, selectSession, createSession, desktopControls, completeDesktopControl]);
+  }), [state, startRun, dispatchIfMounted, refreshAgents, refreshRuns, loadReplay, sessions, sessionPage,
+    loadMoreSessions, runPage, loadEarlierRuns, selectSession, createSession, desktopControls, completeDesktopControl]);
 
   return <RuntimeContext.Provider value={value}>{children}</RuntimeContext.Provider>;
 }

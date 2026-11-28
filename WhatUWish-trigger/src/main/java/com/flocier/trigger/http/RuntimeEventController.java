@@ -18,7 +18,7 @@ import com.flocier.application.agent.runtimeevent.live.RuntimeEventSessionRegist
 import com.flocier.application.agent.runtimeevent.history.RuntimeHistoryQueryService;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeRunReplayDTO;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionHistoryDTO;
-import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionSummaryDTO;
+import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionPageDTO;
 import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpStatus;
@@ -66,16 +66,19 @@ public class RuntimeEventController {
 
     /** 历史入口；归属过滤与跨用户拒绝统一收口在 RuntimeHistoryQueryService。 */
     @GetMapping("sessions")
-    public Response<List<RuntimeSessionSummaryDTO>> listSessions(
-            @RequestParam(name = "limit", required = false) Integer limit) {
-        return Response.<List<RuntimeSessionSummaryDTO>>builder()
-                .code("0000").info("查询成功").data(runtimeHistoryQueryService.listSessions(limit)).build();
+    public Response<RuntimeSessionPageDTO> listSessions(
+            @RequestParam(name = "limit", required = false) Integer limit,
+            @RequestParam(name = "after", required = false) String after) {
+        return Response.<RuntimeSessionPageDTO>builder()
+                .code("0000").info("查询成功").data(runtimeHistoryQueryService.listSessions(limit, after)).build();
     }
 
     @GetMapping("sessions/{sessionId}")
     public ResponseEntity<Response<RuntimeSessionHistoryDTO>> sessionDetail(
-            @PathVariable("sessionId") String sessionId, @RequestParam(name = "limit", required = false) Integer limit) {
-        return runtimeHistoryQueryService.findSession(sessionId, limit, true)
+            @PathVariable("sessionId") String sessionId,
+            @RequestParam(name = "limit", required = false) Integer limit,
+            @RequestParam(name = "after", required = false) String after) {
+        return runtimeHistoryQueryService.findSession(sessionId, limit, after, true)
                 .map(detail -> ResponseEntity.ok(Response.<RuntimeSessionHistoryDTO>builder()
                         .code("0000").info("查询成功").data(detail).build()))
                 .orElseGet(() -> notFound("未找到该会话历史"));
@@ -177,6 +180,13 @@ public class RuntimeEventController {
         HttpStatus status = exception.getCode().endsWith("FORBIDDEN") ? HttpStatus.FORBIDDEN : HttpStatus.CONFLICT;
         return ResponseEntity.status(status).body(Response.<Void>builder()
                 .code(exception.getCode()).info(exception.getCode()).build());
+    }
+
+    /** 无效的分页游标等请求参数错误统一返回 400，避免被当成服务端故障。 */
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<Response<Void>> handleBadRequest(IllegalArgumentException exception) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Response.<Void>builder()
+                .code("400").info(exception.getMessage()).build());
     }
 
     private RuntimeAgentResponseDTO toResponse(RuntimeAgentDescriptor agent) {
