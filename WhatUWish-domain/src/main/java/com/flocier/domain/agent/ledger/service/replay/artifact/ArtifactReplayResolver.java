@@ -1,6 +1,8 @@
-package com.flocier.domain.agent.runtime.artifact;
+package com.flocier.domain.agent.ledger.service.replay.artifact;
 
-import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeFormatter;
+
+import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 

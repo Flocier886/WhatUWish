@@ -8,10 +8,10 @@ import com.flocier.types.artifact.model.ArtifactAccessState;
 import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFile;
 import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFileMapper;
 import com.flocier.domain.agent.runtime.llm.LlmResponse;
-import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
-import com.flocier.domain.ledger.model.entity.LlmInvocationLedgerEntity;
-import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
-import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.LlmInvocationLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.ToolInvocationLedgerEntity;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 

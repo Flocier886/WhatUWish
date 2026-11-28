@@ -9,8 +9,8 @@ import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationInputArtifactDescriptor;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationStartRequest;
 import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFile;
-import com.flocier.domain.ledger.adapter.repository.IImageGenerationExecutionRepository;
-import com.flocier.domain.ledger.model.entity.ImageGenerationExecutionEntity;
+import com.flocier.domain.agent.ledger.adapter.repository.rich.imagegeneration.IImageGenerationExecutionRepository;
+import com.flocier.domain.agent.ledger.model.entity.rich.imagegeneration.ImageGenerationExecutionEntity;
 import com.flocier.types.imagegeneration.exception.WorkbenchImageGenerationException;
 import java.time.Instant;
 import java.util.ArrayList;

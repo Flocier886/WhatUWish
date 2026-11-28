@@ -2,26 +2,26 @@ package com.flocier.application.agent.runtimeevent.history;
 
 import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.DeepSearchPresentationMapper;
-import com.flocier.domain.ledger.service.replay.rich.RichRuntimeReplayProjectorRegistry;
-import com.flocier.domain.ledger.service.replay.rich.deepsearch.DeepSearchRuntimeReplayProjector;
+import com.flocier.domain.agent.ledger.service.replay.rich.RichRuntimeReplayProjectorRegistry;
+import com.flocier.domain.agent.ledger.service.replay.rich.deepsearch.DeepSearchRuntimeReplayProjector;
 import com.flocier.domain.agent.runtime.event.RuntimeReplayAssembler;
 import com.flocier.domain.agent.runtime.event.ToolProgressPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeReplayEventMapper;
-import com.flocier.domain.ledger.adapter.repository.IRuntimeEventLedgerRepository;
-import com.flocier.domain.ledger.adapter.repository.IArtifactLedgerRepository;
+import com.flocier.domain.agent.ledger.adapter.repository.IRuntimeEventLedgerRepository;
+import com.flocier.domain.agent.ledger.adapter.repository.IArtifactLedgerRepository;
 import com.flocier.domain.agent.file.ConversationFileRepository;
 import com.flocier.domain.agent.file.ConversationFileRecord;
 import com.flocier.domain.agent.file.ConversationFileSession;
 import com.flocier.domain.agent.runtime.event.InputFilePayload;
-import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
-import com.flocier.domain.ledger.model.entity.LedgerRunQueryEntity;
-import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
-import com.flocier.domain.ledger.model.entity.RuntimeEventLedgerEntity;
-import com.flocier.domain.ledger.model.replay.ReplayEntryMetadata;
-import com.flocier.domain.ledger.model.replay.RunReplayTimeline;
-import com.flocier.domain.ledger.model.replay.ToolReplayEntry;
-import com.flocier.domain.ledger.service.ExecutionReplayService;
-import com.flocier.domain.ledger.service.LedgerQueryService;
+import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.LedgerRunQueryEntity;
+import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.RuntimeEventLedgerEntity;
+import com.flocier.domain.agent.ledger.model.replay.ReplayEntryMetadata;
+import com.flocier.domain.agent.ledger.model.replay.RunReplayTimeline;
+import com.flocier.domain.agent.ledger.model.replay.ToolReplayEntry;
+import com.flocier.domain.agent.ledger.service.ExecutionReplayService;
+import com.flocier.domain.agent.ledger.service.LedgerQueryService;
 import com.flocier.types.auth.AuthenticatedUser;
 import com.flocier.types.auth.UserRequestContext;
 import com.flocier.types.auth.UserRole;
@@ -61,7 +61,7 @@ class RuntimeHistoryQueryServiceTest {
         ExecutionReplayService replayService = mock(ExecutionReplayService.class);
         IArtifactLedgerRepository artifacts = mock(IArtifactLedgerRepository.class);
         ConversationFileRepository files = mock(ConversationFileRepository.class);
-        var protectedSession = com.flocier.domain.ledger.model.entity.SessionLedgerEntity.builder()
+        var protectedSession = com.flocier.domain.agent.ledger.model.entity.SessionLedgerEntity.builder()
                 .sessionId("protected-session").userId(VIEWER_ID)
                 .startedAt(Instant.EPOCH).lastActiveAt(Instant.EPOCH).build();
         when(ledgerQuery.queryRecentSessionsByUser(any(), any(), any(), any())).thenReturn(List.of(protectedSession));
@@ -90,7 +90,7 @@ class RuntimeHistoryQueryServiceTest {
                 .sourceId("file-a").fileName("a.txt").mimeType("text/plain").fileSize(1L)
                 .metadataJson("{\"inputOrder\":1}").createdAt(Instant.EPOCH).build();
         when(ledgerQuery.queryRunView(run.getRunId())).thenReturn(Optional.of(
-                com.flocier.domain.ledger.model.entity.LedgerRunView.builder().run(run).build()));
+                com.flocier.domain.agent.ledger.model.entity.LedgerRunView.builder().run(run).build()));
         when(replayService.replayRun(run.getRunId())).thenReturn(timeline(run));
         when(artifacts.findByRunId(run.getRunId())).thenReturn(List.of(second, first));
         when(files.findFile("file-a")).thenReturn(Optional.of(new ConversationFileRecord("file-a",
@@ -118,7 +118,7 @@ class RuntimeHistoryQueryServiceTest {
         ExecutionReplayService replayService = mock(ExecutionReplayService.class);
         RunLedgerEntity run = run("run-primary", "session-1", "first-class input", Map.of("queryText", "legacy input"));
         when(ledgerQuery.queryRunView("run-primary"))
-                .thenReturn(Optional.of(com.flocier.domain.ledger.model.entity.LedgerRunView.builder().run(run).build()));
+                .thenReturn(Optional.of(com.flocier.domain.agent.ledger.model.entity.LedgerRunView.builder().run(run).build()));
         when(replayService.replayRun("run-primary")).thenReturn(timeline(run));
 
         RuntimeHistoryQueryService service = service(ledgerQuery, replayService, List.of());
@@ -133,7 +133,7 @@ class RuntimeHistoryQueryServiceTest {
         LedgerQueryService ledgerQuery = mock(LedgerQueryService.class);
         ExecutionReplayService replayService = mock(ExecutionReplayService.class);
         RunLedgerEntity incompleteRun = run("run-incomplete", "session-legacy", null, Map.of());
-        com.flocier.domain.ledger.model.entity.SessionLedgerEntity session = com.flocier.domain.ledger.model.entity.SessionLedgerEntity.builder()
+        com.flocier.domain.agent.ledger.model.entity.SessionLedgerEntity session = com.flocier.domain.agent.ledger.model.entity.SessionLedgerEntity.builder()
                 .sessionId("session-legacy")
                 .userId(VIEWER_ID)
                 .latestQueryText("a later question that must not be backfilled")
@@ -175,7 +175,7 @@ class RuntimeHistoryQueryServiceTest {
                 .recordedAt(Instant.EPOCH)
                 .build();
         when(ledgerQuery.queryRunView(run.getRunId()))
-                .thenReturn(Optional.of(com.flocier.domain.ledger.model.entity.LedgerRunView.builder().run(run).build()));
+                .thenReturn(Optional.of(com.flocier.domain.agent.ledger.model.entity.LedgerRunView.builder().run(run).build()));
         when(replayService.replayRun(run.getRunId())).thenReturn(timeline(run));
 
         var detail = service(ledgerQuery, replayService, List.of(fact)).findRun(run.getRunId()).orElseThrow();
@@ -207,7 +207,7 @@ class RuntimeHistoryQueryServiceTest {
                 Instant.EPOCH.plusSeconds(1)
         );
         when(ledgerQuery.queryRunView(run.getRunId()))
-                .thenReturn(Optional.of(com.flocier.domain.ledger.model.entity.LedgerRunView.builder().run(run).build()));
+                .thenReturn(Optional.of(com.flocier.domain.agent.ledger.model.entity.LedgerRunView.builder().run(run).build()));
         when(replayService.replayRun(run.getRunId())).thenReturn(timeline(run, tool));
 
         var detail = service(ledgerQuery, replayService, List.of(
@@ -246,7 +246,7 @@ class RuntimeHistoryQueryServiceTest {
                 .recordedAt(Instant.EPOCH)
                 .build();
         when(ledgerQuery.queryRunView(run.getRunId()))
-                .thenReturn(Optional.of(com.flocier.domain.ledger.model.entity.LedgerRunView.builder().run(run).build()));
+                .thenReturn(Optional.of(com.flocier.domain.agent.ledger.model.entity.LedgerRunView.builder().run(run).build()));
         when(replayService.replayRun(run.getRunId())).thenReturn(timeline(run));
 
         var detail = service(ledgerQuery, replayService, List.of(invalidFact)).findRun(run.getRunId()).orElseThrow();
@@ -278,7 +278,7 @@ class RuntimeHistoryQueryServiceTest {
                         new RuntimeReplayEventMapper(),
                         new RichRuntimeReplayProjectorRegistry(List.of(projector)),
                         new RuntimeReplayAssembler(),
-                        mock(com.flocier.domain.ledger.adapter.repository.IArtifactLedgerRepository.class),
+                        mock(com.flocier.domain.agent.ledger.adapter.repository.IArtifactLedgerRepository.class),
                         mock(com.flocier.domain.agent.file.ConversationFileRepository.class)
                 )
         );

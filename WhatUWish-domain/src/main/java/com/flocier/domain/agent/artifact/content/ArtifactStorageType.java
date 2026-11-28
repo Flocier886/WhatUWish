@@ -1,4 +1,4 @@
-package com.flocier.domain.agent.runtime.artifact.content;
+package com.flocier.domain.agent.artifact.content;
 
 /** Artifact Ledger 内部使用的正式存储类型。 */
 public final class ArtifactStorageType {

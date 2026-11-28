@@ -9,15 +9,15 @@ import com.flocier.domain.agent.runtime.event.RuntimeReplayProjection;
 import com.flocier.domain.agent.runtime.event.ToolResultPayload;
 import com.flocier.domain.agent.runtime.event.ToolStartedPayload;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
-import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
-import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
-import com.flocier.domain.ledger.model.replay.ArtifactReplayEntry;
-import com.flocier.domain.ledger.model.replay.CompletedReplayEntry;
-import com.flocier.domain.ledger.model.replay.FailedReplayEntry;
-import com.flocier.domain.ledger.model.replay.LlmReplayEntry;
-import com.flocier.domain.ledger.model.replay.ReplayEntryMetadata;
-import com.flocier.domain.ledger.model.replay.RunReplayTimeline;
-import com.flocier.domain.ledger.model.replay.ToolReplayEntry;
+import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.ToolInvocationLedgerEntity;
+import com.flocier.domain.agent.ledger.model.replay.ArtifactReplayEntry;
+import com.flocier.domain.agent.ledger.model.replay.CompletedReplayEntry;
+import com.flocier.domain.agent.ledger.model.replay.FailedReplayEntry;
+import com.flocier.domain.agent.ledger.model.replay.LlmReplayEntry;
+import com.flocier.domain.agent.ledger.model.replay.ReplayEntryMetadata;
+import com.flocier.domain.agent.ledger.model.replay.RunReplayTimeline;
+import com.flocier.domain.agent.ledger.model.replay.ToolReplayEntry;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -193,7 +193,7 @@ class RuntimeReplayEventMapperTest {
         assertFalse(text.contains("private/run/report.md"));
     }
 
-    private RunReplayTimeline timeline(com.flocier.domain.ledger.model.replay.ReplayTimelineEntry... entries) {
+    private RunReplayTimeline timeline(com.flocier.domain.agent.ledger.model.replay.ReplayTimelineEntry... entries) {
         return RunReplayTimeline.builder().runId("run-1").sessionId("session-1").entries(List.of(entries)).build();
     }
 

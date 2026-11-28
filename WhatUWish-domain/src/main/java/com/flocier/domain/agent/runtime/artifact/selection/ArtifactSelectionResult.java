@@ -1,4 +1,6 @@
-package com.flocier.domain.agent.runtime.artifact;
+package com.flocier.domain.agent.runtime.artifact.selection;
+
+import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeBinding;
 
 import lombok.Builder;
 import lombok.Value;

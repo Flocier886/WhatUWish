@@ -11,7 +11,7 @@ import com.flocier.domain.agent.runtime.event.RuntimeEventType;
 import com.flocier.domain.agent.runtime.event.ToolProgressPayload;
 import com.flocier.domain.agent.runtime.event.ArtifactCreatedPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
-import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;

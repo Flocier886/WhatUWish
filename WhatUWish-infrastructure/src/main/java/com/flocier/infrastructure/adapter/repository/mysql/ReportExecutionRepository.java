@@ -1,8 +1,8 @@
 package com.flocier.infrastructure.adapter.repository.mysql;
 
-import com.flocier.domain.ledger.adapter.repository.IReportExecutionRepository;
-import com.flocier.domain.ledger.model.entity.ReportExecutionEntity;
-import com.flocier.domain.ledger.model.entity.ReportExecutionInputArtifactEntity;
+import com.flocier.domain.agent.ledger.adapter.repository.rich.report.IReportExecutionRepository;
+import com.flocier.domain.agent.ledger.model.entity.rich.report.ReportExecutionEntity;
+import com.flocier.domain.agent.ledger.model.entity.rich.report.ReportExecutionInputArtifactEntity;
 import com.flocier.infrastructure.dao.IReportExecutionDao;
 import com.flocier.infrastructure.dao.po.ReportExecutionInputArtifactPO;
 import com.flocier.infrastructure.dao.po.ReportExecutionPO;

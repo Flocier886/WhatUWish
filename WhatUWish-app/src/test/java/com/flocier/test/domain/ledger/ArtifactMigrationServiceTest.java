@@ -8,7 +8,7 @@ import com.flocier.domain.agent.artifact.migration.ArtifactMigrationResult;
 import com.flocier.domain.agent.artifact.migration.ArtifactMigrationService;
 import com.flocier.domain.agent.artifact.migration.ArtifactMigrationStatus;
 import com.flocier.domain.agent.artifact.migration.ArtifactMigrationWriter;
-import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.infrastructure.artifact.port.ArtifactContentStoreBackend;
 import com.flocier.infrastructure.artifact.service.RoutingArtifactContentStore;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryArtifactLedgerRepository;

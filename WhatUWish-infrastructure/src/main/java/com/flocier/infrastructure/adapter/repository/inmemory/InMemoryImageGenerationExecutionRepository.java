@@ -1,8 +1,8 @@
 package com.flocier.infrastructure.adapter.repository.inmemory;
 
-import com.flocier.domain.ledger.adapter.repository.IImageGenerationExecutionRepository;
-import com.flocier.domain.ledger.model.entity.ImageGenerationExecutionEntity;
-import com.flocier.domain.ledger.model.entity.ImageGenerationExecutionInputArtifactEntity;
+import com.flocier.domain.agent.ledger.adapter.repository.rich.imagegeneration.IImageGenerationExecutionRepository;
+import com.flocier.domain.agent.ledger.model.entity.rich.imagegeneration.ImageGenerationExecutionEntity;
+import com.flocier.domain.agent.ledger.model.entity.rich.imagegeneration.ImageGenerationExecutionInputArtifactEntity;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;

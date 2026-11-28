@@ -1,10 +1,10 @@
-package com.flocier.domain.agent.runtime.artifact.migration;
+package com.flocier.domain.agent.artifact.migration;
 
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentStore;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactStorageType;
-import com.flocier.domain.ledger.adapter.repository.IArtifactLedgerRepository;
-import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.agent.artifact.content.ArtifactContentLocator;
+import com.flocier.domain.agent.artifact.content.ArtifactContentStore;
+import com.flocier.domain.agent.artifact.content.ArtifactStorageType;
+import com.flocier.domain.agent.ledger.adapter.repository.IArtifactLedgerRepository;
+import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 
 import java.io.IOException;
 import java.io.InputStream;

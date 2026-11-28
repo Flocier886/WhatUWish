@@ -1,4 +1,4 @@
-package com.flocier.domain.agent.runtime.artifact.content;
+package com.flocier.domain.agent.artifact.content;
 
 /** 仅允许在内容访问服务与存储 Adapter 间传播的内部定位信息。 */
 public class ArtifactContentLocator {

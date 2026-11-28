@@ -1,4 +1,4 @@
-package com.flocier.domain.agent.runtime.file;
+package com.flocier.domain.agent.file;
 
 import java.time.Instant;
 import java.util.List;

@@ -2,9 +2,9 @@ package com.flocier.infrastructure.adapter.repository.mysql;
 
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.TypeReference;
-import com.flocier.domain.ledger.adapter.repository.IRunLedgerRepository;
-import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
-import com.flocier.domain.ledger.model.entity.RunLedgerStats;
+import com.flocier.domain.agent.ledger.adapter.repository.IRunLedgerRepository;
+import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.RunLedgerStats;
 import com.flocier.infrastructure.dao.IRunLedgerDao;
 import com.flocier.infrastructure.dao.po.RunLedgerPO;
 import jakarta.annotation.Resource;

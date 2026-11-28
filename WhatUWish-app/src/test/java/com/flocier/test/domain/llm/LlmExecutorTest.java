@@ -15,7 +15,7 @@ import com.flocier.domain.agent.runtime.llm.LlmResponse;
 import com.flocier.domain.agent.runtime.llm.LlmResponseMapper;
 import com.flocier.domain.agent.runtime.llm.LlmResolvedModel;
 import com.flocier.domain.agent.runtime.llm.LlmSettingsRegistry;
-import com.flocier.domain.ledger.service.LedgerFactService;
+import com.flocier.domain.agent.ledger.service.LedgerFactService;
 import org.junit.Test;
 import org.mockito.Mockito;
 import org.springframework.ai.chat.metadata.ChatGenerationMetadata;

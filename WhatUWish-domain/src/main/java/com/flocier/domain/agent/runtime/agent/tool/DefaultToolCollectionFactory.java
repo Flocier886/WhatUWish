@@ -63,8 +63,8 @@ import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGen
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationRuntimeFactService;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationTool;
 import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
-import com.flocier.domain.ledger.service.LedgerFactService;
-import com.flocier.domain.ledger.service.rich.RichRuntimeProgressRecordingService;
+import com.flocier.domain.agent.ledger.service.LedgerFactService;
+import com.flocier.domain.agent.ledger.service.rich.RichRuntimeProgressRecordingService;
 import com.flocier.domain.agent.runtime.skill.SkillPathGuard;
 import com.flocier.domain.agent.runtime.skill.SkillRegistry;
 import com.flocier.domain.agent.runtime.skill.SkillVirtualPaths;

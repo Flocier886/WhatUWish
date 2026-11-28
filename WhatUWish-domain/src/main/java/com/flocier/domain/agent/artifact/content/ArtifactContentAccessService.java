@@ -1,17 +1,17 @@
-package com.flocier.domain.agent.runtime.artifact.content;
+package com.flocier.domain.agent.artifact.content;
 
 import com.flocier.types.artifact.exception.ArtifactContentAccessException;
 import com.flocier.types.artifact.exception.ArtifactContentStoreException;
 import com.flocier.types.artifact.model.ArtifactAccessState;
 
-import com.flocier.domain.agent.runtime.file.ConversationFileRepository;
-import com.flocier.domain.agent.runtime.file.ConversationFileSession;
-import com.flocier.domain.ledger.adapter.repository.IArtifactLedgerRepository;
-import com.flocier.domain.ledger.adapter.repository.IRunLedgerRepository;
-import com.flocier.domain.ledger.adapter.repository.ISessionLedgerRepository;
-import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
-import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
-import com.flocier.domain.ledger.model.entity.SessionLedgerEntity;
+import com.flocier.domain.agent.file.ConversationFileRepository;
+import com.flocier.domain.agent.file.ConversationFileSession;
+import com.flocier.domain.agent.ledger.adapter.repository.IArtifactLedgerRepository;
+import com.flocier.domain.agent.ledger.adapter.repository.IRunLedgerRepository;
+import com.flocier.domain.agent.ledger.adapter.repository.ISessionLedgerRepository;
+import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.SessionLedgerEntity;
 import lombok.RequiredArgsConstructor;
 import lombok.Value;
 import org.apache.commons.lang3.StringUtils;

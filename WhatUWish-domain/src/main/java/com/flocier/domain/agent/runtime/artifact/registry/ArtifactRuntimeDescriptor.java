@@ -1,4 +1,4 @@
-package com.flocier.domain.agent.runtime.artifact;
+package com.flocier.domain.agent.runtime.artifact.registry;
 
 import lombok.AllArgsConstructor;
 import lombok.Builder;

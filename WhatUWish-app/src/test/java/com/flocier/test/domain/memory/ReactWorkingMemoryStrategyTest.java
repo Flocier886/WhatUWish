@@ -9,7 +9,7 @@ import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
 import com.flocier.domain.agent.runtime.memory.MemoryFacade;
 import com.flocier.domain.agent.execute.react.ReactAgentWorkflowExecuteStrategy;
 import com.flocier.domain.agent.execute.react.step.factory.DefaultReactWorkflowStrategyFactory;
-import com.flocier.domain.ledger.service.LedgerFactService;
+import com.flocier.domain.agent.ledger.service.LedgerFactService;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemorySessionWorkingMemoryRepository;
 import org.junit.Assert;
 import org.junit.Test;

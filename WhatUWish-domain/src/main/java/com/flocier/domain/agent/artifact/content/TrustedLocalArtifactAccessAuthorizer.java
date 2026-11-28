@@ -1,6 +1,6 @@
-package com.flocier.domain.agent.runtime.artifact.content;
+package com.flocier.domain.agent.artifact.content;
 
-import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 
 /**
  * 单用户时期的内部受信授权实现，仅供既有单元测试直接构造使用；

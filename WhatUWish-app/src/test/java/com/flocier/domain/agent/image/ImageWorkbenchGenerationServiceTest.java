@@ -13,9 +13,9 @@ import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationStreamEvent;
 import com.flocier.domain.agent.artifact.content.ArtifactContentAccessService;
 import com.flocier.domain.agent.artifact.content.TrustedLocalArtifactAccessAuthorizer;
-import com.flocier.domain.ledger.model.entity.ImageGenerationExecutionEntity;
-import com.flocier.domain.ledger.model.entity.ImageGenerationExecutionSource;
-import com.flocier.domain.ledger.service.LedgerRecordingService;
+import com.flocier.domain.agent.ledger.model.entity.rich.imagegeneration.ImageGenerationExecutionEntity;
+import com.flocier.domain.agent.ledger.model.entity.rich.imagegeneration.ImageGenerationExecutionSource;
+import com.flocier.domain.agent.ledger.service.LedgerRecordingService;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryArtifactLedgerRepository;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryImageGenerationExecutionRepository;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryLlmInvocationLedgerRepository;

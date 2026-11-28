@@ -12,12 +12,12 @@ import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeRegistr
 import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeSource;
 import com.flocier.domain.agent.runtime.artifact.selection.ArtifactSelectionParser;
 import com.flocier.domain.agent.runtime.artifact.selection.ArtifactSelectionResult;
-import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
-import com.flocier.domain.ledger.model.entity.LedgerRunView;
+import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.LedgerRunView;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
-import com.flocier.domain.ledger.service.LedgerQueryService;
+import com.flocier.domain.agent.ledger.service.LedgerQueryService;
 import org.junit.Assert;
 import org.junit.Test;
 

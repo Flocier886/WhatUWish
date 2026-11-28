@@ -9,7 +9,7 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.ArtifactReadTool;
 import com.flocier.domain.agent.runtime.agent.tool.python.PythonToolClient;
 import com.flocier.domain.agent.runtime.agent.tool.python.PythonToolResponseEntity;
-import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryArtifactLedgerRepository;
 import java.util.LinkedHashMap;
 import java.util.Map;

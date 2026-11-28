@@ -2,8 +2,8 @@ package com.flocier.infrastructure.adapter.repository.mysql;
 
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.TypeReference;
-import com.flocier.domain.ledger.adapter.repository.IArtifactLedgerRepository;
-import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.agent.ledger.adapter.repository.IArtifactLedgerRepository;
+import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.infrastructure.dao.IArtifactLedgerDao;
 import com.flocier.infrastructure.dao.po.ArtifactLedgerPO;
 import jakarta.annotation.Resource;
