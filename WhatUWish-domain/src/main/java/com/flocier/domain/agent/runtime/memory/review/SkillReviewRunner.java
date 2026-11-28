@@ -6,7 +6,7 @@ import com.alibaba.fastjson.serializer.SerializerFeature;
 import com.flocier.domain.agent.runtime.agent.*;
 import com.flocier.domain.agent.runtime.agent.react.ReActAgent;
 import com.flocier.domain.agent.runtime.agent.tool.*;
-import com.flocier.domain.agent.runtime.llm.message.*;
+import com.flocier.domain.agent.runtime.llm.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import java.util.*;

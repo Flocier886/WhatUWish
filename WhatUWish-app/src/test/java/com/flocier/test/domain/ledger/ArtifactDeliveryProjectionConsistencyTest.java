@@ -1,7 +1,7 @@
 package com.flocier.test.domain.ledger;
 
 import com.alibaba.fastjson.JSON;
-import com.flocier.domain.agent.model.entity.ArtifactDeliveryFileEntity;
+import com.flocier.domain.agent.execute.model.ArtifactDeliveryFileEntity;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeBinding;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeDescriptor;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeSource;

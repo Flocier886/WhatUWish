@@ -2,7 +2,7 @@ package com.flocier.test.domain.llm;
 
 import com.flocier.domain.agent.runtime.agent.react.prompt.ReactPromptTemplateRenderer;
 import com.flocier.domain.agent.runtime.agent.react.prompt.IntentGatedPrompt;
-import com.flocier.domain.agent.reactor.config.ReactorConfig;
+import com.flocier.domain.agent.runtime.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
 import com.flocier.domain.agent.runtime.agent.tool.canvas.GetHtmlCanvasGuideTool;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;

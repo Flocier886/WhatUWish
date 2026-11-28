@@ -1,12 +1,12 @@
 package com.flocier.test.domain.react;
 
-import com.flocier.domain.agent.model.entity.ExecuteCommandEntity;
+import com.flocier.domain.agent.execute.model.ExecuteCommandEntity;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.react.ReActAgent;
 import com.flocier.domain.agent.runtime.agent.summary.SummaryAgent;
-import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
+import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
 import com.flocier.domain.agent.runtime.memory.SessionWorkingMemoryRepository;
-import com.flocier.domain.agent.service.execute.react.ReactAgentWorkflowExecuteStrategy;
+import com.flocier.domain.agent.execute.react.ReactAgentWorkflowExecuteStrategy;
 import org.junit.Assert;
 import org.junit.Test;
 import org.junit.runner.RunWith;

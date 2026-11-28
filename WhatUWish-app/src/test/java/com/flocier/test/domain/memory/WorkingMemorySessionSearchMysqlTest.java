@@ -1,7 +1,7 @@
 package com.flocier.test.domain.memory;
 
-import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
-import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
+import com.flocier.domain.agent.runtime.llm.LlmMessage;
+import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
 import com.flocier.domain.agent.runtime.memory.SessionSearchRequest;
 import com.flocier.domain.agent.runtime.memory.SessionWorkingMemoryRepository;
 import com.flocier.infrastructure.adapter.repository.mysql.SessionLedgerRepository;

@@ -3,7 +3,7 @@ package com.flocier.domain.agent.runtime.agent.tool.impl;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
-import com.flocier.domain.agent.service.rag.retrieval.EnhancedRagRetriever;
+import com.flocier.domain.agent.rag.retrieval.EnhancedRagRetriever;
 import org.junit.Test;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;

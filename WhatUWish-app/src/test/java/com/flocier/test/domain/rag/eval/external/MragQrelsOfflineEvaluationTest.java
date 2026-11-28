@@ -1,7 +1,7 @@
 package com.flocier.test.domain.rag.eval.external;
 
-import com.flocier.domain.agent.service.armory.support.RagAdvanceAdvisorBeansProvider;
-import com.flocier.domain.agent.service.rag.retrieval.EnhancedRagRetriever;
+import com.flocier.domain.agent.rag.armory.RagAdvanceAdvisorBeansProvider;
+import com.flocier.domain.agent.rag.retrieval.EnhancedRagRetriever;
 import com.flocier.test.domain.rag.eval.RagRetrievalEvalSample;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.Assume;

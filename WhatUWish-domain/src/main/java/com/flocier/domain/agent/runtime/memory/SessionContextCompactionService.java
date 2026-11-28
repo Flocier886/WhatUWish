@@ -1,11 +1,11 @@
 package com.flocier.domain.agent.runtime.memory;
 
 import com.alibaba.fastjson.JSON;
-import com.flocier.domain.agent.reactor.config.ReactorConfig;
+import com.flocier.domain.agent.runtime.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.llm.LLM;
-import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
-import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
-import com.flocier.domain.agent.runtime.llm.message.LlmRequest;
+import com.flocier.domain.agent.runtime.llm.LlmMessage;
+import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
+import com.flocier.domain.agent.runtime.llm.LlmRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;

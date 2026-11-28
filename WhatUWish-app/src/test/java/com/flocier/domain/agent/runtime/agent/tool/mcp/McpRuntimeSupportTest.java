@@ -1,7 +1,7 @@
 package com.flocier.domain.agent.runtime.agent.tool.mcp;
 
 import com.flocier.domain.agent.adapter.repository.IAgentRepository;
-import com.flocier.domain.agent.model.vo.AiClientToolMcpVO;
+import com.flocier.domain.agent.runtime.agent.tool.mcp.model.AiClientToolMcpVO;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;

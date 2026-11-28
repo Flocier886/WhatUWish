@@ -1,7 +1,7 @@
 package com.flocier.domain.agent.runtime.memory;
 
-import com.flocier.domain.agent.model.entity.LedgerMemoryBuildCommandEntity;
-import com.flocier.domain.agent.model.entity.SessionMemoryView;
+import com.flocier.domain.agent.runtime.memory.model.LedgerMemoryBuildCommandEntity;
+import com.flocier.domain.agent.runtime.memory.model.SessionMemoryView;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;

@@ -2,7 +2,7 @@ package com.flocier.domain.agent.runtime.memory.review;
 
 import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.*;
-import com.flocier.domain.agent.runtime.llm.message.*;
+import com.flocier.domain.agent.runtime.llm.*;
 import com.flocier.domain.agent.runtime.skill.SkillRuntimeOptions;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;

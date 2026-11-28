@@ -1,6 +1,6 @@
 package com.flocier.domain.agent.runtime;
 
-import com.flocier.domain.agent.reactor.config.ReactorConfig;
+import com.flocier.domain.agent.runtime.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.skill.SkillRuntimeOptions;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;

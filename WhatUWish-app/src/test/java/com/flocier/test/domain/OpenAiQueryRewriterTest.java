@@ -1,6 +1,6 @@
 package com.flocier.test.domain;
 
-import com.flocier.domain.agent.service.armory.node.factory.element.queryRewriter.OpenAiQueryRewriter;
+import com.flocier.domain.agent.rag.armory.OpenAiQueryRewriter;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.Before;
 import org.junit.Test;

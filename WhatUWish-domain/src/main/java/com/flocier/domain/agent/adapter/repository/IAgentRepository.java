@@ -1,7 +1,7 @@
 package com.flocier.domain.agent.adapter.repository;
 
-import com.flocier.domain.agent.model.vo.AiClientToolMcpVO;
-import com.flocier.domain.agent.model.vo.AiRagOrderVO;
+import com.flocier.domain.agent.runtime.agent.tool.mcp.model.AiClientToolMcpVO;
+import com.flocier.domain.agent.rag.model.AiRagOrderVO;
 
 import java.util.List;
 

@@ -1,6 +1,6 @@
 package com.flocier.domain.agent.runtime.memory;
 
-import com.flocier.domain.agent.model.entity.SessionHistoryMemory;
+import com.flocier.domain.agent.runtime.memory.model.SessionHistoryMemory;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 

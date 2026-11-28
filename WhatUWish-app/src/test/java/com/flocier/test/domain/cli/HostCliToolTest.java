@@ -3,7 +3,7 @@ package com.flocier.test.domain.cli;
 import com.flocier.domain.agent.adapter.port.cli.CliExecutionPort;
 import com.flocier.domain.agent.adapter.port.cli.CliInvocation;
 import com.flocier.domain.agent.adapter.port.cli.CliResult;
-import com.flocier.domain.agent.reactor.config.ReactorConfig;
+import com.flocier.domain.agent.runtime.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;

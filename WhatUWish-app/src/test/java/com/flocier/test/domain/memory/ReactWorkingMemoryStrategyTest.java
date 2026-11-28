@@ -1,14 +1,14 @@
 package com.flocier.test.domain.memory;
 
 import cn.bugstack.wrench.design.framework.tree.StrategyHandler;
-import com.flocier.domain.agent.model.entity.ExecuteCommandEntity;
+import com.flocier.domain.agent.execute.model.ExecuteCommandEntity;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
-import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
-import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
+import com.flocier.domain.agent.runtime.llm.LlmMessage;
+import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
 import com.flocier.domain.agent.runtime.memory.MemoryFacade;
-import com.flocier.domain.agent.service.execute.react.ReactAgentWorkflowExecuteStrategy;
-import com.flocier.domain.agent.service.execute.react.step.factory.DefaultReactWorkflowStrategyFactory;
+import com.flocier.domain.agent.execute.react.ReactAgentWorkflowExecuteStrategy;
+import com.flocier.domain.agent.execute.react.step.factory.DefaultReactWorkflowStrategyFactory;
 import com.flocier.domain.ledger.service.LedgerFactService;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemorySessionWorkingMemoryRepository;
 import org.junit.Assert;

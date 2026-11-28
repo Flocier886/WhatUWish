@@ -1,6 +1,6 @@
 package com.flocier.domain.agent.runtime.agent.react.plan;
 
-import com.flocier.domain.agent.runtime.llm.message.ToolCall;
+import com.flocier.domain.agent.runtime.llm.ToolCall;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;

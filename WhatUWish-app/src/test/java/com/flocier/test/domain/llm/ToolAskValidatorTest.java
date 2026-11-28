@@ -1,6 +1,6 @@
 package com.flocier.test.domain.llm;
 
-import com.flocier.domain.agent.runtime.llm.message.ToolCall;
+import com.flocier.domain.agent.runtime.llm.ToolCall;
 import com.flocier.domain.agent.runtime.llm.toolask.ToolAskRequest;
 import com.flocier.domain.agent.runtime.llm.toolask.ToolAskResponse;
 import com.flocier.domain.agent.runtime.llm.toolask.ToolAskValidationResult;

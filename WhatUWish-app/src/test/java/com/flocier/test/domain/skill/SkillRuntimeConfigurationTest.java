@@ -1,6 +1,6 @@
 package com.flocier.test.domain.skill;
 
-import com.flocier.domain.agent.reactor.config.ReactorConfig;
+import com.flocier.domain.agent.runtime.config.ReactorConfig;
 import org.junit.Assert;
 import org.junit.Test;
 

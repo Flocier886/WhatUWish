@@ -1,6 +1,6 @@
 package com.flocier.test.domain.rag.eval;
 
-import com.flocier.domain.agent.service.IRagService;
+import com.flocier.domain.agent.rag.service.IRagService;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.Assume;
 import org.junit.Test;

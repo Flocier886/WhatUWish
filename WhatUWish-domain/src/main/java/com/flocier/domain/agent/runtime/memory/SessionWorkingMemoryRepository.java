@@ -1,6 +1,6 @@
 package com.flocier.domain.agent.runtime.memory;
 
-import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
+import com.flocier.domain.agent.runtime.llm.LlmMessage;
 
 import java.util.List;
 

@@ -1,7 +1,7 @@
 package com.flocier.test.domain.memory;
 
-import com.flocier.domain.agent.model.entity.LedgerMemoryBuildCommandEntity;
-import com.flocier.domain.agent.model.entity.SessionMemoryView;
+import com.flocier.domain.agent.runtime.memory.model.LedgerMemoryBuildCommandEntity;
+import com.flocier.domain.agent.runtime.memory.model.SessionMemoryView;
 import com.flocier.domain.agent.runtime.memory.LedgerMemoryExtractor;
 import com.flocier.domain.agent.runtime.memory.MemoryFacade;
 import com.flocier.domain.agent.runtime.memory.MemoryInjectionBudgetPolicy;

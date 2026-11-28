@@ -1,7 +1,7 @@
-package com.flocier.domain.agent.service.rag.retrieval;
+package com.flocier.domain.agent.rag.retrieval;
 
-import com.flocier.domain.agent.service.rag.retrieval.EnhancedRagRetriever.ScoredDocument;
-import com.flocier.domain.agent.service.armory.node.factory.element.queryRewriter.OpenAiQueryRewriter;
+import com.flocier.domain.agent.rag.retrieval.EnhancedRagRetriever.ScoredDocument;
+import com.flocier.domain.agent.rag.armory.OpenAiQueryRewriter;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;

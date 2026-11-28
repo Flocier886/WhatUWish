@@ -1,6 +1,6 @@
 package com.flocier.infrastructure.adapter.repository.mysql;
 
-import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
+import com.flocier.domain.agent.runtime.llm.LlmMessage;
 import com.flocier.domain.agent.runtime.memory.SessionWorkingMemoryRepository;
 import com.flocier.domain.agent.runtime.memory.WorkingMemoryCompactionEvent;
 import com.flocier.domain.agent.runtime.memory.WorkingMemoryMessage;
