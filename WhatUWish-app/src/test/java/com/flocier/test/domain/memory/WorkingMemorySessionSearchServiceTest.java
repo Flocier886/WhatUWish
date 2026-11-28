@@ -7,8 +7,6 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import com.flocier.domain.agent.runtime.agent.tool.impl.SessionSearchTool;
 import com.flocier.domain.agent.runtime.memory.SessionSearchService;
-import com.flocier.domain.ledger.adapter.repository.ISessionLedgerRepository;
-import com.flocier.domain.ledger.model.entity.SessionLedgerEntity;
 import com.flocier.infrastructure.dao.IWorkingMemoryMessageDao;
 import com.flocier.infrastructure.memory.WorkingMemorySessionSearchService;
 import com.flocier.types.auth.UserRole;
@@ -16,24 +14,24 @@ import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
 
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
-/** 边界测试补足 master READ 截取缺口并验证错误和扫描回退。 */
+/** 边界测试补足 master READ 截取缺口并验证错误、扫描回退与归属参数透传。 */
 public class WorkingMemorySessionSearchServiceTest {
     @Test
     @SuppressWarnings("unchecked")
     public void readKeepsAllMessagesUpToThirtyAndTruncatesAfterThat() {
         IWorkingMemoryMessageDao dao = Mockito.mock(IWorkingMemoryMessageDao.class);
-        Mockito.when(dao.selectSessionSummary("session")).thenReturn(Map.of("title", "test"));
-        WorkingMemorySessionSearchService service = new WorkingMemorySessionSearchService(dao, Mockito.mock(com.flocier.domain.ledger.adapter.repository.ISessionLedgerRepository.class));
+        Mockito.when(dao.selectSessionSummary(Mockito.eq("session"), Mockito.any(), Mockito.anyBoolean()))
+                .thenReturn(Map.of("title", "test"));
+        WorkingMemorySessionSearchService service = new WorkingMemorySessionSearchService(dao);
         for (int size : new int[]{20, 21, 30, 31}) {
             List<WorkingMemorySearchMessage> rows = new ArrayList<>();
             for (int i = 0; i < size; i++) rows.add(row(i + 1L, "USER", "message " + i));
-            Mockito.when(dao.selectHistoryBySession("session")).thenReturn(rows);
+            Mockito.when(dao.selectHistoryBySession(Mockito.eq("session"), Mockito.any(), Mockito.anyBoolean()))
+                    .thenReturn(rows);
             Map<String, Object> result = service.search(SessionSearchRequest.builder().sessionId("session").build());
             List<?> visible = (List<?>) result.get("messages");
             Assert.assertEquals(size > 30 ? 30 : size, visible.size());
@@ -45,12 +43,15 @@ public class WorkingMemorySessionSearchServiceTest {
     @SuppressWarnings("unchecked")
     public void fallbackRetainsAnchorAndRejectsInvalidArguments() {
         IWorkingMemoryMessageDao dao = Mockito.mock(IWorkingMemoryMessageDao.class);
-        Mockito.when(dao.selectSessionSummary("session")).thenReturn(Map.of("title", "test"));
-        Mockito.when(dao.searchFullText(Mockito.eq("session"), Mockito.eq("Orchid"), Mockito.anyList(), Mockito.anyInt()))
+        Mockito.when(dao.selectSessionSummary(Mockito.eq("session"), Mockito.any(), Mockito.anyBoolean()))
+                .thenReturn(Map.of("title", "test"));
+        Mockito.when(dao.searchFullText(Mockito.eq("session"), Mockito.eq("Orchid"), Mockito.anyList(),
+                        Mockito.anyInt(), Mockito.any(), Mockito.anyBoolean()))
                 .thenThrow(new IllegalStateException("FULLTEXT unavailable"));
-        Mockito.when(dao.scanHistory(Mockito.eq("session"), Mockito.eq("Orchid"), Mockito.anyList(), Mockito.anyInt()))
+        Mockito.when(dao.scanHistory(Mockito.eq("session"), Mockito.eq("Orchid"), Mockito.anyList(),
+                        Mockito.anyInt(), Mockito.any(), Mockito.anyBoolean()))
                 .thenReturn(List.of(row(3L, "USER", "Orchid is ready")));
-        WorkingMemorySessionSearchService service = new WorkingMemorySessionSearchService(dao, Mockito.mock(com.flocier.domain.ledger.adapter.repository.ISessionLedgerRepository.class));
+        WorkingMemorySessionSearchService service = new WorkingMemorySessionSearchService(dao);
         Map<String, Object> result = service.search(SessionSearchRequest.builder()
                 .sessionId("session").query("Orchid").build());
         Assert.assertEquals("scan", result.get("search_backend"));
@@ -65,7 +66,8 @@ public class WorkingMemorySessionSearchServiceTest {
     @SuppressWarnings("unchecked")
     public void discoveryDeduplicatesSourcesAndRequiresExplicitToolRole() {
         IWorkingMemoryMessageDao dao = Mockito.mock(IWorkingMemoryMessageDao.class);
-        Mockito.when(dao.selectSessionSummary("session")).thenReturn(Map.of("title", "test"));
+        Mockito.when(dao.selectSessionSummary(Mockito.eq("session"), Mockito.any(), Mockito.anyBoolean()))
+                .thenReturn(Map.of("title", "test"));
         WorkingMemorySearchMessage original = row(1L, "USER", "Orchid earlier fact");
         original.setOriginMessageKey("origin-1");
         original.setTurnStatus(2);
@@ -73,41 +75,68 @@ public class WorkingMemorySessionSearchServiceTest {
         projection.setOriginMessageKey("origin-1");
         projection.setTurnSeq(2);
         WorkingMemorySearchMessage tool = row(3L, "TOOL", "Orchid tool result");
-        Mockito.when(dao.searchFullText(Mockito.eq("session"), Mockito.eq("Orchid"), Mockito.anyList(), Mockito.anyInt()))
+        Mockito.when(dao.searchFullText(Mockito.eq("session"), Mockito.eq("Orchid"), Mockito.anyList(),
+                        Mockito.anyInt(), Mockito.any(), Mockito.anyBoolean()))
                 .thenReturn(List.of(projection, original, tool));
-        WorkingMemorySessionSearchService service = new WorkingMemorySessionSearchService(dao, Mockito.mock(com.flocier.domain.ledger.adapter.repository.ISessionLedgerRepository.class));
+        WorkingMemorySessionSearchService service = new WorkingMemorySessionSearchService(dao);
         Map<String, Object> found = service.search(SessionSearchRequest.builder()
                 .sessionId("session").query("Orchid").build());
         Assert.assertEquals(1L, ((Map<String, Object>) ((List<?>) found.get("results")).get(0)).get("match_message_id"));
         Assert.assertEquals("user,assistant", found.get("role_filter"));
 
-        Mockito.when(dao.selectHistoryBySession("session")).thenReturn(List.of(original, tool));
+        Mockito.when(dao.selectHistoryBySession(Mockito.eq("session"), Mockito.any(), Mockito.anyBoolean()))
+                .thenReturn(List.of(original, tool));
         Assert.assertEquals(1, service.search(SessionSearchRequest.builder()
                 .sessionId("session").build()).get("message_count"));
         Assert.assertEquals(2, service.search(SessionSearchRequest.builder()
                 .sessionId("session").roleFilter("user,assistant,tool").build()).get("message_count"));
-        Mockito.when(dao.selectScrollAnchor("session", 3L)).thenReturn(tool);
+        Mockito.when(dao.selectScrollAnchor(Mockito.eq("session"), Mockito.eq(3L), Mockito.any(), Mockito.anyBoolean()))
+                .thenReturn(tool);
         Assert.assertEquals(false, service.search(SessionSearchRequest.builder()
                 .sessionId("session").aroundMessageId(3L).build()).get("success"));
     }
 
+    /**
+     * 归属过滤由 SQL 完成；这里用 DAO 桩模拟“只返回本人会话”的 SQL 行为，
+     * 验证服务层正确透传 userId/includeLegacy，且不再依赖账本仓储逐条回查。
+     */
     @Test
     @SuppressWarnings("unchecked")
     public void sessionSearchOnlyReturnsSessionsOwnedByCurrentUser() {
         IWorkingMemoryMessageDao dao = Mockito.mock(IWorkingMemoryMessageDao.class);
-        ISessionLedgerRepository sessions = Mockito.mock(ISessionLedgerRepository.class);
-        Mockito.when(sessions.findBySessionId("a")).thenReturn(Optional.of(session("a", "user-a")));
-        Mockito.when(sessions.findBySessionId("b")).thenReturn(Optional.of(session("b", "user-b")));
-        Mockito.when(sessions.findBySessionId("legacy")).thenReturn(Optional.of(session("legacy", null)));
-        Mockito.when(dao.selectSessionSummary(Mockito.anyString())).thenReturn(Map.of("title", "test"));
-        Mockito.when(dao.selectHistoryBySession("a")).thenReturn(List.of(row(1L, "USER", "A fact", "a")));
-        Mockito.when(dao.selectHistoryBySession("b")).thenReturn(List.of(row(2L, "USER", "B fact", "b")));
-        Mockito.when(dao.selectHistoryBySession("legacy")).thenReturn(List.of(row(3L, "USER", "legacy fact", "legacy")));
-        Mockito.when(dao.searchFullText(Mockito.any(), Mockito.eq("Orchid"), Mockito.anyList(), Mockito.anyInt()))
-                .thenReturn(List.of(row(1L, "USER", "Orchid A", "a"), row(2L, "USER", "Orchid B", "b")));
-        Mockito.when(dao.selectRecentSessions(Mockito.anyInt())).thenReturn(List.of(
-                Map.of("sessionId", "a", "title", "A"), Map.of("sessionId", "b", "title", "B")));
-        WorkingMemorySessionSearchService service = new WorkingMemorySessionSearchService(dao, sessions);
+        Map<String, String> owners = Map.of("a", "user-a", "b", "user-b");
+        Mockito.when(dao.selectSessionSummary(Mockito.anyString(), Mockito.any(), Mockito.anyBoolean()))
+                .thenAnswer(invocation -> owned(owners, invocation.getArgument(0), invocation.getArgument(1),
+                        invocation.getArgument(2)) ? Map.of("title", "test") : null);
+        Mockito.when(dao.selectHistoryBySession(Mockito.anyString(), Mockito.any(), Mockito.anyBoolean()))
+                .thenAnswer(invocation -> owned(owners, invocation.getArgument(0), invocation.getArgument(1),
+                        invocation.getArgument(2)) ? List.of(row(1L, "USER", "fact", invocation.getArgument(0))) : List.of());
+        Mockito.when(dao.searchFullText(Mockito.any(), Mockito.eq("Orchid"), Mockito.anyList(),
+                        Mockito.anyInt(), Mockito.any(), Mockito.anyBoolean()))
+                .thenAnswer(invocation -> {
+                    List<WorkingMemorySearchMessage> hits = new ArrayList<>();
+                    for (WorkingMemorySearchMessage hit : List.of(
+                            row(1L, "USER", "Orchid A", "a"), row(2L, "USER", "Orchid B", "b"))) {
+                        if (owned(owners, hit.getSessionId(), invocation.getArgument(4), invocation.getArgument(5))) {
+                            hits.add(hit);
+                        }
+                    }
+                    return hits;
+                });
+        Mockito.when(dao.selectRecentSessions(Mockito.anyInt(), Mockito.any(), Mockito.anyBoolean()))
+                .thenAnswer(invocation -> {
+                    List<Map<String, Object>> rows = new ArrayList<>();
+                    for (Map<String, Object> row : List.of(
+                            Map.<String, Object>of("sessionId", "a", "title", "A"),
+                            Map.<String, Object>of("sessionId", "b", "title", "B"))) {
+                        if (owned(owners, String.valueOf(row.get("sessionId")), invocation.getArgument(1),
+                                invocation.getArgument(2))) {
+                            rows.add(row);
+                        }
+                    }
+                    return rows;
+                });
+        WorkingMemorySessionSearchService service = new WorkingMemorySessionSearchService(dao);
 
         Assert.assertEquals(false, service.search(request("a", "user-b", UserRole.USER)).get("success"));
         Assert.assertEquals(true, service.search(request("a", "user-a", UserRole.USER)).get("success"));
@@ -124,6 +153,11 @@ public class WorkingMemorySessionSearchServiceTest {
 
         Assert.assertEquals(false, service.search(request("legacy", "user-a", UserRole.USER)).get("success"));
         Assert.assertEquals(true, service.search(request("legacy", "admin", UserRole.ADMIN)).get("success"));
+
+        // 参数透传：普通用户不包含空归属，管理员包含。
+        Mockito.verify(dao).searchFullText(Mockito.any(), Mockito.eq("Orchid"), Mockito.anyList(),
+                Mockito.anyInt(), Mockito.eq("user-b"), Mockito.eq(false));
+        Mockito.verify(dao).selectHistoryBySession(Mockito.eq("legacy"), Mockito.eq("admin"), Mockito.eq(true));
     }
 
     @Test
@@ -151,6 +185,13 @@ public class WorkingMemorySessionSearchServiceTest {
         Assert.assertTrue(failed.getLlmObservation().contains("session not found"));
     }
 
+    private static boolean owned(Map<String, String> owners, String sessionId, String userId, boolean includeLegacy) {
+        String owner = owners.get(sessionId);
+        if (userId == null) return true;
+        if (userId.equals(owner)) return true;
+        return includeLegacy && owner == null;
+    }
+
     private static WorkingMemorySearchMessage row(long id, String role, String content) {
         return row(id, role, content, "session");
     }
@@ -169,15 +210,5 @@ public class WorkingMemorySessionSearchServiceTest {
 
     private static SessionSearchRequest request(String sessionId, String userId, UserRole role) {
         return SessionSearchRequest.builder().sessionId(sessionId).userId(userId).role(role).build();
-    }
-
-    private static SessionLedgerEntity session(String sessionId, String userId) {
-        return SessionLedgerEntity.builder()
-                .sessionId(sessionId)
-                .userId(userId)
-                .status("ACTIVE")
-                .startedAt(Instant.EPOCH)
-                .lastActiveAt(Instant.EPOCH)
-                .build();
     }
 }

@@ -16,26 +16,42 @@ public interface IWorkingMemoryMessageDao {
     WorkingMemoryMessage selectByTurnAndSeq(@Param("turnId") long turnId, @Param("seqNo") int seqNo);
     void insert(WorkingMemoryMessage message);
 
-    /** 包含 INVALID 历史的主工作记忆检索。 */
+    /** 包含 INVALID 历史的主工作记忆检索；userId 非空时在查询内按会话归属过滤。 */
     List<WorkingMemorySearchMessage> searchFullText(@Param("sessionId") String sessionId,
                                                      @Param("query") String query,
                                                      @Param("roles") List<String> roles,
-                                                     @Param("limit") int limit);
+                                                     @Param("limit") int limit,
+                                                     @Param("userId") String userId,
+                                                     @Param("includeLegacy") boolean includeLegacy);
     List<WorkingMemorySearchMessage> scanHistory(@Param("sessionId") String sessionId,
                                                   @Param("query") String query,
                                                   @Param("roles") List<String> roles,
-                                                  @Param("limit") int limit);
+                                                  @Param("limit") int limit,
+                                                  @Param("userId") String userId,
+                                                  @Param("includeLegacy") boolean includeLegacy);
     WorkingMemorySearchMessage selectScrollAnchor(@Param("sessionId") String sessionId,
-                                                   @Param("messageId") long messageId);
+                                                   @Param("messageId") long messageId,
+                                                   @Param("userId") String userId,
+                                                   @Param("includeLegacy") boolean includeLegacy);
     List<WorkingMemorySearchMessage> selectScrollBefore(@Param("sessionId") String sessionId,
                                                          @Param("messageId") long messageId,
                                                          @Param("roles") List<String> roles,
-                                                         @Param("limit") int limit);
+                                                         @Param("limit") int limit,
+                                                         @Param("userId") String userId,
+                                                         @Param("includeLegacy") boolean includeLegacy);
     List<WorkingMemorySearchMessage> selectScrollAfter(@Param("sessionId") String sessionId,
                                                         @Param("messageId") long messageId,
                                                         @Param("roles") List<String> roles,
-                                                        @Param("limit") int limit);
-    List<WorkingMemorySearchMessage> selectHistoryBySession(@Param("sessionId") String sessionId);
-    List<Map<String, Object>> selectRecentSessions(@Param("limit") int limit);
-    Map<String, Object> selectSessionSummary(@Param("sessionId") String sessionId);
+                                                        @Param("limit") int limit,
+                                                        @Param("userId") String userId,
+                                                        @Param("includeLegacy") boolean includeLegacy);
+    List<WorkingMemorySearchMessage> selectHistoryBySession(@Param("sessionId") String sessionId,
+                                                             @Param("userId") String userId,
+                                                             @Param("includeLegacy") boolean includeLegacy);
+    List<Map<String, Object>> selectRecentSessions(@Param("limit") int limit,
+                                                    @Param("userId") String userId,
+                                                    @Param("includeLegacy") boolean includeLegacy);
+    Map<String, Object> selectSessionSummary(@Param("sessionId") String sessionId,
+                                              @Param("userId") String userId,
+                                              @Param("includeLegacy") boolean includeLegacy);
 }
