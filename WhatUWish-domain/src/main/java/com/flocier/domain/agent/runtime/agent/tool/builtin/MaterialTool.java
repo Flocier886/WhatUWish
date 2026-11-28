@@ -7,8 +7,6 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
-import com.flocier.domain.agent.artifact.content.ArtifactContentRemover;
-import com.flocier.domain.agent.artifact.content.ArtifactContentWriter;
 import com.flocier.domain.agent.runtime.workspace.MaterialFileAccessResolver;
 import com.flocier.domain.agent.runtime.workspace.WorkspaceOutputPersistence;
 import java.util.LinkedHashMap;
@@ -34,15 +32,15 @@ public class MaterialTool implements BaseTool {
     private final WorkspaceOutputPersistence outputs;
 
     public MaterialTool(String name, String description, Object params, String pythonService,
-                        PythonToolClient client, MaterialFileAccessResolver access, ArtifactContentWriter writer,
-                        ArtifactContentRemover remover, String writeStorageType, String writePrefix) {
+                        PythonToolClient client, MaterialFileAccessResolver access,
+                        WorkspaceOutputPersistence outputs) {
         this.name = name;
         this.description = description;
         this.params = params;
         this.pythonService = pythonService;
         this.client = client;
         this.access = access;
-        this.outputs = new WorkspaceOutputPersistence(writer, remover, writeStorageType, writePrefix);
+        this.outputs = outputs;
     }
 
     @Override public String name() { return name; }

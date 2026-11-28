@@ -1,5 +1,7 @@
 package com.flocier.test.domain.file;
 
+import com.flocier.domain.agent.runtime.workspace.WorkspaceOutputPersistence;
+
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
@@ -48,7 +50,8 @@ public class DocGenMaterialToolTest {
         ArtifactContentWriter writer = mock(ArtifactContentWriter.class);
         when(writer.write(any())).thenReturn(new ArtifactStoredContent(pdf.length));
         var tool = new DocGenMaterialTool(new DocumentGenerateTool(), "http://python", client, access,
-                writer, mock(ArtifactContentRemover.class), "local_artifact_storage", "");
+                new WorkspaceOutputPersistence(writer, mock(ArtifactContentRemover.class),
+                        "local_artifact_storage", ""));
         ToolResultPayload result = (ToolResultPayload) tool.execute(ToolInvokeRequest.builder()
                 .toolName("document_generate").arguments(Map.of("output_path", "report.pdf", "content", "# 报告"))
                 .build(), AgentContext.builder().build());
@@ -64,8 +67,8 @@ public class DocGenMaterialToolTest {
         MaterialFileAccessResolver access = mock(MaterialFileAccessResolver.class);
         PythonToolClient client = mock(PythonToolClient.class);
         var tool = new DocGenMaterialTool(new DocumentGenerateTool(), "http://python", client, access,
-                mock(ArtifactContentWriter.class), mock(ArtifactContentRemover.class),
-                "local_artifact_storage", "");
+                new WorkspaceOutputPersistence(mock(ArtifactContentWriter.class),
+                        mock(ArtifactContentRemover.class), "local_artifact_storage", ""));
         ToolResultPayload result = (ToolResultPayload) tool.execute(ToolInvokeRequest.builder()
                 .toolName("document_generate").arguments(Map.of("output_path", "../outside.pdf", "content", "x"))
                 .build(), AgentContext.builder().build());

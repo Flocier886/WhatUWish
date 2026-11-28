@@ -2,9 +2,8 @@ package com.flocier.domain.agent.runtime.agent.tool.builtin;
 
 import com.flocier.domain.agent.runtime.agent.tool.python.PythonToolClient;
 
-import com.flocier.domain.agent.artifact.content.ArtifactContentRemover;
-import com.flocier.domain.agent.artifact.content.ArtifactContentWriter;
 import com.flocier.domain.agent.runtime.workspace.MaterialFileAccessResolver;
+import com.flocier.domain.agent.runtime.workspace.WorkspaceOutputPersistence;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,10 +20,8 @@ public class CodeExecutionTool extends MaterialTool {
             + "不要指定宿主绝对路径、URL 或存储定位信息。执行失败会返回 stdout、stderr 和错误原因。";
 
     public CodeExecutionTool(String pythonService, PythonToolClient client, MaterialFileAccessResolver access,
-                             ArtifactContentWriter writer, ArtifactContentRemover remover,
-                             String writeStorageType, String writePrefix) {
-        super("code_execution", DESCRIPTION, paramsDefinition(), pythonService, client, access,
-                writer, remover, writeStorageType, writePrefix);
+                             WorkspaceOutputPersistence outputs) {
+        super("code_execution", DESCRIPTION, paramsDefinition(), pythonService, client, access, outputs);
     }
 
     private static Map<String, Object> paramsDefinition() {
