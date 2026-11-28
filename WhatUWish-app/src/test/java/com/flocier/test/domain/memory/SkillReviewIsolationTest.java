@@ -1,5 +1,8 @@
 package com.flocier.test.domain.memory;
 
+import com.flocier.domain.agent.runtime.memory.working.SessionWorkingMemoryRepository;
+import com.flocier.domain.agent.runtime.memory.injection.SessionContextCompactionService;
+
 import com.flocier.domain.agent.runtime.agent.tool.mcp.McpToolAccessor;
 
 import com.flocier.domain.agent.runtime.config.ReactorConfig;
@@ -14,7 +17,7 @@ import com.flocier.domain.agent.runtime.llm.LLM;
 import com.flocier.domain.agent.runtime.llm.*;
 import com.flocier.domain.agent.runtime.llm.toolask.*;
 import com.flocier.domain.agent.runtime.memory.*;
-import com.flocier.domain.agent.runtime.memory.review.*;
+import com.flocier.domain.agent.runtime.skill.review.*;
 import com.flocier.domain.agent.runtime.printer.Printer;
 import com.flocier.domain.agent.runtime.skill.*;
 import com.flocier.domain.agent.runtime.stream.AgentResultWriter;
@@ -32,7 +35,7 @@ import static org.mockito.Mockito.*;
 public class SkillReviewIsolationTest {
     /** 数据库重载会共享不可变空集合，快照必须仍能按值复制并构造下一轮 fork。 */
     @Test public void snapshotsHydratedMessagesWithSharedEmptyToolLists() {
-        var projector = new com.flocier.domain.agent.runtime.memory.WorkingMemoryProjector();
+        var projector = new com.flocier.domain.agent.runtime.memory.working.WorkingMemoryProjector();
         List<LlmMessage> hydrated = projector.hydrate(projector.project(List.of(
                 LlmMessage.builder().role(LlmMessageRole.USER).content("上一轮任务").build(),
                 LlmMessage.builder().role(LlmMessageRole.ASSISTANT).content("上一轮完成").build()), "session", "request", "run"));

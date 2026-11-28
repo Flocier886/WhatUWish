@@ -1,4 +1,4 @@
-package com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch;
+package com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.protocol;
 
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import lombok.Getter;

@@ -1,4 +1,17 @@
-package com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration;
+package com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.transport;
+
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.DefaultImageGenerationExecutionKernel;
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationInputArtifactResolver;
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationRuntimeFactService;
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationTool;
+
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.transport.HttpImageGenerationStreamClient;
+
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationStartRequest;
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationFinalResult;
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationStreamEvent;
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationStreamException;
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.transport.ImageGenerationStreamClient;
 
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;

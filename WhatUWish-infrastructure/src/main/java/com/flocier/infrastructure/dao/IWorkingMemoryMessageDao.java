@@ -1,7 +1,7 @@
 package com.flocier.infrastructure.dao;
 
-import com.flocier.domain.agent.runtime.memory.WorkingMemoryMessage;
-import com.flocier.domain.agent.runtime.memory.WorkingMemorySearchMessage;
+import com.flocier.domain.agent.runtime.memory.model.WorkingMemoryMessage;
+import com.flocier.domain.agent.runtime.memory.model.WorkingMemorySearchMessage;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Mapper;
 

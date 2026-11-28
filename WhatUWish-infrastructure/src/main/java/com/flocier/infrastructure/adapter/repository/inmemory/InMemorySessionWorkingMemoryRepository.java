@@ -1,11 +1,11 @@
 package com.flocier.infrastructure.adapter.repository.inmemory;
 
 import com.flocier.domain.agent.runtime.llm.LlmMessage;
-import com.flocier.domain.agent.runtime.memory.SessionWorkingMemoryRepository;
-import com.flocier.domain.agent.runtime.memory.WorkingMemoryCompactionEvent;
-import com.flocier.domain.agent.runtime.memory.WorkingMemoryProjector;
-import com.flocier.domain.agent.runtime.memory.WorkingMemoryMessage;
-import com.flocier.domain.agent.runtime.memory.WorkingMemoryTurn;
+import com.flocier.domain.agent.runtime.memory.working.SessionWorkingMemoryRepository;
+import com.flocier.domain.agent.runtime.memory.model.WorkingMemoryCompactionEvent;
+import com.flocier.domain.agent.runtime.memory.working.WorkingMemoryProjector;
+import com.flocier.domain.agent.runtime.memory.model.WorkingMemoryMessage;
+import com.flocier.domain.agent.runtime.memory.model.WorkingMemoryTurn;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
 

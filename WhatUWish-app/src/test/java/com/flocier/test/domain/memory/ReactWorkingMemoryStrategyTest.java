@@ -24,8 +24,8 @@ public class ReactWorkingMemoryStrategyTest {
     public void reviewDispatchFailureCannotChangeDeliveredMainSuccess() throws Exception {
         InMemorySessionWorkingMemoryRepository repository = new InMemorySessionWorkingMemoryRepository();
         ReactAgentWorkflowExecuteStrategy strategy = strategy(repository, Mockito.mock(MemoryFacade.class), false);
-        com.flocier.domain.agent.runtime.memory.review.BackgroundSkillReviewService reviews = Mockito.mock(
-                com.flocier.domain.agent.runtime.memory.review.BackgroundSkillReviewService.class);
+        com.flocier.domain.agent.runtime.skill.review.BackgroundSkillReviewService reviews = Mockito.mock(
+                com.flocier.domain.agent.runtime.skill.review.BackgroundSkillReviewService.class);
         Mockito.doThrow(new IllegalStateException("调度异常")).when(reviews).maybeScheduleAfterSuccess(Mockito.any());
         ReflectionTestUtils.setField(strategy, "skillReviewService", reviews);
         LedgerFactService ledger = (LedgerFactService) ReflectionTestUtils.getField(strategy, "ledgerFactService");

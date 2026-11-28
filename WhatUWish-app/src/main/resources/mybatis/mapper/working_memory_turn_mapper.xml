@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.flocier.infrastructure.dao.IWorkingMemoryTurnDao">
-    <resultMap id="turnMap" type="com.flocier.domain.agent.runtime.memory.WorkingMemoryTurn">
+    <resultMap id="turnMap" type="com.flocier.domain.agent.runtime.memory.model.WorkingMemoryTurn">
         <id column="id" property="id"/>
         <result column="session_id" property="sessionId"/>
         <result column="memory_scope" property="memoryScope"/>
@@ -34,7 +34,7 @@
         SELECT MAX(turn_seq) FROM ai_agent_working_memory_turn
         WHERE session_id = #{sessionId} AND memory_scope = 'main' AND deleted = 0
     </select>
-    <insert id="insert" parameterType="com.flocier.domain.agent.runtime.memory.WorkingMemoryTurn" useGeneratedKeys="true" keyProperty="id">
+    <insert id="insert" parameterType="com.flocier.domain.agent.runtime.memory.model.WorkingMemoryTurn" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO ai_agent_working_memory_turn
         (session_id, memory_scope, request_id, run_id, turn_seq, entry_agent, status, schema_version,
          message_count, token_estimate, started_at, finished_at)

@@ -1,4 +1,8 @@
-package com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch;
+package com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.transport;
+
+import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.protocol.DeepSearchStartRequest;
+import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.protocol.DeepSearchFinalResult;
+import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.protocol.DeepSearchStreamEvent;
 
 import java.util.function.Consumer;
 

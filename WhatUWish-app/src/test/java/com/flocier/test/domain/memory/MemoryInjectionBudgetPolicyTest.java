@@ -2,7 +2,7 @@ package com.flocier.test.domain.memory;
 
 import com.flocier.domain.agent.runtime.memory.model.SessionHistoryMemory;
 import com.flocier.domain.agent.runtime.memory.model.SessionMemoryView;
-import com.flocier.domain.agent.runtime.memory.MemoryInjectionBudgetPolicy;
+import com.flocier.domain.agent.runtime.memory.injection.MemoryInjectionBudgetPolicy;
 import org.junit.Assert;
 import org.junit.Test;
 

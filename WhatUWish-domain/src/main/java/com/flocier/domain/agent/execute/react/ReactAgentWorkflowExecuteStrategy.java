@@ -10,7 +10,7 @@ import com.flocier.domain.agent.runtime.memory.MemoryFacade;
 import com.flocier.domain.agent.runtime.file.ConversationFileRecord;
 import com.flocier.domain.agent.runtime.file.ConversationRunInputRecorder;
 import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
-import com.flocier.domain.agent.runtime.memory.SessionWorkingMemoryRepository;
+import com.flocier.domain.agent.runtime.memory.working.SessionWorkingMemoryRepository;
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRecord;
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRepository;
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRequiredException;
@@ -57,7 +57,7 @@ public class ReactAgentWorkflowExecuteStrategy {
     @Resource
     private RunWorkspaceService runWorkspaceService;
     @Resource
-    private com.flocier.domain.agent.runtime.memory.review.BackgroundSkillReviewService skillReviewService;
+    private com.flocier.domain.agent.runtime.skill.review.BackgroundSkillReviewService skillReviewService;
     @Value("${memory.working.enabled:true}")
     private boolean workingMemoryEnabled;
 

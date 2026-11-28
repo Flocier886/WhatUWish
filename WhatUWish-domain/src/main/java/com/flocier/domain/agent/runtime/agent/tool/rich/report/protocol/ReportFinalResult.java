@@ -1,4 +1,4 @@
-package com.flocier.domain.agent.runtime.agent.tool.rich.report;
+package com.flocier.domain.agent.runtime.agent.tool.rich.report.protocol;
 
 import java.util.LinkedHashMap;
 import java.util.List;
