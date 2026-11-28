@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { LoaderCircle, LockKeyhole, Sparkles } from 'lucide-react';
+import { LoaderCircle, LockKeyhole } from 'lucide-react';
 import { useAuth } from '@/app/useAuth';
 
 type Mode = 'login' | 'register';
@@ -46,9 +46,23 @@ export function AuthScreen() {
 
   return (
     <main className="auth-screen" aria-label="账号登录">
-      <section className="auth-card">
+      <aside className="auth-aside">
         <div className="auth-brand">
-          <span className="brand-mark" aria-hidden="true"><Sparkles size={15} /></span>
+          <img src="/whatuwish-logo.png" alt="" />
+          <div>
+            <strong>WhatUWish</strong>
+            <small>Agent 工作台</small>
+          </div>
+        </div>
+        <div className="auth-aside-copy">
+          <h2>把目标交给能持续执行的 Agent。</h2>
+          <p>思考、工具调用、产物和运行记录都留在同一条会话里，随时可以回看与接管。</p>
+        </div>
+        <small className="auth-aside-foot">ReAct Agent · 会话与运行记录</small>
+      </aside>
+      <section className="auth-card">
+        <div className="auth-brand auth-brand-compact">
+          <img src="/whatuwish-logo.png" alt="" />
           <div>
             <strong>WhatUWish</strong>
             <small>Agent 工作台</small>
@@ -93,7 +107,7 @@ export function AuthScreen() {
           </button>
         </form>
 
-        <p className="auth-hint">访问令牌只保存在本次页面内存中；刷新页面依赖 HttpOnly 会话 Cookie 恢复登录。</p>
+        <p className="auth-hint">登录状态仅保存在当前浏览器，可随时在账号菜单退出。</p>
       </section>
     </main>
   );

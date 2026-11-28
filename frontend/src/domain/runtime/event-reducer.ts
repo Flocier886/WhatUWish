@@ -14,7 +14,7 @@ export type RuntimeAction =
   | { type: 'STREAM_STATE_CHANGED'; state: RuntimeConsoleState['streamState']; message?: string }
   | { type: 'ISSUE_REPORTED'; issue: RuntimeIssue };
 
-export const createInitialState = (sessionId = 'session-demo-001'): RuntimeConsoleState => ({
+export const createInitialState = (sessionId = ''): RuntimeConsoleState => ({
   agents: [],
   agentsLoadState: 'IDLE',
   activeSessionId: sessionId,

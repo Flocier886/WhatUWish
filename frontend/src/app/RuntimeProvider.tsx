@@ -160,11 +160,14 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
         applyRunPage({ sessionId, hasMore: false, loading: false });
         dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `conversation-${Date.now()}`, sessionId,
           message: '无法加载此会话的历史记录，请稍后重试。' } });
+        // 会话可能属于其他账号或已被删除：回到欢迎页并重新拉取当前账号的会话列表。
+        dispatchIfMounted({ type: 'SESSION_SELECTED', sessionId: '' });
+        void refreshSessions();
       }
     }
-  }, [applyRunPage, dataSource, dispatchIfMounted]);
+  }, [applyRunPage, dataSource, dispatchIfMounted, refreshSessions]);
 
-  useEffect(() => { void hydrateSession(state.activeSessionId); }, [hydrateSession, state.activeSessionId]);
+  useEffect(() => { if (state.activeSessionId) void hydrateSession(state.activeSessionId); }, [hydrateSession, state.activeSessionId]);
 
   /** 会话详情按游标加载更早的 Run；重复点击不会并发请求。 */
   const loadEarlierRuns = useCallback(async () => {
@@ -251,7 +254,17 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
 
   const startRun = useCallback(async (command: StartRunCommand) => {
     try {
-      const run = await dataSource.startRun(command);
+      // 欢迎页直接发送时还没有会话：先落一条会话，再开始运行。
+      let sessionId = command.sessionId;
+      if (!sessionId) {
+        const session = await dataSource.createSession();
+        if (mounted.current) setSessions((current) => [session, ...current.filter((item) => item.sessionId !== session.sessionId)]);
+        selectedSessionId.current = session.sessionId;
+        applyRunPage(emptyRunPage);
+        dispatchIfMounted({ type: 'SESSION_SELECTED', sessionId: session.sessionId });
+        sessionId = session.sessionId;
+      }
+      const run = await dataSource.startRun({ ...command, sessionId });
       dispatchIfMounted({ type: 'RUN_CREATED', run });
       void refreshSessions();
       subscribe(run.runId);
@@ -261,7 +274,7 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
         cause instanceof Error ? cause.message : '无法创建新的 Run，请检查输入后重试。' });
       return false;
     }
-  }, [dataSource, dispatchIfMounted, subscribe, refreshSessions]);
+  }, [applyRunPage, dataSource, dispatchIfMounted, subscribe, refreshSessions]);
 
   const completeDesktopControl = useCallback(async (controlId: string) => {
     if (!dataSource.completeDesktopControl || !dataSource.resumeDesktopControl) return false;
@@ -289,6 +302,15 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     dispatchIfMounted({ type: 'SESSION_SELECTED', sessionId });
     await hydrateSession(sessionId);
   }, [applyRunPage, dispatchIfMounted, hydrateSession]);
+
+  /** 新账号或会话列表刷新后，默认打开最近的一条会话；没有会话时停在欢迎页。 */
+  const autoSelectedSession = useRef<string | null>(null);
+  useEffect(() => {
+    const first = sessions[0];
+    if (state.activeSessionId || !first || autoSelectedSession.current === first.sessionId) return;
+    autoSelectedSession.current = first.sessionId;
+    void selectSession(first.sessionId);
+  }, [sessions, selectSession, state.activeSessionId]);
 
   const createSession = useCallback(async () => {
     try {

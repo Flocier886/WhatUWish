@@ -40,7 +40,7 @@ describe('TaskComposer', () => {
     render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false} onSelect={onSelect} onSubmit={vi.fn()} />);
 
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /研究分析 Agent · ReAct/ }));
+    await user.click(screen.getByRole('button', { name: '研究分析 Agent' }));
     const menu = screen.getByRole('listbox', { name: '选择可用 Agent' });
     expect(within(menu).getByRole('option', { name: /研究分析 Agent/ })).toHaveAttribute('aria-selected', 'true');
 

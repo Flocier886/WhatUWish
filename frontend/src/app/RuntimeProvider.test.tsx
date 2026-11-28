@@ -130,7 +130,7 @@ function RunPagingProbe() {
 }
 
 describe('RuntimeProvider', () => {
-  it('默认会话详情晚到时仍保持最近会话在列表最前', async () => {
+  it('没有默认会话时自动打开最近会话，详情晚到也不打乱列表', async () => {
     window.localStorage.removeItem('runtime-active-session-id');
     window.sessionStorage.removeItem('runtime-active-session-id');
     const source = createDataSource({
@@ -138,11 +138,11 @@ describe('RuntimeProvider', () => {
         { sessionId: 'recent', title: '最近会话', updatedAt: '2026-11-14T12:00:00Z', runCount: 1 },
       ], hasMore: false }),
       getConversation: async (sessionId) => ({ session: {
-        sessionId, title: '旧默认会话', updatedAt: '2026-07-25T12:00:00Z', runCount: 0,
+        sessionId, title: '最近会话', updatedAt: '2026-07-25T12:00:00Z', runCount: 0,
       }, replays: [], hasMore: false }),
     });
     render(<RuntimeProvider dataSource={source}><SessionOrderProbe /></RuntimeProvider>);
-    await waitFor(() => expect(screen.getByTestId('session-order')).toHaveTextContent('recent,session-demo-001'));
+    await waitFor(() => expect(screen.getByTestId('session-order')).toHaveTextContent('recent'));
   });
 
   it('刷新重建 Provider 后恢复本标签页选中的文件会话', async () => {

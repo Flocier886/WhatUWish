@@ -1,4 +1,4 @@
-import { Bot, Check, ChevronDown, FileText, FolderOpen, LoaderCircle, Paperclip, RefreshCw, Send, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { ArrowUp, Bot, Check, ChevronDown, FileText, FolderOpen, LoaderCircle, Paperclip, Plus, RefreshCw, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import type { AgentSummary } from '@/domain/runtime/types';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
@@ -17,7 +17,11 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', onSelect
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const [agentMenuOpen, setAgentMenuOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const agentPickerRef = useRef<HTMLDivElement>(null);
+  const toolsRef = useRef<HTMLDivElement>(null);
+  const settingsRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const filesPanelRef = useRef<HTMLDivElement>(null);
   const filesButtonRef = useRef<HTMLButtonElement>(null);
@@ -82,6 +86,24 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', onSelect
     return () => window.removeEventListener('mousedown', closeOnOutsideClick);
   }, [agentMenuOpen]);
 
+  useEffect(() => {
+    if (!toolsOpen && !settingsOpen) return;
+    const closeOnOutsideClick = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (toolsOpen && !toolsRef.current?.contains(target)) setToolsOpen(false);
+      if (settingsOpen && !settingsRef.current?.contains(target)) setSettingsOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { setToolsOpen(false); setSettingsOpen(false); }
+    };
+    window.addEventListener('mousedown', closeOnOutsideClick);
+    window.addEventListener('keydown', closeOnEscape);
+    return () => {
+      window.removeEventListener('mousedown', closeOnOutsideClick);
+      window.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [settingsOpen, toolsOpen]);
+
   /** 上传仍在进行或已失败时阻止发送；请求失败保留消息与附件，方便用户重试。 */
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -121,16 +143,16 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', onSelect
     setError(undefined);
   }
 
-  return <form className="task-composer" onSubmit={submit}>
-    <div className="composer-input-shell">
+  return <form className="wb-composer" onSubmit={submit}>
+    <div className="wb-composer-box">
       <label className="sr-only" htmlFor="task-input">消息</label>
-      <textarea id="task-input" value={task} onChange={(event) => { setTask(event.target.value); setNotice(undefined); }} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} maxLength={2000} rows={2} placeholder="输入问题或任务，Shift + Enter 换行" />
-      {queued.length > 0 && <div className="composer-upload-list" aria-label="本轮附件">
-        {queued.map((item) => <div className="composer-upload-item" key={item.id}>
-          <FileText size={15} /><span className="composer-file-name">{item.file.name}</span>
+      <textarea id="task-input" value={task} onChange={(event) => { setTask(event.target.value); setNotice(undefined); }} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} maxLength={2000} rows={2} placeholder="输入问题或任务…" />
+      {queued.length > 0 && <div className="wb-uploads" aria-label="本轮附件">
+        {queued.map((item) => <div className={`wb-upload ${item.status === 'error' ? 'wb-upload-error' : ''}`} key={item.id}>
+          <FileText size={14} /><span>{item.file.name}</span>
           <small>{item.status === 'uploading' ? `${item.progress}%` : item.status === 'pending' ? '等待上传' : item.status === 'success' ? '已就绪' : item.error}</small>
-          {item.status === 'error' && <button type="button" aria-label={`重试 ${item.file.name}`} title="重试上传" onClick={() => uploads.retry(item.id)}><RefreshCw size={15} /></button>}
-          <button type="button" aria-label={`移除本轮附件 ${item.file.name}`} title="移除本轮附件" onClick={() => uploads.remove(item.id)}><X size={15} /></button>
+          {item.status === 'error' && <button type="button" aria-label={`重试 ${item.file.name}`} title="重试上传" onClick={() => uploads.retry(item.id)}><RefreshCw size={14} /></button>}
+          <button type="button" aria-label={`移除本轮附件 ${item.file.name}`} title="移除本轮附件" onClick={() => uploads.remove(item.id)}><X size={14} /></button>
         </div>)}
       </div>}
       {filesOpen && <div ref={filesPanelRef} className="composer-files-panel" role="region" aria-label="会话文件">
@@ -146,36 +168,46 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', onSelect
           </div>)}
         </>}
       </div>}
-      <div className="composer-toolbar">
+      <div className="wb-composer-bar">
         <input ref={fileInputRef} type="file" multiple hidden onChange={chooseFiles} aria-label="选择附件" />
-        <button className="composer-tool-chip composer-file-action" type="button" aria-label="附件" title="上传附件" onClick={() => { if (!hasFileAccess) { setNotice('当前会话没有上传凭据，请先新建对话。'); return; } fileInputRef.current?.click(); }}><Paperclip size={15} /><span>附件</span>{queuedFileIds.length > 0 && <small>{queuedFileIds.length}</small>}</button>
-        <button ref={filesButtonRef} className="composer-tool-chip composer-file-action" type="button" aria-expanded={filesOpen} aria-label="会话文件" title="选择已有会话文件" onClick={() => setFilesOpen((open) => !open)}><FolderOpen size={15} /><span>会话文件</span>{selectedExisting.length > 0 && <small>{selectedExisting.length}</small>}</button>
-        <BrowserRelayControl />
-        <AgentBrowserControl />
-
-        <div className="agent-picker" ref={agentPickerRef}>
-          <button className="agent-picker-trigger" type="button" aria-haspopup="listbox" aria-expanded={agentMenuOpen} onClick={() => setAgentMenuOpen((open) => !open)} disabled={selectableAgents.length === 0}>
-            <Bot size={16} />
-            <span>{selectedAgent ? `${selectedAgent.name} · ReAct` : '选择可用 Agent'}</span>
-            <ChevronDown size={15} />
-          </button>
-          {agentMenuOpen && <div className="agent-picker-menu" role="listbox" aria-label="选择可用 Agent">
-            <div className="agent-picker-menu-title">选择可用 Agent</div>
-            {selectableAgents.length === 0 && <div className="agent-picker-empty">当前没有可用 Agent</div>}
-            {selectableAgents.map((agent) => {
-              const selected = agent.agentId === selectedAgentId;
-              return <button className={`agent-picker-option ${selected ? 'agent-picker-option-selected' : ''}`} type="button" role="option" aria-selected={selected} key={agent.agentId} onClick={() => selectAgent(agent.agentId)}>
-                <span className="agent-option-mark"><Bot size={17} /></span>
-                <span className="agent-option-copy"><strong>{agent.name}</strong><small>{agentStrategyLabel(agent)}</small></span>
-                {selected && <Check className="agent-option-check" size={18} />}
-              </button>;
-            })}
+        <div className="wb-composer-tools" ref={toolsRef}>
+          <button className="wb-chip" type="button" aria-label="更多操作" aria-expanded={toolsOpen} aria-haspopup="true" onClick={() => setToolsOpen((open) => !open)}><Plus size={16} /></button>
+          {toolsOpen && <div className="wb-tools-panel" role="group" aria-label="更多操作">
+            <button className="composer-tool-chip" type="button" aria-label="附件" title="上传附件" onClick={() => { setToolsOpen(false); if (!hasFileAccess) { setNotice('当前会话没有上传凭据，请先新建对话。'); return; } fileInputRef.current?.click(); }}><Paperclip size={15} /><span>附件</span>{queuedFileIds.length > 0 && <small>{queuedFileIds.length}</small>}</button>
+            <button ref={filesButtonRef} className="composer-tool-chip" type="button" aria-expanded={filesOpen} aria-label="会话文件" title="选择已有会话文件" onClick={() => { setFilesOpen((open) => !open); setToolsOpen(false); }}><FolderOpen size={15} /><span>会话文件</span>{selectedExisting.length > 0 && <small>{selectedExisting.length}</small>}</button>
+            <div className="wb-menu-sep" />
+            <BrowserRelayControl />
+            <AgentBrowserControl />
+          </div>}
+          <div className="agent-picker" ref={agentPickerRef}>
+            <button className="wb-chip" type="button" aria-haspopup="listbox" aria-expanded={agentMenuOpen} onClick={() => setAgentMenuOpen((open) => !open)} disabled={selectableAgents.length === 0}>
+              <Bot size={15} />
+              <span>{selectedAgent ? selectedAgent.name : '选择可用 Agent'}</span>
+              <ChevronDown size={14} />
+            </button>
+            {agentMenuOpen && <div className="agent-picker-menu" role="listbox" aria-label="选择可用 Agent">
+              <div className="agent-picker-menu-title">选择可用 Agent</div>
+              {selectableAgents.length === 0 && <div className="agent-picker-empty">当前没有可用 Agent</div>}
+              {selectableAgents.map((agent) => {
+                const selected = agent.agentId === selectedAgentId;
+                return <button className={`agent-picker-option ${selected ? 'agent-picker-option-selected' : ''}`} type="button" role="option" aria-selected={selected} key={agent.agentId} onClick={() => selectAgent(agent.agentId)}>
+                  <span className="agent-option-mark"><Bot size={17} /></span>
+                  <span className="agent-option-copy"><strong>{agent.name}</strong><small>{agentStrategyLabel(agent)}</small></span>
+                  {selected && <Check className="agent-option-check" size={18} />}
+                </button>;
+              })}
+            </div>}
+          </div>
+          <span className="wb-composer-hint">Enter 发送</span>
+        </div>
+        <div style={{ position: 'relative' }} ref={settingsRef}>
+          <button className="wb-chip" type="button" aria-label="运行设置" aria-expanded={settingsOpen} aria-haspopup="true" onClick={() => setSettingsOpen((open) => !open)}><SlidersHorizontal size={15} /></button>
+          {settingsOpen && <div className="wb-settings-panel" role="group" aria-label="运行设置">
+            <label className="step-control"><span>最大步数</span><input aria-label="最大步数" type="number" value={maxStep} min={1} max={20} onChange={(event) => setMaxStep(Number(event.target.value))} onBlur={() => setMaxStep((value) => Number.isFinite(value) ? Math.max(1, Math.min(20, value)) : 10)} /></label>
+            <small>步数越高，Agent 可以执行更多轮工具调用。</small>
           </div>}
         </div>
-
-        <label className="step-control"><SlidersHorizontal size={14} /><span>步数</span><input aria-label="最大步数" type="number" value={maxStep} min={1} max={20} onChange={(event) => setMaxStep(Number(event.target.value))} onBlur={() => setMaxStep((value) => Number.isFinite(value) ? Math.max(1, Math.min(20, value)) : 10)} /></label>
-        <span className="composer-spacer" />
-        <button className="command-button" type="submit" disabled={submitting || blockedByUpload || selectableAgents.length === 0} aria-label={submitting ? '正在发送' : '发送消息'}>{submitting ? <LoaderCircle className="spin" size={18} /> : <Send size={18} />}<span>{submitting ? '发送中' : '发送'}</span></button>
+        <button className="wb-send" type="submit" disabled={submitting || blockedByUpload || selectableAgents.length === 0} aria-label={submitting ? '正在发送' : '发送消息'}>{submitting ? <LoaderCircle className="spin" size={17} /> : <ArrowUp size={17} />}</button>
       </div>
     </div>
     {(error || notice) && <p className="composer-hint">{error ? <span className="field-error" role="alert">{error}</span> : notice}</p>}

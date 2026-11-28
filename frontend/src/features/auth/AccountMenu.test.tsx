@@ -54,7 +54,8 @@ describe('AccountMenu', () => {
     await waitFor(() => expect(screen.getByText('Alice')).toBeInTheDocument());
     expect(getAccessToken()).toBe('access-login');
 
-    fireEvent.click(screen.getByRole('button', { name: '登出' }));
+    fireEvent.click(screen.getByRole('button', { name: '账号菜单' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '登出' }));
 
     await waitFor(() => expect(screen.getByRole('tab', { name: '登录' })).toBeInTheDocument());
     expect(screen.queryByText('Alice')).not.toBeInTheDocument();
@@ -77,7 +78,8 @@ describe('AccountMenu', () => {
     fireEvent.click(screen.getByRole('button', { name: '登录' }));
 
     await waitFor(() => expect(screen.getByText('Alice')).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: '登出' }));
+    fireEvent.click(screen.getByRole('button', { name: '账号菜单' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '登出' }));
 
     await waitFor(() => expect(screen.getByRole('tab', { name: '登录' })).toBeInTheDocument());
     expect(getAccessToken()).toBeNull();

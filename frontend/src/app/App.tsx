@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useState, type RefObject } from 'react';
-import { ArrowDown, ImagePlus, Menu, Sparkles, X } from 'lucide-react';
+import { ArrowDown, ImagePlus, Menu, MessageSquare, PanelRight, X } from 'lucide-react';
 import { useRef } from 'react';
 import { useRuntimeConsole } from './useRuntimeConsole';
 import { TaskComposer } from '@/features/agents/TaskComposer';
@@ -26,10 +26,10 @@ export function App() {
   const [suggestedTask, setSuggestedTask] = useState('');
   const [workspaceWidth, setWorkspaceWidth] = useState(() => {
     const stored = typeof window === 'undefined' ? undefined : window.sessionStorage.getItem('runtime-workspace-width');
-    const parsed = stored ? Number(stored) : 390;
-    return Number.isFinite(parsed) ? Math.max(320, Math.min(620, parsed)) : 390;
+    const parsed = stored ? Number(stored) : 480;
+    return Number.isFinite(parsed) ? Math.max(360, Math.min(640, parsed)) : 480;
   });
-  const [workspaceCollapsed, setWorkspaceCollapsed] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [workspaceFocused, setWorkspaceFocused] = useState(false);
   const [showImageWorkbench, setShowImageWorkbench] = useState(false);
   const conversationRef = useRef<HTMLDivElement>(null);
@@ -131,7 +131,7 @@ export function App() {
     const key = `${state.activeSessionId}:${pending.controlId}`;
     if (lastAutoOpenedDesktop.current === key) return;
     lastAutoOpenedDesktop.current = key;
-    setWorkspaceCollapsed(false);
+    setInspectorOpen(true);
     workspace.select({ kind: 'desktop', runId: pending.sourceRunId, controlId: pending.controlId });
   }, [desktopControls, state.activeSessionId, workspace]);
 
@@ -147,14 +147,14 @@ export function App() {
       const key = state.activeSessionId + ":" + runId + ":" + publication.operationId;
       if (lastAutoOpenedCanvas.current === key) break;
       lastAutoOpenedCanvas.current = key;
-      setWorkspaceCollapsed(false);
+      setInspectorOpen(true);
       workspace.select({ kind: 'artifact', runId, artifactId });
       break;
     }
   }, [operationsByRunId, sessionRunIds, state.activeSessionId, state.artifactsById, state.runsById, workspace]);
 
   const selectWorkspaceTarget = (target: RuntimeWorkspaceTarget) => {
-    setWorkspaceCollapsed(false);
+    setInspectorOpen(true);
     workspace.select(target);
   };
 
@@ -195,69 +195,62 @@ export function App() {
     element.scrollTop = anchor.top + (element.scrollHeight - anchor.height);
   }, [state.activeSessionId, state.runIdsBySession]);
 
-  const navigation = (searchInputRef: RefObject<HTMLInputElement | null>) => <SessionSidebar sessions={sessions} activeSessionId={state.activeSessionId} collapsed={collapsed} hasMore={sessionsHasMore} loadingMore={sessionsLoadingMore} searchQuery={sessionSearchQuery} onSearchQueryChange={setSessionSearchQuery} searchInputRef={searchInputRef} onToggle={() => setCollapsed((value) => !value)} onCreate={() => { setMobileNavOpen(false); void createSession(); }} onSelect={(sessionId) => { void selectSession(sessionId); setMobileNavOpen(false); }} onLoadMore={() => { void loadMoreSessions(); }} />;
+  const navigation = (searchInputRef: RefObject<HTMLInputElement | null>, mobile = false) => <SessionSidebar sessions={sessions} activeSessionId={state.activeSessionId} collapsed={mobile ? false : collapsed} mobile={mobile} hasMore={sessionsHasMore} loadingMore={sessionsLoadingMore} searchQuery={sessionSearchQuery} onSearchQueryChange={setSessionSearchQuery} searchInputRef={searchInputRef} footer={<AccountMenu />} onToggle={() => setCollapsed((value) => !value)} onCreate={() => { setMobileNavOpen(false); void createSession(); }} onSelect={(sessionId) => { void selectSession(sessionId); setMobileNavOpen(false); }} onLoadMore={() => { void loadMoreSessions(); }} />;
 
-  return <div className="chat-workspace">
+  return <div className="wb-app">
     <GenUiActionBridge busy={submitting || state.streamState === 'STREAMING'} sendMessage={(message) => { void submit(message, 20); }} />
-    <div className="chat-layout">
-      {navigation(desktopSearchRef)}
-      <div className="chat-content-shell">
-        <header className="chat-topbar">
-          <button className="mobile-nav-button" aria-label="打开会话导航" onClick={(event) => { mobileNavReturnFocusRef.current = event.currentTarget; setCollapsed(false); setMobileNavOpen(true); }}><Menu size={19} /></button>
-          <div className="topbar-title"><span>{activeSessionTitle}</span><small>AI 生成内容仅供参考，请结合运行记录核验</small></div>
-          <div className="topbar-actions">
-            <button
-              className={`topbar-tool-button ${showImageWorkbench ? 'topbar-tool-button-active' : ''}`}
-              type="button"
-              aria-pressed={showImageWorkbench}
-              aria-label={showImageWorkbench ? '返回对话工作台' : '打开图片生成工作台'}
-              title={showImageWorkbench ? '返回对话工作台' : '打开图片生成工作台'}
-              onClick={() => setShowImageWorkbench((current) => !current)}
-            ><ImagePlus size={16} />图片生成</button>
-            <AccountMenu />
-            <span className="credit-pill"><Sparkles size={15} /> 运行工作台</span>
+    {navigation(desktopSearchRef)}
+    <div className="wb-main">
+      <header className="wb-topbar">
+        <button className="wb-icon-button wb-mobile-nav" aria-label="打开会话导航" onClick={(event) => { mobileNavReturnFocusRef.current = event.currentTarget; setCollapsed(false); setMobileNavOpen(true); }}><Menu size={18} /></button>
+        <div className="wb-title"><h1>{activeSessionTitle}</h1></div>
+        <div className="wb-top-actions">
+          <div className="wb-segmented" role="group" aria-label="工作台模式">
+            <button type="button" className={`wb-segment ${showImageWorkbench ? '' : 'wb-segment-active'}`} aria-pressed={!showImageWorkbench} onClick={() => setShowImageWorkbench(false)}><MessageSquare size={14} /><span>对话</span></button>
+            <button type="button" className={`wb-segment ${showImageWorkbench ? 'wb-segment-active' : ''}`} aria-pressed={showImageWorkbench} aria-label={showImageWorkbench ? '图片生成工作台' : '打开图片生成工作台'} onClick={() => setShowImageWorkbench(true)}><ImagePlus size={14} /><span>图片生成</span></button>
           </div>
-        </header>
-        <main className="chat-main">
-          {showImageWorkbench ? <ImageGenerationWorkbench sessionId={state.activeSessionId} /> : <div className={`runtime-content-grid ${workspaceFocused ? 'runtime-content-focused' : ''}`}>
-            <div className="runtime-conversation-pane">
-              <div className="conversation-scroll" ref={conversationRef} onScroll={onScroll}>
-                <ConversationStream state={state} operationsByRunId={operationsByRunId} desktopControls={desktopControls} onCompleteDesktopControl={completeDesktopControl} workspaceTarget={workspace.target} onWorkspaceSelect={selectWorkspaceTarget} onSuggestionSelect={setSuggestedTask} hasEarlierRuns={runsHasMore} loadingEarlierRuns={runsLoadingEarlier} onLoadEarlier={loadEarlier} />
-              </div>
-              {hasUnreadOutput && <button className="return-latest-button" type="button" onClick={returnToLatest}><ArrowDown size={15} /> 返回最新输出</button>}
-              <TaskComposer agents={state.agents} selectedAgentId={selectedAgentId} sessionId={state.activeSessionId} onSelect={setSelectedAgentId} onCreateSession={createSession} submitting={submitting} onSubmit={submit} suggestedTask={suggestedTask} onSuggestedTaskUsed={() => setSuggestedTask('')} />
-            </div>
-            <RuntimeWorkspace
-              view={workspace.view}
-              target={workspace.target}
-              following={workspace.following}
-              hasNewActivity={workspace.hasNewActivity}
-              sessionRunIds={sessionRunIds}
-              operationsByRunId={operationsByRunId}
-              genUiCanvasesByRunId={genUiCanvasesByRunId}
-              artifactsById={state.artifactsById}
-              desktopControls={desktopControls}
-              onCompleteDesktopControl={completeDesktopControl}
-              width={workspaceWidth}
-              collapsed={workspaceCollapsed}
-              focused={workspaceFocused}
-              mobileOpen={workspace.mobileOpen}
-              onMobileOpenChange={workspace.setMobileOpen}
-              onMobileCloseAutoFocus={workspace.restoreMobileTriggerFocus}
-              onSelect={selectWorkspaceTarget}
-              onViewChange={workspace.selectView}
-              onResumeFollowing={workspace.resumeFollowing}
-              onWidthChange={changeWorkspaceWidth}
-              onCollapsedChange={setWorkspaceCollapsed}
-              onFocusedChange={setWorkspaceFocused}
-            />
-          </div>}
-        </main>
-      </div>
+          {!showImageWorkbench && <button type="button" className="wb-icon-button" aria-label={inspectorOpen ? '关闭检查器' : '打开检查器'} title={inspectorOpen ? '关闭检查器' : '打开检查器'} aria-pressed={inspectorOpen} onClick={() => setInspectorOpen((value) => !value)}><PanelRight size={17} /></button>}
+        </div>
+      </header>
+      <main className="wb-stage">
+        {showImageWorkbench ? <ImageGenerationWorkbench sessionId={state.activeSessionId} onCreateSession={() => { void createSession(); }} /> : <div className="wb-chat">
+          <div className="conversation-scroll" ref={conversationRef} onScroll={onScroll}>
+            <ConversationStream state={state} operationsByRunId={operationsByRunId} desktopControls={desktopControls} onCompleteDesktopControl={completeDesktopControl} workspaceTarget={workspace.target} onWorkspaceSelect={selectWorkspaceTarget} onSuggestionSelect={setSuggestedTask} hasEarlierRuns={runsHasMore} loadingEarlierRuns={runsLoadingEarlier} onLoadEarlier={loadEarlier} />
+          </div>
+          {hasUnreadOutput && <button className="return-latest-button" type="button" onClick={returnToLatest}><ArrowDown size={15} /> 返回最新输出</button>}
+          <TaskComposer agents={state.agents} selectedAgentId={selectedAgentId} sessionId={state.activeSessionId} onSelect={setSelectedAgentId} onCreateSession={createSession} submitting={submitting} onSubmit={submit} suggestedTask={suggestedTask} onSuggestedTaskUsed={() => setSuggestedTask('')} />
+        </div>}
+        {inspectorOpen && !showImageWorkbench && <div className={`wb-inspector ${workspaceFocused ? 'wb-inspector-expanded' : ''}`} role="complementary" aria-label="检查器" style={{ width: workspaceFocused ? '100%' : workspaceWidth }}>
+          <RuntimeWorkspace
+            view={workspace.view}
+            target={workspace.target}
+            following={workspace.following}
+            hasNewActivity={workspace.hasNewActivity}
+            sessionRunIds={sessionRunIds}
+            operationsByRunId={operationsByRunId}
+            genUiCanvasesByRunId={genUiCanvasesByRunId}
+            artifactsById={state.artifactsById}
+            desktopControls={desktopControls}
+            onCompleteDesktopControl={completeDesktopControl}
+            width={workspaceWidth}
+            collapsed={false}
+            focused={workspaceFocused}
+            mobileOpen={workspace.mobileOpen}
+            onMobileOpenChange={workspace.setMobileOpen}
+            onMobileCloseAutoFocus={workspace.restoreMobileTriggerFocus}
+            onSelect={selectWorkspaceTarget}
+            onViewChange={workspace.selectView}
+            onResumeFollowing={workspace.resumeFollowing}
+            onWidthChange={changeWorkspaceWidth}
+            onCollapsedChange={() => setInspectorOpen(false)}
+            onFocusedChange={setWorkspaceFocused}
+          />
+        </div>}
+      </main>
     </div>
     {mobileNavOpen && <><button type="button" className="mobile-session-backdrop" aria-label="点击遮罩关闭会话导航" onClick={() => setMobileNavOpen(false)} /><div className="mobile-session-layer" role="dialog" aria-modal="true" aria-label="会话导航">
       <button className="sheet-dismiss" aria-label="关闭会话导航" onClick={() => setMobileNavOpen(false)}><X size={18} /></button>
-      {navigation(mobileSearchRef)}
+      {navigation(mobileSearchRef, true)}
     </div></>}
   </div>;
 }
