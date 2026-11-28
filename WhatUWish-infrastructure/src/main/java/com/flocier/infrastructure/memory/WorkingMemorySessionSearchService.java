@@ -4,10 +4,8 @@ import com.flocier.domain.agent.runtime.memory.SessionSearchRequest;
 import com.flocier.domain.agent.runtime.memory.SessionSearchService;
 import com.flocier.domain.agent.runtime.memory.WorkingMemorySearchMessage;
 import com.flocier.domain.agent.runtime.memory.WorkingMemoryTurn;
-import com.flocier.domain.ledger.adapter.repository.ISessionLedgerRepository;
-import com.flocier.domain.ledger.model.entity.SessionLedgerEntity;
 import com.flocier.infrastructure.dao.IWorkingMemoryMessageDao;
-import com.flocier.types.auth.OwnershipPolicy;
+import com.flocier.types.auth.UserRole;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -32,7 +30,6 @@ public class WorkingMemorySessionSearchService implements SessionSearchService {
     private static final int MAX_WINDOW = 20;
     private static final int MAX_CONTENT = 4000;
     private final IWorkingMemoryMessageDao messages;
-    private final ISessionLedgerRepository sessionLedgerRepository;
 
     /** 按参数组合选择发现、锚点滚动、会话阅读或近期浏览，并统一校验角色及数量边界。 */
     @Override
@@ -70,18 +67,21 @@ public class WorkingMemorySessionSearchService implements SessionSearchService {
         if (oneSession && sessionId == null) return error("session_id is required for scope=session");
         if (oneSession && !registered(request, sessionId)) return error("session_id " + sessionId + " not found");
         List<String> tokens = List.of(query.split("\\s+"));
-        // 跨会话发现先多取候选，再按用户归属过滤，避免他人会话挤占当前用户的结果窗口。
-        int scanLimit = oneSession ? Math.min(100, limit * 4)
-                : Math.min(200, Math.max(100, limit * 10));
+        String userId = userId(request);
+        boolean includeLegacy = includeLegacy(request);
+        // 已按用户过滤时无需为他人会话预留余量；无身份的内部链路仍按全库召回。
+        int scanLimit = userId == null
+                ? Math.min(200, Math.max(100, limit * 10))
+                : Math.min(100, Math.max(limit * 4, limit));
         List<WorkingMemorySearchMessage> found;
         String backend = "fulltext";
         try {
-            found = messages.searchFullText(sessionId, query, roles, scanLimit);
+            found = messages.searchFullText(sessionId, query, roles, scanLimit, userId, includeLegacy);
         } catch (Exception fullTextError) {
             log.warn("working-memory FULLTEXT unavailable, falling back to scan: {}", fullTextError.toString());
             backend = "scan";
             try {
-                found = messages.scanHistory(sessionId, query, roles, scanLimit);
+                found = messages.scanHistory(sessionId, query, roles, scanLimit, userId, includeLegacy);
             } catch (Exception scanError) {
                 return error("failed to search message history: " + messageOf(scanError));
             }
@@ -89,8 +89,7 @@ public class WorkingMemorySessionSearchService implements SessionSearchService {
         // 压缩后的重投影可能保留相同来源键；选最早的原消息作为稳定锚点。
         Map<String, WorkingMemorySearchMessage> uniqueOrigins = new LinkedHashMap<>();
         for (WorkingMemorySearchMessage hit : safe(found)) {
-            if (hit == null || !canAccess(request, hit.getSessionId())
-                    || !matches(hit.getContent(), tokens) || summary(hit.getContent())) continue;
+            if (hit == null || !matches(hit.getContent(), tokens) || summary(hit.getContent())) continue;
             if (!oneSession && currentSession != null && currentSession.equals(hit.getSessionId())
                     && !Integer.valueOf(WorkingMemoryTurn.INVALID).equals(hit.getTurnStatus())) continue;
             String origin = StringUtils.hasText(hit.getOriginMessageKey()) ? hit.getOriginMessageKey() : hit.stableKey();
@@ -115,7 +114,7 @@ public class WorkingMemorySessionSearchService implements SessionSearchService {
             item.put("snippet", snippet(hit.getContent(), tokens));
             item.put("matched_terms", tokens);
             if (hit.getSearchScore() != null) item.put("search_score", hit.getSearchScore());
-            metadata(item, hit.getSessionId());
+            metadata(item, hit.getSessionId(), userId, includeLegacy);
             results.add(item);
         }
         Map<String, Object> out = success("discover");
@@ -131,13 +130,17 @@ public class WorkingMemorySessionSearchService implements SessionSearchService {
     private Map<String, Object> scroll(SessionSearchRequest request, String sessionId, long anchorId, int window,
                                        List<String> roles) {
         if (!registered(request, sessionId)) return error("session_id " + sessionId + " not found");
+        String userId = userId(request);
+        boolean includeLegacy = includeLegacy(request);
         try {
-            WorkingMemorySearchMessage anchor = messages.selectScrollAnchor(sessionId, anchorId);
+            WorkingMemorySearchMessage anchor = messages.selectScrollAnchor(sessionId, anchorId, userId, includeLegacy);
             if (anchor == null) return error("around_message_id " + anchorId + " not found in session_id " + sessionId);
             if (!roles.contains(anchor.getRole()) || summary(anchor.getContent()))
                 return error("around_message_id " + anchorId + " is hidden by role_filter");
-            List<WorkingMemorySearchMessage> before = visible(messages.selectScrollBefore(sessionId, anchorId, roles, window), roles);
-            List<WorkingMemorySearchMessage> after = visible(messages.selectScrollAfter(sessionId, anchorId, roles, window), roles);
+            List<WorkingMemorySearchMessage> before = visible(
+                    messages.selectScrollBefore(sessionId, anchorId, roles, window, userId, includeLegacy), roles);
+            List<WorkingMemorySearchMessage> after = visible(
+                    messages.selectScrollAfter(sessionId, anchorId, roles, window, userId, includeLegacy), roles);
             before.sort(historyOrder());
             List<WorkingMemorySearchMessage> selected = new ArrayList<>(before);
             selected.add(anchor);
@@ -150,7 +153,7 @@ public class WorkingMemorySessionSearchService implements SessionSearchService {
             out.put("messages", shape(selected, anchorId));
             out.put("messages_before", before.size());
             out.put("messages_after", after.size());
-            metadata(out, sessionId);
+            metadata(out, sessionId, userId, includeLegacy);
             return out;
         } catch (Exception e) {
             return error("failed to load messages: " + messageOf(e));
@@ -160,8 +163,11 @@ public class WorkingMemorySessionSearchService implements SessionSearchService {
     /** 小会话完整阅读；超过 30 条时只返回前 20 条和后 10 条，提示模型用锚点补读中段。 */
     private Map<String, Object> read(SessionSearchRequest request, String sessionId, List<String> roles) {
         if (!registered(request, sessionId)) return error("session_id " + sessionId + " not found");
+        String userId = userId(request);
+        boolean includeLegacy = includeLegacy(request);
         try {
-            List<WorkingMemorySearchMessage> history = visible(messages.selectHistoryBySession(sessionId), roles);
+            List<WorkingMemorySearchMessage> history = visible(
+                    messages.selectHistoryBySession(sessionId, userId, includeLegacy), roles);
             int size = history.size();
             boolean truncated = size > 30;
             List<WorkingMemorySearchMessage> selected = new ArrayList<>();
@@ -178,7 +184,7 @@ public class WorkingMemorySessionSearchService implements SessionSearchService {
             out.put("truncated", truncated);
             out.put("messages", shape(selected, null));
             if (truncated) out.put("message", "Showing first 20 and last 10 messages; use around_message_id to read the middle.");
-            metadata(out, sessionId);
+            metadata(out, sessionId, userId, includeLegacy);
             return out;
         } catch (Exception e) {
             return error("failed to load session: " + messageOf(e));
@@ -189,11 +195,12 @@ public class WorkingMemorySessionSearchService implements SessionSearchService {
     private Map<String, Object> browse(SessionSearchRequest request, String currentSession, int limit) {
         try {
             List<Map<String, Object>> results = new ArrayList<>();
-            // 多取候选再按归属过滤，避免他人会话占满页面后当前用户看不到自己的近期会话。
-            int candidateLimit = Math.max(limit + 1, 100);
-            for (Map<String, Object> row : messages.selectRecentSessions(candidateLimit)) {
+            // 归属过滤已在 SQL 内完成，多取 1 条只用于判断是否还有下一页。
+            int candidateLimit = limit + 1;
+            for (Map<String, Object> row : messages.selectRecentSessions(candidateLimit,
+                    userId(request), includeLegacy(request))) {
                 String sessionId = String.valueOf(row.get("sessionId"));
-                if (sessionId.equals(currentSession) || !canAccess(request, sessionId)) continue;
+                if (sessionId.equals(currentSession)) continue;
                 Map<String, Object> item = new LinkedHashMap<>();
                 item.put("session_id", sessionId);
                 item.put("title", row.get("title"));
@@ -216,30 +223,23 @@ public class WorkingMemorySessionSearchService implements SessionSearchService {
 
     /** 显式访问要求会话属于当前用户且已登记，并确有未删除的主工作记忆消息。 */
     private boolean registered(SessionSearchRequest request, String sessionId) {
-        return sessionId != null && canAccess(request, sessionId)
-                && messages.selectSessionSummary(sessionId) != null;
+        return sessionId != null && messages.selectSessionSummary(sessionId,
+                userId(request), includeLegacy(request)) != null;
     }
 
-    /**
-     * 会话归属与其余边界共用统一策略：本人可读，空归属历史仅 ADMIN，他人一律不可见。
-     * 未携带 userId 的是服务端内部/升级前链路，沿用不区分用户的旧行为。
-     */
-    private boolean canAccess(SessionSearchRequest request, String sessionId) {
-        if (request == null || sessionId == null) {
-            return false;
-        }
-        if (!StringUtils.hasText(request.getUserId())) {
-            return true;
-        }
-        String ownerUserId = sessionLedgerRepository.findBySessionId(sessionId)
-                .map(SessionLedgerEntity::getUserId)
-                .orElse(null);
-        return OwnershipPolicy.canAccess(request.getUserId(), request.getRole(), ownerUserId);
+    /** 未携带 userId 的是服务端内部/升级前链路，沿用不区分用户的旧行为。 */
+    private static String userId(SessionSearchRequest request) {
+        return request == null ? null : trim(request.getUserId());
     }
 
-    private void metadata(Map<String, Object> target, String sessionId) {
+    /** 空归属历史数据只对 ADMIN 放开；其余角色只匹配本人会话。 */
+    private static boolean includeLegacy(SessionSearchRequest request) {
+        return request != null && request.getRole() == UserRole.ADMIN;
+    }
+
+    private void metadata(Map<String, Object> target, String sessionId, String userId, boolean includeLegacy) {
         try {
-            Map<String, Object> row = messages.selectSessionSummary(sessionId);
+            Map<String, Object> row = messages.selectSessionSummary(sessionId, userId, includeLegacy);
             if (row == null) return;
             target.put("title", row.get("title"));
             target.put("started_at", row.get("startedAt"));

@@ -59,12 +59,20 @@
         m.id, m.session_id, m.turn_id, m.request_id, m.origin_message_key,
         t.turn_seq, m.seq_no, m.role, m.content, m.message_kind, t.status AS turn_status
     </sql>
+    <!-- 归属过滤与检索查询合并执行：userId 为空表示内部/升级前链路，不按用户过滤。 -->
+    <sql id="ownerFilter">
+        <if test="userId != null">
+            AND (s.user_id = #{userId}
+            <if test="includeLegacy">OR s.user_id IS NULL OR s.user_id = ''</if>)
+        </if>
+    </sql>
     <sql id="searchBase">
         FROM ai_agent_working_memory_message m
         INNER JOIN ai_agent_working_memory_turn t ON t.id = m.turn_id AND t.deleted = 0
         INNER JOIN session_ledger s ON s.session_id = m.session_id
         WHERE m.memory_scope = 'main' AND m.deleted = 0
           <if test="sessionId != null">AND m.session_id = #{sessionId}</if>
+        <include refid="ownerFilter"/>
     </sql>
     <sql id="searchRoles">
         AND m.role IN
@@ -158,6 +166,7 @@
         WHERE EXISTS (SELECT 1 FROM ai_agent_working_memory_message wm
                       INNER JOIN ai_agent_working_memory_turn wt ON wt.id = wm.turn_id AND wt.deleted = 0
                       WHERE wm.session_id = s.session_id AND wm.memory_scope = 'main' AND wm.deleted = 0)
+        <include refid="ownerFilter"/>
         ORDER BY COALESCE(s.last_active_at, s.create_time) DESC, s.id DESC
         LIMIT #{limit}
     </select>
@@ -167,6 +176,7 @@
                s.last_active_at AS lastActiveAt
         FROM session_ledger s
         WHERE s.session_id = #{sessionId}
+        <include refid="ownerFilter"/>
           AND EXISTS (SELECT 1 FROM ai_agent_working_memory_message wm
                       INNER JOIN ai_agent_working_memory_turn wt ON wt.id = wm.turn_id AND wt.deleted = 0
                       WHERE wm.session_id = s.session_id AND wm.memory_scope = 'main' AND wm.deleted = 0)

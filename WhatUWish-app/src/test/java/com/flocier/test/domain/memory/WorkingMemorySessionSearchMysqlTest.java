@@ -38,6 +38,8 @@ public class WorkingMemorySessionSearchMysqlTest {
         String suffix = UUID.randomUUID().toString();
         String session = "wm-search-" + suffix;
         String unregistered = "wm-search-unregistered-" + suffix;
+        String legacy = "wm-search-legacy-" + suffix;
+        String legacyToken = "legacy" + suffix.replace("-", "");
         JdbcTemplate jdbc = new JdbcTemplate(workingMemoryDataSource);
         try {
             jdbc.update("INSERT INTO session_ledger (session_id, title, latest_query_text, user_id) VALUES (?, ?, ?, ?)",
@@ -50,6 +52,10 @@ public class WorkingMemorySessionSearchMysqlTest {
                     List.of(message(LlmMessageRole.USER, "[WM_COMPACTION_SUMMARY] prior facts")));
             repository.persistTurn(unregistered, "unregistered-" + suffix, suffix,
                     List.of(message(LlmMessageRole.USER, "Orchid private fixture")));
+            jdbc.update("INSERT INTO session_ledger (session_id, title, latest_query_text, user_id) VALUES (?, ?, ?, NULL)",
+                    legacy, "历史记忆查询", "Orchid legacy");
+            repository.persistTurn(legacy, "legacy-" + suffix, suffix,
+                    List.of(message(LlmMessageRole.USER, "Orchid legacy fact " + legacyToken)));
 
         String index = jdbc.queryForObject("""
                 EXPLAIN SELECT id FROM ai_agent_working_memory_message
@@ -80,7 +86,7 @@ public class WorkingMemorySessionSearchMysqlTest {
         Map<String, Object> toolRead = searchService.search(SessionSearchRequest.builder()
                 .sessionId(session).roleFilter("user,assistant,tool").build());
         Assert.assertEquals(3, toolRead.get("message_count"));
-        Assert.assertEquals(2, messageDao.selectScrollAnchor(session, anchor).getTurnStatus().intValue());
+        Assert.assertEquals(2, messageDao.selectScrollAnchor(session, anchor, null, false).getTurnStatus().intValue());
         Map<String, Object> crossSession = searchService.search(SessionSearchRequest.builder()
                 .query("Orchid").currentSessionId("other-session").build());
         Assert.assertTrue(((List<Map<String, Object>>) crossSession.get("results")).stream()
@@ -89,7 +95,7 @@ public class WorkingMemorySessionSearchMysqlTest {
                 .anyMatch(hit -> unregistered.equals(hit.get("session_id"))));
         Assert.assertEquals(1, ((List<?>) searchService.search(SessionSearchRequest.builder()
                 .sessionId(session).query("部署").build()).get("results")).size());
-        Assert.assertEquals(1, messageDao.scanHistory(session, "翡", List.of("ASSISTANT"), 5).size());
+        Assert.assertEquals(1, messageDao.scanHistory(session, "翡", List.of("ASSISTANT"), 5, null, false).size());
         Assert.assertEquals(1, ((List<?>) searchService.search(SessionSearchRequest.builder()
                 .sessionId(session).query("diagnostic").roleFilter("tool").build()).get("results")).size());
         Assert.assertEquals(0, ((List<?>) searchService.search(SessionSearchRequest.builder()
@@ -109,17 +115,49 @@ public class WorkingMemorySessionSearchMysqlTest {
                 .sessionId(session).userId("wm-search-owner").role(UserRole.USER).build()).get("success"));
         Assert.assertEquals(false, searchService.search(SessionSearchRequest.builder()
                 .sessionId(session).userId("wm-search-other").role(UserRole.USER).build()).get("success"));
+
+        // 发现与浏览的归属过滤在 SQL 内完成：他人不可见，管理员额外可见空归属历史。
+        List<Map<String, Object>> ownerDiscovery = resultRows(searchService.search(SessionSearchRequest.builder()
+                .query("Orchid").userId("wm-search-owner").role(UserRole.USER).build()));
+        Assert.assertTrue(ownerDiscovery.stream().anyMatch(hit -> session.equals(hit.get("session_id"))));
+        Assert.assertFalse(ownerDiscovery.stream().anyMatch(hit -> legacy.equals(hit.get("session_id"))));
+        Assert.assertEquals(0, resultRows(searchService.search(SessionSearchRequest.builder()
+                .query("Orchid").userId("wm-search-other").role(UserRole.USER).build())).size());
+
+        List<Map<String, Object>> ownerBrowse = resultRows(searchService.search(SessionSearchRequest.builder()
+                .userId("wm-search-owner").role(UserRole.USER).build()));
+        Assert.assertTrue(ownerBrowse.stream().anyMatch(row -> session.equals(row.get("session_id"))));
+        Assert.assertFalse(ownerBrowse.stream().anyMatch(row -> legacy.equals(row.get("session_id"))));
+        Assert.assertEquals(0, resultRows(searchService.search(SessionSearchRequest.builder()
+                .userId("wm-search-other").role(UserRole.USER).build())).size());
+
+        List<Map<String, Object>> adminDiscovery = resultRows(searchService.search(SessionSearchRequest.builder()
+                .query(legacyToken).userId("wm-search-admin").role(UserRole.ADMIN).build()));
+        Assert.assertTrue(adminDiscovery.stream().anyMatch(hit -> legacy.equals(hit.get("session_id"))));
+        Assert.assertFalse(adminDiscovery.stream().anyMatch(hit -> session.equals(hit.get("session_id"))));
+        List<Map<String, Object>> adminBrowse = resultRows(searchService.search(SessionSearchRequest.builder()
+                .userId("wm-search-admin").role(UserRole.ADMIN).build()));
+        Assert.assertTrue(adminBrowse.stream().anyMatch(row -> legacy.equals(row.get("session_id"))));
+        Assert.assertFalse(adminBrowse.stream().anyMatch(row -> session.equals(row.get("session_id"))));
         } finally {
             jdbc.update("DELETE FROM ai_agent_working_memory_message WHERE session_id = ?", unregistered);
             jdbc.update("DELETE FROM ai_agent_working_memory_turn WHERE session_id = ?", unregistered);
+            jdbc.update("DELETE FROM ai_agent_working_memory_message WHERE session_id = ?", legacy);
+            jdbc.update("DELETE FROM ai_agent_working_memory_turn WHERE session_id = ?", legacy);
             jdbc.update("DELETE FROM ai_agent_working_memory_compaction WHERE session_id = ?", session);
             jdbc.update("DELETE FROM ai_agent_working_memory_message WHERE session_id = ?", session);
             jdbc.update("DELETE FROM ai_agent_working_memory_turn WHERE session_id = ?", session);
             jdbc.update("DELETE FROM session_ledger WHERE session_id = ?", session);
+            jdbc.update("DELETE FROM session_ledger WHERE session_id = ?", legacy);
         }
     }
 
     private static LlmMessage message(LlmMessageRole role, String content) {
         return LlmMessage.builder().role(role).content(content).build();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> resultRows(Map<String, Object> payload) {
+        return (List<Map<String, Object>>) payload.get("results");
     }
 }
