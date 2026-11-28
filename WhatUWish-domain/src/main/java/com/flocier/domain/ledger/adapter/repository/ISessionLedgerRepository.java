@@ -35,4 +35,10 @@ public interface ISessionLedgerRepository {
      * 查询最近活跃的 session 列表。
      */
     List<SessionLedgerEntity> findRecentActiveSessions(Integer limit);
+
+    /** 查询指定用户最近活跃的 session 列表；不包含归属为空的历史数据。 */
+    List<SessionLedgerEntity> findRecentActiveSessionsByUser(String userId, Integer limit);
+
+    /** 查询归属为空的历史 session；仅管理员可见。 */
+    List<SessionLedgerEntity> findLegacySessions(Integer limit);
 }

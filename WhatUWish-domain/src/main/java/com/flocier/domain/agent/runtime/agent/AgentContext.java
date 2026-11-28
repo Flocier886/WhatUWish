@@ -31,6 +31,8 @@ public class AgentContext {
     public static final String CURRENT_LLM_INVOCATION_ID_ATTRIBUTE = "currentLlmInvocationId";
 
     private String requestId;
+    /** 发起本次运行的认证用户；由服务端写入，不接受客户端指定。 */
+    private String userId;
     private String sessionId;
     private String traceId;
     private String query;

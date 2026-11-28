@@ -23,7 +23,6 @@ import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -41,7 +40,6 @@ import java.util.UUID;
 /** RuntimeEvent v1 的独立 SSE 入口；旧 auto_agent 接口保持原语义。 */
 @RestController
 @RequestMapping("/api/v1/runtime-events")
-@CrossOrigin(origins = "*", allowedHeaders = "*", exposedHeaders = {"X-Run-Id", "X-Request-Id"}, methods = {RequestMethod.GET, RequestMethod.POST, RequestMethod.OPTIONS})
 public class RuntimeEventController {
     @Resource private RuntimeAgentCatalog runtimeAgentCatalog;
     @Resource private RuntimeAgentExecutionService runtimeAgentExecutionService;
@@ -66,10 +64,7 @@ public class RuntimeEventController {
                 .build();
     }
 
-    /**
-     * 本地单用户历史入口。当前没有登录上下文，但查询仍只按精确 sessionId 读取，
-     * 后续接入身份后应在 RuntimeHistoryQueryService 的统一边界补充归属校验。
-     */
+    /** 历史入口；归属过滤与跨用户拒绝统一收口在 RuntimeHistoryQueryService。 */
     @GetMapping("sessions")
     public Response<List<RuntimeSessionSummaryDTO>> listSessions(
             @RequestParam(name = "limit", required = false) Integer limit) {
@@ -121,6 +116,7 @@ public class RuntimeEventController {
         RuntimeEventSseEmitterSubscription.open(emitter, runtimeEventSessionRegistry, scope);
         AgentExecuteCommand command = AgentExecuteCommand.builder()
                 .aiAgentId(request.getAiAgentId()).message(request.getMessage()).sessionId(request.getSessionId())
+                .userId(com.flocier.types.auth.UserRequestContext.requireUserId())
                 .maxStep(request.getMaxStep()).requestId(requestId).runId(runId).build();
         command.setSelectedFiles(selectedFiles);
         runtimeAgentExecutionService.dispatch(command);
@@ -164,6 +160,7 @@ public class RuntimeEventController {
             desktopControlApplicationService.claimResume(sessionId, record.getResumeRequestId());
             runtimeAgentExecutionService.dispatchResume(AgentExecuteCommand.builder()
                     .aiAgentId(record.getAgentId()).sessionId(sessionId).message("")
+                    .userId(com.flocier.types.auth.UserRequestContext.requireUserId())
                     .maxStep(record.getMaxStep()).requestId(record.getResumeRequestId())
                     .runId(record.getResumeRunId()).resumeControlId(record.getControlId()).build());
         } catch (RuntimeException failure) {

@@ -7,6 +7,10 @@ import com.flocier.infrastructure.artifact.adapter.LocalArtifactContentStoreBack
 import com.flocier.infrastructure.artifact.service.RoutingArtifactContentStore;
 import com.flocier.infrastructure.artifact.service.RoutingArtifactContentWriter;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryConversationFileRepository;
+import com.flocier.types.auth.AuthenticatedUser;
+import com.flocier.types.auth.UserRequestContext;
+import com.flocier.types.auth.UserRole;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -34,6 +38,7 @@ public class ConversationFileServiceTest {
 
     @Before
     public void setUp() {
+        UserRequestContext.bind(new AuthenticatedUser("user-file-test", "auth-session", UserRole.USER));
         repository = new InMemoryConversationFileRepository();
         sessions = new ConversationFileSessionService(repository, 30);
         LocalArtifactContentStoreBackend backend = new LocalArtifactContentStoreBackend(temporary.getRoot().toString());
@@ -41,6 +46,11 @@ public class ConversationFileServiceTest {
         files = new ConversationFileService(sessions, repository, writer, writer,
                 new RoutingArtifactContentStore(java.util.List.of(backend)),
                 "local_artifact_storage", "", 1024, 3, 2);
+    }
+
+    @After
+    public void cleanup() {
+        UserRequestContext.clear();
     }
 
     @Test

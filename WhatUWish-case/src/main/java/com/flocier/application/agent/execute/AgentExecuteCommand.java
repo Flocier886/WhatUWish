@@ -15,6 +15,8 @@ public class AgentExecuteCommand {
     private String aiAgentId;
     private String message;
     private String sessionId;
+    /** 由服务端认证边界写入；客户端 DTO 不暴露该字段。 */
+    private String userId;
     private Integer maxStep;
     /** 新 Runtime Event v1 入口预先分配的稳定关联标识；旧入口可为空。 */
     private String requestId;

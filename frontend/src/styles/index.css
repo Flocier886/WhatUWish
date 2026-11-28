@@ -108,6 +108,46 @@ body {
   gap: 8px;
 }
 
+.account-menu {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 4px 4px 10px;
+  border: 1px solid rgba(63,109,246,.16);
+  border-radius: 999px;
+  background: rgba(255,255,255,.82);
+}
+
+.account-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 680;
+}
+
+.account-logout {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 999px;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.account-logout:hover {
+  color: var(--brand-blue);
+  background: rgba(63,109,246,.08);
+}
+
 .topbar-tool-button {
   display: inline-flex;
   align-items: center;
@@ -1900,3 +1940,23 @@ body,
 .desktop-control-card-actions button { min-height: 34px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border: 1px solid #b8cdcc; border-radius: 6px; color: #345c60; background: #fff; font-size: 12px; }
 .desktop-control-card-actions button:last-child { border-color: #295d64; color: #fff; background: #295d64; }
 .desktop-control-card-actions button:disabled { opacity: .55; cursor: default; }
+
+/* 账号入口：与工作台一致的中性色与紧凑密度。 */
+.auth-screen { min-height: 100vh; display: grid; place-items: center; padding: 32px 18px; background: linear-gradient(180deg, #fbfbfc 0%, #f4f5f7 100%); }
+.auth-card { width: min(100%, 380px); padding: 26px 26px 22px; border: 1px solid #e3e3e7; border-radius: 12px; background: #fff; box-shadow: 0 18px 46px rgba(20,20,24,.08); }
+.auth-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
+.auth-brand strong, .auth-brand small { display: block; }
+.auth-brand strong { font-size: 15px; font-weight: 720; color: #1e1e23; }
+.auth-brand small { margin-top: 2px; color: #8a8a92; font-size: 10px; }
+.auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px; margin-bottom: 18px; border-radius: 8px; background: #f2f2f4; }
+.auth-tab { min-height: 34px; border: 0; border-radius: 6px; color: #6e6e76; background: transparent; font-size: 12px; font-weight: 650; }
+.auth-tab-active { color: #1f1f24; background: #fff; box-shadow: 0 1px 3px rgba(20,20,24,.10); }
+.auth-form { display: grid; gap: 13px; }
+.auth-field { display: grid; gap: 6px; color: #5d5d65; font-size: 11px; font-weight: 620; }
+.auth-field input { min-height: 38px; padding: 0 11px; border: 1px solid #dedee3; border-radius: 7px; color: #23232a; background: #fff; font-size: 13px; font-weight: 450; }
+.auth-field input::placeholder { color: #a3a3aa; }
+.auth-error { padding: 8px 10px; border-radius: 6px; color: #b23a35; background: #fff2f1; font-size: 11px; line-height: 1.55; }
+.auth-submit { min-height: 40px; margin-top: 3px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 0; border-radius: 7px; color: #fff; background: #202025; font-size: 13px; font-weight: 680; }
+.auth-submit:hover { background: #000; }
+.auth-hint { margin-top: 15px; color: #9a9aa1; font-size: 10px; line-height: 1.6; }
+.auth-loading { display: inline-flex; align-items: center; gap: 8px; color: #6f6f77; font-size: 12px; }

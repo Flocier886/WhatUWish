@@ -146,8 +146,12 @@ public class SessionWorkingMemoryMysqlTest {
         @Bean SqlSessionFactory workingMemorySqlSessionFactory(DataSource workingMemoryDataSource) throws Exception {
             SqlSessionFactoryBean bean = new SqlSessionFactoryBean();
             bean.setDataSource(workingMemoryDataSource);
-            bean.setMapperLocations(new PathMatchingResourcePatternResolver()
-                    .getResources("classpath:mybatis/mapper/working_memory_*_mapper.xml"));
+            PathMatchingResourcePatternResolver resolver = new PathMatchingResourcePatternResolver();
+            java.util.List<org.springframework.core.io.Resource> locations = new java.util.ArrayList<>();
+            locations.addAll(java.util.List.of(resolver.getResources("classpath:mybatis/mapper/working_memory_*_mapper.xml")));
+            // 会话检索需要按 session_ledger 的用户归属过滤。
+            locations.addAll(java.util.List.of(resolver.getResources("classpath:mybatis/mapper/session_ledger_mapper.xml")));
+            bean.setMapperLocations(locations.toArray(new org.springframework.core.io.Resource[0]));
             return bean.getObject();
         }
 

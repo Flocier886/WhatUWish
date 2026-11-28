@@ -14,5 +14,8 @@ public interface IRunLedgerDao {
     RunLedgerPO queryByRequestId(String requestId);
     RunLedgerPO queryByIdempotencyKey(String idempotencyKey);
     List<RunLedgerPO> queryBySessionId(@Param("sessionId") String sessionId, @Param("limit") Integer limit);
+    List<RunLedgerPO> queryBySessionIdAndUser(@Param("sessionId") String sessionId,
+                                              @Param("userId") String userId,
+                                              @Param("limit") Integer limit);
     List<RunLedgerPO> queryByTraceId(@Param("traceId") String traceId, @Param("limit") Integer limit);
 }

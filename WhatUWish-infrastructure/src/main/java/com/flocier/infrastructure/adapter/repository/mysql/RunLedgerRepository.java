@@ -57,6 +57,11 @@ public class RunLedgerRepository implements IRunLedgerRepository {
     }
 
     @Override
+    public List<RunLedgerEntity> findBySessionIdAndUser(String sessionId, String userId, Integer limit) {
+        return runLedgerDao.queryBySessionIdAndUser(sessionId, userId, limit).stream().map(this::toEntity).toList();
+    }
+
+    @Override
     public RunLedgerStats countBySessionId(String sessionId) {
         return RunLedgerStats.fromRuns(findBySessionId(sessionId, Integer.MAX_VALUE));
     }

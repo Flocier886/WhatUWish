@@ -45,7 +45,7 @@ public class AgentBrowserSessionPersistenceService {
                                       String agentSessionId,
                                       String agentBrowserName,
                                       LocalDateTime now) {
-        AiAgentBrowserSession existing = sessionDao.queryByOwnerKey(ownerKey);
+        AiAgentBrowserSession existing = sessionDao.queryByOwnerKeyAndUser(ownerKey, ownerKey);
         boolean unchanged = existing != null
                 && Objects.equals(existing.getAgentSessionId(), agentSessionId)
                 && Objects.equals(existing.getAgentBrowserName(), agentBrowserName);
@@ -78,6 +78,8 @@ public class AgentBrowserSessionPersistenceService {
 
         AiAgentBrowserSession row = new AiAgentBrowserSession();
         row.setOwnerKey(ownerKey);
+        // 新映射同时记录用户归属；ownerKey 就是当前登录用户 ID。
+        row.setUserId(ownerKey);
         row.setAgentSessionId(agentSessionId);
         row.setAgentBrowserName(agentBrowserName);
         row.setLastUsedAt(now);

@@ -39,6 +39,7 @@ public class DesktopControlAdapter implements DesktopControlRepository {
         DesktopControlPO row = new DesktopControlPO();
         row.setControlId(source.getControlId());
         row.setSessionId(source.getSessionId());
+        row.setUserId(source.getUserId());
         row.setOwnerKey(source.getOwnerKey());
         row.setSourceRunId(source.getSourceRunId());
         row.setSourceRequestId(source.getSourceRequestId());

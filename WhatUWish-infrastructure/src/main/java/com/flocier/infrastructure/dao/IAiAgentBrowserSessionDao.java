@@ -16,6 +16,10 @@ public interface IAiAgentBrowserSessionDao {
 
     AiAgentBrowserSession queryByOwnerKey(@Param("ownerKey") String ownerKey);
 
+    /** 同 owner 且同用户才返回；跨用户读取为空。 */
+    AiAgentBrowserSession queryByOwnerKeyAndUser(@Param("ownerKey") String ownerKey,
+                                                 @Param("userId") String userId);
+
     AiAgentBrowserSession queryByAgentBrowserName(@Param("agentBrowserName") String agentBrowserName);
 
     int updateSession(AiAgentBrowserSession row);

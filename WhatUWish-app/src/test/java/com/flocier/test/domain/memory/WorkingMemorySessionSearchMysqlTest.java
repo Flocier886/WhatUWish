@@ -4,8 +4,10 @@ import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
 import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
 import com.flocier.domain.agent.runtime.memory.SessionSearchRequest;
 import com.flocier.domain.agent.runtime.memory.SessionWorkingMemoryRepository;
+import com.flocier.infrastructure.adapter.repository.mysql.SessionLedgerRepository;
 import com.flocier.infrastructure.dao.IWorkingMemoryMessageDao;
 import com.flocier.infrastructure.memory.WorkingMemorySessionSearchService;
+import com.flocier.types.auth.UserRole;
 import org.junit.Assert;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -21,8 +23,8 @@ import java.util.UUID;
 
 /** 使用真实 MySQL 验证 FULLTEXT、INVALID 历史和消息锚点 SQL。 */
 @RunWith(SpringRunner.class)
-@SpringBootTest(classes = {SessionWorkingMemoryMysqlTest.Config.class, WorkingMemorySessionSearchService.class},
-        webEnvironment = SpringBootTest.WebEnvironment.NONE)
+@SpringBootTest(classes = {SessionWorkingMemoryMysqlTest.Config.class, WorkingMemorySessionSearchService.class,
+        SessionLedgerRepository.class}, webEnvironment = SpringBootTest.WebEnvironment.NONE)
 @ActiveProfiles("dev")
 public class WorkingMemorySessionSearchMysqlTest {
     @jakarta.annotation.Resource private SessionWorkingMemoryRepository repository;
@@ -38,8 +40,8 @@ public class WorkingMemorySessionSearchMysqlTest {
         String unregistered = "wm-search-unregistered-" + suffix;
         JdbcTemplate jdbc = new JdbcTemplate(workingMemoryDataSource);
         try {
-            jdbc.update("INSERT INTO session_ledger (session_id, title, latest_query_text) VALUES (?, ?, ?)",
-                    session, "旧记忆查询验收", "Orchid 项目约定");
+            jdbc.update("INSERT INTO session_ledger (session_id, title, latest_query_text, user_id) VALUES (?, ?, ?, ?)",
+                    session, "旧记忆查询验收", "Orchid 项目约定", "wm-search-owner");
             repository.persistTurn(session, "first-" + suffix, suffix, List.of(
                 message(LlmMessageRole.USER, "Orchid project uses an emerald deployment window"),
                 message(LlmMessageRole.ASSISTANT, "翡翠部署窗口在星期五。The deployment window is Friday"),
@@ -101,6 +103,12 @@ public class WorkingMemorySessionSearchMysqlTest {
         Assert.assertTrue(((List<Map<String, Object>>) searchService.search(SessionSearchRequest.builder()
                 .currentSessionId("other-session").build()).get("results")).stream()
                 .anyMatch(hit -> session.equals(hit.get("session_id"))));
+
+        // 真实 MySQL 下会话检索按 session_ledger.user_id 过滤。
+        Assert.assertEquals(true, searchService.search(SessionSearchRequest.builder()
+                .sessionId(session).userId("wm-search-owner").role(UserRole.USER).build()).get("success"));
+        Assert.assertEquals(false, searchService.search(SessionSearchRequest.builder()
+                .sessionId(session).userId("wm-search-other").role(UserRole.USER).build()).get("success"));
         } finally {
             jdbc.update("DELETE FROM ai_agent_working_memory_message WHERE session_id = ?", unregistered);
             jdbc.update("DELETE FROM ai_agent_working_memory_turn WHERE session_id = ?", unregistered);

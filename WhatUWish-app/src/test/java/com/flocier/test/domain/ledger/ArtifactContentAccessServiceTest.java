@@ -283,7 +283,10 @@ public class ArtifactContentAccessServiceTest {
     private ArtifactContentAccessService service(InMemoryArtifactLedgerRepository repository) {
         return new ArtifactContentAccessService(repository, new TrustedLocalArtifactAccessAuthorizer(),
                 new RoutingArtifactContentStore(java.util.List.of(
-                        new LocalArtifactContentStoreBackend(root().toString()))));
+                        new LocalArtifactContentStoreBackend(root().toString()))),
+                new com.flocier.infrastructure.adapter.repository.inmemory.InMemoryRunLedgerRepository(),
+                new com.flocier.infrastructure.adapter.repository.inmemory.InMemorySessionLedgerRepository(),
+                new com.flocier.infrastructure.adapter.repository.inmemory.InMemoryConversationFileRepository());
     }
 
     private void write(String key, String content) throws Exception {

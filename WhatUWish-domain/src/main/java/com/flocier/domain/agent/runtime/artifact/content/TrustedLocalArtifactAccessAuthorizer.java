@@ -1,13 +1,16 @@
 package com.flocier.domain.agent.runtime.artifact.content;
 
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
-import org.springframework.stereotype.Component;
 
-/** 当前单用户部署的最小授权实现；它不等价于未来多租户认证。 */
-@Component
+/**
+ * 单用户时期的内部受信授权实现，仅供既有单元测试直接构造使用；
+ * 用户请求统一走 {@link UserAwareArtifactAccessAuthorizer}。
+ */
+@Deprecated
 public class TrustedLocalArtifactAccessAuthorizer implements ArtifactAccessAuthorizer {
     @Override
-    public boolean isAllowed(ArtifactAccessSubject subject, ArtifactLedgerEntity artifact, String runId) {
+    public boolean isAllowed(ArtifactAccessSubject subject, ArtifactLedgerEntity artifact, String runId,
+                             String ownerUserId) {
         return subject != null && subject.isTrustedLocal() && artifact != null && runId.equals(artifact.getRunId());
     }
 }

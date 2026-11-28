@@ -6,7 +6,7 @@ import type { ArtifactPreviewValue } from '../useArtifactPreview';
 export interface ArtifactRendererProps {
   preview: ArtifactPreviewValue;
   scrollRootRef: RefObject<HTMLDivElement | null>;
-  downloadHref?: string;
+  onDownload?: () => void;
 }
 
 interface HeadingEntry {

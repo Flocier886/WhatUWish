@@ -7,7 +7,11 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import com.flocier.domain.agent.runtime.memory.SessionSearchRequest;
 import com.flocier.domain.agent.runtime.memory.SessionSearchService;
+import com.flocier.types.auth.AuthenticatedUser;
+import com.flocier.types.auth.UserRequestContext;
+import com.flocier.types.auth.UserRole;
 import lombok.RequiredArgsConstructor;
+import org.apache.commons.lang3.StringUtils;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -56,7 +60,14 @@ public class SessionSearchTool implements BaseTool {
         try {
             // 当前会话来自运行上下文，显式 session_id 则由模型传入并交给服务校验。
             Map<String, Object> args = request.getArguments() == null ? Map.of() : request.getArguments();
+            AuthenticatedUser user = UserRequestContext.current();
+            String userId = context == null ? null : context.getUserId();
+            if (StringUtils.isBlank(userId) && user != null) {
+                userId = user.getUserId();
+            }
             SessionSearchRequest search = SessionSearchRequest.builder()
+                    .userId(userId)
+                    .role(user == null ? UserRole.USER : user.getRole())
                     .currentSessionId(context == null ? request.getSessionId() : context.getSessionId())
                     .sessionId(string(args.get("session_id")))
                     .query(string(args.get("query")))

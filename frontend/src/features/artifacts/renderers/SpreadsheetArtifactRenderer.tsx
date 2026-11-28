@@ -47,7 +47,7 @@ async function readSheets(preview: ArtifactRendererProps['preview']): Promise<Sh
   });
 }
 
-export function SpreadsheetArtifactRenderer({ preview, downloadHref }: ArtifactRendererProps) {
+export function SpreadsheetArtifactRenderer({ preview, onDownload }: ArtifactRendererProps) {
   const [sheets, setSheets] = useState<Sheet[]>([]);
   const [active, setActive] = useState(0);
   const [page, setPage] = useState(0);
@@ -86,7 +86,7 @@ export function SpreadsheetArtifactRenderer({ preview, downloadHref }: ArtifactR
 
   if (status === 'loading') return <p className={styles.state} role="status">正在读取工作表</p>;
   if (status === 'error' || !sheet) return <div className={styles.state} role="alert">
-    <p>工作表无法预览</p>{downloadHref && <a href={downloadHref}><Download size={15} />下载原件</a>}
+    <p>工作表无法预览</p>{onDownload && <button type="button" onClick={onDownload}><Download size={15} />下载原件</button>}
   </div>;
   return <div className={styles.reader}>
     <div className={styles.toolbar}>

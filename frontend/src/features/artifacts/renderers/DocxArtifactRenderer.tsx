@@ -4,7 +4,7 @@ import type { ArtifactRendererProps } from './MarkdownArtifactRenderer';
 import styles from './DocxArtifactRenderer.module.css';
 
 /** 搬用 master 的 docx-preview 参数；文件字节由本站授权网关提供。 */
-export function DocxArtifactRenderer({ preview, downloadHref }: ArtifactRendererProps) {
+export function DocxArtifactRenderer({ preview, onDownload }: ArtifactRendererProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [attempt, setAttempt] = useState(0);
@@ -61,7 +61,7 @@ export function DocxArtifactRenderer({ preview, downloadHref }: ArtifactRenderer
       <p>Word 文件无法预览</p>
       <div className={styles.actions}>
         <button type="button" onClick={() => setAttempt((value) => value + 1)}><RotateCw size={15} />重试</button>
-        {downloadHref && <a href={downloadHref}><Download size={15} />下载原件</a>}
+        {onDownload && <button type="button" onClick={onDownload}><Download size={15} />下载原件</button>}
       </div>
     </div>}
     <div ref={rootRef} className={styles.document} style={{ visibility: state === 'ready' ? 'visible' : 'hidden' }} />

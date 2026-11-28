@@ -36,15 +36,11 @@ export function ArtifactReferenceList({ artifacts, compact = false, heading = 'å
     {artifacts.map((artifact) => {
       const available = isAvailable(artifact);
       const canPreview = available && artifact.previewSupported === true && artifactRendererRegistry.supports(artifact.preview) && Boolean(artifact.runId);
-      const downloadHref = available && artifact.downloadSupported !== false && artifact.runId
-        ? dataSource.buildDownloadHref(artifact.runId, artifact.artifactId)
-        : undefined;
       return <ArtifactReferenceItem
         key={artifact.artifactId}
         artifact={artifact}
         canPreview={canPreview}
         previewUnavailable={available && artifact.previewSupported === true && !canPreview}
-        downloadHref={downloadHref}
         dataSource={dataSource}
         onPreview={(trigger) => selectArtifact(artifact, trigger)}
         onSelect={onSelectArtifact ? () => onSelectArtifact(artifact) : undefined}

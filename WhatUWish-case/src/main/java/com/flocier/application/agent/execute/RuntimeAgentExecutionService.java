@@ -3,12 +3,18 @@ package com.flocier.application.agent.execute;
 import com.flocier.application.agent.catalog.RuntimeAgentCatalog;
 import com.flocier.application.agent.catalog.RuntimeAgentDescriptor;
 import com.flocier.application.agent.execute.react.ReactAgentExecuteStrategy;
+import com.flocier.application.agent.auth.UserContextScope;
 import com.flocier.application.agent.desktopcontrol.DesktopControlApplicationService;
 import com.flocier.application.agent.stream.NoopAgentSessionStream;
+import com.flocier.types.auth.AuthenticatedUser;
+import com.flocier.types.auth.UserRequestContext;
+import com.flocier.types.auth.UserRole;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
 
+import java.util.Map;
 import java.util.concurrent.ThreadPoolExecutor;
 
 /**
@@ -31,12 +37,17 @@ public class RuntimeAgentExecutionService {
 
     public void dispatch(AgentExecuteCommand command) {
         RuntimeAgentDescriptor agent = runtimeAgentCatalog.requireAvailableAgent(command.getAiAgentId());
-        threadPoolExecutor.execute(() -> executeReact(command, agent));
+        AuthenticatedUser user = currentUser(command);
+        Map<String, String> capturedMdc = MDC.getCopyOfContextMap();
+        threadPoolExecutor.execute(() -> UserContextScope.run(user, capturedMdc,
+                () -> executeReact(command, agent)));
     }
 
     public void dispatchResume(AgentExecuteCommand command) {
         RuntimeAgentDescriptor agent = runtimeAgentCatalog.requireAvailableAgent(command.getAiAgentId());
-        threadPoolExecutor.execute(() -> {
+        AuthenticatedUser user = currentUser(command);
+        Map<String, String> capturedMdc = MDC.getCopyOfContextMap();
+        threadPoolExecutor.execute(() -> UserContextScope.run(user, capturedMdc, () -> {
             boolean success = false;
             try {
                 reactAgentExecuteStrategy.execute(command, new NoopAgentSessionStream());
@@ -46,7 +57,19 @@ public class RuntimeAgentExecutionService {
             } finally {
                 desktopControlApplicationService.finish(command.getResumeControlId(), success);
             }
-        });
+        }));
+    }
+
+    /** 优先使用请求线程绑定的完整身份；离线或内部调用退化为命令中的 userId。 */
+    private AuthenticatedUser currentUser(AgentExecuteCommand command) {
+        AuthenticatedUser current = UserRequestContext.current();
+        if (current != null) {
+            return current;
+        }
+        if (command.getUserId() == null || command.getUserId().isBlank()) {
+            return null;
+        }
+        return new AuthenticatedUser(command.getUserId(), null, UserRole.USER);
     }
 
     private void executeReact(AgentExecuteCommand command, RuntimeAgentDescriptor agent) {

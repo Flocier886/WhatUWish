@@ -5,6 +5,10 @@ import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRepository;
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlStatuses;
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopSessionPort;
 import com.flocier.domain.agent.runtime.event.DesktopControlPayload;
+import com.flocier.types.auth.AuthenticatedUser;
+import com.flocier.types.auth.OwnershipPolicy;
+import com.flocier.types.auth.UserRequestContext;
+import com.flocier.types.auth.exception.ResourceAccessDeniedException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -12,7 +16,12 @@ import org.springframework.stereotype.Service;
 import java.util.List;
 import java.util.UUID;
 
-/** 单用户会话内的接管状态迁移；完成动作不直接执行 Agent。 */
+/**
+ * 会话内的接管状态迁移；完成动作不直接执行 Agent。
+ *
+ * <p>读取、完成与恢复都按记录的 {@code userId} 校验归属：他人记录与普通用户读取
+ * 空归属历史统一按不存在处理；管理员只额外放行历史记录。</p>
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -22,19 +31,27 @@ public class DesktopControlApplicationService {
 
     public List<DesktopControlPayload> list(String sessionId) {
         if (sessionId == null || sessionId.isBlank()) throw new IllegalArgumentException("sessionId 不能为空");
-        return repository.listBySessionId(sessionId).stream().map(record -> {
-            expireIfNeeded(record);
-            return DesktopControlPayload.from(record);
-        }).toList();
+        AuthenticatedUser viewer = UserRequestContext.require();
+        return repository.listBySessionId(sessionId).stream()
+                .peek(record -> requireVisible(viewer, record))
+                .map(record -> {
+                    expireIfNeeded(record);
+                    return DesktopControlPayload.from(record);
+                }).toList();
     }
 
     public DesktopControlRecord requireResume(String resumeRequestId) {
-        return repository.findByResumeRequestId(resumeRequestId)
+        AuthenticatedUser viewer = UserRequestContext.require();
+        DesktopControlRecord record = repository.findByResumeRequestId(resumeRequestId)
                 .orElseThrow(() -> new IllegalArgumentException("续跑记录不存在"));
+        requireVisible(viewer, record);
+        return record;
     }
 
     public DesktopControlRecord complete(String sessionId, String controlId) {
+        AuthenticatedUser viewer = UserRequestContext.require();
         DesktopControlRecord record = requireOwned(sessionId, controlId);
+        requireVisible(viewer, record);
         expireIfNeeded(record);
         if (DesktopControlStatuses.PENDING.equals(record.getStatus())) {
             String resumeRequestId = "resume_" + UUID.randomUUID().toString().replace("-", "");
@@ -54,6 +71,13 @@ public class DesktopControlApplicationService {
         if (!record.getSessionId().equals(sessionId)) throw new IllegalArgumentException("会话不匹配");
         if (!repository.casClaimResume(resumeRequestId)) throw new IllegalStateException("续跑已被认领或结束");
         return requireResume(resumeRequestId);
+    }
+
+    /** 记录归属：非空归属必须匹配当前用户；空归属是升级前历史数据，只允许管理员。 */
+    private void requireVisible(AuthenticatedUser viewer, DesktopControlRecord record) {
+        if (!OwnershipPolicy.canAccess(viewer.getUserId(), viewer.getRole(), record.getUserId())) {
+            throw new ResourceAccessDeniedException("RESOURCE_NOT_FOUND", "资源不存在");
+        }
     }
 
     public void finish(String controlId, boolean success) {

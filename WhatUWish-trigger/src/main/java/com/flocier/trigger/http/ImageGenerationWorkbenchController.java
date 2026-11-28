@@ -12,6 +12,7 @@ import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentAccessSe
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
 import com.flocier.types.artifact.exception.ArtifactContentAccessException;
 import com.flocier.types.artifact.model.ArtifactAccessState;
+import com.flocier.types.file.exception.ConversationFileAccessException;
 import com.flocier.types.imagegeneration.exception.WorkbenchImageGenerationException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -134,6 +135,18 @@ public class ImageGenerationWorkbenchController {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Response.<Void>builder()
                 .code(exception.getErrorCode())
                 .info(exception.getMessage())
+                .build());
+    }
+
+    /** 工作台以文件会话为边界；跨用户会话沿用文件边界的 403，不回落为服务端错误。 */
+    @ExceptionHandler(ConversationFileAccessException.class)
+    public ResponseEntity<Response<Void>> handleFileSessionAccess(ConversationFileAccessException exception) {
+        String code = exception.getCode();
+        HttpStatus status = code.endsWith("FORBIDDEN") ? HttpStatus.FORBIDDEN
+                : code.endsWith("NOT_FOUND") ? HttpStatus.NOT_FOUND : HttpStatus.CONFLICT;
+        return ResponseEntity.status(status).body(Response.<Void>builder()
+                .code(code)
+                .info(code)
                 .build());
     }
 

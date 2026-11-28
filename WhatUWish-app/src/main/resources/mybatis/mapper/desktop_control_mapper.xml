@@ -5,6 +5,7 @@
         <id column="id" property="id"/>
         <result column="control_id" property="controlId"/>
         <result column="session_id" property="sessionId"/>
+        <result column="user_id" property="userId"/>
         <result column="owner_key" property="ownerKey"/>
         <result column="source_run_id" property="sourceRunId"/>
         <result column="source_request_id" property="sourceRequestId"/>
@@ -19,14 +20,14 @@
         <result column="agent_id" property="agentId"/>
         <result column="max_step" property="maxStep"/>
     </resultMap>
-    <sql id="columns">id, control_id, session_id, owner_key, source_run_id, source_request_id,
+    <sql id="columns">id, control_id, session_id, user_id, owner_key, source_run_id, source_request_id,
         tool_invocation_id, tool_call_id, reason, stream_url, hold_until, status,
         resume_request_id, resume_run_id, agent_id, max_step</sql>
     <insert id="insert" useGeneratedKeys="true" keyProperty="id">
-        INSERT INTO ai_agent_desktop_control (control_id, session_id, owner_key, source_run_id,
+        INSERT INTO ai_agent_desktop_control (control_id, session_id, user_id, owner_key, source_run_id,
             source_request_id, tool_invocation_id, tool_call_id, reason, stream_url, hold_until,
             status, resume_request_id, resume_run_id, agent_id, max_step)
-        VALUES (#{controlId}, #{sessionId}, #{ownerKey}, #{sourceRunId}, #{sourceRequestId},
+        VALUES (#{controlId}, #{sessionId}, #{userId}, #{ownerKey}, #{sourceRunId}, #{sourceRequestId},
             #{toolInvocationId}, #{toolCallId}, #{reason}, #{streamUrl}, #{holdUntil},
             #{status}, #{resumeRequestId}, #{resumeRunId}, #{agentId}, #{maxStep})
     </insert>
@@ -39,6 +40,11 @@
     <select id="selectBySessionId" resultMap="DesktopControlMap">
         SELECT <include refid="columns"/> FROM ai_agent_desktop_control
         WHERE session_id = #{sessionId} ORDER BY create_time DESC, id DESC LIMIT 100
+    </select>
+    <select id="selectBySessionIdAndUser" resultMap="DesktopControlMap">
+        SELECT <include refid="columns"/> FROM ai_agent_desktop_control
+        WHERE session_id = #{sessionId} AND user_id = #{userId}
+        ORDER BY create_time DESC, id DESC LIMIT 100
     </select>
     <update id="casCompletePending">
         UPDATE ai_agent_desktop_control SET status = 'RESUME_PENDING',

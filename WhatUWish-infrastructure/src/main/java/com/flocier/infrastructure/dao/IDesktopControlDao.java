@@ -12,6 +12,8 @@ public interface IDesktopControlDao {
     DesktopControlPO selectByControlId(@Param("controlId") String controlId);
     DesktopControlPO selectByResumeRequestId(@Param("resumeRequestId") String resumeRequestId);
     List<DesktopControlPO> selectBySessionId(@Param("sessionId") String sessionId);
+    List<DesktopControlPO> selectBySessionIdAndUser(@Param("sessionId") String sessionId,
+                                                    @Param("userId") String userId);
     int casCompletePending(@Param("controlId") String controlId,
                            @Param("resumeRequestId") String resumeRequestId,
                            @Param("resumeRunId") String resumeRunId);

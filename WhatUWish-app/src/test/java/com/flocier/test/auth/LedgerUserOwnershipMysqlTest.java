@@ -1,0 +1,158 @@
+package com.flocier.test.auth;
+
+import com.flocier.domain.ledger.adapter.repository.IRunLedgerRepository;
+import com.flocier.domain.ledger.adapter.repository.ISessionLedgerRepository;
+import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
+import com.flocier.domain.ledger.model.entity.SessionLedgerEntity;
+import com.flocier.infrastructure.adapter.repository.mysql.RunLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.mysql.SessionLedgerRepository;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.junit.After;
+import org.junit.Assert;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.mybatis.spring.SqlSessionFactoryBean;
+import org.mybatis.spring.annotation.MapperScan;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.jdbc.DataSourceBuilder;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.junit4.SpringRunner;
+
+import javax.sql.DataSource;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+/** 真实 MySQL 验证会话/运行归属写入与按用户过滤查询。 */
+@RunWith(SpringRunner.class)
+@SpringBootTest(classes = LedgerUserOwnershipMysqlTest.MysqlTestConfiguration.class,
+        webEnvironment = SpringBootTest.WebEnvironment.NONE)
+@ActiveProfiles("dev")
+public class LedgerUserOwnershipMysqlTest {
+
+    private static final String PREFIX = "it-owner-";
+
+    @Autowired
+    private ISessionLedgerRepository sessionRepository;
+
+    @Autowired
+    private IRunLedgerRepository runRepository;
+
+    @Autowired
+    private DataSource dataSource;
+
+    @After
+    public void cleanup() {
+        JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
+        jdbcTemplate.update("DELETE FROM run_ledger WHERE session_id LIKE ?", PREFIX + "%");
+        jdbcTemplate.update("DELETE FROM session_ledger WHERE session_id LIKE ?", PREFIX + "%");
+    }
+
+    @Test
+    public void shouldFilterSessionsRunsByOwnerAndKeepLegacyAdminOnly() {
+        Instant now = Instant.now();
+        String userA = "user-a";
+        String userB = "user-b";
+        String sessionA = PREFIX + UUID.randomUUID();
+        String sessionB = PREFIX + UUID.randomUUID();
+        String legacySession = PREFIX + UUID.randomUUID();
+
+        sessionRepository.save(session(sessionA, userA, now));
+        sessionRepository.save(session(sessionB, userB, now));
+        sessionRepository.save(session(legacySession, null, now));
+        runRepository.save(run(PREFIX + UUID.randomUUID(), sessionA, userA, "run-a-1", now));
+        runRepository.save(run(PREFIX + UUID.randomUUID(), sessionA, userB, "run-b-1", now));
+
+        List<SessionLedgerEntity> userASessions =
+                sessionRepository.findRecentActiveSessionsByUser(userA, 100);
+        Assert.assertTrue(userASessions.stream().anyMatch(item -> sessionA.equals(item.getSessionId())));
+        Assert.assertTrue(userASessions.stream().noneMatch(item -> sessionB.equals(item.getSessionId())));
+        Assert.assertTrue(userASessions.stream().noneMatch(item -> legacySession.equals(item.getSessionId())));
+
+        List<SessionLedgerEntity> legacySessions = sessionRepository.findLegacySessions(100);
+        Assert.assertTrue(legacySessions.stream().anyMatch(item -> legacySession.equals(item.getSessionId())));
+        Assert.assertTrue(legacySessions.stream().allMatch(item -> item.getUserId() == null || item.getUserId().isBlank()));
+
+        List<RunLedgerEntity> userARuns = runRepository.findBySessionIdAndUser(sessionA, userA, 100);
+        Assert.assertEquals(1, userARuns.size());
+        Assert.assertEquals(userA, userARuns.get(0).getUserId());
+        Assert.assertTrue(runRepository.findBySessionIdAndUser(sessionA, userB, 100)
+                .stream().allMatch(item -> userB.equals(item.getUserId())));
+    }
+
+    private SessionLedgerEntity session(String sessionId, String userId, Instant now) {
+        return SessionLedgerEntity.builder()
+                .sessionId(sessionId)
+                .userId(userId)
+                .agentId("agent-it")
+                .title("ownership-it")
+                .status("ACTIVE")
+                .runCount(0)
+                .finishedRunCount(0)
+                .failedRunCount(0)
+                .idempotencyKey("session:create:" + sessionId)
+                .startedAt(now)
+                .lastActiveAt(now)
+                .createdAt(now)
+                .updatedAt(now)
+                .build();
+    }
+
+    private RunLedgerEntity run(String runId, String sessionId, String userId, String idempotencyKey, Instant now) {
+        return RunLedgerEntity.builder()
+                .runId(runId)
+                .sessionId(sessionId)
+                .requestId(runId)
+                .traceId(runId)
+                .agentId("agent-it")
+                .userId(userId)
+                .triggerSource("test")
+                .status("RUNNING")
+                .queryText("ownership-it")
+                .idempotencyKey(idempotencyKey)
+                .startedAt(now)
+                .createdAt(now)
+                .updatedAt(now)
+                .build();
+    }
+
+    @Configuration
+    @MapperScan(basePackages = "com.flocier.infrastructure.dao", sqlSessionFactoryRef = "ownershipSqlSessionFactory")
+    static class MysqlTestConfiguration {
+
+        @Bean
+        DataSource ownershipDataSource(Environment environment) {
+            return DataSourceBuilder.create()
+                    .driverClassName(environment.getRequiredProperty("spring.datasource.mysql.driver-class-name"))
+                    .url(environment.getRequiredProperty("spring.datasource.mysql.url"))
+                    .username(environment.getRequiredProperty("spring.datasource.mysql.username"))
+                    .password(environment.getRequiredProperty("spring.datasource.mysql.password"))
+                    .build();
+        }
+
+        @Bean
+        SqlSessionFactory ownershipSqlSessionFactory(DataSource ownershipDataSource) throws Exception {
+            SqlSessionFactoryBean factoryBean = new SqlSessionFactoryBean();
+            factoryBean.setDataSource(ownershipDataSource);
+            factoryBean.setMapperLocations(new PathMatchingResourcePatternResolver()
+                    .getResources("classpath:mybatis/mapper/*_mapper.xml"));
+            return factoryBean.getObject();
+        }
+
+        @Bean
+        SessionLedgerRepository mysqlSessionLedgerRepository() {
+            return new SessionLedgerRepository();
+        }
+
+        @Bean
+        RunLedgerRepository mysqlRunLedgerRepository() {
+            return new RunLedgerRepository();
+        }
+    }
+}

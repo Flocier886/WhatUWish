@@ -29,7 +29,7 @@ describe('HttpImageGenerationWorkbenchDataSource', () => {
     expect(target).toContain('/api/v1/image-generation-workbench/generations');
     expect(target).not.toContain('/run');
     expect(init.method).toBe('POST');
-    expect(init.headers).toEqual({ Accept: 'application/json' });
+    expect(new Headers(init.headers).get('Accept')).toBe('application/json');
     const form = init.body as FormData;
     expect(form.get('sessionId')).toBe('session-1');
     expect(form.get('outputFileName')).toBe('first');

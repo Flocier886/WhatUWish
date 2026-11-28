@@ -151,6 +151,10 @@
                 <configuration>
                     <skipTests>${skipTests}</skipTests>
                     <testFailureIgnore>false</testFailureIgnore>
+                    <!-- 仅测试使用的签名密钥夹具，不代表任何部署环境的真实密钥。 -->
+                    <systemPropertyVariables>
+                        <AUTH_JWT_SECRET>test-only-auth-secret-0123456789-abcdefghijklmnopqrstuvwxyz</AUTH_JWT_SECRET>
+                    </systemPropertyVariables>
                     <includes>
                         <include>**/*Test.java</include>
                     </includes>

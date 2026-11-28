@@ -1,4 +1,4 @@
-import { apiUrl } from '@/gateways/api-base';
+import { apiFetch } from '@/gateways/apiFetch';
 
 export type GenUiExportFormat = 'pdf' | 'docx';
 
@@ -6,7 +6,7 @@ export type GenUiExportFormat = 'pdf' | 'docx';
 export async function exportGenUiFile({ sessionId, runId, canvasId, format, tree }: {
   sessionId: string; runId: string; canvasId: string; format: GenUiExportFormat; tree: unknown;
 }): Promise<void> {
-  const response = await fetch(apiUrl(`/api/v1/genui/sessions/${encodeURIComponent(sessionId)}/export/${format}`), {
+  const response = await apiFetch(`/api/v1/genui/sessions/${encodeURIComponent(sessionId)}/export/${format}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ runId, canvasId, tree, mode: 'document' }), cache: 'no-store',
   });

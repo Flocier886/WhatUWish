@@ -1,10 +1,10 @@
-import { apiUrl } from './api-base';
+import { apiFetch } from './apiFetch';
 
 type Result<T> = { code?: string; info?: string; data?: T };
 
 /** 浏览器接口统一解包本站 Response；非成功码交给控件展示。 */
 async function request<T>(path: string, method = 'GET'): Promise<T> {
-  const response = await fetch(apiUrl(path), { method, headers: { Accept: 'application/json' } });
+  const response = await apiFetch(path, { method, headers: { Accept: 'application/json' } });
   const body = await response.json().catch(() => undefined) as Result<T> | undefined;
   if (!response.ok || body?.code !== '0000') throw new Error(body?.info || `浏览器请求失败（HTTP ${response.status}）。`);
   return body.data as T;

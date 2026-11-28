@@ -8,6 +8,32 @@ spring:
       max-file-size: 32MB
       max-request-size: 33MB
 
+auth:
+  jwt:
+    # 只从本地或部署环境注入，长度至少 32 个字符；缺失时应用启动失败。
+    secret: ${AUTH_JWT_SECRET:}
+    issuer: WhatUWish
+    access-token-ttl-seconds: ${AUTH_ACCESS_TOKEN_TTL_SECONDS:900}
+  refresh:
+    sliding-days: ${AUTH_REFRESH_SLIDING_DAYS:30}
+    absolute-days: ${AUTH_REFRESH_ABSOLUTE_DAYS:365}
+  refresh-cookie:
+    name: ${AUTH_REFRESH_COOKIE_NAME:whatuwish_refresh_token}
+    path: /api/auth
+    same-site: ${AUTH_REFRESH_COOKIE_SAME_SITE:Lax}
+    secure: ${AUTH_REFRESH_COOKIE_SECURE:false}
+  registration:
+    enabled: ${AUTH_REGISTRATION_ENABLED:true}
+  bootstrap:
+    # 账号表为空且两项都配置时才创建引导管理员；密码只从环境读取。
+    admin-login-name: ${AUTH_BOOTSTRAP_ADMIN_LOGIN_NAME:}
+    admin-password: ${AUTH_BOOTSTRAP_ADMIN_PASSWORD:}
+    admin-nickname: ${AUTH_BOOTSTRAP_ADMIN_NICKNAME:管理员}
+
+app:
+  cors:
+    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:5173}
+
 conversation:
   code-execution:
     enabled: ${AI_AGENT_CODE_EXECUTION_TOOL_ENABLED:false}

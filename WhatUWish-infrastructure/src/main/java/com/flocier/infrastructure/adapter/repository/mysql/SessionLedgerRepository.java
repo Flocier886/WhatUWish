@@ -50,6 +50,16 @@ public class SessionLedgerRepository implements ISessionLedgerRepository {
         return sessionLedgerDao.queryRecentActiveSessions(limit).stream().map(this::toEntity).toList();
     }
 
+    @Override
+    public List<SessionLedgerEntity> findRecentActiveSessionsByUser(String userId, Integer limit) {
+        return sessionLedgerDao.queryRecentActiveSessionsByUser(userId, limit).stream().map(this::toEntity).toList();
+    }
+
+    @Override
+    public List<SessionLedgerEntity> findLegacySessions(Integer limit) {
+        return sessionLedgerDao.queryLegacySessions(limit).stream().map(this::toEntity).toList();
+    }
+
     private SessionLedgerPO toPo(SessionLedgerEntity entity) {
         return SessionLedgerPO.builder()
                 .sessionId(entity.getSessionId())
