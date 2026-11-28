@@ -4,7 +4,7 @@ import com.flocier.domain.agent.execute.model.ExecuteCommandEntity;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.llm.LlmMessage;
 import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
-import com.flocier.domain.agent.runtime.memory.SessionWorkingMemoryRepository;
+import com.flocier.domain.agent.runtime.memory.working.SessionWorkingMemoryRepository;
 import com.flocier.domain.agent.execute.react.ReactAgentWorkflowExecuteStrategy;
 import org.junit.Assert;
 import org.junit.Test;

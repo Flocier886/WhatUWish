@@ -1,4 +1,4 @@
-package com.flocier.domain.agent.runtime.agent.tool.impl;
+package com.flocier.domain.agent.runtime.agent.tool.builtin;
 
 import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
@@ -8,7 +8,7 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
 import com.flocier.domain.agent.runtime.file.WorkspaceArtifactRegistrationService;
-import com.flocier.domain.agent.runtime.memory.review.SkillReviewFiles;
+import com.flocier.domain.agent.runtime.skill.review.SkillReviewFiles;
 import com.flocier.domain.agent.runtime.skill.SkillVirtualPaths;
 
 import java.io.BufferedReader;

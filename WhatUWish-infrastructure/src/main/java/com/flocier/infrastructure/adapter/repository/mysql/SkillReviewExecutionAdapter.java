@@ -1,6 +1,6 @@
 package com.flocier.infrastructure.adapter.repository.mysql;
 
-import com.flocier.domain.agent.runtime.memory.review.*;
+import com.flocier.domain.agent.runtime.skill.review.*;
 import com.flocier.infrastructure.dao.ISkillReviewExecutionDao;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;

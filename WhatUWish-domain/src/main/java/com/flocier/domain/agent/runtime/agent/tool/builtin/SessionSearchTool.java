@@ -1,12 +1,12 @@
-package com.flocier.domain.agent.runtime.agent.tool.impl;
+package com.flocier.domain.agent.runtime.agent.tool.builtin;
 
 import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
-import com.flocier.domain.agent.runtime.memory.SessionSearchRequest;
-import com.flocier.domain.agent.runtime.memory.SessionSearchService;
+import com.flocier.domain.agent.runtime.memory.search.SessionSearchRequest;
+import com.flocier.domain.agent.runtime.memory.search.SessionSearchService;
 import com.flocier.types.auth.AuthenticatedUser;
 import com.flocier.types.auth.UserRequestContext;
 import com.flocier.types.auth.UserRole;

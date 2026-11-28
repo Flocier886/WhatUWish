@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.flocier.infrastructure.dao.IWorkingMemoryMessageDao">
-    <resultMap id="messageMap" type="com.flocier.domain.agent.runtime.memory.WorkingMemoryMessage">
+    <resultMap id="messageMap" type="com.flocier.domain.agent.runtime.memory.model.WorkingMemoryMessage">
         <id column="id" property="id"/>
         <result column="session_id" property="sessionId"/>
         <result column="memory_scope" property="memoryScope"/>
@@ -31,7 +31,7 @@
         SELECT * FROM ai_agent_working_memory_message
         WHERE turn_id = #{turnId} AND seq_no = #{seqNo} AND deleted = 0 LIMIT 1
     </select>
-    <insert id="insert" parameterType="com.flocier.domain.agent.runtime.memory.WorkingMemoryMessage">
+    <insert id="insert" parameterType="com.flocier.domain.agent.runtime.memory.model.WorkingMemoryMessage">
         INSERT INTO ai_agent_working_memory_message
         (session_id, memory_scope, turn_id, request_id, origin_message_key, run_id, seq_no, role, content,
          reasoning_content, tool_call_id, tool_calls_json, base64_image, message_kind, visibility, token_estimate)
@@ -40,7 +40,7 @@
                 #{messageKind}, #{visibility}, #{tokenEstimate})
     </insert>
 
-    <resultMap id="searchMessageMap" type="com.flocier.domain.agent.runtime.memory.WorkingMemorySearchMessage">
+    <resultMap id="searchMessageMap" type="com.flocier.domain.agent.runtime.memory.model.WorkingMemorySearchMessage">
         <id column="id" property="id"/>
         <result column="session_id" property="sessionId"/>
         <result column="turn_id" property="turnId"/>

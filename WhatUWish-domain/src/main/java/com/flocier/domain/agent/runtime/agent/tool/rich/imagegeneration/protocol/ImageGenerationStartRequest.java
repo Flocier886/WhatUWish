@@ -1,4 +1,6 @@
-package com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration;
+package com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol;
+
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationInputArtifactDescriptor;
 
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import java.util.ArrayList;

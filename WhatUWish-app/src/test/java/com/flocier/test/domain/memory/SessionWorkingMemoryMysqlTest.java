@@ -2,8 +2,8 @@ package com.flocier.test.domain.memory;
 
 import com.flocier.domain.agent.runtime.llm.LlmMessage;
 import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
-import com.flocier.domain.agent.runtime.memory.WorkingMemoryProjector;
-import com.flocier.domain.agent.runtime.memory.SessionWorkingMemoryRepository;
+import com.flocier.domain.agent.runtime.memory.working.WorkingMemoryProjector;
+import com.flocier.domain.agent.runtime.memory.working.SessionWorkingMemoryRepository;
 import com.flocier.infrastructure.adapter.repository.mysql.SessionWorkingMemoryAdapter;
 import com.flocier.infrastructure.dao.IWorkingMemoryCompactionDao;
 import com.flocier.infrastructure.dao.IWorkingMemoryMessageDao;

@@ -3,7 +3,7 @@ package com.flocier.test.domain.memory;
 import com.flocier.domain.agent.runtime.agent.*;
 import com.flocier.domain.agent.runtime.agent.react.ReActAgent;
 import com.flocier.domain.agent.runtime.llm.*;
-import com.flocier.domain.agent.runtime.memory.review.*;
+import com.flocier.domain.agent.runtime.skill.review.*;
 import com.flocier.domain.agent.runtime.skill.SkillRuntimeOptions;
 import org.junit.*;
 import org.springframework.beans.factory.ObjectProvider;

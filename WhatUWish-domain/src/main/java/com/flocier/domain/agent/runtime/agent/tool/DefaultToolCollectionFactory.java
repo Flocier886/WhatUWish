@@ -46,7 +46,7 @@ import org.springframework.core.io.ClassPathResource;
 import java.nio.charset.StandardCharsets;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.RagRetrievalTool;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.SessionSearchTool;
-import com.flocier.domain.agent.runtime.memory.SessionSearchService;
+import com.flocier.domain.agent.runtime.memory.search.SessionSearchService;
 import com.flocier.domain.agent.runtime.artifact.ArtifactReadAccessResolver;
 import com.flocier.domain.agent.rag.armory.RagAdvanceAdvisorBeansProvider;
 import com.flocier.domain.agent.rag.retrieval.EnhancedRagRetriever;
@@ -328,7 +328,7 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
     }
 
     /** 复盘单独创建工具实例，不发现 MCP、不构建业务工具、不绑定父上下文。 */
-    public ToolCollection createSkillReviewTools(com.flocier.domain.agent.runtime.memory.review.SkillReviewFiles files) {
+    public ToolCollection createSkillReviewTools(com.flocier.domain.agent.runtime.skill.review.SkillReviewFiles files) {
         List<BaseTool> tools = new ArrayList<>();
         SkillVirtualPaths skillPaths = new SkillVirtualPaths(reactorConfig.getSkillRuntimeOptions(), skillPathGuard);
         tools.add(new SkillViewTool(skillRegistry, skillPathGuard));

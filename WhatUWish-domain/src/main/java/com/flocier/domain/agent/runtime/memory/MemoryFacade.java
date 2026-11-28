@@ -1,5 +1,7 @@
 package com.flocier.domain.agent.runtime.memory;
 
+import com.flocier.domain.agent.runtime.memory.injection.MemoryInjectionBudgetPolicy;
+
 import com.flocier.domain.agent.runtime.memory.model.LedgerMemoryBuildCommandEntity;
 import com.flocier.domain.agent.runtime.memory.model.SessionMemoryView;
 import lombok.extern.slf4j.Slf4j;

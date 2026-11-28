@@ -4,7 +4,7 @@ import com.flocier.domain.agent.runtime.memory.model.LedgerMemoryBuildCommandEnt
 import com.flocier.domain.agent.runtime.memory.model.SessionMemoryView;
 import com.flocier.domain.agent.runtime.memory.LedgerMemoryExtractor;
 import com.flocier.domain.agent.runtime.memory.MemoryFacade;
-import com.flocier.domain.agent.runtime.memory.MemoryInjectionBudgetPolicy;
+import com.flocier.domain.agent.runtime.memory.injection.MemoryInjectionBudgetPolicy;
 import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.ArgumentMatchers;

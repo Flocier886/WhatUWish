@@ -1,6 +1,6 @@
 package com.flocier.infrastructure.dao;
 
-import com.flocier.domain.agent.runtime.memory.WorkingMemoryTurn;
+import com.flocier.domain.agent.runtime.memory.model.WorkingMemoryTurn;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Mapper;
 

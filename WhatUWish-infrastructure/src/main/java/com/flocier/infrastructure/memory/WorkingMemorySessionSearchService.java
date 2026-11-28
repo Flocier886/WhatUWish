@@ -1,9 +1,9 @@
 package com.flocier.infrastructure.memory;
 
-import com.flocier.domain.agent.runtime.memory.SessionSearchRequest;
-import com.flocier.domain.agent.runtime.memory.SessionSearchService;
-import com.flocier.domain.agent.runtime.memory.WorkingMemorySearchMessage;
-import com.flocier.domain.agent.runtime.memory.WorkingMemoryTurn;
+import com.flocier.domain.agent.runtime.memory.search.SessionSearchRequest;
+import com.flocier.domain.agent.runtime.memory.search.SessionSearchService;
+import com.flocier.domain.agent.runtime.memory.model.WorkingMemorySearchMessage;
+import com.flocier.domain.agent.runtime.memory.model.WorkingMemoryTurn;
 import com.flocier.infrastructure.dao.IWorkingMemoryMessageDao;
 import com.flocier.types.auth.UserRole;
 import lombok.RequiredArgsConstructor;

@@ -1,6 +1,6 @@
 package com.flocier.test.domain.memory;
 
-import com.flocier.domain.agent.runtime.memory.review.SkillReviewExecution;
+import com.flocier.domain.agent.runtime.skill.review.SkillReviewExecution;
 import com.flocier.infrastructure.dao.ISkillReviewExecutionDao;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.mapping.BoundSql;

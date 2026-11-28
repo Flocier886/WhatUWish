@@ -1,4 +1,4 @@
-package com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration;
+package com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;

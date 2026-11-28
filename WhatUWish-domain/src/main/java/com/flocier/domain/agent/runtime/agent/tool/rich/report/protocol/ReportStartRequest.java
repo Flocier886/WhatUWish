@@ -1,4 +1,6 @@
-package com.flocier.domain.agent.runtime.agent.tool.rich.report;
+package com.flocier.domain.agent.runtime.agent.tool.rich.report.protocol;
+
+import com.flocier.domain.agent.runtime.agent.tool.rich.report.ReportInputArtifactDescriptor;
 
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import java.util.ArrayList;

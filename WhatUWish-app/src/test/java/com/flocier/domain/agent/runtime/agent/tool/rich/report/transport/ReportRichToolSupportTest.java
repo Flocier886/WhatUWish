@@ -1,4 +1,19 @@
-package com.flocier.domain.agent.runtime.agent.tool.rich.report;
+package com.flocier.domain.agent.runtime.agent.tool.rich.report.transport;
+
+import com.flocier.domain.agent.runtime.agent.tool.rich.report.ReportInputArtifactCandidateResolver;
+import com.flocier.domain.agent.runtime.agent.tool.rich.report.ReportInputArtifactDescriptor;
+import com.flocier.domain.agent.runtime.agent.tool.rich.report.ReportInputArtifactResolver;
+import com.flocier.domain.agent.runtime.agent.tool.rich.report.ReportRuntimeFactService;
+import com.flocier.domain.agent.runtime.agent.tool.rich.report.ReportTool;
+
+import com.flocier.domain.agent.runtime.agent.tool.rich.report.transport.HttpReportStreamClient;
+
+import com.flocier.domain.agent.runtime.agent.tool.rich.report.protocol.ReportStartRequest;
+import com.flocier.domain.agent.runtime.agent.tool.rich.report.protocol.ReportFinalResult;
+import com.flocier.domain.agent.runtime.agent.tool.rich.report.protocol.ReportStreamEvent;
+import com.flocier.domain.agent.runtime.agent.tool.rich.report.protocol.ReportStreamException;
+import com.flocier.domain.agent.runtime.agent.tool.rich.report.protocol.ReportContentDelta;
+import com.flocier.domain.agent.runtime.agent.tool.rich.report.transport.ReportStreamClient;
 
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;

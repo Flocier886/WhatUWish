@@ -1,12 +1,12 @@
 package com.flocier.test.domain.memory;
 
-import com.flocier.domain.agent.runtime.memory.SessionSearchRequest;
-import com.flocier.domain.agent.runtime.memory.WorkingMemorySearchMessage;
+import com.flocier.domain.agent.runtime.memory.search.SessionSearchRequest;
+import com.flocier.domain.agent.runtime.memory.model.WorkingMemorySearchMessage;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.SessionSearchTool;
-import com.flocier.domain.agent.runtime.memory.SessionSearchService;
+import com.flocier.domain.agent.runtime.memory.search.SessionSearchService;
 import com.flocier.infrastructure.dao.IWorkingMemoryMessageDao;
 import com.flocier.infrastructure.memory.WorkingMemorySessionSearchService;
 import com.flocier.types.auth.UserRole;
