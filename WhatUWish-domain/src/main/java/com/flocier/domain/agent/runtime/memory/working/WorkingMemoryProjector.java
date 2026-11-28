@@ -1,4 +1,6 @@
-package com.flocier.domain.agent.runtime.memory;
+package com.flocier.domain.agent.runtime.memory.working;
+
+import com.flocier.domain.agent.runtime.memory.model.WorkingMemoryMessage;
 
 import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.llm.LlmMessage;

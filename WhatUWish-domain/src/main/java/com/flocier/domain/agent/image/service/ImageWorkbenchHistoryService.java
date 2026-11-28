@@ -2,9 +2,9 @@ package com.flocier.domain.agent.image.service;
 
 import com.flocier.domain.agent.image.model.ImageWorkbenchHistoryItem;
 import com.flocier.domain.agent.image.model.ImageWorkbenchHistoryPage;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessSubject;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentAccessService;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
+import com.flocier.domain.agent.artifact.content.ArtifactAccessSubject;
+import com.flocier.domain.agent.artifact.content.ArtifactContentAccessService;
+import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFile;
 import com.flocier.domain.ledger.adapter.repository.IArtifactLedgerRepository;
 import com.flocier.domain.ledger.adapter.repository.IImageGenerationExecutionRepository;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;

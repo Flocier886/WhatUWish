@@ -4,7 +4,7 @@ import com.flocier.application.agent.runtimeevent.history.RuntimeHistoryQuerySer
 import com.flocier.application.agent.runtimeevent.history.RuntimeHistoryReplayAssembler;
 import com.flocier.domain.agent.runtime.event.RuntimeReplayAssembler;
 import com.flocier.domain.agent.runtime.event.RuntimeReplayEventMapper;
-import com.flocier.domain.agent.runtime.file.ConversationFileRepository;
+import com.flocier.domain.agent.file.ConversationFileRepository;
 import com.flocier.domain.ledger.adapter.repository.IArtifactLedgerRepository;
 import com.flocier.domain.ledger.model.entity.LedgerRunView;
 import com.flocier.domain.ledger.model.entity.RunLedgerEntity;

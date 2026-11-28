@@ -6,8 +6,8 @@ import com.flocier.domain.agent.runtime.agent.AgentRunMode;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
-import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
-import com.flocier.domain.agent.runtime.file.WorkspaceArtifactRegistrationService;
+import com.flocier.domain.agent.runtime.workspace.RunWorkspaceService;
+import com.flocier.domain.agent.runtime.workspace.WorkspaceArtifactRegistrationService;
 import com.flocier.domain.agent.runtime.skill.review.SkillReviewFiles;
 import com.flocier.domain.agent.runtime.skill.SkillVirtualPaths;
 

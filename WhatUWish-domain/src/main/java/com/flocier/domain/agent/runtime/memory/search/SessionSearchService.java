@@ -1,4 +1,4 @@
-package com.flocier.domain.agent.runtime.memory;
+package com.flocier.domain.agent.runtime.memory.search;
 
 import java.util.Map;
 

@@ -1,4 +1,4 @@
-package com.flocier.domain.agent.runtime.memory;
+package com.flocier.domain.agent.runtime.memory.injection;
 
 import com.flocier.domain.agent.runtime.memory.model.SessionHistoryMemory;
 import com.flocier.domain.agent.runtime.memory.model.SessionMemoryView;

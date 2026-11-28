@@ -1,8 +1,8 @@
 package com.flocier.infrastructure.adapter.repository.mysql;
 
-import com.flocier.domain.agent.runtime.file.ConversationFileRecord;
-import com.flocier.domain.agent.runtime.file.ConversationFileRepository;
-import com.flocier.domain.agent.runtime.file.ConversationFileSession;
+import com.flocier.domain.agent.file.ConversationFileRecord;
+import com.flocier.domain.agent.file.ConversationFileRepository;
+import com.flocier.domain.agent.file.ConversationFileSession;
 import com.flocier.infrastructure.dao.IConversationFileDao;
 import com.flocier.infrastructure.dao.po.ConversationFilePO;
 import com.flocier.infrastructure.dao.po.ConversationFileSessionPO;

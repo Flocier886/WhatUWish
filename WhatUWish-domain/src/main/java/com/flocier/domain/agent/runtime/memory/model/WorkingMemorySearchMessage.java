@@ -1,4 +1,4 @@
-package com.flocier.domain.agent.runtime.memory;
+package com.flocier.domain.agent.runtime.memory.model;
 
 import lombok.Data;
 

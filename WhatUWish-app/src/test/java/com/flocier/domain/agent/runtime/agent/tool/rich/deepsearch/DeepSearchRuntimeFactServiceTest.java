@@ -5,9 +5,9 @@ import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.protocol.Deep
 import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.protocol.DeepSearchStreamException;
 
 import com.flocier.domain.agent.runtime.agent.AgentContext;
-import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeRegistry;
-import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeLedgerRecorder;
-import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeRegistrationService;
+import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeRegistry;
+import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeLedgerRecorder;
+import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeRegistrationService;
 import com.flocier.domain.agent.runtime.event.RuntimeEventDraft;
 import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
 import com.flocier.domain.agent.runtime.event.ToolProgressPayload;

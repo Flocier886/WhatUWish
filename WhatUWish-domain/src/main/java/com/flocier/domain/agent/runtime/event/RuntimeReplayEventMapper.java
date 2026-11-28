@@ -1,7 +1,7 @@
 package com.flocier.domain.agent.runtime.event;
 
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFileMapper;
+import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFile;
+import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFileMapper;
 import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.ledger.model.replay.ArtifactReplayEntry;
 import com.flocier.domain.ledger.model.replay.CompletedReplayEntry;

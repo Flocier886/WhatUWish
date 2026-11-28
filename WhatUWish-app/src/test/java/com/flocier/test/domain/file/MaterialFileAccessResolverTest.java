@@ -1,9 +1,9 @@
 package com.flocier.test.domain.file;
 
 import com.flocier.domain.agent.runtime.agent.AgentContext;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentStore;
-import com.flocier.domain.agent.runtime.file.MaterialFileAccessResolver;
-import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
+import com.flocier.domain.agent.artifact.content.ArtifactContentStore;
+import com.flocier.domain.agent.runtime.workspace.MaterialFileAccessResolver;
+import com.flocier.domain.agent.runtime.workspace.RunWorkspaceService;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryArtifactLedgerRepository;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryConversationFileRepository;
@@ -72,7 +72,7 @@ public class MaterialFileAccessResolverTest {
             String path = "inputs/" + fileId + "-sample.pdf";
             byte[] expected = "%PDF-1.4\n".getBytes(StandardCharsets.UTF_8);
             Files.write(fixture.workspace.root(fixture.context).resolve(path), expected);
-            fixture.files.save(new com.flocier.domain.agent.runtime.file.ConversationFileRecord(fileId,
+            fixture.files.save(new com.flocier.domain.agent.file.ConversationFileRecord(fileId,
                     "session-material", "sample.pdf", "application/pdf", expected.length,
                     "hash", "local_artifact_storage", "key", "READY", java.time.Instant.now(), null));
             var prepared = fixture.resolver.prepare(fixture.context, "pdf_reader", Map.of("file_path", path));
@@ -309,7 +309,7 @@ public class MaterialFileAccessResolverTest {
         private final MaterialFileAccessResolver resolver;
 
         private Fixture() throws Exception {
-            files.createSession(new com.flocier.domain.agent.runtime.file.ConversationFileSession(
+            files.createSession(new com.flocier.domain.agent.file.ConversationFileSession(
                     "session-material", "token", java.time.Instant.now(), java.time.Instant.now().plusSeconds(3600)));
             workspace = new RunWorkspaceService(store, files, temporary.newFolder("runs").getPath());
             context.setAttribute("runId", "run-material");

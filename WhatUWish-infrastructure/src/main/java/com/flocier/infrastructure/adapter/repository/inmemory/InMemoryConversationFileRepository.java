@@ -1,8 +1,8 @@
 package com.flocier.infrastructure.adapter.repository.inmemory;
 
-import com.flocier.domain.agent.runtime.file.ConversationFileRecord;
-import com.flocier.domain.agent.runtime.file.ConversationFileRepository;
-import com.flocier.domain.agent.runtime.file.ConversationFileSession;
+import com.flocier.domain.agent.file.ConversationFileRecord;
+import com.flocier.domain.agent.file.ConversationFileRepository;
+import com.flocier.domain.agent.file.ConversationFileSession;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
 

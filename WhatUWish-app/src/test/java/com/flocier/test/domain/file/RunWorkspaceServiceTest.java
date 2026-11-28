@@ -4,9 +4,9 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.WorkspaceFileTool;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactObjectKeyBuilder;
-import com.flocier.domain.agent.runtime.file.ConversationFileRecord;
-import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
+import com.flocier.domain.agent.artifact.content.ArtifactObjectKeyBuilder;
+import com.flocier.domain.agent.file.ConversationFileRecord;
+import com.flocier.domain.agent.runtime.workspace.RunWorkspaceService;
 import com.flocier.infrastructure.artifact.adapter.LocalArtifactContentStoreBackend;
 import com.flocier.infrastructure.artifact.service.RoutingArtifactContentStore;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryConversationFileRepository;
@@ -103,7 +103,7 @@ public class RunWorkspaceServiceTest {
         assertThrows(IllegalArgumentException.class, () -> workspaces.readable(next, input));
         workspaces.removeInput(file);
         assertFalse(Files.exists(root.resolve(input)));
-        repository.createSession(new com.flocier.domain.agent.runtime.file.ConversationFileSession(
+        repository.createSession(new com.flocier.domain.agent.file.ConversationFileSession(
                 "expired", "token", Instant.now().minusSeconds(7200), Instant.now().minusSeconds(3600)));
         AgentContext expired = AgentContext.builder().sessionId("expired").build();
         workspaces.prepare(expired, List.of());
@@ -188,7 +188,7 @@ public class RunWorkspaceServiceTest {
     @Test
     public void cleanupFailureForOneSessionDoesNotBlockAnother() throws Exception {
         InMemoryConversationFileRepository failingRepository = new InMemoryConversationFileRepository() {
-            @Override public java.util.Optional<com.flocier.domain.agent.runtime.file.ConversationFileSession> findSession(String id) {
+            @Override public java.util.Optional<com.flocier.domain.agent.file.ConversationFileSession> findSession(String id) {
                 if ("broken".equals(id)) throw new IllegalStateException("repository unavailable");
                 return super.findSession(id);
             }
@@ -196,7 +196,7 @@ public class RunWorkspaceServiceTest {
         LocalArtifactContentStoreBackend backend = new LocalArtifactContentStoreBackend(temporary.newFolder("store-cleanup").getPath());
         RunWorkspaceService workspaces = new RunWorkspaceService(
                 new RoutingArtifactContentStore(List.of(backend)), failingRepository, temporary.newFolder("work-cleanup").getPath());
-        failingRepository.createSession(new com.flocier.domain.agent.runtime.file.ConversationFileSession(
+        failingRepository.createSession(new com.flocier.domain.agent.file.ConversationFileSession(
                 "expired", "token", Instant.now().minusSeconds(7200), Instant.now().minusSeconds(3600)));
         java.util.Map<String, Path> roots = new java.util.HashMap<>();
         for (String id : List.of("broken", "expired")) {
@@ -294,7 +294,7 @@ public class RunWorkspaceServiceTest {
         ConversationFileRecord file = new ConversationFileRecord(id, "session", name, "application/octet-stream", content.length,
                 hash, "local_artifact_storage", key, "READY", Instant.now(), null);
         if (repository.findSession("session").isEmpty())
-            repository.createSession(new com.flocier.domain.agent.runtime.file.ConversationFileSession(
+            repository.createSession(new com.flocier.domain.agent.file.ConversationFileSession(
                     "session", "token", Instant.now(), Instant.now().plusSeconds(3600)));
         repository.save(file);
         return file;

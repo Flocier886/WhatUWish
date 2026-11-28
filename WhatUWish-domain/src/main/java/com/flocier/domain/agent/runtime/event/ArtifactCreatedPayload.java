@@ -1,6 +1,6 @@
 package com.flocier.domain.agent.runtime.event;
 
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewDescriptor;
+import com.flocier.domain.agent.artifact.content.ArtifactPreviewDescriptor;
 import lombok.Getter;
 
 /** artifact 创建事件的受控展示数据。 */

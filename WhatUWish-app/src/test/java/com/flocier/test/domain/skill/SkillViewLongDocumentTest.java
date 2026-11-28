@@ -6,7 +6,7 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolObservationBudget;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.SkillViewTool;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.WorkspaceFileTool;
-import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
+import com.flocier.domain.agent.runtime.workspace.RunWorkspaceService;
 import com.flocier.domain.agent.runtime.skill.SkillDefinition;
 import com.flocier.domain.agent.runtime.skill.SkillPathGuard;
 import com.flocier.domain.agent.runtime.skill.SkillRegistry;

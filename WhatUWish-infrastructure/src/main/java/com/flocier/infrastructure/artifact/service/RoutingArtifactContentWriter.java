@@ -2,11 +2,11 @@ package com.flocier.infrastructure.artifact.service;
 
 import com.flocier.infrastructure.artifact.port.ArtifactContentWriterBackend;
 
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentWriteRequest;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentRemover;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentWriter;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactStoredContent;
+import com.flocier.domain.agent.artifact.content.ArtifactContentWriteRequest;
+import com.flocier.domain.agent.artifact.content.ArtifactContentLocator;
+import com.flocier.domain.agent.artifact.content.ArtifactContentRemover;
+import com.flocier.domain.agent.artifact.content.ArtifactContentWriter;
+import com.flocier.domain.agent.artifact.content.ArtifactStoredContent;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;

@@ -1,10 +1,10 @@
 package com.flocier.test.auth;
 
 import com.flocier.application.agent.artifact.ArtifactContentApplicationService;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentAccessService;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
-import com.flocier.domain.agent.runtime.artifact.content.UserAwareArtifactAccessAuthorizer;
-import com.flocier.domain.agent.runtime.file.ConversationFileSession;
+import com.flocier.domain.agent.artifact.content.ArtifactContentAccessService;
+import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFile;
+import com.flocier.domain.agent.artifact.content.UserAwareArtifactAccessAuthorizer;
+import com.flocier.domain.agent.file.ConversationFileSession;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.ledger.model.entity.SessionLedgerEntity;

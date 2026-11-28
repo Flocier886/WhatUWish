@@ -24,7 +24,7 @@ import com.flocier.domain.agent.runtime.llm.ToolCall;
 import com.flocier.domain.agent.runtime.llm.toolask.ToolAskRequest;
 import com.flocier.domain.agent.runtime.llm.toolask.ToolAskResponse;
 import com.flocier.domain.agent.runtime.memory.injection.SessionContextCompactionService;
-import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
+import com.flocier.domain.agent.runtime.workspace.RunWorkspaceService;
 import com.flocier.domain.agent.execute.react.ReactAgentWorkflowExecuteStrategy;
 import com.flocier.domain.agent.execute.react.step.ReactWorkflowRootNode;
 import com.flocier.domain.agent.execute.react.step.ReactWorkflowRunAgentsNode;

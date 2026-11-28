@@ -1,6 +1,6 @@
 package com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.protocol;
 
-import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeDescriptor;
+import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeDescriptor;
 
 import lombok.Data;
 import lombok.NoArgsConstructor;

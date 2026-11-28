@@ -7,8 +7,8 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.SkillViewTool;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.SkillsSearchTool;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.WorkspaceFileTool;
-import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
-import com.flocier.domain.agent.runtime.file.WorkspaceArtifactRegistrationService;
+import com.flocier.domain.agent.runtime.workspace.RunWorkspaceService;
+import com.flocier.domain.agent.runtime.workspace.WorkspaceArtifactRegistrationService;
 import com.flocier.domain.agent.runtime.agent.tool.mcp.McpToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.mcp.McpToolDefinition;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.ArtifactReadTool;
@@ -38,16 +38,16 @@ import com.flocier.types.agent.config.OpenCliProperties;
 import com.flocier.types.agent.config.BrowserRelayProperties;
 import com.flocier.domain.agent.runtime.agent.tool.rich.codeinterpreter.CodeInterpreterTool;
 import com.flocier.domain.agent.runtime.agent.tool.rich.codeinterpreter.CodeInterpreterStreamClient;
-import com.flocier.domain.agent.runtime.artifact.WorkspaceArtifactDeliveryService;
-import com.flocier.domain.agent.runtime.file.WorkspaceOutputPersistence;
-import com.flocier.domain.agent.runtime.file.MaterialFileAccessResolver;
+import com.flocier.domain.agent.runtime.artifact.delivery.WorkspaceArtifactDeliveryService;
+import com.flocier.domain.agent.runtime.workspace.WorkspaceOutputPersistence;
+import com.flocier.domain.agent.runtime.workspace.MaterialFileAccessResolver;
 import com.alibaba.fastjson.JSON;
 import org.springframework.core.io.ClassPathResource;
 import java.nio.charset.StandardCharsets;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.RagRetrievalTool;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.SessionSearchTool;
 import com.flocier.domain.agent.runtime.memory.search.SessionSearchService;
-import com.flocier.domain.agent.runtime.artifact.ArtifactReadAccessResolver;
+import com.flocier.domain.agent.runtime.artifact.read.ArtifactReadAccessResolver;
 import com.flocier.domain.agent.rag.armory.RagAdvanceAdvisorBeansProvider;
 import com.flocier.domain.agent.rag.retrieval.EnhancedRagRetriever;
 import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.transport.DeepSearchStreamClient;
@@ -157,9 +157,9 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
     @Resource
     private MaterialFileAccessResolver materialFileAccessResolver;
     @Resource
-    private com.flocier.domain.agent.runtime.artifact.content.ArtifactContentWriter materialArtifactWriter;
+    private com.flocier.domain.agent.artifact.content.ArtifactContentWriter materialArtifactWriter;
     @Resource
-    private com.flocier.domain.agent.runtime.artifact.content.ArtifactContentRemover materialArtifactRemover;
+    private com.flocier.domain.agent.artifact.content.ArtifactContentRemover materialArtifactRemover;
     @Value("${artifact.content.write-storage-type:local_artifact_storage}")
     private String materialArtifactStorageType;
     @Value("${artifact.content.write-prefix:}")

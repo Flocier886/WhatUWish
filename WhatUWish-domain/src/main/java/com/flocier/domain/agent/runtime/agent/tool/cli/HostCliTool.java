@@ -9,8 +9,8 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
-import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
-import com.flocier.domain.agent.runtime.file.WorkspaceArtifactRegistrationService;
+import com.flocier.domain.agent.runtime.workspace.RunWorkspaceService;
+import com.flocier.domain.agent.runtime.workspace.WorkspaceArtifactRegistrationService;
 import com.flocier.types.agent.config.HostCliProperties;
 import org.apache.commons.lang3.StringUtils;
 

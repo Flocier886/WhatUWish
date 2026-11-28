@@ -1,13 +1,13 @@
 package com.flocier.test.domain.ledger;
 
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
+import com.flocier.domain.agent.artifact.content.ArtifactContentLocator;
 import com.flocier.types.artifact.exception.ArtifactContentStoreException;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactStorageType;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactStoredContent;
-import com.flocier.domain.agent.runtime.artifact.migration.ArtifactMigrationResult;
-import com.flocier.domain.agent.runtime.artifact.migration.ArtifactMigrationService;
-import com.flocier.domain.agent.runtime.artifact.migration.ArtifactMigrationStatus;
-import com.flocier.domain.agent.runtime.artifact.migration.ArtifactMigrationWriter;
+import com.flocier.domain.agent.artifact.content.ArtifactStorageType;
+import com.flocier.domain.agent.artifact.content.ArtifactStoredContent;
+import com.flocier.domain.agent.artifact.migration.ArtifactMigrationResult;
+import com.flocier.domain.agent.artifact.migration.ArtifactMigrationService;
+import com.flocier.domain.agent.artifact.migration.ArtifactMigrationStatus;
+import com.flocier.domain.agent.artifact.migration.ArtifactMigrationWriter;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.infrastructure.artifact.port.ArtifactContentStoreBackend;
 import com.flocier.infrastructure.artifact.service.RoutingArtifactContentStore;

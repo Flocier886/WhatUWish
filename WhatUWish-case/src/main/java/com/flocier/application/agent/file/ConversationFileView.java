@@ -1,6 +1,6 @@
 package com.flocier.application.agent.file;
 
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewDescriptor;
+import com.flocier.domain.agent.artifact.content.ArtifactPreviewDescriptor;
 
 import java.time.Instant;
 

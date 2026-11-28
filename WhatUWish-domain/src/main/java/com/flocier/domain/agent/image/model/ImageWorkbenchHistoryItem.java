@@ -1,6 +1,6 @@
 package com.flocier.domain.agent.image.model;
 
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
+import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFile;
 import java.time.Instant;
 import java.util.List;
 import lombok.Builder;

@@ -1,7 +1,7 @@
 package com.flocier.test.auth;
 
-import com.flocier.domain.agent.runtime.file.ConversationFileRepository;
-import com.flocier.domain.agent.runtime.file.ConversationFileSession;
+import com.flocier.domain.agent.file.ConversationFileRepository;
+import com.flocier.domain.agent.file.ConversationFileSession;
 import com.flocier.infrastructure.adapter.repository.mysql.ConversationFileAdapter;
 import com.flocier.infrastructure.dao.IConversationFileDao;
 import org.apache.ibatis.session.SqlSessionFactory;

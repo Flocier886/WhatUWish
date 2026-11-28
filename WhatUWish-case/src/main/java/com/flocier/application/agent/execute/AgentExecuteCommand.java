@@ -4,7 +4,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
-import com.flocier.domain.agent.runtime.file.ConversationFileRecord;
+import com.flocier.domain.agent.file.ConversationFileRecord;
 import java.util.List;
 
 @Data

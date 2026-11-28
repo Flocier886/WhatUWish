@@ -1,4 +1,4 @@
-package com.flocier.domain.agent.runtime.memory.review;
+package com.flocier.domain.agent.runtime.skill.review;
 
 import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.*;

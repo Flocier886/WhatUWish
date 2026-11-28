@@ -1,7 +1,7 @@
 package com.flocier.domain.agent.runtime.agent.tool.rich.report;
 
 import com.flocier.domain.agent.runtime.agent.AgentContext;
-import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeBinding;
+import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeBinding;
 import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;

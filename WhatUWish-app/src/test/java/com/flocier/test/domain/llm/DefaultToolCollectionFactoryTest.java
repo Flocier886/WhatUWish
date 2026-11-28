@@ -12,7 +12,7 @@ import com.flocier.domain.agent.runtime.agent.tool.builtin.SessionSearchTool;
 import com.flocier.domain.agent.adapter.port.BrowserRelaySocketPort;
 import com.flocier.domain.agent.adapter.port.cli.CliExecutionPort;
 import com.flocier.domain.agent.browser.LocalBrowserOwner;
-import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
+import com.flocier.domain.agent.runtime.workspace.RunWorkspaceService;
 import com.flocier.domain.agent.runtime.memory.search.SessionSearchService;
 import com.flocier.domain.agent.rag.armory.RagAdvanceAdvisorBeansProvider;
 import com.flocier.domain.agent.rag.retrieval.EnhancedRagRetriever;

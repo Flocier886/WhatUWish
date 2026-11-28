@@ -6,9 +6,9 @@ import com.flocier.domain.agent.runtime.agent.tool.python.PythonToolResponseEnti
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentRemover;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentWriter;
-import com.flocier.domain.agent.runtime.file.MaterialFileAccessResolver;
+import com.flocier.domain.agent.artifact.content.ArtifactContentRemover;
+import com.flocier.domain.agent.artifact.content.ArtifactContentWriter;
+import com.flocier.domain.agent.runtime.workspace.MaterialFileAccessResolver;
 import com.flocier.domain.agent.runtime.skill.SkillDefinition;
 import com.flocier.domain.agent.runtime.skill.SkillPathGuard;
 import com.flocier.domain.agent.runtime.skill.SkillRegistry;

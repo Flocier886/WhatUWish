@@ -2,8 +2,8 @@ package com.flocier.test.domain.ledger;
 
 import com.flocier.application.agent.file.ConversationFileService;
 import com.flocier.application.agent.file.ConversationFileSessionService;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactStorageType;
+import com.flocier.domain.agent.artifact.content.ArtifactContentLocator;
+import com.flocier.domain.agent.artifact.content.ArtifactStorageType;
 import com.flocier.config.ArtifactS3Configuration;
 import com.flocier.infrastructure.artifact.config.ArtifactS3Properties;
 import com.flocier.infrastructure.artifact.service.RoutingArtifactContentStore;

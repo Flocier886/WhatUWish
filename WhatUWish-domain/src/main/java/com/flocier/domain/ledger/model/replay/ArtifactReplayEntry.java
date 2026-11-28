@@ -1,8 +1,8 @@
 package com.flocier.domain.ledger.model.replay;
 
 import com.flocier.types.artifact.model.ArtifactAccessState;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewPolicy;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewDescriptor;
+import com.flocier.domain.agent.artifact.content.ArtifactPreviewPolicy;
+import com.flocier.domain.agent.artifact.content.ArtifactPreviewDescriptor;
 import lombok.Getter;
 
 /** 可见 artifact 的白名单元数据回放条目。 */
