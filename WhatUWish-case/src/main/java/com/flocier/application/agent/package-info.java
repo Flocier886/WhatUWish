@@ -13,7 +13,7 @@
  *   <li>{@code desktopcontrol}：桌面接管状态迁移与归属校验。</li>
  *   <li>{@code execute}：Agent 命令、执行策略与 Runtime Agent 调度。</li>
  *   <li>{@code file}：Run 前会话文件的上传、选择、预览与下载编排；命名、MIME 与预览规则
- *       位于 {@code domain.agent.runtime.file.ConversationFilePolicy}。</li>
+ *       位于 {@code domain.agent.file.ConversationFilePolicy}。</li>
  *   <li>{@code image}：图片工作台用例，仅做命令/视图映射，领域逻辑位于
  *       {@code domain.agent.image}。</li>
  *   <li>{@code runtimeevent.live}：实时事件的作用域、订阅注册表与发布适配。</li>

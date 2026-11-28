@@ -230,13 +230,12 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
             if (!hasTool(tools, "emit_ui_patch")) tools.add(new EmitUiPatchTool());
             if (codeExecutionEnabled && !hasTool(tools, "code_execution"))
                 tools.add(new CodeExecutionTool(materialPythonService, pythonToolClient, materialFileAccessResolver,
-                        materialArtifactWriter, materialArtifactRemover, materialArtifactStorageType, materialArtifactPrefix));
+                        workspaceOutputPersistence()));
             if (desktopControlEnabled && codeExecutionEnabled && !hasTool(tools, RequestDesktopControlTool.NAME))
                 tools.add(new RequestDesktopControlTool(desktopSessionPort));
             if (codeExecutionEnabled && !hasTool(tools, BashTool.NAME))
                 tools.add(new BashTool(materialPythonService, pythonToolClient, materialFileAccessResolver,
-                        materialArtifactWriter, materialArtifactRemover, materialArtifactStorageType, materialArtifactPrefix,
-                        skillRegistry, reactorConfig.getSkillRuntimeOptions()));
+                        workspaceOutputPersistence(), skillRegistry, reactorConfig.getSkillRuntimeOptions()));
             if (codeInterpreterEnabled && !hasTool(tools, "code_interpreter"))
                 tools.add(new CodeInterpreterTool(materialPythonService, codeInterpreterStreamClient,
                         materialFileAccessResolver,
@@ -301,6 +300,12 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
         }
     }
 
+    /** 材料桥共用同一内容写入配置；工具只接收已装配好的持久化协作者。 */
+    private WorkspaceOutputPersistence workspaceOutputPersistence() {
+        return new WorkspaceOutputPersistence(materialArtifactWriter, materialArtifactRemover,
+                materialArtifactStorageType, materialArtifactPrefix);
+    }
+
     /** 从材料目录读取模型可见定义，各名称复用同一执行适配器。 */
     private void appendMaterialTools(List<BaseTool> tools) {
         try (var input = new ClassPathResource("material-tool-catalog.json").getInputStream()) {
@@ -311,7 +316,7 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
                 Map<?, ?> definition = (Map<?, ?>) entry.getValue();
                 tools.add(new MaterialTool(entry.getKey(), String.valueOf(definition.get("description")),
                         definition.get("params"), materialPythonService, pythonToolClient, materialFileAccessResolver,
-                        materialArtifactWriter, materialArtifactRemover, materialArtifactStorageType, materialArtifactPrefix));
+                        workspaceOutputPersistence()));
             }
         } catch (Exception failure) {
             throw new IllegalStateException("材料工具目录无法加载", failure);
@@ -322,8 +327,7 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
         for (var contract : DocGenContracts.all()) {
             if (hasTool(tools, contract.getName())) continue;
             tools.add(new DocGenMaterialTool(contract, materialPythonService, pythonToolClient,
-                    materialFileAccessResolver, materialArtifactWriter, materialArtifactRemover,
-                    materialArtifactStorageType, materialArtifactPrefix));
+                    materialFileAccessResolver, workspaceOutputPersistence()));
         }
     }
 

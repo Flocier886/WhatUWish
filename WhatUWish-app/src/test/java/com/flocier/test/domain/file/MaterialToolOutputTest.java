@@ -1,5 +1,7 @@
 package com.flocier.test.domain.file;
 
+import com.flocier.domain.agent.runtime.workspace.WorkspaceOutputPersistence;
+
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.artifact.delivery.WorkspaceArtifactDeliveryService;
@@ -119,8 +121,9 @@ public class MaterialToolOutputTest {
         when(client.executeMaterial(anyString(), eq("bash"), any(), any(), any())).thenReturn(response);
         ArtifactContentWriter writer = mock(ArtifactContentWriter.class);
         when(writer.write(any())).thenReturn(new ArtifactStoredContent(content.length));
-        BashTool tool = new BashTool("http://python", client, access, writer,
-                mock(ArtifactContentRemover.class), "local_artifact_storage", "", null, null);
+        BashTool tool = new BashTool("http://python", client, access,
+                new WorkspaceOutputPersistence(writer, mock(ArtifactContentRemover.class),
+                        "local_artifact_storage", ""), null, null);
         ToolResultPayload result = (ToolResultPayload) tool.execute(
                 ToolInvokeRequest.builder().toolName("bash").arguments(Map.of("command", "exit 7")).build(),
                 AgentContext.builder().build());
@@ -151,8 +154,8 @@ public class MaterialToolOutputTest {
         response.setSuccess(true);
         when(client.executeMaterial(anyString(), eq("bash"), any(), any(), any())).thenReturn(response);
         BashTool tool = new BashTool("http://python", client, access,
-                mock(ArtifactContentWriter.class), mock(ArtifactContentRemover.class),
-                "local_artifact_storage", "", registry, options);
+                new WorkspaceOutputPersistence(mock(ArtifactContentWriter.class),
+                        mock(ArtifactContentRemover.class), "local_artifact_storage", ""), registry, options);
         tool.execute(ToolInvokeRequest.builder().toolName("bash")
                 .arguments(Map.of("command", "python skills/demo/scripts/run.py")).build(),
                 AgentContext.builder().build());
@@ -225,8 +228,9 @@ public class MaterialToolOutputTest {
                 .thenReturn(response);
         ArtifactContentWriter writer = mock(ArtifactContentWriter.class);
         when(writer.write(any())).thenReturn(new ArtifactStoredContent(7));
-        CodeExecutionTool tool = new CodeExecutionTool("http://python", client, access, writer,
-                mock(ArtifactContentRemover.class), "local_artifact_storage", "");
+        CodeExecutionTool tool = new CodeExecutionTool("http://python", client, access,
+                new WorkspaceOutputPersistence(writer, mock(ArtifactContentRemover.class),
+                        "local_artifact_storage", ""));
 
         ToolResultPayload result = (ToolResultPayload) tool.execute(
                 ToolInvokeRequest.builder().toolName("code_execution").arguments(Map.of("source", "x"))
@@ -251,8 +255,9 @@ public class MaterialToolOutputTest {
                 "relativePath", "outputs/data.csv", "sha256", sha256("original".getBytes(StandardCharsets.UTF_8)))));
         when(client.executeMaterial(anyString(), eq("code_execution"), any(), any(), any())).thenReturn(response);
         ArtifactContentWriter writer = mock(ArtifactContentWriter.class);
-        CodeExecutionTool tool = new CodeExecutionTool("http://python", client, access, writer,
-                mock(ArtifactContentRemover.class), "local_artifact_storage", "");
+        CodeExecutionTool tool = new CodeExecutionTool("http://python", client, access,
+                new WorkspaceOutputPersistence(writer, mock(ArtifactContentRemover.class),
+                        "local_artifact_storage", ""));
 
         ToolResultPayload result = (ToolResultPayload) tool.execute(
                 ToolInvokeRequest.builder().toolName("code_execution").arguments(Map.of("source", "print(1)"))
@@ -275,8 +280,9 @@ public class MaterialToolOutputTest {
                     return response();
                 });
         ArtifactContentWriter writer = mock(ArtifactContentWriter.class);
-        CodeExecutionTool tool = new CodeExecutionTool("http://python", client, access, writer,
-                mock(ArtifactContentRemover.class), "local_artifact_storage", "");
+        CodeExecutionTool tool = new CodeExecutionTool("http://python", client, access,
+                new WorkspaceOutputPersistence(writer, mock(ArtifactContentRemover.class),
+                        "local_artifact_storage", ""));
         try {
             ToolResultPayload result = (ToolResultPayload) tool.execute(
                     ToolInvokeRequest.builder().toolName("code_execution").arguments(Map.of("source", "print(1)"))
@@ -431,6 +437,6 @@ public class MaterialToolOutputTest {
     private MaterialTool tool(PythonToolClient client, MaterialFileAccessResolver access,
                               ArtifactContentWriter writer, ArtifactContentRemover remover) {
         return new MaterialTool("data_clean", "clean", Map.of(), "http://python", client, access,
-                writer, remover, "local_artifact_storage", "");
+                new WorkspaceOutputPersistence(writer, remover, "local_artifact_storage", ""));
     }
 }

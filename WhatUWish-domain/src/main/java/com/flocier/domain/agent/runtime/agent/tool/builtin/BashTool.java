@@ -6,9 +6,8 @@ import com.flocier.domain.agent.runtime.agent.tool.python.PythonToolResponseEnti
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
-import com.flocier.domain.agent.artifact.content.ArtifactContentRemover;
-import com.flocier.domain.agent.artifact.content.ArtifactContentWriter;
 import com.flocier.domain.agent.runtime.workspace.MaterialFileAccessResolver;
+import com.flocier.domain.agent.runtime.workspace.WorkspaceOutputPersistence;
 import com.flocier.domain.agent.runtime.skill.SkillDefinition;
 import com.flocier.domain.agent.runtime.skill.SkillPathGuard;
 import com.flocier.domain.agent.runtime.skill.SkillRegistry;
@@ -34,11 +33,9 @@ public final class BashTool extends MaterialTool {
     private final SkillRuntimeOptions skillOptions;
 
     public BashTool(String pythonService, PythonToolClient client, MaterialFileAccessResolver access,
-                    ArtifactContentWriter writer, ArtifactContentRemover remover,
-                    String writeStorageType, String writePrefix,
+                    WorkspaceOutputPersistence outputs,
                     SkillRegistry skillRegistry, SkillRuntimeOptions skillOptions) {
-        super(NAME, DESCRIPTION, paramsDefinition(), pythonService, client, access,
-                writer, remover, writeStorageType, writePrefix);
+        super(NAME, DESCRIPTION, paramsDefinition(), pythonService, client, access, outputs);
         this.skillRegistry = skillRegistry;
         this.skillOptions = skillOptions;
     }

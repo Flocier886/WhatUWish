@@ -5,9 +5,8 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.MaterialTool;
 import com.flocier.domain.agent.runtime.agent.tool.python.PythonToolClient;
-import com.flocier.domain.agent.artifact.content.ArtifactContentRemover;
-import com.flocier.domain.agent.artifact.content.ArtifactContentWriter;
 import com.flocier.domain.agent.runtime.workspace.MaterialFileAccessResolver;
+import com.flocier.domain.agent.runtime.workspace.WorkspaceOutputPersistence;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -15,10 +14,8 @@ import java.util.Map;
 /** 把 master 的文件名参数映射为本站会话工作区输出路径。 */
 public class DocGenMaterialTool extends MaterialTool {
     public DocGenMaterialTool(AbstractDocGenTool contract, String pythonService, PythonToolClient client,
-                              MaterialFileAccessResolver access, ArtifactContentWriter writer,
-                              ArtifactContentRemover remover, String writeStorageType, String writePrefix) {
-        super(contract.getName(), contract.description(), contract.params(), pythonService, client,
-                access, writer, remover, writeStorageType, writePrefix);
+                              MaterialFileAccessResolver access, WorkspaceOutputPersistence outputs) {
+        super(contract.getName(), contract.description(), contract.params(), pythonService, client, access, outputs);
     }
 
     @Override
