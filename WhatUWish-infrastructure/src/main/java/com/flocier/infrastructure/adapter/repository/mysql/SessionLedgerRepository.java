@@ -51,13 +51,17 @@ public class SessionLedgerRepository implements ISessionLedgerRepository {
     }
 
     @Override
-    public List<SessionLedgerEntity> findRecentActiveSessionsByUser(String userId, Integer limit) {
-        return sessionLedgerDao.queryRecentActiveSessionsByUser(userId, limit).stream().map(this::toEntity).toList();
+    public List<SessionLedgerEntity> findRecentActiveSessionsByUser(String userId, Instant cursorActiveAt,
+                                                                    String cursorSessionId, Integer limit) {
+        return sessionLedgerDao.queryRecentActiveSessionsByUser(userId, toLocalDateTime(cursorActiveAt),
+                cursorSessionId, limit).stream().map(this::toEntity).toList();
     }
 
     @Override
-    public List<SessionLedgerEntity> findLegacySessions(Integer limit) {
-        return sessionLedgerDao.queryLegacySessions(limit).stream().map(this::toEntity).toList();
+    public List<SessionLedgerEntity> findLegacySessions(Instant cursorActiveAt, String cursorSessionId,
+                                                        Integer limit) {
+        return sessionLedgerDao.queryLegacySessions(toLocalDateTime(cursorActiveAt), cursorSessionId, limit)
+                .stream().map(this::toEntity).toList();
     }
 
     private SessionLedgerPO toPo(SessionLedgerEntity entity) {

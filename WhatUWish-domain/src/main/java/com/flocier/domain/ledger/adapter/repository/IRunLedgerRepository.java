@@ -3,6 +3,7 @@ package com.flocier.domain.ledger.adapter.repository;
 import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.ledger.model.entity.RunLedgerStats;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -24,7 +25,15 @@ public interface IRunLedgerRepository {
     Optional<RunLedgerEntity> findByIdempotencyKey(String idempotencyKey);
 
     /** 查询某个会话下的执行列表。 */
-    List<RunLedgerEntity> findBySessionId(String sessionId, Integer limit);
+    default List<RunLedgerEntity> findBySessionId(String sessionId, Integer limit) {
+        return findBySessionId(sessionId, null, null, limit);
+    }
+
+    /**
+     * 按开始时间倒序 + Run 标识倒序的键集分页。
+     * 游标为空表示第一页；否则只返回严格位于该游标之后的 Run。
+     */
+    List<RunLedgerEntity> findBySessionId(String sessionId, Instant cursorStartedAt, String cursorRunId, Integer limit);
 
     /** 查询某个会话下属于指定用户的执行列表。 */
     List<RunLedgerEntity> findBySessionIdAndUser(String sessionId, String userId, Integer limit);

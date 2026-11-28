@@ -5,6 +5,8 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.time.Instant;
+
 /** Run 维度的查询条件对象。 */
 @Data
 @Builder
@@ -21,4 +23,8 @@ public class LedgerRunQueryEntity {
     private String traceId;
     /** 返回数量限制。 */
     private Integer limit;
+    /** 键集分页：上一页最后一条 Run 的开始时间。 */
+    private Instant afterStartedAt;
+    /** 键集分页：上一页最后一条 Run 的标识。 */
+    private String afterRunId;
 }

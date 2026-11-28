@@ -6,6 +6,7 @@ import com.flocier.domain.ledger.model.entity.RunLedgerStats;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -62,10 +63,12 @@ public class InMemoryRunLedgerRepository implements IRunLedgerRepository {
     }
 
     @Override
-    public List<RunLedgerEntity> findBySessionId(String sessionId, Integer limit) {
+    public List<RunLedgerEntity> findBySessionId(String sessionId, Instant cursorStartedAt, String cursorRunId,
+                                                 Integer limit) {
         return storage.stream()
                 .filter(item -> sessionId == null || sessionId.equals(item.getSessionId()))
-                .sorted(Comparator.comparing(RunLedgerEntity::getStartedAt, Comparator.nullsLast(Comparator.naturalOrder())))
+                .filter(item -> afterCursor(item, cursorStartedAt, cursorRunId))
+                .sorted(RUN_ORDER)
                 .limit(normalizeLimit(limit))
                 .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
     }
@@ -75,9 +78,28 @@ public class InMemoryRunLedgerRepository implements IRunLedgerRepository {
         return storage.stream()
                 .filter(item -> sessionId == null || sessionId.equals(item.getSessionId()))
                 .filter(item -> userId != null && userId.equals(item.getUserId()))
-                .sorted(Comparator.comparing(RunLedgerEntity::getStartedAt, Comparator.nullsLast(Comparator.naturalOrder())))
+                .sorted(RUN_ORDER)
                 .limit(normalizeLimit(limit))
                 .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
+    }
+
+    /** 与 SQL 一致：开始时间倒序 + Run 标识倒序。 */
+    private static final Comparator<RunLedgerEntity> RUN_ORDER =
+            Comparator.comparing(RunLedgerEntity::getStartedAt, Comparator.nullsLast(Comparator.reverseOrder()))
+                    .thenComparing(RunLedgerEntity::getRunId, Comparator.nullsLast(Comparator.reverseOrder()));
+
+    /** 键集语义：只保留严格位于游标之后的记录。 */
+    private boolean afterCursor(RunLedgerEntity item, Instant cursorStartedAt, String cursorRunId) {
+        if (cursorStartedAt == null || cursorRunId == null) {
+            return true;
+        }
+        Instant startedAt = item.getStartedAt();
+        if (startedAt == null) {
+            return false;
+        }
+        int comparison = startedAt.compareTo(cursorStartedAt);
+        return comparison < 0 || (comparison == 0 && item.getRunId() != null
+                && item.getRunId().compareTo(cursorRunId) < 0);
     }
 
     @Override

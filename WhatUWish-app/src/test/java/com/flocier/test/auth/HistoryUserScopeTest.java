@@ -55,21 +55,21 @@ public class HistoryUserScopeTest {
     @Test
     public void normalUserListOnlyQueriesOwnedSessions() {
         bind("user-a", UserRole.USER);
-        Mockito.when(ledgerQuery.queryRecentSessionsByUser("user-a", 50))
+        Mockito.when(ledgerQuery.queryRecentSessionsByUser("user-a", 51, null, null))
                 .thenReturn(List.of(session("s-own", "user-a", 10)));
 
         List<String> ids = service.listSessions(50).stream().map(item -> item.getSessionId()).toList();
 
         Assert.assertEquals(List.of("s-own"), ids);
-        Mockito.verify(ledgerQuery, Mockito.never()).queryLegacySessions(any());
+        Mockito.verify(ledgerQuery, Mockito.never()).queryLegacySessions(any(), any(), any());
     }
 
     @Test
     public void adminListMergesOwnedAndLegacySessionsByRecency() {
         bind("admin", UserRole.ADMIN);
-        Mockito.when(ledgerQuery.queryRecentSessionsByUser("admin", 50))
+        Mockito.when(ledgerQuery.queryRecentSessionsByUser("admin", 51, null, null))
                 .thenReturn(List.of(session("s-own", "admin", 10)));
-        Mockito.when(ledgerQuery.queryLegacySessions(50))
+        Mockito.when(ledgerQuery.queryLegacySessions(51, null, null))
                 .thenReturn(List.of(session("s-legacy", null, 20)));
 
         List<String> ids = service.listSessions(50).stream().map(item -> item.getSessionId()).toList();
@@ -82,7 +82,7 @@ public class HistoryUserScopeTest {
         bind("user-a", UserRole.USER);
         Mockito.when(ledgerQuery.querySession("s-own")).thenReturn(java.util.Optional.of(session("s-own", "user-a", 10)));
         Mockito.when(ledgerQuery.queryRuns(any())).thenReturn(List.of());
-        Mockito.when(replayService.replaySession(eq("s-own"), any())).thenReturn(List.of());
+        Mockito.when(replayService.replayRuns(any())).thenReturn(List.of());
 
         Assert.assertTrue(service.findSession("s-own", 50, true).isPresent());
     }
@@ -101,7 +101,7 @@ public class HistoryUserScopeTest {
         bind("admin", UserRole.ADMIN);
         Mockito.when(ledgerQuery.querySession("s-legacy")).thenReturn(java.util.Optional.of(session("s-legacy", null, 10)));
         Mockito.when(ledgerQuery.queryRuns(any())).thenReturn(List.of());
-        Mockito.when(replayService.replaySession(eq("s-legacy"), any())).thenReturn(List.of());
+        Mockito.when(replayService.replayRuns(any())).thenReturn(List.of());
         Mockito.when(ledgerQuery.querySession("s-other")).thenReturn(java.util.Optional.of(session("s-other", "user-b", 10)));
 
         Assert.assertTrue(service.findSession("s-legacy", 50, true).isPresent());
@@ -160,7 +160,7 @@ public class HistoryUserScopeTest {
         } catch (AuthenticationException expected) {
             Assert.assertEquals("UNAUTHENTICATED", expected.getCode());
         }
-        Mockito.verify(ledgerQuery, Mockito.never()).queryRecentSessionsByUser(anyString(), any());
+        Mockito.verify(ledgerQuery, Mockito.never()).queryRecentSessionsByUser(anyString(), any(), any(), any());
     }
 
     private void bind(String userId, UserRole role) {

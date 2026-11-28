@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState, type RefObject } from 'react';
 import { ArrowDown, ImagePlus, Menu, Sparkles, X } from 'lucide-react';
 import { useRef } from 'react';
 import { useRuntimeConsole } from './useRuntimeConsole';
@@ -16,7 +16,8 @@ import { GenUiActionBridge } from '@/features/genui/GenUiActionBridge';
 import { projectGenUiCanvases } from '@/features/genui/projectGenUiCanvases';
 
 export function App() {
-  const { state, sessions, activeEvents, startRun, selectSession, createSession, desktopControls, completeDesktopControl } = useRuntimeConsole();
+  const { state, sessions, activeEvents, startRun, selectSession, createSession, desktopControls, completeDesktopControl,
+    sessionsHasMore, sessionsLoadingMore, loadMoreSessions, runsHasMore, runsLoadingEarlier, loadEarlierRuns } = useRuntimeConsole();
   const [selectedAgentId, setSelectedAgentId] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
@@ -32,6 +33,7 @@ export function App() {
   const [workspaceFocused, setWorkspaceFocused] = useState(false);
   const [showImageWorkbench, setShowImageWorkbench] = useState(false);
   const conversationRef = useRef<HTMLDivElement>(null);
+  const earlierScrollAnchor = useRef<{ sessionId: string; height: number; top: number } | null>(null);
   const mobileNavReturnFocusRef = useRef<HTMLElement | null>(null);
   const previousMobileNavOpenRef = useRef(false);
   const desktopSearchRef = useRef<HTMLInputElement>(null);
@@ -173,7 +175,27 @@ export function App() {
   };
 
   const activeSessionTitle = sessions.find((session) => session.sessionId === state.activeSessionId)?.title ?? '新对话';
-  const navigation = (searchInputRef: RefObject<HTMLInputElement | null>) => <SessionSidebar sessions={sessions} activeSessionId={state.activeSessionId} collapsed={collapsed} searchQuery={sessionSearchQuery} onSearchQueryChange={setSessionSearchQuery} searchInputRef={searchInputRef} onToggle={() => setCollapsed((value) => !value)} onCreate={() => { setMobileNavOpen(false); void createSession(); }} onSelect={(sessionId) => { void selectSession(sessionId); setMobileNavOpen(false); }} />;
+  /** 加载更早记录前记录滚动高度，加载完成后补偿，保持正在阅读的位置。 */
+  const loadEarlier = () => {
+    const element = conversationRef.current;
+    if (element && runsHasMore && !runsLoadingEarlier) {
+      earlierScrollAnchor.current = {
+        sessionId: state.activeSessionId, height: element.scrollHeight, top: element.scrollTop,
+      };
+    }
+    void loadEarlierRuns();
+  };
+
+  useLayoutEffect(() => {
+    const anchor = earlierScrollAnchor.current;
+    const element = conversationRef.current;
+    if (!anchor || !element) return;
+    earlierScrollAnchor.current = null;
+    if (anchor.sessionId !== state.activeSessionId) return;
+    element.scrollTop = anchor.top + (element.scrollHeight - anchor.height);
+  }, [state.activeSessionId, state.runIdsBySession]);
+
+  const navigation = (searchInputRef: RefObject<HTMLInputElement | null>) => <SessionSidebar sessions={sessions} activeSessionId={state.activeSessionId} collapsed={collapsed} hasMore={sessionsHasMore} loadingMore={sessionsLoadingMore} searchQuery={sessionSearchQuery} onSearchQueryChange={setSessionSearchQuery} searchInputRef={searchInputRef} onToggle={() => setCollapsed((value) => !value)} onCreate={() => { setMobileNavOpen(false); void createSession(); }} onSelect={(sessionId) => { void selectSession(sessionId); setMobileNavOpen(false); }} onLoadMore={() => { void loadMoreSessions(); }} />;
 
   return <div className="chat-workspace">
     <GenUiActionBridge busy={submitting || state.streamState === 'STREAMING'} sendMessage={(message) => { void submit(message, 20); }} />
@@ -200,7 +222,7 @@ export function App() {
           {showImageWorkbench ? <ImageGenerationWorkbench sessionId={state.activeSessionId} /> : <div className={`runtime-content-grid ${workspaceFocused ? 'runtime-content-focused' : ''}`}>
             <div className="runtime-conversation-pane">
               <div className="conversation-scroll" ref={conversationRef} onScroll={onScroll}>
-                <ConversationStream state={state} operationsByRunId={operationsByRunId} desktopControls={desktopControls} onCompleteDesktopControl={completeDesktopControl} workspaceTarget={workspace.target} onWorkspaceSelect={selectWorkspaceTarget} onSuggestionSelect={setSuggestedTask} />
+                <ConversationStream state={state} operationsByRunId={operationsByRunId} desktopControls={desktopControls} onCompleteDesktopControl={completeDesktopControl} workspaceTarget={workspace.target} onWorkspaceSelect={selectWorkspaceTarget} onSuggestionSelect={setSuggestedTask} hasEarlierRuns={runsHasMore} loadingEarlierRuns={runsLoadingEarlier} onLoadEarlier={loadEarlier} />
               </div>
               {hasUnreadOutput && <button className="return-latest-button" type="button" onClick={returnToLatest}><ArrowDown size={15} /> 返回最新输出</button>}
               <TaskComposer agents={state.agents} selectedAgentId={selectedAgentId} sessionId={state.activeSessionId} onSelect={setSelectedAgentId} onCreateSession={createSession} submitting={submitting} onSubmit={submit} suggestedTask={suggestedTask} onSuggestedTaskUsed={() => setSuggestedTask('')} />

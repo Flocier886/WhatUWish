@@ -71,11 +71,12 @@ function replay(events: RuntimeEvent[]): RunReplay {
 
 function createDataSource(overrides: Partial<RuntimeDataSource> = {}): RuntimeDataSource {
   return {
-    listSessions: async () => [],
+    listSessions: async () => ({ sessions: [], hasMore: false }),
     createSession: async () => ({ sessionId: 'session-created', title: '新建对话', updatedAt: '', runCount: 0 }),
     getConversation: async (sessionId) => ({
       session: { sessionId, title: '测试会话', updatedAt: '', runCount: 0 },
       replays: [],
+      hasMore: false,
     }),
     listAgents: async () => [],
     startRun: async () => run,
@@ -115,17 +116,30 @@ function SessionOrderProbe() {
   return <output data-testid="session-order">{sessions.map((session) => session.sessionId).join(',')}</output>;
 }
 
+function SessionPagingProbe() {
+  const { sessions, sessionsHasMore, loadMoreSessions } = useRuntimeContext();
+  return <><button type="button" onClick={() => void loadMoreSessions()}>更多会话</button>
+    <output data-testid="session-page">{sessions.map((session) => session.sessionId).join(',')}|{String(sessionsHasMore)}</output></>;
+}
+
+function RunPagingProbe() {
+  const { state, runsHasMore, loadEarlierRuns } = useRuntimeContext();
+  const ids = state.runIdsBySession[state.activeSessionId] ?? [];
+  return <><button type="button" onClick={() => void loadEarlierRuns()}>更早记录</button>
+    <output data-testid="run-page">{ids.join(',')}|{String(runsHasMore)}</output></>;
+}
+
 describe('RuntimeProvider', () => {
   it('默认会话详情晚到时仍保持最近会话在列表最前', async () => {
     window.localStorage.removeItem('runtime-active-session-id');
     window.sessionStorage.removeItem('runtime-active-session-id');
     const source = createDataSource({
-      listSessions: async () => [
+      listSessions: async () => ({ sessions: [
         { sessionId: 'recent', title: '最近会话', updatedAt: '2026-11-14T12:00:00Z', runCount: 1 },
-      ],
+      ], hasMore: false }),
       getConversation: async (sessionId) => ({ session: {
         sessionId, title: '旧默认会话', updatedAt: '2026-07-25T12:00:00Z', runCount: 0,
-      }, replays: [] }),
+      }, replays: [], hasMore: false }),
     });
     render(<RuntimeProvider dataSource={source}><SessionOrderProbe /></RuntimeProvider>);
     await waitFor(() => expect(screen.getByTestId('session-order')).toHaveTextContent('recent,session-demo-001'));
@@ -152,6 +166,7 @@ describe('RuntimeProvider', () => {
       getConversation: async (sessionId) => ({
         session: { sessionId, title: '搜索测试', updatedAt: '', runCount: 1 },
         replays: [{ run: { ...run, status: 'RUNNING', isHistorical: true }, events: [progressEvent] }],
+        hasMore: false,
       }),
       getRunReplay,
     });
@@ -232,5 +247,48 @@ describe('RuntimeProvider', () => {
     unmount();
 
     await waitFor(() => expect(getRunReplay).not.toHaveBeenCalled());
+  });
+
+  it('会话列表按游标追加下一页并去重', async () => {
+    const listSessions = vi.fn()
+      .mockResolvedValueOnce({ sessions: [{ sessionId: 'recent', title: '最近', updatedAt: '2026-11-14T12:00:00Z', runCount: 1 }], nextCursor: 'cursor-1', hasMore: true })
+      .mockResolvedValueOnce({ sessions: [
+        { sessionId: 'recent', title: '最近', updatedAt: '2026-11-14T12:00:00Z', runCount: 1 },
+        { sessionId: 'older', title: '更早', updatedAt: '2026-11-01T12:00:00Z', runCount: 0 },
+      ], hasMore: false });
+    render(<RuntimeProvider dataSource={createDataSource({ listSessions })}><SessionPagingProbe /></RuntimeProvider>);
+
+    await waitFor(() => expect(screen.getByTestId('session-page')).toHaveTextContent('recent'));
+    expect(screen.getByTestId('session-page')).toHaveTextContent('|true');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '更多会话' })); });
+
+    await waitFor(() => expect(screen.getByTestId('session-page')).toHaveTextContent('older'));
+    expect(screen.getByTestId('session-page')).toHaveTextContent('|false');
+    const page = screen.getByTestId('session-page').textContent ?? '';
+    expect(page.match(/recent/g)).toHaveLength(1);
+    expect(listSessions).toHaveBeenNthCalledWith(2, 'cursor-1');
+  });
+
+  it('会话详情加载更早记录时前插且不重复', async () => {
+    const newer = { ...run, runId: 'run-newer', requestId: 'request-newer', startedAt: '2026-08-05T08:00:00Z' };
+    const older = { ...run, runId: 'run-older', requestId: 'request-older', startedAt: '2026-08-05T07:00:00Z' };
+    const getConversation = vi.fn()
+      .mockResolvedValueOnce({
+        session: { sessionId: run.sessionId, title: '分页会话', updatedAt: '', runCount: 2 },
+        replays: [{ run: { ...newer, status: 'COMPLETED' as const, isHistorical: true }, events: [] }],
+        nextCursor: 'run-cursor-1', hasMore: true,
+      })
+      .mockResolvedValueOnce({
+        session: { sessionId: run.sessionId, title: '分页会话', updatedAt: '', runCount: 2 },
+        replays: [{ run: { ...older, status: 'COMPLETED' as const, isHistorical: true }, events: [] }],
+        hasMore: false,
+      });
+    render(<RuntimeProvider dataSource={createDataSource({ getConversation })}><RunPagingProbe /></RuntimeProvider>);
+
+    await waitFor(() => expect(screen.getByTestId('run-page')).toHaveTextContent('run-newer|true'));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '更早记录' })); });
+
+    await waitFor(() => expect(screen.getByTestId('run-page')).toHaveTextContent('run-older,run-newer|false'));
+    expect(getConversation).toHaveBeenNthCalledWith(2, run.sessionId, 'run-cursor-1');
   });
 });

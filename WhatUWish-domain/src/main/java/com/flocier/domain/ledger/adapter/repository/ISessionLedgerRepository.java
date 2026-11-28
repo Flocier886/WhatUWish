@@ -2,6 +2,7 @@ package com.flocier.domain.ledger.adapter.repository;
 
 import com.flocier.domain.ledger.model.entity.SessionLedgerEntity;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -37,8 +38,22 @@ public interface ISessionLedgerRepository {
     List<SessionLedgerEntity> findRecentActiveSessions(Integer limit);
 
     /** 查询指定用户最近活跃的 session 列表；不包含归属为空的历史数据。 */
-    List<SessionLedgerEntity> findRecentActiveSessionsByUser(String userId, Integer limit);
+    default List<SessionLedgerEntity> findRecentActiveSessionsByUser(String userId, Integer limit) {
+        return findRecentActiveSessionsByUser(userId, null, null, limit);
+    }
+
+    /**
+     * 按最近活跃时间倒序 + 会话标识倒序的键集分页。
+     * 游标为空表示第一页；否则只返回严格位于该游标之后的会话。
+     */
+    List<SessionLedgerEntity> findRecentActiveSessionsByUser(String userId, Instant cursorActiveAt,
+                                                             String cursorSessionId, Integer limit);
 
     /** 查询归属为空的历史 session；仅管理员可见。 */
-    List<SessionLedgerEntity> findLegacySessions(Integer limit);
+    default List<SessionLedgerEntity> findLegacySessions(Integer limit) {
+        return findLegacySessions(null, null, limit);
+    }
+
+    /** 空归属历史 session 的键集分页；游标语义与用户会话一致。 */
+    List<SessionLedgerEntity> findLegacySessions(Instant cursorActiveAt, String cursorSessionId, Integer limit);
 }

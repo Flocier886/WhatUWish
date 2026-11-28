@@ -71,21 +71,30 @@
         SELECT * FROM run_ledger WHERE idempotency_key = #{idempotencyKey}
     </select>
 
+    <!-- 键集分页：开始时间倒序 + Run 标识倒序，保证同时间戳下跨页稳定。 -->
+    <sql id="runCursor">
+        <if test="cursorRunId != null">
+            AND (started_at &lt; #{cursorStartedAt}
+            OR (started_at = #{cursorStartedAt} AND run_id &lt; #{cursorRunId}))
+        </if>
+    </sql>
+
     <select id="queryBySessionId" resultMap="RunLedgerMap">
         SELECT * FROM run_ledger
         <where>
             <if test="sessionId != null and sessionId != ''">
                 session_id = #{sessionId}
             </if>
+            <include refid="runCursor"/>
         </where>
-        ORDER BY started_at DESC, create_time DESC
+        ORDER BY started_at DESC, run_id DESC
         LIMIT #{limit}
     </select>
 
     <select id="queryBySessionIdAndUser" resultMap="RunLedgerMap">
         SELECT * FROM run_ledger
         WHERE session_id = #{sessionId} AND user_id = #{userId}
-        ORDER BY started_at DESC, create_time DESC
+        ORDER BY started_at DESC, run_id DESC
         LIMIT #{limit}
     </select>
 
@@ -96,7 +105,7 @@
                 trace_id = #{traceId}
             </if>
         </where>
-        ORDER BY started_at DESC, create_time DESC
+        ORDER BY started_at DESC, run_id DESC
         LIMIT #{limit}
     </select>
 </mapper>

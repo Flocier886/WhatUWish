@@ -31,6 +31,13 @@ export interface SessionSummary {
   messageCount?: number;
 }
 
+/** 会话列表的一页；nextCursor 对客户端不透明。 */
+export interface SessionPage {
+  sessions: SessionSummary[];
+  nextCursor?: string;
+  hasMore: boolean;
+}
+
 export type ConversationMessageKind = 'USER' | 'AGENT' | 'ACTIVITY' | 'SYSTEM' | 'ERROR';
 export type ConversationMessageStatus = 'PENDING' | 'STREAMING' | 'COMPLETED' | 'FAILED' | 'HISTORICAL';
 
@@ -216,6 +223,8 @@ export interface RunReplay {
 export interface ConversationSnapshot {
   session: SessionSummary;
   replays: RunReplay[];
+  nextCursor?: string;
+  hasMore: boolean;
 }
 
 export interface StartRunCommand {

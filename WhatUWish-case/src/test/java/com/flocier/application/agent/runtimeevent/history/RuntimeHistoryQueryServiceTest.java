@@ -64,7 +64,7 @@ class RuntimeHistoryQueryServiceTest {
         var protectedSession = com.flocier.domain.ledger.model.entity.SessionLedgerEntity.builder()
                 .sessionId("protected-session").userId(VIEWER_ID)
                 .startedAt(Instant.EPOCH).lastActiveAt(Instant.EPOCH).build();
-        when(ledgerQuery.queryRecentSessionsByUser(any(), any())).thenReturn(List.of(protectedSession));
+        when(ledgerQuery.queryRecentSessionsByUser(any(), any(), any(), any())).thenReturn(List.of(protectedSession));
         when(files.findSession("protected-session")).thenReturn(Optional.of(
                 new ConversationFileSession("protected-session", "hash", Instant.EPOCH, Instant.MAX)));
         RuntimeHistoryQueryService service = new RuntimeHistoryQueryService(ledgerQuery, replayService,
@@ -142,7 +142,7 @@ class RuntimeHistoryQueryServiceTest {
                 .build();
         when(ledgerQuery.querySession("session-legacy")).thenReturn(Optional.of(session));
         when(ledgerQuery.queryRuns(any(LedgerRunQueryEntity.class))).thenReturn(List.of(incompleteRun));
-        when(replayService.replaySession(eq("session-legacy"), eq(50))).thenReturn(List.of(timeline(incompleteRun)));
+        when(replayService.replayRuns(any())).thenReturn(List.of(timeline(incompleteRun)));
 
         RuntimeHistoryQueryService service = service(ledgerQuery, replayService, List.of());
 

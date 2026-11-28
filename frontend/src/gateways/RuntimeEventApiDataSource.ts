@@ -1,4 +1,4 @@
-import type { AgentSummary, ConversationSnapshot, DesktopControlPayload, ReportContentDeltaPayload, RunReplay, RunSummary, RuntimeEvent, SessionSummary, StartRunCommand, ToolProgressPayload } from '@/domain/runtime/types';
+import type { AgentSummary, ConversationSnapshot, DesktopControlPayload, ReportContentDeltaPayload, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand, ToolProgressPayload } from '@/domain/runtime/types';
 import type { RuntimeDataSource } from './RuntimeDataSource';
 import { apiFetch } from './apiFetch';
 
@@ -15,7 +15,8 @@ type RuntimeRunResponse = {
   startedAt?: unknown; finishedAt?: unknown; summary?: unknown; errorCode?: unknown; errorMessage?: unknown;
   historical?: unknown; dataIncomplete?: unknown; events?: unknown;
 };
-type RuntimeSessionHistoryResponse = { session?: RuntimeSessionResponse; replays?: RuntimeRunResponse[]; historical?: unknown };
+type RuntimeSessionHistoryResponse = { session?: RuntimeSessionResponse; replays?: RuntimeRunResponse[]; historical?: unknown; nextCursor?: unknown; hasMore?: unknown };
+type RuntimeSessionPageResponse = { sessions?: RuntimeSessionResponse[]; nextCursor?: unknown; hasMore?: unknown };
 type IssuedFileSession = { sessionId?: unknown };
 
 const eventTypes = new Set<RuntimeEvent['eventType']>([
@@ -214,15 +215,27 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
     }
   }
 
-  /** 本地单用户历史由后端账本统一列出。 */
-  async listSessions(): Promise<SessionSummary[]> {
-    const response = await apiFetch('/api/v1/runtime-events/sessions?limit=50', { headers: { Accept: 'application/json' } });
-    const remote = (await readApi<RuntimeSessionResponse[]>(response)).map(mapSession);
+  /** 历史会话由后端账本分页列出；首屏额外合并尚未落账的本地会话。 */
+  async listSessions(after?: string, limit = 20): Promise<SessionPage> {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (after) query.set('after', after);
+    const response = await apiFetch(`/api/v1/runtime-events/sessions?${query.toString()}`, { headers: { Accept: 'application/json' } });
+    const data = await readApi<RuntimeSessionPageResponse | RuntimeSessionResponse[]>(response);
+    const items = Array.isArray(data) ? data : data.sessions;
+    if (!Array.isArray(items)) throw new Error('历史会话分页返回了无效数据。');
+    const remote = items.map(mapSession);
     const remoteIds = new Set(remote.map((session) => session.sessionId));
     remote.forEach((session) => this.sessions.set(session.sessionId, session));
-    // 新 Run 的 Session 可能尚在后端异步落账，列表刷新不能因此丢掉当前窗口。
+    const nextCursor = !Array.isArray(data) && typeof data.nextCursor === 'string' ? data.nextCursor : undefined;
+    const hasMore = !Array.isArray(data) && data.hasMore === true && Boolean(nextCursor);
+    if (after) return { sessions: remote, nextCursor, hasMore };
+    // 新 Run 的 Session 可能尚在后端异步落账，首屏刷新不能因此丢掉当前窗口。
     const localOnly = [...this.sessions.values()].filter((session) => !remoteIds.has(session.sessionId));
-    return [...remote, ...localOnly].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return {
+      sessions: [...remote, ...localOnly].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+      nextCursor,
+      hasMore,
+    };
   }
 
   /** 通过后端签发文件会话，允许用户先上传附件、再创建 Agent Run。 */
@@ -237,18 +250,24 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
   }
 
   /** 历史读取由后端统一投影；Replay 中的输入文件展示只包含安全元数据。 */
-  async getConversation(sessionId: string): Promise<ConversationSnapshot> {
+  async getConversation(sessionId: string, after?: string, limit = 20): Promise<ConversationSnapshot> {
     const pending = this.sessions.get(sessionId);
-    const response = await apiFetch(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}?limit=100`, { headers: { Accept: 'application/json' } });
-    if (response.status === 404 && pending && pending.runCount === 0) return { session: pending, replays: [] };
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (after) query.set('after', after);
+    const response = await apiFetch(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}?${query.toString()}`, { headers: { Accept: 'application/json' } });
+    if (response.status === 404 && !after && pending && pending.runCount === 0) {
+      return { session: pending, replays: [], hasMore: false };
+    }
     const detail = await readApi<RuntimeSessionHistoryResponse>(response);
     if (!detail?.session || !Array.isArray(detail.replays)) throw new Error('历史会话详情缺少必要字段。');
     const session = mapSession(detail.session);
     if (session.sessionId !== sessionId) throw new Error('历史会话详情与请求的 sessionId 不一致。');
     const replays = detail.replays.map(mapHistoricalRun);
     if (replays.some((replay) => replay.run.sessionId !== sessionId)) throw new Error('历史会话包含了其他 Session 的 Run。');
+    const nextCursor = typeof detail.nextCursor === 'string' ? detail.nextCursor : undefined;
+    const hasMore = detail.hasMore === true && Boolean(nextCursor);
     this.sessions.set(sessionId, session);
-    return { session, replays };
+    return { session, replays, nextCursor, hasMore };
   }
 
   async listRuns(sessionId: string): Promise<RunSummary[]> {
