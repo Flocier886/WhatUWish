@@ -23,7 +23,7 @@ import com.flocier.domain.agent.runtime.event.RuntimeEventType;
 import com.flocier.domain.agent.runtime.llm.LlmMessage;
 import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
 import com.flocier.domain.agent.execute.react.step.factory.DefaultReactWorkflowStrategyFactory;
-import com.flocier.domain.ledger.service.LedgerFactService;
+import com.flocier.domain.agent.ledger.service.LedgerFactService;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;

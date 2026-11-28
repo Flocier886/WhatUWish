@@ -4,7 +4,7 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
-import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.ToolInvocationLedgerEntity;
 
 import java.time.Instant;
 

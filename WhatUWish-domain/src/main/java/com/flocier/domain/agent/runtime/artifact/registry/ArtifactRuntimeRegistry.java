@@ -1,4 +1,4 @@
-package com.flocier.domain.agent.runtime.artifact;
+package com.flocier.domain.agent.runtime.artifact.registry;
 
 import org.apache.commons.lang3.StringUtils;
 

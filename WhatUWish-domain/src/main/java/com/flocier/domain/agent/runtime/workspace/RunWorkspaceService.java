@@ -1,8 +1,11 @@
-package com.flocier.domain.agent.runtime.file;
+package com.flocier.domain.agent.runtime.workspace;
+
+import com.flocier.domain.agent.file.ConversationFileRepository;
+import com.flocier.domain.agent.file.ConversationFileRecord;
 
 import com.flocier.domain.agent.runtime.agent.AgentContext;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentStore;
+import com.flocier.domain.agent.artifact.content.ArtifactContentLocator;
+import com.flocier.domain.agent.artifact.content.ArtifactContentStore;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;

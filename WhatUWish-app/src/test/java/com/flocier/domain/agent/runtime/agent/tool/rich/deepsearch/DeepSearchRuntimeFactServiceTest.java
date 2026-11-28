@@ -11,7 +11,7 @@ import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeRegistr
 import com.flocier.domain.agent.runtime.event.RuntimeEventDraft;
 import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
 import com.flocier.domain.agent.runtime.event.ToolProgressPayload;
-import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.ToolInvocationLedgerEntity;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryArtifactLedgerRepository;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryDeepSearchExecutionRepository;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryLlmInvocationLedgerRepository;
@@ -19,8 +19,8 @@ import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryRuntimeEve
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryRunLedgerRepository;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemorySessionLedgerRepository;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryToolInvocationLedgerRepository;
-import com.flocier.domain.ledger.service.LedgerRecordingService;
-import com.flocier.domain.ledger.service.rich.RichRuntimeProgressRecordingService;
+import com.flocier.domain.agent.ledger.service.LedgerRecordingService;
+import com.flocier.domain.agent.ledger.service.rich.RichRuntimeProgressRecordingService;
 import org.junit.Assert;
 import org.junit.Test;
 

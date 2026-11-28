@@ -1,4 +1,4 @@
-package com.flocier.domain.agent.runtime.artifact.migration;
+package com.flocier.domain.agent.artifact.migration;
 
 /** 单个 Artifact 的受控迁移结果；不包含 endpoint、bucket、凭证或对象 URL。 */
 public class ArtifactMigrationResult {

@@ -1,7 +1,7 @@
 package com.flocier.infrastructure.adapter.repository.inmemory;
 
-import com.flocier.domain.ledger.adapter.repository.IArtifactLedgerRepository;
-import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.agent.ledger.adapter.repository.IArtifactLedgerRepository;
+import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
 

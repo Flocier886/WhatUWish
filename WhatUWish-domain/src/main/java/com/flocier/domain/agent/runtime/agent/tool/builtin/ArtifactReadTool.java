@@ -9,7 +9,7 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import com.flocier.domain.agent.runtime.artifact.read.ArtifactReadAccessException;
 import com.flocier.domain.agent.runtime.artifact.read.ArtifactReadAccessResolver;
-import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;

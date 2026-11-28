@@ -24,7 +24,7 @@ import com.flocier.domain.agent.runtime.skill.review.*;
 import com.flocier.domain.agent.runtime.printer.Printer;
 import com.flocier.domain.agent.runtime.skill.*;
 import com.flocier.domain.agent.runtime.stream.AgentResultWriter;
-import com.flocier.domain.ledger.service.*;
+import com.flocier.domain.agent.ledger.service.*;
 import org.junit.*;
 import org.junit.rules.TemporaryFolder;
 import org.springframework.test.util.ReflectionTestUtils;

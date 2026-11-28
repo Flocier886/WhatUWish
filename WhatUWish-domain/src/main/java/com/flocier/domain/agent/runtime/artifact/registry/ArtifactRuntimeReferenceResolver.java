@@ -1,8 +1,8 @@
-package com.flocier.domain.agent.runtime.artifact;
+package com.flocier.domain.agent.runtime.artifact.registry;
 
 import com.flocier.domain.agent.runtime.agent.AgentContext;
-import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
-import com.flocier.domain.ledger.service.LedgerQueryService;
+import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.agent.ledger.service.LedgerQueryService;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;

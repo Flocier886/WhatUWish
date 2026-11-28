@@ -1,8 +1,8 @@
-package com.flocier.domain.agent.runtime.file;
+package com.flocier.domain.agent.file;
 
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewDescriptor;
+import com.flocier.domain.agent.artifact.content.ArtifactPreviewDescriptor;
 import com.flocier.types.artifact.model.ArtifactAccessState;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewPolicy;
+import com.flocier.domain.agent.artifact.content.ArtifactPreviewPolicy;
 import com.flocier.types.file.exception.ConversationFileAccessException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;

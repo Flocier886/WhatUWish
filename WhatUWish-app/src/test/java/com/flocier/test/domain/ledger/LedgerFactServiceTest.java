@@ -11,17 +11,17 @@ import com.flocier.domain.agent.runtime.llm.LlmResponse;
 import com.flocier.domain.agent.runtime.llm.LlmUsage;
 import com.flocier.domain.agent.runtime.llm.toolask.ToolAskRequest;
 import com.flocier.domain.agent.runtime.llm.toolask.ToolAskResponse;
-import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
-import com.flocier.domain.ledger.model.entity.LedgerRunView;
-import com.flocier.domain.ledger.model.entity.LedgerFactEntity;
-import com.flocier.domain.ledger.model.entity.LedgerFactQueryEntity;
-import com.flocier.domain.ledger.model.entity.LlmInvocationLedgerEntity;
-import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
-import com.flocier.domain.ledger.model.entity.SessionLedgerEntity;
-import com.flocier.domain.ledger.model.vo.FactType;
-import com.flocier.domain.ledger.service.LedgerFactService;
-import com.flocier.domain.ledger.service.LedgerQueryService;
-import com.flocier.domain.ledger.service.LedgerRecordingService;
+import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.LedgerRunView;
+import com.flocier.domain.agent.ledger.model.entity.LedgerFactEntity;
+import com.flocier.domain.agent.ledger.model.entity.LedgerFactQueryEntity;
+import com.flocier.domain.agent.ledger.model.entity.LlmInvocationLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.SessionLedgerEntity;
+import com.flocier.domain.agent.ledger.model.vo.FactType;
+import com.flocier.domain.agent.ledger.service.LedgerFactService;
+import com.flocier.domain.agent.ledger.service.LedgerQueryService;
+import com.flocier.domain.agent.ledger.service.LedgerRecordingService;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryArtifactLedgerRepository;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryLlmInvocationLedgerRepository;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryRunLedgerRepository;
@@ -485,13 +485,13 @@ public class LedgerFactServiceTest {
 
         Assert.assertEquals(
                 1,
-                queryService.queryRuns(com.flocier.domain.ledger.model.entity.LedgerRunQueryEntity.builder()
+                queryService.queryRuns(com.flocier.domain.agent.ledger.model.entity.LedgerRunQueryEntity.builder()
                         .requestId("req-separated")
                         .build()).size()
         );
         Assert.assertEquals(
                 "run-separated",
-                queryService.queryRuns(com.flocier.domain.ledger.model.entity.LedgerRunQueryEntity.builder()
+                queryService.queryRuns(com.flocier.domain.agent.ledger.model.entity.LedgerRunQueryEntity.builder()
                                 .requestId("req-separated")
                                 .build())
                         .get(0)

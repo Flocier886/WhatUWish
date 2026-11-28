@@ -1,7 +1,7 @@
-package com.flocier.domain.agent.runtime.artifact;
+package com.flocier.domain.agent.runtime.artifact.registry;
 
 import com.flocier.domain.agent.runtime.agent.AgentContext;
-import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.ToolInvocationLedgerEntity;
 import lombok.Builder;
 import lombok.Value;
 

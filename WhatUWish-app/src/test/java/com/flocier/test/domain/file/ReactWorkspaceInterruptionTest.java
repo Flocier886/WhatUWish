@@ -8,7 +8,7 @@ import com.flocier.domain.agent.runtime.workspace.RunWorkspaceService;
 import com.flocier.domain.agent.runtime.memory.MemoryFacade;
 import com.flocier.domain.agent.execute.react.ReactAgentWorkflowExecuteStrategy;
 import com.flocier.domain.agent.execute.react.step.factory.DefaultReactWorkflowStrategyFactory;
-import com.flocier.domain.ledger.service.LedgerFactService;
+import com.flocier.domain.agent.ledger.service.LedgerFactService;
 import com.flocier.infrastructure.artifact.adapter.LocalArtifactContentStoreBackend;
 import com.flocier.infrastructure.artifact.service.RoutingArtifactContentStore;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryConversationFileRepository;

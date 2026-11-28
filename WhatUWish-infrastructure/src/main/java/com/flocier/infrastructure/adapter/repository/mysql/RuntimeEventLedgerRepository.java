@@ -1,7 +1,7 @@
 package com.flocier.infrastructure.adapter.repository.mysql;
 
-import com.flocier.domain.ledger.adapter.repository.IRuntimeEventLedgerRepository;
-import com.flocier.domain.ledger.model.entity.RuntimeEventLedgerEntity;
+import com.flocier.domain.agent.ledger.adapter.repository.IRuntimeEventLedgerRepository;
+import com.flocier.domain.agent.ledger.model.entity.RuntimeEventLedgerEntity;
 import com.flocier.infrastructure.dao.IRuntimeEventLedgerDao;
 import com.flocier.infrastructure.dao.po.RuntimeEventLedgerPO;
 import jakarta.annotation.Resource;

@@ -1,13 +1,13 @@
-package com.flocier.domain.agent.runtime.file;
+package com.flocier.domain.agent.runtime.workspace;
 
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentRemover;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentWriteRequest;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentWriter;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactObjectKeyBuilder;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewDescriptor;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewPolicy;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactStoredContent;
+import com.flocier.domain.agent.artifact.content.ArtifactContentLocator;
+import com.flocier.domain.agent.artifact.content.ArtifactContentRemover;
+import com.flocier.domain.agent.artifact.content.ArtifactContentWriteRequest;
+import com.flocier.domain.agent.artifact.content.ArtifactContentWriter;
+import com.flocier.domain.agent.artifact.content.ArtifactObjectKeyBuilder;
+import com.flocier.domain.agent.artifact.content.ArtifactPreviewDescriptor;
+import com.flocier.domain.agent.artifact.content.ArtifactPreviewPolicy;
+import com.flocier.domain.agent.artifact.content.ArtifactStoredContent;
 
 import java.net.URLConnection;
 import java.nio.file.Files;

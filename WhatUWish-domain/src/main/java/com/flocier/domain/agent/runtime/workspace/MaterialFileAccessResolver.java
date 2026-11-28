@@ -1,10 +1,10 @@
-package com.flocier.domain.agent.runtime.file;
+package com.flocier.domain.agent.runtime.workspace;
 
 import com.flocier.domain.agent.runtime.agent.AgentContext;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentStore;
-import com.flocier.domain.ledger.adapter.repository.IArtifactLedgerRepository;
-import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.agent.artifact.content.ArtifactContentLocator;
+import com.flocier.domain.agent.artifact.content.ArtifactContentStore;
+import com.flocier.domain.agent.ledger.adapter.repository.IArtifactLedgerRepository;
+import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 

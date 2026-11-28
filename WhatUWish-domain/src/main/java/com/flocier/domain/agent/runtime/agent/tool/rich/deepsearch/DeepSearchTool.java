@@ -11,8 +11,8 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.rich.RichTool;
 import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeDescriptor;
-import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
-import com.flocier.domain.ledger.service.LedgerFactService;
+import com.flocier.domain.agent.ledger.model.entity.ToolInvocationLedgerEntity;
+import com.flocier.domain.agent.ledger.service.LedgerFactService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.util.StringUtils;
 

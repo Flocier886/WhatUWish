@@ -1,4 +1,4 @@
-package com.flocier.domain.agent.runtime.artifact.content;
+package com.flocier.domain.agent.artifact.content;
 
 import com.flocier.types.artifact.model.ArtifactAccessState;
 

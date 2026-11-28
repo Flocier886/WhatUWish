@@ -6,7 +6,7 @@ import com.flocier.types.artifact.exception.ArtifactContentAccessException;
 import com.flocier.domain.agent.artifact.content.ArtifactContentAccessService;
 import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFile;
 import com.flocier.domain.agent.artifact.content.TrustedLocalArtifactAccessAuthorizer;
-import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.infrastructure.artifact.adapter.LocalArtifactContentStoreBackend;
 import com.flocier.infrastructure.artifact.service.RoutingArtifactContentStore;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryArtifactLedgerRepository;

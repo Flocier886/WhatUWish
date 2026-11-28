@@ -11,11 +11,11 @@ import com.flocier.domain.agent.runtime.event.ArtifactCreatedPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
 import com.flocier.domain.agent.runtime.event.RuntimeReplayEventMapper;
 import com.flocier.domain.agent.runtime.event.RuntimeReplayProjection;
-import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
-import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
-import com.flocier.domain.ledger.model.replay.ArtifactReplayEntry;
-import com.flocier.domain.ledger.model.replay.ReplayEntryMetadata;
-import com.flocier.domain.ledger.model.replay.RunReplayTimeline;
+import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
+import com.flocier.domain.agent.ledger.model.replay.ArtifactReplayEntry;
+import com.flocier.domain.agent.ledger.model.replay.ReplayEntryMetadata;
+import com.flocier.domain.agent.ledger.model.replay.RunReplayTimeline;
 import org.junit.Assert;
 import org.junit.Test;
 

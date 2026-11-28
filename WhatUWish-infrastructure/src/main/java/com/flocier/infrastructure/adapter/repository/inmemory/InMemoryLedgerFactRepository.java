@@ -1,8 +1,8 @@
 package com.flocier.infrastructure.adapter.repository.inmemory;
 
-import com.flocier.domain.ledger.adapter.repository.ILedgerFactRepository;
-import com.flocier.domain.ledger.model.entity.LedgerFactEntity;
-import com.flocier.domain.ledger.model.entity.LedgerFactQueryEntity;
+import com.flocier.domain.agent.ledger.adapter.repository.ILedgerFactRepository;
+import com.flocier.domain.agent.ledger.model.entity.LedgerFactEntity;
+import com.flocier.domain.agent.ledger.model.entity.LedgerFactQueryEntity;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;

@@ -9,9 +9,9 @@ import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeRegistr
 import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeRegistrationResult;
 import com.flocier.domain.agent.runtime.artifact.delivery.WorkspaceArtifactDeliveryService;
 import com.flocier.domain.agent.artifact.content.ArtifactContentRemover;
-import com.flocier.domain.ledger.adapter.repository.IArtifactLedgerRepository;
-import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
-import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
+import com.flocier.domain.agent.ledger.adapter.repository.IArtifactLedgerRepository;
+import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.ToolInvocationLedgerEntity;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;

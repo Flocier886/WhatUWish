@@ -9,7 +9,7 @@ import com.flocier.domain.agent.runtime.skill.review.SkillReviewOptions;
 import com.flocier.domain.agent.runtime.skill.SkillDefinition;
 import com.flocier.domain.agent.runtime.skill.SkillRegistry;
 import com.flocier.domain.agent.execute.react.ReactAgentWorkflowExecuteStrategy;
-import com.flocier.domain.ledger.service.ExecutionReplayService;
+import com.flocier.domain.agent.ledger.service.ExecutionReplayService;
 import org.junit.*;
 import org.junit.runner.RunWith;
 import org.springframework.beans.factory.annotation.Autowired;

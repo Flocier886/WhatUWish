@@ -1,4 +1,4 @@
-package com.flocier.domain.agent.runtime.artifact.migration;
+package com.flocier.domain.agent.artifact.migration;
 
 /** 显式迁移命令使用的内部候选，不属于公开 Artifact DTO。 */
 public class ArtifactMigrationCandidate {

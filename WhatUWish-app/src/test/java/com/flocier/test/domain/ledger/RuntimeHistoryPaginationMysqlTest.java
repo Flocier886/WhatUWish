@@ -1,9 +1,9 @@
 package com.flocier.test.domain.ledger;
 
-import com.flocier.domain.ledger.adapter.repository.IRunLedgerRepository;
-import com.flocier.domain.ledger.adapter.repository.ISessionLedgerRepository;
-import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
-import com.flocier.domain.ledger.model.entity.SessionLedgerEntity;
+import com.flocier.domain.agent.ledger.adapter.repository.IRunLedgerRepository;
+import com.flocier.domain.agent.ledger.adapter.repository.ISessionLedgerRepository;
+import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.SessionLedgerEntity;
 import com.flocier.infrastructure.adapter.repository.mysql.RunLedgerRepository;
 import com.flocier.infrastructure.adapter.repository.mysql.SessionLedgerRepository;
 import org.apache.ibatis.session.SqlSessionFactory;

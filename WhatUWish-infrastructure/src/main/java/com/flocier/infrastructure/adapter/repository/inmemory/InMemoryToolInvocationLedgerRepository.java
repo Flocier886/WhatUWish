@@ -1,7 +1,7 @@
 package com.flocier.infrastructure.adapter.repository.inmemory;
 
-import com.flocier.domain.ledger.adapter.repository.IToolInvocationLedgerRepository;
-import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
+import com.flocier.domain.agent.ledger.adapter.repository.IToolInvocationLedgerRepository;
+import com.flocier.domain.agent.ledger.model.entity.ToolInvocationLedgerEntity;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
 

@@ -1,7 +1,7 @@
 package com.flocier.infrastructure.adapter.repository.mysql;
 
-import com.flocier.domain.ledger.adapter.repository.IDeepSearchExecutionRepository;
-import com.flocier.domain.ledger.model.entity.DeepSearchExecutionEntity;
+import com.flocier.domain.agent.ledger.adapter.repository.rich.deepsearch.IDeepSearchExecutionRepository;
+import com.flocier.domain.agent.ledger.model.entity.rich.deepsearch.DeepSearchExecutionEntity;
 import com.flocier.infrastructure.dao.IDeepSearchExecutionDao;
 import com.flocier.infrastructure.dao.po.DeepSearchExecutionPO;
 import jakarta.annotation.Resource;

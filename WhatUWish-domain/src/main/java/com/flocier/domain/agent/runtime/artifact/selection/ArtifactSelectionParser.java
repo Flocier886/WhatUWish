@@ -1,4 +1,9 @@
-package com.flocier.domain.agent.runtime.artifact;
+package com.flocier.domain.agent.runtime.artifact.selection;
+
+import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeBinding;
+
+import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeRegistry;
+import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeFormatter;
 
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;

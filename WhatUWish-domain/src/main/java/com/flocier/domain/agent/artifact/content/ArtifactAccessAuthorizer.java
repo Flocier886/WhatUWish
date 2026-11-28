@@ -1,6 +1,6 @@
-package com.flocier.domain.agent.runtime.artifact.content;
+package com.flocier.domain.agent.artifact.content;
 
-import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 
 /** 不依赖 HTTP 的 Artifact 访问授权 Port。 */
 public interface ArtifactAccessAuthorizer {
