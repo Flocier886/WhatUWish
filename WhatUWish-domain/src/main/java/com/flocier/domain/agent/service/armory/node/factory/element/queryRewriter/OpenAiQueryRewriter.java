@@ -46,7 +46,7 @@ public class OpenAiQueryRewriter implements EnhancedRagRetriever.QueryRewriter {
 
     /**
      * 查询改写是 RAG 主链的一部分，不能把已不可用的模型名硬编码在领域实现中。
-     * 环境可用模型变化时只需调整配置，不影响旧 Advisor 与 ReAct Tool 的共享内核。
+     * 环境可用模型变化时只需调整配置，不影响 ReAct Tool 的共享检索内核。
      */
     @Value("${rag.query-rewriter.model:" + DEFAULT_MODEL + "}")
     private String model = DEFAULT_MODEL;

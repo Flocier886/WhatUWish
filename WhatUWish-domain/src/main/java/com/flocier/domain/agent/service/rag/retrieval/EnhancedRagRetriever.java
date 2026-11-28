@@ -21,11 +21,11 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
- * 旧 Advisor 与新 ReAct Tool 共用的增强检索内核。
+ * ReAct Runtime 使用的增强检索内核。
  *
  * <p>固定主链：Query Rewrite -> Vector Recall -> BM25 Recall -> RRF -> Rerank。
- * 调用入口自行决定如何消费 {@link EnhancedRagRetrievalResult}：旧 Advisor 注入 Prompt，
- * ReAct Tool 则生成受控 observation。</p>
+ * 调用入口自行决定如何消费 {@link EnhancedRagRetrievalResult}，Runtime Tool 据此生成受控
+ * observation。</p>
  */
 public class EnhancedRagRetriever {
 
@@ -57,8 +57,8 @@ public class EnhancedRagRetriever {
     }
 
     /**
-     * 执行完整增强检索。legacyContext 仅用于承接旧 Advisor 已有的 qa_* 过滤约定；
-     * 新 ReAct Tool 只传受控 knowledgeTag，不向该 map 写入底层表达式。
+     * 执行完整增强检索。legacyContext 仅用于承接历史 qa_* 过滤约定与离线评测场景；
+     * ReAct Tool 只传受控 knowledgeTag，不向该 map 写入底层表达式。
      */
     public EnhancedRagRetrievalResult retrieve(String query,
                                                 String knowledgeTag,
