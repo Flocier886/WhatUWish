@@ -9,7 +9,9 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
 import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolClient;
 import com.flocier.domain.agent.runtime.agent.tool.impl.RagRetrievalTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.SessionSearchTool;
+import com.flocier.domain.agent.adapter.port.BrowserRelaySocketPort;
 import com.flocier.domain.agent.adapter.port.cli.CliExecutionPort;
+import com.flocier.domain.agent.browser.LocalBrowserOwner;
 import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
 import com.flocier.domain.agent.runtime.memory.SessionSearchService;
 import com.flocier.domain.agent.service.armory.support.RagAdvanceAdvisorBeansProvider;
@@ -20,9 +22,12 @@ import com.flocier.domain.agent.runtime.skill.SkillMarkdownParser;
 import com.flocier.domain.agent.runtime.skill.SkillPathGuard;
 import com.flocier.domain.agent.runtime.skill.SkillRuntimeOptions;
 import com.flocier.domain.agent.runtime.skill.SkillYamlParser;
+import com.flocier.types.agent.config.BrowserRelayProperties;
 import com.flocier.types.agent.config.HostCliProperties;
+import com.flocier.types.agent.config.OpenCliProperties;
 import org.junit.Test;
 import org.mockito.Mockito;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.ai.vectorstore.VectorStore;
 
@@ -77,6 +82,54 @@ public class DefaultToolCollectionFactoryTest {
 
         properties.setEnabled(false);
         assertFalse(factory.create(context).getOptional("host_cli").isPresent());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void shouldExposeLocalBrowserToolForCurrentRunUser() {
+        ReactorConfig config = new ReactorConfig();
+        ReflectionTestUtils.setField(config, "toolConfigMap", Map.of());
+        ReflectionTestUtils.setField(config, "toolDefaults", Map.of("enabledTools", List.of()));
+        ReflectionTestUtils.setField(config, "skillRuntimeOptions", SkillRuntimeOptions.builder()
+                .enabled(false).reactEnabled(true).masterStyleToolsEnabled(true).build());
+        McpToolAccessor accessor = Mockito.mock(McpToolAccessor.class);
+        Mockito.when(accessor.listTools()).thenReturn(List.of());
+        CliExecutionPort cli = Mockito.mock(CliExecutionPort.class);
+        Mockito.when(cli.isResolvable("opencli")).thenReturn(true);
+        BrowserRelaySocketPort relay = Mockito.mock(BrowserRelaySocketPort.class);
+        Mockito.when(relay.isOnline("user-a")).thenReturn(true);
+        ObjectProvider<BrowserRelaySocketPort> relayProvider = Mockito.mock(ObjectProvider.class);
+        Mockito.when(relayProvider.getIfAvailable()).thenReturn(relay);
+        ObjectProvider<?> sessionProvider = Mockito.mock(ObjectProvider.class);
+        Mockito.when(sessionProvider.getIfAvailable()).thenReturn(null);
+        OpenCliProperties openCli = new OpenCliProperties();
+        openCli.setEnabled(true);
+        openCli.setCommand("opencli");
+        BrowserRelayProperties relayProperties = new BrowserRelayProperties();
+        relayProperties.setEnabled(true);
+        relayProperties.setLocalOwnerId("local-owner");
+        LocalBrowserOwner owner = new LocalBrowserOwner(relayProperties);
+
+        DefaultToolCollectionFactory factory = new DefaultToolCollectionFactory();
+        ReflectionTestUtils.setField(factory, "reactorConfig", config);
+        ReflectionTestUtils.setField(factory, "mcpToolAccessor", accessor);
+        ReflectionTestUtils.setField(factory, "cliExecutionPort", cli);
+        ReflectionTestUtils.setField(factory, "openCliProperties", openCli);
+        ReflectionTestUtils.setField(factory, "browserRelayProperties", relayProperties);
+        ReflectionTestUtils.setField(factory, "browserRelaySocketPorts", relayProvider);
+        ReflectionTestUtils.setField(factory, "agentBrowserSessionPorts", sessionProvider);
+        ReflectionTestUtils.setField(factory, "localBrowserOwner", owner);
+        ReflectionTestUtils.setField(factory, "runWorkspaceService", Mockito.mock(RunWorkspaceService.class));
+        ReflectionTestUtils.setField(factory, "materialEnabled", false);
+        ReflectionTestUtils.setField(factory, "workingMemoryEnabled", false);
+
+        AgentContext userA = AgentContext.builder().sessionId("session").userId("user-a").build();
+        userA.setAttribute(RunWorkspaceService.ROOT_ATTRIBUTE, Path.of("run-workspace"));
+        assertTrue(factory.create(userA).getOptional("browser").isPresent());
+
+        AgentContext legacy = AgentContext.builder().sessionId("session").build();
+        legacy.setAttribute(RunWorkspaceService.ROOT_ATTRIBUTE, Path.of("run-workspace"));
+        assertFalse(factory.create(legacy).getOptional("browser").isPresent());
     }
 
     @Test

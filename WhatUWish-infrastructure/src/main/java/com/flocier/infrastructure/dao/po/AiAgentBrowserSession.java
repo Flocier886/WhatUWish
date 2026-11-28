@@ -20,6 +20,9 @@ public class AiAgentBrowserSession {
 
     private String ownerKey;
 
+    /** 所属用户；历史数据为空。 */
+    private String userId;
+
     private String agentSessionId;
 
     private String agentBrowserName;

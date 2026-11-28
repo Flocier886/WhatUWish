@@ -1,5 +1,6 @@
 package com.flocier.application.agent.image;
 
+import com.flocier.application.agent.file.ConversationFileSessionService;
 import com.flocier.application.agent.image.command.ImageWorkbenchCommand;
 import com.flocier.application.agent.image.mapper.ImageWorkbenchMapper;
 import com.flocier.application.agent.image.result.ImageWorkbenchHistoryPageView;
@@ -21,15 +22,18 @@ public class ImageWorkbenchApplicationService {
 
     private final ImageWorkbenchGenerationService generationService;
     private final ImageWorkbenchHistoryService historyService;
+    private final ConversationFileSessionService fileSessions;
 
     /** 直接生成图片；不创建 Agent Run 或 Runtime Event。 */
     public ImageWorkbenchResultView generate(ImageWorkbenchCommand command) {
+        fileSessions.requireAccess(command.getSessionId());
         return ImageWorkbenchMapper.toResultView(
                 generationService.execute(ImageWorkbenchMapper.toDomainCommand(command)));
     }
 
     /** 按会话分页查询工作台创作历史。 */
     public ImageWorkbenchHistoryPageView queryHistory(String sessionId, Integer pageNo, Integer pageSize) {
+        fileSessions.requireAccess(sessionId);
         return ImageWorkbenchMapper.toHistoryPageView(historyService.query(sessionId, pageNo, pageSize));
     }
 }

@@ -4,8 +4,14 @@ import com.flocier.types.artifact.exception.ArtifactContentAccessException;
 import com.flocier.types.artifact.exception.ArtifactContentStoreException;
 import com.flocier.types.artifact.model.ArtifactAccessState;
 
+import com.flocier.domain.agent.runtime.file.ConversationFileRepository;
+import com.flocier.domain.agent.runtime.file.ConversationFileSession;
 import com.flocier.domain.ledger.adapter.repository.IArtifactLedgerRepository;
+import com.flocier.domain.ledger.adapter.repository.IRunLedgerRepository;
+import com.flocier.domain.ledger.adapter.repository.ISessionLedgerRepository;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.ledger.model.entity.RunLedgerEntity;
+import com.flocier.domain.ledger.model.entity.SessionLedgerEntity;
 import lombok.RequiredArgsConstructor;
 import lombok.Value;
 import org.apache.commons.lang3.StringUtils;
@@ -20,6 +26,9 @@ public class ArtifactContentAccessService {
     private final IArtifactLedgerRepository artifactLedgerRepository;
     private final ArtifactAccessAuthorizer artifactAccessAuthorizer;
     private final ArtifactContentStore artifactContentStore;
+    private final IRunLedgerRepository runLedgerRepository;
+    private final ISessionLedgerRepository sessionLedgerRepository;
+    private final ConversationFileRepository conversationFileRepository;
 
     public ArtifactDeliveryFile metadata(String runId, String artifactId, ArtifactAccessSubject subject) {
         ResolvedArtifact resolved = resolve(runId, artifactId, subject);
@@ -92,7 +101,7 @@ public class ArtifactContentAccessService {
         if (!deliverable(artifact)) {
             throw new ArtifactContentAccessException(ArtifactAccessState.NOT_FOUND);
         }
-        if (!artifactAccessAuthorizer.isAllowed(subject, artifact, runId)) {
+        if (!artifactAccessAuthorizer.isAllowed(subject, artifact, runId, ownerUserId(artifact, runId))) {
             throw new ArtifactContentAccessException(ArtifactAccessState.FORBIDDEN);
         }
         ArtifactContentLocator locator = new ArtifactContentLocator(artifact.getStorageType(),
@@ -101,6 +110,42 @@ public class ArtifactContentAccessService {
             throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
         }
         return new ResolvedArtifact(artifact, locator);
+    }
+
+    /**
+     * 归属由 run → session 推导：Run 优先，会话兜底；两者都空表示升级前的历史数据。
+     *
+     * <p>图片工作台的产物没有 Run，Artifact 自身登记的 sessionId 就是归属来源；
+     * 只建了文件会话、尚未产生 Run 的会话再由文件会话归属兜底，避免把用户自己的
+     * 工作台产物误判为空归属历史。</p>
+     */
+    private String ownerUserId(ArtifactLedgerEntity artifact, String runId) {
+        RunLedgerEntity run = runLedgerRepository.findByRunId(runId).orElse(null);
+        if (run != null) {
+            // Run 存在时只认 Run 及其会话，避免用不一致的 Artifact 会话放宽归属。
+            if (StringUtils.isNotBlank(run.getUserId())) {
+                return run.getUserId();
+            }
+            return ownerOfSession(run.getSessionId());
+        }
+        // 工作台产物没有 Run，Artifact 登记的会话就是唯一归属来源。
+        return ownerOfSession(artifact.getSessionId());
+    }
+
+    /** 会话归属先取会话账本，再取文件会话；后者覆盖先上传文件、后启动 Run 的场景。 */
+    private String ownerOfSession(String sessionId) {
+        if (StringUtils.isBlank(sessionId)) {
+            return null;
+        }
+        String ledgerOwner = sessionLedgerRepository.findBySessionId(sessionId)
+                .map(SessionLedgerEntity::getUserId)
+                .orElse(null);
+        if (StringUtils.isNotBlank(ledgerOwner)) {
+            return ledgerOwner;
+        }
+        return conversationFileRepository.findSession(sessionId)
+                .map(ConversationFileSession::userId)
+                .orElse(null);
     }
 
     private boolean deliverable(ArtifactLedgerEntity artifact) {

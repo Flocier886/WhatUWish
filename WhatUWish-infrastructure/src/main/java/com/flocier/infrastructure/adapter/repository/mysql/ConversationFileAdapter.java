@@ -26,6 +26,7 @@ public class ConversationFileAdapter implements ConversationFileRepository {
     public void createSession(ConversationFileSession session) {
         ConversationFileSessionPO po = new ConversationFileSessionPO();
         po.setSessionId(session.sessionId());
+        po.setUserId(session.userId());
         po.setTokenHash(session.tokenHash());
         po.setCreatedAt(toLocal(session.createdAt()));
         po.setExpiresAt(toLocal(session.expiresAt()));
@@ -37,7 +38,7 @@ public class ConversationFileAdapter implements ConversationFileRepository {
         ConversationFileSessionPO po = dao.findSession(sessionId);
         return po == null ? Optional.empty()
                 : Optional.of(new ConversationFileSession(po.getSessionId(), po.getTokenHash(),
-                toInstant(po.getCreatedAt()), toInstant(po.getExpiresAt())));
+                toInstant(po.getCreatedAt()), toInstant(po.getExpiresAt()), po.getUserId()));
     }
 
     /** 通过条件 UPDATE 原子占用名额，避免并发上传超过上限。 */

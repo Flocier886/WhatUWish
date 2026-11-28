@@ -22,10 +22,15 @@ import com.flocier.domain.ledger.model.replay.RunReplayTimeline;
 import com.flocier.domain.ledger.model.replay.ToolReplayEntry;
 import com.flocier.domain.ledger.service.ExecutionReplayService;
 import com.flocier.domain.ledger.service.LedgerQueryService;
+import com.flocier.types.auth.AuthenticatedUser;
+import com.flocier.types.auth.UserRequestContext;
+import com.flocier.types.auth.UserRole;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -38,6 +43,18 @@ import static org.mockito.Mockito.when;
 
 class RuntimeHistoryQueryServiceTest {
 
+    private static final String VIEWER_ID = "user-history";
+
+    @BeforeEach
+    void bindViewer() {
+        UserRequestContext.bind(new AuthenticatedUser(VIEWER_ID, null, UserRole.USER));
+    }
+
+    @AfterEach
+    void clearViewer() {
+        UserRequestContext.clear();
+    }
+
     @Test
     void localSingleUserHistoryIncludesFileSessionsBeforeAnyFileIsSelected() {
         LedgerQueryService ledgerQuery = mock(LedgerQueryService.class);
@@ -45,8 +62,9 @@ class RuntimeHistoryQueryServiceTest {
         IArtifactLedgerRepository artifacts = mock(IArtifactLedgerRepository.class);
         ConversationFileRepository files = mock(ConversationFileRepository.class);
         var protectedSession = com.flocier.domain.ledger.model.entity.SessionLedgerEntity.builder()
-                .sessionId("protected-session").startedAt(Instant.EPOCH).lastActiveAt(Instant.EPOCH).build();
-        when(ledgerQuery.queryRecentSessions(any())).thenReturn(List.of(protectedSession));
+                .sessionId("protected-session").userId(VIEWER_ID)
+                .startedAt(Instant.EPOCH).lastActiveAt(Instant.EPOCH).build();
+        when(ledgerQuery.queryRecentSessionsByUser(any(), any())).thenReturn(List.of(protectedSession));
         when(files.findSession("protected-session")).thenReturn(Optional.of(
                 new ConversationFileSession("protected-session", "hash", Instant.EPOCH, Instant.MAX)));
         RuntimeHistoryQueryService service = new RuntimeHistoryQueryService(ledgerQuery, replayService,
@@ -117,6 +135,7 @@ class RuntimeHistoryQueryServiceTest {
         RunLedgerEntity incompleteRun = run("run-incomplete", "session-legacy", null, Map.of());
         com.flocier.domain.ledger.model.entity.SessionLedgerEntity session = com.flocier.domain.ledger.model.entity.SessionLedgerEntity.builder()
                 .sessionId("session-legacy")
+                .userId(VIEWER_ID)
                 .latestQueryText("a later question that must not be backfilled")
                 .startedAt(Instant.EPOCH)
                 .lastActiveAt(Instant.EPOCH)
@@ -310,6 +329,7 @@ class RuntimeHistoryQueryServiceTest {
         return RunLedgerEntity.builder()
                 .runId(runId)
                 .sessionId(sessionId)
+                .userId(VIEWER_ID)
                 .requestId("request-" + runId)
                 .agentId("react-runtime")
                 .status("COMPLETED")

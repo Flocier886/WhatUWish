@@ -71,6 +71,16 @@ public class InMemoryRunLedgerRepository implements IRunLedgerRepository {
     }
 
     @Override
+    public List<RunLedgerEntity> findBySessionIdAndUser(String sessionId, String userId, Integer limit) {
+        return storage.stream()
+                .filter(item -> sessionId == null || sessionId.equals(item.getSessionId()))
+                .filter(item -> userId != null && userId.equals(item.getUserId()))
+                .sorted(Comparator.comparing(RunLedgerEntity::getStartedAt, Comparator.nullsLast(Comparator.naturalOrder())))
+                .limit(normalizeLimit(limit))
+                .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
+    }
+
+    @Override
     public RunLedgerStats countBySessionId(String sessionId) {
         return RunLedgerStats.fromRuns(findBySessionId(sessionId, Integer.MAX_VALUE));
     }

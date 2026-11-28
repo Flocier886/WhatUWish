@@ -36,6 +36,7 @@ public class ReactAgentExecuteStrategy implements IExecuteStrategy {
                 runtimeEventPublisher, new RuntimeEventScope(request.getSessionId(), runId, requestId, request.getAiAgentId()));
         AgentContext agentContext = AgentContext.builder()
                 .requestId(requestId)
+                .userId(request.getUserId())
                 .sessionId(request.getSessionId())
                 .traceId(requestId)
                 .query(request.getMessage())

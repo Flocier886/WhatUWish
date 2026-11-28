@@ -5,12 +5,30 @@ import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRecord;
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlStatuses;
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopSessionPort;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryDesktopControlRepository;
+import com.flocier.types.auth.AuthenticatedUser;
+import com.flocier.types.auth.UserRequestContext;
+import com.flocier.types.auth.UserRole;
+import com.flocier.types.auth.exception.AuthenticationException;
+import com.flocier.types.auth.exception.ResourceAccessDeniedException;
+import org.junit.After;
+import org.junit.Before;
 import org.junit.Test;
 
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 
 public class DesktopControlApplicationServiceTest {
+
+    @Before
+    public void bindOwner() {
+        UserRequestContext.bind(new AuthenticatedUser("user-a", "auth-session", UserRole.USER));
+    }
+
+    @After
+    public void cleanup() {
+        UserRequestContext.clear();
+    }
+
     @Test
     public void completeIsIdempotentAndResumeCanOnlyBeClaimedOnce() {
         InMemoryDesktopControlRepository repository = new InMemoryDesktopControlRepository();
@@ -56,10 +74,96 @@ public class DesktopControlApplicationServiceTest {
         }
     }
 
+    @Test
+    public void crossUserCannotReadOrChangeDesktopControl() {
+        InMemoryDesktopControlRepository repository = new InMemoryDesktopControlRepository();
+        DesktopControlApplicationService service =
+                new DesktopControlApplicationService(repository, mock(DesktopSessionPort.class));
+        repository.insert(pending("dc_owned", "session-a", System.currentTimeMillis() / 1000d + 600));
+
+        UserRequestContext.bind(new AuthenticatedUser("user-b", "auth-b", UserRole.USER));
+        assertDenied(() -> service.list("session-a"));
+        assertDenied(() -> service.complete("session-a", "dc_owned"));
+        assertEquals(DesktopControlStatuses.PENDING,
+                repository.findByControlId("dc_owned").orElseThrow().getStatus());
+
+        UserRequestContext.bind(new AuthenticatedUser("user-a", "auth-a", UserRole.USER));
+        service.complete("session-a", "dc_owned");
+        String resumeRequestId = repository.findByControlId("dc_owned").orElseThrow().getResumeRequestId();
+        UserRequestContext.bind(new AuthenticatedUser("user-b", "auth-b", UserRole.USER));
+        assertDenied(() -> service.requireResume(resumeRequestId));
+        assertDenied(() -> service.claimResume("session-a", resumeRequestId));
+        assertEquals(DesktopControlStatuses.RESUME_PENDING,
+                repository.findByControlId("dc_owned").orElseThrow().getStatus());
+    }
+
+    @Test
+    public void adminCannotReadOrChangeAnotherUsersDesktopControl() {
+        InMemoryDesktopControlRepository repository = new InMemoryDesktopControlRepository();
+        DesktopControlApplicationService service =
+                new DesktopControlApplicationService(repository, mock(DesktopSessionPort.class));
+        repository.insert(pending("dc_owned", "session-a", System.currentTimeMillis() / 1000d + 600));
+
+        UserRequestContext.bind(new AuthenticatedUser("admin", "auth-admin", UserRole.ADMIN));
+        assertDenied(() -> service.list("session-a"));
+        assertDenied(() -> service.complete("session-a", "dc_owned"));
+        assertEquals(DesktopControlStatuses.PENDING,
+                repository.findByControlId("dc_owned").orElseThrow().getStatus());
+    }
+
+    @Test
+    public void legacyDesktopControlIsVisibleOnlyToAdmin() {
+        InMemoryDesktopControlRepository repository = new InMemoryDesktopControlRepository();
+        DesktopControlApplicationService service =
+                new DesktopControlApplicationService(repository, mock(DesktopSessionPort.class));
+        DesktopControlRecord legacy = pending("dc_legacy", "session-legacy", System.currentTimeMillis() / 1000d + 600);
+        legacy.setUserId(null);
+        repository.insert(legacy);
+
+        assertDenied(() -> service.list("session-legacy"));
+        assertDenied(() -> service.complete("session-legacy", "dc_legacy"));
+
+        UserRequestContext.bind(new AuthenticatedUser("admin", "auth-admin", UserRole.ADMIN));
+        assertEquals("dc_legacy", service.list("session-legacy").get(0).getControlId());
+        assertEquals(DesktopControlStatuses.RESUME_PENDING, service.complete("session-legacy", "dc_legacy").getStatus());
+    }
+
+    @Test
+    public void desktopControlRequiresAuthentication() {
+        InMemoryDesktopControlRepository repository = new InMemoryDesktopControlRepository();
+        DesktopControlApplicationService service =
+                new DesktopControlApplicationService(repository, mock(DesktopSessionPort.class));
+        repository.insert(pending("dc_owned", "session-a", System.currentTimeMillis() / 1000d + 600));
+        UserRequestContext.clear();
+
+        try {
+            service.list("session-a");
+            fail("未登录不应读取桌面接管");
+        } catch (AuthenticationException expected) {
+            assertEquals("UNAUTHENTICATED", expected.getCode());
+        }
+    }
+
+    private void assertDenied(ThrowingRunnable action) {
+        try {
+            action.run();
+            fail("预期桌面接管访问被拒绝");
+        } catch (ResourceAccessDeniedException expected) {
+            assertEquals("RESOURCE_NOT_FOUND", expected.getCode());
+        } catch (Exception unexpected) {
+            throw new AssertionError("预期 ResourceAccessDeniedException", unexpected);
+        }
+    }
+
+    private interface ThrowingRunnable {
+        void run() throws Exception;
+    }
+
     private DesktopControlRecord pending(String id, String sessionId, double holdUntil) {
         DesktopControlRecord record = new DesktopControlRecord();
         record.setControlId(id);
         record.setSessionId(sessionId);
+        record.setUserId("user-a");
         record.setSourceRequestId("request-a");
         record.setOwnerKey("code:" + sessionId);
         record.setHoldUntil(holdUntil);

@@ -1,0 +1,208 @@
+package com.flocier.test.auth;
+
+import com.flocier.application.agent.auth.AuthApplicationService;
+import com.flocier.application.agent.auth.JwtTokenService;
+import com.flocier.application.agent.auth.PasswordPolicy;
+import com.flocier.application.agent.auth.RefreshTokenService;
+import com.flocier.domain.user.model.entity.UserAccount;
+import com.flocier.test.auth.support.InMemoryUserAccountRepository;
+import com.flocier.test.auth.support.InMemoryUserAuthSessionRepository;
+import com.flocier.types.auth.AuthenticatedUser;
+import com.flocier.types.auth.UserRole;
+import com.flocier.types.auth.config.AuthProperties;
+import com.flocier.types.auth.exception.AuthValidationException;
+import com.flocier.types.auth.exception.AuthenticationException;
+import com.flocier.types.auth.exception.PasswordPolicyException;
+import org.junit.Assert;
+import org.junit.Before;
+import org.junit.Test;
+
+import java.time.Instant;
+
+public class AuthApplicationServiceTest {
+
+    private static final String SECRET = "0123456789abcdef0123456789abcdef";
+    private static final String PASSWORD = "correct-horse";
+    private static final Instant NOW = Instant.now();
+
+    private final InMemoryUserAccountRepository accountRepository = new InMemoryUserAccountRepository();
+    private final InMemoryUserAuthSessionRepository sessionRepository = new InMemoryUserAuthSessionRepository();
+    private final AuthProperties authProperties = new AuthProperties();
+    private PasswordPolicy passwordPolicy;
+    private JwtTokenService jwtTokenService;
+    private AuthApplicationService service;
+
+    @Before
+    public void setUp() {
+        authProperties.getJwt().setSecret(SECRET);
+        authProperties.afterPropertiesSet();
+        passwordPolicy = new PasswordPolicy();
+        jwtTokenService = new JwtTokenService(authProperties);
+        service = new AuthApplicationService(accountRepository, new RefreshTokenService(sessionRepository, authProperties),
+                jwtTokenService, passwordPolicy, authProperties);
+    }
+
+    @Test
+    public void shouldRegisterAndIssueWorkingTokenPair() {
+        AuthApplicationService.AuthTokenResult result = service.register(
+                "  Alice ", PASSWORD, "Alice", client(), NOW);
+
+        Assert.assertEquals("alice", result.account().loginName());
+        Assert.assertEquals(UserRole.USER, result.account().role());
+        UserAccount saved = accountRepository.findByLoginName("alice").orElseThrow();
+        Assert.assertNotEquals(PASSWORD, saved.getPasswordHash());
+        Assert.assertTrue(passwordPolicy.matches(PASSWORD, saved.getPasswordHash()));
+
+        AuthenticatedUser verified = jwtTokenService.verify(result.accessToken());
+        Assert.assertEquals(saved.getUserId(), verified.getUserId());
+        Assert.assertEquals(1, sessionRepository.countActive(saved.getUserId()));
+    }
+
+    @Test
+    public void shouldRejectDuplicateLoginNameIgnoringCase() {
+        service.register("Alice", PASSWORD, "Alice", client(), NOW);
+
+        AuthValidationException error = Assert.assertThrows(AuthValidationException.class,
+                () -> service.register(" ALICE ", PASSWORD, "Alice2", client(), NOW));
+        Assert.assertEquals("LOGIN_NAME_EXISTS", error.getCode());
+    }
+
+    @Test
+    public void shouldRejectWeakPasswordOnRegistration() {
+        PasswordPolicyException error = Assert.assertThrows(PasswordPolicyException.class,
+                () -> service.register("bob", "short", "Bob", client(), NOW));
+        Assert.assertEquals("PASSWORD_TOO_SHORT", error.getCode());
+    }
+
+    @Test
+    public void shouldRejectRegistrationWhenDisabled() {
+        authProperties.getRegistration().setEnabled(false);
+
+        AuthValidationException error = Assert.assertThrows(AuthValidationException.class,
+                () -> service.register("bob", PASSWORD, "Bob", client(), NOW));
+        Assert.assertEquals("REGISTRATION_DISABLED", error.getCode());
+    }
+
+    @Test
+    public void shouldLoginAndRecordLastLogin() {
+        service.register("alice", PASSWORD, "Alice", client(), NOW);
+        Instant loginAt = NOW.plusSeconds(60);
+
+        AuthApplicationService.AuthTokenResult result = service.login(" ALICE ", PASSWORD, client(), loginAt);
+
+        Assert.assertEquals("alice", result.account().loginName());
+        Assert.assertEquals(loginAt, accountRepository.findByLoginName("alice").orElseThrow().getLastLoginAt());
+    }
+
+    @Test
+    public void shouldUseSameFailureForUnknownAccountAndWrongPassword() {
+        service.register("alice", PASSWORD, "Alice", client(), NOW);
+
+        AuthenticationException unknown = Assert.assertThrows(AuthenticationException.class,
+                () -> service.login("nobody", PASSWORD, client(), NOW));
+        AuthenticationException wrong = Assert.assertThrows(AuthenticationException.class,
+                () -> service.login("alice", "wrong-password", client(), NOW));
+
+        Assert.assertEquals("LOGIN_FAILED", unknown.getCode());
+        Assert.assertEquals("LOGIN_FAILED", wrong.getCode());
+        Assert.assertEquals(unknown.getMessage(), wrong.getMessage());
+    }
+
+    @Test
+    public void shouldRejectDisabledAccountOnLogin() {
+        service.register("alice", PASSWORD, "Alice", client(), NOW);
+        accountRepository.findByLoginName("alice").orElseThrow().disable(NOW);
+
+        AuthenticationException error = Assert.assertThrows(AuthenticationException.class,
+                () -> service.login("alice", PASSWORD, client(), NOW));
+        Assert.assertEquals("LOGIN_FAILED", error.getCode());
+    }
+
+    @Test
+    public void shouldRefreshAndRotateToken() {
+        AuthApplicationService.AuthTokenResult registered = service.register("alice", PASSWORD, "Alice", client(), NOW);
+        Instant refreshAt = NOW;
+
+        AuthApplicationService.AuthTokenResult refreshed = service.refresh(registered.refreshToken(), client(), refreshAt);
+
+        Assert.assertNotEquals(registered.refreshToken(), refreshed.refreshToken());
+        Assert.assertEquals("alice", refreshed.account().loginName());
+        Assert.assertEquals(registered.account().userId(),
+                jwtTokenService.verify(refreshed.accessToken()).getUserId());
+        AuthenticationException replay = Assert.assertThrows(AuthenticationException.class,
+                () -> service.refresh(registered.refreshToken(), client(), refreshAt.plusSeconds(1)));
+        Assert.assertEquals("REFRESH_TOKEN_INVALID", replay.getCode());
+    }
+
+    @Test
+    public void shouldRevokeSessionWhenAccountDisabledBeforeRefresh() {
+        AuthApplicationService.AuthTokenResult registered = service.register("alice", PASSWORD, "Alice", client(), NOW);
+        accountRepository.findByLoginName("alice").orElseThrow().disable(NOW.plusSeconds(10));
+
+        AuthenticationException error = Assert.assertThrows(AuthenticationException.class,
+                () -> service.refresh(registered.refreshToken(), client(), NOW.plusSeconds(20)));
+        Assert.assertEquals("SESSION_REVOKED", error.getCode());
+        Assert.assertEquals(0, sessionRepository.countActive(registered.account().userId()));
+    }
+
+    @Test
+    public void shouldLogoutCurrentAndAllSessions() {
+        AuthApplicationService.AuthTokenResult first = service.register("alice", PASSWORD, "Alice", client(), NOW);
+        AuthApplicationService.AuthTokenResult second = service.login("alice", PASSWORD, client(), NOW.plusSeconds(1));
+
+        service.logout(first.refreshToken(), NOW.plusSeconds(2));
+        Assert.assertEquals(1, sessionRepository.countActive(first.account().userId()));
+
+        service.logoutAll(jwtTokenService.verify(second.accessToken()), NOW.plusSeconds(3));
+        Assert.assertEquals(0, sessionRepository.countActive(first.account().userId()));
+    }
+
+    @Test
+    public void shouldReadCurrentAccount() {
+        AuthApplicationService.AuthTokenResult registered = service.register("alice", PASSWORD, "Alice", client(), NOW);
+
+        AuthApplicationService.AccountView view = service.me(registered.account().userId());
+
+        Assert.assertEquals("alice", view.loginName());
+        Assert.assertEquals("Alice", view.nickname());
+        Assert.assertEquals(UserRole.USER, view.role());
+        Assert.assertEquals("UNAUTHENTICATED", Assert.assertThrows(AuthenticationException.class,
+                () -> service.me("missing-user")).getCode());
+    }
+
+    @Test
+    public void shouldChangePasswordAndRevokeOtherSessions() {
+        AuthApplicationService.AuthTokenResult first = service.register("alice", PASSWORD, "Alice", client(), NOW);
+        AuthApplicationService.AuthTokenResult second = service.login("alice", PASSWORD, client(), NOW.plusSeconds(1));
+        AuthenticatedUser current = jwtTokenService.verify(first.accessToken());
+
+        service.changePassword(current, PASSWORD, "new-secret-123", NOW.plusSeconds(2));
+
+        UserAccount account = accountRepository.findByLoginName("alice").orElseThrow();
+        Assert.assertTrue(passwordPolicy.matches("new-secret-123", account.getPasswordHash()));
+        Assert.assertFalse(passwordPolicy.matches(PASSWORD, account.getPasswordHash()));
+        Assert.assertTrue(sessionRepository.findBySessionId(current.getSessionId()).orElseThrow().isActive(NOW.plusSeconds(3)));
+        // second 会话被吊销：再次刷新会被拒绝。
+        Assert.assertEquals("SESSION_REVOKED", Assert.assertThrows(AuthenticationException.class,
+                () -> service.refresh(second.refreshToken(), client(), NOW.plusSeconds(3))).getCode());
+    }
+
+    @Test
+    public void shouldRejectWrongOldPasswordOrInvalidNewPassword() {
+        AuthApplicationService.AuthTokenResult registered = service.register("alice", PASSWORD, "Alice", client(), NOW);
+        AuthenticatedUser current = jwtTokenService.verify(registered.accessToken());
+
+        AuthValidationException wrongOld = Assert.assertThrows(AuthValidationException.class,
+                () -> service.changePassword(current, "wrong", "new-secret-123", NOW));
+        Assert.assertEquals("OLD_PASSWORD_INCORRECT", wrongOld.getCode());
+
+        PasswordPolicyException weakNew = Assert.assertThrows(PasswordPolicyException.class,
+                () -> service.changePassword(current, PASSWORD, "short", NOW));
+        Assert.assertEquals("PASSWORD_TOO_SHORT", weakNew.getCode());
+    }
+
+    private AuthApplicationService.ClientInfo client() {
+        return new AuthApplicationService.ClientInfo("JUnit", "127.0.0.1", "test-agent");
+    }
+
+}

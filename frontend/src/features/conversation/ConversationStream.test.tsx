@@ -89,7 +89,7 @@ describe('ConversationStream', () => {
     });
     render(<ConversationStream state={state} />);
     expect(screen.getByRole('button', { name: '预览文件 课程反馈聚合表.csv' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '下载文件 课程反馈聚合表.csv' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '下载文件 课程反馈聚合表.csv' })).toBeInTheDocument();
   });
 
   it('为当前 Run 与 History Replay 复用同一文件卡入口', () => {

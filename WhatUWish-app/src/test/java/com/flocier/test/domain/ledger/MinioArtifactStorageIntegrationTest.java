@@ -10,7 +10,12 @@ import com.flocier.infrastructure.artifact.service.RoutingArtifactContentStore;
 import com.flocier.infrastructure.artifact.service.RoutingArtifactContentWriter;
 import com.flocier.infrastructure.artifact.adapter.S3ArtifactContentStoreBackend;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryConversationFileRepository;
+import com.flocier.types.auth.AuthenticatedUser;
+import com.flocier.types.auth.UserRequestContext;
+import com.flocier.types.auth.UserRole;
+import org.junit.After;
 import org.junit.Assume;
+import org.junit.Before;
 import org.junit.Test;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -26,6 +31,16 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 public class MinioArtifactStorageIntegrationTest {
+
+    @Before
+    public void bindIdentity() {
+        UserRequestContext.bind(new AuthenticatedUser("user-minio-test", "auth-session", UserRole.USER));
+    }
+
+    @After
+    public void clearIdentity() {
+        UserRequestContext.clear();
+    }
 
     @Test
     public void shouldKeepDistinctConversationUploadsAndOriginalBytesInMinio() throws Exception {

@@ -26,6 +26,9 @@ public interface IRunLedgerRepository {
     /** 查询某个会话下的执行列表。 */
     List<RunLedgerEntity> findBySessionId(String sessionId, Integer limit);
 
+    /** 查询某个会话下属于指定用户的执行列表。 */
+    List<RunLedgerEntity> findBySessionIdAndUser(String sessionId, String userId, Integer limit);
+
     /**
      * 按 sessionId 从 run 账本事实重算统计快照。
      * 默认实现复用已有查询能力；持久化实现后续可覆盖为数据库聚合。

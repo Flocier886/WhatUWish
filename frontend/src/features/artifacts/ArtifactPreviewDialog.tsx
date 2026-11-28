@@ -4,6 +4,7 @@ import type { MutableRefObject } from 'react';
 import type { ArtifactReference } from '@/domain/runtime/types';
 import type { ArtifactContentDataSource } from './gateway/ArtifactContentDataSource';
 import { ArtifactPreviewContent } from './ArtifactPreviewContent';
+import { useArtifactDownload } from './useArtifactDownload';
 import styles from './ArtifactPreviewDialog.module.css';
 
 interface ArtifactPreviewDialogProps {
@@ -19,9 +20,8 @@ function formatSize(size?: number): string {
 }
 
 export function ArtifactPreviewDialog({ artifact, dataSource, open, returnFocusRef, onOpenChange }: ArtifactPreviewDialogProps) {
-  const downloadHref = artifact?.runId && artifact.downloadSupported !== false
-    ? dataSource.buildDownloadHref(artifact.runId, artifact.artifactId)
-    : undefined;
+  const canDownload = Boolean(artifact?.runId) && artifact?.downloadSupported !== false;
+  const { state: downloadState, download } = useArtifactDownload(dataSource, artifact);
 
   return <Dialog.Root open={open} onOpenChange={onOpenChange}>
     <Dialog.Portal>
@@ -40,7 +40,9 @@ export function ArtifactPreviewDialog({ artifact, dataSource, open, returnFocusR
             <p>{artifact?.mimeType ?? artifact?.artifactType ?? '未知类型'} · {formatSize(artifact?.size)}</p>
           </div>
           <div className={styles.actions}>
-            {downloadHref && <a className={styles.iconButton} href={downloadHref} aria-label={`下载文件 ${artifact?.name ?? ''}`} title="下载文件"><Download size={18} /></a>}
+            {canDownload && <button type="button" className={styles.iconButton}
+              aria-label={`下载文件 ${artifact?.name ?? ''}`} title={downloadState === 'ERROR' ? '下载失败，点击重试' : '下载文件'}
+              disabled={downloadState === 'LOADING'} onClick={() => { void download(); }}><Download size={18} /></button>}
             <Dialog.Close className={styles.iconButton} aria-label="关闭文件预览" title="关闭文件预览"><X size={19} /></Dialog.Close>
           </div>
         </header>

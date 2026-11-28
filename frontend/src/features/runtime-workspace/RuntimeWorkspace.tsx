@@ -10,6 +10,7 @@ import { DesktopPreviewPanel } from './DesktopPreviewPanel';
 import { ArtifactPreviewContent } from '@/features/artifacts/ArtifactPreviewContent';
 import { ArtifactPreviewDialog } from '@/features/artifacts/ArtifactPreviewDialog';
 import { HttpArtifactContentDataSource } from '@/features/artifacts/gateway/HttpArtifactContentDataSource';
+import { useArtifactDownload } from '@/features/artifacts/useArtifactDownload';
 import type { RuntimeWorkspaceTarget, RuntimeWorkspaceView } from './runtime-workspace-target';
 import type { GenUiCanvas } from '@/features/genui/projectGenUiCanvases';
 import { GenUiCanvasView } from '@/features/genui/GenUiCanvasView';
@@ -75,11 +76,12 @@ function StageDetails({ operation, stageId }: { operation: RuntimeOperation; sta
 }
 
 function ArtifactDetails({ artifact, runId, onPreview }: { artifact: ArtifactReference; runId: string; onPreview: (trigger: HTMLButtonElement) => void }) {
-  const downloadable = artifact.accessState !== 'NOT_FOUND' && artifact.accessState !== 'FORBIDDEN' && artifact.accessState !== 'UNAVAILABLE' && artifact.downloadSupported !== false;
+  const downloadable = Boolean(runId) && artifact.accessState !== 'NOT_FOUND' && artifact.accessState !== 'FORBIDDEN' && artifact.accessState !== 'UNAVAILABLE' && artifact.downloadSupported !== false;
+  const { state: downloadState, download } = useArtifactDownload(artifactDataSource, artifact.runId ? artifact : { ...artifact, runId });
   return <div className={styles.detailBody}>
     <div className={styles.fileHeading}><div><h3>{artifact.name}</h3><p>{artifact.summary || artifact.artifactType}</p></div><div className={styles.fileActions}>
       {artifact.previewSupported && <button type="button" aria-label={`放大阅读 ${artifact.name}`} title="放大阅读" onClick={(event) => onPreview(event.currentTarget)}><Maximize2 size={16} /></button>}
-      {downloadable && <a href={artifactDataSource.buildDownloadHref(runId, artifact.artifactId)} aria-label={`下载文件 ${artifact.name}`} title="下载文件"><Download size={16} /></a>}
+      {downloadable && <button type="button" aria-label={`下载文件 ${artifact.name}`} title={downloadState === 'ERROR' ? '下载失败，点击重试' : '下载文件'} disabled={downloadState === 'LOADING'} onClick={() => { void download(); }}><Download size={16} /></button>}
     </div></div>
     <ArtifactPreviewContent key={artifact.artifactId} artifact={artifact.runId ? artifact : { ...artifact, runId }} dataSource={artifactDataSource} className={styles.inlineReader} />
   </div>;

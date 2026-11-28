@@ -11,7 +11,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -28,11 +27,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
-/** 本地单用户文件 HTTP 边界：按会话和文件身份读取安全元数据与受控内容。 */
+/** 会话文件 HTTP 边界：按登录用户、会话和文件身份读取安全元数据与受控内容。 */
 @RestController
 @RequestMapping("/api/v1/conversation-files")
-@CrossOrigin(origins = "*", allowedHeaders = "*", methods = {RequestMethod.GET, RequestMethod.POST,
-        RequestMethod.DELETE, RequestMethod.OPTIONS})
 @RequiredArgsConstructor
 public class ConversationFileController {
     private final ConversationFileSessionService sessions;

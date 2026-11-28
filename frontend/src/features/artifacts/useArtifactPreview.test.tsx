@@ -25,7 +25,7 @@ function deferred<T>() {
 
 describe('useArtifactPreview', () => {
   it('覆盖 loading、ready、关闭释放与重新请求', async () => {
-    const source: ArtifactContentDataSource = { loadPreview: vi.fn().mockResolvedValue({ kind: 'text', content: '# content' }), buildDownloadHref: vi.fn() };
+    const source: ArtifactContentDataSource = { loadPreview: vi.fn().mockResolvedValue({ kind: 'text', content: '# content' }), download: vi.fn() };
     const { result, rerender } = renderHook(({ open }) => useArtifactPreview({ artifact: artifact('a'), open, rendererSupported: true, dataSource: source }), { initialProps: { open: true } });
 
     expect(result.current.status).toBe('LOADING');
@@ -43,7 +43,7 @@ describe('useArtifactPreview', () => {
   ] as const)('保留受控错误 %s 且支持重试', async (code) => {
     const source: ArtifactContentDataSource = {
       loadPreview: vi.fn().mockRejectedValueOnce(new ArtifactContentError(code)).mockResolvedValueOnce({ kind: 'text', content: 'recovered' }),
-      buildDownloadHref: vi.fn(),
+      download: vi.fn(),
     };
     const { result } = renderHook(() => useArtifactPreview({ artifact: artifact('a'), open: true, rendererSupported: true, dataSource: source }));
     await waitFor(() => expect(result.current.status).toBe(code));
@@ -52,7 +52,7 @@ describe('useArtifactPreview', () => {
   });
 
   it('descriptor 缺失或 Registry 未命中时不请求正文', () => {
-    const source: ArtifactContentDataSource = { loadPreview: vi.fn(), buildDownloadHref: vi.fn() };
+    const source: ArtifactContentDataSource = { loadPreview: vi.fn(), download: vi.fn() };
     const { result } = renderHook(() => useArtifactPreview({ artifact: { ...artifact('a'), preview: undefined }, open: true, rendererSupported: false, dataSource: source }));
     expect(result.current.status).toBe('UNAVAILABLE');
     expect(source.loadPreview).not.toHaveBeenCalled();
@@ -67,7 +67,7 @@ describe('useArtifactPreview', () => {
         signals.push(signal);
         return artifactId === 'a' ? first.promise : second.promise;
       }),
-      buildDownloadHref: vi.fn(),
+      download: vi.fn(),
     };
     const { result, rerender, unmount } = renderHook(({ current }) => useArtifactPreview({ artifact: artifact(current), open: true, rendererSupported: true, dataSource: source }), { initialProps: { current: 'a' } });
     rerender({ current: 'b' });
@@ -86,7 +86,7 @@ describe('useArtifactPreview', () => {
     vi.stubGlobal('URL', { createObjectURL, revokeObjectURL });
     const source: ArtifactContentDataSource = {
       loadPreview: vi.fn().mockResolvedValue({ kind: 'binary', blob: new Blob(['image'], { type: 'image/png' }) }),
-      buildDownloadHref: vi.fn(),
+      download: vi.fn(),
     };
     const { result, rerender, unmount } = renderHook(
       ({ current, open }) => useArtifactPreview({ artifact: artifact(current), open, rendererSupported: true, dataSource: source }),

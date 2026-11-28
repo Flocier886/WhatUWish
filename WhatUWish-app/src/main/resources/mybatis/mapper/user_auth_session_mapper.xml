@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.flocier.infrastructure.dao.IUserAuthSessionDao">
+
+    <resultMap id="UserAuthSessionMap" type="com.flocier.infrastructure.dao.po.UserAuthSessionPO">
+        <id column="session_id" property="sessionId"/>
+        <result column="user_id" property="userId"/>
+        <result column="refresh_token_hash" property="refreshTokenHash"/>
+        <result column="device_name" property="deviceName"/>
+        <result column="ip" property="ip"/>
+        <result column="user_agent" property="userAgent"/>
+        <result column="expires_at" property="expiresAt"/>
+        <result column="absolute_expires_at" property="absoluteExpiresAt"/>
+        <result column="created_at" property="createdAt"/>
+        <result column="last_seen_at" property="lastSeenAt"/>
+        <result column="revoked_at" property="revokedAt"/>
+    </resultMap>
+
+    <sql id="columns">session_id, user_id, refresh_token_hash, device_name, ip, user_agent,
+        expires_at, absolute_expires_at, created_at, last_seen_at, revoked_at</sql>
+
+    <insert id="insert" parameterType="com.flocier.infrastructure.dao.po.UserAuthSessionPO">
+        INSERT INTO user_auth_session (session_id, user_id, refresh_token_hash, device_name, ip,
+            user_agent, expires_at, absolute_expires_at, created_at, last_seen_at, revoked_at)
+        VALUES (#{sessionId}, #{userId}, #{refreshTokenHash}, #{deviceName}, #{ip},
+            #{userAgent}, #{expiresAt}, #{absoluteExpiresAt}, #{createdAt}, #{lastSeenAt}, #{revokedAt})
+    </insert>
+
+    <select id="selectByRefreshTokenHash" resultMap="UserAuthSessionMap">
+        SELECT <include refid="columns"/> FROM user_auth_session
+        WHERE refresh_token_hash = #{refreshTokenHash}
+    </select>
+
+    <select id="selectBySessionId" resultMap="UserAuthSessionMap">
+        SELECT <include refid="columns"/> FROM user_auth_session WHERE session_id = #{sessionId}
+    </select>
+
+    <update id="update" parameterType="com.flocier.infrastructure.dao.po.UserAuthSessionPO">
+        UPDATE user_auth_session
+        SET refresh_token_hash = #{refreshTokenHash},
+            expires_at = #{expiresAt},
+            absolute_expires_at = #{absoluteExpiresAt},
+            last_seen_at = #{lastSeenAt},
+            revoked_at = #{revokedAt}
+        WHERE session_id = #{sessionId}
+    </update>
+
+    <!-- 条件轮换：只有旧摘要仍匹配且未吊销时成功，重放与并发刷新都返回 0。 -->
+    <update id="rotate">
+        UPDATE user_auth_session
+        SET refresh_token_hash = #{newRefreshTokenHash},
+            expires_at = #{expiresAt},
+            last_seen_at = #{lastSeenAt}
+        WHERE session_id = #{sessionId}
+          AND refresh_token_hash = #{currentRefreshTokenHash}
+          AND revoked_at IS NULL
+    </update>
+
+    <update id="revokeBySessionId">
+        UPDATE user_auth_session
+        SET revoked_at = #{revokedAt}
+        WHERE session_id = #{sessionId} AND revoked_at IS NULL
+    </update>
+
+    <update id="revokeByRefreshTokenHash">
+        UPDATE user_auth_session
+        SET revoked_at = #{revokedAt}
+        WHERE refresh_token_hash = #{refreshTokenHash} AND revoked_at IS NULL
+    </update>
+
+    <update id="revokeAllByUserId">
+        UPDATE user_auth_session
+        SET revoked_at = #{revokedAt}
+        WHERE user_id = #{userId}
+          AND revoked_at IS NULL
+        <if test="exceptSessionId != null and exceptSessionId != ''">
+            AND session_id &lt;&gt; #{exceptSessionId}
+        </if>
+    </update>
+
+</mapper>

@@ -14,11 +14,27 @@ describe('HttpArtifactContentDataSource', () => {
     await expect(source.loadPreview('run / 1', 'artifact?#1', signal)).resolves.toEqual({ kind: 'text', content: '# report' });
     expect(fetchMock).toHaveBeenCalledWith(
       'http://127.0.0.1:8091/api/v1/artifacts/runs/run%20%2F%201/artifact%3F%231/preview',
-      { headers: { Accept: 'text/markdown, text/plain;q=0.9, text/csv, image/png, image/jpeg, image/webp, image/gif, image/bmp, application/pdf, application/vnd.openxmlformats-officedocument.wordprocessingml.document, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }, signal },
+      expect.objectContaining({ signal }),
     );
-    expect(source.buildDownloadHref('run / 1', 'artifact?#1')).toBe(
+    const previewInit = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(new Headers(previewInit.headers).get('Accept')).toBe('text/markdown, text/plain;q=0.9, text/csv, image/png, image/jpeg, image/webp, image/gif, image/bmp, application/pdf, application/vnd.openxmlformats-officedocument.wordprocessingml.document, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    expect(previewInit.credentials).toBe('include');
+
+    const downloadMock = vi.fn().mockResolvedValue(new Response(new Blob(['file']), { status: 200 }));
+    vi.stubGlobal('fetch', downloadMock);
+    const blob = await source.download('run / 1', 'artifact?#1');
+    expect(blob).toBeInstanceOf(Blob);
+    expect(blob.size).toBeGreaterThan(0);
+    expect(downloadMock).toHaveBeenCalledWith(
       'http://127.0.0.1:8091/api/v1/artifacts/runs/run%20%2F%201/artifact%3F%231/download',
+      expect.objectContaining({ cache: 'no-store', credentials: 'include' }),
     );
+  });
+
+  it('下载失败同样映射为受控错误', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 403, blob: vi.fn() }));
+    await expect(new HttpArtifactContentDataSource().download('run-1', 'artifact-1'))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
   });
 
   it.each([

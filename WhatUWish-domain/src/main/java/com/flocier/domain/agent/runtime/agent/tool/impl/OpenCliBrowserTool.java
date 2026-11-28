@@ -35,7 +35,7 @@ import java.util.Arrays;
  * 两条路径共用 argv、CLI 执行和本站 ToolResultPayload；站点命令由外部 OpenCLI 提供。
  */
 public final class OpenCliBrowserTool implements BaseTool {
-    /** true 表示 Kernel 远端会话；false 表示当前 owner 已配对的本机浏览器。 */
+    /** true 表示 Kernel 远端会话；false 表示当前用户已配对的本机浏览器。 */
     private final boolean remote;
     private final CliExecutionPort cli;
     private final OpenCliProperties opencli;
@@ -88,7 +88,8 @@ public final class OpenCliBrowserTool implements BaseTool {
         List<String> args = strings(request.getArguments() == null ? null : request.getArguments().get("args"));
         if (args.isEmpty()) return failure("browser_invalid_request", "args 不能为空");
         if (!opencli.isEnabled() || !cli.isResolvable(opencli.getCommand())) return failure("opencli_unavailable", "OpenCLI 不可用");
-        String userId = owner.requireOwnerId();
+        // 浏览器归属来自 Run 的认证用户；未携带身份的本地链路才回退到固定 owner。
+        String userId = StringUtils.defaultIfBlank(context.getUserId(), owner.requireOwnerId());
         Map<String, String> env = new LinkedHashMap<>();
         String cdp = null;
         boolean reconstructed = false;

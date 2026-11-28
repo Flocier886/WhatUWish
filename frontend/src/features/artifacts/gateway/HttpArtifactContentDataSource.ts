@@ -1,4 +1,4 @@
-import { apiUrl } from '@/gateways/api-base';
+import { apiFetch } from '@/gateways/apiFetch';
 import { ArtifactContentError, type ArtifactContentDataSource, type ArtifactContentErrorCode, type ArtifactPreviewContent } from './ArtifactContentDataSource';
 
 const errorByStatus: Partial<Record<number, ArtifactContentErrorCode>> = {
@@ -15,7 +15,7 @@ export class HttpArtifactContentDataSource implements ArtifactContentDataSource 
   async loadPreview(runId: string, artifactId: string, signal: AbortSignal): Promise<ArtifactPreviewContent> {
     let response: Response;
     try {
-      response = await fetch(apiUrl(`${artifactPath(runId, artifactId)}/preview`), {
+      response = await apiFetch(`${artifactPath(runId, artifactId)}/preview`, {
         headers: { Accept: 'text/markdown, text/plain;q=0.9, text/csv, image/png, image/jpeg, image/webp, image/gif, image/bmp, application/pdf, application/vnd.openxmlformats-officedocument.wordprocessingml.document, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
         signal,
       });
@@ -38,7 +38,18 @@ export class HttpArtifactContentDataSource implements ArtifactContentDataSource 
     }
   }
 
-  buildDownloadHref(runId: string, artifactId: string): string {
-    return apiUrl(`${artifactPath(runId, artifactId)}/download`);
+  async download(runId: string, artifactId: string): Promise<Blob> {
+    let response: Response;
+    try {
+      response = await apiFetch(`${artifactPath(runId, artifactId)}/download`, { cache: 'no-store' });
+    } catch {
+      throw new ArtifactContentError('NETWORK_ERROR');
+    }
+    if (!response.ok) throw new ArtifactContentError(errorByStatus[response.status] ?? 'NETWORK_ERROR');
+    try {
+      return await response.blob();
+    } catch {
+      throw new ArtifactContentError('NETWORK_ERROR');
+    }
   }
 }

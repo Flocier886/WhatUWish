@@ -94,6 +94,20 @@ public class LedgerQueryService {
         return result;
     }
 
+    /** 按用户查询最近活跃的 session 列表。 */
+    public List<SessionLedgerEntity> queryRecentSessionsByUser(String userId, Integer limit) {
+        List<SessionLedgerEntity> result = sessionLedgerRepository.findRecentActiveSessionsByUser(userId, limit);
+        log.info("ledger query recent sessions by user, userId={}, size={}", userId, result.size());
+        return result;
+    }
+
+    /** 查询升级前未记录归属的 session；仅管理员可见。 */
+    public List<SessionLedgerEntity> queryLegacySessions(Integer limit) {
+        List<SessionLedgerEntity> result = sessionLedgerRepository.findLegacySessions(limit);
+        log.info("ledger query legacy sessions result, size={}", result.size());
+        return result;
+    }
+
     /** 按工具调用账本 ID 查询产物。 */
     public List<ArtifactLedgerEntity> queryArtifactsByToolInvocationId(String toolInvocationId) {
         return artifactLedgerRepository.findByToolInvocationId(toolInvocationId);

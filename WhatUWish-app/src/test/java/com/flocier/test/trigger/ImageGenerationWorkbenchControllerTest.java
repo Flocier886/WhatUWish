@@ -12,6 +12,7 @@ import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewDescript
 import com.flocier.trigger.http.ImageGenerationWorkbenchController;
 import com.flocier.types.artifact.exception.ArtifactContentAccessException;
 import com.flocier.types.artifact.model.ArtifactAccessState;
+import com.flocier.types.file.exception.ConversationFileAccessException;
 import com.flocier.types.imagegeneration.exception.WorkbenchImageGenerationException;
 import java.io.ByteArrayInputStream;
 import java.time.Instant;
@@ -154,6 +155,19 @@ public class ImageGenerationWorkbenchControllerTest {
         mockMvc.perform(get("/api/v1/image-generation-workbench/executions/workbench-execution-1/artifacts/deleted"))
                 .andExpect(status().isNotFound())
                 .andExpect(content().string(not(containsString("storage"))));
+    }
+
+    @Test
+    public void shouldReturnForbiddenWhenWorkbenchSessionBelongsToAnotherUser() throws Exception {
+        when(imageWorkbenchService.queryHistory("other-session", 1, 12))
+                .thenThrow(new ConversationFileAccessException("FILE_SESSION_FORBIDDEN"));
+
+        mockMvc.perform(get("/api/v1/image-generation-workbench/history")
+                        .param("sessionId", "other-session")
+                        .param("pageNo", "1")
+                        .param("pageSize", "12"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FILE_SESSION_FORBIDDEN"));
     }
 
     private ImageWorkbenchArtifactView artifact() {

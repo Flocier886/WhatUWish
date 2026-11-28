@@ -150,6 +150,7 @@ public class ReactAgentWorkflowExecuteStrategy {
             DesktopControlRecord record = new DesktopControlRecord();
             record.setControlId("dc_" + UUID.randomUUID().toString().replace("-", ""));
             record.setSessionId(agentContext.getSessionId());
+            record.setUserId(agentContext.getUserId());
             record.setOwnerKey("code:" + agentContext.getSessionId());
             record.setSourceRunId(agentContext.getAttribute("runId"));
             record.setSourceRequestId(agentContext.getRequestId());

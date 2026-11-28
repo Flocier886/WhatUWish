@@ -25,12 +25,15 @@ const markdownArtifact: ArtifactReference = {
 function dataSource(content = '# Preview title'): ArtifactContentDataSource {
   return {
     loadPreview: vi.fn().mockResolvedValue({ kind: 'text', content }),
-    buildDownloadHref: vi.fn((runId, artifactId) => `/api/v1/artifacts/runs/${runId}/${artifactId}/download`),
+    download: vi.fn().mockResolvedValue(new Blob(['file'])),
   };
 }
 
 describe('ArtifactReferenceList', () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
 
   it('在独立 Reader 加载 Markdown，关闭后释放正文、恢复焦点且不滚动会话', async () => {
     const source = dataSource();
@@ -46,7 +49,7 @@ describe('ArtifactReferenceList', () => {
     expect(source.loadPreview).toHaveBeenCalledWith('run-1', 'artifact-1', expect.any(AbortSignal));
     expect(screen.getByTestId('artifact-reader-scroll-root')).toBeInTheDocument();
     expect(conversation.scrollTop).toBe(137);
-    expect(screen.getByRole('link', { name: '下载文件 report.md' })).toHaveAttribute('href', '/api/v1/artifacts/runs/run-1/artifact-1/download');
+    expect(screen.getByRole('button', { name: '下载文件 report.md' })).toBeInTheDocument();
 
     await userEvent.setup().click(screen.getByRole('button', { name: '关闭文件预览' }));
     await waitFor(() => expect(screen.queryByRole('heading', { name: 'Preview title' })).not.toBeInTheDocument());
@@ -56,6 +59,21 @@ describe('ArtifactReferenceList', () => {
     await userEvent.setup().click(previewButton);
     await screen.findByRole('heading', { name: 'Preview title' });
     expect(source.loadPreview).toHaveBeenCalledTimes(2);
+  });
+
+  it('下载经受控 Blob 触发保存，不暴露下载地址', async () => {
+    const createObjectURL = vi.fn().mockReturnValue('blob:artifact-download');
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', { createObjectURL, revokeObjectURL });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const source = dataSource();
+    render(<ArtifactReferenceList artifacts={[markdownArtifact]} dataSource={source} />);
+
+    await userEvent.setup().click(screen.getByRole('button', { name: '下载文件 report.md' }));
+
+    await waitFor(() => expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob)));
+    expect(source.download).toHaveBeenCalledWith('run-1', 'artifact-1');
+    expect(click).toHaveBeenCalled();
   });
 
   it('使用 Escape 关闭 Reader 并返回原触发器', async () => {
@@ -78,7 +96,7 @@ describe('ArtifactReferenceList', () => {
     ]} dataSource={source} />);
 
     expect(screen.queryByRole('button', { name: /预览文件/ })).not.toBeInTheDocument();
-    expect(screen.getAllByRole('link', { name: /下载文件/ })).toHaveLength(3);
+    expect(screen.getAllByRole('button', { name: /下载文件/ })).toHaveLength(3);
     expect(screen.getAllByText('当前客户端不支持在线预览。')).toHaveLength(3);
     expect(source.loadPreview).not.toHaveBeenCalled();
   });
@@ -93,7 +111,7 @@ describe('ArtifactReferenceList', () => {
     ]} dataSource={dataSource()} />);
     expect(screen.getByText('PPTX 原件可下载；HTML 演示页需打开对应文件。')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '预览文件 slides.pptx' })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '下载文件 slides.pptx' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '下载文件 slides.pptx' })).toBeInTheDocument();
     expect(screen.getByText('HTML 演示页可在线预览。')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '预览文件 slides.html' })).toBeInTheDocument();
   });
@@ -111,7 +129,7 @@ describe('ArtifactReferenceList', () => {
     render(<ArtifactReferenceList artifacts={[{ ...markdownArtifact, accessState: 'NOT_FOUND', previewSupported: false, downloadSupported: false }]} dataSource={dataSource()} />);
     expect(screen.getByText('文件当前不可访问。')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /预览文件/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /下载文件/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /下载文件/ })).not.toBeInTheDocument();
   });
 
   it('不渲染输入对象中的内部 locator 字段', () => {
@@ -153,7 +171,7 @@ describe('ArtifactReferenceList', () => {
     vi.stubGlobal('URL', { createObjectURL, revokeObjectURL });
     const source: ArtifactContentDataSource = {
       loadPreview: vi.fn().mockResolvedValue({ kind: 'binary', blob: new Blob(['image'], { type: 'image/png' }) }),
-      buildDownloadHref: vi.fn(() => '/download'),
+      download: vi.fn().mockResolvedValue(new Blob(['image'])),
     };
     const imageArtifact: ArtifactReference = {
       ...markdownArtifact,

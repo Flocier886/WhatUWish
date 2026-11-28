@@ -6,7 +6,7 @@ import type { ArtifactRendererProps } from './MarkdownArtifactRenderer';
 import styles from './PdfArtifactRenderer.module.css';
 
 /** master 的 PDF.js 页面与文字层内核；本站每次只渲染当前页。 */
-export function PdfArtifactRenderer({ preview, downloadHref }: ArtifactRendererProps) {
+export function PdfArtifactRenderer({ preview, onDownload }: ArtifactRendererProps) {
   const objectUrl = preview.kind === 'binary' ? preview.objectUrl : undefined;
   const [document, setDocument] = useState<PDFDocumentProxy>();
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -104,7 +104,7 @@ export function PdfArtifactRenderer({ preview, downloadHref }: ArtifactRendererP
     </div>
     {status === 'error' && <div className={styles.state} role="alert"><p>PDF 文件无法预览</p><div>
       <button type="button" onClick={() => setAttempt((value) => value + 1)}><RotateCw size={15} />重试</button>
-      {downloadHref && <a href={downloadHref}><Download size={15} />下载原件</a>}
+      {onDownload && <button type="button" onClick={onDownload}><Download size={15} />下载原件</button>}
     </div></div>}
     {status === 'loading' && <p className={styles.loading} role="status">正在渲染 PDF 页面</p>}
     <div className={styles.pageScroller} hidden={status === 'error'}><div className={styles.page} hidden={!document}>

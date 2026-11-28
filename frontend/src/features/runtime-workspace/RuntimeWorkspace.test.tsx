@@ -63,7 +63,7 @@ describe('RuntimeWorkspace', () => {
     try {
       render(<RuntimeWorkspace {...runtimeProps} view="files" target={{ kind: 'artifact', runId: 'run-1', artifactId: 'artifact-1' }} />);
       expect(await screen.findByRole('heading', { name: '可阅读的研究报告' })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: '下载文件 研究报告.md' })).toHaveAttribute('href', expect.stringContaining('/run-1/artifact-1/download'));
+      expect(screen.getByRole('button', { name: '下载文件 研究报告.md' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: '放大阅读 研究报告.md' })).toBeInTheDocument();
     } finally { globalThis.fetch = previousFetch; }
   });
@@ -75,7 +75,7 @@ describe('RuntimeWorkspace', () => {
     try {
       render(<RuntimeWorkspace {...runtimeProps} view="files" target={{ kind: 'artifact', runId: 'run-1', artifactId: 'artifact-1' }} artifactsById={{ 'artifact-1': { ...artifact, accessState: 'NOT_FOUND', previewSupported: false, downloadSupported: false } }} />);
       expect(await screen.findByRole('alert')).toHaveTextContent('这个文件不存在或已被删除');
-      expect(screen.queryByRole('link', { name: '下载文件 研究报告.md' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '下载文件 研究报告.md' })).not.toBeInTheDocument();
       expect(globalThis.fetch).not.toHaveBeenCalled();
     } finally { globalThis.fetch = previousFetch; }
   });
@@ -87,7 +87,7 @@ describe('RuntimeWorkspace', () => {
     expect(runtimeProps.onViewChange).toHaveBeenCalledWith('files');
     rerender(<RuntimeWorkspace {...runtimeProps} view="files" target={{ kind: 'artifact', runId: 'run-1', artifactId: 'artifact-1' }} />);
     expect(screen.getByRole('button', { name: '放大阅读 研究报告.md' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '下载文件 研究报告.md' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '下载文件 研究报告.md' })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('预览服务暂时不可用'));
   });
 

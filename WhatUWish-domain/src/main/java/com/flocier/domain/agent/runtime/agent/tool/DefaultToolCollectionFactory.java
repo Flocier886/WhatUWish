@@ -242,7 +242,7 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
                                 materialArtifactStorageType, materialArtifactPrefix),
                         workspaceArtifactDeliveryService, ledgerFactService, richProgressRecordingService));
             appendHostCliTool(tools, context);
-            appendBrowserTools(tools);
+            appendBrowserTools(tools, context);
         }
         if (workingMemoryEnabled && !hasTool(tools, SessionSearchTool.NAME)) {
             tools.add(new SessionSearchTool(sessionSearchService));
@@ -279,14 +279,17 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
      * 按当前运行环境装配浏览器工具：本机需扩展在线，远端需 Kernel 已配置。
      * 两者均要求 OpenCLI 可解析，避免把不可执行的能力暴露给 Agent。
      */
-    private void appendBrowserTools(List<BaseTool> tools) {
+    private void appendBrowserTools(List<BaseTool> tools, AgentContext context) {
         if (openCliProperties == null || !openCliProperties.isEnabled() || cliExecutionPort == null
                 || !cliExecutionPort.isResolvable(openCliProperties.getCommand())) return;
         BrowserRelaySocketPort relay = browserRelaySocketPorts.getIfAvailable();
         AgentBrowserSessionPort sessions = agentBrowserSessionPorts.getIfAvailable();
         String relayUrl = "http://127.0.0.1:" + serverPort + "/internal/browser/rpc";
+        // 本机浏览器工具是否可用取决于当前 Run 的用户；无认证身份的内部链路才回退到本地 owner。
+        String browserOwnerId = context != null && StringUtils.hasText(context.getUserId())
+                ? context.getUserId().trim() : localBrowserOwner.requireOwnerId();
         if (browserRelayProperties != null && browserRelayProperties.isEnabled() && relay != null
-                && relay.isOnline(localBrowserOwner.requireOwnerId()) && !hasTool(tools, "browser")) {
+                && relay.isOnline(browserOwnerId) && !hasTool(tools, "browser")) {
             tools.add(new OpenCliBrowserTool(false, cliExecutionPort, openCliProperties, browserRelayProperties,
                     relay, sessions, localBrowserOwner, runWorkspaceService, workspaceArtifactRegistrationService, relayUrl));
         }

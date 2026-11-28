@@ -54,7 +54,21 @@ public class InMemorySessionLedgerRepository implements ISessionLedgerRepository
 
     @Override
     public List<SessionLedgerEntity> findRecentActiveSessions(Integer limit) {
-        return storage.stream()
+        return recent(storage.stream(), limit);
+    }
+
+    @Override
+    public List<SessionLedgerEntity> findRecentActiveSessionsByUser(String userId, Integer limit) {
+        return recent(storage.stream().filter(item -> userId != null && userId.equals(item.getUserId())), limit);
+    }
+
+    @Override
+    public List<SessionLedgerEntity> findLegacySessions(Integer limit) {
+        return recent(storage.stream().filter(item -> item.getUserId() == null || item.getUserId().isBlank()), limit);
+    }
+
+    private List<SessionLedgerEntity> recent(java.util.stream.Stream<SessionLedgerEntity> stream, Integer limit) {
+        return stream
                 .sorted(Comparator.comparing(SessionLedgerEntity::getLastActiveAt, Comparator.nullsLast(Comparator.reverseOrder())))
                 .limit(limit == null || limit <= 0 ? 20 : limit)
                 .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);

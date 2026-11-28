@@ -11,6 +11,7 @@ import { RuntimeWorkspace } from '@/features/runtime-workspace/RuntimeWorkspace'
 import type { RuntimeWorkspaceTarget } from '@/features/runtime-workspace/runtime-workspace-target';
 import { useRuntimeWorkspaceSelection } from '@/features/runtime-workspace/useRuntimeWorkspaceSelection';
 import { ImageGenerationWorkbench } from '@/features/image-generation-workbench/ImageGenerationWorkbench';
+import { AccountMenu } from '@/features/auth/AccountMenu';
 import { GenUiActionBridge } from '@/features/genui/GenUiActionBridge';
 import { projectGenUiCanvases } from '@/features/genui/projectGenUiCanvases';
 
@@ -191,6 +192,7 @@ export function App() {
               title={showImageWorkbench ? '返回对话工作台' : '打开图片生成工作台'}
               onClick={() => setShowImageWorkbench((current) => !current)}
             ><ImagePlus size={16} />图片生成</button>
+            <AccountMenu />
             <span className="credit-pill"><Sparkles size={15} /> 运行工作台</span>
           </div>
         </header>

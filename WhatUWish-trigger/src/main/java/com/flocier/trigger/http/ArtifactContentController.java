@@ -12,7 +12,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -25,7 +24,6 @@ import java.nio.charset.StandardCharsets;
 /** 面向用户交付物的独立内容 API，不暴露内部 Artifact locator。 */
 @RestController
 @RequestMapping("/api/v1/artifacts/runs/{runId}/{artifactId}")
-@CrossOrigin(origins = "*", allowedHeaders = "*", methods = {org.springframework.web.bind.annotation.RequestMethod.GET, org.springframework.web.bind.annotation.RequestMethod.OPTIONS})
 @RequiredArgsConstructor
 public class ArtifactContentController {
     private final ArtifactContentApplicationService artifactContentApplicationService;

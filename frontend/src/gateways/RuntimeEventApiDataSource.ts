@@ -1,6 +1,6 @@
 import type { AgentSummary, ConversationSnapshot, DesktopControlPayload, ReportContentDeltaPayload, RunReplay, RunSummary, RuntimeEvent, SessionSummary, StartRunCommand, ToolProgressPayload } from '@/domain/runtime/types';
 import type { RuntimeDataSource } from './RuntimeDataSource';
-import { apiUrl } from './api-base';
+import { apiFetch } from './apiFetch';
 
 type ApiResponse<T> = { code?: string | number; info?: string; data?: T };
 type RuntimeAgentResponse = {
@@ -131,7 +131,7 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
   private readonly sessions = new Map<string, SessionSummary>();
 
   async listAgents(): Promise<AgentSummary[]> {
-    const response = await fetch(apiUrl('/api/v1/runtime-events/agents'), { headers: { Accept: 'application/json' } });
+    const response = await apiFetch('/api/v1/runtime-events/agents', { headers: { Accept: 'application/json' } });
     if (!response.ok) throw new Error(`加载 Agent 失败（HTTP ${response.status}）。`);
     const body = await response.json() as ApiResponse<RuntimeAgentResponse[]>;
     if (!Array.isArray(body.data)) throw new Error(body.info || 'Runtime Agent 目录返回了无效数据。');
@@ -140,7 +140,7 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
 
   /** Run 请求只提交有序 fileId；后端负责重新校验文件归属与状态。 */
   async startRun(command: StartRunCommand): Promise<RunSummary> {
-    const response = await fetch(apiUrl('/api/v1/runtime-events/run'), {
+    const response = await apiFetch('/api/v1/runtime-events/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
       body: JSON.stringify({ aiAgentId: command.agentId, message: command.task, sessionId: command.sessionId,
@@ -216,7 +216,7 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
 
   /** 本地单用户历史由后端账本统一列出。 */
   async listSessions(): Promise<SessionSummary[]> {
-    const response = await fetch(apiUrl('/api/v1/runtime-events/sessions?limit=50'), { headers: { Accept: 'application/json' } });
+    const response = await apiFetch('/api/v1/runtime-events/sessions?limit=50', { headers: { Accept: 'application/json' } });
     const remote = (await readApi<RuntimeSessionResponse[]>(response)).map(mapSession);
     const remoteIds = new Set(remote.map((session) => session.sessionId));
     remote.forEach((session) => this.sessions.set(session.sessionId, session));
@@ -227,7 +227,7 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
 
   /** 通过后端签发文件会话，允许用户先上传附件、再创建 Agent Run。 */
   async createSession(): Promise<SessionSummary> {
-    const response = await fetch(apiUrl('/api/v1/conversation-files/sessions'), { method: 'POST', headers: { Accept: 'application/json' } });
+    const response = await apiFetch('/api/v1/conversation-files/sessions', { method: 'POST', headers: { Accept: 'application/json' } });
     const issued = await readApi<IssuedFileSession>(response);
     const sessionId = stringValue(issued.sessionId);
     if (!sessionId) throw new Error('文件会话签发结果无效。');
@@ -239,7 +239,7 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
   /** 历史读取由后端统一投影；Replay 中的输入文件展示只包含安全元数据。 */
   async getConversation(sessionId: string): Promise<ConversationSnapshot> {
     const pending = this.sessions.get(sessionId);
-    const response = await fetch(apiUrl(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}?limit=100`), { headers: { Accept: 'application/json' } });
+    const response = await apiFetch(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}?limit=100`, { headers: { Accept: 'application/json' } });
     if (response.status === 404 && pending && pending.runCount === 0) return { session: pending, replays: [] };
     const detail = await readApi<RuntimeSessionHistoryResponse>(response);
     if (!detail?.session || !Array.isArray(detail.replays)) throw new Error('历史会话详情缺少必要字段。');
@@ -257,27 +257,27 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
   }
 
   async getRunReplay(runId: string): Promise<RunReplay> {
-    const response = await fetch(apiUrl(`/api/v1/runtime-events/runs/${encodeURIComponent(runId)}`), { headers: { Accept: 'application/json' } });
+    const response = await apiFetch(`/api/v1/runtime-events/runs/${encodeURIComponent(runId)}`, { headers: { Accept: 'application/json' } });
     const replay = mapHistoricalRun(await readApi<RuntimeRunResponse>(response));
     if (replay.run.runId !== runId) throw new Error('历史 Run 详情与请求的 runId 不一致。');
     return replay;
   }
 
   async listDesktopControls(sessionId: string): Promise<DesktopControlPayload[]> {
-    const response = await fetch(apiUrl(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}/desktop-controls`),
+    const response = await apiFetch(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}/desktop-controls`,
       { headers: { Accept: 'application/json' } });
     return readApi<DesktopControlPayload[]>(response);
   }
 
   async completeDesktopControl(sessionId: string, controlId: string): Promise<DesktopControlPayload> {
-    const response = await fetch(apiUrl(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}/desktop-controls/${encodeURIComponent(controlId)}/complete`), {
+    const response = await apiFetch(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}/desktop-controls/${encodeURIComponent(controlId)}/complete`, {
       method: 'POST', headers: { Accept: 'application/json' },
     });
     return readApi<DesktopControlPayload>(response);
   }
 
   async resumeDesktopControl(sessionId: string, resumeRequestId: string, agentId: string): Promise<RunSummary> {
-    const response = await fetch(apiUrl(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}/desktop-controls/resume`), {
+    const response = await apiFetch(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}/desktop-controls/resume`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
       body: JSON.stringify({ resumeRequestId }),
     });

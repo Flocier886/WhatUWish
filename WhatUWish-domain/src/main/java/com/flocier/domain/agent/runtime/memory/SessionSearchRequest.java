@@ -1,5 +1,6 @@
 package com.flocier.domain.agent.runtime.memory;
 
+import com.flocier.types.auth.UserRole;
 import lombok.Builder;
 import lombok.Data;
 
@@ -7,6 +8,10 @@ import lombok.Data;
 @Data
 @Builder
 public class SessionSearchRequest {
+    /** 当前认证用户；为空表示服务端内部/升级前的本地链路，沿用不区分用户的旧行为。 */
+    private String userId;
+    /** 当前用户角色；用于空归属历史数据的 ADMIN 例外。 */
+    private UserRole role;
     /** 显式指定的历史会话；与 query 组合时只搜索该会话，单独使用时阅读该会话。 */
     private String sessionId;
     /** 当前 ReAct 会话；scope=session 的默认目标，也是跨会话搜索排除当前活动消息的依据。 */

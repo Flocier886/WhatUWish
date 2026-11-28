@@ -167,7 +167,7 @@ public class AgentBrowserSessionAdapter implements AgentBrowserSessionPort {
     public AgentBrowserSessionStatus statusForUser(String userId) {
         String normalizedUserId = requireUserId(userId);
         try {
-            AiAgentBrowserSession row = sessionDao.queryByOwnerKey(normalizedUserId);
+            AiAgentBrowserSession row = sessionDao.queryByOwnerKeyAndUser(normalizedUserId, normalizedUserId);
             if (row == null) {
                 return AgentBrowserSessionStatus.builder()
                         .exists(false)
@@ -213,7 +213,7 @@ public class AgentBrowserSessionAdapter implements AgentBrowserSessionPort {
         String normalizedUserId = requireUserId(userId);
         try {
             withUserLock(normalizedUserId, () -> {
-                AiAgentBrowserSession row = sessionDao.queryByOwnerKey(normalizedUserId);
+                AiAgentBrowserSession row = sessionDao.queryByOwnerKeyAndUser(normalizedUserId, normalizedUserId);
                 if (row != null && isConfigured()) {
                     String idOrName = StringUtils.firstNonBlank(
                             row.getAgentSessionId(), row.getAgentBrowserName());
@@ -240,7 +240,7 @@ public class AgentBrowserSessionAdapter implements AgentBrowserSessionPort {
     /** 按会话 ID、稳定浏览器名依次尝试恢复；均失效时才创建替代实例。 */
     private BrowserResolution resolveLocked(String userId) {
         String desiredName = stableBrowserName(userId);
-        AiAgentBrowserSession row = sessionDao.queryByOwnerKey(userId);
+        AiAgentBrowserSession row = sessionDao.queryByOwnerKeyAndUser(userId, userId);
         if (row == null) {
             return createAndPersist(userId, desiredName, false);
         }

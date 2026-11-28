@@ -24,6 +24,10 @@ import com.flocier.domain.ledger.model.entity.RunLedgerStats;
 import com.flocier.domain.ledger.model.entity.SessionLedgerEntity;
 import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
 import com.flocier.domain.ledger.model.vo.SessionLedgerStatus;
+import com.flocier.types.auth.AuthenticatedUser;
+import com.flocier.types.auth.OwnershipPolicy;
+import com.flocier.types.auth.UserRequestContext;
+import com.flocier.types.auth.exception.ResourceAccessDeniedException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -89,7 +93,8 @@ public class LedgerRecordingService {
             return entity;
         }
         Instant now = Instant.now();
-        touchSessionOnRunStart(sessionId, agentId, requestId, context == null ? null : context.getQuery(), now);
+        String userId = resolveUserId(context);
+        touchSessionOnRunStart(sessionId, userId, agentId, requestId, context == null ? null : context.getQuery(), now);
         log.info("ledger run start record, agentId={}, triggerSource={}, sessionId={}, runId={}, requestId={}, traceId={}",
                 agentId,
                 triggerSource,
@@ -103,6 +108,7 @@ public class LedgerRecordingService {
                 .requestId(requestId)
                 .traceId(traceId)
                 .agentId(agentId)
+                .userId(userId)
                 .triggerSource(triggerSource)
                 .status("RUNNING")
                 .queryText(queryText(context))
@@ -130,6 +136,7 @@ public class LedgerRecordingService {
                 status,
                 errorCode,
                 shorten(summary));
+        String userId = resolveUserId(context);
         Optional<RunLedgerEntity> existingRun = runLedgerRepository.findByRunId(runId);
         RunLedgerEntity entity = existingRun
                 .orElseGet(() -> RunLedgerEntity.builder()
@@ -137,6 +144,7 @@ public class LedgerRecordingService {
                         .sessionId(sessionId)
                         .requestId(requestId)
                         .traceId(traceId)
+                        .userId(userId)
                         .startedAt(now)
                         .idempotencyKey(String.join(":", "run", "finish", defaultString(runId)))
                         .createdAt(now)
@@ -153,7 +161,7 @@ public class LedgerRecordingService {
         } else {
             runLedgerRepository.save(entity);
         }
-        touchSessionOnRunFinish(sessionId, requestId, status, summary, now);
+        touchSessionOnRunFinish(sessionId, userId, requestId, status, summary, now);
         return entity;
     }
 
@@ -833,14 +841,17 @@ public class LedgerRecordingService {
     }
 
     /** 当主链路未显式创建 run 时，按最小信息补一条隐式 run，保证子账本可关联。 */
-    private void touchSessionOnRunStart(String sessionId, String agentId, String requestId, String queryText, Instant now) {
+    private void touchSessionOnRunStart(String sessionId, String userId, String agentId, String requestId,
+                                        String queryText, Instant now) {
         if (StringUtils.isBlank(sessionId)) {
             return;
         }
-        boolean exists = sessionLedgerRepository.findBySessionId(sessionId).isPresent();
-        SessionLedgerEntity session = sessionLedgerRepository.findBySessionId(sessionId)
+        Optional<SessionLedgerEntity> existing = sessionLedgerRepository.findBySessionId(sessionId);
+        boolean exists = existing.isPresent();
+        SessionLedgerEntity session = existing
                 .orElseGet(() -> SessionLedgerEntity.builder()
                         .sessionId(sessionId)
+                        .userId(userId)
                         .agentId(agentId)
                         .status(SessionLedgerStatus.ACTIVE.name())
                         .runCount(0)
@@ -852,6 +863,9 @@ public class LedgerRecordingService {
                         .createdAt(now)
                         .updatedAt(now)
                         .build());
+        if (exists) {
+            requireSessionOwnership(session, userId);
+        }
         session.setAgentId(firstNonBlank(agentId, session.getAgentId()));
         session.setStatus(SessionLedgerStatus.ACTIVE.name());
         session.setLatestRequestId(firstNonBlank(requestId, session.getLatestRequestId()));
@@ -866,15 +880,18 @@ public class LedgerRecordingService {
         }
     }
 
-    private void touchSessionOnRunFinish(String sessionId, String requestId, String status, String summary, Instant now) {
+    private void touchSessionOnRunFinish(String sessionId, String userId, String requestId, String status,
+                                         String summary, Instant now) {
         if (StringUtils.isBlank(sessionId)) {
             return;
         }
         RunLedgerStats stats = runLedgerRepository.countBySessionId(sessionId);
-        boolean exists = sessionLedgerRepository.findBySessionId(sessionId).isPresent();
-        SessionLedgerEntity session = sessionLedgerRepository.findBySessionId(sessionId)
+        Optional<SessionLedgerEntity> existing = sessionLedgerRepository.findBySessionId(sessionId);
+        boolean exists = existing.isPresent();
+        SessionLedgerEntity session = existing
                 .orElseGet(() -> SessionLedgerEntity.builder()
                         .sessionId(sessionId)
+                        .userId(userId)
                         .status(SessionLedgerStatus.ACTIVE.name())
                         .runCount(0)
                         .finishedRunCount(0)
@@ -885,6 +902,9 @@ public class LedgerRecordingService {
                         .createdAt(now)
                         .updatedAt(now)
                         .build());
+        if (exists) {
+            requireSessionOwnership(session, userId);
+        }
         session.setLatestRequestId(firstNonBlank(requestId, session.getLatestRequestId()));
         session.setLatestSummaryText(firstNonBlank(summary, session.getLatestSummaryText()));
         session.setLastActiveAt(now);
@@ -906,6 +926,29 @@ public class LedgerRecordingService {
 
     private int defaultInt(Integer value) {
         return value == null ? 0 : value;
+    }
+
+    /** 优先使用上下文显式携带的用户；异步线程由 UserContextScope 兜底。 */
+    private String resolveUserId(AgentContext context) {
+        if (context != null && StringUtils.isNotBlank(context.getUserId())) {
+            return context.getUserId();
+        }
+        return UserRequestContext.currentUserId();
+    }
+
+    /**
+     * 会话归属校验：调用方携带 userId 时按统一规则判断——本人放行、空归属仅管理员、
+     * 他人按不存在处理；未携带 userId 的是服务端内部链路，沿用升级前行为不做归属判断。
+     */
+    private void requireSessionOwnership(SessionLedgerEntity session, String userId) {
+        // 未携带用户的是服务端内部/升级前的本地链路；一旦携带用户就按统一归属规则校验。
+        if (userId == null) {
+            return;
+        }
+        AuthenticatedUser current = UserRequestContext.current();
+        if (!OwnershipPolicy.canAccess(userId, current == null ? null : current.getRole(), session.getUserId())) {
+            throw new ResourceAccessDeniedException("RESOURCE_NOT_FOUND", "资源不存在");
+        }
     }
 
     /** Run 输入是不可被完成态覆盖的一等事实；ext.queryText 仅兼容升级前的旧记录。 */
@@ -942,6 +985,7 @@ public class LedgerRecordingService {
                 .requestId(requestId)
                 .traceId(traceId)
                 .agentId(agentId)
+                .userId(UserRequestContext.currentUserId())
                 .triggerSource(triggerSource)
                 .status("RECORDED")
                 .startedAt(now)

@@ -1,4 +1,4 @@
-import { apiUrl } from '@/gateways/api-base';
+import { apiFetch } from '@/gateways/apiFetch';
 
 export type WorkbenchImageArtifact = {
   artifactId: string;
@@ -120,7 +120,7 @@ export class HttpImageGenerationWorkbenchDataSource implements ImageGenerationWo
     command.masks.forEach((file) => form.append('masks', file));
     let response: Response;
     try {
-      response = await fetch(apiUrl('/api/v1/image-generation-workbench/generations'), {
+      response = await apiFetch('/api/v1/image-generation-workbench/generations', {
         method: 'POST', body: form, headers: { Accept: 'application/json' },
       });
     } catch {
@@ -133,7 +133,7 @@ export class HttpImageGenerationWorkbenchDataSource implements ImageGenerationWo
     let response: Response;
     try {
       const query = new URLSearchParams({ sessionId, pageNo: String(pageNo), pageSize: String(pageSize) });
-      response = await fetch(apiUrl(`/api/v1/image-generation-workbench/history?${query.toString()}`), {
+      response = await apiFetch(`/api/v1/image-generation-workbench/history?${query.toString()}`, {
         headers: { Accept: 'application/json' },
       });
     } catch {
@@ -145,7 +145,7 @@ export class HttpImageGenerationWorkbenchDataSource implements ImageGenerationWo
   async loadPreview(executionId: string, artifactId: string, signal: AbortSignal): Promise<Blob> {
     let response: Response;
     try {
-      response = await fetch(apiUrl(`${artifactPath(executionId, artifactId)}/preview`), { signal });
+      response = await apiFetch(`${artifactPath(executionId, artifactId)}/preview`, { signal });
     } catch (error) {
       if (signal.aborted) throw error;
       throw new WorkbenchApiError('图片预览当前不可用。');
@@ -157,7 +157,7 @@ export class HttpImageGenerationWorkbenchDataSource implements ImageGenerationWo
   async download(executionId: string, artifactId: string): Promise<Blob> {
     let response: Response;
     try {
-      response = await fetch(apiUrl(`${artifactPath(executionId, artifactId)}/download`));
+      response = await apiFetch(`${artifactPath(executionId, artifactId)}/download`, { cache: 'no-store' });
     } catch {
       throw new WorkbenchApiError('图片下载当前不可用。');
     }

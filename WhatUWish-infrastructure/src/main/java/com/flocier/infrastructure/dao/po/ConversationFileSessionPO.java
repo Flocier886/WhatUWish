@@ -7,6 +7,8 @@ import java.time.LocalDateTime;
 @Data
 public class ConversationFileSessionPO {
     private String sessionId;
+    /** 所属用户；历史数据为空。 */
+    private String userId;
     private String tokenHash;
     private LocalDateTime createdAt;
     private LocalDateTime expiresAt;

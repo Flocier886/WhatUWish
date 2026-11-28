@@ -20,8 +20,9 @@ describe('RuntimeEventApiDataSource', () => {
 
     expect(fetchMock).toHaveBeenCalledWith(
       'http://127.0.0.1:8091/api/v1/runtime-events/agents',
-      { headers: { Accept: 'application/json' } },
+      expect.objectContaining({ credentials: 'include' }),
     );
+    expect(new Headers(fetchMock.mock.calls[0][1].headers).get('Accept')).toBe('application/json');
     expect(agents).toEqual([{
       agentId: 'react-runtime',
       name: 'ReAct Runtime',
@@ -67,7 +68,7 @@ describe('RuntimeEventApiDataSource', () => {
     const source = new RuntimeEventApiDataSource();
     expect(await source.listSessions()).toMatchObject([{ sessionId: 'controlled-session', title: '搜索测试', runCount: 1 }]);
     await source.getConversation('controlled-session');
-    expect(fetchMock.mock.calls[1][1].headers).toEqual({ Accept: 'application/json' });
+    expect(new Headers(fetchMock.mock.calls[1][1].headers).get('Accept')).toBe('application/json');
   });
 
   it('历史映射接受 TOOL_STARTED 并保留给 reducer 做安全白名单清洗', async () => {
