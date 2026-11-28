@@ -139,9 +139,9 @@ export function ConversationStream({ state, operationsByRunId = {}, desktopContr
     <CircleAlert size={24} /><h1>无法打开此会话</h1><p>{loadIssue.message}</p>
   </section>;
   if (runs.length === 0) return <section className="conversation-welcome">
-    <span className="welcome-kicker">新对话</span>
+    <img className="welcome-mark" src="/whatuwish-logo.png" alt="" />
     <h1>有什么可以一起推进的吗？</h1>
-    <p>把需求、问题或要测试的 Agent 任务交给我。过程、工具调用和最终结果都会在当前会话里清楚呈现。</p>
+    <p>把需求、问题或要测试的 Agent 任务交给我。过程、工具调用和最终结果都会留在当前会话里。</p>
     <div className="suggestion-grid" aria-label="建议提示">
       {welcomeSuggestions.map((suggestion) => <button key={suggestion} type="button" onClick={() => onSuggestionSelect?.(suggestion)}>{suggestion}</button>)}
     </div>
@@ -152,7 +152,6 @@ export function ConversationStream({ state, operationsByRunId = {}, desktopContr
         {loadingEarlierRuns ? '正在加载更早记录…' : '加载更早记录'}
       </button>
     </div>}
-    <div className="conversation-date">本次对话</div>
     {runs.map((run) => <RunConversation key={run.runId} run={run} state={state} operations={operationsByRunId[run.runId] ?? []} desktopControls={desktopControls.filter((control) => control.sourceRunId === run.runId)} onCompleteDesktopControl={onCompleteDesktopControl} workspaceTarget={workspaceTarget} onWorkspaceSelect={onWorkspaceSelect} />)}
   </section>;
 }

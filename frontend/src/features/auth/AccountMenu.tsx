@@ -1,15 +1,42 @@
-import { LogOut, UserRound } from 'lucide-react';
+import { ChevronUp, LogOut } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/app/useAuth';
 
-/** 顶栏账号入口：展示当前账号，并提供清理登录态的登出动作。 */
+/** 侧栏底部账号入口：展示当前账号，菜单里提供退出登录。 */
 export function AccountMenu() {
   const { account, logout } = useAuth();
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
   if (!account) return null;
-  return <div className="account-menu">
-    <span className="account-name" title={`${account.nickname}（${account.loginName}）`}>
-      <UserRound size={14} aria-hidden="true" />{account.nickname}
-    </span>
-    <button type="button" className="account-logout" aria-label="登出" title="登出"
-      onClick={() => { void logout(); }}><LogOut size={15} aria-hidden="true" /></button>
+  const initial = (account.nickname || account.loginName || '?').trim().charAt(0).toUpperCase();
+
+  return <div className="wb-account-wrap" ref={wrapRef}>
+    <button type="button" className="wb-account" aria-haspopup="menu" aria-expanded={open} aria-label="账号菜单" onClick={() => setOpen((value) => !value)}>
+      <span className="wb-avatar" aria-hidden="true">{initial}</span>
+      <span className="wb-account-copy"><strong>{account.nickname}</strong><small>{account.loginName}</small></span>
+      <ChevronUp size={14} aria-hidden="true" style={{ color: 'var(--muted)' }} />
+    </button>
+    {open && <div className="wb-menu" role="menu" style={{ bottom: 'calc(100% + 6px)', left: 0, right: 0 }}>
+      <div className="wb-menu-meta">{account.nickname} · {account.role === 'ADMIN' ? '管理员' : '成员'}</div>
+      <div className="wb-menu-sep" />
+      <button type="button" role="menuitem" className="wb-menu-danger" aria-label="登出" onClick={() => { setOpen(false); void logout(); }}><LogOut size={15} aria-hidden="true" />退出登录</button>
+    </div>}
   </div>;
 }

@@ -131,8 +131,9 @@ function ImageCard({ executionId, artifact, dataSource, onPreview }: {
   </article>;
 }
 
-export function ImageGenerationWorkbench({ sessionId, dataSource = defaultDataSource }: {
+export function ImageGenerationWorkbench({ sessionId, onCreateSession, dataSource = defaultDataSource }: {
   sessionId: string;
+  onCreateSession?(): void;
   dataSource?: ImageGenerationWorkbenchDataSource;
 }) {
   const [mode, setMode] = useState<Mode>('images');
@@ -167,6 +168,7 @@ export function ImageGenerationWorkbench({ sessionId, dataSource = defaultDataSo
   useEffect(() => () => { draftsRef.current.forEach((draft) => URL.revokeObjectURL(draft.objectUrl)); }, []);
 
   const loadHistory = useCallback(async (nextPage: number, append: boolean) => {
+    if (!sessionId) { setHistory([]); setHasMore(false); setHistoryError(undefined); return; }
     setLoadingHistory(true);
     setHistoryError(undefined);
     try {
@@ -272,6 +274,7 @@ export function ImageGenerationWorkbench({ sessionId, dataSource = defaultDataSo
   const submit = async () => {
     const value = prompt.trim();
     if (starting || !value || (mode === 'edits' && drafts.length === 0)) return;
+    if (!sessionId) { setInputError('请先新建一个对话，再生成图片。'); return; }
     const id = identifier();
     setStarting(true);
     setInputError(undefined);
@@ -341,6 +344,7 @@ export function ImageGenerationWorkbench({ sessionId, dataSource = defaultDataSo
           <textarea aria-label="图片描述" value={prompt} onChange={(event) => setPrompt(event.target.value)} onKeyDown={onPromptKeyDown} placeholder={mode === 'edits' ? '描述如何修改这些图片' : '描述新图片'} rows={2} />
           <button type="button" className={styles.generateButton} aria-label="生成" title="生成" disabled={starting || !prompt.trim() || (mode === 'edits' && drafts.length === 0)} onClick={() => { void submit(); }}>{starting ? <LoaderCircle className={styles.spinner} size={18} /> : <ArrowUp size={18} />}</button>
         </div>
+        {!sessionId && <p className={styles.sessionNotice}>图片生成需要一个会话。{onCreateSession && <button type="button" onClick={onCreateSession}>新建对话</button>}</p>}
         {inputError && <p className={styles.error} role="alert">{inputError}</p>}
         {mode === 'edits' && drafts.length > 1 && <label className={styles.batchToggle}>
           <input type="checkbox" checked={batchMode} onChange={(event) => setBatchMode(event.target.checked)} />

@@ -95,7 +95,7 @@ function resolveOperation(props: RuntimeWorkspaceProps): RuntimeOperation | unde
 
 function ActivityWorkspaceContent({ props, mobile }: { props: RuntimeWorkspaceProps; mobile: boolean }) {
   const { target } = props;
-  if (!target || target.kind === 'artifact') return <div className={styles.empty}>运行工具后，这里会跟随展示当前动态。</div>;
+  if (!target || target.kind === 'artifact') return <div className={styles.empty}>这次运行没有可展开的工具过程；回答已经显示在会话中。</div>;
   if (target.kind === 'genui') {
     const canvas = props.genUiCanvasesByRunId?.[target.runId]?.find((item) => item.id === target.canvasId);
     return canvas ? <GenUiCanvasView canvas={canvas} /> : <div className={styles.empty}>画布当前不可用。</div>;

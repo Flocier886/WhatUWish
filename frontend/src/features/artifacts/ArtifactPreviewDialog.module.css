@@ -17,7 +17,7 @@
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
-  border: 1px solid #d6d9dd;
+  border: 1px solid var(--line-strong);
   border-radius: 14px;
   background: #fff;
   box-shadow: 0 24px 70px rgba(15, 18, 22, .25);
@@ -32,13 +32,13 @@
   align-items: center;
   gap: 18px;
   padding: 13px 14px 13px 22px;
-  border-bottom: 1px solid #e1e3e6;
-  background: #fbfbfc;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-soft);
 }
 
 .identity { min-width: 0; flex: 1; }
-.identity h2 { overflow: hidden; color: #20262d; font-size: 16px; line-height: 1.35; letter-spacing: 0; text-overflow: ellipsis; white-space: nowrap; }
-.identity p { margin-top: 5px; color: #737c86; font-size: 11px; letter-spacing: 0; }
+.identity h2 { overflow: hidden; color: var(--ink); font-size: 16px; line-height: 1.35; letter-spacing: 0; text-overflow: ellipsis; white-space: nowrap; }
+.identity p { margin-top: 5px; color: var(--muted); font-size: 11px; letter-spacing: 0; }
 .actions { display: flex; gap: 7px; }
 .iconButton {
   width: 34px;
@@ -47,14 +47,14 @@
   display: inline-grid;
   place-items: center;
   padding: 0;
-  border: 1px solid #d7dade;
+  border: 1px solid var(--line);
   border-radius: 8px;
-  color: #4b5159;
+  color: var(--ink-soft);
   background: #fff;
   text-decoration: none;
 }
-.iconButton:hover { border-color: #929ca7; color: #1f4f80; }
-.iconButton:focus-visible { outline: 2px solid #52769c; outline-offset: 2px; }
+.iconButton:hover { border-color: var(--line-strong); color: var(--brand-blue); }
+.iconButton:focus-visible { outline: 2px solid var(--brand-blue); outline-offset: 2px; }
 
 .scrollRoot {
   min-width: 0;
@@ -72,13 +72,13 @@
   justify-content: center;
   flex-direction: column;
   gap: 12px;
-  color: #656b73;
+  color: var(--muted);
   font-size: 14px;
   text-align: center;
 }
 
 .spinner { animation: spin .9s linear infinite; }
-.retryButton { height: 34px; display: inline-flex; align-items: center; gap: 7px; padding: 0 12px; border: 1px solid #cfd4da; border-radius: 5px; color: #333940; background: #fff; font-size: 12px; }
+.retryButton { height: 34px; display: inline-flex; align-items: center; gap: 7px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 5px; color: var(--ink); background: #fff; font-size: 12px; }
 
 @keyframes fadeIn { from { opacity: 0; } }
 @keyframes enter { from { opacity: 0; transform: translate(-50%, 8px); } }

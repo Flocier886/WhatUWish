@@ -15,7 +15,8 @@ describe('SessionSidebar', () => {
     const onSelect = vi.fn();
     render(<SessionSidebar sessions={sessions} activeSessionId="session-1" collapsed={false} onToggle={vi.fn()} onCreate={onCreate} onSelect={onSelect} />);
 
-    expect(screen.getByRole('button', { name: /课程反馈行动建议/ })).toHaveClass('session-item-active');
+    expect(screen.getByRole('button', { name: /课程反馈行动建议/ })).toHaveClass('wb-session-active');
+    expect(screen.getByRole('button', { name: /课程反馈行动建议/ })).toHaveAttribute('aria-current', 'page');
     await user.click(screen.getByRole('button', { name: '新建对话' }));
     await user.click(screen.getByRole('button', { name: /下周课程设计讨论/ }));
     expect(onCreate).toHaveBeenCalledOnce();
