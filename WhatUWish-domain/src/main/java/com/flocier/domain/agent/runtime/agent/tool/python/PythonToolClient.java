@@ -3,7 +3,7 @@ package com.flocier.domain.agent.runtime.agent.tool.python;
 import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
-import com.flocier.domain.agent.runtime.file.MaterialFileAccessResolver;
+import com.flocier.domain.agent.runtime.workspace.MaterialFileAccessResolver;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;

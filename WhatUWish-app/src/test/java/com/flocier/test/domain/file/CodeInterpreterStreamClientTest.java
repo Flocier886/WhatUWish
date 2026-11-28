@@ -4,7 +4,7 @@ import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.rich.codeinterpreter.CodeInterpreterStreamClient;
-import com.flocier.domain.agent.runtime.file.MaterialFileAccessResolver;
+import com.flocier.domain.agent.runtime.workspace.MaterialFileAccessResolver;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.Assert;
 import org.junit.Test;

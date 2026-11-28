@@ -2,8 +2,8 @@ package com.flocier.application.agent.file;
 
 import com.flocier.types.file.exception.ConversationFileAccessException;
 
-import com.flocier.domain.agent.runtime.file.ConversationFileRepository;
-import com.flocier.domain.agent.runtime.file.ConversationFileSession;
+import com.flocier.domain.agent.file.ConversationFileRepository;
+import com.flocier.domain.agent.file.ConversationFileSession;
 import com.flocier.types.auth.AuthenticatedUser;
 import com.flocier.types.auth.OwnershipPolicy;
 import com.flocier.types.auth.UserRequestContext;

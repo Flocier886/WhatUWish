@@ -9,9 +9,9 @@ import com.flocier.domain.agent.runtime.event.ToolProgressPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeReplayEventMapper;
 import com.flocier.domain.ledger.adapter.repository.IRuntimeEventLedgerRepository;
 import com.flocier.domain.ledger.adapter.repository.IArtifactLedgerRepository;
-import com.flocier.domain.agent.runtime.file.ConversationFileRepository;
-import com.flocier.domain.agent.runtime.file.ConversationFileRecord;
-import com.flocier.domain.agent.runtime.file.ConversationFileSession;
+import com.flocier.domain.agent.file.ConversationFileRepository;
+import com.flocier.domain.agent.file.ConversationFileRecord;
+import com.flocier.domain.agent.file.ConversationFileSession;
 import com.flocier.domain.agent.runtime.event.InputFilePayload;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.ledger.model.entity.LedgerRunQueryEntity;
@@ -279,7 +279,7 @@ class RuntimeHistoryQueryServiceTest {
                         new RichRuntimeReplayProjectorRegistry(List.of(projector)),
                         new RuntimeReplayAssembler(),
                         mock(com.flocier.domain.ledger.adapter.repository.IArtifactLedgerRepository.class),
-                        mock(com.flocier.domain.agent.runtime.file.ConversationFileRepository.class)
+                        mock(com.flocier.domain.agent.file.ConversationFileRepository.class)
                 )
         );
     }

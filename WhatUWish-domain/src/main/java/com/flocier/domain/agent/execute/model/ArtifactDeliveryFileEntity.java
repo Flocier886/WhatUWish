@@ -1,10 +1,10 @@
 package com.flocier.domain.agent.execute.model;
 
-import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeBinding;
+import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeBinding;
 import com.flocier.types.artifact.model.ArtifactAccessState;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFileMapper;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactPreviewDescriptor;
+import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFile;
+import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFileMapper;
+import com.flocier.domain.agent.artifact.content.ArtifactPreviewDescriptor;
 import lombok.Builder;
 import lombok.Value;
 

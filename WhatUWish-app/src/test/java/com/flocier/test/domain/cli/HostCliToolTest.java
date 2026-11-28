@@ -8,8 +8,8 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import com.flocier.domain.agent.runtime.agent.tool.cli.HostCliTool;
-import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
-import com.flocier.domain.agent.runtime.file.WorkspaceArtifactRegistrationService;
+import com.flocier.domain.agent.runtime.workspace.RunWorkspaceService;
+import com.flocier.domain.agent.runtime.workspace.WorkspaceArtifactRegistrationService;
 import com.flocier.types.agent.config.HostCliProperties;
 import org.junit.Rule;
 import org.junit.Test;
@@ -134,8 +134,8 @@ public class HostCliToolTest {
     }
 
     private Fixture fixture(String proxy) throws Exception {
-        RunWorkspaceService workspace = new RunWorkspaceService(mock(com.flocier.domain.agent.runtime.artifact.content.ArtifactContentStore.class),
-                mock(com.flocier.domain.agent.runtime.file.ConversationFileRepository.class),
+        RunWorkspaceService workspace = new RunWorkspaceService(mock(com.flocier.domain.agent.artifact.content.ArtifactContentStore.class),
+                mock(com.flocier.domain.agent.file.ConversationFileRepository.class),
                 temporary.newFolder("runs").getPath());
         AgentContext context = AgentContext.builder().sessionId("session").requestId("request").build();
         context.setAttribute("runId", "run");

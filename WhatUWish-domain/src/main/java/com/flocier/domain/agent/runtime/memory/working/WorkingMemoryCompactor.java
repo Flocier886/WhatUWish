@@ -1,4 +1,4 @@
-package com.flocier.domain.agent.runtime.memory;
+package com.flocier.domain.agent.runtime.memory.working;
 
 import com.flocier.domain.agent.runtime.llm.LlmMessage;
 import com.flocier.domain.agent.runtime.llm.LlmMessageRole;

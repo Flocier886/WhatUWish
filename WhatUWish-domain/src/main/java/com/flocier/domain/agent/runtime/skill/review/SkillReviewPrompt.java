@@ -1,4 +1,4 @@
-package com.flocier.domain.agent.runtime.memory.review;
+package com.flocier.domain.agent.runtime.skill.review;
 
 /**
  * 原文来自 master-02 LtmPromptGuidance.REVIEW_SKILL_GUIDANCE / REVIEW_DIRECTIVE。

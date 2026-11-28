@@ -10,7 +10,7 @@ import com.flocier.domain.agent.image.model.ImageWorkbenchGenerationCommand;
 import com.flocier.domain.agent.image.model.ImageWorkbenchHistoryItem;
 import com.flocier.domain.agent.image.model.ImageWorkbenchHistoryPage;
 import com.flocier.domain.agent.image.model.ImageWorkbenchResult;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
+import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFile;
 import java.util.List;
 
 /**

@@ -8,7 +8,7 @@ import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGen
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationFinalResult;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationInputArtifactDescriptor;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationStartRequest;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
+import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFile;
 import com.flocier.domain.ledger.adapter.repository.IImageGenerationExecutionRepository;
 import com.flocier.domain.ledger.model.entity.ImageGenerationExecutionEntity;
 import com.flocier.types.imagegeneration.exception.WorkbenchImageGenerationException;

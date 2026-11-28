@@ -2,11 +2,11 @@ package com.flocier.domain.agent.runtime.agent.tool.mcp;
 
 import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentWriteRequest;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentWriter;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactObjectKeyBuilder;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactStorageType;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactStoredContent;
+import com.flocier.domain.agent.artifact.content.ArtifactContentWriteRequest;
+import com.flocier.domain.agent.artifact.content.ArtifactContentWriter;
+import com.flocier.domain.agent.artifact.content.ArtifactObjectKeyBuilder;
+import com.flocier.domain.agent.artifact.content.ArtifactStorageType;
+import com.flocier.domain.agent.artifact.content.ArtifactStoredContent;
 import io.modelcontextprotocol.spec.McpSchema;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;

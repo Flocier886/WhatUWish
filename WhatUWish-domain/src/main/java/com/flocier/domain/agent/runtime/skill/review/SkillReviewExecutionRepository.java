@@ -1,4 +1,4 @@
-package com.flocier.domain.agent.runtime.memory.review;
+package com.flocier.domain.agent.runtime.skill.review;
 
 /** 独立复盘记录端口，记录建立失败时禁止开始后台写文件。 */
 public interface SkillReviewExecutionRepository {

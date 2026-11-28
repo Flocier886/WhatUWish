@@ -15,7 +15,7 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
-import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeDescriptor;
+import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeDescriptor;
 import com.flocier.domain.agent.runtime.event.RuntimeEventType;
 import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;
 import com.flocier.domain.ledger.service.LedgerFactService;

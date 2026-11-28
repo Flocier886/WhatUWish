@@ -1,7 +1,7 @@
 package com.flocier.test.auth;
 
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessSubject;
-import com.flocier.domain.agent.runtime.artifact.content.UserAwareArtifactAccessAuthorizer;
+import com.flocier.domain.agent.artifact.content.ArtifactAccessSubject;
+import com.flocier.domain.agent.artifact.content.UserAwareArtifactAccessAuthorizer;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.types.auth.UserRole;
 import org.junit.Assert;

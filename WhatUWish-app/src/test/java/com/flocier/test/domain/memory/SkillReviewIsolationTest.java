@@ -1,5 +1,8 @@
 package com.flocier.test.domain.memory;
 
+import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeCollector;
+import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeLedgerRecorder;
+
 import com.flocier.domain.agent.runtime.memory.working.SessionWorkingMemoryRepository;
 import com.flocier.domain.agent.runtime.memory.injection.SessionContextCompactionService;
 

@@ -2,7 +2,7 @@ package com.flocier.domain.agent.runtime.agent;
 
 import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
-import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeRegistry;
+import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeRegistry;
 import com.flocier.domain.agent.runtime.llm.LlmMessage;
 import com.flocier.domain.agent.runtime.llm.ToolCall;
 import com.flocier.domain.agent.runtime.printer.Printer;

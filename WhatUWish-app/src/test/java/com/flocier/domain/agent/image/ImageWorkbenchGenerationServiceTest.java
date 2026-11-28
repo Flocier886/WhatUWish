@@ -11,8 +11,8 @@ import com.flocier.domain.agent.runtime.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationExecutionKernel;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationFinalResult;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationStreamEvent;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentAccessService;
-import com.flocier.domain.agent.runtime.artifact.content.TrustedLocalArtifactAccessAuthorizer;
+import com.flocier.domain.agent.artifact.content.ArtifactContentAccessService;
+import com.flocier.domain.agent.artifact.content.TrustedLocalArtifactAccessAuthorizer;
 import com.flocier.domain.ledger.model.entity.ImageGenerationExecutionEntity;
 import com.flocier.domain.ledger.model.entity.ImageGenerationExecutionSource;
 import com.flocier.domain.ledger.service.LedgerRecordingService;
@@ -212,7 +212,7 @@ public class ImageWorkbenchGenerationServiceTest {
                 java.util.function.Consumer<ImageGenerationStreamEvent> consumer,
                 boolean shouldFailAfterOutput
         ) {
-            writer.write(com.flocier.domain.agent.runtime.artifact.content.ArtifactContentWriteRequest.builder()
+            writer.write(com.flocier.domain.agent.artifact.content.ArtifactContentWriteRequest.builder()
                     .storageType("local_artifact_storage")
                     .storageKey("v1/artifacts/output-1/content")
                     .mimeType("image/png")

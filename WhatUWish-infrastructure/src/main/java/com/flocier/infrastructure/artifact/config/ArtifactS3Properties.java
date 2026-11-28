@@ -1,6 +1,6 @@
 package com.flocier.infrastructure.artifact.config;
 
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactObjectKeyBuilder;
+import com.flocier.domain.agent.artifact.content.ArtifactObjectKeyBuilder;
 
 import java.net.URI;
 import java.time.Duration;

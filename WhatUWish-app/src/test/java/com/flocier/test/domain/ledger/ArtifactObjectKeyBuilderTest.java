@@ -1,6 +1,6 @@
 package com.flocier.test.domain.ledger;
 
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactObjectKeyBuilder;
+import com.flocier.domain.agent.artifact.content.ArtifactObjectKeyBuilder;
 import org.junit.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;

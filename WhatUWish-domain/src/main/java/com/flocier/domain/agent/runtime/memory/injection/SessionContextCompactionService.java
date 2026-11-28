@@ -1,4 +1,9 @@
-package com.flocier.domain.agent.runtime.memory;
+package com.flocier.domain.agent.runtime.memory.injection;
+
+import com.flocier.domain.agent.runtime.memory.model.WorkingMemoryCompactionEvent;
+
+import com.flocier.domain.agent.runtime.memory.working.WorkingMemoryCompactor;
+import com.flocier.domain.agent.runtime.memory.working.SessionWorkingMemoryRepository;
 
 import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.config.ReactorConfig;

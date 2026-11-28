@@ -3,12 +3,12 @@ package com.flocier.infrastructure.artifact.adapter;
 import com.flocier.infrastructure.artifact.port.ArtifactContentStoreBackend;
 import com.flocier.infrastructure.artifact.port.ArtifactContentWriterBackend;
 
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentWriteRequest;
+import com.flocier.domain.agent.artifact.content.ArtifactContentLocator;
+import com.flocier.domain.agent.artifact.content.ArtifactContentWriteRequest;
 import com.flocier.types.artifact.exception.ArtifactContentStoreException;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactObjectKeyBuilder;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactStorageType;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactStoredContent;
+import com.flocier.domain.agent.artifact.content.ArtifactObjectKeyBuilder;
+import com.flocier.domain.agent.artifact.content.ArtifactStorageType;
+import com.flocier.domain.agent.artifact.content.ArtifactStoredContent;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 

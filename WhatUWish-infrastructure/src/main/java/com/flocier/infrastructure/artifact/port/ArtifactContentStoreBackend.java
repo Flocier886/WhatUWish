@@ -1,7 +1,7 @@
 package com.flocier.infrastructure.artifact.port;
 
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentLocator;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactStoredContent;
+import com.flocier.domain.agent.artifact.content.ArtifactContentLocator;
+import com.flocier.domain.agent.artifact.content.ArtifactStoredContent;
 
 import java.io.InputStream;
 import java.util.Set;

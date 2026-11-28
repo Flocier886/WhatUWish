@@ -1,6 +1,6 @@
 package com.flocier.domain.agent.execute.model;
 
-import com.flocier.domain.agent.runtime.artifact.ArtifactSelectionResult;
+import com.flocier.domain.agent.runtime.artifact.selection.ArtifactSelectionResult;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;

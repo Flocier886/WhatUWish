@@ -1,8 +1,8 @@
 package com.flocier.application.agent.artifact;
 
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessSubject;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentAccessService;
-import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
+import com.flocier.domain.agent.artifact.content.ArtifactAccessSubject;
+import com.flocier.domain.agent.artifact.content.ArtifactContentAccessService;
+import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFile;
 import com.flocier.types.auth.AuthenticatedUser;
 import com.flocier.types.auth.UserRequestContext;
 import lombok.RequiredArgsConstructor;

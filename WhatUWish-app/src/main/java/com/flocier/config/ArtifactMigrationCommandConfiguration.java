@@ -1,7 +1,7 @@
 package com.flocier.config;
 
-import com.flocier.domain.agent.runtime.artifact.migration.ArtifactMigrationResult;
-import com.flocier.domain.agent.runtime.artifact.migration.ArtifactMigrationService;
+import com.flocier.domain.agent.artifact.migration.ArtifactMigrationResult;
+import com.flocier.domain.agent.artifact.migration.ArtifactMigrationService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
