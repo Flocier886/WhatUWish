@@ -1,6 +1,6 @@
 package com.flocier.config;
 
-import com.flocier.domain.agent.reactor.config.ReactorConfig;
+import com.flocier.domain.agent.runtime.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.skill.SkillRuntimeOptions;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;

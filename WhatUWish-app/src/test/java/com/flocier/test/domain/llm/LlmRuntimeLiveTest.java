@@ -2,12 +2,12 @@ package com.flocier.test.domain.llm;
 
 import com.flocier.Application;
 import com.flocier.domain.agent.runtime.llm.LLM;
-import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
-import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
-import com.flocier.domain.agent.runtime.llm.message.LlmRequest;
-import com.flocier.domain.agent.runtime.llm.response.LlmResponse;
-import com.flocier.domain.agent.runtime.llm.support.LlmResolvedModel;
-import com.flocier.domain.agent.runtime.llm.support.LlmSettingsRegistry;
+import com.flocier.domain.agent.runtime.llm.LlmMessage;
+import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
+import com.flocier.domain.agent.runtime.llm.LlmRequest;
+import com.flocier.domain.agent.runtime.llm.LlmResponse;
+import com.flocier.domain.agent.runtime.llm.LlmResolvedModel;
+import com.flocier.domain.agent.runtime.llm.LlmSettingsRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.Test;
 import org.junit.runner.RunWith;

@@ -1,14 +1,14 @@
 package com.flocier.test.domain.memory;
 
 import com.alibaba.fastjson.JSON;
-import com.flocier.domain.agent.model.entity.ExecuteCommandEntity;
+import com.flocier.domain.agent.execute.model.ExecuteCommandEntity;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
-import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
+import com.flocier.domain.agent.runtime.llm.LlmMessage;
 import com.flocier.domain.agent.runtime.memory.SessionWorkingMemoryRepository;
 import com.flocier.domain.agent.runtime.memory.review.SkillReviewOptions;
 import com.flocier.domain.agent.runtime.skill.SkillDefinition;
 import com.flocier.domain.agent.runtime.skill.SkillRegistry;
-import com.flocier.domain.agent.service.execute.react.ReactAgentWorkflowExecuteStrategy;
+import com.flocier.domain.agent.execute.react.ReactAgentWorkflowExecuteStrategy;
 import com.flocier.domain.ledger.service.ExecutionReplayService;
 import org.junit.*;
 import org.junit.runner.RunWith;

@@ -5,7 +5,7 @@ import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeBinding;
 import com.flocier.domain.agent.runtime.agent.react.ReActAgent;
 import com.flocier.domain.agent.runtime.agent.summary.SummaryAgent;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
-import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
+import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.ledger.service.LedgerQueryService;
 import org.junit.Assert;

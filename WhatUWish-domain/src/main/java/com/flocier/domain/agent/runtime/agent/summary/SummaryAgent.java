@@ -1,6 +1,6 @@
 package com.flocier.domain.agent.runtime.agent.summary;
 
-import com.flocier.domain.agent.reactor.config.ReactorConfig;
+import com.flocier.domain.agent.runtime.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.RuntimeDependencies;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.react.ReActAgent;
@@ -10,10 +10,10 @@ import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeFormatter;
 import com.flocier.domain.agent.runtime.artifact.ArtifactSelectionParser;
 import com.flocier.domain.agent.runtime.artifact.ArtifactSelectionResult;
 import com.flocier.domain.agent.runtime.llm.LLM;
-import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
-import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
-import com.flocier.domain.agent.runtime.llm.message.LlmRequest;
-import com.flocier.domain.agent.runtime.llm.response.LlmResponse;
+import com.flocier.domain.agent.runtime.llm.LlmMessage;
+import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
+import com.flocier.domain.agent.runtime.llm.LlmRequest;
+import com.flocier.domain.agent.runtime.llm.LlmResponse;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;

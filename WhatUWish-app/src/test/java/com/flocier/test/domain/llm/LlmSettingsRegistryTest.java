@@ -1,11 +1,11 @@
 package com.flocier.test.domain.llm;
 
-import com.flocier.domain.agent.runtime.llm.config.LlmBehaviorConfig;
-import com.flocier.domain.agent.runtime.llm.config.LlmModelConfig;
-import com.flocier.domain.agent.runtime.llm.config.LlmProviderConfig;
-import com.flocier.domain.agent.runtime.llm.config.LlmSettings;
-import com.flocier.domain.agent.runtime.llm.support.LlmResolvedModel;
-import com.flocier.domain.agent.runtime.llm.support.LlmSettingsRegistry;
+import com.flocier.domain.agent.runtime.llm.LlmBehaviorConfig;
+import com.flocier.domain.agent.runtime.llm.LlmModelConfig;
+import com.flocier.domain.agent.runtime.llm.LlmProviderConfig;
+import com.flocier.domain.agent.runtime.llm.LlmSettings;
+import com.flocier.domain.agent.runtime.llm.LlmResolvedModel;
+import com.flocier.domain.agent.runtime.llm.LlmSettingsRegistry;
 import org.junit.Test;
 
 import java.util.LinkedHashMap;

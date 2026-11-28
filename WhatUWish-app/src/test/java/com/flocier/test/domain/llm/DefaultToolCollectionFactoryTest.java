@@ -1,6 +1,6 @@
 package com.flocier.test.domain.llm;
 
-import com.flocier.domain.agent.reactor.config.ReactorConfig;
+import com.flocier.domain.agent.runtime.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.DefaultToolCollectionFactory;
 import com.flocier.domain.agent.runtime.agent.tool.McpToolAccessor;
@@ -14,8 +14,8 @@ import com.flocier.domain.agent.adapter.port.cli.CliExecutionPort;
 import com.flocier.domain.agent.browser.LocalBrowserOwner;
 import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
 import com.flocier.domain.agent.runtime.memory.SessionSearchService;
-import com.flocier.domain.agent.service.armory.support.RagAdvanceAdvisorBeansProvider;
-import com.flocier.domain.agent.service.rag.retrieval.EnhancedRagRetriever;
+import com.flocier.domain.agent.rag.armory.RagAdvanceAdvisorBeansProvider;
+import com.flocier.domain.agent.rag.retrieval.EnhancedRagRetriever;
 import com.flocier.domain.agent.runtime.skill.DefaultSkillParser;
 import com.flocier.domain.agent.runtime.skill.DefaultSkillRegistry;
 import com.flocier.domain.agent.runtime.skill.SkillMarkdownParser;

@@ -2,9 +2,9 @@ package com.flocier.domain.agent.runtime.memory;
 
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
-import com.flocier.domain.agent.model.entity.LedgerMemoryBuildCommandEntity;
-import com.flocier.domain.agent.model.entity.SessionHistoryMemory;
-import com.flocier.domain.agent.model.entity.SessionMemoryView;
+import com.flocier.domain.agent.runtime.memory.model.LedgerMemoryBuildCommandEntity;
+import com.flocier.domain.agent.runtime.memory.model.SessionHistoryMemory;
+import com.flocier.domain.agent.runtime.memory.model.SessionMemoryView;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.ledger.model.entity.LlmInvocationLedgerEntity;
 import com.flocier.domain.ledger.model.entity.ToolInvocationLedgerEntity;

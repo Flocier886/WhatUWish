@@ -1,6 +1,6 @@
 package com.flocier.test.domain.memory;
 
-import com.flocier.domain.agent.reactor.config.ReactorConfig;
+import com.flocier.domain.agent.runtime.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.RuntimeDependencies;
 import com.flocier.domain.agent.runtime.agent.*;
 import com.flocier.domain.agent.runtime.agent.react.ReActAgent;
@@ -9,7 +9,7 @@ import com.flocier.domain.agent.runtime.agent.tool.rich.*;
 import com.flocier.domain.agent.runtime.artifact.*;
 import com.flocier.domain.agent.runtime.event.*;
 import com.flocier.domain.agent.runtime.llm.LLM;
-import com.flocier.domain.agent.runtime.llm.message.*;
+import com.flocier.domain.agent.runtime.llm.*;
 import com.flocier.domain.agent.runtime.llm.toolask.*;
 import com.flocier.domain.agent.runtime.memory.*;
 import com.flocier.domain.agent.runtime.memory.review.*;

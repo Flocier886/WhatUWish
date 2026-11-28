@@ -1,9 +1,9 @@
 package com.flocier.test.domain.llm;
 
-import com.flocier.domain.agent.runtime.llm.convert.DomainMessageConverter;
-import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
-import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
-import com.flocier.domain.agent.runtime.llm.message.ToolCall;
+import com.flocier.domain.agent.runtime.llm.DomainMessageConverter;
+import com.flocier.domain.agent.runtime.llm.LlmMessage;
+import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
+import com.flocier.domain.agent.runtime.llm.ToolCall;
 import org.junit.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;

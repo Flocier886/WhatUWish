@@ -1,6 +1,6 @@
 package com.flocier.domain.agent.runtime.agent.tool.mcp;
 
-import com.flocier.domain.agent.model.vo.AiClientToolMcpVO;
+import com.flocier.domain.agent.runtime.agent.tool.mcp.model.AiClientToolMcpVO;
 import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.client.transport.HttpClientSseClientTransport;

@@ -1,9 +1,9 @@
 package com.flocier.test.domain.llm;
 
 import com.flocier.config.LlmRuntimeAutoConfiguration;
-import com.flocier.domain.agent.reactor.config.ReactorConfig;
-import com.flocier.domain.agent.runtime.llm.config.LlmSettings;
-import com.flocier.domain.agent.runtime.llm.support.LlmSettingsRegistry;
+import com.flocier.domain.agent.runtime.config.ReactorConfig;
+import com.flocier.domain.agent.runtime.llm.LlmSettings;
+import com.flocier.domain.agent.runtime.llm.LlmSettingsRegistry;
 import org.junit.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 

@@ -1,9 +1,9 @@
 package com.flocier.test.domain.react;
 
-import com.flocier.domain.agent.model.entity.ExecuteCommandEntity;
+import com.flocier.domain.agent.execute.model.ExecuteCommandEntity;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
-import com.flocier.domain.agent.service.execute.react.ReactAgentWorkflowExecuteStrategy;
+import com.flocier.domain.agent.execute.react.ReactAgentWorkflowExecuteStrategy;
 import org.junit.Assert;
 import org.junit.Assume;
 import org.junit.BeforeClass;

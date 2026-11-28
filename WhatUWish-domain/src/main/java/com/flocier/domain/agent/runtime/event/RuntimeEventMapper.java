@@ -7,7 +7,7 @@ import com.flocier.domain.agent.runtime.agent.tool.genui.GenUiPresentation;
 import com.flocier.types.artifact.model.ArtifactAccessState;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFileMapper;
-import com.flocier.domain.agent.runtime.llm.response.LlmResponse;
+import com.flocier.domain.agent.runtime.llm.LlmResponse;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.ledger.model.entity.LlmInvocationLedgerEntity;
 import com.flocier.domain.ledger.model.entity.RunLedgerEntity;

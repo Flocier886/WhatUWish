@@ -1,8 +1,8 @@
 package com.flocier.domain.agent.runtime.llm;
 
-import com.flocier.domain.agent.runtime.llm.executor.LlmExecutor;
-import com.flocier.domain.agent.runtime.llm.message.LlmRequest;
-import com.flocier.domain.agent.runtime.llm.response.LlmResponse;
+import com.flocier.domain.agent.runtime.llm.LlmExecutor;
+import com.flocier.domain.agent.runtime.llm.LlmRequest;
+import com.flocier.domain.agent.runtime.llm.LlmResponse;
 import com.flocier.domain.agent.runtime.llm.toolask.ToolAskExecutor;
 import com.flocier.domain.agent.runtime.llm.toolask.ToolAskRequest;
 import com.flocier.domain.agent.runtime.llm.toolask.ToolAskResponse;

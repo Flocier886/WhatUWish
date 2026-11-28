@@ -2,7 +2,7 @@ package com.flocier.test.domain;
 
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
-import com.flocier.domain.agent.service.armory.node.factory.element.keywordRetriever.EsBm25KeywordRetriever;
+import com.flocier.domain.agent.rag.armory.EsBm25KeywordRetriever;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.Before;
 import org.junit.Test;

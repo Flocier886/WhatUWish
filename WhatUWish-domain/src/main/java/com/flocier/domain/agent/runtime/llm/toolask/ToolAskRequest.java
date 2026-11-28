@@ -1,6 +1,6 @@
 package com.flocier.domain.agent.runtime.llm.toolask;
 
-import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
+import com.flocier.domain.agent.runtime.llm.LlmMessage;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;

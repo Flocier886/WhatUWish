@@ -1,13 +1,13 @@
 package com.flocier.test.domain.file;
 
 import cn.bugstack.wrench.design.framework.tree.StrategyHandler;
-import com.flocier.domain.agent.model.entity.ExecuteCommandEntity;
+import com.flocier.domain.agent.execute.model.ExecuteCommandEntity;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.file.ConversationRunInputRecorder;
 import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
 import com.flocier.domain.agent.runtime.memory.MemoryFacade;
-import com.flocier.domain.agent.service.execute.react.ReactAgentWorkflowExecuteStrategy;
-import com.flocier.domain.agent.service.execute.react.step.factory.DefaultReactWorkflowStrategyFactory;
+import com.flocier.domain.agent.execute.react.ReactAgentWorkflowExecuteStrategy;
+import com.flocier.domain.agent.execute.react.step.factory.DefaultReactWorkflowStrategyFactory;
 import com.flocier.domain.ledger.service.LedgerFactService;
 import com.flocier.infrastructure.artifact.adapter.LocalArtifactContentStoreBackend;
 import com.flocier.infrastructure.artifact.service.RoutingArtifactContentStore;

@@ -5,9 +5,9 @@ import com.flocier.domain.agent.runtime.agent.react.plan.ReactThinkResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolRunner;
-import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
-import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
-import com.flocier.domain.agent.runtime.llm.message.ToolCall;
+import com.flocier.domain.agent.runtime.llm.LlmMessage;
+import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
+import com.flocier.domain.agent.runtime.llm.ToolCall;
 import org.junit.Assert;
 import org.junit.Test;
 

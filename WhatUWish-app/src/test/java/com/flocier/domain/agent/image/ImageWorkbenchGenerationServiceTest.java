@@ -7,7 +7,7 @@ import com.flocier.domain.agent.image.service.ImageWorkbenchArtifactService;
 import com.flocier.domain.agent.image.service.ImageWorkbenchExecutionService;
 import com.flocier.domain.agent.image.service.ImageWorkbenchGenerationService;
 import com.flocier.domain.agent.image.service.ImageWorkbenchHistoryService;
-import com.flocier.domain.agent.reactor.config.ReactorConfig;
+import com.flocier.domain.agent.runtime.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationExecutionKernel;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationFinalResult;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationStreamEvent;

@@ -5,7 +5,7 @@ import com.flocier.api.dto.AiClientRagOrderQueryRequestDTO;
 import com.flocier.api.dto.AiClientRagOrderRequestDTO;
 import com.flocier.api.dto.AiClientRagOrderResponseDTO;
 import com.flocier.api.response.Response;
-import com.flocier.domain.agent.service.IRagService;
+import com.flocier.domain.agent.rag.service.IRagService;
 import com.flocier.infrastructure.dao.IAiClientRagOrderDao;
 import com.flocier.infrastructure.dao.po.AiClientRagOrder;
 import com.flocier.types.enums.ResponseCode;

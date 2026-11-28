@@ -1,6 +1,6 @@
 package com.flocier.domain.agent.runtime.agent.tool;
 
-import com.flocier.domain.agent.reactor.config.ReactorConfig;
+import com.flocier.domain.agent.runtime.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.impl.SkillViewTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.SkillsSearchTool;
@@ -46,8 +46,8 @@ import com.flocier.domain.agent.runtime.agent.tool.impl.RagRetrievalTool;
 import com.flocier.domain.agent.runtime.agent.tool.impl.SessionSearchTool;
 import com.flocier.domain.agent.runtime.memory.SessionSearchService;
 import com.flocier.domain.agent.runtime.artifact.ArtifactReadAccessResolver;
-import com.flocier.domain.agent.service.armory.support.RagAdvanceAdvisorBeansProvider;
-import com.flocier.domain.agent.service.rag.retrieval.EnhancedRagRetriever;
+import com.flocier.domain.agent.rag.armory.RagAdvanceAdvisorBeansProvider;
+import com.flocier.domain.agent.rag.retrieval.EnhancedRagRetriever;
 import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.DeepSearchStreamClient;
 import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.DeepSearchRuntimeFactService;
 import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.DeepSearchTool;

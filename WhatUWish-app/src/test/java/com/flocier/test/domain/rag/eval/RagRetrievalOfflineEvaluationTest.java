@@ -2,8 +2,8 @@ package com.flocier.test.domain.rag.eval;
 
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.TypeReference;
-import com.flocier.domain.agent.service.armory.support.RagAdvanceAdvisorBeansProvider;
-import com.flocier.domain.agent.service.rag.retrieval.EnhancedRagRetriever;
+import com.flocier.domain.agent.rag.armory.RagAdvanceAdvisorBeansProvider;
+import com.flocier.domain.agent.rag.retrieval.EnhancedRagRetriever;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.Assume;
 import org.junit.Test;

@@ -4,7 +4,7 @@ import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import com.alibaba.fastjson.TypeReference;
-import com.flocier.domain.agent.event.SyncRagChunkToEsMessageEvent;
+import com.flocier.domain.agent.rag.event.SyncRagChunkToEsMessageEvent;
 import com.flocier.types.event.BaseEvent;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.annotation.Queue;

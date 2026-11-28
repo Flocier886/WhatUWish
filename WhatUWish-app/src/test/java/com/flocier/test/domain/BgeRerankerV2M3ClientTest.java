@@ -1,7 +1,7 @@
 package com.flocier.test.domain;
 
-import com.flocier.domain.agent.service.rag.retrieval.EnhancedRagRetriever;
-import com.flocier.domain.agent.service.armory.node.factory.element.rerank.BgeRerankerV2M3Client;
+import com.flocier.domain.agent.rag.retrieval.EnhancedRagRetriever;
+import com.flocier.domain.agent.rag.armory.BgeRerankerV2M3Client;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.Before;
 import org.junit.Test;

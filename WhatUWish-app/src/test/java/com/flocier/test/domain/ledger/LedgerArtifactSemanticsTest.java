@@ -1,15 +1,15 @@
 package com.flocier.test.domain.ledger;
 
-import com.flocier.domain.agent.model.entity.LedgerMemoryBuildCommandEntity;
-import com.flocier.domain.agent.model.entity.SessionMemoryView;
+import com.flocier.domain.agent.runtime.memory.model.LedgerMemoryBuildCommandEntity;
+import com.flocier.domain.agent.runtime.memory.model.SessionMemoryView;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
-import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
-import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
-import com.flocier.domain.agent.runtime.llm.message.LlmRequest;
-import com.flocier.domain.agent.runtime.llm.response.LlmResponse;
-import com.flocier.domain.agent.runtime.llm.response.LlmUsage;
+import com.flocier.domain.agent.runtime.llm.LlmMessage;
+import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
+import com.flocier.domain.agent.runtime.llm.LlmRequest;
+import com.flocier.domain.agent.runtime.llm.LlmResponse;
+import com.flocier.domain.agent.runtime.llm.LlmUsage;
 import com.flocier.domain.agent.runtime.memory.LedgerMemoryExtractor;
 import com.flocier.domain.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.ledger.model.entity.LedgerRunView;

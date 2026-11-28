@@ -2,10 +2,10 @@ package com.flocier.test.domain;
 
 import com.flocier.domain.agent.adapter.port.IEventPublisher;
 import com.flocier.domain.agent.adapter.repository.IAgentRepository;
-import com.flocier.domain.agent.event.SyncRagChunkToEsMessageEvent;
-import com.flocier.domain.agent.model.vo.AiRagOrderVO;
-import com.flocier.domain.agent.service.rag.RagService;
-import com.flocier.domain.agent.service.rag.splitter.DocumentChunkSplitter;
+import com.flocier.domain.agent.rag.event.SyncRagChunkToEsMessageEvent;
+import com.flocier.domain.agent.rag.model.AiRagOrderVO;
+import com.flocier.domain.agent.rag.service.RagService;
+import com.flocier.domain.agent.rag.splitter.DocumentChunkSplitter;
 import com.flocier.types.event.BaseEvent;
 import org.junit.Before;
 import org.junit.Test;

@@ -1,9 +1,9 @@
 package com.flocier.domain.agent.runtime.memory;
 
 import com.alibaba.fastjson.JSON;
-import com.flocier.domain.agent.runtime.llm.message.LlmMessage;
-import com.flocier.domain.agent.runtime.llm.message.LlmMessageRole;
-import com.flocier.domain.agent.runtime.llm.message.ToolCall;
+import com.flocier.domain.agent.runtime.llm.LlmMessage;
+import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
+import com.flocier.domain.agent.runtime.llm.ToolCall;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
