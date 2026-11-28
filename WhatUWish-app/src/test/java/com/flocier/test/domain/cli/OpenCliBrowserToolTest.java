@@ -10,7 +10,7 @@ import com.flocier.domain.agent.browser.LocalBrowserOwner;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
-import com.flocier.domain.agent.runtime.agent.tool.impl.OpenCliBrowserTool;
+import com.flocier.domain.agent.runtime.agent.tool.cli.OpenCliBrowserTool;
 import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
 import com.flocier.domain.agent.runtime.file.WorkspaceArtifactRegistrationService;
 import com.flocier.types.agent.config.BrowserRelayProperties;

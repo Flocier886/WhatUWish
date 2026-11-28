@@ -2,8 +2,8 @@ package com.flocier.test.domain.memory;
 
 import com.flocier.domain.agent.runtime.agent.*;
 import com.flocier.domain.agent.runtime.agent.tool.*;
-import com.flocier.domain.agent.runtime.agent.tool.impl.SkillViewTool;
-import com.flocier.domain.agent.runtime.agent.tool.impl.SkillsSearchTool;
+import com.flocier.domain.agent.runtime.agent.tool.builtin.SkillViewTool;
+import com.flocier.domain.agent.runtime.agent.tool.builtin.SkillsSearchTool;
 import com.flocier.domain.agent.runtime.memory.review.*;
 import com.flocier.domain.agent.runtime.skill.*;
 import org.junit.*;

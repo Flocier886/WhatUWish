@@ -1,5 +1,9 @@
 package com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration;
 
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationStartRequest;
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationFinalResult;
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationStreamEvent;
+
 import java.util.function.Consumer;
 
 /**

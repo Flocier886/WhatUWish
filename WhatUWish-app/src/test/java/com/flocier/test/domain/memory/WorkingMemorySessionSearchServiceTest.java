@@ -5,7 +5,7 @@ import com.flocier.domain.agent.runtime.memory.WorkingMemorySearchMessage;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
-import com.flocier.domain.agent.runtime.agent.tool.impl.SessionSearchTool;
+import com.flocier.domain.agent.runtime.agent.tool.builtin.SessionSearchTool;
 import com.flocier.domain.agent.runtime.memory.SessionSearchService;
 import com.flocier.infrastructure.dao.IWorkingMemoryMessageDao;
 import com.flocier.infrastructure.memory.WorkingMemorySessionSearchService;

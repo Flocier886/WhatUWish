@@ -6,11 +6,11 @@ import com.flocier.domain.agent.runtime.artifact.WorkspaceArtifactDeliveryServic
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeCollector;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeRegistrationService;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
-import com.flocier.domain.agent.runtime.agent.tool.impl.MaterialTool;
-import com.flocier.domain.agent.runtime.agent.tool.impl.CodeExecutionTool;
-import com.flocier.domain.agent.runtime.agent.tool.impl.BashTool;
-import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolClient;
-import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolResponseEntity;
+import com.flocier.domain.agent.runtime.agent.tool.builtin.MaterialTool;
+import com.flocier.domain.agent.runtime.agent.tool.builtin.CodeExecutionTool;
+import com.flocier.domain.agent.runtime.agent.tool.builtin.BashTool;
+import com.flocier.domain.agent.runtime.agent.tool.python.PythonToolClient;
+import com.flocier.domain.agent.runtime.agent.tool.python.PythonToolResponseEntity;
 import com.flocier.domain.agent.runtime.skill.SkillDefinition;
 import com.flocier.domain.agent.runtime.skill.SkillRegistry;
 import com.flocier.domain.agent.runtime.skill.SkillRuntimeOptions;

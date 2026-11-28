@@ -3,7 +3,7 @@ package com.flocier.test.domain.file;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
-import com.flocier.domain.agent.runtime.agent.tool.impl.WorkspaceFileTool;
+import com.flocier.domain.agent.runtime.agent.tool.builtin.WorkspaceFileTool;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactObjectKeyBuilder;
 import com.flocier.domain.agent.runtime.file.ConversationFileRecord;
 import com.flocier.domain.agent.runtime.file.RunWorkspaceService;

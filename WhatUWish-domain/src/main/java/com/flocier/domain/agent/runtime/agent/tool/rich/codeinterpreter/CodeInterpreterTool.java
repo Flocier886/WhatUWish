@@ -3,7 +3,7 @@ package com.flocier.domain.agent.runtime.agent.tool.rich.codeinterpreter;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
-import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolResponseEntity;
+import com.flocier.domain.agent.runtime.agent.tool.python.PythonToolResponseEntity;
 import com.flocier.domain.agent.runtime.agent.tool.rich.RichTool;
 import com.flocier.domain.agent.runtime.artifact.WorkspaceArtifactDeliveryService;
 import com.flocier.domain.agent.runtime.file.MaterialFileAccessResolver;

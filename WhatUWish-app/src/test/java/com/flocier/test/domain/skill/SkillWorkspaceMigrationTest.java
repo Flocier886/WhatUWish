@@ -3,7 +3,7 @@ package com.flocier.test.domain.skill;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
-import com.flocier.domain.agent.runtime.agent.tool.impl.WorkspaceFileTool;
+import com.flocier.domain.agent.runtime.agent.tool.builtin.WorkspaceFileTool;
 import com.flocier.domain.agent.runtime.skill.SkillPathGuard;
 import com.flocier.domain.agent.runtime.skill.SkillRuntimeOptions;
 import com.flocier.domain.agent.runtime.skill.SkillVirtualPaths;

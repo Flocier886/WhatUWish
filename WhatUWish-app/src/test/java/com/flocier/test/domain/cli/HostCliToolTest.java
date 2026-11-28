@@ -7,7 +7,7 @@ import com.flocier.domain.agent.runtime.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
-import com.flocier.domain.agent.runtime.agent.tool.impl.HostCliTool;
+import com.flocier.domain.agent.runtime.agent.tool.cli.HostCliTool;
 import com.flocier.domain.agent.runtime.file.RunWorkspaceService;
 import com.flocier.domain.agent.runtime.file.WorkspaceArtifactRegistrationService;
 import com.flocier.types.agent.config.HostCliProperties;

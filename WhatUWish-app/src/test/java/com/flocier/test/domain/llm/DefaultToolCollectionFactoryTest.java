@@ -3,12 +3,12 @@ package com.flocier.test.domain.llm;
 import com.flocier.domain.agent.runtime.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.DefaultToolCollectionFactory;
-import com.flocier.domain.agent.runtime.agent.tool.McpToolAccessor;
+import com.flocier.domain.agent.runtime.agent.tool.mcp.McpToolAccessor;
 import com.flocier.domain.agent.runtime.agent.tool.mcp.McpToolDefinition;
 import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
-import com.flocier.domain.agent.runtime.agent.tool.impl.PythonToolClient;
-import com.flocier.domain.agent.runtime.agent.tool.impl.RagRetrievalTool;
-import com.flocier.domain.agent.runtime.agent.tool.impl.SessionSearchTool;
+import com.flocier.domain.agent.runtime.agent.tool.python.PythonToolClient;
+import com.flocier.domain.agent.runtime.agent.tool.builtin.RagRetrievalTool;
+import com.flocier.domain.agent.runtime.agent.tool.builtin.SessionSearchTool;
 import com.flocier.domain.agent.adapter.port.BrowserRelaySocketPort;
 import com.flocier.domain.agent.adapter.port.cli.CliExecutionPort;
 import com.flocier.domain.agent.browser.LocalBrowserOwner;
@@ -364,7 +364,7 @@ public class DefaultToolCollectionFactoryTest {
             assertFalse(toolCollection.exportToolDefinitions().containsKey(legacy));
         assertFalse(toolCollection.describeTools().contains("skill_execute_tool"));
 
-        String index = ((com.flocier.domain.agent.runtime.agent.tool.impl.SkillViewTool)
+        String index = ((com.flocier.domain.agent.runtime.agent.tool.builtin.SkillViewTool)
                 toolCollection.getRequired("skill_view")).promptIndex();
         assertTrue(index.contains("github-deep-research"));
         assertTrue(index.contains("分析仓库架构"));
