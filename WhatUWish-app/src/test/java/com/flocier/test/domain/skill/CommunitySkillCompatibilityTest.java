@@ -4,7 +4,7 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
-import com.flocier.domain.agent.runtime.agent.tool.impl.SkillViewTool;
+import com.flocier.domain.agent.runtime.agent.tool.builtin.SkillViewTool;
 import com.flocier.domain.agent.runtime.skill.DefaultSkillParser;
 import com.flocier.domain.agent.runtime.skill.DefaultSkillRegistry;
 import com.flocier.domain.agent.runtime.skill.SkillDefinition;

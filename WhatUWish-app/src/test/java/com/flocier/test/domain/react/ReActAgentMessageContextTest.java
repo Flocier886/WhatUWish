@@ -11,7 +11,7 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolRunner;
-import com.flocier.domain.agent.runtime.agent.tool.impl.SkillViewTool;
+import com.flocier.domain.agent.runtime.agent.tool.builtin.SkillViewTool;
 import com.flocier.domain.agent.runtime.skill.SkillDefinition;
 import com.flocier.domain.agent.runtime.skill.SkillPathGuard;
 import com.flocier.domain.agent.runtime.skill.SkillRegistry;

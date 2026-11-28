@@ -3,7 +3,7 @@ package com.flocier.domain.agent.image.service;
 import com.flocier.domain.agent.image.model.ImageWorkbenchGenerationCommand;
 import com.flocier.domain.agent.image.model.ImageWorkbenchUpload;
 import com.flocier.domain.agent.image.policy.ImageWorkbenchPolicy;
-import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationFinalResult;
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationFinalResult;
 import com.flocier.domain.ledger.adapter.repository.IImageGenerationExecutionRepository;
 import com.flocier.domain.ledger.model.entity.ImageGenerationExecutionEntity;
 import com.flocier.domain.ledger.model.entity.ImageGenerationExecutionSource;

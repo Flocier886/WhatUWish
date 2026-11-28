@@ -1,5 +1,7 @@
 package com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch;
 
+import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.protocol.DeepSearchStreamEvent;
+
 import org.junit.Assert;
 import org.junit.Test;
 

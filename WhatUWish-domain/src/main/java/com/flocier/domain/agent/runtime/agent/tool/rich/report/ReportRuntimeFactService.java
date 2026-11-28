@@ -1,5 +1,10 @@
 package com.flocier.domain.agent.runtime.agent.tool.rich.report;
 
+import com.flocier.domain.agent.runtime.agent.tool.rich.report.protocol.ReportStartRequest;
+import com.flocier.domain.agent.runtime.agent.tool.rich.report.protocol.ReportFinalResult;
+import com.flocier.domain.agent.runtime.agent.tool.rich.report.protocol.ReportStreamEvent;
+import com.flocier.domain.agent.runtime.agent.tool.rich.report.protocol.ReportStreamException;
+
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeDescriptor;
 import com.flocier.domain.agent.runtime.artifact.ArtifactRuntimeRegistrationRequest;

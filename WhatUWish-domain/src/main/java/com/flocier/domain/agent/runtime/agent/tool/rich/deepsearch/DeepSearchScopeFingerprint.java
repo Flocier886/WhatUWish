@@ -13,12 +13,12 @@ import java.util.Locale;
 import java.util.Map;
 
 /** 与 Python 同规则计算研究范围指纹，仅用于当前 Run 内的 DeepSearch 语义防重。 */
-final class DeepSearchScopeFingerprint {
+public final class DeepSearchScopeFingerprint {
 
     private DeepSearchScopeFingerprint() {
     }
 
-    static String fromPayload(Map<String, Object> payload) {
+    public static String fromPayload(Map<String, Object> payload) {
         Map<String, Object> normalized = new LinkedHashMap<>();
         normalized.put("language", normalize(payload.get("language")));
         normalized.put("preferredDomains", normalizeList(payload.get("preferredDomains"), true));

@@ -1,5 +1,8 @@
 package com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch;
 
+import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.protocol.DeepSearchStreamEvent;
+import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.protocol.DeepSearchStreamException;
+
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 

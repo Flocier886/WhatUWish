@@ -5,9 +5,9 @@ import com.flocier.domain.agent.image.model.ImageWorkbenchResult;
 import com.flocier.domain.agent.image.policy.ImageWorkbenchPolicy;
 import com.flocier.domain.agent.runtime.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationExecutionKernel;
-import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationFinalResult;
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationFinalResult;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationInputArtifactDescriptor;
-import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationStartRequest;
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationStartRequest;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactDeliveryFile;
 import com.flocier.domain.ledger.adapter.repository.IImageGenerationExecutionRepository;
 import com.flocier.domain.ledger.model.entity.ImageGenerationExecutionEntity;
@@ -85,7 +85,7 @@ public class ImageWorkbenchGenerationService {
     /** 只把 artifact_created 阶段交给 Artifact 登记，其他阶段不产生输出文件。 */
     private void registerOutput(
             ImageGenerationExecutionEntity execution,
-            com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationStreamEvent event,
+            com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationStreamEvent event,
             List<ArtifactDeliveryFile> outputs
     ) {
         if (event == null || !"artifact_created".equals(event.getPhase())) {

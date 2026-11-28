@@ -5,7 +5,7 @@ import com.flocier.domain.agent.image.model.ImageWorkbenchGenerationCommand;
 import com.flocier.domain.agent.image.model.ImageWorkbenchUpload;
 import com.flocier.domain.agent.image.policy.ImageWorkbenchPolicy;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationInputArtifactDescriptor;
-import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationStreamEvent;
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationStreamEvent;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactAccessSubject;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentAccessService;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentWriteRequest;

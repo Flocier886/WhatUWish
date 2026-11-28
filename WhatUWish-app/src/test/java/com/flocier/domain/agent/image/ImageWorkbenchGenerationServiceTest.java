@@ -9,8 +9,8 @@ import com.flocier.domain.agent.image.service.ImageWorkbenchGenerationService;
 import com.flocier.domain.agent.image.service.ImageWorkbenchHistoryService;
 import com.flocier.domain.agent.runtime.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationExecutionKernel;
-import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationFinalResult;
-import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationStreamEvent;
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationFinalResult;
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationStreamEvent;
 import com.flocier.domain.agent.runtime.artifact.content.ArtifactContentAccessService;
 import com.flocier.domain.agent.runtime.artifact.content.TrustedLocalArtifactAccessAuthorizer;
 import com.flocier.domain.ledger.model.entity.ImageGenerationExecutionEntity;
@@ -208,7 +208,7 @@ public class ImageWorkbenchGenerationServiceTest {
         }
 
         private ImageGenerationFinalResult generate(
-                com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationStartRequest request,
+                com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationStartRequest request,
                 java.util.function.Consumer<ImageGenerationStreamEvent> consumer,
                 boolean shouldFailAfterOutput
         ) {
