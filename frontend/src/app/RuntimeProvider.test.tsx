@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RuntimeProvider, useRuntimeContext } from './RuntimeProvider';
 import type { RuntimeDataSource } from '@/gateways/RuntimeDataSource';
 import type { RunReplay, RunSummary, RuntimeEvent, ToolProgressPayload } from '@/domain/runtime/types';
@@ -74,6 +74,8 @@ function createDataSource(overrides: Partial<RuntimeDataSource> = {}): RuntimeDa
   return {
     listSessions: async () => ({ sessions: [], hasMore: false }),
     createSession: async () => ({ sessionId: 'session-created', title: '新建对话', updatedAt: '', runCount: 0 }),
+    updateSession: async (sessionId, patch) => ({ sessionId, title: patch.title ?? '测试会话', updatedAt: '', runCount: 0 }),
+    deleteSession: async (sessionId) => ({ sessionId, deleted: true, runCount: 0, fileCount: 0, artifactCount: 0 }),
     getConversation: async (sessionId) => ({
       session: { sessionId, title: '测试会话', updatedAt: '', runCount: 0 },
       replays: [],
@@ -161,6 +163,11 @@ function RunPagingProbe() {
 }
 
 describe('RuntimeProvider', () => {
+  beforeEach(() => {
+    window.localStorage.removeItem('runtime-active-session-id');
+    window.sessionStorage.removeItem('runtime-active-session-id');
+  });
+
   it('没有 URL 指定会话时不会自动打开最近会话', async () => {
     window.localStorage.removeItem('runtime-active-session-id');
     window.sessionStorage.removeItem('runtime-active-session-id');
@@ -346,10 +353,12 @@ describe('RuntimeProvider', () => {
     expect(screen.getByTestId('session-page')).toHaveTextContent('|false');
     const page = screen.getByTestId('session-page').textContent ?? '';
     expect(page.match(/recent/g)).toHaveLength(1);
-    expect(listSessions).toHaveBeenNthCalledWith(2, 'cursor-1');
+    expect(listSessions).toHaveBeenNthCalledWith(2, { after: 'cursor-1', limit: 20 });
   });
 
   it('会话详情加载更早记录时前插且不重复', async () => {
+    // 本用例依赖活动会话来自 URL/存储，显式写入避免依赖其它用例的残留状态。
+    window.localStorage.setItem('runtime-active-session-id', run.sessionId);
     const newer = { ...run, runId: 'run-newer', requestId: 'request-newer', startedAt: '2026-08-05T08:00:00Z' };
     const older = { ...run, runId: 'run-older', requestId: 'request-older', startedAt: '2026-08-05T07:00:00Z' };
     const getConversation = vi.fn()

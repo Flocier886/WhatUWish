@@ -22,7 +22,7 @@ export function ChatPage() {
   const { sessionId = '', runId: runIdPath } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const { state, sessions, activeEvents, startRun, selectSession, createSessionResult, selectRun, resolveRun,
+  const { state, sessions, sessionSummaries, activeEvents, startRun, selectSession, createSessionResult, selectRun, resolveRun,
     loadReplay, desktopControls, completeDesktopControl, runsHasMore, runsLoadingEarlier, loadEarlierRuns, sessionViewState } = useRuntimeConsole();
   const inspector = useInspectorRoute();
   const [selectedAgentId, setSelectedAgentId] = useState<string>();
@@ -229,8 +229,12 @@ export function ChatPage() {
     window.sessionStorage.setItem('runtime-workspace-width', String(Math.round(width)));
   };
 
+  // 归档会话允许只读打开：输入区禁用并给出提示。
+  const activeSessionSummary = sessionSummaries[sessionId] ?? sessions.find((session) => session.sessionId === sessionId);
+  const sessionArchived = activeSessionSummary?.archived === true;
+
   const submit = async (task: string, maxStep: number, fileIds?: string[]): Promise<boolean> => {
-    if (!selectedAgentId) return false;
+    if (!selectedAgentId || sessionArchived) return false;
     setSubmitting(true);
     try {
       const result = await startRun({ agentId: selectedAgentId, sessionId, task, maxStep, fileIds });
@@ -252,7 +256,6 @@ export function ChatPage() {
     }
   };
 
-  const activeSessionSummary = sessions.find((session) => session.sessionId === sessionId);
   const activeSessionTitle = activeSessionSummary?.title
     ?? (sessionViewState === 'READY' ? '新对话' : sessionViewState === 'NOT_FOUND' ? '会话不存在' : '正在加载会话…');
 
@@ -312,10 +315,14 @@ export function ChatPage() {
             {hasUnreadOutput && <button className="return-latest-button" type="button" onClick={returnToLatest}><ArrowDown size={15} /> 返回最新输出</button>}
             {createSessionError && <p className="wb-inline-alert" role="alert">{createSessionError}
               <button type="button" onClick={() => { void startNewSession(); }} disabled={creatingSession}>重试</button></p>}
-            <TaskComposer agents={state.agents} selectedAgentId={selectedAgentId} sessionId={sessionId}
-              onSelect={setSelectedAgentId} onCreateSession={startNewSession}
-              submitting={submitting} onSubmit={submit} suggestedTask={suggestedTask}
-              onSuggestedTaskUsed={() => setSuggestedTask('')} />
+            {sessionArchived && <p className="wb-inline-alert" id="archived-session-notice" role="status">此会话已归档，取消归档后可继续。</p>}
+            <fieldset disabled={sessionArchived} aria-describedby={sessionArchived ? 'archived-session-notice' : undefined}
+              style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+              <TaskComposer agents={state.agents} selectedAgentId={selectedAgentId} sessionId={sessionId}
+                onSelect={setSelectedAgentId} onCreateSession={startNewSession}
+                submitting={submitting} onSubmit={submit} suggestedTask={suggestedTask}
+                onSuggestedTaskUsed={() => setSuggestedTask('')} />
+            </fieldset>
           </div>}
     {inspectorOpen && <div className={`wb-inspector ${workspaceFocused ? 'wb-inspector-expanded' : ''}`} role="complementary" aria-label="检查器" style={{ width: workspaceFocused ? '100%' : workspaceWidth }}>
       {runResolution === 'LOADING'

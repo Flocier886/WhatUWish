@@ -29,6 +29,11 @@ export interface SessionSummary {
   updatedAt: string;
   runCount: number;
   messageCount?: number;
+  /** T-03 会话生命周期；旧后端不返回时视为 false。 */
+  pinned?: boolean;
+  archived?: boolean;
+  status?: string;
+  latestSummaryText?: string;
 }
 
 /** 会话列表的一页；nextCursor 对客户端不透明。 */
@@ -36,6 +41,17 @@ export interface SessionPage {
   sessions: SessionSummary[];
   nextCursor?: string;
   hasMore: boolean;
+  /** T-03 能力声明；false 时隐藏改名/置顶/归档/删除与搜索。 */
+  capabilities?: { sessionLifecycle: boolean };
+}
+
+/** DELETE 会话的影响计数；deleted=false 表示重复删除的幂等返回。 */
+export interface DeleteSessionResult {
+  sessionId: string;
+  deleted: boolean;
+  runCount: number;
+  fileCount: number;
+  artifactCount: number;
 }
 
 export type ConversationMessageKind = 'USER' | 'AGENT' | 'ACTIVITY' | 'SYSTEM' | 'ERROR';

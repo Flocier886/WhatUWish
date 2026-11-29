@@ -1,0 +1,229 @@
+.row {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+}
+
+.row :global(.wb-session) {
+  flex: 1;
+  min-width: 0;
+}
+
+.rowLifecycle :global(.wb-session) {
+  padding-right: 34px;
+}
+
+.menuTrigger {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  opacity: 0;
+  transition: opacity .12s ease, background .12s ease;
+}
+
+.row:hover .menuTrigger,
+.row:focus-within .menuTrigger,
+.menuTrigger[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.menuTrigger:hover,
+.menuTrigger:focus-visible {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+@media (hover: none) {
+  .menuTrigger { opacity: 1; }
+}
+
+.menu {
+  position: fixed;
+  z-index: 80;
+  width: 178px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 12px 28px rgba(20, 20, 22, .16);
+}
+
+.menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.menu button:hover,
+.menu button:focus-visible {
+  background: var(--surface-soft);
+  outline: none;
+}
+
+.menu .dangerItem {
+  color: #b33a2f;
+}
+
+.renameWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+}
+
+.renameInput {
+  width: 100%;
+  padding: 5px 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.rowError {
+  margin: 0;
+  color: #b33a2f;
+  font-size: 11px;
+}
+
+.archiveToggle {
+  width: 100%;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-align: left;
+}
+
+.archiveToggle[aria-pressed="true"] {
+  border-style: solid;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.actionError {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 8px 4px 0;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: #fdf1ef;
+  color: #9a352b;
+  font-size: 11.5px;
+}
+
+.actionError button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.dialogBackdrop {
+  position: fixed;
+  z-index: 100;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(20, 20, 22, .38);
+}
+
+.dialog {
+  width: min(420px, 100%);
+  padding: 22px;
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 24px 60px rgba(20, 20, 22, .24);
+}
+
+.dialog h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.dialogSession {
+  margin: 6px 0 14px;
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.dialogBody {
+  margin: 0 0 16px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.dialogActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.secondaryButton,
+.dangerButton {
+  padding: 8px 14px;
+  border-radius: 7px;
+  font-size: 12.5px;
+}
+
+.secondaryButton {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.dangerButton {
+  border: 1px solid #a8382d;
+  background: #b33a2f;
+  color: #fff;
+}
+
+.secondaryButton:disabled,
+.dangerButton:disabled {
+  opacity: .6;
+}
+
+@media (max-width: 760px) {
+  .dialogBackdrop { padding: 0; place-items: stretch; }
+  .dialog {
+    width: 100%;
+    min-height: 100%;
+    padding: 24px 18px;
+    border-radius: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .dialogActions { margin-top: auto; padding-top: 20px; }
+}
