@@ -47,6 +47,12 @@ public class SessionLedgerEntity {
     private Instant startedAt;
     /** 最近活跃时间。 */
     private Instant lastActiveAt;
+    /** 是否置顶；会话生命周期关闭或迁移前为 null。 */
+    private Boolean pinned;
+    /** 是否归档；会话生命周期关闭或迁移前为 null。 */
+    private Boolean archived;
+    /** 软删除时间；为空表示可见。 */
+    private Instant deletedAt;
     /** 幂等键。 */
     private String idempotencyKey;
     /** 创建时间。 */

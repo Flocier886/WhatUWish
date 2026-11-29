@@ -12,6 +12,9 @@ import java.util.List;
 public interface IConversationFileDao {
     int insertSession(ConversationFileSessionPO session);
     ConversationFileSessionPO findSession(String sessionId);
+    /** 生命周期查询；仅迁移 SQL 执行后调用。 */
+    ConversationFileSessionPO findSessionWithLifecycle(String sessionId);
+    int softDeleteSession(@Param("sessionId") String sessionId, @Param("deletedAt") LocalDateTime deletedAt);
     /** SQL 条件更新 active_file_count，保证并发上传时的文件数上限。 */
     int reserveFileSlot(@Param("sessionId") String sessionId, @Param("limit") int limit);
     int releaseFileSlot(String sessionId);

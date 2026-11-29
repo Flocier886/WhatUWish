@@ -8,6 +8,13 @@ import java.util.Optional;
 public interface ConversationFileRepository {
     void createSession(ConversationFileSession session);
     Optional<ConversationFileSession> findSession(String sessionId);
+    /** 生命周期开启时读取含 deleted_at 的会话；默认回退到旧查询。 */
+    default Optional<ConversationFileSession> findSessionWithLifecycle(String sessionId) {
+        return findSession(sessionId);
+    }
+    /** 随会话软删除标记文件会话；默认空实现，仅迁移后的 MySQL 适配器需要持久化。 */
+    default void markSessionDeleted(String sessionId, Instant deletedAt) {
+    }
     /** 原子预留文件名额，避免并发上传先查询后插入时突破会话上限。 */
     boolean reserveFileSlot(String sessionId, int limit);
     /** 上传失败或软移除后释放已预留的名额。 */

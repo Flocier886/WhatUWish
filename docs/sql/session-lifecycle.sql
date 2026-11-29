@@ -1,0 +1,14 @@
+-- T-20261129-03 会话生命周期迁移
+-- 只提交文件，不在共享库自动执行。请在测试/生产库由用户确认后手工执行。
+-- 执行前确认：session.lifecycle.enabled 保持 false；执行并验证后再改为 true。
+
+ALTER TABLE session_ledger
+    ADD COLUMN pinned TINYINT(1) NOT NULL DEFAULT 0 COMMENT '置顶',
+    ADD COLUMN archived TINYINT(1) NOT NULL DEFAULT 0 COMMENT '归档',
+    ADD COLUMN deleted_at DATETIME NULL COMMENT '软删除时间';
+
+ALTER TABLE conversation_file_session
+    ADD COLUMN deleted_at DATETIME NULL COMMENT '随会话软删除';
+
+CREATE INDEX idx_session_ledger_user_active
+    ON session_ledger (user_id, deleted_at, archived, pinned, last_active_at);

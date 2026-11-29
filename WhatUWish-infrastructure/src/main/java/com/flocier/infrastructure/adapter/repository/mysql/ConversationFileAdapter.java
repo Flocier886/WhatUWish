@@ -35,10 +35,24 @@ public class ConversationFileAdapter implements ConversationFileRepository {
 
     @Override
     public Optional<ConversationFileSession> findSession(String sessionId) {
-        ConversationFileSessionPO po = dao.findSession(sessionId);
+        return toSession(dao.findSession(sessionId));
+    }
+
+    @Override
+    public Optional<ConversationFileSession> findSessionWithLifecycle(String sessionId) {
+        return toSession(dao.findSessionWithLifecycle(sessionId));
+    }
+
+    @Override
+    public void markSessionDeleted(String sessionId, Instant deletedAt) {
+        dao.softDeleteSession(sessionId, toLocal(deletedAt));
+    }
+
+    private Optional<ConversationFileSession> toSession(ConversationFileSessionPO po) {
         return po == null ? Optional.empty()
                 : Optional.of(new ConversationFileSession(po.getSessionId(), po.getTokenHash(),
-                toInstant(po.getCreatedAt()), toInstant(po.getExpiresAt()), po.getUserId()));
+                toInstant(po.getCreatedAt()), toInstant(po.getExpiresAt()), po.getUserId(),
+                toInstant(po.getDeletedAt())));
     }
 
     /** 通过条件 UPDATE 原子占用名额，避免并发上传超过上限。 */

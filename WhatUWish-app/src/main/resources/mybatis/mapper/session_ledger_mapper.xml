@@ -24,6 +24,14 @@
         <result column="update_time" property="updateTime"/>
     </resultMap>
 
+    <!-- 生命周期列只在迁移 SQL 执行且开关打开后查询，避免旧库缺列导致启动期查询失败。 -->
+    <resultMap id="SessionLedgerLifecycleMap" type="com.flocier.infrastructure.dao.po.SessionLedgerPO"
+               extends="SessionLedgerMap">
+        <result column="pinned" property="pinned"/>
+        <result column="archived" property="archived"/>
+        <result column="deleted_at" property="deletedAt"/>
+    </resultMap>
+
     <insert id="insert" parameterType="com.flocier.infrastructure.dao.po.SessionLedgerPO" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO session_ledger (
             session_id, tenant_id, user_id, agent_id, title, status,
@@ -96,4 +104,56 @@
         ORDER BY last_active_at DESC, session_id DESC
         LIMIT #{limit}
     </select>
+
+    <select id="queryBySessionIdWithLifecycle" resultMap="SessionLedgerLifecycleMap">
+        SELECT * FROM session_ledger WHERE session_id = #{sessionId}
+    </select>
+
+    <!-- v2 键集分页：pinned DESC, last_active_at DESC, session_id DESC。 -->
+    <sql id="sessionCursorV2">
+        <if test="cursorSessionId != null">
+            AND (pinned &lt; #{cursorPinned}
+            OR (pinned = #{cursorPinned} AND last_active_at &lt; #{cursorActiveAt})
+            OR (pinned = #{cursorPinned} AND last_active_at = #{cursorActiveAt}
+                AND session_id &lt; #{cursorSessionId}))
+        </if>
+    </sql>
+
+    <sql id="sessionSearchV2">
+        <if test="q != null and q != ''">
+            AND (title LIKE CONCAT('%', #{q}, '%') OR latest_query_text LIKE CONCAT('%', #{q}, '%'))
+        </if>
+    </sql>
+
+    <select id="querySessionsV2ByUser" resultMap="SessionLedgerLifecycleMap">
+        SELECT * FROM session_ledger
+        WHERE user_id = #{userId}
+          AND deleted_at IS NULL
+          AND archived = #{archived}
+        <include refid="sessionSearchV2"/>
+        <include refid="sessionCursorV2"/>
+        ORDER BY pinned DESC, last_active_at DESC, session_id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="queryLegacySessionsV2" resultMap="SessionLedgerLifecycleMap">
+        SELECT * FROM session_ledger
+        WHERE (user_id IS NULL OR user_id = '')
+          AND deleted_at IS NULL
+          AND archived = #{archived}
+        <include refid="sessionSearchV2"/>
+        <include refid="sessionCursorV2"/>
+        ORDER BY pinned DESC, last_active_at DESC, session_id DESC
+        LIMIT #{limit}
+    </select>
+
+    <update id="updateLifecycleBySessionId" parameterType="com.flocier.infrastructure.dao.po.SessionLedgerPO">
+        UPDATE session_ledger SET
+            title = #{title},
+            pinned = #{pinned},
+            archived = #{archived},
+            deleted_at = COALESCE(deleted_at, #{deletedAt}),
+            update_time = #{updateTime}
+        WHERE session_id = #{sessionId}
+    </update>
 </mapper>

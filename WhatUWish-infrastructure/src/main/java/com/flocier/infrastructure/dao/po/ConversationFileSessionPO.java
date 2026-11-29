@@ -12,4 +12,6 @@ public class ConversationFileSessionPO {
     private String tokenHash;
     private LocalDateTime createdAt;
     private LocalDateTime expiresAt;
+    /** 随会话软删除；迁移前不存在该列。 */
+    private LocalDateTime deletedAt;
 }

@@ -16,11 +16,21 @@ public final class RuntimeSessionSummaryDTO {
     private final Instant startedAt;
     private final Instant updatedAt;
     private final boolean historical;
+    private final boolean pinned;
+    private final boolean archived;
 
     public RuntimeSessionSummaryDTO(String sessionId, String title, String agentId, String status,
                                     String latestQueryText, String latestSummaryText, int runCount,
                                     int finishedRunCount, int failedRunCount, Instant startedAt,
                                     Instant updatedAt, boolean historical) {
+        this(sessionId, title, agentId, status, latestQueryText, latestSummaryText, runCount, finishedRunCount,
+                failedRunCount, startedAt, updatedAt, historical, false, false);
+    }
+
+    public RuntimeSessionSummaryDTO(String sessionId, String title, String agentId, String status,
+                                    String latestQueryText, String latestSummaryText, int runCount,
+                                    int finishedRunCount, int failedRunCount, Instant startedAt,
+                                    Instant updatedAt, boolean historical, boolean pinned, boolean archived) {
         this.sessionId = sessionId;
         this.title = title;
         this.agentId = agentId;
@@ -33,6 +43,8 @@ public final class RuntimeSessionSummaryDTO {
         this.startedAt = startedAt;
         this.updatedAt = updatedAt;
         this.historical = historical;
+        this.pinned = pinned;
+        this.archived = archived;
     }
 
     public String getSessionId() { return sessionId; }
@@ -47,4 +59,6 @@ public final class RuntimeSessionSummaryDTO {
     public Instant getStartedAt() { return startedAt; }
     public Instant getUpdatedAt() { return updatedAt; }
     public boolean isHistorical() { return historical; }
+    public boolean isPinned() { return pinned; }
+    public boolean isArchived() { return archived; }
 }
