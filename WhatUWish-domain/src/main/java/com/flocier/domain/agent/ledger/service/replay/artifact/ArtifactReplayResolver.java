@@ -15,6 +15,15 @@ import java.util.Map;
 @Component
 public class ArtifactReplayResolver {
     public ArtifactReplayResult resolve(String finalText, List<ArtifactLedgerEntity> artifacts) {
+        return resolve(finalText, artifacts, null);
+    }
+
+    /**
+     * 主交付优先使用 recordRunFinished 落盘的权威值；缺失时回退到摘要选择/第一个可交付产物。
+     * 这样显式交付子集或非首个产物在回放时不会与实时 payload 矛盾。
+     */
+    public ArtifactReplayResult resolve(String finalText, List<ArtifactLedgerEntity> artifacts,
+                                        String persistedPrimaryArtifactId) {
         String raw = StringUtils.defaultString(finalText);
         int delimiter = raw.indexOf(ArtifactRuntimeFormatter.ARTIFACT_DELIMITER);
         String summary = delimiter < 0 ? raw : raw.substring(0, delimiter).trim();
@@ -34,8 +43,12 @@ public class ArtifactReplayResolver {
         }
         boolean explicit = !selected.isEmpty();
         List<ArtifactLedgerEntity> files = explicit ? List.copyOf(selected) : List.copyOf(candidates.values());
+        String primaryArtifactId = StringUtils.isNotBlank(persistedPrimaryArtifactId)
+                ? persistedPrimaryArtifactId
+                : (files.isEmpty() ? null : files.get(0).getArtifactId());
         return ArtifactReplayResult.builder().summaryText(summary).fileList(files)
-                .artifactRefs(files.stream().map(this::keyOf).toList()).explicitSelection(explicit).build();
+                .artifactRefs(files.stream().map(this::keyOf).toList()).explicitSelection(explicit)
+                .primaryArtifactId(primaryArtifactId).build();
     }
 
     private boolean isDeliverable(ArtifactLedgerEntity item) {

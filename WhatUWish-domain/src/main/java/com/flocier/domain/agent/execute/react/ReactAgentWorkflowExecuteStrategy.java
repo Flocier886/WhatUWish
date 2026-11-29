@@ -133,6 +133,8 @@ public class ReactAgentWorkflowExecuteStrategy {
                 String segmentId = agentContext.getAttribute("workingMemory.segmentId");
                 if (StringUtils.hasText(segmentId)) workingMemoryRepository.completeSegment(segmentId);
             }
+            // 只把 SummaryAgent 已确定的交付选择投影成属性，供 RunCompletedPayload 使用；不改变执行流程。
+            projectPrimaryArtifact(agentContext);
             ledgerFactService.recordRunFinished(agentContext, "COMPLETED", result, null, null);
             if (agentContext.getPrinter() != null) agentContext.getPrinter().send("result", result);
             if (agentContext.getPrinter() != null) agentContext.getPrinter().send("complete", agentContext.getFinishReason());
@@ -227,6 +229,17 @@ public class ReactAgentWorkflowExecuteStrategy {
         agentContext.setQuery(commandEntity.getMessage());
         agentContext.setTask(commandEntity.getMessage());
         agentContext.setMemoryPrompt("");
+    }
+
+    /**
+     * 把 SummaryAgent 的交付选择投影成 Run 级主交付属性。
+     * 显式选择非首个产物时，属性取所选首项，而非交付序列中 artifactId 最小的项。
+     */
+    public static void projectPrimaryArtifact(AgentContext context) {
+        if (context == null) return;
+        ArtifactSelectionResult delivered = context.getAttribute(SummaryAgent.FINAL_ARTIFACT_SELECTION_KEY);
+        context.setAttribute(LedgerFactService.PRIMARY_ARTIFACT_ID_ATTRIBUTE,
+                delivered == null ? null : delivered.primaryArtifactId());
     }
 
     private ReactExecuteResultEntity summaryResult(AgentContext context, String summary, String sessionId) {

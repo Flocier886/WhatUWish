@@ -54,39 +54,44 @@ public final class ArtifactPreviewPolicy {
             return null;
         }
         if (ArtifactPreviewDescriptor.MARKDOWN_KIND.equals(declared.getKind()) && isMarkdown(mimeType, fileName)) {
-            return ArtifactPreviewDescriptor.markdownV1();
+            return described(declared, ArtifactPreviewDescriptor.MARKDOWN_KIND);
         }
         if (ArtifactPreviewDescriptor.HTML_KIND.equals(declared.getKind()) && isHtml(mimeType, fileName)
                 && !isHtmlSlides(mimeType, fileName)) {
             return isAvailableSize(accessState, size, HTML_PREVIEW_LIMIT_BYTES)
-                    ? ArtifactPreviewDescriptor.htmlV1() : null;
+                    ? described(declared, ArtifactPreviewDescriptor.HTML_KIND) : null;
         }
         if (ArtifactPreviewDescriptor.HTML_SLIDES_KIND.equals(declared.getKind()) && isHtmlSlides(mimeType, fileName)) {
-            return ArtifactPreviewDescriptor.htmlSlidesV1();
+            return described(declared, ArtifactPreviewDescriptor.HTML_SLIDES_KIND);
         }
         if (ArtifactPreviewDescriptor.IMAGE_KIND.equals(declared.getKind()) && isPreviewableRasterImage(mimeType)) {
             return isAvailableSize(accessState, size, IMAGE_PREVIEW_LIMIT_BYTES)
-                    ? ArtifactPreviewDescriptor.imageV1() : null;
+                    ? described(declared, ArtifactPreviewDescriptor.IMAGE_KIND) : null;
         }
         if (ArtifactPreviewDescriptor.PDF_KIND.equals(declared.getKind()) && isPdf(mimeType, fileName)) {
             return isAvailableSize(accessState, size, PDF_PREVIEW_LIMIT_BYTES)
-                    ? ArtifactPreviewDescriptor.pdfV1() : null;
+                    ? described(declared, ArtifactPreviewDescriptor.PDF_KIND) : null;
         }
         if (ArtifactPreviewDescriptor.DOCX_KIND.equals(declared.getKind()) && isDocx(mimeType, fileName)) {
             return isAvailableSize(accessState, size, OFFICE_PREVIEW_LIMIT_BYTES)
-                    ? ArtifactPreviewDescriptor.docxV1() : null;
+                    ? described(declared, ArtifactPreviewDescriptor.DOCX_KIND) : null;
         }
         if (ArtifactPreviewDescriptor.SPREADSHEET_KIND.equals(declared.getKind())) {
             if (isXlsx(mimeType, fileName)) return isAvailableSize(accessState, size, OFFICE_PREVIEW_LIMIT_BYTES)
-                    ? ArtifactPreviewDescriptor.spreadsheetV1() : null;
+                    ? described(declared, ArtifactPreviewDescriptor.SPREADSHEET_KIND) : null;
             if (isCsv(mimeType, fileName)) return isAvailableSize(accessState, size, CSV_PREVIEW_LIMIT_BYTES)
-                    ? ArtifactPreviewDescriptor.spreadsheetV1() : null;
+                    ? described(declared, ArtifactPreviewDescriptor.SPREADSHEET_KIND) : null;
         }
         if (ArtifactPreviewDescriptor.TEXT_KIND.equals(declared.getKind()) && isPlainText(mimeType)) {
             return isAvailableSize(accessState, size, PREVIEW_LIMIT_BYTES)
-                    ? ArtifactPreviewDescriptor.textV1() : null;
+                    ? described(declared, ArtifactPreviewDescriptor.TEXT_KIND) : null;
         }
         return null;
+    }
+
+    /** 只保留声明里已经通过校验的 kind 与 params，不解释、不补默认值。 */
+    private static ArtifactPreviewDescriptor described(ArtifactPreviewDescriptor declared, String kind) {
+        return new ArtifactPreviewDescriptor(kind, ArtifactPreviewDescriptor.V1, declared.getParams());
     }
 
     public static boolean isPlainText(String mimeType) {

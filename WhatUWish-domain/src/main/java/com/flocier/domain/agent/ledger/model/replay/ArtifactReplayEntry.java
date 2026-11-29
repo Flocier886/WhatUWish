@@ -25,6 +25,13 @@ public final class ArtifactReplayEntry implements ReplayTimelineEntry {
     private final boolean previewSupported;
     private final boolean downloadSupported;
     private final ArtifactPreviewDescriptor preview;
+    /** 以下为 ArtifactViewV1 所需的可选来源/路径字段；旧构造器缺省为 null。 */
+    private final String sourceType;
+    private final String sourceName;
+    private final String toolCallId;
+    private final String relativePath;
+    /** 与实时事件同一 firstNonBlank(sourceId, artifactId) 规则的交付引用来源。 */
+    private final String sourceId;
 
     public ArtifactReplayEntry(ReplayEntryMetadata metadata, String llmInvocationId, String toolInvocationId,
                                String artifactId, String name, String artifactType, String mimeType, Long size,
@@ -48,6 +55,28 @@ public final class ArtifactReplayEntry implements ReplayTimelineEntry {
                                String summary, String visibility, String sourceToolInvocationId, String sourceStage,
                                String accessState, boolean previewSupported, boolean downloadSupported,
                                ArtifactPreviewDescriptor preview) {
+        this(metadata, llmInvocationId, toolInvocationId, artifactId, name, artifactType, mimeType, size,
+                summary, visibility, sourceToolInvocationId, sourceStage, accessState, previewSupported,
+                downloadSupported, preview, null, null, null, null, null);
+    }
+
+    public ArtifactReplayEntry(ReplayEntryMetadata metadata, String llmInvocationId, String toolInvocationId,
+                               String artifactId, String name, String artifactType, String mimeType, Long size,
+                               String summary, String visibility, String sourceToolInvocationId, String sourceStage,
+                               String accessState, boolean previewSupported, boolean downloadSupported,
+                               ArtifactPreviewDescriptor preview, String sourceType, String sourceName,
+                               String toolCallId, String relativePath) {
+        this(metadata, llmInvocationId, toolInvocationId, artifactId, name, artifactType, mimeType, size,
+                summary, visibility, sourceToolInvocationId, sourceStage, accessState, previewSupported,
+                downloadSupported, preview, sourceType, sourceName, toolCallId, relativePath, null);
+    }
+
+    public ArtifactReplayEntry(ReplayEntryMetadata metadata, String llmInvocationId, String toolInvocationId,
+                               String artifactId, String name, String artifactType, String mimeType, Long size,
+                               String summary, String visibility, String sourceToolInvocationId, String sourceStage,
+                               String accessState, boolean previewSupported, boolean downloadSupported,
+                               ArtifactPreviewDescriptor preview, String sourceType, String sourceName,
+                               String toolCallId, String relativePath, String sourceId) {
         this.metadata = metadata;
         this.llmInvocationId = llmInvocationId;
         this.toolInvocationId = toolInvocationId;
@@ -64,5 +93,10 @@ public final class ArtifactReplayEntry implements ReplayTimelineEntry {
         this.previewSupported = previewSupported;
         this.downloadSupported = downloadSupported;
         this.preview = preview;
+        this.sourceType = sourceType;
+        this.sourceName = sourceName;
+        this.toolCallId = toolCallId;
+        this.relativePath = relativePath;
+        this.sourceId = sourceId;
     }
 }

@@ -1,0 +1,58 @@
+{
+  "schemaVersion": "v1",
+  "eventId": "history:run_demo:artifact:art_old_01",
+  "sequence": 9,
+  "eventType": "ARTIFACT_CREATED",
+  "occurredAt": "2026-11-21T03:04:00Z",
+  "sessionId": "session_demo",
+  "runId": "run_demo",
+  "requestId": "req_demo",
+  "agentId": "react-runtime",
+  "payload": {
+    "artifactId": "art_old_01",
+    "reference": "call_old_01::art_old_01",
+    "name": "旧版报告.md",
+    "artifactType": "report",
+    "mimeType": "text/markdown",
+    "size": 4096,
+    "summary": "上一版本的分析结论。",
+    "visibility": "VISIBLE",
+    "sourceToolInvocationId": "ti_old_01",
+    "sourceStage": "report",
+    "accessState": "NOT_FOUND",
+    "preview": null,
+    "previewSupported": false,
+    "downloadSupported": false,
+    "view": {
+      "schemaVersion": "v1",
+      "artifactId": "art_old_01",
+      "reference": "call_old_01::art_old_01",
+      "name": "旧版报告.md",
+      "artifactType": "report",
+      "mimeType": "text/markdown",
+      "size": 4096,
+      "summary": "上一版本的分析结论。",
+      "visibility": "VISIBLE",
+      "primary": false,
+      "relativePath": "outputs/report-v1.md",
+      "access": {
+        "state": "NOT_FOUND",
+        "missingReason": "DELETED",
+        "missingMessage": "产物已被删除"
+      },
+      "preview": null,
+      "capabilities": {
+        "preview": false,
+        "download": false
+      },
+      "provenance": {
+        "sourceType": "report",
+        "sourceName": "report",
+        "toolInvocationId": "ti_old_01",
+        "toolCallId": "call_old_01",
+        "stepNo": null,
+        "stage": "report"
+      }
+    }
+  }
+}

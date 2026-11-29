@@ -14,4 +14,6 @@ public class ArtifactReplayResult {
     List<ArtifactLedgerEntity> fileList;
     List<String> artifactRefs;
     boolean explicitSelection;
+    /** 与运行时一致的主交付 ID：交付序列的第一个产物；无产物为 null。 */
+    String primaryArtifactId;
 }

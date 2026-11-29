@@ -7,6 +7,7 @@ import com.flocier.domain.agent.runtime.agent.tool.genui.GenUiPresentation;
 import com.flocier.types.artifact.model.ArtifactAccessState;
 import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFile;
 import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFileMapper;
+import com.flocier.domain.agent.artifact.view.ArtifactViewFactory;
 import com.flocier.domain.agent.runtime.llm.LlmResponse;
 import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.LlmInvocationLedgerEntity;
@@ -32,6 +33,10 @@ public class RuntimeEventMapper {
     }
 
     public RuntimeEventDraft runFinished(RunLedgerEntity run, List<String> artifactIds) {
+        return runFinished(run, artifactIds, null);
+    }
+
+    public RuntimeEventDraft runFinished(RunLedgerEntity run, List<String> artifactIds, String primaryArtifactId) {
         if ("WAITING_USER_INPUT".equalsIgnoreCase(run.getStatus()))
             return draft(RuntimeEventType.RUN_WAITING_USER_INPUT, run, run.getFinishedAt(), new RunWaitingUserInputPayload());
         boolean failed = "FAILED".equalsIgnoreCase(run.getStatus());
@@ -41,7 +46,7 @@ public class RuntimeEventMapper {
         }
         return draft(RuntimeEventType.RUN_COMPLETED, run, run.getFinishedAt(),
                 new RunCompletedPayload("COMPLETED", RuntimeEventToolPresentation.summary(
-                        firstNonBlank(run.getSummary(), "运行完成")), artifactIds, null));
+                        firstNonBlank(run.getSummary(), "运行完成")), artifactIds, null, primaryArtifactId));
     }
 
     public RuntimeEventDraft llmResponse(LlmInvocationLedgerEntity invocation, LlmResponse response) {
@@ -95,7 +100,8 @@ public class RuntimeEventMapper {
                         delivery.getArtifactType(), delivery.getMimeType(), delivery.getSize(), delivery.getSummary(),
                         normalizeVisibility(artifact.getVisibility()), artifact.getToolInvocationId(),
                         delivery.getSourceStage(), delivery.getAccessState().name(),
-                        delivery.getPreview(), delivery.isPreviewSupported(), delivery.isDownloadSupported()));
+                        delivery.getPreview(), delivery.isPreviewSupported(), delivery.isDownloadSupported(),
+                        ArtifactViewFactory.fromLive(artifact, delivery, reference)));
     }
 
     public RuntimeEventDraft status(AgentContext context, String message) {

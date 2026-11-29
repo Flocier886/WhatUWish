@@ -2,6 +2,7 @@ package com.flocier.domain.agent.runtime.event;
 
 import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFile;
 import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFileMapper;
+import com.flocier.domain.agent.artifact.view.ArtifactViewFactory;
 import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.agent.ledger.model.replay.ArtifactReplayEntry;
 import com.flocier.domain.agent.ledger.model.replay.CompletedReplayEntry;
@@ -44,6 +45,8 @@ public class RuntimeReplayEventMapper {
         List<String> artifactIds = entries.stream().filter(ArtifactReplayEntry.class::isInstance)
                 .map(ArtifactReplayEntry.class::cast).map(ArtifactReplayEntry::getArtifactId)
                 .filter(StringUtils::hasText).distinct().toList();
+        // completed 条目携带落盘的权威主交付；完全没有 completed 条目时才回退到第一个仍可访问的回放入口。
+        String primaryArtifactId = primaryArtifactId(entries, run, failed);
         List<RuntimeEvent> events = new ArrayList<>();
         boolean[] incomplete = {isMissingIdentity(run)};
         long[] sequence = {0};
@@ -61,7 +64,8 @@ public class RuntimeReplayEventMapper {
                 events.addAll(toolEvents(run, tool, artifactIdsByTool, incomplete, sequence));
                 continue;
             }
-            RuntimeEvent event = mapEntry(run, entry, artifactIdsByTool, artifactIds, incomplete, nextSequence(sequence));
+            RuntimeEvent event = mapEntry(run, entry, artifactIdsByTool, artifactIds, primaryArtifactId,
+                    incomplete, nextSequence(sequence));
             if (event == null) {
                 continue;
             }
@@ -78,7 +82,7 @@ public class RuntimeReplayEventMapper {
         if (!terminal && failed) {
             events.add(failedFallback(run, nextSequence(sequence), incomplete));
         } else if (!terminal && isCompleted(run)) {
-            events.add(completedFallback(run, artifactIds, nextSequence(sequence), incomplete));
+            events.add(completedFallback(run, artifactIds, primaryArtifactId, nextSequence(sequence), incomplete));
         } else if (!terminal && isWaiting(run)) {
             events.add(fallbackEvent(run, "waiting:desktop-control", nextSequence(sequence),
                     RuntimeEventType.RUN_WAITING_USER_INPUT, new RunWaitingUserInputPayload()));
@@ -90,7 +94,7 @@ public class RuntimeReplayEventMapper {
 
     private RuntimeEvent mapEntry(RunLedgerEntity run, ReplayTimelineEntry entry,
                                   Map<String, List<String>> artifactIdsByTool, List<String> artifactIds,
-                                  boolean[] incomplete, long sequence) {
+                                  String primaryArtifactId, boolean[] incomplete, long sequence) {
         if (entry instanceof LlmReplayEntry llm) {
             return event(run, llm.getMetadata(), sequence, RuntimeEventType.LLM_RESPONSE,
                     new LlmResponsePayload(value(llm.getLlmInvocationId(), "unknown-llm"), null, llm.getModel(), llm.getScene(),
@@ -98,13 +102,13 @@ public class RuntimeReplayEventMapper {
                                     "历史记录未保存可展示的模型文本。", incomplete))));
         }
         if (entry instanceof ArtifactReplayEntry artifact) {
-            return artifactEvent(run, artifact, sequence);
+            return artifactEvent(run, artifact, primaryArtifactId, sequence);
         }
         if (entry instanceof CompletedReplayEntry completed) {
             return event(run, completed.getMetadata(), sequence, RuntimeEventType.RUN_COMPLETED,
                     new RunCompletedPayload("COMPLETED", RuntimeEventToolPresentation.summary(
                             requiredText(completed.getSummary(), MISSING_SUMMARY, incomplete)),
-                            artifactIds, completed.getArtifactSelection()));
+                            artifactIds, completed.getArtifactSelection(), completed.getPrimaryArtifactId()));
         }
         if (entry instanceof FailedReplayEntry failed) {
             return event(run, failed.getMetadata(), sequence, RuntimeEventType.RUN_FAILED,
@@ -178,22 +182,28 @@ public class RuntimeReplayEventMapper {
         return "FAILED";
     }
 
-    private RuntimeEvent artifactEvent(RunLedgerEntity run, ArtifactReplayEntry artifact, long sequence) {
+    private RuntimeEvent artifactEvent(RunLedgerEntity run, ArtifactReplayEntry artifact,
+                                       String primaryArtifactId, long sequence) {
         ArtifactDeliveryFile delivery = ArtifactDeliveryFileMapper.fromReplay(artifact);
         String artifactId = value(delivery.getArtifactId(), "unknown-artifact");
+        // 与实时 artifactCreated 使用同一规则；旧条目没有 sourceId 时仍退回 artifactId。
+        String reference = firstNonBlank(artifact.getSourceId(), artifactId);
         return event(run, artifact.getMetadata(), sequence, RuntimeEventType.ARTIFACT_CREATED,
-                new ArtifactCreatedPayload(artifactId, artifactId, value(delivery.getName(), "未命名产物"),
+                new ArtifactCreatedPayload(artifactId, reference, value(delivery.getName(), "未命名产物"),
                         value(delivery.getArtifactType(), "artifact"), delivery.getMimeType(), delivery.getSize(), delivery.getSummary(),
                         visibility(artifact.getVisibility()), value(artifact.getToolInvocationId(), artifact.getSourceToolInvocationId()),
                         delivery.getSourceStage(), delivery.getAccessState().name(),
-                        delivery.getPreview(), delivery.isPreviewSupported(), delivery.isDownloadSupported()));
+                        delivery.getPreview(), delivery.isPreviewSupported(), delivery.isDownloadSupported(),
+                        ArtifactViewFactory.fromReplay(artifact, delivery, reference, primaryArtifactId)));
     }
 
-    private RuntimeEvent completedFallback(RunLedgerEntity run, List<String> artifactIds, long sequence, boolean[] incomplete) {
+    private RuntimeEvent completedFallback(RunLedgerEntity run, List<String> artifactIds, String primaryArtifactId,
+                                           long sequence, boolean[] incomplete) {
         incomplete[0] = true;
         return fallbackEvent(run, "final:fallback", sequence, RuntimeEventType.RUN_COMPLETED,
                 new RunCompletedPayload("COMPLETED", RuntimeEventToolPresentation.summary(
-                        value(run == null ? null : run.getSummary(), MISSING_SUMMARY)), artifactIds, "fallback"));
+                        value(run == null ? null : run.getSummary(), MISSING_SUMMARY)), artifactIds, "fallback",
+                        primaryArtifactId));
     }
 
     private RuntimeEvent failedFallback(RunLedgerEntity run, long sequence, boolean[] incomplete) {
@@ -208,6 +218,24 @@ public class RuntimeReplayEventMapper {
         return new RuntimeEvent(RuntimeEvent.SCHEMA_VERSION_V1,
                 "history:" + runId(run) + ":" + value(metadata.getEventId(), type.name().toLowerCase(Locale.ROOT)), sequence,
                 type, occurredAt(metadata.getOccurredAt(), run), sessionId(run), runId(run), requestId(run), agentId(run), payload);
+    }
+
+    private String primaryArtifactId(List<ReplayTimelineEntry> entries, RunLedgerEntity run, boolean failed) {
+        if (failed || !isCompleted(run)) {
+            return null;
+        }
+        boolean hasCompleted = entries.stream().anyMatch(CompletedReplayEntry.class::isInstance);
+        if (hasCompleted) {
+            return entries.stream().filter(CompletedReplayEntry.class::isInstance)
+                    .map(CompletedReplayEntry.class::cast).map(CompletedReplayEntry::getPrimaryArtifactId)
+                    .filter(StringUtils::hasText).findFirst().orElse(null);
+        }
+        // 仅剩旧时间线时按回放顺序回退；软删除/存储缺失的产物不能充当主交付。
+        return entries.stream().filter(ArtifactReplayEntry.class::isInstance)
+                .map(ArtifactReplayEntry.class::cast)
+                .filter(entry -> "AVAILABLE".equalsIgnoreCase(entry.getAccessState()))
+                .map(ArtifactReplayEntry::getArtifactId).filter(StringUtils::hasText)
+                .findFirst().orElse(null);
     }
 
     private RuntimeEvent fallbackEvent(RunLedgerEntity run, String suffix, long sequence,
@@ -255,6 +283,9 @@ public class RuntimeReplayEventMapper {
         if (StringUtils.hasText(value)) return value;
         incomplete[0] = true;
         return fallback;
+    }
+    private String firstNonBlank(String first, String second) {
+        return StringUtils.hasText(first) ? first : second;
     }
     private String visibility(String value) { return "visible".equalsIgnoreCase(value) ? "VISIBLE" : "RESTRICTED"; }
     private String value(String value, String fallback) { return StringUtils.hasText(value) ? value : fallback; }

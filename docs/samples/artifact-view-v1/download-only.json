@@ -1,0 +1,58 @@
+{
+  "schemaVersion": "v1",
+  "eventId": "artifact:art_zip_01",
+  "sequence": 14,
+  "eventType": "ARTIFACT_CREATED",
+  "occurredAt": "2026-11-29T09:22:10Z",
+  "sessionId": "session_demo",
+  "runId": "run_demo",
+  "requestId": "req_demo",
+  "agentId": "react-runtime",
+  "payload": {
+    "artifactId": "art_zip_01",
+    "reference": "call_03::art_zip_01",
+    "name": "原始数据.zip",
+    "artifactType": "file",
+    "mimeType": "application/zip",
+    "size": 52428800,
+    "summary": "本轮采集的原始数据归档。",
+    "visibility": "VISIBLE",
+    "sourceToolInvocationId": "ti_03",
+    "sourceStage": "code_execution",
+    "accessState": "AVAILABLE",
+    "preview": null,
+    "previewSupported": false,
+    "downloadSupported": true,
+    "view": {
+      "schemaVersion": "v1",
+      "artifactId": "art_zip_01",
+      "reference": "call_03::art_zip_01",
+      "name": "原始数据.zip",
+      "artifactType": "file",
+      "mimeType": "application/zip",
+      "size": 52428800,
+      "summary": "本轮采集的原始数据归档。",
+      "visibility": "VISIBLE",
+      "primary": null,
+      "relativePath": "outputs/raw-data.zip",
+      "access": {
+        "state": "AVAILABLE",
+        "missingReason": null,
+        "missingMessage": null
+      },
+      "preview": null,
+      "capabilities": {
+        "preview": false,
+        "download": true
+      },
+      "provenance": {
+        "sourceType": "code_execution",
+        "sourceName": "code_execution",
+        "toolInvocationId": "ti_03",
+        "toolCallId": "call_03",
+        "stepNo": null,
+        "stage": "code_execution"
+      }
+    }
+  }
+}

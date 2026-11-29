@@ -64,7 +64,7 @@ public final class ArtifactDeliveryFileMapper {
                 sourceStage, accessState, preview, preview != null, downloadSupported);
     }
 
-    static ArtifactPreviewDescriptor declaredPreview(String metadataJson) {
+    public static ArtifactPreviewDescriptor declaredPreview(String metadataJson) {
         if (StringUtils.isBlank(metadataJson)) {
             return null;
         }
@@ -94,7 +94,36 @@ public final class ArtifactDeliveryFileMapper {
         if (!(kind instanceof String) || !(schemaVersion instanceof String)) {
             return null;
         }
-        return new ArtifactPreviewDescriptor((String) kind, (String) schemaVersion);
+        return new ArtifactPreviewDescriptor((String) kind, (String) schemaVersion,
+                previewParams(preview.get("params")));
+    }
+
+    /** 只为 JSON 对象保留 params；数组、字符串或其他类型一律忽略，避免事件发布失败。 */
+    private static java.util.Map<String, Object> previewParams(Object rawParams) {
+        if (!(rawParams instanceof java.util.Map<?, ?> params)) {
+            return java.util.Map.of();
+        }
+        java.util.Map<String, Object> result = new java.util.LinkedHashMap<>();
+        params.forEach((key, value) -> {
+            if (key instanceof String name) {
+                result.put(name, value);
+            }
+        });
+        return result;
+    }
+
+    /** 读取 metadata_json 顶层的受控相对路径原值；清洗由 ArtifactViewFactory 统一负责。 */
+    public static String metadataRelativePath(String metadataJson) {
+        if (StringUtils.isBlank(metadataJson)) {
+            return null;
+        }
+        try {
+            JSONObject metadata = JSON.parseObject(metadataJson);
+            Object relativePath = metadata == null ? null : metadata.get("relativePath");
+            return relativePath instanceof String value ? value : null;
+        } catch (RuntimeException ignored) {
+            return null;
+        }
     }
 
     private static Long ledgerSize(ArtifactLedgerEntity artifact) {

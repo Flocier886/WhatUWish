@@ -1,0 +1,88 @@
+[
+  {
+    "schemaVersion": "v1",
+    "eventId": "history:run_demo:artifact:art_01",
+    "sequence": 7,
+    "eventType": "ARTIFACT_CREATED",
+    "occurredAt": "2026-11-29T09:15:04Z",
+    "sessionId": "session_demo",
+    "runId": "run_demo",
+    "requestId": "req_demo",
+    "agentId": "react-runtime",
+    "payload": {
+      "artifactId": "art_01",
+      "reference": "call_01::art_01",
+      "name": "市场分析报告.md",
+      "artifactType": "report",
+      "mimeType": "text/markdown",
+      "size": 18432,
+      "summary": "包含 3 个竞品与 5 条结论。",
+      "visibility": "VISIBLE",
+      "sourceToolInvocationId": "ti_01",
+      "sourceStage": "report",
+      "accessState": "AVAILABLE",
+      "preview": {
+        "kind": "markdown",
+        "schemaVersion": "v1",
+        "params": {}
+      },
+      "previewSupported": true,
+      "downloadSupported": true,
+      "view": {
+        "schemaVersion": "v1",
+        "artifactId": "art_01",
+        "reference": "call_01::art_01",
+        "name": "市场分析报告.md",
+        "artifactType": "report",
+        "mimeType": "text/markdown",
+        "size": 18432,
+        "summary": "包含 3 个竞品与 5 条结论。",
+        "visibility": "VISIBLE",
+        "primary": true,
+        "relativePath": "outputs/report.md",
+        "access": {
+          "state": "AVAILABLE",
+          "missingReason": null,
+          "missingMessage": null
+        },
+        "preview": {
+          "kind": "markdown",
+          "schemaVersion": "v1",
+          "params": {}
+        },
+        "capabilities": {
+          "preview": true,
+          "download": true
+        },
+        "provenance": {
+          "sourceType": "report",
+          "sourceName": "report",
+          "toolInvocationId": "ti_01",
+          "toolCallId": "call_01",
+          "stepNo": null,
+          "stage": "report"
+        }
+      }
+    }
+  },
+  {
+    "schemaVersion": "v1",
+    "eventId": "history:run_demo:final:run_demo",
+    "sequence": 8,
+    "eventType": "RUN_COMPLETED",
+    "occurredAt": "2026-11-29T09:15:06Z",
+    "sessionId": "session_demo",
+    "runId": "run_demo",
+    "requestId": "req_demo",
+    "agentId": "react-runtime",
+    "payload": {
+      "status": "COMPLETED",
+      "summary": "已生成市场分析报告。",
+      "artifactIds": [
+        "art_01"
+      ],
+      "artifactSelection": "explicit",
+      "primaryArtifactId": "art_01"
+    }
+  }
+]
