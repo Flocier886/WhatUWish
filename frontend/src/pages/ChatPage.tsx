@@ -23,7 +23,7 @@ export function ChatPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { state, sessions, activeEvents, startRun, selectSession, createSessionResult, selectRun, resolveRun,
-    desktopControls, completeDesktopControl, runsHasMore, runsLoadingEarlier, loadEarlierRuns, sessionViewState } = useRuntimeConsole();
+    loadReplay, desktopControls, completeDesktopControl, runsHasMore, runsLoadingEarlier, loadEarlierRuns, sessionViewState } = useRuntimeConsole();
   const inspector = useInspectorRoute();
   const [selectedAgentId, setSelectedAgentId] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
@@ -124,7 +124,12 @@ export function ChatPage() {
 
   const selectWorkspaceTarget = (target: RuntimeWorkspaceTarget) => {
     workspace.select(target);
-    inspector.openPanel(target.kind === 'artifact' ? 'artifacts' : target.kind === 'desktop' ? 'desktop' : 'process');
+    if (target.kind === 'artifact') {
+      // 选产物写入 URL：面板 artifacts + artifactId，刷新/后退可恢复。
+      inspector.selectArtifact(target.artifactId);
+      return;
+    }
+    inspector.openPanel(target.kind === 'desktop' ? 'desktop' : 'process');
   };
 
   useEffect(() => {
@@ -247,7 +252,8 @@ export function ChatPage() {
     }
   };
 
-  const activeSessionTitle = sessions.find((session) => session.sessionId === sessionId)?.title
+  const activeSessionSummary = sessions.find((session) => session.sessionId === sessionId);
+  const activeSessionTitle = activeSessionSummary?.title
     ?? (sessionViewState === 'READY' ? '新对话' : sessionViewState === 'NOT_FOUND' ? '会话不存在' : '正在加载会话…');
 
   const loadEarlier = () => {
@@ -355,6 +361,13 @@ export function ChatPage() {
           onWidthChange={changeWorkspaceWidth}
           onCollapsedChange={closeInspector}
           onFocusedChange={setWorkspaceFocused}
+          runsById={state.runsById}
+          eventsByRunId={state.eventsByRunId}
+          session={activeSessionSummary ?? {
+            sessionId, title: activeSessionTitle, updatedAt: '', runCount: sessionRunIds.length,
+          }}
+          hasFileAccess={Boolean(sessionId)}
+          onRetryReplay={(runId) => { void loadReplay(runId); }}
         />}
     </div>}
   </WorkbenchLayout>;

@@ -111,6 +111,11 @@ export interface ArtifactReference {
   previewSupported?: boolean;
   downloadSupported?: boolean;
   preview?: ArtifactPreviewDescriptor;
+  /**
+   * T-05 ArtifactViewV1；由 event-reducer 白名单清洗后注入。
+   * 这里用 unknown 过渡，避免 domain → features 的类型依赖；查看器通过 contractView 结构校验后读取。
+   */
+  view?: unknown;
 }
 
 export interface RunStartedPayload { status: RunStatus; task: string }
@@ -171,7 +176,7 @@ export interface ReportContentDeltaPayload {
   content: string;
 }
 export type ArtifactCreatedPayload = Omit<ArtifactReference, 'runId'>;
-export interface RunCompletedPayload { status: 'COMPLETED'; summary: string; artifactIds?: string[]; artifactSelection?: 'explicit' | 'fallback' }
+export interface RunCompletedPayload { status: 'COMPLETED'; summary: string; artifactIds?: string[]; artifactSelection?: 'explicit' | 'fallback'; primaryArtifactId?: string }
 export interface RunFailedPayload { status: 'FAILED'; errorCode?: string; errorMessage: string }
 export interface DesktopControlPayload {
   presentationSchemaVersion: 'v1';

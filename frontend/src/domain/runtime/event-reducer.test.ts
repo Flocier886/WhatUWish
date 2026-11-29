@@ -38,6 +38,47 @@ describe('runtimeReducer', () => {
     expect(artifact.preview).not.toHaveProperty('path');
   });
 
+  it('保留 ArtifactViewV1 白名单字段，并递归剔除敏感键', () => {
+    const artifact = sanitizeArtifact({
+      artifactId: 'artifact-view', reference: 'artifact:view', name: '报告.md', artifactType: 'report', visibility: 'VISIBLE',
+      view: {
+        schemaVersion: 'artifact.view.v1', artifactId: 'artifact-view', reference: 'artifact:view', name: '报告.md',
+        artifactType: 'report', mimeType: 'text/markdown', size: 42, summary: '摘要', visibility: 'VISIBLE', primary: true,
+        relativePath: 'reports/final.md',
+        access: { state: 'AVAILABLE', missingReason: null, missingMessage: null, storageKey: 'secret' },
+        preview: { kind: 'markdown', schemaVersion: 'v1', params: { page: 1, label: 'ok', nested: { path: '/x' }, storageKey: 'k' } },
+        capabilities: { preview: true, download: true },
+        provenance: { sourceType: 'tool', toolInvocationId: 'tool-1', stepNo: 2, stage: 'final', content: 'secret' },
+        storageKey: 'private-key', downloadUrl: 'https://persistent.example/file', path: '/private',
+      },
+    } as never, 'run-1');
+
+    expect(artifact.view).toMatchObject({
+      artifactId: 'artifact-view',
+      name: '报告.md',
+      primary: true,
+      relativePath: 'reports/final.md',
+      access: { state: 'AVAILABLE', missingReason: null, missingMessage: null },
+      preview: { kind: 'markdown', schemaVersion: 'v1', params: { page: 1, label: 'ok' } },
+      capabilities: { preview: true, download: true },
+      provenance: { sourceType: 'tool', toolInvocationId: 'tool-1', stepNo: 2, stage: 'final' },
+    });
+    expect(artifact.view).not.toHaveProperty('storageKey');
+    expect(artifact.view).not.toHaveProperty('downloadUrl');
+    expect(artifact.view).not.toHaveProperty('path');
+    expect(artifact.view).not.toHaveProperty('content');
+  });
+
+  it('丢弃结构无效的 view，不影响扁平字段', () => {
+    const artifact = sanitizeArtifact({
+      artifactId: 'artifact-1', reference: 'artifact:safe', name: '报告.md', artifactType: 'report', visibility: 'VISIBLE',
+      view: { artifactId: 'artifact-1', name: '报告.md', access: { state: 'UNKNOWN' } },
+    } as never, 'run-1');
+
+    expect(artifact.view).toBeUndefined();
+    expect(artifact).toMatchObject({ artifactId: 'artifact-1', reference: 'artifact:safe' });
+  });
+
   it('丢弃结构无效的 preview descriptor', () => {
     expect(sanitizeArtifact({ artifactId: 'artifact-1', preview: { kind: 'markdown', schemaVersion: '../v1' } } as never).preview).toBeUndefined();
     expect(sanitizeArtifact({ artifactId: 'artifact-1', preview: { kind: 'markdown' } } as never).preview).toBeUndefined();
