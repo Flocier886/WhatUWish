@@ -1,4 +1,6 @@
 import { apiFetch } from '@/gateways/apiFetch';
+import { AppError } from '@/gateways/app-error';
+import { readEnvelope } from '@/gateways/api-envelope';
 import { ArtifactContentError, type ArtifactContentDataSource, type ArtifactContentErrorCode, type ArtifactPreviewContent } from './ArtifactContentDataSource';
 
 const errorByStatus: Partial<Record<number, ArtifactContentErrorCode>> = {
@@ -9,6 +11,17 @@ const errorByStatus: Partial<Record<number, ArtifactContentErrorCode>> = {
 
 function artifactPath(runId: string, artifactId: string): string {
   return `/api/v1/artifacts/runs/${encodeURIComponent(runId)}/${encodeURIComponent(artifactId)}`;
+}
+
+/** 成功响应是二进制，不能走 readEnvelope；失败分支才解析 JSON envelope 并保留 traceId。 */
+async function artifactFailure(response: Response): Promise<ArtifactContentError> {
+  const cause = await readEnvelope<never>(response).catch((error: unknown) => error instanceof AppError ? error : undefined);
+  return new ArtifactContentError(errorByStatus[response.status] ?? 'NETWORK_ERROR', {
+    status: cause?.status ?? response.status,
+    retryable: cause?.retryable,
+    action: cause?.action,
+    traceId: cause?.traceId,
+  });
 }
 
 export class HttpArtifactContentDataSource implements ArtifactContentDataSource {
@@ -23,7 +36,7 @@ export class HttpArtifactContentDataSource implements ArtifactContentDataSource 
       if (signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) throw error;
       throw new ArtifactContentError('NETWORK_ERROR');
     }
-    if (!response.ok) throw new ArtifactContentError(errorByStatus[response.status] ?? 'NETWORK_ERROR');
+    if (!response.ok) throw await artifactFailure(response);
     try {
       const mimeType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
       if (mimeType && ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/bmp', 'application/pdf',
@@ -45,7 +58,7 @@ export class HttpArtifactContentDataSource implements ArtifactContentDataSource 
     } catch {
       throw new ArtifactContentError('NETWORK_ERROR');
     }
-    if (!response.ok) throw new ArtifactContentError(errorByStatus[response.status] ?? 'NETWORK_ERROR');
+    if (!response.ok) throw await artifactFailure(response);
     try {
       return await response.blob();
     } catch {

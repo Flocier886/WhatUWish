@@ -1,10 +1,39 @@
+import { AppError, type AppErrorAction } from '@/gateways/app-error';
+
 export type ArtifactContentErrorCode = 'FORBIDDEN' | 'NOT_FOUND' | 'UNAVAILABLE' | 'NETWORK_ERROR';
 
-export class ArtifactContentError extends Error {
+const STATUS_BY_CODE: Record<ArtifactContentErrorCode, number> = {
+  FORBIDDEN: 403,
+  NOT_FOUND: 404,
+  UNAVAILABLE: 409,
+  NETWORK_ERROR: 0,
+};
+
+const ACTION_BY_CODE: Record<ArtifactContentErrorCode, AppErrorAction> = {
+  FORBIDDEN: 'BACK',
+  NOT_FOUND: 'BACK',
+  UNAVAILABLE: 'REFRESH',
+  NETWORK_ERROR: 'RETRY',
+};
+
+/** 保留 Renderer 依赖的 code/statusMessage 语义，同时作为 AppError 携带 traceId/retryable。 */
+export class ArtifactContentError extends AppError {
   readonly code: ArtifactContentErrorCode;
 
-  constructor(code: ArtifactContentErrorCode) {
-    super(code);
+  constructor(code: ArtifactContentErrorCode, extra: {
+    status?: number;
+    retryable?: boolean;
+    action?: AppErrorAction;
+    traceId?: string;
+  } = {}) {
+    super({
+      status: extra.status ?? STATUS_BY_CODE[code],
+      code,
+      message: code,
+      retryable: extra.retryable ?? code === 'NETWORK_ERROR',
+      action: extra.action ?? ACTION_BY_CODE[code],
+      traceId: extra.traceId,
+    });
     this.name = 'ArtifactContentError';
     this.code = code;
   }

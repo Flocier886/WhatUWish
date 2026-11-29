@@ -54,6 +54,25 @@ describe('apiFetch', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it('过期令牌 401 先静默刷新，成功后调用方看不到 AUTH_EXPIRED', async () => {
+    setAccessToken('expired-1');
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        code: 'TOKEN_EXPIRED',
+        info: '登录已过期，请重新登录',
+        error: { code: 'AUTH_EXPIRED', message: '登录已过期，请重新登录', retryable: false, action: 'LOGIN' },
+      }), { status: 401, headers: { 'Content-Type': 'application/json' } }))
+      .mockResolvedValueOnce(refreshSuccess('access-3'))
+      .mockResolvedValueOnce(success({ ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const response = await apiFetch('/api/v1/runtime-events/sessions');
+
+    expect(response.status).toBe(200);
+    expect(authHeaderOf(fetchMock.mock.calls[2])).toBe('Bearer access-3');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it('刷新失败时通知登录失效并保留原始 401', async () => {
     setAccessToken('access-1');
     const onExpired = vi.fn();
@@ -124,5 +143,20 @@ describe('apiFetch', () => {
     expect((await apiFetch('/api/auth/refresh', { method: 'POST' })).status).toBe(401);
     expect((await apiFetch('/api/auth/logout', { method: 'POST' })).status).toBe(401);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('登录与注册的 401 不刷新、不清令牌、不派发 session-expired', async () => {
+    setAccessToken('access-1');
+    const onExpired = vi.fn();
+    const unsubscribe = subscribeSessionExpired(onExpired);
+    const fetchMock = vi.fn().mockResolvedValue(unauthorized());
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect((await apiFetch('/api/auth/login', { method: 'POST' })).status).toBe(401);
+    expect((await apiFetch('/api/auth/register', { method: 'POST' })).status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(onExpired).not.toHaveBeenCalled();
+    expect(getAccessToken()).toBe('access-1');
+    unsubscribe();
   });
 });

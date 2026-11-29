@@ -1,4 +1,6 @@
 import { apiUrl } from './api-base';
+import { AppError, type AppErrorInput } from './app-error';
+import { readEnvelope } from './api-envelope';
 
 export interface AuthAccount {
   userId: string;
@@ -19,41 +21,48 @@ export interface RegisterInput {
   nickname: string;
 }
 
-export class AuthApiError extends Error {
-  readonly code: string;
-
-  constructor(code: string, message: string) {
-    super(message);
+/** 兼容旧引用；字段与 AppError 一致，登录失败保留 AUTH_FAILED。 */
+export class AuthApiError extends AppError {
+  constructor(code: string, message: string, extra: Partial<Omit<AppErrorInput, 'code' | 'message'>> = {}) {
+    super({
+      status: extra.status ?? 401,
+      code,
+      message,
+      retryable: extra.retryable ?? false,
+      action: extra.action ?? (code === 'AUTH_FAILED' ? 'FIX_INPUT' : 'LOGIN'),
+      traceId: extra.traceId,
+    });
     this.name = 'AuthApiError';
-    this.code = code;
   }
-}
-
-interface ApiEnvelope<T> {
-  code?: string;
-  info?: string;
-  data?: T;
 }
 
 const JSON_HEADERS = { Accept: 'application/json', 'Content-Type': 'application/json' };
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(apiUrl(path), {
-    ...init,
-    // 刷新令牌走 HttpOnly Cookie；跨端口开发时也需要携带。
-    credentials: 'include',
-    headers: { ...JSON_HEADERS, ...(init.headers as Record<string, string> | undefined) },
-  });
-  let envelope: ApiEnvelope<T> | undefined;
+  let response: Response;
   try {
-    envelope = (await response.json()) as ApiEnvelope<T>;
+    response = await fetch(apiUrl(path), {
+      ...init,
+      // 刷新令牌走 HttpOnly Cookie；跨端口开发时也需要携带。
+      credentials: 'include',
+      headers: { ...JSON_HEADERS, ...(init.headers as Record<string, string> | undefined) },
+    });
   } catch {
-    envelope = undefined;
+    throw new AuthApiError('NETWORK_ERROR', '网络连接失败，请稍后重试。', { status: 0, retryable: true, action: 'RETRY' });
   }
-  if (!response.ok || !envelope || envelope.code !== '0000') {
-    throw new AuthApiError(envelope?.code ?? `HTTP_${response.status}`, envelope?.info ?? '请求失败');
+  try {
+    return await readEnvelope<T>(response);
+  } catch (cause) {
+    if (cause instanceof AppError) {
+      throw new AuthApiError(cause.code, cause.message, {
+        status: cause.status,
+        retryable: cause.retryable,
+        action: cause.action,
+        traceId: cause.traceId,
+      });
+    }
+    throw cause;
   }
-  return envelope.data as T;
 }
 
 export const AuthApi = {
