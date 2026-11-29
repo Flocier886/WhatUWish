@@ -1,0 +1,42 @@
+.workspace { min-width: 0; display: grid; gap: 10px; align-content: start; }
+.summary { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.summary strong { color: var(--ink-soft); font-size: 12px; }
+.summary span { color: var(--muted); font-size: 9px; }
+
+.list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.list li {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+.icon { width: 28px; height: 28px; flex: 0 0 28px; display: grid; place-items: center; border-radius: 7px; color: var(--brand-blue); background: var(--brand-blue-soft); }
+.copy { min-width: 0; flex: 1; }
+.copy strong, .copy small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.copy strong { color: var(--ink); font-size: 11px; }
+.copy small { margin-top: 2px; color: var(--muted); font-size: 9px; }
+.status { flex: 0 0 auto; padding: 2px 6px; border-radius: 999px; font-size: 9px; font-weight: 600; }
+.ready { color: var(--green); background: var(--green-soft); }
+.unavailable { color: #7a5300; background: #fff6e0; }
+.removed { color: var(--red); background: var(--red-soft); }
+.list li > button { width: 28px; height: 28px; flex: 0 0 28px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: 6px; color: var(--brand-blue); background: #fff; }
+
+.empty { min-height: 220px; display: grid; place-content: center; justify-items: center; gap: 6px; color: var(--muted); text-align: center; }
+.empty strong { color: var(--ink-soft); font-size: 12px; }
+.empty p { font-size: 11px; line-height: 1.5; }
+
+.loadingText { color: var(--muted); font-size: 11px; }
+.skeleton { display: grid; gap: 6px; }
+.skeleton i { height: 46px; border-radius: 8px; background: linear-gradient(90deg, var(--surface-muted), #fff, var(--surface-muted)); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; }
+
+.errorBlock { display: flex; align-items: flex-start; gap: 8px; padding: 10px 11px; border-radius: 8px; color: var(--red); background: var(--red-soft); font-size: 11px; }
+.errorBlock strong { display: block; }
+.errorBlock p { margin-top: 2px; line-height: 1.5; }
+.retry { justify-self: start; min-height: 31px; display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; color: var(--brand-blue); background: #fff; font-size: 10px; }
+
+@keyframes shimmer { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .skeleton i { animation: none; } }

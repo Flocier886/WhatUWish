@@ -37,6 +37,29 @@
 .fileList { display: flex; gap: 6px; overflow-x: auto; padding: 3px 0 10px; border-bottom: 1px solid var(--line); }
 .fileList button { min-width: 120px; max-width: 210px; min-height: 44px; flex: 0 0 auto; display: flex; align-items: center; gap: 7px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; color: var(--muted); background: #fff; text-align: left; }
 .fileList .fileSelected { border-color: var(--line-strong); color: var(--brand-blue); background: var(--brand-blue-soft); }.fileList button > span { min-width: 0; }.fileList strong, .fileList small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }.fileList strong { font-size: 11px; }.fileList small { color: var(--muted); font-size: 10px; }
+.processStack { min-width: 0; display: grid; gap: 14px; }
+.operationList { display: grid; gap: 6px; }
+.operationList > h3 { color: var(--muted); font-size: 10px; font-weight: 600; }
+.operationList > button {
+  min-width: 0;
+  min-height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink-soft);
+  background: #fff;
+  text-align: left;
+}
+.operationList > button:hover { border-color: var(--line-strong); }
+.operationList > button > span:first-child { min-width: 0; flex: 1; }
+.operationList strong, .operationList small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.operationList strong { color: var(--ink); font-size: 11px; }
+.operationList small { margin-top: 2px; color: var(--muted); font-size: 9px; }
+.operationList > button > span:last-child { flex: 0 0 auto; color: var(--brand-blue); font-size: 9px; }
+.degradeNotice { margin: 0; padding: 8px 12px; color: var(--muted); background: var(--surface-muted); font-size: 10px; border-bottom: 1px solid var(--line); }
 .fileHeading { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }.fileHeading > div:first-child { min-width: 0; }.fileHeading h3 { overflow-wrap: anywhere; color: var(--ink); font-size: 14px !important; }.fileHeading p { margin-top: 3px; color: var(--muted); font-size: 11px; }.fileActions { flex: 0 0 auto; display: flex; gap: 4px; }.fileActions button, .fileActions a { width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 6px; color: var(--brand-blue); background: #fff; }
 .inlineReader { min-width: 0; min-height: 180px; max-height: min(62vh, 650px); overflow: auto; padding: 10px 0; container-type: inline-size; }.filesWorkspace > .detailBody { gap: 10px; margin-top: 12px; }
 .inlineReader :global(h1) { margin-bottom: 14px; font-size: 20px; }.inlineReader :global(h2) { margin-top: 26px; font-size: 17px; }.inlineReader :global(h3) { margin-top: 22px; font-size: 15px; }

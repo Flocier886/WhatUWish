@@ -27,30 +27,50 @@ describe('useRuntimeWorkspaceSelection', () => {
     );
     rerender({ latest: stage });
     expect(result.current.target).toEqual(stage);
-    expect(result.current.view).toBe('activity');
+    expect(result.current.view).toBe('overview');
     expect(result.current.following).toBe(true);
   });
 
-  it('动态与文件视图复用唯一 target，并可从文件恢复跟随最新', () => {
+  it('产物视图复用最新产物，并可切回过程恢复跟随', () => {
     const { result } = renderHook(() => useRuntimeWorkspaceSelection('session-1', [first, second, artifact], second, artifact));
-    act(() => result.current.selectView('files'));
-    expect(result.current.view).toBe('files');
+    act(() => result.current.selectView('artifacts'));
+    expect(result.current.view).toBe('artifacts');
     expect(result.current.target).toEqual(artifact);
+    expect(result.current.selectedArtifactId).toBe('artifact-1');
     expect(result.current.following).toBe(false);
     expect(result.current.hasNewActivity).toBe(true);
     act(() => result.current.resumeFollowing());
-    expect(result.current.view).toBe('activity');
+    expect(result.current.view).toBe('process');
     expect(result.current.target).toEqual(second);
     expect(result.current.following).toBe(true);
+  });
+
+  it('切到桌面视图时选中最后一个桌面 target 并同步回调', () => {
+    const firstDesktop: RuntimeWorkspaceTarget = { kind: 'desktop', runId: 'run-1', controlId: 'desktop-1' };
+    const lastDesktop: RuntimeWorkspaceTarget = { kind: 'desktop', runId: 'run-1', controlId: 'desktop-2' };
+    const onPanelChange = vi.fn();
+    const onArtifactSelect = vi.fn();
+    const { result } = renderHook(() => useRuntimeWorkspaceSelection(
+      'session-1', [first, firstDesktop, lastDesktop], second, artifact,
+      { onPanelChange, onArtifactSelect },
+    ));
+    act(() => result.current.selectView('desktop'));
+    expect(result.current.view).toBe('desktop');
+    expect(result.current.target).toEqual(lastDesktop);
+    expect(result.current.selectedArtifactId).toBeUndefined();
+    expect(result.current.following).toBe(false);
+    expect(onPanelChange).toHaveBeenLastCalledWith('desktop');
+    expect(onArtifactSelect).toHaveBeenLastCalledWith(undefined);
   });
 
   it('主对话选择 Stage 或 Artifact 时自动切换到对应一级视图', () => {
     const { result } = renderHook(() => useRuntimeWorkspaceSelection('session-1', [second, stage, artifact], second, artifact));
     act(() => result.current.select(artifact));
-    expect(result.current.view).toBe('files');
+    expect(result.current.view).toBe('artifacts');
     expect(result.current.target).toEqual(artifact);
+    expect(result.current.selectedArtifactId).toBe('artifact-1');
     act(() => result.current.select(stage));
-    expect(result.current.view).toBe('activity');
+    expect(result.current.view).toBe('process');
     expect(result.current.target).toEqual(stage);
     expect(result.current.following).toBe(false);
   });

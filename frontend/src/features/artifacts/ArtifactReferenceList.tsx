@@ -5,6 +5,7 @@ import { HttpArtifactContentDataSource } from './gateway/HttpArtifactContentData
 import { artifactRendererRegistry } from './renderers/artifactRenderers';
 import { ArtifactPreviewDialog } from './ArtifactPreviewDialog';
 import { ArtifactReferenceItem } from './ArtifactReferenceItem';
+import { fromReference } from './view/ArtifactView';
 import styles from './ArtifactReference.module.css';
 
 const defaultDataSource = new HttpArtifactContentDataSource();
@@ -15,10 +16,6 @@ interface ArtifactReferenceListProps {
   heading?: string;
   dataSource?: ArtifactContentDataSource;
   onSelectArtifact?: (artifact: ArtifactReference) => void;
-}
-
-function isAvailable(artifact: ArtifactReference): boolean {
-  return artifact.accessState !== 'UNAVAILABLE' && artifact.accessState !== 'FORBIDDEN' && artifact.accessState !== 'NOT_FOUND';
 }
 
 export function ArtifactReferenceList({ artifacts, compact = false, heading = '关联文件', dataSource = defaultDataSource, onSelectArtifact }: ArtifactReferenceListProps) {
@@ -34,13 +31,14 @@ export function ArtifactReferenceList({ artifacts, compact = false, heading = '�
   return <section className={`${styles.list} ${compact ? styles.compact : ''}`} aria-label="关联产物">
     <h3>{heading}</h3>
     {artifacts.map((artifact) => {
-      const available = isAvailable(artifact);
-      const canPreview = available && artifact.previewSupported === true && artifactRendererRegistry.supports(artifact.preview) && Boolean(artifact.runId);
+      const view = fromReference(artifact, { runId: artifact.runId });
+      const available = view.access.state === 'AVAILABLE';
+      const canPreview = available && view.capabilities.preview && artifactRendererRegistry.supports(view.preview) && Boolean(artifact.runId);
       return <ArtifactReferenceItem
         key={artifact.artifactId}
         artifact={artifact}
         canPreview={canPreview}
-        previewUnavailable={available && artifact.previewSupported === true && !canPreview}
+        previewUnavailable={available && view.capabilities.preview && !canPreview}
         dataSource={dataSource}
         onPreview={(trigger) => selectArtifact(artifact, trigger)}
         onSelect={onSelectArtifact ? () => onSelectArtifact(artifact) : undefined}

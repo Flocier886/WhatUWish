@@ -1,0 +1,226 @@
+import type { ArtifactReference } from '@/domain/runtime/types';
+
+/**
+ * T-05 冻结的 ArtifactViewV1（前端只消费安全字段）。
+ * 这里独立定义而不是改 domain/runtime/types.ts：共享类型由 W1 接线时统一接入。
+ */
+export interface ArtifactViewAccessV1 {
+  state: 'AVAILABLE' | 'UNAVAILABLE' | 'FORBIDDEN' | 'NOT_FOUND';
+  missingReason?: 'DELETED' | 'EXPIRED' | 'ACCESS_DENIED' | 'STORAGE_UNAVAILABLE' | 'UNKNOWN' | null;
+  missingMessage?: string | null;
+}
+
+export interface ArtifactViewPreviewV1 {
+  kind: string;
+  schemaVersion: string;
+  params?: Record<string, unknown> | null;
+}
+
+export interface ArtifactViewProvenanceV1 {
+  sourceType?: string | null;
+  sourceName?: string | null;
+  toolInvocationId?: string | null;
+  toolCallId?: string | null;
+  stepNo?: number | null;
+  stage?: string | null;
+}
+
+export interface ArtifactViewV1 {
+  schemaVersion?: string;
+  artifactId: string;
+  reference?: string;
+  name: string;
+  artifactType?: string;
+  mimeType?: string | null;
+  size?: number | null;
+  summary?: string | null;
+  visibility?: 'VISIBLE' | 'RESTRICTED';
+  primary?: boolean | null;
+  relativePath?: string | null;
+  access: ArtifactViewAccessV1;
+  preview?: ArtifactViewPreviewV1 | null;
+  capabilities?: { preview?: boolean; download?: boolean };
+  provenance?: ArtifactViewProvenanceV1;
+}
+
+/** 归一化后的视图：扁平旧字段与 view 字段统一成同一读取面。 */
+export interface ArtifactView {
+  artifactId: string;
+  runId?: string;
+  reference: string;
+  name: string;
+  artifactType: string;
+  mimeType?: string;
+  size?: number;
+  summary?: string;
+  visibility: 'VISIBLE' | 'RESTRICTED';
+  primary: boolean;
+  relativePath?: string;
+  access: ArtifactViewAccessV1;
+  preview?: ArtifactViewPreviewV1;
+  capabilities: { preview: boolean; download: boolean };
+  provenance: ArtifactViewProvenanceV1;
+  /** 是否来自 T-05 view；false 表示旧事件按扁平字段归一化。 */
+  hasContractView: boolean;
+}
+
+export interface ArtifactViewOptions {
+  /** 调用方 runId 优先于 view.provenance 中的任何来源字段。 */
+  runId?: string;
+  /** RunCompletedPayload.primaryArtifactId；view.primary 缺失时使用。 */
+  primaryArtifactId?: string;
+}
+
+const RELATIVE_PATH = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
+
+/** 只接受受控相对路径；非法值降级为 undefined，绝不展示绝对路径或存储地址。 */
+export function safeRelativePath(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 255) return undefined;
+  if (value !== value.trim() || value.includes('\\') || value.startsWith('/')) return undefined;
+  if (!RELATIVE_PATH.test(value)) return undefined;
+  if (value.split('/').some((segment) => segment === '.' || segment === '..')) return undefined;
+  return value;
+}
+
+function safeText(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length === 0 ? undefined : trimmed;
+}
+
+function safeNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function normalizePreview(value: unknown): ArtifactViewPreviewV1 | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const candidate = value as Record<string, unknown>;
+  const kind = safeText(candidate.kind);
+  const schemaVersion = safeText(candidate.schemaVersion);
+  if (!kind || !schemaVersion) return undefined;
+  const params = candidate.params && typeof candidate.params === 'object' && !Array.isArray(candidate.params)
+    ? candidate.params as Record<string, unknown>
+    : undefined;
+  return { kind, schemaVersion, ...(params ? { params } : {}) };
+}
+
+function normalizeAccess(value: unknown, fallback: ArtifactReference['accessState']): ArtifactViewAccessV1 {
+  const candidate = value && typeof value === 'object' ? value as Record<string, unknown> : undefined;
+  const state = candidate?.state;
+  const normalizedState = state === 'UNAVAILABLE' || state === 'FORBIDDEN' || state === 'NOT_FOUND' || state === 'AVAILABLE'
+    ? state
+    : fallback ?? 'AVAILABLE';
+  const reason = candidate?.missingReason;
+  const missingReason = reason === 'DELETED' || reason === 'EXPIRED' || reason === 'ACCESS_DENIED'
+    || reason === 'STORAGE_UNAVAILABLE' || reason === 'UNKNOWN' ? reason : undefined;
+  return {
+    state: normalizedState,
+    missingReason,
+    missingMessage: safeText(candidate?.missingMessage),
+  };
+}
+
+function normalizeProvenance(value: unknown, artifact: ArtifactReference): ArtifactViewProvenanceV1 {
+  const candidate = value && typeof value === 'object' ? value as Record<string, unknown> : undefined;
+  return {
+    sourceType: safeText(candidate?.sourceType),
+    sourceName: safeText(candidate?.sourceName),
+    toolInvocationId: safeText(candidate?.toolInvocationId) ?? safeText(artifact.sourceToolInvocationId),
+    toolCallId: safeText(candidate?.toolCallId),
+    stepNo: typeof candidate?.stepNo === 'number' ? candidate.stepNo : undefined,
+    stage: safeText(candidate?.stage) ?? safeText(artifact.sourceStage),
+  };
+}
+
+/** 读取 artifact.view（W1 接线后存在）；这里只做结构校验，不信任敏感字段。 */
+export function contractView(artifact: ArtifactReference): ArtifactViewV1 | undefined {
+  const value = (artifact as ArtifactReference & { view?: unknown }).view;
+  if (!value || typeof value !== 'object') return undefined;
+  const candidate = value as Record<string, unknown>;
+  if (!safeText(candidate.artifactId) || !safeText(candidate.name)) return undefined;
+  return value as ArtifactViewV1;
+}
+
+/**
+ * 把实时/回放产物归一化为查看器读取面。
+ * view 存在时逐字段以 view 为准；runId 参数优先；旧事件用扁平字段补齐。
+ */
+export function fromReference(artifact: ArtifactReference, options: ArtifactViewOptions = {}): ArtifactView {
+  const view = contractView(artifact);
+  const access = normalizeAccess(view?.access, artifact.accessState);
+  // view 存在时以 view 为准：即使 view.preview 为 null，也不回退到扁平字段。
+  const preview = view ? normalizePreview(view.preview) : normalizePreview(artifact.preview);
+  const capabilities = {
+    preview: Boolean(view ? view.capabilities?.preview ?? false : artifact.previewSupported ?? preview),
+    download: Boolean(view ? view.capabilities?.download ?? false : artifact.downloadSupported ?? true),
+  };
+  const primary = view?.primary === true
+    || Boolean(options.primaryArtifactId && options.primaryArtifactId === artifact.artifactId);
+  return {
+    artifactId: safeText(view?.artifactId) ?? artifact.artifactId,
+    runId: options.runId ?? artifact.runId,
+    reference: safeText(view?.reference) ?? artifact.reference,
+    name: safeText(view?.name) ?? artifact.name,
+    artifactType: safeText(view?.artifactType) ?? artifact.artifactType,
+    mimeType: safeText(view?.mimeType) ?? safeText(artifact.mimeType),
+    size: safeNumber(view?.size) ?? safeNumber(artifact.size),
+    summary: safeText(view?.summary) ?? safeText(artifact.summary),
+    visibility: view?.visibility === 'RESTRICTED' || artifact.visibility === 'RESTRICTED' ? 'RESTRICTED' : 'VISIBLE',
+    primary,
+    relativePath: safeRelativePath(view?.relativePath),
+    access,
+    preview,
+    capabilities,
+    provenance: normalizeProvenance(view?.provenance, artifact),
+    hasContractView: Boolean(view),
+  };
+}
+
+export interface ArtifactAccessPresentation {
+  state: ArtifactViewAccessV1['state'];
+  title: string;
+  message: string;
+  tone: 'info' | 'warning' | 'danger';
+  canRetry: boolean;
+  canDownload: boolean;
+}
+
+/** 五种访问态的固定文案与动作；查看器、列表、卡片共用。 */
+export function accessPresentation(view: ArtifactView): ArtifactAccessPresentation {
+  const message = safeText(view.access.missingMessage);
+  if (view.access.state === 'AVAILABLE') {
+    return { state: 'AVAILABLE', title: '可访问', message: '', tone: 'info', canRetry: false, canDownload: view.capabilities.download };
+  }
+  if (view.access.state === 'UNAVAILABLE') {
+    return {
+      state: 'UNAVAILABLE',
+      title: '暂不可读',
+      message: message ?? '产物暂时无法读取，请稍后重试',
+      tone: 'warning',
+      canRetry: true,
+      canDownload: view.capabilities.download,
+    };
+  }
+  if (view.access.state === 'FORBIDDEN') {
+    return {
+      state: 'FORBIDDEN',
+      title: '无权限',
+      message: message ?? '你没有访问此产物的权限',
+      tone: 'danger',
+      canRetry: false,
+      canDownload: false,
+    };
+  }
+  return {
+    state: 'NOT_FOUND',
+    title: view.access.missingReason === 'DELETED' ? '已删除' : '不可用',
+    message: message ?? (view.access.missingReason === 'DELETED' ? '产物已被删除' : '这个文件不存在或已被删除。'),
+    tone: 'danger',
+    canRetry: false,
+    canDownload: false,
+  };
+}
+
+export function isPreviewAvailable(view: ArtifactView): boolean {
+  return view.access.state === 'AVAILABLE' && Boolean(view.preview);
+}

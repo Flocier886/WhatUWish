@@ -10,14 +10,16 @@ export type ArtifactDownloadState = 'IDLE' | 'LOADING' | 'ERROR';
  */
 export function useArtifactDownload(dataSource: ArtifactContentDataSource, artifact?: ArtifactReference) {
   const [state, setState] = useState<ArtifactDownloadState>('IDLE');
-  const download = useCallback(async () => {
-    if (!artifact?.runId) return;
+  const download = useCallback(async (): Promise<boolean> => {
+    if (!artifact?.runId) return false;
     setState('LOADING');
     try {
       saveArtifactBlob(await dataSource.download(artifact.runId, artifact.artifactId), artifact.name);
       setState('IDLE');
+      return true;
     } catch {
       setState('ERROR');
+      return false;
     }
   }, [artifact, dataSource]);
   return { state, download };
