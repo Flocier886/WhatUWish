@@ -8,6 +8,7 @@ const statusPresentation: Record<RunStatus, { label: string; icon: typeof Circle
   WAITING_USER_INPUT: { label: '等待用户操作', icon: CircleDashed, className: 'status-queued' },
   COMPLETED: { label: '已完成', icon: CircleCheck, className: 'status-completed' },
   FAILED: { label: '运行失败', icon: CircleX, className: 'status-failed' },
+  CANCELLED: { label: '已停止', icon: CircleDashed, className: 'status-cancelled' },
   DISCONNECTED: { label: '连接中断', icon: WifiOff, className: 'status-disconnected' },
 };
 

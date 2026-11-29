@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { demoAgents } from '@/mocks/runtime-fixtures';
@@ -32,6 +32,46 @@ describe('TaskComposer', () => {
     await user.type(screen.getByLabelText('消息'), '再次发送{Enter}');
     expect(onSubmit).not.toHaveBeenCalled();
     expect(screen.getByLabelText('消息')).toHaveValue('再次发送');
+  });
+
+  it('运行中把发送按钮替换为停止入口，点击不弹确认且草稿保留', async () => {
+    const user = userEvent.setup();
+    const onCancelRun = vi.fn();
+    const onSubmit = vi.fn();
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      activeRunId="run-live" onCancelRun={onCancelRun} onSelect={vi.fn()} onSubmit={onSubmit} />);
+
+    expect(screen.queryByRole('button', { name: '发送消息' })).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText('消息'), '停止前的草稿');
+    await user.click(screen.getByRole('button', { name: '停止运行' }));
+    expect(onCancelRun).toHaveBeenCalledWith('run-live');
+    expect(screen.getByLabelText('消息')).toHaveValue('停止前的草稿');
+
+    await user.type(screen.getByLabelText('消息'), '{Enter}');
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('正在停止时输入仍可编辑，2 秒后提示等待并允许再次点击', () => {
+    vi.useFakeTimers();
+    try {
+      const onCancelRun = vi.fn();
+      render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+        activeRunId="run-live" cancelling onCancelRun={onCancelRun} onSelect={vi.fn()} onSubmit={vi.fn()} />);
+
+      expect(screen.getByRole('status')).toHaveTextContent('正在停止当前运行…');
+      expect(screen.getByRole('button', { name: '正在停止运行' })).toBeDisabled();
+      fireEvent.change(screen.getByLabelText('消息'), { target: { value: '停止中的草稿' } });
+      expect(screen.getByLabelText('消息')).toHaveValue('停止中的草稿');
+
+      act(() => { vi.advanceTimersByTime(2000); });
+      expect(screen.getByRole('status')).toHaveTextContent('仍在等待服务端确认停止');
+      const retry = screen.getByRole('button', { name: '重试停止运行' });
+      expect(retry).toBeEnabled();
+      fireEvent.click(retry);
+      expect(onCancelRun).toHaveBeenCalledWith('run-live');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('使用自绘浮层切换 Agent，而不是依赖原生 select', async () => {

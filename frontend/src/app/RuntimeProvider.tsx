@@ -1,9 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type PropsWithChildren } from 'react';
 import { createInitialState, runtimeReducer, type RuntimeAction } from '@/domain/runtime/event-reducer';
 import type { DeleteSessionResult, DesktopControlPayload, RunReplay, RuntimeConsoleState, SessionSummary, StartRunCommand } from '@/domain/runtime/types';
+import { isTerminalStatus } from '@/domain/runtime/types';
 import type { RuntimeDataSource, SessionUpdatePatch } from '@/gateways/RuntimeDataSource';
 import { RuntimeEventApiDataSource } from '@/gateways/RuntimeEventApiDataSource';
 import { conversationFileApi } from '@/gateways/ConversationFileApi';
+import { isAppError } from '@/gateways/app-error';
 
 export type SessionViewState = 'IDLE' | 'LOADING' | 'READY' | 'NOT_FOUND' | 'ERROR';
 
@@ -41,6 +43,14 @@ export interface SessionDeletionImpact {
   artifactCount: number;
 }
 
+/** 停止请求结果；accepted=false 表示服务端已终态，本地不得自行改状态。 */
+export interface CancelRunOutcome {
+  ok: boolean;
+  accepted: boolean;
+  status?: 'CANCELLING' | string;
+  error?: unknown;
+}
+
 interface RuntimeContextValue {
   state: RuntimeConsoleState;
   sessionViewState: SessionViewState;
@@ -65,6 +75,13 @@ interface RuntimeContextValue {
   updateSession(sessionId: string, patch: SessionUpdatePatch): Promise<SessionMutationOutcome>;
   deleteSession(sessionId: string): Promise<SessionDeleteOutcome>;
   loadSessionDeletionImpact(sessionId: string): Promise<SessionDeletionImpact>;
+  /** 请求停止；accepted=true 后保持“正在停止”，直到 RUN_CANCELLED/其它终态到达。 */
+  cancelRun(runId: string): Promise<CancelRunOutcome>;
+  cancellingRunIds: ReadonlySet<string>;
+  /** 服务端已判定不可停止（409/404）的 Run：本进程不再视为活跃，不再提供停止入口。 */
+  unstoppableRunIds: ReadonlySet<string>;
+  /** 最近一次停止失败（AppError），按 runId 保存；成功请求会清除。 */
+  cancelErrors: Record<string, unknown>;
   sessionsHasMore: boolean;
   sessionsLoadingMore: boolean;
   loadMoreSessions(): Promise<void>;
@@ -126,6 +143,12 @@ const idleHydration: SessionHydrationState = { sessionId: '', state: 'IDLE' };
  * T-02 之前数据源只抛出 Message：先按已有 HTTP 状态/错误码判定，
  * 再用后端固定文案兜底；T-02 落地后可直接读取 AppError。
  */
+/** 409/404 表示服务端已无活跃令牌或 Run 不存在；继续当作活跃 Run 会把会话锁死。 */
+function isNonCancellableError(cause: unknown): boolean {
+  return isAppError(cause) && (cause.status === 409 || cause.status === 404
+    || cause.code === 'RUN_NOT_CANCELLABLE' || cause.code === 'NOT_FOUND');
+}
+
 function isSessionNotFound(cause: unknown): boolean {
   if (cause && typeof cause === 'object') {
     const candidate = cause as { status?: unknown; code?: unknown; message?: unknown };
@@ -181,6 +204,9 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
   const [sessionHydration, setSessionHydration] = useState<SessionHydrationState>(idleHydration);
   const hydratingSession = useRef<string | null>(null);
   const [desktopControls, setDesktopControls] = useState<DesktopControlPayload[]>([]);
+  const [cancellingRunIds, setCancellingRunIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [unstoppableRunIds, setUnstoppableRunIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [cancelErrors, setCancelErrors] = useState<Record<string, unknown>>({});
 
   useEffect(() => {
     try { window.localStorage.setItem(activeSessionKey, state.activeSessionId); }
@@ -240,6 +266,22 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
   }, [applySessionPage, dataSource, dispatchIfMounted, mergeSummaries]);
 
   useEffect(() => { void refreshSessions(); }, [refreshSessions]);
+
+  /** 终态到达后才结束“正在停止”；本地不提前改 Run 状态。 */
+  useEffect(() => {
+    const clearTerminal = (current: ReadonlySet<string>) => {
+      if (current.size === 0) return current;
+      let changed = false;
+      const next = new Set(current);
+      current.forEach((runId) => {
+        const run = state.runsById[runId];
+        if (run && isTerminalStatus(run.status)) { next.delete(runId); changed = true; }
+      });
+      return changed ? next : current;
+    };
+    setCancellingRunIds(clearTerminal);
+    setUnstoppableRunIds(clearTerminal);
+  }, [state.runsById]);
 
   /** 搜索/归档视图独立分页；默认视图直接复用主列表，避免影响首页“最近会话”。 */
   const refreshSessionList = useCallback(async () => {
@@ -436,7 +478,8 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     try {
       const replay = await dataSource.getRunReplay(runId);
       dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events });
-      const terminal = replay.events.some((event) => event.eventType === 'RUN_COMPLETED' || event.eventType === 'RUN_FAILED' || event.eventType === 'RUN_WAITING_USER_INPUT');
+      const terminal = replay.events.some((event) => event.eventType === 'RUN_COMPLETED' || event.eventType === 'RUN_FAILED'
+        || event.eventType === 'RUN_WAITING_USER_INPUT' || event.eventType === 'RUN_CANCELLED');
       dispatchIfMounted({
         type: 'STREAM_STATE_CHANGED',
         state: terminal ? 'IDLE' : 'CONNECTING',
@@ -454,7 +497,8 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     terminalRunIds.current.delete(runId);
     dispatchIfMounted({ type: 'STREAM_STATE_CHANGED', state: 'CONNECTING' });
     void dataSource.subscribeRunEvents(runId, (event) => {
-      if (event.eventType === 'RUN_COMPLETED' || event.eventType === 'RUN_FAILED' || event.eventType === 'RUN_WAITING_USER_INPUT') terminalRunIds.current.add(runId);
+      if (event.eventType === 'RUN_COMPLETED' || event.eventType === 'RUN_FAILED'
+        || event.eventType === 'RUN_WAITING_USER_INPUT' || event.eventType === 'RUN_CANCELLED') terminalRunIds.current.add(runId);
       if (event.eventType === 'DESKTOP_CONTROL') {
         const control = event.payload as DesktopControlPayload;
         setDesktopControls((current) => [...current.filter((item) => item.controlId !== control.controlId), control]);
@@ -645,6 +689,58 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     }
   }, [dataSource, dispatchIfMounted]);
 
+  /** 显式停止：只发起请求并进入“正在停止”；终态以 RUN_CANCELLED/回放为准。 */
+  const cancelRun = useCallback(async (runId: string): Promise<CancelRunOutcome> => {
+    if (!runId) return { ok: false, accepted: false };
+    setCancellingRunIds((current) => current.has(runId) ? current : new Set(current).add(runId));
+    setCancelErrors((current) => {
+      if (!(runId in current)) return current;
+      const next = { ...current };
+      delete next[runId];
+      return next;
+    });
+    try {
+      const result = await dataSource.cancelRun(runId);
+      if (!mounted.current) return { ok: true, accepted: result.accepted, status: result.status };
+      // 受理成功说明服务端仍能控制该 Run；清除此前“不可停止”标记。
+      setUnstoppableRunIds((current) => {
+        if (!current.has(runId)) return current;
+        const next = new Set(current);
+        next.delete(runId);
+        return next;
+      });
+      if (!result.accepted) {
+        setCancellingRunIds((current) => {
+          if (!current.has(runId)) return current;
+          const next = new Set(current);
+          next.delete(runId);
+          return next;
+        });
+        // accepted=false 表示服务端已有终态；以权威回放对账，不在本地改 Run 状态。
+        void loadReplay(runId);
+      }
+      return { ok: true, accepted: result.accepted, status: result.status };
+    } catch (error) {
+      if (mounted.current) {
+        setCancellingRunIds((current) => {
+          if (!current.has(runId)) return current;
+          const next = new Set(current);
+          next.delete(runId);
+          return next;
+        });
+        setCancelErrors((current) => ({ ...current, [runId]: error }));
+        // 409/404：服务端已无活跃令牌或 Run 不存在，本进程不再把它当作可停止的活跃 Run。
+        // 只标记“不可停止”，不伪造 CANCELLED/COMPLETED/FAILED 终态。
+        if (isNonCancellableError(error)) {
+          setUnstoppableRunIds((current) => current.has(runId) ? current : new Set(current).add(runId));
+        }
+        dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `cancel-${Date.now()}`, runId,
+          message: error instanceof Error ? error.message : '停止请求失败，请稍后重试。' } });
+      }
+      return { ok: false, accepted: false, error };
+    }
+  }, [dataSource, dispatchIfMounted, loadReplay]);
+
   const resolveRun = useCallback(async (runId: string, sessionId: string): Promise<RunResolution> => {
     try {
       const replay = await dataSource.getRunReplay(runId);
@@ -692,6 +788,10 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     updateSession,
     deleteSession,
     loadSessionDeletionImpact,
+    cancelRun,
+    cancellingRunIds,
+    unstoppableRunIds,
+    cancelErrors,
     sessionsHasMore: sessionListActive ? browsePage.hasMore : sessionPage.hasMore,
     sessionsLoadingMore: sessionListActive ? browsePage.loading : sessionPage.loading,
     loadMoreSessions,
@@ -705,7 +805,7 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     completeDesktopControl,
   }), [state, sessionViewState, startRun, dispatchIfMounted, refreshAgents, refreshRuns, loadReplay, resolveRun, sessions, sessionSummaries,
     sessionList, sessionListActive, sessionsSearching, sessionArchivedView, sessionLifecycleEnabled, searchSessions, setSessionArchivedView,
-    updateSession, deleteSession, loadSessionDeletionImpact, sessionPage, browsePage,
+    updateSession, deleteSession, loadSessionDeletionImpact, cancelRun, cancellingRunIds, unstoppableRunIds, cancelErrors, sessionPage, browsePage,
     loadMoreSessions, runPage, loadEarlierRuns, selectSession, createSession, createSessionResult, desktopControls, completeDesktopControl]);
 
   return <RuntimeContext.Provider value={value}>{children}</RuntimeContext.Provider>;

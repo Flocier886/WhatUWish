@@ -1,4 +1,4 @@
-import type { AgentSummary, ConversationSnapshot, DeleteSessionResult, DesktopControlPayload, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand } from '@/domain/runtime/types';
+import type { AgentSummary, CancelRunResult, ConversationSnapshot, DeleteSessionResult, DesktopControlPayload, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand } from '@/domain/runtime/types';
 
 /** T-03 会话列表查询；q/archived 仅在 sessionLifecycle 能力开启时有意义。 */
 export interface ListSessionsOptions {
@@ -23,6 +23,7 @@ export interface RuntimeDataSource {
   getConversation(sessionId: string, after?: string, limit?: number): Promise<ConversationSnapshot>;
   listAgents(): Promise<AgentSummary[]>;
   startRun(command: StartRunCommand): Promise<RunSummary>;
+  cancelRun(runId: string): Promise<CancelRunResult>;
   subscribeRunEvents(runId: string, listener: (event: RuntimeEvent) => void, signal: AbortSignal): Promise<void>;
   listRuns(sessionId: string): Promise<RunSummary[]>;
   getRunReplay(runId: string): Promise<RunReplay>;

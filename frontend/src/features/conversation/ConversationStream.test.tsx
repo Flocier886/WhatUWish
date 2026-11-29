@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { createInitialState, runtimeReducer } from '@/domain/runtime/event-reducer';
+import type { RuntimeEvent } from '@/domain/runtime/types';
 import { projectRuntimeOperations } from '@/domain/runtime/runtime-operation';
 import { historySuccessReplay } from '@/mocks/runtime-fixtures';
 import { ConversationStream } from './ConversationStream';
@@ -105,6 +106,36 @@ describe('ConversationStream', () => {
 
     const replayState = runtimeReducer(createInitialState(), { type: 'REPLAY_LOADED', run: historySuccessReplay.run, events });
     render(<ConversationStream state={replayState} />);
+    expect(screen.getByRole('button', { name: '预览文件 课程反馈聚合表.csv' })).toBeInTheDocument();
+  });
+
+  it('取消回放显示中性“已停止”，保留此前回答与产物，不显示失败或完成', () => {
+    const cancelledEvent: RuntimeEvent = {
+      schemaVersion: 'v1', eventId: 'run-cancelled-1', sequence: 6, eventType: 'RUN_CANCELLED',
+      occurredAt: '2026-07-23T00:00:09Z', sessionId: historySuccessReplay.run.sessionId,
+      runId: historySuccessReplay.run.runId, requestId: historySuccessReplay.run.requestId,
+      agentId: historySuccessReplay.run.agentId, payload: { status: 'CANCELLED', message: '运行已由用户停止' },
+    };
+    const events = [
+      ...historySuccessReplay.events
+        .filter((event) => event.eventType !== 'RUN_COMPLETED')
+        .map((event) => event.eventType === 'ARTIFACT_CREATED'
+          ? { ...event, payload: { ...event.payload, previewSupported: true, downloadSupported: true, preview: { kind: 'markdown', schemaVersion: 'v1' } } }
+          : event),
+      cancelledEvent,
+    ];
+    const state = runtimeReducer(createInitialState(), {
+      type: 'REPLAY_LOADED',
+      run: { ...historySuccessReplay.run, status: 'CANCELLED', summary: undefined },
+      events,
+    });
+    render(<ConversationStream state={state} operationsByRunId={operationsFor(state)} />);
+
+    expect(screen.getByText('已停止')).toBeInTheDocument();
+    expect(screen.getByText('已保留已完成的过程与产物')).toBeInTheDocument();
+    expect(screen.queryByText('本次运行未能完成')).not.toBeInTheDocument();
+    expect(screen.queryByText('回答已整理完成')).not.toBeInTheDocument();
+    expect(screen.getByTestId('final-answer')).toHaveTextContent('反馈集中在节奏、作业反馈和案例关联度');
     expect(screen.getByRole('button', { name: '预览文件 课程反馈聚合表.csv' })).toBeInTheDocument();
   });
 

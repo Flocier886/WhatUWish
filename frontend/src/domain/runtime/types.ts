@@ -1,5 +1,5 @@
 export type AgentAvailability = 'AVAILABLE' | 'UNAVAILABLE';
-export type RunStatus = 'QUEUED' | 'CONNECTING' | 'RUNNING' | 'WAITING_USER_INPUT' | 'COMPLETED' | 'FAILED' | 'DISCONNECTED';
+export type RunStatus = 'QUEUED' | 'CONNECTING' | 'RUNNING' | 'WAITING_USER_INPUT' | 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'DISCONNECTED';
 
 export type RuntimeEventType =
   | 'RUN_STARTED'
@@ -14,7 +14,8 @@ export type RuntimeEventType =
   | 'DESKTOP_CONTROL'
   | 'RUN_WAITING_USER_INPUT'
   | 'RUN_COMPLETED'
-  | 'RUN_FAILED';
+  | 'RUN_FAILED'
+  | 'RUN_CANCELLED';
 
 export interface AgentSummary {
   agentId: string;
@@ -194,6 +195,7 @@ export interface ReportContentDeltaPayload {
 export type ArtifactCreatedPayload = Omit<ArtifactReference, 'runId'>;
 export interface RunCompletedPayload { status: 'COMPLETED'; summary: string; artifactIds?: string[]; artifactSelection?: 'explicit' | 'fallback'; primaryArtifactId?: string }
 export interface RunFailedPayload { status: 'FAILED'; errorCode?: string; errorMessage: string }
+export interface RunCancelledPayload { status: 'CANCELLED'; message: string }
 export interface DesktopControlPayload {
   presentationSchemaVersion: 'v1';
   controlId: string;
@@ -220,6 +222,7 @@ export type RuntimePayload =
   | ArtifactCreatedPayload
   | RunCompletedPayload
   | RunFailedPayload
+  | RunCancelledPayload
   | DesktopControlPayload
   | RunWaitingUserInputPayload;
 
@@ -288,4 +291,12 @@ export interface RuntimeConsoleState {
   issues: RuntimeIssue[];
 }
 
-export const isTerminalStatus = (status: RunStatus): boolean => status === 'COMPLETED' || status === 'FAILED' || status === 'WAITING_USER_INPUT';
+/** 取消 API 的受理结果；accepted=false 表示 Run 已是终态，以服务端返回的 status 为准。 */
+export interface CancelRunResult {
+  runId: string;
+  status: RunStatus | 'CANCELLING';
+  accepted: boolean;
+}
+
+export const isTerminalStatus = (status: RunStatus): boolean => status === 'COMPLETED' || status === 'FAILED'
+  || status === 'WAITING_USER_INPUT' || status === 'CANCELLED';

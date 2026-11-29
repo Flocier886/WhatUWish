@@ -9,7 +9,8 @@ export function deriveRunSummary(runId: string, events: RuntimeEvent[]): RunSumm
   const ordered = [...events].sort((left, right) => left.sequence - right.sequence);
   const first = ordered[0];
   const terminal = [...ordered].reverse().find((event) =>
-    event.eventType === 'RUN_COMPLETED' || event.eventType === 'RUN_FAILED' || event.eventType === 'RUN_WAITING_USER_INPUT');
+    event.eventType === 'RUN_COMPLETED' || event.eventType === 'RUN_FAILED'
+    || event.eventType === 'RUN_WAITING_USER_INPUT' || event.eventType === 'RUN_CANCELLED');
   const statusEvent = terminal ?? [...ordered].reverse().find((event) => event.eventType === 'RUN_STATUS');
   const statusPayload = statusEvent?.payload as { status?: RunSummary['status']; summary?: string; errorCode?: string; errorMessage?: string; task?: string } | undefined;
   const started = ordered.find((event) => event.eventType === 'RUN_STARTED');
@@ -18,7 +19,8 @@ export function deriveRunSummary(runId: string, events: RuntimeEvent[]): RunSumm
   const status: RunSummary['status'] = statusPayload?.status
     ?? (terminal?.eventType === 'RUN_COMPLETED' ? 'COMPLETED'
       : terminal?.eventType === 'RUN_FAILED' ? 'FAILED'
-        : terminal?.eventType === 'RUN_WAITING_USER_INPUT' ? 'WAITING_USER_INPUT' : 'RUNNING');
+        : terminal?.eventType === 'RUN_CANCELLED' ? 'CANCELLED'
+          : terminal?.eventType === 'RUN_WAITING_USER_INPUT' ? 'WAITING_USER_INPUT' : 'RUNNING');
 
   return {
     runId,

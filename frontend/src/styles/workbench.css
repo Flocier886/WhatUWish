@@ -668,6 +668,33 @@
   font-size: 12.5px;
 }
 
+/* 取消是中性终态：灰底灰字，不复用失败红或完成绿。 */
+.wb-app .agent-cancelled-status {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 7px 11px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.wb-app .agent-cancelled-status span {
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+.wb-app .agent-cancelled-status small {
+  color: var(--muted-soft);
+  font-size: 11.5px;
+}
+
 .wb-app .answer-actions {
   display: flex;
   align-items: center;
@@ -792,6 +819,27 @@
 
 .wb-send:disabled {
   opacity: .35;
+}
+
+.wb-send.wb-stop {
+  background: var(--ink);
+  color: #fff;
+  border: 1px solid var(--ink);
+}
+
+.wb-send.wb-stop:hover:not(:disabled) {
+  background: #000;
+}
+
+.wb-send.wb-stop:disabled {
+  opacity: .55;
+  cursor: progress;
+}
+
+.wb-cancel-hint {
+  padding: 6px 4px 0;
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .wb-composer-hint {
@@ -1000,6 +1048,13 @@
 
   .wb-composer {
     margin-bottom: 10px;
+  }
+
+  /* 移动端停止入口保持 ≥44px 可点区域。 */
+  .wb-send,
+  .wb-send.wb-stop {
+    width: 44px;
+    height: 44px;
   }
 
   /* 移动端抽屉：整条侧栏从左侧滑出，复用同一套 rail 组件。 */

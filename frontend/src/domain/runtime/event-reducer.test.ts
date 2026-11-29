@@ -16,6 +16,33 @@ describe('runtimeReducer', () => {
     expect(state.eventsByRunId[run.runId].map((item) => item.sequence)).toEqual([1, 2]);
   });
 
+  it('RUN_CANCELLED 是独立终态：不写 error/summary，进入 IDLE 并忽略后续事件', () => {
+    let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: makeEvent(1, 'RUN_CANCELLED', { status: 'CANCELLED', message: '用户已停止运行' }) });
+
+    expect(state.runsById[run.runId]).toMatchObject({
+      status: 'CANCELLED',
+      finishedAt: '2026-07-23T00:00:00Z',
+    });
+    expect(state.runsById[run.runId].error).toBeUndefined();
+    expect(state.runsById[run.runId].summary).toBeUndefined();
+    expect(state.streamState).toBe('IDLE');
+
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: makeEvent(2, 'LLM_RESPONSE', { llmInvocationId: 'late', text: '取消后到达' }) });
+    expect(state.eventsByRunId[run.runId]).toHaveLength(1);
+    expect(state.runsById[run.runId].status).toBe('CANCELLED');
+  });
+
+  it('取消时清除未持久化的 Report 草稿', () => {
+    let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: makeEvent(1, 'REPORT_CONTENT_DELTA', {
+      schemaVersion: 'report.content_delta.v1', toolInvocationId: 'report-1', toolName: 'report_tool', outputType: 'markdown', chunkIndex: 1, content: '草稿',
+    }) });
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: makeEvent(2, 'RUN_CANCELLED', { status: 'CANCELLED', message: '用户已停止运行' }) });
+
+    expect(state.reportDraftsByToolInvocationId).toEqual({});
+  });
+
   it('终态后忽略新增的普通事件', () => {
     let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
     state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: makeEvent(1, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '完成' }) });

@@ -3,6 +3,9 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ArrowDown, ImagePlus, PanelRight } from 'lucide-react';
 import { useRuntimeConsole } from '@/app/useRuntimeConsole';
 import type { RunResolution } from '@/app/RuntimeProvider';
+import { ErrorNotice } from '@/gateways/ErrorNotice';
+import { AppError, toAppError } from '@/gateways/app-error';
+import { mapErrorPresentation, type ErrorPresentation } from '@/gateways/error-presentation';
 import { SessionRouteSync } from '@/app/SessionRouteSync';
 import { panelForView, useInspectorRoute, viewForPanel } from '@/app/useInspectorRoute';
 import { WorkbenchLayout } from '@/components/layout/WorkbenchLayout';
@@ -17,13 +20,33 @@ import { useRuntimeWorkspaceSelection } from '@/features/runtime-workspace/useRu
 import { GenUiActionBridge } from '@/features/genui/GenUiActionBridge';
 import { projectGenUiCanvases } from '@/features/genui/projectGenUiCanvases';
 
+/** 停止失败用 T-02 展示模型，但保留任务文档规定的固定文案。 */
+function presentCancelError(error: unknown): ErrorPresentation {
+  const base = toAppError(error);
+  let message = base.message;
+  if (base.status === 409 || base.code === 'RUN_NOT_CANCELLABLE') message = '该运行已经结束，无需停止。';
+  else if (base.status === 404 || base.code === 'NOT_FOUND') message = '运行不存在或已被删除。';
+  else if (base.status === 0 || base.code === 'NETWORK_ERROR') message = '网络不可用，停止请求未发送。';
+  return {
+    ...mapErrorPresentation(new AppError({
+      status: base.status, code: base.code, message,
+      retryable: base.retryable, action: base.action, traceId: base.traceId,
+    })),
+    kind: 'inline',
+    // 停止失败在输入区就地提示，不提供无目标的“返回”按钮。
+    actionLabel: undefined,
+    actionHref: undefined,
+  };
+}
+
 /** 会话页：对话、输入框与按需检查器；URL 决定会话、Run 与面板。 */
 export function ChatPage() {
   const { sessionId = '', runId: runIdPath } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
   const { state, sessions, sessionSummaries, activeEvents, startRun, selectSession, createSessionResult, selectRun, resolveRun,
-    loadReplay, desktopControls, completeDesktopControl, runsHasMore, runsLoadingEarlier, loadEarlierRuns, sessionViewState } = useRuntimeConsole();
+    loadReplay, desktopControls, completeDesktopControl, runsHasMore, runsLoadingEarlier, loadEarlierRuns, sessionViewState,
+    cancelRun, cancellingRunIds, unstoppableRunIds, cancelErrors } = useRuntimeConsole();
   const inspector = useInspectorRoute();
   const [selectedAgentId, setSelectedAgentId] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
@@ -32,6 +55,7 @@ export function ChatPage() {
   const [createSessionError, setCreateSessionError] = useState<string>();
   const [runLookup, setRunLookup] = useState<RunResolution | 'LOADING' | 'IDLE'>('IDLE');
   const [runLookupAttempt, setRunLookupAttempt] = useState(0);
+  const [cancelNote, setCancelNote] = useState<string>();
   const runLookupKey = useRef('');
   const [workspaceFocused, setWorkspaceFocused] = useState(false);
   const [workspaceWidth, setWorkspaceWidth] = useState(() => {
@@ -43,6 +67,28 @@ export function ChatPage() {
   const earlierScrollAnchor = useRef<{ sessionId: string; height: number; top: number } | null>(null);
   const { onScroll, hasUnreadOutput, returnToLatest } = useFollowLatestOutput(conversationRef, `${state.selectedRunId ?? ''}:${activeEvents.length}:${state.streamState}`);
   const sessionRunIds = useMemo(() => state.runIdsBySession[state.activeSessionId] ?? [], [state.activeSessionId, state.runIdsBySession]);
+  /** 当前会话最近一条仍在执行（CONNECTING/RUNNING）的 Run，用于停止入口。 */
+  const activeRunId = useMemo(() => {
+    for (let index = sessionRunIds.length - 1; index >= 0; index -= 1) {
+      const runId = sessionRunIds[index];
+      const run = state.runsById[runId];
+      // 回放中仍为 RUNNING 的 Run 可能在服务端继续执行；保留停止入口，由服务端 409/终态判定。
+      // 已被服务端判定不可停止（409/404）的 Run 不再算活跃，避免把会话锁成只读。
+      if (run && !unstoppableRunIds.has(runId) && (run.status === 'CONNECTING' || run.status === 'RUNNING')) return runId;
+    }
+    return undefined;
+  }, [sessionRunIds, state.runsById, unstoppableRunIds]);
+  const cancellingActiveRun = Boolean(activeRunId && cancellingRunIds.has(activeRunId));
+  // 错误来源独立于停止入口：409/404 后入口消失，错误仍需可见。
+  const unstoppableCancelError = useMemo(() => {
+    for (let index = sessionRunIds.length - 1; index >= 0; index -= 1) {
+      const runId = sessionRunIds[index];
+      if (unstoppableRunIds.has(runId) && cancelErrors[runId]) return cancelErrors[runId];
+    }
+    return undefined;
+  }, [cancelErrors, sessionRunIds, unstoppableRunIds]);
+  const cancelError = activeRunId ? cancelErrors[activeRunId] : unstoppableCancelError;
+  const cancelErrorPresentation = cancelError ? presentCancelError(cancelError) : undefined;
   const operationsByRunId = useMemo(() => Object.fromEntries(sessionRunIds.map((runId) => [
     runId,
     projectRuntimeOperations(state.eventsByRunId[runId] ?? [], state.artifactsById),
@@ -135,6 +181,8 @@ export function ChatPage() {
   useEffect(() => {
     if (!selectedAgentId) setSelectedAgentId(state.agents.find((agent) => agent.availability === 'AVAILABLE')?.agentId);
   }, [selectedAgentId, state.agents]);
+
+  useEffect(() => { setCancelNote(undefined); }, [sessionId]);
 
   // 深链 Run 可能不在首屏分页内：定向取一次 replay 并校验所属会话，不无界翻页。
   useEffect(() => {
@@ -234,7 +282,7 @@ export function ChatPage() {
   const sessionArchived = activeSessionSummary?.archived === true;
 
   const submit = async (task: string, maxStep: number, fileIds?: string[]): Promise<boolean> => {
-    if (!selectedAgentId || sessionArchived) return false;
+    if (!selectedAgentId || sessionArchived || activeRunId) return false;
     setSubmitting(true);
     try {
       const result = await startRun({ agentId: selectedAgentId, sessionId, task, maxStep, fileIds });
@@ -242,6 +290,14 @@ export function ChatPage() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleCancelRun = (runId: string) => {
+    setCancelNote(undefined);
+    void cancelRun(runId).then((outcome) => {
+      // accepted=false 表示服务端已有终态；提示即可，本地状态由权威回放更新。
+      if (outcome.ok && !outcome.accepted) setCancelNote('该运行已结束。');
+    });
   };
 
   const startNewSession = async () => {
@@ -316,9 +372,12 @@ export function ChatPage() {
             {createSessionError && <p className="wb-inline-alert" role="alert">{createSessionError}
               <button type="button" onClick={() => { void startNewSession(); }} disabled={creatingSession}>重试</button></p>}
             {sessionArchived && <p className="wb-inline-alert" id="archived-session-notice" role="status">此会话已归档，取消归档后可继续。</p>}
+            {cancelNote && <p className="wb-inline-alert" role="status">{cancelNote}</p>}
+            {cancelErrorPresentation && <ErrorNotice presentation={cancelErrorPresentation} />}
             <fieldset disabled={sessionArchived} aria-describedby={sessionArchived ? 'archived-session-notice' : undefined}
               style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
               <TaskComposer agents={state.agents} selectedAgentId={selectedAgentId} sessionId={sessionId}
+                activeRunId={activeRunId} cancelling={cancellingActiveRun} onCancelRun={handleCancelRun}
                 onSelect={setSelectedAgentId} onCreateSession={startNewSession}
                 submitting={submitting} onSubmit={submit} suggestedTask={suggestedTask}
                 onSuggestedTaskUsed={() => setSuggestedTask('')} />

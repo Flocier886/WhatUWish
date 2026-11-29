@@ -29,6 +29,7 @@ const statusLabels: Record<RunStatus, string> = {
   WAITING_USER_INPUT: '等待用户输入',
   COMPLETED: '已完成',
   FAILED: '失败',
+  CANCELLED: '已停止',
   DISCONNECTED: '已停止',
 };
 
@@ -36,7 +37,7 @@ function statusTone(status: RunStatus): 'running' | 'done' | 'failed' | 'waiting
   if (status === 'COMPLETED') return 'done';
   if (status === 'FAILED') return 'failed';
   if (status === 'WAITING_USER_INPUT') return 'waiting';
-  if (status === 'DISCONNECTED') return 'stopped';
+  if (status === 'DISCONNECTED' || status === 'CANCELLED') return 'stopped';
   return 'running';
 }
 

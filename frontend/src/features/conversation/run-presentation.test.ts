@@ -22,6 +22,22 @@ describe('deriveRunPresentation', () => {
     expect(presentation).not.toHaveProperty('activities');
   });
 
+  it('取消后继续展示停止前最后一次模型文本，不把取消摘要当作最终回答', () => {
+    const cancelledRun: RunSummary = {
+      ...historySuccessReplay.run,
+      status: 'CANCELLED',
+      summary: '运行已由用户停止，已完成 1 个工具调用；已产生的文件与产物保留。',
+    };
+    const events = historySuccessReplay.events.filter((event) => event.eventType !== 'RUN_COMPLETED');
+    const presentation = deriveRunPresentation(events, cancelledRun);
+    expect(presentation.phase).toBe('CANCELLED');
+    expect(presentation.statusLabel).toBe('已停止');
+    expect(presentation.finalText).toContain('反馈集中在节奏、作业反馈和案例关联度');
+    expect(presentation.finalText).not.toContain('运行已由用户停止');
+    expect(presentation.isStreaming).toBe(false);
+    expect(presentation.isFinal).toBe(false);
+  });
+
   it('不再承担工具 observation 展示职责', () => {
     const run: RunSummary = { runId: 'run-detail', sessionId: 'session-detail', requestId: 'request-detail', agentId: 'react-runtime', task: 'activity detail test', status: 'COMPLETED', summary: 'complete' };
     const presentation = deriveRunPresentation(createLiveReplay(run, false).events, run);

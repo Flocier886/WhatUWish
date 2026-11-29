@@ -80,6 +80,7 @@ class FakeSource implements RuntimeDataSource {
 
   async listAgents() { return []; }
   async startRun(): Promise<RunSummary> { return run; }
+  async cancelRun(runId: string) { return { runId, status: 'CANCELLING' as const, accepted: true }; }
   async subscribeRunEvents(): Promise<void> { return; }
   async listRuns() { return [run]; }
   async getRunReplay(): Promise<RunReplay> { return { run, events: [artifactEvent] }; }

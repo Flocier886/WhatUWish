@@ -255,6 +255,10 @@ function applyTerminalEvent(run: RunSummary, event: RuntimeEvent): RunSummary {
     const payload = event.payload as { errorCode?: string; errorMessage: string };
     return { ...run, status: 'FAILED', finishedAt: event.occurredAt, error: { code: payload.errorCode, message: payload.errorMessage } };
   }
+  if (event.eventType === 'RUN_CANCELLED') {
+    // 取消是独立终态：不写 error、不写 summary，避免被当作失败或完成。
+    return { ...run, status: 'CANCELLED', finishedAt: event.occurredAt };
+  }
   if (event.eventType === 'RUN_STARTED' || event.eventType === 'RUN_STATUS') {
     const payload = event.payload as { status: RunSummary['status'] };
     return { ...run, status: payload.status, startedAt: run.startedAt ?? event.occurredAt };
@@ -269,7 +273,7 @@ function ingestEvent(state: RuntimeConsoleState, event: RuntimeEvent): RuntimeCo
   const run = state.runsById[event.runId];
   if (!run) return reportEventIssue(state, event, '收到的事件未关联到当前已知 Run。');
   if (isTerminalStatus(run.status) && event.eventType !== 'RUN_COMPLETED' && event.eventType !== 'RUN_FAILED'
-    && event.eventType !== 'RUN_WAITING_USER_INPUT') return state;
+    && event.eventType !== 'RUN_WAITING_USER_INPUT' && event.eventType !== 'RUN_CANCELLED') return state;
   let acceptedEvent = event;
   if (event.eventType === 'TOOL_STARTED') {
     const payload = sanitizeToolStarted(event.payload as Partial<ToolStartedPayload>);
@@ -301,13 +305,14 @@ function ingestEvent(state: RuntimeConsoleState, event: RuntimeEvent): RuntimeCo
     eventsByRunId: { ...state.eventsByRunId, [event.runId]: events },
     runsById: { ...state.runsById, [event.runId]: updatedRun },
     streamState: acceptedEvent.eventType === 'RUN_COMPLETED' || acceptedEvent.eventType === 'RUN_FAILED'
-      || acceptedEvent.eventType === 'RUN_WAITING_USER_INPUT' ? 'IDLE' : 'STREAMING',
+      || acceptedEvent.eventType === 'RUN_WAITING_USER_INPUT' || acceptedEvent.eventType === 'RUN_CANCELLED' ? 'IDLE' : 'STREAMING',
   };
   let nextWithDraft = next;
   if (acceptedEvent.eventType === 'REPORT_CONTENT_DELTA') {
     nextWithDraft = applyReportContentDelta(next, acceptedEvent, acceptedEvent.payload as ReportContentDeltaPayload);
   }
-  if (acceptedEvent.eventType === 'RUN_COMPLETED' || acceptedEvent.eventType === 'RUN_FAILED') {
+  if (acceptedEvent.eventType === 'RUN_COMPLETED' || acceptedEvent.eventType === 'RUN_FAILED'
+    || acceptedEvent.eventType === 'RUN_CANCELLED') {
     nextWithDraft = clearReportDraftsForRun(nextWithDraft, event.runId);
   }
   if (event.eventType === 'ARTIFACT_CREATED') {
