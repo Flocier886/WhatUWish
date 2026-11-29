@@ -122,6 +122,7 @@ public class RuntimeHistoryReplayAssembler {
 
     private String normalizeRunStatus(String status) {
         if ("FAILED".equalsIgnoreCase(status)) return "FAILED";
+        if ("CANCELLED".equalsIgnoreCase(status)) return "CANCELLED";
         if ("WAITING_USER_INPUT".equalsIgnoreCase(status)) return "WAITING_USER_INPUT";
         if ("COMPLETED".equalsIgnoreCase(status) || "SUCCESS".equalsIgnoreCase(status)) return "COMPLETED";
         return "RUNNING";

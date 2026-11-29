@@ -47,6 +47,7 @@ public final class RuntimeEvent {
 
     public boolean isTerminal() {
         return eventType == RuntimeEventType.RUN_COMPLETED || eventType == RuntimeEventType.RUN_FAILED
-                || eventType == RuntimeEventType.RUN_WAITING_USER_INPUT;
+                || eventType == RuntimeEventType.RUN_WAITING_USER_INPUT
+                || eventType == RuntimeEventType.RUN_CANCELLED;
     }
 }

@@ -1,6 +1,7 @@
 package com.flocier.application.agent.runtimeevent.history;
 
 import com.flocier.domain.agent.runtime.event.ArtifactCreatedPayload;
+import com.flocier.domain.agent.runtime.event.RunCancelledPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEventType;
 import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
 import com.flocier.domain.agent.runtime.event.LlmResponsePayload;
@@ -12,6 +13,7 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.ToolInvocationLedgerEntity;
 import com.flocier.domain.agent.ledger.model.replay.ArtifactReplayEntry;
+import com.flocier.domain.agent.ledger.model.replay.CancelledReplayEntry;
 import com.flocier.domain.agent.ledger.model.replay.CompletedReplayEntry;
 import com.flocier.domain.agent.ledger.model.replay.FailedReplayEntry;
 import com.flocier.domain.agent.ledger.model.replay.LlmReplayEntry;
@@ -69,6 +71,43 @@ class RuntimeReplayEventMapperTest {
         assertEquals(3, payload.getStepNo());
         assertEquals("web_fetch", payload.getToolName());
         assertEquals("fetched", payload.getObservation());
+    }
+
+    @Test
+    void cancelledRunProjectsUserStopTerminalAndSuppressesStaleCompletion() {
+        CancelledReplayEntry cancelled = new CancelledReplayEntry(metadata("cancel:run-1", 2), "停止");
+        CompletedReplayEntry stale = new CompletedReplayEntry(metadata("final:run-1", 3), "must be suppressed", "fallback");
+
+        RuntimeReplayProjection projection = mapper.project(run("CANCELLED", null, "用户已停止运行"),
+                timeline(cancelled, stale));
+
+        assertEquals(List.of(RuntimeEventType.RUN_CANCELLED),
+                projection.getEvents().stream().map(item -> item.getEventType()).toList());
+        RunCancelledPayload payload = (RunCancelledPayload) projection.getEvents().get(0).getPayload();
+        assertEquals("CANCELLED", payload.getStatus());
+        assertEquals("运行已由用户停止", payload.getMessage());
+        assertFalse(projection.isDataIncomplete());
+    }
+
+    @Test
+    void cancelledRunWithoutTerminalEntryReceivesNonIncompleteFallback() {
+        RuntimeReplayProjection projection = mapper.project(run("CANCELLED", null, "用户已停止运行"), timeline());
+
+        assertEquals(1, projection.getEvents().size());
+        assertEquals(RuntimeEventType.RUN_CANCELLED, projection.getEvents().get(0).getEventType());
+        assertFalse(projection.isDataIncomplete());
+    }
+
+    @Test
+    void liveRunFinishedMapsCancelledStatusToCancelledPayloadWithoutStackMessage() {
+        RunLedgerEntity run = run("CANCELLED", "运行已由用户停止，已完成 2 个工具调用；已产生的文件与产物保留。",
+                "用户已停止运行");
+
+        RunCancelledPayload payload = (RunCancelledPayload) new RuntimeEventMapper().runFinished(run).getPayload();
+
+        assertEquals("CANCELLED", payload.getStatus());
+        assertEquals("用户已停止运行", payload.getMessage());
+        assertFalse(payload.getMessage().contains("Exception"));
     }
 
     @Test
@@ -202,7 +241,12 @@ class RuntimeReplayEventMapperTest {
     }
 
     private RunLedgerEntity run(String status, String summary) {
+        return run(status, summary, null);
+    }
+
+    private RunLedgerEntity run(String status, String summary, String errorMessage) {
         return RunLedgerEntity.builder().runId("run-1").sessionId("session-1").requestId("request-1")
-                .agentId("react-runtime").status(status).summary(summary).startedAt(Instant.EPOCH).finishedAt(Instant.EPOCH).build();
+                .agentId("react-runtime").status(status).summary(summary).errorMessage(errorMessage)
+                .startedAt(Instant.EPOCH).finishedAt(Instant.EPOCH).build();
     }
 }

@@ -2,6 +2,7 @@ package com.flocier.application.agent.execute;
 
 import com.flocier.application.agent.catalog.RuntimeAgentCatalog;
 import com.flocier.application.agent.catalog.RuntimeAgentDescriptor;
+import com.flocier.application.agent.execute.cancel.RunCancellationRegistry;
 import com.flocier.application.agent.execute.react.ReactAgentExecuteStrategy;
 import com.flocier.application.agent.auth.UserContextScope;
 import com.flocier.application.agent.desktopcontrol.DesktopControlApplicationService;
@@ -34,30 +35,52 @@ public class RuntimeAgentExecutionService {
     private DesktopControlApplicationService desktopControlApplicationService;
     @Resource
     private ThreadPoolExecutor threadPoolExecutor;
+    @Resource
+    private RunCancellationRegistry runCancellationRegistry;
 
     public void dispatch(AgentExecuteCommand command) {
         RuntimeAgentDescriptor agent = runtimeAgentCatalog.requireAvailableAgent(command.getAiAgentId());
         AuthenticatedUser user = currentUser(command);
         Map<String, String> capturedMdc = MDC.getCopyOfContextMap();
-        threadPoolExecutor.execute(() -> UserContextScope.run(user, capturedMdc,
-                () -> executeReact(command, agent)));
+        // 请求线程先登记，保证运行刚启动的窗口内停止不会因“无活跃令牌”被误判。
+        registerCancellationToken(command);
+        try {
+            threadPoolExecutor.execute(() -> UserContextScope.run(user, capturedMdc,
+                    () -> executeReact(command, agent)));
+        } catch (RuntimeException rejection) {
+            runCancellationRegistry.remove(command.getRunId());
+            throw rejection;
+        }
     }
 
     public void dispatchResume(AgentExecuteCommand command) {
         RuntimeAgentDescriptor agent = runtimeAgentCatalog.requireAvailableAgent(command.getAiAgentId());
         AuthenticatedUser user = currentUser(command);
         Map<String, String> capturedMdc = MDC.getCopyOfContextMap();
-        threadPoolExecutor.execute(() -> UserContextScope.run(user, capturedMdc, () -> {
-            boolean success = false;
-            try {
-                reactAgentExecuteStrategy.execute(command, new NoopAgentSessionStream());
-                success = true;
-            } catch (Exception e) {
-                log.error("desktop resume failed, controlId={}, runId={}", command.getResumeControlId(), command.getRunId(), e);
-            } finally {
-                desktopControlApplicationService.finish(command.getResumeControlId(), success);
-            }
-        }));
+        registerCancellationToken(command);
+        try {
+            threadPoolExecutor.execute(() -> UserContextScope.run(user, capturedMdc, () -> {
+                boolean success = false;
+                try {
+                    reactAgentExecuteStrategy.execute(command, new NoopAgentSessionStream());
+                    success = true;
+                } catch (Exception e) {
+                    log.error("desktop resume failed, controlId={}, runId={}", command.getResumeControlId(), command.getRunId(), e);
+                } finally {
+                    desktopControlApplicationService.finish(command.getResumeControlId(), success);
+                }
+            }));
+        } catch (RuntimeException rejection) {
+            runCancellationRegistry.remove(command.getRunId());
+            throw rejection;
+        }
+    }
+
+    /** 旧入口可能没有稳定 runId；由执行策略自行生成并登记，这里只处理已分配的情况。 */
+    private void registerCancellationToken(AgentExecuteCommand command) {
+        if (command.getRunId() != null && !command.getRunId().isBlank()) {
+            runCancellationRegistry.register(command.getRunId());
+        }
     }
 
     /** 优先使用请求线程绑定的完整身份；离线或内部调用退化为命令中的 userId。 */

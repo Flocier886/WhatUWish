@@ -59,15 +59,18 @@ public class RunLedgerStats {
         return "COMPLETED".equals(normalizeStatus(status));
     }
 
+    /** 用户主动停止的运行是终态，但不属于失败，不参与 failedRunCount。 */
+    public static boolean isCancelledStatus(String status) {
+        return "CANCELLED".equals(normalizeStatus(status));
+    }
+
     public static boolean isFailedStatus(String status) {
         String normalized = normalizeStatus(status);
-        return "FAILED".equals(normalized)
-                || "ERROR".equals(normalized)
-                || "CANCELLED".equals(normalized);
+        return "FAILED".equals(normalized) || "ERROR".equals(normalized);
     }
 
     public static boolean isTerminalStatus(String status) {
-        return isCompletedStatus(status) || isFailedStatus(status);
+        return isCompletedStatus(status) || isFailedStatus(status) || isCancelledStatus(status);
     }
 
     private static String normalizeStatus(String status) {

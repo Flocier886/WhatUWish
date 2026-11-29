@@ -93,7 +93,8 @@ public final class RuntimeEventDraft {
             return hasText(value.getRuntimeEventId()) ? eventType + ":" + value.getRuntimeEventId() : null;
         }
         if (payload instanceof RunStartedPayload || payload instanceof RunCompletedPayload
-                || payload instanceof RunFailedPayload || payload instanceof RunWaitingUserInputPayload) {
+                || payload instanceof RunFailedPayload || payload instanceof RunCancelledPayload
+                || payload instanceof RunWaitingUserInputPayload) {
             return eventType + ":run";
         }
         return null;

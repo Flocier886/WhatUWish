@@ -12,6 +12,9 @@ import com.flocier.application.agent.file.ConversationFileSessionService;
 import com.flocier.application.agent.catalog.RuntimeAgentCatalog;
 import com.flocier.application.agent.catalog.RuntimeAgentDescriptor;
 import com.flocier.application.agent.execute.RuntimeAgentExecutionService;
+import com.flocier.application.agent.execute.cancel.RunCancelResultDTO;
+import com.flocier.application.agent.execute.cancel.RunCancellationService;
+import com.flocier.application.agent.execute.cancel.RunNotCancellableException;
 import com.flocier.application.agent.desktopcontrol.DesktopControlApplicationService;
 import com.flocier.domain.agent.runtime.event.DesktopControlPayload;
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRecord;
@@ -49,6 +52,7 @@ import java.util.UUID;
 public class RuntimeEventController {
     @Resource private RuntimeAgentCatalog runtimeAgentCatalog;
     @Resource private RuntimeAgentExecutionService runtimeAgentExecutionService;
+    @Resource private RunCancellationService runCancellationService;
     @Resource private RuntimeEventSessionRegistry runtimeEventSessionRegistry;
     @Resource private RuntimeHistoryQueryService runtimeHistoryQueryService;
     @Resource private SessionLifecycleService sessionLifecycleService;
@@ -162,6 +166,25 @@ public class RuntimeEventController {
         command.setSelectedFiles(selectedFiles);
         runtimeAgentExecutionService.dispatch(command);
         return emitter;
+    }
+
+    /**
+     * 停止本人的运行：200 accepted=true 表示已受理，200 accepted=false 表示已是终态；
+     * 无活跃令牌返回显式 409，不存在/跨用户/已删除返回 404。
+     */
+    @PostMapping("runs/{runId}/cancel")
+    public ResponseEntity<Response<RunCancelResultDTO>> cancelRun(@PathVariable("runId") String runId) {
+        try {
+            RunCancelResultDTO result = runCancellationService.cancel(runId);
+            return ResponseEntity.ok(Response.<RunCancelResultDTO>builder()
+                    .code("0000")
+                    .info(result.accepted() ? "已请求停止" : "运行已结束")
+                    .data(result)
+                    .build());
+        } catch (RunNotCancellableException exception) {
+            return ApiErrorResponses.entity(ApiErrorCode.RUN_NOT_CANCELLABLE,
+                    "RUN_NOT_CANCELLABLE", "该运行已经结束，无需停止。");
+        }
     }
 
     @GetMapping("sessions/{sessionId}/desktop-controls")

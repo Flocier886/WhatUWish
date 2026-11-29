@@ -936,7 +936,10 @@ public class LedgerRecordingService {
         session.setRunCount(defaultInt(stats.getRunCount()));
         session.setFinishedRunCount(defaultInt(stats.getFinishedRunCount()));
         session.setFailedRunCount(defaultInt(stats.getFailedRunCount()));
-        if (RunLedgerStats.isFailedStatus(status)) {
+        if (RunLedgerStats.isCancelledStatus(status)) {
+            // 用户主动停止不是会话失败：会话保持可继续对话的 ACTIVE 状态。
+            session.setStatus(SessionLedgerStatus.ACTIVE.name());
+        } else if (RunLedgerStats.isFailedStatus(status)) {
             session.setStatus(SessionLedgerStatus.FAILED.name());
         } else {
             session.setStatus(SessionLedgerStatus.COMPLETED.name());

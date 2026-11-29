@@ -39,6 +39,11 @@ public class RuntimeEventMapper {
     public RuntimeEventDraft runFinished(RunLedgerEntity run, List<String> artifactIds, String primaryArtifactId) {
         if ("WAITING_USER_INPUT".equalsIgnoreCase(run.getStatus()))
             return draft(RuntimeEventType.RUN_WAITING_USER_INPUT, run, run.getFinishedAt(), new RunWaitingUserInputPayload());
+        if ("CANCELLED".equalsIgnoreCase(run.getStatus())) {
+            return draft(RuntimeEventType.RUN_CANCELLED, run, run.getFinishedAt(),
+                    new RunCancelledPayload("CANCELLED",
+                            firstNonBlank(run.getErrorMessage(), run.getSummary(), "运行已由用户停止")));
+        }
         boolean failed = "FAILED".equalsIgnoreCase(run.getStatus());
         if (failed) {
             return draft(RuntimeEventType.RUN_FAILED, run, run.getFinishedAt(),

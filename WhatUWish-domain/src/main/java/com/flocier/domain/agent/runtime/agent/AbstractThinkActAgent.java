@@ -16,6 +16,8 @@ public abstract class AbstractThinkActAgent extends AbstractAgent {
         initialize(context);
 
         while (!shouldStop(context)) {
+            // 每轮决策前先看取消信号，避免已经停止的 Run 再产生模型费用。
+            RunCancellationGuard.throwIfCancelled(context);
             ReactThinkResult thinkResult = think(context);
             afterThink(context, thinkResult);
 
