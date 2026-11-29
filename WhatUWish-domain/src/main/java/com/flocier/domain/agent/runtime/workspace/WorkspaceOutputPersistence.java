@@ -164,9 +164,13 @@ public class WorkspaceOutputPersistence {
                 && content.length <= ArtifactPreviewPolicy.PREVIEW_LIMIT_BYTES
                 && ArtifactPreviewPolicy.isUtf8Text(content))
             preview = ArtifactPreviewDescriptor.textV1();
+        // 只写入已通过 outputs/ 白名单校验的相对路径；宿主绝对路径不得进入 metadata。
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("relativePath", relative);
         if (preview != null)
-            descriptor.put("metadata", Map.of("preview", Map.of("kind", preview.getKind(),
-                    "schemaVersion", ArtifactPreviewDescriptor.V1)));
+            metadata.put("preview", Map.of("kind", preview.getKind(),
+                    "schemaVersion", ArtifactPreviewDescriptor.V1));
+        descriptor.put("metadata", metadata);
         return descriptor;
     }
 }

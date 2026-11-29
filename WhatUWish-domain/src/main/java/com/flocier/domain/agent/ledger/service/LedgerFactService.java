@@ -40,6 +40,9 @@ import java.util.Optional;
 @Slf4j
 public class LedgerFactService {
 
+    /** 执行链路在结束运行前写入的主交付 ID；仅用于 RunCompletedPayload，不参与执行决策。 */
+    public static final String PRIMARY_ARTIFACT_ID_ATTRIBUTE = "artifact.primaryArtifactId";
+
     /** 新版多账本写入门面。 */
     private final LedgerRecordingService ledgerRecordingService;
     /** 新版多账本聚合查询门面。 */
@@ -89,7 +92,9 @@ public class LedgerFactService {
                     log.warn("运行终态产物聚合失败，runId={}", entity.getRunId(), failure);
                 }
             }
-            publishSafely(runtimeEventMapper.runFinished(entity, artifactIds));
+            Object primary = context == null ? null : context.getAttribute(PRIMARY_ARTIFACT_ID_ATTRIBUTE);
+            String primaryArtifactId = primary == null ? null : String.valueOf(primary);
+            publishSafely(runtimeEventMapper.runFinished(entity, artifactIds, primaryArtifactId));
         }
     }
 

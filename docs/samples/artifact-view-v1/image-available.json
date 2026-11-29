@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "v1",
+  "eventId": "artifact:art_img_01",
+  "sequence": 11,
+  "eventType": "ARTIFACT_CREATED",
+  "occurredAt": "2026-11-29T09:18:41Z",
+  "sessionId": "session_demo",
+  "runId": "run_demo",
+  "requestId": "req_demo",
+  "agentId": "react-runtime",
+  "payload": {
+    "artifactId": "art_img_01",
+    "reference": "call_02::art_img_01",
+    "name": "竞品市场份额.png",
+    "artifactType": "image",
+    "mimeType": "image/png",
+    "size": 245760,
+    "summary": "四个竞品的市场份额环形图。",
+    "visibility": "VISIBLE",
+    "sourceToolInvocationId": "ti_02",
+    "sourceStage": "image_generation_tool",
+    "accessState": "AVAILABLE",
+    "preview": {
+      "kind": "image",
+      "schemaVersion": "v1",
+      "params": {}
+    },
+    "previewSupported": true,
+    "downloadSupported": true,
+    "view": {
+      "schemaVersion": "v1",
+      "artifactId": "art_img_01",
+      "reference": "call_02::art_img_01",
+      "name": "竞品市场份额.png",
+      "artifactType": "image",
+      "mimeType": "image/png",
+      "size": 245760,
+      "summary": "四个竞品的市场份额环形图。",
+      "visibility": "VISIBLE",
+      "primary": null,
+      "relativePath": "outputs/market-share.png",
+      "access": {
+        "state": "AVAILABLE",
+        "missingReason": null,
+        "missingMessage": null
+      },
+      "preview": {
+        "kind": "image",
+        "schemaVersion": "v1",
+        "params": {}
+      },
+      "capabilities": {
+        "preview": true,
+        "download": true
+      },
+      "provenance": {
+        "sourceType": "image_generation",
+        "sourceName": "image_generation_tool",
+        "toolInvocationId": "ti_02",
+        "toolCallId": "call_02",
+        "stepNo": null,
+        "stage": "image_generation_tool"
+      }
+    }
+  }
+}

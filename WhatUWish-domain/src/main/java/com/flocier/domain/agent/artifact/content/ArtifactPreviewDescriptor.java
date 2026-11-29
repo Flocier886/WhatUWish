@@ -1,10 +1,18 @@
 package com.flocier.domain.agent.artifact.content;
 
-import lombok.Value;
+import lombok.EqualsAndHashCode;
+import lombok.Getter;
+import lombok.ToString;
+
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /** 描述文件服务返回的受控预览内容形态，不绑定具体前端组件。 */
-@Value
-public class ArtifactPreviewDescriptor {
+@Getter
+@EqualsAndHashCode
+@ToString
+public final class ArtifactPreviewDescriptor {
     public static final String MARKDOWN_KIND = "markdown";
     public static final String HTML_KIND = "html";
     public static final String HTML_SLIDES_KIND = "html-slides";
@@ -15,8 +23,29 @@ public class ArtifactPreviewDescriptor {
     public static final String TEXT_KIND = "text";
     public static final String V1 = "v1";
 
-    String kind;
-    String schemaVersion;
+    private final String kind;
+    private final String schemaVersion;
+    /**
+     * 可选、可扩展的预览参数，只原样透传声明值。
+     * 未知键保留但不解释；缺省为空 Map，序列化为 {@code {}}。
+     */
+    private final Map<String, Object> params;
+
+    public ArtifactPreviewDescriptor(String kind, String schemaVersion) {
+        this(kind, schemaVersion, Map.of());
+    }
+
+    /**
+     * 参数来自 JSON 对象，可能包含 null 值，因此不能使用会拒绝 null 的 {@link Map#copyOf}；
+     * 对外仍保持不可变，避免调用方修改已发布的事件载荷。
+     */
+    public ArtifactPreviewDescriptor(String kind, String schemaVersion, Map<String, Object> params) {
+        this.kind = kind;
+        this.schemaVersion = schemaVersion;
+        this.params = params == null || params.isEmpty()
+                ? Map.of()
+                : Collections.unmodifiableMap(new LinkedHashMap<>(params));
+    }
 
     public static ArtifactPreviewDescriptor markdownV1() {
         return new ArtifactPreviewDescriptor(MARKDOWN_KIND, V1);

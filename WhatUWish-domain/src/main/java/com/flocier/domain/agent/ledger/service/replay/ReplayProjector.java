@@ -7,6 +7,7 @@ import com.flocier.domain.agent.ledger.service.replay.artifact.ArtifactReplayRes
 import com.flocier.types.artifact.model.ArtifactAccessState;
 import com.flocier.domain.agent.artifact.content.ArtifactContentLocator;
 import com.flocier.domain.agent.artifact.content.ArtifactContentStore;
+import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFileMapper;
 import com.flocier.domain.agent.artifact.content.ArtifactPreviewPolicy;
 import com.flocier.domain.agent.artifact.content.ArtifactPreviewDescriptor;
 import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
@@ -73,7 +74,7 @@ public class ReplayProjector {
         String toolInvocationId = tool == null ? artifact.getToolInvocationId() : tool.getToolInvocation().getToolInvocationId();
         ArtifactAccessState accessState = currentAccessState(artifact);
         boolean available = accessState == ArtifactAccessState.AVAILABLE;
-        ArtifactPreviewDescriptor preview = declaredPreview(artifact);
+        ArtifactPreviewDescriptor preview = ArtifactDeliveryFileMapper.declaredPreview(artifact.getMetadataJson());
         boolean previewSupported = ArtifactPreviewPolicy.describe(
                 accessState,
                 artifact.getMimeType(), artifact.getFileName(),
@@ -86,7 +87,10 @@ public class ReplayProjector {
                 artifact.getMimeType(), artifact.getFileSize() == null ? artifact.getSize() : artifact.getFileSize(),
                 artifact.getContentSummary(), artifact.getVisibility(), toolInvocationId, artifact.getSourceName(),
                 accessState.name(),
-                previewSupported, available, preview);
+                previewSupported, available, preview,
+                artifact.getSourceType(), artifact.getSourceName(), artifact.getToolCallId(),
+                ArtifactDeliveryFileMapper.metadataRelativePath(artifact.getMetadataJson()),
+                artifact.getSourceId());
     }
 
     /**
@@ -112,7 +116,8 @@ public class ReplayProjector {
 
     private void appendTerminalEntries(List<ReplayTimelineEntry> entries, RunLedgerEntity run,
                                       List<ArtifactLedgerEntity> artifacts, int[] sequence) {
-        ArtifactReplayResult result = artifactReplayResolver.resolve(run.getSummary(), artifacts);
+        ArtifactReplayResult result = artifactReplayResolver.resolve(run.getSummary(), artifacts,
+                persistedPrimaryArtifactId(run));
         if ("FAILED".equalsIgnoreCase(run.getStatus())) {
             entries.add(new FailedReplayEntry(new ReplayEntryMetadata("failure:" + run.getRunId(), ++sequence[0],
                     run.getFinishedAt(), run.getRunId(), !StringUtils.hasText(run.getErrorMessage())),
@@ -122,7 +127,8 @@ public class ReplayProjector {
         String finalText = firstNonBlank(result.getSummaryText(), run.getSummary(), run.getErrorMessage(), "该次执行未产生可读最终结论");
         entries.add(new CompletedReplayEntry(new ReplayEntryMetadata("final:" + run.getRunId(), ++sequence[0],
                 run.getFinishedAt(), run.getRunId(), !StringUtils.hasText(run.getSummary())),
-                finalText, result.isExplicitSelection() ? "explicit" : "fallback"));
+                finalText, result.isExplicitSelection() ? "explicit" : "fallback",
+                result.getPrimaryArtifactId()));
     }
 
     private String llmText(LlmInvocationLedgerEntity llm) {
@@ -144,20 +150,11 @@ public class ReplayProjector {
                 && !"inline_summary".equalsIgnoreCase(artifact.getStorageType());
     }
 
-    private ArtifactPreviewDescriptor declaredPreview(ArtifactLedgerEntity artifact) {
-        try {
-            JSONObject metadata = JSON.parseObject(artifact.getMetadataJson());
-            if (metadata == null || !(metadata.get("preview") instanceof java.util.Map<?, ?> preview)) {
-                return null;
-            }
-            Object kind = preview.get("kind");
-            Object schemaVersion = preview.get("schemaVersion");
-            return kind instanceof String && schemaVersion instanceof String
-                    ? new ArtifactPreviewDescriptor((String) kind, (String) schemaVersion)
-                    : null;
-        } catch (RuntimeException ignored) {
-            return null;
-        }
+    /** 读取 recordRunFinished 落盘的权威主交付；旧 Run 没有该字段时返回 null。 */
+    private String persistedPrimaryArtifactId(RunLedgerEntity run) {
+        Object value = run.getExt() == null
+                ? null : run.getExt().get(com.flocier.domain.agent.ledger.service.LedgerFactService.PRIMARY_ARTIFACT_ID_ATTRIBUTE);
+        return value instanceof String text && StringUtils.hasText(text) ? text : null;
     }
 
     private String firstNonBlank(String... values) {

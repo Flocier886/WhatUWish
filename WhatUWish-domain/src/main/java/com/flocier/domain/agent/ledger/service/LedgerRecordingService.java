@@ -156,6 +156,7 @@ public class LedgerRecordingService {
         entity.setQueryText(firstNonBlank(effectiveQueryText(entity), queryText(context)));
         entity.setFinishedAt(now);
         entity.setUpdatedAt(now);
+        persistPrimaryArtifactId(entity, context);
         if (existingRun.isPresent()) {
             runLedgerRepository.update(entity);
         } else {
@@ -163,6 +164,26 @@ public class LedgerRecordingService {
         }
         touchSessionOnRunFinish(sessionId, userId, requestId, status, summary, now);
         return entity;
+    }
+
+    /**
+     * 把实时 RUN_COMPLETED 已确定的权威主交付 ID 写入 Run.ext，供回放直接复用；
+     * 只写完成态，失败/等待不携带主交付，也不改动其它 Run 字段语义。
+     */
+    private void persistPrimaryArtifactId(RunLedgerEntity entity, AgentContext context) {
+        if (!"COMPLETED".equalsIgnoreCase(entity.getStatus())
+                && !"SUCCESS".equalsIgnoreCase(entity.getStatus())) {
+            return;
+        }
+        Object value = context == null ? null : context.getAttribute(LedgerFactService.PRIMARY_ARTIFACT_ID_ATTRIBUTE);
+        String primaryArtifactId = value == null ? null : String.valueOf(value);
+        if (StringUtils.isBlank(primaryArtifactId)) {
+            return;
+        }
+        Map<String, Object> ext = entity.getExt() == null
+                ? new LinkedHashMap<>() : new LinkedHashMap<>(entity.getExt());
+        ext.put(LedgerFactService.PRIMARY_ARTIFACT_ID_ATTRIBUTE, primaryArtifactId);
+        entity.setExt(ext);
     }
 
     /** 记录一次 LLM 调用事实。 */
@@ -870,6 +891,9 @@ public class LedgerRecordingService {
         session.setStatus(SessionLedgerStatus.ACTIVE.name());
         session.setLatestRequestId(firstNonBlank(requestId, session.getLatestRequestId()));
         session.setLatestQueryText(firstNonBlank(queryText, session.getLatestQueryText()));
+        if (StringUtils.isBlank(session.getTitle()) && StringUtils.isNotBlank(queryText)) {
+            session.setTitle(defaultSessionTitle(queryText));
+        }
         session.setLastActiveAt(now);
         session.setUpdatedAt(now);
         session.setRunCount(defaultInt(session.getRunCount()) + 1);
@@ -926,6 +950,12 @@ public class LedgerRecordingService {
 
     private int defaultInt(Integer value) {
         return value == null ? 0 : value;
+    }
+
+    /** 会话首次开始时用首条用户消息前 40 字作为标题；用户改名后 title 非空，不再覆盖。 */
+    private String defaultSessionTitle(String queryText) {
+        String normalized = queryText.replaceAll("[\\r\\n]+", " ").trim();
+        return normalized.length() <= 40 ? normalized : normalized.substring(0, 40);
     }
 
     /** 优先使用上下文显式携带的用户；异步线程由 UserContextScope 兜底。 */
