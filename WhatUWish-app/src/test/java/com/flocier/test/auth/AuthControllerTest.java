@@ -51,6 +51,7 @@ public class AuthControllerTest {
                         .content("{\"loginName\":\"alice\",\"password\":\"correct-horse\",\"nickname\":\"Alice\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value("0000"))
+                .andExpect(jsonPath("$.error").doesNotExist())
                 .andExpect(jsonPath("$.data.accessToken").value("access-token"))
                 .andExpect(jsonPath("$.data.account.loginName").value("alice"))
                 .andExpect(jsonPath("$.data.refreshToken").doesNotExist())

@@ -9,6 +9,7 @@ import com.flocier.application.agent.image.result.ImageWorkbenchResultView;
 import com.flocier.domain.agent.artifact.content.ArtifactContentAccessService;
 import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFile;
 import com.flocier.domain.agent.artifact.content.ArtifactPreviewDescriptor;
+import com.flocier.trigger.http.ApiExceptionHandler;
 import com.flocier.trigger.http.ImageGenerationWorkbenchController;
 import com.flocier.types.artifact.exception.ArtifactContentAccessException;
 import com.flocier.types.artifact.model.ArtifactAccessState;
@@ -49,7 +50,9 @@ public class ImageGenerationWorkbenchControllerTest {
         imageWorkbenchService = mock(ImageWorkbenchApplicationService.class);
         artifactContentService = mock(ArtifactContentApplicationService.class);
         mockMvc = MockMvcBuilders.standaloneSetup(new ImageGenerationWorkbenchController(
-                imageWorkbenchService, artifactContentService)).build();
+                imageWorkbenchService, artifactContentService))
+                .setControllerAdvice(new ApiExceptionHandler())
+                .build();
     }
 
     @Test
@@ -86,7 +89,50 @@ public class ImageGenerationWorkbenchControllerTest {
                         .param("sessionId", "workspace-session")
                         .param("prompt", "生成海报"))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("image_generation_request_invalid"));
+                .andExpect(jsonPath("$.code").value("image_generation_request_invalid"))
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.error.action").value("FIX_INPUT"))
+                .andExpect(jsonPath("$.info").value("请求参数有误，请检查后重试"));
+    }
+
+    @Test
+    public void shouldReturnHistoryValidationAsBadRequest() throws Exception {
+        when(imageWorkbenchService.queryHistory("workspace-session", 0, 12))
+                .thenThrow(new WorkbenchImageGenerationException(
+                        "image_generation_history_invalid", "分页参数无效。"));
+
+        mockMvc.perform(get("/api/v1/image-generation-workbench/history")
+                        .param("sessionId", "workspace-session")
+                        .param("pageNo", "0")
+                        .param("pageSize", "12"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("image_generation_history_invalid"))
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.info").value("查询参数有误，请检查后重试"));
+    }
+
+    /** 执行期失败是 200 in-band 结果，不能被统一异常出口改写成 HTTP 错误。 */
+    @Test
+    public void shouldKeepExecutionFailureInBand() throws Exception {
+        when(imageWorkbenchService.generate(any())).thenReturn(ImageWorkbenchResultView.builder()
+                .executionId("workbench-execution-1")
+                .status("failed")
+                .errorCode("image_generation_artifact_invalid")
+                .errorMessage("图片生成未产出可用产物")
+                .requestedCount(1)
+                .generatedCount(0)
+                .artifacts(List.of())
+                .build());
+
+        mockMvc.perform(multipart("/api/v1/image-generation-workbench/generations")
+                        .param("sessionId", "workspace-session")
+                        .param("prompt", "生成海报"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("0000"))
+                .andExpect(jsonPath("$.data.status").value("failed"))
+                .andExpect(jsonPath("$.data.errorCode").value("image_generation_artifact_invalid"))
+                .andExpect(jsonPath("$.data.executionId").value("workbench-execution-1"))
+                .andExpect(jsonPath("$.error").doesNotExist());
     }
 
     @Test
@@ -154,11 +200,12 @@ public class ImageGenerationWorkbenchControllerTest {
                 .andExpect(content().bytes(png));
         mockMvc.perform(get("/api/v1/image-generation-workbench/executions/workbench-execution-1/artifacts/deleted"))
                 .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code").value("NOT_FOUND"))
                 .andExpect(content().string(not(containsString("storage"))));
     }
 
     @Test
-    public void shouldReturnForbiddenWhenWorkbenchSessionBelongsToAnotherUser() throws Exception {
+    public void shouldHideCrossUserWorkbenchSessionAsNotFound() throws Exception {
         when(imageWorkbenchService.queryHistory("other-session", 1, 12))
                 .thenThrow(new ConversationFileAccessException("FILE_SESSION_FORBIDDEN"));
 
@@ -166,8 +213,9 @@ public class ImageGenerationWorkbenchControllerTest {
                         .param("sessionId", "other-session")
                         .param("pageNo", "1")
                         .param("pageSize", "12"))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("FILE_SESSION_FORBIDDEN"));
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("FILE_SESSION_FORBIDDEN"))
+                .andExpect(jsonPath("$.error.code").value("NOT_FOUND"));
     }
 
     private ImageWorkbenchArtifactView artifact() {

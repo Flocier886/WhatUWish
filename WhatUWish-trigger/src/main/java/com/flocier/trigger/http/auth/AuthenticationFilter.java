@@ -1,17 +1,19 @@
 package com.flocier.trigger.http.auth;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.flocier.api.response.Response;
 import com.flocier.application.agent.auth.JwtTokenService;
+import com.flocier.trigger.http.ApiExceptionHandler;
+import com.flocier.trigger.http.support.ApiErrorResponses;
+import com.flocier.trigger.http.support.TraceContext;
 import com.flocier.types.auth.AuthenticatedUser;
 import com.flocier.types.auth.UserRequestContext;
 import com.flocier.types.auth.exception.AuthenticationException;
+import com.flocier.types.exception.ApiErrorCode;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -65,7 +67,7 @@ public class AuthenticationFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         String header = request.getHeader(HttpHeaders.AUTHORIZATION);
         if (header == null || !header.startsWith(BEARER_PREFIX)) {
-            writeError(response, HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "请先登录");
+            writeError(response, ApiErrorCode.AUTH_REQUIRED, "UNAUTHENTICATED", "请先登录");
             return;
         }
 
@@ -73,12 +75,13 @@ public class AuthenticationFilter extends OncePerRequestFilter {
         try {
             user = jwtTokenService.verify(header.substring(BEARER_PREFIX.length()).trim());
         } catch (AuthenticationException exception) {
-            writeError(response, HttpStatus.UNAUTHORIZED, exception.getCode(), exception.getMessage());
+            writeError(response, ApiExceptionHandler.authErrorCode(exception.getCode()), exception.getCode(),
+                    exception.getMessage());
             return;
         }
 
         if (request.getRequestURI().startsWith(ADMIN_PATH_PREFIX) && !user.isAdmin()) {
-            writeError(response, HttpStatus.FORBIDDEN, "ADMIN_REQUIRED", "需要管理员权限");
+            writeError(response, ApiErrorCode.FORBIDDEN, "ADMIN_REQUIRED", "需要管理员权限");
             return;
         }
 
@@ -104,12 +107,17 @@ public class AuthenticationFilter extends OncePerRequestFilter {
         return false;
     }
 
-    private void writeError(HttpServletResponse response, HttpStatus status, String code, String info)
+    private void writeError(HttpServletResponse response, ApiErrorCode errorCode, String code, String info)
             throws IOException {
-        response.setStatus(status.value());
+        if (response.isCommitted()) {
+            return;
+        }
+        String traceId = TraceContext.currentOrNew();
+        response.setStatus(errorCode.getHttpStatus());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding("UTF-8");
+        response.setHeader(TraceContext.HEADER_NAME, traceId);
         objectMapper.writeValue(response.getWriter(),
-                Response.<Void>builder().code(code).info(info).build());
+                ApiErrorResponses.body(errorCode, code, info, errorCode.getHttpStatus(), traceId));
     }
 }

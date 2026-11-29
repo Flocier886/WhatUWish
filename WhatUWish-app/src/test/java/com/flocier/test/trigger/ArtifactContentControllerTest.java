@@ -6,6 +6,7 @@ import com.flocier.types.artifact.exception.ArtifactContentAccessException;
 import com.flocier.domain.agent.artifact.content.ArtifactContentAccessService;
 import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFile;
 import com.flocier.domain.agent.artifact.content.ArtifactPreviewDescriptor;
+import com.flocier.trigger.http.ApiExceptionHandler;
 import com.flocier.trigger.http.ArtifactContentController;
 import org.junit.Before;
 import org.junit.Test;
@@ -35,7 +36,9 @@ public class ArtifactContentControllerTest {
     @Before
     public void setUp() {
         service = mock(ArtifactContentApplicationService.class);
-        mockMvc = MockMvcBuilders.standaloneSetup(new ArtifactContentController(service)).build();
+        mockMvc = MockMvcBuilders.standaloneSetup(new ArtifactContentController(service))
+                .setControllerAdvice(new ApiExceptionHandler())
+                .build();
     }
 
     @Test
@@ -140,10 +143,12 @@ public class ArtifactContentControllerTest {
 
         mockMvc.perform(get("/api/v1/artifacts/runs/run-other/artifact-1"))
                 .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code").value("NOT_FOUND"))
                 .andExpect(content().string(not(containsString("run-1"))))
                 .andExpect(content().string(not(containsString("storage"))));
         mockMvc.perform(get("/api/v1/artifacts/runs/run-1/deleted"))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code").value("NOT_FOUND"));
         mockMvc.perform(get("/api/v1/artifacts/runs/run-1/missing"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.accessState").value("UNAVAILABLE"))
@@ -152,6 +157,8 @@ public class ArtifactContentControllerTest {
         mockMvc.perform(get("/api/v1/artifacts/runs/run-1/binary/preview"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("UNAVAILABLE"))
+                .andExpect(jsonPath("$.error.code").value("CONFLICT"))
+                .andExpect(jsonPath("$.error.action").value("REFRESH"))
                 .andExpect(content().string(not(containsString("private"))));
     }
 }

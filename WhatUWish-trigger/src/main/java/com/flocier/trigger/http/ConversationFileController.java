@@ -8,11 +8,9 @@ import com.flocier.application.agent.file.ConversationFileView;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -102,17 +100,6 @@ public class ConversationFileController {
                         .filename(file.name(), StandardCharsets.UTF_8).build().toString())
                 .header("X-Content-Type-Options", "nosniff")
                 .header(HttpHeaders.CACHE_CONTROL, "no-store").body(body);
-    }
-
-    @ExceptionHandler(ConversationFileAccessException.class)
-    public ResponseEntity<Response<Void>> handle(ConversationFileAccessException exception) {
-        String code = exception.getCode();
-        HttpStatus status = code.endsWith("FORBIDDEN") ? HttpStatus.FORBIDDEN
-                : code.endsWith("NOT_FOUND") ? HttpStatus.NOT_FOUND
-                : code.endsWith("TOO_LARGE") ? HttpStatus.PAYLOAD_TOO_LARGE
-                : code.endsWith("BUSY") ? HttpStatus.TOO_MANY_REQUESTS
-                : HttpStatus.CONFLICT;
-        return ResponseEntity.status(status).body(Response.<Void>builder().code(code).info(code).build());
     }
 
     private <T> Response<T> success(T data) {
