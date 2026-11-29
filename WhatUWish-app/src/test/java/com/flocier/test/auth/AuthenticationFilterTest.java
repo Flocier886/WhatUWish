@@ -2,6 +2,8 @@ package com.flocier.test.auth;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.flocier.application.agent.auth.JwtTokenService;
+import com.flocier.trigger.http.support.TraceContext;
+import com.jayway.jsonpath.JsonPath;
 import com.flocier.trigger.http.auth.AuthenticationFilter;
 import com.flocier.types.auth.AuthenticatedUser;
 import com.flocier.types.auth.UserRequestContext;
@@ -52,7 +54,14 @@ public class AuthenticationFilterTest {
         filter.doFilter(request, response, chain);
 
         Assert.assertEquals(401, response.getStatus());
-        Assert.assertTrue(response.getContentAsString().contains("UNAUTHENTICATED"));
+        String body = response.getContentAsString();
+        Assert.assertEquals("UNAUTHENTICATED", JsonPath.read(body, "$.code"));
+        Assert.assertEquals("AUTH_REQUIRED", JsonPath.read(body, "$.error.code"));
+        Assert.assertEquals("LOGIN", JsonPath.read(body, "$.error.action"));
+        Assert.assertEquals(Boolean.FALSE, JsonPath.read(body, "$.error.retryable"));
+        String traceId = response.getHeader(TraceContext.HEADER_NAME);
+        Assert.assertNotNull(traceId);
+        Assert.assertEquals(traceId, JsonPath.read(body, "$.error.traceId"));
         Assert.assertNull(chain.getRequest());
     }
 
@@ -65,7 +74,26 @@ public class AuthenticationFilterTest {
         filter.doFilter(request, response, new MockFilterChain());
 
         Assert.assertEquals(401, response.getStatus());
-        Assert.assertTrue(response.getContentAsString().contains("TOKEN_INVALID"));
+        String body = response.getContentAsString();
+        Assert.assertEquals("TOKEN_INVALID", JsonPath.read(body, "$.code"));
+        Assert.assertEquals("AUTH_REQUIRED", JsonPath.read(body, "$.error.code"));
+    }
+
+    @Test
+    public void shouldRejectExpiredTokenAsAuthExpired() throws Exception {
+        String token = jwt.issueAccessToken("user-a", "session-1", UserRole.USER,
+                Instant.now().minusSeconds(jwt.accessTokenTtlSeconds() + 60));
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/runtime/sessions");
+        request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + token);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        filter.doFilter(request, response, new MockFilterChain());
+
+        Assert.assertEquals(401, response.getStatus());
+        String body = response.getContentAsString();
+        Assert.assertEquals("TOKEN_EXPIRED", JsonPath.read(body, "$.code"));
+        Assert.assertEquals("AUTH_EXPIRED", JsonPath.read(body, "$.error.code"));
+        Assert.assertEquals("LOGIN", JsonPath.read(body, "$.error.action"));
     }
 
     @Test
@@ -95,7 +123,10 @@ public class AuthenticationFilterTest {
         filter.doFilter(request, response, chain);
 
         Assert.assertEquals(403, response.getStatus());
-        Assert.assertTrue(response.getContentAsString().contains("ADMIN_REQUIRED"));
+        String body = response.getContentAsString();
+        Assert.assertEquals("ADMIN_REQUIRED", JsonPath.read(body, "$.code"));
+        Assert.assertEquals("FORBIDDEN", JsonPath.read(body, "$.error.code"));
+        Assert.assertEquals("BACK", JsonPath.read(body, "$.error.action"));
         Assert.assertNull(chain.getRequest());
     }
 

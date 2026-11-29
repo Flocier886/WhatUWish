@@ -10,9 +10,6 @@ import com.flocier.application.agent.image.result.ImageWorkbenchHistoryPageView;
 import com.flocier.application.agent.image.result.ImageWorkbenchResultView;
 import com.flocier.domain.agent.artifact.content.ArtifactContentAccessService;
 import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFile;
-import com.flocier.types.artifact.exception.ArtifactContentAccessException;
-import com.flocier.types.artifact.model.ArtifactAccessState;
-import com.flocier.types.file.exception.ConversationFileAccessException;
 import com.flocier.types.imagegeneration.exception.WorkbenchImageGenerationException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -20,10 +17,8 @@ import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -128,36 +123,6 @@ public class ImageGenerationWorkbenchController {
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
                         .filename(safeFileName(download.getFileName()), StandardCharsets.UTF_8).build().toString())
                 .body(body);
-    }
-
-    @ExceptionHandler(WorkbenchImageGenerationException.class)
-    public ResponseEntity<Response<Void>> handleWorkbenchException(WorkbenchImageGenerationException exception) {
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Response.<Void>builder()
-                .code(exception.getErrorCode())
-                .info(exception.getMessage())
-                .build());
-    }
-
-    /** 工作台以文件会话为边界；跨用户会话沿用文件边界的 403，不回落为服务端错误。 */
-    @ExceptionHandler(ConversationFileAccessException.class)
-    public ResponseEntity<Response<Void>> handleFileSessionAccess(ConversationFileAccessException exception) {
-        String code = exception.getCode();
-        HttpStatus status = code.endsWith("FORBIDDEN") ? HttpStatus.FORBIDDEN
-                : code.endsWith("NOT_FOUND") ? HttpStatus.NOT_FOUND : HttpStatus.CONFLICT;
-        return ResponseEntity.status(status).body(Response.<Void>builder()
-                .code(code)
-                .info(code)
-                .build());
-    }
-
-    @ExceptionHandler(ArtifactContentAccessException.class)
-    public ResponseEntity<Response<Void>> handleArtifactAccessException(ArtifactContentAccessException exception) {
-        HttpStatus status = exception.getState() == ArtifactAccessState.FORBIDDEN ? HttpStatus.FORBIDDEN
-                : exception.getState() == ArtifactAccessState.NOT_FOUND ? HttpStatus.NOT_FOUND : HttpStatus.CONFLICT;
-        return ResponseEntity.status(status).body(Response.<Void>builder()
-                .code(exception.getState().name())
-                .info("ARTIFACT_UNAVAILABLE")
-                .build());
     }
 
     private List<ImageWorkbenchUpload> inputs(List<MultipartFile> files) throws IOException {

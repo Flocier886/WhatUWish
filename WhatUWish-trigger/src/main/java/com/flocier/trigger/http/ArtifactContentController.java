@@ -2,17 +2,13 @@ package com.flocier.trigger.http;
 
 import com.flocier.api.response.Response;
 import com.flocier.application.agent.artifact.ArtifactContentApplicationService;
-import com.flocier.types.artifact.model.ArtifactAccessState;
-import com.flocier.types.artifact.exception.ArtifactContentAccessException;
 import com.flocier.domain.agent.artifact.content.ArtifactContentAccessService;
 import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFile;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -31,11 +27,7 @@ public class ArtifactContentController {
     @GetMapping
     public ResponseEntity<Response<ArtifactDeliveryFile>> metadata(@PathVariable("runId") String runId,
                                                                     @PathVariable("artifactId") String artifactId) {
-        try {
-            return ResponseEntity.ok(success(artifactContentApplicationService.metadata(runId, artifactId)));
-        } catch (ArtifactContentAccessException exception) {
-            return accessError(exception.getState());
-        }
+        return ResponseEntity.ok(success(artifactContentApplicationService.metadata(runId, artifactId)));
     }
 
     @GetMapping("/preview")
@@ -73,14 +65,6 @@ public class ArtifactContentController {
                 .body(body);
     }
 
-    @ExceptionHandler(ArtifactContentAccessException.class)
-    public ResponseEntity<Response<Void>> handleAccessException(ArtifactContentAccessException exception) {
-        HttpStatus status = exception.getState() == ArtifactAccessState.FORBIDDEN ? HttpStatus.FORBIDDEN
-                : exception.getState() == ArtifactAccessState.NOT_FOUND ? HttpStatus.NOT_FOUND : HttpStatus.CONFLICT;
-        return ResponseEntity.status(status).body(Response.<Void>builder()
-                .code(exception.getState().name()).info("ARTIFACT_UNAVAILABLE").build());
-    }
-
     private MediaType parseMediaType(String value) {
         try {
             return value == null || value.isBlank() ? MediaType.APPLICATION_OCTET_STREAM : MediaType.parseMediaType(value);
@@ -92,13 +76,6 @@ public class ArtifactContentController {
     private String safeFileName(String value) {
         String name = value == null ? "artifact.bin" : value.replaceAll("[\\r\\n]", "").trim();
         return name.isBlank() ? "artifact.bin" : name;
-    }
-
-    private ResponseEntity<Response<ArtifactDeliveryFile>> accessError(ArtifactAccessState state) {
-        HttpStatus status = state == ArtifactAccessState.FORBIDDEN ? HttpStatus.FORBIDDEN
-                : state == ArtifactAccessState.NOT_FOUND ? HttpStatus.NOT_FOUND : HttpStatus.CONFLICT;
-        return ResponseEntity.status(status).body(Response.<ArtifactDeliveryFile>builder()
-                .code(state.name()).info("ARTIFACT_UNAVAILABLE").build());
     }
 
     private Response<ArtifactDeliveryFile> success(ArtifactDeliveryFile data) {

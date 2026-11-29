@@ -1,5 +1,6 @@
 package com.flocier.api.response;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -18,5 +19,9 @@ public class Response<T> implements Serializable {
     private String code;
     private String info;
     private T data;
+
+    /** 失败时出现；成功响应不输出该字段，保持 code/info/data 的旧结构。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private ApiError error;
 
 }

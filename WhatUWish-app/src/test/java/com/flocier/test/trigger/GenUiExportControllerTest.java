@@ -5,7 +5,9 @@ import com.flocier.application.agent.runtimeevent.history.RuntimeHistoryQuerySer
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeHistoryEventDTO;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeRunReplayDTO;
 import com.flocier.domain.agent.runtime.event.ToolResultPayload;
+import com.flocier.trigger.http.ApiExceptionHandler;
 import com.flocier.trigger.http.GenUiExportController;
+import com.flocier.types.file.exception.ConversationFileAccessException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -34,7 +36,9 @@ public class GenUiExportControllerTest {
         when(history.findRun("run-1")).thenReturn(Optional.of(new RuntimeRunReplayDTO("run-1", "s1",
                 "request", "agent", "task", "COMPLETED", Instant.now(), Instant.now(), "", null,
                 null, true, false, List.of(event))));
-        mvc = MockMvcBuilders.standaloneSetup(new GenUiExportController(sessions, history)).build();
+        mvc = MockMvcBuilders.standaloneSetup(new GenUiExportController(sessions, history))
+                .setControllerAdvice(new ApiExceptionHandler())
+                .build();
     }
 
     @Test public void exportsPdfAndDocxWithSessionCheck() throws Exception {
@@ -51,28 +55,55 @@ public class GenUiExportControllerTest {
         verify(sessions, times(2)).requireAccess("s1");
     }
 
-    @Test public void rejectsInvalidTreeAndFormat() throws Exception {
+    @Test public void rejectsInvalidInputsAndMissingResources() throws Exception {
         mvc.perform(post("/api/v1/genui/sessions/s1/export/pdf")
                 .contentType("application/json")
-                .content("{\"runId\":\"run-1\",\"canvasId\":\"canvas-1\",\"tree\":{\"kind\":\"Missing\"}}"))
-                .andExpect(status().isBadRequest());
+                .content("{\"runId\":\"run-1\",\"canvasId\":\"canvas-1\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("400"))
+                .andExpect(jsonPath("$.info").value("缺少导出内容"))
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_FAILED"));
         mvc.perform(post("/api/v1/genui/sessions/s1/export/html")
                 .contentType("application/json").content(TREE))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.info").value("导出格式不支持"))
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_FAILED"));
         mvc.perform(post("/api/v1/genui/sessions/s1/export/pdf")
                 .contentType("application/json")
                 .content(TREE.replace("\"canvasId\":\"canvas-1\"", "\"canvasId\":\"\"")))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.info").value("缺少画布标识"))
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_FAILED"));
         mvc.perform(post("/api/v1/genui/sessions/s1/export/pdf")
                 .contentType("application/json")
                 .content(TREE.replace("\"tree\"", "\"mode\":\"unknown\",\"tree\"")))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.info").value("导出模式不支持"))
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_FAILED"));
         mvc.perform(post("/api/v1/genui/sessions/other/export/pdf")
                 .contentType("application/json").content(TREE))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"))
+                .andExpect(jsonPath("$.info").value("运行不存在或已删除"))
+                .andExpect(jsonPath("$.error.code").value("NOT_FOUND"));
         mvc.perform(post("/api/v1/genui/sessions/s1/export/pdf")
                 .contentType("application/json")
                 .content(TREE.replace("canvas-1", "invented")))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"))
+                .andExpect(jsonPath("$.info").value("画布不存在或已被删除"))
+                .andExpect(jsonPath("$.error.code").value("NOT_FOUND"));
+    }
+
+    @Test public void hidesCrossUserSessionAsNotFound() throws Exception {
+        doThrow(new ConversationFileAccessException("FILE_SESSION_FORBIDDEN"))
+                .when(sessions).requireAccess("forbidden");
+
+        mvc.perform(post("/api/v1/genui/sessions/forbidden/export/pdf")
+                .contentType("application/json").content(TREE))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("FILE_SESSION_FORBIDDEN"))
+                .andExpect(jsonPath("$.info").value("文件会话不存在或已被删除"))
+                .andExpect(jsonPath("$.error.code").value("NOT_FOUND"));
     }
 }
