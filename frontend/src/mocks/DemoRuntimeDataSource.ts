@@ -1,5 +1,6 @@
 import type { ListSessionsOptions, RuntimeDataSource, SessionUpdatePatch } from '@/gateways/RuntimeDataSource';
-import type { ConversationSnapshot, DeleteSessionResult, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand } from '@/domain/runtime/types';
+import type { CancelRunResult, ConversationSnapshot, DeleteSessionResult, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand } from '@/domain/runtime/types';
+import { isTerminalStatus } from '@/domain/runtime/types';
 import { DEMO_SESSION_ID, createLiveReplay, demoAgents, historyRuns, replayFixtures } from './runtime-fixtures';
 
 const pause = (milliseconds: number) => new Promise<void>((resolve) => window.setTimeout(resolve, milliseconds));
@@ -94,6 +95,24 @@ export class DemoRuntimeDataSource implements RuntimeDataSource {
     const session = this.sessions.get(run.sessionId);
     if (session) this.sessions.set(run.sessionId, { ...session, title: session.runCount === 0 ? run.task.slice(0, 22) : session.title, updatedAt: now, runCount: session.runCount + 1, messageCount: (session.messageCount ?? 0) + 2 });
     return run;
+  }
+
+  async cancelRun(runId: string): Promise<CancelRunResult> {
+    await pause(40);
+    const run = this.runs.get(runId);
+    if (!run) throw new Error('未找到请求的运行。');
+    if (isTerminalStatus(run.status)) return { runId, status: run.status, accepted: false };
+    const replay = this.replays.get(runId);
+    const cancelledAt = new Date().toISOString();
+    if (replay) {
+      replay.events = [...replay.events, {
+        schemaVersion: 'v1', eventId: `cancel-${runId}`, sequence: (replay.events.at(-1)?.sequence ?? 0) + 1,
+        eventType: 'RUN_CANCELLED', occurredAt: cancelledAt, sessionId: run.sessionId, runId,
+        requestId: run.requestId, agentId: run.agentId, payload: { status: 'CANCELLED', message: '用户已停止运行' },
+      }];
+    }
+    this.runs.set(runId, { ...run, status: 'CANCELLED', finishedAt: cancelledAt });
+    return { runId, status: 'CANCELLING', accepted: true };
   }
 
   async subscribeRunEvents(runId: string, listener: (event: RuntimeEvent) => void, signal: AbortSignal): Promise<void> {

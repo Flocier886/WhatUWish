@@ -86,7 +86,7 @@ function RunConversation({ run, state, operations, desktopControls = [], onCompl
   const view = useMemo(() => deriveRunPresentation(events, run), [events, run]);
   const genUiCanvases = useMemo(() => projectGenUiCanvases(events), [events]);
   const presentationEvents = view.finalEventId ? events.filter((event) => event.eventId === view.finalEventId) : [];
-  const presentation = usePresentationQueue(presentationEvents, Boolean(run.summary || run.error || run.isHistorical));
+  const presentation = usePresentationQueue(presentationEvents, Boolean(run.summary || run.error || run.isHistorical || run.status === 'CANCELLED'));
   const visibleText = view.finalEventId ? presentation.textByEventId[view.finalEventId] ?? '' : view.finalText;
   const isActive = !run.isHistorical && (run.status === 'CONNECTING' || run.status === 'RUNNING');
   const isRevealing = view.finalEventId ? presentation.pendingEventIds.includes(view.finalEventId) : false;
@@ -126,7 +126,10 @@ function RunConversation({ run, state, operations, desktopControls = [], onCompl
         {visibleText ? <SafeMarkdown content={visibleText} /> : <span>正在生成回答</span>}
       </div>}
       {view.isFinal && view.finalText && <div className="answer-actions"><span className="answer-finalized"><Sparkles size={12} />回答已整理完成</span><button type="button" onClick={() => { void copyAnswer(); }} aria-label="复制回答原文" title="复制回答原文">{copyState === 'copied' ? <Check size={16} /> : <Copy size={16} />}</button>{copyState !== 'idle' && <span role="status">{copyState === 'copied' ? '已复制' : '复制失败，请检查浏览器权限'}</span>}</div>}
-      {run.error && <div className="agent-error"><CircleAlert size={15} /><span>{run.error.message}</span></div>}
+      {run.status === 'CANCELLED' && <div className="agent-cancelled-status" role="status">
+        <span>已停止</span><small>已保留已完成的过程与产物</small>
+      </div>}
+      {run.error && run.status !== 'CANCELLED' && <div className="agent-error"><CircleAlert size={15} /><span>{run.error.message}</span></div>}
     </div></div>
     <ConversationFilePreviewDialog file={previewFile} onClose={() => setPreviewFile(undefined)} />
   </article>;

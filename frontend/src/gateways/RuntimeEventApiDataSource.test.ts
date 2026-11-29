@@ -121,6 +121,83 @@ describe('RuntimeEventApiDataSource', () => {
     expect(conversation.replays[0].events[0].eventType).toBe('REPORT_CONTENT_DELTA');
   });
 
+  it('停止请求按 T-02 envelope 解析 200 accepted=true/false', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        code: '0000', info: '已请求停止', data: { runId: 'run-1', status: 'CANCELLING', accepted: true },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        code: '0000', info: '运行已结束', data: { runId: 'run-1', status: 'COMPLETED', accepted: false },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const source = new RuntimeEventApiDataSource();
+
+    expect(await source.cancelRun('run-1')).toEqual({ runId: 'run-1', status: 'CANCELLING', accepted: true });
+    expect(await source.cancelRun('run-1')).toEqual({ runId: 'run-1', status: 'COMPLETED', accepted: false });
+    expect(fetchMock.mock.calls[0][0]).toContain('/api/v1/runtime-events/runs/run-1/cancel');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'POST' });
+  });
+
+  it('停止请求把 409/404 交给统一错误契约', async () => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        code: 'RUN_NOT_CANCELLABLE', info: '该运行已经结束，无需停止。',
+        error: { code: 'RUN_NOT_CANCELLABLE', message: '该运行已经结束，无需停止。', retryable: false, action: 'BACK', traceId: 'trace-409' },
+      }), { status: 409, headers: { 'Content-Type': 'application/json', 'X-Trace-Id': 'trace-409' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        code: 'NOT_FOUND', info: '运行不存在或已被删除。',
+        error: { code: 'NOT_FOUND', message: '运行不存在或已被删除。', retryable: false, action: 'BACK', traceId: 'trace-404' },
+      }), { status: 404, headers: { 'Content-Type': 'application/json', 'X-Trace-Id': 'trace-404' } })));
+    const source = new RuntimeEventApiDataSource();
+
+    await expect(source.cancelRun('run-1')).rejects.toMatchObject({
+      status: 409, code: 'RUN_NOT_CANCELLABLE', action: 'BACK', traceId: 'trace-409',
+    });
+    await expect(source.cancelRun('run-1')).rejects.toMatchObject({
+      status: 404, code: 'NOT_FOUND', traceId: 'trace-404',
+    });
+  });
+
+  it('停止请求网络失败时抛出带固定文案的 AppError', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')));
+
+    const failure = await new RuntimeEventApiDataSource().cancelRun('run-1').catch((cause: unknown) => cause);
+
+    expect(failure).toBeInstanceOf(AppError);
+    expect(failure).toMatchObject({
+      status: 0,
+      code: 'NETWORK_ERROR',
+      message: '网络不可用，停止请求未发送。',
+      retryable: true,
+      action: 'RETRY',
+    });
+  });
+
+  it('SSE 将 RUN_CANCELLED 视为终态，不误报收到终态前断开', async () => {
+    const base = { schemaVersion: 'v1', occurredAt: '2026-11-29T00:00:00Z',
+      sessionId: 'session-a', runId: 'run-cancel', requestId: 'request-cancel', agentId: 'react-runtime' };
+    const started = { ...base, eventId: 'event-1', sequence: 1, eventType: 'RUN_STARTED', payload: { status: 'RUNNING', task: '任务' } };
+    const cancelled = { ...base, eventId: 'event-2', sequence: 2, eventType: 'RUN_CANCELLED', payload: { status: 'CANCELLED', message: '用户已停止运行' } };
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(`event: runtime-event\ndata: ${JSON.stringify(started)}\n\n`));
+        controller.enqueue(encoder.encode(`event: runtime-event\ndata: ${JSON.stringify(cancelled)}\n\n`));
+        controller.close();
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(stream, {
+      status: 200, headers: { 'X-Run-Id': 'run-cancel', 'X-Request-Id': 'request-cancel' },
+    })));
+    const source = new RuntimeEventApiDataSource();
+    const run = await source.startRun({ agentId: 'react-runtime', sessionId: 'session-a', task: '任务' });
+    const listener = vi.fn();
+
+    await expect(source.subscribeRunEvents(run.runId, listener, new AbortController().signal)).resolves.toBeUndefined();
+
+    expect(listener.mock.calls.map(([event]) => event.eventType)).toEqual(['RUN_STARTED', 'RUN_CANCELLED']);
+  });
+
   it('解析会话与 Run 分页游标并透传 after', async () => {
     const fetchMock = vi.fn().mockImplementation((url: string) => {
       if (url.includes('/sessions?')) return Promise.resolve(new Response(JSON.stringify({ code: '0000', data: {

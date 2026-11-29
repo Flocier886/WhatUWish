@@ -1,4 +1,4 @@
-import { ArrowUp, Bot, Check, ChevronDown, FileText, FolderOpen, LoaderCircle, Paperclip, Plus, RefreshCw, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { ArrowUp, Bot, Check, ChevronDown, FileText, FolderOpen, LoaderCircle, Paperclip, Plus, RefreshCw, SlidersHorizontal, Square, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import type { AgentSummary } from '@/domain/runtime/types';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
@@ -11,8 +11,9 @@ function agentStrategyLabel(agent?: AgentSummary) {
   return 'ReAct · 适合多步推理和工具执行';
 }
 
-export function TaskComposer({ agents, selectedAgentId, sessionId = '', onSelect, onCreateSession, submitting, onSubmit, suggestedTask, onSuggestedTaskUsed }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; onSelect(agentId: string): void; onCreateSession?(): Promise<void>; submitting: boolean; onSubmit(task: string, maxStep: number, fileIds?: string[]): Promise<boolean | void>; suggestedTask?: string; onSuggestedTaskUsed?(): void }) {
+export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onSelect, onCreateSession, submitting, onSubmit, suggestedTask, onSuggestedTaskUsed }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; onCancelRun?(runId: string): void; onSelect(agentId: string): void; onCreateSession?(): Promise<void>; submitting: boolean; onSubmit(task: string, maxStep: number, fileIds?: string[]): Promise<boolean | void>; suggestedTask?: string; onSuggestedTaskUsed?(): void }) {
   const [task, setTask] = useState('');
+  const [slowCancel, setSlowCancel] = useState(false);
   const [maxStep, setMaxStep] = useState(10);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
@@ -57,6 +58,14 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', onSelect
   }, [sessionId]);
 
   useEffect(() => { if (filesOpen) void refreshFiles(); }, [filesOpen, refreshFiles]);
+
+  // 停止请求 2 秒仍未收到终态：保持停止中并允许再次点击（幂等）。
+  useEffect(() => {
+    if (!cancelling) { setSlowCancel(false); return; }
+    setSlowCancel(false);
+    const timer = window.setTimeout(() => setSlowCancel(true), 2000);
+    return () => window.clearTimeout(timer);
+  }, [cancelling]);
 
   useEffect(() => {
     if (!filesOpen) return;
@@ -107,7 +116,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', onSelect
   /** 上传仍在进行或已失败时阻止发送；请求失败保留消息与附件，方便用户重试。 */
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (submitting) return;
+    if (submitting || activeRunId) return;
     if (!selectedAgentId) { setError('请选择一个可用 Agent 后再发送消息。'); return; }
     if (!task.trim()) { setError('请输入消息。'); return; }
     setError(undefined);
@@ -207,9 +216,18 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', onSelect
             <small>步数越高，Agent 可以执行更多轮工具调用。</small>
           </div>}
         </div>
-        <button className="wb-send" type="submit" disabled={submitting || blockedByUpload || selectableAgents.length === 0} aria-label={submitting ? '正在发送' : '发送消息'}>{submitting ? <LoaderCircle className="spin" size={17} /> : <ArrowUp size={17} />}</button>
+        {activeRunId ? <button className="wb-send wb-stop" type="button"
+          disabled={cancelling && !slowCancel}
+          aria-label={cancelling ? (slowCancel ? '重试停止运行' : '正在停止运行') : '停止运行'}
+          title={cancelling ? (slowCancel ? '仍在等待服务端确认停止，可再次点击' : '正在停止…') : '停止运行'}
+          onClick={() => onCancelRun?.(activeRunId)}>
+          {cancelling ? <LoaderCircle className="spin" size={17} /> : <Square size={15} fill="currentColor" />}
+        </button> : <button className="wb-send" type="submit" disabled={submitting || blockedByUpload || selectableAgents.length === 0} aria-label={submitting ? '正在发送' : '发送消息'}>{submitting ? <LoaderCircle className="spin" size={17} /> : <ArrowUp size={17} />}</button>}
       </div>
     </div>
+    {activeRunId && <p className="composer-hint wb-cancel-hint" role="status">
+      {cancelling ? (slowCancel ? '正在停止当前运行… 仍在等待服务端确认停止…' : '正在停止当前运行…') : '运行进行中；输入内容会保留，可随时停止。'}
+    </p>}
     {(error || notice) && <p className="composer-hint">{error ? <span className="field-error" role="alert">{error}</span> : notice}</p>}
     <ConversationFilePreviewDialog file={previewFile} onClose={() => setPreviewFile(undefined)} />
   </form>;

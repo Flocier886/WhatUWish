@@ -1,6 +1,6 @@
 import type { LlmResponsePayload, RunSummary, RuntimeEvent } from '@/domain/runtime/types';
 
-export type RunPhase = 'IDLE' | 'THINKING' | 'USING_TOOL' | 'SUMMARIZING' | 'COMPLETED' | 'FAILED';
+export type RunPhase = 'IDLE' | 'THINKING' | 'USING_TOOL' | 'SUMMARIZING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
 
 export interface RunPresentation {
   phase: RunPhase;
@@ -23,6 +23,7 @@ function isSummaryResponse(event: RuntimeEvent): boolean {
 function statusForEvent(event: RuntimeEvent | undefined, run: RunSummary): Pick<RunPresentation, 'phase' | 'statusLabel'> {
   if (run.status === 'FAILED') return { phase: 'FAILED', statusLabel: '本次运行未能完成' };
   if (run.status === 'COMPLETED') return { phase: 'COMPLETED', statusLabel: '已完成' };
+  if (run.status === 'CANCELLED') return { phase: 'CANCELLED', statusLabel: '已停止' };
   if (run.status === 'WAITING_USER_INPUT') return { phase: 'IDLE', statusLabel: '等待用户操作桌面' };
   if (event && isSummaryResponse(event)) return { phase: 'SUMMARIZING', statusLabel: '正在整理最终回答' };
   if (event?.eventType === 'TOOL_RESULT') return { phase: 'USING_TOOL', statusLabel: '正在分析工具返回的信息' };
@@ -38,8 +39,10 @@ export function deriveRunPresentation(events: RuntimeEvent[], run: RunSummary): 
   const llmResponses = ordered.filter((event) => event.eventType === 'LLM_RESPONSE');
   const summaryResponse = [...llmResponses].reverse().find(isSummaryResponse);
   const visibleResponse = summaryResponse ?? llmResponses.at(-1);
+  // 取消后的 summary 是“已停止”说明，不是最终回答；继续展示停止前最后一次模型文本。
   const finalText = run.status === 'WAITING_USER_INPUT' ? ''
-    : run.summary || String((visibleResponse?.payload as LlmResponsePayload | undefined)?.text ?? '');
+    : run.status === 'CANCELLED' ? String((visibleResponse?.payload as LlmResponsePayload | undefined)?.text ?? '')
+      : run.summary || String((visibleResponse?.payload as LlmResponsePayload | undefined)?.text ?? '');
   const latestProcessEvent = ordered.at(-1);
   const status = statusForEvent(summaryResponse ?? latestProcessEvent, run);
 
@@ -50,7 +53,7 @@ export function deriveRunPresentation(events: RuntimeEvent[], run: RunSummary): 
       : llmResponses.filter((event) => event.eventId !== visibleResponse?.eventId).length,
     finalText,
     finalEventId: run.summary || run.status === 'WAITING_USER_INPUT' ? undefined : visibleResponse?.eventId,
-    isStreaming: Boolean(visibleResponse) && !run.summary && !run.error && !run.isHistorical,
-    isFinal: Boolean(run.summary) || run.status === 'COMPLETED',
+    isStreaming: Boolean(visibleResponse) && !run.summary && !run.error && !run.isHistorical && run.status !== 'CANCELLED',
+    isFinal: run.status !== 'CANCELLED' && (Boolean(run.summary) || run.status === 'COMPLETED'),
   };
 }

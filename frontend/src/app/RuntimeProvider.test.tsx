@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RuntimeProvider, useRuntimeContext } from './RuntimeProvider';
+import { AppError } from '@/gateways/app-error';
 import type { RuntimeDataSource } from '@/gateways/RuntimeDataSource';
 import type { RunReplay, RunSummary, RuntimeEvent, ToolProgressPayload } from '@/domain/runtime/types';
 
@@ -83,6 +85,7 @@ function createDataSource(overrides: Partial<RuntimeDataSource> = {}): RuntimeDa
     }),
     listAgents: async () => [],
     startRun: async () => run,
+    cancelRun: async (runId) => ({ runId, status: 'CANCELLING', accepted: true }),
     subscribeRunEvents: async () => undefined,
     listRuns: async () => [],
     getRunReplay: async () => replay([]),
@@ -153,6 +156,31 @@ function SessionPagingProbe() {
   const { sessions, sessionsHasMore, loadMoreSessions } = useRuntimeContext();
   return <><button type="button" onClick={() => void loadMoreSessions()}>更多会话</button>
     <output data-testid="session-page">{sessions.map((session) => session.sessionId).join(',')}|{String(sessionsHasMore)}</output></>;
+}
+
+function CancelProbe({ runId }: { runId: string }) {
+  const { state, startRun, cancelRun, cancellingRunIds, cancelErrors } = useRuntimeContext();
+  const [result, setResult] = useState('IDLE');
+  return <>
+    <button type="button" onClick={() => { void startRun({ agentId: run.agentId, sessionId: run.sessionId, task: run.task }); }}>启动</button>
+    <button type="button" onClick={() => {
+      void cancelRun(runId).then((value) => setResult(`${value.ok}|${value.accepted}|${value.status ?? ''}`));
+    }}>停止</button>
+    <output data-testid="cancel-state">
+      {`${state.runsById[runId]?.status ?? 'MISSING'}|${String(cancellingRunIds.has(runId))}|${String(Boolean(cancelErrors[runId]))}|${result}`}
+    </output>
+  </>;
+}
+
+function UnstoppableProbe({ runId }: { runId: string }) {
+  const { state, startRun, cancelRun, cancellingRunIds, unstoppableRunIds, cancelErrors } = useRuntimeContext();
+  return <>
+    <button type="button" onClick={() => { void startRun({ agentId: run.agentId, sessionId: run.sessionId, task: run.task }); }}>启动孤儿</button>
+    <button type="button" onClick={() => { void cancelRun(runId); }}>再次停止</button>
+    <output data-testid="unstoppable-state">
+      {`${state.runsById[runId]?.status ?? 'MISSING'}|${String(cancellingRunIds.has(runId))}|${String(unstoppableRunIds.has(runId))}|${String(Boolean(cancelErrors[runId]))}`}
+    </output>
+  </>;
 }
 
 function RunPagingProbe() {
@@ -354,6 +382,112 @@ describe('RuntimeProvider', () => {
     const page = screen.getByTestId('session-page').textContent ?? '';
     expect(page.match(/recent/g)).toHaveLength(1);
     expect(listSessions).toHaveBeenNthCalledWith(2, { after: 'cursor-1', limit: 20 });
+  });
+
+  it('停止受理后保持“正在停止”，收到 RUN_CANCELLED 才进入终态', async () => {
+    const user = userEvent.setup();
+    let emit: ((event: RuntimeEvent) => void) | undefined;
+    const cancelRun = vi.fn(async (runId: string) => ({ runId, status: 'CANCELLING' as const, accepted: true }));
+    const source = createDataSource({
+      cancelRun,
+      subscribeRunEvents: async (_runId, listener) => { emit = listener; },
+    });
+    render(<RuntimeProvider dataSource={source}><CancelProbe runId={run.runId} /></RuntimeProvider>);
+
+    await user.click(screen.getByRole('button', { name: '启动' }));
+    await waitFor(() => expect(screen.getByTestId('cancel-state').textContent).toBe('CONNECTING|false|false|IDLE'));
+    await user.click(screen.getByRole('button', { name: '停止' }));
+    await waitFor(() => expect(screen.getByTestId('cancel-state').textContent).toBe('CONNECTING|true|false|true|true|CANCELLING'));
+
+    act(() => {
+      emit?.({
+        schemaVersion: 'v1', eventId: 'cancel-event-1', sequence: 1, eventType: 'RUN_CANCELLED',
+        occurredAt: '2026-11-29T00:00:00Z', sessionId: run.sessionId, runId: run.runId,
+        requestId: run.requestId, agentId: run.agentId,
+        payload: { status: 'CANCELLED', message: '用户已停止运行' },
+      });
+    });
+
+    await waitFor(() => expect(screen.getByTestId('cancel-state').textContent).toBe('CANCELLED|false|false|true|true|CANCELLING'));
+  });
+
+  it('停止失败恢复按钮并保留 AppError，不把 Run 本地改成终态', async () => {
+    const user = userEvent.setup();
+    const failure = new AppError({
+      status: 409, code: 'RUN_NOT_CANCELLABLE', message: '该运行已经结束，无需停止。',
+      retryable: false, action: 'BACK', traceId: 'trace-cancel-409',
+    });
+    const cancelRun = vi.fn().mockRejectedValue(failure);
+    render(<RuntimeProvider dataSource={createDataSource({ cancelRun })}><CancelProbe runId={run.runId} /></RuntimeProvider>);
+
+    await user.click(screen.getByRole('button', { name: '启动' }));
+    await waitFor(() => expect(screen.getByTestId('cancel-state').textContent).toBe('CONNECTING|false|false|IDLE'));
+    await user.click(screen.getByRole('button', { name: '停止' }));
+
+    await waitFor(() => expect(screen.getByTestId('cancel-state').textContent).toBe('CONNECTING|false|true|false|false|'));
+  });
+
+  it('409 后标记为不可停止但保留 RUNNING，重复请求不会锁死或伪造终态', async () => {
+    const user = userEvent.setup();
+    const cancelRun = vi.fn().mockRejectedValue(new AppError({
+      status: 409, code: 'RUN_NOT_CANCELLABLE', message: '该运行已经结束，无需停止。',
+      retryable: false, action: 'BACK', traceId: 'trace-orphan-409',
+    }));
+    render(<RuntimeProvider dataSource={createDataSource({ cancelRun })}><UnstoppableProbe runId={run.runId} /></RuntimeProvider>);
+
+    await user.click(screen.getByRole('button', { name: '启动孤儿' }));
+    await waitFor(() => expect(screen.getByTestId('unstoppable-state').textContent).toBe('CONNECTING|false|false|false'));
+    await user.click(screen.getByRole('button', { name: '再次停止' }));
+    await waitFor(() => expect(screen.getByTestId('unstoppable-state').textContent).toBe('CONNECTING|false|true|true'));
+
+    await user.click(screen.getByRole('button', { name: '再次停止' }));
+    await waitFor(() => expect(cancelRun).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId('unstoppable-state').textContent).toBe('CONNECTING|false|true|true');
+  });
+
+  it('重复点击停止保持幂等请求，终态前持续显示正在停止', async () => {
+    const user = userEvent.setup();
+    const cancelRun = vi.fn(async (runId: string) => ({ runId, status: 'CANCELLING' as const, accepted: true }));
+    render(<RuntimeProvider dataSource={createDataSource({ cancelRun })}><CancelProbe runId={run.runId} /></RuntimeProvider>);
+
+    await user.click(screen.getByRole('button', { name: '启动' }));
+    await waitFor(() => expect(screen.getByTestId('cancel-state')).toHaveTextContent('CONNECTING|false'));
+    await user.click(screen.getByRole('button', { name: '停止' }));
+    await waitFor(() => expect(cancelRun).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole('button', { name: '停止' }));
+
+    await waitFor(() => expect(cancelRun).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId('cancel-state').textContent).toContain('CONNECTING|true');
+  });
+
+  it('accepted=false 时通过权威回放对账终态，而不是本地伪造', async () => {
+    const user = userEvent.setup();
+    const cancelRun = vi.fn(async (runId: string) => ({ runId, status: 'COMPLETED' as const, accepted: false }));
+    const getRunReplay = vi.fn(async () => ({
+      run: { ...run, status: 'COMPLETED' as const },
+      events: [completedEvent],
+    }));
+    render(<RuntimeProvider dataSource={createDataSource({ cancelRun, getRunReplay })}><CancelProbe runId={run.runId} /></RuntimeProvider>);
+
+    await user.click(screen.getByRole('button', { name: '启动' }));
+    await waitFor(() => expect(screen.getByTestId('cancel-state')).toHaveTextContent('CONNECTING|false'));
+    await user.click(screen.getByRole('button', { name: '停止' }));
+
+    await waitFor(() => expect(screen.getByTestId('cancel-state').textContent).toBe('COMPLETED|false|false|true|false|COMPLETED'));
+    expect(getRunReplay).toHaveBeenCalledWith(run.runId);
+  });
+
+  it('SSE 断开不会自动调用停止', async () => {
+    const user = userEvent.setup();
+    const cancelRun = vi.fn(async (runId: string) => ({ runId, status: 'CANCELLING' as const, accepted: true }));
+    const subscribeRunEvents = vi.fn(async () => { throw new Error('connection closed'); });
+    render(<RuntimeProvider dataSource={createDataSource({ cancelRun, subscribeRunEvents })}><CancelProbe runId={run.runId} /></RuntimeProvider>);
+
+    await user.click(screen.getByRole('button', { name: '启动' }));
+    await waitFor(() => expect(subscribeRunEvents).toHaveBeenCalled());
+    await new Promise((resolve) => { window.setTimeout(resolve, 30); });
+
+    expect(cancelRun).not.toHaveBeenCalled();
   });
 
   it('会话详情加载更早记录时前插且不重复', async () => {

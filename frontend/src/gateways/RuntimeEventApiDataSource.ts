@@ -1,8 +1,8 @@
-import type { AgentSummary, ConversationSnapshot, DeleteSessionResult, DesktopControlPayload, ReportContentDeltaPayload, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand, ToolProgressPayload } from '@/domain/runtime/types';
+import type { AgentSummary, CancelRunResult, ConversationSnapshot, DeleteSessionResult, DesktopControlPayload, ReportContentDeltaPayload, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand, ToolProgressPayload } from '@/domain/runtime/types';
 import type { ListSessionsOptions, RuntimeDataSource, SessionUpdatePatch } from './RuntimeDataSource';
 import { apiFetch } from './apiFetch';
 import { readEnvelope } from './api-envelope';
-import { AppError, malformedResponse } from './app-error';
+import { AppError, isAppError, malformedResponse } from './app-error';
 type RuntimeAgentResponse = {
   agentId?: unknown;
   displayName?: unknown;
@@ -26,10 +26,15 @@ type RuntimeSessionPageResponse = {
 type RuntimeDeleteSessionResponse = {
   sessionId?: unknown; deleted?: unknown; runCount?: unknown; fileCount?: unknown; artifactCount?: unknown;
 };
+type RuntimeCancelRunResponse = { runId?: unknown; status?: unknown; accepted?: unknown };
 type IssuedFileSession = { sessionId?: unknown };
 
 const eventTypes = new Set<RuntimeEvent['eventType']>([
-  'RUN_STARTED', 'INPUT_FILE', 'RUN_STATUS', 'LLM_RESPONSE', 'TOOL_STARTED', 'TOOL_PROGRESS', 'REPORT_CONTENT_DELTA', 'TOOL_RESULT', 'ARTIFACT_CREATED', 'DESKTOP_CONTROL', 'RUN_WAITING_USER_INPUT', 'RUN_COMPLETED', 'RUN_FAILED',
+  'RUN_STARTED', 'INPUT_FILE', 'RUN_STATUS', 'LLM_RESPONSE', 'TOOL_STARTED', 'TOOL_PROGRESS', 'REPORT_CONTENT_DELTA', 'TOOL_RESULT', 'ARTIFACT_CREATED', 'DESKTOP_CONTROL', 'RUN_WAITING_USER_INPUT', 'RUN_COMPLETED', 'RUN_FAILED', 'RUN_CANCELLED',
+]);
+
+const cancelStatuses = new Set<CancelRunResult['status']>([
+  'CANCELLING', 'QUEUED', 'CONNECTING', 'RUNNING', 'WAITING_USER_INPUT', 'COMPLETED', 'FAILED', 'CANCELLED', 'DISCONNECTED',
 ]);
 
 function ensureRuntimeEvent(candidate: unknown, run: RunSummary): RuntimeEvent {
@@ -139,7 +144,8 @@ function mapHistoricalRun(item: RuntimeRunResponse): RunReplay {
   if (!runId || !sessionId || !requestId || !agentId) throw malformedResponse('历史 Run 缺少稳定关联字段。');
   const run: RunSummary = { runId, sessionId, requestId, agentId, task: stringValue(item.task),
     status: item.status === 'FAILED' ? 'FAILED' : item.status === 'COMPLETED' ? 'COMPLETED'
-      : item.status === 'WAITING_USER_INPUT' ? 'WAITING_USER_INPUT' : 'RUNNING',
+      : item.status === 'CANCELLED' ? 'CANCELLED'
+        : item.status === 'WAITING_USER_INPUT' ? 'WAITING_USER_INPUT' : 'RUNNING',
     startedAt: dateValue(item.startedAt), finishedAt: dateValue(item.finishedAt), summary: stringValue(item.summary) || undefined,
     error: stringValue(item.errorMessage) ? { code: stringValue(item.errorCode) || undefined, message: stringValue(item.errorMessage) } : undefined,
     isHistorical: item.historical !== false, dataIncomplete: item.dataIncomplete === true };
@@ -198,6 +204,29 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
     return run;
   }
 
+  /** 协作式停止：只请求停止，终态仍以 RUN_CANCELLED 事件/回放为准。 */
+  async cancelRun(runId: string): Promise<CancelRunResult> {
+    let response: Response;
+    try {
+      response = await apiFetch(`/api/v1/runtime-events/runs/${encodeURIComponent(runId)}/cancel`, {
+        method: 'POST',
+        headers: { Accept: 'application/json' },
+      });
+    } catch (cause) {
+      if (isAppError(cause)) throw cause;
+      throw new AppError({
+        status: 0, code: 'NETWORK_ERROR', message: '网络不可用，停止请求未发送。',
+        retryable: true, action: 'RETRY',
+      });
+    }
+    const data = await readEnvelope<RuntimeCancelRunResponse>(response);
+    if (data.runId !== runId || typeof data.accepted !== 'boolean'
+      || typeof data.status !== 'string' || !cancelStatuses.has(data.status as CancelRunResult['status'])) {
+      throw malformedResponse('停止请求返回了无效数据。');
+    }
+    return { runId, status: data.status as CancelRunResult['status'], accepted: data.accepted };
+  }
+
   async subscribeRunEvents(runId: string, listener: (event: RuntimeEvent) => void, signal: AbortSignal): Promise<void> {
     const connection = this.streams.get(runId);
     if (!connection) throw new AppError({ status: 0, code: 'NETWORK_ERROR', message: '未找到待消费的运行输出连接。', retryable: true, action: 'RETRY' });
@@ -211,7 +240,8 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
       let terminal = false;
       const deliver = (event: RuntimeEvent) => {
         listener(event);
-        terminal = event.eventType === 'RUN_COMPLETED' || event.eventType === 'RUN_FAILED' || event.eventType === 'RUN_WAITING_USER_INPUT';
+        terminal = event.eventType === 'RUN_COMPLETED' || event.eventType === 'RUN_FAILED'
+          || event.eventType === 'RUN_WAITING_USER_INPUT' || event.eventType === 'RUN_CANCELLED';
       };
       while (!signal.aborted) {
         const part = await reader.read();
