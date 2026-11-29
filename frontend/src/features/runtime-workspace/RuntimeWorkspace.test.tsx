@@ -56,36 +56,36 @@ describe('RuntimeWorkspace', () => {
     expect(screen.getByLabelText('多步代码分析概览')).toBeInTheDocument();
   });
 
-  it('文件工作区直接加载后端许可的预览并保留放大和下载', async () => {
+  it('产物区用统一查看器加载后端许可的预览并保留放大和下载', async () => {
     const previousFetch = globalThis.fetch;
     globalThis.fetch = vi.fn().mockResolvedValue({ ok: true, headers: new Headers({ 'content-type': 'text/markdown' }), text: async () => '# 可阅读的研究报告' });
     const runtimeProps = props();
     try {
-      render(<RuntimeWorkspace {...runtimeProps} view="files" target={{ kind: 'artifact', runId: 'run-1', artifactId: 'artifact-1' }} />);
+      render(<RuntimeWorkspace {...runtimeProps} view="artifacts" target={{ kind: 'artifact', runId: 'run-1', artifactId: 'artifact-1' }} />);
       expect(await screen.findByRole('heading', { name: '可阅读的研究报告' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: '下载文件 研究报告.md' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: '放大阅读 研究报告.md' })).toBeInTheDocument();
     } finally { globalThis.fetch = previousFetch; }
   });
 
-  it('文件失效时展示访问状态且不请求预览正文', async () => {
+  it('产物失效时展示访问原因且不请求预览正文', async () => {
     const previousFetch = globalThis.fetch;
     globalThis.fetch = vi.fn();
     const runtimeProps = props();
     try {
-      render(<RuntimeWorkspace {...runtimeProps} view="files" target={{ kind: 'artifact', runId: 'run-1', artifactId: 'artifact-1' }} artifactsById={{ 'artifact-1': { ...artifact, accessState: 'NOT_FOUND', previewSupported: false, downloadSupported: false } }} />);
+      render(<RuntimeWorkspace {...runtimeProps} view="artifacts" target={{ kind: 'artifact', runId: 'run-1', artifactId: 'artifact-1' }} artifactsById={{ 'artifact-1': { ...artifact, accessState: 'NOT_FOUND', previewSupported: false, downloadSupported: false } }} />);
       expect(await screen.findByRole('alert')).toHaveTextContent('这个文件不存在或已被删除');
       expect(screen.queryByRole('button', { name: '下载文件 研究报告.md' })).not.toBeInTheDocument();
       expect(globalThis.fetch).not.toHaveBeenCalled();
     } finally { globalThis.fetch = previousFetch; }
   });
 
-  it('动态与文件一级视图通过受控回调切换，文件视图保留放大入口', async () => {
+  it('过程与产物一级视图通过受控回调切换，产物视图保留放大入口', async () => {
     const runtimeProps = props();
     const { rerender } = render(<RuntimeWorkspace {...runtimeProps} />);
-    await userEvent.setup().click(screen.getByRole('tab', { name: /文件/ }));
-    expect(runtimeProps.onViewChange).toHaveBeenCalledWith('files');
-    rerender(<RuntimeWorkspace {...runtimeProps} view="files" target={{ kind: 'artifact', runId: 'run-1', artifactId: 'artifact-1' }} />);
+    await userEvent.setup().click(screen.getByRole('tab', { name: /产物/ }));
+    expect(runtimeProps.onViewChange).toHaveBeenCalledWith('artifacts');
+    rerender(<RuntimeWorkspace {...runtimeProps} view="artifacts" target={{ kind: 'artifact', runId: 'run-1', artifactId: 'artifact-1' }} />);
     expect(screen.getByRole('button', { name: '放大阅读 研究报告.md' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '下载文件 研究报告.md' })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('预览服务暂时不可用'));

@@ -1,0 +1,42 @@
+.list { display: grid; gap: 6px; }
+.list > h3 { color: var(--muted); font-size: 10px; font-weight: 600; }
+.empty { min-height: 120px; display: grid; place-items: center; color: var(--muted); font-size: 12px; text-align: center; }
+
+.item { border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.item summary {
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 9px;
+  cursor: pointer;
+  list-style: none;
+}
+.item summary::-webkit-details-marker { display: none; }
+.item[open] summary svg { transform: rotate(180deg); }
+.stepNo {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--muted);
+  background: var(--surface-muted);
+  font-size: 9px;
+}
+.summaryCopy { min-width: 0; flex: 1; }
+.summaryCopy strong { display: block; color: var(--ink-soft); font-size: 10px; }
+.summaryCopy small {
+  display: -webkit-box;
+  margin-top: 3px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: pre-wrap;
+}
+.body { max-height: 320px; overflow: auto; padding: 4px 11px 11px 39px; border-top: 1px solid var(--line); color: var(--ink-soft); font-size: 11px; line-height: 1.6; }
