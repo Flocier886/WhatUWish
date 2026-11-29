@@ -5,6 +5,7 @@ import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFileMapper;
 import com.flocier.domain.agent.artifact.view.ArtifactViewFactory;
 import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.agent.ledger.model.replay.ArtifactReplayEntry;
+import com.flocier.domain.agent.ledger.model.replay.CancelledReplayEntry;
 import com.flocier.domain.agent.ledger.model.replay.CompletedReplayEntry;
 import com.flocier.domain.agent.ledger.model.replay.FailedReplayEntry;
 import com.flocier.domain.agent.ledger.model.replay.LlmReplayEntry;
@@ -41,6 +42,7 @@ public class RuntimeReplayEventMapper {
                     .toList();
         }
         boolean failed = isFailed(run) || entries.stream().anyMatch(FailedReplayEntry.class::isInstance);
+        boolean cancelled = isCancelled(run) || entries.stream().anyMatch(CancelledReplayEntry.class::isInstance);
         Map<String, List<String>> artifactIdsByTool = artifactIdsByTool(entries);
         List<String> artifactIds = entries.stream().filter(ArtifactReplayEntry.class::isInstance)
                 .map(ArtifactReplayEntry.class::cast).map(ArtifactReplayEntry::getArtifactId)
@@ -53,7 +55,7 @@ public class RuntimeReplayEventMapper {
         boolean terminal = false;
 
         for (ReplayTimelineEntry entry : entries) {
-            if (entry instanceof CompletedReplayEntry && failed) {
+            if (entry instanceof CompletedReplayEntry && (failed || cancelled)) {
                 continue;
             }
             if (entry instanceof CompletedReplayEntry && !isCompleted(run)) {
@@ -81,6 +83,8 @@ public class RuntimeReplayEventMapper {
 
         if (!terminal && failed) {
             events.add(failedFallback(run, nextSequence(sequence), incomplete));
+        } else if (!terminal && cancelled) {
+            events.add(cancelledFallback(run, nextSequence(sequence)));
         } else if (!terminal && isCompleted(run)) {
             events.add(completedFallback(run, artifactIds, primaryArtifactId, nextSequence(sequence), incomplete));
         } else if (!terminal && isWaiting(run)) {
@@ -114,6 +118,10 @@ public class RuntimeReplayEventMapper {
             return event(run, failed.getMetadata(), sequence, RuntimeEventType.RUN_FAILED,
                     new RunFailedPayload("FAILED", failed.getErrorCode(),
                             requiredText(failed.getErrorMessage(), "运行失败，但未记录具体错误。", incomplete)));
+        }
+        if (entry instanceof CancelledReplayEntry) {
+            return event(run, entry.getMetadata(), sequence, RuntimeEventType.RUN_CANCELLED,
+                    new RunCancelledPayload("CANCELLED", "运行已由用户停止"));
         }
         incomplete[0] = true;
         return null;
@@ -206,6 +214,12 @@ public class RuntimeReplayEventMapper {
                         primaryArtifactId));
     }
 
+    /** 取消是完整可读的终态；缺少取消条目只补终态事件，不污染 dataIncomplete。 */
+    private RuntimeEvent cancelledFallback(RunLedgerEntity run, long sequence) {
+        return fallbackEvent(run, "cancel:fallback", sequence, RuntimeEventType.RUN_CANCELLED,
+                new RunCancelledPayload("CANCELLED", "运行已由用户停止"));
+    }
+
     private RuntimeEvent failedFallback(RunLedgerEntity run, long sequence, boolean[] incomplete) {
         incomplete[0] = true;
         return fallbackEvent(run, "failure:fallback", sequence, RuntimeEventType.RUN_FAILED,
@@ -264,7 +278,12 @@ public class RuntimeReplayEventMapper {
     private boolean isWaiting(RunLedgerEntity run) {
         return run != null && "WAITING_USER_INPUT".equalsIgnoreCase(run.getStatus());
     }
-    private boolean isTerminal(RunLedgerEntity run) { return isCompleted(run) || isFailed(run) || isWaiting(run); }
+    private boolean isCancelled(RunLedgerEntity run) {
+        return run != null && "CANCELLED".equalsIgnoreCase(run.getStatus());
+    }
+    private boolean isTerminal(RunLedgerEntity run) {
+        return isCompleted(run) || isFailed(run) || isWaiting(run) || isCancelled(run);
+    }
     private boolean isMissingIdentity(RunLedgerEntity run) {
         return run == null || !StringUtils.hasText(run.getSessionId()) || !StringUtils.hasText(run.getRunId())
                 || !StringUtils.hasText(run.getRequestId()) || !StringUtils.hasText(run.getAgentId());

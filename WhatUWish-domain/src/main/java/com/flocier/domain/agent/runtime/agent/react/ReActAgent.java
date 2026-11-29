@@ -7,6 +7,8 @@ import com.flocier.domain.agent.runtime.RuntimeDependencies;
 import com.flocier.domain.agent.runtime.agent.AbstractThinkActAgent;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.AgentRunMode;
+import com.flocier.domain.agent.runtime.agent.RunCancellationGuard;
+import com.flocier.domain.agent.runtime.agent.RunCancelledException;
 import com.flocier.domain.agent.runtime.agent.react.plan.ReactThinkResult;
 import com.flocier.domain.agent.runtime.agent.react.prompt.ReactPromptTemplateRenderer;
 import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
@@ -105,6 +107,7 @@ public class ReActAgent extends AbstractThinkActAgent {
     @Override
     protected ReactThinkResult think(AgentContext context) {
         if (AgentRunMode.isReview(context)) context.getSkillReviewState().checkActive();
+        RunCancellationGuard.throwIfCancelled(context);
         String prompt = context.getAttribute(REACT_SYSTEM_PROMPT_KEY);
         // 每次模型决策前同步压缩；只有数据库投影替换成功才调整本轮消息和增量基准。
         if (!AgentRunMode.isReview(context)) try {
@@ -134,6 +137,7 @@ public class ReActAgent extends AbstractThinkActAgent {
                 context.getMaxStep(),
                 context.getMemory() == null ? 0 : context.getMemory().size());
 
+        RunCancellationGuard.throwIfCancelled(context);
         ToolAskResponse response = llm.toolAsk(ToolAskRequest.builder()
                 .model(resolveReactorConfig().getReactModelName())
                 .maxStep(context.getMaxStep())
@@ -146,6 +150,8 @@ public class ReActAgent extends AbstractThinkActAgent {
                 .build());
 
         if (AgentRunMode.isReview(context)) context.getSkillReviewState().checkActive();
+        // 取消发生在模型返回之后：丢弃本轮响应，不写 working memory，也不进入工具/收口。
+        RunCancellationGuard.throwIfCancelled(context);
         Object ledgerInvocationId = response == null || response.getMetadata() == null
                 ? null
                 : response.getMetadata().get("ledgerLlmInvocationId");
@@ -179,6 +185,12 @@ public class ReActAgent extends AbstractThinkActAgent {
                     context.getCurrentStep());
             context.setLastObservation("");
             return;
+        }
+
+        // 派发前已取消：本轮一个工具都不执行，但必须补齐 TOOL 消息，避免半配对污染后续会话。
+        if (RunCancellationGuard.isCancelled(context)) {
+            appendCancelledToolObservations(context, thinkResult.getToolCalls());
+            throw new RunCancelledException();
         }
 
         boolean desktopRequested = thinkResult.getToolCalls().stream().anyMatch(call -> call != null
@@ -266,6 +278,9 @@ public class ReActAgent extends AbstractThinkActAgent {
             }
         }
 
+        // 工具自然结束后再统一退出：已完成结果已落账，未开始的工具由 executePrepared 标记为未执行。
+        RunCancellationGuard.throwIfCancelled(context);
+
         context.setLastObservation(observation.toString());
         log.info("react act completed, requestId={}, step={}, observation={}",
                 context.getRequestId(),
@@ -275,6 +290,10 @@ public class ReActAgent extends AbstractThinkActAgent {
     }
 
     private ToolExecutionResult executePrepared(PreparedToolExecution prepared, AgentContext context) {
+        if (RunCancellationGuard.isCancelled(context)) {
+            // 不再开始新工具；已开始的工具允许自然结束并落账，真实副作用不回滚。
+            return cancelledToolResult(prepared);
+        }
         try {
             return toolRunner.execute(prepared, context);
         } catch (RuntimeException exception) {
@@ -301,6 +320,44 @@ public class ReActAgent extends AbstractThinkActAgent {
                     .durationMs(java.time.Duration.between(prepared.getStartedAt(), java.time.Instant.now()).toMillis())
                     .build();
         }
+    }
+
+    /** 未派发的 tool call 补一条“已取消，未执行”的 TOOL 观察，保持消息配对合法。 */
+    private void appendCancelledToolObservations(AgentContext context, List<ToolCall> toolCalls) {
+        if (toolCalls == null) return;
+        for (ToolCall toolCall : toolCalls) {
+            if (toolCall == null || toolCall.getId() == null) continue;
+            appendPersisted(context, LlmMessage.builder()
+                    .role(LlmMessageRole.TOOL)
+                    .toolCallId(toolCall.getId())
+                    .content("已取消，未执行。")
+                    .build());
+        }
+    }
+
+    private ToolExecutionResult cancelledToolResult(PreparedToolExecution prepared) {
+        java.time.Instant now = java.time.Instant.now();
+        return ToolExecutionResult.builder()
+                .toolName(prepared.getRequest().getToolName())
+                .toolCallId(prepared.getRequest().getToolCallId())
+                .sourceType(prepared.getRequest().getSourceHint())
+                .success(false)
+                .status("cancelled")
+                .errorCode("RUN_CANCELLED")
+                .errorMessage("用户已停止运行")
+                .arguments(new LinkedHashMap<>(prepared.getRequest().getArguments()))
+                .metadata(new LinkedHashMap<>(prepared.getRequest().getMetadata()))
+                .outputText("已取消，未执行。")
+                .llmObservation("工具 " + prepared.getRequest().getToolName() + " 已取消，未执行。")
+                .structuredOutput(Map.of("toolName", prepared.getRequest().getToolName(),
+                        "status", "CANCELLED"))
+                .ledgerFacts(List.of())
+                .artifactRefs(List.of())
+                .attributes(new LinkedHashMap<>())
+                .startedAt(prepared.getStartedAt() == null ? now : prepared.getStartedAt())
+                .finishedAt(now)
+                .durationMs(0L)
+                .build();
     }
 
     private java.util.concurrent.Executor toolExecutor() {

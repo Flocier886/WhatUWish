@@ -4,6 +4,8 @@ import cn.bugstack.wrench.design.framework.tree.StrategyHandler;
 import com.flocier.domain.agent.execute.model.ReactExecuteResultEntity;
 import com.flocier.domain.agent.execute.model.ExecuteCommandEntity;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
+import com.flocier.domain.agent.runtime.agent.RunCancellationGuard;
+import com.flocier.domain.agent.runtime.agent.RunCancelledException;
 import com.flocier.domain.agent.runtime.agent.summary.SummaryAgent;
 import com.flocier.domain.agent.runtime.artifact.selection.ArtifactSelectionResult;
 import com.flocier.domain.agent.runtime.memory.MemoryFacade;
@@ -126,6 +128,8 @@ public class ReactAgentWorkflowExecuteStrategy {
                             .agentContext(agentContext)
                             .build()
             );
+            // 停止信号可能在最后一轮工具后到达；终态必须收敛为 CANCELLED，不能发送成功完成。
+            RunCancellationGuard.throwIfCancelled(agentContext);
             // 新消息已逐条写入；整条工作流成功时只确认当前活动段。
             if (workingMemoryEnabled && agentContext.getReactMemorySnapshot() != null
                     && !"max_step_reached".equals(agentContext.getFinishReason())
@@ -148,6 +152,21 @@ public class ReactAgentWorkflowExecuteStrategy {
             } catch (Exception reviewError) {
                 log.warn("Skill 复盘调度失败，主结果已成功交付", reviewError);
             }
+        } catch (RunCancelledException cancelled) {
+            // 与 WAITING 一致：保留已完成的工作记忆段，只补配对用的取消观察已在 ReActAgent 完成。
+            if (workingMemoryEnabled) {
+                String segmentId = agentContext.getAttribute("workingMemory.segmentId");
+                if (StringUtils.hasText(segmentId)) {
+                    try {
+                        workingMemoryRepository.completeSegment(segmentId);
+                    } catch (RuntimeException memoryFailure) {
+                        log.warn("取消时工作记忆段收尾失败, runId={}", agentContext.getAttribute("runId"), memoryFailure);
+                    }
+                }
+            }
+            ledgerFactService.recordRunFinished(agentContext, "CANCELLED",
+                    cancelledSummary(agentContext), "RUN_CANCELLED", "用户已停止运行");
+            throw cancelled;
         } catch (DesktopControlRequiredException waiting) {
             DesktopControlRecord record = new DesktopControlRecord();
             record.setControlId("dc_" + UUID.randomUUID().toString().replace("-", ""));
@@ -188,6 +207,21 @@ public class ReactAgentWorkflowExecuteStrategy {
             try { runWorkspaceService.finish(agentContext); }
             catch (Exception cleanup) { log.warn("Run 工作区清理失败, runId={}", agentContext.getAttribute("runId"), cleanup); }
         }
+    }
+
+    /** 取消摘要是可读事实，不携带异常或堆栈；只统计真正执行过的工具观察。 */
+    private String cancelledSummary(AgentContext context) {
+        int completedTools = 0;
+        // 取消异常会在 ReAct 结束前抛出，reactMemorySnapshot 尚未冻结，必须以实时消息为准。
+        List<LlmMessage> snapshot = context == null ? null : context.getMemory();
+        if (snapshot != null) {
+            for (LlmMessage message : snapshot) {
+                if (message == null || message.getRole() != LlmMessageRole.TOOL) continue;
+                String content = message.getContent();
+                if (StringUtils.hasText(content) && !content.trim().startsWith("已取消")) completedTools++;
+            }
+        }
+        return "运行已由用户停止，已完成 " + completedTools + " 个工具调用；已产生的文件与产物保留。";
     }
 
     /** 把已物化文件的安全清单加入本轮用户消息，不把 locator 或宿主绝对路径交给模型。 */

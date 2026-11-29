@@ -17,6 +17,7 @@ import com.flocier.domain.agent.ledger.model.execution.ExecutionLlmCycle;
 import com.flocier.domain.agent.ledger.model.execution.ExecutionRunView;
 import com.flocier.domain.agent.ledger.model.execution.ExecutionToolInvocation;
 import com.flocier.domain.agent.ledger.model.replay.ArtifactReplayEntry;
+import com.flocier.domain.agent.ledger.model.replay.CancelledReplayEntry;
 import com.flocier.domain.agent.ledger.model.replay.CompletedReplayEntry;
 import com.flocier.domain.agent.ledger.model.replay.FailedReplayEntry;
 import com.flocier.domain.agent.ledger.model.replay.LlmReplayEntry;
@@ -118,6 +119,12 @@ public class ReplayProjector {
                                       List<ArtifactLedgerEntity> artifacts, int[] sequence) {
         ArtifactReplayResult result = artifactReplayResolver.resolve(run.getSummary(), artifacts,
                 persistedPrimaryArtifactId(run));
+        if ("CANCELLED".equalsIgnoreCase(run.getStatus())) {
+            entries.add(new CancelledReplayEntry(new ReplayEntryMetadata("cancel:" + run.getRunId(), ++sequence[0],
+                    run.getFinishedAt(), run.getRunId(), false),
+                    firstNonBlank(run.getErrorMessage(), run.getSummary(), "运行已由用户停止")));
+            return;
+        }
         if ("FAILED".equalsIgnoreCase(run.getStatus())) {
             entries.add(new FailedReplayEntry(new ReplayEntryMetadata("failure:" + run.getRunId(), ++sequence[0],
                     run.getFinishedAt(), run.getRunId(), !StringUtils.hasText(run.getErrorMessage())),

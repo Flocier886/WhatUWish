@@ -15,5 +15,6 @@ public enum RuntimeEventType {
     DESKTOP_CONTROL,
     RUN_WAITING_USER_INPUT,
     RUN_COMPLETED,
-    RUN_FAILED
+    RUN_FAILED,
+    RUN_CANCELLED
 }

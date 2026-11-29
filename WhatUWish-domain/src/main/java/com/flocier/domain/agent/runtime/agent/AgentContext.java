@@ -56,6 +56,8 @@ public class AgentContext {
     private Integer maxStep;
     private Integer currentStep;
     private Boolean completed;
+    /** 协作式取消信号；旧入口不设置时为 null，等价于不可取消。 */
+    private RunCancellationToken cancellationToken;
     private String finishReason;
     private String result;
     private String lastThought;
