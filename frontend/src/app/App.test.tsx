@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
-import { RuntimeProvider } from './RuntimeProvider';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { App } from './App';
 import { AuthContext, type AuthContextValue } from './auth-context';
 import { DemoRuntimeDataSource } from '@/mocks/DemoRuntimeDataSource';
@@ -17,26 +17,190 @@ const authenticated: AuthContextValue = {
   changePassword: noop,
 };
 
-function renderApp() {
-  return render(<AuthContext.Provider value={authenticated}><RuntimeProvider dataSource={new DemoRuntimeDataSource()}><App /></RuntimeProvider></AuthContext.Provider>);
+function LocationProbe() {
+  const location = useLocation();
+  return <output data-testid="location">{location.pathname + location.search}</output>;
 }
 
-describe('App', () => {
-  it('加载 AI 对话工作台的主要工作区域', async () => {
-    renderApp();
-    await waitFor(() => expect(screen.getByRole('button', { name: '新建对话' })).toBeInTheDocument());
-    expect(screen.getByRole('complementary', { name: '会话导航' })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole('region', { name: '当前会话消息' })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: '打开图片生成工作台' }));
-    expect(screen.getByRole('region', { name: '图片生成工作台' })).toBeInTheDocument();
+function NavProbe() {
+  const navigate = useNavigate();
+  return <>
+    <button type="button" onClick={() => navigate('/c/session-demo-001')}>去会话</button>
+    <button type="button" onClick={() => navigate('/c/session-demo-001/runs/run-history-5')}>去深链</button>
+  </>;
+}
+
+function renderApp(entry: string, dataSource = new DemoRuntimeDataSource()) {
+  return render(
+    <AuthContext.Provider value={authenticated}>
+      <MemoryRouter initialEntries={[entry]}>
+        <App dataSource={dataSource} />
+        <LocationProbe />
+        <NavProbe />
+      </MemoryRouter>
+    </AuthContext.Provider>,
+  );
+}
+
+describe('App routes', () => {
+  beforeEach(() => {
+    window.localStorage.removeItem('runtime-active-session-id');
+    window.sessionStorage.removeItem('runtime-active-session-id');
   });
 
-  it('手机会话抽屉关闭后焦点回到打开按钮', async () => {
-    renderApp();
-    await waitFor(() => expect(screen.getByRole('button', { name: '打开会话导航' })).toBeInTheDocument());
-    const trigger = screen.getByRole('button', { name: '打开会话导航' });
-    fireEvent.click(trigger);
-    fireEvent.click(screen.getByRole('dialog', { name: '会话导航' }).querySelector('.sheet-dismiss')!);
-    await waitFor(() => expect(trigger).toHaveFocus());
+  it('首页展示欢迎、建议与最近会话，不自动打开历史会话', async () => {
+    renderApp('/');
+
+    await waitFor(() => expect(screen.getByRole('heading', { name: '把目标交给会持续执行的 Agent' })).toBeInTheDocument());
+    expect(screen.getByText('帮我分析这次运行输出是否合理')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '当前会话消息' })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('region', { name: '最近会话' })).toBeInTheDocument());
+    expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/);
+  });
+
+  it('/c/:sessionId 深链恢复会话消息', async () => {
+    renderApp('/c/session-demo-001');
+
+    await waitFor(() => expect(screen.getByRole('region', { name: '当前会话消息' })).toBeInTheDocument(), { timeout: 4000 });
+    expect(screen.getByTestId('location')).toHaveTextContent('/c/session-demo-001');
+  });
+
+  it('/c/:sessionId/runs/:runId 深链打开检查器并保持 URL', async () => {
+    renderApp('/c/session-demo-001/runs/run-history-success');
+
+    await waitFor(() => expect(screen.getByRole('complementary', { name: '检查器' })).toBeInTheDocument(), { timeout: 4000 });
+    expect(screen.getByTestId('location')).toHaveTextContent('/c/session-demo-001/runs/run-history-success');
+  });
+
+  it('检查器开关同步 panel 参数，关闭后删除查询串', async () => {
+    renderApp('/c/session-demo-001');
+
+    await waitFor(() => expect(screen.getByRole('region', { name: '当前会话消息' })).toBeInTheDocument(), { timeout: 4000 });
+    fireEvent.click(screen.getByRole('button', { name: '打开检查器' }));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/c/session-demo-001?panel=overview'));
+    fireEvent.click(screen.getByRole('button', { name: '关闭检查器' }));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/c\/session-demo-001$/));
+  });
+
+  it('深链首屏分页之外的 Run 会定向解析，而不是误报不存在', async () => {
+    renderApp('/c/session-demo-001/runs/run-history-6');
+
+    await waitFor(() => expect(screen.getByRole('complementary', { name: '运行详情工作区' })).toBeInTheDocument(), { timeout: 6000 });
+    expect(screen.queryByText('运行不存在或已删除')).not.toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('/c/session-demo-001/runs/run-history-6');
+  });
+
+  it('深链其他会话的 Run 仍显示不存在，不串会话', async () => {
+    renderApp('/c/session-demo-001/runs/run-history-5');
+
+    expect(await screen.findByText('运行不存在或已删除', undefined, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('/c/session-demo-001/runs/run-history-5');
+  });
+
+  it('离开检查器后再次进入同一深链会重新解析，不停在加载中', async () => {
+    renderApp('/c/session-demo-001/runs/run-history-5');
+
+    expect(await screen.findByText('运行不存在或已删除', undefined, { timeout: 4000 })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '去会话' }));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/c\/session-demo-001$/));
+    expect(screen.queryByText('运行不存在或已删除')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '去深链' }));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/c/session-demo-001/runs/run-history-5'));
+    expect(await screen.findByText('运行不存在或已删除', undefined, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.queryByText('正在加载运行记录…')).not.toBeInTheDocument();
+  });
+
+  it('会话页新建失败时留在原页并显示原因', async () => {
+    const source = new DemoRuntimeDataSource();
+    vi.spyOn(source, 'createSession').mockRejectedValueOnce(new Error('服务暂时不可用'));
+    renderApp('/c/missing-session', source);
+
+    await screen.findByRole('heading', { name: '会话不存在或已被删除' });
+    fireEvent.click(screen.getByRole('button', { name: '新建会话' }));
+
+    expect(await screen.findByText('服务暂时不可用')).toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('/c/missing-session');
+  });
+
+  it('/new 新建失败时显示原因与重试，重试成功后 replace 到会话', async () => {
+    const source = new DemoRuntimeDataSource();
+    vi.spyOn(source, 'createSession').mockRejectedValueOnce(new Error('服务暂时不可用'));
+    renderApp('/new', source);
+
+    await waitFor(() => expect(screen.getByRole('heading', { name: '无法新建会话' })).toBeInTheDocument());
+    expect(screen.getByText('服务暂时不可用')).toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('/new');
+
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/c/session-live-1'), { timeout: 4000 });
+  });
+
+  it('/images 新建失败时在触发处显示原因', async () => {
+    const source = new DemoRuntimeDataSource();
+    vi.spyOn(source, 'createSession').mockRejectedValueOnce(new Error('服务暂时不可用'));
+    renderApp('/images', source);
+
+    const workbench = await screen.findByRole('region', { name: '图片生成工作台' });
+    fireEvent.click(within(workbench).getByRole('button', { name: '新建对话' }));
+
+    expect(await screen.findByText('服务暂时不可用')).toBeInTheDocument();
+  });
+
+  it('会话不存在时保留 URL 并显示明确空态', async () => {
+    renderApp('/c/missing-session');
+
+    expect(await screen.findByRole('heading', { name: '会话不存在或已被删除' })).toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('/c/missing-session');
+    expect(screen.getByRole('button', { name: '回工作台' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '新建会话' })).toBeInTheDocument();
+  });
+
+  it('/artifacts 显示空态并可回工作台', async () => {
+    renderApp('/artifacts');
+
+    expect(await screen.findByText('还没有可浏览的产物')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '回工作台' })).toBeInTheDocument();
+  });
+
+  it('/images 是独立路由并渲染图片工作台', async () => {
+    renderApp('/images');
+
+    expect(await screen.findByRole('region', { name: '图片生成工作台' })).toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('/images');
+  });
+
+  it('未知路径显示 404，两个入口可用', async () => {
+    renderApp('/does-not-exist');
+
+    expect(await screen.findByRole('heading', { name: '页面不存在' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '回工作台' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '新建会话' })).toBeInTheDocument();
+  });
+
+  it('已登录访问 /login 重定向到首页', async () => {
+    renderApp('/login');
+
+    await waitFor(() => expect(screen.getByRole('heading', { name: '把目标交给会持续执行的 Agent' })).toBeInTheDocument());
+    expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/);
+  });
+
+  it('新建对话后 URL 变为 /c/:id', async () => {
+    renderApp('/');
+
+    fireEvent.click(await screen.findByRole('button', { name: '新建对话' }));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/c/session-live-1'));
+  });
+
+  it('首页首次发送自动建会话并把 URL 更新到 /c/:id', async () => {
+    renderApp('/');
+
+    const sendButton = await screen.findByRole('button', { name: '发送消息' });
+    await waitFor(() => expect(sendButton).not.toBeDisabled());
+    fireEvent.change(screen.getByLabelText('消息'), { target: { value: '把本周课程反馈整理成行动建议。' } });
+    fireEvent.click(sendButton);
+
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/c/session-live-1'), { timeout: 4000 });
   });
 });

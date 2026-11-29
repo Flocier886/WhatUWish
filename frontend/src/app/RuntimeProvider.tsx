@@ -4,13 +4,32 @@ import type { DesktopControlPayload, RunReplay, RuntimeConsoleState, SessionSumm
 import type { RuntimeDataSource } from '@/gateways/RuntimeDataSource';
 import { RuntimeEventApiDataSource } from '@/gateways/RuntimeEventApiDataSource';
 
+export type SessionViewState = 'IDLE' | 'LOADING' | 'READY' | 'NOT_FOUND' | 'ERROR';
+
+export interface StartRunResult {
+  ok: boolean;
+  sessionId?: string;
+  runId?: string;
+}
+
+export interface CreateSessionResult {
+  ok: boolean;
+  sessionId?: string;
+  message?: string;
+}
+
+export type RunResolution = 'FOUND' | 'MISSING' | 'ERROR';
+
 interface RuntimeContextValue {
   state: RuntimeConsoleState;
-  startRun(command: StartRunCommand): Promise<boolean>;
+  sessionViewState: SessionViewState;
+  startRun(command: StartRunCommand): Promise<StartRunResult>;
   selectRun(runId: string): void;
   refreshAgents(): Promise<void>;
   refreshRuns(sessionId?: string): Promise<void>;
   loadReplay(runId: string): Promise<RunReplay | undefined>;
+  /** 定向解析首屏分页之外的 Run；仅当 Run 属于给定会话时才注入状态。 */
+  resolveRun(runId: string, sessionId: string): Promise<RunResolution>;
   sessions: SessionSummary[];
   sessionsHasMore: boolean;
   sessionsLoadingMore: boolean;
@@ -19,7 +38,9 @@ interface RuntimeContextValue {
   runsLoadingEarlier: boolean;
   loadEarlierRuns(): Promise<void>;
   selectSession(sessionId: string): Promise<void>;
-  createSession(): Promise<void>;
+  createSession(): Promise<string | undefined>;
+  /** 与 createSession 相同，但保留失败原因，供页面显示原因 + 重试。 */
+  createSessionResult(): Promise<CreateSessionResult>;
   desktopControls: DesktopControlPayload[];
   completeDesktopControl(controlId: string): Promise<boolean>;
 }
@@ -36,6 +57,28 @@ interface RunPageState extends SessionPageState {
 
 const emptySessionPage: SessionPageState = { hasMore: false, loading: false };
 const emptyRunPage: RunPageState = { sessionId: '', hasMore: false, loading: false };
+
+interface SessionHydrationState {
+  sessionId: string;
+  state: SessionViewState;
+}
+
+const idleHydration: SessionHydrationState = { sessionId: '', state: 'IDLE' };
+
+/**
+ * T-02 之前数据源只抛出 Message：先按已有 HTTP 状态/错误码判定，
+ * 再用后端固定文案兜底；T-02 落地后可直接读取 AppError。
+ */
+function isSessionNotFound(cause: unknown): boolean {
+  if (cause && typeof cause === 'object') {
+    const candidate = cause as { status?: unknown; code?: unknown; message?: unknown };
+    if (candidate.status === 404) return true;
+    if (typeof candidate.code === 'string' && /NOT_FOUND/i.test(candidate.code)) return true;
+    if (typeof candidate.message === 'string' && /404|NOT_FOUND|未找到|不存在|已删除/.test(candidate.message)) return true;
+    return false;
+  }
+  return typeof cause === 'string' && /404|NOT_FOUND|未找到|不存在|已删除/.test(cause);
+}
 
 const RuntimeContext = createContext<RuntimeContextValue | undefined>(undefined);
 const defaultDataSource = new RuntimeEventApiDataSource();
@@ -60,6 +103,8 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
   const sessionPageRef = useRef<SessionPageState>(emptySessionPage);
   const [runPage, setRunPage] = useState<RunPageState>(emptyRunPage);
   const runPageRef = useRef<RunPageState>(emptyRunPage);
+  const [sessionHydration, setSessionHydration] = useState<SessionHydrationState>(idleHydration);
+  const hydratingSession = useRef<string | null>(null);
   const [desktopControls, setDesktopControls] = useState<DesktopControlPayload[]>([]);
 
   useEffect(() => {
@@ -136,6 +181,9 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
   }, []);
 
   const hydrateSession = useCallback(async (sessionId: string) => {
+    if (!sessionId || hydratingSession.current === sessionId) return;
+    hydratingSession.current = sessionId;
+    setSessionHydration({ sessionId, state: 'LOADING' });
     try {
       const snapshot = await dataSource.getConversation(sessionId);
       if (selectedSessionId.current !== sessionId) return;
@@ -155,15 +203,18 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
           if (selectedSessionId.current === sessionId) setDesktopControls([]);
         }
       }
-    } catch {
+      if (selectedSessionId.current === sessionId) setSessionHydration({ sessionId, state: 'READY' });
+    } catch (cause) {
       if (selectedSessionId.current === sessionId) {
         applyRunPage({ sessionId, hasMore: false, loading: false });
-        dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `conversation-${Date.now()}`, sessionId,
+        // 保留当前 URL 与 activeSessionId，由页面显示明确空态，而不是静默回首页。
+        setSessionHydration({ sessionId, state: isSessionNotFound(cause) ? 'NOT_FOUND' : 'ERROR' });
+        dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `session-${Date.now()}`, sessionId,
           message: '无法加载此会话的历史记录，请稍后重试。' } });
-        // 会话可能属于其他账号或已被删除：回到欢迎页并重新拉取当前账号的会话列表。
-        dispatchIfMounted({ type: 'SESSION_SELECTED', sessionId: '' });
         void refreshSessions();
       }
+    } finally {
+      if (hydratingSession.current === sessionId) hydratingSession.current = null;
     }
   }, [applyRunPage, dataSource, dispatchIfMounted, refreshSessions]);
 
@@ -252,10 +303,10 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     }).finally(() => controllers.current.delete(runId));
   }, [dataSource, dispatchIfMounted, recoverDisconnectedRun]);
 
-  const startRun = useCallback(async (command: StartRunCommand) => {
+  const startRun = useCallback(async (command: StartRunCommand): Promise<StartRunResult> => {
+    let sessionId = command.sessionId;
     try {
-      // 欢迎页直接发送时还没有会话：先落一条会话，再开始运行。
-      let sessionId = command.sessionId;
+      // 首页或未绑定会话时直接发送：先落一条会话，再开始运行。
       if (!sessionId) {
         const session = await dataSource.createSession();
         if (mounted.current) setSessions((current) => [session, ...current.filter((item) => item.sessionId !== session.sessionId)]);
@@ -268,11 +319,11 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
       dispatchIfMounted({ type: 'RUN_CREATED', run });
       void refreshSessions();
       subscribe(run.runId);
-      return true;
+      return { ok: true, sessionId, runId: run.runId };
     } catch (cause) {
       dispatchIfMounted({ type: 'STREAM_STATE_CHANGED', state: 'ERROR', message:
         cause instanceof Error ? cause.message : '无法创建新的 Run，请检查输入后重试。' });
-      return false;
+      return { ok: false, sessionId: sessionId || undefined };
     }
   }, [applyRunPage, dataSource, dispatchIfMounted, subscribe, refreshSessions]);
 
@@ -303,26 +354,26 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     await hydrateSession(sessionId);
   }, [applyRunPage, dispatchIfMounted, hydrateSession]);
 
-  /** 新账号或会话列表刷新后，默认打开最近的一条会话；没有会话时停在欢迎页。 */
-  const autoSelectedSession = useRef<string | null>(null);
-  useEffect(() => {
-    const first = sessions[0];
-    if (state.activeSessionId || !first || autoSelectedSession.current === first.sessionId) return;
-    autoSelectedSession.current = first.sessionId;
-    void selectSession(first.sessionId);
-  }, [sessions, selectSession, state.activeSessionId]);
-
-  const createSession = useCallback(async () => {
+  const createSessionResult = useCallback(async (): Promise<CreateSessionResult> => {
     try {
       const session = await dataSource.createSession();
       if (mounted.current) setSessions((current) => [session, ...current.filter((item) => item.sessionId !== session.sessionId)]);
       selectedSessionId.current = session.sessionId;
       applyRunPage(emptyRunPage);
       dispatchIfMounted({ type: 'SESSION_SELECTED', sessionId: session.sessionId });
-    } catch {
-      dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `create-session-${Date.now()}`, message: '无法创建新对话，请稍后重试。' } });
+      return { ok: true, sessionId: session.sessionId };
+    } catch (cause) {
+      const message = cause instanceof Error && cause.message ? cause.message : '无法创建新对话，请稍后重试。';
+      dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `create-session-${Date.now()}`, message } });
+      return { ok: false, message };
     }
   }, [applyRunPage, dataSource, dispatchIfMounted]);
+
+  /** 保持简报冻结的返回契约；需要失败文案的页面使用 createSessionResult。 */
+  const createSession = useCallback(async (): Promise<string | undefined> => {
+    const result = await createSessionResult();
+    return result.ok ? result.sessionId : undefined;
+  }, [createSessionResult]);
 
   const loadReplay = useCallback(async (runId: string) => {
     try {
@@ -335,6 +386,18 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     }
   }, [dataSource, dispatchIfMounted]);
 
+  const resolveRun = useCallback(async (runId: string, sessionId: string): Promise<RunResolution> => {
+    try {
+      const replay = await dataSource.getRunReplay(runId);
+      // 其他会话的 Run 不注入当前会话状态，避免串会话展示。
+      if (replay.run.sessionId !== sessionId) return 'MISSING';
+      dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events });
+      return 'FOUND';
+    } catch (cause) {
+      return isSessionNotFound(cause) ? 'MISSING' : 'ERROR';
+    }
+  }, [dataSource, dispatchIfMounted]);
+
   useEffect(() => {
     mounted.current = true;
     const activeControllers = controllers.current;
@@ -344,13 +407,19 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     };
   }, []);
 
+  const sessionViewState: SessionViewState = state.activeSessionId
+    ? (sessionHydration.sessionId === state.activeSessionId ? sessionHydration.state : 'LOADING')
+    : 'IDLE';
+
   const value = useMemo<RuntimeContextValue>(() => ({
     state,
+    sessionViewState,
     startRun,
     selectRun: (runId) => dispatchIfMounted({ type: 'RUN_SELECTED', runId }),
     refreshAgents,
     refreshRuns,
     loadReplay,
+    resolveRun,
     sessions,
     sessionsHasMore: sessionPage.hasMore,
     sessionsLoadingMore: sessionPage.loading,
@@ -360,10 +429,11 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     loadEarlierRuns,
     selectSession,
     createSession,
+    createSessionResult,
     desktopControls,
     completeDesktopControl,
-  }), [state, startRun, dispatchIfMounted, refreshAgents, refreshRuns, loadReplay, sessions, sessionPage,
-    loadMoreSessions, runPage, loadEarlierRuns, selectSession, createSession, desktopControls, completeDesktopControl]);
+  }), [state, sessionViewState, startRun, dispatchIfMounted, refreshAgents, refreshRuns, loadReplay, resolveRun, sessions, sessionPage,
+    loadMoreSessions, runPage, loadEarlierRuns, selectSession, createSession, createSessionResult, desktopControls, completeDesktopControl]);
 
   return <RuntimeContext.Provider value={value}>{children}</RuntimeContext.Provider>;
 }

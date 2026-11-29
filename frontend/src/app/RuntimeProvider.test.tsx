@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { RuntimeProvider, useRuntimeContext } from './RuntimeProvider';
 import type { RuntimeDataSource } from '@/gateways/RuntimeDataSource';
@@ -106,9 +107,39 @@ function Probe() {
 }
 
 function SessionProbe() {
-  const { state, createSession } = useRuntimeContext();
+  const { state, sessionViewState, createSession } = useRuntimeContext();
   return <><button type="button" onClick={() => void createSession()}>创建文件会话</button>
-    <output data-testid="active-session">{state.activeSessionId}</output></>;
+    <output data-testid="active-session">{`${state.activeSessionId}|${sessionViewState}`}</output></>;
+}
+
+function CreateSessionProbe() {
+  const { state, sessionViewState, createSession } = useRuntimeContext();
+  const [created, setCreated] = useState('NONE');
+  return <>
+    <button type="button" onClick={() => { void createSession().then((sessionId) => setCreated(sessionId ?? 'NONE')); }}>创建并返回</button>
+    <output data-testid="created-session">{created}</output>
+    <output data-testid="create-active">{`${state.activeSessionId}|${sessionViewState}`}</output>
+  </>;
+}
+
+function StartRunProbe() {
+  const { startRun } = useRuntimeContext();
+  const [result, setResult] = useState('IDLE');
+  return <>
+    <button type="button" onClick={() => {
+      void startRun({ agentId: 'agent-1', sessionId: '', task: '新任务' }).then((value) =>
+        setResult(`${value.ok}|${value.sessionId ?? ''}|${value.runId ?? ''}`));
+    }}>新建运行</button>
+    <output data-testid="start-result">{result}</output>
+  </>;
+}
+
+function SelectSessionProbe({ sessionId }: { sessionId: string }) {
+  const { state, sessionViewState, selectSession } = useRuntimeContext();
+  return <>
+    <button type="button" onClick={() => void selectSession(sessionId)}>选择会话</button>
+    <output data-testid="session-view">{`${state.activeSessionId}|${sessionViewState}`}</output>
+  </>;
 }
 
 function SessionOrderProbe() {
@@ -130,19 +161,68 @@ function RunPagingProbe() {
 }
 
 describe('RuntimeProvider', () => {
-  it('没有默认会话时自动打开最近会话，详情晚到也不打乱列表', async () => {
+  it('没有 URL 指定会话时不会自动打开最近会话', async () => {
     window.localStorage.removeItem('runtime-active-session-id');
     window.sessionStorage.removeItem('runtime-active-session-id');
+    const getConversation = vi.fn(async (sessionId: string) => ({ session: {
+      sessionId, title: '最近会话', updatedAt: '2026-07-25T12:00:00Z', runCount: 0,
+    }, replays: [], hasMore: false }));
     const source = createDataSource({
       listSessions: async () => ({ sessions: [
         { sessionId: 'recent', title: '最近会话', updatedAt: '2026-11-14T12:00:00Z', runCount: 1 },
       ], hasMore: false }),
-      getConversation: async (sessionId) => ({ session: {
-        sessionId, title: '最近会话', updatedAt: '2026-07-25T12:00:00Z', runCount: 0,
-      }, replays: [], hasMore: false }),
+      getConversation,
     });
     render(<RuntimeProvider dataSource={source}><SessionOrderProbe /></RuntimeProvider>);
     await waitFor(() => expect(screen.getByTestId('session-order')).toHaveTextContent('recent'));
+    expect(getConversation).not.toHaveBeenCalled();
+  });
+
+  it('createSession 返回新会话 id 并进入 READY', async () => {
+    window.localStorage.removeItem('runtime-active-session-id');
+    window.sessionStorage.removeItem('runtime-active-session-id');
+    render(<RuntimeProvider dataSource={createDataSource()}><CreateSessionProbe /></RuntimeProvider>);
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '创建并返回' })); });
+
+    await waitFor(() => expect(screen.getByTestId('created-session')).toHaveTextContent('session-created'));
+    await waitFor(() => expect(screen.getByTestId('create-active')).toHaveTextContent('session-created|READY'));
+  });
+
+  it('startRun 返回新会话与 Run，供首页更新 URL', async () => {
+    window.localStorage.removeItem('runtime-active-session-id');
+    window.sessionStorage.removeItem('runtime-active-session-id');
+    render(<RuntimeProvider dataSource={createDataSource()}><StartRunProbe /></RuntimeProvider>);
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '新建运行' })); });
+
+    await waitFor(() => expect(screen.getByTestId('start-result')).toHaveTextContent('true|session-created|run-disconnected'));
+  });
+
+  it('会话不存在时 sessionViewState 为 NOT_FOUND 且保留 URL 对应会话', async () => {
+    window.localStorage.removeItem('runtime-active-session-id');
+    window.sessionStorage.removeItem('runtime-active-session-id');
+    const source = createDataSource({
+      getConversation: async () => { throw new Error('未找到请求的会话。'); },
+    });
+    render(<RuntimeProvider dataSource={source}><SelectSessionProbe sessionId="missing-session" /></RuntimeProvider>);
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '选择会话' })); });
+
+    await waitFor(() => expect(screen.getByTestId('session-view')).toHaveTextContent('missing-session|NOT_FOUND'));
+  });
+
+  it('普通加载失败是 ERROR，而不是 NOT_FOUND', async () => {
+    window.localStorage.removeItem('runtime-active-session-id');
+    window.sessionStorage.removeItem('runtime-active-session-id');
+    const source = createDataSource({
+      getConversation: async () => { throw new Error('network unavailable'); },
+    });
+    render(<RuntimeProvider dataSource={source}><SelectSessionProbe sessionId="session-demo-001" /></RuntimeProvider>);
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '选择会话' })); });
+
+    await waitFor(() => expect(screen.getByTestId('session-view')).toHaveTextContent('session-demo-001|ERROR'));
   });
 
   it('刷新重建 Provider 后恢复本标签页选中的文件会话', async () => {
