@@ -1,3 +1,4 @@
+import type { ArtifactViewV1 } from '@/features/artifacts/view/ArtifactView';
 import type { ArtifactCreatedPayload, ArtifactPreviewDescriptor, ArtifactReference, ReportContentDeltaPayload, ReportLiveDraft, RunSummary, RuntimeConsoleState, RuntimeEvent, RuntimeIssue, ToolProgressPayload, ToolStartedPayload } from './types';
 import { isTerminalStatus } from './types';
 
@@ -28,7 +29,7 @@ export const createInitialState = (sessionId = ''): RuntimeConsoleState => ({
 });
 
 const forbiddenArtifactKeys = new Set(['storageRef', 'storageKey', 'downloadUrl', 'previewUrl', 'path', 'localPath', 'content']);
-const permittedArtifactKeys = new Set(['artifactId', 'reference', 'name', 'artifactType', 'mimeType', 'size', 'summary', 'visibility', 'sourceToolInvocationId', 'sourceStage', 'accessState', 'previewSupported', 'downloadSupported']);
+const permittedArtifactKeys = new Set(['artifactId', 'reference', 'name', 'artifactType', 'mimeType', 'size', 'summary', 'visibility', 'sourceToolInvocationId', 'sourceStage', 'accessState', 'previewSupported', 'downloadSupported', 'view']);
 
 const descriptorToken = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 
@@ -42,14 +43,112 @@ function sanitizePreview(value: unknown): ArtifactPreviewDescriptor | undefined 
   return { kind, schemaVersion };
 }
 
+const accessStates = new Set<ArtifactViewV1['access']['state']>(['AVAILABLE', 'UNAVAILABLE', 'FORBIDDEN', 'NOT_FOUND']);
+const missingReasons = new Set(['DELETED', 'EXPIRED', 'ACCESS_DENIED', 'STORAGE_UNAVAILABLE', 'UNKNOWN']);
+const relativePathPattern = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
+
+function safeViewText(value: unknown, max = 512): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const text = value.trim();
+  return text && text.length <= max ? text : undefined;
+}
+
+/** view.params 只保留 JSON 原始值，且拒绝敏感键。 */
+function sanitizeViewParams(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const params: Record<string, unknown> = {};
+  Object.entries(value as Record<string, unknown>).forEach(([key, item]) => {
+    if (forbiddenArtifactKeys.has(key) || item === undefined) return;
+    if (item === null || typeof item === 'string' || typeof item === 'boolean'
+      || (typeof item === 'number' && Number.isFinite(item))) params[key] = item;
+  });
+  return Object.keys(params).length > 0 ? params : undefined;
+}
+
+function sanitizeArtifactView(value: unknown): ArtifactViewV1 | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const candidate = value as Record<string, unknown>;
+  const artifactId = safeViewText(candidate.artifactId);
+  const name = safeViewText(candidate.name);
+  const accessCandidate = candidate.access && typeof candidate.access === 'object' && !Array.isArray(candidate.access)
+    ? candidate.access as Record<string, unknown> : undefined;
+  const accessState = accessCandidate?.state;
+  if (!artifactId || !name || typeof accessState !== 'string' || !accessStates.has(accessState as ArtifactViewV1['access']['state'])) {
+    return undefined;
+  }
+  const view: ArtifactViewV1 = {
+    artifactId,
+    name,
+    access: {
+      state: accessState as ArtifactViewV1['access']['state'],
+      missingReason: typeof accessCandidate?.missingReason === 'string' && missingReasons.has(accessCandidate.missingReason)
+        ? accessCandidate.missingReason as NonNullable<ArtifactViewV1['access']['missingReason']>
+        : null,
+      missingMessage: safeViewText(accessCandidate?.missingMessage, 200) ?? null,
+    },
+  };
+  const schemaVersion = safeViewText(candidate.schemaVersion, 64);
+  if (schemaVersion) view.schemaVersion = schemaVersion;
+  const reference = safeViewText(candidate.reference);
+  if (reference) view.reference = reference;
+  const artifactType = safeViewText(candidate.artifactType, 128);
+  if (artifactType) view.artifactType = artifactType;
+  const mimeType = safeViewText(candidate.mimeType, 128);
+  if (mimeType) view.mimeType = mimeType;
+  if (typeof candidate.size === 'number' && Number.isFinite(candidate.size) && candidate.size >= 0) view.size = candidate.size;
+  const summary = safeViewText(candidate.summary, 1000);
+  if (summary) view.summary = summary;
+  if (candidate.visibility === 'VISIBLE' || candidate.visibility === 'RESTRICTED') view.visibility = candidate.visibility;
+  if (typeof candidate.primary === 'boolean' || candidate.primary === null) view.primary = candidate.primary;
+  const relativePath = safeViewText(candidate.relativePath, 255);
+  // 只接受受控相对路径；绝对路径与反斜杠一律丢弃。
+  if (relativePath && relativePath === relativePath.trim() && !relativePath.includes('\\')
+    && !relativePath.startsWith('/') && relativePathPattern.test(relativePath)) view.relativePath = relativePath;
+  if (candidate.preview && typeof candidate.preview === 'object' && !Array.isArray(candidate.preview)) {
+    const preview = candidate.preview as Record<string, unknown>;
+    const kind = safeViewText(preview.kind, 64);
+    const previewSchema = safeViewText(preview.schemaVersion, 64);
+    if (kind && previewSchema && descriptorToken.test(kind) && descriptorToken.test(previewSchema)) {
+      view.preview = { kind, schemaVersion: previewSchema, params: sanitizeViewParams(preview.params) };
+    }
+  }
+  if (candidate.capabilities && typeof candidate.capabilities === 'object' && !Array.isArray(candidate.capabilities)) {
+    const capabilities = candidate.capabilities as Record<string, unknown>;
+    const sanitized: { preview?: boolean; download?: boolean } = {};
+    if (typeof capabilities.preview === 'boolean') sanitized.preview = capabilities.preview;
+    if (typeof capabilities.download === 'boolean') sanitized.download = capabilities.download;
+    if (Object.keys(sanitized).length > 0) view.capabilities = sanitized;
+  }
+  if (candidate.provenance && typeof candidate.provenance === 'object' && !Array.isArray(candidate.provenance)) {
+    const provenance = candidate.provenance as Record<string, unknown>;
+    const sanitized: ArtifactViewV1['provenance'] = {};
+    const sourceType = safeViewText(provenance.sourceType, 128);
+    const sourceName = safeViewText(provenance.sourceName, 128);
+    const toolInvocationId = safeViewText(provenance.toolInvocationId, 128);
+    const toolCallId = safeViewText(provenance.toolCallId, 128);
+    const stage = safeViewText(provenance.stage, 128);
+    if (sourceType) sanitized.sourceType = sourceType;
+    if (sourceName) sanitized.sourceName = sourceName;
+    if (toolInvocationId) sanitized.toolInvocationId = toolInvocationId;
+    if (toolCallId) sanitized.toolCallId = toolCallId;
+    if (typeof provenance.stepNo === 'number' && Number.isInteger(provenance.stepNo) && provenance.stepNo >= 0) sanitized.stepNo = provenance.stepNo;
+    if (stage) sanitized.stage = stage;
+    if (Object.keys(sanitized).length > 0) view.provenance = sanitized;
+  }
+  return view;
+}
+
 export function sanitizeArtifact(payload: ArtifactCreatedPayload, runId = ''): ArtifactReference {
   const candidate = payload as unknown as Record<string, unknown>;
   const sanitized: Record<string, unknown> = {};
   Object.entries(candidate).forEach(([key, value]) => {
+    if (key === 'view') return;
     if (permittedArtifactKeys.has(key) && !forbiddenArtifactKeys.has(key)) sanitized[key] = value;
   });
   const preview = sanitizePreview(candidate.preview);
   if (preview) sanitized.preview = preview;
+  const view = sanitizeArtifactView(candidate.view);
+  if (view) sanitized.view = view;
   return { ...(sanitized as unknown as ArtifactReference), runId };
 }
 

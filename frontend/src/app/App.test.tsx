@@ -82,6 +82,28 @@ describe('App routes', () => {
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/c\/session-demo-001$/));
   });
 
+  it('检查器五区按 URL panel 选中，activity 兼容为 process', async () => {
+    const { unmount } = renderApp('/c/session-demo-001?panel=overview');
+    await waitFor(() => expect(screen.getByRole('tab', { name: /概览/ })).toHaveAttribute('aria-selected', 'true'));
+    unmount();
+
+    renderApp('/c/session-demo-001?panel=process');
+    await waitFor(() => expect(screen.getByRole('tab', { name: /过程/ })).toHaveAttribute('aria-selected', 'true'));
+
+    fireEvent.click(screen.getByRole('tab', { name: /产物/ }));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/c/session-demo-001?panel=artifacts'));
+  });
+
+  it('旧 panel=activity 落到 process，desktop 无接管时降级概览并给出说明', async () => {
+    const { unmount } = renderApp('/c/session-demo-001?panel=activity');
+    await waitFor(() => expect(screen.getByRole('tab', { name: /过程/ })).toHaveAttribute('aria-selected', 'true'));
+    unmount();
+
+    renderApp('/c/session-demo-001?panel=desktop');
+    await waitFor(() => expect(screen.getByText('该桌面接管已结束')).toBeInTheDocument());
+    expect(screen.queryByRole('tab', { name: /桌面/ })).not.toBeInTheDocument();
+  });
+
   it('深链首屏分页之外的 Run 会定向解析，而不是误报不存在', async () => {
     renderApp('/c/session-demo-001/runs/run-history-6');
 

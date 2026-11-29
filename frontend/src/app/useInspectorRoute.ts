@@ -19,17 +19,13 @@ export function parseInspectorPanel(value: string | null): InspectorPanel | unde
   return panelAliases[value.trim().toLowerCase()] ?? 'overview';
 }
 
-/** 本轮把面板映射到现有运行时工作区视图；五区 IA 由 T-06 接手。 */
+/** T-06 五区一一映射；activity 仅是 process 的兼容别名，由解析层归一。 */
 export function viewForPanel(panel: InspectorPanel): RuntimeWorkspaceView {
-  if (panel === 'artifacts' || panel === 'files') return 'files';
-  if (panel === 'desktop') return 'desktop';
-  return 'activity';
+  return panel;
 }
 
 export function panelForView(view: RuntimeWorkspaceView): InspectorPanel {
-  if (view === 'files') return 'files';
-  if (view === 'desktop') return 'desktop';
-  return 'process';
+  return view === 'activity' ? 'process' : view;
 }
 
 /**
@@ -70,5 +66,17 @@ export function useInspectorRoute() {
     }, true);
   }, [write]);
 
-  return { panel, runParam, artifactId, openPanel, selectPanel, closePanel };
+  /** 选产物：确保进入 artifacts 面板并写入 artifactId；取消选择时只删 artifactId。 */
+  const selectArtifact = useCallback((nextArtifactId: string | undefined) => {
+    write((params) => {
+      if (nextArtifactId) {
+        params.set('panel', 'artifacts');
+        params.set('artifactId', nextArtifactId);
+      } else {
+        params.delete('artifactId');
+      }
+    }, true);
+  }, [write]);
+
+  return { panel, runParam, artifactId, openPanel, selectPanel, closePanel, selectArtifact };
 }
