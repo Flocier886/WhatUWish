@@ -64,6 +64,46 @@ public class SessionLedgerRepository implements ISessionLedgerRepository {
                 .stream().map(this::toEntity).toList();
     }
 
+    @Override
+    public Optional<SessionLedgerEntity> findLifecycleBySessionId(String sessionId) {
+        return Optional.ofNullable(sessionLedgerDao.queryBySessionIdWithLifecycle(sessionId)).map(this::toEntity);
+    }
+
+    @Override
+    public List<SessionLedgerEntity> findSessionsByUser(String userId, String query, boolean archived,
+                                                        Instant cursorActiveAt, Boolean cursorPinned,
+                                                        String cursorSessionId, Integer limit) {
+        return sessionLedgerDao.querySessionsV2ByUser(userId, escapeLike(query), archived,
+                toLocalDateTime(cursorActiveAt), cursorPinned, cursorSessionId, limit)
+                .stream().map(this::toEntity).toList();
+    }
+
+    @Override
+    public List<SessionLedgerEntity> findLegacySessions(String query, boolean archived, Instant cursorActiveAt,
+                                                        Boolean cursorPinned, String cursorSessionId, Integer limit) {
+        return sessionLedgerDao.queryLegacySessionsV2(escapeLike(query), archived,
+                toLocalDateTime(cursorActiveAt), cursorPinned, cursorSessionId, limit)
+                .stream().map(this::toEntity).toList();
+    }
+
+    /** MySQL 默认反斜杠转义：用户输入的 % / _ 按字面量搜索，不扩大匹配范围。 */
+    private String escapeLike(String value) {
+        return value == null ? null : value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+    }
+
+    @Override
+    public void updateLifecycle(SessionLedgerEntity entity) {
+        SessionLedgerPO po = SessionLedgerPO.builder()
+                .sessionId(entity.getSessionId())
+                .title(entity.getTitle())
+                .pinned(entity.getPinned())
+                .archived(entity.getArchived())
+                .deletedAt(toLocalDateTime(entity.getDeletedAt()))
+                .updateTime(toLocalDateTime(entity.getUpdatedAt()))
+                .build();
+        sessionLedgerDao.updateLifecycleBySessionId(po);
+    }
+
     private SessionLedgerPO toPo(SessionLedgerEntity entity) {
         return SessionLedgerPO.builder()
                 .sessionId(entity.getSessionId())
@@ -82,6 +122,9 @@ public class SessionLedgerRepository implements ISessionLedgerRepository {
                 .extJson(writeExt(entity.getExt()))
                 .startedAt(toLocalDateTime(entity.getStartedAt()))
                 .lastActiveAt(toLocalDateTime(entity.getLastActiveAt()))
+                .pinned(entity.getPinned())
+                .archived(entity.getArchived())
+                .deletedAt(toLocalDateTime(entity.getDeletedAt()))
                 .createTime(toLocalDateTime(entity.getCreatedAt()))
                 .updateTime(toLocalDateTime(entity.getUpdatedAt()))
                 .build();
@@ -105,6 +148,9 @@ public class SessionLedgerRepository implements ISessionLedgerRepository {
                 .ext(readExt(po.getExtJson()))
                 .startedAt(toInstant(po.getStartedAt()))
                 .lastActiveAt(toInstant(po.getLastActiveAt()))
+                .pinned(po.getPinned())
+                .archived(po.getArchived())
+                .deletedAt(toInstant(po.getDeletedAt()))
                 .createdAt(toInstant(po.getCreateTime()))
                 .updatedAt(toInstant(po.getUpdateTime()))
                 .build();

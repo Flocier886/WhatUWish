@@ -33,6 +33,17 @@ public class InMemoryConversationFileRepository implements ConversationFileRepos
     }
 
     @Override
+    public Optional<ConversationFileSession> findSessionWithLifecycle(String sessionId) {
+        return findSession(sessionId);
+    }
+
+    @Override
+    public void markSessionDeleted(String sessionId, Instant deletedAt) {
+        sessions.computeIfPresent(sessionId, (id, session) -> new ConversationFileSession(session.sessionId(),
+                session.tokenHash(), session.createdAt(), session.expiresAt(), session.userId(), deletedAt));
+    }
+
+    @Override
     public boolean reserveFileSlot(String sessionId, int limit) {
         if (!sessions.containsKey(sessionId)) return false;
         boolean[] reserved = {false};

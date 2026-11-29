@@ -4,7 +4,9 @@ import com.flocier.api.dto.AutoAgentRequestDTO;
 import com.flocier.api.dto.RuntimeAgentResponseDTO;
 import com.flocier.api.response.Response;
 import com.flocier.application.agent.execute.AgentExecuteCommand;
-import com.flocier.types.file.exception.ConversationFileAccessException;
+import com.flocier.trigger.http.support.ApiErrorResponses;
+import com.flocier.types.auth.exception.ResourceAccessDeniedException;
+import com.flocier.types.exception.ApiErrorCode;
 import com.flocier.application.agent.file.ConversationFileService;
 import com.flocier.application.agent.file.ConversationFileSessionService;
 import com.flocier.application.agent.catalog.RuntimeAgentCatalog;
@@ -16,17 +18,21 @@ import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRecord;
 import com.flocier.application.agent.runtimeevent.live.RuntimeEventScope;
 import com.flocier.application.agent.runtimeevent.live.RuntimeEventSessionRegistry;
 import com.flocier.application.agent.runtimeevent.history.RuntimeHistoryQueryService;
+import com.flocier.application.agent.runtimeevent.history.SessionLifecycleService;
+import com.flocier.application.agent.runtimeevent.history.dto.DeleteSessionResultDTO;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeRunReplayDTO;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionHistoryDTO;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionPageDTO;
+import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionSummaryDTO;
+import com.flocier.application.agent.runtimeevent.history.dto.SessionUpdateCommand;
 import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
@@ -45,6 +51,7 @@ public class RuntimeEventController {
     @Resource private RuntimeAgentExecutionService runtimeAgentExecutionService;
     @Resource private RuntimeEventSessionRegistry runtimeEventSessionRegistry;
     @Resource private RuntimeHistoryQueryService runtimeHistoryQueryService;
+    @Resource private SessionLifecycleService sessionLifecycleService;
     @Resource private ConversationFileSessionService conversationFileSessionService;
     @Resource private ConversationFileService conversationFileService;
     @Resource private DesktopControlApplicationService desktopControlApplicationService;
@@ -68,9 +75,40 @@ public class RuntimeEventController {
     @GetMapping("sessions")
     public Response<RuntimeSessionPageDTO> listSessions(
             @RequestParam(name = "limit", required = false) Integer limit,
-            @RequestParam(name = "after", required = false) String after) {
+            @RequestParam(name = "after", required = false) String after,
+            @RequestParam(name = "q", required = false) String q,
+            @RequestParam(name = "archived", required = false, defaultValue = "false") boolean archived) {
         return Response.<RuntimeSessionPageDTO>builder()
-                .code("0000").info("查询成功").data(runtimeHistoryQueryService.listSessions(limit, after)).build();
+                .code("0000").info("查询成功")
+                .data(runtimeHistoryQueryService.listSessions(limit, after, q, archived)).build();
+    }
+
+    /** 改名/置顶/归档；开关关闭时返回 503，不触碰未迁移的表结构。 */
+    @PatchMapping("sessions/{sessionId}")
+    public ResponseEntity<Response<RuntimeSessionSummaryDTO>> updateSession(
+            @PathVariable("sessionId") String sessionId,
+            @RequestBody(required = false) SessionUpdateRequest request) {
+        if (!sessionLifecycleService.isEnabled()) {
+            return featureUnavailable();
+        }
+        RuntimeSessionSummaryDTO session = sessionLifecycleService.update(sessionId, new SessionUpdateCommand(
+                request == null ? null : request.title(),
+                request == null ? null : request.pinned(),
+                request == null ? null : request.archived()));
+        return ResponseEntity.ok(Response.<RuntimeSessionSummaryDTO>builder()
+                .code("0000").info("更新成功").data(session).build());
+    }
+
+    /** 软删除会话并同步标记文件会话；重复删除幂等。 */
+    @DeleteMapping("sessions/{sessionId}")
+    public ResponseEntity<Response<DeleteSessionResultDTO>> deleteSession(
+            @PathVariable("sessionId") String sessionId) {
+        if (!sessionLifecycleService.isEnabled()) {
+            return featureUnavailable();
+        }
+        DeleteSessionResultDTO result = sessionLifecycleService.delete(sessionId);
+        return ResponseEntity.ok(Response.<DeleteSessionResultDTO>builder()
+                .code("0000").info("会话已删除").data(result).build());
     }
 
     @GetMapping("sessions/{sessionId}")
@@ -148,7 +186,8 @@ public class RuntimeEventController {
             HttpServletResponse response) throws Exception {
         conversationFileSessionService.requireForRun(sessionId, false);
         DesktopControlRecord record = desktopControlApplicationService.requireResume(request.resumeRequestId());
-        if (!sessionId.equals(record.getSessionId())) throw new IllegalArgumentException("会话不匹配");
+        if (!sessionId.equals(record.getSessionId()))
+            throw new ResourceAccessDeniedException("RESOURCE_NOT_FOUND", "运行不存在或已删除");
         runtimeAgentCatalog.requireAvailableAgent(record.getAgentId());
         response.setContentType("text/event-stream");
         response.setCharacterEncoding("UTF-8");
@@ -175,18 +214,11 @@ public class RuntimeEventController {
 
     public record DesktopResumeRequest(String resumeRequestId) { }
 
-    @ExceptionHandler(ConversationFileAccessException.class)
-    public ResponseEntity<Response<Void>> handleFileAccess(ConversationFileAccessException exception) {
-        HttpStatus status = exception.getCode().endsWith("FORBIDDEN") ? HttpStatus.FORBIDDEN : HttpStatus.CONFLICT;
-        return ResponseEntity.status(status).body(Response.<Void>builder()
-                .code(exception.getCode()).info(exception.getCode()).build());
-    }
+    /** 三个字段都可选；至少一个由 case 层校验。 */
+    public record SessionUpdateRequest(String title, Boolean pinned, Boolean archived) { }
 
-    /** 无效的分页游标等请求参数错误统一返回 400，避免被当成服务端故障。 */
-    @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<Response<Void>> handleBadRequest(IllegalArgumentException exception) {
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Response.<Void>builder()
-                .code("400").info(exception.getMessage()).build());
+    private <T> ResponseEntity<Response<T>> featureUnavailable() {
+        return ApiErrorResponses.entity(ApiErrorCode.FEATURE_UNAVAILABLE, "503", "会话管理尚未启用");
     }
 
     private RuntimeAgentResponseDTO toResponse(RuntimeAgentDescriptor agent) {
@@ -200,7 +232,6 @@ public class RuntimeEventController {
     }
 
     private <T> ResponseEntity<Response<T>> notFound(String message) {
-        return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                .body(Response.<T>builder().code("404").info(message).build());
+        return ApiErrorResponses.entity(ApiErrorCode.NOT_FOUND, "404", message);
     }
 }

@@ -8,6 +8,11 @@
         <result column="created_at" property="createdAt"/>
         <result column="expires_at" property="expiresAt"/>
     </resultMap>
+    <!-- 生命周期列只在迁移 SQL 执行且开关打开后查询。 -->
+    <resultMap id="SessionLifecycleMap" type="com.flocier.infrastructure.dao.po.ConversationFileSessionPO"
+               extends="SessionMap">
+        <result column="deleted_at" property="deletedAt"/>
+    </resultMap>
     <resultMap id="FileMap" type="com.flocier.infrastructure.dao.po.ConversationFilePO">
         <id column="file_id" property="fileId"/>
         <result column="session_id" property="sessionId"/>
@@ -29,6 +34,13 @@
         SELECT session_id, user_id, token_hash, created_at, expires_at FROM conversation_file_session
         WHERE session_id = #{sessionId}
     </select>
+    <select id="findSessionWithLifecycle" resultMap="SessionLifecycleMap">
+        SELECT * FROM conversation_file_session WHERE session_id = #{sessionId}
+    </select>
+    <update id="softDeleteSession">
+        UPDATE conversation_file_session SET deleted_at = #{deletedAt}
+        WHERE session_id = #{sessionId} AND deleted_at IS NULL
+    </update>
     <update id="reserveFileSlot">
         UPDATE conversation_file_session SET active_file_count = active_file_count + 1
         WHERE session_id = #{sessionId} AND active_file_count &lt; #{limit}

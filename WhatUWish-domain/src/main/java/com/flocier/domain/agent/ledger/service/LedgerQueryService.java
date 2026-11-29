@@ -88,6 +88,27 @@ public class LedgerQueryService {
         return sessionLedgerRepository.findBySessionId(sessionId);
     }
 
+    /** 生命周期查询：包含 pinned/archived/deleted_at；开关关闭时调用方不得使用。 */
+    public Optional<SessionLedgerEntity> querySessionLifecycle(String sessionId) {
+        return sessionLedgerRepository.findLifecycleBySessionId(sessionId);
+    }
+
+    /** 生命周期开启后的用户会话分页（搜索、归档、置顶游标）。 */
+    public List<SessionLedgerEntity> querySessionsByUser(String userId, String query, boolean archived,
+                                                         Integer limit, Instant cursorActiveAt, Boolean cursorPinned,
+                                                         String cursorSessionId) {
+        return sessionLedgerRepository.findSessionsByUser(userId, query, archived, cursorActiveAt, cursorPinned,
+                cursorSessionId, limit);
+    }
+
+    /** 生命周期开启后的空归属历史分页。 */
+    public List<SessionLedgerEntity> queryLegacySessions(String query, boolean archived, Integer limit,
+                                                         Instant cursorActiveAt, Boolean cursorPinned,
+                                                         String cursorSessionId) {
+        return sessionLedgerRepository.findLegacySessions(query, archived, cursorActiveAt, cursorPinned,
+                cursorSessionId, limit);
+    }
+
     /** 查询最近活跃的 session 列表。 */
     public List<SessionLedgerEntity> queryRecentSessions(LedgerSessionQueryEntity queryEntity) {
         Integer limit = queryEntity == null ? null : queryEntity.getLimit();

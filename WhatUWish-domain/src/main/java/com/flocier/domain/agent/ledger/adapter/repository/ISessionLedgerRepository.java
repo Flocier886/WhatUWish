@@ -56,4 +56,37 @@ public interface ISessionLedgerRepository {
 
     /** 空归属历史 session 的键集分页；游标语义与用户会话一致。 */
     List<SessionLedgerEntity> findLegacySessions(Instant cursorActiveAt, String cursorSessionId, Integer limit);
+
+    /**
+     * 会话生命周期查询：只读取已迁移库中的 pinned/archived/deleted_at。
+     * 默认实现回退到旧查询，保证开关关闭时行为不变。
+     */
+    default Optional<SessionLedgerEntity> findLifecycleBySessionId(String sessionId) {
+        return findBySessionId(sessionId);
+    }
+
+    /**
+     * 生命周期开启后的会话列表：过滤软删除、按归档过滤，支持标题/最近问题搜索，
+     * 排序 pinned DESC, last_active_at DESC, session_id DESC。
+     * 默认实现忽略搜索/归档/置顶，仅供未迁移的适配器兜底。
+     */
+    default List<SessionLedgerEntity> findSessionsByUser(String userId, String query, boolean archived,
+                                                         Instant cursorActiveAt, Boolean cursorPinned,
+                                                         String cursorSessionId, Integer limit) {
+        return findRecentActiveSessionsByUser(userId, cursorActiveAt, cursorSessionId, limit);
+    }
+
+    /** 生命周期开启后的空归属历史列表；过滤规则与用户会话一致。 */
+    default List<SessionLedgerEntity> findLegacySessions(String query, boolean archived, Instant cursorActiveAt,
+                                                         Boolean cursorPinned, String cursorSessionId, Integer limit) {
+        return findLegacySessions(cursorActiveAt, cursorSessionId, limit);
+    }
+
+    /**
+     * 只更新生命周期字段，避免旧的全字段 UPDATE 在迁移前引用新列。
+     * 默认实现走旧 update，保证开关关闭时的适配器仍可工作。
+     */
+    default void updateLifecycle(SessionLedgerEntity entity) {
+        update(entity);
+    }
 }

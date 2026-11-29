@@ -13,8 +13,8 @@ import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.SessionLedgerEntity;
 import lombok.RequiredArgsConstructor;
-import lombok.Value;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.InputStream;
@@ -29,6 +29,10 @@ public class ArtifactContentAccessService {
     private final IRunLedgerRepository runLedgerRepository;
     private final ISessionLedgerRepository sessionLedgerRepository;
     private final ConversationFileRepository conversationFileRepository;
+
+    /** 会话生命周期开启后，已删除会话下的产物统一按不存在处理。 */
+    @Value("${session.lifecycle.enabled:false}")
+    private boolean sessionLifecycleEnabled;
 
     public ArtifactDeliveryFile metadata(String runId, String artifactId, ArtifactAccessSubject subject) {
         ResolvedArtifact resolved = resolve(runId, artifactId, subject);
@@ -104,6 +108,9 @@ public class ArtifactContentAccessService {
         if (!artifactAccessAuthorizer.isAllowed(subject, artifact, runId, ownerUserId(artifact, runId))) {
             throw new ArtifactContentAccessException(ArtifactAccessState.FORBIDDEN);
         }
+        if (sessionLifecycleEnabled && sessionDeleted(artifact, runId)) {
+            throw new ArtifactContentAccessException(ArtifactAccessState.NOT_FOUND);
+        }
         ArtifactContentLocator locator = new ArtifactContentLocator(artifact.getStorageType(),
                 artifact.getStorageKey(), artifact.getStorageRef());
         if (locator.isEmpty()) {
@@ -132,6 +139,20 @@ public class ArtifactContentAccessService {
         return ownerOfSession(artifact.getSessionId());
     }
 
+    /** 已删除会话下的产物不再可读；会话来源优先 Run，工作台产物用 Artifact 登记的会话。 */
+    private boolean sessionDeleted(ArtifactLedgerEntity artifact, String runId) {
+        String sessionId = runLedgerRepository.findByRunId(runId)
+                .map(RunLedgerEntity::getSessionId)
+                .filter(StringUtils::isNotBlank)
+                .orElse(artifact.getSessionId());
+        if (StringUtils.isBlank(sessionId)) {
+            return false;
+        }
+        return sessionLedgerRepository.findLifecycleBySessionId(sessionId)
+                .map(session -> session.getDeletedAt() != null)
+                .orElse(false);
+    }
+
     /** 会话归属先取会话账本，再取文件会话；后者覆盖先上传文件、后启动 Run 的场景。 */
     private String ownerOfSession(String sessionId) {
         if (StringUtils.isBlank(sessionId)) {
@@ -157,20 +178,20 @@ public class ArtifactContentAccessService {
                 && !"inline_summary".equalsIgnoreCase(artifact.getStorageType());
     }
 
-    @Value
+    @lombok.Value
     private static class ResolvedArtifact {
         ArtifactLedgerEntity artifact;
         ArtifactContentLocator locator;
     }
 
-    @Value
+    @lombok.Value
     public static class ArtifactDownload {
         String fileName;
         String mimeType;
         InputStream stream;
     }
 
-    @Value
+    @lombok.Value
     public static class ArtifactPreview {
         ArtifactPreviewDescriptor descriptor;
         String mimeType;
