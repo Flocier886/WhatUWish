@@ -1,8 +1,8 @@
 import type { AgentSummary, ConversationSnapshot, DesktopControlPayload, ReportContentDeltaPayload, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand, ToolProgressPayload } from '@/domain/runtime/types';
 import type { RuntimeDataSource } from './RuntimeDataSource';
 import { apiFetch } from './apiFetch';
-
-type ApiResponse<T> = { code?: string | number; info?: string; data?: T };
+import { readEnvelope } from './api-envelope';
+import { AppError, malformedResponse } from './app-error';
 type RuntimeAgentResponse = {
   agentId?: unknown;
   displayName?: unknown;
@@ -24,13 +24,13 @@ const eventTypes = new Set<RuntimeEvent['eventType']>([
 ]);
 
 function ensureRuntimeEvent(candidate: unknown, run: RunSummary): RuntimeEvent {
-  if (!candidate || typeof candidate !== 'object') throw new Error('收到的运行事件不是对象。');
+  if (!candidate || typeof candidate !== 'object') throw malformedResponse('收到的运行事件不是对象。');
   const event = candidate as RuntimeEvent;
   if (event.schemaVersion !== 'v1' || !event.eventId || !eventTypes.has(event.eventType) || !Number.isInteger(event.sequence) || event.sequence < 1) {
-    throw new Error('收到的运行事件不符合 Runtime Event v1 协议。');
+    throw malformedResponse('收到的运行事件不符合 Runtime Event v1 协议。');
   }
   if (event.runId !== run.runId || event.requestId !== run.requestId || event.sessionId !== run.sessionId || event.agentId !== run.agentId) {
-    throw new Error('收到的运行事件与当前连接关联信息不一致。');
+    throw malformedResponse('收到的运行事件与当前连接关联信息不一致。');
   }
   if (event.eventType === 'TOOL_PROGRESS') ensureToolProgress(event);
   if (event.eventType === 'REPORT_CONTENT_DELTA') ensureReportContentDelta(event);
@@ -46,7 +46,7 @@ function ensureReportContentDelta(event: RuntimeEvent): void {
     || !['markdown', 'html', 'ppt'].includes(String(payload.outputType))
     || !Number.isInteger(payload.chunkIndex) || Number(payload.chunkIndex) < 1
     || typeof payload.content !== 'string' || !payload.content.trim() || payload.content.length > 4000;
-  if (invalid) throw new Error('收到的 Report 正文增量不符合受控 Live 协议。');
+  if (invalid) throw malformedResponse('收到的 Report 正文增量不符合受控 Live 协议。');
 }
 
 function ensureToolProgress(event: RuntimeEvent): void {
@@ -63,13 +63,23 @@ function ensureToolProgress(event: RuntimeEvent): void {
     || !payload.presentationData
     || typeof payload.presentationData !== 'object'
     || Array.isArray(payload.presentationData);
-  if (invalid) throw new Error('收到的工具过程事件缺少受控展示所需字段。');
+  if (invalid) throw malformedResponse('收到的工具过程事件缺少受控展示所需字段。');
 }
 
 function splitFrames(source: string): { frames: string[]; rest: string } {
   const normalized = source.replace(/\r\n/g, '\n');
   const frames = normalized.split('\n\n');
   return { frames: frames.slice(0, -1), rest: frames.at(-1) ?? '' };
+}
+
+function parseEventPayload(raw: string, run: RunSummary): RuntimeEvent {
+  let candidate: unknown;
+  try {
+    candidate = JSON.parse(raw);
+  } catch {
+    throw malformedResponse('运行输出包含无法解析的事件。');
+  }
+  return ensureRuntimeEvent(candidate, run);
 }
 
 function parseFrame(frame: string): { event?: string; data?: string } | undefined {
@@ -100,7 +110,7 @@ function dateValue(value: unknown): string | undefined { return typeof value ===
 
 function mapSession(item: RuntimeSessionResponse): SessionSummary {
   const sessionId = stringValue(item.sessionId);
-  if (!sessionId) throw new Error('历史会话缺少 sessionId。');
+  if (!sessionId) throw malformedResponse('历史会话缺少 sessionId。');
   return { sessionId, title: stringValue(item.title, stringValue(item.latestQueryText, '新建对话')),
     updatedAt: dateValue(item.updatedAt) ?? new Date(0).toISOString(), runCount: numberValue(item.runCount) };
 }
@@ -108,7 +118,7 @@ function mapSession(item: RuntimeSessionResponse): SessionSummary {
 function mapHistoricalRun(item: RuntimeRunResponse): RunReplay {
   const runId = stringValue(item.runId); const sessionId = stringValue(item.sessionId);
   const requestId = stringValue(item.requestId); const agentId = stringValue(item.agentId);
-  if (!runId || !sessionId || !requestId || !agentId) throw new Error('历史 Run 缺少稳定关联字段。');
+  if (!runId || !sessionId || !requestId || !agentId) throw malformedResponse('历史 Run 缺少稳定关联字段。');
   const run: RunSummary = { runId, sessionId, requestId, agentId, task: stringValue(item.task),
     status: item.status === 'FAILED' ? 'FAILED' : item.status === 'COMPLETED' ? 'COMPLETED'
       : item.status === 'WAITING_USER_INPUT' ? 'WAITING_USER_INPUT' : 'RUNNING',
@@ -119,13 +129,6 @@ function mapHistoricalRun(item: RuntimeRunResponse): RunReplay {
   return { run, events: candidates.map((event) => ensureRuntimeEvent(event, run)) };
 }
 
-async function readApi<T>(response: Response): Promise<T> {
-  const body = await response.json().catch(() => undefined) as ApiResponse<T> | undefined;
-  if (!response.ok) throw new Error(body?.info || `历史请求失败（HTTP ${response.status}）。`);
-  if (!body || body.code !== '0000' || body.data === undefined) throw new Error(body?.info || '历史接口返回了无效数据。');
-  return body.data;
-}
-
 /** 正式 Runtime Event v1 数据源：不读取数据库、文件存储或 Replay。 */
 export class RuntimeEventApiDataSource implements RuntimeDataSource {
   private readonly streams = new Map<string, { response: Response; run: RunSummary }>();
@@ -133,10 +136,9 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
 
   async listAgents(): Promise<AgentSummary[]> {
     const response = await apiFetch('/api/v1/runtime-events/agents', { headers: { Accept: 'application/json' } });
-    if (!response.ok) throw new Error(`加载 Agent 失败（HTTP ${response.status}）。`);
-    const body = await response.json() as ApiResponse<RuntimeAgentResponse[]>;
-    if (!Array.isArray(body.data)) throw new Error(body.info || 'Runtime Agent 目录返回了无效数据。');
-    return body.data.map(mapRuntimeAgent).filter((agent) => Boolean(agent.agentId));
+    const data = await readEnvelope<RuntimeAgentResponse[]>(response);
+    if (!Array.isArray(data)) throw malformedResponse('Runtime Agent 目录返回了无效数据。');
+    return data.map(mapRuntimeAgent).filter((agent) => Boolean(agent.agentId));
   }
 
   /** Run 请求只提交有序 fileId；后端负责重新校验文件归属与状态。 */
@@ -147,16 +149,16 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
       body: JSON.stringify({ aiAgentId: command.agentId, message: command.task, sessionId: command.sessionId,
         maxStep: command.maxStep, fileIds: command.fileIds ?? [] }),
     });
-    if (!response.ok || !response.body) {
-      const failure = await response.json().catch(() => undefined) as ApiResponse<unknown> | undefined;
-      throw new Error(failure?.info && failure.info !== failure.code
-        ? failure.info : `无法建立运行输出连接（HTTP ${response.status}）。`);
+    if (!response.ok) {
+      // 失败分支是 JSON envelope；成功分支才是 SSE，不得把 SSE 交给 readEnvelope。
+      await readEnvelope<never>(response);
     }
+    if (!response.body) throw malformedResponse('运行输出连接不可读取，请重试。');
     const runId = response.headers.get('X-Run-Id');
     const requestId = response.headers.get('X-Request-Id');
     if (!runId || !requestId) {
       await response.body.cancel();
-      throw new Error('运行输出连接缺少 Run 关联信息。');
+      throw malformedResponse('运行输出连接缺少 Run 关联信息。');
     }
     const run: RunSummary = {
       runId,
@@ -180,9 +182,9 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
 
   async subscribeRunEvents(runId: string, listener: (event: RuntimeEvent) => void, signal: AbortSignal): Promise<void> {
     const connection = this.streams.get(runId);
-    if (!connection) throw new Error('未找到待消费的运行输出连接。');
+    if (!connection) throw new AppError({ status: 0, code: 'NETWORK_ERROR', message: '未找到待消费的运行输出连接。', retryable: true, action: 'RETRY' });
     const reader = connection.response.body?.getReader();
-    if (!reader) throw new Error('运行输出响应不可读取。');
+    if (!reader) throw new AppError({ status: 0, code: 'NETWORK_ERROR', message: '运行输出响应不可读取。', retryable: true, action: 'RETRY' });
     const abort = () => { void reader.cancel(); };
     signal.addEventListener('abort', abort, { once: true });
     try {
@@ -201,13 +203,13 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
         split.frames.forEach((rawFrame) => {
           const frame = parseFrame(rawFrame);
           if (!frame || frame.event !== 'runtime-event' || !frame.data) return;
-          deliver(ensureRuntimeEvent(JSON.parse(frame.data), connection.run));
+          deliver(parseEventPayload(frame.data, connection.run));
         });
       }
       const tail = decoder.decode();
       const finalFrame = parseFrame(pending + tail);
-      if (finalFrame?.event === 'runtime-event' && finalFrame.data) deliver(ensureRuntimeEvent(JSON.parse(finalFrame.data), connection.run));
-      if (!signal.aborted && !terminal) throw new Error('运行输出连接在收到终态前关闭。');
+      if (finalFrame?.event === 'runtime-event' && finalFrame.data) deliver(parseEventPayload(finalFrame.data, connection.run));
+      if (!signal.aborted && !terminal) throw new AppError({ status: 0, code: 'NETWORK_ERROR', message: '运行输出连接在收到终态前关闭。', retryable: true, action: 'RETRY' });
     } finally {
       signal.removeEventListener('abort', abort);
       this.streams.delete(runId);
@@ -220,9 +222,9 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
     const query = new URLSearchParams({ limit: String(limit) });
     if (after) query.set('after', after);
     const response = await apiFetch(`/api/v1/runtime-events/sessions?${query.toString()}`, { headers: { Accept: 'application/json' } });
-    const data = await readApi<RuntimeSessionPageResponse | RuntimeSessionResponse[]>(response);
+    const data = await readEnvelope<RuntimeSessionPageResponse | RuntimeSessionResponse[]>(response);
     const items = Array.isArray(data) ? data : data.sessions;
-    if (!Array.isArray(items)) throw new Error('历史会话分页返回了无效数据。');
+    if (!Array.isArray(items)) throw malformedResponse('历史会话分页返回了无效数据。');
     const remote = items.map(mapSession);
     const remoteIds = new Set(remote.map((session) => session.sessionId));
     remote.forEach((session) => this.sessions.set(session.sessionId, session));
@@ -241,9 +243,9 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
   /** 通过后端签发文件会话，允许用户先上传附件、再创建 Agent Run。 */
   async createSession(): Promise<SessionSummary> {
     const response = await apiFetch('/api/v1/conversation-files/sessions', { method: 'POST', headers: { Accept: 'application/json' } });
-    const issued = await readApi<IssuedFileSession>(response);
+    const issued = await readEnvelope<IssuedFileSession>(response);
     const sessionId = stringValue(issued.sessionId);
-    if (!sessionId) throw new Error('文件会话签发结果无效。');
+    if (!sessionId) throw malformedResponse('文件会话签发结果无效。');
     const session = { sessionId, title: '新建对话', updatedAt: new Date().toISOString(), runCount: 0, messageCount: 0 };
     this.sessions.set(sessionId, session);
     return session;
@@ -258,12 +260,12 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
     if (response.status === 404 && !after && pending && pending.runCount === 0) {
       return { session: pending, replays: [], hasMore: false };
     }
-    const detail = await readApi<RuntimeSessionHistoryResponse>(response);
-    if (!detail?.session || !Array.isArray(detail.replays)) throw new Error('历史会话详情缺少必要字段。');
+    const detail = await readEnvelope<RuntimeSessionHistoryResponse>(response);
+    if (!detail?.session || !Array.isArray(detail.replays)) throw malformedResponse('历史会话详情缺少必要字段。');
     const session = mapSession(detail.session);
-    if (session.sessionId !== sessionId) throw new Error('历史会话详情与请求的 sessionId 不一致。');
+    if (session.sessionId !== sessionId) throw malformedResponse('历史会话详情与请求的 sessionId 不一致。');
     const replays = detail.replays.map(mapHistoricalRun);
-    if (replays.some((replay) => replay.run.sessionId !== sessionId)) throw new Error('历史会话包含了其他 Session 的 Run。');
+    if (replays.some((replay) => replay.run.sessionId !== sessionId)) throw malformedResponse('历史会话包含了其他 Session 的 Run。');
     const nextCursor = typeof detail.nextCursor === 'string' ? detail.nextCursor : undefined;
     const hasMore = detail.hasMore === true && Boolean(nextCursor);
     this.sessions.set(sessionId, session);
@@ -277,22 +279,22 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
 
   async getRunReplay(runId: string): Promise<RunReplay> {
     const response = await apiFetch(`/api/v1/runtime-events/runs/${encodeURIComponent(runId)}`, { headers: { Accept: 'application/json' } });
-    const replay = mapHistoricalRun(await readApi<RuntimeRunResponse>(response));
-    if (replay.run.runId !== runId) throw new Error('历史 Run 详情与请求的 runId 不一致。');
+    const replay = mapHistoricalRun(await readEnvelope<RuntimeRunResponse>(response));
+    if (replay.run.runId !== runId) throw malformedResponse('历史 Run 详情与请求的 runId 不一致。');
     return replay;
   }
 
   async listDesktopControls(sessionId: string): Promise<DesktopControlPayload[]> {
     const response = await apiFetch(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}/desktop-controls`,
       { headers: { Accept: 'application/json' } });
-    return readApi<DesktopControlPayload[]>(response);
+    return readEnvelope<DesktopControlPayload[]>(response);
   }
 
   async completeDesktopControl(sessionId: string, controlId: string): Promise<DesktopControlPayload> {
     const response = await apiFetch(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}/desktop-controls/${encodeURIComponent(controlId)}/complete`, {
       method: 'POST', headers: { Accept: 'application/json' },
     });
-    return readApi<DesktopControlPayload>(response);
+    return readEnvelope<DesktopControlPayload>(response);
   }
 
   async resumeDesktopControl(sessionId: string, resumeRequestId: string, agentId: string): Promise<RunSummary> {
@@ -300,12 +302,15 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
       method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
       body: JSON.stringify({ resumeRequestId }),
     });
-    if (!response.ok || !response.body) throw new Error(`无法连接桌面续跑（HTTP ${response.status}）。`);
+    if (!response.ok) {
+      await readEnvelope<never>(response);
+    }
+    if (!response.body) throw malformedResponse('续跑连接不可读取，请重试。');
     const runId = response.headers.get('X-Run-Id');
     const requestId = response.headers.get('X-Request-Id');
     if (!runId || !requestId) {
       await response.body.cancel();
-      throw new Error('续跑连接缺少 Run 关联信息。');
+      throw malformedResponse('续跑连接缺少 Run 关联信息。');
     }
     const run: RunSummary = { runId, requestId, sessionId, agentId, task: '', status: 'CONNECTING',
       startedAt: new Date().toISOString() };

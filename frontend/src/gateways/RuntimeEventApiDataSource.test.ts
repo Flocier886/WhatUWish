@@ -1,8 +1,40 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AppError } from './app-error';
 import { RuntimeEventApiDataSource } from './RuntimeEventApiDataSource';
 
 describe('RuntimeEventApiDataSource', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('HTTP 失败抛 AppError，并保留 error.code/traceId/action', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      code: 'NOT_FOUND',
+      info: '内容不存在或已被删除',
+      error: { code: 'NOT_FOUND', message: '内容不存在或已被删除', retryable: false, action: 'BACK', traceId: 'trace-404' },
+    }), { status: 404, headers: { 'Content-Type': 'application/json', 'X-Trace-Id': 'trace-404' } })));
+
+    const failure = await new RuntimeEventApiDataSource().getConversation('missing-session').catch((cause: unknown) => cause);
+
+    expect(failure).toBeInstanceOf(AppError);
+    expect(failure).toMatchObject({
+      status: 404,
+      code: 'NOT_FOUND',
+      message: '内容不存在或已被删除',
+      action: 'BACK',
+      traceId: 'trace-404',
+    });
+  });
+
+  it('启动 Run 失败时解析 JSON envelope，而不是把响应当作 SSE', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      code: 'FORBIDDEN',
+      info: '你没有访问此资源的权限',
+      error: { code: 'FORBIDDEN', message: '你没有访问此资源的权限', retryable: false, action: 'BACK', traceId: 'trace-run' },
+    }), { status: 403, headers: { 'Content-Type': 'application/json' } })));
+
+    await expect(new RuntimeEventApiDataSource().startRun({
+      agentId: 'research-react-agent', task: '任务', sessionId: 'session-a',
+    })).rejects.toMatchObject({ code: 'FORBIDDEN', status: 403, traceId: 'trace-run' });
+  });
 
   it('从 Runtime Event 目录加载新 ReAct，而不是读取旧数据库 Agent 接口', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({

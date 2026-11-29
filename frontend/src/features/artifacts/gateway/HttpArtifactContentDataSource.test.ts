@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AppError } from '@/gateways/app-error';
 import { ArtifactContentError } from './ArtifactContentDataSource';
 import { HttpArtifactContentDataSource } from './HttpArtifactContentDataSource';
 
@@ -52,6 +53,22 @@ describe('HttpArtifactContentDataSource', () => {
     expect((failure as ArtifactContentError).code).toBe(code);
     expect((failure as Error).message).toBe(code);
     expect(text).not.toHaveBeenCalled();
+  });
+
+  it('失败分支解析 JSON envelope，保留 traceId/retryable，并仍是 AppError', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      code: 'NOT_FOUND',
+      info: '内容不存在或已被删除',
+      error: { code: 'NOT_FOUND', message: '内容不存在或已被删除', retryable: false, action: 'BACK', traceId: 'trace-artifact' },
+    }), { status: 404, headers: { 'Content-Type': 'application/json' } })));
+
+    const failure = await new HttpArtifactContentDataSource()
+      .loadPreview('run-1', 'artifact-1', new AbortController().signal)
+      .catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(AppError);
+    expect(failure).toBeInstanceOf(ArtifactContentError);
+    expect(failure).toMatchObject({ code: 'NOT_FOUND', status: 404, traceId: 'trace-artifact', action: 'BACK' });
   });
 
   it('将 fetch 失败收敛为网络错误', async () => {

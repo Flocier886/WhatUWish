@@ -1,0 +1,160 @@
+/** T-02 冻结契约：所有 HTTP 失败统一为 AppError，保留状态、业务码、可重试性、动作与 traceId。 */
+
+export type AppErrorAction = 'LOGIN' | 'RETRY' | 'BACK' | 'FIX_INPUT' | 'CONTACT_SUPPORT' | 'REFRESH';
+
+export interface AppErrorInput {
+  status: number;
+  code: string;
+  message: string;
+  retryable?: boolean;
+  action?: AppErrorAction;
+  traceId?: string;
+}
+
+const ACTIONS = new Set<AppErrorAction>(['LOGIN', 'RETRY', 'BACK', 'FIX_INPUT', 'CONTACT_SUPPORT', 'REFRESH']);
+
+export class AppError extends Error {
+  readonly status: number;
+  /** error.code；缺省回退 HTTP_<status>。AUTH_FAILED 必须原样保留。 */
+  readonly code: string;
+  readonly retryable: boolean;
+  readonly action?: AppErrorAction;
+  readonly traceId?: string;
+
+  constructor(input: AppErrorInput) {
+    super(input.message);
+    this.name = 'AppError';
+    this.status = input.status;
+    this.code = input.code;
+    this.retryable = input.retryable ?? false;
+    this.action = input.action;
+    this.traceId = input.traceId;
+  }
+}
+
+export function isAppError(value: unknown): value is AppError {
+  return value instanceof AppError;
+}
+
+/** 非 AppError（如编程错误）也收敛为可展示的 AppError，避免页面拿到裸字符串。 */
+export function toAppError(cause: unknown): AppError {
+  if (isAppError(cause)) return cause;
+  return new AppError({
+    status: 0,
+    code: 'INTERNAL',
+    // 非契约错误可能带内部实现信息，不向界面透出原文。
+    message: '请求失败，请稍后重试。',
+    retryable: false,
+    action: 'CONTACT_SUPPORT',
+  });
+}
+
+/** 上游返回了无法解析的数据；可立即重试。 */
+export function malformedResponse(message = '服务返回的数据无法解析，请重试。'): AppError {
+  return new AppError({
+    status: 502,
+    code: 'UPSTREAM_UNAVAILABLE',
+    message,
+    retryable: true,
+    action: 'RETRY',
+  });
+}
+
+export function normalizeAction(value: unknown): AppErrorAction | undefined {
+  return typeof value === 'string' && ACTIONS.has(value as AppErrorAction) ? value as AppErrorAction : undefined;
+}
+
+const MESSAGE_BY_CODE: Record<string, string> = {
+  VALIDATION_FAILED: '请求参数有误，请检查后重试',
+  AUTH_REQUIRED: '请先登录',
+  AUTH_EXPIRED: '登录已过期，请重新登录',
+  AUTH_FAILED: '登录名或密码错误',
+  FORBIDDEN: '你没有访问此资源的权限',
+  NOT_FOUND: '内容不存在或已被删除',
+  METHOD_NOT_ALLOWED: '当前操作不被支持',
+  CONFLICT: '数据状态已变化，请刷新后查看',
+  RUN_NOT_CANCELLABLE: '该运行已结束，无法停止',
+  FILE_TOO_LARGE: '文件超过大小限制',
+  UNSUPPORTED_MEDIA_TYPE: '不支持的内容类型',
+  RATE_LIMITED: '请求过于频繁，请稍后重试',
+  UPSTREAM_UNAVAILABLE: '服务暂时不可用，请重试',
+  FEATURE_UNAVAILABLE: '当前功能未开放',
+  INTERNAL: '服务出现异常，请联系支持',
+};
+
+const ACTION_BY_CODE: Record<string, AppErrorAction> = {
+  VALIDATION_FAILED: 'FIX_INPUT',
+  AUTH_REQUIRED: 'LOGIN',
+  AUTH_EXPIRED: 'LOGIN',
+  AUTH_FAILED: 'FIX_INPUT',
+  FORBIDDEN: 'BACK',
+  NOT_FOUND: 'BACK',
+  METHOD_NOT_ALLOWED: 'BACK',
+  CONFLICT: 'REFRESH',
+  RUN_NOT_CANCELLABLE: 'BACK',
+  FILE_TOO_LARGE: 'FIX_INPUT',
+  UNSUPPORTED_MEDIA_TYPE: 'FIX_INPUT',
+  RATE_LIMITED: 'RETRY',
+  UPSTREAM_UNAVAILABLE: 'RETRY',
+  FEATURE_UNAVAILABLE: 'BACK',
+  INTERNAL: 'CONTACT_SUPPORT',
+};
+
+export function defaultMessageFor(code: string, status: number): string {
+  return MESSAGE_BY_CODE[code] ?? defaultMessageForStatus(status);
+}
+
+function defaultMessageForStatus(status: number): string {
+  if (status === 400) return '请求参数有误，请检查后重试';
+  if (status === 401) return '请先登录';
+  if (status === 403) return '你没有访问此资源的权限';
+  if (status === 404) return '内容不存在或已被删除';
+  if (status === 405) return '当前操作不被支持';
+  if (status === 409) return '数据状态已变化，请刷新后查看';
+  if (status === 413) return '文件超过大小限制';
+  if (status === 415) return '不支持的内容类型';
+  if (status === 429) return '请求过于频繁，请稍后重试';
+  if (status >= 500) return '服务暂时不可用，请重试';
+  return '请求失败，请稍后重试';
+}
+
+export function defaultActionFor(code: string, status: number): AppErrorAction | undefined {
+  if (ACTION_BY_CODE[code]) return ACTION_BY_CODE[code];
+  if (status === 400 || status === 413 || status === 415) return 'FIX_INPUT';
+  if (status === 401) return 'LOGIN';
+  if (status === 403 || status === 404 || status === 405) return 'BACK';
+  if (status === 409) return 'REFRESH';
+  if (status === 429 || status === 502 || status === 503 || status === 504) return 'RETRY';
+  if (status >= 500) return 'CONTACT_SUPPORT';
+  return undefined;
+}
+
+export function defaultRetryableFor(code: string, status: number): boolean {
+  if (code === 'RATE_LIMITED' || code === 'UPSTREAM_UNAVAILABLE') return true;
+  return status === 429 || status === 502 || status === 503 || status === 504;
+}
+
+/** 旧后端只给顶层业务码时，把认证相关码归一到契约码；其余缺省回退 HTTP_<status>。 */
+const LEGACY_CODE_ALIASES: Record<string, string> = {
+  UNAUTHENTICATED: 'AUTH_REQUIRED',
+  TOKEN_MISSING: 'AUTH_REQUIRED',
+  TOKEN_INVALID: 'AUTH_REQUIRED',
+  TOKEN_EXPIRED: 'AUTH_EXPIRED',
+  SESSION_EXPIRED: 'AUTH_EXPIRED',
+  SESSION_REVOKED: 'AUTH_EXPIRED',
+  REFRESH_TOKEN_MISSING: 'AUTH_EXPIRED',
+  REFRESH_TOKEN_INVALID: 'AUTH_EXPIRED',
+  REFRESH_TOKEN_EXPIRED: 'AUTH_EXPIRED',
+  REFRESH_TOKEN_REVOKED: 'AUTH_EXPIRED',
+  LOGIN_FAILED: 'AUTH_FAILED',
+};
+
+export function resolveErrorCode(rawCode: unknown, legacyCode: unknown, status: number): string {
+  if (typeof rawCode === 'string' && rawCode.trim()) return rawCode.trim();
+  if (typeof legacyCode === 'string' && legacyCode.trim()) {
+    const code = legacyCode.trim();
+    if (LEGACY_CODE_ALIASES[code]) return LEGACY_CODE_ALIASES[code];
+    if (MESSAGE_BY_CODE[code]) return code;
+  }
+  return `HTTP_${status}`;
+}
