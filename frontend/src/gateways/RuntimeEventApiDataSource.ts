@@ -1,5 +1,5 @@
-import type { AgentSummary, ConversationSnapshot, DesktopControlPayload, ReportContentDeltaPayload, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand, ToolProgressPayload } from '@/domain/runtime/types';
-import type { RuntimeDataSource } from './RuntimeDataSource';
+import type { AgentSummary, ConversationSnapshot, DeleteSessionResult, DesktopControlPayload, ReportContentDeltaPayload, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand, ToolProgressPayload } from '@/domain/runtime/types';
+import type { ListSessionsOptions, RuntimeDataSource, SessionUpdatePatch } from './RuntimeDataSource';
 import { apiFetch } from './apiFetch';
 import { readEnvelope } from './api-envelope';
 import { AppError, malformedResponse } from './app-error';
@@ -9,14 +9,23 @@ type RuntimeAgentResponse = {
   description?: unknown;
   available?: unknown;
 };
-type RuntimeSessionResponse = { sessionId?: unknown; title?: unknown; updatedAt?: unknown; runCount?: unknown; latestQueryText?: unknown };
+type RuntimeSessionResponse = {
+  sessionId?: unknown; title?: unknown; updatedAt?: unknown; runCount?: unknown; latestQueryText?: unknown;
+  status?: unknown; latestSummaryText?: unknown; pinned?: unknown; archived?: unknown;
+};
 type RuntimeRunResponse = {
   runId?: unknown; sessionId?: unknown; requestId?: unknown; agentId?: unknown; task?: unknown; status?: unknown;
   startedAt?: unknown; finishedAt?: unknown; summary?: unknown; errorCode?: unknown; errorMessage?: unknown;
   historical?: unknown; dataIncomplete?: unknown; events?: unknown;
 };
 type RuntimeSessionHistoryResponse = { session?: RuntimeSessionResponse; replays?: RuntimeRunResponse[]; historical?: unknown; nextCursor?: unknown; hasMore?: unknown };
-type RuntimeSessionPageResponse = { sessions?: RuntimeSessionResponse[]; nextCursor?: unknown; hasMore?: unknown };
+type RuntimeSessionPageResponse = {
+  sessions?: RuntimeSessionResponse[]; nextCursor?: unknown; hasMore?: unknown;
+  capabilities?: { sessionLifecycle?: unknown };
+};
+type RuntimeDeleteSessionResponse = {
+  sessionId?: unknown; deleted?: unknown; runCount?: unknown; fileCount?: unknown; artifactCount?: unknown;
+};
 type IssuedFileSession = { sessionId?: unknown };
 
 const eventTypes = new Set<RuntimeEvent['eventType']>([
@@ -111,8 +120,17 @@ function dateValue(value: unknown): string | undefined { return typeof value ===
 function mapSession(item: RuntimeSessionResponse): SessionSummary {
   const sessionId = stringValue(item.sessionId);
   if (!sessionId) throw malformedResponse('历史会话缺少 sessionId。');
-  return { sessionId, title: stringValue(item.title, stringValue(item.latestQueryText, '新建对话')),
-    updatedAt: dateValue(item.updatedAt) ?? new Date(0).toISOString(), runCount: numberValue(item.runCount) };
+  const session: SessionSummary = {
+    sessionId,
+    title: stringValue(item.title, stringValue(item.latestQueryText, '新建对话')),
+    updatedAt: dateValue(item.updatedAt) ?? new Date(0).toISOString(),
+    runCount: numberValue(item.runCount),
+    pinned: item.pinned === true,
+    archived: item.archived === true,
+  };
+  if (typeof item.status === 'string') session.status = item.status;
+  if (typeof item.latestSummaryText === 'string') session.latestSummaryText = item.latestSummaryText;
+  return session;
 }
 
 function mapHistoricalRun(item: RuntimeRunResponse): RunReplay {
@@ -217,10 +235,16 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
     }
   }
 
-  /** 历史会话由后端账本分页列出；首屏额外合并尚未落账的本地会话。 */
-  async listSessions(after?: string, limit = 20): Promise<SessionPage> {
-    const query = new URLSearchParams({ limit: String(limit) });
+  /** 历史会话由后端账本分页列出；默认首屏额外合并尚未落账的本地会话。 */
+  async listSessions(options: ListSessionsOptions = {}): Promise<SessionPage> {
+    const after = options.after;
+    const q = options.q?.trim();
+    const archived = options.archived === true;
+    const query = new URLSearchParams({ limit: String(options.limit ?? 20) });
     if (after) query.set('after', after);
+    if (q) query.set('q', q);
+    // 后端默认 archived=false；显式 true 时才请求归档视图。
+    if (archived) query.set('archived', 'true');
     const response = await apiFetch(`/api/v1/runtime-events/sessions?${query.toString()}`, { headers: { Accept: 'application/json' } });
     const data = await readEnvelope<RuntimeSessionPageResponse | RuntimeSessionResponse[]>(response);
     const items = Array.isArray(data) ? data : data.sessions;
@@ -230,14 +254,57 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
     remote.forEach((session) => this.sessions.set(session.sessionId, session));
     const nextCursor = !Array.isArray(data) && typeof data.nextCursor === 'string' ? data.nextCursor : undefined;
     const hasMore = !Array.isArray(data) && data.hasMore === true && Boolean(nextCursor);
-    if (after) return { sessions: remote, nextCursor, hasMore };
-    // 新 Run 的 Session 可能尚在后端异步落账，首屏刷新不能因此丢掉当前窗口。
-    const localOnly = [...this.sessions.values()].filter((session) => !remoteIds.has(session.sessionId));
+    const capabilities = !Array.isArray(data) && data.capabilities && typeof data.capabilities === 'object'
+      ? { sessionLifecycle: data.capabilities.sessionLifecycle === true }
+      : undefined;
+    if (after) return { sessions: remote, nextCursor, hasMore, ...(capabilities ? { capabilities } : {}) };
+    // 搜索/归档视图不混入尚未落账的本地会话，避免结果与查询条件不一致。
+    if (q || archived) return { sessions: remote, nextCursor, hasMore, ...(capabilities ? { capabilities } : {}) };
+    // 新 Run 的 Session 可能尚在后端异步落账，首屏刷新不能因此丢掉当前窗口；
+    // 直链打开的归档会话会进入本地缓存，但不得因此回到“最近”列表。
+    const localOnly = [...this.sessions.values()].filter((session) =>
+      !remoteIds.has(session.sessionId) && session.archived !== true);
     return {
-      sessions: [...remote, ...localOnly].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+      sessions: [...remote, ...localOnly].sort((a, b) =>
+        Number(b.pinned === true) - Number(a.pinned === true) || b.updatedAt.localeCompare(a.updatedAt)),
       nextCursor,
       hasMore,
+      ...(capabilities ? { capabilities } : {}),
     };
+  }
+
+  /** 改名/置顶/归档；后端 503 FEATURE_UNAVAILABLE 由 readEnvelope 转成 AppError。 */
+  async updateSession(sessionId: string, patch: SessionUpdatePatch): Promise<SessionSummary> {
+    const response = await apiFetch(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    const session = mapSession(await readEnvelope<RuntimeSessionResponse>(response));
+    if (session.sessionId !== sessionId) throw malformedResponse('会话更新结果与请求的 sessionId 不一致。');
+    this.sessions.set(sessionId, session);
+    return session;
+  }
+
+  /** 软删除会话；重复删除返回 deleted=false 的幂等结果。 */
+  async deleteSession(sessionId: string): Promise<DeleteSessionResult> {
+    const response = await apiFetch(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+      headers: { Accept: 'application/json' },
+    });
+    const data = await readEnvelope<RuntimeDeleteSessionResponse>(response);
+    if (data.sessionId !== sessionId || typeof data.deleted !== 'boolean') {
+      throw malformedResponse('会话删除结果缺少必要字段。');
+    }
+    const result: DeleteSessionResult = {
+      sessionId,
+      deleted: data.deleted,
+      runCount: numberValue(data.runCount),
+      fileCount: numberValue(data.fileCount),
+      artifactCount: numberValue(data.artifactCount),
+    };
+    this.sessions.delete(sessionId);
+    return result;
   }
 
   /** 通过后端签发文件会话，允许用户先上传附件、再创建 Agent Run。 */
@@ -326,6 +393,8 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
       updatedAt: new Date().toISOString(),
       runCount: current?.runCount ?? 0,
       messageCount: current?.messageCount ?? 0,
+      pinned: current?.pinned ?? false,
+      archived: current?.archived ?? false,
     };
     this.sessions.set(sessionId, next);
     return next;

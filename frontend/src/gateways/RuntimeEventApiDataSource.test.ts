@@ -139,7 +139,7 @@ describe('RuntimeEventApiDataSource', () => {
     expect(first).toEqual({ sessions: [expect.objectContaining({ sessionId: 'session-a' })], nextCursor: 'cursor-1', hasMore: true });
     expect(fetchMock.mock.calls[0][0]).toContain('limit=20');
 
-    const second = await source.listSessions('cursor-1');
+    const second = await source.listSessions({ after: 'cursor-1' });
     expect(second.sessions.map((session) => session.sessionId)).toEqual(['session-a']);
     expect(fetchMock.mock.calls[1][0]).toContain('after=cursor-1');
 

@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type PropsWithChildren } from 'react';
 import { createInitialState, runtimeReducer, type RuntimeAction } from '@/domain/runtime/event-reducer';
-import type { DesktopControlPayload, RunReplay, RuntimeConsoleState, SessionSummary, StartRunCommand } from '@/domain/runtime/types';
-import type { RuntimeDataSource } from '@/gateways/RuntimeDataSource';
+import type { DeleteSessionResult, DesktopControlPayload, RunReplay, RuntimeConsoleState, SessionSummary, StartRunCommand } from '@/domain/runtime/types';
+import type { RuntimeDataSource, SessionUpdatePatch } from '@/gateways/RuntimeDataSource';
 import { RuntimeEventApiDataSource } from '@/gateways/RuntimeEventApiDataSource';
+import { conversationFileApi } from '@/gateways/ConversationFileApi';
 
 export type SessionViewState = 'IDLE' | 'LOADING' | 'READY' | 'NOT_FOUND' | 'ERROR';
 
@@ -20,6 +21,26 @@ export interface CreateSessionResult {
 
 export type RunResolution = 'FOUND' | 'MISSING' | 'ERROR';
 
+/** T-03 会话 mutation 结果；失败时保留 AppError 供调用方展示。 */
+export interface SessionMutationOutcome {
+  ok: boolean;
+  error?: unknown;
+  session?: SessionSummary;
+}
+
+export interface SessionDeleteOutcome {
+  ok: boolean;
+  error?: unknown;
+  result?: DeleteSessionResult;
+}
+
+/** 删除确认前的只读影响统计；fileCount 缺失表示文件列表不可读。 */
+export interface SessionDeletionImpact {
+  runCount: number;
+  fileCount?: number;
+  artifactCount: number;
+}
+
 interface RuntimeContextValue {
   state: RuntimeConsoleState;
   sessionViewState: SessionViewState;
@@ -31,6 +52,19 @@ interface RuntimeContextValue {
   /** 定向解析首屏分页之外的 Run；仅当 Run 属于给定会话时才注入状态。 */
   resolveRun(runId: string, sessionId: string): Promise<RunResolution>;
   sessions: SessionSummary[];
+  /** 已知会话摘要（含归档会话与搜索结果），供顶栏标题与直接链接读取。 */
+  sessionSummaries: Record<string, SessionSummary>;
+  /** 侧栏当前浏览列表：默认列表，或搜索/归档结果。 */
+  sessionList: SessionSummary[];
+  sessionListActive: boolean;
+  sessionsSearching: boolean;
+  sessionArchivedView: boolean;
+  sessionLifecycleEnabled: boolean;
+  searchSessions(query: string): Promise<void>;
+  setSessionArchivedView(archived: boolean): Promise<void>;
+  updateSession(sessionId: string, patch: SessionUpdatePatch): Promise<SessionMutationOutcome>;
+  deleteSession(sessionId: string): Promise<SessionDeleteOutcome>;
+  loadSessionDeletionImpact(sessionId: string): Promise<SessionDeletionImpact>;
   sessionsHasMore: boolean;
   sessionsLoadingMore: boolean;
   loadMoreSessions(): Promise<void>;
@@ -57,6 +91,29 @@ interface RunPageState extends SessionPageState {
 
 const emptySessionPage: SessionPageState = { hasMore: false, loading: false };
 const emptyRunPage: RunPageState = { sessionId: '', hasMore: false, loading: false };
+
+/** 后端排序：pinned DESC, last_active_at DESC, session_id DESC。 */
+function sortSessionSummaries(list: SessionSummary[]): SessionSummary[] {
+  return [...list].sort((left, right) => Number(right.pinned === true) - Number(left.pinned === true)
+    || right.updatedAt.localeCompare(left.updatedAt)
+    || right.sessionId.localeCompare(left.sessionId));
+}
+
+function mergeSessionPage(existing: SessionSummary[], incoming: SessionSummary[]): SessionSummary[] {
+  const known = new Set(existing.map((session) => session.sessionId));
+  const merged = [...existing, ...incoming.filter((session) => !known.has(session.sessionId))];
+  const updated = new Map(incoming.map((session) => [session.sessionId, session]));
+  return sortSessionSummaries(merged.map((session) => updated.get(session.sessionId) ?? session));
+}
+
+function patchSessionSummary(session: SessionSummary, patch: SessionUpdatePatch): SessionSummary {
+  return {
+    ...session,
+    ...(patch.title !== undefined ? { title: patch.title.trim() } : {}),
+    ...(patch.pinned !== undefined ? { pinned: patch.pinned } : {}),
+    ...(patch.archived !== undefined ? { archived: patch.archived } : {}),
+  };
+}
 
 interface SessionHydrationState {
   sessionId: string;
@@ -99,8 +156,26 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
   const selectedSessionId = useRef(state.activeSessionId);
   const mounted = useRef(true);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const sessionsRef = useRef<SessionSummary[]>([]);
+  const [sessionSummaries, setSessionSummaries] = useState<Record<string, SessionSummary>>({});
+  const sessionSummariesRef = useRef<Record<string, SessionSummary>>({});
+  const [sessionList, setSessionList] = useState<SessionSummary[]>([]);
+  const sessionListRef = useRef<SessionSummary[]>([]);
+  const [sessionsSearching, setSessionsSearching] = useState(false);
+  const [sessionQuery, setSessionQuery] = useState('');
+  const sessionQueryRef = useRef('');
+  const [sessionArchivedView, setSessionArchivedViewState] = useState(false);
+  const archivedViewRef = useRef(false);
+  const [sessionLifecycleEnabled, setSessionLifecycleEnabled] = useState(false);
+  const sessionListSeq = useRef(0);
+  const [browsePage, setBrowsePage] = useState<SessionPageState>(emptySessionPage);
+  const browsePageRef = useRef<SessionPageState>(emptySessionPage);
   const [sessionPage, setSessionPage] = useState<SessionPageState>(emptySessionPage);
   const sessionPageRef = useRef<SessionPageState>(emptySessionPage);
+
+  useEffect(() => { sessionsRef.current = sessions; }, [sessions]);
+  useEffect(() => { sessionSummariesRef.current = sessionSummaries; }, [sessionSummaries]);
+  useEffect(() => { sessionListRef.current = sessionList; }, [sessionList]);
   const [runPage, setRunPage] = useState<RunPageState>(emptyRunPage);
   const runPageRef = useRef<RunPageState>(emptyRunPage);
   const [sessionHydration, setSessionHydration] = useState<SessionHydrationState>(idleHydration);
@@ -135,37 +210,118 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     setSessionPage(page);
   }, []);
 
+  const applyBrowsePage = useCallback((page: SessionPageState) => {
+    browsePageRef.current = page;
+    setBrowsePage(page);
+  }, []);
+
+  const mergeSummaries = useCallback((items: SessionSummary[]) => {
+    if (items.length === 0) return;
+    setSessionSummaries((current) => {
+      const next = { ...current };
+      items.forEach((item) => { next[item.sessionId] = { ...current[item.sessionId], ...item }; });
+      return next;
+    });
+  }, []);
+
   const refreshSessions = useCallback(async () => {
     try {
-      const page = await dataSource.listSessions();
+      const page = await dataSource.listSessions({ limit: 20 });
       if (!mounted.current) return;
       setSessions(page.sessions);
+      mergeSummaries(page.sessions);
+      if (page.capabilities) setSessionLifecycleEnabled(page.capabilities.sessionLifecycle === true);
       applySessionPage({ nextCursor: page.nextCursor, hasMore: page.hasMore, loading: false });
+      // 默认视图下侧栏直接复用列表；搜索/归档视图由 refreshSessionList 独立维护。
+      if (!sessionQueryRef.current && !archivedViewRef.current) setSessionList(page.sessions);
     } catch {
       dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `sessions-${Date.now()}`, message: '无法加载会话列表，请稍后重试。' } });
     }
-  }, [applySessionPage, dataSource, dispatchIfMounted]);
+  }, [applySessionPage, dataSource, dispatchIfMounted, mergeSummaries]);
 
   useEffect(() => { void refreshSessions(); }, [refreshSessions]);
 
-  /** 滚动到侧栏底部时加载下一页；同一游标不会被并发重复请求。 */
+  /** 搜索/归档视图独立分页；默认视图直接复用主列表，避免影响首页“最近会话”。 */
+  const refreshSessionList = useCallback(async () => {
+    if (!sessionQueryRef.current && !archivedViewRef.current) {
+      sessionListSeq.current += 1;
+      setSessionList(sessionsRef.current);
+      setSessionsSearching(false);
+      return;
+    }
+    const requestId = ++sessionListSeq.current;
+    setSessionsSearching(true);
+    try {
+      const page = await dataSource.listSessions({
+        q: sessionQueryRef.current || undefined,
+        archived: archivedViewRef.current,
+        limit: 20,
+      });
+      if (!mounted.current || requestId !== sessionListSeq.current) return;
+      setSessionList(page.sessions);
+      mergeSummaries(page.sessions);
+      if (page.capabilities) setSessionLifecycleEnabled(page.capabilities.sessionLifecycle === true);
+      applyBrowsePage({ nextCursor: page.nextCursor, hasMore: page.hasMore, loading: false });
+    } catch {
+      if (requestId === sessionListSeq.current) {
+        dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `sessions-search-${Date.now()}`, message: '无法加载会话列表，请稍后重试。' } });
+      }
+    } finally {
+      if (requestId === sessionListSeq.current && mounted.current) setSessionsSearching(false);
+    }
+  }, [applyBrowsePage, dataSource, dispatchIfMounted, mergeSummaries]);
+
+  const searchSessions = useCallback(async (query: string) => {
+    const trimmed = query.trim();
+    sessionQueryRef.current = trimmed;
+    setSessionQuery(trimmed);
+    await refreshSessionList();
+  }, [refreshSessionList]);
+
+  const setSessionArchivedView = useCallback(async (archived: boolean) => {
+    archivedViewRef.current = archived;
+    setSessionArchivedViewState(archived);
+    await refreshSessionList();
+  }, [refreshSessionList]);
+
+  /** 滚动到侧栏底部时加载下一页；搜索视图与默认视图各自使用游标。 */
   const loadMoreSessions = useCallback(async () => {
-    const current = sessionPageRef.current;
+    const browseActive = Boolean(sessionQueryRef.current) || archivedViewRef.current;
+    const current = browseActive ? browsePageRef.current : sessionPageRef.current;
     if (!current.hasMore || current.loading || !current.nextCursor) return;
+    const query = sessionQueryRef.current;
+    const archived = archivedViewRef.current;
+    if (browseActive) {
+      const requestId = ++sessionListSeq.current;
+      applyBrowsePage({ ...current, loading: true });
+      try {
+        const page = await dataSource.listSessions({ after: current.nextCursor, q: query || undefined, archived, limit: 20 });
+        if (!mounted.current || requestId !== sessionListSeq.current) return;
+        setSessionList(mergeSessionPage(sessionListRef.current, page.sessions));
+        mergeSummaries(page.sessions);
+        applyBrowsePage({ nextCursor: page.nextCursor, hasMore: page.hasMore, loading: false });
+      } catch {
+        if (requestId === sessionListSeq.current) {
+          applyBrowsePage({ ...current, loading: false });
+          dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `sessions-more-${Date.now()}`, message: '无法加载更多会话，请稍后重试。' } });
+        }
+      }
+      return;
+    }
     applySessionPage({ ...current, loading: true });
     try {
-      const page = await dataSource.listSessions(current.nextCursor);
+      const page = await dataSource.listSessions({ after: current.nextCursor, limit: 20 });
       if (!mounted.current) return;
-      setSessions((existing) => {
-        const known = new Set(existing.map((session) => session.sessionId));
-        return [...existing, ...page.sessions.filter((session) => !known.has(session.sessionId))];
-      });
+      const merged = mergeSessionPage(sessionsRef.current, page.sessions);
+      setSessions(merged);
+      mergeSummaries(page.sessions);
+      if (!sessionQueryRef.current && !archivedViewRef.current) setSessionList(merged);
       applySessionPage({ nextCursor: page.nextCursor, hasMore: page.hasMore, loading: false });
     } catch {
       applySessionPage({ ...current, loading: false });
       dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `sessions-more-${Date.now()}`, message: '无法加载更多会话，请稍后重试。' } });
     }
-  }, [applySessionPage, dataSource, dispatchIfMounted]);
+  }, [applyBrowsePage, applySessionPage, dataSource, dispatchIfMounted, mergeSummaries]);
 
   const refreshRuns = useCallback(async (sessionId = state.activeSessionId) => {
     try {
@@ -187,8 +343,14 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     try {
       const snapshot = await dataSource.getConversation(sessionId);
       if (selectedSessionId.current !== sessionId) return;
-      setSessions((current) => [snapshot.session, ...current.filter((item) => item.sessionId !== sessionId)]
-        .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)));
+      mergeSummaries([snapshot.session]);
+      // 归档会话可通过直链只读打开，但不回到“最近”列表；标题由 sessionSummaries 提供。
+      if (snapshot.session.archived !== true) {
+        const mergedSessions = sortSessionSummaries([snapshot.session,
+          ...sessionsRef.current.filter((item) => item.sessionId !== sessionId)]);
+        setSessions(mergedSessions);
+        if (!sessionQueryRef.current && !archivedViewRef.current) setSessionList(mergedSessions);
+      }
       // 会话 Run 列表保持时间正序，后续「加载更早记录」可以稳定前插。
       const replays = [...snapshot.replays].sort((left, right) =>
         (left.run.startedAt ?? '').localeCompare(right.run.startedAt ?? ''));
@@ -216,7 +378,7 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     } finally {
       if (hydratingSession.current === sessionId) hydratingSession.current = null;
     }
-  }, [applyRunPage, dataSource, dispatchIfMounted, refreshSessions]);
+  }, [applyRunPage, dataSource, dispatchIfMounted, mergeSummaries, refreshSessions]);
 
   useEffect(() => { if (state.activeSessionId) void hydrateSession(state.activeSessionId); }, [hydrateSession, state.activeSessionId]);
 
@@ -309,7 +471,10 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
       // 首页或未绑定会话时直接发送：先落一条会话，再开始运行。
       if (!sessionId) {
         const session = await dataSource.createSession();
-        if (mounted.current) setSessions((current) => [session, ...current.filter((item) => item.sessionId !== session.sessionId)]);
+        if (mounted.current) {
+          mergeSummaries([session]);
+          setSessions((current) => sortSessionSummaries([session, ...current.filter((item) => item.sessionId !== session.sessionId)]));
+        }
         selectedSessionId.current = session.sessionId;
         applyRunPage(emptyRunPage);
         dispatchIfMounted({ type: 'SESSION_SELECTED', sessionId: session.sessionId });
@@ -325,7 +490,7 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
         cause instanceof Error ? cause.message : '无法创建新的 Run，请检查输入后重试。' });
       return { ok: false, sessionId: sessionId || undefined };
     }
-  }, [applyRunPage, dataSource, dispatchIfMounted, subscribe, refreshSessions]);
+  }, [applyRunPage, dataSource, dispatchIfMounted, mergeSummaries, subscribe, refreshSessions]);
 
   const completeDesktopControl = useCallback(async (controlId: string) => {
     if (!dataSource.completeDesktopControl || !dataSource.resumeDesktopControl) return false;
@@ -357,7 +522,12 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
   const createSessionResult = useCallback(async (): Promise<CreateSessionResult> => {
     try {
       const session = await dataSource.createSession();
-      if (mounted.current) setSessions((current) => [session, ...current.filter((item) => item.sessionId !== session.sessionId)]);
+      if (mounted.current) {
+        mergeSummaries([session]);
+        const next = sortSessionSummaries([session, ...sessionsRef.current.filter((item) => item.sessionId !== session.sessionId)]);
+        setSessions(next);
+        if (!sessionQueryRef.current && !archivedViewRef.current) setSessionList(next);
+      }
       selectedSessionId.current = session.sessionId;
       applyRunPage(emptyRunPage);
       dispatchIfMounted({ type: 'SESSION_SELECTED', sessionId: session.sessionId });
@@ -367,13 +537,102 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
       dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `create-session-${Date.now()}`, message } });
       return { ok: false, message };
     }
-  }, [applyRunPage, dataSource, dispatchIfMounted]);
+  }, [applyRunPage, dataSource, dispatchIfMounted, mergeSummaries]);
 
   /** 保持简报冻结的返回契约；需要失败文案的页面使用 createSessionResult。 */
   const createSession = useCallback(async (): Promise<string | undefined> => {
     const result = await createSessionResult();
     return result.ok ? result.sessionId : undefined;
   }, [createSessionResult]);
+
+  /** 改名/置顶/归档：先乐观更新并快照，失败整体回滚，成功后以服务端返回为准。 */
+  const updateSession = useCallback(async (sessionId: string, patch: SessionUpdatePatch): Promise<SessionMutationOutcome> => {
+    const baseSnapshot = sessionsRef.current;
+    const listSnapshot = sessionListRef.current;
+    const summariesSnapshot = sessionSummariesRef.current;
+    const patchList = (list: SessionSummary[]) => sortSessionSummaries(list.map((session) =>
+      session.sessionId === sessionId ? patchSessionSummary(session, patch) : session));
+    setSessions(patchList(baseSnapshot).filter((session) => session.archived !== true));
+    setSessionList(patchList(listSnapshot).filter((session) => (session.archived === true) === archivedViewRef.current));
+    setSessionSummaries((current) => {
+      const existing = current[sessionId];
+      return existing ? { ...current, [sessionId]: patchSessionSummary(existing, patch) } : current;
+    });
+    try {
+      const session = await dataSource.updateSession(sessionId, patch);
+      if (mounted.current) {
+        setSessionSummaries((current) => ({ ...current, [sessionId]: session }));
+        void refreshSessions();
+        if (sessionQueryRef.current || archivedViewRef.current) void refreshSessionList();
+      }
+      return { ok: true, session };
+    } catch (error) {
+      if (mounted.current) {
+        setSessions(baseSnapshot);
+        setSessionList(listSnapshot);
+        setSessionSummaries(summariesSnapshot);
+      }
+      return { ok: false, error };
+    }
+  }, [dataSource, refreshSessionList, refreshSessions]);
+
+  /** 软删除成功后从所有列表与摘要中移除；删除当前会话时清空活动会话，由页面跳回 /。 */
+  const deleteSession = useCallback(async (sessionId: string): Promise<SessionDeleteOutcome> => {
+    try {
+      const result = await dataSource.deleteSession(sessionId);
+      if (mounted.current) {
+        setSessions((current) => current.filter((session) => session.sessionId !== sessionId));
+        setSessionList((current) => current.filter((session) => session.sessionId !== sessionId));
+        setSessionSummaries((current) => {
+          if (!current[sessionId]) return current;
+          const next = { ...current };
+          delete next[sessionId];
+          return next;
+        });
+        if (selectedSessionId.current === sessionId) {
+          selectedSessionId.current = '';
+          dispatchIfMounted({ type: 'SESSION_SELECTED', sessionId: '' });
+        }
+        void refreshSessions();
+        if (sessionQueryRef.current || archivedViewRef.current) void refreshSessionList();
+      }
+      return { ok: true, result };
+    } catch (error) {
+      return { ok: false, error };
+    }
+  }, [dataSource, dispatchIfMounted, refreshSessionList, refreshSessions]);
+
+  /** 删除确认前的只读统计：分页读取 Replay 统计产物，文件数走文件服务。 */
+  const loadSessionDeletionImpact = useCallback(async (sessionId: string): Promise<SessionDeletionImpact> => {
+    const known = sessionSummariesRef.current[sessionId]
+      ?? sessionsRef.current.find((session) => session.sessionId === sessionId)
+      ?? sessionListRef.current.find((session) => session.sessionId === sessionId);
+    const artifactIds = new Set<string>();
+    let runCount = known?.runCount ?? 0;
+    let fetchedRuns = 0;
+    let after: string | undefined;
+    try {
+      for (let pageIndex = 0; pageIndex < 20; pageIndex += 1) {
+        const snapshot = await dataSource.getConversation(sessionId, after, 100);
+        fetchedRuns += snapshot.replays.length;
+        snapshot.replays.forEach((replay) => replay.events.forEach((event) => {
+          const payload = event.payload as { artifactId?: unknown; artifactIds?: unknown };
+          if (typeof payload.artifactId === 'string' && payload.artifactId) artifactIds.add(payload.artifactId);
+          if (Array.isArray(payload.artifactIds)) {
+            payload.artifactIds.forEach((artifactId) => {
+              if (typeof artifactId === 'string' && artifactId) artifactIds.add(artifactId);
+            });
+          }
+        }));
+        if (!snapshot.hasMore || !snapshot.nextCursor) break;
+        after = snapshot.nextCursor;
+      }
+      runCount = Math.max(runCount, fetchedRuns);
+    } catch { /* 统计失败时退回已知运行数，不阻塞删除确认。 */ }
+    let fileCount: number | undefined;
+    try { fileCount = (await conversationFileApi.list(sessionId)).length; } catch { fileCount = undefined; }
+    return { runCount, fileCount, artifactCount: artifactIds.size };
+  }, [dataSource]);
 
   const loadReplay = useCallback(async (runId: string) => {
     try {
@@ -411,6 +670,7 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     ? (sessionHydration.sessionId === state.activeSessionId ? sessionHydration.state : 'LOADING')
     : 'IDLE';
 
+  const sessionListActive = Boolean(sessionQuery) || sessionArchivedView;
   const value = useMemo<RuntimeContextValue>(() => ({
     state,
     sessionViewState,
@@ -421,8 +681,19 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     loadReplay,
     resolveRun,
     sessions,
-    sessionsHasMore: sessionPage.hasMore,
-    sessionsLoadingMore: sessionPage.loading,
+    sessionSummaries,
+    sessionList,
+    sessionListActive,
+    sessionsSearching,
+    sessionArchivedView,
+    sessionLifecycleEnabled,
+    searchSessions,
+    setSessionArchivedView,
+    updateSession,
+    deleteSession,
+    loadSessionDeletionImpact,
+    sessionsHasMore: sessionListActive ? browsePage.hasMore : sessionPage.hasMore,
+    sessionsLoadingMore: sessionListActive ? browsePage.loading : sessionPage.loading,
     loadMoreSessions,
     runsHasMore: runPage.sessionId === state.activeSessionId && runPage.hasMore,
     runsLoadingEarlier: runPage.sessionId === state.activeSessionId && runPage.loading,
@@ -432,7 +703,9 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     createSessionResult,
     desktopControls,
     completeDesktopControl,
-  }), [state, sessionViewState, startRun, dispatchIfMounted, refreshAgents, refreshRuns, loadReplay, resolveRun, sessions, sessionPage,
+  }), [state, sessionViewState, startRun, dispatchIfMounted, refreshAgents, refreshRuns, loadReplay, resolveRun, sessions, sessionSummaries,
+    sessionList, sessionListActive, sessionsSearching, sessionArchivedView, sessionLifecycleEnabled, searchSessions, setSessionArchivedView,
+    updateSession, deleteSession, loadSessionDeletionImpact, sessionPage, browsePage,
     loadMoreSessions, runPage, loadEarlierRuns, selectSession, createSession, createSessionResult, desktopControls, completeDesktopControl]);
 
   return <RuntimeContext.Provider value={value}>{children}</RuntimeContext.Provider>;

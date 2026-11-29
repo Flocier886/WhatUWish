@@ -170,6 +170,15 @@ describe('App routes', () => {
     expect(await screen.findByText('服务暂时不可用')).toBeInTheDocument();
   });
 
+  it('归档会话可只读打开，输入区禁用并提示', async () => {
+    const source = new DemoRuntimeDataSource();
+    await source.updateSession('session-demo-001', { archived: true });
+    renderApp('/c/session-demo-001', source);
+
+    expect(await screen.findByText('此会话已归档，取消归档后可继续。', undefined, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.getByLabelText('消息')).toBeDisabled();
+  });
+
   it('会话不存在时保留 URL 并显示明确空态', async () => {
     renderApp('/c/missing-session');
 

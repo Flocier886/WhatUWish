@@ -23,7 +23,8 @@ export function HomePage() {
     if (!selectedAgentId) setSelectedAgentId(state.agents.find((agent) => agent.availability === 'AVAILABLE')?.agentId);
   }, [selectedAgentId, state.agents]);
 
-  const continuedSession = sessions.find((session) => session.sessionId === state.activeSessionId);
+  const recentSessions = sessions.filter((session) => session.archived !== true);
+  const continuedSession = recentSessions.find((session) => session.sessionId === state.activeSessionId);
 
   const submit = async (task: string, maxStep: number, fileIds?: string[]): Promise<boolean> => {
     if (!selectedAgentId) return false;
@@ -53,10 +54,10 @@ export function HomePage() {
           {continuedSession && <button type="button" className="wb-home-continue" onClick={() => navigate(`/c/${continuedSession.sessionId}`)}>
             继续上次会话：{continuedSession.title || '新对话'}
           </button>}
-          {sessions.length > 0 && <section className="wb-home-recent" aria-label="最近会话">
-            <div className="wb-home-recent-head"><span>最近会话</span><small>{sessions.length} 个</small></div>
+          {recentSessions.length > 0 && <section className="wb-home-recent" aria-label="最近会话">
+            <div className="wb-home-recent-head"><span>最近会话</span><small>{recentSessions.length} 个</small></div>
             <div className="wb-home-recent-list">
-              {sessions.slice(0, 5).map((session) => <button key={session.sessionId} type="button" onClick={() => navigate(`/c/${session.sessionId}`)}>
+              {recentSessions.slice(0, 5).map((session) => <button key={session.sessionId} type="button" onClick={() => navigate(`/c/${session.sessionId}`)}>
                 <span>{session.title || '新对话'}</span>
                 <small>{session.updatedAt ? new Date(session.updatedAt).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' }) : '刚刚'} · {session.runCount} 次运行</small>
               </button>)}

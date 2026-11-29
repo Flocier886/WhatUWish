@@ -1,5 +1,5 @@
-import type { RuntimeDataSource } from '@/gateways/RuntimeDataSource';
-import type { ConversationSnapshot, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand } from '@/domain/runtime/types';
+import type { ListSessionsOptions, RuntimeDataSource, SessionUpdatePatch } from '@/gateways/RuntimeDataSource';
+import type { ConversationSnapshot, DeleteSessionResult, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand } from '@/domain/runtime/types';
 import { DEMO_SESSION_ID, createLiveReplay, demoAgents, historyRuns, replayFixtures } from './runtime-fixtures';
 
 const pause = (milliseconds: number) => new Promise<void>((resolve) => window.setTimeout(resolve, milliseconds));
@@ -14,13 +14,50 @@ export class DemoRuntimeDataSource implements RuntimeDataSource {
     ['session-demo-003', { sessionId: 'session-demo-003', title: '课程运营复盘', updatedAt: '2026-07-21T09:00:00Z', runCount: 1, messageCount: 2 }],
   ]);
 
-  async listSessions(after?: string): Promise<SessionPage> {
+  async listSessions(options: ListSessionsOptions = {}): Promise<SessionPage> {
     await pause(80);
-    if (after) return { sessions: [], hasMore: false };
-    return {
-      sessions: [...this.sessions.values()].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)),
-      hasMore: false,
+    if (options.after) return { sessions: [], hasMore: false, capabilities: { sessionLifecycle: true } };
+    const q = options.q?.trim().toLocaleLowerCase();
+    const archived = options.archived === true;
+    const sessions = [...this.sessions.values()]
+      .filter((session) => (session.archived === true) === archived)
+      .filter((session) => !q
+        || session.title.toLocaleLowerCase().includes(q)
+        || (session.latestSummaryText ?? '').toLocaleLowerCase().includes(q))
+      .sort((left, right) => Number(right.pinned === true) - Number(left.pinned === true)
+        || right.updatedAt.localeCompare(left.updatedAt));
+    return { sessions, hasMore: false, capabilities: { sessionLifecycle: true } };
+  }
+
+  async updateSession(sessionId: string, patch: SessionUpdatePatch): Promise<SessionSummary> {
+    await pause(40);
+    const current = this.sessions.get(sessionId);
+    if (!current) throw new Error('未找到请求的会话。');
+    const next: SessionSummary = {
+      ...current,
+      ...(patch.title !== undefined ? { title: patch.title.trim() } : {}),
+      ...(patch.pinned !== undefined ? { pinned: patch.pinned } : {}),
+      ...(patch.archived !== undefined ? { archived: patch.archived } : {}),
     };
+    this.sessions.set(sessionId, next);
+    return next;
+  }
+
+  async deleteSession(sessionId: string): Promise<DeleteSessionResult> {
+    await pause(40);
+    const session = this.sessions.get(sessionId);
+    if (!session) throw new Error('未找到请求的会话。');
+    const runs = [...this.runs.values()].filter((run) => run.sessionId === sessionId);
+    const artifactIds = new Set<string>();
+    runs.forEach((run) => this.replays.get(run.runId)?.events.forEach((event) => {
+      if (event.eventType === 'ARTIFACT_CREATED') {
+        const artifactId = (event.payload as { artifactId?: string }).artifactId;
+        if (artifactId) artifactIds.add(artifactId);
+      }
+    }));
+    this.sessions.delete(sessionId);
+    runs.forEach((run) => this.runs.delete(run.runId));
+    return { sessionId, deleted: true, runCount: runs.length, fileCount: 0, artifactCount: artifactIds.size };
   }
 
   async createSession(): Promise<SessionSummary> {
