@@ -7,8 +7,8 @@ export function NotFoundPage() {
   const { status } = useAuth();
 
   const startNewSession = () => {
-    if (status === 'authenticated') navigate('/new');
-    else navigate(`/login?next=${encodeURIComponent('/new')}`);
+    if (status === 'authenticated') navigate('/');
+    else navigate(`/login?next=${encodeURIComponent('/')}`);
   };
 
   return <main className="wb-route-state wb-route-not-found">

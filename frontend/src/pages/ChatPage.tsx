@@ -44,15 +44,13 @@ export function ChatPage() {
   const { sessionId = '', runId: runIdPath } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const { state, sessions, sessionSummaries, activeEvents, startRun, selectSession, createSessionResult, selectRun, resolveRun,
+  const { state, sessions, sessionSummaries, activeEvents, startRun, selectSession, selectRun, resolveRun,
     loadReplay, desktopControls, completeDesktopControl, runsHasMore, runsLoadingEarlier, loadEarlierRuns, sessionViewState,
     cancelRun, cancellingRunIds, unstoppableRunIds, cancelErrors } = useRuntimeConsole();
   const inspector = useInspectorRoute();
   const [selectedAgentId, setSelectedAgentId] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
   const [suggestedTask, setSuggestedTask] = useState('');
-  const [creatingSession, setCreatingSession] = useState(false);
-  const [createSessionError, setCreateSessionError] = useState<string>();
   const [runLookup, setRunLookup] = useState<RunResolution | 'LOADING' | 'IDLE'>('IDLE');
   const [runLookupAttempt, setRunLookupAttempt] = useState(0);
   const [cancelNote, setCancelNote] = useState<string>();
@@ -300,17 +298,8 @@ export function ChatPage() {
     });
   };
 
-  const startNewSession = async () => {
-    setCreatingSession(true);
-    setCreateSessionError(undefined);
-    try {
-      const result = await createSessionResult();
-      if (result.ok && result.sessionId) navigate(`/c/${result.sessionId}`);
-      else setCreateSessionError(result.message ?? '无法创建新对话，请稍后重试。');
-    } finally {
-      setCreatingSession(false);
-    }
-  };
+  /** 新对话回到首页输入区；发送第一条消息时才落会话，避免产生空会话。 */
+  const startNewSession = () => { navigate('/'); };
 
   const activeSessionTitle = activeSessionSummary?.title
     ?? (sessionViewState === 'READY' ? '新对话' : sessionViewState === 'NOT_FOUND' ? '会话不存在' : '正在加载会话…');
@@ -350,10 +339,9 @@ export function ChatPage() {
         ? <div className="wb-chat"><RouteMessage tone="warning" title="会话不存在或已被删除"
           description="该会话可能属于其他账号、已经删除，或者链接不完整。"
           actions={<>
-            {createSessionError && <p className="wb-route-inline-error">{createSessionError}</p>}
             <button type="button" className="wb-route-button" onClick={() => navigate('/')}>回工作台</button>
-            <button type="button" className="wb-route-button wb-route-button-primary" disabled={creatingSession} onClick={() => { void startNewSession(); }}>
-              {creatingSession ? '正在新建…' : '新建会话'}
+            <button type="button" className="wb-route-button wb-route-button-primary" onClick={startNewSession}>
+              新建会话
             </button>
           </>} /></div>
         : sessionViewState === 'ERROR'
@@ -369,8 +357,6 @@ export function ChatPage() {
                 hasEarlierRuns={runsHasMore} loadingEarlierRuns={runsLoadingEarlier} onLoadEarlier={loadEarlier} />
             </div>
             {hasUnreadOutput && <button className="return-latest-button" type="button" onClick={returnToLatest}><ArrowDown size={15} /> 返回最新输出</button>}
-            {createSessionError && <p className="wb-inline-alert" role="alert">{createSessionError}
-              <button type="button" onClick={() => { void startNewSession(); }} disabled={creatingSession}>重试</button></p>}
             {sessionArchived && <p className="wb-inline-alert" id="archived-session-notice" role="status">此会话已归档，取消归档后可继续。</p>}
             {cancelNote && <p className="wb-inline-alert" role="status">{cancelNote}</p>}
             {cancelErrorPresentation && <ErrorNotice presentation={cancelErrorPresentation} />}

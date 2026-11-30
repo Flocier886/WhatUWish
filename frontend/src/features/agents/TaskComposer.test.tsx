@@ -74,6 +74,48 @@ describe('TaskComposer', () => {
     }
   });
 
+  it('draftKey 草稿写入本地存储、重新挂载后恢复，发送成功后清除', async () => {
+    window.localStorage.removeItem('test:draft');
+    try {
+      const user = userEvent.setup();
+      const onSubmit = vi.fn().mockResolvedValue(undefined);
+      const { unmount } = render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+        onSelect={vi.fn()} onSubmit={onSubmit} draftKey="test:draft" />);
+
+      await user.type(screen.getByLabelText('消息'), '尚未发送的草稿');
+      expect(window.localStorage.getItem('test:draft')).toBe('尚未发送的草稿');
+
+      unmount();
+      render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+        onSelect={vi.fn()} onSubmit={onSubmit} draftKey="test:draft" />);
+      expect(screen.getByLabelText('消息')).toHaveValue('尚未发送的草稿');
+
+      await user.click(screen.getByRole('button', { name: '发送消息' }));
+      expect(onSubmit).toHaveBeenCalledWith('尚未发送的草稿', 10);
+      expect(window.localStorage.getItem('test:draft')).toBeNull();
+      expect(screen.getByLabelText('消息')).toHaveValue('');
+    } finally {
+      window.localStorage.removeItem('test:draft');
+    }
+  });
+
+  it('发送失败时保留草稿，方便重试', async () => {
+    window.localStorage.removeItem('test:draft-keep');
+    try {
+      const user = userEvent.setup();
+      render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+        onSelect={vi.fn()} onSubmit={vi.fn().mockResolvedValue(false)} draftKey="test:draft-keep" />);
+
+      await user.type(screen.getByLabelText('消息'), '失败也要留下');
+      await user.click(screen.getByRole('button', { name: '发送消息' }));
+
+      expect(screen.getByRole('alert')).toHaveTextContent('发送失败');
+      expect(window.localStorage.getItem('test:draft-keep')).toBe('失败也要留下');
+    } finally {
+      window.localStorage.removeItem('test:draft-keep');
+    }
+  });
+
   it('使用自绘浮层切换 Agent，而不是依赖原生 select', async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();

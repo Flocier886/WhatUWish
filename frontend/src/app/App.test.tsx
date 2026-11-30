@@ -134,29 +134,27 @@ describe('App routes', () => {
     expect(screen.queryByText('正在加载运行记录…')).not.toBeInTheDocument();
   });
 
-  it('会话页新建失败时留在原页并显示原因', async () => {
+  it('会话不存在时“新建会话”回到首页输入区，不预建服务端会话', async () => {
     const source = new DemoRuntimeDataSource();
-    vi.spyOn(source, 'createSession').mockRejectedValueOnce(new Error('服务暂时不可用'));
+    const create = vi.spyOn(source, 'createSession');
     renderApp('/c/missing-session', source);
 
     await screen.findByRole('heading', { name: '会话不存在或已被删除' });
     fireEvent.click(screen.getByRole('button', { name: '新建会话' }));
 
-    expect(await screen.findByText('服务暂时不可用')).toBeInTheDocument();
-    expect(screen.getByTestId('location')).toHaveTextContent('/c/missing-session');
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/));
+    expect(screen.getByLabelText('消息')).toBeInTheDocument();
+    expect(create).not.toHaveBeenCalled();
   });
 
-  it('/new 新建失败时显示原因与重试，重试成功后 replace 到会话', async () => {
+  it('/new 重定向到首页新对话输入区，不创建服务端会话', async () => {
     const source = new DemoRuntimeDataSource();
-    vi.spyOn(source, 'createSession').mockRejectedValueOnce(new Error('服务暂时不可用'));
+    const create = vi.spyOn(source, 'createSession');
     renderApp('/new', source);
 
-    await waitFor(() => expect(screen.getByRole('heading', { name: '无法新建会话' })).toBeInTheDocument());
-    expect(screen.getByText('服务暂时不可用')).toBeInTheDocument();
-    expect(screen.getByTestId('location')).toHaveTextContent('/new');
-
-    fireEvent.click(screen.getByRole('button', { name: '重试' }));
-    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/c/session-live-1'), { timeout: 4000 });
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/));
+    expect(screen.getByRole('heading', { name: '把目标交给会持续执行的 Agent' })).toBeInTheDocument();
+    expect(create).not.toHaveBeenCalled();
   });
 
   it('/images 新建失败时在触发处显示原因', async () => {
@@ -217,11 +215,16 @@ describe('App routes', () => {
     expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/);
   });
 
-  it('新建对话后 URL 变为 /c/:id', async () => {
-    renderApp('/');
+  it('会话页“新建对话”回到首页输入区，不再预建空会话', async () => {
+    const source = new DemoRuntimeDataSource();
+    const create = vi.spyOn(source, 'createSession');
+    renderApp('/c/session-demo-001', source);
 
-    fireEvent.click(await screen.findByRole('button', { name: '新建对话' }));
-    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/c/session-live-1'));
+    await waitFor(() => expect(screen.getByRole('region', { name: '当前会话消息' })).toBeInTheDocument(), { timeout: 4000 });
+    fireEvent.click(screen.getByRole('button', { name: '新建对话' }));
+
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/));
+    expect(create).not.toHaveBeenCalled();
   });
 
   it('首页首次发送自动建会话并把 URL 更新到 /c/:id', async () => {

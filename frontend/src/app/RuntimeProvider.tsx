@@ -245,7 +245,8 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
     if (items.length === 0) return;
     setSessionSummaries((current) => {
       const next = { ...current };
-      items.forEach((item) => { next[item.sessionId] = { ...current[item.sessionId], ...item }; });
+      // localOnly 只在明确标记时保留；服务端列表返回的会话一律视为已落账。
+      items.forEach((item) => { next[item.sessionId] = { ...current[item.sessionId], ...item, localOnly: item.localOnly === true }; });
       return next;
     });
   }, []);
@@ -388,10 +389,11 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
       mergeSummaries([snapshot.session]);
       // 归档会话可通过直链只读打开，但不回到“最近”列表；标题由 sessionSummaries 提供。
       if (snapshot.session.archived !== true) {
-        const mergedSessions = sortSessionSummaries([snapshot.session,
-          ...sessionsRef.current.filter((item) => item.sessionId !== sessionId)]);
-        setSessions(mergedSessions);
-        if (!sessionQueryRef.current && !archivedViewRef.current) setSessionList(mergedSessions);
+        // 基于最新列表做函数式合并：刷新时列表请求与详情恢复会并发，读 ref 旧值会把侧栏覆盖成单条会话。
+        const mergeSession = (items: SessionSummary[]) => sortSessionSummaries([snapshot.session,
+          ...items.filter((item) => item.sessionId !== sessionId)]);
+        setSessions(mergeSession);
+        if (!sessionQueryRef.current && !archivedViewRef.current) setSessionList(mergeSession);
       }
       // 会话 Run 列表保持时间正序，后续「加载更早记录」可以稳定前插。
       const replays = [...snapshot.replays].sort((left, right) =>
@@ -565,7 +567,9 @@ export function RuntimeProvider({ children, dataSource = defaultDataSource }: Pr
 
   const createSessionResult = useCallback(async (): Promise<CreateSessionResult> => {
     try {
-      const session = await dataSource.createSession();
+      // 显式创建得到的是尚未落账的壳会话：只用于需要文件凭据的场景，不提供生命周期操作。
+      const created = await dataSource.createSession();
+      const session: SessionSummary = { ...created, localOnly: true };
       if (mounted.current) {
         mergeSummaries([session]);
         const next = sortSessionSummaries([session, ...sessionsRef.current.filter((item) => item.sessionId !== session.sessionId)]);

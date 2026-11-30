@@ -73,6 +73,7 @@ export function HomePage() {
         onSubmit={submit}
         suggestedTask={suggestedTask}
         onSuggestedTaskUsed={() => setSuggestedTask('')}
+        draftKey="whatuwish:draft:new-session"
       />
     </div>
   </WorkbenchLayout>;
