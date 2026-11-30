@@ -10,5 +10,12 @@ ALTER TABLE session_ledger
 ALTER TABLE conversation_file_session
     ADD COLUMN deleted_at DATETIME NULL COMMENT '随会话软删除';
 
-CREATE INDEX idx_session_ledger_user_active
+-- 注意：user-account-foundation.sql 已创建 idx_session_ledger_user_active (user_id, last_active_at)。
+-- 生命周期索引改用独立名称，避免同名冲突；两个索引并存（旧索引继续服务不带生命周期过滤的分页查询）。
+CREATE INDEX idx_session_ledger_user_lifecycle
     ON session_ledger (user_id, deleted_at, archived, pinned, last_active_at);
+
+-- 回滚（先把 session.lifecycle.enabled 置回 false）：
+-- ALTER TABLE session_ledger DROP INDEX idx_session_ledger_user_lifecycle,
+--     DROP COLUMN deleted_at, DROP COLUMN archived, DROP COLUMN pinned;
+-- ALTER TABLE conversation_file_session DROP COLUMN deleted_at;
