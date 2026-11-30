@@ -35,11 +35,7 @@
       "Bash(git rebase:*)",
       "Bash(git checkout -- :*)",
       "Bash(mvn clean:*)",
-      "Bash(mvn -o clean:*)",
-      "Read(./WhatUWish-app/src/main/resources/application-dev.yml)",
-      "Read(./WhatUWish-app/src/main/resources/application-prod.yml)",
-      "Read(./WhatUWish-app/config/application.local.yml)",
-      "Read(./WhatUWish-tools-python/config/application.local.yaml)"
+      "Bash(mvn -o clean:*)"
     ]
   }
 }
