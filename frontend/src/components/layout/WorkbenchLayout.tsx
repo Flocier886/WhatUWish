@@ -57,10 +57,10 @@ export function WorkbenchLayout({ title, subtitle, actions, children }: Workbenc
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  /** 新建入口统一交给 /new：成功 replace 到会话，失败留在原地显示原因与重试。 */
+  /** 新建入口回到首页的新对话输入；不在发送前预建空会话，避免空会话占位与生命周期 404。 */
   const createAndOpenSession = () => {
     setMobileNavOpen(false);
-    navigate('/new');
+    navigate('/');
   };
 
   const selectSession = (sessionId: string) => {

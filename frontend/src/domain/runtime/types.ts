@@ -35,6 +35,8 @@ export interface SessionSummary {
   archived?: boolean;
   status?: string;
   latestSummaryText?: string;
+  /** 仅前端壳会话：尚未落账（服务端列表未返回），不提供生命周期操作。 */
+  localOnly?: boolean;
 }
 
 /** 会话列表的一页；nextCursor 对客户端不透明。 */

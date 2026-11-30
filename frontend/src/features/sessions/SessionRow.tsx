@@ -138,19 +138,21 @@ export function SessionRow({ session, active, lifecycleEnabled, onSelect, onUpda
     : '刚刚';
   const meta = [session.pinned ? '已置顶' : '', `${updatedLabel} · ${session.runCount} 次运行`, session.archived ? '已归档' : '']
     .filter(Boolean).join(' · ');
+  // 未落账的壳会话没有可改写的实体，隐藏生命周期菜单，避免误导性的 404。
+  const canManage = lifecycleEnabled && session.localOnly !== true;
 
-  return <div className={`${styles.row} ${lifecycleEnabled ? styles.rowLifecycle : ''}`}>
+  return <div className={`${styles.row} ${canManage ? styles.rowLifecycle : ''}`}>
     <button className={`wb-session ${active ? 'wb-session-active' : ''}`} onClick={() => onSelect(session.sessionId)}
       aria-current={active ? 'page' : undefined}>
       <span>{session.title || '新对话'}</span>
       <small>{meta}</small>
     </button>
-    {lifecycleEnabled && <button ref={triggerRef} type="button" className={styles.menuTrigger} aria-label="会话操作"
+    {canManage && <button ref={triggerRef} type="button" className={styles.menuTrigger} aria-label="会话操作"
       title="会话操作" aria-haspopup="menu" aria-expanded={menuOpen}
       onClick={(event) => { event.stopPropagation(); if (menuOpen) closeMenu(); else openMenu(); }}>
       <MoreHorizontal size={15} />
     </button>}
-    {menuOpen && <div ref={menuRef} className={styles.menu} role="menu" aria-label={`${session.title || '新对话'} 的会话操作`}
+    {canManage && menuOpen && <div ref={menuRef} className={styles.menu} role="menu" aria-label={`${session.title || '新对话'} 的会话操作`}
       style={menuPosition ? { top: menuPosition.top, left: menuPosition.left } : undefined}>
       <button type="button" role="menuitem" onClick={beginRename}><Pencil size={14} />重命名</button>
       <button type="button" role="menuitem" onClick={() => { void runMutation({ pinned: session.pinned !== true }); }}>

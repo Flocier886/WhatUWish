@@ -213,6 +213,30 @@ describe('RuntimeProvider', () => {
     expect(getConversation).not.toHaveBeenCalled();
   });
 
+  it('刷新恢复上次会话时不会把侧栏列表覆盖成单条', async () => {
+    window.localStorage.setItem('runtime-active-session-id', 'active-session');
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const source = createDataSource({
+      listSessions: async () => ({ sessions: [
+        { sessionId: 'recent-a', title: 'A', updatedAt: '2026-11-20T00:00:00Z', runCount: 1 },
+        { sessionId: 'recent-b', title: 'B', updatedAt: '2026-11-19T00:00:00Z', runCount: 1 },
+      ], hasMore: false }),
+      getConversation: async (sessionId) => {
+        await gate;
+        return { session: { sessionId, title: '上次会话', updatedAt: '2026-11-21T00:00:00Z', runCount: 1 }, replays: [], hasMore: false };
+      },
+    });
+    try {
+      render(<RuntimeProvider dataSource={source}><SessionOrderProbe /></RuntimeProvider>);
+      await waitFor(() => expect(screen.getByTestId('session-order')).toHaveTextContent('recent-a,recent-b'));
+      await act(async () => { release(); });
+      await waitFor(() => expect(screen.getByTestId('session-order')).toHaveTextContent('active-session,recent-a,recent-b'));
+    } finally {
+      window.localStorage.removeItem('runtime-active-session-id');
+    }
+  });
+
   it('createSession 返回新会话 id 并进入 READY', async () => {
     window.localStorage.removeItem('runtime-active-session-id');
     window.sessionStorage.removeItem('runtime-active-session-id');

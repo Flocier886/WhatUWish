@@ -11,8 +11,25 @@ function agentStrategyLabel(agent?: AgentSummary) {
   return 'ReAct · 适合多步推理和工具执行';
 }
 
-export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onSelect, onCreateSession, submitting, onSubmit, suggestedTask, onSuggestedTaskUsed }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; onCancelRun?(runId: string): void; onSelect(agentId: string): void; onCreateSession?(): Promise<void>; submitting: boolean; onSubmit(task: string, maxStep: number, fileIds?: string[]): Promise<boolean | void>; suggestedTask?: string; onSuggestedTaskUsed?(): void }) {
-  const [task, setTask] = useState('');
+/** 新对话草稿只存浏览器本地，刷新可恢复；发送成功后清除，不产生服务端空会话。 */
+function readDraft(key?: string): string {
+  if (!key) return '';
+  try { return window.localStorage.getItem(key) ?? ''; } catch { return ''; }
+}
+function writeDraft(key: string | undefined, value: string) {
+  if (!key) return;
+  try {
+    if (value) window.localStorage.setItem(key, value);
+    else window.localStorage.removeItem(key);
+  } catch { /* 本地存储不可用时静默降级 */ }
+}
+
+export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onSelect, onCreateSession, submitting, onSubmit, suggestedTask, onSuggestedTaskUsed, draftKey }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; onCancelRun?(runId: string): void; onSelect(agentId: string): void; onCreateSession?(): void; submitting: boolean; onSubmit(task: string, maxStep: number, fileIds?: string[]): Promise<boolean | void>; suggestedTask?: string; onSuggestedTaskUsed?(): void; draftKey?: string }) {
+  const [task, setTask] = useState(() => readDraft(draftKey));
+  const updateTask = useCallback((value: string) => {
+    setTask(value);
+    writeDraft(draftKey, value);
+  }, [draftKey]);
   const [slowCancel, setSlowCancel] = useState(false);
   const [maxStep, setMaxStep] = useState(10);
   const [error, setError] = useState<string>();
@@ -78,13 +95,18 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     return () => { window.removeEventListener('mousedown', close); window.removeEventListener('keydown', onEscape); };
   }, [filesOpen]);
 
+  // 草稿键变化（如从历史会话切回新对话）时恢复对应本地草稿。
+  useEffect(() => {
+    setTask(readDraft(draftKey));
+  }, [draftKey]);
+
   useEffect(() => {
     if (!suggestedTask) return;
-    setTask(suggestedTask);
+    updateTask(suggestedTask);
     setError(undefined);
     setNotice('已把建议提示填入输入框，可以直接编辑后发送。');
     onSuggestedTaskUsed?.();
-  }, [onSuggestedTaskUsed, suggestedTask]);
+  }, [onSuggestedTaskUsed, suggestedTask, updateTask]);
 
   useEffect(() => {
     if (!agentMenuOpen) return;
@@ -125,7 +147,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     try {
       const sent = selectedFileIds.length ? await onSubmit(task, maxStep, selectedFileIds) : await onSubmit(task, maxStep);
       if (sent === false) { setError('发送失败，消息和附件已保留，请重试。'); return; }
-      setTask('');
+      updateTask('');
       setSelectedExisting([]);
       uploads.clearSucceeded();
     } catch (cause) {
@@ -155,7 +177,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
   return <form className="wb-composer" onSubmit={submit}>
     <div className="wb-composer-box">
       <label className="sr-only" htmlFor="task-input">消息</label>
-      <textarea id="task-input" value={task} onChange={(event) => { setTask(event.target.value); setNotice(undefined); }} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} maxLength={2000} rows={2} placeholder="输入问题或任务…" />
+      <textarea id="task-input" value={task} onChange={(event) => { updateTask(event.target.value); setNotice(undefined); }} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} maxLength={2000} rows={2} placeholder="输入问题或任务…" />
       {queued.length > 0 && <div className="wb-uploads" aria-label="本轮附件">
         {queued.map((item) => <div className={`wb-upload ${item.status === 'error' ? 'wb-upload-error' : ''}`} key={item.id}>
           <FileText size={14} /><span>{item.file.name}</span>
@@ -165,7 +187,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
         </div>)}
       </div>}
       {filesOpen && <div ref={filesPanelRef} className="composer-files-panel" role="region" aria-label="会话文件">
-        {!hasFileAccess ? <div className="composer-files-empty">此历史会话没有文件访问凭据。{onCreateSession && <button type="button" onClick={() => { void onCreateSession(); }}>新建对话</button>}</div> : <>
+        {!hasFileAccess ? <div className="composer-files-empty">此历史会话没有文件访问凭据。{onCreateSession && <button type="button" onClick={() => onCreateSession()}>新建对话</button>}</div> : <>
           <div className="composer-files-heading"><strong>会话文件</strong><button type="button" onClick={() => fileInputRef.current?.click()}><Paperclip size={14} />上传</button></div>
           {fileError && <p role="alert" className="field-error">{fileError}</p>}
           {existingFiles.filter((file) => !queuedFileIds.includes(file.fileId)).length === 0 && <p className="composer-files-empty">暂无可复用文件</p>}

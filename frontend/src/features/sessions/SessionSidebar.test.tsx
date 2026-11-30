@@ -231,6 +231,19 @@ describe('SessionSidebar', () => {
     expect(screen.queryByRole('button', { name: '显示归档会话' })).not.toBeInTheDocument();
   });
 
+  it('未落账的壳会话即使启用生命周期也不显示会话操作菜单', async () => {
+    const source = new FakeSource([
+      { sessionId: 'session-shell', title: '未落账会话', updatedAt: '', runCount: 0, localOnly: true },
+      ...baseSessions.map((session) => ({ ...session })),
+    ]);
+    render(<Harness source={source} />);
+
+    const shellRow = (await screen.findByRole('button', { name: /未落账会话/ })).parentElement!;
+    expect(within(shellRow).queryByRole('button', { name: '会话操作' })).not.toBeInTheDocument();
+    const ledgerRow = (await screen.findByRole('button', { name: /课程反馈行动建议/ })).parentElement!;
+    expect(within(ledgerRow).getByRole('button', { name: '会话操作' })).toBeInTheDocument();
+  });
+
   it('更新失败时回滚标题并显示错误', async () => {
     const user = userEvent.setup();
     const source = new FakeSource();
