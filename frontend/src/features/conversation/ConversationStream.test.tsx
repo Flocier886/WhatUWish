@@ -6,6 +6,7 @@ import type { RuntimeEvent } from '@/domain/runtime/types';
 import { projectRuntimeOperations } from '@/domain/runtime/runtime-operation';
 import { historySuccessReplay } from '@/mocks/runtime-fixtures';
 import { ConversationStream } from './ConversationStream';
+import type { UserInputSnapshot } from './user-input';
 
 function operationsFor(state: ReturnType<typeof createInitialState>) {
   const runId = historySuccessReplay.run.runId;
@@ -139,6 +140,27 @@ describe('ConversationStream', () => {
     expect(screen.getByRole('button', { name: '预览文件 课程反馈聚合表.csv' })).toBeInTheDocument();
   });
 
+  it('REPLAY_LOADED 恢复的活跃 Run 仍显示 live 状态（跨路由不出现空档）', () => {
+    const run = { ...historySuccessReplay.run, status: 'RUNNING' as const, summary: undefined, finishedAt: undefined };
+    const started = historySuccessReplay.events.find((event) => event.eventType === 'RUN_STARTED')!;
+    const state = runtimeReducer(createInitialState(run.sessionId), { type: 'REPLAY_LOADED', run, events: [started] });
+    expect(state.runsById[run.runId].isHistorical).toBe(true);
+    render(<ConversationStream state={state} />);
+    expect(screen.getByRole('status')).toHaveTextContent('正在分析你的问题');
+  });
+
+  it('待启动消息按阶段文案展示，并带附件名与状态而非 fileId', () => {
+    render(<ConversationStream state={createInitialState('session-pending')} pendingRun={{
+      task: '读取附件并总结', stage: 'uploading-attachments',
+      attachments: [{ name: 'acceptance-notes.txt', status: '上传中' }],
+    }} />);
+    expect(screen.getByTestId('pending-run')).toBeInTheDocument();
+    expect(screen.getByTestId('pending-run-status')).toHaveTextContent('正在上传附件…');
+    expect(screen.getByText('acceptance-notes.txt')).toBeInTheDocument();
+    expect(screen.getByText('上传中')).toBeInTheDocument();
+    expect(screen.queryByText(/file-|fileId/i)).not.toBeInTheDocument();
+  });
+
   it('shows active feedback before the first model response arrives', () => {
     const run = { ...historySuccessReplay.run, status: 'RUNNING' as const, summary: undefined, isHistorical: false };
     let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
@@ -161,5 +183,112 @@ describe('ConversationStream', () => {
     expect(screen.getByRole('button', { name: /正在执行任务.*正在搜索内容/ })).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('button', { name: '在工作区查看 搜索内容' })).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('正在');
+  });
+
+  describe('HITL 暂停标记', () => {
+    const hitlRun = {
+      runId: 'run-hitl', sessionId: 'session-hitl', requestId: 'request-hitl', agentId: 'react-runtime',
+      task: '统计本月新增用户', status: 'WAITING_USER_INPUT' as const,
+      startedAt: '2026-12-01T08:00:00Z', finishedAt: '2026-12-01T08:00:10Z', isHistorical: false,
+    };
+    const waitingEvent: RuntimeEvent = {
+      schemaVersion: 'v1', eventId: 'hitl-waiting', sequence: 1, eventType: 'RUN_WAITING_USER_INPUT',
+      occurredAt: '2026-12-01T08:00:10Z', sessionId: hitlRun.sessionId, runId: hitlRun.runId,
+      requestId: hitlRun.requestId, agentId: hitlRun.agentId,
+      payload: {
+        status: 'WAITING_USER_INPUT', message: '等待用户回答', requestId: 'ui_1', kind: 'QUESTION',
+        question: '要用哪个口径统计本月新增用户？', options: [{ id: 'opt_1', label: '按注册时间' }], allowFreeText: true,
+      },
+    };
+    const snapshot: UserInputSnapshot = {
+      requestId: 'ui_1', runId: hitlRun.runId, sessionId: hitlRun.sessionId, kind: 'QUESTION',
+      question: '要用哪个口径统计本月新增用户？', options: [{ id: 'opt_1', label: '按注册时间' }],
+      allowFreeText: true, status: 'PENDING', loadState: 'READY', submitting: false,
+    };
+    const waitingState = () => {
+      let state = runtimeReducer(createInitialState(hitlRun.sessionId), {
+        type: 'RUN_CREATED', run: { ...hitlRun, status: 'CONNECTING', finishedAt: undefined },
+      });
+      state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: waitingEvent });
+      return state;
+    };
+
+    it('等待时只显示暂停标记与问题摘要，回答动作指回下方 Dock', async () => {
+      const onFocusUserInput = vi.fn();
+      render(<ConversationStream state={waitingState()} userInputsByRunId={{ [hitlRun.runId]: snapshot }}
+        onFocusUserInput={onFocusUserInput} />);
+
+      expect(screen.getByText('Agent 已暂停，等待你回答')).toBeInTheDocument();
+      expect(screen.getByText('要用哪个口径统计本月新增用户？')).toBeInTheDocument();
+      expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+      await userEvent.setup().click(screen.getByRole('button', { name: '在下方回答' }));
+      expect(onFocusUserInput).toHaveBeenCalled();
+    });
+
+    it('已回答且续跑已创建时显示完成事实，不再写“正在继续”', () => {
+      render(<ConversationStream state={waitingState()} userInputsByRunId={{
+        [hitlRun.runId]: {
+          ...snapshot, status: 'ANSWERED', answerOptionId: 'opt_1',
+          resumeRequestId: 'resume_1', resumeRunId: 'run-resumed',
+        },
+      }} onFocusUserInput={vi.fn()} />);
+
+      expect(screen.getByText('已回答：按注册时间')).toBeInTheDocument();
+      expect(screen.getByText('回答已提交，后续运行已开始。')).toBeInTheDocument();
+      expect(screen.queryByText(/正在继续/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '在下方回答' })).not.toBeInTheDocument();
+      expect(screen.getByText('查看问题与回答')).toBeInTheDocument();
+    });
+
+    it('answer 已保存但 resume 未完成时提供“继续运行”，不重复回答', async () => {
+      const onResumeUserInput = vi.fn();
+      render(<ConversationStream state={waitingState()} userInputsByRunId={{
+        [hitlRun.runId]: { ...snapshot, status: 'ANSWERED', answerOptionId: 'opt_1', resumeRequestId: 'resume_1' },
+      }} onFocusUserInput={vi.fn()} onResumeUserInput={onResumeUserInput} />);
+
+      expect(screen.getByText('回答已保存，运行没有继续。')).toBeInTheDocument();
+      await userEvent.setup().click(screen.getByRole('button', { name: '继续运行' }));
+      expect(onResumeUserInput).toHaveBeenCalledWith(hitlRun.runId, 'ui_1');
+      expect(screen.queryByRole('button', { name: '提交回答' })).not.toBeInTheDocument();
+    });
+
+    it('停止回放不把内部占位文本当作模型正文', () => {
+      let state = runtimeReducer(waitingState(), { type: 'EVENT_RECEIVED', event: {
+        ...waitingEvent, eventId: 'llm-placeholder', sequence: 2, eventType: 'LLM_RESPONSE',
+        payload: { llmInvocationId: 'llm-placeholder', text: '历史记录未保存可展示的模型文本。', scene: 'react-think' },
+      } });
+      state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: {
+        ...waitingEvent, eventId: 'hitl-cancelled', sequence: 3, eventType: 'RUN_CANCELLED',
+        payload: { status: 'CANCELLED', message: '用户停止' },
+      } });
+      render(<ConversationStream state={state} userInputsByRunId={{
+        [hitlRun.runId]: { ...snapshot, status: 'CANCELLED' },
+      }} />);
+      expect(screen.queryByText('历史记录未保存可展示的模型文本。')).not.toBeInTheDocument();
+      expect(screen.getByText('该问题已随运行停止')).toBeInTheDocument();
+    });
+
+    it('源 Run 停止后暂停标记显示只读问题与选项，不再提供回答入口', () => {
+      const state = runtimeReducer(waitingState(), { type: 'EVENT_RECEIVED', event: {
+        ...waitingEvent, eventId: 'hitl-cancelled', sequence: 2, eventType: 'RUN_CANCELLED',
+        payload: { status: 'CANCELLED', message: '用户停止' },
+      } });
+      render(<ConversationStream state={state} userInputsByRunId={{
+        [hitlRun.runId]: { ...snapshot, status: 'CANCELLED' },
+      }} />);
+      expect(screen.getByText('该问题已随运行停止')).toBeInTheDocument();
+      expect(screen.getByTestId('user-input-history')).toHaveTextContent('要用哪个口径统计本月新增用户？');
+      expect(screen.getByTestId('user-input-history')).toHaveTextContent('按注册时间');
+      expect(screen.queryByRole('button', { name: '在下方回答' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+    });
+
+    it('未知 kind 安全降级为普通问题标记，不渲染计划审批交互', () => {
+      render(<ConversationStream state={waitingState()} userInputsByRunId={{
+        [hitlRun.runId]: { ...snapshot, kind: 'PLAN_APPROVAL' },
+      }} onFocusUserInput={vi.fn()} />);
+      expect(screen.getByText('Agent 已暂停，等待你回答')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /批准/ })).not.toBeInTheDocument();
+    });
   });
 });

@@ -17,7 +17,10 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.PreparedToolExecution;
 import com.flocier.domain.agent.runtime.agent.tool.ToolRunner;
+import com.flocier.domain.agent.runtime.agent.tool.builtin.AskUserTool;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.RequestDesktopControlTool;
+import com.flocier.domain.agent.runtime.userinput.UserInputRequestRecord;
+import com.flocier.domain.agent.runtime.userinput.UserInputRequiredException;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.SkillViewTool;
 import com.flocier.domain.agent.runtime.skill.SkillPromptIndexBuilder;
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRequiredException;
@@ -195,15 +198,18 @@ public class ReActAgent extends AbstractThinkActAgent {
 
         boolean desktopRequested = thinkResult.getToolCalls().stream().anyMatch(call -> call != null
                 && call.getFunction() != null && RequestDesktopControlTool.NAME.equals(call.getFunction().getName()));
-        if (desktopRequested && thinkResult.getToolCalls().size() != 1) {
+        boolean userInputRequested = thinkResult.getToolCalls().stream().anyMatch(call -> call != null
+                && call.getFunction() != null && AskUserTool.NAME.equals(call.getFunction().getName()));
+        if ((desktopRequested || userInputRequested) && thinkResult.getToolCalls().size() != 1) {
+            String toolName = userInputRequested ? AskUserTool.NAME : RequestDesktopControlTool.NAME;
             for (ToolCall call : thinkResult.getToolCalls()) {
                 if (call != null && call.getId() != null) {
                     appendPersisted(context, LlmMessage.builder().role(LlmMessageRole.TOOL).toolCallId(call.getId())
-                            .content("RequestDesktopControl 必须是本轮唯一 tool call；本轮工具均未执行，请单独重试。")
+                            .content(toolName + " 必须是本轮唯一 tool call；本轮工具均未执行，请单独重试。")
                             .build());
                 }
             }
-            context.setLastObservation("RequestDesktopControl 必须是本轮唯一 tool call");
+            context.setLastObservation(toolName + " 必须是本轮唯一 tool call");
             return;
         }
 
@@ -275,6 +281,12 @@ public class ReActAgent extends AbstractThinkActAgent {
                 Object reason = prepared.getRequest().getArguments().get("reason");
                 throw new DesktopControlRequiredException(String.valueOf(reason), opened.url(),
                         opened.holdUntil(), executionResult.getToolCallId());
+            }
+            if (AskUserTool.NAME.equals(executionResult.getToolName())
+                    && executionResult.isSuccess() && "waiting_user_input".equals(executionResult.getStatus())) {
+                UserInputRequestRecord request = context.getAttribute(AskUserTool.RECORD_ATTRIBUTE);
+                if (request == null) throw new IllegalStateException("用户提问记录丢失");
+                throw new UserInputRequiredException(request);
             }
         }
 

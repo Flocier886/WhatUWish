@@ -22,6 +22,17 @@
 .counts span { color: var(--muted); font-size: 9px; }
 .counts .countError strong { color: var(--red); }
 
+.waitingInput { display: grid; gap: 7px; min-width: 0; padding: 11px 12px; border: 1px solid #dbe6ef; border-radius: 9px; background: var(--accent-soft); }
+.waitingHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.waitingHead span { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); font-size: 10px; font-weight: 600; }
+.waitingHead strong { color: var(--accent); font-size: 10px; font-weight: 600; }
+.waitingInput p { margin: 0; color: var(--ink); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.waitingActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.waitingActions button { min-height: 30px; padding: 0 10px; border: 1px solid #cfdde9; border-radius: 7px; background: #fff; color: var(--accent); font-size: 11px; font-weight: 600; }
+.waitingActions button:hover:not(:disabled) { background: #fff; border-color: var(--accent); }
+.waitingActions button:disabled { opacity: .55; }
+.waitingActions small { color: var(--ink-soft); font-size: 10px; line-height: 1.4; }
+
 .conclusion { min-width: 0; padding: 11px 12px; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
 .conclusion h4 { margin-bottom: 7px; color: var(--muted); font-size: 10px; font-weight: 600; }
 

@@ -1,8 +1,10 @@
-import { AlertCircle, ArrowRight, Boxes, Clock3, FileText, RefreshCw, Wrench } from 'lucide-react';
+import { AlertCircle, ArrowRight, Boxes, Clock3, FileText, MessageSquareText, RefreshCw, Wrench } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
 import type { ArtifactReference, RunStatus, RunSummary, RuntimeEvent, SessionSummary } from '@/domain/runtime/types';
+import { userFacingText } from '@/domain/runtime/user-facing-text';
+import type { WaitingUserInputSummary } from '../RuntimeWorkspace';
 import styles from './RunOverviewPanel.module.css';
 
 export type ReplayLoadState = 'IDLE' | 'LOADING' | 'READY' | 'ERROR';
@@ -20,6 +22,8 @@ export interface RunOverviewPanelProps {
   onOpenProcess(): void;
   onOpenArtifacts(): void;
   onOpenFiles(): void;
+  waitingUserInput?: WaitingUserInputSummary;
+  onFocusUserInput?(): void;
 }
 
 const statusLabels: Record<RunStatus, string> = {
@@ -85,6 +89,7 @@ function errorCount(run: RunSummary | undefined, events: RuntimeEvent[]): number
 export function RunOverviewPanel({
   run, session, sessionRunCount, sessionArtifactCount, operations, artifacts, events,
   replayState = 'READY', onRetry, onOpenProcess, onOpenArtifacts, onOpenFiles,
+  waitingUserInput, onFocusUserInput,
 }: RunOverviewPanelProps) {
   const elapsed = useElapsed(run);
   const counts = useMemo(() => ({
@@ -132,7 +137,7 @@ export function RunOverviewPanel({
   const status = run.status;
   const stopped = status === 'DISCONNECTED';
   // 失败/停止不用可能残留的 summary 冒充最终结论。
-  const conclusion = status === 'FAILED' || stopped ? undefined : run.summary;
+  const conclusion = status === 'FAILED' || stopped ? undefined : userFacingText(run.summary) || undefined;
   return <div className={styles.overview} aria-label="运行概览">
     <header className={styles.head}>
       <div><span>运行概览</span><h3>{run.task || '未命名运行'}</h3></div>
@@ -144,6 +149,20 @@ export function RunOverviewPanel({
       <div><dt>开始时间</dt><dd>{run.startedAt ? new Date(run.startedAt).toLocaleString() : '未知'}</dd></div>
       <div><dt>耗时</dt><dd><Clock3 size={12} />{elapsed === undefined ? '未知' : formatDuration(elapsed)}</dd></div>
     </dl>
+
+    {status === 'WAITING_USER_INPUT' && waitingUserInput && <section className={styles.waitingInput} aria-label="等待你的回答">
+      <div className={styles.waitingHead}>
+        <span><MessageSquareText size={13} />问题摘要</span>
+        <strong>{waitingUserInput.statusLabel}</strong>
+      </div>
+      <p>{waitingUserInput.question}</p>
+      <div className={styles.waitingActions}>
+        <button type="button" onClick={onFocusUserInput} disabled={!onFocusUserInput}>
+          {waitingUserInput.canAnswer ? '去下方回答' : '在下方查看'}
+        </button>
+        <small>回答在下方输入区完成，这里的摘要只读。</small>
+      </div>
+    </section>}
 
     <div className={styles.counts}>
       <div><strong>{counts.steps}</strong><span>步骤</span></div>

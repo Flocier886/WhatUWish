@@ -13,6 +13,11 @@ import com.flocier.domain.agent.ledger.model.replay.ReplayEntryMetadata;
 import com.flocier.domain.agent.ledger.model.replay.ReplayTimelineEntry;
 import com.flocier.domain.agent.ledger.model.replay.RunReplayTimeline;
 import com.flocier.domain.agent.ledger.model.replay.ToolReplayEntry;
+import com.flocier.domain.agent.runtime.userinput.UserInputRequestRecord;
+import com.flocier.domain.agent.runtime.userinput.UserInputRequestRepository;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -25,8 +30,15 @@ import java.util.Locale;
 import java.util.Map;
 
 /** 将领域回放时间线显式转换为前端可消费的 Runtime Event v1。 */
+@Slf4j
 @Component
 public class RuntimeReplayEventMapper {
+
+    /** HITL 关闭或缺表时回退桌面等待语义，旧 replay 不因新字段失败。 */
+    @Value("${hitl.enabled:false}")
+    private boolean hitlEnabled;
+    @Autowired(required = false)
+    private UserInputRequestRepository userInputRequestRepository;
 
     private static final String MISSING_SUMMARY = "该次执行未记录可读的最终结论。";
     private static final String MISSING_OBSERVATION = "该工具调用未记录可展示的 observation。";
@@ -88,22 +100,71 @@ public class RuntimeReplayEventMapper {
         } else if (!terminal && isCompleted(run)) {
             events.add(completedFallback(run, artifactIds, primaryArtifactId, nextSequence(sequence), incomplete));
         } else if (!terminal && isWaiting(run)) {
-            events.add(fallbackEvent(run, "waiting:desktop-control", nextSequence(sequence),
-                    RuntimeEventType.RUN_WAITING_USER_INPUT, new RunWaitingUserInputPayload()));
+            events.add(fallbackEvent(run, "waiting:user-input", nextSequence(sequence),
+                    RuntimeEventType.RUN_WAITING_USER_INPUT, replayWaitingPayload(run)));
         } else if (!terminal) {
             incomplete[0] = true;
         }
+        // 因停止而 CANCELLED 的 HITL Run：保留停止前的问题快照，并置于 RUN_CANCELLED 之前。
+        if (cancelled) {
+            events = withStoppedWaitingSnapshot(run, events);
+        }
         return new RuntimeReplayProjection(List.copyOf(events), incomplete[0]);
+    }
+
+    /**
+     * 停止后的回放补一个问题快照，供前端只读展示“Agent 问了什么”。
+     * 已有 waiting 事件时不重复；无 HITL 请求时保持桌面接管语义。
+     */
+    private List<RuntimeEvent> withStoppedWaitingSnapshot(RunLedgerEntity run, List<RuntimeEvent> events) {
+        if (events.stream().anyMatch(event -> event.getEventType() == RuntimeEventType.RUN_WAITING_USER_INPUT)) {
+            return events;
+        }
+        UserInputRequestRecord request = firstUserInput(run);
+        if (request == null) return events;
+        int cancelIndex = -1;
+        for (int index = 0; index < events.size(); index++) {
+            if (events.get(index).getEventType() == RuntimeEventType.RUN_CANCELLED) {
+                cancelIndex = index;
+                break;
+            }
+        }
+        if (cancelIndex < 0) return events;
+        RuntimeEvent waiting = new RuntimeEvent(RuntimeEvent.SCHEMA_VERSION_V1,
+                "history:" + runId(run) + ":waiting:user-input", 1,
+                RuntimeEventType.RUN_WAITING_USER_INPUT,
+                request.getCreatedAt() != null ? request.getCreatedAt() : occurredAt(null, run),
+                sessionId(run), runId(run), requestId(run), agentId(run),
+                RunWaitingUserInputPayload.from(request));
+        List<RuntimeEvent> combined = new ArrayList<>(events);
+        combined.add(cancelIndex, waiting);
+        return resequence(combined);
+    }
+
+    private List<RuntimeEvent> resequence(List<RuntimeEvent> events) {
+        List<RuntimeEvent> result = new ArrayList<>(events.size());
+        long sequence = 0;
+        for (RuntimeEvent event : events) {
+            result.add(new RuntimeEvent(event.getSchemaVersion(), event.getEventId(), ++sequence,
+                    event.getEventType(), event.getOccurredAt(), event.getSessionId(), event.getRunId(),
+                    event.getRequestId(), event.getAgentId(), event.getPayload()));
+        }
+        return List.copyOf(result);
     }
 
     private RuntimeEvent mapEntry(RunLedgerEntity run, ReplayTimelineEntry entry,
                                   Map<String, List<String>> artifactIdsByTool, List<String> artifactIds,
                                   String primaryArtifactId, boolean[] incomplete, long sequence) {
         if (entry instanceof LlmReplayEntry llm) {
+            // 缺失正文只标记 dataIncomplete，不把内部占位当模型正文展示。
+            String text = llm.getText();
+            if (!StringUtils.hasText(text)) {
+                incomplete[0] = true;
+                text = "";
+            }
             return event(run, llm.getMetadata(), sequence, RuntimeEventType.LLM_RESPONSE,
                     new LlmResponsePayload(value(llm.getLlmInvocationId(), "unknown-llm"), null, llm.getModel(), llm.getScene(),
-                            RuntimeEventToolPresentation.summary(requiredText(llm.getText(),
-                                    "历史记录未保存可展示的模型文本。", incomplete))));
+                            RuntimeEventToolPresentation.summary(text)));
         }
         if (entry instanceof ArtifactReplayEntry artifact) {
             return artifactEvent(run, artifact, primaryArtifactId, sequence);
@@ -250,6 +311,26 @@ public class RuntimeReplayEventMapper {
                 .filter(entry -> "AVAILABLE".equalsIgnoreCase(entry.getAccessState()))
                 .map(ArtifactReplayEntry::getArtifactId).filter(StringUtils::hasText)
                 .findFirst().orElse(null);
+    }
+
+    /** 回放等待事件带出问题快照；旧归档或开关关闭时保持桌面语义。 */
+    private RunWaitingUserInputPayload replayWaitingPayload(RunLedgerEntity run) {
+        UserInputRequestRecord request = firstUserInput(run);
+        return request == null ? new RunWaitingUserInputPayload() : RunWaitingUserInputPayload.from(request);
+    }
+
+    /** HITL 关闭、缺表或无记录时返回 null，调用方回退桌面语义。 */
+    private UserInputRequestRecord firstUserInput(RunLedgerEntity run) {
+        if (!hitlEnabled || userInputRequestRepository == null || run == null
+                || !StringUtils.hasText(run.getRunId())) {
+            return null;
+        }
+        try {
+            return userInputRequestRepository.listByRunId(run.getRunId()).stream().findFirst().orElse(null);
+        } catch (RuntimeException failure) {
+            log.warn("回放等待用户输入 payload 读取失败，回退桌面语义, runId={}", run.getRunId(), failure);
+            return null;
+        }
     }
 
     private RuntimeEvent fallbackEvent(RunLedgerEntity run, String suffix, long sequence,

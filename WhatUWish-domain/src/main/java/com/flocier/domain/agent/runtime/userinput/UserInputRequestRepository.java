@@ -1,0 +1,29 @@
+package com.flocier.domain.agent.runtime.userinput;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+
+/** HITL 用户输入请求的持久化边界；状态迁移全部用 CAS，重复点击不产生第二条续跑。 */
+public interface UserInputRequestRepository {
+    void insert(UserInputRequestRecord record);
+    Optional<UserInputRequestRecord> findByRequestId(String requestId);
+    Optional<UserInputRequestRecord> findByResumeRequestId(String resumeRequestId);
+    List<UserInputRequestRecord> listByRunId(String runId);
+
+    /** PENDING 且未过期时写入回答并生成续跑请求标识。 */
+    boolean casAnswerPending(String requestId, String answerOptionId, String answerText,
+                             String resumeRequestId, Instant answeredAt);
+
+    /**
+     * 认领续跑：只允许 ANSWERED 且尚未写入 resume_run_id 的请求成功，
+     * 以此保证同一请求只有一条续跑 Run。
+     */
+    boolean casClaimResume(String requestId, String resumeRunId);
+
+    /** PENDING 且已到期时置为 EXPIRED。 */
+    boolean casExpire(String requestId);
+
+    /** 取消该 Run 下尚未续跑的 PENDING/ANSWERED 请求。 */
+    boolean casCancelByRunId(String runId);
+}

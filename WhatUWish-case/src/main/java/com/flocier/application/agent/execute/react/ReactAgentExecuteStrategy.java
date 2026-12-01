@@ -58,6 +58,7 @@ public class ReactAgentExecuteStrategy implements IExecuteStrategy {
         agentContext.setAttribute("runId", runId);
         agentContext.setAttribute("agentId", request.getAiAgentId());
         if (request.getResumeControlId() != null) agentContext.setAttribute("desktopControl.resumeId", request.getResumeControlId());
+        if (request.getResumeUserInputId() != null) agentContext.setAttribute("userInput.resumeId", request.getResumeUserInputId());
         if (request.getSelectedFiles() != null && !request.getSelectedFiles().isEmpty()) {
             agentContext.setAttribute("conversation.selectedFiles", List.copyOf(request.getSelectedFiles()));
         }

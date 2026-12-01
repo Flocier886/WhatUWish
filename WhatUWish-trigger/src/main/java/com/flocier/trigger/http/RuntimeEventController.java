@@ -16,7 +16,15 @@ import com.flocier.application.agent.execute.cancel.RunCancelResultDTO;
 import com.flocier.application.agent.execute.cancel.RunCancellationService;
 import com.flocier.application.agent.execute.cancel.RunNotCancellableException;
 import com.flocier.application.agent.desktopcontrol.DesktopControlApplicationService;
+import com.flocier.application.agent.userinput.UserInputAnswerCommand;
+import com.flocier.application.agent.userinput.UserInputAnswerResultDTO;
+import com.flocier.application.agent.userinput.UserInputApplicationService;
+import com.flocier.application.agent.userinput.UserInputFeatureUnavailableException;
+import com.flocier.application.agent.userinput.UserInputRequestDTO;
 import com.flocier.domain.agent.runtime.event.DesktopControlPayload;
+import com.flocier.domain.agent.runtime.userinput.UserInputRequestRecord;
+import com.flocier.types.exception.BizException;
+import com.flocier.types.exception.ConflictException;
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRecord;
 import com.flocier.application.agent.runtimeevent.live.RuntimeEventScope;
 import com.flocier.application.agent.runtimeevent.live.RuntimeEventSessionRegistry;
@@ -32,6 +40,7 @@ import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -46,6 +55,8 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.util.StringUtils;
+
 /** RuntimeEvent v1 的独立 SSE 入口；旧 auto_agent 接口保持原语义。 */
 @RestController
 @RequestMapping("/api/v1/runtime-events")
@@ -59,6 +70,7 @@ public class RuntimeEventController {
     @Resource private ConversationFileSessionService conversationFileSessionService;
     @Resource private ConversationFileService conversationFileService;
     @Resource private DesktopControlApplicationService desktopControlApplicationService;
+    @Resource private UserInputApplicationService userInputApplicationService;
 
     /**
      * 返回 Runtime Event API 实际可以启动的能力，不读取旧 ai_agent 配置表。
@@ -237,11 +249,95 @@ public class RuntimeEventController {
 
     public record DesktopResumeRequest(String resumeRequestId) { }
 
+    /** 查询某条 Run 的全部问题快照；回答状态以这里为准，不靠等待事件推断。 */
+    @GetMapping("runs/{runId}/user-inputs")
+    public Response<List<UserInputRequestDTO>> userInputs(@PathVariable("runId") String runId) {
+        return Response.<List<UserInputRequestDTO>>builder().code("0000").info("查询成功")
+                .data(userInputApplicationService.listByRun(runId)).build();
+    }
+
+    /** 回答只落状态并返回续跑标识；幂等重复回答返回同一 resumeRequestId。 */
+    @PostMapping("sessions/{sessionId}/user-inputs/{requestId}/answer")
+    public Response<UserInputAnswerResultDTO> answerUserInput(@PathVariable("sessionId") String sessionId,
+            @PathVariable("requestId") String requestId,
+            @RequestBody(required = false) UserInputAnswerRequest request) {
+        UserInputAnswerResultDTO result = userInputApplicationService.answer(sessionId, requestId,
+                new UserInputAnswerCommand(request == null ? null : request.optionId(),
+                        request == null ? null : request.text()));
+        return Response.<UserInputAnswerResultDTO>builder().code("0000").info("已回答").data(result).build();
+    }
+
+    /** 续跑启动新 Run；CAS 认领保证同一问题只有一条续跑。 */
+    @PostMapping(value = "sessions/{sessionId}/user-inputs/resume", produces = "text/event-stream")
+    public ResponseBodyEmitter resumeUserInput(@PathVariable("sessionId") String sessionId,
+            @RequestBody UserInputResumeRequest request,
+            HttpServletResponse response) throws Exception {
+        conversationFileSessionService.requireForRun(sessionId, false);
+        UserInputRequestRecord record = userInputApplicationService.requireResume(sessionId,
+                request == null ? null : request.resumeRequestId());
+        String agentId = request == null || !StringUtils.hasText(request.agentId())
+                ? userInputApplicationService.resolveAgentId(record) : request.agentId();
+        if (!StringUtils.hasText(agentId)) {
+            throw new ConflictException("USER_INPUT_AGENT_UNAVAILABLE", "该问题所属 Agent 不可用");
+        }
+        try {
+            runtimeAgentCatalog.requireAvailableAgent(agentId);
+        } catch (BizException unavailable) {
+            throw new ConflictException("USER_INPUT_AGENT_UNAVAILABLE", "该 Agent 当前不可用");
+        }
+        // 先完成只读校验，再 CAS 认领并建立 SSE，避免坏 agentId 消耗掉唯一一次续跑机会。
+        String runId = UUID.randomUUID().toString();
+        String requestId = record.getResumeRequestId();
+        response.setContentType("text/event-stream");
+        response.setCharacterEncoding("UTF-8");
+        response.setHeader("Cache-Control", "no-cache");
+        response.setHeader("Connection", "keep-alive");
+        response.setHeader("X-Run-Id", runId);
+        response.setHeader("X-Request-Id", requestId);
+        ResponseBodyEmitter emitter = new ResponseBodyEmitter(0L);
+        RuntimeEventScope scope = new RuntimeEventScope(sessionId, runId, requestId, agentId);
+        RuntimeEventSseEmitterSubscription.open(emitter, runtimeEventSessionRegistry, scope);
+        try {
+            userInputApplicationService.claimResume(sessionId, requestId, runId);
+            runtimeAgentExecutionService.dispatchResume(AgentExecuteCommand.builder()
+                    .aiAgentId(agentId).sessionId(sessionId).message("")
+                    .userId(com.flocier.types.auth.UserRequestContext.requireUserId())
+                    .requestId(requestId).runId(runId)
+                    .resumeUserInputId(record.getRequestId()).build());
+        } catch (RuntimeException failure) {
+            emitter.completeWithError(failure);
+            throw failure;
+        }
+        return emitter;
+    }
+
+    public record UserInputAnswerRequest(String optionId, String text) { }
+
+    public record UserInputResumeRequest(String resumeRequestId, String agentId) { }
+
+    /** HITL 关闭：三个接口统一 503，不写半截数据。 */
+    @ExceptionHandler(UserInputFeatureUnavailableException.class)
+    public ResponseEntity<Response<Void>> handleUserInputUnavailable(UserInputFeatureUnavailableException exception) {
+        return featureUnavailable("用户提问功能尚未启用");
+    }
+
+    /** 过期/取消/已认领：409；只有 USER_INPUT_NOT_ANSWERABLE 使用新错误码。 */
+    @ExceptionHandler(ConflictException.class)
+    public ResponseEntity<Response<Void>> handleUserInputConflict(ConflictException exception) {
+        ApiErrorCode errorCode = "USER_INPUT_NOT_ANSWERABLE".equals(exception.getCode())
+                ? ApiErrorCode.USER_INPUT_NOT_ANSWERABLE : ApiErrorCode.CONFLICT;
+        return ApiErrorResponses.entity(errorCode, exception.getCode(), exception.getSafeMessage());
+    }
+
     /** 三个字段都可选；至少一个由 case 层校验。 */
     public record SessionUpdateRequest(String title, Boolean pinned, Boolean archived) { }
 
     private <T> ResponseEntity<Response<T>> featureUnavailable() {
-        return ApiErrorResponses.entity(ApiErrorCode.FEATURE_UNAVAILABLE, "503", "会话管理尚未启用");
+        return featureUnavailable("会话管理尚未启用");
+    }
+
+    private <T> ResponseEntity<Response<T>> featureUnavailable(String message) {
+        return ApiErrorResponses.entity(ApiErrorCode.FEATURE_UNAVAILABLE, "503", message);
     }
 
     private RuntimeAgentResponseDTO toResponse(RuntimeAgentDescriptor agent) {

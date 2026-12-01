@@ -1,0 +1,396 @@
+.dock {
+  display: flex;
+  flex-direction: column;
+  width: min(calc(100% - 48px), var(--content-width));
+  max-height: calc(100dvh - 120px);
+  margin: 0 auto 16px;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-input);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-soft);
+}
+
+.collapsed .head {
+  border-bottom: 0;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.waiting,
+.loading,
+.busy {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.expired {
+  color: var(--muted);
+  background: var(--surface-muted);
+}
+
+.error {
+  color: var(--red);
+  background: var(--red-soft);
+}
+
+.expiry {
+  color: var(--ink-soft);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.collapse {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--muted);
+}
+
+.collapse:hover {
+  background: var(--surface-muted);
+  color: var(--ink);
+}
+
+.collapse[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.collapse:focus-visible,
+.stop:focus-visible,
+.primary:focus-visible,
+.alert button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.body {
+  display: grid;
+  gap: 10px;
+  min-height: 0;
+  padding: 14px 16px;
+  overflow-y: auto;
+}
+
+.question {
+  margin: 0;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.note {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.loadingNote,
+.expiredNote,
+.validation {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.loadingNote {
+  color: var(--ink-soft);
+}
+
+.expiredNote {
+  color: var(--ink-soft);
+}
+
+.validation {
+  color: var(--red);
+}
+
+.options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.option {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-height: 58px;
+  padding: 10px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.option input {
+  flex: none;
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+}
+
+.option strong {
+  display: block;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.option small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.optionSelected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.option:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(47, 93, 138, .12);
+}
+
+.options:disabled .option {
+  cursor: default;
+  opacity: .68;
+}
+
+.freeText {
+  display: grid;
+  gap: 4px;
+}
+
+.freeText label {
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.freeText textarea {
+  width: 100%;
+  min-height: 50px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  outline: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.freeText textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(47, 93, 138, .12);
+}
+
+.freeText textarea:disabled {
+  background: var(--surface-soft);
+  color: var(--muted);
+}
+
+.alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 8px 10px;
+  border: 1px solid #ecd2ce;
+  border-radius: 8px;
+  background: var(--red-soft);
+  color: var(--red);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.alert strong {
+  font-weight: 600;
+}
+
+.alert span {
+  flex: 1;
+  min-width: 0;
+}
+
+.alert:focus-visible {
+  outline: 2px solid var(--red);
+  outline-offset: 2px;
+}
+
+.alert button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0 9px;
+  border: 1px solid #e3bdb8;
+  border-radius: var(--radius-xs);
+  background: #fff;
+  color: var(--red);
+  font-size: 12px;
+}
+
+.foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--line);
+}
+
+.hint {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+.stop,
+.primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.stop {
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-soft);
+}
+
+.stop:hover:not(:disabled) {
+  background: var(--surface-soft);
+  color: var(--ink);
+}
+
+.primary {
+  border: 0;
+  background: var(--accent);
+  color: #fff;
+}
+
+.primary:hover:not(:disabled) {
+  background: #274e75;
+}
+
+.primary:disabled,
+.stop:disabled {
+  cursor: progress;
+  opacity: .55;
+}
+
+@media (max-width: 980px) {
+  .dock {
+    width: 100%;
+    max-height: calc(100dvh - 68px);
+    margin: 0;
+    border-right: 0;
+    border-bottom: 0;
+    border-left: 0;
+    border-radius: 16px 16px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+    box-shadow: 0 -10px 28px rgba(28, 26, 23, .14);
+  }
+
+  .head {
+    padding: 10px 14px;
+  }
+
+  .body {
+    padding: 12px 14px;
+  }
+
+  .options {
+    grid-template-columns: 1fr;
+  }
+
+  .option {
+    min-height: 48px;
+  }
+
+  .freeText textarea {
+    min-height: 56px;
+  }
+
+  .foot {
+    flex-wrap: wrap;
+    padding: 10px 14px 12px;
+  }
+
+  .hint {
+    flex-basis: 100%;
+  }
+
+  .actions {
+    width: 100%;
+  }
+
+  .stop,
+  .primary {
+    flex: 1;
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock,
+  .collapse svg {
+    transition: none;
+  }
+}

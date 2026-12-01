@@ -65,9 +65,9 @@ export function resolveBoundValue(
 export function resolveBoundProps(
   props: Record<string, unknown> | undefined,
   scope: Record<string, number>
-): Record<string, any> {
+): Record<string, unknown> {
   if (!props) return {};
-  const next: Record<string, any> = {};
+  const next: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(props)) {
     next[k] = SKIP_KEYS.has(k) ? v : resolveBoundValue(v, scope);
   }

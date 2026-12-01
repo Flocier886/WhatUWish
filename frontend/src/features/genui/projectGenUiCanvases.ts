@@ -53,7 +53,7 @@ export function projectGenUiCanvases(events: RuntimeEvent[]): GenUiCanvas[] {
     try {
       const tree = applyUiPatchesChecked(target.tree, data.patches as Array<{ op: string; path: string; value?: unknown }>);
       if (!tree || typeof tree !== 'object' || !('root' in tree)) throw new Error('invalid root');
-      target.tree = tree;
+      target.tree = tree as Record<string, unknown>;
       target.patchCount += data.patches.length;
     } catch {
       target.issue = '画布补丁无法应用，已保留上一版。';

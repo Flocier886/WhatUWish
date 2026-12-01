@@ -1,0 +1,271 @@
+.marker,
+.answered {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-soft);
+  color: var(--ink);
+}
+
+.answered {
+  background: var(--green-soft);
+  border-color: #cfe3d7;
+}
+
+.answered:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.marker[data-status="expired"] {
+  background: var(--surface-muted);
+}
+
+.iconPaused,
+.iconBusy,
+.iconDone,
+.iconNeutral {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+}
+
+.iconPaused {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.iconBusy {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.iconDone {
+  color: var(--green);
+  background: #fff;
+  border: 1px solid #cfe3d7;
+}
+
+.iconNeutral {
+  color: var(--muted);
+  background: var(--surface-muted);
+  border: 1px solid var(--line);
+}
+
+.copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.copy strong {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.copy small {
+  overflow: hidden;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.link {
+  flex: none;
+  align-self: center;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.link:hover {
+  background: var(--accent-soft);
+}
+
+.link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.resume {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  min-height: 32px;
+  padding: 0 11px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-xs);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.resume:hover {
+  background: var(--accent);
+  color: #fff;
+}
+
+.resume:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.resumeMissing {
+  align-self: center;
+  color: var(--red);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.resumeError {
+  margin-top: 2px;
+  color: var(--red);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.history {
+  display: grid;
+  gap: 6px;
+  flex-basis: 100%;
+  margin-left: 36px;
+  padding-top: 2px;
+}
+
+.historyQuestion {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.historyOptions {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.historyOptions li {
+  display: grid;
+  gap: 1px;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+}
+
+.historyOptions strong {
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.historyOptions small {
+  overflow: visible;
+  color: var(--ink-soft);
+  font-size: 11px;
+  white-space: normal;
+}
+
+.details {
+  flex-basis: 100%;
+  margin-left: 36px;
+}
+
+.details summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.details summary::-webkit-details-marker {
+  display: none;
+}
+
+.details[open] summary svg {
+  transform: rotate(180deg);
+}
+
+.details div {
+  display: grid;
+  gap: 6px;
+  padding: 6px 0 2px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.details p {
+  margin: 0;
+}
+
+.details p span {
+  margin-right: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+@media (max-width: 980px) {
+  .copy {
+    flex-basis: calc(100% - 36px);
+  }
+
+  .link {
+    min-height: 44px;
+    margin-left: 36px;
+    padding: 0 10px;
+  }
+
+  .resume {
+    min-height: 44px;
+    margin-left: 36px;
+  }
+
+  .resumeMissing {
+    margin-left: 36px;
+  }
+
+  .history {
+    margin-left: 0;
+  }
+
+  .details {
+    margin-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marker,
+  .answered,
+  .link {
+    transition: none;
+  }
+}

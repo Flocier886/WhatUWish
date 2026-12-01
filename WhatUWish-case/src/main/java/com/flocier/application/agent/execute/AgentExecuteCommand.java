@@ -23,6 +23,8 @@ public class AgentExecuteCommand {
     private String runId;
     /** 4D 恢复时用来替换原 RequestDesktopControl 的等待观察。 */
     private String resumeControlId;
+    /** HITL 续跑时用来替换原 ask_user 的 TOOL 观察。 */
+    private String resumeUserInputId;
     /** Controller 已核验授权、归属和状态的本轮不可变快照。 */
     private List<ConversationFileRecord> selectedFiles;
 }

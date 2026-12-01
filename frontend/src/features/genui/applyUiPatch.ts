@@ -9,6 +9,13 @@ function unescapePointerToken(token: string) {
   return token.replace(/~1/g, "/").replace(/~0/g, "~");
 }
 
+/** 已确认是普通对象的 JSON 值，用于在收窄后按下标读写。 */
+type JsonRecord = Record<string, unknown>;
+
+function asRecord(value: object): JsonRecord {
+  return value as JsonRecord;
+}
+
 function tokenize(path: string): string[] {
   if (!path || path === "/") return [];
   const normalized = path.startsWith("/") ? path : `/${path}`;
@@ -27,12 +34,13 @@ function cloneDeep<T>(value: T): T {
  * 模型常见路径变体 → 相对当前 doc 可解析的 pointer。
  * 例如 tree 有 root 时：/props/title → /root/props/title
  */
-function expandPathCandidates(path: string, doc: any): string[] {
+function expandPathCandidates(path: string, doc: unknown): string[] {
   const raw = String(path || "").trim();
   if (!raw) return [];
   const withSlash = raw.startsWith("/") ? raw : `/${raw}`;
   const candidates = [withSlash];
-  if (doc && typeof doc === "object" && doc.root && !withSlash.startsWith("/root")) {
+  const record = doc != null && typeof doc === "object" ? asRecord(doc) : undefined;
+  if (record && record.root && !withSlash.startsWith("/root")) {
     if (withSlash === "/") {
       candidates.push("/root");
     } else {
@@ -46,7 +54,7 @@ function expandPathCandidates(path: string, doc: any): string[] {
   return Array.from(new Set(candidates));
 }
 
-function applyOnePatch(doc: any, patch: JsonPatch): any {
+function applyOnePatch(doc: unknown, patch: JsonPatch): unknown {
   if (!patch || !patch.path) return doc;
   const candidates = expandPathCandidates(patch.path, doc);
   for (const candidate of candidates) {
@@ -58,19 +66,20 @@ function applyOnePatch(doc: any, patch: JsonPatch): any {
         }
         continue;
       }
-      let parent: any = doc;
+      let parent: unknown = doc;
       let ok = true;
       for (let i = 0; i < tokens.length - 1; i++) {
         const key = tokens[i];
-        if (parent == null || typeof parent !== "object") {
+        const current = parent;
+        if (current == null || typeof current !== "object") {
           ok = false;
           break;
         }
-        if (Array.isArray(parent)) {
+        if (Array.isArray(current)) {
           const idx = Number(key);
-          parent = parent[idx];
+          parent = current[idx];
         } else {
-          parent = parent[key];
+          parent = asRecord(current)[key];
         }
       }
       if (!ok || parent == null || typeof parent !== "object") {
@@ -82,7 +91,7 @@ function applyOnePatch(doc: any, patch: JsonPatch): any {
           const idx = Number(last);
           if (!Number.isNaN(idx)) parent.splice(idx, 1);
         } else {
-          delete parent[last];
+          delete asRecord(parent)[last];
         }
         return doc;
       }
@@ -96,7 +105,7 @@ function applyOnePatch(doc: any, patch: JsonPatch): any {
             else parent[idx] = cloneDeep(patch.value);
           }
         } else {
-          parent[last] = cloneDeep(patch.value);
+          asRecord(parent)[last] = cloneDeep(patch.value);
         }
         return doc;
       }
@@ -113,11 +122,11 @@ function applyOnePatch(doc: any, patch: JsonPatch): any {
  * 先复制 tree 再逐条修改，避免 SSE 事件重放或 React 旧状态被原地污染；路径
  * 不存在、父节点类型不匹配等情况按 best-effort 跳过，保留可渲染的上一版树。
  */
-export function applyUiPatches(tree: any, patches: JsonPatch[]): any {
+export function applyUiPatches(tree: unknown, patches: JsonPatch[]): unknown {
   if (!tree || !Array.isArray(patches) || patches.length === 0) {
     return tree;
   }
-  let doc = cloneDeep(tree);
+  let doc: unknown = cloneDeep(tree);
   for (const patch of patches) {
     doc = applyOnePatch(doc, patch);
   }
@@ -125,18 +134,19 @@ export function applyUiPatches(tree: any, patches: JsonPatch[]): any {
 }
 
 /** 服务端补丁重放需要明确失败，而非把无法定位的操作默默算作已应用。 */
-export function applyUiPatchesChecked(tree: any, patches: JsonPatch[]): any {
+export function applyUiPatchesChecked(tree: unknown, patches: JsonPatch[]): unknown {
   if (!tree || !Array.isArray(patches) || !patches.length) throw new Error('missing tree or patches');
-  let doc = cloneDeep(tree);
+  let doc: unknown = cloneDeep(tree);
   for (const patch of patches) {
     if (!patch || !['add', 'replace', 'remove'].includes(patch.op) || typeof patch.path !== 'string')
       throw new Error('invalid patch');
     const path = expandPathCandidates(patch.path, doc).find((candidate) => {
       const tokens = tokenize(candidate);
       if (!tokens.length) return patch.op !== 'remove';
-      let parent = doc;
+      let parent: unknown = doc;
       for (const token of tokens.slice(0, -1)) {
-        parent = Array.isArray(parent) ? parent[Number(token)] : parent?.[token];
+        if (parent == null || typeof parent !== 'object') return false;
+        parent = Array.isArray(parent) ? parent[Number(token)] : asRecord(parent)[token];
         if (!parent || typeof parent !== 'object') return false;
       }
       const last = tokens.at(-1)!;
@@ -149,6 +159,6 @@ export function applyUiPatchesChecked(tree: any, patches: JsonPatch[]): any {
     if (!path) throw new Error(`unresolved patch path: ${patch.path}`);
     doc = applyOnePatch(doc, { ...patch, path });
   }
-  if (!doc || typeof doc !== 'object' || !doc.root) throw new Error('invalid root after patch');
+  if (!doc || typeof doc !== 'object' || !asRecord(doc).root) throw new Error('invalid root after patch');
   return doc;
 }

@@ -20,6 +20,7 @@ public enum ApiErrorCode {
     METHOD_NOT_ALLOWED(405, false, ApiErrorAction.BACK, "当前操作不被支持"),
     CONFLICT(409, false, ApiErrorAction.REFRESH, "数据状态已变化，请刷新后查看"),
     RUN_NOT_CANCELLABLE(409, false, ApiErrorAction.BACK, "该运行已结束，无法停止"),
+    USER_INPUT_NOT_ANSWERABLE(409, false, ApiErrorAction.REFRESH, "该问题已过期或已取消，无法回答"),
     FILE_TOO_LARGE(413, false, ApiErrorAction.FIX_INPUT, "文件超过大小限制"),
     UNSUPPORTED_MEDIA_TYPE(415, false, ApiErrorAction.FIX_INPUT, "不支持的内容类型"),
     RATE_LIMITED(429, true, ApiErrorAction.RETRY, "请求过于频繁，请稍后重试"),

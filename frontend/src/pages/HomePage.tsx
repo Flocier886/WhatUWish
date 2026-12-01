@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowUpRight } from 'lucide-react';
 import { WorkbenchLayout } from '@/components/layout/WorkbenchLayout';
 import { TaskComposer } from '@/features/agents/TaskComposer';
+import { PendingRunMessage, type PendingRunState } from '@/features/conversation/PendingRunMessage';
 import { useRuntimeConsole } from '@/app/useRuntimeConsole';
 
 const homeSuggestions = [
@@ -13,11 +13,16 @@ const homeSuggestions = [
 
 /** 工作台首页：欢迎、建议、输入框与最近会话；不会自动打开历史会话。 */
 export function HomePage() {
-  const { state, sessions, startRun } = useRuntimeConsole();
+  const { state, sessions, startRun, createSessionResult } = useRuntimeConsole();
   const navigate = useNavigate();
   const [selectedAgentId, setSelectedAgentId] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
   const [suggestedTask, setSuggestedTask] = useState('');
+  const [pending, setPending] = useState<PendingRunState>();
+
+  // 首页不渲染真实 Run；pending 保留到成功导航并以卸载交接给 ChatPage，
+  // 避免 RUN_CREATED 后、路由切换前出现“欢迎页 + 空输入框”的中间帧。
+  const pendingRun = pending;
 
   useEffect(() => {
     if (!selectedAgentId) setSelectedAgentId(state.agents.find((agent) => agent.availability === 'AVAILABLE')?.agentId);
@@ -26,29 +31,44 @@ export function HomePage() {
   const recentSessions = sessions.filter((session) => session.archived !== true);
   const continuedSession = recentSessions.find((session) => session.sessionId === state.activeSessionId);
 
-  const submit = async (task: string, maxStep: number, fileIds?: string[]): Promise<boolean> => {
+  const submit = async (task: string, maxStep: number, fileIds?: string[], sessionIdOverride?: string): Promise<boolean> => {
     if (!selectedAgentId) return false;
     setSubmitting(true);
+    // TaskComposer 已按真实阶段写入 pending；这里只补 GenUi 等直接调用入口。
+    setPending((current) => current && current.task === task ? current : { task, stage: 'starting-agent', attachments: [] });
     try {
       // 首页发送意味着开始一条新会话，不复用 localStorage 恢复的 activeSessionId。
-      const result = await startRun({ agentId: selectedAgentId, sessionId: '', task, maxStep, fileIds });
+      // 空会话附件会先建会话并上传，再由 TaskComposer 传入 sessionIdOverride。
+      const result = await startRun({ agentId: selectedAgentId, sessionId: sessionIdOverride ?? '', task, maxStep, fileIds });
+      // 成功时 pending 一直保留到路由切换；失败或缺少会话才回滚。
+      if (!result.ok || !result.sessionId) setPending(undefined);
       if (result.ok && result.sessionId) navigate(`/c/${result.sessionId}`);
       return result.ok;
+    } catch {
+      setPending(undefined);
+      return false;
     } finally {
       setSubmitting(false);
     }
   };
 
+  const ensureSessionForSend = async (): Promise<string | undefined> => {
+    const result = await createSessionResult();
+    return result.ok ? result.sessionId : undefined;
+  };
+
   return <WorkbenchLayout title="工作台" subtitle="从一句话开始">
     <div className="wb-chat">
       <div className="conversation-scroll">
-        <section className="conversation-welcome" aria-label="工作台首页">
+        {pendingRun ? <section className="conversation-stream" aria-label="当前会话消息">
+          <PendingRunMessage {...pendingRun} />
+        </section> : <section className="conversation-welcome" aria-label="工作台首页">
           <img className="welcome-mark" src="/whatuwish-logo.png" alt="" />
           <h1>把目标交给会持续执行的 Agent</h1>
           <p>描述目标或问题，Agent 会持续思考、调用工具并交付产物。每次执行的过程与结果都会留在独立会话里。</p>
           <div className="suggestion-grid" aria-label="建议提示">
             {homeSuggestions.map((suggestion) => <button key={suggestion} type="button" onClick={() => setSuggestedTask(suggestion)}>
-              <ArrowUpRight size={13} aria-hidden="true" />{suggestion}
+              {suggestion}
             </button>)}
           </div>
           {continuedSession && <button type="button" className="wb-home-continue" onClick={() => navigate(`/c/${continuedSession.sessionId}`)}>
@@ -63,7 +83,7 @@ export function HomePage() {
               </button>)}
             </div>
           </section>}
-        </section>
+        </section>}
       </div>
       <TaskComposer
         agents={state.agents}
@@ -71,6 +91,9 @@ export function HomePage() {
         onSelect={setSelectedAgentId}
         submitting={submitting}
         onSubmit={submit}
+        onEnsureSession={ensureSessionForSend}
+        onSendPending={(task, stage, attachments) => setPending({ task, stage, attachments })}
+        onSendPendingCancelled={() => setPending(undefined)}
         suggestedTask={suggestedTask}
         onSuggestedTaskUsed={() => setSuggestedTask('')}
         draftKey="whatuwish:draft:new-session"

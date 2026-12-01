@@ -4,14 +4,20 @@ import com.flocier.domain.agent.ledger.adapter.repository.IRunLedgerRepository;
 import com.flocier.domain.agent.ledger.adapter.repository.ISessionLedgerRepository;
 import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.SessionLedgerEntity;
+import com.flocier.domain.agent.runtime.userinput.UserInputRequestRecord;
+import com.flocier.domain.agent.runtime.userinput.UserInputRequestRepository;
+import com.flocier.domain.agent.runtime.userinput.UserInputRequestStatuses;
 import com.flocier.types.auth.AuthenticatedUser;
 import com.flocier.types.auth.UserRequestContext;
 import com.flocier.types.auth.exception.ResourceAccessDeniedException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -32,11 +38,19 @@ public class RunCancellationService {
     private final RunCancellationRegistry runCancellationRegistry;
     private final IRunLedgerRepository runLedgerRepository;
     private final ISessionLedgerRepository sessionLedgerRepository;
+    /** HITL 未启用/未迁移时为 null，保持桌面等待的旧语义。 */
+    @Autowired(required = false)
+    private UserInputRequestRepository userInputRequestRepository;
 
     public RunCancelResultDTO cancel(String runId) {
         AuthenticatedUser user = UserRequestContext.require();
         RunLedgerEntity run = requireOwnedRun(runId, user);
         String status = normalizeStatus(run.getStatus());
+        // HITL 等待是暂停终态，但仍允许用户显式停止；停止后待答/未续跑请求一律 CANCELLED。
+        if ("WAITING_USER_INPUT".equals(status) && cancelWaitingUserInput(runId)) {
+            log.info("run cancel accepted, runId={}, userId={}, reason=waiting-user-input", runId, user.getUserId());
+            return new RunCancelResultDTO(runId, "CANCELLED", true);
+        }
         if (TERMINAL_STATUSES.contains(status)) {
             log.info("run cancel skipped, runId={}, status={}, reason=terminal", runId, status);
             return new RunCancelResultDTO(runId, displayStatus(status), false);
@@ -80,6 +94,39 @@ public class RunCancellationService {
             throw notFound();
         }
         return run;
+    }
+
+    /**
+     * 关闭等待中的 HITL Run：请求先置 CANCELLED，再把账本收敛为 CANCELLED。
+     * 返回 false 表示没有可取消的 HITL 请求（桌面接管），继续走旧的终态幂等分支。
+     */
+    private boolean cancelWaitingUserInput(String runId) {
+        if (userInputRequestRepository == null) return false;
+        List<UserInputRequestRecord> requests;
+        try {
+            requests = userInputRequestRepository.listByRunId(runId);
+        } catch (RuntimeException unavailable) {
+            log.warn("等待中 Run 的提问记录读取失败，保持原终态语义, runId={}", runId, unavailable);
+            return false;
+        }
+        // 过期的问题同样必须能从 WAITING 收敛；否则 Run 永久停在等待态（KI-HITL-001）。
+        boolean cancellable = requests.stream().anyMatch(request -> request.getResumeRunId() == null
+                && (UserInputRequestStatuses.PENDING.equals(request.getStatus())
+                    || UserInputRequestStatuses.ANSWERED.equals(request.getStatus())
+                    || UserInputRequestStatuses.EXPIRED.equals(request.getStatus())));
+        if (!cancellable) return false;
+        userInputRequestRepository.casCancelByRunId(runId);
+        Instant now = Instant.now();
+        RunLedgerEntity run = runLedgerRepository.findByRunId(runId).orElse(null);
+        if (run != null) {
+            run.setStatus("CANCELLED");
+            run.setFinishedAt(now);
+            run.setUpdatedAt(now);
+            run.setErrorCode("RUN_CANCELLED");
+            run.setSummary("运行已由用户停止，等待中的问题已取消。");
+            runLedgerRepository.update(run);
+        }
+        return true;
     }
 
     private ResourceAccessDeniedException notFound() {

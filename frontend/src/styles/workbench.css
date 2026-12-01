@@ -506,6 +506,7 @@
 }
 
 .wb-app .suggestion-grid button {
+  position: relative;
   min-height: 34px;
   padding: 0 14px;
   border: 1px solid var(--line);
@@ -515,6 +516,28 @@
   box-shadow: none;
   font-size: 12.5px;
   font-weight: 500;
+}
+
+/*
+ * 可见胶囊保持 34px；用透明伪元素把实际点击热区补到 44×44，
+ * 不拉高整行、不改变布局与键盘 focus-visible。
+ */
+.wb-app .suggestion-grid button::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  min-width: 44px;
+  height: 44px;
+  transform: translateY(-50%);
+}
+
+/* 窄屏纵向堆叠时把行距补到 10px，让上下各 5px 的透明热区互不重叠。 */
+@media (max-width: 760px) {
+  .wb-app .suggestion-grid {
+    gap: 10px;
+  }
 }
 
 .wb-app .suggestion-grid button:hover {
@@ -585,6 +608,18 @@
   border-radius: 8px;
   background: var(--brand-blue-soft);
   font-weight: 500;
+}
+
+/* KI-UX-004：pending 状态第一帧就必须是最终对比度。
+   只保留位移入场，去掉 opacity 淡入，避免 240ms 动画中途被扫到低对比度中间帧。
+   spinner 动画在 .live-status-icon svg 上，不受影响。 */
+.wb-app [data-testid="pending-run"] .agent-live-status {
+  animation: runtime-status-enter-offset .24s ease-out both;
+}
+
+@keyframes runtime-status-enter-offset {
+  from { transform: translateY(-3px); }
+  to { transform: translateY(0); }
 }
 
 .wb-app .live-status-icon {
@@ -691,7 +726,7 @@
 }
 
 .wb-app .agent-cancelled-status small {
-  color: var(--muted-soft);
+  color: var(--ink-soft);
   font-size: 11.5px;
 }
 
@@ -972,6 +1007,49 @@
 .wb-upload-error {
   border-color: #e8c9c5;
   color: var(--red);
+}
+
+/* 空会话“待发送”附件提示：刷新会丢失，不得让用户误以为已上传。 */
+.wb-upload-hint {
+  margin: 4px 0 0;
+  padding: 0 12px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+/* pending 用户气泡里的本轮附件：只读文件名 + 本地状态，不显示 fileId。 */
+.wb-app .pending-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.wb-app .pending-attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--ink-soft);
+  font-size: 11px;
+}
+
+.wb-app .pending-attachment > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-app .pending-attachment small {
+  flex: 0 0 auto;
+  /* 10.5px 小字按 AA 正文对比度处理：--ink-soft on --surface-soft ≈ 9.52:1。 */
+  color: var(--ink-soft);
+  font-size: 10.5px;
 }
 
 /* ---------- Inspector ---------- */

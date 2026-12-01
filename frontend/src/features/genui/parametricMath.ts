@@ -219,7 +219,6 @@ export function evalLabExpr(
   }
 
   try {
-    // eslint-disable-next-line no-new-func
     const fn = new Function(
       "__s",
       "__fn",

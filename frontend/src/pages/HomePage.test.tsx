@@ -1,0 +1,197 @@
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
+import { App } from '@/app/App';
+import { AuthContext, type AuthContextValue } from '@/app/auth-context';
+import type {
+  CancelRunResult, ConversationSnapshot, DeleteSessionResult, RunReplay, RunSummary, RuntimeEvent,
+  SessionPage, SessionSummary, StartRunCommand,
+} from '@/domain/runtime/types';
+import type { RuntimeDataSource } from '@/gateways/RuntimeDataSource';
+import { demoAgents } from '@/mocks/runtime-fixtures';
+
+const noop = async () => undefined;
+const authenticated: AuthContextValue = {
+  status: 'authenticated',
+  account: { userId: 'u-1', loginName: 'alice', nickname: 'Alice', role: 'USER' },
+  accessToken: 'access-test',
+  login: noop,
+  register: noop,
+  logout: noop,
+  logoutAll: noop,
+  changePassword: noop,
+};
+
+const createdSession: SessionSummary = {
+  sessionId: 'session-home-new', title: '新对话', updatedAt: '2026-12-01T00:00:00Z', runCount: 0,
+};
+const createdRun: RunSummary = {
+  runId: 'run-home', sessionId: createdSession.sessionId, requestId: 'request-home',
+  agentId: 'research-react-agent', task: '请先调用 ask_user 工具问我', status: 'CONNECTING',
+  startedAt: '2026-12-01T00:00:01Z',
+};
+
+/** 首页/会话页集成测试数据源：startRun 默认挂起，便于断言“发送瞬间”的待启动反馈。 */
+class FollowupSource implements RuntimeDataSource {
+  startRunCalls: StartRunCommand[] = [];
+  eventListeners: Array<(event: RuntimeEvent) => void> = [];
+  resolveStart!: (run: RunSummary) => void;
+  readonly started = new Promise<RunSummary>((resolve) => { this.resolveStart = resolve; });
+  /** 模拟跨路由后 ChatPage 通过会话回放恢复一个仍在运行的 Run。 */
+  replayActiveRun = false;
+
+  constructor(private readonly failStart = false) {}
+
+  async listSessions(): Promise<SessionPage> {
+    return { sessions: [createdSession], hasMore: false, capabilities: { sessionLifecycle: true } };
+  }
+
+  async createSession(): Promise<SessionSummary> { return createdSession; }
+  async updateSession(): Promise<SessionSummary> { return createdSession; }
+  async deleteSession(sessionId: string): Promise<DeleteSessionResult> {
+    return { sessionId, deleted: true, runCount: 0, fileCount: 0, artifactCount: 0 };
+  }
+  async getConversation(sessionId: string): Promise<ConversationSnapshot> {
+    if (!this.replayActiveRun) return { session: { ...createdSession, sessionId }, replays: [], hasMore: false };
+    const startedEvent: RuntimeEvent = {
+      schemaVersion: 'v1', eventId: 'replay-started-1', sequence: 1, eventType: 'RUN_STARTED',
+      occurredAt: createdRun.startedAt!, sessionId, runId: createdRun.runId,
+      requestId: createdRun.requestId, agentId: createdRun.agentId,
+      payload: { status: 'RUNNING', task: createdRun.task },
+    };
+    return {
+      session: { ...createdSession, sessionId },
+      replays: [{
+        run: { ...createdRun, sessionId, status: 'RUNNING', summary: undefined, finishedAt: undefined },
+        events: [startedEvent],
+      }],
+      hasMore: false,
+    };
+  }
+  async listAgents() { return demoAgents; }
+  async startRun(command: StartRunCommand): Promise<RunSummary> {
+    this.startRunCalls.push(command);
+    if (this.failStart) throw new Error('服务暂不可用，请稍后重试。');
+    return this.started;
+  }
+  async cancelRun(runId: string): Promise<CancelRunResult> {
+    return { runId, status: 'CANCELLED', accepted: true };
+  }
+  async subscribeRunEvents(_runId: string, listener: (event: RuntimeEvent) => void): Promise<void> {
+    this.eventListeners.push(listener);
+  }
+  async listRuns(): Promise<RunSummary[]> { return []; }
+  async getRunReplay(): Promise<RunReplay> { return { run: createdRun, events: [] }; }
+}
+
+function renderAt(path: string, source: RuntimeDataSource) {
+  return render(
+    <AuthContext.Provider value={authenticated}>
+      <MemoryRouter initialEntries={[path]}>
+        <App dataSource={source} />
+      </MemoryRouter>
+    </AuthContext.Provider>,
+  );
+}
+
+beforeEach(() => {
+  window.localStorage.removeItem('whatuwish:draft:new-session');
+  window.localStorage.removeItem('runtime-active-session-id');
+  window.sessionStorage.removeItem('runtime-active-session-id');
+});
+
+describe('HomePage 建议按钮（KI-UX-001）', () => {
+  it('建议按钮只渲染文字，不再带装饰箭头', async () => {
+    renderAt('/', new FollowupSource());
+    await screen.findByRole('heading', { name: '把目标交给会持续执行的 Agent' });
+    const grid = screen.getByLabelText('建议提示');
+    const buttons = within(grid).getAllByRole('button');
+    expect(buttons).toHaveLength(3);
+    buttons.forEach((button) => {
+      expect(button.querySelector('svg')).toBeNull();
+      expect(button).toHaveTextContent(/分析这次运行输出|生成实现计划|测试报告/);
+    });
+  });
+});
+
+describe('发送后待启动反馈（KI-UX-002）', () => {
+  it('点击发送立即显示用户消息与“正在启动 Agent…”，RUN_CREATED 后只保留一条用户气泡', async () => {
+    const source = new FollowupSource();
+    source.replayActiveRun = true;
+    const user = userEvent.setup();
+    renderAt('/', source);
+    await screen.findByRole('heading', { name: '把目标交给会持续执行的 Agent' });
+
+    await user.type(screen.getByLabelText('消息'), createdRun.task);
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+
+    expect(await screen.findByTestId('pending-run')).toBeInTheDocument();
+    expect(screen.getByTestId('pending-run-status')).toHaveTextContent('正在启动 Agent…');
+    // 只统计会话区，排除输入框草稿。
+    expect(within(screen.getByLabelText('当前会话消息')).getAllByText(createdRun.task)).toHaveLength(1);
+
+    source.resolveStart(createdRun);
+    await waitFor(() => expect(screen.queryByTestId('pending-run')).not.toBeInTheDocument());
+    // 导航到新会话后由真实 Run 渲染，用户消息仍只有一条；REPLAY_LOADED 的 isHistorical 不得压掉 live 状态。
+    await waitFor(() => {
+      expect(within(screen.getByLabelText('当前会话消息')).getAllByText(createdRun.task)).toHaveLength(1);
+    });
+    await waitFor(() => expect(screen.getAllByText('正在分析你的问题').length).toBeGreaterThan(0));
+  });
+
+  it('启动失败时移除待启动状态并保留草稿', async () => {
+    const source = new FollowupSource(true);
+    const user = userEvent.setup();
+    renderAt('/', source);
+    await screen.findByRole('heading', { name: '把目标交给会持续执行的 Agent' });
+
+    await user.type(screen.getByLabelText('消息'), '失败也不要丢草稿');
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+
+    expect(await screen.findByText('发送失败，消息和附件已保留，请重试。')).toBeInTheDocument();
+    expect(screen.queryByTestId('pending-run')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '把目标交给会持续执行的 Agent' })).toBeInTheDocument();
+    expect(screen.getByLabelText('消息')).toHaveValue('失败也不要丢草稿');
+    expect(window.localStorage.getItem('whatuwish:draft:new-session')).toBe('失败也不要丢草稿');
+  });
+});
+
+describe('已有会话的待启动反馈（KI-UX-002）', () => {
+  it('RUN_CREATED 后 pending 消失，WAITING_USER_INPUT 到达后仍不残留', async () => {
+    const source = new FollowupSource();
+    const user = userEvent.setup();
+    renderAt(`/c/${createdSession.sessionId}`, source);
+    await screen.findByLabelText('建议提示');
+
+    await user.type(screen.getByLabelText('消息'), '已有会话里发送');
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+
+    expect(await screen.findByTestId('pending-run')).toBeInTheDocument();
+    expect(within(screen.getByLabelText('当前会话消息')).getAllByText('已有会话里发送')).toHaveLength(1);
+
+    const run = { ...createdRun, task: '已有会话里发送' };
+    source.resolveStart(run);
+    await waitFor(() => expect(screen.queryByTestId('pending-run')).not.toBeInTheDocument());
+    await waitFor(() => {
+      expect(within(screen.getByLabelText('当前会话消息')).getAllByText('已有会话里发送')).toHaveLength(1);
+    });
+    expect(screen.queryByTestId('pending-run-status')).not.toBeInTheDocument();
+
+    await waitFor(() => expect(source.eventListeners.length).toBeGreaterThan(0));
+    await act(async () => {
+      source.eventListeners.forEach((listener) => listener({
+        schemaVersion: 'v1', eventId: 'waiting-1', sequence: 1, eventType: 'RUN_WAITING_USER_INPUT',
+        occurredAt: '2026-12-01T00:00:02Z', sessionId: run.sessionId, runId: run.runId,
+        requestId: run.requestId, agentId: run.agentId,
+        payload: {
+          status: 'WAITING_USER_INPUT', message: '等待用户回答', requestId: 'ui-home-1', kind: 'QUESTION',
+          question: '要继续吗？', options: [{ id: 'opt-1', label: '继续' }], allowFreeText: false,
+        },
+      }));
+    });
+
+    await waitFor(() => expect(screen.queryByTestId('pending-run')).not.toBeInTheDocument());
+    expect(screen.queryByTestId('pending-run-status')).not.toBeInTheDocument();
+  });
+});

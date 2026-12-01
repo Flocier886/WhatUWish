@@ -1,4 +1,5 @@
 import type { LlmResponsePayload, RunSummary, RuntimeEvent } from '@/domain/runtime/types';
+import { userFacingText } from '@/domain/runtime/user-facing-text';
 
 export type RunPhase = 'IDLE' | 'THINKING' | 'USING_TOOL' | 'SUMMARIZING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
 
@@ -37,23 +38,30 @@ function statusForEvent(event: RuntimeEvent | undefined, run: RunSummary): Pick<
 export function deriveRunPresentation(events: RuntimeEvent[], run: RunSummary): RunPresentation {
   const ordered = [...events].sort((left, right) => left.sequence - right.sequence);
   const llmResponses = ordered.filter((event) => event.eventType === 'LLM_RESPONSE');
-  const summaryResponse = [...llmResponses].reverse().find(isSummaryResponse);
-  const visibleResponse = summaryResponse ?? llmResponses.at(-1);
+  // 内部占位事件既不是正文，也不计入“已分析次数”。
+  const displayResponses = llmResponses.filter((event) =>
+    userFacingText(String((event.payload as LlmResponsePayload | undefined)?.text ?? '')) !== '');
+  const summaryResponse = [...displayResponses].reverse().find(isSummaryResponse);
+  const visibleResponse = summaryResponse ?? displayResponses.at(-1);
+  // 内部占位只表示回放缺失，不能当模型正文/最终结论展示。
+  const visibleResponseText = userFacingText(String((visibleResponse?.payload as LlmResponsePayload | undefined)?.text ?? ''));
+  const summaryText = userFacingText(run.summary);
   // 取消后的 summary 是“已停止”说明，不是最终回答；继续展示停止前最后一次模型文本。
   const finalText = run.status === 'WAITING_USER_INPUT' ? ''
-    : run.status === 'CANCELLED' ? String((visibleResponse?.payload as LlmResponsePayload | undefined)?.text ?? '')
-      : run.summary || String((visibleResponse?.payload as LlmResponsePayload | undefined)?.text ?? '');
+    : run.status === 'CANCELLED' ? visibleResponseText
+      : summaryText || visibleResponseText;
   const latestProcessEvent = ordered.at(-1);
   const status = statusForEvent(summaryResponse ?? latestProcessEvent, run);
 
   return {
     ...status,
     processCount: run.summary
-      ? llmResponses.length
-      : llmResponses.filter((event) => event.eventId !== visibleResponse?.eventId).length,
+      ? displayResponses.length
+      : displayResponses.filter((event) => event.eventId !== visibleResponse?.eventId).length,
     finalText,
-    finalEventId: run.summary || run.status === 'WAITING_USER_INPUT' ? undefined : visibleResponse?.eventId,
-    isStreaming: Boolean(visibleResponse) && !run.summary && !run.error && !run.isHistorical && run.status !== 'CANCELLED',
-    isFinal: run.status !== 'CANCELLED' && (Boolean(run.summary) || run.status === 'COMPLETED'),
+    finalEventId: summaryText || run.status === 'WAITING_USER_INPUT' || !visibleResponseText
+      ? undefined : visibleResponse?.eventId,
+    isStreaming: Boolean(visibleResponseText) && !run.summary && !run.error && !run.isHistorical && run.status !== 'CANCELLED',
+    isFinal: run.status !== 'CANCELLED' && (Boolean(summaryText) || run.status === 'COMPLETED'),
   };
 }

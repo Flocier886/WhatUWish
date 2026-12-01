@@ -1,0 +1,307 @@
+import type {
+  RunSummary, RunWaitingUserInputPayload, RuntimeEvent, UserInputOption, UserInputRequest, UserInputStatus,
+} from '@/domain/runtime/types';
+import { isAppError, toAppError } from '@/gateways/app-error';
+
+/** Provider 保存的查询状态：ERROR 时界面只能重试，不能把等待 Run 当作完成。 */
+export interface UserInputQueryState {
+  state: 'LOADING' | 'READY' | 'ERROR';
+  error?: unknown;
+}
+
+/** 对话/输入区共享的只读投影；回答表单状态由 Dock 自身持有。 */
+export interface UserInputSnapshot {
+  requestId: string;
+  runId: string;
+  sessionId: string;
+  kind: string;
+  question: string;
+  options: UserInputOption[];
+  allowFreeText: boolean;
+  expiresAt?: string;
+  status: UserInputStatus;
+  answerOptionId?: string;
+  answerText?: string;
+  resumeRequestId?: string;
+  resumeRunId?: string;
+  loadState: 'IDLE' | 'LOADING' | 'READY' | 'ERROR';
+  loadError?: unknown;
+  answerError?: unknown;
+  submitting: boolean;
+}
+
+/** 用户可见文本去控制字符；保留换行与制表符，避免 no-control-regex 绕过。 */
+function stripControlCharacters(value: string): string {
+  let result = '';
+  for (const character of value) {
+    const code = character.codePointAt(0) ?? 0;
+    if (code === 9 || code === 10 || code === 13 || (code >= 32 && code !== 127)) result += character;
+  }
+  return result;
+}
+
+function cleanText(value: unknown, max: number): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const text = stripControlCharacters(value).trim();
+  return text ? text.slice(0, max) : undefined;
+}
+
+function sanitizeOptions(value: unknown): UserInputOption[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item): UserInputOption[] => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
+    const candidate = item as { id?: unknown; label?: unknown; description?: unknown };
+    const id = cleanText(candidate.id, 64);
+    const label = cleanText(candidate.label, 80);
+    if (!id || !label) return [];
+    const description = cleanText(candidate.description, 200);
+    return [description ? { id, label, description } : { id, label }];
+  }).slice(0, 6);
+}
+
+interface WaitingEventInput {
+  requestId: string;
+  kind?: string;
+  question?: string;
+  options: UserInputOption[];
+  allowFreeText: boolean;
+  expiresAt?: string;
+}
+
+/** 只有带非空 requestId 的等待事件才是 HITL；无 requestId 仍由桌面接管卡片处理。 */
+export function readWaitingUserInputEvent(event: RuntimeEvent): WaitingEventInput | undefined {
+  if (event.eventType !== 'RUN_WAITING_USER_INPUT') return undefined;
+  const payload = event.payload as Partial<RunWaitingUserInputPayload>;
+  const requestId = cleanText(payload?.requestId, 64);
+  if (!requestId) return undefined;
+  const kind = cleanText(payload.kind, 32);
+  const question = cleanText(payload.question, 2000);
+  const expiresAt = typeof payload.expiresAt === 'string' && Number.isFinite(Date.parse(payload.expiresAt))
+    ? payload.expiresAt : undefined;
+  return {
+    requestId,
+    kind,
+    question,
+    options: sanitizeOptions(payload.options),
+    // 契约缺省为 true；只有明确 false 才隐藏自由文本。
+    allowFreeText: payload.allowFreeText !== false,
+    expiresAt,
+  };
+}
+
+function overlayRequest(base: WaitingEventInput, request: UserInputRequest): WaitingEventInput {
+  return {
+    ...base,
+    requestId: request.requestId,
+    kind: request.kind ?? base.kind,
+    question: request.question || base.question,
+    options: request.options ?? base.options,
+    allowFreeText: request.allowFreeText,
+    expiresAt: request.expiresAt ?? base.expiresAt,
+  };
+}
+
+export function deriveRunUserInput(
+  run: RunSummary,
+  events: RuntimeEvent[],
+  requestsByRequestId: Record<string, UserInputRequest>,
+  queryByRunId: Record<string, UserInputQueryState | undefined>,
+  answerErrorsByRequestId: Record<string, unknown>,
+  answeringRequestIds: ReadonlySet<string>,
+): UserInputSnapshot | undefined {
+  const waitingEvent = [...events].reverse().find((item) => item.eventType === 'RUN_WAITING_USER_INPUT');
+  if (!waitingEvent) return undefined;
+  const base = readWaitingUserInputEvent(waitingEvent);
+  if (!base) return undefined;
+  const request = requestsByRequestId[base.requestId];
+  const merged = request ? overlayRequest(base, request) : base;
+  const query = queryByRunId[run.runId];
+  const status: UserInputStatus = request?.status ?? 'PENDING';
+  const expiredLocally = status === 'PENDING' && merged.expiresAt !== undefined
+    && Date.parse(merged.expiresAt) <= Date.now();
+  const effectiveStatus: UserInputStatus = run.status === 'CANCELLED' && status === 'PENDING'
+    ? 'CANCELLED'
+    : expiredLocally ? 'EXPIRED' : status;
+
+  return {
+    requestId: merged.requestId,
+    runId: run.runId,
+    sessionId: run.sessionId,
+    kind: merged.kind ?? 'QUESTION',
+    question: merged.question ?? '',
+    options: merged.options,
+    allowFreeText: merged.allowFreeText,
+    expiresAt: merged.expiresAt,
+    status: effectiveStatus,
+    answerOptionId: request?.answerOptionId,
+    answerText: request?.answerText,
+    resumeRequestId: request?.resumeRequestId,
+    resumeRunId: request?.resumeRunId,
+    loadState: query?.state ?? (request ? 'READY' : 'IDLE'),
+    loadError: query?.error,
+    answerError: answerErrorsByRequestId[merged.requestId],
+    submitting: answeringRequestIds.has(merged.requestId),
+  };
+}
+
+export function deriveSessionUserInputs(
+  runIds: string[],
+  runsById: Record<string, RunSummary>,
+  eventsByRunId: Record<string, RuntimeEvent[]>,
+  requestsByRequestId: Record<string, UserInputRequest>,
+  queryByRunId: Record<string, UserInputQueryState | undefined>,
+  answerErrorsByRequestId: Record<string, unknown>,
+  answeringRequestIds: ReadonlySet<string>,
+): Record<string, UserInputSnapshot> {
+  const snapshots: Record<string, UserInputSnapshot> = {};
+  runIds.forEach((runId) => {
+    const run = runsById[runId];
+    if (!run) return;
+    const snapshot = deriveRunUserInput(run, eventsByRunId[runId] ?? [], requestsByRequestId,
+      queryByRunId, answerErrorsByRequestId, answeringRequestIds);
+    if (snapshot) snapshots[runId] = snapshot;
+  });
+  return snapshots;
+}
+
+/** 输入区 Dock 只服务于当前等待中的 Run；已回答/已停止由对话标记接管。 */
+export function selectActiveUserInput(
+  runIds: string[],
+  runsById: Record<string, RunSummary>,
+  snapshots: Record<string, UserInputSnapshot>,
+): UserInputSnapshot | undefined {
+  for (let index = runIds.length - 1; index >= 0; index -= 1) {
+    const runId = runIds[index];
+    const snapshot = snapshots[runId];
+    const run = runsById[runId];
+    if (!snapshot || !run || run.status !== 'WAITING_USER_INPUT') continue;
+    if (snapshot.status === 'PENDING' || snapshot.status === 'EXPIRED' || snapshot.loadState === 'ERROR') {
+      return snapshot;
+    }
+  }
+  return undefined;
+}
+
+export function answeredSummary(snapshot: Pick<UserInputSnapshot, 'answerOptionId' | 'answerText' | 'options'>): string {
+  if (snapshot.answerOptionId) {
+    const option = snapshot.options.find((item) => item.id === snapshot.answerOptionId);
+    if (option) return option.label;
+  }
+  const text = snapshot.answerText?.trim();
+  if (!text) return '已提交回答';
+  return text.length > 80 ? `${text.slice(0, 80)}…` : text;
+}
+
+function formatClock(value: number): string {
+  return new Date(value).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+}
+
+/** 到期说明：过期后给出具体时间，未过期给出剩余时长。 */
+export function describeExpiry(expiresAt?: string, now = Date.now()): string | undefined {
+  if (!expiresAt) return undefined;
+  const target = Date.parse(expiresAt);
+  if (!Number.isFinite(target)) return undefined;
+  if (target <= now) return `已于 ${formatClock(target)} 过期`;
+  const remaining = target - now;
+  const minutes = Math.max(1, Math.ceil(remaining / 60_000));
+  if (minutes < 60) return `还剩 ${minutes} 分钟`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest > 0 ? `还剩 ${hours} 小时 ${rest} 分钟` : `还剩 ${hours} 小时`;
+}
+
+export type AnswerErrorKind = 'CONFLICT' | 'NOT_FOUND' | 'NETWORK' | 'OTHER';
+
+export interface AnswerErrorPresentation {
+  kind: AnswerErrorKind;
+  message: string;
+  /** 409/404 后问题状态不再可信：锁定输入，提供刷新状态与停止。 */
+  locked: boolean;
+  retryable: boolean;
+}
+
+/** 不自动重试；把 AppError 转成任务规定的文案与下一步。 */
+export function presentAnswerError(error: unknown): AnswerErrorPresentation {
+  if (isAppError(error)) {
+    if (error.status === 409) {
+      return {
+        kind: 'CONFLICT',
+        message: '该问题已结束，可能已在其他页面回答。请刷新后查看当前状态。',
+        locked: true,
+        retryable: false,
+      };
+    }
+    if (error.status === 404) {
+      return {
+        kind: 'NOT_FOUND',
+        message: '问题不存在或已被删除。它可能属于其他账号，或已经被清理。',
+        locked: true,
+        retryable: false,
+      };
+    }
+    if (error.status === 0 || error.code === 'NETWORK_ERROR') {
+      return {
+        kind: 'NETWORK',
+        message: '网络连接中断，回答没有提交成功。请检查网络后重试。',
+        locked: false,
+        retryable: true,
+      };
+    }
+    return { kind: 'OTHER', message: error.message, locked: false, retryable: error.retryable };
+  }
+  const fallback = toAppError(error);
+  return { kind: 'OTHER', message: fallback.message, locked: false, retryable: false };
+}
+
+/**
+ * 续跑失败时回答已经保存，不能再复用“回答没有提交成功”的文案。
+ * 网络/续跑错误由网关给出真实说明；409 说明问题已不可续跑，需要以服务端状态为准。
+ */
+export function presentResumeError(error: unknown): string {
+  const appError = isAppError(error) ? error : toAppError(error);
+  if (appError.status === 409) return '该问题已结束，无法继续。已刷新运行状态。';
+  return appError.message.trim() || '回答已保存，但运行未能继续。请重试。';
+}
+
+export interface UserInputDraft {
+  optionId?: string;
+  text?: string;
+}
+
+function draftKey(requestId: string): string {
+  return `whatuwish:hitl-draft:${requestId}`;
+}
+
+export function readUserInputDraft(requestId: string): UserInputDraft {
+  try {
+    const raw = window.localStorage.getItem(draftKey(requestId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as { optionId?: unknown; text?: unknown };
+    return {
+      optionId: typeof parsed.optionId === 'string' ? parsed.optionId : undefined,
+      text: typeof parsed.text === 'string' ? parsed.text : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+export function writeUserInputDraft(requestId: string, draft: UserInputDraft): void {
+  try {
+    if (!draft.optionId && !draft.text) window.localStorage.removeItem(draftKey(requestId));
+    else window.localStorage.setItem(draftKey(requestId), JSON.stringify(draft));
+  } catch {
+    // 本地存储不可用时只影响刷新恢复，不阻塞回答。
+  }
+}
+
+export function clearUserInputDraft(requestId: string): void {
+  try { window.localStorage.removeItem(draftKey(requestId)); } catch { /* 同上。 */ }
+}
+
+export const USER_INPUT_DOCK_FOCUS_EVENT = 'whatuwish:focus-user-input-dock';
+
+/** 暂停标记 / 检查器只移动焦点或展开 Dock，不提交回答。 */
+export function requestUserInputDockFocus(): void {
+  window.dispatchEvent(new CustomEvent(USER_INPUT_DOCK_FOCUS_EVENT));
+}

@@ -13,15 +13,26 @@ import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.LlmInvocationLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.ToolInvocationLedgerEntity;
+import com.flocier.domain.agent.runtime.userinput.UserInputRequestRepository;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.util.List;
 
 /** 将已确认 ledger 事实映射为前端可消费的安全事件草稿。 */
+@Slf4j
 @Component
 public class RuntimeEventMapper {
+
+    /** HITL 关闭时不查未迁移的表，旧桌面等待保持原 payload。 */
+    @Value("${hitl.enabled:false}")
+    private boolean hitlEnabled;
+    @Autowired(required = false)
+    private UserInputRequestRepository userInputRequestRepository;
 
     public RuntimeEventDraft runStarted(RunLedgerEntity run, AgentContext context) {
         return draft(RuntimeEventType.RUN_STARTED, run, run.getStartedAt(),
@@ -38,7 +49,7 @@ public class RuntimeEventMapper {
 
     public RuntimeEventDraft runFinished(RunLedgerEntity run, List<String> artifactIds, String primaryArtifactId) {
         if ("WAITING_USER_INPUT".equalsIgnoreCase(run.getStatus()))
-            return draft(RuntimeEventType.RUN_WAITING_USER_INPUT, run, run.getFinishedAt(), new RunWaitingUserInputPayload());
+            return draft(RuntimeEventType.RUN_WAITING_USER_INPUT, run, run.getFinishedAt(), waitingUserInputPayload(run));
         if ("CANCELLED".equalsIgnoreCase(run.getStatus())) {
             return draft(RuntimeEventType.RUN_CANCELLED, run, run.getFinishedAt(),
                     new RunCancelledPayload("CANCELLED",
@@ -113,6 +124,22 @@ public class RuntimeEventMapper {
         return new RuntimeEventDraft(RuntimeEventType.RUN_STATUS, Instant.now(), context.getSessionId(),
                 stringAttribute(context, "runId"), context.getRequestId(), stringAttribute(context, "agentId"),
                 new RunStatusPayload("RUNNING", message));
+    }
+
+    /** HITL 等待事件读取问题快照；读不到时回退为桌面语义，绝不阻断终态发布。 */
+    private RuntimeEventPayload waitingUserInputPayload(RunLedgerEntity run) {
+        if (!hitlEnabled || userInputRequestRepository == null || run == null
+                || !StringUtils.isNotBlank(run.getRunId())) {
+            return new RunWaitingUserInputPayload();
+        }
+        try {
+            return userInputRequestRepository.listByRunId(run.getRunId()).stream()
+                    .findFirst().map(RunWaitingUserInputPayload::from)
+                    .orElseGet(RunWaitingUserInputPayload::new);
+        } catch (RuntimeException failure) {
+            log.warn("等待用户输入 payload 读取失败，回退桌面语义, runId={}", run.getRunId(), failure);
+            return new RunWaitingUserInputPayload();
+        }
     }
 
     private RuntimeEventDraft draft(RuntimeEventType type, RunLedgerEntity run, Instant occurredAt, RuntimeEventPayload payload) {

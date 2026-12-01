@@ -225,4 +225,70 @@ describe('RuntimeEventApiDataSource', () => {
     expect(conversation.hasMore).toBe(true);
     expect(fetchMock.mock.calls[2][0]).toContain('after=run-cursor-1');
   });
+
+  describe('HITL user inputs', () => {
+    const request = {
+      requestId: 'ui_1', runId: 'run-a', sessionId: 'session-a', kind: 'QUESTION',
+      question: '要用哪个口径？', options: [{ id: 'opt_1', label: '按注册时间', description: '账号创建时间' }],
+      allowFreeText: true, status: 'PENDING', expiresAt: '2026-12-02T08:00:00Z',
+      resumeRequestId: 'resume_1', resumeRunId: 'run-resumed',
+    };
+
+    it('查询问题列表时丢弃未知状态与跨 Run 条目', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: '0000', data: [
+        request,
+        { ...request, requestId: 'ui_other', runId: 'run-b' },
+        { ...request, requestId: 'ui_bad', status: 'UNKNOWN' },
+      ] }), { status: 200 })));
+
+      const list = await new RuntimeEventApiDataSource().listUserInputs('run-a');
+      expect(list).toHaveLength(1);
+      expect(list[0]).toMatchObject({
+        requestId: 'ui_1', status: 'PENDING', allowFreeText: true,
+        resumeRequestId: 'resume_1', resumeRunId: 'run-resumed',
+      });
+    });
+
+    it('回答发送 optionId/text 并返回 resumeRequestId', async () => {
+      const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: '0000', data: {
+        requestId: 'ui_1', status: 'ANSWERED', resumeRequestId: 'resume_1',
+      } }), { status: 200 }));
+      vi.stubGlobal('fetch', fetchMock);
+
+      const ack = await new RuntimeEventApiDataSource().answerUserInput('session-a', 'ui_1', { optionId: 'opt_1', text: '备注' });
+      expect(ack).toEqual({ requestId: 'ui_1', status: 'ANSWERED', resumeRequestId: 'resume_1' });
+      expect(fetchMock.mock.calls[0][0]).toContain('/sessions/session-a/user-inputs/ui_1/answer');
+      expect(JSON.parse(String(fetchMock.mock.calls[0][1].body))).toEqual({ optionId: 'opt_1', text: '备注' });
+    });
+
+    it('回答成功但缺少 resumeRequestId 时按失败处理，不猜续跑参数', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: '0000', data: {
+        requestId: 'ui_1', status: 'ANSWERED',
+      } }), { status: 200 })));
+
+      await expect(new RuntimeEventApiDataSource().answerUserInput('session-a', 'ui_1', { optionId: 'opt_1' }))
+        .rejects.toMatchObject({ code: 'UPSTREAM_UNAVAILABLE', status: 502 });
+    });
+
+    it('网络失败统一映射为可重试 NETWORK_ERROR', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+
+      await expect(new RuntimeEventApiDataSource().answerUserInput('session-a', 'ui_1', { optionId: 'opt_1' }))
+        .rejects.toMatchObject({ status: 0, code: 'NETWORK_ERROR', retryable: true });
+    });
+
+    it('续跑读取 X-Run-Id/X-Request-Id 并返回新 Run', async () => {
+      const fetchMock = vi.fn().mockResolvedValue(new Response('', {
+        status: 200,
+        headers: { 'X-Run-Id': 'run-resumed', 'X-Request-Id': 'resume_1' },
+      }));
+      vi.stubGlobal('fetch', fetchMock);
+
+      const run = await new RuntimeEventApiDataSource().resumeUserInput('session-a', 'resume_1', 'agent-a');
+      expect(run).toMatchObject({
+        runId: 'run-resumed', requestId: 'resume_1', sessionId: 'session-a', agentId: 'agent-a', status: 'CONNECTING',
+      });
+      expect(JSON.parse(String(fetchMock.mock.calls[0][1].body))).toEqual({ resumeRequestId: 'resume_1', agentId: 'agent-a' });
+    });
+  });
 });
