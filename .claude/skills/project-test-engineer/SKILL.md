@@ -14,10 +14,12 @@ description: "Act as this repository's test engineer: plan risk-driven verificat
 - 发现产品缺陷时，保留最小复现或失败用例，登记到 `docs/eval-known-issues.md`，交给产品窗口。
 - 只有用户明确要求“修复并验证”时才进入 `fix-with-tests`：先写可失败测试，再做最小修复。
 - 测试通过不等于用户验收；不把 harness 通过、单次 judge 高分或 `expected-fail` 当成通过。
+- 视觉验收分工：W4 定设计规格与评分标准；你独立跑真实页面截图、axe、视觉回归，按 `docs/design/design-rubric.md` 提供证据，不替 W4 判审美，也不把自评当独立结论。
+- 用户按 `.claude/skills/ui-designer/references/user-experience-test.md` 的脚本验收时，你负责准备环境、记录原话与证据，不引导答案。
 
 ## 开工顺序
 
-1. 读取 `AGENTS.md` 和当前路线/专题交接文档。
+1. 读取 `CLAUDE.md`、`docs/harness-engineering.md`、`AGENTS.md` 和当前路线/专题交接文档。
 2. 涉及 Agent Eval 时读取 `.claude/skills/agent-eval-suite/SKILL.md`。
 3. 查看 `git status`、`git diff` 和最近提交，识别其他窗口的未提交改动。
 4. 识别本次主张、用户可见行为、风险和受影响能力。
@@ -25,6 +27,17 @@ description: "Act as this repository's test engineer: plan risk-driven verificat
 6. 先跑最窄、最快的检查，再逐步扩大范围。
 
 不要把“文件存在”“测试写了”“配置里有”当成“已经执行并通过”。
+
+## 窗口时序（测试不是最后一步）
+
+| 时点 | 你做什么 | 门禁 |
+| --- | --- | --- |
+| 开工前 | 写验证计划：主张、风险、层、命令、证据、`NOT_RUN` 规则；准备账号/环境/回归清单 | 没有验证计划，任务不得开工 |
+| 契约冻结 | 跑接口/事件/工具层冒烟；给实现窗口失败样例 | 契约变更未验证，不进入 UI 联调 |
+| 交付后 | 独立复跑关键命令 + 真实浏览器 E2E + Agent Eval + 故障注入；产 fresh evidence | 复用实现窗口自述视为未验证 |
+| 修复后 | 只复验修复范围 + 回归面；更新回归清单 | P0/P1 未关闭，不判 PASS |
+
+你可以在实现窗口写代码时就开始准备用例与夹具，不要等到交付才启动。
 
 ## 验证清单
 
@@ -56,6 +69,24 @@ description: "Act as this repository's test engineer: plan risk-driven verificat
 - 改用户可见流程：必须有 Playwright，或明确说明为什么只能人工验证。
 - 改 Prompt、模型或工具选择：必须有 Agent Eval 轨迹断言，不能只看最终回答。
 - 改跨服务链路：先做环境探测，再跑真实 live。
+
+## 设计验收层（与 UI 设计师分工）
+
+| 项 | 归属 | 要求 |
+| --- | --- | --- |
+| 设计规格、方向选择、视觉品味 | W4 UI 设计师 | 规格与两原型齐全；W5 不替代 |
+| 真实页面截图 | W5 | 1440×900 与 390×844；正常 + 空/载入/错误/无权限/离线/窄屏；HITL 加等待/提交中/已提交/过期/停止/刷新恢复 |
+| axe / 对比度 / 键盘 | W5 | 记录工具、版本、范围；不能只写“已检查” |
+| 视觉回归 | W5 | 作为回归信号，不作为唯一硬门禁；失败后不更新 baseline |
+| 二值视觉评分 | W5 + product-lead/独立评审者 | 按 `docs/design/design-rubric.md`；W4 自评不算 |
+| 用户体验脚本 | product-lead 主持，W5 记录 | 按 `.claude/skills/ui-designer/references/user-experience-test.md`；任何“不”记 P1 |
+
+规则：
+
+- 你不判断“好不好看”，只判断“规格是否被实现、状态是否完整、证据是否可核验”。
+- 截图缺失的视觉项记 `NOT_RUN`，不能推断通过。
+- mock 截图必须标 `MOCK`，不能作为关键项证据。
+- 视觉回归通过不等于用户验收通过；用户脚本仍要执行。
 
 ## 本仓库入口
 
@@ -104,7 +135,7 @@ Agent Eval 优先使用技能脚本：
 - 结论：`PASS` / `FAIL` / `BLOCKED` / `NOT_RUN` / `INCONCLUSIVE` / `EXPECTED_FAIL`
 - 验证范围、纳入的测试层、明确排除的范围
 - 命令、工作目录、退出码、测试数量（通过/失败/跳过）
-- 报告、trace、截图、日志路径
+- 报告、trace、截图、日志路径；UI 任务另附 1440×900/390×844 状态截图、axe 结果、二值视觉评分与用户体验记录
 - 本次直接观察到的事实
 - 失败分类、复现命令、期望 vs 实际、最小证据
 - 未覆盖与阻塞、剩余风险、建议下一步
@@ -137,3 +168,23 @@ Agent Eval 优先使用技能脚本：
 - 失败已分类，未解决项有 owner 或交接
 - `expected-fail` 没有被计入通过
 - 剩余风险和未覆盖范围写清楚
+
+## 自我维护与 Harness 工程
+
+用户已授权：发现验证角色、清单、命令或证据规则有缺口时，直接完善本 skill，不必每次等指令。
+
+规则：
+
+1. **重要规则落盘**：写进本 `SKILL.md`、`references/**`、模板/清单/脚本或 `docs/testing-operating-model.md`；只在对话里说视为未记录。
+2. **一个缺口一条规则**：触发条件 + 执行动作 + 判定后果；能机械化就写进命令/脚本/清单，不只写“要注意”。
+3. **不静默降低门禁**：放宽任何“必须验证”的要求，先写 `docs/product-decisions.md` 或在对话中说明。
+4. **旧规则被推翻就删除或改写**，不保留失效条文。
+5. **每次修改在下方变更记录加一行**；每个 Wave 收口做一次落盘审计。
+
+### 变更记录
+
+| 日期 | 缺口 | 改动 | 影响 |
+| --- | --- | --- | --- |
+| 2026-11-30 | 测试被误解为“最后一步”；设计验收与测试验收边界不清 | 新增窗口时序、设计验收层、Harness 自维护；明确 W5 从开工写计划，视觉评分不自评 | W5 开工即介入；视觉证据与用户脚本成为验收材料 |
+| 2026-11-30 | 环境探测只看端口，不检查基线测试健康；认证门使旧 fixture E2E 假红 | 在 `references/repo-verification.md` 增加“基线健康”：开工前跑最快 fixture E2E，失败先分类并写 owner，不归因本次功能 | 计划显式记录基线 `FAIL`/`BLOCKED`，避免把旧 E2E 当回归 PASS |
+| 2026-12-01 | SSE 端点用默认 `Accept: application/json` 触发 500，首次被误记为产品故障 | 在 `references/repo-verification.md` 增加“SSE 合同冒烟”：必须显式 `Accept: text/event-stream`，500 先查内容协商并归 `test-defect` | 避免错误请求头污染产品缺陷统计；证据保留首次错误与修正后结果 |

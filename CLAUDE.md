@@ -33,9 +33,17 @@
 - 前端只消费后端 Runtime Event / Replay 与文件服务 API，不读数据库、`storageKey` 或 Artifact 正文。
 - 测试通过不等于用户验收；没有证据的结论写 `NOT_RUN` / `BLOCKED`，不伪造通过。
 
+## Harness 工程（重要规则不靠记忆）
+
+- 对话与上下文会被压缩；重要规则必须落到 `CLAUDE.md`、`.claude/skills/**`、`docs/**`、模板/清单/测试/钩子之一。只在对话里说，视为未记录。
+- 发现角色、流程、门禁或验收缺口时，当轮更新对应文件，并在技能变更记录加一行；不等待下次提醒。
+- 每个 Wave 收口做一次“规则落盘审计”：列出只存在于聊天/摘要中的约定，逐条落盘或删除。
+- 详见 `docs/harness-engineering.md`。
+
 ## 入口
 
 - 协作约定与当前阶段：`AGENTS.md`
 - 功能交接：`docs/*-handoff.md`
 - 变更记录：`openspec/`（本地，不进 Git）
+- 设计角色与门禁：`.claude/skills/ui-designer`、`docs/design/design-rubric.md`
 - 测试与评测技能：`.claude/skills/project-test-engineer`、`.claude/skills/agent-eval-suite`

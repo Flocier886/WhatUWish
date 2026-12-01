@@ -51,6 +51,14 @@ Agent Eval:
 
 环境缺失时不要用 mock 冒充真实链路；记录探测命令、缺失项和错误，不把环境问题归因于产品。
 
+## Baseline Health
+
+开工前先跑一条最快、不依赖外部模型的 fixture E2E（或最小测试），记录基线结果：
+
+- 失败先分类 `test-defect` / `environment-missing`，写明 owner（如认证门导致旧 fixture 失效时归 E2E 骨架任务），不得归因本次功能。
+- 旧 fixture 与当前认证/路由不一致时，不把它们当回归 PASS；在计划中显式写 `FAIL` 或 `BLOCKED`。
+- 没有基线就跑，容易把旧红当新红、把旧绿当新绿；基线结论必须写进验证计划。
+
 ## Agent Eval Specifics
 
 - 用例目录：`WhatUWish-app/src/test/resources/evaluation/suites/{smoke,capability,regression}/`
@@ -103,6 +111,13 @@ Agent Eval:
 - 处理窗口：
 - 复测命令：
 ```
+
+## SSE Contract Smoke
+
+- `POST /api/v1/runtime-events/run` 与 `.../user-inputs/resume` 返回 `text/event-stream`；请求必须显式携带 `Accept: text/event-stream`。不要用浏览器/HTTP 客户端默认的 `Accept: application/json`。
+- 错误内容协商可能表现为 `500 INTERNAL`，不是产品失败。先改回正确 `Accept` 重试；只有重试后仍失败，才按产品缺陷登记。
+- 证据里记录请求头（可脱敏）、状态码、`Content-Type`、`X-Run-Id`/`X-Request-Id` 和事件序列；不要把首次错误请求留下的 500 文件直接当作产品证据。
+- EventSource 客户端通常自动带正确 `Accept`；用 `requests/curl` 写测试时这是高频测试缺陷，先归类 `test-defect`。
 
 ## Multi-Window and Secrets
 
