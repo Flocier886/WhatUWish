@@ -210,7 +210,46 @@ export interface DesktopControlPayload {
   status: 'PENDING' | 'RESUME_PENDING' | 'RESUMING' | 'COMPLETED' | 'FAILED' | 'EXPIRED' | 'CANCELLED';
   resumeRequestId?: string;
 }
-export interface RunWaitingUserInputPayload { status: 'WAITING_USER_INPUT'; message: string }
+/** T-08 冻结契约：HITL 用户输入请求；未知 kind 由前端按普通问题安全降级。 */
+export type UserInputKind = 'QUESTION' | 'PLAN_APPROVAL';
+export type UserInputStatus = 'PENDING' | 'ANSWERED' | 'EXPIRED' | 'CANCELLED';
+
+export interface UserInputOption {
+  id: string;
+  label: string;
+  description?: string;
+}
+
+export interface UserInputRequest {
+  requestId: string;
+  runId: string;
+  sessionId: string;
+  kind: UserInputKind;
+  question: string;
+  options?: UserInputOption[];
+  allowFreeText: boolean;
+  status: UserInputStatus;
+  answerOptionId?: string;
+  answerText?: string;
+  /** 回答成功后由服务端返回；可在刷新后仅凭它重试续跑，不重复回答。 */
+  resumeRequestId?: string;
+  /** 续跑 Run 已创建时记录；null/缺失表示回答已保存但运行未继续。 */
+  resumeRunId?: string;
+  expiresAt?: string;
+  answeredAt?: string;
+}
+
+/** 等待事件只增不改；没有 requestId 仍表示桌面接管，不得渲染可回答表单。 */
+export interface RunWaitingUserInputPayload {
+  status: 'WAITING_USER_INPUT';
+  message: string;
+  requestId?: string;
+  kind?: UserInputKind;
+  question?: string;
+  options?: UserInputOption[];
+  allowFreeText?: boolean;
+  expiresAt?: string;
+}
 
 export type RuntimePayload =
   | RunStartedPayload

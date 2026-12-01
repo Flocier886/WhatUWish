@@ -29,6 +29,13 @@ import styles from './RuntimeWorkspace.module.css';
 
 const artifactDataSource = new HttpArtifactContentDataSource();
 
+/** 检查器只读摘要：回答动作始终留在输入区 Dock。 */
+export interface WaitingUserInputSummary {
+  question: string;
+  statusLabel: string;
+  canAnswer: boolean;
+}
+
 export interface RuntimeWorkspaceProps {
   view: RuntimeWorkspaceView;
   target?: RuntimeWorkspaceTarget;
@@ -64,6 +71,9 @@ export interface RuntimeWorkspaceProps {
   onRetryReplay?: (runId: string) => void;
   onRetrySessionFiles?: () => void;
   artifactDataSource?: ArtifactContentDataSource;
+  /** T-09：等待中的问题摘要；只读，回答在下方 Dock 完成。 */
+  waitingUserInput?: WaitingUserInputSummary;
+  onFocusUserInput?: () => void;
 }
 
 function OperationDetails({ operation, runId, onSelect, showStageLinks = true }: { operation: RuntimeOperation; runId: string; onSelect: RuntimeWorkspaceProps['onSelect']; showStageLinks?: boolean }) {
@@ -242,6 +252,8 @@ function WorkspaceContent({ props, mobile }: { props: RuntimeWorkspaceProps; mob
       onOpenProcess={() => props.onViewChange('process')}
       onOpenArtifacts={() => props.onViewChange('artifacts')}
       onOpenFiles={() => props.onViewChange('files')}
+      waitingUserInput={props.waitingUserInput}
+      onFocusUserInput={props.onFocusUserInput}
     />;
   }
   if (panel === 'artifacts') {

@@ -1,0 +1,168 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { RunSummary, RuntimeEvent, UserInputRequest } from '@/domain/runtime/types';
+import { AppError } from '@/gateways/app-error';
+import {
+  answeredSummary, clearUserInputDraft, deriveRunUserInput, deriveSessionUserInputs, describeExpiry,
+  presentAnswerError, presentResumeError, readUserInputDraft, readWaitingUserInputEvent,
+  selectActiveUserInput, writeUserInputDraft,
+} from './user-input';
+
+const run: RunSummary = {
+  runId: 'run-hitl',
+  sessionId: 'session-hitl',
+  requestId: 'request-hitl',
+  agentId: 'react-runtime',
+  task: '统计本月新增用户',
+  status: 'WAITING_USER_INPUT',
+};
+
+const waitingEvent: RuntimeEvent = {
+  schemaVersion: 'v1',
+  eventId: 'waiting-1',
+  sequence: 4,
+  eventType: 'RUN_WAITING_USER_INPUT',
+  occurredAt: '2026-12-01T08:00:00Z',
+  sessionId: run.sessionId,
+  runId: run.runId,
+  requestId: run.requestId,
+  agentId: run.agentId,
+  payload: {
+    status: 'WAITING_USER_INPUT',
+    message: '等待用户回答',
+    requestId: 'ui_1',
+    kind: 'QUESTION',
+    question: '要用哪个口径统计本月新增用户？',
+    options: [
+      { id: 'opt_1', label: '按注册时间', description: '以账号创建时间为准' },
+      { id: 'opt_2', label: '按首次登录' },
+    ],
+    allowFreeText: true,
+    expiresAt: '2026-12-02T08:00:00Z',
+  },
+};
+
+function request(overrides: Partial<UserInputRequest> = {}): UserInputRequest {
+  return {
+    requestId: 'ui_1', runId: run.runId, sessionId: run.sessionId, kind: 'QUESTION',
+    question: '要用哪个口径统计本月新增用户？', allowFreeText: true, status: 'PENDING', ...overrides,
+  };
+}
+
+function derive(overrides: {
+  run?: Partial<RunSummary>; events?: RuntimeEvent[]; requests?: Record<string, UserInputRequest>;
+  query?: Record<string, { state: 'LOADING' | 'READY' | 'ERROR'; error?: unknown }>;
+  errors?: Record<string, unknown>; answering?: Set<string>;
+} = {}) {
+  const events = overrides.events ?? [waitingEvent];
+  return deriveRunUserInput({ ...run, ...overrides.run }, events, overrides.requests ?? {},
+    overrides.query ?? { [run.runId]: { state: 'READY' } }, overrides.errors ?? {}, overrides.answering ?? new Set());
+}
+
+describe('HITL user input projection', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('没有 requestId 的等待事件仍按桌面接管处理，不生成可回答投影', () => {
+    const event = { ...waitingEvent, payload: { status: 'WAITING_USER_INPUT', message: '等待用户完成桌面操作' } } as RuntimeEvent;
+    expect(readWaitingUserInputEvent(event)).toBeUndefined();
+    expect(derive({ events: [event] })).toBeUndefined();
+  });
+
+  it('缺省 allowFreeText 为 true，并清洗控制字符与超长问题', () => {
+    const event = {
+      ...waitingEvent,
+      payload: { status: 'WAITING_USER_INPUT', message: '等待', requestId: 'ui_2', question: `口径\u0007${'长'.repeat(2100)}`, options: [] },
+    } as RuntimeEvent;
+    const parsed = readWaitingUserInputEvent(event);
+    expect(parsed?.allowFreeText).toBe(true);
+    expect(parsed?.question).not.toContain('\u0007');
+    expect(parsed?.question?.length).toBe(2000);
+  });
+
+  it('服务端查询结果覆盖事件字段，已回答显示答案摘要', () => {
+    const snapshot = derive({ requests: {
+      ui_1: request({ status: 'ANSWERED', answerOptionId: 'opt_2' }),
+    }, events: [waitingEvent] });
+    expect(snapshot?.status).toBe('ANSWERED');
+    expect(snapshot?.answerOptionId).toBe('opt_2');
+    expect(answeredSummary(snapshot!)).toBe('按首次登录');
+  });
+
+  it('本地时间超过 expiresAt 时视为过期', () => {
+    const snapshot = derive({ query: { [run.runId]: { state: 'READY' } }, requests: {
+      ui_1: request({ expiresAt: '2020-01-01T00:00:00Z' }),
+    } });
+    expect(snapshot?.status).toBe('EXPIRED');
+  });
+
+  it('源 Run 已停止但请求仍为 PENDING 时，投影收敛为已取消', () => {
+    const snapshot = derive({ run: { status: 'CANCELLED' } });
+    expect(snapshot?.status).toBe('CANCELLED');
+  });
+
+  it('查询失败只标记载入错误，不改写等待状态', () => {
+    const error = new AppError({ status: 502, code: 'UPSTREAM_UNAVAILABLE', message: '服务不可用', retryable: true });
+    const snapshot = derive({ query: { [run.runId]: { state: 'ERROR', error } }, requests: {} });
+    expect(snapshot?.loadState).toBe('ERROR');
+    expect(snapshot?.status).toBe('PENDING');
+    expect(snapshot?.loadError).toBe(error);
+  });
+
+  it('只把当前等待 Run 的 PENDING/EXPIRED/查询失败投影交给 Dock', () => {
+    const pending = derive({ requests: { ui_1: request() } })!;
+    const answered = derive({ requests: { ui_1: request({ status: 'ANSWERED' }) } })!;
+    const snapshots = {
+      [run.runId]: pending,
+      'run-answered': { ...answered, runId: 'run-answered' },
+    };
+    expect(selectActiveUserInput([run.runId], { [run.runId]: run }, snapshots)?.requestId).toBe('ui_1');
+    expect(selectActiveUserInput(['run-answered'], {
+      'run-answered': { ...run, runId: 'run-answered' },
+    }, snapshots)).toBeUndefined();
+  });
+
+  it('会话投影按 Run 汇总，空会话不产生条目', () => {
+    const snapshots = deriveSessionUserInputs([run.runId, 'run-missing'], { [run.runId]: run },
+      { [run.runId]: [waitingEvent] }, { ui_1: request() }, {}, {}, new Set());
+    expect(Object.keys(snapshots)).toEqual([run.runId]);
+  });
+
+  it('409/404/网络错误映射固定文案，409/404 锁定输入', () => {
+    const conflict = presentAnswerError(new AppError({ status: 409, code: 'USER_INPUT_NOT_ANSWERABLE', message: 'x' }));
+    expect(conflict).toMatchObject({ kind: 'CONFLICT', locked: true });
+    expect(conflict.message).toContain('请刷新后查看当前状态');
+
+    const missing = presentAnswerError(new AppError({ status: 404, code: 'NOT_FOUND', message: 'x' }));
+    expect(missing).toMatchObject({ kind: 'NOT_FOUND', locked: true });
+    expect(missing.message).toContain('问题不存在或已被删除');
+
+    const network = presentAnswerError(new AppError({ status: 0, code: 'NETWORK_ERROR', message: 'x' }));
+    expect(network).toMatchObject({ kind: 'NETWORK', locked: false, retryable: true });
+    expect(network.message).toContain('网络连接中断');
+  });
+
+  it('续跑失败使用网关真实说明，不再声称回答未提交', () => {
+    const message = presentResumeError(new AppError({
+      status: 0, code: 'NETWORK_ERROR', message: '网络连接中断，回答已保存但运行未能继续。请重试。', retryable: true,
+    }));
+    expect(message).toBe('网络连接中断，回答已保存但运行未能继续。请重试。');
+    expect(message).not.toContain('回答没有提交成功');
+    expect(presentResumeError(new AppError({ status: 409, code: 'USER_INPUT_NOT_ANSWERABLE', message: 'x' })))
+      .toContain('已刷新运行状态');
+  });
+
+  it('到期说明保留剩余时间与已过期时间', () => {
+    const now = Date.parse('2026-12-01T08:00:00Z');
+    expect(describeExpiry('2026-12-01T08:42:00Z', now)).toBe('还剩 42 分钟');
+    expect(describeExpiry('2026-12-01T07:00:00Z', now)).toContain('过期');
+    expect(describeExpiry(undefined, now)).toBeUndefined();
+  });
+
+  it('刷新恢复读取并清除回答草稿', () => {
+    writeUserInputDraft('ui_1', { optionId: 'opt_1', text: '补充说明' });
+    expect(readUserInputDraft('ui_1')).toEqual({ optionId: 'opt_1', text: '补充说明' });
+    clearUserInputDraft('ui_1');
+    expect(readUserInputDraft('ui_1')).toEqual({});
+  });
+});

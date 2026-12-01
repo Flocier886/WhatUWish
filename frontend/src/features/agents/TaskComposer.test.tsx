@@ -1,8 +1,15 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { demoAgents } from '@/mocks/runtime-fixtures';
+import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
 import { TaskComposer } from './TaskComposer';
+
+vi.mock('@/gateways/ConversationFileApi', () => ({
+  conversationFileApi: {
+    upload: vi.fn(), list: vi.fn(), metadata: vi.fn(), remove: vi.fn(), content: vi.fn(),
+  },
+}));
 
 describe('TaskComposer', () => {
   it('阻止未选择 Agent 或空消息的发送', async () => {
@@ -128,5 +135,132 @@ describe('TaskComposer', () => {
 
     await user.click(within(menu).getByRole('option', { name: /课程运营 Agent/ }));
     expect(onSelect).toHaveBeenCalledWith('course-ops-agent');
+  });
+});
+
+function fileView(fileId: string, name: string, sessionId: string): ConversationFile {
+  return {
+    fileId, sessionId, name, mimeType: 'text/plain', size: 3, status: 'READY',
+    createdAt: '2026-12-01T00:00:00Z', downloadSupported: true,
+  };
+}
+
+function chooseFile(name = 'notes.txt') {
+  fireEvent.change(screen.getByLabelText('选择附件'), {
+    target: { files: [new File(['abc'], name, { type: 'text/plain' })] },
+  });
+}
+
+describe('TaskComposer 空会话附件（KI-UX-003）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(conversationFileApi.list).mockResolvedValue([]);
+  });
+
+  it('空会话点击附件直接打开选择器，选择后进入待发送且不创建会话', async () => {
+    const user = userEvent.setup();
+    const clickSpy = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => undefined);
+    const onEnsureSession = vi.fn().mockResolvedValue('session-new');
+    try {
+      render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+        onSelect={vi.fn()} onSubmit={vi.fn()} onEnsureSession={onEnsureSession} />);
+
+      await user.click(screen.getByRole('button', { name: '更多操作' }));
+      await user.click(screen.getByRole('button', { name: '附件' }));
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText(/没有上传凭据/)).not.toBeInTheDocument();
+
+      chooseFile();
+      expect(await screen.findByText('待发送')).toBeInTheDocument();
+      expect(screen.getByText('notes.txt')).toBeInTheDocument();
+      expect(screen.getByText('附件将在发送时上传，刷新页面会丢失。')).toBeInTheDocument();
+      expect(conversationFileApi.upload).not.toHaveBeenCalled();
+      expect(onEnsureSession).not.toHaveBeenCalled();
+    } finally {
+      clickSpy.mockRestore();
+    }
+  });
+
+  it('首次发送按“建会话 → 上传 → 启动 Run”执行并携带新会话 fileId', async () => {
+    const user = userEvent.setup();
+    const order: string[] = [];
+    const onEnsureSession = vi.fn(async () => { order.push('ensure'); return 'session-new'; });
+    vi.mocked(conversationFileApi.upload).mockImplementation(async (sessionId, file, onProgress) => {
+      order.push(`upload:${sessionId}`);
+      onProgress(100);
+      return fileView('file-1', file.name, sessionId);
+    });
+    const onSubmit = vi.fn(async (_task: string, _maxStep: number, _fileIds?: string[], sessionIdOverride?: string) => {
+      order.push(`submit:${sessionIdOverride ?? ''}`);
+      return true;
+    });
+    const onSendPending = vi.fn();
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={onSubmit} onEnsureSession={onEnsureSession} onSendPending={onSendPending} />);
+
+    await user.type(screen.getByLabelText('消息'), '带附件的新任务');
+    chooseFile();
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled());
+    expect(order).toEqual(['ensure', 'upload:session-new', 'submit:session-new']);
+    expect(onSubmit).toHaveBeenCalledWith('带附件的新任务', 10, ['file-1'], 'session-new');
+    // pending 阶段只按真实步骤推进，附件状态同样来自真实队列。
+    expect(onSendPending.mock.calls.map((call) => call[1])).toEqual([
+      'preparing-session', 'uploading-attachments', 'starting-agent',
+    ]);
+    expect(onSendPending.mock.calls[0][2]).toEqual([{ name: 'notes.txt', status: '待发送' }]);
+    expect(onSendPending.mock.calls[1][2]).toEqual([{ name: 'notes.txt', status: '上传中' }]);
+    expect(onSendPending).toHaveBeenLastCalledWith('带附件的新任务', 'starting-agent', [{ name: 'notes.txt', status: '已就绪' }]);
+  });
+
+  it('上传失败不启动 Run，保留草稿与附件，重试成功后复用已建会话', async () => {
+    const user = userEvent.setup();
+    const onEnsureSession = vi.fn().mockResolvedValue('session-new');
+    vi.mocked(conversationFileApi.upload)
+      .mockRejectedValueOnce(new Error('上传连接失败，请重试。'))
+      .mockImplementation(async (sessionId, file) => fileView('file-1', file.name, sessionId));
+    const onSubmit = vi.fn().mockResolvedValue(true);
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={onSubmit} onEnsureSession={onEnsureSession} />);
+
+    await user.type(screen.getByLabelText('消息'), '带附件的新任务');
+    chooseFile();
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+
+    expect(await screen.findByText('附件上传失败，消息和附件已保留，请重试。')).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByText('notes.txt')).toBeInTheDocument();
+    expect(screen.getByLabelText('消息')).toHaveValue('带附件的新任务');
+    const sendButton = screen.getByRole('button', { name: '发送消息' });
+    expect(sendButton).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: '重试 notes.txt' }));
+    expect(await screen.findByText('已就绪')).toBeInTheDocument();
+    expect(sendButton).toBeEnabled();
+
+    await user.click(sendButton);
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith('带附件的新任务', 10, ['file-1'], 'session-new'));
+    expect(onEnsureSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('已有会话仍立即上传，发送时不传 sessionIdOverride', async () => {
+    const user = userEvent.setup();
+    const onEnsureSession = vi.fn();
+    vi.mocked(conversationFileApi.upload).mockImplementation(async (sessionId, file) => fileView('file-9', file.name, sessionId));
+    const onSubmit = vi.fn().mockResolvedValue(true);
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" sessionId="session-x" submitting={false}
+      onSelect={vi.fn()} onSubmit={onSubmit} onEnsureSession={onEnsureSession} />);
+
+    await user.type(screen.getByLabelText('消息'), '已有会话任务');
+    chooseFile();
+    await waitFor(() => expect(conversationFileApi.upload).toHaveBeenCalledWith('session-x', expect.any(File), expect.any(Function)));
+    expect(await screen.findByText('已就绪')).toBeInTheDocument();
+    // 已有会话不在本地暂存，不显示“发送时上传”提示。
+    expect(screen.queryByText('附件将在发送时上传，刷新页面会丢失。')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith('已有会话任务', 10, ['file-9']));
+    expect(onEnsureSession).not.toHaveBeenCalled();
   });
 });

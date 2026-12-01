@@ -1,7 +1,10 @@
 import type { ConversationFile } from '@/gateways/ConversationFileApi';
 
-/** 上传状态只描述浏览器队列，不代表服务端会话文件的 READY/REMOVED 状态。 */
-export type UploadStatus = 'pending' | 'uploading' | 'success' | 'error';
+/**
+ * 上传状态只描述浏览器队列，不代表服务端会话文件的 READY/REMOVED 状态。
+ * `staged` 表示空会话附件：用户已选中，但会话尚未创建，等首次发送时才建会话并上传。
+ */
+export type UploadStatus = 'staged' | 'pending' | 'uploading' | 'success' | 'error';
 export type UploadAttachmentState = {
   id: string;
   file: File;

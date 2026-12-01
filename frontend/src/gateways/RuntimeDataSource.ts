@@ -1,4 +1,16 @@
-import type { AgentSummary, CancelRunResult, ConversationSnapshot, DeleteSessionResult, DesktopControlPayload, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand } from '@/domain/runtime/types';
+import type { AgentSummary, CancelRunResult, ConversationSnapshot, DeleteSessionResult, DesktopControlPayload, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand, UserInputRequest } from '@/domain/runtime/types';
+
+/** T-09 HITL：回答命令与续跑确认；optionId 与 text 至少一个非空。 */
+export interface UserInputAnswerCommand {
+  optionId?: string;
+  text?: string;
+}
+
+export interface UserInputAnswerAck {
+  requestId: string;
+  status: 'ANSWERED';
+  resumeRequestId: string;
+}
 
 /** T-03 会话列表查询；q/archived 仅在 sessionLifecycle 能力开启时有意义。 */
 export interface ListSessionsOptions {
@@ -30,4 +42,8 @@ export interface RuntimeDataSource {
   listDesktopControls?(sessionId: string): Promise<DesktopControlPayload[]>;
   completeDesktopControl?(sessionId: string, controlId: string): Promise<DesktopControlPayload>;
   resumeDesktopControl?(sessionId: string, resumeRequestId: string, agentId: string): Promise<RunSummary>;
+  /** T-09 HITL：查询 Run 的问题、回答并续跑；Demo/Fake source 可不实现。 */
+  listUserInputs?(runId: string): Promise<UserInputRequest[]>;
+  answerUserInput?(sessionId: string, requestId: string, answer: UserInputAnswerCommand): Promise<UserInputAnswerAck>;
+  resumeUserInput?(sessionId: string, resumeRequestId: string, agentId?: string): Promise<RunSummary>;
 }

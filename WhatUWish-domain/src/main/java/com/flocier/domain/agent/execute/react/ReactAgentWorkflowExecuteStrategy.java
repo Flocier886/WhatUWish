@@ -24,6 +24,11 @@ import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
 import com.flocier.domain.agent.runtime.event.RuntimeEventType;
 import com.flocier.domain.agent.runtime.llm.LlmMessage;
 import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
+import com.flocier.domain.agent.runtime.userinput.UserInputOptions;
+import com.flocier.domain.agent.runtime.userinput.UserInputRequestRecord;
+import com.flocier.domain.agent.runtime.userinput.UserInputRequestRepository;
+import com.flocier.domain.agent.runtime.userinput.UserInputRequestStatuses;
+import com.flocier.domain.agent.runtime.userinput.UserInputRequiredException;
 import com.flocier.domain.agent.execute.react.step.factory.DefaultReactWorkflowStrategyFactory;
 import com.flocier.domain.agent.ledger.service.LedgerFactService;
 import jakarta.annotation.Resource;
@@ -50,6 +55,8 @@ public class ReactAgentWorkflowExecuteStrategy {
     private SessionWorkingMemoryRepository workingMemoryRepository;
     @Resource
     private DesktopControlRepository desktopControlRepository;
+    @Resource
+    private UserInputRequestRepository userInputRequestRepository;
     @Resource
     private DesktopSessionPort desktopSessionPort;
     @Resource
@@ -106,6 +113,39 @@ public class ReactAgentWorkflowExecuteStrategy {
                     }
                 }
                 if (!paired) throw new IllegalStateException("续跑缺少已配对的桌面工具观察");
+                working = restored;
+            }
+            // HITL 续跑：把 ask_user 的 TOOL 观察替换为“用户答了什么”，模型据此继续原任务。
+            String resumeUserInputId = agentContext.getAttribute("userInput.resumeId");
+            if (StringUtils.hasText(resumeUserInputId)) {
+                UserInputRequestRecord resumed = userInputRequestRepository.findByRequestId(resumeUserInputId)
+                        .orElseThrow(() -> new IllegalStateException(
+                                "续跑提问记录不存在, requestId=" + resumeUserInputId));
+                if (!commandEntity.getSessionId().equals(resumed.getSessionId()))
+                    throw new IllegalStateException("续跑会话不匹配");
+                if (!UserInputRequestStatuses.ANSWERED.equals(resumed.getStatus()))
+                    throw new IllegalStateException("续跑提问记录状态不可续跑, requestId=" + resumeUserInputId
+                            + ", status=" + resumed.getStatus());
+                String answer = UserInputOptions.answerDisplay(resumed);
+                if (!StringUtils.hasText(answer))
+                    throw new IllegalStateException("续跑缺少用户回答内容, requestId=" + resumeUserInputId);
+                boolean paired = false;
+                List<LlmMessage> restored = new java.util.ArrayList<>(working);
+                for (int i = restored.size() - 1; i >= 0; i--) {
+                    LlmMessage message = restored.get(i);
+                    if (message.getRole() == LlmMessageRole.TOOL
+                            && resumed.getToolCallId() != null
+                            && resumed.getToolCallId().equals(message.getToolCallId())) {
+                        restored.set(i, LlmMessage.builder().role(LlmMessageRole.TOOL)
+                                .toolCallId(message.getToolCallId())
+                                .content("用户已回答：" + answer + "。请据此继续原任务，不要重复已完成步骤。")
+                                .build());
+                        paired = true;
+                        break;
+                    }
+                }
+                if (!paired) throw new IllegalStateException("续跑缺少已配对的用户提问观察, requestId="
+                        + resumeUserInputId + ", runId=" + resumed.getRunId());
                 working = restored;
             }
             if (working.isEmpty()) {
@@ -200,6 +240,20 @@ public class ReactAgentWorkflowExecuteStrategy {
                 catch (RuntimeException cleanup) { log.warn("桌面 hold 释放失败, controlId={}", record.getControlId(), cleanup); }
                 throw failure;
             }
+        } catch (UserInputRequiredException waiting) {
+            // 提问记录已由 ask_user 写入 PENDING；这里只把 Run 收敛为暂停终态，
+            // 事件 payload 由 RuntimeEventMapper 按 runId 读取问题快照。
+            if (workingMemoryEnabled) {
+                String segmentId = agentContext.getAttribute("workingMemory.segmentId");
+                if (StringUtils.hasText(segmentId)) {
+                    try {
+                        workingMemoryRepository.completeSegment(segmentId);
+                    } catch (RuntimeException memoryFailure) {
+                        log.warn("等待用户回答时工作记忆段收尾失败, runId={}", agentContext.getAttribute("runId"), memoryFailure);
+                    }
+                }
+            }
+            ledgerFactService.recordRunFinished(agentContext, "WAITING_USER_INPUT", null, null, null);
         } catch (Exception e) {
             ledgerFactService.recordRunFinished(agentContext, "FAILED", null, "react_workflow_execute_failed", e.getMessage());
             throw e;

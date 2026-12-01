@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.flocier.infrastructure.dao.IUserInputRequestDao">
+    <resultMap id="UserInputRequestMap" type="com.flocier.infrastructure.dao.po.UserInputRequestPO">
+        <id column="request_id" property="requestId"/>
+        <result column="run_id" property="runId"/>
+        <result column="session_id" property="sessionId"/>
+        <result column="user_id" property="userId"/>
+        <result column="tool_call_id" property="toolCallId"/>
+        <result column="kind" property="kind"/>
+        <result column="question" property="question"/>
+        <result column="options_json" property="optionsJson"/>
+        <result column="allow_free_text" property="allowFreeText"/>
+        <result column="status" property="status"/>
+        <result column="answer_option_id" property="answerOptionId"/>
+        <result column="answer_text" property="answerText"/>
+        <result column="resume_request_id" property="resumeRequestId"/>
+        <result column="resume_run_id" property="resumeRunId"/>
+        <result column="expires_at" property="expiresAt"/>
+        <result column="created_at" property="createdAt"/>
+        <result column="answered_at" property="answeredAt"/>
+    </resultMap>
+
+    <sql id="columns">request_id, run_id, session_id, user_id, tool_call_id, kind, question, options_json,
+        allow_free_text, status, answer_option_id, answer_text, resume_request_id, resume_run_id,
+        expires_at, created_at, answered_at</sql>
+
+    <insert id="insert" parameterType="com.flocier.infrastructure.dao.po.UserInputRequestPO">
+        INSERT INTO run_user_input_request (request_id, run_id, session_id, user_id, tool_call_id, kind,
+            question, options_json, allow_free_text, status, answer_option_id, answer_text,
+            resume_request_id, resume_run_id, expires_at, created_at, answered_at)
+        VALUES (#{requestId}, #{runId}, #{sessionId}, #{userId}, #{toolCallId}, #{kind},
+            #{question}, #{optionsJson}, #{allowFreeText}, #{status}, #{answerOptionId}, #{answerText},
+            #{resumeRequestId}, #{resumeRunId}, #{expiresAt}, #{createdAt}, #{answeredAt})
+    </insert>
+
+    <select id="selectByRequestId" resultMap="UserInputRequestMap">
+        SELECT <include refid="columns"/> FROM run_user_input_request WHERE request_id = #{requestId}
+    </select>
+
+    <select id="selectByResumeRequestId" resultMap="UserInputRequestMap">
+        SELECT <include refid="columns"/> FROM run_user_input_request
+        WHERE resume_request_id = #{resumeRequestId} LIMIT 1
+    </select>
+
+    <select id="selectByRunId" resultMap="UserInputRequestMap">
+        SELECT <include refid="columns"/> FROM run_user_input_request
+        WHERE run_id = #{runId} ORDER BY created_at ASC, request_id ASC
+    </select>
+
+    <!-- 回答幂等：只有 PENDING 且未过期的请求可被首次回答；过期判定与写入在同一条语句内完成。 -->
+    <update id="casAnswerPending">
+        UPDATE run_user_input_request SET
+            status = 'ANSWERED',
+            answer_option_id = #{answerOptionId},
+            answer_text = #{answerText},
+            resume_request_id = #{resumeRequestId},
+            answered_at = #{answeredAt}
+        WHERE request_id = #{requestId}
+          AND status = 'PENDING'
+          AND (expires_at IS NULL OR expires_at &gt; #{now})
+    </update>
+
+    <!-- 续跑认领：resume_run_id 为空才允许写入，保证同一请求只有一条续跑 Run。 -->
+    <update id="casClaimResume">
+        UPDATE run_user_input_request SET resume_run_id = #{resumeRunId}
+        WHERE request_id = #{requestId}
+          AND status = 'ANSWERED'
+          AND resume_run_id IS NULL
+    </update>
+
+    <update id="casExpire">
+        UPDATE run_user_input_request SET status = 'EXPIRED'
+        WHERE request_id = #{requestId}
+          AND status = 'PENDING'
+          AND expires_at IS NOT NULL
+          AND expires_at &lt;= #{now}
+    </update>
+
+    <update id="casCancelByRunId">
+        UPDATE run_user_input_request SET status = 'CANCELLED'
+        WHERE run_id = #{runId}
+          AND status IN ('PENDING', 'ANSWERED', 'EXPIRED')
+          AND resume_run_id IS NULL
+    </update>
+</mapper>

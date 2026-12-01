@@ -38,6 +38,23 @@ describe('deriveRunPresentation', () => {
     expect(presentation.isFinal).toBe(false);
   });
 
+  it('不把回放内部占位当作模型正文或最终结论', () => {
+    const run: RunSummary = {
+      runId: 'run-placeholder', sessionId: 'session-placeholder', requestId: 'request-placeholder',
+      agentId: 'react-runtime', task: '停止后的历史', status: 'CANCELLED', summary: undefined,
+      startedAt: '2026-12-01T09:00:00Z', finishedAt: '2026-12-01T09:00:10Z', isHistorical: true,
+    };
+    const placeholder: RuntimeEvent = {
+      schemaVersion: 'v1', eventId: 'llm-placeholder', sequence: 1, eventType: 'LLM_RESPONSE',
+      occurredAt: '2026-12-01T09:00:05Z', sessionId: run.sessionId, runId: run.runId,
+      requestId: run.requestId, agentId: run.agentId,
+      payload: { llmInvocationId: 'llm-1', text: '历史记录未保存可展示的模型文本。', scene: 'react-think' },
+    };
+    const presentation = deriveRunPresentation([placeholder], run);
+    expect(presentation.finalText).toBe('');
+    expect(presentation.finalEventId).toBeUndefined();
+  });
+
   it('不再承担工具 observation 展示职责', () => {
     const run: RunSummary = { runId: 'run-detail', sessionId: 'session-detail', requestId: 'request-detail', agentId: 'react-runtime', task: 'activity detail test', status: 'COMPLETED', summary: 'complete' };
     const presentation = deriveRunPresentation(createLiveReplay(run, false).events, run);

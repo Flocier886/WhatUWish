@@ -12,6 +12,11 @@ import { WorkbenchLayout } from '@/components/layout/WorkbenchLayout';
 import { RouteLoading, RouteMessage } from '@/components/layout/RouteState';
 import { TaskComposer } from '@/features/agents/TaskComposer';
 import { ConversationStream } from '@/features/conversation/ConversationStream';
+import type { PendingRunState } from '@/features/conversation/PendingRunMessage';
+import { UserInputDock } from '@/features/conversation/UserInputDock';
+import {
+  deriveSessionUserInputs, requestUserInputDockFocus, selectActiveUserInput,
+} from '@/features/conversation/user-input';
 import { useFollowLatestOutput } from '@/features/conversation/useFollowLatestOutput';
 import { projectRuntimeOperations } from '@/domain/runtime/runtime-operation';
 import { RuntimeWorkspace } from '@/features/runtime-workspace/RuntimeWorkspace';
@@ -46,10 +51,14 @@ export function ChatPage() {
   const location = useLocation();
   const { state, sessions, sessionSummaries, activeEvents, startRun, selectSession, selectRun, resolveRun,
     loadReplay, desktopControls, completeDesktopControl, runsHasMore, runsLoadingEarlier, loadEarlierRuns, sessionViewState,
-    cancelRun, cancellingRunIds, unstoppableRunIds, cancelErrors } = useRuntimeConsole();
+    cancelRun, cancellingRunIds, unstoppableRunIds, cancelErrors,
+    userInputsByRequestId, userInputQueryByRunId, answeringRequestIds, answerErrorsByRequestId, lastAnsweredRequestId,
+    refreshUserInputs, answerUserInput, resumeAnsweredUserInput } = useRuntimeConsole();
   const inspector = useInspectorRoute();
   const [selectedAgentId, setSelectedAgentId] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
+  // 点击发送到首个 RUN_CREATED 之间的本地待启动反馈；不写入 Runtime Event。
+  const [pending, setPending] = useState<PendingRunState & { runId?: string }>();
   const [suggestedTask, setSuggestedTask] = useState('');
   const [runLookup, setRunLookup] = useState<RunResolution | 'LOADING' | 'IDLE'>('IDLE');
   const [runLookupAttempt, setRunLookupAttempt] = useState(0);
@@ -76,6 +85,15 @@ export function ChatPage() {
     }
     return undefined;
   }, [sessionRunIds, state.runsById, unstoppableRunIds]);
+  // RUN_CREATED 到达后由真实 Run 接管，本地 pending 不再参与渲染，避免重复用户气泡。
+  const pendingRun = pending && !(pending.runId && state.runsById[pending.runId])
+    ? { task: pending.task, stage: pending.stage, attachments: pending.attachments }
+    : undefined;
+  useEffect(() => {
+    if (pending?.runId && state.runsById[pending.runId]) setPending(undefined);
+  }, [pending, state.runsById]);
+  useEffect(() => { setPending(undefined); }, [sessionId]);
+
   const cancellingActiveRun = Boolean(activeRunId && cancellingRunIds.has(activeRunId));
   // 错误来源独立于停止入口：409/404 后入口消失，错误仍需可见。
   const unstoppableCancelError = useMemo(() => {
@@ -147,6 +165,42 @@ export function ChatPage() {
     ? 'FOUND'
     : knownRun ? (runInSession ? 'FOUND' : 'MISSING')
       : runLookup === 'IDLE' ? 'LOADING' : runLookup;
+
+  const activeSessionSummary = sessionSummaries[sessionId] ?? sessions.find((session) => session.sessionId === sessionId);
+  const sessionArchived = activeSessionSummary?.archived === true;
+
+  // T-09：会话内问题投影只读消费 Runtime Event 与查询结果，不读取后端表。
+  const userInputSnapshots = useMemo(() => deriveSessionUserInputs(sessionRunIds, state.runsById, state.eventsByRunId,
+    userInputsByRequestId, userInputQueryByRunId, answerErrorsByRequestId, answeringRequestIds),
+  [answerErrorsByRequestId, answeringRequestIds, sessionRunIds, state.eventsByRunId, state.runsById,
+    userInputQueryByRunId, userInputsByRequestId]);
+  const activeUserInput = useMemo(() => selectActiveUserInput(sessionRunIds, state.runsById, userInputSnapshots),
+    [sessionRunIds, state.runsById, userInputSnapshots]);
+  const dockVisible = Boolean(activeUserInput && !sessionArchived);
+  const cancellingUserInput = Boolean(activeUserInput && cancellingRunIds.has(activeUserInput.runId));
+  const previousDock = useRef<{ visible: boolean; requestId?: string }>({ visible: false });
+
+  // Dock 回答成功时焦点去“已回答”行；停止/过期/错误收束时回到普通输入框。
+  useEffect(() => {
+    const previous = previousDock.current;
+    previousDock.current = { visible: dockVisible, requestId: activeUserInput?.requestId };
+    if (!previous.visible || dockVisible || previous.requestId === lastAnsweredRequestId) return;
+    window.requestAnimationFrame(() => document.getElementById('task-input')?.focus({ preventScroll: true }));
+  }, [activeUserInput?.requestId, dockVisible, lastAnsweredRequestId]);
+
+  /** 检查器只显示当前 Run 的摘要与跳转，不承载回答表单。 */
+  const inspectorWaitingInput = useMemo(() => {
+    const runId = workspace.target?.runId ?? runIdForInspector ?? sessionRunIds.at(-1);
+    const snapshot = runId ? userInputSnapshots[runId] : undefined;
+    if (!snapshot) return undefined;
+    return {
+      question: snapshot.question || 'Agent 正在等待你的回答',
+      statusLabel: snapshot.submitting ? '正在继续…' : snapshot.status === 'ANSWERED' ? '已回答'
+        : snapshot.status === 'EXPIRED' ? '问题已过期' : snapshot.status === 'CANCELLED' ? '已停止'
+          : snapshot.loadState === 'ERROR' ? '问题详情不可用' : '等待你的回答',
+      canAnswer: snapshot.status === 'PENDING' && !snapshot.submitting,
+    };
+  }, [runIdForInspector, sessionRunIds, userInputSnapshots, workspace.target?.runId]);
 
   const closeInspector = useCallback(() => {
     if (!runIdPath) { inspector.closePanel(); return; }
@@ -276,18 +330,45 @@ export function ChatPage() {
   };
 
   // 归档会话允许只读打开：输入区禁用并给出提示。
-  const activeSessionSummary = sessionSummaries[sessionId] ?? sessions.find((session) => session.sessionId === sessionId);
-  const sessionArchived = activeSessionSummary?.archived === true;
-
-  const submit = async (task: string, maxStep: number, fileIds?: string[]): Promise<boolean> => {
+  const submit = async (task: string, maxStep: number, fileIds?: string[], sessionIdOverride?: string): Promise<boolean> => {
     if (!selectedAgentId || sessionArchived || activeRunId) return false;
     setSubmitting(true);
+    // TaskComposer 已按真实阶段写入 pending；这里只补 GenUi 等直接调用入口。
+    setPending((current) => current && current.task === task ? current : { task, stage: 'starting-agent', attachments: [] });
     try {
-      const result = await startRun({ agentId: selectedAgentId, sessionId, task, maxStep, fileIds });
+      const result = await startRun({ agentId: selectedAgentId, sessionId: sessionIdOverride ?? sessionId, task, maxStep, fileIds });
+      if (result.ok) {
+        if (result.runId) setPending((current) => current ? { ...current, runId: result.runId } : current);
+        else setPending(undefined);
+      } else {
+        setPending(undefined);
+      }
       return result.ok;
+    } catch {
+      setPending(undefined);
+      return false;
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleUserInputAnswer = async (optionId: string | undefined, text: string | undefined): Promise<boolean> => {
+    if (!activeUserInput) return false;
+    const outcome = await answerUserInput({
+      sessionId: activeUserInput.sessionId || sessionId,
+      runId: activeUserInput.runId,
+      requestId: activeUserInput.requestId,
+    }, { optionId, text });
+    return outcome.ok;
+  };
+
+  const handleResumeUserInput = (runId: string, requestId: string) => {
+    const snapshot = userInputSnapshots[runId];
+    void resumeAnsweredUserInput({
+      sessionId: snapshot?.sessionId || sessionId,
+      runId,
+      requestId,
+    });
   };
 
   const handleCancelRun = (runId: string) => {
@@ -303,6 +384,11 @@ export function ChatPage() {
 
   const activeSessionTitle = activeSessionSummary?.title
     ?? (sessionViewState === 'READY' ? '新对话' : sessionViewState === 'NOT_FOUND' ? '会话不存在' : '正在加载会话…');
+
+  const waitingSubtitle = activeUserInput
+    ? activeUserInput.submitting ? '正在继续…'
+      : activeUserInput.status === 'EXPIRED' ? '问题已过期' : '等待你的回答'
+    : undefined;
 
   const loadEarlier = () => {
     const element = conversationRef.current;
@@ -330,7 +416,8 @@ export function ChatPage() {
       onClick={() => { if (inspectorOpen) closeInspector(); else inspector.openPanel('overview'); }}><PanelRight size={17} /></button>}
   </>;
 
-  return <WorkbenchLayout title={activeSessionTitle} subtitle={sessionViewState === 'READY' ? undefined : '会话'} actions={actions}>
+  return <WorkbenchLayout title={activeSessionTitle}
+    subtitle={sessionViewState === 'READY' ? (waitingSubtitle ?? undefined) : '会话'} actions={actions}>
     <SessionRouteSync sessionId={sessionId} />
     <GenUiActionBridge busy={submitting || state.streamState === 'STREAMING'} sendMessage={(message) => { void submit(message, 20); }} />
     {sessionViewState === 'IDLE' || sessionViewState === 'LOADING'
@@ -354,20 +441,32 @@ export function ChatPage() {
               <ConversationStream state={state} operationsByRunId={operationsByRunId} desktopControls={desktopControls}
                 onCompleteDesktopControl={completeDesktopControl} workspaceTarget={workspace.target}
                 onWorkspaceSelect={selectWorkspaceTarget} onSuggestionSelect={setSuggestedTask}
-                hasEarlierRuns={runsHasMore} loadingEarlierRuns={runsLoadingEarlier} onLoadEarlier={loadEarlier} />
+                hasEarlierRuns={runsHasMore} loadingEarlierRuns={runsLoadingEarlier} onLoadEarlier={loadEarlier}
+                userInputsByRunId={userInputSnapshots} lastAnsweredRequestId={lastAnsweredRequestId}
+                onFocusUserInput={requestUserInputDockFocus} onResumeUserInput={handleResumeUserInput}
+                pendingRun={pendingRun} />
             </div>
             {hasUnreadOutput && <button className="return-latest-button" type="button" onClick={returnToLatest}><ArrowDown size={15} /> 返回最新输出</button>}
             {sessionArchived && <p className="wb-inline-alert" id="archived-session-notice" role="status">此会话已归档，取消归档后可继续。</p>}
             {cancelNote && <p className="wb-inline-alert" role="status">{cancelNote}</p>}
             {cancelErrorPresentation && <ErrorNotice presentation={cancelErrorPresentation} />}
-            <fieldset disabled={sessionArchived} aria-describedby={sessionArchived ? 'archived-session-notice' : undefined}
-              style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
-              <TaskComposer agents={state.agents} selectedAgentId={selectedAgentId} sessionId={sessionId}
-                activeRunId={activeRunId} cancelling={cancellingActiveRun} onCancelRun={handleCancelRun}
-                onSelect={setSelectedAgentId} onCreateSession={startNewSession}
-                submitting={submitting} onSubmit={submit} suggestedTask={suggestedTask}
-                onSuggestedTaskUsed={() => setSuggestedTask('')} />
-            </fieldset>
+            {dockVisible && activeUserInput
+              ? <UserInputDock snapshot={activeUserInput} cancelling={cancellingUserInput}
+                  onAnswer={handleUserInputAnswer}
+                  onStop={() => handleCancelRun(activeUserInput.runId)}
+                  onRetryLoad={() => { void refreshUserInputs(activeUserInput.runId); }}
+                  onRefreshStatus={() => { void refreshUserInputs(activeUserInput.runId); }} />
+              : <fieldset disabled={sessionArchived} aria-describedby={sessionArchived ? 'archived-session-notice' : undefined}
+                  style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+                  <TaskComposer agents={state.agents} selectedAgentId={selectedAgentId} sessionId={sessionId}
+                    activeRunId={activeRunId} cancelling={cancellingActiveRun} onCancelRun={handleCancelRun}
+                    onSelect={setSelectedAgentId} onCreateSession={startNewSession}
+                    submitting={submitting} onSubmit={submit} suggestedTask={suggestedTask}
+                    onSendPending={(task, stage, attachments) => setPending((current) =>
+                      current?.runId ? current : { task, stage, attachments })}
+                    onSendPendingCancelled={() => setPending(undefined)}
+                    onSuggestedTaskUsed={() => setSuggestedTask('')} />
+                </fieldset>}
           </div>}
     {inspectorOpen && <div className={`wb-inspector ${workspaceFocused ? 'wb-inspector-expanded' : ''}`} role="complementary" aria-label="检查器" style={{ width: workspaceFocused ? '100%' : workspaceWidth }}>
       {runResolution === 'LOADING'
@@ -420,6 +519,8 @@ export function ChatPage() {
           }}
           hasFileAccess={Boolean(sessionId)}
           onRetryReplay={(runId) => { void loadReplay(runId); }}
+          waitingUserInput={inspectorWaitingInput}
+          onFocusUserInput={requestUserInputDockFocus}
         />}
     </div>}
   </WorkbenchLayout>;

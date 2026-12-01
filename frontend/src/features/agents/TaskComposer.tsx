@@ -1,6 +1,7 @@
 import { ArrowUp, Bot, Check, ChevronDown, FileText, FolderOpen, LoaderCircle, Paperclip, Plus, RefreshCw, SlidersHorizontal, Square, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import type { AgentSummary } from '@/domain/runtime/types';
+import type { PendingAttachmentInfo, PendingRunStage } from '@/features/conversation/PendingRunMessage';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
 import { useAttachmentUploads } from './useAttachmentUploads';
 import { ConversationFilePreviewDialog } from './ConversationFilePreviewDialog';
@@ -24,7 +25,7 @@ function writeDraft(key: string | undefined, value: string) {
   } catch { /* 本地存储不可用时静默降级 */ }
 }
 
-export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onSelect, onCreateSession, submitting, onSubmit, suggestedTask, onSuggestedTaskUsed, draftKey }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; onCancelRun?(runId: string): void; onSelect(agentId: string): void; onCreateSession?(): void; submitting: boolean; onSubmit(task: string, maxStep: number, fileIds?: string[]): Promise<boolean | void>; suggestedTask?: string; onSuggestedTaskUsed?(): void; draftKey?: string }) {
+export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onSelect, onCreateSession, submitting, onSubmit, onEnsureSession, onSendPending, onSendPendingCancelled, suggestedTask, onSuggestedTaskUsed, draftKey }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; onCancelRun?(runId: string): void; onSelect(agentId: string): void; onCreateSession?(): void; submitting: boolean; onSubmit(task: string, maxStep: number, fileIds?: string[], sessionIdOverride?: string): Promise<boolean | void>; /** 空会话首次发送前创建会话；返回 undefined 表示创建失败。 */ onEnsureSession?(): Promise<string | undefined>; /** 发送点击即触发，随真实阶段更新待启动反馈。 */ onSendPending?(task: string, stage: PendingRunStage, attachments: PendingAttachmentInfo[]): void; onSendPendingCancelled?(): void; suggestedTask?: string; onSuggestedTaskUsed?(): void; draftKey?: string }) {
   const [task, setTask] = useState(() => readDraft(draftKey));
   const updateTask = useCallback((value: string) => {
     setTask(value);
@@ -48,6 +49,8 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
   const [selectedExisting, setSelectedExisting] = useState<string[]>([]);
   const [fileError, setFileError] = useState<string>();
   const [previewFile, setPreviewFile] = useState<ConversationFile>();
+  // 空会话首次发送时创建的会话：上传失败后重试复用，不重复建会话。
+  const [createdSessionId, setCreatedSessionId] = useState<string>();
   const uploads = useAttachmentUploads(sessionId);
   const hasFileAccess = Boolean(sessionId);
   const queued = uploads.order.map((id) => uploads.queue[id]).filter((item) => Boolean(item));
@@ -56,8 +59,26 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
   const queuedFileIds = queued.filter((item) => item.status === 'success' && item.uploadedFile?.status === 'READY')
     .map((item) => item.uploadedFile!.fileId);
   const selectedFileIds = [...queuedFileIds, ...selectedExisting.filter((id) => !queuedFileIds.includes(id))];
+  const selectedExistingFiles = existingFiles.filter((file) => selectedExisting.includes(file.fileId));
+  const hasStagedAttachments = !hasFileAccess && queued.some((item) => item.status === 'staged');
   const selectableAgents = useMemo(() => agents.filter((agent) => agent.availability === 'AVAILABLE'), [agents]);
   const selectedAgent = selectableAgents.find((agent) => agent.agentId === selectedAgentId);
+
+  /** pending 气泡的附件只读摘要：阶段变化时按真实状态展示，不暴露 fileId。 */
+  const pendingAttachments = (stage: PendingRunStage): PendingAttachmentInfo[] => {
+    const fromQueue = queued.map((item) => {
+      let status: string;
+      if (stage === 'starting-agent' && (item.status === 'staged' || item.status === 'uploading' || item.status === 'success')) status = '已就绪';
+      else if (item.status === 'staged') status = stage === 'preparing-session' ? '待发送' : '上传中';
+      else if (item.status === 'uploading') status = '上传中';
+      else if (item.status === 'success') status = '已就绪';
+      else if (item.status === 'error') status = '上传失败';
+      else status = '等待上传';
+      return { name: item.file.name, status };
+    });
+    return [...fromQueue, ...selectedExistingFiles.map((file) => ({ name: file.name, status: '已就绪' }))];
+  };
+  const notifyPending = (stage: PendingRunStage) => onSendPending?.(task, stage, pendingAttachments(stage));
 
   const refreshFiles = useCallback(async () => {
     if (!hasFileAccess) return;
@@ -72,6 +93,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     setPreviewFile(undefined);
     setNotice(undefined);
     setError(undefined);
+    setCreatedSessionId(undefined);
   }, [sessionId]);
 
   useEffect(() => { if (filesOpen) void refreshFiles(); }, [filesOpen, refreshFiles]);
@@ -144,13 +166,43 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     setError(undefined);
     setNotice(undefined);
     if (blockedByUpload) { setError('请先完成、重试或移除待上传文件。'); return; }
+    notifyPending(hasStagedAttachments ? 'preparing-session' : 'starting-agent');
     try {
-      const sent = selectedFileIds.length ? await onSubmit(task, maxStep, selectedFileIds) : await onSubmit(task, maxStep);
-      if (sent === false) { setError('发送失败，消息和附件已保留，请重试。'); return; }
+      let targetSessionId: string | undefined;
+      let fileIds = selectedFileIds;
+      // 空会话带附件：按产品决定的顺序先建会话，再上传待发送附件，全部 READY 后才启动 Run。
+      if (!hasFileAccess && queued.length > 0) {
+        const ensured = createdSessionId ?? await onEnsureSession?.();
+        if (!ensured) {
+          setError('无法创建会话，消息和附件已保留，请重试。');
+          onSendPendingCancelled?.();
+          return;
+        }
+        setCreatedSessionId(ensured);
+        if (hasStagedAttachments) notifyPending('uploading-attachments');
+        const pending = await uploads.uploadPending(ensured);
+        if (!pending.ok) {
+          // 不启动 Run；附件保留为失败项，发送按钮按 blockedByUpload 禁用，可用重试恢复。
+          setError('附件上传失败，消息和附件已保留，请重试。');
+          onSendPendingCancelled?.();
+          return;
+        }
+        notifyPending('starting-agent');
+        targetSessionId = ensured;
+        fileIds = pending.fileIds;
+      }
+      // 保持既有调用形状：无附件时只传任务与步数；沿用当前会话时不传 sessionIdOverride。
+      const sent = targetSessionId
+        ? await onSubmit(task, maxStep, fileIds.length ? fileIds : undefined, targetSessionId)
+        : fileIds.length
+          ? await onSubmit(task, maxStep, fileIds)
+          : await onSubmit(task, maxStep);
+      if (sent === false) { onSendPendingCancelled?.(); setError('发送失败，消息和附件已保留，请重试。'); return; }
       updateTask('');
       setSelectedExisting([]);
       uploads.clearSucceeded();
     } catch (cause) {
+      onSendPendingCancelled?.();
       setError(cause instanceof Error ? cause.message : '发送失败，消息和附件已保留。');
     }
   }
@@ -181,11 +233,12 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
       {queued.length > 0 && <div className="wb-uploads" aria-label="本轮附件">
         {queued.map((item) => <div className={`wb-upload ${item.status === 'error' ? 'wb-upload-error' : ''}`} key={item.id}>
           <FileText size={14} /><span>{item.file.name}</span>
-          <small>{item.status === 'uploading' ? `${item.progress}%` : item.status === 'pending' ? '等待上传' : item.status === 'success' ? '已就绪' : item.error}</small>
-          {item.status === 'error' && <button type="button" aria-label={`重试 ${item.file.name}`} title="重试上传" onClick={() => uploads.retry(item.id)}><RefreshCw size={14} /></button>}
+          <small>{item.status === 'uploading' ? `${item.progress}%` : item.status === 'staged' ? '待发送' : item.status === 'pending' ? '等待上传' : item.status === 'success' ? '已就绪' : item.error}</small>
+          {item.status === 'error' && <button type="button" aria-label={`重试 ${item.file.name}`} title="重试上传" onClick={() => uploads.retry(item.id, createdSessionId)}><RefreshCw size={14} /></button>}
           <button type="button" aria-label={`移除本轮附件 ${item.file.name}`} title="移除本轮附件" onClick={() => uploads.remove(item.id)}><X size={14} /></button>
         </div>)}
       </div>}
+      {hasStagedAttachments && <p className="wb-upload-hint">附件将在发送时上传，刷新页面会丢失。</p>}
       {filesOpen && <div ref={filesPanelRef} className="composer-files-panel" role="region" aria-label="会话文件">
         {!hasFileAccess ? <div className="composer-files-empty">此历史会话没有文件访问凭据。{onCreateSession && <button type="button" onClick={() => onCreateSession()}>新建对话</button>}</div> : <>
           <div className="composer-files-heading"><strong>会话文件</strong><button type="button" onClick={() => fileInputRef.current?.click()}><Paperclip size={14} />上传</button></div>
@@ -204,7 +257,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
         <div className="wb-composer-tools" ref={toolsRef}>
           <button className="wb-chip" type="button" aria-label="更多操作" aria-expanded={toolsOpen} aria-haspopup="true" onClick={() => setToolsOpen((open) => !open)}><Plus size={16} /></button>
           {toolsOpen && <div className="wb-tools-panel" role="group" aria-label="更多操作">
-            <button className="composer-tool-chip" type="button" aria-label="附件" title="上传附件" onClick={() => { setToolsOpen(false); if (!hasFileAccess) { setNotice('当前会话没有上传凭据，请先新建对话。'); return; } fileInputRef.current?.click(); }}><Paperclip size={15} /><span>附件</span>{queuedFileIds.length > 0 && <small>{queuedFileIds.length}</small>}</button>
+            <button className="composer-tool-chip" type="button" aria-label="附件" title="上传附件" onClick={() => { setToolsOpen(false); fileInputRef.current?.click(); }}><Paperclip size={15} /><span>附件</span>{queued.length > 0 && <small>{queued.length}</small>}</button>
             <button ref={filesButtonRef} className="composer-tool-chip" type="button" aria-expanded={filesOpen} aria-label="会话文件" title="选择已有会话文件" onClick={() => { setFilesOpen((open) => !open); setToolsOpen(false); }}><FolderOpen size={15} /><span>会话文件</span>{selectedExisting.length > 0 && <small>{selectedExisting.length}</small>}</button>
             <div className="wb-menu-sep" />
             <BrowserRelayControl />

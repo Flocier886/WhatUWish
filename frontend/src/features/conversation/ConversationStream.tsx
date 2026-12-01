@@ -1,7 +1,11 @@
 import { Bot, Check, ChevronDown, CircleAlert, Copy, FileText, LoaderCircle, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { ArtifactReference, DesktopControlPayload, InputFilePayload, RunSummary, RuntimeConsoleState } from '@/domain/runtime/types';
+import { userFacingText } from '@/domain/runtime/user-facing-text';
 import { DesktopControlCard } from './DesktopControlCard';
+import { PendingRunMessage, type PendingRunState } from './PendingRunMessage';
+import { UserInputMarker } from './UserInputMarker';
+import type { UserInputSnapshot } from './user-input';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
 import { ConversationFilePreviewDialog } from '@/features/agents/ConversationFilePreviewDialog';
 import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
@@ -52,12 +56,15 @@ function ProcessTrace({ events, hiddenCount }: { events: RuntimeConsoleState['ev
       <Sparkles size={13} /><span>已完成 {hiddenCount} 次分析与推理</span><ChevronDown size={14} />
     </button>
     {open && <div className="process-trace-content">
-      {processEvents.map((event) => <div key={event.eventId}><SafeMarkdown content={String((event.payload as { text?: string }).text ?? '')} /></div>)}
+      {processEvents.map((event) => {
+        const text = userFacingText(String((event.payload as { text?: string }).text ?? ''));
+        return text ? <div key={event.eventId}><SafeMarkdown content={text} /></div> : null;
+      })}
     </div>}
   </div>;
 }
 
-function RunConversation({ run, state, operations, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect }: { run: RunSummary; state: RuntimeConsoleState; operations: RuntimeOperation[]; desktopControls?: DesktopControlPayload[]; onCompleteDesktopControl?: (controlId: string) => Promise<boolean>; workspaceTarget?: RuntimeWorkspaceTarget; onWorkspaceSelect: (target: RuntimeWorkspaceTarget) => void }) {
+function RunConversation({ run, state, operations, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect, userInput, lastAnsweredRequestId, onFocusUserInput, onResumeUserInput }: { run: RunSummary; state: RuntimeConsoleState; operations: RuntimeOperation[]; desktopControls?: DesktopControlPayload[]; onCompleteDesktopControl?: (controlId: string) => Promise<boolean>; workspaceTarget?: RuntimeWorkspaceTarget; onWorkspaceSelect: (target: RuntimeWorkspaceTarget) => void; userInput?: UserInputSnapshot; lastAnsweredRequestId?: string; onFocusUserInput?: () => void; onResumeUserInput?: (runId: string, requestId: string) => void }) {
   const [previewFile, setPreviewFile] = useState<ConversationFile>();
   const [fileError, setFileError] = useState<string>();
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
@@ -88,7 +95,9 @@ function RunConversation({ run, state, operations, desktopControls = [], onCompl
   const presentationEvents = view.finalEventId ? events.filter((event) => event.eventId === view.finalEventId) : [];
   const presentation = usePresentationQueue(presentationEvents, Boolean(run.summary || run.error || run.isHistorical || run.status === 'CANCELLED'));
   const visibleText = view.finalEventId ? presentation.textByEventId[view.finalEventId] ?? '' : view.finalText;
-  const isActive = !run.isHistorical && (run.status === 'CONNECTING' || run.status === 'RUNNING');
+  // 跨路由后 Run 由 REPLAY_LOADED 恢复并带 isHistorical=true；只要服务端状态仍活跃，
+  // 就必须显示 live 状态，否则首页发送后会落入“只有用户气泡”的无反馈空档。
+  const isActive = run.status === 'CONNECTING' || run.status === 'RUNNING';
   const isRevealing = view.finalEventId ? presentation.pendingEventIds.includes(view.finalEventId) : false;
   const reportDrafts = useMemo(() => Object.values(state.reportDraftsByToolInvocationId)
     .filter((draft) => draft.runId === run.runId)
@@ -122,6 +131,11 @@ function RunConversation({ run, state, operations, desktopControls = [], onCompl
       {genUiCanvases.map((canvas) => <GenUiCanvasView key={canvas.id} canvas={canvas}
         onOpenWorkspace={() => onWorkspaceSelect({ kind: 'genui', runId: run.runId, canvasId: canvas.id })} />)}
       <ProcessTrace events={events} hiddenCount={view.processCount} />
+      {userInput && <UserInputMarker snapshot={userInput} runStatus={run.status}
+        lastAnsweredRequestId={lastAnsweredRequestId}
+        resumedRunStatus={userInput.resumeRunId ? state.runsById[userInput.resumeRunId]?.status : undefined}
+        onFocusDock={onFocusUserInput ?? (() => undefined)}
+        onResume={() => onResumeUserInput?.(run.runId, userInput.requestId)} />}
       {(visibleText || isActive) && <div className={`agent-answer ${isRevealing ? 'agent-answer-streaming' : ''} ${!visibleText ? 'agent-answer-pending' : ''}`} data-testid="final-answer" aria-live="polite">
         {visibleText ? <SafeMarkdown content={visibleText} /> : <span>正在生成回答</span>}
       </div>}
@@ -135,13 +149,13 @@ function RunConversation({ run, state, operations, desktopControls = [], onCompl
   </article>;
 }
 
-export function ConversationStream({ state, operationsByRunId = {}, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect = () => undefined, onSuggestionSelect, hasEarlierRuns = false, loadingEarlierRuns = false, onLoadEarlier = () => undefined }: { state: RuntimeConsoleState; operationsByRunId?: Record<string, RuntimeOperation[]>; desktopControls?: DesktopControlPayload[]; onCompleteDesktopControl?: (controlId: string) => Promise<boolean>; workspaceTarget?: RuntimeWorkspaceTarget; onWorkspaceSelect?: (target: RuntimeWorkspaceTarget) => void; onSuggestionSelect?(suggestion: string): void; hasEarlierRuns?: boolean; loadingEarlierRuns?: boolean; onLoadEarlier?(): void }) {
+export function ConversationStream({ state, operationsByRunId = {}, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect = () => undefined, onSuggestionSelect, hasEarlierRuns = false, loadingEarlierRuns = false, onLoadEarlier = () => undefined, userInputsByRunId = {}, lastAnsweredRequestId, onFocusUserInput, onResumeUserInput, pendingRun }: { state: RuntimeConsoleState; operationsByRunId?: Record<string, RuntimeOperation[]>; desktopControls?: DesktopControlPayload[]; onCompleteDesktopControl?: (controlId: string) => Promise<boolean>; workspaceTarget?: RuntimeWorkspaceTarget; onWorkspaceSelect?: (target: RuntimeWorkspaceTarget) => void; onSuggestionSelect?(suggestion: string): void; hasEarlierRuns?: boolean; loadingEarlierRuns?: boolean; onLoadEarlier?(): void; userInputsByRunId?: Record<string, UserInputSnapshot>; lastAnsweredRequestId?: string; onFocusUserInput?(): void; onResumeUserInput?(runId: string, requestId: string): void; /** 已发送但首个 Run 尚未创建时展示的本地待启动反馈。 */ pendingRun?: PendingRunState }) {
   const runs = useMemo(() => (state.runIdsBySession[state.activeSessionId] ?? []).map((runId) => state.runsById[runId]).filter((run): run is RunSummary => Boolean(run)).sort((left, right) => (left.startedAt ?? '').localeCompare(right.startedAt ?? '')), [state]);
   const loadIssue = [...state.issues].reverse().find((issue) => issue.sessionId === state.activeSessionId && issue.id.startsWith('conversation-'));
   if (runs.length === 0 && loadIssue) return <section className="conversation-welcome" role="alert">
     <CircleAlert size={24} /><h1>无法打开此会话</h1><p>{loadIssue.message}</p>
   </section>;
-  if (runs.length === 0) return <section className="conversation-welcome">
+  if (runs.length === 0 && !pendingRun) return <section className="conversation-welcome">
     <img className="welcome-mark" src="/whatuwish-logo.png" alt="" />
     <h1>有什么可以一起推进的吗？</h1>
     <p>把需求、问题或要测试的 Agent 任务交给我。过程、工具调用和最终结果都会留在当前会话里。</p>
@@ -155,6 +169,7 @@ export function ConversationStream({ state, operationsByRunId = {}, desktopContr
         {loadingEarlierRuns ? '正在加载更早记录…' : '加载更早记录'}
       </button>
     </div>}
-    {runs.map((run) => <RunConversation key={run.runId} run={run} state={state} operations={operationsByRunId[run.runId] ?? []} desktopControls={desktopControls.filter((control) => control.sourceRunId === run.runId)} onCompleteDesktopControl={onCompleteDesktopControl} workspaceTarget={workspaceTarget} onWorkspaceSelect={onWorkspaceSelect} />)}
+    {runs.map((run) => <RunConversation key={run.runId} run={run} state={state} operations={operationsByRunId[run.runId] ?? []} desktopControls={desktopControls.filter((control) => control.sourceRunId === run.runId)} onCompleteDesktopControl={onCompleteDesktopControl} workspaceTarget={workspaceTarget} onWorkspaceSelect={onWorkspaceSelect} userInput={userInputsByRunId[run.runId]} lastAnsweredRequestId={lastAnsweredRequestId} onFocusUserInput={onFocusUserInput} onResumeUserInput={onResumeUserInput} />)}
+    {pendingRun && <PendingRunMessage {...pendingRun} />}
   </section>;
 }

@@ -19,10 +19,19 @@ import {
   GenUiFormShell,
 } from "./GenUiFormFields";
 
+/**
+ * GenUI 树是模型生成的任意 JSON，props 的键随 kind 变化、无法穷举。
+ * 这是唯一的动态 props 数据边界：保留 any 让各子组件继续获得自身声明的 prop
+ * 类型；其余位置一律使用 unknown 并在使用处收窄。改用 Record<string, unknown>
+ * 会让 100+ 处渲染赋值报错，属于以类型噪音换规则通过。
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type GenUiProps = Record<string, any>;
+
 export type GenUiNodeData = {
   nodeId?: string;
   kind?: string;
-  props?: Record<string, any>;
+  props?: GenUiProps;
   children?: GenUiNodeData[];
 };
 
@@ -70,8 +79,9 @@ const GenUiEnter: FC<{ index: number; children: ReactNode }> = ({
 };
 
 const GenUiNode: FC<Props> = memo(({ node, depth = 0 }) => {
-  if (!node || !node.kind) return null;
+  // Hook 必须在任何 early return 之前调用；node 为空时也保持调用顺序一致。
   const bind = useGenUiBind();
+  if (!node || !node.kind) return null;
   const rawProps = node.props || {};
   const props = bind ? resolveBoundProps(rawProps, bind.values) : rawProps;
   const children = Array.isArray(node.children) ? node.children : [];
@@ -417,7 +427,7 @@ const GenUiNode: FC<Props> = memo(({ node, depth = 0 }) => {
           ) : null}
           {Array.isArray(props.forecast) && props.forecast.length ? (
             <div className="mt-3 grid grid-cols-4 gap-2">
-              {props.forecast.slice(0, 4).map((f: any, i: number) => (
+              {props.forecast.slice(0, 4).map((f: { day?: string | number; icon?: string; high?: string | number; low?: string | number }, i: number) => (
                 <div key={i} className="rounded-lg bg-[var(--chat-surface-soft)] px-2 py-1 text-center text-[11px]">
                   <div className="text-[var(--chat-text-soft)]">{f.day || ""}</div>
                   <div className="text-base">{f.icon || ""}</div>
@@ -448,7 +458,7 @@ const GenUiNode: FC<Props> = memo(({ node, depth = 0 }) => {
           {props.bio ? <div className="mt-2 text-[13px] text-[var(--chat-text-soft)]">{props.bio}</div> : null}
           {Array.isArray(props.stats) && props.stats.length ? (
             <div className="mt-3 grid grid-cols-3 gap-2">
-              {props.stats.slice(0, 3).map((s: any, i: number) => (
+              {props.stats.slice(0, 3).map((s: { value?: string | number; label?: string | number }, i: number) => (
                 <div key={i} className="rounded-lg bg-[var(--chat-surface-soft)] px-2 py-1 text-center">
                   <div className="text-[14px] font-semibold">{s.value || ""}</div>
                   <div className="text-[11px] text-[var(--chat-text-soft)]">{s.label || ""}</div>
@@ -500,7 +510,7 @@ const GenUiNode: FC<Props> = memo(({ node, depth = 0 }) => {
         <div key={key} className="rounded-xl border border-[var(--chat-border)]/70 bg-[var(--chat-surface)] p-3">
           {props.title ? <div className="mb-2 text-[14px] font-semibold">{props.title}</div> : null}
           <div className="space-y-3">
-            {items.map((item: any, i: number) => (
+            {items.map((item: { time?: string | number; title?: string | number; description?: string | number }, i: number) => (
               <div key={i} className="flex gap-3">
                 <div className="mt-1 size-2 shrink-0 rounded-full bg-[var(--chat-accent)]" />
                 <div>
@@ -547,7 +557,7 @@ const GenUiNode: FC<Props> = memo(({ node, depth = 0 }) => {
       const items = Array.isArray(props.items) ? props.items : [];
       return (
         <div key={key} className="space-y-1">
-          {items.map((item: any, i: number) => (
+          {items.map((item: { key?: string | number; label?: string | number; value?: string | number } | null | undefined, i: number) => (
             <div key={i} className="flex justify-between gap-3 text-[13px]">
               <span className="text-[var(--chat-text-soft)]">{item?.key || item?.label || ""}</span>
               <span className="text-[var(--chat-text)]">{item?.value || ""}</span>
@@ -562,7 +572,7 @@ const GenUiNode: FC<Props> = memo(({ node, depth = 0 }) => {
       const active = Number(props.active) || 0;
       return (
         <ol key={key} className="space-y-1 text-[13px] text-[var(--chat-text)]">
-          {steps.map((s: any, i: number) => (
+          {steps.map((s: unknown, i: number) => (
             <li key={i} className={i === active ? "font-semibold" : "text-[var(--chat-text-soft)]"}>
               {i + 1}. {String(s)}
             </li>

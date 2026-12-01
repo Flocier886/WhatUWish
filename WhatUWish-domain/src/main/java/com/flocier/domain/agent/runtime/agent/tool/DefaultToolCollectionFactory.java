@@ -4,6 +4,8 @@ import com.flocier.domain.agent.runtime.agent.tool.mcp.McpToolAccessor;
 
 import com.flocier.domain.agent.runtime.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
+import com.flocier.domain.agent.runtime.agent.AgentRunMode;
+import com.flocier.domain.agent.runtime.agent.tool.builtin.AskUserTool;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.SkillViewTool;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.SkillsSearchTool;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.WorkspaceFileTool;
@@ -46,6 +48,7 @@ import org.springframework.core.io.ClassPathResource;
 import java.nio.charset.StandardCharsets;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.RagRetrievalTool;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.SessionSearchTool;
+import com.flocier.domain.agent.runtime.userinput.UserInputRequestRepository;
 import com.flocier.domain.agent.runtime.memory.search.SessionSearchService;
 import com.flocier.domain.agent.runtime.artifact.read.ArtifactReadAccessResolver;
 import com.flocier.domain.agent.rag.armory.RagAdvanceAdvisorBeansProvider;
@@ -137,6 +140,8 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
     @Resource
     private DesktopSessionPort desktopSessionPort;
     @Resource
+    private UserInputRequestRepository userInputRequestRepository;
+    @Resource
     private WorkspaceArtifactRegistrationService workspaceArtifactRegistrationService;
     @Resource
     private CliExecutionPort cliExecutionPort;
@@ -172,6 +177,9 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
     private boolean codeExecutionEnabled;
     @Value("${conversation.desktop-control.enabled:false}")
     private boolean desktopControlEnabled;
+    /** 未执行 SQL 前默认关闭；关闭时 ask_user 不注册。 */
+    @Value("${hitl.enabled:false}")
+    private boolean hitlEnabled;
     @Value("${conversation.code-interpreter.enabled:false}")
     private boolean codeInterpreterEnabled;
     @Value("${memory.working.enabled:true}")
@@ -244,6 +252,10 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
                         workspaceArtifactDeliveryService, ledgerFactService, richProgressRecordingService));
             appendHostCliTool(tools, context);
             appendBrowserTools(tools, context);
+        }
+        // HITL 提问只在主 Agent 链路开放；后台复盘不注册，避免复盘暂停。
+        if (hitlEnabled && !AgentRunMode.isReview(context) && !hasTool(tools, AskUserTool.NAME)) {
+            tools.add(new AskUserTool(userInputRequestRepository));
         }
         if (workingMemoryEnabled && !hasTool(tools, SessionSearchTool.NAME)) {
             tools.add(new SessionSearchTool(sessionSearchService));

@@ -100,7 +100,7 @@ const ACTION_FEEDBACK: Record<string, string> = {
 };
 
 export const GenUiActionButton: FC<{
-  props: Record<string, any>;
+  props: Record<string, unknown>;
   className?: string;
   toggle?: boolean;
 }> = memo(({ props, className, toggle }) => {
@@ -161,7 +161,7 @@ export const GenUiActionButton: FC<{
         setLoading(true);
         void fireGenUiControl(props, ctx, {
           ...formExtrasAtClick(scope),
-          ...(toggle ? { toggled: !Boolean(props.pressed ?? props.active) } : {}),
+          ...(toggle ? { toggled: !(props.pressed ?? props.active) } : {}),
         })
           .then((result) => {
             if (result.ok) {
@@ -199,7 +199,7 @@ GenUiActionButton.displayName = "GenUiActionButton";
 
 export const GenUiFormField: FC<{
   kind: string;
-  props: Record<string, any>;
+  props: Record<string, unknown>;
 }> = memo(({ kind, props }) => {
   const name = s(props.name) || s(props.bind);
   const bindApi = useGenUiBind();

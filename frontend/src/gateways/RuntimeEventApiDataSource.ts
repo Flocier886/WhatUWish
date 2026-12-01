@@ -1,5 +1,5 @@
-import type { AgentSummary, CancelRunResult, ConversationSnapshot, DeleteSessionResult, DesktopControlPayload, ReportContentDeltaPayload, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand, ToolProgressPayload } from '@/domain/runtime/types';
-import type { ListSessionsOptions, RuntimeDataSource, SessionUpdatePatch } from './RuntimeDataSource';
+import type { AgentSummary, CancelRunResult, ConversationSnapshot, DeleteSessionResult, DesktopControlPayload, ReportContentDeltaPayload, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand, ToolProgressPayload, UserInputOption, UserInputRequest, UserInputStatus } from '@/domain/runtime/types';
+import type { ListSessionsOptions, RuntimeDataSource, SessionUpdatePatch, UserInputAnswerAck, UserInputAnswerCommand } from './RuntimeDataSource';
 import { apiFetch } from './apiFetch';
 import { readEnvelope } from './api-envelope';
 import { AppError, isAppError, malformedResponse } from './app-error';
@@ -27,6 +27,12 @@ type RuntimeDeleteSessionResponse = {
   sessionId?: unknown; deleted?: unknown; runCount?: unknown; fileCount?: unknown; artifactCount?: unknown;
 };
 type RuntimeCancelRunResponse = { runId?: unknown; status?: unknown; accepted?: unknown };
+type RuntimeUserInputResponse = {
+  requestId?: unknown; runId?: unknown; sessionId?: unknown; kind?: unknown; question?: unknown;
+  options?: unknown; allowFreeText?: unknown; status?: unknown; answerOptionId?: unknown; answerText?: unknown;
+  resumeRequestId?: unknown; resumeRunId?: unknown; expiresAt?: unknown; answeredAt?: unknown;
+};
+type RuntimeUserInputAnswerResponse = { requestId?: unknown; status?: unknown; resumeRequestId?: unknown };
 type IssuedFileSession = { sessionId?: unknown };
 
 const eventTypes = new Set<RuntimeEvent['eventType']>([
@@ -151,6 +157,77 @@ function mapHistoricalRun(item: RuntimeRunResponse): RunReplay {
     isHistorical: item.historical !== false, dataIncomplete: item.dataIncomplete === true };
   const candidates = Array.isArray(item.events) ? item.events : [];
   return { run, events: candidates.map((event) => ensureRuntimeEvent(event, run)) };
+}
+
+const userInputStatuses = new Set<UserInputStatus>(['PENDING', 'ANSWERED', 'EXPIRED', 'CANCELLED']);
+const userInputKinds = new Set<UserInputRequest['kind']>(['QUESTION', 'PLAN_APPROVAL']);
+
+function userInputText(value: unknown, max: number): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  // 用户可见文本去掉控制字符并按契约限长；不参与任何 HTML 拼接。
+  let cleaned = '';
+  for (const character of value) {
+    const code = character.codePointAt(0) ?? 0;
+    if (code === 9 || code === 10 || code === 13 || (code >= 32 && code !== 127)) cleaned += character;
+  }
+  const text = cleaned.trim();
+  return text ? text.slice(0, max) : undefined;
+}
+
+function mapUserInputOptions(value: unknown): UserInputOption[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const options = value.flatMap((item): UserInputOption[] => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
+    const candidate = item as { id?: unknown; label?: unknown; description?: unknown };
+    const id = userInputText(candidate.id, 64);
+    const label = userInputText(candidate.label, 80);
+    if (!id || !label) return [];
+    const description = userInputText(candidate.description, 200);
+    return [description ? { id, label, description } : { id, label }];
+  }).slice(0, 6);
+  return options.length > 0 ? options : undefined;
+}
+
+/** 未知 kind 按普通问题降级；未知 status 的条目直接丢弃，避免把终态猜成可回答。 */
+function mapUserInputRequest(item: RuntimeUserInputResponse): UserInputRequest | undefined {
+  if (!item || typeof item !== 'object') return undefined;
+  const requestId = userInputText(item.requestId, 64);
+  const runId = userInputText(item.runId, 64);
+  const sessionId = userInputText(item.sessionId, 64);
+  const status = typeof item.status === 'string' && userInputStatuses.has(item.status as UserInputStatus)
+    ? item.status as UserInputStatus : undefined;
+  if (!requestId || !runId || !sessionId || !status) return undefined;
+  const rawKind = typeof item.kind === 'string' ? item.kind.trim() : '';
+  const kind = (userInputKinds.has(rawKind as UserInputRequest['kind']) ? rawKind
+    : rawKind || 'QUESTION') as UserInputRequest['kind'];
+  const request: UserInputRequest = {
+    requestId,
+    runId,
+    sessionId,
+    kind,
+    question: userInputText(item.question, 2000) ?? '',
+    allowFreeText: typeof item.allowFreeText === 'boolean' ? item.allowFreeText : true,
+    status,
+  };
+  const options = mapUserInputOptions(item.options);
+  if (options) request.options = options;
+  const answerOptionId = userInputText(item.answerOptionId, 64);
+  if (answerOptionId) request.answerOptionId = answerOptionId;
+  const answerText = userInputText(item.answerText, 2000);
+  if (answerText) request.answerText = answerText;
+  const resumeRequestId = userInputText(item.resumeRequestId, 64);
+  if (resumeRequestId) request.resumeRequestId = resumeRequestId;
+  const resumeRunId = userInputText(item.resumeRunId, 64);
+  if (resumeRunId) request.resumeRunId = resumeRunId;
+  const expiresAt = dateValue(item.expiresAt);
+  if (expiresAt) request.expiresAt = expiresAt;
+  const answeredAt = dateValue(item.answeredAt);
+  if (answeredAt) request.answeredAt = answeredAt;
+  return request;
+}
+
+function networkFailure(message: string): AppError {
+  return new AppError({ status: 0, code: 'NETWORK_ERROR', message, retryable: true, action: 'RETRY' });
 }
 
 /** 正式 Runtime Event v1 数据源：不读取数据库、文件存储或 Replay。 */
@@ -411,6 +488,77 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
     }
     const run: RunSummary = { runId, requestId, sessionId, agentId, task: '', status: 'CONNECTING',
       startedAt: new Date().toISOString() };
+    this.streams.set(runId, { response, run });
+    return run;
+  }
+
+  /** T-09 查询 Run 的问题；未知字段一律丢弃，跨 Run 条目不得进入当前 Run 的界面。 */
+  async listUserInputs(runId: string): Promise<UserInputRequest[]> {
+    const response = await apiFetch(`/api/v1/runtime-events/runs/${encodeURIComponent(runId)}/user-inputs`,
+      { headers: { Accept: 'application/json' } });
+    const data = await readEnvelope<unknown>(response);
+    if (!Array.isArray(data)) throw malformedResponse('问题列表返回了无效数据。');
+    return data.flatMap((item): UserInputRequest[] => {
+      if (!item || typeof item !== 'object') return [];
+      const request = mapUserInputRequest(item as RuntimeUserInputResponse);
+      return request && request.runId === runId ? [request] : [];
+    });
+  }
+
+  /** T-09 回答：幂等由服务端保证；缺少 resumeRequestId 按失败处理，不猜续跑参数。 */
+  async answerUserInput(sessionId: string, requestId: string, answer: UserInputAnswerCommand): Promise<UserInputAnswerAck> {
+    let response: Response;
+    try {
+      response = await apiFetch(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}/user-inputs/${encodeURIComponent(requestId)}/answer`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ optionId: answer.optionId ?? null, text: answer.text ?? null }),
+      });
+    } catch (cause) {
+      if (isAppError(cause)) throw cause;
+      throw networkFailure('网络连接中断，回答没有提交成功。请检查网络后重试。');
+    }
+    const data = await readEnvelope<RuntimeUserInputAnswerResponse>(response);
+    const resumeRequestId = stringValue(data?.resumeRequestId).trim();
+    if (data?.requestId !== requestId || data?.status !== 'ANSWERED') {
+      throw malformedResponse('回答结果与请求的问题不一致。');
+    }
+    if (!resumeRequestId) throw malformedResponse('回答已提交，但服务端未返回续跑标识。');
+    return { requestId, status: 'ANSWERED', resumeRequestId };
+  }
+
+  /** T-09 续跑：沿用桌面接管模式，返回新 Run 后由 Provider 订阅事件。 */
+  async resumeUserInput(sessionId: string, resumeRequestId: string, agentId?: string): Promise<RunSummary> {
+    let response: Response;
+    try {
+      response = await apiFetch(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}/user-inputs/resume`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+        body: JSON.stringify({ resumeRequestId, agentId: agentId ?? null }),
+      });
+    } catch (cause) {
+      if (isAppError(cause)) throw cause;
+      throw networkFailure('网络连接中断，回答已保存但运行未能继续。请重试。');
+    }
+    if (!response.ok) {
+      await readEnvelope<never>(response);
+    }
+    if (!response.body) throw malformedResponse('续跑连接不可读取，请重试。');
+    const runId = response.headers.get('X-Run-Id');
+    const requestId = response.headers.get('X-Request-Id');
+    if (!runId || !requestId) {
+      await response.body.cancel();
+      throw malformedResponse('续跑连接缺少 Run 关联信息。');
+    }
+    const run: RunSummary = {
+      runId,
+      requestId,
+      sessionId,
+      agentId: agentId ?? '',
+      task: '',
+      status: 'CONNECTING',
+      startedAt: new Date().toISOString(),
+    };
     this.streams.set(runId, { response, run });
     return run;
   }

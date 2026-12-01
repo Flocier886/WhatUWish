@@ -9,7 +9,7 @@ import { applyUiPatches } from "./applyUiPatch";
 import { DURATION, EASE_OUT } from "@/lib/motion";
 
 type Props = {
-  tree?: any;
+  tree?: unknown;
   patches?: Array<{ op: string; path: string; value?: unknown }>;
   className?: string;
   patchCount?: number;
@@ -33,9 +33,10 @@ const GenUiInline: FC<Props> = memo(
     }, [tree, patches]);
 
     const root: GenUiNodeData | null = useMemo(() => {
-      if (!resolved) return null;
-      if (resolved.root) return resolved.root as GenUiNodeData;
-      if (resolved.kind) return resolved as GenUiNodeData;
+      if (!resolved || typeof resolved !== "object") return null;
+      const record = resolved as Record<string, unknown>;
+      if (record.root) return record.root as GenUiNodeData;
+      if (record.kind) return record as GenUiNodeData;
       return null;
     }, [resolved]);
 

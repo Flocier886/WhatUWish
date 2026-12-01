@@ -9,7 +9,9 @@
     "lint": "eslint . --max-warnings=0",
     "test": "vitest",
     "test:e2e": "playwright test",
-    "test:e2e:install": "playwright install chromium"
+    "test:e2e:install": "playwright install chromium",
+    "test:e2e:main": "playwright test e2e/main-journey-contract.spec.ts e2e/main-journey-real.spec.ts",
+    "test:e2e:main:contract": "playwright test e2e/main-journey-contract.spec.ts"
   },
   "dependencies": {
     "@radix-ui/react-collapsible": "^1.1.11",

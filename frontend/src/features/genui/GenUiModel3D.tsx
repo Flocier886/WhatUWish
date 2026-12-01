@@ -13,7 +13,6 @@ import {
   loadThree,
 } from "@/lib/lazy/three";
 import { resolveGenUiAssetUrl } from "./assetUrl";
-import { useGenUiRenderContext } from "./GenUiRenderContext";
 
 type Props = {
   src?: string;
@@ -55,11 +54,9 @@ function parseNumber(value: unknown, fallback: number, min: number, max: number)
 const GenUiModel3D: FC<Props> = memo(
   ({ src, height, background, autoRotate, rotateSpeed, wireframe, caption }) => {
     const hostRef = useRef<HTMLDivElement | null>(null);
-    const { requestId } = useGenUiRenderContext();
     const [status, setStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
     const modelUrl = resolveGenUiAssetUrl(
-      typeof src === "string" ? src : "",
-      requestId
+      typeof src === "string" ? src : ""
     );
 
     const options = useMemo(

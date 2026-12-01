@@ -65,9 +65,13 @@ public class RuntimeAgentExecutionService {
                     reactAgentExecuteStrategy.execute(command, new NoopAgentSessionStream());
                     success = true;
                 } catch (Exception e) {
-                    log.error("desktop resume failed, controlId={}, runId={}", command.getResumeControlId(), command.getRunId(), e);
+                    log.error("resume failed, controlId={}, userInputId={}, runId={}",
+                            command.getResumeControlId(), command.getResumeUserInputId(), command.getRunId(), e);
                 } finally {
-                    desktopControlApplicationService.finish(command.getResumeControlId(), success);
+                    // 桌面接管与 HITL 续跑共用调度入口，只有桌面接管需要回写完成状态。
+                    if (command.getResumeControlId() != null) {
+                        desktopControlApplicationService.finish(command.getResumeControlId(), success);
+                    }
                 }
             }));
         } catch (RuntimeException rejection) {

@@ -74,6 +74,31 @@ describe('RunOverviewPanel', () => {
     expect(onRetry).toHaveBeenCalledOnce();
   });
 
+  it('等待回答时概览只显示问题摘要与跳转，不承载回答表单', async () => {
+    const onFocusUserInput = vi.fn();
+    render(<RunOverviewPanel {...props({
+      run: run({ status: 'WAITING_USER_INPUT', finishedAt: undefined, summary: undefined }),
+      waitingUserInput: { question: '要用哪个口径统计本月新增用户？', statusLabel: '等待你的回答', canAnswer: true },
+      onFocusUserInput,
+    })} />);
+
+    expect(screen.getByText('问题摘要')).toBeInTheDocument();
+    expect(screen.getByText('要用哪个口径统计本月新增用户？')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: '去下方回答' }));
+    expect(onFocusUserInput).toHaveBeenCalled();
+  });
+
+  it('已回答的问题在检查器中只读，按钮改为在下方查看', () => {
+    render(<RunOverviewPanel {...props({
+      run: run({ status: 'WAITING_USER_INPUT', finishedAt: undefined, summary: undefined }),
+      waitingUserInput: { question: '要用哪个口径统计本月新增用户？', statusLabel: '已回答', canAnswer: false },
+      onFocusUserInput: vi.fn(),
+    })} />);
+    expect(screen.getByRole('button', { name: '在下方查看' })).toBeInTheDocument();
+  });
+
   it('无 Run 时展示会话概览与产物/文件入口', async () => {
     const onOpenFiles = vi.fn();
     render(<RunOverviewPanel {...props({ run: undefined, onOpenFiles })} />);
