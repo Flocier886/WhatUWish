@@ -37,7 +37,8 @@ const waitingEvent: RuntimeEvent = {
       { id: 'opt_2', label: '按首次登录' },
     ],
     allowFreeText: true,
-    expiresAt: '2026-12-02T08:00:00Z',
+    // 默认夹具不设置 expiresAt：过期语义由“本地时间超过 expiresAt 时视为过期”显式用例覆盖，
+    // 避免写死日期在之后某天把 PENDING 用例变成时间炸弹。
   },
 };
 
