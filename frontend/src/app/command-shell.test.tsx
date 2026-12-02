@@ -110,6 +110,16 @@ describe('T-28 命令面板与库/能力入口', () => {
     await waitFor(() => expect(trigger).toHaveFocus());
   });
 
+  it('侧栏搜索框不再显示 Ctrl K 提示，搜索保留且快捷键仍打开命令面板', async () => {
+    renderApp('/');
+    await screen.findByText('课程反馈行动建议');
+
+    expect(screen.getByLabelText('按标题搜索会话')).toBeInTheDocument();
+    expect(screen.queryByText('Ctrl K')).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    expect(await screen.findByRole('dialog', { name: '搜索或命令' })).toBeInTheDocument();
+  });
+
   it('无匹配时给出空态，输入仍可继续过滤', async () => {
     renderApp('/');
     await waitFor(() => expect(screen.getByRole('button', { name: '搜索或命令' })).toBeInTheDocument());
@@ -140,11 +150,9 @@ describe('T-28 命令面板与库/能力入口', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '更多入口' }));
     const menu = await screen.findByRole('menu', { name: '更多入口' });
-    const menuLabels = within(menu).getAllByRole('menuitem').map((item) => item.textContent?.replace(/\/\S+$/, '') ?? '');
     expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent ?? ''))
-      .toEqual(implementedTargets.map((target) => `${target.label}${target.path}`));
-    expect(menuLabels).toEqual(implementedTargets.map((target) => target.label));
-    for (const path of ['/files', '/knowledge', '/sop', '/agents', '/featured']) {
+      .toEqual(implementedTargets.map((target) => `${target.label}${target.description}`));
+    for (const path of ['/artifacts', '/images', '/files', '/knowledge', '/sop', '/agents', '/featured']) {
       expect(within(menu).queryByText(path)).not.toBeInTheDocument();
     }
     expect(within(menu).queryByText('即将开放')).not.toBeInTheDocument();
@@ -155,12 +163,17 @@ describe('T-28 命令面板与库/能力入口', () => {
     await waitFor(() => expect(screen.queryByRole('menu', { name: '更多入口' })).not.toBeInTheDocument());
     expect(trigger).toHaveFocus();
 
-    // 命令面板入口顺序与菜单一致。
+    // 命令面板入口顺序/文案与菜单一致，且不暴露路径或工程用语。
     const { dialog } = await openCommand();
+    expect(within(dialog).getByText('库与能力')).toBeInTheDocument();
+    expect(within(dialog).queryByText(/已实现路由/)).not.toBeInTheDocument();
+    for (const path of ['/artifacts', '/images']) {
+      expect(within(dialog).queryByText(path)).not.toBeInTheDocument();
+    }
     const commandLabels = within(dialog).getAllByRole('option')
-      .filter((option) => !option.textContent?.match(/课程|运行/))
-      .map((option) => option.textContent?.replace(/\/\S+$/, '') ?? '');
-    expect(commandLabels.slice(0, implementedTargets.length)).toEqual(implementedTargets.map((target) => target.label));
+      .slice(0, implementedTargets.length)
+      .map((option) => option.textContent ?? '');
+    expect(commandLabels).toEqual(implementedTargets.map((target) => `${target.label}${target.description}`));
   });
 
   it('“更多”菜单可导航到 /artifacts 与 /images，路由真实存在', async () => {

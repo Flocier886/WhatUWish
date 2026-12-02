@@ -140,7 +140,6 @@ export function SessionSidebar({ sessions, activeSessionId, collapsed, collapsib
     </div>
     {sessionLifecycleEnabled && <Input ref={searchInputRef} label="按标题搜索会话" hideLabel variant="search"
       clearable clearLabel="清除会话搜索" inputSize="sm" placeholder="搜索会话" value={searchQuery}
-      trailing={searchQuery ? undefined : <kbd>Ctrl K</kbd>}
       onChange={(event) => onSearchQueryChange?.(event.target.value)}
       onClear={() => { onSearchQueryChange?.(''); searchInputRef?.current?.focus(); }} />}
     <Button variant="secondary" block className={styles.newSession} leadingIcon={<MessageSquarePlus size={16} aria-hidden="true" />} onClick={onCreate}>新建对话</Button>

@@ -11,16 +11,18 @@ export interface CommandTarget {
   group: '库' | '能力';
   icon: LucideIcon;
   keywords: readonly string[];
+  /** 给用户看的能力说明；替代路径等工程信息。 */
+  description: string;
 }
 
 export const implementedTargets: readonly CommandTarget[] = [
   {
     id: 'artifacts', label: '产物库', path: '/artifacts', group: '库', icon: FolderOpen,
-    keywords: ['artifacts', '产物', '文件', '交付'],
+    keywords: ['artifacts', '产物', '文件', '交付'], description: '查看运行产出的文件',
   },
   {
     id: 'images', label: '图片生成', path: '/images', group: '能力', icon: Image,
-    keywords: ['images', '图片', '生图', '生成'],
+    keywords: ['images', '图片', '生图', '生成'], description: '生成与编辑图片',
   },
 ];
 
