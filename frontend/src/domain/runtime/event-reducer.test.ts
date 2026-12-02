@@ -247,6 +247,44 @@ describe('runtimeReducer', () => {
     expect(state.runsById[run.runId].finishedAt).toBeUndefined();
   });
 
+  it('REPLAY_FALLBACK 下的非终态 replay 轮询保持回退状态，不被事件重置为 STREAMING', () => {
+    let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
+    state = runtimeReducer(state, { type: 'STREAM_STATE_CHANGED', state: 'REPLAY_FALLBACK', message: '实时连接不可用' });
+    state = runtimeReducer(state, {
+      type: 'REPLAY_LOADED',
+      run: { ...run, status: 'RUNNING' },
+      events: [makeEvent(1, 'RUN_STARTED', { status: 'RUNNING', task: run.task })],
+    });
+
+    expect(state.streamState).toBe('REPLAY_FALLBACK');
+    expect(state.runsById[run.runId].status).toBe('RUNNING');
+  });
+
+  it('REPLAY_FALLBACK 下 replay 事件带终态时转为 IDLE', () => {
+    let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
+    state = runtimeReducer(state, { type: 'STREAM_STATE_CHANGED', state: 'REPLAY_FALLBACK', message: '实时连接不可用' });
+    state = runtimeReducer(state, {
+      type: 'REPLAY_LOADED',
+      run: { ...run, status: 'RUNNING' },
+      events: [makeEvent(1, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '完成' })],
+    });
+
+    expect(state.streamState).toBe('IDLE');
+    expect(state.runsById[run.runId].status).toBe('COMPLETED');
+  });
+
+  it('非回退状态的 REPLAY_LOADED 不会被强行改成 REPLAY_FALLBACK', () => {
+    let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
+    state = runtimeReducer(state, {
+      type: 'REPLAY_LOADED',
+      run: { ...run, status: 'RUNNING' },
+      events: [makeEvent(1, 'RUN_STARTED', { status: 'RUNNING', task: run.task })],
+    });
+
+    expect(state.streamState).toBe('STREAMING');
+    expect(state.streamState).not.toBe('REPLAY_FALLBACK');
+  });
+
   it('断线时丢弃未持久化的 Report 草稿', () => {
     let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
     state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: makeEvent(1, 'REPORT_CONTENT_DELTA', {
