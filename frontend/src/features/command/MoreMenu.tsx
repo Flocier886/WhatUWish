@@ -65,7 +65,7 @@ export function MoreMenu({ open, onOpenChange }: MoreMenuProps) {
           <button type="button" role="menuitem" tabIndex={-1} onClick={() => { close(false); navigate(target.path); }}>
             <Icon size={16} aria-hidden="true" />
             <span>{target.label}</span>
-            <small>{target.path}</small>
+            <small>{target.description}</small>
           </button>
         </Fragment>;
       })}

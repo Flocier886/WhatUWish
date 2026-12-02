@@ -112,7 +112,7 @@ export function CommandPalette({
         </div>
         <div className="wb-command-body" role="listbox" id={listId} aria-label="命令结果">
           {targets.length > 0 && <div className="wb-command-group">
-            <div className="wb-command-label">库与能力 · 已实现路由</div>
+            <div className="wb-command-label">库与能力</div>
             {targets.map((target) => {
               const index = rows.findIndex((row) => row.kind === 'target' && row.target.id === target.id);
               const Icon = target.icon;
@@ -121,7 +121,7 @@ export function CommandPalette({
                 onMouseEnter={() => setActive(index)} onClick={() => activate({ kind: 'target', target })}>
                 <Icon size={16} aria-hidden="true" />
                 <span>{target.label}</span>
-                <small>{target.path}</small>
+                <small>{target.description}</small>
               </button>;
             })}
           </div>}
