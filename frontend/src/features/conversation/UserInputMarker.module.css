@@ -82,54 +82,6 @@
   white-space: nowrap;
 }
 
-.link {
-  flex: none;
-  align-self: center;
-  min-height: 32px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.link:hover {
-  background: var(--accent-soft);
-}
-
-.link:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.resume {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
-  min-height: 32px;
-  padding: 0 11px;
-  border: 1px solid var(--accent);
-  border-radius: var(--radius-xs);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.resume:hover {
-  background: var(--accent);
-  color: #fff;
-}
-
-.resume:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
 .resumeMissing {
   align-self: center;
   color: var(--red);

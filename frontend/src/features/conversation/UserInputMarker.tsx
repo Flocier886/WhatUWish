@@ -1,5 +1,6 @@
 import { Check, ChevronDown, LoaderCircle, Pause, Play, Square } from 'lucide-react';
 import { useEffect, useRef } from 'react';
+import { Button } from '@/components/ui';
 import type { RunStatus } from '@/domain/runtime/types';
 import { answeredSummary, presentResumeError, type UserInputSnapshot } from './user-input';
 import styles from './UserInputMarker.module.css';
@@ -74,9 +75,8 @@ export function UserInputMarker({
         {resumeError && <span className={styles.resumeError} role="alert">{resumeError}</span>}
       </span>
       {needsResume && (snapshot.resumeRequestId
-        ? <button type="button" className={styles.resume} onClick={onResume}>
-          <Play size={12} fill="currentColor" />继续运行
-        </button>
+        ? <Button size="sm" variant="secondary" onClick={onResume}
+          leadingIcon={<Play size={12} fill="currentColor" aria-hidden="true" />}>继续运行</Button>
         : <small className={styles.resumeMissing}>缺少续跑标识，请刷新问题状态或停止该运行。</small>)}
       <details className={styles.details}>
         <summary><span>查看问题与回答</span><ChevronDown size={13} /></summary>
@@ -105,7 +105,7 @@ export function UserInputMarker({
         <strong>问题已过期，无法回答</strong>
         <small>{snapshot.question || '该问题已结束，可以停止该运行。'}</small>
       </span>
-      <button type="button" className={styles.link} onClick={onFocusDock}>在下方处理</button>
+      <Button size="sm" variant="ghost" onClick={onFocusDock}>在下方处理</Button>
     </div>;
   }
 
@@ -119,8 +119,8 @@ export function UserInputMarker({
           : snapshot.question || '正在加载问题…'}
       </small>
     </span>
-    <button type="button" className={styles.link} onClick={onFocusDock}>
+    <Button size="sm" variant="ghost" onClick={onFocusDock}>
       {snapshot.loadState === 'ERROR' ? '在下方处理' : '在下方回答'}
-    </button>
+    </Button>
   </div>;
 }

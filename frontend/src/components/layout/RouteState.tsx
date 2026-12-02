@@ -1,5 +1,6 @@
 import { LoaderCircle } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { EmptyState, Skeleton } from '@/components/ui';
 
 /** 登录态恢复期间的全屏启动页。 */
 export function AuthLoadingScreen() {
@@ -22,9 +23,8 @@ export function FullScreenLoading({ label }: { label: string }) {
 /** 路由级加载态：用于会话 hydrate 与新建会话过渡。 */
 export function RouteLoading({ label, description }: { label: string; description?: string }) {
   return (
-    <section className="wb-route-state" role="status" aria-live="polite">
-      <LoaderCircle size={20} className="spin" aria-hidden="true" />
-      <h2>{label}</h2>
+    <section className="wb-route-state">
+      <Skeleton lines={2} label={label} />
       {description && <p>{description}</p>}
     </section>
   );
@@ -35,10 +35,8 @@ export function RouteMessage({ title, description, tone = 'neutral', actions }: 
   title: string; description?: string; tone?: 'neutral' | 'warning'; actions?: ReactNode;
 }) {
   return (
-    <section className={`wb-route-state ${tone === 'warning' ? 'wb-route-state-warning' : ''}`} role={tone === 'warning' ? 'alert' : 'status'}>
-      <h2>{title}</h2>
-      {description && <p>{description}</p>}
-      {actions && <div className="wb-route-actions">{actions}</div>}
+    <section className="wb-route-state">
+      <EmptyState tone={tone} title={title} description={description} actions={actions} />
     </section>
   );
 }

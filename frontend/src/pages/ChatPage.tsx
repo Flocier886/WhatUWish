@@ -12,6 +12,7 @@ import { useComposerContext, CHAT_DRAFT_KEY } from '@/app/providers/ComposerProv
 import { useWorkspaceContext } from '@/app/providers/WorkspaceProvider';
 import { WorkbenchLayout } from '@/components/layout/WorkbenchLayout';
 import { RouteLoading, RouteMessage } from '@/components/layout/RouteState';
+import { Button, EmptyState, ErrorState, IconButton, InlineNotice, Skeleton } from '@/components/ui';
 import { TaskComposer } from '@/features/agents/TaskComposer';
 import { ConversationStream } from '@/features/conversation/ConversationStream';
 import type { PendingRunState } from '@/features/conversation/PendingRunMessage';
@@ -400,9 +401,9 @@ export function ChatPage() {
 
   const actions = <>
     <Link className="wb-icon-button" to="/images" aria-label="打开图片生成工作台" title="图片生成"><ImagePlus size={17} /></Link>
-    {sessionViewState === 'READY' && <button type="button" className="wb-icon-button" aria-label={inspectorOpen ? '关闭检查器' : '打开检查器'}
+    {sessionViewState === 'READY' && <IconButton size="sm" label={inspectorOpen ? '关闭检查器' : '打开检查器'}
       title={inspectorOpen ? '关闭检查器' : '打开检查器'} aria-pressed={inspectorOpen}
-      onClick={() => { if (inspectorOpen) closeInspector(); else inspector.openPanel('overview'); }}><PanelRight size={17} /></button>}
+      onClick={() => { if (inspectorOpen) closeInspector(); else inspector.openPanel('overview'); }}><PanelRight size={17} aria-hidden="true" /></IconButton>}
   </>;
 
   return <WorkbenchLayout title={activeSessionTitle}
@@ -415,16 +416,14 @@ export function ChatPage() {
         ? <div className="wb-chat"><RouteMessage tone="warning" title="会话不存在或已被删除"
           description="该会话可能属于其他账号、已经删除，或者链接不完整。"
           actions={<>
-            <button type="button" className="wb-route-button" onClick={() => navigate('/')}>回工作台</button>
-            <button type="button" className="wb-route-button wb-route-button-primary" onClick={startNewSession}>
-              新建会话
-            </button>
+            <Button variant="secondary" onClick={() => navigate('/')}>回工作台</Button>
+            <Button variant="primary" onClick={startNewSession}>新建会话</Button>
           </>} /></div>
         : sessionViewState === 'ERROR'
           ? <div className="wb-chat"><RouteMessage tone="warning" title="加载失败，请重试"
             description="暂时无法读取会话内容。请检查网络后重试，或先回到工作台。"
-            actions={<><button type="button" className="wb-route-button wb-route-button-primary" onClick={() => { void selectSession(sessionId); }}>重试</button>
-              <button type="button" className="wb-route-button" onClick={() => navigate('/')}>回工作台</button></>} /></div>
+            actions={<><Button variant="primary" onClick={() => { void selectSession(sessionId); }}>重试</Button>
+              <Button variant="secondary" onClick={() => navigate('/')}>回工作台</Button></>} /></div>
           : <div className="wb-chat">
             <div className="conversation-scroll" ref={conversationRef} onScroll={onScroll}>
               <ConversationStream state={state} operationsByRunId={operationsByRunId} desktopControls={desktopControls}
@@ -435,9 +434,10 @@ export function ChatPage() {
                 onFocusUserInput={requestUserInputDockFocus} onResumeUserInput={handleResumeUserInput}
                 pendingRun={pendingRun} />
             </div>
-            {hasUnreadOutput && <button className="return-latest-button" type="button" onClick={returnToLatest}><ArrowDown size={15} /> 返回最新输出</button>}
-            {sessionArchived && <p className="wb-inline-alert" id="archived-session-notice" role="status">此会话已归档，取消归档后可继续。</p>}
-            {cancelNote && <p className="wb-inline-alert" role="status">{cancelNote}</p>}
+            {hasUnreadOutput && <Button size="sm" variant="secondary" className="return-latest-button"
+              leadingIcon={<ArrowDown size={15} aria-hidden="true" />} onClick={returnToLatest}>返回最新输出</Button>}
+            {sessionArchived && <div id="archived-session-notice"><InlineNotice tone="info">此会话已归档，取消归档后可继续。</InlineNotice></div>}
+            {cancelNote && <InlineNotice tone="info">{cancelNote}</InlineNotice>}
             {cancelErrorPresentation && <ErrorNotice presentation={cancelErrorPresentation} />}
             {dockVisible && activeUserInput
               ? <UserInputDock snapshot={activeUserInput} cancelling={cancellingUserInput}
@@ -462,25 +462,20 @@ export function ChatPage() {
           </div>}
     {inspectorOpen && <div className={`wb-inspector ${workspaceFocused ? 'wb-inspector-expanded' : ''}`} role="complementary" aria-label="检查器" style={{ width: workspaceFocused ? '100%' : workspaceWidth }}>
       {runResolution === 'LOADING'
-        ? <div className="wb-inspector-state" role="status">
-          <h2>正在加载运行记录…</h2>
+        ? <div className="wb-inspector-state">
+          <Skeleton lines={2} label="正在加载运行记录…" />
           <p>该运行可能位于更早的分页中。</p>
         </div>
         : runResolution === 'MISSING'
-          ? <div className="wb-inspector-state" role="status">
-            <h2>运行不存在或已删除</h2>
-            <p>它可能属于其他会话，或已经被清理。</p>
-            <button type="button" className="wb-route-button" onClick={closeInspector}>关闭检查器</button>
-          </div>
+          ? <div className="wb-inspector-state"><EmptyState title="运行不存在或已删除"
+            description="它可能属于其他会话，或已经被清理。"
+            action={<Button variant="secondary" onClick={closeInspector}>关闭检查器</Button>} /></div>
           : runResolution === 'ERROR'
-            ? <div className="wb-inspector-state" role="alert">
-              <h2>无法加载该运行</h2>
-              <p>网络或服务暂时不可用，请重试。</p>
-              <div className="wb-route-actions">
-                <button type="button" className="wb-route-button wb-route-button-primary" onClick={() => setRunLookupAttempt((value) => value + 1)}>重试</button>
-                <button type="button" className="wb-route-button" onClick={closeInspector}>关闭检查器</button>
-              </div>
-            </div>
+            ? <div className="wb-inspector-state"><ErrorState title="无法加载该运行" description="网络或服务暂时不可用，请重试。"
+              actions={<>
+                <Button variant="primary" onClick={() => setRunLookupAttempt((value) => value + 1)}>重试</Button>
+                <Button variant="secondary" onClick={closeInspector}>关闭检查器</Button>
+              </>} /></div>
             : <RuntimeWorkspace
           view={panel ? viewForPanel(panel) : workspace.view}
           target={workspace.target}

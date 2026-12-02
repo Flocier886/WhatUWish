@@ -1,6 +1,7 @@
 import { Menu, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useMatch, useNavigate } from 'react-router-dom';
+import { IconButton } from '@/components/ui';
 import { useRuntimeContext } from '@/app/RuntimeProvider';
 import { SessionSidebar } from '@/features/sessions/SessionSidebar';
 import { AccountMenu } from '@/features/auth/AccountMenu';
@@ -91,11 +92,11 @@ export function WorkbenchLayout({ title, subtitle, actions, children }: Workbenc
     {navigation(desktopSearchRef)}
     <div className="wb-main">
       <header className="wb-topbar">
-        <button className="wb-icon-button wb-mobile-nav" aria-label="打开会话导航" onClick={(event) => {
+        <IconButton className="wb-mobile-nav" label="打开会话导航" size="sm" onClick={(event) => {
           mobileNavReturnFocusRef.current = event.currentTarget;
           setCollapsed(false);
           setMobileNavOpen(true);
-        }}><Menu size={18} /></button>
+        }}><Menu size={18} aria-hidden="true" /></IconButton>
         <div className="wb-title">
           <h1>{title}</h1>
           {subtitle && <small>{subtitle}</small>}
@@ -107,7 +108,7 @@ export function WorkbenchLayout({ title, subtitle, actions, children }: Workbenc
     {mobileNavOpen && <>
       <button type="button" className="mobile-session-backdrop" aria-label="点击遮罩关闭会话导航" onClick={() => setMobileNavOpen(false)} />
       <div className="mobile-session-layer" role="dialog" aria-modal="true" aria-label="会话导航">
-        <button className="sheet-dismiss" aria-label="关闭会话导航" onClick={() => setMobileNavOpen(false)}><X size={18} /></button>
+        <IconButton className="sheet-dismiss" label="关闭会话导航" size="sm" onClick={() => setMobileNavOpen(false)}><X size={18} aria-hidden="true" /></IconButton>
         {navigation(mobileSearchRef, true)}
       </div>
     </>}
