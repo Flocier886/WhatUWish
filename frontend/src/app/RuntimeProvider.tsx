@@ -5,6 +5,7 @@ import { SessionProvider, useSessionContext, type SessionBridge } from './provid
 import { RunStreamProvider, useRunStreamContext } from './providers/RunStreamProvider';
 import { ComposerProvider, useComposerContext } from './providers/ComposerProvider';
 import { WorkspaceProvider } from './providers/WorkspaceProvider';
+import { QueryProvider } from './query/QueryProvider';
 import type { RuntimeContextValue } from './providers/types';
 
 export type {
@@ -50,10 +51,13 @@ function RuntimeCompat({ children }: PropsWithChildren) {
     sessionList: session.sessionList,
     sessionListActive: session.sessionListActive,
     sessionsSearching: session.sessionsSearching,
+    sessionsLoading: session.sessionsLoading,
+    sessionsError: session.sessionsError,
     sessionArchivedView: session.sessionArchivedView,
     sessionLifecycleEnabled: session.sessionLifecycleEnabled,
     searchSessions: session.searchSessions,
     setSessionArchivedView: session.setSessionArchivedView,
+    refreshSessions: session.refreshSessions,
     updateSession: session.updateSession,
     deleteSession: session.deleteSession,
     loadSessionDeletionImpact: session.loadSessionDeletionImpact,
@@ -108,15 +112,17 @@ function ComposerHost({ children }: PropsWithChildren) {
  */
 export function RuntimeProvider({ children, dataSource = defaultDataSource }: PropsWithChildren<{ dataSource?: RuntimeDataSource }>) {
   const bridge = useRef<SessionBridge>({});
-  return <SessionProvider dataSource={dataSource} bridge={bridge}>
-    <RunStreamHost dataSource={dataSource} bridge={bridge}>
-      <ComposerHost>
-        <WorkspaceProvider>
-          <RuntimeCompat>{children}</RuntimeCompat>
-        </WorkspaceProvider>
-      </ComposerHost>
-    </RunStreamHost>
-  </SessionProvider>;
+  return <QueryProvider>
+    <SessionProvider dataSource={dataSource} bridge={bridge}>
+      <RunStreamHost dataSource={dataSource} bridge={bridge}>
+        <ComposerHost>
+          <WorkspaceProvider>
+            <RuntimeCompat>{children}</RuntimeCompat>
+          </WorkspaceProvider>
+        </ComposerHost>
+      </RunStreamHost>
+    </SessionProvider>
+  </QueryProvider>;
 }
 
 export function useRuntimeContext(): RuntimeContextValue {

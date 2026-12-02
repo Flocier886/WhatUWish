@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RuntimeDataSource } from '@/gateways/RuntimeDataSource';
+import { QueryProvider } from '@/app/query/QueryProvider';
 import { SessionProvider, useSessionContext } from './SessionProvider';
 
 const sessionA = { sessionId: 's-a', title: 'A', updatedAt: '2026-12-01T00:00:00Z', runCount: 1 };
@@ -25,6 +26,10 @@ function createDataSource(overrides: Partial<RuntimeDataSource> = {}): RuntimeDa
     getRunReplay: async () => { throw new Error('not used'); },
     ...overrides,
   };
+}
+
+function renderProvider(source: RuntimeDataSource, initialSessionId = '') {
+  return render(<QueryProvider><SessionProvider dataSource={source} initialSessionId={initialSessionId}><Probe /></SessionProvider></QueryProvider>);
 }
 
 function Probe() {
@@ -54,7 +59,7 @@ describe('SessionProvider', () => {
       replays: [],
       hasMore: false,
     }));
-    render(<SessionProvider dataSource={createDataSource({ getConversation })} initialSessionId=""><Probe /></SessionProvider>);
+    renderProvider(createDataSource({ getConversation }));
 
     await waitFor(() => expect(screen.getByTestId('sessions')).toHaveTextContent('s-b,s-a'));
     expect(screen.getByTestId('session-state')).toHaveTextContent('|IDLE');
@@ -69,20 +74,20 @@ describe('SessionProvider', () => {
     const listSessions = vi.fn()
       .mockResolvedValueOnce({ sessions: [sessionB], nextCursor: 'cursor-1', hasMore: true })
       .mockResolvedValueOnce({ sessions: [sessionB, sessionA], hasMore: false });
-    render(<SessionProvider dataSource={createDataSource({ listSessions })} initialSessionId=""><Probe /></SessionProvider>);
+    renderProvider(createDataSource({ listSessions }));
 
     await waitFor(() => expect(screen.getByTestId('list')).toHaveTextContent('s-b|false|true'));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '更多' })); });
 
     await waitFor(() => expect(screen.getByTestId('list')).toHaveTextContent('s-b,s-a|false|false'));
-    expect(listSessions).toHaveBeenNthCalledWith(2, { after: 'cursor-1', limit: 20 });
+    expect(listSessions).toHaveBeenNthCalledWith(2, { archived: false, after: 'cursor-1', limit: 20 });
   });
 
   it('搜索视图独立于默认列表', async () => {
     const listSessions = vi.fn(async (options?: { q?: string }) => (options?.q
       ? { sessions: [sessionA], hasMore: false }
       : { sessions: [sessionB], hasMore: false }));
-    render(<SessionProvider dataSource={createDataSource({ listSessions })} initialSessionId=""><Probe /></SessionProvider>);
+    renderProvider(createDataSource({ listSessions }));
 
     await waitFor(() => expect(screen.getByTestId('list')).toHaveTextContent('s-b|false|false'));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '搜索' })); });
