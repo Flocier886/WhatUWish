@@ -7,6 +7,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -32,6 +33,30 @@ public class RuntimeEventSessionRegistry {
         session.validate(scope);
         session.subscribers.add(subscriber);
         return () -> unsubscribe(scope.getRunId(), subscriber);
+    }
+
+    /**
+     * 只订阅已存在的实时会话，不因续流连接本身创建会话。
+     *
+     * <p>终态 Run 或进程重启后遗留的 Run 都没有实时会话，调用方据此走“只补发已持久化事件”分支。</p>
+     */
+    public Optional<RuntimeEventSubscription> subscribeIfPresent(RuntimeEventScope scope,
+                                                                 RuntimeEventSubscriber subscriber) {
+        AtomicBoolean attached = new AtomicBoolean(false);
+        sessions.computeIfPresent(scope.getRunId(), (runId, session) -> {
+            session.validate(scope);
+            session.subscribers.add(subscriber);
+            attached.set(true);
+            return session;
+        });
+        return attached.get()
+                ? Optional.of(() -> unsubscribe(scope.getRunId(), subscriber))
+                : Optional.empty();
+    }
+
+    /** 进程内是否存在该 Run 的实时会话；只读，不创建。 */
+    public boolean hasLiveSession(String runId) {
+        return runId != null && sessions.containsKey(runId);
     }
 
     public void publish(RuntimeEventDraft draft) {

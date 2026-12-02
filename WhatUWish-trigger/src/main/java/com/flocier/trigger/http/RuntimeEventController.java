@@ -13,6 +13,7 @@ import com.flocier.application.agent.catalog.RuntimeAgentCatalog;
 import com.flocier.application.agent.catalog.RuntimeAgentDescriptor;
 import com.flocier.application.agent.execute.RuntimeAgentExecutionService;
 import com.flocier.application.agent.execute.cancel.RunCancelResultDTO;
+import com.flocier.application.agent.execute.cancel.RunCancellationRegistry;
 import com.flocier.application.agent.execute.cancel.RunCancellationService;
 import com.flocier.application.agent.execute.cancel.RunNotCancellableException;
 import com.flocier.application.agent.desktopcontrol.DesktopControlApplicationService;
@@ -46,6 +47,7 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -55,15 +57,18 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter
 import java.util.List;
 import java.util.UUID;
 
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.util.StringUtils;
 
 /** RuntimeEvent v1 的独立 SSE 入口；旧 auto_agent 接口保持原语义。 */
+@Slf4j
 @RestController
 @RequestMapping("/api/v1/runtime-events")
 public class RuntimeEventController {
     @Resource private RuntimeAgentCatalog runtimeAgentCatalog;
     @Resource private RuntimeAgentExecutionService runtimeAgentExecutionService;
     @Resource private RunCancellationService runCancellationService;
+    @Resource private RunCancellationRegistry runCancellationRegistry;
     @Resource private RuntimeEventSessionRegistry runtimeEventSessionRegistry;
     @Resource private RuntimeHistoryQueryService runtimeHistoryQueryService;
     @Resource private SessionLifecycleService sessionLifecycleService;
@@ -146,6 +151,52 @@ public class RuntimeEventController {
                 .map(detail -> ResponseEntity.ok(Response.<RuntimeRunReplayDTO>builder()
                         .code("0000").info("查询成功").data(detail).build()))
                 .orElseGet(() -> notFound("未找到该运行历史"));
+    }
+
+    /**
+     * 只读续流端点：先订阅并缓冲实时事件，再补发已持久化 replay，合并去重后按 sequence 发送。
+     *
+     * <p>终态 Run、或同进程 worker 已结束的 Run 只补发已持久化事件后关闭，不创建内存会话。
+     * 跨用户与不存在统一 404，不泄露资源存在性。</p>
+     */
+    @GetMapping(value = "runs/{runId}/events", produces = "text/event-stream")
+    public ResponseBodyEmitter resumeRunEvents(@PathVariable("runId") String runId,
+            @RequestHeader(name = "Last-Event-ID", required = false) String lastEventId,
+            HttpServletResponse response) {
+        RuntimeRunReplayDTO run = runtimeHistoryQueryService.findRun(runId)
+                .orElseThrow(() -> new ResourceAccessDeniedException("RESOURCE_NOT_FOUND", "运行不存在或已删除"));
+        response.setContentType("text/event-stream");
+        response.setCharacterEncoding("UTF-8");
+        response.setHeader("Cache-Control", "no-cache");
+        response.setHeader("Connection", "keep-alive");
+        ResponseBodyEmitter emitter = new ResponseBodyEmitter(0L);
+        // 终态 Run 不创建内存会话；非终态但没有同进程 worker（进程重启遗留）同样只补发。
+        if (!"RUNNING".equalsIgnoreCase(run.getStatus()) || runCancellationRegistry.find(runId).isEmpty()) {
+            RuntimeEventSseEmitterSubscription.writeReplayOnly(emitter, run, lastEventId);
+            return emitter;
+        }
+        // 原 SSE 连接断开后实时会话会随订阅者一起释放；worker 仍在本进程时必须重新挂接，
+        // 否则后续 publish 会因“无活跃会话”被丢弃，续流永远等不到实时事件。
+        RuntimeEventSseEmitterSubscription.Resume stream;
+        try {
+            stream = RuntimeEventSseEmitterSubscription.Resume.open(
+                    emitter, runtimeEventSessionRegistry, run, true);
+        } catch (RuntimeException failure) {
+            log.warn("runtime resume attach failed, falling back to replay only, runId={}, reason={}",
+                    runId, failure.getMessage());
+            RuntimeEventSseEmitterSubscription.writeReplayOnly(emitter, run, lastEventId);
+            return emitter;
+        }
+        try {
+            RuntimeRunReplayDTO fresh = runtimeHistoryQueryService.findRun(runId).orElse(run);
+            boolean workerAlive = runCancellationRegistry.find(runId).isPresent();
+            stream.begin(fresh, lastEventId, workerAlive);
+        } catch (RuntimeException failure) {
+            log.warn("runtime resume stream failed after headers sent, runId={}, reason={}",
+                    runId, failure.getMessage());
+            stream.close();
+        }
+        return emitter;
     }
 
     @PostMapping(value = "run", produces = "text/event-stream")
