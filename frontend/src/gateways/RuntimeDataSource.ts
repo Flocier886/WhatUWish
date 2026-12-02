@@ -27,6 +27,20 @@ export interface SessionUpdatePatch {
   archived?: boolean;
 }
 
+/** 续流接入参数；`Last-Event-ID` 只接受已持久化 replay 表示的 eventId。 */
+export interface RunEventAttachOptions {
+  lastEventId?: string;
+  signal: AbortSignal;
+  /**
+   * 续流帧的身份校验基准。调用方必须先加载 replay 对齐 Run 摘要，
+   * 再把 replay.run 传进来；缺失时数据源拒绝接入，避免消费无归属的事件。
+   */
+  run?: RunSummary;
+}
+
+/** SSE 帧 `id:` 游标回调；帧没有 id 时回退为事件自身 eventId。 */
+export type RunEventCursorHandler = (lastEventId: string) => void;
+
 export interface RuntimeDataSource {
   listSessions(options?: ListSessionsOptions): Promise<SessionPage>;
   createSession(): Promise<SessionSummary>;
@@ -36,7 +50,19 @@ export interface RuntimeDataSource {
   listAgents(): Promise<AgentSummary[]>;
   startRun(command: StartRunCommand): Promise<RunSummary>;
   cancelRun(runId: string): Promise<CancelRunResult>;
-  subscribeRunEvents(runId: string, listener: (event: RuntimeEvent) => void, signal: AbortSignal): Promise<void>;
+  subscribeRunEvents(
+    runId: string,
+    listener: (event: RuntimeEvent) => void,
+    signal: AbortSignal,
+    onCursor?: RunEventCursorHandler,
+  ): Promise<void>;
+  /** T-18 续流：GET /api/v1/runtime-events/runs/{runId}/events；可用时优先于 replay 轮询。 */
+  attachRunEvents?(
+    runId: string,
+    listener: (event: RuntimeEvent) => void,
+    options: RunEventAttachOptions,
+    onCursor?: RunEventCursorHandler,
+  ): Promise<void>;
   listRuns(sessionId: string): Promise<RunSummary[]>;
   getRunReplay(runId: string): Promise<RunReplay>;
   listDesktopControls?(sessionId: string): Promise<DesktopControlPayload[]>;

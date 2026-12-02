@@ -367,6 +367,25 @@ export function runtimeReducer(state: RuntimeConsoleState, action: RuntimeAction
         action.run.runId,
       );
       [...action.events].sort((left, right) => left.sequence - right.sequence).forEach((event) => { next = ingestEvent(next, event); });
+      // T-18：续流可能因 dataIncomplete 缺少终态事件；已持久化的 Run 摘要仍是权威终态，
+      // 否则等待/HITL 或已完成的 Run 会被回放误显示为 RUNNING 并继续轮询。
+      const current = next.runsById[action.run.runId];
+      if (isTerminalStatus(action.run.status) && current && !isTerminalStatus(current.status)) {
+        return {
+          ...next,
+          streamState: 'IDLE',
+          runsById: {
+            ...next.runsById,
+            [action.run.runId]: {
+              ...current,
+              status: action.run.status,
+              finishedAt: action.run.finishedAt,
+              summary: action.run.summary,
+              error: action.run.error,
+            },
+          },
+        };
+      }
       return next;
     }
     default: return state;
