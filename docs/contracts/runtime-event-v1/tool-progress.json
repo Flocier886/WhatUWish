@@ -1,0 +1,27 @@
+{
+  "schemaVersion": "v1",
+  "eventId": "evt-0004",
+  "sequence": 4,
+  "eventType": "TOOL_PROGRESS",
+  "occurredAt": "2026-12-01T08:00:05Z",
+  "sessionId": "sess-contract-0001",
+  "runId": "run-contract-0001",
+  "requestId": "req-contract-0001",
+  "agentId": "agent-contract-0001",
+  "payload": {
+    "runtimeEventId": "evt-0004",
+    "toolInvocationId": "tool-contract-0001",
+    "toolName": "web_search",
+    "toolSequence": 1,
+    "stage": "PAGE_READING",
+    "status": "RUNNING",
+    "message": "正在阅读第 2 个搜索结果",
+    "artifactId": null,
+    "presentationKind": "search_progress",
+    "presentationSchemaVersion": "v1",
+    "presentationData": {
+      "visited": 2,
+      "total": 6
+    }
+  }
+}

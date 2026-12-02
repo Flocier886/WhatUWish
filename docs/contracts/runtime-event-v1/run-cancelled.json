@@ -1,0 +1,15 @@
+{
+  "schemaVersion": "v1",
+  "eventId": "evt-3003",
+  "sequence": 3,
+  "eventType": "RUN_CANCELLED",
+  "occurredAt": "2026-12-01T08:30:00Z",
+  "sessionId": "sess-contract-0004",
+  "runId": "run-contract-0004",
+  "requestId": "req-contract-0004",
+  "agentId": "agent-contract-0004",
+  "payload": {
+    "status": "CANCELLED",
+    "message": "运行已由用户停止"
+  }
+}

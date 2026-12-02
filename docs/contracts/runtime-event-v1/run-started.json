@@ -1,0 +1,15 @@
+{
+  "schemaVersion": "v1",
+  "eventId": "evt-0001",
+  "sequence": 1,
+  "eventType": "RUN_STARTED",
+  "occurredAt": "2026-12-01T08:00:01Z",
+  "sessionId": "sess-contract-0001",
+  "runId": "run-contract-0001",
+  "requestId": "req-contract-0001",
+  "agentId": "agent-contract-0001",
+  "payload": {
+    "status": "RUNNING",
+    "task": "整理本周产品反馈并生成一份摘要报告"
+  }
+}

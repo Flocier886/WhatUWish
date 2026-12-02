@@ -1,0 +1,27 @@
+{
+  "schemaVersion": "v1",
+  "eventId": "evt-0005",
+  "sequence": 5,
+  "eventType": "TOOL_RESULT",
+  "occurredAt": "2026-12-01T08:00:08Z",
+  "sessionId": "sess-contract-0001",
+  "runId": "run-contract-0001",
+  "requestId": "req-contract-0001",
+  "agentId": "agent-contract-0001",
+  "payload": {
+    "toolInvocationId": "tool-contract-0001",
+    "toolCallId": "call-contract-0001",
+    "parentLlmInvocationId": "llm-contract-0001",
+    "stepNo": 1,
+    "dispatchOrder": 1,
+    "toolName": "web_search",
+    "status": "SUCCEEDED",
+    "association": "PERSISTED",
+    "argumentsSummary": "query=本周产品反馈",
+    "observation": "共找到 6 条相关反馈，已整理为结构化摘要。",
+    "errorCode": null,
+    "errorMessage": null,
+    "artifactIds": [],
+    "presentation": null
+  }
+}

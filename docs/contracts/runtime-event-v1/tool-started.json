@@ -1,0 +1,22 @@
+{
+  "schemaVersion": "v1",
+  "eventId": "evt-0003",
+  "sequence": 3,
+  "eventType": "TOOL_STARTED",
+  "occurredAt": "2026-12-01T08:00:04Z",
+  "sessionId": "sess-contract-0001",
+  "runId": "run-contract-0001",
+  "requestId": "req-contract-0001",
+  "agentId": "agent-contract-0001",
+  "payload": {
+    "toolInvocationId": "tool-contract-0001",
+    "toolCallId": "call-contract-0001",
+    "parentLlmInvocationId": "llm-contract-0001",
+    "stepNo": 1,
+    "dispatchOrder": 1,
+    "toolName": "web_search",
+    "status": "RUNNING",
+    "association": "PERSISTED",
+    "argumentsSummary": "query=本周产品反馈"
+  }
+}

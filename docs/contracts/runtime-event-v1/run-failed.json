@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "v1",
+  "eventId": "evt-4003",
+  "sequence": 3,
+  "eventType": "RUN_FAILED",
+  "occurredAt": "2026-12-01T08:40:00Z",
+  "sessionId": "sess-contract-0005",
+  "runId": "run-contract-0005",
+  "requestId": "req-contract-0005",
+  "agentId": "agent-contract-0005",
+  "payload": {
+    "status": "FAILED",
+    "errorCode": "TOOL_TIMEOUT",
+    "errorMessage": "工具调用超时，运行已失败。"
+  }
+}
