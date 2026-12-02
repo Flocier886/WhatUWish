@@ -4,6 +4,7 @@ import { WorkbenchLayout } from '@/components/layout/WorkbenchLayout';
 import { TaskComposer } from '@/features/agents/TaskComposer';
 import { PendingRunMessage, type PendingRunState } from '@/features/conversation/PendingRunMessage';
 import { useRuntimeConsole } from '@/app/useRuntimeConsole';
+import { useComposerContext, HOME_DRAFT_KEY } from '@/app/providers/ComposerProvider';
 
 const homeSuggestions = [
   '帮我分析这次运行输出是否合理',
@@ -15,8 +16,8 @@ const homeSuggestions = [
 export function HomePage() {
   const { state, sessions, startRun, createSessionResult } = useRuntimeConsole();
   const navigate = useNavigate();
-  const [selectedAgentId, setSelectedAgentId] = useState<string>();
-  const [submitting, setSubmitting] = useState(false);
+  const composer = useComposerContext();
+  const bindComposerSession = composer.bindSession;
   const [suggestedTask, setSuggestedTask] = useState('');
   const [pending, setPending] = useState<PendingRunState>();
 
@@ -24,22 +25,20 @@ export function HomePage() {
   // 避免 RUN_CREATED 后、路由切换前出现“欢迎页 + 空输入框”的中间帧。
   const pendingRun = pending;
 
-  useEffect(() => {
-    if (!selectedAgentId) setSelectedAgentId(state.agents.find((agent) => agent.availability === 'AVAILABLE')?.agentId);
-  }, [selectedAgentId, state.agents]);
+  // 首页输入区没有会话凭据：附件保持 staged，直到首次发送时随新会话上传。
+  useEffect(() => { bindComposerSession(''); }, [bindComposerSession]);
 
   const recentSessions = sessions.filter((session) => session.archived !== true);
   const continuedSession = recentSessions.find((session) => session.sessionId === state.activeSessionId);
 
   const submit = async (task: string, maxStep: number, fileIds?: string[], sessionIdOverride?: string): Promise<boolean> => {
-    if (!selectedAgentId) return false;
-    setSubmitting(true);
+    if (!composer.selectedAgentId) return false;
     // TaskComposer 已按真实阶段写入 pending；这里只补 GenUi 等直接调用入口。
     setPending((current) => current && current.task === task ? current : { task, stage: 'starting-agent', attachments: [] });
     try {
       // 首页发送意味着开始一条新会话，不复用 localStorage 恢复的 activeSessionId。
       // 空会话附件会先建会话并上传，再由 TaskComposer 传入 sessionIdOverride。
-      const result = await startRun({ agentId: selectedAgentId, sessionId: sessionIdOverride ?? '', task, maxStep, fileIds });
+      const result = await startRun({ agentId: composer.selectedAgentId, sessionId: sessionIdOverride ?? '', task, maxStep, fileIds });
       // 成功时 pending 一直保留到路由切换；失败或缺少会话才回滚。
       if (!result.ok || !result.sessionId) setPending(undefined);
       if (result.ok && result.sessionId) navigate(`/c/${result.sessionId}`);
@@ -47,8 +46,6 @@ export function HomePage() {
     } catch {
       setPending(undefined);
       return false;
-    } finally {
-      setSubmitting(false);
     }
   };
 
@@ -87,16 +84,18 @@ export function HomePage() {
       </div>
       <TaskComposer
         agents={state.agents}
-        selectedAgentId={selectedAgentId}
-        onSelect={setSelectedAgentId}
-        submitting={submitting}
+        selectedAgentId={composer.selectedAgentId}
+        onSelect={composer.selectAgent}
+        submitting={composer.submitting}
         onSubmit={submit}
         onEnsureSession={ensureSessionForSend}
         onSendPending={(task, stage, attachments) => setPending({ task, stage, attachments })}
         onSendPendingCancelled={() => setPending(undefined)}
         suggestedTask={suggestedTask}
         onSuggestedTaskUsed={() => setSuggestedTask('')}
-        draftKey="whatuwish:draft:new-session"
+        draft={composer.drafts[HOME_DRAFT_KEY] ?? ''}
+        onDraftChange={(value) => composer.setDraft(HOME_DRAFT_KEY, value)}
+        uploads={composer.attachments}
       />
     </div>
   </WorkbenchLayout>;

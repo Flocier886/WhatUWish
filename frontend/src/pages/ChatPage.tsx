@@ -7,7 +7,9 @@ import { ErrorNotice } from '@/gateways/ErrorNotice';
 import { AppError, toAppError } from '@/gateways/app-error';
 import { mapErrorPresentation, type ErrorPresentation } from '@/gateways/error-presentation';
 import { SessionRouteSync } from '@/app/SessionRouteSync';
-import { panelForView, useInspectorRoute, viewForPanel } from '@/app/useInspectorRoute';
+import { panelForView, viewForPanel } from '@/app/useInspectorRoute';
+import { useComposerContext, CHAT_DRAFT_KEY } from '@/app/providers/ComposerProvider';
+import { useWorkspaceContext } from '@/app/providers/WorkspaceProvider';
 import { WorkbenchLayout } from '@/components/layout/WorkbenchLayout';
 import { RouteLoading, RouteMessage } from '@/components/layout/RouteState';
 import { TaskComposer } from '@/features/agents/TaskComposer';
@@ -54,9 +56,11 @@ export function ChatPage() {
     cancelRun, cancellingRunIds, unstoppableRunIds, cancelErrors,
     userInputsByRequestId, userInputQueryByRunId, answeringRequestIds, answerErrorsByRequestId, lastAnsweredRequestId,
     refreshUserInputs, answerUserInput, resumeAnsweredUserInput } = useRuntimeConsole();
-  const inspector = useInspectorRoute();
-  const [selectedAgentId, setSelectedAgentId] = useState<string>();
-  const [submitting, setSubmitting] = useState(false);
+  const inspector = useWorkspaceContext();
+  const composer = useComposerContext();
+  const bindComposerSession = composer.bindSession;
+  const { width: workspaceWidth, focused: workspaceFocused, setFocused: setWorkspaceFocused } = inspector;
+  const changeWorkspaceWidth = inspector.changeWidth;
   // 点击发送到首个 RUN_CREATED 之间的本地待启动反馈；不写入 Runtime Event。
   const [pending, setPending] = useState<PendingRunState & { runId?: string }>();
   const [suggestedTask, setSuggestedTask] = useState('');
@@ -64,12 +68,6 @@ export function ChatPage() {
   const [runLookupAttempt, setRunLookupAttempt] = useState(0);
   const [cancelNote, setCancelNote] = useState<string>();
   const runLookupKey = useRef('');
-  const [workspaceFocused, setWorkspaceFocused] = useState(false);
-  const [workspaceWidth, setWorkspaceWidth] = useState(() => {
-    const stored = typeof window === 'undefined' ? undefined : window.sessionStorage.getItem('runtime-workspace-width');
-    const parsed = stored ? Number(stored) : 480;
-    return Number.isFinite(parsed) ? Math.max(360, Math.min(640, parsed)) : 480;
-  });
   const conversationRef = useRef<HTMLDivElement>(null);
   const earlierScrollAnchor = useRef<{ sessionId: string; height: number; top: number } | null>(null);
   const { onScroll, hasUnreadOutput, returnToLatest } = useFollowLatestOutput(conversationRef, `${state.selectedRunId ?? ''}:${activeEvents.length}:${state.streamState}`);
@@ -230,9 +228,8 @@ export function ChatPage() {
     inspector.openPanel(target.kind === 'desktop' ? 'desktop' : 'process');
   };
 
-  useEffect(() => {
-    if (!selectedAgentId) setSelectedAgentId(state.agents.find((agent) => agent.availability === 'AVAILABLE')?.agentId);
-  }, [selectedAgentId, state.agents]);
+  // 附件队列绑定当前会话；切会话时由 ComposerProvider 重置，草稿与 Agent 选择不动。
+  useEffect(() => { bindComposerSession(sessionId); }, [bindComposerSession, sessionId]);
 
   useEffect(() => { setCancelNote(undefined); }, [sessionId]);
 
@@ -324,19 +321,13 @@ export function ChatPage() {
     }
   }, [operationsByRunId, sessionRunIds, state.activeSessionId, state.artifactsById, state.runsById, workspace, inspector]);
 
-  const changeWorkspaceWidth = (width: number) => {
-    setWorkspaceWidth(width);
-    window.sessionStorage.setItem('runtime-workspace-width', String(Math.round(width)));
-  };
-
   // 归档会话允许只读打开：输入区禁用并给出提示。
   const submit = async (task: string, maxStep: number, fileIds?: string[], sessionIdOverride?: string): Promise<boolean> => {
-    if (!selectedAgentId || sessionArchived || activeRunId) return false;
-    setSubmitting(true);
+    if (!composer.selectedAgentId || sessionArchived || activeRunId) return false;
     // TaskComposer 已按真实阶段写入 pending；这里只补 GenUi 等直接调用入口。
     setPending((current) => current && current.task === task ? current : { task, stage: 'starting-agent', attachments: [] });
     try {
-      const result = await startRun({ agentId: selectedAgentId, sessionId: sessionIdOverride ?? sessionId, task, maxStep, fileIds });
+      const result = await startRun({ agentId: composer.selectedAgentId, sessionId: sessionIdOverride ?? sessionId, task, maxStep, fileIds });
       if (result.ok) {
         if (result.runId) setPending((current) => current ? { ...current, runId: result.runId } : current);
         else setPending(undefined);
@@ -347,8 +338,6 @@ export function ChatPage() {
     } catch {
       setPending(undefined);
       return false;
-    } finally {
-      setSubmitting(false);
     }
   };
 
@@ -419,7 +408,7 @@ export function ChatPage() {
   return <WorkbenchLayout title={activeSessionTitle}
     subtitle={sessionViewState === 'READY' ? (waitingSubtitle ?? undefined) : '会话'} actions={actions}>
     <SessionRouteSync sessionId={sessionId} />
-    <GenUiActionBridge busy={submitting || state.streamState === 'STREAMING'} sendMessage={(message) => { void submit(message, 20); }} />
+    <GenUiActionBridge busy={composer.submitting || state.streamState === 'STREAMING'} sendMessage={(message) => { void submit(message, 20); }} />
     {sessionViewState === 'IDLE' || sessionViewState === 'LOADING'
       ? <div className="wb-chat"><RouteLoading label="正在加载会话…" description="正在恢复消息、运行记录与输入状态。" /></div>
       : sessionViewState === 'NOT_FOUND'
@@ -458,10 +447,13 @@ export function ChatPage() {
                   onRefreshStatus={() => { void refreshUserInputs(activeUserInput.runId); }} />
               : <fieldset disabled={sessionArchived} aria-describedby={sessionArchived ? 'archived-session-notice' : undefined}
                   style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
-                  <TaskComposer agents={state.agents} selectedAgentId={selectedAgentId} sessionId={sessionId}
+                  <TaskComposer agents={state.agents} selectedAgentId={composer.selectedAgentId} sessionId={sessionId}
                     activeRunId={activeRunId} cancelling={cancellingActiveRun} onCancelRun={handleCancelRun}
-                    onSelect={setSelectedAgentId} onCreateSession={startNewSession}
-                    submitting={submitting} onSubmit={submit} suggestedTask={suggestedTask}
+                    onSelect={composer.selectAgent} onCreateSession={startNewSession}
+                    submitting={composer.submitting} onSubmit={submit} suggestedTask={suggestedTask}
+                    draft={composer.drafts[CHAT_DRAFT_KEY] ?? ''}
+                    onDraftChange={(value) => composer.setDraft(CHAT_DRAFT_KEY, value)}
+                    uploads={composer.attachments}
                     onSendPending={(task, stage, attachments) => setPending((current) =>
                       current?.runId ? current : { task, stage, attachments })}
                     onSendPendingCancelled={() => setPending(undefined)}

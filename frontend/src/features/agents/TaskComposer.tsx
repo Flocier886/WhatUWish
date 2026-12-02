@@ -25,12 +25,15 @@ function writeDraft(key: string | undefined, value: string) {
   } catch { /* 本地存储不可用时静默降级 */ }
 }
 
-export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onSelect, onCreateSession, submitting, onSubmit, onEnsureSession, onSendPending, onSendPendingCancelled, suggestedTask, onSuggestedTaskUsed, draftKey }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; onCancelRun?(runId: string): void; onSelect(agentId: string): void; onCreateSession?(): void; submitting: boolean; onSubmit(task: string, maxStep: number, fileIds?: string[], sessionIdOverride?: string): Promise<boolean | void>; /** 空会话首次发送前创建会话；返回 undefined 表示创建失败。 */ onEnsureSession?(): Promise<string | undefined>; /** 发送点击即触发，随真实阶段更新待启动反馈。 */ onSendPending?(task: string, stage: PendingRunStage, attachments: PendingAttachmentInfo[]): void; onSendPendingCancelled?(): void; suggestedTask?: string; onSuggestedTaskUsed?(): void; draftKey?: string }) {
-  const [task, setTask] = useState(() => readDraft(draftKey));
+export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onSelect, onCreateSession, submitting, onSubmit, onEnsureSession, onSendPending, onSendPendingCancelled, suggestedTask, onSuggestedTaskUsed, draftKey, draft, onDraftChange, uploads: uploadsProp }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; onCancelRun?(runId: string): void; onSelect(agentId: string): void; onCreateSession?(): void; submitting: boolean; onSubmit(task: string, maxStep: number, fileIds?: string[], sessionIdOverride?: string): Promise<boolean | void>; /** 空会话首次发送前创建会话；返回 undefined 表示创建失败。 */ onEnsureSession?(): Promise<string | undefined>; /** 发送点击即触发，随真实阶段更新待启动反馈。 */ onSendPending?(task: string, stage: PendingRunStage, attachments: PendingAttachmentInfo[]): void; onSendPendingCancelled?(): void; suggestedTask?: string; onSuggestedTaskUsed?(): void; draftKey?: string; /** 受控草稿：由 ComposerProvider 持有，跨会话切换不丢。 */ draft?: string; onDraftChange?(value: string): void; uploads?: ReturnType<typeof useAttachmentUploads> }) {
+  const [internalTask, setInternalTask] = useState(() => readDraft(draftKey));
+  const controlledDraft = draft !== undefined;
+  const task = controlledDraft ? draft : internalTask;
   const updateTask = useCallback((value: string) => {
-    setTask(value);
+    if (controlledDraft) { onDraftChange?.(value); return; }
+    setInternalTask(value);
     writeDraft(draftKey, value);
-  }, [draftKey]);
+  }, [controlledDraft, draftKey, onDraftChange]);
   const [slowCancel, setSlowCancel] = useState(false);
   const [maxStep, setMaxStep] = useState(10);
   const [error, setError] = useState<string>();
@@ -51,7 +54,9 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
   const [previewFile, setPreviewFile] = useState<ConversationFile>();
   // 空会话首次发送时创建的会话：上传失败后重试复用，不重复建会话。
   const [createdSessionId, setCreatedSessionId] = useState<string>();
-  const uploads = useAttachmentUploads(sessionId);
+  // 独立挂载时使用内部队列；工作台内由 ComposerProvider 注入队列，切会话不重建 Provider。
+  const internalUploads = useAttachmentUploads(sessionId);
+  const uploads = uploadsProp ?? internalUploads;
   const hasFileAccess = Boolean(sessionId);
   const queued = uploads.order.map((id) => uploads.queue[id]).filter((item) => Boolean(item));
   const blockedByUpload = queued.some((item) => item.status === 'pending' || item.status === 'uploading' || item.status === 'error');
@@ -117,10 +122,11 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     return () => { window.removeEventListener('mousedown', close); window.removeEventListener('keydown', onEscape); };
   }, [filesOpen]);
 
-  // 草稿键变化（如从历史会话切回新对话）时恢复对应本地草稿。
+  // 草稿键变化（如从历史会话切回新对话）时恢复对应本地草稿；受控草稿由 Provider 管理。
   useEffect(() => {
-    setTask(readDraft(draftKey));
-  }, [draftKey]);
+    if (controlledDraft) return;
+    setInternalTask(readDraft(draftKey));
+  }, [controlledDraft, draftKey]);
 
   useEffect(() => {
     if (!suggestedTask) return;

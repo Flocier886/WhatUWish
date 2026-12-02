@@ -328,7 +328,8 @@ export interface RuntimeConsoleState {
   eventsByRunId: Record<string, RuntimeEvent[]>;
   artifactsById: Record<string, ArtifactReference>;
   reportDraftsByToolInvocationId: Record<string, ReportLiveDraft>;
-  streamState: 'IDLE' | 'CONNECTING' | 'STREAMING' | 'ERROR';
+  /** T-18：RECONNECTING 为退避重连中，REPLAY_FALLBACK 为回退 replay + 轮询。 */
+  streamState: 'IDLE' | 'CONNECTING' | 'STREAMING' | 'RECONNECTING' | 'REPLAY_FALLBACK' | 'ERROR';
   issues: RuntimeIssue[];
 }
 

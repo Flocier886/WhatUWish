@@ -1,5 +1,5 @@
 import type { AgentSummary, CancelRunResult, ConversationSnapshot, DeleteSessionResult, DesktopControlPayload, ReportContentDeltaPayload, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand, ToolProgressPayload, UserInputOption, UserInputRequest, UserInputStatus } from '@/domain/runtime/types';
-import type { ListSessionsOptions, RuntimeDataSource, SessionUpdatePatch, UserInputAnswerAck, UserInputAnswerCommand } from './RuntimeDataSource';
+import type { ListSessionsOptions, RunEventAttachOptions, RunEventCursorHandler, RuntimeDataSource, SessionUpdatePatch, UserInputAnswerAck, UserInputAnswerCommand } from './RuntimeDataSource';
 import { apiFetch } from './apiFetch';
 import { readEnvelope } from './api-envelope';
 import { AppError, isAppError, malformedResponse } from './app-error';
@@ -102,16 +102,30 @@ function parseEventPayload(raw: string, run: RunSummary): RuntimeEvent {
   return ensureRuntimeEvent(candidate, run);
 }
 
-function parseFrame(frame: string): { event?: string; data?: string } | undefined {
+/**
+ * SSE 帧解析：支持 `id:`、`event:`、多行 `data:` 与心跳注释。
+ * 心跳/注释帧返回 undefined；空 id 按 SSE 规范视为清空游标，因此不回调。
+ */
+function parseFrame(frame: string): { id?: string; event?: string; data?: string } | undefined {
   const lines = frame.split('\n');
   if (lines.every((line) => !line || line.startsWith(':'))) return undefined;
+  let id: string | undefined;
   let event: string | undefined;
   const data: string[] = [];
   for (const line of lines) {
+    if (line.startsWith('id:')) {
+      const value = line.slice(3).trim();
+      id = value || undefined;
+    }
     if (line.startsWith('event:')) event = line.slice(6).trim();
     if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
   }
-  return { event, data: data.join('\n') || undefined };
+  return { id, event, data: data.join('\n') || undefined };
+}
+
+function isTerminalRuntimeEvent(event: RuntimeEvent): boolean {
+  return event.eventType === 'RUN_COMPLETED' || event.eventType === 'RUN_FAILED'
+    || event.eventType === 'RUN_WAITING_USER_INPUT' || event.eventType === 'RUN_CANCELLED';
 }
 
 /** Runtime Event 目录由后端运行时拥有，不读取旧 ai_agent 表的 strategy/status 字段。 */
@@ -304,40 +318,81 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
     return { runId, status: data.status as CancelRunResult['status'], accepted: data.accepted };
   }
 
-  async subscribeRunEvents(runId: string, listener: (event: RuntimeEvent) => void, signal: AbortSignal): Promise<void> {
+  async subscribeRunEvents(
+    runId: string,
+    listener: (event: RuntimeEvent) => void,
+    signal: AbortSignal,
+    onCursor?: RunEventCursorHandler,
+  ): Promise<void> {
     const connection = this.streams.get(runId);
-    if (!connection) throw new AppError({ status: 0, code: 'NETWORK_ERROR', message: '未找到待消费的运行输出连接。', retryable: true, action: 'RETRY' });
-    const reader = connection.response.body?.getReader();
-    if (!reader) throw new AppError({ status: 0, code: 'NETWORK_ERROR', message: '运行输出响应不可读取。', retryable: true, action: 'RETRY' });
+    if (!connection) throw networkFailure('未找到待消费的运行输出连接。');
+    try {
+      await this.consumeEventStream(connection.response, connection.run, listener, signal, onCursor);
+    } finally {
+      if (this.streams.get(runId) === connection) this.streams.delete(runId);
+    }
+  }
+
+  /**
+   * T-18 续流：GET 带 Last-Event-ID 重新接入仍在执行的 Run。
+   * 续流帧身份以调用方提供的 replay Run 为准；未提供时拒绝接入，避免消费无归属事件。
+   */
+  async attachRunEvents(
+    runId: string,
+    listener: (event: RuntimeEvent) => void,
+    options: RunEventAttachOptions,
+    onCursor?: RunEventCursorHandler,
+  ): Promise<void> {
+    if (!options.run) throw malformedResponse('续流连接缺少 Run 关联信息。');
+    const headers: Record<string, string> = { Accept: 'text/event-stream' };
+    if (options.lastEventId) headers['Last-Event-ID'] = options.lastEventId;
+    const response = await apiFetch(`/api/v1/runtime-events/runs/${encodeURIComponent(runId)}/events`, { headers });
+    if (!response.ok) {
+      // SSE 建立前失败是 JSON envelope；不得把错误响应当作事件流消费。
+      await readEnvelope<never>(response);
+    }
+    if (!response.body) throw networkFailure('运行输出续流连接不可读取。');
+    await this.consumeEventStream(response, options.run, listener, options.signal, onCursor);
+  }
+
+  /** POST /run 与 GET 续流共用：解析 id/多行 data/心跳，终态前关闭按可重试错误上报。 */
+  private async consumeEventStream(
+    response: Response,
+    run: RunSummary,
+    listener: (event: RuntimeEvent) => void,
+    signal: AbortSignal,
+    onCursor?: RunEventCursorHandler,
+  ): Promise<void> {
+    const reader = response.body?.getReader();
+    if (!reader) throw networkFailure('运行输出响应不可读取。');
     const abort = () => { void reader.cancel(); };
     signal.addEventListener('abort', abort, { once: true });
+    let terminal = false;
     try {
       const decoder = new TextDecoder();
       let pending = '';
-      let terminal = false;
-      const deliver = (event: RuntimeEvent) => {
+      const deliverFrame = (rawFrame: string) => {
+        const frame = parseFrame(rawFrame);
+        if (!frame || frame.event !== 'runtime-event' || !frame.data) return;
+        const event = parseEventPayload(frame.data, run);
+        terminal = isTerminalRuntimeEvent(event);
+        // 游标优先取帧 `id:`；旧服务/测试帧没有 id 时回退事件 eventId。
+        onCursor?.(frame.id ?? event.eventId);
         listener(event);
-        terminal = event.eventType === 'RUN_COMPLETED' || event.eventType === 'RUN_FAILED'
-          || event.eventType === 'RUN_WAITING_USER_INPUT' || event.eventType === 'RUN_CANCELLED';
       };
       while (!signal.aborted) {
         const part = await reader.read();
         if (part.done) break;
         const split = splitFrames(pending + decoder.decode(part.value, { stream: true }));
         pending = split.rest;
-        split.frames.forEach((rawFrame) => {
-          const frame = parseFrame(rawFrame);
-          if (!frame || frame.event !== 'runtime-event' || !frame.data) return;
-          deliver(parseEventPayload(frame.data, connection.run));
-        });
+        split.frames.forEach(deliverFrame);
       }
-      const tail = decoder.decode();
-      const finalFrame = parseFrame(pending + tail);
-      if (finalFrame?.event === 'runtime-event' && finalFrame.data) deliver(parseEventPayload(finalFrame.data, connection.run));
-      if (!signal.aborted && !terminal) throw new AppError({ status: 0, code: 'NETWORK_ERROR', message: '运行输出连接在收到终态前关闭。', retryable: true, action: 'RETRY' });
+      const tail = splitFrames(pending + decoder.decode());
+      tail.frames.forEach(deliverFrame);
+      if (tail.rest.trim()) deliverFrame(tail.rest);
+      if (!signal.aborted && !terminal) throw networkFailure('运行输出连接在收到终态前关闭。');
     } finally {
       signal.removeEventListener('abort', abort);
-      this.streams.delete(runId);
       reader.releaseLock();
     }
   }

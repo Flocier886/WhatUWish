@@ -208,6 +208,14 @@ describe('runtimeReducer', () => {
     expect(state.reportDraftsByToolInvocationId).toEqual({});
   });
 
+  it('回放缺少终态事件时以 Run 摘要终态为准，避免等待态被误显示为 RUNNING', () => {
+    let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
+    state = runtimeReducer(state, { type: 'REPLAY_LOADED', run: { ...run, status: 'WAITING_USER_INPUT' }, events: [] });
+
+    expect(state.runsById[run.runId].status).toBe('WAITING_USER_INPUT');
+    expect(state.streamState).toBe('IDLE');
+  });
+
   it('断线时丢弃未持久化的 Report 草稿', () => {
     let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
     state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: makeEvent(1, 'REPORT_CONTENT_DELTA', {

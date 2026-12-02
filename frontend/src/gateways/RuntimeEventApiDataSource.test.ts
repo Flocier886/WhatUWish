@@ -198,6 +198,84 @@ describe('RuntimeEventApiDataSource', () => {
     expect(listener.mock.calls.map(([event]) => event.eventType)).toEqual(['RUN_STARTED', 'RUN_CANCELLED']);
   });
 
+  it('attachRunEvents 带 Last-Event-ID，解析 id:/多行 data/心跳并复用终态语义', async () => {
+    const run = { runId: 'run-attach', sessionId: 'session-a', requestId: 'request-attach', agentId: 'react-runtime', task: '任务', status: 'RUNNING' as const };
+    const base = { schemaVersion: 'v1', occurredAt: '2026-12-02T00:00:00Z', sessionId: run.sessionId, runId: run.runId,
+      requestId: run.requestId, agentId: run.agentId };
+    const first = { ...base, eventId: 'history:run-attach:started', sequence: 1, eventType: 'RUN_STARTED', payload: { status: 'RUNNING', task: '任务' } };
+    const second = { ...base, eventId: 'history:run-attach:completed', sequence: 2, eventType: 'RUN_COMPLETED', payload: { status: 'COMPLETED', summary: '完成' } };
+    const firstJson = JSON.stringify(first);
+    const splitAt = firstJson.indexOf('"eventId"');
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(`: heartbeat 2026-12-02T00:00:00Z\n\n`));
+        controller.enqueue(encoder.encode(`id: history:run-attach:started\nevent: runtime-event\ndata: ${firstJson.slice(0, splitAt)}\ndata: ${firstJson.slice(splitAt)}\n\n`));
+        controller.enqueue(encoder.encode(`id: history:run-attach:completed\nevent: runtime-event\ndata: ${JSON.stringify(second)}\n\n`));
+        controller.close();
+      },
+    });
+    const fetchMock = vi.fn().mockResolvedValue(new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const source = new RuntimeEventApiDataSource();
+    const listener = vi.fn();
+    const onCursor = vi.fn();
+
+    await expect(source.attachRunEvents('run-attach', listener, {
+      lastEventId: 'history:run-attach:previous', signal: new AbortController().signal, run,
+    }, onCursor)).resolves.toBeUndefined();
+
+    expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:8091/api/v1/runtime-events/runs/run-attach/events');
+    const headers = new Headers(fetchMock.mock.calls[0][1].headers);
+    expect(headers.get('Accept')).toBe('text/event-stream');
+    expect(headers.get('Last-Event-ID')).toBe('history:run-attach:previous');
+    expect(listener.mock.calls.map(([event]) => event.eventType)).toEqual(['RUN_STARTED', 'RUN_COMPLETED']);
+    expect(onCursor.mock.calls.map(([cursor]) => cursor)).toEqual(['history:run-attach:started', 'history:run-attach:completed']);
+  });
+
+  it('attachRunEvents 不带游标时不发送 Last-Event-ID，终态前关闭按可重试错误上报', async () => {
+    const run = { runId: 'run-attach', sessionId: 'session-a', requestId: 'request-attach', agentId: 'react-runtime', task: '任务', status: 'RUNNING' as const };
+    const started = { schemaVersion: 'v1', eventId: 'history:run-attach:started', sequence: 1, eventType: 'RUN_STARTED',
+      occurredAt: '2026-12-02T00:00:00Z', sessionId: run.sessionId, runId: run.runId, requestId: run.requestId, agentId: run.agentId,
+      payload: { status: 'RUNNING', task: '任务' } };
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(`id: ${started.eventId}\nevent: runtime-event\ndata: ${JSON.stringify(started)}\n\n`));
+        controller.close();
+      },
+    });
+    const fetchMock = vi.fn().mockResolvedValue(new Response(stream, { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const failure = await new RuntimeEventApiDataSource().attachRunEvents('run-attach', vi.fn(), {
+      signal: new AbortController().signal, run,
+    }).catch((cause: unknown) => cause);
+
+    expect(failure).toBeInstanceOf(AppError);
+    expect(failure).toMatchObject({ code: 'NETWORK_ERROR', retryable: true });
+    expect(new Headers(fetchMock.mock.calls[0][1].headers).has('Last-Event-ID')).toBe(false);
+  });
+
+  it('attachRunEvents 被 abort 时正常结束，不误报断线', async () => {
+    const run = { runId: 'run-attach', sessionId: 'session-a', requestId: 'request-attach', agentId: 'react-runtime', task: '任务', status: 'RUNNING' as const };
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(`: heartbeat 2026-12-02T00:00:00Z\n\n`));
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(stream, { status: 200 })));
+    const controller = new AbortController();
+
+    const pending = new RuntimeEventApiDataSource().attachRunEvents('run-attach', vi.fn(), {
+      signal: controller.signal, run,
+    });
+    controller.abort();
+
+    await expect(pending).resolves.toBeUndefined();
+  });
+
   it('解析会话与 Run 分页游标并透传 after', async () => {
     const fetchMock = vi.fn().mockImplementation((url: string) => {
       if (url.includes('/sessions?')) return Promise.resolve(new Response(JSON.stringify({ code: '0000', data: {

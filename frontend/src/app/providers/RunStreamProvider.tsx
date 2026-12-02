@@ -1,0 +1,878 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type PropsWithChildren } from 'react';
+import { createInitialState, runtimeReducer, type RuntimeAction } from '@/domain/runtime/event-reducer';
+import type {
+  DesktopControlPayload, RunReplay, RuntimeConsoleState, RuntimeEvent, SessionSummary, StartRunCommand, UserInputRequest,
+} from '@/domain/runtime/types';
+import { isTerminalStatus } from '@/domain/runtime/types';
+import type { RuntimeDataSource, UserInputAnswerCommand } from '@/gateways/RuntimeDataSource';
+import { AppError, isAppError } from '@/gateways/app-error';
+import type { SessionBridge } from './SessionProvider';
+import type {
+  AnswerUserInputOutcome, CancelRunOutcome, RunResolution, StartRunResult, UserInputAnswerTarget, UserInputQueryState,
+} from './types';
+
+export interface RunStreamContextValue {
+  state: RuntimeConsoleState;
+  refreshAgents(): Promise<void>;
+  refreshRuns(sessionId?: string): Promise<void>;
+  loadReplay(runId: string): Promise<RunReplay | undefined>;
+  resolveRun(runId: string, sessionId: string): Promise<RunResolution>;
+  selectRun(runId: string): void;
+  startRun(command: StartRunCommand): Promise<StartRunResult>;
+  cancelRun(runId: string): Promise<CancelRunOutcome>;
+  cancellingRunIds: ReadonlySet<string>;
+  unstoppableRunIds: ReadonlySet<string>;
+  cancelErrors: Record<string, unknown>;
+  runsHasMore: boolean;
+  runsLoadingEarlier: boolean;
+  loadEarlierRuns(): Promise<void>;
+  desktopControls: DesktopControlPayload[];
+  completeDesktopControl(controlId: string): Promise<boolean>;
+  userInputsByRequestId: Record<string, UserInputRequest>;
+  userInputQueryByRunId: Record<string, UserInputQueryState>;
+  answeringRequestIds: ReadonlySet<string>;
+  answerErrorsByRequestId: Record<string, unknown>;
+  lastAnsweredRequestId?: string;
+  refreshUserInputs(runId: string): Promise<void>;
+  answerUserInput(target: UserInputAnswerTarget, answer: UserInputAnswerCommand): Promise<AnswerUserInputOutcome>;
+  resumeAnsweredUserInput(target: UserInputAnswerTarget): Promise<AnswerUserInputOutcome>;
+}
+
+interface RunPageState {
+  sessionId: string;
+  nextCursor?: string;
+  hasMore: boolean;
+  loading: boolean;
+}
+
+const emptyRunPage: RunPageState = { sessionId: '', hasMore: false, loading: false };
+const RunStreamContext = createContext<RunStreamContextValue | undefined>(undefined);
+
+/** 409/404 表示服务端已无活跃令牌或 Run 不存在；继续当作活跃 Run 会把会话锁死。 */
+function isNonCancellableError(cause: unknown): boolean {
+  return isAppError(cause) && (cause.status === 409 || cause.status === 404
+    || cause.code === 'RUN_NOT_CANCELLABLE' || cause.code === 'NOT_FOUND');
+}
+
+function isSessionMissing(cause: unknown): boolean {
+  if (cause && typeof cause === 'object') {
+    const candidate = cause as { status?: unknown; code?: unknown; message?: unknown };
+    if (candidate.status === 404) return true;
+    if (typeof candidate.code === 'string' && /NOT_FOUND/i.test(candidate.code)) return true;
+    if (typeof candidate.message === 'string' && /404|NOT_FOUND|未找到|不存在|已删除/.test(candidate.message)) return true;
+    return false;
+  }
+  return typeof cause === 'string' && /404|NOT_FOUND|未找到|不存在|已删除/.test(cause);
+}
+
+function replayOrder(replay: RunReplay): string {
+  return replay.run.startedAt ?? '';
+}
+
+const TERMINAL_EVENT_TYPES = new Set<RuntimeEvent['eventType']>([
+  'RUN_COMPLETED', 'RUN_FAILED', 'RUN_WAITING_USER_INPUT', 'RUN_CANCELLED',
+]);
+
+/** T-18 §4.2：500ms → 1s → 2s → 2s → 2s，最多 5 次重连。 */
+const RECONNECT_BACKOFF_MS = [500, 1000, 2000, 2000, 2000] as const;
+const RECONNECTING_COPY = '连接中断，正在重新连接…';
+const RECONNECTED_COPY = '已重新连接，继续接收运行输出。';
+const REPLAY_FALLBACK_COPY = '实时连接不可用，正在通过历史回放跟踪运行。';
+const RECOVERY_FAILED_COPY = '运行输出连接已断开，且无法回补已提交的过程。';
+
+function pageIsHidden(): boolean {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+}
+
+/**
+ * Run 事件流、Run 列表、HITL、桌面接管与停止请求的唯一所有者。
+ * 会话切换由 sessionId 属性驱动；会话快照通过组合根注册的 bridge 注入。
+ */
+export function RunStreamProvider({ children, dataSource, sessionId, bridge, ensureSessionForRun, onRunStarted }: PropsWithChildren<{
+  dataSource: RuntimeDataSource;
+  sessionId: string;
+  bridge?: { current: SessionBridge };
+  ensureSessionForRun?: () => Promise<{ session?: SessionSummary; error?: unknown }>;
+  onRunStarted?: () => void;
+}>) {
+  const [state, dispatch] = useReducer(runtimeReducer, sessionId, createInitialState);
+  const controllers = useRef(new Map<string, AbortController>());
+  const terminalRunIds = useRef(new Set<string>());
+  const sessionRef = useRef(sessionId);
+  const mounted = useRef(true);
+  // T-18：每 Run 的续流游标、退避计时器、已尝试次数与页面隐藏期间的待重连标记。
+  const lastEventIdByRun = useRef(new Map<string, string>());
+  const reconnectTimers = useRef(new Map<string, number>());
+  const reconnectAttempts = useRef(new Map<string, number>());
+  const pendingReconnects = useRef(new Set<string>());
+  const reconnectingRunIdsRef = useRef<ReadonlySet<string>>(new Set());
+  const reconnectImpl = useRef<(runId: string) => void>(() => undefined);
+  const reconnectNow = useRef<(runId: string) => void>(() => undefined);
+  const [reconnectingRunIds, setReconnectingRunIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [runPage, setRunPage] = useState<RunPageState>(emptyRunPage);
+  const runPageRef = useRef<RunPageState>(emptyRunPage);
+  const [desktopControls, setDesktopControls] = useState<DesktopControlPayload[]>([]);
+  const [cancellingRunIds, setCancellingRunIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [unstoppableRunIds, setUnstoppableRunIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [cancelErrors, setCancelErrors] = useState<Record<string, unknown>>({});
+  const [userInputsByRequestId, setUserInputsByRequestId] = useState<Record<string, UserInputRequest>>({});
+  const [userInputQueryByRunId, setUserInputQueryByRunId] = useState<Record<string, UserInputQueryState>>({});
+  const [answeringRequestIds, setAnsweringRequestIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [answerErrorsByRequestId, setAnswerErrorsByRequestId] = useState<Record<string, unknown>>({});
+  const [lastAnsweredRequestId, setLastAnsweredRequestId] = useState<string>();
+  const answeringRef = useRef<Set<string>>(new Set());
+  const userInputQuerySeq = useRef(new Map<string, number>());
+  const autoQueriedUserInputs = useRef<Set<string>>(new Set());
+
+  const dispatchIfMounted = useCallback((action: RuntimeAction) => {
+    if (mounted.current) dispatch(action);
+  }, []);
+
+  const applyRunPage = useCallback((page: RunPageState) => {
+    runPageRef.current = page;
+    setRunPage(page);
+  }, []);
+
+  const setReconnectMarker = useCallback((runId: string, reconnecting: boolean) => {
+    setReconnectingRunIds((current) => {
+      const has = current.has(runId);
+      if (reconnecting === has) return current;
+      const next = new Set(current);
+      if (reconnecting) next.add(runId);
+      else next.delete(runId);
+      return next;
+    });
+  }, []);
+
+  const clearReconnectTimer = useCallback((runId: string) => {
+    const timer = reconnectTimers.current.get(runId);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      reconnectTimers.current.delete(runId);
+    }
+  }, []);
+
+  const stopReconnecting = useCallback((runId: string) => {
+    clearReconnectTimer(runId);
+    reconnectAttempts.current.delete(runId);
+    pendingReconnects.current.delete(runId);
+    setReconnectMarker(runId, false);
+  }, [clearReconnectTimer, setReconnectMarker]);
+
+  /** 终态/HITL 等待到达即停止重连；事件仍交给 reducer 收敛状态。 */
+  const handleRuntimeEvent = useCallback((runId: string, event: RuntimeEvent) => {
+    if (TERMINAL_EVENT_TYPES.has(event.eventType)) {
+      terminalRunIds.current.add(runId);
+      stopReconnecting(runId);
+    }
+    if (event.eventType === 'DESKTOP_CONTROL') {
+      const control = event.payload as DesktopControlPayload;
+      setDesktopControls((current) => [...current.filter((item) => item.controlId !== control.controlId), control]);
+    }
+    dispatchIfMounted({ type: 'EVENT_RECEIVED', event });
+  }, [dispatchIfMounted, stopReconnecting]);
+
+  useEffect(() => {
+    reconnectingRunIdsRef.current = reconnectingRunIds;
+  }, [reconnectingRunIds]);
+
+  useEffect(() => {
+    mounted.current = true;
+    const activeControllers = controllers.current;
+    const timers = reconnectTimers.current;
+    return () => {
+      mounted.current = false;
+      activeControllers.forEach((controller) => controller.abort());
+      timers.forEach((timer) => window.clearTimeout(timer));
+      timers.clear();
+    };
+  }, []);
+
+  const refreshAgents = useCallback(async () => {
+    dispatchIfMounted({ type: 'AGENTS_LOADING' });
+    try {
+      dispatchIfMounted({ type: 'AGENTS_LOADED', agents: await dataSource.listAgents() });
+    } catch {
+      dispatchIfMounted({ type: 'AGENTS_FAILED', message: '无法加载可用 Agent，请稍后重试。' });
+    }
+  }, [dataSource, dispatchIfMounted]);
+
+  useEffect(() => { void refreshAgents(); }, [refreshAgents]);
+
+  /** 终态到达后才结束“正在停止”；本地不提前改 Run 状态。 */
+  useEffect(() => {
+    const clearTerminal = (current: ReadonlySet<string>) => {
+      if (current.size === 0) return current;
+      let changed = false;
+      const next = new Set(current);
+      current.forEach((runId) => {
+        const run = state.runsById[runId];
+        if (run && isTerminalStatus(run.status)) { next.delete(runId); changed = true; }
+      });
+      return changed ? next : current;
+    };
+    setCancellingRunIds(clearTerminal);
+    setUnstoppableRunIds(clearTerminal);
+  }, [state.runsById]);
+
+  /**
+   * 会话切换只同步 reducer 的活动会话；Run 页与桌面控件由 onSessionSelected 同步清理，
+   * 避免 hydration 先完成、effect 后到把刚载入的分页/控件再清空。
+   */
+  useEffect(() => {
+    sessionRef.current = sessionId;
+    dispatchIfMounted({ type: 'SESSION_SELECTED', sessionId });
+  }, [dispatchIfMounted, sessionId]);
+
+  /** 组合根注册回调：SessionProvider 不直接读取 RunStream 内部状态。 */
+  useEffect(() => {
+    if (!bridge) return;
+    const handlers: SessionBridge = {
+      onSessionSelected: (selectedSessionId) => {
+        sessionRef.current = selectedSessionId;
+        setDesktopControls([]);
+        applyRunPage(emptyRunPage);
+      },
+      onConversationLoaded: (snapshot) => {
+        const sorted = [...snapshot.replays].sort((left, right) => replayOrder(left).localeCompare(replayOrder(right)));
+        dispatchIfMounted({ type: 'RUNS_LOADED', runs: sorted.map((replay) => replay.run) });
+        sorted.forEach((replay) => dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events }));
+        applyRunPage({ sessionId: snapshot.session.sessionId, nextCursor: snapshot.nextCursor, hasMore: snapshot.hasMore, loading: false });
+        if (dataSource.listDesktopControls) {
+          void dataSource.listDesktopControls(snapshot.session.sessionId).then((controls) => {
+            if (mounted.current && sessionRef.current === snapshot.session.sessionId) setDesktopControls(controls);
+          }).catch(() => {
+            if (mounted.current && sessionRef.current === snapshot.session.sessionId) setDesktopControls([]);
+          });
+        }
+      },
+      onConversationLoadFailed: (failedSessionId) => {
+        applyRunPage({ sessionId: failedSessionId, hasMore: false, loading: false });
+        dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `session-${Date.now()}`, sessionId: failedSessionId,
+          message: '无法加载此会话的历史记录，请稍后重试。' } });
+      },
+      onIssue: (issue) => dispatchIfMounted({ type: 'ISSUE_REPORTED', issue }),
+    };
+    bridge.current = { ...bridge.current, ...handlers };
+    return () => {
+      delete bridge.current.onSessionSelected;
+      delete bridge.current.onConversationLoaded;
+      delete bridge.current.onConversationLoadFailed;
+      delete bridge.current.onIssue;
+    };
+  }, [applyRunPage, bridge, dataSource, dispatchIfMounted]);
+
+  const refreshRuns = useCallback(async (targetSessionId?: string) => {
+    const target = targetSessionId ?? sessionRef.current;
+    try {
+      dispatchIfMounted({ type: 'RUNS_LOADED', runs: await dataSource.listRuns(target) });
+    } catch {
+      dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `history-${Date.now()}`, message: '无法加载 session 历史 Run。' } });
+    }
+  }, [dataSource, dispatchIfMounted]);
+
+  /** T-09：查询失败只标记该 Run 的问题详情不可读，不把等待 Run 当作完成。 */
+  const refreshUserInputs = useCallback(async (runId: string) => {
+    if (!runId) return;
+    if (!dataSource.listUserInputs) {
+      setUserInputQueryByRunId((current) => ({ ...current, [runId]: { state: 'READY' } }));
+      return;
+    }
+    const sequence = (userInputQuerySeq.current.get(runId) ?? 0) + 1;
+    userInputQuerySeq.current.set(runId, sequence);
+    setUserInputQueryByRunId((current) => ({ ...current, [runId]: { state: 'LOADING' } }));
+    try {
+      const requests = await dataSource.listUserInputs(runId);
+      if (!mounted.current || userInputQuerySeq.current.get(runId) !== sequence) return;
+      setUserInputsByRequestId((current) => {
+        const next = { ...current };
+        requests.forEach((request) => { next[request.requestId] = request; });
+        return next;
+      });
+      setUserInputQueryByRunId((current) => ({ ...current, [runId]: { state: 'READY' } }));
+    } catch (error) {
+      if (!mounted.current || userInputQuerySeq.current.get(runId) !== sequence) return;
+      setUserInputQueryByRunId((current) => ({ ...current, [runId]: { state: 'ERROR', error } }));
+    }
+  }, [dataSource]);
+
+  // 等待事件到达或刷新恢复后补全问题详情；无 requestId 的桌面接管不调用 user-input API。
+  useEffect(() => {
+    (state.runIdsBySession[sessionId] ?? []).forEach((runId) => {
+      const run = state.runsById[runId];
+      if (!run || run.status !== 'WAITING_USER_INPUT') return;
+      const waiting = [...(state.eventsByRunId[runId] ?? [])].reverse()
+        .find((event) => event.eventType === 'RUN_WAITING_USER_INPUT');
+      const requestId = (waiting?.payload as { requestId?: unknown } | undefined)?.requestId;
+      if (typeof requestId !== 'string' || !requestId.trim()) return;
+      const key = `${runId}:${requestId}`;
+      if (autoQueriedUserInputs.current.has(key)) return;
+      autoQueriedUserInputs.current.add(key);
+      void refreshUserInputs(runId);
+    });
+  }, [refreshUserInputs, sessionId, state.eventsByRunId, state.runIdsBySession, state.runsById]);
+
+  /** 会话详情按游标加载更早的 Run；重复点击不会并发请求。 */
+  const loadEarlierRuns = useCallback(async () => {
+    const current = runPageRef.current;
+    const activeSessionId = sessionRef.current;
+    if (current.sessionId !== activeSessionId || !current.hasMore || current.loading || !current.nextCursor) return;
+    applyRunPage({ ...current, loading: true });
+    try {
+      const snapshot = await dataSource.getConversation(activeSessionId, current.nextCursor);
+      if (sessionRef.current !== activeSessionId) return;
+      const replays = [...snapshot.replays].sort((left, right) => replayOrder(left).localeCompare(replayOrder(right)));
+      dispatchIfMounted({ type: 'RUNS_LOADED', runs: replays.map((replay) => replay.run), prepend: true });
+      replays.forEach((replay) => dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events }));
+      applyRunPage({ sessionId: activeSessionId, nextCursor: snapshot.nextCursor, hasMore: snapshot.hasMore, loading: false });
+    } catch {
+      applyRunPage({ ...current, loading: false });
+      dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `history-earlier-${Date.now()}`, sessionId: activeSessionId,
+        message: '无法加载更早的历史记录，请稍后重试。' } });
+    }
+  }, [applyRunPage, dataSource, dispatchIfMounted]);
+
+  const runningReplayIds = (state.runIdsBySession[sessionId] ?? [])
+    .filter((id) => {
+      const run = state.runsById[id];
+      return run && (run.status === 'RUNNING' || run.status === 'CONNECTING')
+        && !controllers.current.has(id) && !reconnectingRunIds.has(id);
+    }).join(',');
+
+  // 页面重载后 POST SSE 已不存在；持续读取账本回放，直到 Run 落入终态。
+  useEffect(() => {
+    if (!runningReplayIds) return;
+    const activeSessionId = sessionRef.current;
+    let stopped = false;
+    let pending = false;
+    const poll = async () => {
+      // 页面隐藏时停止主动轮询；可见后下一轮继续，不取消 Run。
+      if (pending || stopped || pageIsHidden()) return;
+      pending = true;
+      try {
+        for (const runId of runningReplayIds.split(',')) {
+          if (controllers.current.has(runId)) continue;
+          const replay = await dataSource.getRunReplay(runId);
+          if (stopped || sessionRef.current !== activeSessionId) return;
+          dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events });
+        }
+      } catch { /* 下一轮继续尝试；已显示的回放不受临时网络故障影响。 */ }
+      finally { pending = false; }
+    };
+    const timer = window.setInterval(() => { void poll(); }, 2000);
+    return () => { stopped = true; window.clearInterval(timer); };
+  }, [dataSource, dispatchIfMounted, runningReplayIds]);
+
+  /** 重连失败或端点不支持续流：回退到 replay + 2s 轮询，不伪造实时输出。 */
+  const recoverDisconnectedRun = useCallback(async (runId: string) => {
+    stopReconnecting(runId);
+    try {
+      const replay = await dataSource.getRunReplay(runId);
+      dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events });
+      const terminal = isTerminalStatus(replay.run.status)
+        || replay.events.some((event) => TERMINAL_EVENT_TYPES.has(event.eventType));
+      if (terminal) terminalRunIds.current.add(runId);
+      dispatchIfMounted({
+        type: 'STREAM_STATE_CHANGED',
+        state: terminal ? 'IDLE' : 'REPLAY_FALLBACK',
+        message: terminal ? undefined : REPLAY_FALLBACK_COPY,
+      });
+    } catch {
+      dispatchIfMounted({ type: 'STREAM_STATE_CHANGED', state: 'ERROR', message: RECOVERY_FAILED_COPY });
+    }
+  }, [dataSource, dispatchIfMounted, stopReconnecting]);
+
+  /**
+   * T-18 重连主流程。每次尝试先加载 replay 对齐 Run 摘要与事件，再带 replay 最后 eventId 接入；
+   * 页面隐藏只登记待重连，不做新请求。5 次仍失败则回退 replay + 轮询。
+   */
+  useEffect(() => {
+    const timers = reconnectTimers.current;
+    const scheduleAttempt = (runId: string, attempt: number) => {
+      if (terminalRunIds.current.has(runId)) return;
+      reconnectAttempts.current.set(runId, attempt);
+      if (attempt >= RECONNECT_BACKOFF_MS.length) {
+        void recoverDisconnectedRun(runId);
+        return;
+      }
+      clearReconnectTimer(runId);
+      if (pageIsHidden()) {
+        pendingReconnects.current.add(runId);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        reconnectTimers.current.delete(runId);
+        void runAttempt(runId, attempt);
+      }, RECONNECT_BACKOFF_MS[attempt]);
+      reconnectTimers.current.set(runId, timer);
+    };
+
+    const runAttempt = async (runId: string, attempt: number) => {
+      if (terminalRunIds.current.has(runId)) {
+        stopReconnecting(runId);
+        return;
+      }
+      if (pageIsHidden()) {
+        reconnectAttempts.current.set(runId, attempt);
+        pendingReconnects.current.add(runId);
+        return;
+      }
+      reconnectAttempts.current.set(runId, attempt);
+      let replay: RunReplay;
+      try {
+        replay = await dataSource.getRunReplay(runId);
+      } catch {
+        scheduleAttempt(runId, attempt + 1);
+        return;
+      }
+      if (terminalRunIds.current.has(runId)) {
+        stopReconnecting(runId);
+        return;
+      }
+      // 会话已切换或被切换中断：不为旧会话继续重连。
+      if (sessionRef.current !== replay.run.sessionId) {
+        stopReconnecting(runId);
+        return;
+      }
+      dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events });
+      const replayTerminal = isTerminalStatus(replay.run.status)
+        || replay.events.some((event) => TERMINAL_EVENT_TYPES.has(event.eventType));
+      if (replayTerminal) {
+        terminalRunIds.current.add(runId);
+        dispatchIfMounted({ type: 'STREAM_STATE_CHANGED', state: 'IDLE' });
+        stopReconnecting(runId);
+        return;
+      }
+      if (!dataSource.attachRunEvents) {
+        void recoverDisconnectedRun(runId);
+        return;
+      }
+      const sorted = [...replay.events].sort((left, right) => left.sequence - right.sequence);
+      const cursor = sorted.at(-1)?.eventId ?? lastEventIdByRun.current.get(runId);
+      const controller = new AbortController();
+      controllers.current.get(runId)?.abort();
+      controllers.current.set(runId, controller);
+      let connected = false;
+      try {
+        await dataSource.attachRunEvents(runId, (event) => {
+          if (!connected) {
+            connected = true;
+            reconnectAttempts.current.set(runId, 0);
+            dispatchIfMounted({ type: 'STREAM_STATE_CHANGED', state: 'STREAMING', message: RECONNECTED_COPY });
+          }
+          handleRuntimeEvent(runId, event);
+        }, { lastEventId: cursor, signal: controller.signal, run: replay.run }, (lastEventId) => {
+          lastEventIdByRun.current.set(runId, lastEventId);
+        });
+      } catch (cause) {
+        if (controller.signal.aborted || terminalRunIds.current.has(runId)) return;
+        // 404/无权限等不可重试错误直接回退，避免无意义退避。
+        if (isAppError(cause) && !cause.retryable) {
+          void recoverDisconnectedRun(runId);
+          return;
+        }
+        scheduleAttempt(runId, attempt + 1);
+        return;
+      } finally {
+        if (controllers.current.get(runId) === controller) controllers.current.delete(runId);
+      }
+      if (terminalRunIds.current.has(runId)) {
+        stopReconnecting(runId);
+        return;
+      }
+      // 正常关闭但未收到终态：按一次失败继续退避。
+      scheduleAttempt(runId, attempt + 1);
+    };
+
+    reconnectImpl.current = (runId: string) => {
+      if (terminalRunIds.current.has(runId)) return;
+      // 无续流端点：不做假重连，立即回退 replay + 轮询。
+      if (!dataSource.attachRunEvents) {
+        void recoverDisconnectedRun(runId);
+        return;
+      }
+      reconnectAttempts.current.set(runId, 0);
+      setReconnectMarker(runId, true);
+      dispatchIfMounted({ type: 'STREAM_STATE_CHANGED', state: 'RECONNECTING', message: RECONNECTING_COPY });
+      scheduleAttempt(runId, 0);
+    };
+    reconnectNow.current = (runId: string) => {
+      if (controllers.current.has(runId) || terminalRunIds.current.has(runId)) return;
+      void runAttempt(runId, reconnectAttempts.current.get(runId) ?? 0);
+    };
+    return () => {
+      reconnectImpl.current = () => undefined;
+      reconnectNow.current = () => undefined;
+      timers.forEach((timer) => window.clearTimeout(timer));
+      timers.clear();
+    };
+  }, [clearReconnectTimer, dataSource, dispatchIfMounted, handleRuntimeEvent, recoverDisconnectedRun,
+    setReconnectMarker, stopReconnecting]);
+
+  // 页面可见：立即重试所有待重连 Run（每次尝试内部会先 replay 对齐）。
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      const pendingRunIds = new Set([
+        ...pendingReconnects.current,
+        ...reconnectingRunIdsRef.current,
+      ]);
+      pendingReconnects.current.clear();
+      pendingRunIds.forEach((runId) => {
+        clearReconnectTimer(runId);
+        reconnectNow.current(runId);
+      });
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [clearReconnectTimer]);
+
+  const subscribe = useCallback((runId: string) => {
+    controllers.current.get(runId)?.abort();
+    const controller = new AbortController();
+    controllers.current.set(runId, controller);
+    terminalRunIds.current.delete(runId);
+    dispatchIfMounted({ type: 'STREAM_STATE_CHANGED', state: 'CONNECTING' });
+    void dataSource.subscribeRunEvents(runId, (event: RuntimeEvent) => {
+      handleRuntimeEvent(runId, event);
+    }, controller.signal, (lastEventId) => {
+      lastEventIdByRun.current.set(runId, lastEventId);
+    }).catch(() => {
+      if (controller.signal.aborted || terminalRunIds.current.has(runId)) return;
+      reconnectImpl.current(runId);
+    }).finally(() => {
+      if (controllers.current.get(runId) === controller) controllers.current.delete(runId);
+    });
+  }, [dataSource, dispatchIfMounted, handleRuntimeEvent]);
+
+  const startRun = useCallback(async (command: StartRunCommand): Promise<StartRunResult> => {
+    let targetSessionId = command.sessionId;
+    try {
+      // 首页或未绑定会话时直接发送：先落一条会话，再开始运行。
+      if (!targetSessionId) {
+        applyRunPage(emptyRunPage);
+        const ensured = await ensureSessionForRun?.();
+        if (!ensured?.session) {
+          throw ensured?.error instanceof Error ? ensured.error : new Error('无法创建新的会话，请检查网络后重试。');
+        }
+        targetSessionId = ensured.session.sessionId;
+        sessionRef.current = targetSessionId;
+        dispatchIfMounted({ type: 'SESSION_SELECTED', sessionId: targetSessionId });
+      }
+      sessionRef.current = targetSessionId;
+      const run = await dataSource.startRun({ ...command, sessionId: targetSessionId });
+      dispatchIfMounted({ type: 'RUN_CREATED', run });
+      onRunStarted?.();
+      subscribe(run.runId);
+      return { ok: true, sessionId: targetSessionId, runId: run.runId };
+    } catch (cause) {
+      dispatchIfMounted({ type: 'STREAM_STATE_CHANGED', state: 'ERROR', message:
+        cause instanceof Error ? cause.message : '无法创建新的 Run，请检查输入后重试。' });
+      return { ok: false, sessionId: targetSessionId || undefined };
+    }
+  }, [applyRunPage, dataSource, dispatchIfMounted, ensureSessionForRun, onRunStarted, subscribe]);
+
+  const completeDesktopControl = useCallback(async (controlId: string) => {
+    if (!dataSource.completeDesktopControl || !dataSource.resumeDesktopControl) return false;
+    const sessionId = sessionRef.current;
+    try {
+      const control = await dataSource.completeDesktopControl(sessionId, controlId);
+      setDesktopControls((current) => [...current.filter((item) => item.controlId !== controlId), control]);
+      if (!control.resumeRequestId) throw new Error('服务端未返回续跑标识');
+      const source = state.runsById[control.sourceRunId];
+      if (!source) throw new Error('无法定位源 Run');
+      const run = await dataSource.resumeDesktopControl(sessionId, control.resumeRequestId, source.agentId);
+      dispatchIfMounted({ type: 'RUN_CREATED', run });
+      subscribe(run.runId);
+      return true;
+    } catch (cause) {
+      dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `desktop-${Date.now()}`,
+        message: cause instanceof Error ? cause.message : '桌面续跑失败' } });
+      return false;
+    }
+  }, [dataSource, dispatchIfMounted, state.runsById, subscribe]);
+
+  /**
+   * T-09/KI-HITL-002：answer 与 resume 分两段记账。
+   * answer 200 后立即保存 ANSWERED + resumeRequestId；resume 失败时不得再声称“回答没有提交成功”，
+   * 改由已答标记展示“回答已保存、运行未继续”并只重试 resume。
+   */
+  const answerUserInput = useCallback(async (target: UserInputAnswerTarget, answer: UserInputAnswerCommand): Promise<AnswerUserInputOutcome> => {
+    const { sessionId: targetSessionId, runId, requestId } = target;
+    if (!requestId || answeringRef.current.has(requestId)) return { ok: false };
+    // 已回答/已结束的问题不再发请求；UI 收起 Dock 之前也不允许重复提交。
+    const existingRequest = userInputsByRequestId[requestId];
+    if (existingRequest?.status === 'ANSWERED') {
+      return { ok: true, answerSaved: true, resumeRequestId: existingRequest.resumeRequestId };
+    }
+    if (existingRequest?.status === 'EXPIRED' || existingRequest?.status === 'CANCELLED') return { ok: false };
+    if (!dataSource.answerUserInput || !dataSource.resumeUserInput) {
+      const error = new AppError({
+        status: 0, code: 'FEATURE_UNAVAILABLE', message: '当前数据源不支持回答问题，请刷新后重试。', retryable: false,
+      });
+      setAnswerErrorsByRequestId((current) => ({ ...current, [requestId]: error }));
+      return { ok: false, error };
+    }
+    answeringRef.current.add(requestId);
+    setAnsweringRequestIds((current) => new Set(current).add(requestId));
+    setAnswerErrorsByRequestId((current) => {
+      if (!(requestId in current)) return current;
+      const next = { ...current };
+      delete next[requestId];
+      return next;
+    });
+    try {
+      const ack = await dataSource.answerUserInput(targetSessionId, requestId, answer);
+      // answer 已落账：先保存回答事实，后续 resume 失败也不会回退成“未提交”。
+      const answeredAt = new Date().toISOString();
+      if (mounted.current) {
+        setUserInputsByRequestId((current) => {
+          const existing = current[requestId];
+          const nextRequest: UserInputRequest = {
+            requestId,
+            runId,
+            sessionId: targetSessionId,
+            kind: existing?.kind ?? 'QUESTION',
+            question: existing?.question ?? '',
+            allowFreeText: existing?.allowFreeText ?? true,
+            status: 'ANSWERED',
+            resumeRequestId: ack.resumeRequestId,
+            ...(existing?.options ? { options: existing.options } : {}),
+            ...(answer.optionId ? { answerOptionId: answer.optionId } : {}),
+            ...(answer.text ? { answerText: answer.text } : {}),
+            ...(existing?.expiresAt ? { expiresAt: existing.expiresAt } : {}),
+            answeredAt,
+          };
+          return { ...current, [requestId]: nextRequest };
+        });
+        setLastAnsweredRequestId(requestId);
+      }
+
+      try {
+        const run = await dataSource.resumeUserInput(targetSessionId, ack.resumeRequestId, state.runsById[runId]?.agentId);
+        if (mounted.current) {
+          setUserInputsByRequestId((current) => {
+            const existing = current[requestId];
+            if (!existing) return current;
+            return { ...current, [requestId]: { ...existing, resumeRunId: run.runId } };
+          });
+          dispatchIfMounted({ type: 'RUN_CREATED', run });
+          subscribe(run.runId);
+          onRunStarted?.();
+        }
+        return { ok: true, answerSaved: true, resumeRequestId: ack.resumeRequestId };
+      } catch (error) {
+        if (mounted.current) {
+          setAnswerErrorsByRequestId((current) => ({ ...current, [requestId]: error }));
+          // 409/404 说明问题或续跑状态已变化：以服务端查询为准，不保留可回答表单。
+          if (isAppError(error) && (error.status === 409 || error.status === 404)) void refreshUserInputs(runId);
+          // 续跑可能已在服务端创建新 Run；刷新列表让活跃 Run 能被回补跟踪。
+          void refreshRuns(targetSessionId);
+        }
+        return { ok: false, answerSaved: true, resumeRequestId: ack.resumeRequestId, error };
+      }
+    } catch (error) {
+      if (mounted.current) {
+        setAnswerErrorsByRequestId((current) => ({ ...current, [requestId]: error }));
+        // 409/404 说明问题状态已变化：以服务端查询为准，不继续展示可提交表单。
+        if (isAppError(error) && (error.status === 409 || error.status === 404)) void refreshUserInputs(runId);
+        // 续跑可能已在服务端创建新 Run；刷新列表让活跃 Run 能被回补跟踪。
+        void refreshRuns(targetSessionId);
+      }
+      return { ok: false, error };
+    } finally {
+      answeringRef.current.delete(requestId);
+      if (mounted.current) {
+        setAnsweringRequestIds((current) => {
+          if (!current.has(requestId)) return current;
+          const next = new Set(current);
+          next.delete(requestId);
+          return next;
+        });
+      }
+    }
+  }, [dataSource, dispatchIfMounted, onRunStarted, refreshRuns, refreshUserInputs, state.runsById,
+    subscribe, userInputsByRequestId]);
+
+  /** answer 已成功但 resume 未完成：只重试续跑，绝不再发 answer。 */
+  const resumeAnsweredUserInput = useCallback(async (target: UserInputAnswerTarget): Promise<AnswerUserInputOutcome> => {
+    const { sessionId: targetSessionId, runId, requestId } = target;
+    const existing = userInputsByRequestId[requestId];
+    if (!requestId || !existing || existing.status !== 'ANSWERED') return { ok: false };
+    if (existing.resumeRunId) return { ok: true, answerSaved: true, resumeRequestId: existing.resumeRequestId };
+    if (answeringRef.current.has(requestId)) return { ok: false, answerSaved: true, resumeRequestId: existing.resumeRequestId };
+    if (!dataSource.resumeUserInput) {
+      const error = new AppError({
+        status: 0, code: 'FEATURE_UNAVAILABLE', message: '当前数据源不支持继续运行，请刷新后重试。', retryable: false,
+      });
+      setAnswerErrorsByRequestId((current) => ({ ...current, [requestId]: error }));
+      return { ok: false, answerSaved: true, error };
+    }
+    if (!existing.resumeRequestId) {
+      const error = new AppError({
+        status: 0, code: 'INVALID_STATE', message: '回答已保存，但服务端未返回续跑标识。请刷新后重试。', retryable: true,
+      });
+      setAnswerErrorsByRequestId((current) => ({ ...current, [requestId]: error }));
+      return { ok: false, answerSaved: true, error };
+    }
+    answeringRef.current.add(requestId);
+    setAnsweringRequestIds((current) => new Set(current).add(requestId));
+    setAnswerErrorsByRequestId((current) => {
+      if (!(requestId in current)) return current;
+      const next = { ...current };
+      delete next[requestId];
+      return next;
+    });
+    try {
+      const run = await dataSource.resumeUserInput(targetSessionId, existing.resumeRequestId, state.runsById[runId]?.agentId);
+      if (mounted.current) {
+        setUserInputsByRequestId((current) => {
+          const currentRequest = current[requestId];
+          if (!currentRequest) return current;
+          return { ...current, [requestId]: { ...currentRequest, resumeRunId: run.runId } };
+        });
+        setLastAnsweredRequestId(requestId);
+        dispatchIfMounted({ type: 'RUN_CREATED', run });
+        subscribe(run.runId);
+        onRunStarted?.();
+      }
+      return { ok: true, answerSaved: true, resumeRequestId: existing.resumeRequestId };
+    } catch (error) {
+      if (mounted.current) {
+        setAnswerErrorsByRequestId((current) => ({ ...current, [requestId]: error }));
+        // 409/404 时以服务端 Run/问题状态为准，避免继续展示无效的续跑入口。
+        if (isAppError(error) && (error.status === 409 || error.status === 404)) void refreshUserInputs(runId);
+        void refreshRuns(targetSessionId);
+      }
+      return { ok: false, answerSaved: true, resumeRequestId: existing.resumeRequestId, error };
+    } finally {
+      answeringRef.current.delete(requestId);
+      if (mounted.current) {
+        setAnsweringRequestIds((current) => {
+          if (!current.has(requestId)) return current;
+          const next = new Set(current);
+          next.delete(requestId);
+          return next;
+        });
+      }
+    }
+  }, [dataSource, dispatchIfMounted, onRunStarted, refreshRuns, refreshUserInputs, state.runsById,
+    subscribe, userInputsByRequestId]);
+
+  const loadReplay = useCallback(async (runId: string) => {
+    try {
+      const replay = await dataSource.getRunReplay(runId);
+      dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events });
+      return replay;
+    } catch {
+      dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `replay-${Date.now()}`, runId, message: '无法加载该 Run 的历史回放。' } });
+      return undefined;
+    }
+  }, [dataSource, dispatchIfMounted]);
+
+  /** 显式停止：只发起请求并进入“正在停止”；终态以 RUN_CANCELLED/回放为准。 */
+  const cancelRun = useCallback(async (runId: string): Promise<CancelRunOutcome> => {
+    if (!runId) return { ok: false, accepted: false };
+    setCancellingRunIds((current) => current.has(runId) ? current : new Set(current).add(runId));
+    setCancelErrors((current) => {
+      if (!(runId in current)) return current;
+      const next = { ...current };
+      delete next[runId];
+      return next;
+    });
+    try {
+      const result = await dataSource.cancelRun(runId);
+      if (!mounted.current) return { ok: true, accepted: result.accepted, status: result.status };
+      // 受理成功说明服务端仍能控制该 Run；清除此前“不可停止”标记。
+      setUnstoppableRunIds((current) => {
+        if (!current.has(runId)) return current;
+        const next = new Set(current);
+        next.delete(runId);
+        return next;
+      });
+      if (!result.accepted) {
+        setCancellingRunIds((current) => {
+          if (!current.has(runId)) return current;
+          const next = new Set(current);
+          next.delete(runId);
+          return next;
+        });
+        // accepted=false 表示服务端已有终态；以权威回放对账，不在本地改 Run 状态。
+        void loadReplay(runId);
+      } else if (state.runsById[runId]?.status === 'WAITING_USER_INPUT') {
+        // 等待中的 Run 没有打开的 SSE 连接；受理停止后主动回放，才能拿到 RUN_CANCELLED。
+        void loadReplay(runId);
+      }
+      return { ok: true, accepted: result.accepted, status: result.status };
+    } catch (error) {
+      if (mounted.current) {
+        setCancellingRunIds((current) => {
+          if (!current.has(runId)) return current;
+          const next = new Set(current);
+          next.delete(runId);
+          return next;
+        });
+        setCancelErrors((current) => ({ ...current, [runId]: error }));
+        // 409/404：服务端已无活跃令牌或 Run 不存在，本进程不再把它当作可停止的活跃 Run。
+        // 只标记“不可停止”，不伪造 CANCELLED/COMPLETED/FAILED 终态。
+        if (isNonCancellableError(error)) {
+          setUnstoppableRunIds((current) => current.has(runId) ? current : new Set(current).add(runId));
+        }
+        dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `cancel-${Date.now()}`, runId,
+          message: error instanceof Error ? error.message : '停止请求失败，请稍后重试。' } });
+      }
+      return { ok: false, accepted: false, error };
+    }
+  }, [dataSource, dispatchIfMounted, loadReplay, state.runsById]);
+
+  const resolveRun = useCallback(async (runId: string, targetSessionId: string): Promise<RunResolution> => {
+    try {
+      const replay = await dataSource.getRunReplay(runId);
+      // 其他会话的 Run 不注入当前会话状态，避免串会话展示。
+      if (replay.run.sessionId !== targetSessionId) return 'MISSING';
+      dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events });
+      return 'FOUND';
+    } catch (cause) {
+      return isSessionMissing(cause) ? 'MISSING' : 'ERROR';
+    }
+  }, [dataSource, dispatchIfMounted]);
+
+  const value = useMemo<RunStreamContextValue>(() => ({
+    state,
+    refreshAgents,
+    refreshRuns,
+    loadReplay,
+    resolveRun,
+    selectRun: (runId) => dispatchIfMounted({ type: 'RUN_SELECTED', runId }),
+    startRun,
+    cancelRun,
+    cancellingRunIds,
+    unstoppableRunIds,
+    cancelErrors,
+    runsHasMore: runPage.sessionId === sessionId && runPage.hasMore,
+    runsLoadingEarlier: runPage.sessionId === sessionId && runPage.loading,
+    loadEarlierRuns,
+    desktopControls,
+    completeDesktopControl,
+    userInputsByRequestId,
+    userInputQueryByRunId,
+    answeringRequestIds,
+    answerErrorsByRequestId,
+    lastAnsweredRequestId,
+    refreshUserInputs,
+    answerUserInput,
+    resumeAnsweredUserInput,
+  }), [state, refreshAgents, refreshRuns, loadReplay, resolveRun, startRun, cancelRun, cancellingRunIds,
+    unstoppableRunIds, cancelErrors, runPage, sessionId, loadEarlierRuns, desktopControls, completeDesktopControl,
+    userInputsByRequestId, userInputQueryByRunId, answeringRequestIds, answerErrorsByRequestId, lastAnsweredRequestId,
+    refreshUserInputs, answerUserInput, resumeAnsweredUserInput, dispatchIfMounted]);
+
+  return <RunStreamContext.Provider value={value}>{children}</RunStreamContext.Provider>;
+}
+
+export function useRunStreamContext(): RunStreamContextValue {
+  const context = useContext(RunStreamContext);
+  if (!context) throw new Error('useRunStreamContext 必须在 RunStreamProvider 中使用。');
+  return context;
+}

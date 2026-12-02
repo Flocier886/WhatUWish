@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RuntimeProvider, useRuntimeContext } from './RuntimeProvider';
 import { AppError } from '@/gateways/app-error';
@@ -183,6 +183,19 @@ function UnstoppableProbe({ runId }: { runId: string }) {
   </>;
 }
 
+let stableTreeMounts = 0;
+
+function StableTreeProbe() {
+  // 实例编号：Provider 树重建会得到新的编号，用于证明切会话没有整体卸载。
+  const instance = useRef(0);
+  if (instance.current === 0) instance.current = ++stableTreeMounts;
+  const { state, sessionViewState, selectSession } = useRuntimeContext();
+  return <>
+    <button type="button" onClick={() => void selectSession('session-demo-001')}>切换会话</button>
+    <output data-testid="stable-tree">{`${instance.current}|${state.activeSessionId}|${sessionViewState}`}</output>
+  </>;
+}
+
 function RunPagingProbe() {
   const { state, runsHasMore, loadEarlierRuns } = useRuntimeContext();
   const ids = state.runIdsBySession[state.activeSessionId] ?? [];
@@ -352,7 +365,7 @@ describe('RuntimeProvider', () => {
     fireEvent.click(screen.getByRole('button', { name: '启动' }));
 
     await waitFor(() => {
-      expect(screen.getByTestId('runtime-state')).toHaveTextContent('RUNNING|CONNECTING|1|runtime-fact-1|实时连接已断开，正在通过历史回放跟踪运行。');
+      expect(screen.getByTestId('runtime-state')).toHaveTextContent('RUNNING|REPLAY_FALLBACK|1|runtime-fact-1|实时连接不可用，正在通过历史回放跟踪运行。');
     });
   });
 
@@ -537,5 +550,16 @@ describe('RuntimeProvider', () => {
 
     await waitFor(() => expect(screen.getByTestId('run-page')).toHaveTextContent('run-older,run-newer|false'));
     expect(getConversation).toHaveBeenNthCalledWith(2, run.sessionId, 'run-cursor-1');
+  });
+
+  it('切换会话不重建 Provider 树，兼容 facade 同步更新 activeSessionId', async () => {
+    window.localStorage.removeItem('runtime-active-session-id');
+    window.sessionStorage.removeItem('runtime-active-session-id');
+    render(<RuntimeProvider dataSource={createDataSource()}><StableTreeProbe /></RuntimeProvider>);
+
+    const instanceId = (screen.getByTestId('stable-tree').textContent ?? '').split('|')[0];
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '切换会话' })); });
+
+    await waitFor(() => expect(screen.getByTestId('stable-tree')).toHaveTextContent(`${instanceId}|session-demo-001|READY`));
   });
 });
