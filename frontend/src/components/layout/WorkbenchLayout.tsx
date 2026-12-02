@@ -135,7 +135,7 @@ export function WorkbenchLayout({ title, subtitle, actions, children }: Workbenc
           <h1>{title}</h1>
           {subtitle && <small>{subtitle}</small>}
         </div>
-        <button ref={commandTriggerRef} type="button" className="wb-command-trigger" aria-label="搜索或命令"
+        <button ref={commandTriggerRef} type="button" className="wb-command-trigger" aria-label="搜索或命令 ⌘K"
           aria-keyshortcuts="Control+K Meta+K" onClick={() => { setMoreOpen(false); setCommandOpen(true); }}>
           <Search size={15} aria-hidden="true" />
           <span className="wb-command-trigger-text">搜索或命令</span>

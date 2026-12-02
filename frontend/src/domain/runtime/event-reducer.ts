@@ -340,9 +340,14 @@ export function runtimeReducer(state: RuntimeConsoleState, action: RuntimeAction
           : action.prepend ? [run.runId, ...currentIds] : [...currentIds, run.runId];
         const existing = next.runsById[run.runId];
         // T-16：列表查询缓存不得把终态回退成 RUNNING；只允许合并终态或非终态间的更新。
-        const merged = existing && isTerminalStatus(existing.status) && !isTerminalStatus(run.status)
+        let merged = existing && isTerminalStatus(existing.status) && !isTerminalStatus(run.status)
           ? { ...run, ...existing }
           : { ...existing, ...run };
+        // T-32：列表快照可能不带 summary；不得覆盖已持久化的 COMPLETED 摘要。
+        if (merged.status === 'COMPLETED' && !merged.summary
+          && existing?.status === 'COMPLETED' && existing.summary) {
+          merged = { ...merged, summary: existing.summary };
+        }
         return {
           ...next,
           runsById: { ...next.runsById, [run.runId]: merged },
@@ -366,32 +371,41 @@ export function runtimeReducer(state: RuntimeConsoleState, action: RuntimeAction
     }
     case 'ISSUE_REPORTED': return appendIssue(state, action.issue);
     case 'REPLAY_LOADED': {
+      const previous = state.runsById[action.run.runId];
       const replayingRun = { ...action.run, status: 'RUNNING' as const, finishedAt: undefined, summary: undefined, error: undefined, isHistorical: true };
       let next = clearReportDraftsForRun(
         addRun({ ...state, eventsByRunId: { ...state.eventsByRunId, [action.run.runId]: [] } }, replayingRun),
         action.run.runId,
       );
       [...action.events].sort((left, right) => left.sequence - right.sequence).forEach((event) => { next = ingestEvent(next, event); });
-      // T-18：续流可能因 dataIncomplete 缺少终态事件；已持久化的 Run 摘要仍是权威终态，
-      // 否则等待/HITL 或已完成的 Run 会被回放误显示为 RUNNING 并继续轮询。
+      // T-32：非终态 replay 不继承旧摘要，避免运行中误显示上一次完成结果。
+      if (!isTerminalStatus(action.run.status)) return next;
       const current = next.runsById[action.run.runId];
-      if (isTerminalStatus(action.run.status) && current && !isTerminalStatus(current.status)) {
-        return {
-          ...next,
-          streamState: 'IDLE',
-          runsById: {
-            ...next.runsById,
-            [action.run.runId]: {
-              ...current,
-              status: action.run.status,
-              finishedAt: action.run.finishedAt,
-              summary: action.run.summary,
-              error: action.run.error,
-            },
-          },
-        };
-      }
-      return next;
+      if (!current) return next;
+      // T-18/T-32：续流可能因 dataIncomplete 缺少终态事件；已持久化的 Run 摘要仍是权威终态，
+      // 否则等待/HITL 或已完成的 Run 会被回放误显示为 RUNNING，且空 summary 会覆盖旧摘要。
+      const currentTerminal = isTerminalStatus(current.status);
+      const status = currentTerminal ? current.status : action.run.status;
+      const summary = status === 'COMPLETED'
+        ? current.summary ?? action.run.summary
+          ?? (previous?.status === 'COMPLETED' ? previous.summary : undefined)
+        : undefined;
+      const finishedAt = current.finishedAt ?? action.run.finishedAt
+        ?? (previous && isTerminalStatus(previous.status) ? previous.finishedAt : undefined);
+      const error = status === 'FAILED'
+        ? current.error ?? action.run.error
+          ?? (previous?.status === 'FAILED' ? previous.error : undefined)
+        : undefined;
+      if (currentTerminal && status === current.status && summary === current.summary
+        && finishedAt === current.finishedAt && error === current.error) return next;
+      return {
+        ...next,
+        streamState: 'IDLE',
+        runsById: {
+          ...next.runsById,
+          [action.run.runId]: { ...current, status, finishedAt, summary, error },
+        },
+      };
     }
     default: return state;
   }

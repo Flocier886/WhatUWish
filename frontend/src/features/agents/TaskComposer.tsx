@@ -272,7 +272,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
             <AgentBrowserControl />
           </div>}
           <div className="agent-picker" ref={agentPickerRef}>
-            <Button size="sm" variant="ghost" aria-haspopup="listbox" aria-expanded={agentMenuOpen} onClick={() => setAgentMenuOpen((open) => !open)} disabled={selectableAgents.length === 0}>
+            <Button className="agent-picker-trigger" size="sm" variant="ghost" aria-haspopup="listbox" aria-expanded={agentMenuOpen} onClick={() => setAgentMenuOpen((open) => !open)} disabled={selectableAgents.length === 0}>
               <Bot size={15} aria-hidden="true" />
               <span>{selectedAgent ? selectedAgent.name : '选择可用 Agent'}</span>
               <ChevronDown size={14} aria-hidden="true" />

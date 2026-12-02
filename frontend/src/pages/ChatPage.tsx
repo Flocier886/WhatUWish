@@ -23,6 +23,7 @@ import {
 } from '@/features/conversation/user-input';
 import { useFollowLatestOutput } from '@/features/conversation/useFollowLatestOutput';
 import { projectRuntimeOperations } from '@/domain/runtime/runtime-operation';
+import type { RuntimeConsoleState } from '@/domain/runtime/types';
 import { RuntimeWorkspace } from '@/features/runtime-workspace/RuntimeWorkspace';
 import type { RuntimeWorkspaceTarget } from '@/features/runtime-workspace/runtime-workspace-target';
 import { useRuntimeWorkspaceSelection } from '@/features/runtime-workspace/useRuntimeWorkspaceSelection';
@@ -48,9 +49,18 @@ function presentCancelError(error: unknown): ErrorPresentation {
   };
 }
 
+/** T-18 §4.4：重连/回退文案必须进入主界面可见状态区，终态/HITL/IDLE 不残留。 */
+export function ConnectionStatusNotice({ streamState }: { streamState: RuntimeConsoleState['streamState'] }) {
+  if (streamState !== 'RECONNECTING' && streamState !== 'REPLAY_FALLBACK') return null;
+  return <div className="wb-connection-notice" role="status" aria-live="polite" data-testid="connection-notice">
+    {streamState === 'RECONNECTING'
+      ? '连接中断，正在重新连接…'
+      : '实时连接不可用，正在通过历史回放跟踪运行。'}
+  </div>;
+}
+
 /** 非正常 Run 的浮层状态：共用关闭按钮，避免空白页或假控件。 */
-function InspectorStateShell({ children }: { children: ReactNode }) {
-  return <div className="wb-inspector-state">
+function InspectorStateShell({ children }: { children: ReactNode }) {  return <div className="wb-inspector-state">
     <Dialog.Close asChild>
       <IconButton className="wb-inspector-close" size="sm" label="关闭运行详情"><X size={18} aria-hidden="true" /></IconButton>
     </Dialog.Close>
@@ -446,6 +456,7 @@ export function ChatPage() {
             actions={<><Button variant="primary" onClick={() => { void selectSession(sessionId); }}>重试</Button>
               <Button variant="secondary" onClick={() => navigate('/')}>回工作台</Button></>} /></div>
           : <div className="wb-chat">
+            <ConnectionStatusNotice streamState={state.streamState} />
             <div className="conversation-scroll" ref={conversationRef} onScroll={onScroll} data-testid="conversation-scroll">
               <ConversationStream state={state} operationsByRunId={operationsByRunId} desktopControls={desktopControls}
                 onCompleteDesktopControl={completeDesktopControl} workspaceTarget={workspace.target}
