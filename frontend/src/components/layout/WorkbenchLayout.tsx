@@ -1,10 +1,12 @@
-import { Menu, X } from 'lucide-react';
+import { Menu, Search, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useMatch, useNavigate } from 'react-router-dom';
 import { IconButton, InlineNotice } from '@/components/ui';
 import { useRuntimeContext } from '@/app/RuntimeProvider';
 import { SessionSidebar } from '@/features/sessions/SessionSidebar';
 import { AccountMenu } from '@/features/auth/AccountMenu';
+import { CommandPalette } from '@/features/command/CommandPalette';
+import { MoreMenu } from '@/features/command/MoreMenu';
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -17,13 +19,16 @@ interface WorkbenchLayoutProps {
 
 /** 工作台外壳：侧栏、顶栏与移动端抽屉；页面只负责 stage 内容与顶栏操作。 */
 export function WorkbenchLayout({ title, subtitle, actions, children }: WorkbenchLayoutProps) {
-  const { state, sessions, sessionsHasMore, sessionsLoadingMore, loadMoreSessions } = useRuntimeContext();
+  const { state, sessions, sessionsLoading, sessionsError, sessionsHasMore, sessionsLoadingMore, loadMoreSessions } = useRuntimeContext();
   const navigate = useNavigate();
   const chatMatch = useMatch('/c/:sessionId');
   const runMatch = useMatch('/c/:sessionId/runs/:runId');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [offline, setOffline] = useState(() => typeof navigator !== 'undefined' && navigator.onLine === false);
   const [sessionSearchQuery, setSessionSearchQuery] = useState('');
+  const commandTriggerRef = useRef<HTMLButtonElement>(null);
   const mobileNavReturnFocusRef = useRef<HTMLElement | null>(null);
   const mobileLayerRef = useRef<HTMLDivElement>(null);
   const previousMobileNavOpenRef = useRef(false);
@@ -73,17 +78,14 @@ export function WorkbenchLayout({ title, subtitle, actions, children }: Workbenc
     };
   }, []);
 
+  /** T-28：⌘K/Ctrl+K 统一打开命令面板，不再抢占侧栏搜索焦点。 */
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
-        if (window.matchMedia('(max-width: 1040px)').matches) {
-          mobileNavReturnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-          focusSearchOnMobileOpenRef.current = true;
-          setMobileNavOpen(true);
-        } else {
-          window.requestAnimationFrame(() => desktopSearchRef.current?.focus());
-        }
+        setMobileNavOpen(false);
+        setMoreOpen(false);
+        setCommandOpen((open) => !open);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -133,7 +135,14 @@ export function WorkbenchLayout({ title, subtitle, actions, children }: Workbenc
           <h1>{title}</h1>
           {subtitle && <small>{subtitle}</small>}
         </div>
+        <button ref={commandTriggerRef} type="button" className="wb-command-trigger" aria-label="搜索或命令"
+          aria-keyshortcuts="Control+K Meta+K" onClick={() => { setMoreOpen(false); setCommandOpen(true); }}>
+          <Search size={15} aria-hidden="true" />
+          <span className="wb-command-trigger-text">搜索或命令</span>
+          <kbd>⌘K</kbd>
+        </button>
         <div className="wb-top-actions">{actions}</div>
+        <MoreMenu open={moreOpen} onOpenChange={setMoreOpen} />
       </header>
       {offline && <div className="wb-offline-banner">
         <InlineNotice tone="warning" title="网络已断开">草稿会保存在本机，恢复网络后可以继续发送。</InlineNotice>
@@ -147,5 +156,8 @@ export function WorkbenchLayout({ title, subtitle, actions, children }: Workbenc
         {navigation(mobileSearchRef, true)}
       </div>
     </>}
+    <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} sessions={sessions}
+      sessionsLoading={sessionsLoading} sessionsError={sessionsError}
+      onReturnFocus={() => commandTriggerRef.current?.focus({ preventScroll: true })} />
   </div>;
 }
