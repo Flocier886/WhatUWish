@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '@/app/AuthProvider';
+import { AuthContext, type AuthContextValue } from '@/app/auth-context';
 import { getAccessToken, setAccessToken } from '@/gateways/authTokenStore';
 import { AccountMenu } from './AccountMenu';
 import { AuthGate } from './AuthGate';
@@ -27,6 +28,23 @@ function renderMenu() {
       <AuthGate><AccountMenu /></AuthGate>
     </AuthProvider>,
   );
+}
+
+function renderRoleMenu(role: 'USER' | 'ADMIN') {
+  const noop = async () => undefined;
+  const logoutAll = vi.fn(async () => undefined);
+  const auth: AuthContextValue = {
+    status: 'authenticated',
+    account: { userId: 'u-1', loginName: 'alice', nickname: 'Alice', role },
+    accessToken: 'access-test',
+    login: noop,
+    register: noop,
+    logout: noop,
+    logoutAll,
+    changePassword: noop,
+  };
+  render(<AuthContext.Provider value={auth}><AccountMenu /></AuthContext.Provider>);
+  return { logoutAll };
 }
 
 describe('AccountMenu', () => {
@@ -83,5 +101,26 @@ describe('AccountMenu', () => {
 
     await waitFor(() => expect(screen.getByRole('tab', { name: '登录' })).toBeInTheDocument());
     expect(getAccessToken()).toBeNull();
+  });
+
+  it('普通成员不渲染管理分组与管理动作', () => {
+    renderRoleMenu('USER');
+    fireEvent.click(screen.getByRole('button', { name: '账号菜单' }));
+
+    expect(screen.getByText('Alice · 成员')).toBeInTheDocument();
+    expect(screen.queryByText('管理')).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: '退出所有设备' })).not.toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: '登出' })).toBeInTheDocument();
+  });
+
+  it('管理员渲染管理分组，管理动作可用且不报错', () => {
+    const { logoutAll } = renderRoleMenu('ADMIN');
+    fireEvent.click(screen.getByRole('button', { name: '账号菜单' }));
+
+    expect(screen.getByText('Alice · 管理员')).toBeInTheDocument();
+    expect(screen.getByText('管理')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: '退出所有设备' }));
+    expect(logoutAll).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 });
