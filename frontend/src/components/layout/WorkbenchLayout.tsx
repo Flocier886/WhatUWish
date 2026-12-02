@@ -1,10 +1,12 @@
 import { Menu, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useMatch, useNavigate } from 'react-router-dom';
-import { IconButton } from '@/components/ui';
+import { IconButton, InlineNotice } from '@/components/ui';
 import { useRuntimeContext } from '@/app/RuntimeProvider';
 import { SessionSidebar } from '@/features/sessions/SessionSidebar';
 import { AccountMenu } from '@/features/auth/AccountMenu';
+
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 interface WorkbenchLayoutProps {
   title: string;
@@ -19,10 +21,11 @@ export function WorkbenchLayout({ title, subtitle, actions, children }: Workbenc
   const navigate = useNavigate();
   const chatMatch = useMatch('/c/:sessionId');
   const runMatch = useMatch('/c/:sessionId/runs/:runId');
-  const [collapsed, setCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [offline, setOffline] = useState(() => typeof navigator !== 'undefined' && navigator.onLine === false);
   const [sessionSearchQuery, setSessionSearchQuery] = useState('');
   const mobileNavReturnFocusRef = useRef<HTMLElement | null>(null);
+  const mobileLayerRef = useRef<HTMLDivElement>(null);
   const previousMobileNavOpenRef = useRef(false);
   const desktopSearchRef = useRef<HTMLInputElement>(null);
   const mobileSearchRef = useRef<HTMLInputElement>(null);
@@ -38,20 +41,49 @@ export function WorkbenchLayout({ title, subtitle, actions, children }: Workbenc
     previousMobileNavOpenRef.current = mobileNavOpen;
   }, [mobileNavOpen]);
 
+  /** 窄屏抽屉：进入时聚焦首个控件，Tab 限制在抽屉内，Esc 关闭。 */
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const layer = mobileLayerRef.current;
+    if (!focusSearchOnMobileOpenRef.current) {
+      layer?.querySelector<HTMLElement>(FOCUSABLE)?.focus({ preventScroll: true });
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { setMobileNavOpen(false); return; }
+      if (event.key !== 'Tab' || !layer) return;
+      const focusable = Array.from(layer.querySelectorAll<HTMLElement>(FOCUSABLE));
+      if (focusable.length === 0) { event.preventDefault(); layer.focus(); return; }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [mobileNavOpen]);
+
+  useEffect(() => {
+    const online = () => setOffline(false);
+    const offlineHandler = () => setOffline(true);
+    window.addEventListener('online', online);
+    window.addEventListener('offline', offlineHandler);
+    return () => {
+      window.removeEventListener('online', online);
+      window.removeEventListener('offline', offlineHandler);
+    };
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
-        setCollapsed(false);
-        if (window.matchMedia('(max-width: 760px)').matches) {
+        if (window.matchMedia('(max-width: 1040px)').matches) {
           mobileNavReturnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
           focusSearchOnMobileOpenRef.current = true;
           setMobileNavOpen(true);
         } else {
           window.requestAnimationFrame(() => desktopSearchRef.current?.focus());
         }
-      } else if (event.key === 'Escape') {
-        setMobileNavOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -73,7 +105,8 @@ export function WorkbenchLayout({ title, subtitle, actions, children }: Workbenc
     <SessionSidebar
       sessions={sessions}
       activeSessionId={activeSessionId}
-      collapsed={mobile ? false : collapsed}
+      collapsed={false}
+      collapsible={false}
       mobile={mobile}
       hasMore={sessionsHasMore}
       loadingMore={sessionsLoadingMore}
@@ -81,7 +114,7 @@ export function WorkbenchLayout({ title, subtitle, actions, children }: Workbenc
       onSearchQueryChange={setSessionSearchQuery}
       searchInputRef={searchInputRef}
       footer={<AccountMenu />}
-      onToggle={() => setCollapsed((value) => !value)}
+      onToggle={() => undefined}
       onCreate={createAndOpenSession}
       onSelect={selectSession}
       onLoadMore={() => { void loadMoreSessions(); }}
@@ -94,7 +127,6 @@ export function WorkbenchLayout({ title, subtitle, actions, children }: Workbenc
       <header className="wb-topbar">
         <IconButton className="wb-mobile-nav" label="打开会话导航" size="sm" onClick={(event) => {
           mobileNavReturnFocusRef.current = event.currentTarget;
-          setCollapsed(false);
           setMobileNavOpen(true);
         }}><Menu size={18} aria-hidden="true" /></IconButton>
         <div className="wb-title">
@@ -103,11 +135,14 @@ export function WorkbenchLayout({ title, subtitle, actions, children }: Workbenc
         </div>
         <div className="wb-top-actions">{actions}</div>
       </header>
+      {offline && <div className="wb-offline-banner">
+        <InlineNotice tone="warning" title="网络已断开">草稿会保存在本机，恢复网络后可以继续发送。</InlineNotice>
+      </div>}
       <main className="wb-stage">{children}</main>
     </div>
     {mobileNavOpen && <>
       <button type="button" className="mobile-session-backdrop" aria-label="点击遮罩关闭会话导航" onClick={() => setMobileNavOpen(false)} />
-      <div className="mobile-session-layer" role="dialog" aria-modal="true" aria-label="会话导航">
+      <div ref={mobileLayerRef} className="mobile-session-layer" role="dialog" aria-modal="true" aria-label="会话导航" tabIndex={-1}>
         <IconButton className="sheet-dismiss" label="关闭会话导航" size="sm" onClick={() => setMobileNavOpen(false)}><X size={18} aria-hidden="true" /></IconButton>
         {navigation(mobileSearchRef, true)}
       </div>

@@ -13,6 +13,8 @@ interface SessionSidebarProps {
   sessions: SessionSummary[];
   activeSessionId: string;
   collapsed: boolean;
+  /** 桌面常驻侧栏不再提供折叠；移动端抽屉也不需要。 */
+  collapsible?: boolean;
   hasMore?: boolean;
   loadingMore?: boolean;
   searchQuery?: string;
@@ -26,7 +28,7 @@ interface SessionSidebarProps {
   onLoadMore?(): void;
 }
 
-export function SessionSidebar({ sessions, activeSessionId, collapsed, hasMore = false, loadingMore = false, searchQuery = '', onSearchQueryChange, searchInputRef, footer, mobile = false, onToggle, onCreate, onSelect, onLoadMore }: SessionSidebarProps) {
+export function SessionSidebar({ sessions, activeSessionId, collapsed, collapsible = true, hasMore = false, loadingMore = false, searchQuery = '', onSearchQueryChange, searchInputRef, footer, mobile = false, onToggle, onCreate, onSelect, onLoadMore }: SessionSidebarProps) {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const {
@@ -134,7 +136,7 @@ export function SessionSidebar({ sessions, activeSessionId, collapsed, hasMore =
         <img src="/whatuwish-logo.png" alt="" />
         <span><strong>WhatUWish</strong><small>Agent 工作台</small></span>
       </div>
-      {!mobile && <IconButton label="收起会话导航" size="sm" onClick={onToggle}><PanelLeftClose size={17} aria-hidden="true" /></IconButton>}
+      {!mobile && collapsible && <IconButton label="收起会话导航" size="sm" onClick={onToggle}><PanelLeftClose size={17} aria-hidden="true" /></IconButton>}
     </div>
     {sessionLifecycleEnabled && <Input ref={searchInputRef} label="按标题搜索会话" hideLabel variant="search"
       clearable clearLabel="清除会话搜索" inputSize="sm" placeholder="搜索会话" value={searchQuery}
@@ -148,7 +150,6 @@ export function SessionSidebar({ sessions, activeSessionId, collapsed, hasMore =
     </Button>}
     <div className="wb-rail-label">
       <span><History size={13} aria-hidden="true" /> {sessionArchivedView ? '归档' : '最近'}</span>
-      <small>{displayedSessions.length}{hasMore ? '+' : ''}</small>
     </div>
     {actionError && <InlineNotice tone="error" dismissLabel="关闭错误提示"
       onDismiss={() => setActionError(undefined)}>{actionError}</InlineNotice>}
@@ -160,7 +161,8 @@ export function SessionSidebar({ sessions, activeSessionId, collapsed, hasMore =
       {sessionsError && displayedSessions.length === 0 && <ErrorState title="无法加载会话列表，请稍后重试。"
         actions={<Button size="sm" onClick={() => { void refreshSessions(); }}>重试</Button>} />}
       {displayedSessions.length === 0 && !sessionsLoading && !sessionsError && <EmptyState compact
-        title={sessionArchivedView ? '暂无归档会话' : sessionListActive ? '未找到匹配的会话' : '暂无会话'} />}
+        title={sessionArchivedView ? '暂无归档会话' : sessionListActive ? '未找到匹配的会话' : '暂无会话'}
+        description={sessionArchivedView || sessionListActive ? undefined : '发出第一条消息后，它会出现在这里。'} />}
       {displayedSessions.map((session) => {
         const active = session.sessionId === activeSessionId;
         return <SessionRow key={session.sessionId} session={session} active={active} lifecycleEnabled={sessionLifecycleEnabled}

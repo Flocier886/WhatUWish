@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { ArrowDown, ImagePlus, PanelRight } from 'lucide-react';
+import * as Dialog from '@radix-ui/react-dialog';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { ArrowDown, PanelRight, X } from 'lucide-react';
 import { useRuntimeConsole } from '@/app/useRuntimeConsole';
 import type { RunResolution } from '@/app/RuntimeProvider';
 import { ErrorNotice } from '@/gateways/ErrorNotice';
@@ -47,6 +48,16 @@ function presentCancelError(error: unknown): ErrorPresentation {
   };
 }
 
+/** 非正常 Run 的浮层状态：共用关闭按钮，避免空白页或假控件。 */
+function InspectorStateShell({ children }: { children: ReactNode }) {
+  return <div className="wb-inspector-state">
+    <Dialog.Close asChild>
+      <IconButton className="wb-inspector-close" size="sm" label="关闭运行详情"><X size={18} aria-hidden="true" /></IconButton>
+    </Dialog.Close>
+    {children}
+  </div>;
+}
+
 /** 会话页：对话、输入框与按需检查器；URL 决定会话、Run 与面板。 */
 export function ChatPage() {
   const { sessionId = '', runId: runIdPath } = useParams();
@@ -60,8 +71,6 @@ export function ChatPage() {
   const inspector = useWorkspaceContext();
   const composer = useComposerContext();
   const bindComposerSession = composer.bindSession;
-  const { width: workspaceWidth, focused: workspaceFocused, setFocused: setWorkspaceFocused } = inspector;
-  const changeWorkspaceWidth = inspector.changeWidth;
   // 点击发送到首个 RUN_CREATED 之间的本地待启动反馈；不写入 Runtime Event。
   const [pending, setPending] = useState<PendingRunState & { runId?: string }>();
   const [suggestedTask, setSuggestedTask] = useState('');
@@ -70,6 +79,10 @@ export function ChatPage() {
   const [cancelNote, setCancelNote] = useState<string>();
   const runLookupKey = useRef('');
   const conversationRef = useRef<HTMLDivElement>(null);
+  const inspectorTriggerRef = useRef<HTMLButtonElement>(null);
+  // 浮层打开时记录主对话滚动位置；关闭后原样恢复，不跳回顶部。
+  const inspectorScrollState = useRef<{ sessionId: string; top: number } | undefined>(undefined);
+  const wasInspectorOpen = useRef(false);
   const earlierScrollAnchor = useRef<{ sessionId: string; height: number; top: number } | null>(null);
   const { onScroll, hasUnreadOutput, returnToLatest } = useFollowLatestOutput(conversationRef, `${state.selectedRunId ?? ''}:${activeEvents.length}:${state.streamState}`);
   const sessionRunIds = useMemo(() => state.runIdsBySession[state.activeSessionId] ?? [], [state.activeSessionId, state.runIdsBySession]);
@@ -213,11 +226,20 @@ export function ChatPage() {
   }, [inspector, location.search, navigate, runIdPath, sessionId]);
 
   useEffect(() => {
-    if (!inspectorOpen || workspace.mobileOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') closeInspector(); };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [inspectorOpen, workspace.mobileOpen, closeInspector]);
+    if (inspectorOpen && !wasInspectorOpen.current) {
+      inspectorScrollState.current = { sessionId, top: conversationRef.current?.scrollTop ?? 0 };
+    }
+    wasInspectorOpen.current = inspectorOpen;
+  }, [inspectorOpen, sessionId]);
+
+  /** 关闭浮层：恢复主对话滚动位置，并把焦点还给顶栏触发按钮。 */
+  const restoreInspectorContext = useCallback(() => {
+    const saved = inspectorScrollState.current;
+    if (saved && saved.sessionId === state.activeSessionId && conversationRef.current) {
+      conversationRef.current.scrollTop = saved.top;
+    }
+    inspectorTriggerRef.current?.focus({ preventScroll: true });
+  }, [state.activeSessionId]);
 
   const selectWorkspaceTarget = (target: RuntimeWorkspaceTarget) => {
     workspace.select(target);
@@ -400,8 +422,7 @@ export function ChatPage() {
   }, [state.activeSessionId, state.runIdsBySession]);
 
   const actions = <>
-    <Link className="wb-icon-button" to="/images" aria-label="打开图片生成工作台" title="图片生成"><ImagePlus size={17} /></Link>
-    {sessionViewState === 'READY' && <IconButton size="sm" label={inspectorOpen ? '关闭检查器' : '打开检查器'}
+    {sessionViewState === 'READY' && <IconButton ref={inspectorTriggerRef} size="sm" label={inspectorOpen ? '关闭检查器' : '打开检查器'}
       title={inspectorOpen ? '关闭检查器' : '打开检查器'} aria-pressed={inspectorOpen}
       onClick={() => { if (inspectorOpen) closeInspector(); else inspector.openPanel('overview'); }}><PanelRight size={17} aria-hidden="true" /></IconButton>}
   </>;
@@ -414,18 +435,18 @@ export function ChatPage() {
       ? <div className="wb-chat"><RouteLoading label="正在加载会话…" description="正在恢复消息、运行记录与输入状态。" /></div>
       : sessionViewState === 'NOT_FOUND'
         ? <div className="wb-chat"><RouteMessage tone="warning" title="会话不存在或已被删除"
-          description="该会话可能属于其他账号、已经删除，或者链接不完整。"
+          description="该会话可能已被删除，或当前账号没有访问权限。请检查链接，或切换有权限的账号。"
           actions={<>
             <Button variant="secondary" onClick={() => navigate('/')}>回工作台</Button>
             <Button variant="primary" onClick={startNewSession}>新建会话</Button>
           </>} /></div>
         : sessionViewState === 'ERROR'
           ? <div className="wb-chat"><RouteMessage tone="warning" title="加载失败，请重试"
-            description="暂时无法读取会话内容。请检查网络后重试，或先回到工作台。"
+            description="暂时无法读取会话内容。请检查网络后重试；若无权访问，请切换有权限的账号。"
             actions={<><Button variant="primary" onClick={() => { void selectSession(sessionId); }}>重试</Button>
               <Button variant="secondary" onClick={() => navigate('/')}>回工作台</Button></>} /></div>
           : <div className="wb-chat">
-            <div className="conversation-scroll" ref={conversationRef} onScroll={onScroll}>
+            <div className="conversation-scroll" ref={conversationRef} onScroll={onScroll} data-testid="conversation-scroll">
               <ConversationStream state={state} operationsByRunId={operationsByRunId} desktopControls={desktopControls}
                 onCompleteDesktopControl={completeDesktopControl} workspaceTarget={workspace.target}
                 onWorkspaceSelect={selectWorkspaceTarget} onSuggestionSelect={setSuggestedTask}
@@ -460,55 +481,64 @@ export function ChatPage() {
                     onSuggestedTaskUsed={() => setSuggestedTask('')} />
                 </fieldset>}
           </div>}
-    {inspectorOpen && <div className={`wb-inspector ${workspaceFocused ? 'wb-inspector-expanded' : ''}`} role="complementary" aria-label="检查器" style={{ width: workspaceFocused ? '100%' : workspaceWidth }}>
-      {runResolution === 'LOADING'
-        ? <div className="wb-inspector-state">
-          <Skeleton lines={2} label="正在加载运行记录…" />
-          <p>该运行可能位于更早的分页中。</p>
-        </div>
-        : runResolution === 'MISSING'
-          ? <div className="wb-inspector-state"><EmptyState title="运行不存在或已删除"
-            description="它可能属于其他会话，或已经被清理。"
-            action={<Button variant="secondary" onClick={closeInspector}>关闭检查器</Button>} /></div>
-          : runResolution === 'ERROR'
-            ? <div className="wb-inspector-state"><ErrorState title="无法加载该运行" description="网络或服务暂时不可用，请重试。"
-              actions={<>
-                <Button variant="primary" onClick={() => setRunLookupAttempt((value) => value + 1)}>重试</Button>
-                <Button variant="secondary" onClick={closeInspector}>关闭检查器</Button>
-              </>} /></div>
-            : <RuntimeWorkspace
-          view={panel ? viewForPanel(panel) : workspace.view}
-          target={workspace.target}
-          following={workspace.following}
-          hasNewActivity={workspace.hasNewActivity}
-          sessionRunIds={sessionRunIds}
-          operationsByRunId={operationsByRunId}
-          genUiCanvasesByRunId={genUiCanvasesByRunId}
-          artifactsById={state.artifactsById}
-          desktopControls={desktopControls}
-          onCompleteDesktopControl={completeDesktopControl}
-          width={workspaceWidth}
-          collapsed={false}
-          focused={workspaceFocused}
-          mobileOpen={workspace.mobileOpen}
-          onMobileOpenChange={workspace.setMobileOpen}
-          onMobileCloseAutoFocus={workspace.restoreMobileTriggerFocus}
-          onSelect={selectWorkspaceTarget}
-          onViewChange={(view) => { workspace.selectView(view); inspector.selectPanel(panelForView(view)); }}
-          onResumeFollowing={workspace.resumeFollowing}
-          onWidthChange={changeWorkspaceWidth}
-          onCollapsedChange={closeInspector}
-          onFocusedChange={setWorkspaceFocused}
-          runsById={state.runsById}
-          eventsByRunId={state.eventsByRunId}
-          session={activeSessionSummary ?? {
-            sessionId, title: activeSessionTitle, updatedAt: '', runCount: sessionRunIds.length,
-          }}
-          hasFileAccess={Boolean(sessionId)}
-          onRetryReplay={(runId) => { void loadReplay(runId); }}
-          waitingUserInput={inspectorWaitingInput}
-          onFocusUserInput={requestUserInputDockFocus}
-        />}
-    </div>}
+    {inspectorOpen && <Dialog.Root open onOpenChange={(open) => { if (!open) closeInspector(); }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="wb-inspector-scrim" data-testid="inspector-scrim"
+          onMouseDown={(event) => { if (event.target === event.currentTarget) closeInspector(); }} />
+        <Dialog.Content className="wb-inspector-panel" aria-describedby={undefined} aria-modal="true"
+          onCloseAutoFocus={(event) => { event.preventDefault(); restoreInspectorContext(); }}>
+          <Dialog.Title className="wb-inspector-sr-title">运行详情</Dialog.Title>
+          {runResolution === 'LOADING'
+            ? <InspectorStateShell>
+              <Skeleton lines={2} label="正在加载运行记录…" />
+              <p>该运行可能位于更早的分页中。</p>
+            </InspectorStateShell>
+            : runResolution === 'MISSING'
+              ? <InspectorStateShell><EmptyState title="运行不存在或已删除"
+                description="它可能属于其他会话，或已经被清理。"
+                action={<Button variant="secondary" onClick={closeInspector}>关闭检查器</Button>} /></InspectorStateShell>
+              : runResolution === 'ERROR'
+                ? <InspectorStateShell><ErrorState title="无法加载该运行" description="网络或服务暂时不可用，请重试。"
+                  actions={<>
+                    <Button variant="primary" onClick={() => setRunLookupAttempt((value) => value + 1)}>重试</Button>
+                    <Button variant="secondary" onClick={closeInspector}>关闭检查器</Button>
+                  </>} /></InspectorStateShell>
+                : <RuntimeWorkspace
+              embedded
+              view={panel ? viewForPanel(panel) : workspace.view}
+              target={workspace.target}
+              following={workspace.following}
+              hasNewActivity={workspace.hasNewActivity}
+              sessionRunIds={sessionRunIds}
+              operationsByRunId={operationsByRunId}
+              genUiCanvasesByRunId={genUiCanvasesByRunId}
+              artifactsById={state.artifactsById}
+              desktopControls={desktopControls}
+              onCompleteDesktopControl={completeDesktopControl}
+              width={680}
+              collapsed={false}
+              focused={false}
+              mobileOpen={false}
+              onMobileOpenChange={() => undefined}
+              onMobileCloseAutoFocus={() => undefined}
+              onSelect={selectWorkspaceTarget}
+              onViewChange={(view) => { workspace.selectView(view); inspector.selectPanel(panelForView(view)); }}
+              onResumeFollowing={workspace.resumeFollowing}
+              onWidthChange={() => undefined}
+              onCollapsedChange={() => undefined}
+              onFocusedChange={() => undefined}
+              runsById={state.runsById}
+              eventsByRunId={state.eventsByRunId}
+              session={activeSessionSummary ?? {
+                sessionId, title: activeSessionTitle, updatedAt: '', runCount: sessionRunIds.length,
+              }}
+              hasFileAccess={Boolean(sessionId)}
+              onRetryReplay={(runId) => { void loadReplay(runId); }}
+              waitingUserInput={inspectorWaitingInput}
+              onFocusUserInput={requestUserInputDockFocus}
+            />}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>}
   </WorkbenchLayout>;
 }

@@ -51,6 +51,8 @@ export interface RuntimeWorkspaceProps {
   collapsed: boolean;
   focused: boolean;
   mobileOpen: boolean;
+  /** T-27：嵌入外层 Dialog（桌面 680px 浮层 / 窄屏全屏），不再渲染内联列。 */
+  embedded?: boolean;
   onMobileOpenChange: (open: boolean) => void;
   onMobileCloseAutoFocus: () => void;
   onSelect: (target: RuntimeWorkspaceTarget) => void;
@@ -361,10 +363,10 @@ function WorkspaceTabs({ props }: { props: RuntimeWorkspaceProps }) {
 
 export function RuntimeWorkspace(props: RuntimeWorkspaceProps) {
   const [compact, setCompact] = useState(() => typeof window !== 'undefined'
-    && Boolean(window.matchMedia?.('(max-width: 980px)').matches));
+    && Boolean(window.matchMedia?.('(max-width: 1040px)').matches));
   useEffect(() => {
     if (!window.matchMedia) return;
-    const query = window.matchMedia('(max-width: 980px)');
+    const query = window.matchMedia('(max-width: 1040px)');
     const update = () => setCompact(query.matches);
     query.addEventListener('change', update);
     return () => query.removeEventListener('change', update);
@@ -380,6 +382,15 @@ export function RuntimeWorkspace(props: RuntimeWorkspaceProps) {
   };
   const showDesktop = Boolean(props.desktopControls?.some((item) => item.status === 'PENDING'));
   const desktopDegraded = normalizeWorkspaceView(props.view) === 'desktop' && !showDesktop;
+
+  if (props.embedded) {
+    return <div className={styles.embedded}>
+      <Header props={props} mobile />
+      <WorkspaceTabs props={props} />
+      {desktopDegraded && <p className={styles.degradeNotice} role="status">该桌面接管已结束</p>}
+      <div className={styles.scroll}><WorkspaceContent props={props} mobile={false} /></div>
+    </div>;
+  }
 
   return <>
     <aside className={`${styles.desktop} ${props.collapsed ? styles.collapsed : ''}`} style={{ width: props.collapsed ? 48 : props.width }} aria-label="运行详情工作区">

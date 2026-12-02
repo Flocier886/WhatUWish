@@ -1,6 +1,9 @@
 /* Workbench shell: warm paper canvas, ink-blue accent, quiet chrome. */
 
 .wb-app {
+  /* T-27 混合外壳：S1 轻侧栏 + S2 680px 检查器浮层。 */
+  --shell-rail-width: 264px;
+  --shell-inspector-width: 680px;
   min-height: 100vh;
   display: flex;
   background: var(--canvas);
@@ -18,15 +21,14 @@
 .wb-rail {
   position: relative;
   z-index: 20;
-  width: var(--rail-width);
-  flex: 0 0 var(--rail-width);
+  width: var(--shell-rail-width);
+  flex: 0 0 var(--shell-rail-width);
   height: 100vh;
   display: flex;
   flex-direction: column;
-  padding: 14px 12px 12px;
+  padding: 14px;
   border-right: 1px solid var(--line);
   background: var(--sidebar);
-  transition: width .16s ease, flex-basis .16s ease;
 }
 
 .wb-rail-collapsed {
@@ -310,10 +312,10 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 0 18px;
+  padding: 0 24px;
   border-bottom: 1px solid var(--line);
-  background: rgba(245, 242, 235, .88);
-  backdrop-filter: blur(8px);
+  background: color-mix(in srgb, var(--canvas) 94%, transparent);
+  backdrop-filter: blur(6px);
 }
 
 .wb-title {
@@ -395,6 +397,12 @@
 
 .wb-mobile-nav {
   display: none;
+}
+
+.wb-offline-banner {
+  padding: 8px 24px;
+  border-bottom: 1px solid var(--line);
+  background: var(--warning-soft);
 }
 
 /* ---------- Stage / conversation ---------- */
@@ -934,56 +942,76 @@
 
 /* ---------- Inspector ---------- */
 
-.wb-inspector {
-  position: relative;
-  z-index: 30;
-  flex: 0 0 auto;
-  width: var(--inspector-width);
-  min-width: 360px;
-  height: 100%;
+/* T-27：检查器不再占用主对话列，改为 680px 浮层 + 遮罩；窄屏全屏。 */
+.wb-inspector-scrim {
+  position: fixed;
+  z-index: 69;
+  inset: 0;
+  background: var(--overlay);
+  animation: wb-fade-in .18s ease;
+}
+
+.wb-inspector-panel {
+  position: fixed;
+  z-index: 70;
+  inset-block: 0;
+  inset-inline-end: 0;
+  /* Portal 挂在 body 下，读不到 .wb-app 的局部变量；保留 680px 兜底。 */
+  width: min(var(--shell-inspector-width, 680px), 100%);
   display: flex;
+  flex-direction: column;
+  overflow: hidden;
   border-left: 1px solid var(--line);
-  background: var(--surface-soft);
-  animation: wb-slide-in .18s ease;
+  background: var(--surface);
+  box-shadow: var(--shadow-soft);
+  outline: none;
+  animation: wb-slide-in .2s ease;
 }
 
-.wb-inspector > aside {
-  width: 100% !important;
+.wb-inspector-panel > * {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
-/* 折叠入口统一放在顶栏，检查器内部不再重复一个关闭按钮。 */
-.wb-inspector button[aria-label="折叠运行详情"] {
-  display: none;
+.wb-inspector-sr-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 
-.wb-inspector-expanded {
-  flex: 1 1 100%;
-  width: 100%;
-}
-
-.wb-stage:has(.wb-inspector-expanded) .wb-chat {
-  display: none;
+.wb-inspector-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 1;
 }
 
 @keyframes wb-slide-in {
-  from { transform: translateX(12px); opacity: 0; }
+  from { transform: translateX(18px); opacity: 0; }
   to { transform: none; opacity: 1; }
 }
 
+@keyframes wb-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .wb-inspector { animation: none; }
-  .wb-rail { transition: none; }
+  .wb-inspector-scrim,
+  .wb-inspector-panel { animation: none; }
 }
 
 /* ---------- Responsive ---------- */
 
-@media (max-width: 980px) {
+@media (max-width: 1040px) {
   .wb-main {
     width: 100%;
-  }
-
-  .wb-inspector {
-    display: none;
   }
 
   .wb-top-actions > .wb-icon-button {
@@ -994,6 +1022,11 @@
     display: inline-grid;
   }
 
+  .wb-inspector-panel {
+    width: 100%;
+    border-left: 0;
+  }
+
   .wb-chat .conversation-stream,
   .wb-chat .conversation-welcome,
   .wb-composer {
@@ -1001,14 +1034,14 @@
   }
 
   .wb-topbar {
-    padding: 0 12px;
+    padding: 0 14px;
   }
 
   .wb-composer {
     margin-bottom: 10px;
   }
 
-  /* 移动端抽屉：整条侧栏从左侧滑出，复用同一套 rail 组件。 */
+  /* 窄屏抽屉：整条侧栏从左侧滑出，复用同一套 rail 组件。 */
   .mobile-session-backdrop {
     position: fixed;
     z-index: 64;
@@ -1016,7 +1049,7 @@
     display: block;
     width: 100%;
     border: 0;
-    background: rgba(28, 26, 23, .34);
+    background: var(--overlay);
   }
 
   .mobile-session-layer {
@@ -1024,9 +1057,10 @@
     z-index: 65;
     inset: 0 auto 0 0;
     display: block;
-    width: min(88vw, 340px);
+    width: 300px;
+    max-width: 86vw;
     background: var(--sidebar);
-    box-shadow: 18px 0 46px rgba(28, 26, 23, .18);
+    border-right: 1px solid var(--line);
   }
 
   .mobile-session-layer .wb-rail,
@@ -1072,49 +1106,6 @@
 }
 
 /* ---------- Routed pages (T-01) ---------- */
-
-.wb-home-continue {
-  margin-top: 18px;
-}
-
-.wb-home-recent {
-  margin-top: 26px;
-  padding-top: 16px;
-  border-top: 1px solid var(--line);
-  text-align: left;
-}
-
-.wb-home-recent-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 8px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.wb-home-recent-list {
-  display: grid;
-  gap: 6px;
-}
-
-.wb-home-recent-row {
-  justify-content: space-between;
-  gap: 12px;
-  text-align: start;
-}
-
-.wb-home-recent-row span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wb-home-recent-row small {
-  flex: none;
-  color: var(--muted);
-  font-size: var(--text-xs);
-}
 
 .wb-route-scroll {
   flex: 1;
@@ -1258,13 +1249,14 @@
 }
 
 .wb-inspector-state {
+  position: relative;
   flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 24px;
+  padding: 72px 24px 24px;
   text-align: center;
   color: var(--muted);
 }
