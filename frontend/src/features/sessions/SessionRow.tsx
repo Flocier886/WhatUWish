@@ -136,7 +136,8 @@ export function SessionRow({ session, active, lifecycleEnabled, onSelect, onUpda
   const updatedLabel = session.updatedAt
     ? new Date(session.updatedAt).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })
     : '刚刚';
-  const meta = [session.pinned ? '已置顶' : '', `${updatedLabel} · ${session.runCount} 次运行`, session.archived ? '已归档' : '']
+  // 列表只保留“状态 + 时间”；运行数进入检查器/会话详情，避免统计噪声。
+  const meta = [session.pinned ? '已置顶' : '', updatedLabel, session.archived ? '已归档' : '']
     .filter(Boolean).join(' · ');
   // 未落账的壳会话没有可改写的实体，隐藏生命周期菜单，避免误导性的 404。
   const canManage = lifecycleEnabled && session.localOnly !== true;

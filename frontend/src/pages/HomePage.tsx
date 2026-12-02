@@ -13,9 +13,9 @@ const homeSuggestions = [
   '整理一份可交付的测试报告',
 ];
 
-/** 工作台首页：欢迎、建议、输入框与最近会话；不会自动打开历史会话。 */
+/** 工作台首页：欢迎、建议与输入框；最近会话只在侧栏，不重复展示。 */
 export function HomePage() {
-  const { state, sessions, startRun, createSessionResult } = useRuntimeConsole();
+  const { state, startRun, createSessionResult } = useRuntimeConsole();
   const navigate = useNavigate();
   const composer = useComposerContext();
   const bindComposerSession = composer.bindSession;
@@ -28,9 +28,6 @@ export function HomePage() {
 
   // 首页输入区没有会话凭据：附件保持 staged，直到首次发送时随新会话上传。
   useEffect(() => { bindComposerSession(''); }, [bindComposerSession]);
-
-  const recentSessions = sessions.filter((session) => session.archived !== true);
-  const continuedSession = recentSessions.find((session) => session.sessionId === state.activeSessionId);
 
   const submit = async (task: string, maxStep: number, fileIds?: string[], sessionIdOverride?: string): Promise<boolean> => {
     if (!composer.selectedAgentId) return false;
@@ -55,7 +52,7 @@ export function HomePage() {
     return result.ok ? result.sessionId : undefined;
   };
 
-  return <WorkbenchLayout title="工作台" subtitle="从一句话开始">
+  return <WorkbenchLayout title="新对话" subtitle="从一句话开始">
     <div className="wb-chat">
       <div className="conversation-scroll">
         {pendingRun ? <section className="conversation-stream" aria-label="当前会话消息">
@@ -69,18 +66,6 @@ export function HomePage() {
               {suggestion}
             </Button>)}
           </div>
-          {continuedSession && <Button variant="secondary" className="wb-home-continue" onClick={() => navigate(`/c/${continuedSession.sessionId}`)}>
-            继续上次会话：{continuedSession.title || '新对话'}
-          </Button>}
-          {recentSessions.length > 0 && <section className="wb-home-recent" aria-label="最近会话">
-            <div className="wb-home-recent-head"><span>最近会话</span><small>{recentSessions.length} 个</small></div>
-            <div className="wb-home-recent-list">
-              {recentSessions.slice(0, 5).map((session) => <Button key={session.sessionId} variant="secondary" block className="wb-home-recent-row" onClick={() => navigate(`/c/${session.sessionId}`)}>
-                <span>{session.title || '新对话'}</span>
-                <small>{session.updatedAt ? new Date(session.updatedAt).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' }) : '刚刚'} · {session.runCount} 次运行</small>
-              </Button>)}
-            </div>
-          </section>}
         </section>}
       </div>
       <TaskComposer
