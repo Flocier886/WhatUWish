@@ -223,6 +223,11 @@ function applyReportContentDelta(state: RuntimeConsoleState, event: RuntimeEvent
   };
 }
 
+/** T-34：退避重连与回退轮询期间，replay 轮询不得把可见连接状态降为 STREAMING。 */
+function isTransientConnectionState(streamState: RuntimeConsoleState['streamState']): boolean {
+  return streamState === 'RECONNECTING' || streamState === 'REPLAY_FALLBACK';
+}
+
 function reportEventIssue(state: RuntimeConsoleState, event: Partial<RuntimeEvent>, message: string): RuntimeConsoleState {
   const withIssue = appendIssue(state, { id: `issue-${Date.now()}-${state.issues.length}`, runId: event.runId, message });
   if (!event.runId || !withIssue.runsById[event.runId]) return withIssue;
@@ -381,10 +386,10 @@ export function runtimeReducer(state: RuntimeConsoleState, action: RuntimeAction
       // T-32：非终态 replay 不继承旧摘要，避免运行中误显示上一次完成结果。
       if (!isTerminalStatus(action.run.status)) {
         const current = next.runsById[action.run.runId];
-        // T-33：回退轮询中的非终态 replay 不得把 REPLAY_FALLBACK 降为 STREAMING；
+        // T-33/T-34：退避重连或回退轮询中的非终态 replay 不得把可见连接状态降为 STREAMING；
         // 若 replay 事件已带终态，ingestEvent 已置 IDLE，不在此恢复。
-        if (state.streamState === 'REPLAY_FALLBACK' && current && !isTerminalStatus(current.status)) {
-          return { ...next, streamState: 'REPLAY_FALLBACK' };
+        if (isTransientConnectionState(state.streamState) && current && !isTerminalStatus(current.status)) {
+          return { ...next, streamState: state.streamState };
         }
         return next;
       }
