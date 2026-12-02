@@ -52,7 +52,11 @@ describe('T-28 命令面板与库/能力入口', () => {
     renderApp('/');
     await waitFor(() => expect(screen.getByRole('heading', { name: '把目标交给会持续执行的 Agent' })).toBeInTheDocument());
 
-    const trigger = screen.getByRole('button', { name: '搜索或命令' });
+    const trigger = screen.getByRole('button', { name: /搜索或命令/ });
+    // T-32：可访问名包含可见文本与 ⌘K，避免 label-content-name-mismatch；保留 aria-keyshortcuts。
+    expect(trigger).toHaveAttribute('aria-label', '搜索或命令 ⌘K');
+    expect(trigger).toHaveAttribute('aria-keyshortcuts', 'Control+K Meta+K');
+    expect(within(trigger).getByText('⌘K')).toBeVisible();
     fireEvent.keyDown(window, { key: 'k', metaKey: true });
     const dialog = await screen.findByRole('dialog', { name: '搜索或命令' });
     const input = within(dialog).getByRole('combobox', { name: '搜索会话、库或命令' });
@@ -101,7 +105,7 @@ describe('T-28 命令面板与库/能力入口', () => {
   it('点击遮罩关闭命令面板并保留当前 URL', async () => {
     renderApp('/');
     await screen.findByText('课程反馈行动建议');
-    const trigger = screen.getByRole('button', { name: '搜索或命令' });
+    const trigger = screen.getByRole('button', { name: /搜索或命令/ });
     await openCommand();
 
     fireEvent.mouseDown(screen.getByTestId('command-scrim'));
@@ -122,7 +126,7 @@ describe('T-28 命令面板与库/能力入口', () => {
 
   it('无匹配时给出空态，输入仍可继续过滤', async () => {
     renderApp('/');
-    await waitFor(() => expect(screen.getByRole('button', { name: '搜索或命令' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: /搜索或命令/ })).toBeInTheDocument());
 
     const { dialog, input } = await openCommand();
     fireEvent.change(input, { target: { value: 'zzz-no-match' } });
@@ -141,7 +145,7 @@ describe('T-28 命令面板与库/能力入口', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '搜索或命令' })).not.toBeInTheDocument());
     expect(screen.getByTestId('location')).toHaveTextContent('/c/session-demo-001?panel=overview');
     expect(screen.getByRole('dialog', { name: '运行详情' })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole('button', { name: '搜索或命令', hidden: true })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('button', { name: /搜索或命令/, hidden: true })).toHaveFocus());
   });
 
   it('顶栏“更多”与命令面板使用同一入口清单，顺序一致且无死链', async () => {
@@ -205,7 +209,7 @@ describe('T-28 命令面板与库/能力入口', () => {
     await screen.findByText('课程反馈行动建议');
     expect(screen.queryByRole('region', { name: '最近会话' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '搜索或命令' }));
+    fireEvent.click(screen.getByRole('button', { name: /搜索或命令/ }));
     const dialog = await screen.findByRole('dialog', { name: '搜索或命令' });
     fireEvent.click(within(dialog).getByRole('option', { name: /课程反馈行动建议/ }));
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/c\/session-demo-001$/));

@@ -427,6 +427,20 @@
   scrollbar-gutter: stable;
 }
 
+/* T-18 §4.4：重连/回退状态条；不覆盖对话滚动，终态/HITL/IDLE 由组件移除。 */
+.wb-connection-notice {
+  box-sizing: border-box;
+  width: min(calc(100% - 48px), var(--content-width));
+  margin: 10px auto 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
 .wb-chat .conversation-stream,
 .wb-chat .conversation-welcome {
   box-sizing: border-box;
@@ -745,6 +759,17 @@
   align-items: center;
   gap: 8px;
   padding: 6px 8px 8px;
+}
+
+/* Agent 选择器用不透明表面，避免透明 ghost 叠在渐变/半透明背景上导致对比度不可计算。 */
+.wb-composer .agent-picker-trigger[data-variant='ghost'] {
+  background: var(--surface);
+  color: var(--ink-soft);
+}
+
+.wb-composer .agent-picker-trigger[data-variant='ghost']:hover:not(:disabled) {
+  background: var(--surface-muted);
+  color: var(--ink);
 }
 
 .wb-composer-tools {
@@ -1250,6 +1275,7 @@
 
   .wb-chat .conversation-stream,
   .wb-chat .conversation-welcome,
+  .wb-connection-notice,
   .wb-composer {
     width: calc(100% - 28px);
   }

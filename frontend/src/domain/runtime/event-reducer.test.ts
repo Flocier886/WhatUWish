@@ -216,6 +216,37 @@ describe('runtimeReducer', () => {
     expect(state.streamState).toBe('IDLE');
   });
 
+  it('RUNS_LOADED 快照缺少 summary 时保留已持久化的 COMPLETED 摘要', () => {
+    let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: makeEvent(1, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '已完成：生成报告' }) });
+    state = runtimeReducer(state, { type: 'RUNS_LOADED', runs: [{ ...run, status: 'COMPLETED' }] });
+
+    expect(state.runsById[run.runId]).toMatchObject({ status: 'COMPLETED', summary: '已完成：生成报告' });
+  });
+
+  it('REPLAY_LOADED 缺少终态事件且快照无 summary 时保留已持久化的 COMPLETED 摘要', () => {
+    let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: makeEvent(1, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '已完成：生成报告' }) });
+    state = runtimeReducer(state, { type: 'REPLAY_LOADED', run: { ...run, status: 'COMPLETED' }, events: [] });
+
+    expect(state.runsById[run.runId]).toMatchObject({
+      status: 'COMPLETED',
+      summary: '已完成：生成报告',
+      finishedAt: '2026-07-23T00:00:00Z',
+    });
+    expect(state.streamState).toBe('IDLE');
+  });
+
+  it('非终态 REPLAY_LOADED 不误显示旧 COMPLETED 摘要', () => {
+    let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: makeEvent(1, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '旧摘要' }) });
+    state = runtimeReducer(state, { type: 'REPLAY_LOADED', run: { ...run, status: 'RUNNING' }, events: [] });
+
+    expect(state.runsById[run.runId].status).toBe('RUNNING');
+    expect(state.runsById[run.runId].summary).toBeUndefined();
+    expect(state.runsById[run.runId].finishedAt).toBeUndefined();
+  });
+
   it('断线时丢弃未持久化的 Report 草稿', () => {
     let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
     state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: makeEvent(1, 'REPORT_CONTENT_DELTA', {
