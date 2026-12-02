@@ -1,5 +1,6 @@
-import { ChevronDown, LoaderCircle, RefreshCw, Square } from 'lucide-react';
+import { ChevronDown, RefreshCw, Square } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { Badge, Button, IconButton, InlineNotice, Skeleton, Textarea, type BadgeTone } from '@/components/ui';
 import {
   clearUserInputDraft, describeExpiry, presentAnswerError, readUserInputDraft, USER_INPUT_DOCK_FOCUS_EVENT,
   writeUserInputDraft, type UserInputSnapshot,
@@ -129,7 +130,7 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
     }
   };
 
-  const pillTone = snapshot.submitting ? 'busy' : expired ? 'expired' : error ? 'error' : loading ? 'loading' : 'waiting';
+  const pillTone: BadgeTone = snapshot.submitting ? 'info' : expired ? 'neutral' : error ? 'danger' : loading ? 'info' : 'warning';
   const pillLabel = snapshot.submitting ? '正在继续…' : expired ? '已过期'
     : error ? '回答未提交' : loading ? '正在加载问题…' : '等待你的回答';
   const liveMessage = snapshot.submitting ? '正在继续执行。' : expired ? '问题已过期，无法回答。'
@@ -139,13 +140,13 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
     id="user-input-dock" data-user-input-dock data-testid="user-input-dock" aria-label="回答 Agent 的问题"
     aria-busy={snapshot.submitting || loading} onKeyDown={onKeyDown}>
     <div className={styles.head}>
-      <span className={`${styles.pill} ${styles[pillTone]}`}>{pillLabel}</span>
+      <Badge tone={pillTone} dot>{pillLabel}</Badge>
       {expiryLabel && <span className={styles.expiry}>{expiryLabel}</span>}
-      <button ref={collapseRef} type="button" className={styles.collapse} aria-expanded={!collapsed}
-        aria-controls="user-input-dock-body" aria-label={collapsed ? '展开回答面板' : '收起回答面板'}
+      <IconButton ref={collapseRef} size="sm" className={styles.collapse} aria-expanded={!collapsed}
+        aria-controls="user-input-dock-body" label={collapsed ? '展开回答面板' : '收起回答面板'}
         title={collapsed ? '展开回答面板' : '收起回答面板'} onClick={toggleCollapsed}>
-        <ChevronDown size={16} />
-      </button>
+        <ChevronDown size={16} aria-hidden="true" />
+      </IconButton>
     </div>
 
     {!collapsed && <>
@@ -153,13 +154,11 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
         <h2 className={styles.question}>{snapshot.question || 'Agent 正在等待你的回答'}</h2>
         <p className={styles.note}>回答后从原步骤继续，已执行的工具不会重复。</p>
 
-        {loadFailed && <div className={styles.alert} role="alert">
-          <strong>无法加载问题详情。</strong>
-          <span>请重试，或先停止该运行。</span>
-          <button type="button" onClick={onRetryLoad}><RefreshCw size={13} />重试</button>
-        </div>}
+        {loadFailed && <InlineNotice tone="error" title="无法加载问题详情。" actions={
+          <Button size="sm" variant="secondary" leadingIcon={<RefreshCw size={13} aria-hidden="true" />} onClick={onRetryLoad}>重试</Button>
+        }>请重试，或先停止该运行。</InlineNotice>}
 
-        {loading && <p className={styles.loadingNote} role="status">正在加载问题…</p>}
+        {loading && <Skeleton lines={1} label="正在加载问题…" />}
 
         {expired
           ? <p className={styles.expiredNote}>问题已过期，无法回答。可以停止该运行。</p>
@@ -179,18 +178,16 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
               </label>)}
             </fieldset>}
 
-            {allowFreeText && <div className={styles.freeText}>
-              <label htmlFor={`user-input-text-${requestId}`}>{options.length > 0 ? '补充说明（可选）' : '回答'}</label>
-              <textarea id={`user-input-text-${requestId}`} value={text} disabled={disabled} maxLength={2000}
-                rows={2} placeholder={options.length > 0 ? '例如：只看企业账号，排除测试用户。' : '输入你的回答…'}
-                onChange={(event) => changeText(event.target.value)} />
-            </div>}
+            {allowFreeText && <Textarea id={`user-input-text-${requestId}`}
+              label={options.length > 0 ? '补充说明（可选）' : '回答'} value={text} disabled={disabled} maxLength={2000}
+              rows={2} placeholder={options.length > 0 ? '例如：只看企业账号，排除测试用户。' : '输入你的回答…'}
+              onChange={(event) => changeText(event.target.value)} />}
 
             {options.length === 0 && !allowFreeText && <p className={styles.expiredNote}>这个问题没有提供可回答的选项，请停止该运行后重试。</p>}
 
-            {validation && <p className={styles.validation} role="alert">{validation}</p>}
-            {error && <div ref={alertRef} tabIndex={-1} className={styles.alert} role="alert">
-              <strong>回答未提交。</strong><span>{error.message}</span>
+            {validation && <InlineNotice tone="error">{validation}</InlineNotice>}
+            {error && <div ref={alertRef} tabIndex={-1}>
+              <InlineNotice tone="error" title="回答未提交。">{error.message}</InlineNotice>
             </div>}
           </>}
       </div>
@@ -201,18 +198,19 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
             : error ? '回答没有提交成功，可重试或停止运行。' : '回答后从原步骤继续。'}
         </p>
         <div className={styles.actions}>
-          <button type="button" className={styles.stop} onClick={onStop}
-            disabled={cancelling} aria-label={cancelling ? '正在停止运行' : '停止运行'}>
-            {cancelling ? <LoaderCircle className="spin" size={15} /> : <Square size={13} fill="currentColor" />}
-            {cancelling ? '正在停止…' : '停止运行'}
-          </button>
+          <Button size="sm" variant="ghost" onClick={onStop}
+            disabled={cancelling} loading={cancelling} loadingLabel="正在停止…"
+            leadingIcon={<Square size={13} fill="currentColor" aria-hidden="true" />}>
+            停止运行
+          </Button>
           {error?.locked
-            ? <button type="button" className={styles.primary} onClick={onRefreshStatus}><RefreshCw size={14} />刷新问题状态</button>
-            : !expired && <button type="button" data-hitl-primary className={styles.primary} onClick={() => { void submit(); }}
-              disabled={snapshot.submitting || loading || loadFailed}>
-              {snapshot.submitting && <LoaderCircle className="spin" size={15} />}
-              {snapshot.submitting ? '正在继续…' : error?.retryable ? '重试提交' : '提交回答'}
-            </button>}
+            ? <Button size="sm" variant="secondary" onClick={onRefreshStatus}
+              leadingIcon={<RefreshCw size={14} aria-hidden="true" />}>刷新问题状态</Button>
+            : !expired && <Button variant="primary" data-hitl-primary onClick={() => { void submit(); }}
+              disabled={snapshot.submitting || loading || loadFailed}
+              loading={snapshot.submitting} loadingLabel="正在继续…">
+              {error?.retryable ? '重试提交' : '提交回答'}
+            </Button>}
         </div>
       </div>
     </>}

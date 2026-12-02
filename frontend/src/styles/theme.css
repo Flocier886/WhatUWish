@@ -5,61 +5,125 @@
   font-synthesis: none;
   text-rendering: optimizeLegibility;
 
-  /* 表面：暖纸白画布 + 纯白卡片 */
-  --canvas: #f5f2eb;
-  --canvas-warm: #faf8f3;
-  --sidebar: #f0ede5;
+  /* 表面（v0.2.1 B-v2）：暖色只留在画布/侧栏，主表面近白 */
+  --canvas: #f7f6f2;
+  --canvas-warm: #fbfaf7;
+  --sidebar: #f2f1ec;
   --surface: #ffffff;
-  --surface-soft: #faf8f3;
-  --surface-muted: #f1ede4;
+  --surface-soft: #fafaf8;
+  --surface-muted: #f1f0ec;
+  --overlay: rgba(23, 23, 23, .38);
+  --disabled-bg: #f1f0ec;
+  --disabled-ink: #a3a29d;
 
   /* 文字 */
-  --ink: #1c1a17;
-  --ink-soft: #46413a;
-  --muted: #7a736a;
-  --muted-soft: #a29a8f;
+  --ink: #171717;
+  --ink-soft: #3f3f3d;
+  --muted: #6b6b67;
+  --muted-soft: #a3a29d;
 
   /* 分隔线 */
-  --line: #e4ded2;
-  --line-strong: #d3cbbc;
-  --border: #e4ded2;
-  --border-strong: #d3cbbc;
+  --line: #e6e4df;
+  --line-strong: #d5d3cd;
+  --border: #e6e4df;
+  --border-strong: #d5d3cd;
+  --control-border: #8c8b86;
 
-  /* 强调：单一墨蓝；绿色只用于成功状态 */
-  --brand: #1c1a17;
+  /* 强调：单一墨蓝；旧别名保留一个版本 */
+  --brand: #2f5d8a;
+  --brand-soft: #eef3f7;
   --brand-blue: #2f5d8a;
-  --brand-blue-soft: #eaf1f6;
+  --brand-blue-soft: #eef3f7;
   --accent: #2f5d8a;
-  --accent-soft: #eaf1f6;
+  --accent-soft: #eef3f7;
+  --focus: #2f5d8a;
+  --danger: #a9483c;
+  --danger-strong: #8c352b;
+  --danger-soft: #fbf0ee;
+  --success: #346b4d;
+  --success-soft: #eef5f0;
+  --warning: #7f5c1f;
+  --warning-soft: #f8f3e8;
+  --info: #2f5d8a;
+  --info-soft: #eef3f7;
+  /* 色阶别名：保留，禁止新代码引用 */
   --teal: #0f6b62;
   --teal-soft: #e6f4f1;
   --blue: #2f5d8a;
-  --blue-soft: #eaf1f6;
-  --green: #3e7a5a;
-  --green-soft: #eaf3ee;
+  --blue-soft: #eef3f7;
+  --green: #346b4d;
+  --green-soft: #eef5f0;
   --red: #a9483c;
-  --red-soft: #fbeceb;
-  --amber: #a2762c;
-  --amber-soft: #f8f0df;
+  --red-soft: #fbf0ee;
+  --amber: #7f5c1f;
+  --amber-soft: #f8f3e8;
 
-  /* 圆角：控件 6 / 面板 10 / 大容器 14 */
+  /* 字体 */
+  --font-sans: Inter, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+
+  /* 字号 / 行高 */
+  --text-2xs: 10.5px;
+  --text-xs: 11.5px;
+  --text-sm: 12px;
+  --text-body-sm: 13px;
+  --text-body: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-2xl: 24px;
+  --text-3xl: 28px;
+  /* 旧别名 */
+  --text-base: var(--text-body);
+
+  /* 间距：4 的倍数 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* 圆角 */
   --radius-xs: 6px;
+  --radius-control: 6px;
+  --radius-button: 8px;
+  --radius-card: 10px;
+  --radius-overlay: 14px;
+  --radius-sheet-top: 20px;
+  --radius-pill: 999px;
   --radius: 10px;
   --radius-lg: 14px;
   --radius-xl: 20px;
 
-  /* 阴影只给浮层 */
-  --shadow-soft: 0 12px 32px rgba(28, 26, 23, .10);
-  --shadow-card: 0 1px 2px rgba(28, 26, 23, .05);
-  --shadow-input: 0 8px 24px rgba(28, 26, 23, .08);
+  /* 阴影：浮层专用；静置卡片用 1px 边界 */
+  --shadow-soft: 0 12px 32px rgba(23, 23, 23, .10);
+  --shadow-card: 0 1px 2px rgba(23, 23, 23, .05);
+  --shadow-input: 0 8px 24px rgba(23, 23, 23, .08);
 
-  /* 字号 */
-  --text-xs: 12px;
-  --text-sm: 13px;
-  --text-base: 14px;
-  --text-lg: 16px;
-  --text-xl: 20px;
-  --text-2xl: 28px;
+  /* 动效 */
+  --motion-fast: 120ms;
+  --motion-base: 180ms;
+  --motion-slow: 240ms;
+  --ease-standard: cubic-bezier(.2, .6, .2, 1);
+
+  /* 层级 */
+  --z-sticky: 10;
+  --z-overlay: 40;
+  --z-dialog: 50;
+  --z-toast: 60;
+  --z-tooltip: 70;
+
+  /* 密度（B 舒展为默认） */
+  --density-base-size: 14px;
+  --density-line-height: 1.55;
+  --control-sm: 32px;
+  --control-md: 40px;
+  --control-lg: 44px;
+  --control-pad-x: 12px;
+  --card-pad: 16px;
+  --stack-gap: 12px;
+  --section-gap: 24px;
+  --touch-min: 48px;
 
   /* 布局 */
   --rail-width: 256px;
@@ -67,4 +131,21 @@
   --topbar-height: 56px;
   --content-width: 760px;
   --inspector-width: 480px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: inherit;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

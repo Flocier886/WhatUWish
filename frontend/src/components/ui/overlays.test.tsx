@@ -1,0 +1,196 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+import { Button } from './Button';
+import { Dialog } from './Dialog';
+import { IconButton } from './IconButton';
+import { Input } from './Input';
+import { Sheet } from './Sheet';
+import { Tooltip } from './Tooltip';
+
+function DialogHarness({ dismissible = true }: { dismissible?: boolean }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <Button onClick={() => setOpen(true)}>打开对话框</Button>
+    <Dialog open={open} onClose={() => setOpen(false)} title="删除会话？"
+      description="删除后不可恢复。" dismissible={dismissible}
+      footer={<><Button onClick={() => setOpen(false)}>取消</Button><Button variant="danger" onClick={() => setOpen(false)}>删除会话</Button></>}>
+      <p>会话与消息将移入回收站。</p>
+    </Dialog>
+  </>;
+}
+
+describe('Dialog', () => {
+  it('打开后聚焦首个可操作元素，并有 dialog 语义', async () => {
+    const user = userEvent.setup();
+    render(<DialogHarness />);
+    await user.click(screen.getByRole('button', { name: '打开对话框' }));
+    const dialog = screen.getByRole('dialog', { name: '删除会话？' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(dialog).toHaveAccessibleDescription('删除后不可恢复。');
+    expect(screen.getByRole('button', { name: '关闭对话框' })).toHaveFocus();
+  });
+
+  it('Esc 关闭并把焦点还给触发按钮', async () => {
+    const user = userEvent.setup();
+    render(<DialogHarness />);
+    const trigger = screen.getByRole('button', { name: '打开对话框' });
+    await user.click(trigger);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it('dismissible=false 时 Esc 与关闭按钮都不能关闭', async () => {
+    const user = userEvent.setup();
+    render(<DialogHarness dismissible={false} />);
+    await user.click(screen.getByRole('button', { name: '打开对话框' }));
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '关闭对话框' })).toBeDisabled();
+  });
+
+  it('Tab 焦点循环限制在面板内', async () => {
+    const user = userEvent.setup();
+    render(<DialogHarness />);
+    await user.click(screen.getByRole('button', { name: '打开对话框' }));
+    const buttons = [
+      screen.getByRole('button', { name: '关闭对话框' }),
+      screen.getByRole('button', { name: '取消' }),
+      screen.getByRole('button', { name: '删除会话' }),
+    ];
+    buttons[2].focus();
+    await user.tab();
+    expect(buttons[0]).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(buttons[2]).toHaveFocus();
+  });
+
+  it('输入触发父组件重渲染后焦点保持，关闭仍还原到触发点', async () => {
+    const user = userEvent.setup();
+    render(<DialogInputHarness />);
+    const trigger = screen.getByRole('button', { name: '打开输入对话框' });
+    await user.click(trigger);
+    const input = screen.getByRole('textbox', { name: '名称' });
+    await user.click(input);
+    await user.type(input, 'abc');
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue('abc');
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+});
+
+function DialogInputHarness() {
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState('');
+  return <>
+    <Button onClick={() => setOpen(true)}>打开输入对话框</Button>
+    <Dialog open={open} onClose={() => setOpen(false)} title="编辑名称"
+      footer={<Button onClick={() => setOpen(false)}>完成</Button>}>
+      <Input label="名称" value={value} onChange={(event) => setValue(event.target.value)} />
+    </Dialog>
+  </>;
+}
+
+function SheetHarness() {
+  const [open, setOpen] = useState(false);
+  return <>
+    <Button onClick={() => setOpen(true)}>打开面板</Button>
+    <Sheet open={open} onClose={() => setOpen(false)} title="回答 Agent 的问题" footer={<Button onClick={() => setOpen(false)}>提交回答</Button>}>
+      <p>问题正文</p>
+    </Sheet>
+  </>;
+}
+
+function SheetInputHarness() {
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState('');
+  return <>
+    <Button onClick={() => setOpen(true)}>打开输入面板</Button>
+    <Sheet open={open} onClose={() => setOpen(false)} title="补充回答"
+      footer={<Button onClick={() => setOpen(false)}>提交回答</Button>}>
+      <Input label="补充说明" value={value} onChange={(event) => setValue(event.target.value)} />
+    </Sheet>
+  </>;
+}
+
+describe('Sheet', () => {
+  it('渲染为 dialog 语义与关闭面板按钮', async () => {
+    const user = userEvent.setup();
+    render(<SheetHarness />);
+    await user.click(screen.getByRole('button', { name: '打开面板' }));
+    expect(screen.getByRole('dialog', { name: '回答 Agent 的问题' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '关闭面板' })).toBeInTheDocument();
+    expect(screen.getByText('问题正文')).toBeInTheDocument();
+  });
+
+  it('Esc 关闭并还原焦点', async () => {
+    const user = userEvent.setup();
+    render(<SheetHarness />);
+    const trigger = screen.getByRole('button', { name: '打开面板' });
+    await user.click(trigger);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it('点击遮罩关闭', async () => {
+    const user = userEvent.setup();
+    render(<SheetHarness />);
+    await user.click(screen.getByRole('button', { name: '打开面板' }));
+    const overlay = screen.getByRole('dialog').parentElement!;
+    fireEvent.mouseDown(overlay);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('输入触发父组件重渲染后焦点保持，关闭仍还原到触发点', async () => {
+    const user = userEvent.setup();
+    render(<SheetInputHarness />);
+    const trigger = screen.getByRole('button', { name: '打开输入面板' });
+    await user.click(trigger);
+    const input = screen.getByRole('textbox', { name: '补充说明' });
+    await user.click(input);
+    await user.type(input, 'abc');
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue('abc');
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+});
+
+describe('Tooltip', () => {
+  it('focus 立即显示并在 blur 后隐藏', async () => {
+    const user = userEvent.setup();
+    render(<Tooltip content="删除会话"><IconButton label="删除会话"><span aria-hidden="true">x</span></IconButton></Tooltip>);
+    await user.tab();
+    expect(screen.getByRole('tooltip')).toHaveTextContent('删除会话');
+    await user.tab();
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+  });
+
+  it('Esc 关闭且焦点留在目标上', async () => {
+    const user = userEvent.setup();
+    render(<Tooltip content="查看详情"><IconButton label="查看详情"><span aria-hidden="true">i</span></IconButton></Tooltip>);
+    await user.tab();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '查看详情' })).toHaveFocus();
+  });
+
+  it('hover 在延迟后显示', async () => {
+    vi.useFakeTimers();
+    try {
+      render(<Tooltip content="更多操作" delay={400}><IconButton label="更多操作"><span aria-hidden="true">+</span></IconButton></Tooltip>);
+      fireEvent.mouseEnter(screen.getByRole('button', { name: '更多操作' }));
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+      act(() => { vi.advanceTimersByTime(450); });
+      expect(screen.getByRole('tooltip')).toHaveTextContent('更多操作');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

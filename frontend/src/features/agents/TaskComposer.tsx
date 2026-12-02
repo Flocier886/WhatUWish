@@ -1,5 +1,6 @@
 import { ArrowUp, Bot, Check, ChevronDown, FileText, FolderOpen, LoaderCircle, Paperclip, Plus, RefreshCw, SlidersHorizontal, Square, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { Button, IconButton, InlineNotice, Textarea } from '@/components/ui';
 import type { AgentSummary } from '@/domain/runtime/types';
 import type { PendingAttachmentInfo, PendingRunStage } from '@/features/conversation/PendingRunMessage';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
@@ -234,17 +235,18 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
 
   return <form className="wb-composer" onSubmit={submit}>
     <div className="wb-composer-box">
-      <label className="sr-only" htmlFor="task-input">消息</label>
-      <textarea id="task-input" value={task} onChange={(event) => { updateTask(event.target.value); setNotice(undefined); }} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} maxLength={2000} rows={2} placeholder="输入问题或任务…" />
+      <Textarea id="task-input" label="消息" hideLabel bare value={task} rows={2} maxLength={2000} placeholder="输入问题或任务…"
+        onChange={(event) => { updateTask(event.target.value); setNotice(undefined); }}
+        onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
       {queued.length > 0 && <div className="wb-uploads" aria-label="本轮附件">
         {queued.map((item) => <div className={`wb-upload ${item.status === 'error' ? 'wb-upload-error' : ''}`} key={item.id}>
           <FileText size={14} /><span>{item.file.name}</span>
           <small>{item.status === 'uploading' ? `${item.progress}%` : item.status === 'staged' ? '待发送' : item.status === 'pending' ? '等待上传' : item.status === 'success' ? '已就绪' : item.error}</small>
-          {item.status === 'error' && <button type="button" aria-label={`重试 ${item.file.name}`} title="重试上传" onClick={() => uploads.retry(item.id, createdSessionId)}><RefreshCw size={14} /></button>}
-          <button type="button" aria-label={`移除本轮附件 ${item.file.name}`} title="移除本轮附件" onClick={() => uploads.remove(item.id)}><X size={14} /></button>
+          {item.status === 'error' && <IconButton size="sm" label={`重试 ${item.file.name}`} title="重试上传" onClick={() => uploads.retry(item.id, createdSessionId)}><RefreshCw size={14} aria-hidden="true" /></IconButton>}
+          <IconButton size="sm" label={`移除本轮附件 ${item.file.name}`} title="移除本轮附件" onClick={() => uploads.remove(item.id)}><X size={14} aria-hidden="true" /></IconButton>
         </div>)}
       </div>}
-      {hasStagedAttachments && <p className="wb-upload-hint">附件将在发送时上传，刷新页面会丢失。</p>}
+      {hasStagedAttachments && <InlineNotice tone="info">附件将在发送时上传，刷新页面会丢失。</InlineNotice>}
       {filesOpen && <div ref={filesPanelRef} className="composer-files-panel" role="region" aria-label="会话文件">
         {!hasFileAccess ? <div className="composer-files-empty">此历史会话没有文件访问凭据。{onCreateSession && <button type="button" onClick={() => onCreateSession()}>新建对话</button>}</div> : <>
           <div className="composer-files-heading"><strong>会话文件</strong><button type="button" onClick={() => fileInputRef.current?.click()}><Paperclip size={14} />上传</button></div>
@@ -261,7 +263,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
       <div className="wb-composer-bar">
         <input ref={fileInputRef} type="file" multiple hidden onChange={chooseFiles} aria-label="选择附件" />
         <div className="wb-composer-tools" ref={toolsRef}>
-          <button className="wb-chip" type="button" aria-label="更多操作" aria-expanded={toolsOpen} aria-haspopup="true" onClick={() => setToolsOpen((open) => !open)}><Plus size={16} /></button>
+          <IconButton size="sm" label="更多操作" aria-expanded={toolsOpen} aria-haspopup="true" onClick={() => setToolsOpen((open) => !open)}><Plus size={16} aria-hidden="true" /></IconButton>
           {toolsOpen && <div className="wb-tools-panel" role="group" aria-label="更多操作">
             <button className="composer-tool-chip" type="button" aria-label="附件" title="上传附件" onClick={() => { setToolsOpen(false); fileInputRef.current?.click(); }}><Paperclip size={15} /><span>附件</span>{queued.length > 0 && <small>{queued.length}</small>}</button>
             <button ref={filesButtonRef} className="composer-tool-chip" type="button" aria-expanded={filesOpen} aria-label="会话文件" title="选择已有会话文件" onClick={() => { setFilesOpen((open) => !open); setToolsOpen(false); }}><FolderOpen size={15} /><span>会话文件</span>{selectedExisting.length > 0 && <small>{selectedExisting.length}</small>}</button>
@@ -270,11 +272,11 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
             <AgentBrowserControl />
           </div>}
           <div className="agent-picker" ref={agentPickerRef}>
-            <button className="wb-chip" type="button" aria-haspopup="listbox" aria-expanded={agentMenuOpen} onClick={() => setAgentMenuOpen((open) => !open)} disabled={selectableAgents.length === 0}>
-              <Bot size={15} />
+            <Button size="sm" variant="ghost" aria-haspopup="listbox" aria-expanded={agentMenuOpen} onClick={() => setAgentMenuOpen((open) => !open)} disabled={selectableAgents.length === 0}>
+              <Bot size={15} aria-hidden="true" />
               <span>{selectedAgent ? selectedAgent.name : '选择可用 Agent'}</span>
-              <ChevronDown size={14} />
-            </button>
+              <ChevronDown size={14} aria-hidden="true" />
+            </Button>
             {agentMenuOpen && <div className="agent-picker-menu" role="listbox" aria-label="选择可用 Agent">
               <div className="agent-picker-menu-title">选择可用 Agent</div>
               {selectableAgents.length === 0 && <div className="agent-picker-empty">当前没有可用 Agent</div>}
@@ -291,25 +293,27 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
           <span className="wb-composer-hint">Enter 发送</span>
         </div>
         <div style={{ position: 'relative' }} ref={settingsRef}>
-          <button className="wb-chip" type="button" aria-label="运行设置" aria-expanded={settingsOpen} aria-haspopup="true" onClick={() => setSettingsOpen((open) => !open)}><SlidersHorizontal size={15} /></button>
+          <IconButton size="sm" label="运行设置" aria-expanded={settingsOpen} aria-haspopup="true" onClick={() => setSettingsOpen((open) => !open)}><SlidersHorizontal size={15} aria-hidden="true" /></IconButton>
           {settingsOpen && <div className="wb-settings-panel" role="group" aria-label="运行设置">
             <label className="step-control"><span>最大步数</span><input aria-label="最大步数" type="number" value={maxStep} min={1} max={20} onChange={(event) => setMaxStep(Number(event.target.value))} onBlur={() => setMaxStep((value) => Number.isFinite(value) ? Math.max(1, Math.min(20, value)) : 10)} /></label>
             <small>步数越高，Agent 可以执行更多轮工具调用。</small>
           </div>}
         </div>
-        {activeRunId ? <button className="wb-send wb-stop" type="button"
+        {activeRunId ? <IconButton variant="primary" size="sm" label={cancelling ? (slowCancel ? '重试停止运行' : '正在停止运行') : '停止运行'}
           disabled={cancelling && !slowCancel}
-          aria-label={cancelling ? (slowCancel ? '重试停止运行' : '正在停止运行') : '停止运行'}
           title={cancelling ? (slowCancel ? '仍在等待服务端确认停止，可再次点击' : '正在停止…') : '停止运行'}
           onClick={() => onCancelRun?.(activeRunId)}>
-          {cancelling ? <LoaderCircle className="spin" size={17} /> : <Square size={15} fill="currentColor" />}
-        </button> : <button className="wb-send" type="submit" disabled={submitting || blockedByUpload || selectableAgents.length === 0} aria-label={submitting ? '正在发送' : '发送消息'}>{submitting ? <LoaderCircle className="spin" size={17} /> : <ArrowUp size={17} />}</button>}
+          {cancelling ? <LoaderCircle className="spin" size={17} aria-hidden="true" /> : <Square size={15} fill="currentColor" aria-hidden="true" />}
+        </IconButton> : <IconButton variant="primary" size="sm" label={submitting ? '正在发送' : '发送消息'} type="submit"
+          disabled={submitting || blockedByUpload || selectableAgents.length === 0}>
+          {submitting ? <LoaderCircle className="spin" size={17} aria-hidden="true" /> : <ArrowUp size={17} aria-hidden="true" />}
+        </IconButton>}
       </div>
     </div>
     {activeRunId && <p className="composer-hint wb-cancel-hint" role="status">
       {cancelling ? (slowCancel ? '正在停止当前运行… 仍在等待服务端确认停止…' : '正在停止当前运行…') : '运行进行中；输入内容会保留，可随时停止。'}
     </p>}
-    {(error || notice) && <p className="composer-hint">{error ? <span className="field-error" role="alert">{error}</span> : notice}</p>}
+    {error ? <InlineNotice tone="error" title={error} /> : notice ? <InlineNotice tone="info">{notice}</InlineNotice> : null}
     <ConversationFilePreviewDialog file={previewFile} onClose={() => setPreviewFile(undefined)} />
   </form>;
 }

@@ -1,6 +1,7 @@
-import { History, MessageSquarePlus, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-react';
+import { History, MessageSquarePlus, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Button, EmptyState, ErrorState, IconButton, InlineNotice, Input, Skeleton } from '@/components/ui';
 import { parseSessionFilters, writeSessionFilters } from '@/app/query/sessionFilters';
 import { useRuntimeContext, type SessionDeletionImpact } from '@/app/RuntimeProvider';
 import type { SessionSummary } from '@/domain/runtime/types';
@@ -120,7 +121,7 @@ export function SessionSidebar({ sessions, activeSessionId, collapsed, hasMore =
 
   if (collapsedRail) {
     return <aside className="wb-rail wb-rail-collapsed" aria-label="会话导航">
-      <button className="wb-icon-button" aria-label="展开会话导航" onClick={onToggle}><PanelLeftOpen size={18} /></button>
+      <IconButton label="展开会话导航" size="sm" onClick={onToggle}><PanelLeftOpen size={18} aria-hidden="true" /></IconButton>
     </aside>;
   }
 
@@ -133,38 +134,33 @@ export function SessionSidebar({ sessions, activeSessionId, collapsed, hasMore =
         <img src="/whatuwish-logo.png" alt="" />
         <span><strong>WhatUWish</strong><small>Agent 工作台</small></span>
       </div>
-      {!mobile && <button className="wb-icon-button" aria-label="收起会话导航" onClick={onToggle}><PanelLeftClose size={17} /></button>}
+      {!mobile && <IconButton label="收起会话导航" size="sm" onClick={onToggle}><PanelLeftClose size={17} aria-hidden="true" /></IconButton>}
     </div>
-    {sessionLifecycleEnabled && <div className="wb-search">
-      <Search size={16} aria-hidden="true" />
-      <input ref={searchInputRef} type="search" aria-label="按标题搜索会话" placeholder="搜索会话" value={searchQuery} onChange={(event) => onSearchQueryChange?.(event.target.value)} />
-      {searchQuery
-        ? <button type="button" aria-label="清除会话搜索" onClick={() => { onSearchQueryChange?.(''); searchInputRef?.current?.focus(); }}><X size={14} /></button>
-        : <kbd>Ctrl K</kbd>}
-    </div>}
-    <button className="wb-new" onClick={onCreate}><MessageSquarePlus size={16} />新建对话</button>
-    {sessionLifecycleEnabled && <button type="button" className={styles.archiveToggle} aria-pressed={sessionArchivedView}
+    {sessionLifecycleEnabled && <Input ref={searchInputRef} label="按标题搜索会话" hideLabel variant="search"
+      clearable clearLabel="清除会话搜索" inputSize="sm" placeholder="搜索会话" value={searchQuery}
+      trailing={searchQuery ? undefined : <kbd>Ctrl K</kbd>}
+      onChange={(event) => onSearchQueryChange?.(event.target.value)}
+      onClear={() => { onSearchQueryChange?.(''); searchInputRef?.current?.focus(); }} />}
+    <Button variant="secondary" block className={styles.newSession} leadingIcon={<MessageSquarePlus size={16} aria-hidden="true" />} onClick={onCreate}>新建对话</Button>
+    {sessionLifecycleEnabled && <Button size="sm" variant="ghost" className={styles.archiveToggle} aria-pressed={sessionArchivedView}
       onClick={toggleArchivedView}>
       {sessionArchivedView ? '显示最近会话' : '显示归档会话'}
-    </button>}
+    </Button>}
     <div className="wb-rail-label">
       <span><History size={13} aria-hidden="true" /> {sessionArchivedView ? '归档' : '最近'}</span>
       <small>{displayedSessions.length}{hasMore ? '+' : ''}</small>
     </div>
-    {actionError && <p className={styles.actionError} role="alert">{actionError}
-      <button type="button" aria-label="关闭错误提示" onClick={() => setActionError(undefined)}><X size={12} /></button>
-    </p>}
+    {actionError && <InlineNotice tone="error" dismissLabel="关闭错误提示"
+      onDismiss={() => setActionError(undefined)}>{actionError}</InlineNotice>}
     <nav className="wb-session-list" aria-label="会话列表" onScroll={(event) => {
       const list = event.currentTarget;
       if (!hasMore || loadingMore) return;
       if (list.scrollHeight - list.scrollTop - list.clientHeight < 80) onLoadMore?.();
     }}>
-      {sessionsError && displayedSessions.length === 0 && <p className={styles.actionError} role="alert">无法加载会话列表，请稍后重试。
-        <button type="button" onClick={() => { void refreshSessions(); }}>重试</button>
-      </p>}
-      {displayedSessions.length === 0 && !sessionsLoading && !sessionsError && <p className="wb-rail-empty">{sessionArchivedView
-        ? '暂无归档会话'
-        : sessionListActive ? '未找到匹配的会话' : '暂无会话'}</p>}
+      {sessionsError && displayedSessions.length === 0 && <ErrorState title="无法加载会话列表，请稍后重试。"
+        actions={<Button size="sm" onClick={() => { void refreshSessions(); }}>重试</Button>} />}
+      {displayedSessions.length === 0 && !sessionsLoading && !sessionsError && <EmptyState compact
+        title={sessionArchivedView ? '暂无归档会话' : sessionListActive ? '未找到匹配的会话' : '暂无会话'} />}
       {displayedSessions.map((session) => {
         const active = session.sessionId === activeSessionId;
         return <SessionRow key={session.sessionId} session={session} active={active} lifecycleEnabled={sessionLifecycleEnabled}
@@ -173,8 +169,8 @@ export function SessionSidebar({ sessions, activeSessionId, collapsed, hasMore =
           onRequestDelete={requestDelete}
           onActionError={setActionError} />;
       })}
-      {sessionsLoading && displayedSessions.length === 0 && <p className="wb-rail-loading" role="status">{sessionListActive
-        ? '正在搜索会话…' : '正在加载会话…'}</p>}
+      {sessionsLoading && displayedSessions.length === 0 && <Skeleton variant="list" lines={2}
+        label={sessionListActive ? '正在搜索会话…' : '正在加载会话…'} />}
       {loadingMore && <p className="wb-rail-loading" role="status">正在加载更早会话…</p>}
     </nav>
     {footer && <div className="wb-rail-foot">{footer}</div>}

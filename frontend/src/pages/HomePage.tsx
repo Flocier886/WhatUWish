@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { WorkbenchLayout } from '@/components/layout/WorkbenchLayout';
+import { Button } from '@/components/ui';
 import { TaskComposer } from '@/features/agents/TaskComposer';
 import { PendingRunMessage, type PendingRunState } from '@/features/conversation/PendingRunMessage';
 import { useRuntimeConsole } from '@/app/useRuntimeConsole';
@@ -64,20 +65,20 @@ export function HomePage() {
           <h1>把目标交给会持续执行的 Agent</h1>
           <p>描述目标或问题，Agent 会持续思考、调用工具并交付产物。每次执行的过程与结果都会留在独立会话里。</p>
           <div className="suggestion-grid" aria-label="建议提示">
-            {homeSuggestions.map((suggestion) => <button key={suggestion} type="button" onClick={() => setSuggestedTask(suggestion)}>
+            {homeSuggestions.map((suggestion) => <Button key={suggestion} variant="secondary" onClick={() => setSuggestedTask(suggestion)}>
               {suggestion}
-            </button>)}
+            </Button>)}
           </div>
-          {continuedSession && <button type="button" className="wb-home-continue" onClick={() => navigate(`/c/${continuedSession.sessionId}`)}>
+          {continuedSession && <Button variant="secondary" className="wb-home-continue" onClick={() => navigate(`/c/${continuedSession.sessionId}`)}>
             继续上次会话：{continuedSession.title || '新对话'}
-          </button>}
+          </Button>}
           {recentSessions.length > 0 && <section className="wb-home-recent" aria-label="最近会话">
             <div className="wb-home-recent-head"><span>最近会话</span><small>{recentSessions.length} 个</small></div>
             <div className="wb-home-recent-list">
-              {recentSessions.slice(0, 5).map((session) => <button key={session.sessionId} type="button" onClick={() => navigate(`/c/${session.sessionId}`)}>
+              {recentSessions.slice(0, 5).map((session) => <Button key={session.sessionId} variant="secondary" block className="wb-home-recent-row" onClick={() => navigate(`/c/${session.sessionId}`)}>
                 <span>{session.title || '新对话'}</span>
                 <small>{session.updatedAt ? new Date(session.updatedAt).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' }) : '刚刚'} · {session.runCount} 次运行</small>
-              </button>)}
+              </Button>)}
             </div>
           </section>}
         </section>}
