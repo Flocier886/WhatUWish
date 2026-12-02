@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunReplay, RunSummary, RuntimeEvent } from '@/domain/runtime/types';
 import { AppError } from '@/gateways/app-error';
 import type { RunEventAttachOptions, RuntimeDataSource } from '@/gateways/RuntimeDataSource';
+import { QueryProvider } from '@/app/query/QueryProvider';
 import { RunStreamProvider, useRunStreamContext } from './RunStreamProvider';
 
 const run: RunSummary = {
@@ -64,7 +65,7 @@ describe('RunStreamProvider', () => {
   beforeEach(() => { vi.clearAllMocks(); });
 
   it('独立挂载后刷新 Run 列表并按 replay 注入事件', async () => {
-    render(<RunStreamProvider dataSource={createDataSource()} sessionId="s-1"><Probe /></RunStreamProvider>);
+    render(<QueryProvider><RunStreamProvider dataSource={createDataSource()} sessionId="s-1"><Probe /></RunStreamProvider></QueryProvider>);
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '刷新' })); });
     await waitFor(() => expect(screen.getByTestId('runs')).toHaveTextContent('run-1'));
@@ -78,7 +79,7 @@ describe('RunStreamProvider', () => {
     const source = createDataSource({
       subscribeRunEvents: async (_runId, listener) => { emit = listener; },
     });
-    render(<RunStreamProvider dataSource={source} sessionId="s-1"><Probe /></RunStreamProvider>);
+    render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1"><Probe /></RunStreamProvider></QueryProvider>);
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '启动' })); });
     await waitFor(() => expect(screen.getByTestId('runs')).toHaveTextContent('run-1'));
@@ -122,7 +123,7 @@ describe('RunStreamProvider', () => {
         throw new Error('connection closed');
       },
     });
-    render(<RunStreamProvider dataSource={source} sessionId="s-1"><Probe /></RunStreamProvider>);
+    render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1"><Probe /></RunStreamProvider></QueryProvider>);
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '启动' })); });
     expect(screen.getByTestId('stream')).toHaveTextContent('RECONNECTING');
@@ -152,7 +153,7 @@ describe('RunStreamProvider', () => {
         throw new Error('connection closed');
       },
     });
-    render(<RunStreamProvider dataSource={source} sessionId="s-1"><Probe /></RunStreamProvider>);
+    render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1"><Probe /></RunStreamProvider></QueryProvider>);
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '启动' })); });
     await act(async () => { await vi.advanceTimersByTimeAsync(7600); });
@@ -183,7 +184,7 @@ describe('RunStreamProvider', () => {
           throw new Error('connection closed');
         },
       });
-      render(<RunStreamProvider dataSource={source} sessionId="s-1"><Probe /></RunStreamProvider>);
+      render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1"><Probe /></RunStreamProvider></QueryProvider>);
 
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: '启动' })); });
       await act(async () => { await vi.advanceTimersByTimeAsync(600); });
@@ -216,7 +217,7 @@ describe('RunStreamProvider', () => {
         throw new Error('connection closed');
       },
     });
-    render(<RunStreamProvider dataSource={source} sessionId="s-1"><Probe /></RunStreamProvider>);
+    render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1"><Probe /></RunStreamProvider></QueryProvider>);
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '启动' })); });
 
@@ -238,7 +239,7 @@ describe('RunStreamProvider', () => {
         throw new Error('connection closed');
       },
     });
-    render(<RunStreamProvider dataSource={source} sessionId="s-1"><Probe /></RunStreamProvider>);
+    render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1"><Probe /></RunStreamProvider></QueryProvider>);
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '启动' })); });
 
@@ -272,7 +273,7 @@ describe('RunStreamProvider', () => {
         throw new Error('connection closed');
       },
     });
-    render(<RunStreamProvider dataSource={source} sessionId="s-1"><Probe /></RunStreamProvider>);
+    render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1"><Probe /></RunStreamProvider></QueryProvider>);
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '启动' })); });
     await act(async () => { await vi.advanceTimersByTimeAsync(500); });

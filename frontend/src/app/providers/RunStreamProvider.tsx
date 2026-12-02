@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type PropsWithChildren } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { createInitialState, runtimeReducer, type RuntimeAction } from '@/domain/runtime/event-reducer';
 import type {
   DesktopControlPayload, RunReplay, RuntimeConsoleState, RuntimeEvent, SessionSummary, StartRunCommand, UserInputRequest,
@@ -6,6 +7,9 @@ import type {
 import { isTerminalStatus } from '@/domain/runtime/types';
 import type { RuntimeDataSource, UserInputAnswerCommand } from '@/gateways/RuntimeDataSource';
 import { AppError, isAppError } from '@/gateways/app-error';
+import { queryKeys } from '@/app/query/queryKeys';
+import { useAgentsQuery } from '@/app/query/useAgentsQuery';
+import { fetchRuns, useRunsQuery } from '@/app/query/useRunsQuery';
 import type { SessionBridge } from './SessionProvider';
 import type {
   AnswerUserInputOutcome, CancelRunOutcome, RunResolution, StartRunResult, UserInputAnswerTarget, UserInputQueryState,
@@ -124,6 +128,15 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
   const userInputQuerySeq = useRef(new Map<string, number>());
   const autoQueriedUserInputs = useRef<Set<string>>(new Set());
 
+  // T-16：Agent/Run 列表统一走查询层；Run 查询只提供摘要，事件流仍由 reducer 收敛。
+  const queryClient = useQueryClient();
+  const agentsQuery = useAgentsQuery(dataSource);
+  const runsQuery = useRunsQuery(dataSource, sessionId, { enabled: false });
+  const refetchAgents = agentsQuery.refetch;
+  const agentsData = agentsQuery.data;
+  const agentsError = agentsQuery.isError;
+  const agentsPending = agentsQuery.isPending;
+
   const dispatchIfMounted = useCallback((action: RuntimeAction) => {
     if (mounted.current) dispatch(action);
   }, []);
@@ -164,13 +177,16 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
     if (TERMINAL_EVENT_TYPES.has(event.eventType)) {
       terminalRunIds.current.add(runId);
       stopReconnecting(runId);
+      // 终态后会话摘要/Run 列表需要按 §4.3 失效；事件本身仍以 reducer 为实时权威。
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sessions.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.runs.bySession(event.sessionId) });
     }
     if (event.eventType === 'DESKTOP_CONTROL') {
       const control = event.payload as DesktopControlPayload;
       setDesktopControls((current) => [...current.filter((item) => item.controlId !== control.controlId), control]);
     }
     dispatchIfMounted({ type: 'EVENT_RECEIVED', event });
-  }, [dispatchIfMounted, stopReconnecting]);
+  }, [dispatchIfMounted, queryClient, stopReconnecting]);
 
   useEffect(() => {
     reconnectingRunIdsRef.current = reconnectingRunIds;
@@ -190,14 +206,29 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
 
   const refreshAgents = useCallback(async () => {
     dispatchIfMounted({ type: 'AGENTS_LOADING' });
-    try {
-      dispatchIfMounted({ type: 'AGENTS_LOADED', agents: await dataSource.listAgents() });
-    } catch {
+    const result = await refetchAgents();
+    if (result.isError) {
       dispatchIfMounted({ type: 'AGENTS_FAILED', message: '无法加载可用 Agent，请稍后重试。' });
+      return;
     }
-  }, [dataSource, dispatchIfMounted]);
+    if (result.data) dispatchIfMounted({ type: 'AGENTS_LOADED', agents: result.data });
+  }, [dispatchIfMounted, refetchAgents]);
 
-  useEffect(() => { void refreshAgents(); }, [refreshAgents]);
+  useEffect(() => {
+    if (agentsPending) dispatchIfMounted({ type: 'AGENTS_LOADING' });
+  }, [agentsPending, dispatchIfMounted]);
+
+  useEffect(() => {
+    if (agentsError) {
+      dispatchIfMounted({ type: 'AGENTS_FAILED', message: '无法加载可用 Agent，请稍后重试。' });
+      return;
+    }
+    if (agentsData) dispatchIfMounted({ type: 'AGENTS_LOADED', agents: agentsData });
+  }, [agentsData, agentsError, dispatchIfMounted]);
+
+  useEffect(() => {
+    if (runsQuery.data) dispatchIfMounted({ type: 'RUNS_LOADED', runs: runsQuery.data });
+  }, [dispatchIfMounted, runsQuery.data]);
 
   /** 终态到达后才结束“正在停止”；本地不提前改 Run 状态。 */
   useEffect(() => {
@@ -236,6 +267,8 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       onConversationLoaded: (snapshot) => {
         const sorted = [...snapshot.replays].sort((left, right) => replayOrder(left).localeCompare(replayOrder(right)));
         dispatchIfMounted({ type: 'RUNS_LOADED', runs: sorted.map((replay) => replay.run) });
+        // 用会话快照播种 Run 查询缓存，避免同一会话再发一次 listRuns。
+        queryClient.setQueryData(queryKeys.runs.bySession(snapshot.session.sessionId), sorted.map((replay) => replay.run));
         sorted.forEach((replay) => dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events }));
         applyRunPage({ sessionId: snapshot.session.sessionId, nextCursor: snapshot.nextCursor, hasMore: snapshot.hasMore, loading: false });
         if (dataSource.listDesktopControls) {
@@ -260,16 +293,18 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       delete bridge.current.onConversationLoadFailed;
       delete bridge.current.onIssue;
     };
-  }, [applyRunPage, bridge, dataSource, dispatchIfMounted]);
+  }, [applyRunPage, bridge, dataSource, dispatchIfMounted, queryClient]);
 
   const refreshRuns = useCallback(async (targetSessionId?: string) => {
     const target = targetSessionId ?? sessionRef.current;
+    if (!target) return;
     try {
-      dispatchIfMounted({ type: 'RUNS_LOADED', runs: await dataSource.listRuns(target) });
+      // 显式刷新强制取服务端最新 Run；缓存只负责会话切换时的种子数据。
+      dispatchIfMounted({ type: 'RUNS_LOADED', runs: await fetchRuns(queryClient, dataSource, target) });
     } catch {
       dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `history-${Date.now()}`, message: '无法加载 session 历史 Run。' } });
     }
-  }, [dataSource, dispatchIfMounted]);
+  }, [dataSource, dispatchIfMounted, queryClient]);
 
   /** T-09：查询失败只标记该 Run 的问题详情不可读，不把等待 Run 当作完成。 */
   const refreshUserInputs = useCallback(async (runId: string) => {
@@ -563,6 +598,9 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       sessionRef.current = targetSessionId;
       const run = await dataSource.startRun({ ...command, sessionId: targetSessionId });
       dispatchIfMounted({ type: 'RUN_CREATED', run });
+      // 会话列表由 onRunStarted 立即刷新；Run 列表标记失效，下次显式刷新时取新摘要。
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sessions.all, refetchType: 'none' });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.runs.bySession(targetSessionId) });
       onRunStarted?.();
       subscribe(run.runId);
       return { ok: true, sessionId: targetSessionId, runId: run.runId };
@@ -571,7 +609,7 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         cause instanceof Error ? cause.message : '无法创建新的 Run，请检查输入后重试。' });
       return { ok: false, sessionId: targetSessionId || undefined };
     }
-  }, [applyRunPage, dataSource, dispatchIfMounted, ensureSessionForRun, onRunStarted, subscribe]);
+  }, [applyRunPage, dataSource, dispatchIfMounted, ensureSessionForRun, onRunStarted, queryClient, subscribe]);
 
   const completeDesktopControl = useCallback(async (controlId: string) => {
     if (!dataSource.completeDesktopControl || !dataSource.resumeDesktopControl) return false;
@@ -584,6 +622,8 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       if (!source) throw new Error('无法定位源 Run');
       const run = await dataSource.resumeDesktopControl(sessionId, control.resumeRequestId, source.agentId);
       dispatchIfMounted({ type: 'RUN_CREATED', run });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sessions.all, refetchType: 'none' });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.runs.bySession(sessionId) });
       subscribe(run.runId);
       return true;
     } catch (cause) {
@@ -591,7 +631,7 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         message: cause instanceof Error ? cause.message : '桌面续跑失败' } });
       return false;
     }
-  }, [dataSource, dispatchIfMounted, state.runsById, subscribe]);
+  }, [dataSource, dispatchIfMounted, queryClient, state.runsById, subscribe]);
 
   /**
    * T-09/KI-HITL-002：answer 与 resume 分两段记账。
@@ -658,6 +698,8 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
             return { ...current, [requestId]: { ...existing, resumeRunId: run.runId } };
           });
           dispatchIfMounted({ type: 'RUN_CREATED', run });
+          void queryClient.invalidateQueries({ queryKey: queryKeys.sessions.all, refetchType: 'none' });
+          void queryClient.invalidateQueries({ queryKey: queryKeys.runs.bySession(targetSessionId) });
           subscribe(run.runId);
           onRunStarted?.();
         }
@@ -692,7 +734,7 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         });
       }
     }
-  }, [dataSource, dispatchIfMounted, onRunStarted, refreshRuns, refreshUserInputs, state.runsById,
+  }, [dataSource, dispatchIfMounted, onRunStarted, queryClient, refreshRuns, refreshUserInputs, state.runsById,
     subscribe, userInputsByRequestId]);
 
   /** answer 已成功但 resume 未完成：只重试续跑，绝不再发 answer。 */
@@ -734,6 +776,8 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         });
         setLastAnsweredRequestId(requestId);
         dispatchIfMounted({ type: 'RUN_CREATED', run });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.sessions.all, refetchType: 'none' });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.runs.bySession(targetSessionId) });
         subscribe(run.runId);
         onRunStarted?.();
       }
@@ -757,7 +801,7 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         });
       }
     }
-  }, [dataSource, dispatchIfMounted, onRunStarted, refreshRuns, refreshUserInputs, state.runsById,
+  }, [dataSource, dispatchIfMounted, onRunStarted, queryClient, refreshRuns, refreshUserInputs, state.runsById,
     subscribe, userInputsByRequestId]);
 
   const loadReplay = useCallback(async (runId: string) => {
@@ -791,6 +835,9 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         next.delete(runId);
         return next;
       });
+      // 停止受理后列表摘要可能变化；终态事件到达时会再次失效。
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sessions.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.runs.bySession(state.runsById[runId]?.sessionId ?? sessionRef.current), refetchType: 'none' });
       if (!result.accepted) {
         setCancellingRunIds((current) => {
           if (!current.has(runId)) return current;
@@ -824,7 +871,7 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       }
       return { ok: false, accepted: false, error };
     }
-  }, [dataSource, dispatchIfMounted, loadReplay, state.runsById]);
+  }, [dataSource, dispatchIfMounted, loadReplay, queryClient, state.runsById]);
 
   const resolveRun = useCallback(async (runId: string, targetSessionId: string): Promise<RunResolution> => {
     try {

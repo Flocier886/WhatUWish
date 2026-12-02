@@ -338,9 +338,14 @@ export function runtimeReducer(state: RuntimeConsoleState, action: RuntimeAction
         const currentIds = next.runIdsBySession[run.sessionId] ?? [];
         const ids = currentIds.includes(run.runId) ? currentIds
           : action.prepend ? [run.runId, ...currentIds] : [...currentIds, run.runId];
+        const existing = next.runsById[run.runId];
+        // T-16：列表查询缓存不得把终态回退成 RUNNING；只允许合并终态或非终态间的更新。
+        const merged = existing && isTerminalStatus(existing.status) && !isTerminalStatus(run.status)
+          ? { ...run, ...existing }
+          : { ...existing, ...run };
         return {
           ...next,
-          runsById: { ...next.runsById, [run.runId]: { ...next.runsById[run.runId], ...run } },
+          runsById: { ...next.runsById, [run.runId]: merged },
           runIdsBySession: { ...next.runIdsBySession, [run.sessionId]: ids },
           eventsByRunId: next.eventsByRunId[run.runId] ? next.eventsByRunId : { ...next.eventsByRunId, [run.runId]: [] },
         };

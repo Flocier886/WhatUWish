@@ -5,6 +5,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationSnapshot, DeleteSessionResult, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary } from '@/domain/runtime/types';
 import type { ListSessionsOptions, RuntimeDataSource, SessionUpdatePatch } from '@/gateways/RuntimeDataSource';
+import { AppError } from '@/gateways/app-error';
 import { RuntimeProvider } from '@/app/RuntimeProvider';
 import { SessionSidebar } from './SessionSidebar';
 
@@ -33,10 +34,12 @@ const artifactEvent = {
 class FakeSource implements RuntimeDataSource {
   readonly updates: Array<{ sessionId: string; patch: SessionUpdatePatch }> = [];
   readonly deleted: string[] = [];
+  readonly calls: ListSessionsOptions[] = [];
   lifecycle = true;
   constructor(public sessions: SessionSummary[] = baseSessions.map((session) => ({ ...session }))) {}
 
   async listSessions(options: ListSessionsOptions = {}): Promise<SessionPage> {
+    this.calls.push({ ...options });
     const q = options.q?.toLocaleLowerCase();
     const archived = options.archived === true;
     const sessions = this.sessions
@@ -145,7 +148,7 @@ describe('SessionSidebar', () => {
     render(<Harness source={source} />);
 
     const row = (await screen.findByRole('button', { name: /课程反馈行动建议/ })).parentElement!;
-    await user.click(within(row).getByRole('button', { name: '会话操作' }));
+    await user.click(await within(row).findByRole('button', { name: '会话操作' }));
     await user.click(screen.getByRole('menuitem', { name: '重命名' }));
     const input = screen.getByRole('textbox', { name: '重命名会话' });
     expect(input).toHaveFocus();
@@ -162,7 +165,7 @@ describe('SessionSidebar', () => {
     render(<Harness source={source} />);
 
     const secondRow = (await screen.findByRole('button', { name: /下周课程设计讨论/ })).parentElement!;
-    await user.click(within(secondRow).getByRole('button', { name: '会话操作' }));
+    await user.click(await within(secondRow).findByRole('button', { name: '会话操作' }));
     await user.click(screen.getByRole('menuitem', { name: '置顶' }));
 
     await waitFor(() => {
@@ -171,7 +174,7 @@ describe('SessionSidebar', () => {
     });
 
     const firstRow = screen.getByRole('button', { name: /下周课程设计讨论/ }).parentElement!;
-    await user.click(within(firstRow).getByRole('button', { name: '会话操作' }));
+    await user.click(await within(firstRow).findByRole('button', { name: '会话操作' }));
     await user.click(screen.getByRole('menuitem', { name: '取消置顶' }));
     await waitFor(() => expect(screen.getAllByRole('button', { name: /课程|下周/ })[0].textContent).toContain('课程反馈行动建议'));
   });
@@ -181,7 +184,7 @@ describe('SessionSidebar', () => {
     render(<Harness source={new FakeSource()} />);
 
     const row = (await screen.findByRole('button', { name: /课程反馈行动建议/ })).parentElement!;
-    await user.click(within(row).getByRole('button', { name: '会话操作' }));
+    await user.click(await within(row).findByRole('button', { name: '会话操作' }));
     await user.click(screen.getByRole('menuitem', { name: '归档' }));
 
     await waitFor(() => expect(screen.queryByRole('button', { name: /课程反馈行动建议/ })).not.toBeInTheDocument());
@@ -195,7 +198,7 @@ describe('SessionSidebar', () => {
     render(<Harness source={source} />);
 
     const row = (await screen.findByRole('button', { name: /课程反馈行动建议/ })).parentElement!;
-    await user.click(within(row).getByRole('button', { name: '会话操作' }));
+    await user.click(await within(row).findByRole('button', { name: '会话操作' }));
     await user.click(screen.getByRole('menuitem', { name: '删除会话' }));
 
     const dialog = await screen.findByRole('dialog', { name: '删除会话？' });
@@ -206,11 +209,12 @@ describe('SessionSidebar', () => {
     expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/);
   });
 
-  it('搜索 300ms 后请求服务端并写入 URL，清空立即恢复', async () => {
+  it('搜索 250ms 防抖后请求服务端并写入 URL，清空立即恢复', async () => {
     render(<Harness source={new FakeSource()} />);
     await screen.findByRole('button', { name: /课程反馈行动建议/ });
 
-    fireEvent.change(screen.getByRole('searchbox', { name: '按标题搜索会话' }), { target: { value: '课程设计' } });
+    const searchbox = await screen.findByRole('searchbox', { name: '按标题搜索会话' });
+    fireEvent.change(searchbox, { target: { value: '课程设计' } });
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('?q=课程设计'), { timeout: 1500 });
     await waitFor(() => expect(screen.queryByRole('button', { name: /课程反馈行动建议/ })).not.toBeInTheDocument());
     expect(screen.getByRole('button', { name: /下周课程设计讨论/ })).toBeInTheDocument();
@@ -218,6 +222,72 @@ describe('SessionSidebar', () => {
     fireEvent.change(screen.getByRole('searchbox', { name: '按标题搜索会话' }), { target: { value: '' } });
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/c\/session-1$/));
     expect(await screen.findByRole('button', { name: /课程反馈行动建议/ })).toBeInTheDocument();
+  });
+
+  it('连续输入只在防抖结束后发出一次搜索请求', async () => {
+    const source = new FakeSource();
+    render(<Harness source={source} />);
+    await screen.findByRole('button', { name: /课程反馈行动建议/ });
+    const searchbox = await screen.findByRole('searchbox', { name: '按标题搜索会话' });
+    const before = source.calls.length;
+
+    fireEvent.change(searchbox, { target: { value: '课' } });
+    fireEvent.change(searchbox, { target: { value: '课程' } });
+    fireEvent.change(searchbox, { target: { value: '课程设计' } });
+
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('?q=课程设计'), { timeout: 1500 });
+    const searched = source.calls.slice(before).filter((options) => options.q);
+    expect(searched).toHaveLength(1);
+    expect(searched[0]).toMatchObject({ q: '课程设计', archived: false, limit: 20 });
+  });
+
+  it('刷新时从 URL 恢复 q/archived 并保留检查器参数', async () => {
+    render(<Harness source={new FakeSource()} initialEntry="/c/session-1?q=%E8%AF%BE%E7%A8%8B%E8%AE%BE%E8%AE%A1&archived=1&panel=artifact&artifactId=a-1" />);
+
+    const searchbox = await screen.findByRole('searchbox', { name: '按标题搜索会话' });
+    await waitFor(() => expect(searchbox).toHaveValue('课程设计'));
+    expect(await screen.findByRole('button', { name: '显示最近会话' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('location')).toHaveTextContent('?q=课程设计&archived=1&panel=artifact&artifactId=a-1');
+  });
+
+  it('切换归档视图写入 ?archived=1 且不丢失搜索与检查器参数', async () => {
+    render(<Harness source={new FakeSource()} initialEntry="/c/session-1?q=%E8%AF%BE%E7%A8%8B&panel=artifact" />);
+    await screen.findByRole('searchbox', { name: '按标题搜索会话' });
+
+    fireEvent.click(await screen.findByRole('button', { name: '显示归档会话' }));
+
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('?q=课程&panel=artifact&archived=1'));
+    expect(screen.getByRole('button', { name: '显示最近会话' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('首次加载显示加载态而不是空态', async () => {
+    const source = new FakeSource([]);
+    let resolveList: ((page: SessionPage) => void) | undefined;
+    vi.spyOn(source, 'listSessions').mockImplementationOnce(() => new Promise<SessionPage>((resolve) => { resolveList = resolve; }));
+    render(<Harness source={source} activeSessionId="" />);
+
+    expect(await screen.findByText('正在加载会话…')).toBeInTheDocument();
+    expect(screen.queryByText('暂无会话')).not.toBeInTheDocument();
+
+    resolveList?.({ sessions: [], hasMore: false, capabilities: { sessionLifecycle: true } });
+    expect(await screen.findByText('暂无会话')).toBeInTheDocument();
+  });
+
+  it('列表加载失败显示统一错误并可重试', async () => {
+    const user = userEvent.setup();
+    const source = new FakeSource([]);
+    const listSessions = vi.spyOn(source, 'listSessions').mockRejectedValueOnce(
+      new AppError({ status: 404, code: 'NOT_FOUND', message: '不存在', retryable: false }),
+    );
+    render(<Harness source={source} activeSessionId="" />);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('无法加载会话列表，请稍后重试。');
+    await user.click(within(alert).getByRole('button', { name: '重试' }));
+
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect(await screen.findByText('暂无会话')).toBeInTheDocument();
+    expect(listSessions).toHaveBeenCalledTimes(2);
   });
 
   it('sessionLifecycle=false 时隐藏搜索、菜单与归档开关，列表仍可用', async () => {
@@ -241,7 +311,8 @@ describe('SessionSidebar', () => {
     const shellRow = (await screen.findByRole('button', { name: /未落账会话/ })).parentElement!;
     expect(within(shellRow).queryByRole('button', { name: '会话操作' })).not.toBeInTheDocument();
     const ledgerRow = (await screen.findByRole('button', { name: /课程反馈行动建议/ })).parentElement!;
-    expect(within(ledgerRow).getByRole('button', { name: '会话操作' })).toBeInTheDocument();
+    expect(await within(ledgerRow).findByRole('button', { name: '会话操作' })).toBeInTheDocument();
+    expect(within(shellRow).queryByRole('button', { name: '会话操作' })).not.toBeInTheDocument();
   });
 
   it('更新失败时回滚标题并显示错误', async () => {
@@ -251,7 +322,7 @@ describe('SessionSidebar', () => {
     render(<Harness source={source} />);
 
     const row = (await screen.findByRole('button', { name: /课程反馈行动建议/ })).parentElement!;
-    await user.click(within(row).getByRole('button', { name: '会话操作' }));
+    await user.click(await within(row).findByRole('button', { name: '会话操作' }));
     await user.click(screen.getByRole('menuitem', { name: '重命名' }));
     const input = screen.getByRole('textbox', { name: '重命名会话' });
     await user.clear(input);

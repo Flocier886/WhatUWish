@@ -86,10 +86,14 @@ export interface RuntimeContextValue {
   sessionList: SessionSummary[];
   sessionListActive: boolean;
   sessionsSearching: boolean;
+  sessionsLoading: boolean;
+  sessionsError: boolean;
   sessionArchivedView: boolean;
   sessionLifecycleEnabled: boolean;
   searchSessions(query: string): Promise<void>;
   setSessionArchivedView(archived: boolean): Promise<void>;
+  /** 统一列表重试入口：同时刷新默认列表与当前筛选列表。 */
+  refreshSessions(): Promise<void>;
   updateSession(sessionId: string, patch: SessionUpdatePatch): Promise<SessionMutationOutcome>;
   deleteSession(sessionId: string): Promise<SessionDeleteOutcome>;
   loadSessionDeletionImpact(sessionId: string): Promise<SessionDeletionImpact>;

@@ -418,7 +418,7 @@ describe('RuntimeProvider', () => {
     expect(screen.getByTestId('session-page')).toHaveTextContent('|false');
     const page = screen.getByTestId('session-page').textContent ?? '';
     expect(page.match(/recent/g)).toHaveLength(1);
-    expect(listSessions).toHaveBeenNthCalledWith(2, { after: 'cursor-1', limit: 20 });
+    expect(listSessions).toHaveBeenNthCalledWith(2, { archived: false, after: 'cursor-1', limit: 20 });
   });
 
   it('停止受理后保持“正在停止”，收到 RUN_CANCELLED 才进入终态', async () => {
