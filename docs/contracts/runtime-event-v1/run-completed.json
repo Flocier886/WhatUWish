@@ -1,0 +1,19 @@
+{
+  "schemaVersion": "v1",
+  "eventId": "evt-0007",
+  "sequence": 7,
+  "eventType": "RUN_COMPLETED",
+  "occurredAt": "2026-12-01T08:00:15Z",
+  "sessionId": "sess-contract-0001",
+  "runId": "run-contract-0001",
+  "requestId": "req-contract-0001",
+  "agentId": "agent-contract-0001",
+  "unknownOptionalField": "消费者必须忽略未知可选字段",
+  "payload": {
+    "status": "COMPLETED",
+    "summary": "已生成本周产品反馈摘要。",
+    "artifactIds": ["artifact-contract-0001"],
+    "artifactSelection": "runtime",
+    "primaryArtifactId": "artifact-contract-0001"
+  }
+}

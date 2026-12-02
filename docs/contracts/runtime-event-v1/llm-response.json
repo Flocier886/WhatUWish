@@ -1,0 +1,18 @@
+{
+  "schemaVersion": "v1",
+  "eventId": "evt-0002",
+  "sequence": 2,
+  "eventType": "LLM_RESPONSE",
+  "occurredAt": "2026-12-01T08:00:03Z",
+  "sessionId": "sess-contract-0001",
+  "runId": "run-contract-0001",
+  "requestId": "req-contract-0001",
+  "agentId": "agent-contract-0001",
+  "payload": {
+    "llmInvocationId": "llm-contract-0001",
+    "stepNo": 1,
+    "model": "demo-model",
+    "scene": "chat",
+    "text": "我会先搜索本周反馈，再生成摘要报告。"
+  }
+}

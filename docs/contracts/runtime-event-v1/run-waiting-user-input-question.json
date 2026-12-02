@@ -1,0 +1,24 @@
+{
+  "schemaVersion": "v1",
+  "eventId": "evt-1002",
+  "sequence": 2,
+  "eventType": "RUN_WAITING_USER_INPUT",
+  "occurredAt": "2026-12-01T08:10:00Z",
+  "sessionId": "sess-contract-0002",
+  "runId": "run-contract-0002",
+  "requestId": "req-contract-0002",
+  "agentId": "agent-contract-0002",
+  "payload": {
+    "status": "WAITING_USER_INPUT",
+    "message": "等待用户回答",
+    "requestId": "uir-contract-0001",
+    "kind": "QUESTION",
+    "question": "摘要要按产品线还是按客户拆分？",
+    "options": [
+      { "id": "by-product", "label": "按产品线" },
+      { "id": "by-customer", "label": "按客户" }
+    ],
+    "allowFreeText": true,
+    "expiresAt": "2026-12-01T09:10:00Z"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": "v1",
+  "eventId": "evt-2002",
+  "sequence": 2,
+  "eventType": "RUN_WAITING_USER_INPUT",
+  "occurredAt": "2026-12-01T08:20:00Z",
+  "sessionId": "sess-contract-0003",
+  "runId": "run-contract-0003",
+  "requestId": "req-contract-0003",
+  "agentId": "agent-contract-0003",
+  "payload": {
+    "status": "WAITING_USER_INPUT",
+    "message": "等待用户完成桌面操作"
+  }
+}

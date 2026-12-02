@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "v1",
+  "eventId": "evt-0006",
+  "sequence": 6,
+  "eventType": "ARTIFACT_CREATED",
+  "occurredAt": "2026-12-01T08:00:12Z",
+  "sessionId": "sess-contract-0001",
+  "runId": "run-contract-0001",
+  "requestId": "req-contract-0001",
+  "agentId": "agent-contract-0001",
+  "payload": {
+    "artifactId": "artifact-contract-0001",
+    "reference": "artifact-contract-0001",
+    "name": "产品反馈摘要.md",
+    "artifactType": "report",
+    "mimeType": "text/markdown",
+    "size": 2048,
+    "summary": "本周产品反馈摘要",
+    "visibility": "PRIVATE",
+    "sourceToolInvocationId": "tool-contract-0001",
+    "sourceStage": "FINAL",
+    "accessState": "AVAILABLE",
+    "preview": {
+      "kind": "markdown",
+      "schemaVersion": "v1",
+      "params": {}
+    },
+    "previewSupported": true,
+    "downloadSupported": true,
+    "view": {
+      "schemaVersion": "v1",
+      "artifactId": "artifact-contract-0001",
+      "reference": "artifact-contract-0001",
+      "name": "产品反馈摘要.md",
+      "artifactType": "report",
+      "mimeType": "text/markdown",
+      "size": 2048,
+      "summary": "本周产品反馈摘要",
+      "visibility": "PRIVATE",
+      "primary": true,
+      "relativePath": null,
+      "access": {
+        "state": "AVAILABLE",
+        "missingReason": null,
+        "missingMessage": null
+      },
+      "preview": {
+        "kind": "markdown",
+        "schemaVersion": "v1",
+        "params": {}
+      },
+      "capabilities": {
+        "preview": true,
+        "download": true
+      },
+      "provenance": {
+        "sourceType": "tool",
+        "sourceName": "web_search",
+        "toolInvocationId": "tool-contract-0001",
+        "toolCallId": "call-contract-0001",
+        "stepNo": 1,
+        "stage": "FINAL"
+      }
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "kind": "run-created-handshake",
+  "description": "POST /api/v1/runtime-events/run 建立 SSE 后，客户端用响应头与首个 RUN_STARTED 事件创建本地 RUN_CREATED 状态；RUN_CREATED 不是 wire eventType，服务端不会发送同名事件。",
+  "headers": {
+    "X-Run-Id": "run-contract-0001",
+    "X-Request-Id": "req-contract-0001"
+  },
+  "run": {
+    "runId": "run-contract-0001",
+    "sessionId": "sess-contract-0001",
+    "requestId": "req-contract-0001",
+    "agentId": "agent-contract-0001",
+    "task": "整理本周产品反馈并生成一份摘要报告",
+    "status": "CONNECTING",
+    "startedAt": "2026-12-01T08:00:00Z"
+  },
+  "firstEventFile": "run-started.json"
+}
