@@ -379,7 +379,15 @@ export function runtimeReducer(state: RuntimeConsoleState, action: RuntimeAction
       );
       [...action.events].sort((left, right) => left.sequence - right.sequence).forEach((event) => { next = ingestEvent(next, event); });
       // T-32：非终态 replay 不继承旧摘要，避免运行中误显示上一次完成结果。
-      if (!isTerminalStatus(action.run.status)) return next;
+      if (!isTerminalStatus(action.run.status)) {
+        const current = next.runsById[action.run.runId];
+        // T-33：回退轮询中的非终态 replay 不得把 REPLAY_FALLBACK 降为 STREAMING；
+        // 若 replay 事件已带终态，ingestEvent 已置 IDLE，不在此恢复。
+        if (state.streamState === 'REPLAY_FALLBACK' && current && !isTerminalStatus(current.status)) {
+          return { ...next, streamState: 'REPLAY_FALLBACK' };
+        }
+        return next;
+      }
       const current = next.runsById[action.run.runId];
       if (!current) return next;
       // T-18/T-32：续流可能因 dataIncomplete 缺少终态事件；已持久化的 Run 摘要仍是权威终态，
