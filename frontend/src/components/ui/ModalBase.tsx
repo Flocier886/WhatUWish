@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { IconButton } from './IconButton';
 import styles from './ui.module.css';
@@ -17,6 +17,8 @@ interface ModalBaseProps {
   closeLabel: string;
   panelVariant?: 'bottom' | 'side';
   className?: string;
+  /** 危险操作用“保留/取消”作为默认焦点；缺省仍聚焦首个可聚焦控件。 */
+  initialFocusRef?: RefObject<HTMLElement | null>;
 }
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -24,7 +26,7 @@ const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select
 /** Dialog/Sheet 共用：焦点进入与循环、Esc、遮罩关闭、关闭后焦点返回触发点。 */
 export function ModalBase({
   open, onClose, title, description, children, footer, kind, size = 'md',
-  dismissible = true, closeLabel, panelVariant, className,
+  dismissible = true, closeLabel, panelVariant, className, initialFocusRef,
 }: ModalBaseProps) {
   const autoId = useId();
   const titleId = `${autoId}-title`;
@@ -39,7 +41,7 @@ export function ModalBase({
     if (!open) return;
     previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const panel = panelRef.current;
-    const first = panel?.querySelector<HTMLElement>(FOCUSABLE);
+    const first = initialFocusRef?.current ?? panel?.querySelector<HTMLElement>(FOCUSABLE);
     (first ?? panel)?.focus({ preventScroll: true });
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -65,7 +67,7 @@ export function ModalBase({
       document.body.style.overflow = previousOverflow;
       previousFocus.current?.focus({ preventScroll: true });
     };
-  }, [dismissible, open]);
+  }, [dismissible, initialFocusRef, open]);
 
   if (!open) return null;
 

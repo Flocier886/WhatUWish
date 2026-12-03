@@ -5,13 +5,10 @@ import com.flocier.types.artifact.exception.ArtifactContentStoreException;
 import com.flocier.types.artifact.model.ArtifactAccessState;
 
 import com.flocier.domain.agent.file.ConversationFileRepository;
-import com.flocier.domain.agent.file.ConversationFileSession;
 import com.flocier.domain.agent.ledger.adapter.repository.IArtifactLedgerRepository;
 import com.flocier.domain.agent.ledger.adapter.repository.IRunLedgerRepository;
 import com.flocier.domain.agent.ledger.adapter.repository.ISessionLedgerRepository;
 import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
-import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
-import com.flocier.domain.agent.ledger.model.entity.SessionLedgerEntity;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Value;
@@ -127,46 +124,15 @@ public class ArtifactContentAccessService {
      * 工作台产物误判为空归属历史。</p>
      */
     private String ownerUserId(ArtifactLedgerEntity artifact, String runId) {
-        RunLedgerEntity run = runLedgerRepository.findByRunId(runId).orElse(null);
-        if (run != null) {
-            // Run 存在时只认 Run 及其会话，避免用不一致的 Artifact 会话放宽归属。
-            if (StringUtils.isNotBlank(run.getUserId())) {
-                return run.getUserId();
-            }
-            return ownerOfSession(run.getSessionId());
-        }
-        // 工作台产物没有 Run，Artifact 登记的会话就是唯一归属来源。
-        return ownerOfSession(artifact.getSessionId());
+        // 与全局产物库共用同一归属解析，避免两条访问路径出现口径漂移。
+        return ArtifactOwnership.ownerUserId(artifact, runLedgerRepository, sessionLedgerRepository,
+                conversationFileRepository);
     }
 
     /** 已删除会话下的产物不再可读；会话来源优先 Run，工作台产物用 Artifact 登记的会话。 */
     private boolean sessionDeleted(ArtifactLedgerEntity artifact, String runId) {
-        String sessionId = runLedgerRepository.findByRunId(runId)
-                .map(RunLedgerEntity::getSessionId)
-                .filter(StringUtils::isNotBlank)
-                .orElse(artifact.getSessionId());
-        if (StringUtils.isBlank(sessionId)) {
-            return false;
-        }
-        return sessionLedgerRepository.findLifecycleBySessionId(sessionId)
-                .map(session -> session.getDeletedAt() != null)
-                .orElse(false);
-    }
-
-    /** 会话归属先取会话账本，再取文件会话；后者覆盖先上传文件、后启动 Run 的场景。 */
-    private String ownerOfSession(String sessionId) {
-        if (StringUtils.isBlank(sessionId)) {
-            return null;
-        }
-        String ledgerOwner = sessionLedgerRepository.findBySessionId(sessionId)
-                .map(SessionLedgerEntity::getUserId)
-                .orElse(null);
-        if (StringUtils.isNotBlank(ledgerOwner)) {
-            return ledgerOwner;
-        }
-        return conversationFileRepository.findSession(sessionId)
-                .map(ConversationFileSession::userId)
-                .orElse(null);
+        return ArtifactOwnership.sessionDeleted(artifact, runLedgerRepository, sessionLedgerRepository,
+                sessionLifecycleEnabled);
     }
 
     private boolean deliverable(ArtifactLedgerEntity artifact) {

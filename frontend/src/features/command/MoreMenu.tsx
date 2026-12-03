@@ -1,5 +1,6 @@
 import { MoreHorizontal } from 'lucide-react';
 import { Fragment, useEffect, useId, useRef, type KeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { IconButton } from '@/components/ui';
 import { implementedTargets } from './command-targets';
@@ -55,7 +56,8 @@ export function MoreMenu({ open, onOpenChange }: MoreMenuProps) {
   return <>
     <IconButton ref={triggerRef} label="更多入口" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined}
       onClick={() => onOpenChange(!open)}><MoreHorizontal size={18} aria-hidden="true" /></IconButton>
-    {open && <div ref={menuRef} id={menuId} className="wb-menu wb-more-menu" role="menu" aria-label="更多入口"
+    {/* 顶栏 backdrop-filter 会创建层叠上下文；菜单 portal 到 body，保留毛玻璃且不被聊天层拦截。 */}
+    {open && createPortal(<div ref={menuRef} id={menuId} className="wb-menu wb-more-menu" role="menu" aria-label="更多入口"
       onKeyDown={onMenuKeyDown}>
       {implementedTargets.map((target, index) => {
         const Icon = target.icon;
@@ -69,6 +71,6 @@ export function MoreMenu({ open, onOpenChange }: MoreMenuProps) {
           </button>
         </Fragment>;
       })}
-    </div>}
+    </div>, document.body)}
   </>;
 }

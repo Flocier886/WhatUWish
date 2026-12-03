@@ -407,6 +407,46 @@ public class MaterialToolOutputTest {
         verify(remover, never()).remove(any());
     }
 
+    @Test
+    public void workspacePersistenceClassifiesXlsxAsTableAndKeepsOtherFilesAsFile() throws Exception {
+        Path root = temporary.newFolder("classify-workspace").toPath();
+        Files.createDirectories(root.resolve("outputs"));
+        byte[] office = {'P', 'K', 3, 4, 0, 6, 0, 0};
+        Files.write(root.resolve("outputs/report.xlsx"), office);
+        Files.write(root.resolve("outputs/report.docx"), office);
+        Files.write(root.resolve("outputs/report.pdf"), "%PDF-1.7".getBytes(StandardCharsets.UTF_8));
+        Files.write(root.resolve("outputs/report.txt"), "plain text".getBytes(StandardCharsets.UTF_8));
+        ArtifactContentWriter writer = write -> new ArtifactStoredContent(write.getContent().length);
+        WorkspaceOutputPersistence persistence = new WorkspaceOutputPersistence(
+                writer, mock(ArtifactContentRemover.class), "local_artifact_storage", "");
+
+        List<Map<String, Object>> descriptors = persistence.persist(List.of(
+                output("xlsx-id", "report.xlsx"), output("docx-id", "report.docx"),
+                output("pdf-id", "report.pdf"), output("txt-id", "report.txt")),
+                root.toString(), "excel_generator");
+
+        assertEquals("table", descriptors.get(0).get("artifactType"));
+        assertEquals("spreadsheet", previewKind(descriptors.get(0)));
+        for (int index = 1; index < descriptors.size(); index++) {
+            assertEquals("file", descriptors.get(index).get("artifactType"));
+        }
+        assertEquals("docx", previewKind(descriptors.get(1)));
+        assertEquals("pdf", previewKind(descriptors.get(2)));
+        assertEquals("text", previewKind(descriptors.get(3)));
+    }
+
+    private static Map<String, Object> output(String artifactId, String fileName) {
+        return Map.of("artifactId", artifactId, "fileName", fileName,
+                "relativePath", "outputs/" + fileName);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String previewKind(Map<String, Object> descriptor) {
+        Map<String, Object> metadata = (Map<String, Object>) descriptor.get("metadata");
+        Object preview = metadata.get("preview");
+        return preview instanceof Map<?, ?> value ? String.valueOf(value.get("kind")) : null;
+    }
+
     private WorkspaceArtifactDeliveryService delivery(ArtifactContentRemover remover,
                                                        IArtifactLedgerRepository repository) {
         return new WorkspaceArtifactDeliveryService(mock(ArtifactRuntimeCollector.class),

@@ -1,5 +1,9 @@
 package com.flocier.test.domain.ledger;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.flocier.domain.agent.runtime.memory.model.LedgerMemoryBuildCommandEntity;
 import com.flocier.domain.agent.runtime.memory.model.SessionMemoryView;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
@@ -23,6 +27,7 @@ import com.flocier.infrastructure.adapter.repository.inmemory.InMemorySessionLed
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryToolInvocationLedgerRepository;
 import org.junit.Assert;
 import org.junit.Test;
+import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
 import java.util.List;
@@ -98,7 +103,7 @@ public class LedgerArtifactSemanticsTest {
         Assert.assertEquals(1, runView.getToolInvocations().size());
         Assert.assertEquals("tool-call-plain", runView.getToolInvocations().get(0).getToolCallId());
         Assert.assertEquals("echo result: hello", runView.getToolInvocations().get(0).getResponseSummary());
-        Assert.assertTrue(String.valueOf(runView.getToolInvocations().get(0).getExt().get("structuredOutput")).contains("hello"));
+        Assert.assertTrue(String.valueOf(runView.getToolInvocations().get(0).getResponsePayloadJson()).contains("hello"));
         Assert.assertTrue(runView.getArtifacts().isEmpty());
     }
 
@@ -134,7 +139,7 @@ public class LedgerArtifactSemanticsTest {
         LedgerRunView runView = fixture.queryService.queryRunView("run-tool-ref").orElse(null);
         Assert.assertNotNull(runView);
         Assert.assertEquals("artifacts/run-tool-ref/output.txt", runView.getToolInvocations().get(0).getArtifactRef());
-        Assert.assertTrue(String.valueOf(runView.getToolInvocations().get(0).getExt().get("artifactRefs"))
+        Assert.assertTrue(String.valueOf(runView.getToolInvocations().get(0).getResponsePayloadJson())
                 .contains("artifacts/run-tool-ref/output.txt"));
         Assert.assertTrue(runView.getArtifacts().isEmpty());
     }
@@ -319,6 +324,58 @@ public class LedgerArtifactSemanticsTest {
                 .build());
 
         Assert.assertTrue(fixture.artifactRepository.findByRunId("run-pseudo").isEmpty());
+    }
+
+    @Test
+    public void shouldNotPrintStorageLocatorsWhenRejectingArtifact() {
+        Fixture fixture = new Fixture();
+        Instant now = Instant.now();
+        Logger serviceLogger = (Logger) LoggerFactory.getLogger(LedgerRecordingService.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        Level previousLevel = serviceLogger.getLevel();
+        serviceLogger.setLevel(Level.WARN);
+        serviceLogger.addAppender(appender);
+
+        try {
+            fixture.recordingService.recordArtifact(ArtifactLedgerEntity.builder()
+                    .artifactId("artifact-leaky-reject")
+                    .runId("run-leaky-reject")
+                    .requestId("req-leaky-reject")
+                    .sessionId("session-leaky-reject")
+                    .traceId("trace-leaky-reject")
+                    .sourceType("tool")
+                    .sourceId("tool-call-leaky-reject")
+                    .artifactType("tool_result")
+                    .artifactName("leaky_tool")
+                    .storageType("s3_object_storage")
+                    .storageRef("s3://leaky-bucket/private/secret-ref.txt")
+                    .storageKey("private/season/secret-key-9f3a.txt")
+                    .downloadUrl("https://leaky.example/presigned?signature=secret-url-token")
+                    .previewUrl("https://leaky.example/preview/secret-preview.png")
+                    .contentSummary("plain tool observation")
+                    .mimeType("text/plain")
+                    .idempotencyKey("artifact:leaky:reject")
+                    .createdAt(now)
+                    .updatedAt(now)
+                    .build());
+        } finally {
+            serviceLogger.detachAppender(appender);
+            serviceLogger.setLevel(previousLevel);
+        }
+
+        Assert.assertTrue(fixture.artifactRepository.findByRunId("run-leaky-reject").isEmpty());
+        Assert.assertEquals(1, appender.list.size());
+        String message = appender.list.get(0).getFormattedMessage();
+        Assert.assertTrue(message.contains("ledger artifact rejected"));
+        Assert.assertTrue(message.contains("hasStorageRef=true"));
+        Assert.assertTrue(message.contains("hasStorageKey=true"));
+        Assert.assertTrue(message.contains("hasDownloadUrl=true"));
+        Assert.assertTrue(message.contains("hasPreviewUrl=true"));
+        Assert.assertFalse(message.contains("secret-ref"));
+        Assert.assertFalse(message.contains("secret-key-9f3a"));
+        Assert.assertFalse(message.contains("leaky.example"));
+        Assert.assertFalse(message.contains("signature=secret-url-token"));
     }
 
     @Test

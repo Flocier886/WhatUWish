@@ -38,7 +38,11 @@ public final class ArtifactViewFactory {
                 .stage(delivery == null ? null : blankToNull(delivery.getSourceStage()))
                 .build();
         return build(delivery, reference, visibility(artifact == null ? null : artifact.getVisibility()),
-                metadataRelativePath(artifact == null ? null : artifact.getMetadataJson()), provenance, null, null);
+                metadataRelativePath(artifact == null ? null : artifact.getMetadataJson()), provenance, null, null,
+                artifact == null ? null : artifact.getRunId(),
+                artifact == null ? null : artifact.getSessionId(),
+                artifact == null ? null : originFileName(artifact.getFileName()),
+                artifact == null ? null : iso(artifact.getCreatedAt()));
     }
 
     /**
@@ -58,7 +62,13 @@ public final class ArtifactViewFactory {
                 .stage(delivery == null ? null : blankToNull(delivery.getSourceStage()))
                 .build();
         return build(delivery, reference, visibility(artifact == null ? null : artifact.getVisibility()),
-                sanitizeRelativePath(artifact == null ? null : artifact.getRelativePath()), provenance, primary, null);
+                sanitizeRelativePath(artifact == null ? null : artifact.getRelativePath()), provenance, primary, null,
+                artifact == null || artifact.getMetadata() == null ? null : artifact.getMetadata().getRunId(),
+                null,
+                // 回放条目没有原始文件名字段；name 已是展示名，不能冒充 originFileName。
+                null,
+                artifact == null || artifact.getMetadata() == null ? null
+                        : iso(artifact.getMetadata().getOccurredAt()));
     }
 
     /**
@@ -73,6 +83,10 @@ public final class ArtifactViewFactory {
         return ArtifactViewV1.builder()
                 .artifactId(blankToNull(artifactId))
                 .reference(blankToNull(reference))
+                .runId(null)
+                .sessionId(null)
+                .originFileName(null)
+                .createdAt(null)
                 .name(StringUtils.defaultIfBlank(name, DEFAULT_NAME))
                 .artifactType(StringUtils.defaultIfBlank(artifactType, DEFAULT_ARTIFACT_TYPE))
                 .mimeType(blankToNull(mimeType))
@@ -111,7 +125,8 @@ public final class ArtifactViewFactory {
 
     private static ArtifactViewV1 build(ArtifactDeliveryFile delivery, String reference, String visibility,
                                         String relativePath, ArtifactViewProvenance provenance, Boolean primary,
-                                        ArtifactMissingReason reasonOverride) {
+                                        ArtifactMissingReason reasonOverride, String runId, String sessionId,
+                                        String originFileName, String createdAt) {
         ArtifactAccessState state = delivery == null || delivery.getAccessState() == null
                 ? ArtifactAccessState.UNAVAILABLE : delivery.getAccessState();
         ArtifactPreviewDescriptor preview = delivery == null || state != ArtifactAccessState.AVAILABLE
@@ -119,6 +134,10 @@ public final class ArtifactViewFactory {
         return ArtifactViewV1.builder()
                 .artifactId(delivery == null ? null : blankToNull(delivery.getArtifactId()))
                 .reference(blankToNull(reference))
+                .runId(blankToNull(runId))
+                .sessionId(blankToNull(sessionId))
+                .originFileName(blankToNull(originFileName))
+                .createdAt(createdAt)
                 .name(delivery == null ? DEFAULT_NAME
                         : StringUtils.defaultIfBlank(delivery.getName(), DEFAULT_NAME))
                 .artifactType(delivery == null ? DEFAULT_ARTIFACT_TYPE
@@ -191,6 +210,21 @@ public final class ArtifactViewFactory {
         } catch (IllegalArgumentException ignored) {
             return ArtifactAccessState.UNAVAILABLE;
         }
+    }
+
+    private static String iso(java.time.Instant value) {
+        return value == null ? null : value.toString();
+    }
+
+    /** 原始文件名只取 basename，避免把服务端目录/存储路径带进视图。 */
+    private static String originFileName(String value) {
+        if (StringUtils.isBlank(value)) {
+            return null;
+        }
+        String normalized = value.replace('\\', '/');
+        int separator = normalized.lastIndexOf('/');
+        String name = separator >= 0 ? normalized.substring(separator + 1) : normalized;
+        return StringUtils.isBlank(name) ? null : blankToNull(name.trim());
     }
 
     private static String visibility(String value) {

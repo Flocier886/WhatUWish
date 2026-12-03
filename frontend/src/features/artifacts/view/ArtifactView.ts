@@ -29,6 +29,14 @@ export interface ArtifactViewV1 {
   schemaVersion?: string;
   artifactId: string;
   reference?: string;
+  /** T-35 全局库 additive 字段：产物所属 Run；图片工作台为执行 ID。 */
+  runId?: string | null;
+  /** T-35 全局库 additive 字段：产物登记会话。 */
+  sessionId?: string | null;
+  /** T-35 全局库 additive 字段：账本原始文件名。 */
+  originFileName?: string | null;
+  /** T-35 全局库 additive 字段：ISO-8601 创建时间。 */
+  createdAt?: string | null;
   name: string;
   artifactType?: string;
   mimeType?: string | null;

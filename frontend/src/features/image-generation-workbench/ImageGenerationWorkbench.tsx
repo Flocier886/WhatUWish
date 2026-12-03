@@ -8,6 +8,7 @@ import {
   type WorkbenchHistoryItem,
   type WorkbenchImageArtifact,
 } from './ImageGenerationWorkbenchDataSource';
+import { useOnlineStatus } from './useOnlineStatus';
 import styles from './ImageGenerationWorkbench.module.css';
 
 type Mode = 'images' | 'edits';
@@ -74,10 +75,27 @@ function statusLabel(status: string): string {
   return status;
 }
 
-function ImageCard({ executionId, artifact, dataSource, onPreview }: {
+/** 单张与批量下载共用：文件名来自服务端 artifact.name，下载后立即释放临时 URL。 */
+async function saveImage(dataSource: ImageGenerationWorkbenchDataSource, executionId: string, artifact: WorkbenchImageArtifact): Promise<void> {
+  const objectUrl = URL.createObjectURL(await dataSource.download(executionId, artifact.artifactId));
+  const anchor = document.createElement('a');
+  anchor.href = objectUrl;
+  anchor.download = artifact.name || 'image.png';
+  anchor.click();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
+}
+
+type DownloadCandidate = { executionId: string; artifact: WorkbenchImageArtifact };
+type BulkDownloadSummary = { success: number; failed: string[] };
+
+function ImageCard({ executionId, artifact, dataSource, online, selected, disabled, onSelect, onPreview }: {
   executionId: string;
   artifact: WorkbenchImageArtifact;
   dataSource: ImageGenerationWorkbenchDataSource;
+  online: boolean;
+  selected: boolean;
+  disabled: boolean;
+  onSelect(artifactId: string, selected: boolean): void;
   onPreview: (src: string, name: string) => void;
 }) {
   const [url, setUrl] = useState<string>();
@@ -104,30 +122,31 @@ function ImageCard({ executionId, artifact, dataSource, onPreview }: {
   }, [artifact, dataSource, executionId]);
 
   const download = async () => {
-    if (!artifact.downloadSupported || downloading) return;
+    if (!online || !artifact.downloadSupported || downloading) return;
     setDownloading(true);
     setDownloadError(false);
-    try {
-      const objectUrl = URL.createObjectURL(await dataSource.download(executionId, artifact.artifactId));
-      const anchor = document.createElement('a');
-      anchor.href = objectUrl;
-      anchor.download = artifact.name || 'image.png';
-      anchor.click();
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
-    } catch { setDownloadError(true); }
+    try { await saveImage(dataSource, executionId, artifact); }
+    catch { setDownloadError(true); }
     finally { setDownloading(false); }
   };
 
   const name = artifact.name || '生成图片';
-  return <article className={styles.imageCard}>
+  const selectable = Boolean(executionId) && artifact.downloadSupported === true;
+  return <article className={styles.imageCard} data-selected={selected ? 'true' : undefined}>
     <div className={styles.imagePreview}>
       {url && <button type="button" className={styles.previewButton} aria-label={`预览 ${name}`} onClick={() => onPreview(url, name)}><img src={url} alt={name} /></button>}
       {!url && previewable(artifact) && !failed && <LoaderCircle className={styles.spinner} size={22} aria-label="正在加载图片" />}
       {(!previewable(artifact) || failed) && <span>{artifact.accessState === 'NOT_FOUND' ? '图片已不可用' : '图片预览不可用'}</span>}
-      {artifact.downloadSupported && <button type="button" className={styles.downloadButton} title="下载图片" aria-label={`下载 ${name}`} disabled={downloading} onClick={() => { void download(); }}><Download size={16} /></button>}
+      {selectable && <label className={styles.selectBox}>
+        <input type="checkbox" checked={selected} disabled={!online || disabled} aria-label={`选择 ${name}`}
+          onChange={(event) => onSelect(artifact.artifactId, event.target.checked)} />
+      </label>}
+      {artifact.downloadSupported && <button type="button" className={styles.downloadButton}
+        title={online ? '下载图片' : '网络不可用，恢复后再下载。'} aria-label={`下载 ${name}`}
+        disabled={!online || downloading} onClick={() => { void download(); }}><Download size={16} /></button>}
     </div>
     <div className={styles.imageName} title={name}>{name}</div>
-    {downloadError && <small className={styles.error} role="alert">下载失败，请重试。</small>}
+    {downloadError && <small className={styles.error} role="alert">下载失败，请检查网络后重试。</small>}
   </article>;
 }
 
@@ -158,42 +177,127 @@ export function ImageGenerationWorkbench({ sessionId, onCreateSession, dataSourc
   const [brushSize, setBrushSize] = useState(36);
   const [drawing, setDrawing] = useState(false);
   const [editorReady, setEditorReady] = useState(false);
+  const [selection, setSelection] = useState<Set<string>>(() => new Set());
+  const [bulkDownloading, setBulkDownloading] = useState(false);
+  const [bulkSummary, setBulkSummary] = useState<BulkDownloadSummary>();
+  const online = useOnlineStatus();
   const fileInput = useRef<HTMLInputElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const draftsRef = useRef<Draft[]>([]);
   const lastPoint = useRef<{ x: number; y: number } | undefined>(undefined);
+  const sessionRef = useRef(sessionId);
+  const historyRequestRef = useRef(0);
+  const failedHistoryRef = useRef<{ page: number; append: boolean } | undefined>(undefined);
+  sessionRef.current = sessionId;
   const selected = drafts.find((draft) => draft.id === selectedId);
 
   useEffect(() => { draftsRef.current = drafts; }, [drafts]);
   useEffect(() => () => { draftsRef.current.forEach((draft) => URL.revokeObjectURL(draft.objectUrl)); }, []);
 
   const loadHistory = useCallback(async (nextPage: number, append: boolean) => {
-    if (!sessionId) { setHistory([]); setHasMore(false); setHistoryError(undefined); return; }
+    const requestId = ++historyRequestRef.current;
+    const requestedSession = sessionId;
+    if (!requestedSession) {
+      setHistory([]); setHasMore(false); setHistoryError(undefined); setLoadingHistory(false);
+      return;
+    }
+    if (!online) { setLoadingHistory(false); setHistoryError(undefined); return; }
     setLoadingHistory(true);
     setHistoryError(undefined);
     try {
-      const result = await dataSource.history(sessionId, nextPage, PAGE_SIZE);
+      const result = await dataSource.history(requestedSession, nextPage, PAGE_SIZE);
+      if (requestId !== historyRequestRef.current || requestedSession !== sessionRef.current) return;
       const incoming = result.items.map(historyBatch);
       setHistory((current) => append
         ? [...current, ...incoming.filter((item) => !current.some((value) => value.executionId === item.executionId))]
         : incoming);
       setPage(result.pageNo);
       setHasMore(result.hasMore);
+      failedHistoryRef.current = undefined;
     } catch (error) {
+      if (requestId !== historyRequestRef.current || requestedSession !== sessionRef.current) return;
+      failedHistoryRef.current = { page: nextPage, append };
       setHistoryError(error instanceof Error ? error.message : '无法加载图片历史。');
-    } finally { setLoadingHistory(false); }
-  }, [dataSource, sessionId]);
+    } finally {
+      if (requestId === historyRequestRef.current) setLoadingHistory(false);
+    }
+  }, [dataSource, online, sessionId]);
 
+  // 会话切换清空本地批次、历史与选择，避免旧会话图片进入新会话；在线状态变化只重新拉取历史。
   useEffect(() => {
     setLocal([]);
     setHistory([]);
-    void loadHistory(1, false);
-  }, [loadHistory]);
+    setPage(1);
+    setHasMore(false);
+    setHistoryError(undefined);
+    setSelection(new Set());
+    setBulkSummary(undefined);
+    setBulkDownloading(false);
+  }, [sessionId]);
+
+  useEffect(() => { void loadHistory(1, false); }, [loadHistory]);
+
+  const retryHistory = () => {
+    if (!online) return;
+    const failed = failedHistoryRef.current ?? { page: 1, append: false };
+    void loadHistory(failed.page, failed.append);
+  };
 
   const batches = useMemo(() => {
     const localIds = new Set(local.map((item) => item.executionId).filter(Boolean));
     return [...local, ...history.filter((item) => !item.executionId || !localIds.has(item.executionId))];
   }, [history, local]);
+
+  const downloadCandidates = useMemo(() => {
+    const byArtifact = new Map<string, DownloadCandidate>();
+    batches.forEach((batch) => {
+      if (!batch.executionId) return;
+      batch.artifacts.forEach((artifact) => {
+        if (artifact.downloadSupported) byArtifact.set(artifact.artifactId, { executionId: batch.executionId!, artifact });
+      });
+    });
+    return [...byArtifact.values()];
+  }, [batches]);
+
+  useEffect(() => {
+    setSelection((current) => {
+      if (current.size === 0) return current;
+      const valid = new Set([...current].filter((id) => downloadCandidates.some((item) => item.artifact.artifactId === id)));
+      return valid.size === current.size ? current : valid;
+    });
+  }, [downloadCandidates]);
+
+  const selectedCandidates = downloadCandidates.filter((item) => selection.has(item.artifact.artifactId));
+  const allSelected = downloadCandidates.length > 0 && selectedCandidates.length === downloadCandidates.length;
+  const downloadDisabledReason = !online ? '网络不可用，恢复后再下载。'
+    : bulkDownloading ? '正在下载所选图片。'
+      : selectedCandidates.length === 0 ? '先选择要下载的图片。' : '';
+
+  const toggleSelectAll = () => {
+    setSelection(allSelected ? new Set() : new Set(downloadCandidates.map((item) => item.artifact.artifactId)));
+  };
+
+  const downloadSelected = async () => {
+    if (!online || bulkDownloading) return;
+    const chosen = downloadCandidates.filter((item) => selection.has(item.artifact.artifactId));
+    if (chosen.length === 0) return;
+    setBulkDownloading(true);
+    setBulkSummary(undefined);
+    const bulkSession = sessionRef.current;
+    const failed: DownloadCandidate[] = [];
+    let success = 0;
+    // 顺序下载，避免并发触发浏览器多文件拦截；每张的失败单独记录，最后统一汇总。
+    for (const item of chosen) {
+      if (sessionRef.current !== bulkSession) break;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) { failed.push(item); continue; }
+      try { await saveImage(dataSource, item.executionId, item.artifact); success += 1; }
+      catch { failed.push(item); }
+    }
+    setBulkDownloading(false);
+    if (sessionRef.current !== bulkSession) return;
+    setBulkSummary({ success, failed: failed.map((item) => item.artifact.name || '未命名图片') });
+    setSelection(new Set(failed.map((item) => item.artifact.artifactId)));
+  };
 
   useEffect(() => {
     const target = canvas.current;
@@ -274,7 +378,9 @@ export function ImageGenerationWorkbench({ sessionId, onCreateSession, dataSourc
   const submit = async () => {
     const value = prompt.trim();
     if (starting || !value || (mode === 'edits' && drafts.length === 0)) return;
+    if (!online) { setInputError('网络不可用，恢复后再生成图片。'); return; }
     if (!sessionId) { setInputError('请先新建一个对话，再生成图片。'); return; }
+    const submitSession = sessionId;
     const id = identifier();
     setStarting(true);
     setInputError(undefined);
@@ -307,7 +413,7 @@ export function ImageGenerationWorkbench({ sessionId, onCreateSession, dataSourc
           }
         }));
         if (succeeded.every(Boolean)) setPrompt('');
-        void loadHistory(1, false);
+        if (submitSession === sessionRef.current) void loadHistory(1, false);
         return;
       }
       setLocal((current) => [{ id, prompt: value, status: 'generating', artifacts: [], createdAt: new Date().toISOString() }, ...current]);
@@ -316,7 +422,7 @@ export function ImageGenerationWorkbench({ sessionId, onCreateSession, dataSourc
       const result: WorkbenchGenerationResult = await dataSource.generate({ sessionId, prompt: value, mode, size, count, references: mode === 'edits' ? prepared.map((draft) => draft.file) : [], masks });
       setLocal((current) => current.map((item) => item.id === id ? { ...item, executionId: result.executionId, status: result.status, summary: result.summary, errorMessage: result.errorMessage, requestedCount: result.requestedCount, generatedCount: result.generatedCount, artifacts: result.artifacts ?? [] } : item));
       if (result.status !== 'failed') setPrompt('');
-      void loadHistory(1, false);
+      if (submitSession === sessionRef.current) void loadHistory(1, false);
     } catch (error) {
       setLocal((current) => current.map((item) => item.id === id ? { ...item, status: 'failed', errorMessage: error instanceof Error ? error.message : '图片生成请求失败。' } : item));
     } finally { setStarting(false); }
@@ -333,6 +439,8 @@ export function ImageGenerationWorkbench({ sessionId, onCreateSession, dataSourc
         <button type="button" className={styles.iconButton} aria-label="生成设置" title="生成设置" onClick={() => setSettingsOpen(true)}><Settings2 size={18} /></button>
       </header>
 
+      {!online && <p className={styles.offlineNotice} role="status">网络不可用：生成、刷新与下载已暂停，恢复后可继续。</p>}
+
       <div className={styles.composer}>
         <div className={styles.modeSwitch} role="group" aria-label="生成模式">
           <button type="button" aria-pressed={mode === 'images'} className={mode === 'images' ? styles.modeActive : ''} onClick={() => setMode('images')}>文生图</button>
@@ -342,7 +450,10 @@ export function ImageGenerationWorkbench({ sessionId, onCreateSession, dataSourc
           <button type="button" className={styles.attachButton} aria-label="添加参考图片" title="添加参考图片" onClick={() => fileInput.current?.click()}><Paperclip size={18} /></button>
           <input ref={fileInput} type="file" hidden accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" multiple onChange={(event) => { void addFiles(event.target.files); event.currentTarget.value = ''; }} />
           <textarea aria-label="图片描述" value={prompt} onChange={(event) => setPrompt(event.target.value)} onKeyDown={onPromptKeyDown} placeholder={mode === 'edits' ? '描述如何修改这些图片' : '描述新图片'} rows={2} />
-          <button type="button" className={styles.generateButton} aria-label="生成" title="生成" disabled={starting || !prompt.trim() || (mode === 'edits' && drafts.length === 0)} onClick={() => { void submit(); }}>{starting ? <LoaderCircle className={styles.spinner} size={18} /> : <ArrowUp size={18} />}</button>
+          <button type="button" className={styles.generateButton} aria-label="生成"
+            title={!online ? '网络不可用，恢复后再生成。' : '生成'}
+            disabled={!online || starting || !prompt.trim() || (mode === 'edits' && drafts.length === 0)}
+            onClick={() => { void submit(); }}>{starting ? <LoaderCircle className={styles.spinner} size={18} /> : <ArrowUp size={18} />}</button>
         </div>
         {!sessionId && <p className={styles.sessionNotice}>图片生成需要一个会话。{onCreateSession && <button type="button" onClick={onCreateSession}>新建对话</button>}</p>}
         {inputError && <p className={styles.error} role="alert">{inputError}</p>}
@@ -363,18 +474,59 @@ export function ImageGenerationWorkbench({ sessionId, onCreateSession, dataSourc
         </div>}
       </div>
 
-      {(batches.length > 0 || loadingHistory || historyError) && <section className={styles.results} aria-label="我的图片">
-        <div className={styles.resultsHeader}><h2>我的图片</h2><button type="button" className={styles.refreshButton} aria-label="刷新图片历史" title="刷新图片历史" disabled={loadingHistory} onClick={() => { void loadHistory(1, false); }}><RefreshCw size={16} /></button></div>
-        {historyError && <p className={styles.error} role="alert">{historyError}</p>}
+      {(batches.length > 0 || loadingHistory || historyError || !online) && <section className={styles.results} aria-label="我的图片">
+        <div className={styles.resultsHeader}>
+          <h2>我的图片</h2>
+          <div className={styles.resultsActions}>
+            {downloadCandidates.length > 0 && <button type="button" className={styles.selectAllButton}
+              disabled={!online || bulkDownloading} onClick={toggleSelectAll}>{allSelected ? '取消全选' : '全选'}</button>}
+            <button type="button" className={styles.bulkButton}
+              disabled={!online || bulkDownloading || selectedCandidates.length === 0}
+              title={downloadDisabledReason || undefined}
+              onClick={() => { void downloadSelected(); }}>
+              {bulkDownloading ? '正在下载…' : `下载所选${selectedCandidates.length > 0 ? ` (${selectedCandidates.length})` : ''}`}
+            </button>
+            <button type="button" className={styles.refreshButton} aria-label="刷新图片历史"
+              title={!online ? '网络不可用，恢复后再刷新。' : '刷新图片历史'}
+              disabled={loadingHistory || !online} onClick={() => { void loadHistory(1, false); }}><RefreshCw size={16} /></button>
+          </div>
+        </div>
+        {historyError && <div className={styles.inlineError} role="alert">
+          <span>{historyError}</span>
+          <button type="button" onClick={retryHistory} disabled={!online || loadingHistory}
+            title={!online ? '网络不可用，恢复后再重试。' : undefined}>重试</button>
+        </div>}
+        {bulkSummary && <div className={bulkSummary.failed.length > 0 ? styles.bulkError : styles.bulkSuccess} role="status">
+          <span>
+            {bulkSummary.failed.length === 0
+              ? `已下载 ${bulkSummary.success} 张图片。`
+              : bulkSummary.success === 0
+                ? `下载失败 ${bulkSummary.failed.length} 张：${bulkSummary.failed.slice(0, 3).join('、')}${bulkSummary.failed.length > 3 ? ' 等' : ''}。`
+                : `已下载 ${bulkSummary.success} 张，${bulkSummary.failed.length} 张失败：${bulkSummary.failed.slice(0, 3).join('、')}${bulkSummary.failed.length > 3 ? ' 等' : ''}。`}
+          </span>
+          {bulkSummary.failed.length > 0 && <button type="button" onClick={() => { void downloadSelected(); }}
+            disabled={!online || bulkDownloading} title={!online ? '网络不可用，恢复后再重试。' : undefined}>重试失败项</button>}
+        </div>}
+        {!online && <p className={styles.offlineNotice} role="status">网络不可用：生成、刷新和下载已暂停；恢复后可重试。</p>}
         {batches.map((item) => <section className={styles.batch} key={item.id}>
           <div className={styles.batchHeader}><p>{item.prompt}{item.referenceName && <small className={styles.referenceName}>{item.referenceName}</small>}</p><span data-status={item.status}>{item.status === 'generating' && <LoaderCircle className={styles.spinner} size={14} />}{statusLabel(item.status)}</span></div>
           {item.errorMessage && <p className={styles.error} role="alert">{item.errorMessage}</p>}
           {item.status === 'completed' && item.requestedCount != null && item.generatedCount != null && item.generatedCount < item.requestedCount &&
             <p className={styles.error} role="status">请求 {item.requestedCount} 张，实际生成 {item.generatedCount} 张。</p>}
           {item.summary && item.summary !== item.prompt && item.summary !== item.errorMessage && <p className={styles.summary}>{item.summary}</p>}
-          <div className={styles.gallery}>{item.executionId && item.artifacts.map((artifact) => <ImageCard key={artifact.artifactId} executionId={item.executionId!} artifact={artifact} dataSource={dataSource} onPreview={(src, name) => setPreview({ src, name })} />)}</div>
+          <div className={styles.gallery}>{item.executionId && item.artifacts.map((artifact) => <ImageCard key={artifact.artifactId}
+            executionId={item.executionId!} artifact={artifact} dataSource={dataSource} online={online}
+            selected={selection.has(artifact.artifactId)} disabled={bulkDownloading}
+            onSelect={(artifactId, checked) => setSelection((current) => {
+              const next = new Set(current);
+              if (checked) next.add(artifactId); else next.delete(artifactId);
+              return next;
+            })}
+            onPreview={(src, name) => setPreview({ src, name })} />)}</div>
         </section>)}
-        {hasMore && <button type="button" className={styles.loadMore} disabled={loadingHistory} onClick={() => { void loadHistory(page + 1, true); }}>{loadingHistory ? '正在加载' : '加载更多'}</button>}
+        {hasMore && <button type="button" className={styles.loadMore} disabled={loadingHistory || !online}
+          title={!online ? '网络不可用，恢复后再加载。' : undefined}
+          onClick={() => { void loadHistory(page + 1, true); }}>{loadingHistory ? '正在加载' : '加载更多'}</button>}
       </section>}
     </div>
 

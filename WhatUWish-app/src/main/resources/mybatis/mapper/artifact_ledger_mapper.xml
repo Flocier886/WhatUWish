@@ -154,4 +154,62 @@
           AND (storage_type IS NULL OR LOWER(storage_type) != 'inline_summary')
         ORDER BY create_time ASC
     </select>
+
+    <!-- 与 ArtifactOwnership 同一口径：Run 存在时优先 Run 用户，再回退会话账本/文件会话。 -->
+    <sql id="artifactLibraryOwner">
+        COALESCE(NULLIF(r.user_id, ''), NULLIF(s.user_id, ''), NULLIF(f.user_id, ''))
+    </sql>
+
+    <select id="queryLibrary" resultMap="ArtifactLedgerMap">
+        SELECT a.* FROM artifact_ledger a
+        LEFT JOIN run_ledger r ON r.run_id = a.run_id
+        LEFT JOIN session_ledger s ON s.session_id = COALESCE(NULLIF(r.session_id, ''), a.session_id)
+        LEFT JOIN conversation_file_session f ON f.session_id = COALESCE(NULLIF(r.session_id, ''), a.session_id)
+        WHERE (a.deleted IS NULL OR a.deleted = 0)
+          AND LOWER(a.visibility) = 'visible'
+          AND LOWER(a.artifact_role) = 'output'
+          AND (a.artifact_type IS NULL OR LOWER(a.artifact_type) NOT IN ('llm_response', 'tool_result'))
+          AND (a.storage_type IS NULL OR LOWER(a.storage_type) != 'inline_summary')
+          AND a.create_time IS NOT NULL
+        <if test="lifecycleEnabled">
+          AND s.deleted_at IS NULL
+        </if>
+        <if test="artifactType != null and artifactType != ''">
+          AND a.artifact_type = #{artifactType}
+        </if>
+        <if test="sessionId != null and sessionId != ''">
+          AND COALESCE(NULLIF(r.session_id, ''), a.session_id) = #{sessionId}
+        </if>
+        <if test="keyword != null and keyword != ''">
+          AND (
+            LOWER(a.artifact_name) LIKE CONCAT('%', #{keyword}, '%') ESCAPE '!'
+            OR LOWER(a.file_name) LIKE CONCAT('%', #{keyword}, '%') ESCAPE '!'
+            OR LOWER(a.content_summary) LIKE CONCAT('%', #{keyword}, '%') ESCAPE '!'
+          )
+        </if>
+        <if test="cursorTime != null">
+          AND (
+            a.create_time &lt; #{cursorTime}
+            OR (a.create_time = #{cursorTime} AND a.artifact_id &lt; #{cursorArtifactId})
+          )
+        </if>
+        <choose>
+            <when test="admin">
+                AND (<include refid="artifactLibraryOwner"/> = #{userId}
+                     OR <include refid="artifactLibraryOwner"/> IS NULL)
+            </when>
+            <otherwise>
+                AND <include refid="artifactLibraryOwner"/> = #{userId}
+            </otherwise>
+        </choose>
+        ORDER BY a.create_time DESC, a.artifact_id DESC
+        LIMIT #{limit}
+    </select>
+
+    <update id="softDelete">
+        UPDATE artifact_ledger
+        SET deleted = 1, deleted_at = #{deletedAt}, update_time = NOW()
+        WHERE artifact_id = #{artifactId}
+          AND (deleted IS NULL OR deleted = 0)
+    </update>
 </mapper>

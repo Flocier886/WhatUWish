@@ -1,21 +1,29 @@
 package com.flocier.infrastructure.adapter.repository.inmemory;
 
+import com.flocier.domain.agent.file.ConversationFileLibraryQuery;
+import com.flocier.domain.agent.file.ConversationFileLibraryRepository;
 import com.flocier.domain.agent.file.ConversationFileRecord;
 import com.flocier.domain.agent.file.ConversationFileRepository;
 import com.flocier.domain.agent.file.ConversationFileSession;
+import com.flocier.domain.agent.file.ConversationFileUsage;
+import com.flocier.types.auth.OwnershipPolicy;
+import com.flocier.types.auth.UserRole;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 /** 内存模式下的会话文件仓储；与 MySQL 适配器保持相同的名额和状态语义。 */
 @Repository
 @ConditionalOnProperty(prefix = "ledger.persistence", name = "type", havingValue = "memory", matchIfMissing = true)
-public class InMemoryConversationFileRepository implements ConversationFileRepository {
+public class InMemoryConversationFileRepository implements ConversationFileRepository,
+        ConversationFileLibraryRepository {
     private final ConcurrentHashMap<String, ConversationFileSession> sessions = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, ConversationFileRecord> files = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Integer> fileSlots = new ConcurrentHashMap<>();
@@ -81,6 +89,65 @@ public class InMemoryConversationFileRepository implements ConversationFileRepos
         return files.values().stream().filter(file -> sessionId.equals(file.sessionId()))
                 .sorted(Comparator.comparing(ConversationFileRecord::createdAt)
                         .thenComparing(ConversationFileRecord::fileId)).toList();
+    }
+
+    @Override
+    public List<ConversationFileRecord> findPage(ConversationFileLibraryQuery query) {
+        UserRole role = query.admin() ? UserRole.ADMIN : UserRole.USER;
+        return files.values().stream()
+                .filter(file -> !"REMOVED".equals(file.status()))
+                .filter(file -> sessionOwned(file.sessionId(), query, role))
+                .filter(file -> query.sessionId() == null || query.sessionId().isBlank()
+                        || query.sessionId().equals(file.sessionId()))
+                .filter(file -> matchesKeyword(file, query.keyword()))
+                .filter(file -> afterCursor(file, query.cursorCreatedAt(), query.cursorFileId()))
+                .sorted(Comparator.comparing(ConversationFileRecord::createdAt).reversed()
+                        .thenComparing(ConversationFileRecord::fileId, Comparator.reverseOrder()))
+                .limit(Math.max(1, query.limit()))
+                .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
+    }
+
+    @Override
+    public ConversationFileUsage usage(String userId, boolean admin, boolean lifecycleEnabled) {
+        UserRole role = admin ? UserRole.ADMIN : UserRole.USER;
+        long count = 0;
+        long bytes = 0;
+        for (ConversationFileRecord file : files.values()) {
+            if ("REMOVED".equals(file.status()) || !sessionOwned(file.sessionId(), userId, role, lifecycleEnabled)) {
+                continue;
+            }
+            count++;
+            bytes += file.fileSize();
+        }
+        return new ConversationFileUsage(count, bytes);
+    }
+
+    private boolean sessionOwned(String sessionId, ConversationFileLibraryQuery query, UserRole role) {
+        return sessionOwned(sessionId, query.userId(), role, query.lifecycleEnabled());
+    }
+
+    private boolean sessionOwned(String sessionId, String userId, UserRole role, boolean lifecycleEnabled) {
+        ConversationFileSession session = sessions.get(sessionId);
+        if (session == null || (lifecycleEnabled && session.deletedAt() != null)) {
+            return false;
+        }
+        return OwnershipPolicy.canAccess(userId, role, session.userId());
+    }
+
+    private boolean matchesKeyword(ConversationFileRecord file, String keyword) {
+        if (keyword == null || keyword.isBlank()) {
+            return true;
+        }
+        return file.displayName() != null
+                && file.displayName().toLowerCase(Locale.ROOT).contains(keyword.toLowerCase(Locale.ROOT));
+    }
+
+    private boolean afterCursor(ConversationFileRecord file, Instant cursorAt, String cursorId) {
+        if (cursorAt == null) {
+            return true;
+        }
+        int byTime = file.createdAt().compareTo(cursorAt);
+        return byTime < 0 || (byTime == 0 && cursorId != null && file.fileId().compareTo(cursorId) < 0);
     }
 
     @Override

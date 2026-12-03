@@ -452,13 +452,13 @@ public class LedgerRecordingService {
         }
         String rejectionReason = artifactRejectionReason(entity);
         if (rejectionReason != null) {
-            log.warn("ledger artifact rejected, artifactType={}, storageType={}, storageRef={}, storageKey={}, downloadUrl={}, previewUrl={}, sourceType={}, sourceId={}, toolInvocationId={}, toolCallId={}, runId={}, requestId={}, reason={}",
+            // 拒绝日志只记录定位是否存在，不打印 storageRef/storageKey/URL 值，避免对象路径进入日志。
+            log.warn("ledger artifact rejected, artifactType={}, hasStorageRef={}, hasStorageKey={}, hasDownloadUrl={}, hasPreviewUrl={}, sourceType={}, sourceId={}, toolInvocationId={}, toolCallId={}, runId={}, requestId={}, reason={}",
                     entity.getArtifactType(),
-                    entity.getStorageType(),
-                    entity.getStorageRef(),
-                    entity.getStorageKey(),
-                    entity.getDownloadUrl(),
-                    entity.getPreviewUrl(),
+                    StringUtils.isNotBlank(entity.getStorageRef()),
+                    StringUtils.isNotBlank(entity.getStorageKey()),
+                    StringUtils.isNotBlank(entity.getDownloadUrl()),
+                    StringUtils.isNotBlank(entity.getPreviewUrl()),
                     entity.getSourceType(),
                     entity.getSourceId(),
                     entity.getToolInvocationId(),

@@ -19,8 +19,10 @@
   /* 文字 */
   --ink: #171717;
   --ink-soft: #3f3f3d;
-  --muted: #6b6b67;
-  --muted-soft: #a3a29d;
+  --muted: #5f5e5a;
+  --muted-soft: #6d6c67;
+  /* 深色预览底上的说明文字；浅底 token 在深底会低于 4.5:1 */
+  --muted-on-dark: #c9c7c0;
 
   /* 分隔线 */
   --line: #e6e4df;

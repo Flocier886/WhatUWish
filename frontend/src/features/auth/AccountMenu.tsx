@@ -27,11 +27,14 @@ export function AccountMenu() {
 
   if (!account) return null;
   const initial = (account.nickname || account.loginName || '?').trim().charAt(0).toUpperCase();
+  // 可访问名称必须包含按钮内可见的昵称/登录名，保留“账号菜单”前缀便于定位。
+  const accountLabel = ['账号菜单', account.nickname, account.loginName].filter(Boolean).join(' ');
 
   return <div className="wb-account-wrap" ref={wrapRef}>
-    <Button variant="ghost" block className="wb-account" aria-haspopup="menu" aria-expanded={open} aria-label="账号菜单" onClick={() => setOpen((value) => !value)}>
-      <span className="wb-avatar" aria-hidden="true">{initial}</span>
-      <span className="wb-account-copy"><strong>{account.nickname}</strong><small>{account.loginName}</small></span>
+    <Button variant="ghost" block className="wb-account" aria-haspopup="menu" aria-expanded={open} aria-label={accountLabel} onClick={() => setOpen((value) => !value)}>
+      {/* 首字母是装饰；用伪元素渲染，避免被 axe 计入可见文本导致名称不匹配。 */}
+      <span className="wb-avatar" aria-hidden="true" data-initial={initial} />
+      <span className="wb-account-copy"><strong>{account.nickname}</strong>{' '}<small>{account.loginName}</small></span>
       <ChevronUp size={14} aria-hidden="true" style={{ color: 'var(--muted)' }} />
     </Button>
     {open && <div className="wb-menu" role="menu" aria-label="账号菜单" style={{ bottom: 'calc(100% + 6px)', left: 0, right: 0 }}>

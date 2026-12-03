@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ImageGenerationWorkbench } from './ImageGenerationWorkbench';
 import type { ImageGenerationWorkbenchDataSource } from './ImageGenerationWorkbenchDataSource';
@@ -37,6 +37,27 @@ function installImageLoader() {
 
 function stubCanvasWithoutMask() {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+}
+
+function artifact(id: string, name: string) {
+  return {
+    artifactId: id, name, accessState: 'AVAILABLE', previewSupported: true, downloadSupported: true,
+    preview: { kind: 'image', schemaVersion: 'v1' },
+  };
+}
+
+function historyPage(sessionId: string, summary: string, artifacts = [artifact('artifact-1', 'one.png'), artifact('artifact-2', 'two.png')]) {
+  return {
+    sessionId, pageNo: 1, pageSize: 12, total: 1, hasMore: false,
+    items: [{ executionId: `execution-${sessionId}`, status: 'completed', summary, artifacts, startedAt: '2026-08-31T08:00:00Z' }],
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (cause: unknown) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
 }
 
 describe('ImageGenerationWorkbench', () => {
@@ -173,5 +194,152 @@ describe('ImageGenerationWorkbench', () => {
     fireEvent.click(screen.getByRole('button', { name: '加载更多' }));
     expect(await screen.findByText('第二张图')).toBeInTheDocument();
     expect(history).toHaveBeenNthCalledWith(2, 'session-image', 2, 12);
+  });
+
+  it('全选/取消全选后顺序下载所选图片并汇总成功数量', async () => {
+    stubObjectUrls();
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const firstDownload = deferred<Blob>();
+    const download = vi.fn()
+      .mockReturnValueOnce(firstDownload.promise)
+      .mockResolvedValueOnce(new Blob(['second'], { type: 'image/png' }));
+    const dataSource = source({
+      history: vi.fn().mockResolvedValue(historyPage('session-image', '两张作品')),
+      download,
+    });
+    render(<ImageGenerationWorkbench sessionId="session-image" dataSource={dataSource} />);
+
+    expect(await screen.findByRole('checkbox', { name: '选择 one.png' })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: '全选' }));
+    expect(screen.getByRole('checkbox', { name: '选择 one.png' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: '选择 two.png' })).toBeChecked();
+    expect(screen.getByRole('button', { name: '取消全选' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /下载所选/ }));
+    await waitFor(() => expect(download).toHaveBeenCalledTimes(1));
+    expect(download).toHaveBeenNthCalledWith(1, 'execution-session-image', 'artifact-1');
+
+    firstDownload.resolve(new Blob(['first'], { type: 'image/png' }));
+    await waitFor(() => expect(download).toHaveBeenCalledTimes(2));
+    expect(download).toHaveBeenNthCalledWith(2, 'execution-session-image', 'artifact-2');
+    expect(await screen.findByText('已下载 2 张图片。')).toBeInTheDocument();
+  });
+
+  it('批量下载部分失败时汇总成功数与失败文件名，并可重试失败项', async () => {
+    stubObjectUrls();
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const download = vi.fn()
+      .mockResolvedValueOnce(new Blob(['first'], { type: 'image/png' }))
+      .mockRejectedValueOnce(new Error('第二张下载失败'))
+      .mockResolvedValueOnce(new Blob(['second'], { type: 'image/png' }));
+    const dataSource = source({
+      history: vi.fn().mockResolvedValue(historyPage('session-image', '两张作品')),
+      download,
+    });
+    render(<ImageGenerationWorkbench sessionId="session-image" dataSource={dataSource} />);
+
+    await screen.findByRole('checkbox', { name: '选择 two.png' });
+    fireEvent.click(screen.getByRole('button', { name: '全选' }));
+    fireEvent.click(screen.getByRole('button', { name: /下载所选/ }));
+
+    expect(await screen.findByText('已下载 1 张，1 张失败：two.png。')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: '选择 one.png' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: '选择 two.png' })).toBeChecked();
+
+    fireEvent.click(screen.getByRole('button', { name: '重试失败项' }));
+    expect(await screen.findByText('已下载 1 张图片。')).toBeInTheDocument();
+    expect(download).toHaveBeenCalledTimes(3);
+  });
+
+  it('切换会话清空旧会话结果与选择，只加载新会话历史', async () => {
+    stubObjectUrls();
+    const history = vi.fn().mockImplementation(async (sessionId: string) => historyPage(sessionId, `${sessionId} 的作品`));
+    const dataSource = source({ history });
+    const view = render(<ImageGenerationWorkbench sessionId="session-a" dataSource={dataSource} />);
+
+    expect(await screen.findByText('session-a 的作品')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '全选' }));
+    expect(screen.getByRole('button', { name: /下载所选 \(2\)/ })).toBeInTheDocument();
+
+    view.rerender(<ImageGenerationWorkbench sessionId="session-b" dataSource={dataSource} />);
+
+    expect(await screen.findByText('session-b 的作品')).toBeInTheDocument();
+    expect(screen.queryByText('session-a 的作品')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /下载所选/ })).toHaveTextContent('下载所选');
+    expect(history).toHaveBeenLastCalledWith('session-b', 1, 12);
+  });
+
+  it('旧会话历史晚到时不会写入新会话', async () => {
+    stubObjectUrls();
+    const oldPage = deferred<ReturnType<typeof historyPage>>();
+    const history = vi.fn().mockImplementation((sessionId: string) => sessionId === 'session-a'
+      ? oldPage.promise
+      : Promise.resolve(historyPage('session-b', '新会话图片')));
+    const dataSource = source({ history });
+    const view = render(<ImageGenerationWorkbench sessionId="session-a" dataSource={dataSource} />);
+
+    view.rerender(<ImageGenerationWorkbench sessionId="session-b" dataSource={dataSource} />);
+    expect(await screen.findByText('新会话图片')).toBeInTheDocument();
+
+    await act(async () => {
+      oldPage.resolve(historyPage('session-a', '旧会话图片'));
+      await oldPage.promise;
+    });
+    expect(screen.queryByText('旧会话图片')).not.toBeInTheDocument();
+    expect(screen.getByText('新会话图片')).toBeInTheDocument();
+  });
+
+  it('切换会话后旧会话进行中的本地生成结果不会进入新会话', async () => {
+    stubObjectUrls();
+    const generation = deferred<Awaited<ReturnType<ImageGenerationWorkbenchDataSource['generate']>>>();
+    const dataSource = source({
+      generate: vi.fn().mockReturnValue(generation.promise),
+      history: vi.fn().mockImplementation(async (sessionId: string) => historyPage(sessionId, `${sessionId} 历史`, [])),
+    });
+    const view = render(<ImageGenerationWorkbench sessionId="session-a" dataSource={dataSource} />);
+
+    fireEvent.change(screen.getByRole('textbox', { name: '图片描述' }), { target: { value: '旧会话任务' } });
+    fireEvent.click(screen.getByRole('button', { name: '生成' }));
+    expect((await screen.findAllByText('旧会话任务')).length).toBeGreaterThan(0);
+
+    view.rerender(<ImageGenerationWorkbench sessionId="session-b" dataSource={dataSource} />);
+    const results = await screen.findByRole('region', { name: '我的图片' });
+    expect(within(results).queryByText('旧会话任务')).not.toBeInTheDocument();
+
+    await act(async () => {
+      generation.resolve({ executionId: 'old-execution', status: 'completed', summary: '旧会话生成完成', artifacts: [] });
+      await generation.promise;
+    });
+    expect(within(results).queryByText('旧会话生成完成')).not.toBeInTheDocument();
+    expect(within(results).getByText('session-b 历史')).toBeInTheDocument();
+  });
+
+  it('离线进入时不请求历史，并禁用生成与刷新', async () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const dataSource = source();
+    render(<ImageGenerationWorkbench sessionId="session-image" dataSource={dataSource} />);
+
+    expect(await screen.findByText(/网络不可用：生成、刷新和下载已暂停/)).toBeInTheDocument();
+    expect(dataSource.history).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: '生成' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '刷新图片历史' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /下载所选/ })).toBeDisabled();
+  });
+
+  it('离线时禁用生成、刷新、下载与批量下载并说明原因', async () => {
+    stubObjectUrls();
+    const dataSource = source({ history: vi.fn().mockResolvedValue(historyPage('session-image', '离线前的作品')) });
+    render(<ImageGenerationWorkbench sessionId="session-image" dataSource={dataSource} />);
+    await screen.findByText('离线前的作品');
+
+    act(() => { window.dispatchEvent(new Event('offline')); });
+
+    expect(await screen.findByText(/网络不可用：生成、刷新和下载已暂停/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '生成' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '刷新图片历史' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: '选择 one.png' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '下载 one.png' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '全选' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /下载所选/ })).toBeDisabled();
   });
 });

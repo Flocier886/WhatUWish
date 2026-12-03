@@ -5,7 +5,10 @@ import com.alibaba.fastjson.JSONObject;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeHistoryEventDTO;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeRunReplayDTO;
 import com.flocier.application.agent.runtimeevent.live.RuntimeEventSessionRegistry;
+import com.flocier.domain.agent.artifact.content.ArtifactPreviewDescriptor;
+import com.flocier.domain.agent.runtime.event.ArtifactCreatedPayload;
 import com.flocier.domain.agent.runtime.event.LlmResponsePayload;
+import com.flocier.domain.agent.runtime.event.RuntimeEvent;
 import com.flocier.domain.agent.runtime.event.RunCompletedPayload;
 import com.flocier.domain.agent.runtime.event.RunFailedPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEventDraft;
@@ -194,6 +197,50 @@ public class RuntimeEventResumeStreamTest {
 
         assertEquals(1, emitter.events().size());
         assertTrue(emitter.hasCompleted());
+    }
+
+    @Test
+    public void artifactCreatedFrameSerializesSharedPreviewWithoutRef() {
+        ArtifactPreviewDescriptor preview = ArtifactPreviewDescriptor.textV1();
+        ArtifactCreatedPayload payload = new ArtifactCreatedPayload(
+                "artifact-1", "reference-1", "notes.txt", "text", "text/plain", 12L, "summary", "visible",
+                "tool-invocation-1", "artifact_save", "AVAILABLE", preview, true, true);
+        RuntimeEvent event = new RuntimeEvent("v1", "event-1", 1, RuntimeEventType.ARTIFACT_CREATED,
+                Instant.parse("2026-12-01T08:00:00Z"), SESSION_ID, RUN_ID, REQUEST_ID, AGENT_ID, payload);
+
+        String frame = RuntimeEventSseEmitterSubscription.frame(event);
+
+        assertFalse(frame.contains("$ref"));
+        JSONObject body = data(frame).getJSONObject("payload");
+        assertEquals("text", body.getJSONObject("preview").getString("kind"));
+        assertEquals("text", body.getJSONObject("view").getJSONObject("preview").getString("kind"));
+        assertTrue(body.getJSONObject("view").getJSONObject("capabilities").getBooleanValue("preview"));
+    }
+
+    @Test
+    public void artifactCreatedHistoryFrameKeepsResolvedPreview() {
+        ArtifactPreviewDescriptor preview = ArtifactPreviewDescriptor.textV1();
+        ArtifactCreatedPayload payload = new ArtifactCreatedPayload(
+                "artifact-1", "reference-1", "notes.txt", "text", "text/plain", 12L, "summary", "visible",
+                "tool-invocation-1", "artifact_save", "AVAILABLE", preview, true, true);
+        RuntimeHistoryEventDTO history = new RuntimeHistoryEventDTO("v1", "event-2", 2, "ARTIFACT_CREATED",
+                Instant.parse("2026-12-01T08:00:00Z"), SESSION_ID, RUN_ID, REQUEST_ID, AGENT_ID, payload);
+
+        String frame = RuntimeEventSseEmitterSubscription.historyFrame(history);
+
+        assertFalse(frame.contains("$ref"));
+        JSONObject body = data(frame).getJSONObject("payload");
+        assertEquals("text", body.getJSONObject("preview").getString("kind"));
+        assertEquals("text", body.getJSONObject("view").getJSONObject("preview").getString("kind"));
+    }
+
+    private static JSONObject data(String frame) {
+        for (String line : frame.split("\n")) {
+            if (line.startsWith("data: ")) {
+                return JSON.parseObject(line.substring("data: ".length()));
+            }
+        }
+        throw new AssertionError("SSE frame missing data line: " + frame);
     }
 
     private static void publish(RuntimeEventSessionRegistry registry, RuntimeEventType type,

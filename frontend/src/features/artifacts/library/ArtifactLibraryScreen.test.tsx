@@ -1,0 +1,281 @@
+import { StrictMode } from 'react';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AppError } from '@/gateways/app-error';
+import { ArtifactLibraryScreen } from './ArtifactLibraryScreen';
+import { artifactLibraryApi } from './ArtifactLibraryApi';
+import type { ArtifactContentDataSource } from '../gateway/ArtifactContentDataSource';
+import type { ArtifactViewV1 } from '../view/ArtifactView';
+
+vi.mock('./ArtifactLibraryApi', () => ({
+  artifactLibraryApi: { list: vi.fn(), detail: vi.fn(), remove: vi.fn() },
+}));
+
+function item(id: string, name: string): ArtifactViewV1 {
+  return {
+    schemaVersion: 'v1',
+    artifactId: id,
+    reference: id,
+    runId: 'run-1',
+    sessionId: 'session-1',
+    createdAt: '2026-12-03T00:00:00Z',
+    name,
+    artifactType: 'report',
+    mimeType: 'text/markdown',
+    size: 128,
+    summary: '可交付报告',
+    visibility: 'VISIBLE',
+    access: { state: 'AVAILABLE' },
+    preview: { kind: 'markdown', schemaVersion: 'v1' },
+    capabilities: { preview: true, download: true },
+  };
+}
+
+function contentSource(): ArtifactContentDataSource {
+  return {
+    loadPreview: vi.fn(async () => ({ kind: 'text' as const, content: '# 预览正文' })),
+    download: vi.fn(async () => new Blob(['download'])),
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (cause: unknown) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+function LocationProbe() {
+  const location = useLocation();
+  return <output data-testid="location">{location.pathname + location.search}</output>;
+}
+
+function screenElement(source = contentSource(), entry = '/artifacts') {
+  return <MemoryRouter initialEntries={[entry]}>
+    <ArtifactLibraryScreen sessionTitles={{ 'session-1': '市场研究' }} sessionOptions={[{ value: 'session-1', label: '市场研究' }]}
+      dataSource={source} />
+    <LocationProbe />
+  </MemoryRouter>;
+}
+
+function renderScreen(source = contentSource(), entry = '/artifacts') {
+  return render(screenElement(source, entry));
+}
+
+function renderScreenStrict(source = contentSource(), entry = '/artifacts') {
+  return render(<StrictMode>{screenElement(source, entry)}</StrictMode>);
+}
+
+describe('ArtifactLibraryScreen', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(artifactLibraryApi.remove).mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('筛选变化重置游标并从第一页重新加载', async () => {
+    const user = userEvent.setup();
+    vi.mocked(artifactLibraryApi.list)
+      .mockResolvedValueOnce({ items: [item('a-1', '第一页.md')], nextCursor: 'cursor-1' })
+      .mockResolvedValueOnce({ items: [item('a-2', '第二页.md')], nextCursor: null })
+      .mockResolvedValueOnce({ items: [item('a-3', '筛选后.md')], nextCursor: null });
+    renderScreen();
+
+    await screen.findByText('第一页.md');
+    await user.click(screen.getByRole('button', { name: '加载更多' }));
+    await screen.findByText('第二页.md');
+    expect(vi.mocked(artifactLibraryApi.list).mock.calls[1][0]).toMatchObject({ cursor: 'cursor-1' });
+
+    await user.click(screen.getByRole('combobox', { name: '类型' }));
+    await user.click(screen.getByRole('option', { name: '报告' }));
+    await screen.findByText('筛选后.md');
+
+    const filteredQuery = vi.mocked(artifactLibraryApi.list).mock.calls[2][0];
+    expect(filteredQuery.type).toBe('report');
+    expect(filteredQuery.cursor).toBeUndefined();
+    expect(screen.getByTestId('location')).toHaveTextContent('/artifacts?type=report');
+  });
+
+  it('删除当前选中产物后清空预览并移除列表行', async () => {
+    const user = userEvent.setup();
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({ items: [item('a-1', '季度报告.md')], nextCursor: null });
+    renderScreen();
+
+    await user.click(await screen.findByRole('button', { name: /季度报告\.md/ }));
+    expect(await screen.findByTestId('artifact-preview-panel')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '季度报告.md' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '删除产物 季度报告.md' }));
+    const keep = await screen.findByRole('button', { name: '保留产物' });
+    expect(keep).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: '删除产物' }));
+
+    await waitFor(() => expect(artifactLibraryApi.remove).toHaveBeenCalledWith('a-1'));
+    await waitFor(() => expect(screen.queryByTestId('artifact-preview-panel')).not.toBeInTheDocument());
+    expect(screen.queryByText('季度报告.md')).not.toBeInTheDocument();
+    expect(screen.getByText('产物库还是空的')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('region', { name: '产物列表' })).toHaveFocus());
+  });
+
+  it('删除后焦点落到相邻行', async () => {
+    const user = userEvent.setup();
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({
+      items: [item('a-1', '第一份.md'), item('a-2', '第二份.md')], nextCursor: null,
+    });
+    renderScreen();
+
+    await user.click(await screen.findByRole('button', { name: /第一份\.md/ }));
+    await user.click(screen.getByRole('button', { name: '删除产物 第一份.md' }));
+    await user.click(await screen.findByRole('button', { name: '删除产物' }));
+
+    await waitFor(() => expect(artifactLibraryApi.remove).toHaveBeenCalledWith('a-1'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /第二份\.md/ })).toHaveFocus());
+  });
+
+  it('深链产物不在当前列表时用详情接口补齐预览', async () => {
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({ items: [item('a-1', '列表内.md')], nextCursor: null });
+    vi.mocked(artifactLibraryApi.detail).mockResolvedValue(item('a-2', '第二页.md'));
+    renderScreen(contentSource(), '/artifacts?type=report&artifact=a-2');
+
+    expect(await screen.findByRole('heading', { name: '第二页.md' })).toBeInTheDocument();
+    expect(artifactLibraryApi.detail).toHaveBeenCalledWith('a-2', expect.any(AbortSignal));
+    expect(screen.getByText('列表内.md')).toBeInTheDocument();
+  });
+
+  it('列表先完成时详情请求仍会完成，预览不会卡在加载态', async () => {
+    const detail = deferred<ArtifactViewV1>();
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({ items: [item('a-1', '列表内.md')], nextCursor: null });
+    vi.mocked(artifactLibraryApi.detail).mockReturnValue(detail.promise);
+    renderScreen(contentSource(), '/artifacts?artifact=a-2');
+
+    expect(await screen.findByText('列表内.md')).toBeInTheDocument();
+    expect(screen.getByText('正在加载产物…')).toBeInTheDocument();
+    expect(artifactLibraryApi.detail).toHaveBeenCalledTimes(1);
+
+    detail.resolve(item('a-2', '第二页.md'));
+    expect(await screen.findByRole('heading', { name: '第二页.md' })).toBeInTheDocument();
+    expect(artifactLibraryApi.detail).toHaveBeenCalledTimes(1);
+  });
+
+  it('StrictMode 重放不会让深链详情永久停在加载态', async () => {
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({ items: [item('a-1', '列表内.md')], nextCursor: null });
+    vi.mocked(artifactLibraryApi.detail).mockResolvedValue(item('a-2', 'Strict 深链.md'));
+    renderScreenStrict(contentSource(), '/artifacts?artifact=a-2');
+
+    expect(await screen.findByRole('heading', { name: 'Strict 深链.md' })).toBeInTheDocument();
+    expect(screen.queryByText('正在加载产物…')).not.toBeInTheDocument();
+  });
+
+  it('列表加载更多不打断进行中的详情请求', async () => {
+    const user = userEvent.setup();
+    const detail = deferred<ArtifactViewV1>();
+    vi.mocked(artifactLibraryApi.list)
+      .mockResolvedValueOnce({ items: [item('a-1', '第一页.md')], nextCursor: 'cursor-1' })
+      .mockResolvedValueOnce({ items: [item('a-3', '第二页列表.md')], nextCursor: null });
+    vi.mocked(artifactLibraryApi.detail).mockReturnValue(detail.promise);
+    renderScreen(contentSource(), '/artifacts?artifact=a-2');
+
+    await screen.findByText('第一页.md');
+    await user.click(screen.getByRole('button', { name: '加载更多' }));
+    await screen.findByText('第二页列表.md');
+    expect(artifactLibraryApi.detail).toHaveBeenCalledTimes(1);
+
+    detail.resolve(item('a-2', '深链产物.md'));
+    expect(await screen.findByRole('heading', { name: '深链产物.md' })).toBeInTheDocument();
+    expect(artifactLibraryApi.detail).toHaveBeenCalledTimes(1);
+  });
+
+  it('深链详情 404 时给出说明且不清空列表', async () => {
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({ items: [item('a-1', '列表内.md')], nextCursor: null });
+    vi.mocked(artifactLibraryApi.detail).mockRejectedValue(new AppError({
+      status: 404, code: 'ARTIFACT_NOT_FOUND', message: '产物不存在',
+    }));
+    renderScreen(contentSource(), '/artifacts?artifact=missing');
+
+    expect(await screen.findByText('这个产物不存在或已删除')).toBeInTheDocument();
+    expect(screen.getByText('列表内.md')).toBeInTheDocument();
+    expect(screen.queryByText('无法加载产物')).not.toBeInTheDocument();
+  });
+
+  it('离线时禁用预览、下载、加载更多与重试，不请求预览内容', async () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const source = contentSource();
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({
+      items: [item('a-1', '离线报告.md')], nextCursor: 'cursor-1',
+    });
+    renderScreen(source);
+
+    await userEvent.setup().click(await screen.findByRole('button', { name: /离线报告\.md/ }));
+    expect(await screen.findByText('网络不可用，恢复后可预览和下载。')).toBeInTheDocument();
+    expect(source.loadPreview).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: '下载副本' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '加载更多' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '删除产物 离线报告.md' })).toBeDisabled();
+  });
+
+  it('离线时列表重试禁用并说明原因', async () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    vi.mocked(artifactLibraryApi.list).mockRejectedValue(new Error('网络不可用'));
+    renderScreen();
+
+    expect(await screen.findByText('无法加载产物')).toBeInTheDocument();
+    const retry = screen.getByRole('button', { name: '重试' });
+    expect(retry).toBeDisabled();
+    expect(retry).toHaveAttribute('title', '网络不可用，恢复后再重试。');
+  });
+
+  it('类型筛选只提供真实 artifact_type，PDF/DOCX 归属文件', async () => {
+    const user = userEvent.setup();
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({ items: [item('a-1', '报告.md')], nextCursor: null });
+    renderScreen();
+
+    await screen.findByText('报告.md');
+    await user.click(screen.getByRole('combobox', { name: '类型' }));
+    expect(screen.getByRole('option', { name: '文件（含 PDF/DOCX）' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'PDF' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'DOCX' })).not.toBeInTheDocument();
+  });
+
+  it('产物行可访问名称包含可见名称/类型/摘要/会话/大小与日期', async () => {
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({ items: [item('a-1', '季度报告.md')], nextCursor: null });
+    renderScreen();
+
+    const row = await screen.findByRole('button', { name: /季度报告\.md/ });
+    const label = row.getAttribute('aria-label') ?? '';
+    for (const visible of ['季度报告.md', '报告', '可交付报告', '市场研究', '12/3', '128 B']) {
+      expect(label).toContain(visible);
+    }
+  });
+
+  it('表格/代码/文件筛选项发送账本类型 table/text/file', async () => {
+    const user = userEvent.setup();
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({ items: [], nextCursor: null });
+    renderScreen();
+    await screen.findByText('产物库还是空的');
+
+    for (const [label, value] of [['表格', 'table'], ['代码', 'text'], ['文件（含 PDF/DOCX）', 'file']] as const) {
+      await user.click(screen.getByRole('combobox', { name: '类型' }));
+      await user.click(await screen.findByRole('option', { name: label }));
+      await waitFor(() => expect(vi.mocked(artifactLibraryApi.list).mock.calls.at(-1)?.[0]).toMatchObject({ type: value }));
+      expect(screen.getByTestId('location')).toHaveTextContent(`/artifacts?type=${value}`);
+    }
+  });
+
+  it('首屏错误展示重试，成功后恢复列表', async () => {
+    const user = userEvent.setup();
+    vi.mocked(artifactLibraryApi.list)
+      .mockRejectedValueOnce(new Error('服务暂时不可用'))
+      .mockResolvedValueOnce({ items: [item('a-1', '恢复报告.md')], nextCursor: null });
+    renderScreen();
+
+    expect(await screen.findByText('无法加载产物')).toBeInTheDocument();
+    expect(screen.getByText('服务暂时不可用')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '重试' }));
+    expect(await screen.findByText('恢复报告.md')).toBeInTheDocument();
+  });
+});

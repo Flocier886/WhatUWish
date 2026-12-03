@@ -120,7 +120,7 @@ public class WorkspaceOutputPersistence {
         Map<String, Object> descriptor = new LinkedHashMap<>();
         descriptor.put("artifactId", id);
         descriptor.put("name", fileName);
-        descriptor.put("artifactType", "file");
+        descriptor.put("artifactType", artifactType(mime, fileName));
         descriptor.put("artifactRole", "output");
         descriptor.put("visibility", "visible");
         descriptor.put("sourceType", "code_execution".equals(toolName) || "code_interpreter".equals(toolName)
@@ -172,5 +172,10 @@ public class WorkspaceOutputPersistence {
                     "schemaVersion", ArtifactPreviewDescriptor.V1));
         descriptor.put("metadata", metadata);
         return descriptor;
+    }
+
+    /** 表格产物登记为 table；预览仍由 preview profile 决定（spreadsheet）。 */
+    private static String artifactType(String mime, String fileName) {
+        return ArtifactPreviewPolicy.isXlsx(mime, fileName) ? "table" : "file";
     }
 }

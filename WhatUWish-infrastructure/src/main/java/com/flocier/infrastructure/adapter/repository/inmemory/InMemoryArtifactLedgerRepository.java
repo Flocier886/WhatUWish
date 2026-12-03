@@ -1,21 +1,49 @@
 package com.flocier.infrastructure.adapter.repository.inmemory;
 
+import com.flocier.domain.agent.artifact.content.ArtifactOwnership;
+import com.flocier.domain.agent.artifact.library.ArtifactLibraryQuery;
+import com.flocier.domain.agent.artifact.library.ArtifactLibraryRepository;
+import com.flocier.domain.agent.file.ConversationFileRepository;
 import com.flocier.domain.agent.ledger.adapter.repository.IArtifactLedgerRepository;
+import com.flocier.domain.agent.ledger.adapter.repository.IRunLedgerRepository;
+import com.flocier.domain.agent.ledger.adapter.repository.ISessionLedgerRepository;
 import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.types.auth.OwnershipPolicy;
+import com.flocier.types.auth.UserRole;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 @Repository
 @ConditionalOnProperty(prefix = "ledger.persistence", name = "type", havingValue = "memory", matchIfMissing = true)
-public class InMemoryArtifactLedgerRepository implements IArtifactLedgerRepository {
+public class InMemoryArtifactLedgerRepository implements IArtifactLedgerRepository, ArtifactLibraryRepository {
 
     private final CopyOnWriteArrayList<ArtifactLedgerEntity> storage = new CopyOnWriteArrayList<>();
+    private final IRunLedgerRepository runLedgerRepository;
+    private final ISessionLedgerRepository sessionLedgerRepository;
+    private final ConversationFileRepository conversationFileRepository;
+
+    /** 仅用于不涉及库查询的既有单测构造；库查询在缺少归属依赖时按空归属处理。 */
+    public InMemoryArtifactLedgerRepository() {
+        this(null, null, null);
+    }
+
+    @Autowired
+    public InMemoryArtifactLedgerRepository(IRunLedgerRepository runLedgerRepository,
+                                            ISessionLedgerRepository sessionLedgerRepository,
+                                            ConversationFileRepository conversationFileRepository) {
+        this.runLedgerRepository = runLedgerRepository;
+        this.sessionLedgerRepository = sessionLedgerRepository;
+        this.conversationFileRepository = conversationFileRepository;
+    }
 
     @Override
     public void save(ArtifactLedgerEntity entity) {
@@ -125,6 +153,84 @@ public class InMemoryArtifactLedgerRepository implements IArtifactLedgerReposito
                 .filter(this::activeReusableArtifact)
                 .sorted(Comparator.comparing(ArtifactLedgerEntity::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder())))
                 .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
+    }
+
+    @Override
+    public List<ArtifactLedgerEntity> findPage(ArtifactLibraryQuery query) {
+        UserRole role = query.admin() ? UserRole.ADMIN : UserRole.USER;
+        return storage.stream()
+                .filter(this::libraryDeliverable)
+                .filter(item -> item.getCreatedAt() != null)
+                .filter(item -> !query.lifecycleEnabled() || !ArtifactOwnership.sessionDeleted(item,
+                        runLedgerRepository, sessionLedgerRepository, true))
+                .filter(item -> query.artifactType() == null || query.artifactType().isBlank()
+                        || query.artifactType().equalsIgnoreCase(item.getArtifactType()))
+                .filter(item -> query.sessionId() == null || query.sessionId().isBlank()
+                        || query.sessionId().equals(effectiveSessionId(item)))
+                .filter(item -> matchesKeyword(item, query.keyword()))
+                .filter(item -> OwnershipPolicy.canAccess(query.userId(), role,
+                        ArtifactOwnership.ownerUserId(item, runLedgerRepository, sessionLedgerRepository,
+                                conversationFileRepository)))
+                .filter(item -> afterCursor(item, query.cursorCreatedAt(), query.cursorArtifactId()))
+                .sorted(Comparator.comparing(ArtifactLedgerEntity::getCreatedAt).reversed()
+                        .thenComparing(ArtifactLedgerEntity::getArtifactId, Comparator.reverseOrder()))
+                .limit(Math.max(1, query.limit()))
+                .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
+    }
+
+    @Override
+    public synchronized boolean softDelete(String artifactId, Instant deletedAt) {
+        Optional<ArtifactLedgerEntity> current = findByArtifactId(artifactId);
+        if (current.isEmpty() || Integer.valueOf(1).equals(current.get().getDeleted())) {
+            return false;
+        }
+        ArtifactLedgerEntity entity = current.get();
+        entity.setDeleted(1);
+        entity.setDeletedAt(deletedAt);
+        entity.setUpdatedAt(Instant.now());
+        return true;
+    }
+
+    private boolean libraryDeliverable(ArtifactLedgerEntity item) {
+        if (item == null || Integer.valueOf(1).equals(item.getDeleted())) {
+            return false;
+        }
+        return equalsIgnoreCase("visible", item.getVisibility())
+                && equalsIgnoreCase("output", item.getArtifactRole())
+                && !equalsIgnoreCase("llm_response", item.getArtifactType())
+                && !equalsIgnoreCase("tool_result", item.getArtifactType())
+                && !equalsIgnoreCase("inline_summary", item.getStorageType());
+    }
+
+    private String effectiveSessionId(ArtifactLedgerEntity item) {
+        if (runLedgerRepository == null || item.getRunId() == null || item.getRunId().isBlank()) {
+            return item.getSessionId();
+        }
+        return runLedgerRepository.findByRunId(item.getRunId())
+                .map(run -> run.getSessionId() == null || run.getSessionId().isBlank()
+                        ? item.getSessionId() : run.getSessionId())
+                .orElse(item.getSessionId());
+    }
+
+    private boolean matchesKeyword(ArtifactLedgerEntity item, String keyword) {
+        if (keyword == null || keyword.isBlank()) {
+            return true;
+        }
+        String needle = keyword.toLowerCase(Locale.ROOT);
+        return contains(item.getArtifactName(), needle) || contains(item.getFileName(), needle)
+                || contains(item.getContentSummary(), needle);
+    }
+
+    private boolean contains(String value, String lowerNeedle) {
+        return value != null && value.toLowerCase(Locale.ROOT).contains(lowerNeedle);
+    }
+
+    private boolean afterCursor(ArtifactLedgerEntity item, Instant cursorAt, String cursorId) {
+        if (cursorAt == null) {
+            return true;
+        }
+        int byTime = item.getCreatedAt().compareTo(cursorAt);
+        return byTime < 0 || (byTime == 0 && cursorId != null && item.getArtifactId().compareTo(cursorId) < 0);
     }
 
     private boolean activeReusableArtifact(ArtifactLedgerEntity item) {

@@ -72,7 +72,7 @@ describe('AccountMenu', () => {
     await waitFor(() => expect(screen.getByText('Alice')).toBeInTheDocument());
     expect(getAccessToken()).toBe('access-login');
 
-    fireEvent.click(screen.getByRole('button', { name: '账号菜单' }));
+    fireEvent.click(screen.getByRole('button', { name: /账号菜单/ }));
     fireEvent.click(screen.getByRole('menuitem', { name: '登出' }));
 
     await waitFor(() => expect(screen.getByRole('tab', { name: '登录' })).toBeInTheDocument());
@@ -96,7 +96,7 @@ describe('AccountMenu', () => {
     fireEvent.click(screen.getByRole('button', { name: '登录' }));
 
     await waitFor(() => expect(screen.getByText('Alice')).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: '账号菜单' }));
+    fireEvent.click(screen.getByRole('button', { name: /账号菜单/ }));
     fireEvent.click(screen.getByRole('menuitem', { name: '登出' }));
 
     await waitFor(() => expect(screen.getByRole('tab', { name: '登录' })).toBeInTheDocument());
@@ -105,7 +105,9 @@ describe('AccountMenu', () => {
 
   it('普通成员不渲染管理分组与管理动作', () => {
     renderRoleMenu('USER');
-    fireEvent.click(screen.getByRole('button', { name: '账号菜单' }));
+    // 可访问名称包含按钮内可见的昵称与登录名。
+    expect(screen.getByRole('button', { name: '账号菜单 Alice alice' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /账号菜单/ }));
 
     expect(screen.getByText('Alice · 成员')).toBeInTheDocument();
     expect(screen.queryByText('管理')).not.toBeInTheDocument();
@@ -115,7 +117,7 @@ describe('AccountMenu', () => {
 
   it('管理员渲染管理分组，管理动作可用且不报错', () => {
     const { logoutAll } = renderRoleMenu('ADMIN');
-    fireEvent.click(screen.getByRole('button', { name: '账号菜单' }));
+    fireEvent.click(screen.getByRole('button', { name: /账号菜单/ }));
 
     expect(screen.getByText('Alice · 管理员')).toBeInTheDocument();
     expect(screen.getByText('管理')).toBeInTheDocument();

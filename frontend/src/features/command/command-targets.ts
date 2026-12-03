@@ -1,11 +1,11 @@
-import { FolderOpen, Image, type LucideIcon } from 'lucide-react';
+import { Files, FolderOpen, Image, type LucideIcon } from 'lucide-react';
 
 /**
  * T-28 唯一入口清单：只登记 App.tsx 已存在的路由。
- * 新增库/能力页面前，不得把 `/files`、`/knowledge`、`/sop`、`/agents`、`/featured` 放进来。
+ * `/files` 已由 T-38 注册；`/knowledge`、`/sop`、`/agents`、`/featured` 仍未实现，不得放进来。
  */
 export interface CommandTarget {
-  id: 'artifacts' | 'images';
+  id: 'artifacts' | 'files' | 'images';
   label: string;
   path: string;
   group: '库' | '能力';
@@ -19,6 +19,10 @@ export const implementedTargets: readonly CommandTarget[] = [
   {
     id: 'artifacts', label: '产物库', path: '/artifacts', group: '库', icon: FolderOpen,
     keywords: ['artifacts', '产物', '文件', '交付'], description: '查看运行产出的文件',
+  },
+  {
+    id: 'files', label: '文件库', path: '/files', group: '库', icon: Files,
+    keywords: ['files', '文件', '上传', '配额'], description: '按会话管理上传文件',
   },
   {
     id: 'images', label: '图片生成', path: '/images', group: '能力', icon: Image,

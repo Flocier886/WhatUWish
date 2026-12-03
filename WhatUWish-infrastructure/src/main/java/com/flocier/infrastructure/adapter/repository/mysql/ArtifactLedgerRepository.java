@@ -2,6 +2,8 @@ package com.flocier.infrastructure.adapter.repository.mysql;
 
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.TypeReference;
+import com.flocier.domain.agent.artifact.library.ArtifactLibraryQuery;
+import com.flocier.domain.agent.artifact.library.ArtifactLibraryRepository;
 import com.flocier.domain.agent.ledger.adapter.repository.IArtifactLedgerRepository;
 import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.infrastructure.dao.IArtifactLedgerDao;
@@ -15,12 +17,13 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
 @Repository
 @ConditionalOnProperty(prefix = "ledger.persistence", name = "type", havingValue = "mysql")
-public class ArtifactLedgerRepository implements IArtifactLedgerRepository {
+public class ArtifactLedgerRepository implements IArtifactLedgerRepository, ArtifactLibraryRepository {
 
     @Resource
     private IArtifactLedgerDao artifactLedgerDao;
@@ -88,6 +91,31 @@ public class ArtifactLedgerRepository implements IArtifactLedgerRepository {
     @Override
     public List<ArtifactLedgerEntity> findByRequestIdAndToolCallId(String requestId, String toolCallId) {
         return artifactLedgerDao.queryByRequestIdAndToolCallId(requestId, toolCallId).stream().map(this::toEntity).toList();
+    }
+
+    @Override
+    public List<ArtifactLedgerEntity> findPage(ArtifactLibraryQuery query) {
+        return artifactLedgerDao.queryLibrary(query.userId(), query.admin(), query.artifactType(),
+                        query.sessionId(), escapeLike(query.keyword()),
+                        toLocalDateTime(query.cursorCreatedAt()), query.cursorArtifactId(),
+                        Math.max(1, query.limit()), query.lifecycleEnabled())
+                .stream().map(this::toEntity).toList();
+    }
+
+    @Override
+    public boolean softDelete(String artifactId, Instant deletedAt) {
+        return artifactLedgerDao.softDelete(artifactId, toLocalDateTime(deletedAt)) == 1;
+    }
+
+    /** MySQL LIKE 默认转义符不稳定，统一改用 ESCAPE '!'，先转义 '!' 再转义通配符。 */
+    private String escapeLike(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value.toLowerCase(Locale.ROOT)
+                .replace("!", "!!")
+                .replace("%", "!%")
+                .replace("_", "!_");
     }
 
     private ArtifactLedgerPO toPo(ArtifactLedgerEntity entity) {

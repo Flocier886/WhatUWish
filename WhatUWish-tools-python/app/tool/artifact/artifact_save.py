@@ -9,7 +9,7 @@ class ArtifactSaveTool(BasePythonTool):
     """将文本保存为有稳定引用的可复用产物。"""
 
     name = "artifact_save"
-    description = "将文本内容保存为可追踪产物，并返回稳定 artifactId 与 storageKey。"
+    description = "将文本内容保存为可追踪产物，并返回稳定 artifactId。"
 
     def execute(self, request: ToolExecuteRequest) -> ToolExecuteResponse:
         try:
@@ -17,6 +17,15 @@ class ArtifactSaveTool(BasePythonTool):
             content = self.require_argument(request.arguments, "content")
             artifact_type = str(request.arguments.get("artifactType", "text")).strip() or "text"
             stored = persist_text(content, artifact_name, request.context)
+            artifact_metadata = {
+                "originalName": artifact_name,
+                "contentLength": len(content),
+                "truncatedSummary": len(content) > 200,
+            }
+            # 纯文本声明 text preview profile；Markdown 仍由后端按 MIME/文件名自动识别。
+            declared_preview = self._declared_preview(stored.mime_type)
+            if declared_preview is not None:
+                artifact_metadata["preview"] = declared_preview
             artifact = self.artifact(
                 artifact_id=stored.artifact_id,
                 name=artifact_name,
@@ -33,26 +42,23 @@ class ArtifactSaveTool(BasePythonTool):
                 mime_type=stored.mime_type,
                 file_size=stored.file_size,
                 file_hash=stored.file_hash,
-                metadata={
-                    "originalName": artifact_name,
-                    "contentLength": len(content),
-                    "truncatedSummary": len(content) > 200,
-                },
+                metadata=artifact_metadata,
             )
             return self.success(
                 output=f"已保存产物 {artifact_name}。",
+                # 模型可见 observation 只保留可核对信息；存储定位只留在 artifacts 账本描述中。
                 llm_observation=(
                     f"已保存产物：{artifact_name}\n"
                     f"artifactId: {stored.artifact_id}\n"
-                    f"storageType: {stored.storage_type}\n"
-                    f"storageKey: {stored.storage_key}\n"
                     f"fileName: {stored.file_name}\n"
                     f"artifactType: {artifact_type}\n"
-                    "后续读取请调用 artifact_read 并传入 storageKey 或 artifactId。"
+                    f"fileSize: {stored.file_size} 字节\n"
+                    f"fileHash: {stored.file_hash}\n"
+                    "后续读取请调用 artifact_read(artifactId=...)。"
                 ),
-                structured=self._structured(artifact, stored.storage_key),
+                structured=self._structured(artifact),
                 artifacts=[artifact],
-                metadata={"fileSize": stored.file_size, "storageKey": stored.storage_key},
+                metadata={"fileSize": stored.file_size, "fileHash": stored.file_hash},
             )
         except ToolExecutionError as exc:
             return self.failure(exc.error_code, exc.error_message)
@@ -63,14 +69,20 @@ class ArtifactSaveTool(BasePythonTool):
                 llm_observation="产物保存失败：artifact storage 不可写、路径过长或存储配置无效。请检查存储配置后重试。",
             )
 
-    def _structured(self, artifact, storage_key: str) -> dict:
+    @staticmethod
+    def _declared_preview(mime_type: str) -> dict | None:
+        """纯文本产物声明后端可识别的 preview profile；其他类型不隐式声明。"""
+        normalized = (mime_type or "").split(";", 1)[0].strip().lower()
+        if normalized == "text/plain":
+            return {"kind": "text", "schemaVersion": "v1"}
+        return None
+
+    def _structured(self, artifact) -> dict:
+        # 公开 structured 不包含 storageType/storageRef/storageKey；账本使用 artifacts=[artifact]。
         return {
             "artifactId": artifact.artifact_id,
             "name": artifact.name,
             "fileName": artifact.file_name,
-            "storageType": artifact.storage_type,
-            "storageRef": artifact.storage_ref,
-            "storageKey": storage_key,
             "artifactType": artifact.artifact_type,
             "artifactRole": artifact.artifact_role,
             "visibility": artifact.visibility,

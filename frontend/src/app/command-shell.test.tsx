@@ -154,6 +154,9 @@ describe('T-28 命令面板与库/能力入口', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '更多入口' }));
     const menu = await screen.findByRole('menu', { name: '更多入口' });
+    // 菜单必须脱离 .wb-topbar 的 backdrop-filter 层叠上下文，直接挂到 body。
+    expect(menu.parentElement).toBe(document.body);
+    expect(menu.closest('.wb-topbar')).toBeNull();
     expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent ?? ''))
       .toEqual(implementedTargets.map((target) => `${target.label}${target.description}`));
     for (const path of ['/artifacts', '/images', '/files', '/knowledge', '/sop', '/agents', '/featured']) {
@@ -171,7 +174,7 @@ describe('T-28 命令面板与库/能力入口', () => {
     const { dialog } = await openCommand();
     expect(within(dialog).getByText('库与能力')).toBeInTheDocument();
     expect(within(dialog).queryByText(/已实现路由/)).not.toBeInTheDocument();
-    for (const path of ['/artifacts', '/images']) {
+    for (const path of ['/artifacts', '/files', '/images']) {
       expect(within(dialog).queryByText(path)).not.toBeInTheDocument();
     }
     const commandLabels = within(dialog).getAllByRole('option')
@@ -180,14 +183,19 @@ describe('T-28 命令面板与库/能力入口', () => {
     expect(commandLabels).toEqual(implementedTargets.map((target) => `${target.label}${target.description}`));
   });
 
-  it('“更多”菜单可导航到 /artifacts 与 /images，路由真实存在', async () => {
+  it('“更多”菜单可导航到 /artifacts、/files 与 /images，路由真实存在', async () => {
     renderApp('/');
     await waitFor(() => expect(screen.getByRole('button', { name: '更多入口' })).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole('button', { name: '更多入口' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: /产物库/ }));
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/artifacts$/));
-    expect(await screen.findByText('还没有可浏览的产物')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '产物库' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '更多入口' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /文件库/ }));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/files$/));
+    expect(await screen.findByRole('heading', { name: '文件库' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '更多入口' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: /图片生成/ }));

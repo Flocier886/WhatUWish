@@ -19,6 +19,14 @@ public final class ArtifactViewV1 {
     private final String schemaVersion = SCHEMA_VERSION;
     private final String artifactId;
     private final String reference;
+    /** 所属 Run；图片工作台产物为执行 ID。新增可选字段，旧事件缺省为 null。 */
+    private final String runId;
+    /** 产物登记的会话；旧回放可能缺省。新增可选字段。 */
+    private final String sessionId;
+    /** 账本原始文件名；新增可选字段。 */
+    private final String originFileName;
+    /** 产物创建时间（ISO-8601）；新增可选字段，避免事件 fastjson 序列化 JSR-310 差异。 */
+    private final String createdAt;
     private final String name;
     private final String artifactType;
     private final String mimeType;

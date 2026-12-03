@@ -135,7 +135,8 @@ public class WorkspaceArtifactRegistrationService {
                     .toolInvocationId(invocation.getToolInvocationId())
                     .artifactRole("output").visibility("visible").sourceType(sourceName)
                     .sourceId(relative).sourceName(sourceName)
-                    .artifactType("file").artifactName(path.getFileName().toString())
+                    .artifactType(artifactType(mime, path.getFileName().toString()))
+                    .artifactName(path.getFileName().toString())
                     .fileName(path.getFileName().toString()).storageType(storageType).storageKey(key)
                     .mimeType(mime).size(size).fileSize(size).fileHash(hash)
                     .contentSummary("工作区生成文件：" + relative)
@@ -154,6 +155,11 @@ public class WorkspaceArtifactRegistrationService {
             }
             throw failure;
         }
+    }
+
+    /** 表格产物登记为 table；PDF/DOCX/其他仍为 file，预览由 metadata 中的 profile 决定。 */
+    private static String artifactType(String mime, String fileName) {
+        return ArtifactPreviewPolicy.isXlsx(mime, fileName) ? "table" : "file";
     }
 
     private Map<String, Object> result(ArtifactLedgerEntity artifact, String path, boolean created) {

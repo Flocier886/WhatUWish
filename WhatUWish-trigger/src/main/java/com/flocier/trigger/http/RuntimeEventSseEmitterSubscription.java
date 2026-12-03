@@ -1,6 +1,7 @@
 package com.flocier.trigger.http;
 
 import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.serializer.SerializerFeature;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeHistoryEventDTO;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeRunReplayDTO;
 import com.flocier.application.agent.runtimeevent.live.RuntimeEventScope;
@@ -96,10 +97,10 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
         }
     }
 
-    private static String frame(RuntimeEvent event) {
+    static String frame(RuntimeEvent event) {
         return "id: " + event.getEventId() + "\n"
                 + "event: runtime-event\n"
-                + "data: " + JSON.toJSONString(event) + "\n\n";
+                + "data: " + serialize(event) + "\n\n";
     }
 
     private static String heartbeatFrame() {
@@ -286,10 +287,18 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
                 event.getRequestId(), event.getAgentId(), event.getPayload());
     }
 
-    private static String historyFrame(RuntimeHistoryEventDTO event) {
+    static String historyFrame(RuntimeHistoryEventDTO event) {
         return "id: " + event.getEventId() + "\n"
                 + "event: runtime-event\n"
-                + "data: " + JSON.toJSONString(event) + "\n\n";
+                + "data: " + serialize(event) + "\n\n";
+    }
+
+    /**
+     * 同一 payload 内 preview 实例会被 payload.preview 与 payload.view.preview 共享；
+     * 关闭循环引用检测，避免 fastjson 把第二次出现写成 {"$ref": ...}。
+     */
+    private static String serialize(Object event) {
+        return JSON.toJSONString(event, SerializerFeature.DisableCircularReferenceDetect);
     }
 
     static boolean isTerminalStatus(String status) {

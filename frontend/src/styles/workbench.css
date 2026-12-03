@@ -216,6 +216,10 @@
   font-weight: 600;
 }
 
+.wb-avatar::before {
+  content: attr(data-initial);
+}
+
 .wb-account-copy {
   min-width: 0;
   flex: 1;

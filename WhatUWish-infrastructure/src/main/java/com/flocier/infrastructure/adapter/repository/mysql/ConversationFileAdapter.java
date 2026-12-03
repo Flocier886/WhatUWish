@@ -1,11 +1,15 @@
 package com.flocier.infrastructure.adapter.repository.mysql;
 
+import com.flocier.domain.agent.file.ConversationFileLibraryQuery;
+import com.flocier.domain.agent.file.ConversationFileLibraryRepository;
 import com.flocier.domain.agent.file.ConversationFileRecord;
 import com.flocier.domain.agent.file.ConversationFileRepository;
 import com.flocier.domain.agent.file.ConversationFileSession;
+import com.flocier.domain.agent.file.ConversationFileUsage;
 import com.flocier.infrastructure.dao.IConversationFileDao;
 import com.flocier.infrastructure.dao.po.ConversationFilePO;
 import com.flocier.infrastructure.dao.po.ConversationFileSessionPO;
+import com.flocier.infrastructure.dao.po.ConversationFileUsagePO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
@@ -13,13 +17,14 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 /** MySQL 会话文件仓储适配器：将领域文件状态映射为独立的会话和文件元数据表。 */
 @Repository
 @RequiredArgsConstructor
 @ConditionalOnProperty(prefix = "ledger.persistence", name = "type", havingValue = "mysql")
-public class ConversationFileAdapter implements ConversationFileRepository {
+public class ConversationFileAdapter implements ConversationFileRepository, ConversationFileLibraryRepository {
     private final IConversationFileDao dao;
 
     @Override
@@ -97,6 +102,36 @@ public class ConversationFileAdapter implements ConversationFileRepository {
     @Override
     public boolean changeStatus(String fileId, String expectedStatus, String status, Instant removedAt) {
         return dao.changeStatus(fileId, expectedStatus, status, toLocal(removedAt)) == 1;
+    }
+
+    @Override
+    public List<ConversationFileRecord> findPage(ConversationFileLibraryQuery query) {
+        return dao.queryLibrary(query.userId(), query.admin(), query.sessionId(), escapeLike(query.keyword()),
+                        toLocal(query.cursorCreatedAt()), query.cursorFileId(), Math.max(1, query.limit()),
+                        query.lifecycleEnabled())
+                .stream().map(this::fromPo).toList();
+    }
+
+    @Override
+    public ConversationFileUsage usage(String userId, boolean admin, boolean lifecycleEnabled) {
+        ConversationFileUsagePO usage = dao.queryUsage(userId, admin, lifecycleEnabled);
+        return usage == null ? new ConversationFileUsage(0, 0)
+                : new ConversationFileUsage(nullSafe(usage.getUsedFiles()), nullSafe(usage.getUsedBytes()));
+    }
+
+    /** 与产物库一致：ESCAPE '!'，先转义 '!' 再转义通配符。 */
+    private String escapeLike(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value.toLowerCase(Locale.ROOT)
+                .replace("!", "!!")
+                .replace("%", "!%")
+                .replace("_", "!_");
+    }
+
+    private long nullSafe(Long value) {
+        return value == null ? 0L : value;
     }
 
     private ConversationFileRecord fromPo(ConversationFilePO po) {

@@ -63,7 +63,7 @@ describe('混合外壳结构', () => {
     expect(within(rail).getByText('WhatUWish')).toBeInTheDocument();
     expect(within(rail).getByRole('button', { name: '新建对话' })).toBeInTheDocument();
     expect(within(rail).getByRole('navigation', { name: '会话列表' })).toBeInTheDocument();
-    expect(within(rail).getByRole('button', { name: '账号菜单' })).toBeInTheDocument();
+    expect(within(rail).getByRole('button', { name: /账号菜单/ })).toBeInTheDocument();
     expect(within(rail).queryByRole('button', { name: '收起会话导航' })).not.toBeInTheDocument();
     // 首页与侧栏不重复渲染最近会话。
     expect(screen.queryByRole('region', { name: '最近会话' })).not.toBeInTheDocument();

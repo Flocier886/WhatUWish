@@ -189,11 +189,16 @@ describe('App routes', () => {
     expect(screen.getByRole('button', { name: '新建会话' })).toBeInTheDocument();
   });
 
-  it('/artifacts 显示空态并可回工作台', async () => {
-    renderApp('/artifacts');
+  it('/artifacts 与 /files 是独立路由并渲染真实库页面', async () => {
+    const { unmount } = renderApp('/artifacts');
 
-    expect(await screen.findByText('还没有可浏览的产物')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '回工作台' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '产物库' })).toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('/artifacts');
+    unmount();
+
+    renderApp('/files');
+    expect(await screen.findByRole('heading', { name: '文件库' })).toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('/files');
   });
 
   it('/images 是独立路由并渲染图片工作台', async () => {

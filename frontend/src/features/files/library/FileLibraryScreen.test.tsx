@@ -1,0 +1,226 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { conversationFileApi, type ConversationFile, type ConversationFilePage } from '@/gateways/ConversationFileApi';
+import { FileLibraryScreen } from './FileLibraryScreen';
+
+vi.mock('@/gateways/ConversationFileApi', () => ({
+  conversationFileApi: {
+    listLibrary: vi.fn(),
+    quota: vi.fn(),
+    remove: vi.fn(),
+    upload: vi.fn(),
+    content: vi.fn(),
+    list: vi.fn(),
+    metadata: vi.fn(),
+  },
+}));
+
+function file(id: string, name: string, size = 2048): ConversationFile {
+  return {
+    fileId: id,
+    sessionId: 'session-1',
+    name,
+    mimeType: 'text/plain',
+    size,
+    status: 'READY',
+    createdAt: '2026-12-03T00:00:00Z',
+    preview: { kind: 'text', schemaVersion: 'v1' },
+    downloadSupported: true,
+  };
+}
+
+function page(items: ConversationFile[], nextCursor: string | null = null): ConversationFilePage {
+  return { items, nextCursor };
+}
+
+function LocationProbe() {
+  const location = useLocation();
+  return <output data-testid="location">{location.pathname + location.search}</output>;
+}
+
+function screenElement(activeSessionId = 'session-1', entry = '/files') {
+  return <MemoryRouter initialEntries={[entry]}>
+    <FileLibraryScreen sessionTitles={{ 'session-1': '市场研究' }}
+      sessionOptions={[{ value: 'session-1', label: '市场研究' }]} activeSessionId={activeSessionId} />
+    <LocationProbe />
+  </MemoryRouter>;
+}
+
+function renderScreen(activeSessionId = 'session-1', entry = '/files') {
+  return render(screenElement(activeSessionId, entry));
+}
+
+describe('FileLibraryScreen', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(conversationFileApi.quota).mockResolvedValue({
+      usedBytes: 2048, usedFiles: 2, maxFileBytes: 32 * 1024 * 1024, maxFilesPerSession: 50,
+    });
+    vi.mocked(conversationFileApi.remove).mockResolvedValue(undefined);
+    vi.mocked(conversationFileApi.content).mockResolvedValue(new Blob(['download']));
+    vi.mocked(conversationFileApi.listLibrary).mockImplementation(async (query) => {
+      if (query?.sessionId) return page([]);
+      return page([file('f-1', '报告.txt')]);
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('文件行可访问名称包含可见类型/大小/日期/状态', async () => {
+    renderScreen();
+    const row = await screen.findByRole('button', { name: /打开文件 报告\.txt/ });
+    const label = row.getAttribute('aria-label') ?? '';
+    for (const visible of ['报告.txt', '文本', '2.0 KB', '12/3', '可预览']) {
+      expect(label).toContain(visible);
+    }
+  });
+
+  it('上传中可取消：中止请求、移除队列且不插入文件', async () => {
+    const user = userEvent.setup();
+    let uploadSignal: AbortSignal | undefined;
+    vi.mocked(conversationFileApi.upload).mockImplementation((_sessionId, _file, onProgress, signal) => {
+      onProgress(35);
+      uploadSignal = signal;
+      return new Promise<ConversationFile>((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+      });
+    });
+    renderScreen();
+
+    await screen.findByText('报告.txt');
+    await user.upload(screen.getByLabelText('选择文件上传'), new File(['content'], '大报告.txt', { type: 'text/plain' }));
+
+    expect(await screen.findByText('大报告.txt')).toBeInTheDocument();
+    expect(conversationFileApi.upload).toHaveBeenCalledWith('session-1', expect.any(File), expect.any(Function), expect.any(AbortSignal));
+    expect(await screen.findByRole('progressbar', { name: '上传进度 大报告.txt' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '取消上传 大报告.txt' }));
+    await waitFor(() => expect(screen.queryByText('大报告.txt')).not.toBeInTheDocument());
+    expect(uploadSignal?.aborted).toBe(true);
+    expect(conversationFileApi.upload).toHaveBeenCalledTimes(1);
+  });
+
+  it('按会话分组展示真实文件并标注可预览状态', async () => {
+    renderScreen();
+    const group = await screen.findByRole('region', { name: '市场研究 的文件' });
+    expect(group).toHaveTextContent('1 个文件');
+    expect(group).toHaveTextContent('报告.txt');
+    expect(group).toHaveTextContent('可预览');
+    expect(screen.getByTestId('location')).toHaveTextContent('/files');
+  });
+
+  it('删除确认失败时保留文件行并恢复可操作状态', async () => {
+    const user = userEvent.setup();
+    vi.mocked(conversationFileApi.remove).mockRejectedValueOnce(new Error('服务暂时不可用'));
+    renderScreen();
+
+    await screen.findByText('报告.txt');
+    await user.click(screen.getByRole('button', { name: '删除文件 报告.txt' }));
+    const keep = await screen.findByRole('button', { name: '保留文件' });
+    expect(keep).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: '删除文件' }));
+
+    expect(await screen.findByText('删除失败，请重试。')).toBeInTheDocument();
+    expect(screen.getAllByText('报告.txt').length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: '删除文件' })).not.toBeDisabled();
+  });
+
+  it('上传成功后当前会话筛选不包含该文件时不插入列表', async () => {
+    const user = userEvent.setup();
+    vi.mocked(conversationFileApi.listLibrary).mockResolvedValue(page([]));
+    vi.mocked(conversationFileApi.upload).mockResolvedValue(file('f-2', '新报告.txt'));
+    renderScreen('session-1', '/files?session=session-2');
+
+    await screen.findByText('没有匹配的文件');
+    await user.upload(screen.getByLabelText('选择文件上传'), new File(['content'], '新报告.txt', { type: 'text/plain' }));
+
+    expect(await screen.findByText('已上传 新报告.txt')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '打开文件 新报告.txt' })).not.toBeInTheDocument();
+  });
+
+  it('上传成功后当前 q 不匹配时不插入列表', async () => {
+    const user = userEvent.setup();
+    vi.mocked(conversationFileApi.listLibrary).mockImplementation(async (query) => (
+      query?.q ? page([]) : page([file('f-1', '报告.txt')])
+    ));
+    vi.mocked(conversationFileApi.upload).mockResolvedValue(file('f-2', '新报告.txt'));
+    renderScreen('session-1', '/files?q=季度');
+
+    await screen.findByText('没有匹配的文件');
+    await user.upload(screen.getByLabelText('选择文件上传'), new File(['content'], '新报告.txt', { type: 'text/plain' }));
+
+    expect(await screen.findByText('已上传 新报告.txt')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '打开文件 新报告.txt' })).not.toBeInTheDocument();
+  });
+
+  it('重试上传沿用入队会话，不随当前激活会话漂移', async () => {
+    const user = userEvent.setup();
+    const upload = vi.mocked(conversationFileApi.upload);
+    upload.mockRejectedValueOnce(new Error('上传中断'))
+      .mockResolvedValueOnce(file('f-2', '失败后重试.txt'));
+    const view = renderScreen('session-1');
+
+    await screen.findByText('报告.txt');
+    await user.upload(screen.getByLabelText('选择文件上传'), new File(['content'], '失败后重试.txt', { type: 'text/plain' }));
+    expect((await screen.findAllByText(/上传失败/)).length).toBeGreaterThan(0);
+
+    view.rerender(screenElement('session-2'));
+    const retry = await screen.findByRole('button', { name: '重试上传 失败后重试.txt' });
+    await waitFor(() => expect(retry).not.toBeDisabled());
+    await user.click(retry);
+
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+    expect(upload.mock.calls[1][0]).toBe('session-1');
+  });
+
+  it('配额不可用时禁用上传重试并说明原因', async () => {
+    const user = userEvent.setup();
+    vi.mocked(conversationFileApi.upload).mockRejectedValueOnce(new Error('上传中断'));
+    const view = renderScreen('session-1');
+
+    await screen.findByText('报告.txt');
+    await user.upload(screen.getByLabelText('选择文件上传'), new File(['content'], '配额失败.txt', { type: 'text/plain' }));
+    await screen.findAllByText(/上传失败/);
+
+    vi.mocked(conversationFileApi.quota).mockRejectedValueOnce(new Error('配额服务不可用'));
+    view.rerender(screenElement('session-2'));
+
+    expect(await screen.findByText('无法加载文件配额')).toBeInTheDocument();
+    const retry = screen.getByRole('button', { name: '重试上传 配额失败.txt' });
+    expect(retry).toBeDisabled();
+    expect(retry).toHaveAttribute('title', '文件配额不可用，暂时不能重试上传。');
+  });
+
+  it('离线时禁用预览、下载、上传、删除与加载更多', async () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    vi.mocked(conversationFileApi.listLibrary).mockResolvedValue(page([file('f-1', '报告.txt')], 'cursor-1'));
+    renderScreen();
+
+    await screen.findByText('报告.txt');
+    expect(screen.getByRole('button', { name: /打开文件 报告\.txt/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '预览文件 报告.txt' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '下载文件 报告.txt' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '删除文件 报告.txt' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '上传文件' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '加载更多' })).toBeDisabled();
+  });
+
+  it('删除后焦点落到相邻文件行', async () => {
+    const user = userEvent.setup();
+    vi.mocked(conversationFileApi.listLibrary).mockResolvedValue(page([
+      file('f-1', '第一份.txt'), file('f-2', '第二份.txt'),
+    ]));
+    renderScreen();
+
+    await screen.findByText('第一份.txt');
+    await user.click(screen.getByRole('button', { name: '删除文件 第一份.txt' }));
+    await user.click(await screen.findByRole('button', { name: '删除文件' }));
+
+    await waitFor(() => expect(conversationFileApi.remove).toHaveBeenCalledWith('session-1', 'f-1'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /打开文件 第二份\.txt/ })).toHaveFocus());
+  });
+});

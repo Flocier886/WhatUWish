@@ -1,0 +1,467 @@
+import {
+  Download, Eye, File as FileIcon, FileCode2, FileSpreadsheet, FileText, Image as ImageIcon,
+  MoreHorizontal, RefreshCw, Trash2, UploadCloud, X,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Badge, Button, Dialog, EmptyState, ErrorState, IconButton, InlineNotice, Input, Select, Skeleton, Toast, ToastRegion } from '@/components/ui';
+import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
+import { ConversationFilePreviewDialog } from '@/features/agents/ConversationFilePreviewDialog';
+import {
+  fileMatchesLibraryFilters, filePreviewLabel, fileSessionName, formatFileSize, formatFileTime,
+  groupFilesBySession, saveFileBlob,
+} from './fileLibraryDisplay';
+import { useFileLibrary } from './useFileLibrary';
+import { useFileLibraryUploads, type FileUploadEntry } from './useFileLibraryUploads';
+import { useFileQuota } from './useFileQuota';
+import { useOnlineStatus } from './useOnlineStatus';
+import styles from './fileLibrary.module.css';
+
+export interface FileLibraryScreenProps {
+  sessionTitles: Record<string, string>;
+  sessionOptions: { value: string; label: string }[];
+  activeSessionId: string;
+}
+
+interface ToastState {
+  tone: 'success' | 'error' | 'info';
+  title: string;
+}
+
+function FileTypeIcon({ file }: { file: ConversationFile }) {
+  const label = filePreviewLabel(file);
+  if (label === '图片') return <ImageIcon size={18} aria-hidden="true" />;
+  if (label === '表格') return <FileSpreadsheet size={18} aria-hidden="true" />;
+  if (label === '网页' || label === 'Markdown') return <FileCode2 size={18} aria-hidden="true" />;
+  if (label === 'PDF' || label === '文档' || label === '文本') return <FileText size={18} aria-hidden="true" />;
+  return <FileIcon size={18} aria-hidden="true" />;
+}
+
+function statusPresentation(file: ConversationFile): { label: string; tone: 'success' | 'neutral' | 'warning' | 'danger' } {
+  if (file.status === 'REMOVED') return { label: '已移除', tone: 'danger' };
+  if (file.status === 'UNAVAILABLE') return { label: '不可预览 · 可下载副本', tone: 'warning' };
+  if (file.preview) return { label: '可预览', tone: 'success' };
+  return { label: '仅可下载', tone: 'neutral' };
+}
+
+interface FileActionsProps {
+  file: ConversationFile;
+  online: boolean;
+  onPreview(file: ConversationFile): void;
+  onDownload(file: ConversationFile): void;
+  onDelete(file: ConversationFile): void;
+}
+
+function FileActionMenu({ file, online, onPreview, onDownload, onDelete }: FileActionsProps) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const firstItemRef = useRef<HTMLButtonElement>(null);
+  const canPreview = file.status === 'READY' && online;
+  const offlineReason = !online ? '网络不可用，恢复后再操作。' : undefined;
+
+  useEffect(() => {
+    if (!open) return;
+    firstItemRef.current?.focus();
+    const onPointerDown = (event: MouseEvent) => {
+      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      setOpen(false);
+      triggerRef.current?.focus();
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  const choose = (action: () => void) => {
+    setOpen(false);
+    action();
+  };
+
+  return <div ref={wrapRef} className={styles.moreWrap}>
+    <IconButton ref={triggerRef} label={`更多操作 ${file.name}`} aria-haspopup="menu" aria-expanded={open}
+      onClick={() => setOpen((value) => !value)}><MoreHorizontal size={17} aria-hidden="true" /></IconButton>
+    {open && <div role="menu" aria-label={`文件操作 ${file.name}`} className={styles.moreMenu}>
+      <button ref={firstItemRef} type="button" role="menuitem" disabled={!canPreview} title={!online ? offlineReason : undefined}
+        onClick={() => choose(() => onPreview(file))}><Eye size={15} aria-hidden="true" />预览</button>
+      <button type="button" role="menuitem" disabled={!file.downloadSupported || !online} title={!online ? offlineReason : undefined}
+        onClick={() => choose(() => onDownload(file))}><Download size={15} aria-hidden="true" />下载</button>
+      <button type="button" role="menuitem" className={styles.menuDanger} disabled={!online} title={offlineReason}
+        onClick={() => choose(() => onDelete(file))}><Trash2 size={15} aria-hidden="true" />删除</button>
+    </div>}
+  </div>;
+}
+
+interface FileRowProps extends FileActionsProps {
+  file: ConversationFile;
+  buttonRef?(node: HTMLButtonElement | null): void;
+}
+
+function FileRow({ file, online, onPreview, onDownload, onDelete, buttonRef }: FileRowProps) {
+  const status = statusPresentation(file);
+  const canPreview = file.status === 'READY' && online;
+  const offlineReason = !online ? '网络不可用，恢复后再操作。' : undefined;
+  const meta = [filePreviewLabel(file), formatFileSize(file.size), formatFileTime(file.createdAt)].filter(Boolean).join(' · ');
+  // 可访问名称包含可见名称、类型/大小/日期与状态，避免 label-content-name-mismatch。
+  return <li className={styles.fileRow}>
+    <span className={styles.fileIcon}><FileTypeIcon file={file} /></span>
+    <button ref={buttonRef} type="button" className={styles.fileCopy}
+      aria-label={[`打开文件 ${file.name}`, meta, status.label].filter(Boolean).join('，')}
+      disabled={!online} title={offlineReason} onClick={() => onPreview(file)}>
+      <strong title={file.name}>{file.name}</strong>{' '}
+      <small>{meta}</small>
+    </button>
+    <Badge tone={status.tone} size="sm" className={styles.statusBadge}>{status.label}</Badge>
+    <span className={styles.desktopActions}>
+      <IconButton label={`预览文件 ${file.name}`} size="sm" disabled={!canPreview} title={!online ? offlineReason : undefined}
+        onClick={() => onPreview(file)}><Eye size={16} aria-hidden="true" /></IconButton>
+      <IconButton label={`下载文件 ${file.name}`} size="sm" disabled={!file.downloadSupported || !online}
+        title={!online ? offlineReason : undefined} onClick={() => onDownload(file)}><Download size={16} aria-hidden="true" /></IconButton>
+      <IconButton label={`删除文件 ${file.name}`} size="sm" disabled={!online} title={offlineReason}
+        onClick={() => onDelete(file)}><Trash2 size={16} aria-hidden="true" /></IconButton>
+    </span>
+    <span className={styles.mobileActions}>
+      <FileActionMenu file={file} online={online} onPreview={onPreview} onDownload={onDownload} onDelete={onDelete} />
+    </span>
+  </li>;
+}
+
+function UploadQueue({ queue, retryDisabledReason, onCancel, onRetry, onRemove }: {
+  queue: FileUploadEntry[];
+  retryDisabledReason: string;
+  onCancel(id: string): void;
+  onRetry(id: string): void;
+  onRemove(id: string): void;
+}) {
+  if (queue.length === 0) return null;
+  return <section className={styles.queue} aria-label="上传队列">
+    {queue.map((entry) => <div key={entry.id} className={styles.queueRow} data-status={entry.status}>
+      <span className={styles.queueIcon}><FileIcon size={16} aria-hidden="true" /></span>
+      <div className={styles.queueCopy}>
+        <strong title={entry.file.name}>{entry.file.name}</strong>
+        <small>{formatFileSize(entry.file.size)} · {entry.status === 'uploading' ? `正在上传 ${entry.progress}%` : '上传失败'}</small>
+        {entry.status === 'uploading'
+          ? <progress max={100} value={entry.progress} aria-label={`上传进度 ${entry.file.name}`} />
+          : <span className={styles.queueError} role="alert">上传失败：{entry.error || '网络中断，上传未完成'}</span>}
+      </div>
+      {entry.status === 'uploading'
+        ? <Button size="sm" variant="ghost" onClick={() => onCancel(entry.id)} aria-label={`取消上传 ${entry.file.name}`}>取消</Button>
+        : <span className={styles.queueActions}>
+          <Button size="sm" variant="secondary" disabled={Boolean(retryDisabledReason)}
+            title={retryDisabledReason || undefined} onClick={() => onRetry(entry.id)}
+            aria-label={`重试上传 ${entry.file.name}`}>重试</Button>
+          <IconButton label={`移除上传项 ${entry.file.name}`} size="sm" onClick={() => onRemove(entry.id)}><X size={16} aria-hidden="true" /></IconButton>
+        </span>}
+    </div>)}
+  </section>;
+}
+
+/** 文件库：按会话分组、真实上传进度/取消/重试、删除确认与配额；不读存储定位。 */
+export function FileLibraryScreen({ sessionTitles, sessionOptions, activeSessionId }: FileLibraryScreenProps) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const sessionId = (searchParams.get('session') ?? '').trim();
+  const q = (searchParams.get('q') ?? '').trim();
+  const [searchDraft, setSearchDraft] = useState(q);
+  const [reloadToken, setReloadToken] = useState(0);
+  const [previewFile, setPreviewFile] = useState<ConversationFile>();
+  const [unavailableFile, setUnavailableFile] = useState<ConversationFile>();
+  const [deleteTarget, setDeleteTarget] = useState<ConversationFile>();
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const [toast, setToast] = useState<ToastState>();
+  const [dragActive, setDragActive] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const keepButtonRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const rowRefs = useRef(new Map<string, HTMLButtonElement>());
+  const online = useOnlineStatus();
+  const filters = useMemo(() => ({ sessionId, q }), [q, sessionId]);
+  const filtersRef = useRef(filters);
+  const library = useFileLibrary(filters, reloadToken);
+  const quota = useFileQuota(activeSessionId, reloadToken);
+  const isFiltered = Boolean(sessionId || q);
+  const groups = useMemo(() => groupFilesBySession(library.items), [library.items]);
+  const targetSessionName = activeSessionId ? fileSessionName(activeSessionId, sessionTitles) : '';
+  const sessionFull = Boolean(quota.quota && quota.sessionFileCount >= quota.quota.maxFilesPerSession);
+  const quotaReady = quota.status === 'READY' && Boolean(quota.quota);
+  const retryDisabledReason = !online
+    ? '网络不可用，恢复后再重试上传。'
+    : !quotaReady ? '文件配额不可用，暂时不能重试上传。' : '';
+
+  useEffect(() => { filtersRef.current = filters; }, [filters]);
+
+  const notify = (tone: ToastState['tone'], title: string) => setToast({ tone, title });
+  const uploads = useFileLibraryUploads({
+    targetSessionId: activeSessionId,
+    quota: quota.quota,
+    sessionFileCount: quota.sessionFileCount,
+    online,
+    onUploaded: (file) => {
+      // 上传完成时按“当前”筛选判断；筛选外的文件只提示成功并刷新配额，不混入列表。
+      if (fileMatchesLibraryFilters(file, filtersRef.current)) library.addItem(file);
+      quota.refresh();
+    },
+    onNotice: notify,
+  });
+
+  useEffect(() => {
+    setSearchDraft(q);
+  }, [q]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const nextQ = searchDraft.trim();
+      if (nextQ === q) return;
+      const next = new URLSearchParams(searchParams);
+      if (nextQ) next.set('q', nextQ);
+      else next.delete('q');
+      setSearchParams(next, { replace: true });
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [q, searchDraft, searchParams, setSearchParams]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(undefined), 4200);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const applySession = (value: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (value) next.set('session', value);
+    else next.delete('session');
+    setSearchParams(next);
+  };
+
+  const clearFilters = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('session');
+    next.delete('q');
+    setSearchParams(next);
+    setSearchDraft('');
+  };
+
+  const openFile = (file: ConversationFile) => {
+    if (!online) {
+      notify('error', '网络不可用，恢复后再预览文件。');
+      return;
+    }
+    if (file.status === 'READY' && file.preview) setPreviewFile(file);
+    else setUnavailableFile(file);
+  };
+
+  const downloadFile = async (file: ConversationFile) => {
+    if (!online) {
+      notify('error', '网络不可用，恢复后再下载文件。');
+      return;
+    }
+    if (!file.downloadSupported) return;
+    try {
+      saveFileBlob(await conversationFileApi.content(file.sessionId, file.fileId, 'download'), file.name);
+    } catch (cause) {
+      notify('error', cause instanceof Error && cause.message.trim() ? cause.message : '下载失败，请重试。');
+    }
+  };
+
+  const closeDelete = () => {
+    if (deleting) return;
+    setDeleteTarget(undefined);
+    setDeleteError('');
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    const visibleFiles = groups.flatMap((group) => group.files);
+    const removedIndex = visibleFiles.findIndex((file) => file.fileId === deleteTarget.fileId);
+    const remaining = visibleFiles.filter((file) => file.fileId !== deleteTarget.fileId);
+    const focusTarget = removedIndex >= 0 ? remaining[Math.min(removedIndex, remaining.length - 1)] : undefined;
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      await conversationFileApi.remove(deleteTarget.sessionId, deleteTarget.fileId);
+      library.removeItem(deleteTarget.fileId);
+      if (previewFile?.fileId === deleteTarget.fileId) setPreviewFile(undefined);
+      if (unavailableFile?.fileId === deleteTarget.fileId) setUnavailableFile(undefined);
+      setDeleteTarget(undefined);
+      quota.refresh();
+      notify('success', '已删除 1 个文件。来源会话中不再显示。');
+      window.setTimeout(() => {
+        if (focusTarget) rowRefs.current.get(focusTarget.fileId)?.focus();
+        else listRef.current?.focus();
+      }, 0);
+    } catch {
+      setDeleteError('删除失败，请重试。');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const sessionSelectOptions = useMemo(() => {
+    const options = [{ value: '', label: '全部会话' }, ...sessionOptions];
+    if (sessionId && !options.some((option) => option.value === sessionId)) options.push({ value: sessionId, label: '会话' });
+    return options;
+  }, [sessionId, sessionOptions]);
+
+  const countLabel = library.status === 'READY'
+    ? `已加载 ${library.items.length} 个文件${library.nextCursor ? '' : '，没有更多了'}`
+    : '';
+  const quotaLabel = quota.quota
+    ? `已用 ${formatFileSize(quota.quota.usedBytes)} · ${quota.quota.usedFiles} 个文件`
+    : quota.status === 'LOADING' ? '正在读取配额…' : '配额不可用';
+  const uploadReason = uploads.uploadDisabledReason;
+
+  return <div className={styles.stage}>
+    <div className={styles.toolbar}>
+      <div className={styles.filters}>
+        <Input variant="search" aria-label="搜索文件" hideLabel label="搜索文件" placeholder="搜索文件名"
+          value={searchDraft} onChange={(event) => setSearchDraft(event.target.value)}
+          clearable onClear={() => setSearchDraft('')} inputSize="sm" containerClassName={styles.searchField} />
+        <Select label="会话" hideLabel options={sessionSelectOptions} value={sessionId} onChange={applySession}
+          placeholder="全部会话" className={styles.filterSelect} />
+        {isFiltered && <Button variant="ghost" size="sm" onClick={clearFilters}>清除筛选</Button>}
+      </div>
+      <div className={styles.quota}>
+        <span>空间用量</span>
+        <strong>{quotaLabel}</strong>
+        {quota.quota && <small>单个文件上限 {formatFileSize(quota.quota.maxFileBytes)} · 每会话最多 {quota.quota.maxFilesPerSession} 个</small>}
+        {sessionFull && <Badge tone="warning" size="sm">会话配额已满</Badge>}
+        {quota.status === 'ERROR' && <button type="button" className={styles.retryLink} onClick={quota.refresh}
+          disabled={!online} title={!online ? '网络不可用，恢复后再重试。' : undefined}>重试</button>}
+      </div>
+      <Button variant="primary" size="sm" leadingIcon={<UploadCloud size={16} />} disabled={!uploads.canUpload}
+        title={uploadReason || undefined} onClick={() => fileInputRef.current?.click()}>上传文件</Button>
+      <span className={styles.resultCount} role="status" aria-live="polite">{countLabel}</span>
+    </div>
+
+    {!online && <div className={styles.noticeWrap}>
+      <InlineNotice tone="warning" title="网络不可用">上传、预览和下载暂停；恢复后可以手动重试。</InlineNotice>
+    </div>}
+    {quota.status === 'ERROR' && <div className={styles.noticeWrap}>
+      <InlineNotice tone="error" title="无法加载文件配额" actions={
+        <Button size="sm" variant="secondary" disabled={!online}
+          title={!online ? '网络不可用，恢复后再重试。' : undefined} onClick={quota.refresh}>重试</Button>
+      }>{quota.error || '上传前需要读取配额，请重试。'}</InlineNotice>
+    </div>}
+
+    <section className={styles.uploadZone} data-drag={dragActive ? 'true' : undefined} aria-label="上传文件区"
+      onDragOver={(event) => { event.preventDefault(); if (uploads.canUpload) setDragActive(true); }}
+      onDragLeave={() => setDragActive(false)}
+      onDrop={(event) => {
+        event.preventDefault();
+        setDragActive(false);
+        uploads.add(Array.from(event.dataTransfer.files));
+      }}>
+      <UploadCloud size={22} aria-hidden="true" />
+      <div className={styles.uploadCopy}>
+        <strong>拖拽文件到这里，或选择文件</strong>
+        <p>{activeSessionId ? `上传到当前会话：${targetSessionName}` : '还没有激活会话。先选择或新建会话，再上传文件。'}</p>
+        {uploadReason && <small>{uploadReason}</small>}
+      </div>
+      <Button variant="secondary" size="sm" disabled={!uploads.canUpload} onClick={() => fileInputRef.current?.click()}>选择文件</Button>
+      <input ref={fileInputRef} type="file" multiple className={styles.fileInput} aria-label="选择文件上传"
+        onChange={(event) => {
+          uploads.add(Array.from(event.target.files ?? []));
+          event.target.value = '';
+        }} />
+    </section>
+
+    <UploadQueue queue={uploads.queue} retryDisabledReason={retryDisabledReason}
+      onCancel={uploads.cancel} onRetry={uploads.retry} onRemove={uploads.remove} />
+
+    <div ref={listRef} tabIndex={-1} role="region" aria-label="文件列表"
+      className={styles.content} aria-busy={library.status === 'LOADING'}>
+      {library.status === 'LOADING' && <div className={styles.loading}><Skeleton variant="list" lines={5} label="正在加载文件…" /></div>}
+
+      {library.status === 'FORBIDDEN' && <ErrorState variant="page" title="无权访问这些文件"
+        description="登录状态或空间权限不允许读取这些文件。"
+        actions={<Link className="wb-route-button" to="/">返回对话</Link>} />}
+
+      {library.status === 'ERROR' && <ErrorState variant="page" title="无法加载文件"
+        description={library.error || '请求没有返回结果，请重试。'}
+        actions={<>
+          <Button variant="secondary" size="sm" disabled={!online} leadingIcon={<RefreshCw size={15} />}
+            title={!online ? '网络不可用，恢复后再重试。' : undefined}
+            onClick={() => setReloadToken((value) => value + 1)}>重试</Button>
+          <Link className="wb-route-button" to="/">返回对话</Link>
+        </>} />}
+
+      {library.status === 'READY' && library.items.length === 0 && (isFiltered
+        ? <EmptyState title="没有匹配的文件" description="没有找到符合当前筛选的文件。清除筛选，或换一个会话试试。"
+          action={<Button variant="secondary" size="sm" onClick={clearFilters}>清除筛选</Button>} />
+        : <EmptyState title="文件库还是空的" description={activeSessionId
+          ? '把第一个文件拖到上方上传区，或回到对话添加附件。'
+          : '先选择或新建一个会话，再上传第一个文件。'}
+          action={activeSessionId
+            ? <Button variant="secondary" size="sm" disabled={!uploads.canUpload}
+              onClick={() => fileInputRef.current?.click()}>上传第一个文件</Button>
+            : <Link className="wb-route-button" to="/">去选择会话</Link>} />)}
+
+      {library.status === 'READY' && library.items.length > 0 && <div className={styles.groups}>
+        {groups.map((group) => <section key={group.sessionId} className={styles.group} aria-label={`${fileSessionName(group.sessionId, sessionTitles)} 的文件`}>
+          <header className={styles.groupHeader}>
+            <h2>{fileSessionName(group.sessionId, sessionTitles)}</h2>
+            <span>{group.files.length} 个文件</span>
+            {formatFileTime(group.latestAt) && <small>最近 {formatFileTime(group.latestAt)}</small>}
+            <Link to={`/c/${encodeURIComponent(group.sessionId)}`}>查看会话</Link>
+          </header>
+          <ul className={styles.fileList}>
+            {group.files.map((file) => <FileRow key={file.fileId} file={file} online={online}
+              buttonRef={(node) => {
+                if (node) rowRefs.current.set(file.fileId, node);
+                else rowRefs.current.delete(file.fileId);
+              }}
+              onPreview={openFile} onDownload={(target) => { void downloadFile(target); }} onDelete={setDeleteTarget} />)}
+          </ul>
+        </section>)}
+        <div className={styles.pagination}>
+          {library.pageError && <p className={styles.pageError} role="alert">{library.pageError}</p>}
+          {library.nextCursor && <Button variant="secondary" size="sm" disabled={!online} loading={library.loadingMore}
+            title={!online ? '网络不可用，恢复后再加载更多。' : undefined}
+            loadingLabel="正在加载…" onClick={library.loadMore}>加载更多</Button>}
+          {!library.nextCursor && <p className={styles.endOfList}>没有更多了</p>}
+        </div>
+      </div>}
+    </div>
+
+    <ConversationFilePreviewDialog file={previewFile} onClose={() => setPreviewFile(undefined)} />
+
+    <Dialog open={Boolean(unavailableFile)} onClose={() => setUnavailableFile(undefined)} title="这个文件不可预览"
+      description="文件仍保留在文件库中；仅在允许下载时提供副本。"
+      footer={<>
+        <Button variant="secondary" onClick={() => setUnavailableFile(undefined)}>关闭</Button>
+        {unavailableFile?.downloadSupported && <Button variant="primary" leadingIcon={<Download size={15} />}
+          disabled={!online} title={!online ? '网络不可用，恢复后再下载。' : undefined}
+          onClick={() => { if (unavailableFile) void downloadFile(unavailableFile); }}>下载副本</Button>}
+      </>}>
+      {unavailableFile && <div className={styles.deleteBody}>
+        <p>{unavailableFile.name}</p>
+        <p>{unavailableFile.status === 'UNAVAILABLE' ? '服务端标记该文件不可读取，未返回具体原因。' : '该文件已被移除，不能预览。'}</p>
+      </div>}
+    </Dialog>
+
+    <Dialog open={Boolean(deleteTarget)} onClose={closeDelete} title="删除这个文件？"
+      description="从文件库和来源会话中移除；已生成的产物不受影响。" initialFocusRef={keepButtonRef}
+      dismissible={!deleting}
+      footer={<>
+        <Button ref={keepButtonRef} variant="secondary" onClick={closeDelete} disabled={deleting}>保留文件</Button>
+        <Button variant="danger" loading={deleting} loadingLabel="正在删除…" onClick={() => { void confirmDelete(); }}>删除文件</Button>
+      </>}>
+      {deleteTarget && <div className={styles.deleteBody}>
+        <p>{deleteTarget.name}</p>
+        <p>来源：{fileSessionName(deleteTarget.sessionId, sessionTitles)} · 删除后不能恢复。</p>
+        {deleteError && <p className={styles.pageError} role="alert">{deleteError}</p>}
+      </div>}
+    </Dialog>
+
+    <ToastRegion>
+      {toast && <Toast tone={toast.tone} title={toast.title} onDismiss={() => setToast(undefined)} />}
+    </ToastRegion>
+  </div>;
+}

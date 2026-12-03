@@ -2,6 +2,7 @@ package com.flocier.infrastructure.dao;
 
 import com.flocier.infrastructure.dao.po.ConversationFilePO;
 import com.flocier.infrastructure.dao.po.ConversationFileSessionPO;
+import com.flocier.infrastructure.dao.po.ConversationFileUsagePO;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import java.time.LocalDateTime;
@@ -23,4 +24,19 @@ public interface IConversationFileDao {
     List<ConversationFilePO> listFiles(String sessionId);
     int changeStatus(@Param("fileId") String fileId, @Param("expectedStatus") String expectedStatus,
                      @Param("status") String status, @Param("removedAt") LocalDateTime removedAt);
+
+    /** 跨会话文件库键集查询；归属由 conversation_file_session.user_id 过滤。 */
+    List<ConversationFilePO> queryLibrary(@Param("userId") String userId,
+                                          @Param("admin") boolean admin,
+                                          @Param("sessionId") String sessionId,
+                                          @Param("keyword") String keyword,
+                                          @Param("cursorTime") LocalDateTime cursorTime,
+                                          @Param("cursorFileId") String cursorFileId,
+                                          @Param("limit") int limit,
+                                          @Param("lifecycleEnabled") boolean lifecycleEnabled);
+
+    /** 当前用户未移除文件的配额聚合。 */
+    ConversationFileUsagePO queryUsage(@Param("userId") String userId,
+                                       @Param("admin") boolean admin,
+                                       @Param("lifecycleEnabled") boolean lifecycleEnabled);
 }

@@ -84,6 +84,58 @@ public class WorkspaceArtifactRegistrationServiceTest {
     }
 
     @Test
+    public void registersXlsxAsTableWhilePdfAndDocxStayFile() throws Exception {
+        var backend = new LocalArtifactContentStoreBackend(temporary.newFolder("classify-store").getPath());
+        var workspace = new RunWorkspaceService(new RoutingArtifactContentStore(List.of(backend)),
+                new InMemoryConversationFileRepository(), temporary.newFolder("classify-runs").getPath());
+        var context = AgentContext.builder().sessionId("session").requestId("request").traceId("trace").build();
+        context.setAttribute("runId", "run-classify");
+        workspace.prepare(context, List.of());
+        try {
+            byte[] office = {'P', 'K', 3, 4, 0, 6, 0, 0};
+            var xlsx = workspace.writable(context, "outputs/report.xlsx");
+            var docx = workspace.writable(context, "outputs/report.docx");
+            var pdf = workspace.writable(context, "outputs/report.pdf");
+            Files.write(xlsx, office);
+            Files.write(docx, office);
+            Files.write(pdf, "%PDF-1.7".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            var saved = new ArrayList<ArtifactLedgerEntity>();
+            ArtifactContentWriter writer = request -> new ArtifactStoredContent(request.getContent().length);
+            IArtifactLedgerRepository artifacts = mock(IArtifactLedgerRepository.class);
+            when(artifacts.findByIdempotencyKey(anyString())).thenReturn(Optional.empty());
+            IToolInvocationLedgerRepository invocations = mock(IToolInvocationLedgerRepository.class);
+            when(invocations.findByRunId("run-classify")).thenReturn(List.of(ToolInvocationLedgerEntity.builder()
+                    .toolInvocationId("invocation").toolCallId("call").toolName("workspace_register").build()));
+            LedgerRecordingService ledger = mock(LedgerRecordingService.class);
+            when(ledger.recordArtifact(any())).thenAnswer(call -> {
+                ArtifactLedgerEntity artifact = call.getArgument(0);
+                saved.add(artifact);
+                return artifact;
+            });
+            var registration = new WorkspaceArtifactRegistrationService(workspace, writer,
+                    mock(ArtifactContentRemover.class), artifacts, invocations, ledger,
+                    new RuntimeEventMapper(), RuntimeEventPublisher.noop(), "local_artifact_storage", "");
+
+            registration.register(context, xlsx, "call");
+            registration.register(context, pdf, "call");
+            registration.register(context, docx, "call");
+
+            assertEquals("table", saved.get(0).getArtifactType());
+            assertEquals("spreadsheet", previewKind(saved.get(0)));
+            assertEquals("file", saved.get(1).getArtifactType());
+            assertEquals("pdf", previewKind(saved.get(1)));
+            assertEquals("file", saved.get(2).getArtifactType());
+            assertEquals("docx", previewKind(saved.get(2)));
+        } finally {
+            workspace.finish(context);
+        }
+    }
+
+    private static String previewKind(ArtifactLedgerEntity artifact) {
+        return JSON.parseObject(artifact.getMetadataJson()).getJSONObject("preview").getString("kind");
+    }
+
+    @Test
     public void registersOriginalImageBytesOnceWithTrustedInvocationAndPreview() throws Exception {
         var backend = new LocalArtifactContentStoreBackend(temporary.newFolder("store").getPath());
         var workspace = new RunWorkspaceService(new RoutingArtifactContentStore(List.of(backend)),
