@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
 import { createLiveReplay, demoAgents, DEMO_SESSION_ID, historySuccessReplay } from '../src/mocks/runtime-fixtures';
 import type { RunSummary, SessionSummary } from '../src/domain/runtime/types';
 
@@ -10,10 +10,48 @@ export async function installDemoRuntimeFixture(page: Page): Promise<void> {
   let createdCount = 0;
   let runCount = 0;
 
+  const cors = (route: Route) => {
+    const origin = route.request().headers().origin ?? 'http://127.0.0.1:5173';
+    return {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Credentials': 'true',
+      'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE,OPTIONS',
+      'Access-Control-Allow-Headers': 'Authorization,Content-Type,Accept',
+      'Access-Control-Expose-Headers': 'X-Run-Id, X-Request-Id',
+    };
+  };
+
+  // 旧演示 spec 不再依赖真实登录：启动时的刷新会话由夹具接管。
+  // 账号值只存在于测试进程内，不读取、不写入任何真实凭据。
+  await page.route('http://127.0.0.1:8091/api/auth/**', async (route) => {
+    const { pathname } = new URL(route.request().url());
+    const method = route.request().method();
+    const headers = cors(route);
+    if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    if (pathname === '/api/auth/refresh') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers,
+        body: JSON.stringify({
+          code: '0000',
+          data: {
+            accessToken: 'e2e-demo-access-token',
+            expiresIn: 3600,
+            account: { userId: 'e2e-demo-user', loginName: 'e2e-demo-account', nickname: '演示夹具用户', role: 'USER' },
+          },
+        }),
+      });
+    }
+    return route.fulfill({ status: 404, headers, body: '' });
+  });
+
   await page.route('http://127.0.0.1:8091/api/v1/**', async (route) => {
     const { pathname } = new URL(route.request().url());
     const method = route.request().method();
-    const json = (data: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ code: '0000', data }) });
+    const headers = cors(route);
+    if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const json = (data: unknown) => route.fulfill({ status: 200, contentType: 'application/json', headers, body: JSON.stringify({ code: '0000', data }) });
 
     if (pathname.endsWith('/runtime-events/agents')) return json(demoAgents.map((agent) => ({ agentId: agent.agentId, displayName: agent.name, runtimeKind: agent.strategy, available: agent.availability === 'AVAILABLE' })));
     if (pathname.endsWith('/runtime-events/sessions') && method === 'GET') return json([...sessions.values()]);
@@ -38,8 +76,8 @@ export async function installDemoRuntimeFixture(page: Page): Promise<void> {
       const input = route.request().postDataJSON() as { aiAgentId: string; message: string; sessionId: string };
       const run: RunSummary = { runId: `e2e-run-${runCount}`, requestId: `e2e-request-${runCount}`, sessionId: input.sessionId, agentId: input.aiAgentId, task: input.message, status: 'RUNNING' };
       const frames = createLiveReplay(run, /失败/.test(input.message)).events.map((event) => `event: runtime-event\ndata: ${JSON.stringify(event)}\n\n`).join('');
-      return route.fulfill({ status: 200, contentType: 'text/event-stream', headers: { 'X-Run-Id': run.runId, 'X-Request-Id': run.requestId, 'Access-Control-Expose-Headers': 'X-Run-Id, X-Request-Id' }, body: frames });
+      return route.fulfill({ status: 200, contentType: 'text/event-stream', headers: { ...headers, 'X-Run-Id': run.runId, 'X-Request-Id': run.requestId }, body: frames });
     }
-    return route.fulfill({ status: 404, body: '' });
+    return route.fulfill({ status: 404, headers, body: '' });
   });
 }

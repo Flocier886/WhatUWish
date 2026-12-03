@@ -120,6 +120,10 @@ function replayPayload(state: MainJourneyState) {
     status: state.cancelled ? 'CANCELLED' : state.completed ? 'COMPLETED' : 'RUNNING',
     startedAt: occurredAt,
     finishedAt: state.cancelled || state.completed ? occurredAt : undefined,
+    // 与 RUN_COMPLETED 事件保持一致；取消态不伪造 summary。
+    summary: state.completed
+      ? '主旅程已经完成：输入、工具调用与产物均可在同一会话回看。'
+      : undefined,
     historical: true,
     events,
   };
