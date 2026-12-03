@@ -10,8 +10,10 @@
     "test": "vitest",
     "test:e2e": "playwright test",
     "test:e2e:install": "playwright install chromium",
-    "test:e2e:main": "playwright test e2e/main-journey-contract.spec.ts e2e/main-journey-real.spec.ts",
-    "test:e2e:main:contract": "playwright test e2e/main-journey-contract.spec.ts"
+    "test:e2e:main": "playwright test e2e/main-journey-real.spec.ts",
+    "test:e2e:main:contract": "playwright test e2e/main-journey-contract.spec.ts",
+    "test:e2e:a11y": "playwright test e2e/main-journey-a11y.spec.ts",
+    "test:e2e:visual": "playwright test e2e/main-journey-visual.spec.ts"
   },
   "dependencies": {
     "@radix-ui/react-collapsible": "^1.1.11",
@@ -48,6 +50,7 @@
     "@types/react-dom": "^19.0.3",
     "@types/three": "^0.160.0",
     "@vitejs/plugin-react": "^4.4.1",
+    "axe-core": "4.14.1",
     "eslint": "^9.20.1",
     "eslint-plugin-react-hooks": "^5.2.0",
     "eslint-plugin-react-refresh": "^0.4.18",

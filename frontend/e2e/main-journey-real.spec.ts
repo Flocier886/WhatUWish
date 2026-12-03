@@ -6,14 +6,15 @@ import { expect, test } from '@playwright/test';
  * 账号只从环境变量读取，不入库：
  *   E2E_LOGIN_NAME / E2E_PASSWORD（必填）
  *   E2E_TASK（可选，默认一句低成本任务）
- * 变量缺失时显式 skip，handoff 记为 NOT_RUN。
+ * 变量缺失时显式 skip 并输出 BLOCKED 原因，handoff 记为 BLOCKED。
  */
 const loginName = process.env.E2E_LOGIN_NAME;
 const password = process.env.E2E_PASSWORD;
 const task = process.env.E2E_TASK ?? '请用一句话介绍你自己，不需要调用任何工具。';
 
-test('真实主旅程：登录 → 发送 → 结束 → 刷新恢复 → 检查器', async ({ page }) => {
-  test.skip(!loginName || !password, '缺少 E2E_LOGIN_NAME/E2E_PASSWORD，真实主旅程记为 NOT_RUN。');
+test('真实主旅程：登录 → 发送 → 结束 → 刷新恢复 → 检查器', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', '真实主旅程只在 desktop project 验收；移动端由视觉基线覆盖');
+  test.skip(!loginName || !password, 'BLOCKED：缺少 E2E_LOGIN_NAME/E2E_PASSWORD，真实主旅程未执行。');
   test.setTimeout(180_000);
 
   await page.goto('/login');
@@ -34,9 +35,11 @@ test('真实主旅程：登录 → 发送 → 结束 → 刷新恢复 → 检查
 
   await page.reload();
   await expect(page).toHaveURL(urlAfterRun);
-  await expect(page.getByText(task, { exact: true })).toBeVisible();
+  // 侧栏历史里可能有同名标题；只在当前会话消息区断言任务文本。
+  const conversation = page.getByRole('region', { name: '当前会话消息' });
+  await expect(conversation.getByText(task, { exact: true }).first()).toBeVisible();
   await expect(page.locator('.conversation-run')).toHaveCount(1);
 
   await page.getByRole('button', { name: '打开检查器' }).click();
-  await expect(page.getByRole('complementary', { name: '检查器' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: '运行详情' })).toBeVisible();
 });

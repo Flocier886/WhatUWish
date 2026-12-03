@@ -71,7 +71,7 @@ test('首页发送 → /c/:id → 流式 → 停止 → 已停止 → 刷新恢�
   await expect(page.getByRole('region', { name: '关联产物' })).toContainText(MAIN_ARTIFACT_NAME);
 
   await page.getByRole('button', { name: '打开检查器' }).click();
-  await expect(page.getByRole('complementary', { name: '检查器' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: '运行详情' })).toBeVisible();
   await page.screenshot({ path: evidence('contract-cancelled-refresh-inspector.png'), fullPage: true });
 });
 
@@ -89,15 +89,17 @@ test('流式结束路径：完成后刷新恢复，产物与检查器仍在', as
   await expect(page.getByText('主旅程已经完成：输入、工具调用与产物均可在同一会话回看。')).toBeVisible();
   await expect(page.getByRole('region', { name: '关联产物' })).toContainText(MAIN_ARTIFACT_NAME);
   await page.getByRole('button', { name: '打开检查器' }).click();
-  await expect(page.getByRole('complementary', { name: '检查器' })).toBeVisible();
-  await page.getByRole('button', { name: '关闭检查器' }).click();
+  await expect(page.getByRole('dialog', { name: '运行详情' })).toBeVisible();
+  await page.getByRole('dialog', { name: '运行详情' })
+    .getByRole('button', { name: '关闭运行详情' }).click();
+  await expect(page.getByRole('dialog', { name: '运行详情' })).toHaveCount(0);
 
   await page.reload();
   await expect(page.locator('.conversation-run')).toHaveCount(1);
   await expect(page.getByText('回答已整理完成')).toBeVisible();
   await expect(page.getByRole('region', { name: '关联产物' })).toContainText(MAIN_ARTIFACT_NAME);
   await page.getByRole('button', { name: '打开检查器' }).click();
-  await expect(page.getByRole('complementary', { name: '检查器' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: '运行详情' })).toBeVisible();
   await page.screenshot({ path: evidence('contract-completed-refresh-inspector.png'), fullPage: true });
   expect(state.runCalls).toBe(1);
 });
