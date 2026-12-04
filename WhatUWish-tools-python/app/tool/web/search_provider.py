@@ -17,6 +17,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
+from app.runtime.cancellation import ensure_current_not_cancelled
 from app.runtime.configuration import config_section, load_application_configuration
 from app.runtime.errors import ToolExecutionError
 
@@ -468,10 +469,12 @@ class SearchProviderSet:
 
     def search(self, query: str, limit: int) -> list[SearchHit]:
         self._diagnostics.last_failures = []
+        ensure_current_not_cancelled("web_search_cancelled")
         indexed_hits: dict[int, list[SearchHit]] = {}
         with ThreadPoolExecutor(max_workers=self._concurrency, thread_name_prefix="deepsearch-provider") as executor:
             futures = {executor.submit(provider.search, query, limit): index for index, provider in enumerate(self._providers)}
             for future in as_completed(futures):
+                ensure_current_not_cancelled("web_search_cancelled")
                 index = futures[future]
                 try:
                     indexed_hits[index] = future.result()
@@ -504,11 +507,14 @@ class SearchProviderSet:
         summary_only: str | None = None
         summary_provider: str | None = None
         for index, provider in enumerate(self._providers):
+            # 当前 Provider 若已返回，取消后不再尝试后续 Provider。
+            ensure_current_not_cancelled("web_search_cancelled")
             try:
                 if hasattr(provider, "search_with_summary"):
                     result = provider.search_with_summary(query, limit, allowed_domains, blocked_domains)
                 else:
                     result = SearchResult(provider.search(query, limit, allowed_domains, blocked_domains))
+                ensure_current_not_cancelled("web_search_cancelled")
                 filtered = filter_hits(result.hits, allowed_domains, blocked_domains)
                 if filtered:
                     return SearchResult(self._merge({index: filtered}, limit), result.summary, filtered[0].provider)

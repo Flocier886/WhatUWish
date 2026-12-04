@@ -15,9 +15,11 @@ import com.flocier.domain.agent.runtime.llm.LlmResponse;
 import com.flocier.domain.agent.runtime.llm.LlmResponseMapper;
 import com.flocier.domain.agent.runtime.llm.LlmResolvedModel;
 import com.flocier.domain.agent.runtime.llm.LlmSettingsRegistry;
+import com.flocier.domain.agent.runtime.llm.LlmTimeoutException;
 import com.flocier.domain.agent.ledger.service.LedgerFactService;
 import org.junit.Test;
 import org.mockito.Mockito;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.ai.chat.metadata.ChatGenerationMetadata;
 import org.springframework.ai.chat.metadata.ChatResponseMetadata;
 import org.springframework.ai.chat.metadata.Usage;
@@ -92,7 +94,46 @@ public class LlmExecutorTest {
         assertEquals(Integer.valueOf(30), response.getUsage().getTotalTokens());
         assertEquals("chatcmpl-test", response.getMetadata().get("id"));
         assertEquals(resolvedModel.getConfig().getModel(), response.getMetadata().get("model"));
-        Mockito.verify(ledgerFactService).recordLlmCall(request, response);
+        org.mockito.ArgumentCaptor<LlmRequest> requestCaptor = org.mockito.ArgumentCaptor.forClass(LlmRequest.class);
+        Mockito.verify(ledgerFactService).recordLlmCall(requestCaptor.capture(), Mockito.eq(response));
+        assertNotNull(requestCaptor.getValue().getAttributes().get("llmCallId"));
+    }
+
+    @Test(expected = LlmTimeoutException.class)
+    public void shouldMapHttpTimeoutToStableLlmTimeoutException() {
+        LlmSettings settings = LlmSettings.builder()
+                .defaultModel("default-chat")
+                .models(new LinkedHashMap<>(Map.of(
+                        "default-chat", LlmModelConfig.builder()
+                                .model("gpt-4o-mini")
+                                .baseUrl("https://api.example.com")
+                                .timeoutSeconds(1)
+                                .build()
+                )))
+                .behavior(new LlmBehaviorConfig())
+                .build();
+
+        LlmModelResolver modelResolver = Mockito.mock(LlmModelResolver.class);
+        OpenAiChatModel chatModel = Mockito.mock(OpenAiChatModel.class);
+        when(modelResolver.resolve(any(LlmResolvedModel.class))).thenReturn(chatModel);
+        when(chatModel.call(any(Prompt.class))).thenThrow(new ResourceAccessException(
+                "I/O error on POST request", new java.net.http.HttpTimeoutException("Request timed out")));
+
+        LlmRuntimeDependencies dependencies = new LlmRuntimeDependencies(
+                new LlmSettingsRegistry(settings),
+                modelResolver,
+                new OpenAiChatOptionsFactory(),
+                new DomainMessageConverter(),
+                new LlmResponseMapper()
+        );
+
+        new LlmExecutor(dependencies, Mockito.mock(LedgerFactService.class))
+                .call(LlmRequest.builder()
+                        .messages(List.of(LlmMessage.builder()
+                                .role(LlmMessageRole.USER)
+                                .content("timeout test")
+                                .build()))
+                        .build());
     }
 
     @Test(expected = UnsupportedOperationException.class)

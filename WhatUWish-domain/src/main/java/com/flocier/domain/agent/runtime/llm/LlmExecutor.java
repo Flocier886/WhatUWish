@@ -1,6 +1,7 @@
 package com.flocier.domain.agent.runtime.llm;
 
 import com.flocier.domain.agent.runtime.LlmRuntimeDependencies;
+import com.flocier.domain.agent.runtime.agent.RunCancellationToken;
 import com.flocier.domain.agent.runtime.llm.LlmRequest;
 import com.flocier.domain.agent.runtime.llm.LlmResponse;
 import com.flocier.domain.agent.runtime.llm.LlmResolvedModel;
@@ -8,6 +9,7 @@ import com.flocier.domain.agent.ledger.service.LedgerFactService;
 import com.flocier.domain.agent.ledger.model.entity.LlmInvocationLedgerEntity;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
@@ -29,7 +31,14 @@ public class LlmExecutor {
     private final LedgerFactService ledgerFactService;
 
     public LlmResponse call(LlmRequest request) {
-        LlmRequest effectiveRequest = enrichLlmCallId(validateAndReturn(request));
+        return call(request, null);
+    }
+
+    public LlmResponse call(LlmRequest request, RunCancellationToken cancellationToken) {
+        LlmRequest validated = validateAndReturn(request);
+        RunCancellationToken effectiveToken = cancellationToken != null
+                ? cancellationToken : validated.getCancellationToken();
+        LlmRequest effectiveRequest = enrichLlmCallId(validated);
 
         LlmResolvedModel resolvedModel = llmRuntimeDependencies.settingsRegistry().resolve(effectiveRequest.getModel());
         OpenAiChatModel chatModel = llmRuntimeDependencies.modelResolver().resolve(resolvedModel);
@@ -49,14 +58,23 @@ public class LlmExecutor {
                 attr(effectiveRequest, "scene"),
                 effectiveRequest.getMessages() == null ? 0 : effectiveRequest.getMessages().size());
 
+        ChatResponse chatResponse;
+        try {
+            chatResponse = LlmCallCancellation.call(effectiveToken, () -> chatModel.call(prompt));
+        } catch (RuntimeException failure) {
+            if (LlmTimeoutException.isTimeout(failure)) {
+                throw new LlmTimeoutException("LLM 调用超时", failure);
+            }
+            throw failure;
+        }
         LlmResponse response = llmRuntimeDependencies.responseMapper()
-                .map(resolvedModel, chatModel.call(prompt), llmRuntimeDependencies.settingsRegistry().settings().getBehavior());
+                .map(resolvedModel, chatResponse, llmRuntimeDependencies.settingsRegistry().settings().getBehavior());
         LlmInvocationLedgerEntity invocation = ledgerFactService.recordLlmCall(effectiveRequest, response);
         if (response != null && invocation != null) {
             response.getMetadata().put("ledgerLlmInvocationId", invocation.getLlmInvocationId());
         }
 
-        log.info("llm call finished, modelAlias={}, model={}, requestId={}, traceId={}, runId={}, finishReason={}, totalTokens={}, responsePreview={}",
+        log.info("llm call finished, modelAlias={}, model={}, requestId={}, traceId={}, runId={}, finishReason={}, totalTokens={}, responseLength={}",
                 resolvedModel.getAlias(),
                 resolvedModel.getConfig().getModel(),
                 attr(effectiveRequest, "requestId"),
@@ -64,7 +82,7 @@ public class LlmExecutor {
                 attr(effectiveRequest, "runId"),
                 response == null ? null : response.getFinishReason(),
                 response == null || response.getUsage() == null ? null : response.getUsage().getTotalTokens(),
-                preview(response == null ? null : response.getText()));
+                response == null || response.getText() == null ? 0 : response.getText().length());
         return response;
     }
 
@@ -73,14 +91,6 @@ public class LlmExecutor {
             return null;
         }
         return request.getAttributes().get(key);
-    }
-
-    private String preview(String text) {
-        if (text == null) {
-            return "";
-        }
-        String normalized = text.replace('\n', ' ').replace('\r', ' ').trim();
-        return normalized.length() <= 200 ? normalized : normalized.substring(0, 200) + "...";
     }
 
     private LlmRequest validateAndReturn(LlmRequest request) {
@@ -107,6 +117,7 @@ public class LlmExecutor {
                 .temperature(request.getTemperature())
                 .maxTokens(request.getMaxTokens())
                 .stream(request.getStream())
+                .cancellationToken(request.getCancellationToken())
                 .attributes(attributes)
                 .build();
     }

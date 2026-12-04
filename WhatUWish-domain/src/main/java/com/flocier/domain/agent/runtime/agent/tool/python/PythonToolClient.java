@@ -2,6 +2,7 @@ package com.flocier.domain.agent.runtime.agent.tool.python;
 
 import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
+import com.flocier.domain.agent.runtime.agent.RunCancellationToken;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.workspace.MaterialFileAccessResolver;
 import lombok.extern.slf4j.Slf4j;
@@ -16,6 +17,9 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 /**
  * Python 工具 HTTP 客户端。
@@ -53,24 +57,42 @@ public class PythonToolClient {
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(requestBody))
                     .build();
-            HttpResponse<String> response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString());
+            RunCancellationToken token = context == null ? null : context.getCancellationToken();
+            if (token != null && token.isCancelled()) {
+                return cancelledFailure("python_tool_call_cancelled", "工具调用已取消");
+            }
+            CompletableFuture<HttpResponse<String>> future =
+                    httpClient.sendAsync(httpRequest, HttpResponse.BodyHandlers.ofString());
+            if (token != null) {
+                token.onCancel(() -> future.cancel(true));
+            }
+            HttpResponse<String> response;
+            try {
+                response = future.join();
+            } catch (CancellationException cancelled) {
+                return cancelledFailure("python_tool_call_cancelled", "工具调用已取消");
+            } catch (CompletionException failure) {
+                if (token != null && token.isCancelled()) {
+                    return cancelledFailure("python_tool_call_cancelled", "工具调用已取消");
+                }
+                Throwable cause = failure.getCause() == null ? failure : failure.getCause();
+                if (cause instanceof InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return cancelledFailure("python_tool_call_cancelled", "工具调用已取消");
+                }
+                if (cause instanceof IOException io) throw io;
+                throw failure;
+            }
             if (response.statusCode() >= 200 && response.statusCode() < 300) {
                 return JSON.parseObject(response.body(), PythonToolResponseEntity.class);
             }
-            log.warn("python tool http call failed, toolName={}, statusCode={}, body={}", toolName, response.statusCode(), response.body());
+            log.warn("python tool http call failed, toolName={}, statusCode={}, bodyLength={}",
+                    toolName, response.statusCode(), response.body() == null ? 0 : response.body().length());
             PythonToolResponseEntity failed = new PythonToolResponseEntity();
             failed.setSuccess(false);
             failed.setErrorCode("python_tool_http_error");
             failed.setErrorMessage("Python 工具服务返回非成功状态: " + response.statusCode());
             failed.setMetadata(Map.of("responseBody", response.body()));
-            return failed;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            log.error("python tool call interrupted, toolName={}, url={}", toolName, url, e);
-            PythonToolResponseEntity failed = new PythonToolResponseEntity();
-            failed.setSuccess(false);
-            failed.setErrorCode("python_tool_call_interrupted");
-            failed.setErrorMessage(e.getMessage());
             return failed;
         } catch (IOException e) {
             log.error("python tool io call failed, toolName={}, url={}", toolName, url, e);
@@ -107,13 +129,35 @@ public class PythonToolClient {
                     .header("X-Material-Bridge-Token", materialBridgeToken)
                     .POST(HttpRequest.BodyPublishers.ofString(JSON.toJSONString(payload)))
                     .build();
-            HttpResponse<String> response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString());
+            RunCancellationToken token = context == null ? null : context.getCancellationToken();
+            if (token != null && token.isCancelled()) {
+                return cancelledFailure("material_cancelled", "材料处理已取消");
+            }
+            CompletableFuture<HttpResponse<String>> future =
+                    httpClient.sendAsync(httpRequest, HttpResponse.BodyHandlers.ofString());
+            if (token != null) {
+                token.onCancel(() -> future.cancel(true));
+            }
+            HttpResponse<String> response;
+            try {
+                response = future.join();
+            } catch (CancellationException cancelled) {
+                return cancelledFailure("material_cancelled", "材料处理已取消");
+            } catch (CompletionException failure) {
+                if (token != null && token.isCancelled()) {
+                    return cancelledFailure("material_cancelled", "材料处理已取消");
+                }
+                Throwable cause = failure.getCause() == null ? failure : failure.getCause();
+                if (cause instanceof InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return materialFailure("material_interrupted", "材料处理被中断");
+                }
+                if (cause instanceof IOException io) throw io;
+                throw failure;
+            }
             if (response.statusCode() >= 200 && response.statusCode() < 300)
                 return JSON.parseObject(response.body(), PythonToolResponseEntity.class);
             return materialFailure("material_http_error", "材料服务返回状态 " + response.statusCode());
-        } catch (InterruptedException failure) {
-            Thread.currentThread().interrupt();
-            return materialFailure("material_interrupted", "材料处理已中断");
         } catch (Exception failure) {
             log.warn("material tool failed, toolName={}", toolName, failure);
             return materialFailure("material_transport_error", "材料服务不可用或处理超时");
@@ -134,6 +178,16 @@ public class PythonToolClient {
     private PythonToolResponseEntity materialFailure(String code, String message) {
         PythonToolResponseEntity response = new PythonToolResponseEntity();
         response.setSuccess(false);
+        response.setErrorCode(code);
+        response.setErrorMessage(message);
+        response.setLlmObservation(message);
+        return response;
+    }
+
+    private PythonToolResponseEntity cancelledFailure(String code, String message) {
+        PythonToolResponseEntity response = new PythonToolResponseEntity();
+        response.setSuccess(false);
+        response.setStatus("cancelled");
         response.setErrorCode(code);
         response.setErrorMessage(message);
         response.setLlmObservation(message);

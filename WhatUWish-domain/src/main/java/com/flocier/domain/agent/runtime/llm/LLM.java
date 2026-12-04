@@ -1,5 +1,6 @@
 package com.flocier.domain.agent.runtime.llm;
 
+import com.flocier.domain.agent.runtime.agent.RunCancellationToken;
 import com.flocier.domain.agent.runtime.llm.toolask.ToolAskExecutor;
 import com.flocier.domain.agent.runtime.llm.toolask.ToolAskRequest;
 import com.flocier.domain.agent.runtime.llm.toolask.ToolAskResponse;
@@ -20,7 +21,12 @@ public class LLM {
 
     /** 领域化调用入口。 */
     public LlmResponse call(LlmRequest request) {
-        return llmExecutor.call(request);
+        return llmExecutor.call(request, request == null ? null : request.getCancellationToken());
+    }
+
+    /** 可取消的领域化调用；取消时中断在途 HTTP，不等待超时。 */
+    public LlmResponse call(LlmRequest request, RunCancellationToken cancellationToken) {
+        return llmExecutor.call(request, cancellationToken);
     }
 
     /** 新 LLM 运行时的快捷文本调用入口。 */
@@ -29,6 +35,11 @@ public class LLM {
     }
 
     public ToolAskResponse toolAsk(ToolAskRequest request) {
-        return toolAskExecutor.execute(request);
+        return toolAskExecutor.execute(request,
+                request == null ? null : request.getCancellationToken());
+    }
+
+    public ToolAskResponse toolAsk(ToolAskRequest request, RunCancellationToken cancellationToken) {
+        return toolAskExecutor.execute(request, cancellationToken);
     }
 }

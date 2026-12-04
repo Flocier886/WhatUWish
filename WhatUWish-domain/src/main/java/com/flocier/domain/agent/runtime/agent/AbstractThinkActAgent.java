@@ -29,10 +29,9 @@ public abstract class AbstractThinkActAgent extends AbstractAgent {
             advanceStep(context);
         }
 
-        context.setCompleted(Boolean.TRUE);
-        if (!StringUtils.hasText(context.getFinishReason())) {
-            context.setFinishReason("max_step_reached");
-        }
+        // 预算耗尽不是成功：保留部分结果，但不得把 Run 记为 COMPLETED。
+        context.setCompleted(Boolean.FALSE);
+        context.setFinishReason("max_step_reached");
         return finalizeRun(context, null);
     }
 

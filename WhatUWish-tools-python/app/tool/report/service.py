@@ -25,6 +25,7 @@ from app.tool.report.models import (
 from app.tool.report.core.report_core import report, sanitize_report_html_content
 from app.tool.report.settings import ReportRuntimeSettings
 from app.runtime.artifact import ArtifactStorageScope, persist_text
+from app.runtime.cancellation import CancellationToken, ensure_not_cancelled
 from app.runtime.errors import ToolExecutionError
 
 
@@ -69,13 +70,16 @@ class ReportService:
         self._settings = settings
         self._llm_client = llm_client or OpenAiCompatibleReportLlmClient(settings)
 
-    def run(self, request: ReportStartRequest, *, emit) -> ReportResult:
+    def run(self, request: ReportStartRequest, *, emit,
+            cancellation: CancellationToken | None = None) -> ReportResult:
         publisher = ReportEventPublisher(request.execution_id, emit)
         try:
+            ensure_not_cancelled(cancellation, "report_cancelled")
             artifact_adapter = ReportArtifactAdapter(self._settings)
             # 先解析已授权输入并发出稳定事实；core 通过 Adapter 缓存得到同一文件集合，
             # service 不介入格式筛选、截断、Prompt 或模型调用。
             artifact_adapter.download_all_files(request.input_artifacts)
+            ensure_not_cancelled(cancellation, "report_cancelled")
             statistics = artifact_adapter.last_statistics.as_dict()
             limitations = _input_limitations(statistics, self._settings)
             publisher.emit(ReportPhase.INPUTS_RESOLVED, ReportStatus.RUNNING, "已解析报告输入材料。", statistics)
@@ -115,12 +119,16 @@ class ReportService:
                 llm_adapter=ReportLlmAdapter(self._llm_client),
                 context_length=self._settings.max_input_chars,
             ):
+                ensure_not_cancelled(cancellation, "report_cancelled")
                 all_chunks.append(content)
                 aggregator.append(content)
+            ensure_not_cancelled(cancellation, "report_cancelled")
             aggregator.flush()
             output = sanitize_output("".join(all_chunks), request.output_type)
             if not output:
                 raise ToolExecutionError("report_generation_empty", "报告模型没有生成可交付的正文。")
+            # 取消后不得创建/交付新产物；已生成的正文只留在内存并随请求丢弃。
+            ensure_not_cancelled(cancellation, "report_cancelled")
             file_name = normalized_output_file_name(request.output_file_name, request.output_type)
             stored = persist_text(
                 output,
@@ -152,12 +160,20 @@ class ReportService:
                 artifact=descriptor,
             )
         except ToolExecutionError as exc:
-            logger.warning(
-                "Report execution failed: executionId=%s errorCode=%s",
-                request.execution_id,
-                exc.error_code,
-            )
-            publisher.emit(ReportPhase.FAILED, ReportStatus.FAILED, exc.error_message, {"errorCode": exc.error_code})
+            if cancellation is not None and cancellation.is_cancelled:
+                # 客户端已断开：不再发事件、不创建产物；迟到的部分正文随请求丢弃。
+                logger.info(
+                    "Report execution cancelled: executionId=%s errorCode=%s",
+                    request.execution_id,
+                    exc.error_code,
+                )
+            else:
+                logger.warning(
+                    "Report execution failed: executionId=%s errorCode=%s",
+                    request.execution_id,
+                    exc.error_code,
+                )
+                publisher.emit(ReportPhase.FAILED, ReportStatus.FAILED, exc.error_message, {"errorCode": exc.error_code})
             return ReportResult(
                 executionId=request.execution_id,
                 reportExecutionId=publisher.report_execution_id,

@@ -82,8 +82,44 @@ public class OpenAiChatOptionsFactoryTest {
         assertEquals(Double.valueOf(0.2), options.getTemperature());
         assertEquals(Integer.valueOf(128), options.getMaxTokens());
         assertEquals(Boolean.FALSE, options.getInternalToolExecutionEnabled());
-        assertEquals(Boolean.FALSE, options.getParallelToolCalls());
+        assertEquals(Boolean.TRUE, options.getParallelToolCalls());
         assertEquals(1, options.getTools().size());
         assertEquals("echo_tool", options.getTools().get(0).getFunction().getName());
+    }
+
+    @Test
+    public void shouldDefaultParallelToolCallsOnAndAllowPerModelOptOut() {
+        LlmResolvedModel parallelModel = LlmResolvedModel.builder()
+                .alias("parallel-chat")
+                .config(LlmModelConfig.builder()
+                        .model("gpt-4o-mini")
+                        .parallelToolCalls(Boolean.TRUE)
+                        .build())
+                .build();
+        LlmResolvedModel defaultModel = LlmResolvedModel.builder()
+                .alias("default-chat")
+                .config(LlmModelConfig.builder()
+                        .model("gpt-4o-mini")
+                        .parallelToolCalls(null)
+                        .build())
+                .build();
+        LlmResolvedModel serialModel = LlmResolvedModel.builder()
+                .alias("serial-chat")
+                .config(LlmModelConfig.builder()
+                        .model("gpt-4o-mini")
+                        .parallelToolCalls(Boolean.FALSE)
+                        .build())
+                .build();
+        ToolAskRequest request = ToolAskRequest.builder()
+                .toolDefinitions(Map.of(
+                        "echo_tool", Map.of("name", "echo_tool", "description", "echo input",
+                                "params", Map.of("type", "object"))))
+                .build();
+
+        OpenAiChatOptionsFactory factory = new OpenAiChatOptionsFactory();
+
+        assertEquals(Boolean.TRUE, factory.buildToolCallOptions(parallelModel, request).getParallelToolCalls());
+        assertEquals(Boolean.TRUE, factory.buildToolCallOptions(defaultModel, request).getParallelToolCalls());
+        assertEquals(Boolean.FALSE, factory.buildToolCallOptions(serialModel, request).getParallelToolCalls());
     }
 }

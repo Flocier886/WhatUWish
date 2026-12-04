@@ -24,6 +24,9 @@ import java.util.UUID;
 @ActiveProfiles("dev")
 public class ReActSkillLiveTest {
 
+    /** runtime/skills/master-style-fixture/references/guide.md 中的真实验证句。 */
+    private static final String GUIDE_VALIDATION_PHRASE = "master-style skill lookup works";
+
     @Autowired
     private ReactAgentWorkflowExecuteStrategy workflow;
 
@@ -50,7 +53,7 @@ public class ReActSkillLiveTest {
         Assert.assertNotNull(context.getToolExecutionResults());
         Assert.assertFalse(context.getToolExecutionResults().isEmpty());
         Assert.assertTrue(hasSuccessfulTool(context, "skill_view"));
-        Assert.assertTrue(hasSuccessfulTool(context, "workspace_read"));
+        assertGuideContentRead(context);
         assertNoLegacyTools(context);
 
         assertToolCallingMemory(context);
@@ -110,6 +113,44 @@ public class ReActSkillLiveTest {
                 "skill_glob_tool", "skill_grep_tool", "skill_script_runner_tool")) {
             Assert.assertFalse("旧 skill 工具仍被调用：" + name, hasTool(context, name));
         }
+    }
+
+    /**
+     * 模型可以用 workspace_read 或 skill_view(file_path) 两条等价路径读取 guide；
+     * 断言焦点是“读到真实 guide 内容”，不是某一个写死的工具名。
+     */
+    private void assertGuideContentRead(AgentContext context) {
+        ToolExecutionResult viaSkillView = context.getToolExecutionResults().stream()
+                .filter(item -> "skill_view".equals(item.getToolName()) && item.isSuccess())
+                .filter(item -> argument(item, "file_path").contains("references/guide.md"))
+                .filter(item -> observation(item).contains(GUIDE_VALIDATION_PHRASE))
+                .findFirst()
+                .orElse(null);
+        ToolExecutionResult viaWorkspace = context.getToolExecutionResults().stream()
+                .filter(item -> "workspace_read".equals(item.getToolName()) && item.isSuccess())
+                .filter(item -> observation(item).contains(GUIDE_VALIDATION_PHRASE))
+                .findFirst()
+                .orElse(null);
+
+        ToolExecutionResult reader = viaSkillView != null ? viaSkillView : viaWorkspace;
+        Assert.assertNotNull("应通过 skill_view(file_path=references/guide.md) 或 workspace_read 读到 guide 真实内容",
+                reader);
+        Assert.assertTrue("observation 必须包含 guide 的可识别正文，不能只断言工具调用成功",
+                observation(reader).contains(GUIDE_VALIDATION_PHRASE));
+    }
+
+    private String argument(ToolExecutionResult result, String name) {
+        if (result == null || result.getArguments() == null || result.getArguments().get(name) == null) {
+            return "";
+        }
+        return String.valueOf(result.getArguments().get(name)).replace('\\', '/');
+    }
+
+    private String observation(ToolExecutionResult result) {
+        if (result == null) {
+            return "";
+        }
+        return result.getPreferredObservationText();
     }
 
     private boolean hasSuccessfulTool(AgentContext context, String toolName) {

@@ -19,6 +19,7 @@ from app.tool.image_generation.adapters.artifact_adapter import ImageArtifactAda
 from app.tool.image_generation.models import ImageGenerationMode, ImageGenerationStartRequest
 from app.tool.image_generation.settings import ImageGenerationSettings
 from app.runtime.artifact import StoredArtifact
+from app.runtime.cancellation import CancellationToken, ensure_not_cancelled
 from app.runtime.errors import ToolExecutionError
 
 
@@ -106,8 +107,10 @@ async def generate_images(
     request: ImageGenerationStartRequest,
     settings: ImageGenerationSettings,
     artifact_adapter: ImageArtifactAdapter,
+    cancellation: CancellationToken | None = None,
 ) -> dict[str, Any]:
     """调用 OpenAI-compatible 接口并将结果写入正式 Artifact Storage。"""
+    ensure_not_cancelled(cancellation, "image_generation_cancelled")
     mode = resolve_generation_mode(request)
     if mode == "edits" and not request.reference_artifacts:
         raise ToolExecutionError("image_request_invalid", "图生图模式至少需要一张参考图片。")
@@ -133,13 +136,17 @@ async def generate_images(
             primary_request=primary_request,
             fallback_request=fallback_request,
         )
+        # 已发出的上游请求允许自然结束；取消后返回值必须丢弃，不能进入 Artifact Storage。
+        ensure_not_cancelled(cancellation, "image_generation_cancelled")
         generated_images = extract_generated_images(payload)
         if not generated_images:
             text_output = _extract_text_output(payload)
             if text_output:
                 raise ToolExecutionError("image_generation_empty", f"上游未返回图片内容，文本响应为：{text_output[:300]}")
             raise ToolExecutionError("image_generation_empty", "上游未返回可识别的图片结果。")
-        artifacts = await _upload_generated_images(client, request, generated_images, artifact_adapter)
+        artifacts = await _upload_generated_images(
+            client, request, generated_images, artifact_adapter, cancellation,
+        )
 
     return {
         "summary": _build_generation_summary(mode, artifacts, used_fallback),
@@ -360,15 +367,19 @@ async def _upload_generated_images(
     request: ImageGenerationStartRequest,
     generated_images: Iterable[GeneratedImage],
     artifact_adapter: ImageArtifactAdapter,
+    cancellation: CancellationToken | None = None,
 ) -> list[PersistedGeneratedImage]:
     """仅将 master 旧文件上传边缘替换为正式 Artifact Storage 写入。"""
     output_name = _sanitize_output_name(request.output_file_name)
     images = list(generated_images)
     artifacts: list[PersistedGeneratedImage] = []
     for index, image in enumerate(images):
+        ensure_not_cancelled(cancellation, "image_generation_cancelled")
         image_bytes, mime_type = await _materialize_generated_image(client, image)
         extension = _guess_extension(mime_type, image.url)
         file_name = _build_output_file_name(output_name, index, len(images), extension)
+        # 下载/解码阶段也可能收到取消；写产物前再检查一次。
+        ensure_not_cancelled(cancellation, "image_generation_cancelled")
         artifacts.append(PersistedGeneratedImage(
             stored=artifact_adapter.persist(image_bytes, file_name),
             mime_type=mime_type,

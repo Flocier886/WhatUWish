@@ -346,7 +346,7 @@ def test_service_emits_one_artifact_event_per_image_and_keeps_result_safe(monkey
 
 def test_stream_route_emits_versioned_progress_artifact_and_result(monkeypatch):
     class StubService:
-        def run(self, request, *, emit):
+        def run(self, request, *, emit, cancellation=None):
             from app.tool.image_generation.models import ImageGenerationPhase, ImageGenerationStatus
             publisher = __import__("app.tool.image_generation.models", fromlist=["ImageGenerationEventPublisher"]).ImageGenerationEventPublisher
             events = publisher(request.execution_id, emit)

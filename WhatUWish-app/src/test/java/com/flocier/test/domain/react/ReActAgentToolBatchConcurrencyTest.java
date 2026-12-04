@@ -88,6 +88,41 @@ public class ReActAgentToolBatchConcurrencyTest {
     }
 
     @Test
+    public void shouldExecuteOversizedRunBatchInWavesInsteadOfWaitingForItsOwnQuota() {
+        BatchToolRunner runner = new BatchToolRunner();
+        TestableReActAgent agent = new TestableReActAgent();
+        ReflectionTestUtils.setField(agent, "toolRunner", runner);
+        ReActToolBatchExecutor executor = new ReActToolBatchExecutor();
+        ReflectionTestUtils.setField(executor, "maxPerRun", 2);
+        ReflectionTestUtils.setField(executor, "queueTimeoutMs", 100L);
+        ReflectionTestUtils.setField(agent, "toolBatchExecutor", executor);
+
+        AgentContext context = AgentContext.builder()
+                .requestId("request-wave").sessionId("session-wave").currentStep(1).build();
+        context.setToolCollection(new ToolCollection(List.of()));
+        context.setAttribute(ReActAgent.REACT_TRACE_KEY, new ArrayList<String>());
+        ReactThinkResult thinkResult = ReactThinkResult.builder()
+                .toolCalls(List.of(
+                        call("call-1", "slow_tool"),
+                        call("call-2", "slow_tool"),
+                        call("call-3", "slow_tool"),
+                        call("call-4", "slow_tool"),
+                        call("call-5", "slow_tool")))
+                .build();
+
+        try {
+            agent.invokeAct(context, thinkResult);
+        } finally {
+            executor.shutdown();
+        }
+
+        Assert.assertEquals("每 Run 配额为 2，一波最多并行 2 个", 2, runner.maxConcurrent.get());
+        Assert.assertEquals(5, context.getToolExecutionResults().size());
+        Assert.assertTrue("同 Run 后置波次不应被前面的配额等待判为排队超时",
+                context.getToolExecutionResults().stream().allMatch(ToolExecutionResult::isSuccess));
+    }
+
+    @Test
     public void shouldKeepOtherCallsAndArtifactsIsolatedWhenOneConcurrentCallFails() {
         BatchToolRunner runner = new BatchToolRunner();
         TestableReActAgent agent = new TestableReActAgent();

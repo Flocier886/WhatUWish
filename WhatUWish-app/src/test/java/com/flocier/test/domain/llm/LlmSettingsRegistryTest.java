@@ -31,6 +31,10 @@ public class LlmSettingsRegistryTest {
                 .model("gpt-4o-mini")
                 .temperature(0.6)
                 .maxTokens(1024)
+                .timeoutSeconds(90)
+                .connectTimeoutSeconds(5)
+                .readTimeoutSeconds(80)
+                .parallelToolCalls(Boolean.TRUE)
                 .extParams(Map.of("seed", 7))
                 .build());
 
@@ -50,6 +54,10 @@ public class LlmSettingsRegistryTest {
         assertEquals("/v1/chat/completions", resolvedModel.getConfig().getInterfacePath());
         assertEquals(Double.valueOf(0.9), resolvedModel.getConfig().getExtParams().get("top_p"));
         assertEquals(Integer.valueOf(7), resolvedModel.getConfig().getExtParams().get("seed"));
+        assertEquals(Integer.valueOf(90), resolvedModel.getConfig().getTimeoutSeconds());
+        assertEquals(Integer.valueOf(5), resolvedModel.getConfig().getConnectTimeoutSeconds());
+        assertEquals(Integer.valueOf(80), resolvedModel.getConfig().getReadTimeoutSeconds());
+        assertEquals(Boolean.TRUE, resolvedModel.getConfig().getParallelToolCalls());
     }
 
     @Test(expected = IllegalStateException.class)

@@ -1,5 +1,6 @@
 package com.flocier.domain.agent.runtime.llm.toolask;
 
+import com.flocier.domain.agent.runtime.agent.RunCancellationToken;
 import com.flocier.domain.agent.runtime.llm.LlmMessage;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -34,6 +35,9 @@ public class ToolAskRequest {
     private Integer currentStep;
 
     private Integer maxStep;
+
+    /** Run 取消信号；不进入 prompt，也不落账。 */
+    private RunCancellationToken cancellationToken;
 
     @Builder.Default
     private Map<String, Object> attributes = new LinkedHashMap<>();

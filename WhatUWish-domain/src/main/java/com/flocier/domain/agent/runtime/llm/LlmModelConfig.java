@@ -53,9 +53,21 @@ public class LlmModelConfig {
     private Integer maxTokens;
 
     /**
-     * 预留的超时配置。
+     * 单次 LLM 调用的总超时（秒），默认 120。
      */
     private Integer timeoutSeconds;
+
+    /** 建连超时（秒），默认 10。 */
+    private Integer connectTimeoutSeconds;
+
+    /** 读超时（秒），默认与总超时一致。 */
+    private Integer readTimeoutSeconds;
+
+    /**
+     * 是否允许模型在同一轮返回多个 tool call。
+     * 默认 true；模型不支持并行时按模型显式设为 false。
+     */
+    private Boolean parallelToolCalls;
 
     /**
      * 额外透传参数。

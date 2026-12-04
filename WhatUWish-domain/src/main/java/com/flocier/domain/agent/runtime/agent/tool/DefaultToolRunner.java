@@ -54,14 +54,13 @@ public class DefaultToolRunner implements ToolRunner {
     @Override
     public PreparedToolExecution prepare(ToolCollection toolCollection, ToolInvokeRequest request, AgentContext context) {
         Instant startedAt = Instant.now();
-        log.info("tool execution prepared, toolName={}, toolCallId={}, requestId={}, sessionId={}, runId={}, step={}, arguments={}",
+        log.info("tool execution prepared, toolName={}, toolCallId={}, requestId={}, sessionId={}, runId={}, step={}",
                 request.getToolName(),
                 request.getToolCallId(),
                 request.getRequestId(),
                 request.getSessionId(),
                 context == null ? null : context.getAttribute("runId"),
-                request.getStep(),
-                recordableArguments(request));
+                request.getStep());
 
         try { AgentRunMode.checkTool(context, request.getToolName()); }
         catch (RuntimeException e) { return PreparedToolExecution.failed(request, startedAt,
@@ -175,15 +174,17 @@ public class DefaultToolRunner implements ToolRunner {
             if (!AgentRunMode.isReview(context) && tool instanceof MaterialTool)
                 workspaceArtifactDeliveryService.register(context, request, result, invocation);
             // 产物登记可能把材料工具结果改成失败；日志必须记录最终可见的状态。
-            log.info("tool run finished, toolName={}, toolCallId={}, requestId={}, runId={}, success={}, status={}, durationMs={}, observation={}",
+            log.info("tool run finished, toolName={}, toolCallId={}, requestId={}, runId={}, success={}, status={}, errorCode={}, durationMs={}, observationLength={}",
                     result.getToolName(),
                     result.getToolCallId(),
                     request.getRequestId(),
                     context == null ? null : context.getAttribute("runId"),
                     result.isSuccess(),
                     result.getStatus(),
+                    result.getErrorCode(),
                     result.getDurationMs(),
-                    preview(result.getPreferredObservationText()));
+                    result.getPreferredObservationText() == null
+                            ? 0 : result.getPreferredObservationText().length());
             ToolInvocationLedgerEntity finishedInvocation = finishInvocation(context, request, invocation, result);
             if (context != null && "RequestDesktopControl".equals(tool.name()) && finishedInvocation != null)
                 context.setAttribute("desktopControl.toolInvocationId", finishedInvocation.getToolInvocationId());
@@ -213,21 +214,22 @@ public class DefaultToolRunner implements ToolRunner {
                             Exception exception,
                             boolean includeStackTrace) {
         if (includeStackTrace) {
-            log.error("tool run failed, toolName={}, toolCallId={}, requestId={}, runId={}, durationMs={}, error={}",
+            log.error("tool run failed, toolName={}, toolCallId={}, requestId={}, runId={}, durationMs={}, errorCode={}, errorType={}",
                     result.getToolName(),
                     result.getToolCallId(),
                     request.getRequestId(),
                     context == null ? null : context.getAttribute("runId"),
                     result.getDurationMs(),
-                    exception == null ? null : exception.getMessage(),
-                    exception);
+                    result.getErrorCode(),
+                    exception == null ? null : exception.getClass().getSimpleName());
         } else {
-            log.warn("tool run failed before execute, toolName={}, toolCallId={}, requestId={}, runId={}, observation={}",
+            log.warn("tool run failed before execute, toolName={}, toolCallId={}, requestId={}, runId={}, status={}, errorCode={}",
                     request.getToolName(),
                     request.getToolCallId(),
                     request.getRequestId(),
                     context == null ? null : context.getAttribute("runId"),
-                    preview(result.getPreferredObservationText()));
+                    result.getStatus(),
+                    result.getErrorCode());
         }
     }
 
@@ -513,14 +515,6 @@ public class DefaultToolRunner implements ToolRunner {
 
     private String safe(String text) {
         return text == null ? "" : text;
-    }
-
-    private String preview(String text) {
-        if (text == null) {
-            return "";
-        }
-        String normalized = text.replace('\n', ' ').replace('\r', ' ').trim();
-        return normalized.length() <= 200 ? normalized : normalized.substring(0, 200) + "...";
     }
 
     private static final class ToolPayloadView {

@@ -36,7 +36,9 @@ public class OpenAiChatOptionsFactory {
                 .maxTokens(request.getMaxTokens() != null ? request.getMaxTokens() : config.getMaxTokens())
                 .tools(toFunctionTools(request.getToolDefinitions()))
                 .internalToolExecutionEnabled(Boolean.FALSE)
-                .parallelToolCalls(Boolean.FALSE);
+                // 默认允许一轮返回多个独立工具调用；模型不支持时在模型配置中显式设 false。
+                .parallelToolCalls(config.getParallelToolCalls() == null
+                        || Boolean.TRUE.equals(config.getParallelToolCalls()));
 
         applyExtParams(builder, config.getExtParams());
         return builder.build();

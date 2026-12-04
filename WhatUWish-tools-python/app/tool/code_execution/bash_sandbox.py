@@ -29,15 +29,19 @@ from app.tool.code_execution.bash_skill_sync import (
     sync_e2b_skills,
 )
 from app.tool.code_execution.sandbox.user_sandbox_manager import get_user_sandbox_manager
+from app.runtime.cancellation import CancellationToken
 from app.runtime.models import MaterialExecuteRequest, ToolExecuteResponse
 
 MAX_OUTPUT_CHARS = 64_000
 MAX_OBSERVATION_CHARS = 12_000
 
 
-def execute_bash(request: MaterialExecuteRequest) -> ToolExecuteResponse:
+def execute_bash(request: MaterialExecuteRequest,
+                 cancellation: CancellationToken | None = None) -> ToolExecuteResponse:
     started = time.monotonic()
     try:
+        if cancellation is not None and cancellation.is_cancelled:
+            return _cancelled_bash()
         command, timeout, root, authorized, backend, skill_paths, library_root = _prepare(request)
         outputs = root / "outputs"
         if backend == "e2b":
@@ -80,9 +84,13 @@ def execute_bash(request: MaterialExecuteRequest) -> ToolExecuteResponse:
         else:
             before_local = _snapshot(outputs)
             with local_skill_view(root, skill_paths) as (materialized, before_skills):
-                exit_code, stdout, stderr, timed_out = _run_local_command(command, root, timeout)
+                exit_code, stdout, stderr, timed_out = _run_local_command(command, root, timeout, cancellation)
                 synced = changed_local_skills(skill_paths, before_skills)
             produced = _changed_outputs(outputs, before_local)
+
+        # 断连后不再登记本轮产物；运行中的进程可能自然结束到命令超时。
+        if cancellation is not None and cancellation.is_cancelled:
+            return _cancelled_bash()
 
         stdout, stdout_truncated = _truncate(stdout)
         stderr, stderr_truncated = _truncate(stderr)
@@ -115,6 +123,13 @@ def execute_bash(request: MaterialExecuteRequest) -> ToolExecuteResponse:
         return ToolExecuteResponse(success=False, status="failed", output=message,
                                    llmObservation=message, errorCode="bash_execution_failed",
                                    errorMessage=message)
+
+
+def _cancelled_bash() -> ToolExecuteResponse:
+    message = "bash 执行已取消。"
+    return ToolExecuteResponse(success=False, status="cancelled", output=message,
+                               llmObservation=message, errorCode="bash_cancelled",
+                               errorMessage=message)
 
 
 def _prepare(request: MaterialExecuteRequest) -> tuple[str, int, Path, list[str], str, dict[str, Path], Path | None]:
@@ -164,7 +179,8 @@ def _prepare(request: MaterialExecuteRequest) -> tuple[str, int, Path, list[str]
     return command, timeout, root, authorized, backend, skills, library_root
 
 
-def _run_local_command(command: str, cwd: Path, timeout: int) -> tuple[int | None, str, str, bool]:
+def _run_local_command(command: str, cwd: Path, timeout: int,
+                       cancellation: CancellationToken | None = None) -> tuple[int | None, str, str, bool]:
     """Master's local shell lifecycle: cwd, enriched Python PATH, timeout and process kill."""
     if os.name == "nt":
         argv = [os.environ.get("ComSpec") or "cmd.exe", "/c", command]
@@ -181,6 +197,9 @@ def _run_local_command(command: str, cwd: Path, timeout: int) -> tuple[int | Non
     env["PYTHON"] = sys.executable
     process = subprocess.Popen(argv, cwd=str(cwd), env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if cancellation is not None:
+        # 本地 shell 可以被直接终止；E2B 分支只能等远端命令结束。
+        cancellation.on_cancel(lambda: _kill_process(process))
     try:
         stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -189,6 +208,21 @@ def _run_local_command(command: str, cwd: Path, timeout: int) -> tuple[int | Non
         return None, "", f"execution timed out after {timeout}s", True
     return process.returncode, stdout.decode("utf-8", errors="replace"), \
         stderr.decode("utf-8", errors="replace"), False
+
+
+def _kill_process(process: subprocess.Popen) -> None:
+    try:
+        if process.poll() is not None:
+            return
+        if os.name == "nt":
+            # cmd.exe 的子进程会继承 stdout/stderr 管道；只杀 cmd 会让 communicate 继续等待。
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+        else:
+            process.kill()
+    except (OSError, subprocess.SubprocessError):
+        # 进程已自然退出时忽略竞态。
+        pass
 
 
 def _run_command(sandbox: Any, command: str, cwd: str, timeout: int) -> tuple[int | None, str, str, bool]:

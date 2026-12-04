@@ -1,6 +1,8 @@
 package com.flocier.domain.agent.runtime.llm.toolask;
 
 import com.flocier.domain.agent.runtime.LlmRuntimeDependencies;
+import com.flocier.domain.agent.runtime.agent.RunCancellationToken;
+import com.flocier.domain.agent.runtime.llm.LlmCallCancellation;
 import com.flocier.domain.agent.runtime.llm.ToolCall;
 import com.flocier.domain.agent.runtime.llm.LlmResolvedModel;
 import com.flocier.domain.agent.ledger.service.LedgerFactService;
@@ -29,7 +31,14 @@ public class ToolAskExecutor {
     private final LedgerFactService ledgerFactService;
 
     public ToolAskResponse execute(ToolAskRequest request) {
-        ToolAskRequest effectiveRequest = enrichLlmCallId(validateAndReturn(request));
+        return execute(request, null);
+    }
+
+    public ToolAskResponse execute(ToolAskRequest request, RunCancellationToken cancellationToken) {
+        ToolAskRequest validated = validateAndReturn(request);
+        RunCancellationToken effectiveToken = cancellationToken != null
+                ? cancellationToken : validated.getCancellationToken();
+        ToolAskRequest effectiveRequest = enrichLlmCallId(validated);
 
         LlmResolvedModel resolvedModel = llmRuntimeDependencies.settingsRegistry().resolve(effectiveRequest.getModel());
         OpenAiChatModel chatModel = llmRuntimeDependencies.modelResolver().resolve(resolvedModel);
@@ -44,23 +53,29 @@ public class ToolAskExecutor {
                 llmRuntimeDependencies.chatOptionsFactory().buildToolCallOptions(resolvedModel, effectiveRequest)
         );
 
-        ChatResponse response = chatModel.call(prompt);
+        ChatResponse response;
+        try {
+            response = LlmCallCancellation.call(effectiveToken, () -> chatModel.call(prompt));
+        } catch (RuntimeException failure) {
+            if (com.flocier.domain.agent.runtime.llm.LlmTimeoutException.isTimeout(failure)) {
+                throw new com.flocier.domain.agent.runtime.llm.LlmTimeoutException("LLM 调用超时", failure);
+            }
+            throw failure;
+        }
         ToolAskResponse mapped = mapResponse(resolvedModel, response);
-        log.info("toolAsk completed, finishReason={}, completed={}, toolCalls={}, thought={}",
+        log.info("toolAsk completed, finishReason={}, completed={}, toolCalls={}",
                 mapped.getFinishReason(),
                 mapped.isCompleted(),
-                mapped.getToolCalls() == null ? 0 : mapped.getToolCalls().size(),
-                shorten(mapped.getThought()));
+                mapped.getToolCalls() == null ? 0 : mapped.getToolCalls().size());
         if (mapped.getToolCalls() != null && !mapped.getToolCalls().isEmpty()) {
             for (ToolCall toolCall : mapped.getToolCalls()) {
                 if (toolCall == null || toolCall.getFunction() == null) {
                     continue;
                 }
-                log.info("toolAsk toolCall, id={}, type={}, name={}, arguments={}",
+                log.info("toolAsk toolCall, id={}, type={}, name={}",
                         toolCall.getId(),
                         toolCall.getType(),
-                        toolCall.getFunction().getName(),
-                        toolCall.getFunction().getArguments());
+                        toolCall.getFunction().getName());
             }
         }
         LlmInvocationLedgerEntity invocation = ledgerFactService.recordToolAsk(effectiveRequest, mapped);
@@ -94,6 +109,7 @@ public class ToolAskExecutor {
                 .toolDefinitions(request.getToolDefinitions())
                 .currentStep(request.getCurrentStep())
                 .maxStep(request.getMaxStep())
+                .cancellationToken(request.getCancellationToken())
                 .attributes(attributes)
                 .build();
     }
@@ -155,14 +171,4 @@ public class ToolAskExecutor {
         return arguments.trim();
     }
 
-    private String shorten(String text) {
-        if (text == null) {
-            return "";
-        }
-        String normalized = text.replace('\n', ' ').replace('\r', ' ').trim();
-        if (normalized.length() <= 200) {
-            return normalized;
-        }
-        return normalized.substring(0, 200) + "...";
-    }
 }

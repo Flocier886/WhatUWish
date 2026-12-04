@@ -16,6 +16,7 @@ from app.tool.image_generation.models import (
     ImageGenerationStatus,
 )
 from app.tool.image_generation.settings import ImageGenerationSettings
+from app.runtime.cancellation import CancellationToken, ensure_not_cancelled
 from app.runtime.errors import ToolExecutionError
 
 
@@ -30,10 +31,12 @@ class ImageGenerationService:
         request: ImageGenerationStartRequest,
         *,
         emit: Callable,
+        cancellation: CancellationToken | None = None,
     ) -> ImageGenerationResult:
         publisher = ImageGenerationEventPublisher(request.execution_id, emit)
         mode = resolve_generation_mode(request)
         try:
+            ensure_not_cancelled(cancellation, "image_generation_cancelled")
             input_count = len(request.reference_artifacts)
             mask_count = len(request.mask_artifacts)
             publisher.emit(
@@ -59,8 +62,11 @@ class ImageGenerationService:
                     request=request,
                     settings=self._settings,
                     artifact_adapter=ImageArtifactAdapter(self._settings, request.execution_id),
+                    cancellation=cancellation,
                 )
             )
+            # 第三方请求可能已自然结束；取消后只丢弃返回值，不再发阶段/产物事件。
+            ensure_not_cancelled(cancellation, "image_generation_cancelled")
             artifacts = [
                 ImageArtifactDescriptor.from_stored(
                     item.stored,
@@ -95,12 +101,16 @@ class ImageGenerationService:
                 artifacts=artifacts,
             )
         except ToolExecutionError as exc:
-            publisher.emit(
-                ImageGenerationPhase.FAILED,
-                ImageGenerationStatus.FAILED,
-                exc.error_message,
-                {"errorCode": exc.error_code},
-            )
+            if cancellation is not None and cancellation.is_cancelled:
+                # 断连后不再发送失败阶段；Run 终态由 Java 侧取消语义收敛。
+                pass
+            else:
+                publisher.emit(
+                    ImageGenerationPhase.FAILED,
+                    ImageGenerationStatus.FAILED,
+                    exc.error_message,
+                    {"errorCode": exc.error_code},
+                )
             return _failure_result(request, publisher, mode, exc.error_code, exc.error_message)
         except Exception:
             publisher.emit(

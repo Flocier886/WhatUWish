@@ -8,6 +8,7 @@ import com.flocier.domain.agent.runtime.agent.AbstractThinkActAgent;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.AgentRunMode;
 import com.flocier.domain.agent.runtime.agent.RunCancellationGuard;
+import com.flocier.domain.agent.runtime.agent.RunCancellationToken;
 import com.flocier.domain.agent.runtime.agent.RunCancelledException;
 import com.flocier.domain.agent.runtime.agent.react.plan.ReactThinkResult;
 import com.flocier.domain.agent.runtime.agent.react.prompt.ReactPromptTemplateRenderer;
@@ -149,6 +150,7 @@ public class ReActAgent extends AbstractThinkActAgent {
                 .toolDefinitions(toolDefinitions(context))
                 .temperature(resolveReactorConfig().getReactTemperature())
                 .messages(buildToolAskMessages(context, prompt))
+                .cancellationToken(context.getCancellationToken())
                 .attributes(buildLedgerAttributes(context, "react_tool_ask"))
                 .build());
 
@@ -161,13 +163,12 @@ public class ReActAgent extends AbstractThinkActAgent {
         context.setCurrentLlmInvocationId(ledgerInvocationId == null ? null : String.valueOf(ledgerInvocationId));
 
         ReactThinkResult thinkResult = toThinkResult(response);
-        log.info("react think result, requestId={}, step={}, completed={}, toolCalls={}, finishReason={}, thought={}",
+        log.info("react think result, requestId={}, step={}, completed={}, toolCalls={}, finishReason={}",
                 context.getRequestId(),
                 context.getCurrentStep(),
                 thinkResult.isCompleted(),
                 thinkResult.getToolCalls() == null ? 0 : thinkResult.getToolCalls().size(),
-                thinkResult.getFinishReason(),
-                shorten(thinkResult.getThought()));
+                thinkResult.getFinishReason());
         context.replaceLastToolCalls(thinkResult.getToolCalls());
         appendPersisted(context, LlmMessage.builder()
                 .role(LlmMessageRole.ASSISTANT)
@@ -227,27 +228,51 @@ public class ReActAgent extends AbstractThinkActAgent {
                 continue;
             }
             ToolInvokeRequest invokeRequest = toInvokeRequest(toolCall, context, dispatchOrder++);
-            log.info("react act invoke, requestId={}, step={}, toolName={}, toolCallId={}, arguments={}",
+            log.info("react act invoke, requestId={}, step={}, toolName={}, toolCallId={}",
                     context.getRequestId(),
                     context.getCurrentStep(),
                     toolCall.getFunction().getName(),
-                    toolCall.getId(),
-                    toolCall.getFunction().getArguments());
+                    toolCall.getId());
             preparedExecutions.add(toolRunner.prepare(toolCollection, invokeRequest, context));
         }
 
         // code_execution 与本轮其他工作区工具共享文件，必须按模型给出的顺序执行。
         boolean serialWorkspaceExecution = preparedExecutions.stream().anyMatch(prepared ->
                 "code_execution".equals(prepared.getRequest().getToolName()));
-        List<CompletableFuture<ToolExecutionResult>> executionFutures = preparedExecutions.stream()
-                .map(prepared -> prepared.isReady()
-                        ? (serialWorkspaceExecution
-                            ? CompletableFuture.completedFuture(executePrepared(prepared, context))
-                            : CompletableFuture.supplyAsync(() -> executePrepared(prepared, context),
-                                    AgentRunMode.isReview(context) ? Runnable::run : toolExecutor()))
-                        : CompletableFuture.completedFuture(prepared.getPreparationFailure()))
-                .toList();
-        CompletableFuture.allOf(executionFutures.toArray(new CompletableFuture[0])).join();
+        List<CompletableFuture<ToolExecutionResult>> executionFutures = new ArrayList<>(preparedExecutions.size());
+        if (serialWorkspaceExecution || AgentRunMode.isReview(context) || toolBatchExecutor == null) {
+            for (PreparedToolExecution prepared : preparedExecutions) {
+                executionFutures.add(prepared.isReady()
+                        ? CompletableFuture.completedFuture(executePrepared(prepared, context))
+                        : CompletableFuture.completedFuture(prepared.getPreparationFailure()));
+            }
+        } else {
+            // 单轮调用数可能大于每 Run 配额；按配额切波，波与波之间串行。
+            // 这样同一批任务不会因为“自己等自己的 Run 配额”而触发排队超时。
+            int waveSize = Math.max(1, toolExecutor().maxPerRun());
+            for (int start = 0; start < preparedExecutions.size(); start += waveSize) {
+                int end = Math.min(preparedExecutions.size(), start + waveSize);
+                List<CompletableFuture<ToolExecutionResult>> wave = new ArrayList<>(end - start);
+                for (int index = start; index < end; index++) {
+                    PreparedToolExecution prepared = preparedExecutions.get(index);
+                    wave.add(prepared.isReady()
+                            ? submitPrepared(prepared, context)
+                            : CompletableFuture.completedFuture(prepared.getPreparationFailure()));
+                }
+                executionFutures.addAll(wave);
+                CompletableFuture.allOf(wave.toArray(new CompletableFuture[0])).join();
+                if (RunCancellationGuard.isCancelled(context)) {
+                    // 已取消时不再派发后续波次；仍未执行的工具补取消结果，保持消息配对与顺序。
+                    for (int rest = end; rest < preparedExecutions.size(); rest++) {
+                        PreparedToolExecution remaining = preparedExecutions.get(rest);
+                        executionFutures.add(CompletableFuture.completedFuture(remaining.isReady()
+                                ? cancelledToolResult(remaining)
+                                : remaining.getPreparationFailure()));
+                    }
+                    break;
+                }
+            }
+        }
 
         for (int index = 0; index < preparedExecutions.size(); index++) {
             PreparedToolExecution prepared = preparedExecutions.get(index);
@@ -267,12 +292,14 @@ public class ReActAgent extends AbstractThinkActAgent {
                     .append(executionResult.getToolName()).append(": ")
                     .append(resolveToolObservation(executionResult));
             trace(context).add("step " + context.getCurrentStep() + " act: " + executionResult.getToolName());
-            log.info("react act result, requestId={}, step={}, toolName={}, success={}, output={}",
+            log.info("react act result, requestId={}, step={}, toolName={}, toolCallId={}, success={}, status={}, errorCode={}",
                     context.getRequestId(),
                     context.getCurrentStep(),
                     executionResult.getToolName(),
+                    executionResult.getToolCallId(),
                     executionResult.isSuccess(),
-                    shorten(resolveToolObservation(executionResult)));
+                    executionResult.getStatus(),
+                    executionResult.getErrorCode());
             emit(context, "tool", executionResult);
             if (RequestDesktopControlTool.NAME.equals(executionResult.getToolName())
                     && executionResult.isSuccess() && "waiting_user_input".equals(executionResult.getStatus())) {
@@ -294,11 +321,39 @@ public class ReActAgent extends AbstractThinkActAgent {
         RunCancellationGuard.throwIfCancelled(context);
 
         context.setLastObservation(observation.toString());
-        log.info("react act completed, requestId={}, step={}, observation={}",
+        log.info("react act completed, requestId={}, step={}, toolCount={}",
                 context.getRequestId(),
                 context.getCurrentStep(),
-                shorten(context.getLastObservation()));
+                preparedExecutions.size());
         emit(context, "status", "react act step " + context.getCurrentStep() + " completed");
+    }
+
+    private CompletableFuture<ToolExecutionResult> submitPrepared(PreparedToolExecution prepared, AgentContext context) {
+        return toolExecutor().submit(new ReActToolBatchExecutor.ToolTask() {
+            @Override
+            public String userId() { return context.getUserId(); }
+            @Override
+            public String runId() { return context.getAttribute("runId"); }
+            @Override
+            public String traceId() {
+                return StringUtils.hasText(context.getTraceId())
+                        ? context.getTraceId() : context.getRequestId();
+            }
+            @Override
+            public String toolCallId() { return prepared.getRequest().getToolCallId(); }
+            @Override
+            public String toolName() { return prepared.getRequest().getToolName(); }
+            @Override
+            public RunCancellationToken cancellationToken() { return context.getCancellationToken(); }
+            @Override
+            public ToolExecutionResult execute() { return executePrepared(prepared, context); }
+            @Override
+            public ToolExecutionResult cancelled() { return cancelledToolResult(prepared); }
+            @Override
+            public ToolExecutionResult rejected(String errorCode, String message) {
+                return queueFailureResult(prepared, errorCode, message);
+            }
+        });
     }
 
     private ToolExecutionResult executePrepared(PreparedToolExecution prepared, AgentContext context) {
@@ -372,8 +427,38 @@ public class ReActAgent extends AbstractThinkActAgent {
                 .build();
     }
 
-    private java.util.concurrent.Executor toolExecutor() {
-        return toolBatchExecutor == null ? Runnable::run : toolBatchExecutor;
+    /** 队列满/排队超时的稳定失败结果；不启动工具、不写工具调用账本。 */
+    private ToolExecutionResult queueFailureResult(PreparedToolExecution prepared, String errorCode, String message) {
+        java.time.Instant now = java.time.Instant.now();
+        String toolName = prepared.getRequest().getToolName();
+        String observation = "TOOL_QUEUE_TIMEOUT".equals(errorCode)
+                ? "工具 " + toolName + " 排队超时，未执行。当前任务较多，请稍后重试。"
+                : "工具 " + toolName + " 因当前任务较多未执行，请稍后重试。";
+        return ToolExecutionResult.builder()
+                .toolName(toolName)
+                .toolCallId(prepared.getRequest().getToolCallId())
+                .sourceType(prepared.getRequest().getSourceHint())
+                .success(false)
+                .status("failed")
+                .errorCode(errorCode)
+                .errorMessage(message)
+                .arguments(new LinkedHashMap<>(prepared.getRequest().getArguments()))
+                .metadata(new LinkedHashMap<>(prepared.getRequest().getMetadata()))
+                .outputText(observation)
+                .llmObservation(observation)
+                .structuredOutput(Map.of("toolName", toolName, "errorCode", errorCode, "retryable", true))
+                .ledgerFacts(List.of())
+                .artifactRefs(List.of())
+                .attributes(new LinkedHashMap<>())
+                .startedAt(prepared.getStartedAt() == null ? now : prepared.getStartedAt())
+                .finishedAt(now)
+                .durationMs(prepared.getStartedAt() == null ? 0L
+                        : java.time.Duration.between(prepared.getStartedAt(), now).toMillis())
+                .build();
+    }
+
+    private ReActToolBatchExecutor toolExecutor() {
+        return toolBatchExecutor;
     }
 
     @Override
@@ -389,10 +474,10 @@ public class ReActAgent extends AbstractThinkActAgent {
         String result = resolveResult(context, thinkResult);
         context.setResult(result);
         context.setAttribute(REACT_RESULT_KEY, result);
-        log.info("react finalize, requestId={}, finishReason={}, result={}",
+        log.info("react finalize, requestId={}, finishReason={}, resultLength={}",
                 context.getRequestId(),
                 context.getFinishReason(),
-                shorten(result));
+                result == null ? 0 : result.length());
         return result;
     }
 
@@ -478,7 +563,8 @@ public class ReActAgent extends AbstractThinkActAgent {
             return JSON.parseObject(arguments, new TypeReference<Map<String, Object>>() {
             });
         } catch (Exception e) {
-            log.warn("parse tool arguments failed, fallback to empty map. arguments={}", arguments, e);
+            log.warn("parse tool call payload failed, fallback to empty map, errorType={}",
+                    e.getClass().getSimpleName());
             return Map.of();
         }
     }
@@ -575,17 +661,6 @@ public class ReActAgent extends AbstractThinkActAgent {
     private Map<String, Object> toolDefinitions(AgentContext context) {
         Map<String, Object> frozen = context.getAttribute("review.toolDefinitions");
         return AgentRunMode.isReview(context) && frozen != null ? frozen : requiredToolCollection(context).exportToolDefinitions();
-    }
-
-    private String shorten(String text) {
-        if (text == null) {
-            return "";
-        }
-        String normalized = text.replace('\n', ' ').replace('\r', ' ').trim();
-        if (normalized.length() <= 200) {
-            return normalized;
-        }
-        return normalized.substring(0, 200) + "...";
     }
 
     private void putIfPresent(Map<String, Object> target, String key, Object value) {

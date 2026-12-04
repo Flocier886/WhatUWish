@@ -2,6 +2,9 @@ package com.flocier.application.agent.execute.cancel;
 
 import com.flocier.domain.agent.runtime.agent.RunCancellationToken;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * 一个 Run 的协作式取消句柄。
  *
@@ -17,6 +20,7 @@ public final class RunCancellationHandle implements RunCancellationToken {
     }
 
     private final String runId;
+    private final List<Runnable> cancelListeners = new ArrayList<>();
     private State state = State.RUNNING;
     private String terminalStatus;
 
@@ -29,12 +33,39 @@ public final class RunCancellationHandle implements RunCancellationToken {
     }
 
     /** 仅首次受理返回 true；已取消或已结束都返回 false。 */
-    public synchronized boolean requestCancel() {
-        if (state != State.RUNNING) {
-            return false;
+    public boolean requestCancel() {
+        List<Runnable> listeners;
+        synchronized (this) {
+            if (state != State.RUNNING) {
+                return false;
+            }
+            state = State.CANCELLING;
+            listeners = new ArrayList<>(cancelListeners);
+            cancelListeners.clear();
         }
-        state = State.CANCELLING;
+        for (Runnable listener : listeners) {
+            try {
+                listener.run();
+            } catch (RuntimeException ignored) {
+                // 取消回调只做尽力清理，不能覆盖取消状态本身。
+            }
+        }
         return true;
+    }
+
+    /** 取消后注册的回调立即执行，保证排队任务不会漏清理。 */
+    @Override
+    public void onCancel(Runnable listener) {
+        if (listener == null) {
+            return;
+        }
+        synchronized (this) {
+            if (!isCancelled()) {
+                cancelListeners.add(listener);
+                return;
+            }
+        }
+        listener.run();
     }
 
     /** CANCELLING 或已确认为 CANCELLED 的运行对执行器可见为“已取消”。 */

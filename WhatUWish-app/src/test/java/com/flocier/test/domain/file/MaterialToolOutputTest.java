@@ -54,8 +54,8 @@ public class MaterialToolOutputTest {
         ReflectionTestUtils.setField(client, "httpClient", transport);
         ReflectionTestUtils.setField(client, "materialBridgeToken", "test-secret");
         ReflectionTestUtils.setField(client, "materialTimeoutSeconds", 3);
-        when(transport.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
-                .thenThrow(new HttpTimeoutException("timed out"));
+        when(transport.sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                .thenReturn(java.util.concurrent.CompletableFuture.failedFuture(new HttpTimeoutException("timed out")));
         var response = client.executeMaterial("http://unused.invalid", "csv_processor",
                 ToolInvokeRequest.builder().toolName("csv_processor").arguments(Map.of()).build(),
                 AgentContext.builder().build(), new MaterialFileAccessResolver.Prepared(Map.of(), List.of(), "C:/shared/run"));
@@ -63,7 +63,7 @@ public class MaterialToolOutputTest {
         assertFalse(response.isSuccess());
         assertEquals("material_transport_error", response.getErrorCode());
         var request = org.mockito.ArgumentCaptor.forClass(HttpRequest.class);
-        verify(transport).send(request.capture(), any(HttpResponse.BodyHandler.class));
+        verify(transport).sendAsync(request.capture(), any(HttpResponse.BodyHandler.class));
         assertEquals(Duration.ofSeconds(3), request.getValue().timeout().orElseThrow());
         assertEquals("application/json", request.getValue().headers().firstValue("Content-Type").orElseThrow());
     }
@@ -75,13 +75,13 @@ public class MaterialToolOutputTest {
         ReflectionTestUtils.setField(client, "httpClient", transport);
         ReflectionTestUtils.setField(client, "materialBridgeToken", "test-secret");
         ReflectionTestUtils.setField(client, "materialTimeoutSeconds", 180);
-        when(transport.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
-                .thenThrow(new HttpTimeoutException("timed out"));
+        when(transport.sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                .thenReturn(java.util.concurrent.CompletableFuture.failedFuture(new HttpTimeoutException("timed out")));
         client.executeMaterial("http://unused.invalid", "document_generate",
                 ToolInvokeRequest.builder().toolName("document_generate").arguments(Map.of()).build(),
                 AgentContext.builder().build(), new MaterialFileAccessResolver.Prepared(Map.of(), List.of(), "C:/shared/run"));
         var request = org.mockito.ArgumentCaptor.forClass(HttpRequest.class);
-        verify(transport).send(request.capture(), any(HttpResponse.BodyHandler.class));
+        verify(transport).sendAsync(request.capture(), any(HttpResponse.BodyHandler.class));
         assertEquals(Duration.ofSeconds(240), request.getValue().timeout().orElseThrow());
     }
 
@@ -92,15 +92,15 @@ public class MaterialToolOutputTest {
         ReflectionTestUtils.setField(client, "httpClient", transport);
         ReflectionTestUtils.setField(client, "materialBridgeToken", "test-secret");
         ReflectionTestUtils.setField(client, "materialTimeoutSeconds", 180);
-        when(transport.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
-                .thenThrow(new HttpTimeoutException("timed out"));
+        when(transport.sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                .thenReturn(java.util.concurrent.CompletableFuture.failedFuture(new HttpTimeoutException("timed out")));
         client.executeMaterial("http://unused.invalid", "bash",
                 ToolInvokeRequest.builder().toolName("bash")
                         .arguments(Map.of("command", "sleep 1", "timeout_sec", 600)).build(),
                 AgentContext.builder().build(),
                 new MaterialFileAccessResolver.Prepared(Map.of(), List.of(), "C:/shared/run"));
         var captured = org.mockito.ArgumentCaptor.forClass(HttpRequest.class);
-        verify(transport).send(captured.capture(), any(HttpResponse.BodyHandler.class));
+        verify(transport).sendAsync(captured.capture(), any(HttpResponse.BodyHandler.class));
         assertEquals(Duration.ofSeconds(660), captured.getValue().timeout().orElseThrow());
     }
 
@@ -171,8 +171,8 @@ public class MaterialToolOutputTest {
         HttpClient transport = mock(HttpClient.class);
         ReflectionTestUtils.setField(client, "httpClient", transport);
         ReflectionTestUtils.setField(client, "materialBridgeToken", "test-secret");
-        when(transport.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
-                .thenThrow(new InterruptedException("stopped"));
+        when(transport.sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                .thenReturn(java.util.concurrent.CompletableFuture.failedFuture(new InterruptedException("stopped")));
         try {
             var response = client.executeMaterial("http://unused.invalid", "csv_processor",
                     ToolInvokeRequest.builder().toolName("csv_processor").arguments(Map.of()).build(),

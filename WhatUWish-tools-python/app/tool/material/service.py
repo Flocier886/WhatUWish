@@ -13,6 +13,7 @@ from typing import Any
 
 from app.tool.material._compat import ToolContext, ToolResult
 from app.tool.docgen.runtime import RUNNERS as DOCGEN_RUNNERS, execute_docgen
+from app.runtime.cancellation import CancellationToken, ensure_not_cancelled
 from app.runtime.models import ToolContext as RuntimeToolContext, ToolExecuteResponse
 
 _MAX_OUTPUT = 32 * 1024 * 1024
@@ -173,9 +174,11 @@ def _check_expansion(name: str, clean: dict[str, Any]) -> None:
 
 
 def execute_material(name: str, arguments: dict[str, Any], context: RuntimeToolContext,
-                     workspace_root: str) -> ToolExecuteResponse:
+                     workspace_root: str,
+                     cancellation: CancellationToken | None = None) -> ToolExecuteResponse:
     """解析共享工作区中的文件，并把新输出路径交给 Java 登记。"""
     try:
+        ensure_not_cancelled(cancellation, "material_cancelled")
         tool = resolve_tool(name)
         with _open_workspace(workspace_root) as root:
             input_root, output_root = root / "inputs", root / "outputs"
@@ -317,6 +320,8 @@ def execute_material(name: str, arguments: dict[str, Any], context: RuntimeToolC
                 observation += "\n生成文件路径: " + ", ".join(item["relativePath"] for item in material_outputs)
                 observation += "\n本轮可直接用上述路径继续处理；后续 Run 可使用 Artifact ID。"
             summary = safe if len(encoded) <= _MAX_RESULT else _bounded_summary(safe)
+            # 同步内核无法强杀；若断连发生在执行期间，丢弃结果与本次新登记输出。
+            ensure_not_cancelled(cancellation, "material_cancelled")
             return ToolExecuteResponse(success=True, output=observation, llmObservation=observation,
                                        structured={"result": summary},
                                        materialOutputs=material_outputs)

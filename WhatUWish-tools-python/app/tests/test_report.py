@@ -420,7 +420,7 @@ def test_report_service_logs_unexpected_failure_without_request_or_artifact_secr
 
 def test_report_stream_route_emits_versioned_progress_delta_artifact_and_result(monkeypatch):
     class StreamStubService:
-        def run(self, request, *, emit):
+        def run(self, request, *, emit, cancellation=None):
             from app.tool.report.models import ReportArtifactDescriptor, ReportPhase, ReportProgressEvent, ReportResult, ReportStatus
             emit(ReportProgressEvent(eventId="evt-0001", executionId=request.execution_id, sequence=1, phase=ReportPhase.INPUTS_RESOLVED, status=ReportStatus.RUNNING, occurredAt="2026-01-01T00:00:00Z", summary="inputs"))
             emit(ReportContentDelta(executionId=request.execution_id, outputType=request.output_type, chunkIndex=1, content="draft"))

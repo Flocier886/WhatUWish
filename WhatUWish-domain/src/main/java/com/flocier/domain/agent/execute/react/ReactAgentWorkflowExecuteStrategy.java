@@ -24,6 +24,7 @@ import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
 import com.flocier.domain.agent.runtime.event.RuntimeEventType;
 import com.flocier.domain.agent.runtime.llm.LlmMessage;
 import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
+import com.flocier.domain.agent.runtime.llm.LlmTimeoutException;
 import com.flocier.domain.agent.runtime.userinput.UserInputOptions;
 import com.flocier.domain.agent.runtime.userinput.UserInputRequestRecord;
 import com.flocier.domain.agent.runtime.userinput.UserInputRequestRepository;
@@ -44,6 +45,9 @@ import org.springframework.beans.factory.annotation.Value;
 @Slf4j
 @Service
 public class ReactAgentWorkflowExecuteStrategy {
+
+    /** 步数预算耗尽的稳定错误码；终态使用 RUN_FAILED，不新增 Event 信封字段。 */
+    public static final String MAX_STEPS_REACHED = "MAX_STEPS_REACHED";
 
     @Resource
     private DefaultReactWorkflowStrategyFactory defaultReactWorkflowStrategyFactory;
@@ -170,6 +174,10 @@ public class ReactAgentWorkflowExecuteStrategy {
             );
             // 停止信号可能在最后一轮工具后到达；终态必须收敛为 CANCELLED，不能发送成功完成。
             RunCancellationGuard.throwIfCancelled(agentContext);
+            if ("max_step_reached".equals(agentContext.getFinishReason())) {
+                recordMaxStepsFailure(agentContext, result, commandEntity);
+                return;
+            }
             // 新消息已逐条写入；整条工作流成功时只确认当前活动段。
             if (workingMemoryEnabled && agentContext.getReactMemorySnapshot() != null
                     && !"max_step_reached".equals(agentContext.getFinishReason())
@@ -254,6 +262,10 @@ public class ReactAgentWorkflowExecuteStrategy {
                 }
             }
             ledgerFactService.recordRunFinished(agentContext, "WAITING_USER_INPUT", null, null, null);
+        } catch (LlmTimeoutException timeout) {
+            ledgerFactService.recordRunFinished(agentContext, "FAILED", null,
+                    LlmTimeoutException.ERROR_CODE, timeout.getMessage());
+            throw timeout;
         } catch (Exception e) {
             ledgerFactService.recordRunFinished(agentContext, "FAILED", null, "react_workflow_execute_failed", e.getMessage());
             throw e;
@@ -261,6 +273,48 @@ public class ReactAgentWorkflowExecuteStrategy {
             try { runWorkspaceService.finish(agentContext); }
             catch (Exception cleanup) { log.warn("Run 工作区清理失败, runId={}", agentContext.getAttribute("runId"), cleanup); }
         }
+    }
+
+    /**
+     * 步数预算耗尽：Run 不是成功终态，但保留已完成的工具结果、产物和工作记忆。
+     * 只发送部分结果，不发送 complete，也不写 complete 结果。
+     */
+    private void recordMaxStepsFailure(AgentContext context, String partialResult,
+                                       ExecuteCommandEntity commandEntity) {
+        Integer configuredMaxStep = context.getMaxStep() == null
+                ? commandEntity.getMaxStep()
+                : context.getMaxStep();
+        int maxStep = configuredMaxStep == null ? 0 : configuredMaxStep;
+        String summary = StringUtils.hasText(partialResult)
+                ? partialResult
+                : "运行在完成前达到步数上限；已完成 "
+                + completedToolCount(context) + " 个工具调用，已产生的文件与产物保留。";
+        String message = maxStep > 0
+                ? "已达到本次运行步数上限（" + maxStep + " 步），任务尚未完成。已完成的结果已保留；发送“继续”可接着做。"
+                : "已达到本次运行步数上限，任务尚未完成。已完成的结果已保留；发送“继续”可接着做。";
+        ledgerFactService.recordRunFinished(context, "FAILED", summary, MAX_STEPS_REACHED, message);
+        log.warn("react run reached max steps, runId={}, requestId={}, maxStep={}, summaryLength={}",
+                context.getAttribute("runId"), context.getRequestId(), maxStep, summary.length());
+        if (context.getPrinter() != null) {
+            context.getPrinter().send("result", summary);
+        }
+        if (context.getResultWriter() != null) {
+            context.getResultWriter().write(summaryResult(context, summary, commandEntity.getSessionId()));
+        }
+    }
+
+    private int completedToolCount(AgentContext context) {
+        int completed = 0;
+        List<LlmMessage> snapshot = context.getMemory();
+        if (snapshot == null) return 0;
+        for (LlmMessage message : snapshot) {
+            if (message != null && message.getRole() == LlmMessageRole.TOOL
+                    && StringUtils.hasText(message.getContent())
+                    && !message.getContent().trim().startsWith("已取消")) {
+                completed++;
+            }
+        }
+        return completed;
     }
 
     /** 取消摘要是可读事实，不携带异常或堆栈；只统计真正执行过的工具观察。 */

@@ -1,5 +1,6 @@
 package com.flocier.domain.agent.runtime.llm;
 
+import com.flocier.domain.agent.runtime.agent.RunCancellationToken;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -36,6 +37,9 @@ public class LlmRequest {
      */
     @Builder.Default
     private Boolean stream = Boolean.FALSE;
+
+    /** Run 取消信号；不进入 prompt，也不落账。 */
+    private RunCancellationToken cancellationToken;
 
     /**
      * 为后续账单、trace、tool、skill 扩展预留。

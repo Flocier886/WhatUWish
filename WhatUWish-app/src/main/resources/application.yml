@@ -63,6 +63,17 @@ conversation:
     workspace-max-total-bytes: ${AI_AGENT_FILE_WORKSPACE_MAX_TOTAL_BYTES:134217728}
     workspace-max-files: ${AI_AGENT_FILE_WORKSPACE_MAX_FILES:100}
 
+# ReAct 工具执行器：全站并发 + 每用户/每 Run 配额 + 有界队列。
+agent:
+  react:
+    tool:
+      max-concurrency: ${AI_AGENT_REACT_TOOL_MAX_CONCURRENCY:64}
+      max-per-run: ${AI_AGENT_REACT_TOOL_MAX_PER_RUN:32}
+      max-per-user: ${AI_AGENT_REACT_TOOL_MAX_PER_USER:32}
+      queue-capacity: ${AI_AGENT_REACT_TOOL_QUEUE_CAPACITY:512}
+      queue-timeout-ms: ${AI_AGENT_REACT_TOOL_QUEUE_TIMEOUT_MS:120000}
+      metrics-max-runs: ${AI_AGENT_REACT_TOOL_METRICS_MAX_RUNS:2048}
+
 # 仅当白名单程序在当前 Java Backend 的 PATH 中可用时，host_cli 才会加入会话工具集合。
 reactor:
   host-cli:
@@ -102,6 +113,11 @@ reactor:
     # ada-002 在部分上游长期限流；统一默认到 1536 维的 3-small，可在 profile 中覆盖。
     model: ${AI_AGENT_EMBEDDING_MODEL:text-embedding-3-small}
     dimensions: ${AI_AGENT_EMBEDDING_DIMENSIONS:1536}
+  llm:
+    # 只约束单次调用时长；429 重试、全局闸门在 S2b。
+    timeout-seconds: ${AI_AGENT_LLM_TIMEOUT_SECONDS:600}
+    connect-timeout-seconds: ${AI_AGENT_LLM_CONNECT_TIMEOUT_SECONDS:10}
+    read-timeout-seconds: ${AI_AGENT_LLM_READ_TIMEOUT_SECONDS:0}
 
 # 沿用 master 的默认复盘预算；部署独立审计表后才可建立执行记录。
 memory:

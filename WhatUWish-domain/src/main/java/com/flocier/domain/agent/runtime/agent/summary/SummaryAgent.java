@@ -61,6 +61,7 @@ public class SummaryAgent extends AbstractSummaryAgent {
                 .model(resolveModel(reactorConfig))
                 .temperature(reactorConfig.getSummaryTemperature())
                 .messages(summaryMessages)
+                .cancellationToken(context.getCancellationToken())
                 .attributes(buildLedgerAttributes(context))
                 .build());
 

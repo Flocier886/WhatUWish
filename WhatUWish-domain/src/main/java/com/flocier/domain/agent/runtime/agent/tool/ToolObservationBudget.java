@@ -43,7 +43,8 @@ public final class ToolObservationBudget {
                     + "Preview (first 2 KB):\n" + observation.substring(0, PREVIEW_CHARS)
                     + "\n</persisted-output>";
         } catch (Exception failure) {
-            log.warn("persist oversized observation failed, tool={}", toolName, failure);
+            log.warn("persist oversized tool output failed, tool={}, errorType={}",
+                    toolName, failure.getClass().getSimpleName());
             return clipped(observation, cap);
         }
     }

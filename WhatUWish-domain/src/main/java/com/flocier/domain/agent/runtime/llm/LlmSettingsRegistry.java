@@ -68,6 +68,9 @@ public class LlmSettingsRegistry {
                 .temperature(modelConfig.getTemperature())
                 .maxTokens(modelConfig.getMaxTokens())
                 .timeoutSeconds(modelConfig.getTimeoutSeconds())
+                .connectTimeoutSeconds(modelConfig.getConnectTimeoutSeconds())
+                .readTimeoutSeconds(modelConfig.getReadTimeoutSeconds())
+                .parallelToolCalls(modelConfig.getParallelToolCalls())
                 .extParams(extParams)
                 .build();
     }
