@@ -137,7 +137,8 @@ public class RuntimeEventMapper {
                     .findFirst().map(RunWaitingUserInputPayload::from)
                     .orElseGet(RunWaitingUserInputPayload::new);
         } catch (RuntimeException failure) {
-            log.warn("等待用户输入 payload 读取失败，回退桌面语义, runId={}", run.getRunId(), failure);
+            log.warn("等待用户输入 payload 读取失败，回退桌面语义, runId={}, errorType={}",
+                    run.getRunId(), failure.getClass().getSimpleName());
             return new RunWaitingUserInputPayload();
         }
     }

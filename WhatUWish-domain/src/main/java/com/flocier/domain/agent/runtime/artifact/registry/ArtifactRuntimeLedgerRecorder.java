@@ -65,8 +65,8 @@ public class ArtifactRuntimeLedgerRecorder {
                 }
             }
         } catch (Exception e) {
-            log.warn("runtime artifact record skipped, toolInvocationId={}, toolCallId={}, reason={}",
-                    toolInvocation.getToolInvocationId(), toolInvocation.getToolCallId(), e.getMessage(), e);
+            log.warn("runtime artifact record skipped, toolInvocationId={}, toolCallId={}, errorType={}",
+                    toolInvocation.getToolInvocationId(), toolInvocation.getToolCallId(), e.getClass().getSimpleName());
         }
         return List.copyOf(recorded);
     }
@@ -117,8 +117,8 @@ public class ArtifactRuntimeLedgerRecorder {
                     .build();
             return ledgerRecordingService.recordArtifact(entity);
         } catch (Exception e) {
-            log.warn("runtime artifact record one skipped, toolInvocationId={}, artifactKey={}, reason={}",
-                    toolInvocation.getToolInvocationId(), binding == null ? null : binding.artifactKey(), e.getMessage(), e);
+            log.warn("runtime artifact record one skipped, toolInvocationId={}, artifactKey={}, errorType={}",
+                    toolInvocation.getToolInvocationId(), binding == null ? null : binding.artifactKey(), e.getClass().getSimpleName());
             return null;
         }
     }
@@ -142,7 +142,8 @@ public class ArtifactRuntimeLedgerRecorder {
         try {
             runtimeEventPublisher.publish(runtimeEventMapper.artifactCreated(entity, agentId));
         } catch (Exception e) {
-            log.warn("runtime artifact event publish skipped, artifactId={}, reason={}", entity.getArtifactId(), e.getMessage(), e);
+            log.warn("runtime artifact event publish skipped, artifactId={}, errorType={}",
+                    entity.getArtifactId(), e.getClass().getSimpleName());
         }
     }
 

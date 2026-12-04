@@ -93,7 +93,8 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
         try {
             emitter.complete();
         } catch (Exception e) {
-            log.debug("runtime SSE completion ignored, runId={}, reason={}", scope.getRunId(), e.getMessage());
+            log.debug("runtime SSE completion ignored, runId={}, errorType={}",
+                    scope.getRunId(), e.getClass().getSimpleName());
         }
     }
 
@@ -221,7 +222,8 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
             try {
                 emitter.complete();
             } catch (Exception e) {
-                log.debug("runtime resume SSE completion ignored, runId={}, reason={}", scope.getRunId(), e.getMessage());
+                log.debug("runtime resume SSE completion ignored, runId={}, errorType={}",
+                        scope.getRunId(), e.getClass().getSimpleName());
             }
         }
 
@@ -255,8 +257,8 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
             }
             emitter.complete();
         } catch (Exception failure) {
-            log.debug("runtime resume replay-only stream closed, runId={}, reason={}",
-                    run.getRunId(), failure.getMessage());
+            log.debug("runtime resume replay-only stream closed, runId={}, errorType={}",
+                    run.getRunId(), failure.getClass().getSimpleName());
             try {
                 emitter.complete();
             } catch (Exception ignored) {

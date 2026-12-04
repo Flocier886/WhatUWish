@@ -29,12 +29,18 @@ public final class LlmCallCancellation {
             throw new RunCancelledException();
         }
         Thread caller = Thread.currentThread();
+        Object stateLock = new Object();
         AtomicBoolean active = new AtomicBoolean(true);
-        token.onCancel(() -> {
-            if (active.get()) {
-                caller.interrupt();
+        Runnable listener = () -> {
+            // 与 finally 的 active=false 共用同一把锁：要么本次调用仍活跃并收到中断，
+            // 要么调用已结束、绝不再向池化线程补中断。
+            synchronized (stateLock) {
+                if (active.get()) {
+                    caller.interrupt();
+                }
             }
-        });
+        };
+        token.onCancel(listener);
         try {
             T result = call.get();
             if (token.isCancelled()) {
@@ -49,7 +55,11 @@ public final class LlmCallCancellation {
             }
             throw failure;
         } finally {
-            active.set(false);
+            synchronized (stateLock) {
+                active.set(false);
+            }
+            // 调用结束立即注销，避免长 Run 的监听器列表持续增长。
+            token.removeCancelListener(listener);
             // 中断只用于中止本次调用，不能泄漏到后续工具/落账逻辑。
             Thread.interrupted();
         }

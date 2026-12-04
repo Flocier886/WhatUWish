@@ -132,7 +132,8 @@ public class ReActAgent extends AbstractThinkActAgent {
                 context.setAttribute("workingMemory.nextSeq", 0);
             }
         } catch (Exception e) {
-            log.warn("working memory compaction failed, requestId={}", context.getRequestId(), e);
+            log.warn("working memory compaction failed, requestId={}, errorType={}",
+                    context.getRequestId(), e.getClass().getSimpleName());
         }
         context.setAttribute(REACT_LAST_PROMPT_KEY, prompt);
         log.info("react think start, requestId={}, step={}/{}, memorySize={}",
@@ -364,8 +365,10 @@ public class ReActAgent extends AbstractThinkActAgent {
         try {
             return toolRunner.execute(prepared, context);
         } catch (RuntimeException exception) {
-            log.error("react prepared tool execution failed unexpectedly, toolName={}, toolCallId={}",
-                    prepared.getRequest().getToolName(), prepared.getRequest().getToolCallId(), exception);
+            // D-021 / P2-8：异常 message 可能含工具参数或用户内容，对外只给稳定错误码与通用文案。
+            log.error("react prepared tool execution failed unexpectedly, toolName={}, toolCallId={}, errorType={}",
+                    prepared.getRequest().getToolName(), prepared.getRequest().getToolCallId(),
+                    exception.getClass().getSimpleName());
             return ToolExecutionResult.builder()
                     .toolName(prepared.getRequest().getToolName())
                     .toolCallId(prepared.getRequest().getToolCallId())
@@ -373,7 +376,7 @@ public class ReActAgent extends AbstractThinkActAgent {
                     .success(false)
                     .status("failed")
                     .errorCode("tool_execute_error")
-                    .errorMessage(exception.getMessage())
+                    .errorMessage("工具执行异常。")
                     .arguments(new LinkedHashMap<>(prepared.getRequest().getArguments()))
                     .metadata(new LinkedHashMap<>(prepared.getRequest().getMetadata()))
                     .outputText("工具执行异常。")

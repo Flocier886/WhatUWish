@@ -73,7 +73,7 @@ public class RuntimeEventSessionRegistry {
             try {
                 subscriber.onHeartbeat();
             } catch (Exception e) {
-                log.debug("runtime event heartbeat skipped, reason={}", e.getMessage());
+                log.debug("runtime event heartbeat skipped, errorType={}", e.getClass().getSimpleName());
             }
         }, 15, 15, TimeUnit.SECONDS);
     }
@@ -135,7 +135,8 @@ public class RuntimeEventSessionRegistry {
                 try {
                     subscriber.onEvent(event);
                 } catch (Exception e) {
-                    log.info("runtime event subscriber closed, runId={}, eventId={}, reason={}", event.getRunId(), event.getEventId(), e.getMessage());
+                    log.info("runtime event subscriber closed, runId={}, eventId={}, errorType={}",
+                            event.getRunId(), event.getEventId(), e.getClass().getSimpleName());
                     subscribers.remove(subscriber);
                 }
             }

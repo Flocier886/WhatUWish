@@ -14,6 +14,7 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -25,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * ReAct 同轮工具调用的专用调度器。
@@ -39,8 +41,10 @@ public class ReActToolBatchExecutor implements Executor {
 
     public static final String QUEUE_FULL = "TOOL_QUEUE_FULL";
     public static final String QUEUE_TIMEOUT = "TOOL_QUEUE_TIMEOUT";
+    public static final String TOOL_EXECUTE_ERROR = "tool_execute_error";
     public static final String QUEUE_FULL_MESSAGE = "当前任务较多，该工具调用未执行，请稍后重试。";
     public static final String QUEUE_TIMEOUT_MESSAGE = "该工具调用排队超时，未执行，请稍后重试。";
+    public static final String TOOL_EXECUTE_ERROR_MESSAGE = "工具执行异常。";
 
     @Value("${agent.react.tool.max-concurrency:64}")
     private int maxConcurrency = 64;
@@ -79,6 +83,7 @@ public class ReActToolBatchExecutor implements Executor {
         if (command == null) {
             throw new NullPointerException("command");
         }
+        AtomicReference<RejectedExecutionException> rejection = new AtomicReference<>();
         CompletableFuture<ToolExecutionResult> future = submit(new ToolTask() {
             @Override
             public String userId() { return null; }
@@ -97,14 +102,27 @@ public class ReActToolBatchExecutor implements Executor {
             public ToolExecutionResult cancelled() { return null; }
             @Override
             public ToolExecutionResult rejected(String errorCode, String message) {
-                throw new RejectedExecutionException(message);
+                rejection.set(new RejectedExecutionException(message));
+                return null;
             }
         });
+        // 不在 whenComplete 内抛异常：CompletableFuture 会吞掉该异常，调用方与指标都看不到。
         future.whenComplete((result, failure) -> {
+            if (failure instanceof CancellationException) {
+                return;
+            }
             if (failure != null) {
-                throw new RejectedExecutionException(failure.getMessage(), failure);
+                log.error("react tool runnable failed, errorType={}", failure.getClass().getSimpleName());
+            } else if (rejection.get() != null) {
+                log.warn("react tool runnable rejected, errorCode={}, errorType={}",
+                        result == null ? null : result.getErrorCode(), "RejectedExecutionException");
             }
         });
+        // 队列满在 submit 内同步返回；让兼容入口的调用方仍能观察到拒绝。
+        RejectedExecutionException rejected = rejection.get();
+        if (rejected != null) {
+            throw rejected;
+        }
     }
 
     /**
@@ -142,7 +160,10 @@ public class ReActToolBatchExecutor implements Executor {
 
         RunCancellationToken token = toolTask.cancellationToken();
         if (token != null) {
-            token.onCancel(() -> cancelRun(task.runKey));
+            Runnable cancelListener = () -> cancelRun(task.runKey);
+            token.onCancel(cancelListener);
+            // 任务结束后立即注销，避免长 Run 每个工具调用都累积一个取消闭包。
+            task.future.whenComplete((result, failure) -> token.removeCancelListener(cancelListener));
         }
         return task.future;
     }
@@ -336,10 +357,11 @@ public class ReActToolBatchExecutor implements Executor {
             cancelled = true;
             result = task.task.cancelled();
         } catch (Throwable failure) {
-            log.error("react tool task failed, userId={}, runId={}, traceId={}, toolCallId={}, toolName={}",
-                    task.userId, task.runId, task.traceId, task.toolCallId, task.toolName, failure);
-            result = task.task.rejected("tool_execute_error",
-                    failure.getMessage() == null ? "工具执行异常。" : failure.getMessage());
+            // D-021：只记录异常类型；Throwable message/堆栈可能包含参数或用户内容。
+            log.error("react tool task failed, userId={}, runId={}, traceId={}, toolCallId={}, toolName={}, errorType={}",
+                    task.userId, task.runId, task.traceId, task.toolCallId, task.toolName,
+                    failure.getClass().getSimpleName());
+            result = rejectedQuietly(task, TOOL_EXECUTE_ERROR, TOOL_EXECUTE_ERROR_MESSAGE);
         } finally {
             long finishedAt = System.nanoTime();
             durationNanos = task.startedAtNanos == 0L ? 0L : finishedAt - task.startedAtNanos;
@@ -347,6 +369,10 @@ public class ReActToolBatchExecutor implements Executor {
 
         boolean wasCancelled = cancelled || task.cancelled.get()
                 || task.task.cancellationToken() != null && task.task.cancellationToken().isCancelled();
+        if (wasCancelled) {
+            // 工具可能在取消后才自然返回；不得把迟到的成功结果交给调用方。
+            result = task.task.cancelled();
+        }
         synchronized (lock) {
             running.remove(task.sequence);
             decrement(activeByUser, task.userKey);
@@ -415,9 +441,23 @@ public class ReActToolBatchExecutor implements Executor {
             metrics.cancelledQueued(task.identity(), task.queueWaitMs());
             task.future.complete(task.task.cancelled());
         }
+        // 立即以 cancelled 完成 running future：即使工具忽略中断，ReAct 的 wave join
+        // 也会在 5s 内收敛；worker 之后自然结束，但不会再完成该 future。
+        for (Task task : runningCancelled) {
+            task.future.complete(task.task.cancelled());
+        }
         if (!runningCancelled.isEmpty()) {
-            log.info("react tool run cancelled, runId={}, queuedRemoved={}, runningInterrupted={}",
+            log.info("react tool run cancelled, runId={}, queuedRemoved={}, runningIrreversible={}",
                     runKey, queuedCancelled.size(), runningCancelled.size());
+        }
+    }
+
+    /** 拒绝结果构造失败也不能让 worker 线程带着未完成 future 退出。 */
+    private static ToolExecutionResult rejectedQuietly(Task task, String errorCode, String message) {
+        try {
+            return task.task.rejected(errorCode, message);
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 

@@ -80,9 +80,10 @@ public class MaterialTool implements BaseTool {
             Thread.currentThread().interrupt();
             return ToolResultPayload.failure("material_interrupted", "材料处理已中断", "材料处理已中断，未交付本次产物。");
         } catch (IllegalArgumentException failure) {
-            return ToolResultPayload.failure("material_access_denied", failure.getMessage(), "材料访问失败：" + failure.getMessage());
+            // 异常 message 可能含用户路径/参数，对外只给稳定错误码与通用文案。
+            return ToolResultPayload.failure("material_access_denied", "材料访问失败", "材料访问失败，请检查文件授权与工作区。");
         } catch (Exception failure) {
-            log.error("材料工具执行失败，toolName={}", name, failure);
+            log.error("材料工具执行失败，toolName={}, errorType={}", name, failure.getClass().getSimpleName());
             return ToolResultPayload.failure("material_output_failed", "材料输出持久化失败",
                     "材料输出持久化失败，本次结果不可作为已交付文件使用。");
         }

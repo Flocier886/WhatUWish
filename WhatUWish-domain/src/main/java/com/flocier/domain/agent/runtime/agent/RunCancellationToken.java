@@ -18,4 +18,12 @@ public interface RunCancellationToken {
             listener.run();
         }
     }
+
+    /**
+     * 移除取消回调。实现方应保证已触发/已清空的回调集合安全；默认实现无监听器可移除。
+     * 调用方必须在一次阻塞调用结束后移除监听器，避免长 Run 累积闭包。
+     */
+    default void removeCancelListener(Runnable listener) {
+        // 默认 token 不支持持久监听器，无需清理。
+    }
 }

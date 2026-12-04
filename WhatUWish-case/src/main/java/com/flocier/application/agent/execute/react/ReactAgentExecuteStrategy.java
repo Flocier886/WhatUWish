@@ -83,25 +83,25 @@ public class ReactAgentExecuteStrategy implements IExecuteStrategy {
         try {
             // Run 生命周期由 domain workflow 统一记录，application 入口只负责上下文适配与异常透传。
             reactAgentWorkflowExecuteStrategy.execute(commandEntity, agentContext);
-            log.info("react execute finished, agentId={}, sessionId={}, runId={}, requestId={}, status=COMPLETED, resultPreview={}",
+            String result = agentContext.getResult();
+            log.info("react execute finished, agentId={}, sessionId={}, runId={}, requestId={}, status=COMPLETED, resultLength={}",
                     request.getAiAgentId(),
                     request.getSessionId(),
                     runId,
                     requestId,
-                    preview(agentContext.getResult()));
+                    result == null ? 0 : result.length());
         } catch (Exception e) {
             failure = e;
             if (e instanceof RunCancelledException) {
                 log.info("react execute cancelled, agentId={}, sessionId={}, runId={}, requestId={}",
                         request.getAiAgentId(), request.getSessionId(), runId, requestId);
             } else {
-                log.error("react execute failed, agentId={}, sessionId={}, runId={}, requestId={}, error={}",
+                log.error("react execute failed, agentId={}, sessionId={}, runId={}, requestId={}, errorType={}",
                         request.getAiAgentId(),
                         request.getSessionId(),
                         runId,
                         requestId,
-                        e.getMessage(),
-                        e);
+                        e.getClass().getSimpleName());
             }
             throw e;
         } finally {
@@ -119,13 +119,5 @@ public class ReactAgentExecuteStrategy implements IExecuteStrategy {
             return ledgerStatus;
         }
         return failure instanceof RunCancelledException ? "CANCELLED" : "FAILED";
-    }
-
-    private String preview(String text) {
-        if (text == null) {
-            return "";
-        }
-        String normalized = text.replace('\n', ' ').replace('\r', ' ').trim();
-        return normalized.length() <= 200 ? normalized : normalized.substring(0, 200) + "...";
     }
 }

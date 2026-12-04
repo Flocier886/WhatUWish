@@ -3,6 +3,7 @@ package com.flocier.domain.agent.runtime.agent.tool;
 import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.AgentRunMode;
+import com.flocier.domain.agent.runtime.agent.RunCancellationGuard;
 import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeLedgerRecorder;
 import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeCollector;
 import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeFormatter;
@@ -61,10 +62,14 @@ public class DefaultToolRunner implements ToolRunner {
                 request.getSessionId(),
                 context == null ? null : context.getAttribute("runId"),
                 request.getStep());
+        if (RunCancellationGuard.isCancelled(context)) {
+            return PreparedToolExecution.failed(request, startedAt, cancelledResult(request, startedAt));
+        }
 
         try { AgentRunMode.checkTool(context, request.getToolName()); }
         catch (RuntimeException e) { return PreparedToolExecution.failed(request, startedAt,
-                buildInfrastructureFailureResult(request, startedAt, "review_tool_denied", e.getMessage(), e.getMessage())); }
+                buildInfrastructureFailureResult(request, startedAt, "review_tool_denied",
+                        "当前运行模式不允许调用该工具。", "当前运行模式不允许调用工具 " + request.getToolName() + "。")); }
         BaseTool tool;
         try {
             tool = toolCollection.getRequired(request.getToolName());
@@ -79,7 +84,7 @@ public class DefaultToolRunner implements ToolRunner {
                     request,
                     startedAt,
                     "tool_not_found",
-                    e.getMessage(),
+                    "当前运行时未找到该工具。",
                     "当前运行时未找到工具 " + request.getToolName() + "，请改用其他已注册工具。"
             );
             logFailure(context, request, result, e, false);
@@ -96,10 +101,14 @@ public class DefaultToolRunner implements ToolRunner {
                                                  AgentContext context,
                                                  String sourceType,
                                                  Instant startedAt) {
+        if (RunCancellationGuard.isCancelled(context)) {
+            return PreparedToolExecution.failed(request, startedAt, cancelledResult(request, startedAt));
+        }
         // 分流器直接进入此方法时也先校验权限，避免将拒绝误报为账本故障。
         try { AgentRunMode.checkTool(context, tool.name()); }
         catch (RuntimeException e) { return PreparedToolExecution.failed(request, startedAt,
-                buildInfrastructureFailureResult(request, startedAt, "review_tool_denied", e.getMessage(), e.getMessage())); }
+                buildInfrastructureFailureResult(request, startedAt, "review_tool_denied",
+                        "当前运行模式不允许调用该工具。", "当前运行模式不允许调用工具 " + tool.name() + "。")); }
         ToolInvocationLedgerEntity invocation;
         try {
             invocation = startInvocation(context, request, tool.name(), sourceType);
@@ -142,9 +151,16 @@ public class DefaultToolRunner implements ToolRunner {
         BaseTool tool = prepared.getTool();
         ToolInvocationLedgerEntity invocation = prepared.getInvocation();
         Instant startedAt = prepared.getStartedAt();
+        // 取消后不再开始新工具，也不写完成账本/产物；已开始的真实副作用不回滚。
+        if (RunCancellationGuard.isCancelled(context)) {
+            return cancelledResult(request, startedAt);
+        }
         try {
             AgentRunMode.checkTool(context, tool.name());
             Object payload = tool.execute(request, context);
+            if (RunCancellationGuard.isCancelled(context)) {
+                return cancelledResult(request, startedAt);
+            }
             Instant finishedAt = Instant.now();
             ToolPayloadView payloadView = normalizePayload(tool.name(), payload, context);
             ToolExecutionResult result = ToolExecutionResult.builder()
@@ -168,11 +184,17 @@ public class DefaultToolRunner implements ToolRunner {
                     .artifactDescriptors(copyArtifactDescriptors(payloadView.artifactDescriptors()))
                     .attributes(new LinkedHashMap<>())
                     .build();
+            if (RunCancellationGuard.isCancelled(context)) {
+                return cancelledResult(request, startedAt);
+            }
             // 材料产物先经账本批量登记；不能预先把尚未提交的 ID 写入运行 Registry。
             if (!AgentRunMode.isReview(context) && !(tool instanceof MaterialTool))
                 registerArtifactsAndEnrichObservation(context, request, result);
             if (!AgentRunMode.isReview(context) && tool instanceof MaterialTool)
                 workspaceArtifactDeliveryService.register(context, request, result, invocation);
+            if (RunCancellationGuard.isCancelled(context)) {
+                return cancelledResult(request, startedAt);
+            }
             // 产物登记可能把材料工具结果改成失败；日志必须记录最终可见的状态。
             log.info("tool run finished, toolName={}, toolCallId={}, requestId={}, runId={}, success={}, status={}, errorCode={}, durationMs={}, observationLength={}",
                     result.getToolName(),
@@ -195,12 +217,15 @@ public class DefaultToolRunner implements ToolRunner {
             }
             return result;
         } catch (Exception e) {
+            if (RunCancellationGuard.isCancelled(context)) {
+                return cancelledResult(request, startedAt);
+            }
             ToolExecutionResult result = buildInfrastructureFailureResult(
                     request,
                     startedAt,
                     "tool_execute_error",
-                    e.getMessage(),
-                    "工具 " + request.getToolName() + " 执行异常：" + safe(e.getMessage())
+                    "工具执行异常。",
+                    "工具 " + request.getToolName() + " 执行异常，请基于已完成的其他工具结果继续决策。"
             );
             logFailure(context, request, result, e, true);
             finishInvocation(context, request, invocation, result);
@@ -269,24 +294,29 @@ public class DefaultToolRunner implements ToolRunner {
         if (ledgerFactService == null || invocation == null) {
             return invocation;
         }
+        // 取消后不写完成事实；已开始的 RUNNING 事实保留，由 T-58 真实栈确认清理语义。
+        if (RunCancellationGuard.isCancelled(context)) {
+            return invocation;
+        }
         try {
             return ledgerFactService.finishToolInvocation(invocation, result);
         } catch (RuntimeException e) {
             result.putAttribute("ledgerLifecycle", "finish_failed");
-            log.error("tool result ledger finish failed, toolName={}, toolCallId={}, requestId={}, runId={}, reason={}",
+            log.error("tool result ledger finish failed, toolName={}, toolCallId={}, requestId={}, runId={}, errorType={}",
                     result.getToolName(), request.getToolCallId(), request.getRequestId(),
-                    context == null ? null : context.getAttribute("runId"), e.getMessage(), e);
+                    context == null ? null : context.getAttribute("runId"), e.getClass().getSimpleName());
             return null;
         }
     }
 
     private ToolExecutionResult ledgerStartFailure(ToolInvokeRequest request, Instant startedAt, RuntimeException exception) {
         ToolExecutionResult result = buildInfrastructureFailureResult(request, startedAt,
-                "tool_ledger_start_failed", exception.getMessage(),
+                "tool_ledger_start_failed", "工具调用未能建立可信的开始事实。",
                 "工具调用未能建立可信的开始事实，因此运行时没有执行该工具。请稍后重试或检查账本服务。");
         result.putAttribute("ledgerLifecycle", "start_failed");
-        log.error("tool invocation ledger start failed, toolName={}, toolCallId={}, requestId={}, reason={}",
-                request.getToolName(), request.getToolCallId(), request.getRequestId(), exception.getMessage(), exception);
+        log.error("tool invocation ledger start failed, toolName={}, toolCallId={}, requestId={}, errorType={}",
+                request.getToolName(), request.getToolCallId(), request.getRequestId(),
+                exception == null ? null : exception.getClass().getSimpleName());
         return result;
     }
 
@@ -294,7 +324,7 @@ public class DefaultToolRunner implements ToolRunner {
                                  ToolInvokeRequest request,
                                  ToolExecutionResult result,
                                  ToolInvocationLedgerEntity toolInvocation) {
-        if (artifactRuntimeLedgerRecorder != null) {
+        if (artifactRuntimeLedgerRecorder != null && !RunCancellationGuard.isCancelled(context)) {
             artifactRuntimeLedgerRecorder.recordToolArtifacts(context, request, result, toolInvocation);
         }
     }
@@ -313,6 +343,35 @@ public class DefaultToolRunner implements ToolRunner {
         context.requireArtifactRuntimeRegistry().registerAll(source, artifactRuntimeCollector.collect(request, result, context));
         result.setLlmObservation(artifactRuntimeFormatter.appendToolArtifactSummary(
                 result.getLlmObservation(), context.requireArtifactRuntimeRegistry().findByToolCallId(source.getToolCallId())));
+    }
+
+    /**
+     * 取消后的稳定结果：不写完成账本、不登记产物；真实副作用由工具自行负责。
+     */
+    private ToolExecutionResult cancelledResult(ToolInvokeRequest request, Instant startedAt) {
+        Instant finishedAt = Instant.now();
+        String toolName = request.getToolName();
+        return ToolExecutionResult.builder()
+                .toolName(toolName)
+                .toolCallId(request.getToolCallId())
+                .sourceType(request.getSourceHint())
+                .success(false)
+                .status("cancelled")
+                .errorCode("RUN_CANCELLED")
+                .errorMessage("用户已停止运行")
+                .arguments(recordableArguments(request))
+                .metadata(copyMap(request.getMetadata()))
+                .outputText("已取消，未执行。")
+                .llmObservation("工具 " + toolName + " 已取消，未执行。")
+                .structuredOutput(Map.of("toolName", String.valueOf(toolName), "status", "CANCELLED"))
+                .ledgerFacts(List.of())
+                .artifactRefs(List.of())
+                .artifactDescriptors(List.of())
+                .attributes(new LinkedHashMap<>())
+                .startedAt(startedAt == null ? finishedAt : startedAt)
+                .finishedAt(finishedAt)
+                .durationMs(startedAt == null ? 0L : Duration.between(startedAt, finishedAt).toMillis())
+                .build();
     }
 
     /**

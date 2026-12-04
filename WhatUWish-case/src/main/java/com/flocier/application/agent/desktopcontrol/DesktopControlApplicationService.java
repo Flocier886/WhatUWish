@@ -104,6 +104,7 @@ public class DesktopControlApplicationService {
 
     private void closeQuietly(DesktopControlRecord record) {
         try { desktopSessionPort.close(record.getSourceRequestId(), record.getSessionId(), record.getOwnerKey()); }
-        catch (RuntimeException failure) { log.warn("关闭桌面 hold 失败, controlId={}", record.getControlId(), failure); }
+        catch (RuntimeException failure) { log.warn("关闭桌面 hold 失败, controlId={}, errorType={}",
+                record.getControlId(), failure.getClass().getSimpleName()); }
     }
 }

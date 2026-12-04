@@ -63,8 +63,9 @@ public class PythonToolClient {
             }
             CompletableFuture<HttpResponse<String>> future =
                     httpClient.sendAsync(httpRequest, HttpResponse.BodyHandlers.ofString());
-            if (token != null) {
-                token.onCancel(() -> future.cancel(true));
+            Runnable cancelListener = token == null ? null : () -> future.cancel(true);
+            if (cancelListener != null) {
+                token.onCancel(cancelListener);
             }
             HttpResponse<String> response;
             try {
@@ -82,6 +83,11 @@ public class PythonToolClient {
                 }
                 if (cause instanceof IOException io) throw io;
                 throw failure;
+            } finally {
+                // 调用结束立即注销；长 Run 的 token 不能累积每个 HTTP 调用的闭包。
+                if (cancelListener != null) {
+                    token.removeCancelListener(cancelListener);
+                }
             }
             if (response.statusCode() >= 200 && response.statusCode() < 300) {
                 return JSON.parseObject(response.body(), PythonToolResponseEntity.class);
@@ -95,18 +101,20 @@ public class PythonToolClient {
             failed.setMetadata(Map.of("responseBody", response.body()));
             return failed;
         } catch (IOException e) {
-            log.error("python tool io call failed, toolName={}, url={}", toolName, url, e);
+            log.error("python tool io call failed, toolName={}, errorType={}",
+                    toolName, e.getClass().getSimpleName());
             PythonToolResponseEntity failed = new PythonToolResponseEntity();
             failed.setSuccess(false);
             failed.setErrorCode("python_tool_io_error");
-            failed.setErrorMessage(e.getMessage());
+            failed.setErrorMessage("Python 工具服务不可用或调用被中断。");
             return failed;
         } catch (Exception e) {
-            log.error("python tool call failed, toolName={}, url={}", toolName, url, e);
+            log.error("python tool call failed, toolName={}, errorType={}",
+                    toolName, e.getClass().getSimpleName());
             PythonToolResponseEntity failed = new PythonToolResponseEntity();
             failed.setSuccess(false);
             failed.setErrorCode("python_tool_call_failed");
-            failed.setErrorMessage(e.getMessage());
+            failed.setErrorMessage("Python 工具调用失败。");
             return failed;
         }
     }
@@ -135,8 +143,9 @@ public class PythonToolClient {
             }
             CompletableFuture<HttpResponse<String>> future =
                     httpClient.sendAsync(httpRequest, HttpResponse.BodyHandlers.ofString());
-            if (token != null) {
-                token.onCancel(() -> future.cancel(true));
+            Runnable cancelListener = token == null ? null : () -> future.cancel(true);
+            if (cancelListener != null) {
+                token.onCancel(cancelListener);
             }
             HttpResponse<String> response;
             try {
@@ -154,12 +163,18 @@ public class PythonToolClient {
                 }
                 if (cause instanceof IOException io) throw io;
                 throw failure;
+            } finally {
+                if (cancelListener != null) {
+                    token.removeCancelListener(cancelListener);
+                }
             }
             if (response.statusCode() >= 200 && response.statusCode() < 300)
                 return JSON.parseObject(response.body(), PythonToolResponseEntity.class);
             return materialFailure("material_http_error", "材料服务返回状态 " + response.statusCode());
         } catch (Exception failure) {
-            log.warn("material tool failed, toolName={}", toolName, failure);
+            // D-021：不输出完整异常（message 可能含路径/参数），只保留工具名与异常类型。
+            log.warn("material tool failed, toolName={}, errorType={}",
+                    toolName, failure.getClass().getSimpleName());
             return materialFailure("material_transport_error", "材料服务不可用或处理超时");
         }
     }

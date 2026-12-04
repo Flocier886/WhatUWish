@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -162,7 +163,8 @@ public class ReActToolBatchExecutorCapacityTest {
         release.countDown();
         running.get(2, TimeUnit.SECONDS);
         // 取消按 Run 传播：排队的工具立即移除，执行中的同 Run 工具也被标记为取消。
-        assertEquals(2L, totals(executor.metricsSnapshot(null, null, null, 10)).get("cancelled"));
+        // metrics 由 worker 自然结束时更新，future 则已在 cancelRun 中提前完成。
+        awaitTrue(() -> totals(executor.metricsSnapshot(null, null, null, 10)).get("cancelled").equals(2L), 2_000L);
     }
 
     @Test
@@ -186,6 +188,26 @@ public class ReActToolBatchExecutorCapacityTest {
         assertEquals("RUN_CANCELLED", result.getErrorCode());
         assertTrue("取消应在 5s 内完成，实际 " + elapsedMs + "ms", elapsedMs < 5_000L);
         awaitTrue(() -> active() == 0, 2_000L);
+    }
+
+    @Test
+    public void shouldPropagateQueueFullRejectionToRunnableCaller() throws Exception {
+        executor = executor(1, 4, 8, 1, 30_000L);
+        CountDownLatch release = new CountDownLatch(1);
+        CompletableFuture<ToolExecutionResult> running = executor.submit(new TestTask(
+                "user-a", "run-a", "trace-a", null, () -> { await(release); return success("running"); }));
+        awaitTrue(() -> active() == 1, 2_000L);
+        executor.submit(new TestTask("user-a", "run-a", "trace-a", null, () -> success("queued")));
+
+        try {
+            executor.execute(() -> { });
+            assertTrue("队列满时 execute(Runnable) 必须同步抛出拒绝", false);
+        } catch (RejectedExecutionException expected) {
+            assertTrue(expected.getMessage() != null && !expected.getMessage().isBlank());
+        } finally {
+            release.countDown();
+            running.get(2, TimeUnit.SECONDS);
+        }
     }
 
     @Test

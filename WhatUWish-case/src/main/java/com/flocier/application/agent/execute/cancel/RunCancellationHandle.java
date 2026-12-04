@@ -68,6 +68,14 @@ public final class RunCancellationHandle implements RunCancellationToken {
         listener.run();
     }
 
+    /** 调用结束后注销监听器；已取消时监听器列表已被清空，本方法为安全空操作。 */
+    @Override
+    public synchronized void removeCancelListener(Runnable listener) {
+        if (listener != null) {
+            cancelListeners.remove(listener);
+        }
+    }
+
     /** CANCELLING 或已确认为 CANCELLED 的运行对执行器可见为“已取消”。 */
     @Override
     public synchronized boolean isCancelled() {

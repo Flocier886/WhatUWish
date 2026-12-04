@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -63,7 +64,10 @@ def execute_bash(request: MaterialExecuteRequest,
                         owner_key=owner, sandbox_id=lease.sandbox_id, generation=lease.generation)
                     before_remote = snapshot_remote_files(lease.sandbox, remote_root, skip_top=("inputs", "skills"))
                     exit_code, stdout, stderr, timed_out = _run_command(
-                        lease.sandbox, command, remote_root, timeout)
+                        lease.sandbox, command, remote_root, timeout, cancellation)
+                    # 远端进程已被 kill/stop 后不再回传或登记本轮产物。
+                    if cancellation is not None and cancellation.is_cancelled:
+                        return _cancelled_bash()
                     downloaded: list[Path] = []
                     download_changed_files(
                         lease.sandbox, remote_root, root, before_remote,
@@ -197,15 +201,20 @@ def _run_local_command(command: str, cwd: Path, timeout: int,
     env["PYTHON"] = sys.executable
     process = subprocess.Popen(argv, cwd=str(cwd), env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    cancel_listener = None
     if cancellation is not None:
-        # 本地 shell 可以被直接终止；E2B 分支只能等远端命令结束。
-        cancellation.on_cancel(lambda: _kill_process(process))
+        # 本地 shell 可以被直接终止；E2B 分支由 _run_command 的远端 kill 处理。
+        cancel_listener = lambda: _kill_process(process)
+        cancellation.on_cancel(cancel_listener)
     try:
         stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         process.kill()
         process.communicate()
         return None, "", f"execution timed out after {timeout}s", True
+    finally:
+        if cancellation is not None and cancel_listener is not None:
+            cancellation.remove_cancel_listener(cancel_listener)
     return process.returncode, stdout.decode("utf-8", errors="replace"), \
         stderr.decode("utf-8", errors="replace"), False
 
@@ -225,17 +234,81 @@ def _kill_process(process: subprocess.Popen) -> None:
         pass
 
 
-def _run_command(sandbox: Any, command: str, cwd: str, timeout: int) -> tuple[int | None, str, str, bool]:
+def _run_command(sandbox: Any, command: str, cwd: str, timeout: int,
+                 cancellation: CancellationToken | None = None) -> tuple[int | None, str, str, bool]:
+    """Run a remote command and propagate cancellation through the E2B handle kill().
+
+    Foreground ``commands.run`` does not expose a process handle, so use
+    ``background=True`` and wait on the handle. The local timer still enforces the
+    tool timeout; cancellation calls the SDK's ``kill()`` (SIGKILL on the remote PID).
+    """
     # master bash_sandbox uses DISPLAY=:0 so shell-launched browser windows appear on the shared desktop.
+    commands = getattr(sandbox, "commands", None)
+    if commands is None or not callable(getattr(commands, "run", None)):
+        raise RuntimeError("E2B sandbox does not support commands.run")
+    state = {"timed_out": False}
+    handle: Any | None = None
+    cancel_listener = None
+    timer: threading.Timer | None = None
     try:
-        result = sandbox.commands.run(command, envs={"DISPLAY": ":0"}, cwd=cwd, timeout=timeout)
+        try:
+            handle = commands.run(command, envs={"DISPLAY": ":0"}, cwd=cwd,
+                                  timeout=timeout, background=True)
+        except TypeError:
+            # 兼容不支持 background 的旧 SDK / 测试替身：退化为前台执行，无远端 kill。
+            return _command_result(commands.run(command, envs={"DISPLAY": ":0"},
+                                                cwd=cwd, timeout=timeout))
+        if cancellation is not None:
+            cancel_listener = lambda: _kill_remote_handle(handle)
+            cancellation.on_cancel(cancel_listener)
+        timer = threading.Timer(timeout, lambda: _on_remote_timeout(handle, state))
+        timer.daemon = True
+        timer.start()
+        result = _wait_remote_command(handle)
+        if state["timed_out"]:
+            return None, "", f"execution timed out after {timeout}s", True
+        return result
     except Exception as exc:
+        if cancellation is not None and cancellation.is_cancelled:
+            return None, "", "execution cancelled", False
+        if state["timed_out"]:
+            return None, "", f"execution timed out after {timeout}s", True
         if "timeout" in str(exc).lower() or "timed out" in str(exc).lower():
             return None, "", f"execution timed out after {timeout}s", True
         return int(getattr(exc, "exit_code", 1) or 1), str(getattr(exc, "stdout", "") or ""), \
             str(getattr(exc, "stderr", "") or str(exc)), False
+    finally:
+        if timer is not None:
+            timer.cancel()
+        if cancellation is not None and cancel_listener is not None:
+            cancellation.remove_cancel_listener(cancel_listener)
+
+
+def _wait_remote_command(handle: Any) -> tuple[int | None, str, str, bool]:
+    wait = getattr(handle, "wait", None)
+    return _command_result(wait() if callable(wait) else handle)
+
+
+def _command_result(result: Any) -> tuple[int | None, str, str, bool]:
     return int(getattr(result, "exit_code", 0) or 0), \
         str(getattr(result, "stdout", "") or ""), str(getattr(result, "stderr", "") or ""), False
+
+
+def _kill_remote_handle(handle: Any | None) -> None:
+    if handle is None:
+        return
+    try:
+        kill = getattr(handle, "kill", None)
+        if callable(kill):
+            kill()
+    except Exception:
+        # 远端已自然结束时忽略竞态；取消状态本身仍由 token 决定。
+        pass
+
+
+def _on_remote_timeout(handle: Any | None, state: dict[str, bool]) -> None:
+    state["timed_out"] = True
+    _kill_remote_handle(handle)
 
 
 def _truncate(value: str) -> tuple[str, bool]:

@@ -40,6 +40,16 @@ class CancellationToken:
                 return
         listener()
 
+    def remove_cancel_listener(self, listener: Callable[[], None]) -> None:
+        """注销回调；长工具在一次阻塞调用结束后不应继续累积闭包。"""
+        if listener is None:
+            return
+        with self._listener_lock:
+            try:
+                self._listeners.remove(listener)
+            except ValueError:
+                pass
+
     def cancel(self, reason: str | None = None) -> None:
         if reason:
             self._reason = reason[:300]

@@ -44,8 +44,8 @@ public class AgentRepository implements IAgentRepository {
             try {
                 result.add(toMcpVO(item));
             } catch (Exception exception) {
-                log.error("解析启用 MCP 配置失败: mcpId={}, transportType={}, reason={}",
-                        item.getMcpId(), item.getTransportType(), exception.getMessage(), exception);
+                log.error("解析启用 MCP 配置失败: mcpId={}, transportType={}, errorType={}",
+                        item.getMcpId(), item.getTransportType(), exception.getClass().getSimpleName());
             }
         }
         return List.copyOf(result);

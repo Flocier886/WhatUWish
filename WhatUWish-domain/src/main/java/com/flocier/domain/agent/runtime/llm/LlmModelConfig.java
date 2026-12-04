@@ -53,7 +53,7 @@ public class LlmModelConfig {
     private Integer maxTokens;
 
     /**
-     * 单次 LLM 调用的总超时（秒），默认 120。
+     * 单次 LLM 调用的总超时（秒）；未配置时由 YamlLlmModelResolver 取 600。
      */
     private Integer timeoutSeconds;
 

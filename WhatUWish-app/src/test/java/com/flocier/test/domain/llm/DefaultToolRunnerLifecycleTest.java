@@ -1,5 +1,9 @@
 package com.flocier.test.domain.llm;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
 import com.flocier.domain.agent.runtime.agent.tool.DefaultToolRunner;
@@ -24,6 +28,7 @@ import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryToolInvoca
 import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
+import org.slf4j.LoggerFactory;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.ArrayList;
@@ -32,6 +37,8 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class DefaultToolRunnerLifecycleTest {
+
+    private static final String SENSITIVE_LEDGER_FAILURE = "SENSITIVE_LEDGER_FAILURE_8b2e";
 
     @Test
     public void shouldPersistAndPublishSingleSuccessfulLifecycle() {
@@ -125,6 +132,76 @@ public class DefaultToolRunnerLifecycleTest {
         Assert.assertNull(invocations.get(0).getFinishedAt());
         Assert.assertEquals(List.of(RuntimeEventType.TOOL_STARTED),
                 fixture.events.stream().map(RuntimeEventDraft::getEventType).toList());
+    }
+
+    @Test
+    public void shouldLogLedgerFailureTypeNotExceptionMessage() {
+        Fixture fixture = new Fixture(false, false);
+        Mockito.doThrow(new IllegalStateException(SENSITIVE_LEDGER_FAILURE))
+                .when(fixture.toolRepository).update(Mockito.any(ToolInvocationLedgerEntity.class));
+
+        Logger runnerLogger = (Logger) LoggerFactory.getLogger(DefaultToolRunner.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        Level previousLevel = runnerLogger.getLevel();
+        runnerLogger.setLevel(Level.INFO);
+        runnerLogger.addAppender(appender);
+        try {
+            ToolExecutionResult result = fixture.runner.run(new ToolCollection(List.of(new SuccessfulTool())),
+                    fixture.request("successful_tool", "call-ledger-log"), fixture.context());
+            Assert.assertTrue(result.isSuccess());
+            Assert.assertEquals("finish_failed", result.getAttributes().get("ledgerLifecycle"));
+            String messages = appender.list.stream()
+                    .map(ILoggingEvent::getFormattedMessage)
+                    .reduce("", (left, right) -> left + "\n" + right);
+            Assert.assertFalse("日志不得包含异常 message", messages.contains(SENSITIVE_LEDGER_FAILURE));
+            Assert.assertTrue("应记录异常类型", messages.contains("errorType=IllegalStateException"));
+        } finally {
+            runnerLogger.detachAppender(appender);
+            runnerLogger.setLevel(previousLevel);
+            appender.stop();
+        }
+    }
+
+    @Test
+    public void shouldSkipTerminalLedgerAndArtifactsWhenCancelledDuringToolExecution() {
+        Fixture fixture = new Fixture(false, false);
+        AtomicBoolean cancelled = new AtomicBoolean(false);
+        AgentContext context = fixture.context();
+        context.setCancellationToken(new com.flocier.domain.agent.runtime.agent.RunCancellationToken() {
+            @Override
+            public boolean isCancelled() {
+                return cancelled.get();
+            }
+        });
+        com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeLedgerRecorder artifactRecorder =
+                Mockito.mock(com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeLedgerRecorder.class);
+        ReflectionTestUtils.setField(fixture.runner, "artifactRuntimeLedgerRecorder", artifactRecorder);
+
+        BaseTool tool = new SuccessfulTool() {
+            @Override
+            public Object execute(Object input, AgentContext ignored) {
+                cancelled.set(true); // 工具执行期间用户取消
+                return super.execute(input, ignored);
+            }
+        };
+
+        ToolExecutionResult result = fixture.runner.run(new ToolCollection(List.of(tool)),
+                fixture.request("successful_tool", "call-cancelled"), context);
+
+        Assert.assertFalse(result.isSuccess());
+        Assert.assertEquals("cancelled", result.getStatus());
+        Assert.assertEquals("RUN_CANCELLED", result.getErrorCode());
+        Assert.assertTrue(result.getLedgerFacts().isEmpty());
+        // 取消后不写完成事实：只剩 prepare 阶段的 RUNNING 事实，不发布 TOOL_RESULT。
+        List<ToolInvocationLedgerEntity> invocations = fixture.toolRepository.findByRunId("run-lifecycle");
+        Assert.assertEquals(1, invocations.size());
+        Assert.assertEquals("RUNNING", invocations.get(0).getStatus());
+        Assert.assertNull(invocations.get(0).getFinishedAt());
+        Assert.assertEquals(List.of(RuntimeEventType.TOOL_STARTED),
+                fixture.events.stream().map(RuntimeEventDraft::getEventType).toList());
+        Mockito.verify(artifactRecorder, Mockito.never()).recordToolArtifacts(
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
     }
 
     private static class Fixture {

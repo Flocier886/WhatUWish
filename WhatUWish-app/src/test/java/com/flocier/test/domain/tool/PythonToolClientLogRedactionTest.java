@@ -8,12 +8,14 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.python.PythonToolClient;
 import com.flocier.domain.agent.runtime.agent.tool.python.PythonToolResponseEntity;
+import com.flocier.domain.agent.runtime.workspace.MaterialFileAccessResolver;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.slf4j.LoggerFactory;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -81,6 +83,47 @@ public class PythonToolClientLogRedactionTest {
                     .collect(Collectors.joining("\n"));
             Assert.assertFalse("日志不得包含 Python 响应体", messages.contains(SENSITIVE_BODY));
             Assert.assertTrue("应记录响应体长度", messages.contains("bodyLength="));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    public void shouldNotLogMaterialFailureBodyOrExceptionMessage() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/v1/material/execute", exchange -> {
+            byte[] body = ("{\"broken\":" + SENSITIVE_BODY).getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        try {
+            PythonToolClient client = new PythonToolClient();
+            ReflectionTestUtils.setField(client, "materialBridgeToken", "test-bridge-token");
+            PythonToolResponseEntity response = client.executeMaterial(
+                    "http://127.0.0.1:" + server.getAddress().getPort(),
+                    "pdf_reader",
+                    ToolInvokeRequest.builder()
+                            .toolName("pdf_reader")
+                            .toolCallId("call-material-log")
+                            .arguments(Map.of("file_path", "SENSITIVE_INPUT_PATH"))
+                            .requestId("request-material-log")
+                            .sessionId("session-material-log")
+                            .step(1)
+                            .build(),
+                    AgentContext.builder().requestId("request-material-log").build(),
+                    new MaterialFileAccessResolver.Prepared(
+                            Map.of("file_path", "SENSITIVE_INPUT_PATH"), java.util.List.of(), "/tmp/workspace"));
+
+            Assert.assertFalse(response.isSuccess());
+            Assert.assertEquals("material_transport_error", response.getErrorCode());
+            String messages = appender.list.stream()
+                    .map(ILoggingEvent::getFormattedMessage)
+                    .collect(Collectors.joining("\n"));
+            Assert.assertFalse("日志不得包含材料响应正文", messages.contains(SENSITIVE_BODY));
+            Assert.assertFalse("日志不得包含工具参数正文", messages.contains("SENSITIVE_INPUT_PATH"));
+            Assert.assertTrue("应记录异常类型", messages.contains("errorType="));
         } finally {
             server.stop(0);
         }

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -21,6 +23,65 @@ def test_token_raises_stable_error_after_cancel():
         token.raise_if_cancelled("web_search_cancelled")
 
     assert caught.value.error_code == "web_search_cancelled"
+
+
+def test_python_token_removes_listener_before_cancel():
+    token = CancellationToken()
+    calls: list[int] = []
+    listener = lambda: calls.append(1)
+
+    token.on_cancel(listener)
+    token.remove_cancel_listener(listener)
+    token.cancel()
+
+    assert calls == []
+
+
+def test_e2b_cancel_kills_remote_command_handle():
+    from app.tool.code_execution.bash_sandbox import _run_command
+
+    class Handle:
+        def __init__(self) -> None:
+            self.started = threading.Event()
+            self.killed = threading.Event()
+
+        def wait(self):
+            self.started.set()
+            self.killed.wait(2)
+            return SimpleNamespace(exit_code=137, stdout="", stderr="killed")
+
+        def kill(self) -> None:
+            self.killed.set()
+
+    class Commands:
+        def __init__(self) -> None:
+            self.handle = Handle()
+
+        def run(self, *args, **kwargs):
+            assert kwargs.get("background") is True
+            return self.handle
+
+    class Sandbox:
+        def __init__(self) -> None:
+            self.commands = Commands()
+
+    sandbox = Sandbox()
+    token = CancellationToken()
+    outcome: dict[str, tuple] = {}
+
+    worker = threading.Thread(
+        target=lambda: outcome.update(value=_run_command(sandbox, "sleep 60", "/tmp", 60, token)))
+    worker.start()
+    try:
+        assert sandbox.commands.handle.started.wait(2)
+        token.cancel()
+        worker.join(2)
+        assert not worker.is_alive()
+        assert sandbox.commands.handle.killed.is_set()
+        assert outcome["value"][0] == 137
+    finally:
+        token.cancel()
+        sandbox.commands.handle.killed.set()
 
 
 def test_bound_token_stops_followup_provider_attempts():

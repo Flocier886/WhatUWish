@@ -182,8 +182,8 @@ public class RuntimeEventController {
             stream = RuntimeEventSseEmitterSubscription.Resume.open(
                     emitter, runtimeEventSessionRegistry, run, true);
         } catch (RuntimeException failure) {
-            log.warn("runtime resume attach failed, falling back to replay only, runId={}, reason={}",
-                    runId, failure.getMessage());
+            log.warn("runtime resume attach failed, falling back to replay only, runId={}, errorType={}",
+                    runId, failure.getClass().getSimpleName());
             RuntimeEventSseEmitterSubscription.writeReplayOnly(emitter, run, lastEventId);
             return emitter;
         }
@@ -192,8 +192,8 @@ public class RuntimeEventController {
             boolean workerAlive = runCancellationRegistry.find(runId).isPresent();
             stream.begin(fresh, lastEventId, workerAlive);
         } catch (RuntimeException failure) {
-            log.warn("runtime resume stream failed after headers sent, runId={}, reason={}",
-                    runId, failure.getMessage());
+            log.warn("runtime resume stream failed after headers sent, runId={}, errorType={}",
+                    runId, failure.getClass().getSimpleName());
             stream.close();
         }
         return emitter;

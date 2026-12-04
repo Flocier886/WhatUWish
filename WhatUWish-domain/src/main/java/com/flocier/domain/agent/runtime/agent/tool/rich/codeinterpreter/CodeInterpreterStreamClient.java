@@ -105,7 +105,8 @@ public class CodeInterpreterStreamClient {
             Thread.currentThread().interrupt();
             return failure("code_interpreter_interrupted", "代码分析已中断");
         } catch (Exception failure) {
-            log.warn("code interpreter stream failed, toolCallId={}", request.getToolCallId(), failure);
+            log.warn("code interpreter stream failed, toolCallId={}, errorType={}",
+                    request.getToolCallId(), failure.getClass().getSimpleName());
             return failure("code_interpreter_stream_failed", "代码分析流中断或协议无效");
         }
     }

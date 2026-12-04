@@ -37,7 +37,8 @@ public class McpRuntimeRegistry {
         try {
             configs = repository.queryEnabledAiClientToolMcpVOList();
         } catch (RuntimeException exception) {
-            log.error("查询启用 MCP 配置失败，本次启动不加载 MCP: reason={}", exception.getMessage(), exception);
+            log.error("查询启用 MCP 配置失败，本次启动不加载 MCP: errorType={}",
+                    exception.getClass().getSimpleName());
             return;
         }
         Map<String, McpClientRuntime> nextRuntimes = new LinkedHashMap<>();
@@ -59,8 +60,8 @@ public class McpRuntimeRegistry {
                         serverDefinitions.size());
             } catch (RuntimeException exception) {
                 closeQuietly(runtime);
-                log.error("MCP Runtime 加载失败并已隔离: mcpId={}, reason={}",
-                        config == null ? null : config.getMcpId(), exception.getMessage(), exception);
+                log.error("MCP Runtime 加载失败并已隔离: mcpId={}, errorType={}",
+                        config == null ? null : config.getMcpId(), exception.getClass().getSimpleName());
             }
         }
         runtimes.values().forEach(this::closeQuietly);
@@ -177,7 +178,8 @@ public class McpRuntimeRegistry {
         try {
             runtime.getClient().close();
         } catch (RuntimeException exception) {
-            log.warn("关闭 MCP Runtime 失败: mcpId={}, reason={}", runtime.getMcpId(), exception.getMessage());
+            log.warn("关闭 MCP Runtime 失败: mcpId={}, errorType={}",
+                    runtime.getMcpId(), exception.getClass().getSimpleName());
         }
     }
 }

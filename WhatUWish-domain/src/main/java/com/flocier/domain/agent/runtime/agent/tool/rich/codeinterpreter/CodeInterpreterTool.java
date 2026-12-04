@@ -94,9 +94,10 @@ public class CodeInterpreterTool implements RichTool {
             Thread.currentThread().interrupt();
             result = failed(request, startedAt, "code_interpreter_interrupted", "代码分析已中断");
         } catch (IllegalArgumentException failure) {
-            result = failed(request, startedAt, "material_access_denied", failure.getMessage());
+            result = failed(request, startedAt, "material_access_denied", "材料访问失败");
         } catch (Exception failure) {
-            log.error("code interpreter rich tool failed, toolCallId={}", request.getToolCallId(), failure);
+            log.error("code interpreter rich tool failed, toolCallId={}, errorType={}",
+                    request.getToolCallId(), failure.getClass().getSimpleName());
             result = failed(request, startedAt, "material_output_failed", "代码分析输出持久化失败");
         }
         ledger.finishToolInvocation(invocation, result);

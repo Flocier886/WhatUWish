@@ -328,7 +328,8 @@ public class RuntimeReplayEventMapper {
         try {
             return userInputRequestRepository.listByRunId(run.getRunId()).stream().findFirst().orElse(null);
         } catch (RuntimeException failure) {
-            log.warn("回放等待用户输入 payload 读取失败，回退桌面语义, runId={}", run.getRunId(), failure);
+            log.warn("回放等待用户输入 payload 读取失败，回退桌面语义, runId={}, errorType={}",
+                    run.getRunId(), failure.getClass().getSimpleName());
             return null;
         }
     }

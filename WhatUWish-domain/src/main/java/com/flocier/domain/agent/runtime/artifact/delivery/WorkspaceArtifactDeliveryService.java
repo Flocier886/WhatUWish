@@ -49,7 +49,8 @@ public class WorkspaceArtifactDeliveryService {
                         + "产物 Artifact ID：" + String.join("、", ids));
             }
         } catch (RuntimeException failure) {
-            log.warn("workspace artifact registration failed, toolCallId={}", request.getToolCallId(), failure);
+            log.warn("workspace artifact registration failed, toolCallId={}, errorType={}",
+                    request.getToolCallId(), failure.getClass().getSimpleName());
             cleanupUnregistered(result.getArtifactDescriptors(), context, request);
             result.setSuccess(false);
             result.setStatus("failed");
@@ -74,7 +75,8 @@ public class WorkspaceArtifactDeliveryService {
             committed = runId == null || toolCallId == null ? List.of()
                     : repository.findByRunIdAndToolCallId(runId, toolCallId);
         } catch (RuntimeException lookupFailure) {
-            log.warn("workspace artifact compensation skipped after ledger lookup failure", lookupFailure);
+            log.warn("workspace artifact compensation skipped after ledger lookup failure, errorType={}",
+                    lookupFailure.getClass().getSimpleName());
             return;
         }
         for (Map<String, Object> descriptor : descriptors) {

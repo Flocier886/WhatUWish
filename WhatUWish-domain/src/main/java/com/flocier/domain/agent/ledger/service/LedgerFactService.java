@@ -89,7 +89,8 @@ public class LedgerFactService {
                                 .map(ArtifactLedgerEntity::getArtifactId).distinct().toList();
                     }
                 } catch (RuntimeException failure) {
-                    log.warn("运行终态产物聚合失败，runId={}", entity.getRunId(), failure);
+                    log.warn("运行终态产物聚合失败，runId={}, errorType={}",
+                            entity.getRunId(), failure.getClass().getSimpleName());
                 }
             }
             Object primary = context == null ? null : context.getAttribute(PRIMARY_ARTIFACT_ID_ATTRIBUTE);
@@ -160,7 +161,8 @@ public class LedgerFactService {
         try {
             runtimeEventPublisher.publish(draft);
         } catch (Exception e) {
-            log.warn("runtime event publish skipped, type={}, runId={}, reason={}", draft.getEventType(), draft.getRunId(), e.getMessage(), e);
+            log.warn("runtime event publish skipped, type={}, runId={}, errorType={}",
+                    draft.getEventType(), draft.getRunId(), e.getClass().getSimpleName());
         }
     }
 
