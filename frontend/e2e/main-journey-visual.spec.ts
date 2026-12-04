@@ -48,13 +48,14 @@ async function runMainJourney(page: Page, viewportName: string, testInfo: TestIn
   await capture(page, viewportName, '02-streaming', testInfo);
 
   await page.getByRole('button', { name: '停止运行' }).click();
-  await expect(page.getByText('已停止', { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(/已停止/)).toBeVisible({ timeout: 15_000 });
   await capture(page, viewportName, '03-stopped', testInfo);
 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   if (viewportName === '390x844') {
     // 移动端没有独立检查器栏，运行详情以近全屏 Sheet 打开。
-    await page.getByRole('button', { name: '在工作区查看 skill write' }).click();
+    await page.getByRole('button', { name: /已完成 1 步/ }).click();
+    await page.getByRole('button', { name: '查看写入文件明细' }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await capture(page, viewportName, '04-workspace', testInfo);
   } else {

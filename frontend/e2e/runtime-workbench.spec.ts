@@ -83,17 +83,21 @@ test('桌面聚合 Operation 并支持固定、恢复跟随、折叠和专注', 
   await expect(workspace).toContainText('研究完成');
   await expect(workspace).toContainText('证据有限');
   await expect(workspace).toContainText('仍有问题未被充分覆盖');
-  const processToggle = page.getByRole('button', { name: /执行过程.*3 项操作/ });
+  const processToggle = page.getByRole('button', { name: /已完成 3 步/ });
   await expect(processToggle).toBeVisible();
-  await expect(page.getByRole('button', { name: '在工作区查看 读取技能资料' })).toBeVisible();
-  await expect(page.getByRole('button', { name: '在工作区查看 搜索内容' })).toBeVisible();
-  await expect(page.getByRole('button', { name: '在工作区查看 深度研究' })).toBeVisible();
-  await page.getByRole('button', { name: /深度研究.*研究对象存储文件服务/ }).click();
-  await page.getByRole('region', { name: '本次执行过程' }).getByRole('button', { name: '搜索完成 1 条来源', exact: true }).click();
+  await expect(processToggle).toHaveAttribute('aria-expanded', 'false');
+  await processToggle.click();
+  await expect(page.getByRole('button', { name: '查看读取技能资料明细' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '查看搜索技能资料明细' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '查看进行深度研究明细' })).toBeVisible();
+  // 深度研究阶段以结构化阶段投影计数，不写死原型里的数字。
+  await expect(page.getByRole('region', { name: '深度研究 · 3 个阶段' })).toBeVisible();
+  await page.getByRole('region', { name: '深度研究 · 3 个阶段' }).getByRole('button', { name: '查看研究动态' }).click();
+  await page.getByRole('navigation', { name: '研究阶段' }).getByRole('button', { name: /搜索完成/ }).click();
   await expect(page.getByRole('link', { name: '打开来源 MinIO 文档' }).first()).toHaveAttribute('href', 'https://min.io/docs/minio/linux/index.html');
   await expect(page.getByText('must-not-render')).toHaveCount(0);
 
-  await page.getByRole('button', { name: '在工作区查看 读取技能资料' }).click();
+  await page.getByRole('button', { name: '查看读取技能资料明细' }).click();
   await expect(workspace).toContainText('已固定详情');
   await expect(workspace).toContainText('已读取公开输入摘要');
   await workspace.getByRole('button', { name: '恢复跟随最新' }).click();
@@ -114,9 +118,9 @@ test('桌面聚合 Operation 并支持固定、恢复跟随、折叠和专注', 
   await workspace.getByRole('button', { name: '退出详情专注模式' }).click();
   await workspace.getByRole('button', { name: '折叠运行详情' }).click();
   await expect(workspace.getByRole('button', { name: '展开运行详情' })).toBeVisible();
-  await page.getByRole('button', { name: '在工作区查看 深度研究' }).click();
+  await page.getByRole('button', { name: '查看进行深度研究明细' }).click();
   await expect(workspace.getByRole('button', { name: '折叠运行详情' })).toBeVisible();
-  await page.getByRole('button', { name: '在工作区查看阶段 搜索完成' }).click();
+  await workspace.getByRole('navigation', { name: '研究阶段' }).getByRole('button', { name: /搜索完成/ }).click();
   await expect(workspace.getByRole('navigation', { name: '研究阶段' })).toBeVisible();
   await expect(workspace.getByRole('button', { name: '查看总体结果与限制' })).toBeVisible();
   await expect(workspace.getByRole('button', { name: '返回研究概览' })).toHaveCount(0);
@@ -140,7 +144,7 @@ test('移动与 320px 使用近全屏 Sheet 且 Reader 无页面横向溢出', a
   test.skip(testInfo.project.name !== 'mobile');
   await page.setViewportSize({ width: 320, height: 760 });
   await page.goto('/');
-  const trigger = page.getByRole('button', { name: '在工作区查看 深度研究' });
+  const trigger = page.getByRole('button', { name: '查看研究动态' });
   await trigger.click();
   const sheet = page.getByRole('dialog', { name: '深度研究详情' });
   await expect(sheet).toBeVisible();
