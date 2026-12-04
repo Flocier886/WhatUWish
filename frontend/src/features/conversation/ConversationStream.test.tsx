@@ -255,6 +255,52 @@ describe('ConversationStream', () => {
       expect(screen.queryByText(/第\s*\d+\s*\/\s*\d+\s*步/)).not.toBeInTheDocument();
     });
 
+    it('步数上限按 errorCode 渲染结构化分支，不依赖 errorMessage 文案', () => {
+      const run = { ...baseRun, status: 'FAILED' as const, summary: undefined };
+      const state = replayState(run, [
+        runtimeEvent(1, 'RUN_STARTED', { status: 'RUNNING', task: run.task }),
+        runtimeEvent(2, 'LLM_RESPONSE', { llmInvocationId: 'llm-partial', scene: 'react-think', text: '已完成的检索结果。' }),
+        runtimeEvent(3, 'RUN_FAILED', {
+          status: 'FAILED', errorCode: 'MAX_STEPS_REACHED', errorMessage: '通用失败文案，不含继续指引。',
+        }),
+      ]);
+      render(<ConversationStream state={state} />);
+      expect(screen.getByText('已达到本次运行步数上限')).toBeInTheDocument();
+      expect(screen.getByText(/发送“继续”可接着做/)).toBeInTheDocument();
+      expect(screen.queryByText('通用失败文案，不含继续指引。')).not.toBeInTheDocument();
+      expect(screen.queryByText('运行没有完成')).not.toBeInTheDocument();
+      expect(screen.getByTestId('final-answer')).toHaveTextContent('目前的结果 · 已保留');
+      expect(screen.getByTestId('final-answer')).toHaveTextContent('已完成的检索结果。');
+    });
+
+    it('通用失败保留原文案，不出现步数上限分支', () => {
+      const run = { ...baseRun, status: 'FAILED' as const, summary: undefined };
+      const state = replayState(run, [
+        runtimeEvent(1, 'RUN_STARTED', { status: 'RUNNING', task: run.task }),
+        runtimeEvent(2, 'RUN_FAILED', { status: 'FAILED', errorCode: 'TOOL_TIMEOUT', errorMessage: '工具调用超时。' }),
+      ]);
+      render(<ConversationStream state={state} />);
+      expect(screen.getByText('运行没有完成')).toBeInTheDocument();
+      expect(screen.getByText('工具调用超时。')).toBeInTheDocument();
+      expect(screen.queryByText('已达到本次运行步数上限')).not.toBeInTheDocument();
+      expect(screen.queryByText(/发送“继续”可接着做/)).not.toBeInTheDocument();
+    });
+
+    it('回放缺终态事件时用 run.error.message 回退失败原因', () => {
+      const run = {
+        ...baseRun, status: 'FAILED' as const, summary: undefined,
+        error: { code: 'TOOL_TIMEOUT', message: '回放快照失败原因。' },
+      };
+      const state = replayState(run, [
+        runtimeEvent(1, 'RUN_STARTED', { status: 'RUNNING', task: run.task }),
+        runtimeEvent(2, 'LLM_RESPONSE', { llmInvocationId: 'llm-partial', scene: 'react-think', text: '已保留的片段。' }),
+      ]);
+      render(<ConversationStream state={state} />);
+      expect(screen.getByText('运行没有完成')).toBeInTheDocument();
+      expect(screen.getByText('回放快照失败原因。')).toBeInTheDocument();
+      expect(screen.getByTestId('final-answer')).toHaveTextContent('已保留的片段。');
+    });
+
     it('未知 presentation 降级为“暂不可展示”，同一操作只出现一次', () => {
       const run = { ...baseRun, summary: '', status: 'RUNNING' as const };
       const progress = (sequence: number) => runtimeEvent(sequence, 'TOOL_PROGRESS', {

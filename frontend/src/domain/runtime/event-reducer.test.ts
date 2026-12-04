@@ -237,6 +237,24 @@ describe('runtimeReducer', () => {
     expect(state.streamState).toBe('IDLE');
   });
 
+  it('REPLAY_LOADED 缺少 RUN_FAILED 终态事件时用 run.error.message 回退摘要', () => {
+    let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
+    const message = '已达到本次运行步数上限，任务尚未完成。已完成的结果已保留。';
+    state = runtimeReducer(state, {
+      type: 'REPLAY_LOADED',
+      run: { ...run, status: 'FAILED', error: { code: 'MAX_STEPS_REACHED', message } },
+      events: [makeEvent(1, 'RUN_STARTED', { status: 'RUNNING', task: run.task })],
+    });
+
+    expect(state.runsById[run.runId]).toMatchObject({
+      status: 'FAILED',
+      summary: message,
+      error: { code: 'MAX_STEPS_REACHED', message },
+    });
+    expect(state.runsById[run.runId].finishedAt).toBeUndefined();
+    expect(state.streamState).toBe('IDLE');
+  });
+
   it('非终态 REPLAY_LOADED 不误显示旧 COMPLETED 摘要', () => {
     let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
     state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: makeEvent(1, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '旧摘要' }) });

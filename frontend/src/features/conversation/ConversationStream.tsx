@@ -200,6 +200,10 @@ function RunConversation({
   const partialResult = lastAssistant?.text ?? '';
   const finalText = timeline.finalAnswer?.text ?? '';
   const answerText = isCompleted ? finalText : isFailed || isCancelled ? partialResult : finalText;
+  // 失败分支只看结构化 errorCode；回放缺终态事件时回退到 Run 快照上的 error。
+  const failureErrorCode = isFailed ? timeline.terminal?.errorCode ?? run.error?.code : undefined;
+  const failureMessage = timeline.terminal?.summary ?? run.error?.message;
+  const isMaxStepsFailure = isFailed && failureErrorCode === 'MAX_STEPS_REACHED';
   const answerLabel = isCompleted ? '最终回答' : isActive || isWaiting ? '回答' : '目前的结果 · 已保留';
   const showAnswer = isCompleted ? true : isFailed || isCancelled ? Boolean(answerText) : isActive ? true : Boolean(answerText);
 
@@ -290,8 +294,13 @@ function RunConversation({
         onResume={() => onResumeUserInput?.(run.runId, userInput.requestId)} />}
 
       {isFailed && <div className={styles.errorBlock} role="alert">
-        <strong>运行没有完成</strong>
-        {timeline.terminal?.summary && <p>{timeline.terminal.summary}</p>}
+        {isMaxStepsFailure ? <>
+          <strong>已达到本次运行步数上限</strong>
+          <p>已完成的结果已保留；发送“继续”可接着做。</p>
+        </> : <>
+          <strong>运行没有完成</strong>
+          {failureMessage && <p>{failureMessage}</p>}
+        </>}
       </div>}
 
       {showAnswer && <section className={styles.answer} data-testid="final-answer" aria-label={answerLabel} aria-live={isActive ? 'polite' : undefined}>

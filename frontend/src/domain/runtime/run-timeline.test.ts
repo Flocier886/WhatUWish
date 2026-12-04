@@ -377,7 +377,10 @@ describe('RunTimeline 投影规则', () => {
       event(3, 'RUN_FAILED', { status: 'FAILED', errorCode: 'E1', errorMessage: '文件打不开。' }),
     ];
     const failed = deriveRunTimeline(failedEvents, run({ status: 'FAILED' }));
-    expect(failed.terminal).toMatchObject({ status: 'FAILED', sequence: 3, artifactIds: [] });
+    expect(failed.terminal).toMatchObject({
+      status: 'FAILED', sequence: 3, artifactIds: [],
+      errorCode: 'E1', errorMessage: '文件打不开。',
+    });
     expect(failed.terminal?.primaryArtifactId).toBeUndefined();
     expect(failed.finalAnswer).toBeNull();
     expect(failed.items.some((item) => item.kind === 'assistant')).toBe(true);

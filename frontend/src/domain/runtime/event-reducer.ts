@@ -402,7 +402,11 @@ export function runtimeReducer(state: RuntimeConsoleState, action: RuntimeAction
       const summary = status === 'COMPLETED'
         ? current.summary ?? action.run.summary
           ?? (previous?.status === 'COMPLETED' ? previous.summary : undefined)
-        : undefined;
+        : status === 'FAILED'
+          // W1-3：续流可能缺少 RUN_FAILED 终态事件；顶层 error.message 仍可给出失败原因。
+          ? current.summary ?? action.run.summary ?? action.run.error?.message
+            ?? (previous?.status === 'FAILED' ? previous.summary : undefined)
+          : undefined;
       const finishedAt = current.finishedAt ?? action.run.finishedAt
         ?? (previous && isTerminalStatus(previous.status) ? previous.finishedAt : undefined);
       const error = status === 'FAILED'

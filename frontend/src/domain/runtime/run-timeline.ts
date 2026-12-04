@@ -94,6 +94,10 @@ export interface RunTimeline {
     status: 'COMPLETED' | 'FAILED' | 'CANCELLED';
     sequence: number;
     summary?: string;
+    /** RUN_FAILED 的结构化错误码；失败界面据此选择分支，不解析 errorMessage 文案。 */
+    errorCode?: string;
+    /** RUN_FAILED 的原始错误说明（清洗后），保留兼容与排查用。 */
+    errorMessage?: string;
     artifactIds: string[];
     primaryArtifactId?: string;
     artifactSelection?: 'explicit' | 'fallback';
@@ -283,10 +287,13 @@ function terminalOf(
   }
   if (event.eventType === 'RUN_FAILED') {
     const payload = event.payload as RunFailedPayload;
+    const errorMessage = sanitizeAssistantText(payload.errorMessage, artifactsById) || undefined;
     return {
       status: 'FAILED',
       sequence: event.sequence,
-      summary: sanitizeAssistantText(payload.errorMessage, artifactsById) || undefined,
+      summary: errorMessage,
+      errorCode: payload.errorCode || undefined,
+      errorMessage,
       artifactIds: [],
     };
   }
