@@ -231,6 +231,11 @@ function unavailable(payload: ToolProgressPayload): RichPresentationProjection {
   };
 }
 
+/** 时间线投影用：只回答该 kind/schema 是否已有受控 adapter，不解释数据。 */
+export function isKnownRichPresentation(kind: string, schemaVersion: string): boolean {
+  return adapters.has(`${kind}@${schemaVersion}`);
+}
+
 /** 只按后端拥有的 kind/schema 解释受控 Rich 展示协议。 */
 export function projectRichPresentation(payload: ToolProgressPayload): RichPresentationProjection {
   const matched = adapters.get(`${payload.presentationKind}@${payload.presentationSchemaVersion}`);

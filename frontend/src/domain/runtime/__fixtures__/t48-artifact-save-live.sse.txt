@@ -1,0 +1,51 @@
+id: event-fixture-01
+event: runtime-event
+data: {"agentId":"react-runtime","eventId":"event-fixture-01","eventType":"RUN_STARTED","occurredAt":1796400000000,"payload":{"status":"RUNNING","task":"把会议结论保存为 fixture-note.txt，完成后简短确认。"},"requestId":"request-fixture-t48","runId":"run-fixture-t48","schemaVersion":"v1","sequence":1,"sessionId":"session-fixture-t48","terminal":false}
+
+id: event-fixture-02
+event: runtime-event
+data: {"agentId":"react-runtime","eventId":"event-fixture-02","eventType":"RUN_STATUS","occurredAt":1796400001000,"payload":{"message":"react workflow started","status":"RUNNING"},"requestId":"request-fixture-t48","runId":"run-fixture-t48","schemaVersion":"v1","sequence":2,"sessionId":"session-fixture-t48","terminal":false}
+
+id: event-fixture-03
+event: runtime-event
+data: {"agentId":"react-runtime","eventId":"event-fixture-03","eventType":"RUN_STATUS","occurredAt":1796400002000,"payload":{"message":"react agent started","status":"RUNNING"},"requestId":"request-fixture-t48","runId":"run-fixture-t48","schemaVersion":"v1","sequence":3,"sessionId":"session-fixture-t48","terminal":false}
+
+id: event-fixture-04
+event: runtime-event
+data: {"agentId":"react-runtime","eventId":"event-fixture-04","eventType":"LLM_RESPONSE","occurredAt":1796400003000,"payload":{"llmInvocationId":"llm-invocation-fixture-01","model":"fixture-model","scene":"react_tool_ask","stepNo":1},"requestId":"request-fixture-t48","runId":"run-fixture-t48","schemaVersion":"v1","sequence":4,"sessionId":"session-fixture-t48","terminal":false}
+
+id: event-fixture-05
+event: runtime-event
+data: {"agentId":"react-runtime","eventId":"event-fixture-05","eventType":"RUN_STATUS","occurredAt":1796400004000,"payload":{"message":"react think step 1","status":"RUNNING"},"requestId":"request-fixture-t48","runId":"run-fixture-t48","schemaVersion":"v1","sequence":5,"sessionId":"session-fixture-t48","terminal":false}
+
+id: event-fixture-06
+event: runtime-event
+data: {"agentId":"react-runtime","eventId":"event-fixture-06","eventType":"TOOL_STARTED","occurredAt":1796400005000,"payload":{"argumentsSummary":"工具参数可能包含正文或本地定位信息，不在运行展示中提供。","association":"PERSISTED","dispatchOrder":0,"parentLlmInvocationId":"llm-invocation-fixture-01","status":"RUNNING","stepNo":1,"toolCallId":"call-fixture-01","toolInvocationId":"tool-invocation-fixture-01","toolName":"artifact_save"},"requestId":"request-fixture-t48","runId":"run-fixture-t48","schemaVersion":"v1","sequence":6,"sessionId":"session-fixture-t48","terminal":false}
+
+id: event-fixture-07
+event: runtime-event
+data: {"agentId":"react-runtime","eventId":"event-fixture-07","eventType":"TOOL_RESULT","occurredAt":1796400006000,"payload":{"argumentsSummary":"工具参数可能包含正文或本地定位信息，不在运行展示中提供。","artifactIds":[],"association":"PERSISTED","dispatchOrder":0,"observation":"已保存产物：fixture-note.txt\nartifactId: artifact-fixture-01\nfileName: fixture-note.txt\nartifactType: text\nfileSize: 36 字节\nfileHash: fixture-hash\n后续读取请调用 artifact_read(artifactId=...)。\n\n关联产物：\n- artifactKey: call-fixture-01::artifact-fixture-01 | fileName: fixture-note.txt | type: text | size: 36 | read: artifact_read(artifactId=artifact-fixture-01)","parentLlmInvocationId":"llm-invocation-fixture-01","status":"SUCCEEDED","stepNo":1,"toolCallId":"call-fixture-01","toolInvocationId":"tool-invocation-fixture-01","toolName":"artifact_save"},"requestId":"request-fixture-t48","runId":"run-fixture-t48","schemaVersion":"v1","sequence":7,"sessionId":"session-fixture-t48","terminal":false}
+
+id: event-fixture-08
+event: runtime-event
+data: {"agentId":"react-runtime","eventId":"event-fixture-08","eventType":"ARTIFACT_CREATED","occurredAt":1796400007000,"payload":{"accessState":"AVAILABLE","artifactId":"artifact-fixture-01","artifactType":"text","downloadSupported":true,"mimeType":"text/plain","name":"fixture-note.txt","preview":{"kind":"text","params":{},"schemaVersion":"v1"},"previewSupported":true,"reference":"tool-invocation-fixture-01","size":36,"sourceStage":"artifact_save","sourceToolInvocationId":"tool-invocation-fixture-01","summary":"fixture-marker-20261204","view":{"access":{"state":"AVAILABLE"},"artifactId":"artifact-fixture-01","artifactType":"text","capabilities":{"download":true,"preview":true},"createdAt":"2026-12-03T14:51:49.768991400Z","mimeType":"text/plain","name":"fixture-note.txt","originFileName":"fixture-note.txt","preview":{"kind":"text","params":{},"schemaVersion":"v1"},"provenance":{"sourceName":"artifact_save","sourceType":"artifact_save","stage":"artifact_save","toolCallId":"call-fixture-01","toolInvocationId":"tool-invocation-fixture-01"},"reference":"tool-invocation-fixture-01","runId":"run-fixture-t48","schemaVersion":"v1","sessionId":"session-fixture-t48","size":36,"summary":"fixture-marker-20261204","visibility":"VISIBLE"},"visibility":"VISIBLE"},"requestId":"request-fixture-t48","runId":"run-fixture-t48","schemaVersion":"v1","sequence":8,"sessionId":"session-fixture-t48","terminal":false}
+
+id: event-fixture-09
+event: runtime-event
+data: {"agentId":"react-runtime","eventId":"event-fixture-09","eventType":"RUN_STATUS","occurredAt":1796400008000,"payload":{"message":"react act step 1 completed","status":"RUNNING"},"requestId":"request-fixture-t48","runId":"run-fixture-t48","schemaVersion":"v1","sequence":9,"sessionId":"session-fixture-t48","terminal":false}
+
+id: event-fixture-10
+event: runtime-event
+data: {"agentId":"react-runtime","eventId":"event-fixture-10","eventType":"LLM_RESPONSE","occurredAt":1796400009000,"payload":{"llmInvocationId":"llm-invocation-fixture-02","model":"fixture-model","scene":"react_tool_ask","stepNo":2,"text":"已保存：`fixture-note.txt`（36 字节，artifactId `artifact-fixture-01`）。"},"requestId":"request-fixture-t48","runId":"run-fixture-t48","schemaVersion":"v1","sequence":10,"sessionId":"session-fixture-t48","terminal":false}
+
+id: event-fixture-11
+event: runtime-event
+data: {"agentId":"react-runtime","eventId":"event-fixture-11","eventType":"RUN_STATUS","occurredAt":1796400010000,"payload":{"message":"react think step 2","status":"RUNNING"},"requestId":"request-fixture-t48","runId":"run-fixture-t48","schemaVersion":"v1","sequence":11,"sessionId":"session-fixture-t48","terminal":false}
+
+id: event-fixture-12
+event: runtime-event
+data: {"agentId":"react-runtime","eventId":"event-fixture-12","eventType":"LLM_RESPONSE","occurredAt":1796400011000,"payload":{"llmInvocationId":"llm-invocation-fixture-03","model":"fixture-model","scene":"summary","stepNo":2,"text":"已完成：仅调用一次 `artifact_save`，保存文件 `fixture-note.txt`，内容为 `fixture-marker-20261204`，未调用其他工具。"},"requestId":"request-fixture-t48","runId":"run-fixture-t48","schemaVersion":"v1","sequence":12,"sessionId":"session-fixture-t48","terminal":false}
+
+id: event-fixture-13
+event: runtime-event
+data: {"agentId":"react-runtime","eventId":"event-fixture-13","eventType":"RUN_COMPLETED","occurredAt":1796400012000,"payload":{"artifactIds":["artifact-fixture-01"],"primaryArtifactId":"artifact-fixture-01","status":"COMPLETED","summary":"已完成：仅调用一次 `artifact_save`，保存文件 `fixture-note.txt`，内容为 `fixture-marker-20261204`，未调用其他工具。"},"requestId":"request-fixture-t48","runId":"run-fixture-t48","schemaVersion":"v1","sequence":13,"sessionId":"session-fixture-t48","terminal":true}

@@ -1,0 +1,520 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import type {
+  ArtifactReference,
+  DesktopControlPayload,
+  InputFilePayload,
+  RunSummary,
+  RuntimeEvent,
+  RuntimeEventType,
+  RuntimePayload,
+  ToolProgressPayload,
+  ToolResultPayload,
+  ToolStartedPayload,
+} from './types';
+import { deriveRunTimeline, KNOWN_TOOL_NAMES, sanitizeAssistantText, toolActionLabels } from './run-timeline';
+
+const BASE_TIME = Date.parse('2026-12-04T10:00:00.000Z');
+const FORBIDDEN = [
+  /web_search|artifact_?id|storageKey|observation/i,
+  /art_[0-9a-f]+|file_[0-9a-f]+/i,
+  /[0-9a-f]{24,}/i,
+  /(^|[\\/])(mnt|tmp|Users|home)[\\/]/i,
+];
+
+function fixtureEvents(): RuntimeEvent[] {
+  const text = readFileSync('src/domain/runtime/__fixtures__/t48-artifact-save-live.sse.txt', 'utf8');
+  return text.split(/\n{2,}/).flatMap((block) => {
+    const data = block.split(/\r?\n/).filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5).trim()).join('\n');
+    return data ? [JSON.parse(data) as RuntimeEvent] : [];
+  });
+}
+
+function event(
+  sequence: number,
+  eventType: RuntimeEventType,
+  payload: RuntimePayload,
+  overrides: Partial<RuntimeEvent> = {},
+): RuntimeEvent {
+  return {
+    schemaVersion: 'v1',
+    eventId: `event-${sequence}-${eventType}`,
+    sequence,
+    eventType,
+    occurredAt: new Date(BASE_TIME + sequence * 100).toISOString(),
+    sessionId: 'session-fixture',
+    runId: 'run-fixture',
+    requestId: 'request-fixture',
+    agentId: 'react-runtime',
+    payload,
+    ...overrides,
+  } as RuntimeEvent;
+}
+
+function run(overrides: Partial<RunSummary> = {}): RunSummary {
+  return {
+    runId: 'run-fixture',
+    sessionId: 'session-fixture',
+    requestId: 'request-fixture',
+    agentId: 'react-runtime',
+    task: '任务',
+    status: 'RUNNING',
+    ...overrides,
+  };
+}
+
+function artifact(id: string, name: string, sourceToolInvocationId?: string): ArtifactReference {
+  return {
+    artifactId: id,
+    reference: sourceToolInvocationId ?? id,
+    name,
+    artifactType: 'text',
+    mimeType: 'text/plain',
+    size: 10,
+    visibility: 'VISIBLE',
+    sourceToolInvocationId,
+    preview: { kind: 'text', schemaVersion: 'v1' },
+  };
+}
+
+function toolStarted(toolInvocationId: string, toolName = 'artifact_save'): ToolStartedPayload {
+  return { toolInvocationId, toolName, status: 'RUNNING', stepNo: 1 };
+}
+
+function toolResult(toolInvocationId: string, toolName = 'artifact_save', artifactIds: string[] = []): ToolResultPayload {
+  return {
+    toolInvocationId,
+    toolName,
+    status: 'SUCCEEDED',
+    observation: 'observation 只允许进检查器',
+    artifactIds,
+  };
+}
+
+function summaryEvent(sequence: number, text: string): RuntimeEvent {
+  return event(sequence, 'LLM_RESPONSE', { llmInvocationId: `llm-${sequence}`, scene: 'summary', text });
+}
+
+function completed(sequence: number, summary: string): RuntimeEvent {
+  return event(sequence, 'RUN_COMPLETED', { status: 'COMPLETED', summary });
+}
+
+function completedRun(events: RuntimeEvent[]): RunSummary {
+  const terminal = [...events].reverse().find((item) => item.eventType === 'RUN_COMPLETED');
+  return run({
+    status: 'COMPLETED',
+    summary: terminal ? String((terminal.payload as { summary: string }).summary) : undefined,
+    startedAt: String(events[0]?.occurredAt ?? ''),
+    finishedAt: String(terminal?.occurredAt ?? ''),
+  });
+}
+
+function artifactsOf(events: RuntimeEvent[]): Record<string, ArtifactReference> {
+  return Object.fromEntries(events.filter((item) => item.eventType === 'ARTIFACT_CREATED')
+    .map((item) => {
+      const payload = item.payload as ArtifactReference;
+      return [payload.artifactId, { ...payload, runId: item.runId }];
+    }));
+}
+
+function visibleTimelineText(timeline: ReturnType<typeof deriveRunTimeline>): string[] {
+  return [
+    ...timeline.items.flatMap((item) => {
+      if (item.kind === 'assistant') return [item.text];
+      if (item.kind === 'report-draft') return [item.text];
+      if (item.kind === 'tool') return [item.actionLabel];
+      return [];
+    }),
+    timeline.finalAnswer?.text ?? '',
+    timeline.terminal?.summary ?? '',
+  ].filter(Boolean);
+}
+
+describe('真实 SSE fixture → 时间线投影', () => {
+  const events = fixtureEvents();
+  const timeline = deriveRunTimeline(events, completedRun(events), artifactsOf(events));
+
+  it('助手叙述与工具活动按真实 sequence 交错，最终回答只出现一次', () => {
+    expect(timeline.items.map((item) => [item.kind, item.sequence])).toEqual([
+      ['tool', 6],
+      ['assistant', 10],
+    ]);
+    expect(timeline.finalAnswer?.sequence).toBe(12);
+    expect(timeline.finalAnswer?.text).toContain('fixture-note.txt');
+    expect(timeline.items.filter((item) => item.kind === 'assistant')).toHaveLength(1);
+    expect(timeline.terminal).toMatchObject({
+      status: 'COMPLETED',
+      sequence: 13,
+      artifactIds: ['artifact-fixture-01'],
+      primaryArtifactId: 'artifact-fixture-01',
+    });
+    expect(timeline.stepCount).toBe(1);
+    expect(timeline.durationMs).toBe(12_000);
+  });
+
+  it('空 LLM_RESPONSE 跳过，中间叙述保留并清理 artifactId', () => {
+    expect(timeline.items.some((item) => item.kind === 'assistant' && item.sequence === 4)).toBe(false);
+    const assistant = timeline.items.find((item) => item.kind === 'assistant');
+    expect(assistant?.kind).toBe('assistant');
+    if (assistant?.kind !== 'assistant') return;
+    expect(assistant.text).toContain('fixture-note.txt');
+    expect(assistant.text).not.toMatch(/artifact_?id|artifact-fixture|f602/i);
+    expect(assistant.text).not.toMatch(/[0-9a-f]{24,}/i);
+  });
+
+  it('最终回答与 RUN_COMPLETED.summary 去重，不进入步骤项', () => {
+    const finalText = timeline.finalAnswer?.text ?? '';
+    expect(finalText).not.toBe('');
+    expect(timeline.items.some((item) => item.kind === 'assistant' && item.text === finalText)).toBe(false);
+    expect(timeline.terminal?.summary).toBe(finalText);
+  });
+
+  it('主对话可见文本通过内部信息正则与工具名检查', () => {
+    for (const text of visibleTimelineText(timeline)) {
+      for (const pattern of FORBIDDEN) expect(text).not.toMatch(pattern);
+      for (const toolName of KNOWN_TOOL_NAMES) expect(text.toLowerCase()).not.toContain(toolName.toLowerCase());
+    }
+  });
+
+  it('交付物按 sourceToolInvocationId 关联到工具项，名称来自 ARTIFACT_CREATED', () => {
+    const tool = timeline.items.find((item) => item.kind === 'tool');
+    expect(tool?.kind).toBe('tool');
+    if (tool?.kind !== 'tool') return;
+    expect(tool.operation.toolName).toBe('artifact_save');
+    expect(tool.actionLabel).toBe('保存产物');
+    expect(tool.artifacts.map((item) => item.name)).toEqual(['fixture-note.txt']);
+    expect(timeline.items.some((item) => item.kind === 'artifact')).toBe(false);
+  });
+});
+
+describe('RunTimeline 投影规则', () => {
+  it('工具三事件聚合为一个操作，位置取最早 sequence，Rich 阶段保留在 stages', () => {
+    const progress: ToolProgressPayload = {
+      runtimeEventId: 'event-4-TOOL_PROGRESS',
+      toolInvocationId: 'tool-a',
+      toolName: 'deep_search_tool',
+      stage: 'search_started',
+      status: 'running',
+      message: '正在搜索公开来源',
+      presentationKind: 'deep_search.progress.v1',
+      presentationSchemaVersion: '1',
+      presentationData: {},
+    };
+    const events = [
+      event(1, 'LLM_RESPONSE', { llmInvocationId: 'llm-1', scene: 'react_tool_ask', text: '先查资料。' }),
+      event(2, 'TOOL_STARTED', toolStarted('tool-a', 'deep_search_tool')),
+      event(3, 'TOOL_PROGRESS', progress),
+      event(4, 'TOOL_RESULT', toolResult('tool-a', 'deep_search_tool')),
+      summaryEvent(5, '结论已整理。'),
+      completed(6, '结论已整理。'),
+    ];
+    const timeline = deriveRunTimeline(events, completedRun(events));
+
+    expect(timeline.items.map((item) => [item.kind, item.sequence])).toEqual([
+      ['assistant', 1],
+      ['tool', 2],
+    ]);
+    const tool = timeline.items.find((item) => item.kind === 'tool');
+    if (tool?.kind !== 'tool') throw new Error('missing tool');
+    expect(tool.operation.stages).toHaveLength(1);
+    expect(tool.operation.stages[0].slotKey).toBe('progress');
+    expect(tool.actionLabel).toBe('进行深度研究');
+    expect(timeline.stepCount).toBe(1);
+  });
+
+  it('缺 TOOL_STARTED 时保留 RESULT 操作并标记，不丢事件', () => {
+    const events = [
+      event(1, 'TOOL_RESULT', toolResult('tool-missing')),
+      completed(2, '完成。'),
+    ];
+    const timeline = deriveRunTimeline(events, completedRun(events));
+    const tool = timeline.items.find((item) => item.kind === 'tool');
+    if (tool?.kind !== 'tool') throw new Error('missing tool');
+    expect(tool.sequence).toBe(1);
+    expect(tool.operation.lifecycleStartMissing).toBe(true);
+    expect(tool.durationMs).toBeNull();
+    expect(timeline.stepCount).toBe(1);
+  });
+
+  it('Live 不依赖 TOOL_RESULT.artifactIds；Replay 仅在缺 ARTIFACT_CREATED 时回填', () => {
+    const liveEvents = [
+      event(1, 'TOOL_STARTED', toolStarted('tool-a')),
+      event(2, 'TOOL_RESULT', toolResult('tool-a', 'artifact_save', ['artifact-a'])),
+      completed(3, '完成。'),
+    ];
+    const live = deriveRunTimeline(liveEvents, completedRun(liveEvents), { 'artifact-a': artifact('artifact-a', 'A.txt') });
+    const liveTool = live.items.find((item) => item.kind === 'tool');
+    expect(liveTool?.kind === 'tool' && liveTool.artifacts).toEqual([]);
+
+    const replay = deriveRunTimeline(liveEvents, { ...completedRun(liveEvents), isHistorical: true },
+      { 'artifact-a': artifact('artifact-a', 'A.txt') });
+    const replayTool = replay.items.find((item) => item.kind === 'tool');
+    expect(replayTool?.kind === 'tool' && replayTool.artifacts.map((item) => item.name)).toEqual(['A.txt']);
+  });
+
+  it('孤立产物不丢弃，标注来源未记录', () => {
+    const events = [
+      event(1, 'ARTIFACT_CREATED', artifact('artifact-orphan', '孤儿.txt', 'tool-unknown')),
+      completed(2, '完成。'),
+    ];
+    const timeline = deriveRunTimeline(events, completedRun(events), artifactsOf(events));
+    const orphan = timeline.items.find((item) => item.kind === 'artifact');
+    expect(orphan).toMatchObject({ kind: 'artifact', sequence: 1, sourceLabel: '来源未记录' });
+    if (orphan?.kind !== 'artifact') return;
+    expect(orphan.artifact.name).toBe('孤儿.txt');
+  });
+
+  it('同一操作多产物使用真实文件名，stepCount 仍为 1', () => {
+    const events = [
+      event(1, 'TOOL_STARTED', toolStarted('tool-a')),
+      event(2, 'TOOL_RESULT', toolResult('tool-a')),
+      event(3, 'ARTIFACT_CREATED', artifact('artifact-a', '报告.md', 'tool-a')),
+      event(4, 'ARTIFACT_CREATED', artifact('artifact-b', '对比表.xlsx', 'tool-a')),
+      completed(5, '完成。'),
+    ];
+    const timeline = deriveRunTimeline(events, completedRun(events), artifactsOf(events));
+    const tool = timeline.items.find((item) => item.kind === 'tool');
+    if (tool?.kind !== 'tool') throw new Error('missing tool');
+    expect(tool.artifacts.map((item) => item.name)).toEqual(['报告.md', '对比表.xlsx']);
+    expect(timeline.items.filter((item) => item.kind === 'artifact')).toHaveLength(0);
+    expect(timeline.stepCount).toBe(1);
+  });
+
+  it('REPORT_CONTENT_DELTA 按 run 合并为一个草稿，位置取首个 delta', () => {
+    const delta = (chunkIndex: number, content: string) => ({
+      schemaVersion: 'report.content_delta.v1' as const,
+      toolInvocationId: 'tool-report',
+      toolName: 'report_tool',
+      outputType: 'markdown' as const,
+      chunkIndex,
+      content,
+    });
+    const events = [
+      event(1, 'REPORT_CONTENT_DELTA', delta(1, '# 第一段\n')),
+      event(2, 'REPORT_CONTENT_DELTA', delta(2, '第二段')),
+      completed(3, '完成。'),
+    ];
+    const timeline = deriveRunTimeline(events, completedRun(events));
+    const drafts = timeline.items.filter((item) => item.kind === 'report-draft');
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]).toMatchObject({ sequence: 1, status: 'COMPLETED' });
+    expect(drafts[0].kind === 'report-draft' && drafts[0].text).toBe('# 第一段\n第二段');
+  });
+
+  it('未知 presentationKind 降级为 unknown-presentation，不崩溃', () => {
+    const progress: ToolProgressPayload = {
+      runtimeEventId: 'event-2-TOOL_PROGRESS',
+      toolInvocationId: 'tool-a',
+      toolName: 'mystery_tool',
+      stage: 'mystery_stage',
+      status: 'running',
+      message: '',
+      presentationKind: 'mystery.v9',
+      presentationSchemaVersion: '2',
+      presentationData: {},
+    };
+    const events = [
+      event(1, 'TOOL_STARTED', toolStarted('tool-a', 'mystery_tool')),
+      event(2, 'TOOL_PROGRESS', progress),
+      completed(3, '完成。'),
+    ];
+    const timeline = deriveRunTimeline(events, completedRun(events));
+    const unknown = timeline.items.find((item) => item.kind === 'unknown-presentation');
+    expect(unknown).toMatchObject({
+      kind: 'unknown-presentation', sequence: 2, slotKey: 'mystery.v9@2', reason: 'unknown-presentation',
+    });
+    expect(timeline.items.some((item) => item.kind === 'tool')).toBe(true);
+  });
+
+  it('同一 toolInvocationId + 未知协议只降级一次，不重复显示', () => {
+    const progress = (sequence: number, stage: string): ToolProgressPayload => ({
+      runtimeEventId: `event-${sequence}-TOOL_PROGRESS`,
+      toolInvocationId: 'tool-a',
+      toolName: 'mystery_tool',
+      stage,
+      status: 'running',
+      message: '',
+      presentationKind: 'mystery.v9',
+      presentationSchemaVersion: '2',
+      presentationData: {},
+    });
+    const events = [
+      event(1, 'TOOL_STARTED', toolStarted('tool-a', 'mystery_tool')),
+      event(2, 'TOOL_PROGRESS', progress(2, 'first_stage')),
+      event(3, 'TOOL_PROGRESS', progress(3, 'second_stage')),
+      completed(4, '完成。'),
+    ];
+    const timeline = deriveRunTimeline(events, completedRun(events));
+    expect(timeline.items.filter((item) => item.kind === 'unknown-presentation')).toHaveLength(1);
+    const tool = timeline.items.find((item) => item.kind === 'tool');
+    expect(tool?.kind === 'tool' && tool.operation.stages.length).toBeGreaterThan(0);
+  });
+
+  it('终态暴露 artifactIds/primaryArtifactId，不默认最后一个产物为主产物', () => {
+    const events = [
+      event(1, 'RUN_COMPLETED', {
+        status: 'COMPLETED',
+        summary: '完成。',
+        artifactIds: ['artifact-fallback'],
+        primaryArtifactId: 'artifact-primary',
+        artifactSelection: 'explicit',
+      }),
+    ];
+    const timeline = deriveRunTimeline(events, run({ status: 'COMPLETED' }), {});
+    expect(timeline.terminal).toMatchObject({
+      artifactIds: ['artifact-fallback'],
+      primaryArtifactId: 'artifact-primary',
+      artifactSelection: 'explicit',
+    });
+    expect(timeline.terminal?.primaryArtifactId).not.toBe(timeline.terminal?.artifactIds.at(-1));
+  });
+
+  it('终态唯一；失败与取消不生成最终回答，已完成步骤保留', () => {
+    const failedEvents = [
+      event(1, 'LLM_RESPONSE', { llmInvocationId: 'llm-1', scene: 'react_tool_ask', text: '先读取文件。' }),
+      event(2, 'TOOL_RESULT', toolResult('tool-a', 'workspace_read')),
+      event(3, 'RUN_FAILED', { status: 'FAILED', errorCode: 'E1', errorMessage: '文件打不开。' }),
+    ];
+    const failed = deriveRunTimeline(failedEvents, run({ status: 'FAILED' }));
+    expect(failed.terminal).toMatchObject({ status: 'FAILED', sequence: 3, artifactIds: [] });
+    expect(failed.terminal?.primaryArtifactId).toBeUndefined();
+    expect(failed.finalAnswer).toBeNull();
+    expect(failed.items.some((item) => item.kind === 'assistant')).toBe(true);
+    expect(failed.items.some((item) => item.kind === 'tool')).toBe(true);
+
+    const cancelledEvents = [
+      event(1, 'TOOL_RESULT', toolResult('tool-a')),
+      event(2, 'RUN_CANCELLED', { status: 'CANCELLED', message: '用户停止。' }),
+    ];
+    const cancelled = deriveRunTimeline(cancelledEvents, run({ status: 'CANCELLED' }));
+    expect(cancelled.terminal).toMatchObject({ status: 'CANCELLED', sequence: 2, artifactIds: [] });
+    expect(cancelled.terminal?.primaryArtifactId).toBeUndefined();
+    expect(cancelled.finalAnswer).toBeNull();
+  });
+
+  it('无工具时 stepCount=0，只投影最终回答', () => {
+    const events = [
+      summaryEvent(1, '这是一个直接回答。'),
+      completed(2, '这是一个直接回答。'),
+    ];
+    const timeline = deriveRunTimeline(events, completedRun(events));
+    expect(timeline.items).toEqual([]);
+    expect(timeline.stepCount).toBe(0);
+    expect(timeline.finalAnswer?.text).toBe('这是一个直接回答。');
+  });
+
+  it('run.summary 为空时回退终态 payload.summary', () => {
+    const events = [completed(1, '来自终态的结论。')];
+    const fallback = deriveRunTimeline(events, run({ status: 'COMPLETED' }));
+    expect(fallback.finalAnswer).toEqual({ sequence: 1, text: '来自终态的结论。' });
+  });
+
+  it('终态 payload 为“运行完成”占位时不伪造最终回答', () => {
+    const events = [completed(1, '运行完成')];
+    const none = deriveRunTimeline(events, run({ status: 'COMPLETED', summary: '运行完成' }));
+    expect(none.finalAnswer).toBeNull();
+  });
+
+  it('终态 payload 无 summary 时回退 run.summary', () => {
+    const events = [completed(1, '')];
+    const fallback = deriveRunTimeline(events, run({ status: 'COMPLETED', summary: '列表里的结论。' }));
+    expect(fallback.finalAnswer).toEqual({ sequence: 1, text: '列表里的结论。' });
+  });
+
+  it('终态与 run.summary 都没有真实结论时 finalAnswer=null', () => {
+    const events = [completed(1, '')];
+    const none = deriveRunTimeline(events, run({ status: 'COMPLETED' }));
+    expect(none.finalAnswer).toBeNull();
+  });
+
+  it('同一 sequence 用 occurredAt/eventId 稳定排序', () => {
+    const first = event(1, 'LLM_RESPONSE', { llmInvocationId: 'llm-a', scene: 'react_tool_ask', text: '先出现。' }, {
+      eventId: 'event-b', occurredAt: '2026-12-04T10:00:00.000Z',
+    });
+    const second = event(1, 'LLM_RESPONSE', { llmInvocationId: 'llm-b', scene: 'react_tool_ask', text: '后出现。' }, {
+      eventId: 'event-a', occurredAt: '2026-12-04T10:00:01.000Z',
+    });
+    const timeline = deriveRunTimeline([second, first], run({ status: 'RUNNING' }));
+    expect(timeline.items.map((item) => item.kind === 'assistant' && item.text)).toEqual(['先出现。', '后出现。']);
+  });
+
+  it('特殊事件保留专门项：桌面接管、等待回答、输入文件', () => {
+    const desktop: DesktopControlPayload = {
+      presentationSchemaVersion: 'v1', controlId: 'control-1', sourceRunId: 'run-fixture',
+      toolCallId: 'call-1', reason: '需要你确认下载目录', status: 'PENDING',
+    };
+    const input: InputFilePayload = {
+      fileId: 'file-1', name: '参考.txt', mimeType: 'text/plain', size: 10, order: 1, status: 'AVAILABLE',
+    };
+    const events = [
+      event(1, 'INPUT_FILE', input),
+      event(2, 'DESKTOP_CONTROL', desktop),
+      event(3, 'RUN_WAITING_USER_INPUT', { status: 'WAITING_USER_INPUT', message: '请确认。', requestId: 'req-1' }),
+    ];
+    const timeline = deriveRunTimeline(events, run({ status: 'WAITING_USER_INPUT' }));
+    expect(timeline.items.map((item) => item.kind)).toEqual(['input-file', 'desktop-control', 'user-input']);
+  });
+});
+
+describe('sanitizeAssistantText 内部信息清理', () => {
+  const artifacts = { 'artifact-a': artifact('artifact-a', 'fixture-note.txt') };
+
+  it('把 artifactId 转为真实文件名并保留可读正文', () => {
+    const cleaned = sanitizeAssistantText(
+      '已保存：`fixture-note.txt`（36 字节，artifactId `artifact-a`）。后续请读取。', artifacts,
+    );
+    expect(cleaned).toContain('fixture-note.txt');
+    expect(cleaned).toContain('36 字节');
+    expect(cleaned).not.toMatch(/artifact_?id|artifact-a/i);
+  });
+
+  it('无文件名时用产物真实名称替换裸 artifactId', () => {
+    const cleaned = sanitizeAssistantText('已写入 artifactId: `artifact-a`', artifacts);
+    expect(cleaned).toContain('fixture-note.txt');
+    expect(cleaned).not.toMatch(/artifact_?id/i);
+  });
+
+  it('清理内部路径、storageKey、长 ID、工具名与 observation 词', () => {
+    const cleaned = sanitizeAssistantText(
+      'web_search 返回 observation；路径 /home/app/data/a.txt，storageKey=secret/key，ID f602a4e6ab884adc9a1f7b74eaa37475。',
+      artifacts,
+    );
+    for (const pattern of FORBIDDEN) expect(cleaned).not.toMatch(pattern);
+  });
+
+  it.each(KNOWN_TOOL_NAMES)('已知工具名 %s 不会漏进主对话', (toolName) => {
+    const cleaned = sanitizeAssistantText(
+      `我先用 ${toolName} 处理，然后用 \`${toolName}\` 继续。`, artifacts,
+    );
+    expect(cleaned.toLowerCase()).not.toContain(toolName.toLowerCase());
+    expect(cleaned).toContain(toolActionLabels[toolName]);
+    expect(cleaned).not.toBe('');
+  });
+
+  it('混合工具名的模型叙述替换为人话动作', () => {
+    const cleaned = sanitizeAssistantText(
+      '我先用 workspace_read 读取文件，再用 deep_search_tool 研究，最后 artifact_read 产物。', artifacts,
+    );
+    for (const toolName of ['workspace_read', 'deep_search_tool', 'artifact_read']) {
+      expect(cleaned.toLowerCase()).not.toContain(toolName);
+    }
+    expect(cleaned).toContain('读取文件');
+  });
+
+  it('清理 32 位十六进制裸 ID、UUID 与无前缀 artifact 标识', () => {
+    const cleaned = sanitizeAssistantText(
+      '裸 ID f602a4e6ab884adc9a1f7b74eaa37475，UUID 3c3203dc-a7f5-42ad-b72b-86a95fc580c3，无前缀 artifact-fixture-01。',
+      artifacts,
+    );
+    expect(cleaned).not.toMatch(/[0-9a-f]{24,}/i);
+    expect(cleaned).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+    expect(cleaned).not.toMatch(/artifact-fixture-01/i);
+  });
+
+  it('纯内部占位或清理后为空时返回空串，由调用方跳过', () => {
+    expect(sanitizeAssistantText('历史记录未保存可展示的模型文本。')).toBe('');
+    expect(sanitizeAssistantText('artifactId: f602a4e6ab884adc9a1f7b74eaa37475')).toBe('');
+    expect(sanitizeAssistantText('')).toBe('');
+  });
+});

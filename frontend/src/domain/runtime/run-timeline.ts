@@ -1,0 +1,465 @@
+import {
+  projectRuntimeOperations,
+  type RuntimeOperation,
+} from './runtime-operation';
+import { isKnownRichPresentation } from './rich-presentation-adapter';
+import type {
+  ArtifactReference,
+  DesktopControlPayload,
+  InputFilePayload,
+  LlmResponsePayload,
+  ReportContentDeltaPayload,
+  RunCancelledPayload,
+  RunCompletedPayload,
+  RunFailedPayload,
+  RunSummary,
+  RunWaitingUserInputPayload,
+  RuntimeEvent,
+  ToolProgressPayload,
+} from './types';
+import { isInternalPlaceholder, userFacingText } from './user-facing-text';
+
+export interface RunTimelineAssistantItem {
+  kind: 'assistant';
+  sequence: number;
+  text: string;
+  phase: 'step';
+}
+
+export interface RunTimelineToolItem {
+  kind: 'tool';
+  sequence: number;
+  operation: RuntimeOperation;
+  /** 主对话可显示的人话动作；不包含工具名。 */
+  actionLabel: string;
+  /** 仅来自 ARTIFACT_CREATED（Replay 回填除外）的交付物。 */
+  artifacts: ArtifactReference[];
+  durationMs: number | null;
+}
+
+export interface RunTimelineArtifactItem {
+  kind: 'artifact';
+  sequence: number;
+  artifact: ArtifactReference;
+  sourceLabel: '来源未记录';
+}
+
+export interface RunTimelineReportDraftItem {
+  kind: 'report-draft';
+  sequence: number;
+  text: string;
+  status: string;
+}
+
+export interface RunTimelineDesktopControlItem {
+  kind: 'desktop-control';
+  sequence: number;
+  control: DesktopControlPayload;
+}
+
+export interface RunTimelineUserInputItem {
+  kind: 'user-input';
+  sequence: number;
+  request: RunWaitingUserInputPayload;
+}
+
+export interface RunTimelineInputFileItem {
+  kind: 'input-file';
+  sequence: number;
+  file: InputFilePayload;
+}
+
+export interface RunTimelineUnknownPresentationItem {
+  kind: 'unknown-presentation';
+  sequence: number;
+  slotKey: string;
+  reason: string;
+  toolInvocationId?: string;
+}
+
+export type RunTimelineItem =
+  | RunTimelineAssistantItem
+  | RunTimelineToolItem
+  | RunTimelineArtifactItem
+  | RunTimelineReportDraftItem
+  | RunTimelineDesktopControlItem
+  | RunTimelineUserInputItem
+  | RunTimelineInputFileItem
+  | RunTimelineUnknownPresentationItem;
+
+export interface RunTimeline {
+  items: RunTimelineItem[];
+  finalAnswer: { sequence: number; text: string } | null;
+  terminal: {
+    status: 'COMPLETED' | 'FAILED' | 'CANCELLED';
+    sequence: number;
+    summary?: string;
+    artifactIds: string[];
+    primaryArtifactId?: string;
+    artifactSelection?: 'explicit' | 'fallback';
+  } | null;
+  stepCount: number;
+  durationMs: number | null;
+  dataIncomplete: boolean;
+}
+
+const summaryScenes = new Set(['summary', 'final', 'result']);
+
+/**
+ * 工具名 → 主对话人话动作的唯一映射。
+ * sanitizeAssistantText 也遍历本表，防止模型在中间叙述里复述工具名。
+ */
+export const toolActionLabels: Record<string, string> = {
+  web_search: '搜索网页',
+  web_fetch: '读取网页',
+  deep_search_tool: '进行深度研究',
+  artifact_save: '保存产物',
+  artifact_read: '读取产物',
+  artifact_list: '查看产物',
+  artifact_delete: '删除产物',
+  skills_search: '查找技能',
+  skill_view: '查看技能',
+  host_cli: '执行本机命令',
+  browser: '浏览网页',
+  agent_browser: '浏览网页',
+  workspace_read: '读取文件',
+  workspace_write: '写入文件',
+  workspace_edit: '编辑文件',
+  workspace_register: '登记文件',
+  workspace_search: '搜索文件',
+  workspace_glob: '查找文件',
+  workspace_list: '查看文件',
+  report_tool: '生成报告',
+  image_generation_tool: '生成图片',
+  code_execution: '执行代码',
+  code_interpreter: '分析代码',
+  bash: '运行命令',
+  canvas_publish: '发布画布',
+  emit_ui_tree: '生成交互界面',
+  emit_ui_patch: '更新交互界面',
+  request_desktop_control: '请求桌面接管',
+  ask_user: '等待你回答',
+};
+
+export const KNOWN_TOOL_NAMES = Object.keys(toolActionLabels);
+
+const toolNameEntries = Object.entries(toolActionLabels)
+  .sort((left, right) => right[0].length - left[0].length);
+
+function timestamp(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? null : parsed;
+  }
+  return null;
+}
+
+function orderEvents(events: RuntimeEvent[]): RuntimeEvent[] {
+  const seen = new Set<string>();
+  return events
+    .map((event, index) => ({ event, index }))
+    .filter(({ event }) => {
+      if (!event?.eventId || seen.has(event.eventId)) return false;
+      seen.add(event.eventId);
+      return true;
+    })
+    .sort((left, right) => left.event.sequence - right.event.sequence
+      || (timestamp(left.event.occurredAt) ?? 0) - (timestamp(right.event.occurredAt) ?? 0)
+      || left.event.eventId.localeCompare(right.event.eventId)
+      || left.index - right.index)
+    .map(({ event }) => event);
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * 主对话只允许展示面向人的模型正文。
+ * 这里清理模型可能复述的内部定位、长 ID、工具名与路径；清理后为空则调用方跳过。
+ * 检查器仍保留原始 observation，不在本函数处理。
+ */
+export function sanitizeAssistantText(
+  text: string | undefined | null,
+  artifactsById: Record<string, ArtifactReference> = {},
+): string {
+  const source = userFacingText(text);
+  if (!source || isInternalPlaceholder(source)) return '';
+  let value = source;
+
+  // 已知产物 ID：正文已写文件名时删掉 ID 片段；只写 ID 时换成真实名称。
+  Object.values(artifactsById).forEach((artifact) => {
+    if (!artifact?.artifactId || !artifact.name) return;
+    const idPattern = new RegExp(escapeRegExp(artifact.artifactId), 'gi');
+    if (!idPattern.test(value)) return;
+    const namePattern = new RegExp(escapeRegExp(artifact.name), 'i');
+    if (namePattern.test(value)) {
+      value = value.replace(new RegExp(`artifact[\\s_-]?id\\s*[:：=]?\\s*\`?${escapeRegExp(artifact.artifactId)}\`?`, 'gi'), '');
+    } else {
+      value = value.replace(idPattern, artifact.name);
+      value = value.replace(/artifact[\s_-]?id\s*[:：=]?\s*/gi, '');
+    }
+  });
+
+  value = value
+    .replace(/artifact_read\([^)]*\)/gi, '')
+    .replace(/artifact[\s_-]?id\s*[:：=]?\s*`?[A-Za-z0-9_.:-]{4,}`?/gi, '')
+    .replace(/\bstorageKey\b\s*[:：=]?\s*\S*/gi, '')
+    .replace(/\bobservation\b/gi, '');
+
+  // 先替换已知工具名，再清理未知 artifact/file 内部标识，避免把 artifact_save 等已知工具误删。
+  toolNameEntries.forEach(([toolName, actionLabel]) => {
+    value = value.replace(new RegExp(`\\b${escapeRegExp(toolName)}\\b`, 'gi'), actionLabel);
+  });
+
+  value = value
+    .replace(/\b(?:artifact|file)[-_][A-Za-z0-9_-]+\b/gi, '')
+    .replace(/\bart_[0-9a-f]+\b/gi, '')
+    .replace(/\bfile_[0-9a-f]+\b/gi, '')
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '')
+    .replace(/[0-9a-f]{24,}/gi, '')
+    .replace(/(?:^|[\s(（/])(?:[A-Za-z]:[\\/]|[\\/])?(?:mnt|tmp|Users|home)[\\/][^\s，。；)）]*/g, '')
+    .replace(/（\s*[，,；;]?\s*）/g, '')
+    .replace(/\(\s*[,;]?\s*\)/g, '')
+    .replace(/[，,]\s*。/g, '。')
+    .replace(/[，,]\s*\)/g, ')')
+    .replace(/[，,]\s*）/g, '）')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  return value;
+}
+
+function isSummaryEvent(event: RuntimeEvent): boolean {
+  if (event.eventType !== 'LLM_RESPONSE') return false;
+  const scene = String((event.payload as LlmResponsePayload).scene ?? '').trim().toLowerCase();
+  return summaryScenes.has(scene);
+}
+
+function toolEventsFor(events: RuntimeEvent[], toolInvocationId: string): RuntimeEvent[] {
+  return events.filter((event) => {
+    if (event.eventType !== 'TOOL_STARTED' && event.eventType !== 'TOOL_PROGRESS' && event.eventType !== 'TOOL_RESULT') return false;
+    return (event.payload as { toolInvocationId?: string }).toolInvocationId === toolInvocationId;
+  });
+}
+
+function operationDuration(events: RuntimeEvent[]): number | null {
+  const times = events.map((event) => timestamp(event.occurredAt)).filter((value): value is number => value !== null);
+  if (times.length < 2) return null;
+  const duration = Math.max(...times) - Math.min(...times);
+  return duration >= 0 ? duration : null;
+}
+
+function terminalOf(
+  ordered: RuntimeEvent[],
+  artifactsById: Record<string, ArtifactReference>,
+): RunTimeline['terminal'] {
+  const event = [...ordered].reverse().find((item) => item.eventType === 'RUN_COMPLETED'
+    || item.eventType === 'RUN_FAILED' || item.eventType === 'RUN_CANCELLED');
+  if (!event) return null;
+  if (event.eventType === 'RUN_COMPLETED') {
+    const payload = event.payload as RunCompletedPayload;
+    return {
+      status: 'COMPLETED',
+      sequence: event.sequence,
+      // 只取终态 payload；run.summary 由 finalAnswer 回退链单独处理，避免这里提前覆盖。
+      summary: sanitizeAssistantText(payload.summary, artifactsById) || undefined,
+      artifactIds: Array.isArray(payload.artifactIds)
+        ? payload.artifactIds.filter((artifactId): artifactId is string => typeof artifactId === 'string' && artifactId.length > 0)
+        : [],
+      primaryArtifactId: typeof payload.primaryArtifactId === 'string' && payload.primaryArtifactId
+        ? payload.primaryArtifactId : undefined,
+      artifactSelection: payload.artifactSelection,
+    };
+  }
+  if (event.eventType === 'RUN_FAILED') {
+    const payload = event.payload as RunFailedPayload;
+    return {
+      status: 'FAILED',
+      sequence: event.sequence,
+      summary: sanitizeAssistantText(payload.errorMessage, artifactsById) || undefined,
+      artifactIds: [],
+    };
+  }
+  const payload = event.payload as RunCancelledPayload;
+  return {
+    status: 'CANCELLED',
+    sequence: event.sequence,
+    summary: sanitizeAssistantText(payload.message, artifactsById) || undefined,
+    artifactIds: [],
+  };
+}
+
+function artifactEvents(
+  ordered: RuntimeEvent[],
+  artifactsById: Record<string, ArtifactReference>,
+  run: RunSummary,
+): Array<{ sequence: number; artifact: ArtifactReference; sourceToolInvocationId?: string }> {
+  const seen = new Set<string>();
+  return ordered.flatMap((event) => {
+    if (event.eventType !== 'ARTIFACT_CREATED') return [];
+    const payload = event.payload as ArtifactReference;
+    const artifact = artifactsById[payload.artifactId] ?? payload;
+    if (!artifact?.artifactId || seen.has(artifact.artifactId)) return [];
+    seen.add(artifact.artifactId);
+    return [{
+      sequence: event.sequence,
+      artifact: { ...artifact, runId: artifact.runId ?? run.runId },
+      sourceToolInvocationId: payload.sourceToolInvocationId ?? artifact.sourceToolInvocationId,
+    }];
+  });
+}
+
+/**
+ * 把 Live / Replay 的真实 Runtime Event 投影成阅读流时间线。
+ * 纯函数：不读 observation 生成可见文案，不改事件契约，不重新执行。
+ */
+export function deriveRunTimeline(
+  events: RuntimeEvent[],
+  run: RunSummary,
+  artifactsById: Record<string, ArtifactReference> = {},
+): RunTimeline {
+  const ordered = orderEvents(events);
+  const terminal = terminalOf(ordered, artifactsById);
+  const effectiveStatus = terminal?.status ?? run.status;
+  const operations = projectRuntimeOperations(ordered, artifactsById);
+  const createdArtifacts = artifactEvents(ordered, artifactsById, run);
+  const operationIds = new Set(operations.map((operation) => operation.operationId));
+  const assistantItems: RunTimelineAssistantItem[] = [];
+  const toolItems: RunTimelineToolItem[] = [];
+  const artifactItems: RunTimelineArtifactItem[] = [];
+  const unknownItems: RunTimelineUnknownPresentationItem[] = [];
+  const unknownKeys = new Set<string>();
+  const specialItems: RunTimelineItem[] = [];
+  const stepOperationIds = new Set<string>();
+
+  ordered.forEach((event) => {
+    if (event.eventType === 'LLM_RESPONSE') {
+      if (isSummaryEvent(event)) return;
+      const payload = event.payload as LlmResponsePayload;
+      const text = sanitizeAssistantText(payload.text, artifactsById);
+      if (!text) return;
+      assistantItems.push({ kind: 'assistant', sequence: event.sequence, text, phase: 'step' });
+    }
+    if (event.eventType === 'TOOL_STARTED' || event.eventType === 'TOOL_RESULT') {
+      const toolInvocationId = (event.payload as { toolInvocationId?: string }).toolInvocationId;
+      if (toolInvocationId) stepOperationIds.add(toolInvocationId);
+    }
+    if (event.eventType === 'TOOL_PROGRESS') {
+      const payload = event.payload as ToolProgressPayload;
+      if (!isKnownRichPresentation(payload.presentationKind, payload.presentationSchemaVersion)) {
+        const slotKey = `${payload.presentationKind}@${payload.presentationSchemaVersion}`;
+        const dedupeKey = `${payload.toolInvocationId}:${slotKey}`;
+        // 同一工具操作的同一未知协议只降级一次；完整阶段仍保留在 operation.stages。
+        if (!unknownKeys.has(dedupeKey)) {
+          unknownKeys.add(dedupeKey);
+          unknownItems.push({
+            kind: 'unknown-presentation',
+            sequence: event.sequence,
+            slotKey,
+            reason: 'unknown-presentation',
+            toolInvocationId: payload.toolInvocationId,
+          });
+        }
+      }
+    }
+    if (event.eventType === 'DESKTOP_CONTROL') {
+      specialItems.push({ kind: 'desktop-control', sequence: event.sequence, control: event.payload as DesktopControlPayload });
+    }
+    if (event.eventType === 'RUN_WAITING_USER_INPUT') {
+      specialItems.push({ kind: 'user-input', sequence: event.sequence, request: event.payload as RunWaitingUserInputPayload });
+    }
+    if (event.eventType === 'INPUT_FILE') {
+      specialItems.push({ kind: 'input-file', sequence: event.sequence, file: event.payload as InputFilePayload });
+    }
+  });
+
+  operations.forEach((operation) => {
+    const ownEvents = toolEventsFor(ordered, operation.operationId);
+    const sequence = Math.min(...ownEvents.map((event) => event.sequence));
+    const associated = createdArtifacts
+      .filter((item) => item.sourceToolInvocationId === operation.operationId)
+      .map((item) => item.artifact);
+    // Replay 才允许用 ToolResult.artifactIds 回填；Live 一律只认 ARTIFACT_CREATED。
+    const replayBackfill = run.isHistorical && associated.length === 0
+      ? operation.artifactIds
+        .map((artifactId) => artifactsById[artifactId])
+        .filter((artifact): artifact is ArtifactReference => Boolean(artifact))
+      : [];
+    toolItems.push({
+      kind: 'tool',
+      sequence,
+      operation,
+      actionLabel: toolActionLabels[operation.toolName] ?? '执行一步操作',
+      artifacts: associated.length > 0 ? associated : replayBackfill,
+      durationMs: operationDuration(ownEvents),
+    });
+  });
+
+  createdArtifacts.forEach((item) => {
+    if (item.sourceToolInvocationId && operationIds.has(item.sourceToolInvocationId)) return;
+    artifactItems.push({
+      kind: 'artifact',
+      sequence: item.sequence,
+      artifact: item.artifact,
+      sourceLabel: '来源未记录',
+    });
+  });
+
+  // REPORT_CONTENT_DELTA 按 run 合并为一个草稿，位置取首个 delta。
+  const reportDeltas = ordered.filter((event) => event.eventType === 'REPORT_CONTENT_DELTA');
+  if (reportDeltas.length > 0) {
+    const text = sanitizeAssistantText(reportDeltas
+      .map((event) => (event.payload as ReportContentDeltaPayload).content)
+      .join(''), artifactsById);
+    if (text) {
+      specialItems.push({
+        kind: 'report-draft',
+        sequence: reportDeltas[0].sequence,
+        text,
+        status: terminal ? terminal.status : run.status,
+      });
+    }
+  }
+
+  let finalAnswer: RunTimeline['finalAnswer'] = null;
+  if (effectiveStatus === 'COMPLETED') {
+    const summaryEvents = ordered.filter((event) => isSummaryEvent(event))
+      .map((event) => ({ event, text: sanitizeAssistantText((event.payload as LlmResponsePayload).text, artifactsById) }))
+      .filter((item) => item.text !== '');
+    const lastSummary = summaryEvents[summaryEvents.length - 1];
+    // 契约回退链：summary scene → 终态 payload.summary → run.summary → null。
+    const finalText = lastSummary?.text
+      || terminal?.summary
+      || sanitizeAssistantText(run.summary, artifactsById);
+    if (finalText) {
+      finalAnswer = {
+        sequence: lastSummary?.event.sequence ?? terminal?.sequence ?? ordered.at(-1)?.sequence ?? 0,
+        text: finalText,
+      };
+    }
+  }
+
+  const items = [...assistantItems, ...toolItems, ...artifactItems, ...specialItems, ...unknownItems]
+    .sort((left, right) => left.sequence - right.sequence);
+
+  const startedAt = ordered.map((event) => timestamp(event.occurredAt))
+    .find((value): value is number => value !== null);
+  const finishedAt = terminal
+    ? timestamp(ordered.find((event) => event.sequence === terminal.sequence)?.occurredAt)
+    : null;
+  const durationMs = startedAt !== undefined && finishedAt !== null && finishedAt >= startedAt
+    ? finishedAt - startedAt
+    : null;
+
+  return {
+    items,
+    finalAnswer,
+    terminal,
+    stepCount: stepOperationIds.size,
+    durationMs,
+    dataIncomplete: Boolean(run.dataIncomplete),
+  };
+}

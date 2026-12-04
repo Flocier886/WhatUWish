@@ -5,6 +5,8 @@
 const INTERNAL_PLACEHOLDERS = new Set([
   '历史记录未保存可展示的模型文本。',
   '该次执行未记录可读的最终结论。',
+  // 后端在 run summary 为空时会用泛化文案补位；它不是模型结论，不得当最终回答展示。
+  '运行完成',
 ]);
 
 export function isInternalPlaceholder(text: string | undefined | null): boolean {
