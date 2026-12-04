@@ -2,6 +2,9 @@
 
 import hashlib
 import json
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -33,6 +36,37 @@ def test_e2b_pushes_only_referenced_skill_and_skips_unchanged(tmp_path, monkeypa
         "python skills/demo/scripts/run.py", owner_key="code:test",
         sandbox_id="sandbox-1", generation=1)
     assert len(written) == 2
+
+
+def test_local_skill_view_is_shared_by_parallel_calls(tmp_path):
+    workspace = tmp_path / "session-test"
+    workspace.mkdir()
+    demo = tmp_path / "library" / "demo"
+    demo.mkdir(parents=True)
+    (demo / "SKILL.md").write_text("# demo", encoding="utf-8")
+    barrier = threading.Barrier(5, timeout=5)
+
+    def worker(_index: int):
+        with bash_skill_sync.local_skill_view(workspace, {"demo": demo}) as (names, before):
+            assert names == ["demo"]
+            assert set(before) == {"demo"}
+            assert (workspace / "skills" / "demo" / "SKILL.md").is_file()
+            barrier.wait()
+            time.sleep(0.05)
+        return True
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        assert all(pool.map(worker, range(5)))
+    assert not (workspace / "skills").exists(), "最后一个调用者必须清理共享视图"
+
+
+def test_local_skill_view_without_skills_creates_nothing(tmp_path):
+    workspace = tmp_path / "session-test"
+    workspace.mkdir()
+    with bash_skill_sync.local_skill_view(workspace, {}) as (names, before):
+        assert names == []
+        assert before == {}
+    assert not (workspace / "skills").exists()
 
 
 def test_e2b_syncs_modified_and_new_skill_files_back(tmp_path, monkeypatch):

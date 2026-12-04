@@ -267,7 +267,7 @@ public class ReActAgent extends AbstractThinkActAgent {
                     for (int rest = end; rest < preparedExecutions.size(); rest++) {
                         PreparedToolExecution remaining = preparedExecutions.get(rest);
                         executionFutures.add(CompletableFuture.completedFuture(remaining.isReady()
-                                ? cancelledToolResult(remaining)
+                                ? toolRunner.cancel(remaining, context)
                                 : remaining.getPreparationFailure()));
                     }
                     break;
@@ -349,7 +349,7 @@ public class ReActAgent extends AbstractThinkActAgent {
             @Override
             public ToolExecutionResult execute() { return executePrepared(prepared, context); }
             @Override
-            public ToolExecutionResult cancelled() { return cancelledToolResult(prepared); }
+            public ToolExecutionResult cancelled() { return toolRunner.cancel(prepared, context); }
             @Override
             public ToolExecutionResult rejected(String errorCode, String message) {
                 return queueFailureResult(prepared, errorCode, message);
@@ -359,8 +359,8 @@ public class ReActAgent extends AbstractThinkActAgent {
 
     private ToolExecutionResult executePrepared(PreparedToolExecution prepared, AgentContext context) {
         if (RunCancellationGuard.isCancelled(context)) {
-            // 不再开始新工具；已开始的工具允许自然结束并落账，真实副作用不回滚。
-            return cancelledToolResult(prepared);
+            // 不再开始新工具；已开始的工具允许自然结束，真实副作用不回滚，但 invocation 必须收口为 CANCELLED。
+            return toolRunner.cancel(prepared, context);
         }
         try {
             return toolRunner.execute(prepared, context);
@@ -403,31 +403,6 @@ public class ReActAgent extends AbstractThinkActAgent {
                     .content("已取消，未执行。")
                     .build());
         }
-    }
-
-    private ToolExecutionResult cancelledToolResult(PreparedToolExecution prepared) {
-        java.time.Instant now = java.time.Instant.now();
-        return ToolExecutionResult.builder()
-                .toolName(prepared.getRequest().getToolName())
-                .toolCallId(prepared.getRequest().getToolCallId())
-                .sourceType(prepared.getRequest().getSourceHint())
-                .success(false)
-                .status("cancelled")
-                .errorCode("RUN_CANCELLED")
-                .errorMessage("用户已停止运行")
-                .arguments(new LinkedHashMap<>(prepared.getRequest().getArguments()))
-                .metadata(new LinkedHashMap<>(prepared.getRequest().getMetadata()))
-                .outputText("已取消，未执行。")
-                .llmObservation("工具 " + prepared.getRequest().getToolName() + " 已取消，未执行。")
-                .structuredOutput(Map.of("toolName", prepared.getRequest().getToolName(),
-                        "status", "CANCELLED"))
-                .ledgerFacts(List.of())
-                .artifactRefs(List.of())
-                .attributes(new LinkedHashMap<>())
-                .startedAt(prepared.getStartedAt() == null ? now : prepared.getStartedAt())
-                .finishedAt(now)
-                .durationMs(0L)
-                .build();
     }
 
     /** 队列满/排队超时的稳定失败结果；不启动工具、不写工具调用账本。 */

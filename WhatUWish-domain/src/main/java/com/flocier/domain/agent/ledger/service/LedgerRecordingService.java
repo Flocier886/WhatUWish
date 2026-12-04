@@ -128,14 +128,14 @@ public class LedgerRecordingService {
         String requestId = context == null ? null : context.getRequestId();
         String traceId = resolveTraceId(context, requestId, sessionId);
         Instant now = Instant.now();
-        log.info("ledger run finish record, sessionId={}, runId={}, requestId={}, traceId={}, status={}, errorCode={}, summaryPreview={}",
+        log.info("ledger run finish record, sessionId={}, runId={}, requestId={}, traceId={}, status={}, errorCode={}, summaryLength={}",
                 sessionId,
                 runId,
                 requestId,
                 traceId,
                 status,
                 errorCode,
-                shorten(summary));
+                summary == null ? 0 : summary.length());
         String userId = resolveUserId(context);
         Optional<RunLedgerEntity> existingRun = runLedgerRepository.findByRunId(runId);
         RunLedgerEntity entity = existingRun
@@ -403,7 +403,7 @@ public class LedgerRecordingService {
                 .responseSummary(result == null ? null : shorten(result.getPreferredObservationText()))
                 .responsePayloadJson(toPayloadJson(buildToolResponsePayload(result)))
                 .latencyMs(result == null ? null : result.getDurationMs())
-                .status(result == null ? "FAILED" : result.getStatus())
+                .status(normalizeToolStatus(result == null ? "FAILED" : result.getStatus()))
                 .finishedAt(finishedAt)
                 .errorCode(result == null ? "tool_missing_result" : result.getErrorCode())
                 .errorMessage(result == null ? "Tool did not return a final result" : result.getErrorMessage())
@@ -413,6 +413,11 @@ public class LedgerRecordingService {
                 .build();
         toolInvocationLedgerRepository.update(finished);
         return finished;
+    }
+
+    /** 工具终态沿用既有小写约定，仅把取消统一为可查询的 CANCELLED。 */
+    private String normalizeToolStatus(String status) {
+        return "cancelled".equalsIgnoreCase(status) ? "CANCELLED" : status;
     }
 
     private Map<String, Object> buildToolLifecycleExt(ToolInvokeRequest request, AgentContext context, String toolType) {

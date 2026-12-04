@@ -3,6 +3,7 @@ package com.flocier.domain.agent.runtime.agent.tool;
 import com.flocier.domain.agent.ledger.model.entity.ToolInvocationLedgerEntity;
 
 import java.time.Instant;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 单次工具调用在进入异步执行前已固定的运行时身份。
@@ -17,6 +18,8 @@ public final class PreparedToolExecution {
     private final ToolInvocationLedgerEntity invocation;
     private final Instant startedAt;
     private final ToolExecutionResult preparationFailure;
+    /** 取消线程与 worker 可能同时尝试收口同一条 invocation；只允许一方写终态。 */
+    private final AtomicBoolean terminalRecorded = new AtomicBoolean(false);
 
     private PreparedToolExecution(ToolInvokeRequest request,
                                   ToolCollection compatibilityCollection,
@@ -60,4 +63,7 @@ public final class PreparedToolExecution {
     public ToolExecutionResult getPreparationFailure() { return preparationFailure; }
     public boolean isReady() { return (tool != null || compatibilityCollection != null) && preparationFailure == null; }
     public boolean isLegacy() { return compatibilityCollection != null; }
+
+    /** 返回 true 表示当前线程赢得终态写入权；重复调用只返回 false。 */
+    public boolean markTerminalRecorded() { return terminalRecorded.compareAndSet(false, true); }
 }

@@ -193,15 +193,45 @@ public class DefaultToolRunnerLifecycleTest {
         Assert.assertEquals("cancelled", result.getStatus());
         Assert.assertEquals("RUN_CANCELLED", result.getErrorCode());
         Assert.assertTrue(result.getLedgerFacts().isEmpty());
-        // 取消后不写完成事实：只剩 prepare 阶段的 RUNNING 事实，不发布 TOOL_RESULT。
+        // 取消也必须收口 invocation：RUNNING -> CANCELLED，并发布取消 TOOL_RESULT。
         List<ToolInvocationLedgerEntity> invocations = fixture.toolRepository.findByRunId("run-lifecycle");
         Assert.assertEquals(1, invocations.size());
-        Assert.assertEquals("RUNNING", invocations.get(0).getStatus());
-        Assert.assertNull(invocations.get(0).getFinishedAt());
-        Assert.assertEquals(List.of(RuntimeEventType.TOOL_STARTED),
+        Assert.assertEquals("CANCELLED", invocations.get(0).getStatus());
+        Assert.assertEquals("RUN_CANCELLED", invocations.get(0).getErrorCode());
+        Assert.assertNotNull(invocations.get(0).getFinishedAt());
+        Assert.assertEquals(List.of(RuntimeEventType.TOOL_STARTED, RuntimeEventType.TOOL_RESULT),
                 fixture.events.stream().map(RuntimeEventDraft::getEventType).toList());
+        Assert.assertEquals("CANCELLED", ((com.flocier.domain.agent.runtime.event.ToolResultPayload)
+                fixture.events.get(1).getPayload()).getStatus());
         Mockito.verify(artifactRecorder, Mockito.never()).recordToolArtifacts(
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    public void shouldClosePreparedInvocationAsCancelledBeforeExecution() {
+        Fixture fixture = new Fixture(false, false);
+        AgentContext context = fixture.context();
+        PreparedToolExecution prepared = fixture.runner.prepare(new ToolCollection(List.of(new SuccessfulTool())),
+                fixture.request("successful_tool", "call-cancel-prepared"), context);
+        context.setCancellationToken(new com.flocier.domain.agent.runtime.agent.RunCancellationToken() {
+            @Override
+            public boolean isCancelled() {
+                return true;
+            }
+        });
+
+        ToolExecutionResult first = fixture.runner.cancel(prepared, context);
+        ToolExecutionResult second = fixture.runner.cancel(prepared, context);
+
+        Assert.assertEquals("cancelled", first.getStatus());
+        Assert.assertEquals("cancelled", second.getStatus());
+        List<ToolInvocationLedgerEntity> invocations = fixture.toolRepository.findByRunId("run-lifecycle");
+        Assert.assertEquals(1, invocations.size());
+        Assert.assertEquals("CANCELLED", invocations.get(0).getStatus());
+        Assert.assertNotNull(invocations.get(0).getFinishedAt());
+        // 取消与 worker 竞争时只允许一条 TOOL_RESULT。
+        Assert.assertEquals(1, fixture.events.stream()
+                .filter(event -> event.getEventType() == RuntimeEventType.TOOL_RESULT).count());
     }
 
     private static class Fixture {

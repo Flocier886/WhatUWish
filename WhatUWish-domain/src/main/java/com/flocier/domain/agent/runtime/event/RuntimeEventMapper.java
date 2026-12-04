@@ -170,6 +170,9 @@ public class RuntimeEventMapper {
         if ("PARTIAL_SUCCESS".equalsIgnoreCase(status) || "PARTIAL-SUCCESS".equalsIgnoreCase(status)) {
             return "PARTIAL_SUCCESS";
         }
+        if ("CANCELLED".equalsIgnoreCase(status)) {
+            return "CANCELLED";
+        }
         return isSucceeded(invocationStatus, resultStatus) ? "SUCCEEDED" : "FAILED";
     }
 

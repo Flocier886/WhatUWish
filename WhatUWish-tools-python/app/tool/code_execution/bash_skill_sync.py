@@ -6,7 +6,9 @@ import json
 import os
 import re
 import subprocess
+import threading
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -96,15 +98,27 @@ def _snapshot_skills(paths: dict[str, Path]) -> dict[str, dict[str, str]]:
             for name, root in paths.items()}
 
 
-@contextmanager
-def local_skill_view(workspace: Path, paths: dict[str, Path]) -> Iterator[tuple[list[str], dict[str, dict[str, str]]]]:
-    """Copy master's workspace/skills links; edits land directly in the registered library."""
-    before = _snapshot_skills(paths)
+@dataclass
+class _SharedView:
+    """同一 workspace 的 skills 视图：并行调用共享，最后一个调用者负责清理。"""
+
+    view: Path
+    refs: int = 1
+    linked: list[Path] = field(default_factory=list)
+    created: bool = False
+
+
+_views_lock = threading.Lock()
+_views: dict[str, _SharedView] = {}
+
+
+def _open_view(workspace: Path, paths: dict[str, Path]) -> _SharedView:
     view = workspace / "skills"
     if view.exists() or view.is_symlink():
-        raise ValueError("工作区 skills/ 已存在，不能覆盖现有文件")
+        # 进程崩溃可能留下旧视图；复用而不是让并行调用失败，也不删除非本进程创建的内容。
+        return _SharedView(view=view, created=False)
     view.mkdir()
-    linked: list[Path] = []
+    shared = _SharedView(view=view, created=True)
     try:
         for name, source in sorted(paths.items()):
             target = view / name
@@ -115,16 +129,59 @@ def local_skill_view(workspace: Path, paths: dict[str, Path]) -> Iterator[tuple[
                     raise OSError(result.stderr or result.stdout or "mklink /J failed")
             else:
                 target.symlink_to(source, target_is_directory=True)
-            linked.append(target)
-        yield list(paths), before
-    finally:
-        for target in reversed(linked):
+            shared.linked.append(target)
+    except Exception:
+        _remove_view(shared)
+        raise
+    return shared
+
+
+def _remove_view(shared: _SharedView) -> None:
+    if not shared.created:
+        return
+    for target in reversed(shared.linked):
+        try:
             if target.is_symlink():
                 target.unlink()
             elif os.name == "nt" and _is_junction(target):
                 target.rmdir()
-        if view.exists():
-            view.rmdir()
+        except OSError:
+            pass
+    try:
+        if shared.view.exists():
+            shared.view.rmdir()
+    except OSError:
+        pass
+
+
+@contextmanager
+def local_skill_view(workspace: Path, paths: dict[str, Path]) -> Iterator[tuple[list[str], dict[str, dict[str, str]]]]:
+    """Copy master's workspace/skills links; edits land directly in the registered library.
+
+    同一 workspace 的并行 bash 共享一个视图：首个调用者创建 junction/symlink，
+    其余调用者只增加引用计数；最后一个调用者清理。无注册 skill 时不创建空目录，
+    避免并行调用在 ``skills/`` 已存在检查上互相失败。
+    """
+    if not paths:
+        yield [], {}
+        return
+    before = _snapshot_skills(paths)
+    key = str(workspace.resolve())
+    with _views_lock:
+        shared = _views.get(key)
+        if shared is None:
+            shared = _open_view(workspace, paths)
+            _views[key] = shared
+        else:
+            shared.refs += 1
+    try:
+        yield list(paths), before
+    finally:
+        with _views_lock:
+            shared.refs -= 1
+            if shared.refs <= 0:
+                _views.pop(key, None)
+                _remove_view(shared)
 
 
 def changed_local_skills(paths: dict[str, Path], before: dict[str, dict[str, str]]) -> list[str]:

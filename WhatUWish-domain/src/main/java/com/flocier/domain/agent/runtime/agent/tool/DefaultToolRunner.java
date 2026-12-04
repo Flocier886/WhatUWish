@@ -153,13 +153,13 @@ public class DefaultToolRunner implements ToolRunner {
         Instant startedAt = prepared.getStartedAt();
         // 取消后不再开始新工具，也不写完成账本/产物；已开始的真实副作用不回滚。
         if (RunCancellationGuard.isCancelled(context)) {
-            return cancelledResult(request, startedAt);
+            return cancel(prepared, context);
         }
         try {
             AgentRunMode.checkTool(context, tool.name());
             Object payload = tool.execute(request, context);
             if (RunCancellationGuard.isCancelled(context)) {
-                return cancelledResult(request, startedAt);
+                return cancel(prepared, context);
             }
             Instant finishedAt = Instant.now();
             ToolPayloadView payloadView = normalizePayload(tool.name(), payload, context);
@@ -185,7 +185,7 @@ public class DefaultToolRunner implements ToolRunner {
                     .attributes(new LinkedHashMap<>())
                     .build();
             if (RunCancellationGuard.isCancelled(context)) {
-                return cancelledResult(request, startedAt);
+                return cancel(prepared, context);
             }
             // 材料产物先经账本批量登记；不能预先把尚未提交的 ID 写入运行 Registry。
             if (!AgentRunMode.isReview(context) && !(tool instanceof MaterialTool))
@@ -193,7 +193,7 @@ public class DefaultToolRunner implements ToolRunner {
             if (!AgentRunMode.isReview(context) && tool instanceof MaterialTool)
                 workspaceArtifactDeliveryService.register(context, request, result, invocation);
             if (RunCancellationGuard.isCancelled(context)) {
-                return cancelledResult(request, startedAt);
+                return cancel(prepared, context);
             }
             // 产物登记可能把材料工具结果改成失败；日志必须记录最终可见的状态。
             log.info("tool run finished, toolName={}, toolCallId={}, requestId={}, runId={}, success={}, status={}, errorCode={}, durationMs={}, observationLength={}",
@@ -207,6 +207,10 @@ public class DefaultToolRunner implements ToolRunner {
                     result.getDurationMs(),
                     result.getPreferredObservationText() == null
                             ? 0 : result.getPreferredObservationText().length());
+            if (!prepared.markTerminalRecorded()) {
+                // 取消线程已先收口；迟到成功结果不得覆盖 CANCELLED，也不再登记产物。
+                return ToolCancellationResults.cancelled(request, startedAt);
+            }
             ToolInvocationLedgerEntity finishedInvocation = finishInvocation(context, request, invocation, result);
             if (context != null && "RequestDesktopControl".equals(tool.name()) && finishedInvocation != null)
                 context.setAttribute("desktopControl.toolInvocationId", finishedInvocation.getToolInvocationId());
@@ -218,7 +222,7 @@ public class DefaultToolRunner implements ToolRunner {
             return result;
         } catch (Exception e) {
             if (RunCancellationGuard.isCancelled(context)) {
-                return cancelledResult(request, startedAt);
+                return cancel(prepared, context);
             }
             ToolExecutionResult result = buildInfrastructureFailureResult(
                     request,
@@ -228,9 +232,32 @@ public class DefaultToolRunner implements ToolRunner {
                     "工具 " + request.getToolName() + " 执行异常，请基于已完成的其他工具结果继续决策。"
             );
             logFailure(context, request, result, e, true);
-            finishInvocation(context, request, invocation, result);
+            if (prepared.markTerminalRecorded()) {
+                finishInvocation(context, request, invocation, result);
+            } else {
+                return ToolCancellationResults.cancelled(request, startedAt);
+            }
             return result;
         }
+    }
+
+    /**
+     * 取消已预备调用：若 invocation 仍为 RUNNING，则写 CANCELLED 终态并发布 TOOL_RESULT。
+     * 与 worker 的迟到完成通过 PreparedToolExecution 的终态标记互斥。
+     */
+    @Override
+    public ToolExecutionResult cancel(PreparedToolExecution prepared, AgentContext context) {
+        if (prepared == null) {
+            throw new IllegalArgumentException("Prepared tool execution is required");
+        }
+        if (!prepared.isReady()) {
+            return prepared.getPreparationFailure();
+        }
+        ToolExecutionResult result = ToolCancellationResults.cancelled(prepared.getRequest(), prepared.getStartedAt());
+        if (prepared.getInvocation() != null && prepared.markTerminalRecorded()) {
+            finishInvocation(context, prepared.getRequest(), prepared.getInvocation(), result);
+        }
+        return result;
     }
 
     private void logFailure(AgentContext context,
@@ -294,8 +321,8 @@ public class DefaultToolRunner implements ToolRunner {
         if (ledgerFactService == null || invocation == null) {
             return invocation;
         }
-        // 取消后不写完成事实；已开始的 RUNNING 事实保留，由 T-58 真实栈确认清理语义。
-        if (RunCancellationGuard.isCancelled(context)) {
+        // 取消路径只允许写 CANCELLED 终态；迟到成功/失败结果不得覆盖取消事实。
+        if (RunCancellationGuard.isCancelled(context) && !isCancelledResult(result)) {
             return invocation;
         }
         try {
@@ -307,6 +334,10 @@ public class DefaultToolRunner implements ToolRunner {
                     context == null ? null : context.getAttribute("runId"), e.getClass().getSimpleName());
             return null;
         }
+    }
+
+    private boolean isCancelledResult(ToolExecutionResult result) {
+        return result != null && "cancelled".equalsIgnoreCase(result.getStatus());
     }
 
     private ToolExecutionResult ledgerStartFailure(ToolInvokeRequest request, Instant startedAt, RuntimeException exception) {

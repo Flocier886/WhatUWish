@@ -1,5 +1,10 @@
 # -*- coding: utf-8 -*-
-"""用户级 E2B 沙箱生命周期：同 ownerKey 复用，pause 而非 kill。"""
+"""用户级 E2B 沙箱生命周期：同 ownerKey 复用，pause 而非 kill。
+
+支持矩阵：租约释放/空闲只触发 pause（FULL_PAUSED 或 FS_ONLY_PAUSED），
+pause 保留 sandbox 内存/磁盘并继续占用 E2B 配额；当前没有 destroy 路径，
+因此“取消”不等于释放远端配额。只有远端命令句柄会被 ``kill()``。
+"""
 
 from __future__ import annotations
 

@@ -1,11 +1,14 @@
 """Bash shares the E2B owner and session directory with code_execution and desktop control."""
 
+import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from app.runtime.cancellation import CancellationToken
 from app.tool.code_execution import bash_sandbox
 from app.runtime.models import MaterialExecuteRequest
 
@@ -164,3 +167,110 @@ def test_local_bash_runs_new_skill_before_registry_refresh(runtime, monkeypatch,
     assert result.structured["exitCode"] == 0
     assert "new-skill-ready" in result.structured["stdout"]
     assert result.structured["skillsMaterialized"] == ["new-skill"]
+
+
+def _local_request(root: Path, tool_call_id: str, command: str, skill: Path | None = None):
+    arguments = {"command": command, "__authorizedInputPaths": []}
+    if skill is not None:
+        arguments["__skillPaths"] = {"demo": str(skill)}
+        arguments["__skillLibraryRoot"] = str(skill.parent)
+    session_id = root.name.removeprefix("session-")
+    return MaterialExecuteRequest(
+        toolName="bash", arguments=arguments,
+        context={"sessionId": session_id, "runId": "run-1", "toolCallId": tool_call_id},
+        workspaceRoot=str(root))
+
+
+def test_local_bash_supports_five_parallel_calls_with_shared_skill_view(runtime, monkeypatch, tmp_path):
+    root, _, _, _, _ = runtime
+    skill = tmp_path / "skill-library" / "demo"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("# demo", encoding="utf-8")
+    (skill / "sleep.py").write_text("import time\ntime.sleep(0.2)\n", encoding="utf-8")
+    monkeypatch.setattr(bash_sandbox, "get_sandbox_backend", lambda: "local")
+    monkeypatch.setenv("AI_AGENT_CODE_EXECUTION_ALLOW_LOCAL", "true")
+
+    def worker(index: int):
+        request = _local_request(root, f"call-{index}", "python skills/demo/sleep.py", skill)
+        return bash_sandbox.execute_bash(request)
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        results = list(pool.map(worker, range(5)))
+
+    assert all(result.success for result in results), [result.llm_observation for result in results]
+    assert all(result.structured["exitCode"] == 0 for result in results)
+    assert not (root / "skills").exists()
+
+
+def test_local_bash_parallel_calls_across_runs_do_not_share_lock(tmp_path, monkeypatch):
+    skill = tmp_path / "skill-library" / "demo"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("# demo", encoding="utf-8")
+    (skill / "sleep.py").write_text("import time\ntime.sleep(0.2)\n", encoding="utf-8")
+    monkeypatch.setattr(bash_sandbox, "get_sandbox_backend", lambda: "local")
+    monkeypatch.setenv("AI_AGENT_CODE_EXECUTION_ALLOW_LOCAL", "true")
+    roots = []
+    for run in range(2):
+        root = tmp_path / f"session-run-{run}"
+        (root / "inputs").mkdir(parents=True)
+        (root / "outputs").mkdir()
+        roots.append(root)
+
+    def worker(item):
+        run, index = item
+        request = _local_request(roots[run], f"call-{run}-{index}", "python skills/demo/sleep.py", skill)
+        return bash_sandbox.execute_bash(request)
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        results = list(pool.map(worker, [(run, index) for run in range(2) for index in range(5)]))
+
+    assert all(result.success for result in results), [result.llm_observation for result in results]
+
+
+def test_unexpected_bash_failure_hides_internal_absolute_path():
+    path = r"C:\Users\private\workspace\session-test"
+    original = bash_sandbox._prepare
+    bash_sandbox._prepare = lambda _request: (_ for _ in ()).throw(RuntimeError(f"mklink failed: {path}"))
+    try:
+        result = bash_sandbox.execute_bash(SimpleNamespace(tool_name="bash", arguments={},
+                                                           context=None, workspace_root=""))
+    finally:
+        bash_sandbox._prepare = original
+
+    assert result.error_code == "bash_execution_failed"
+    assert result.status == "failed"
+    assert path not in result.output
+    assert path not in result.llm_observation
+    assert path not in (result.error_message or "")
+    assert "bash 执行失败" in result.llm_observation
+
+
+def test_pre_cancelled_e2b_bash_does_not_acquire_sandbox(runtime):
+    root, manager, _, synced, _ = runtime
+    token = CancellationToken()
+    token.cancel()
+    result = bash_sandbox.execute_bash(_local_request(root, "call-pre-cancelled", "check"), token)
+
+    assert result.status == "cancelled"
+    assert result.error_code == "bash_cancelled"
+    assert manager.acquired == []
+    assert synced == []
+
+
+def test_cancel_during_e2b_acquire_releases_without_pushing_workspace(runtime, monkeypatch):
+    root, manager, commands, synced, _ = runtime
+    token = CancellationToken()
+
+    class CancellingManager(FakeManager):
+        def acquire(self, owner, timeout_sec):
+            token.cancel()
+            return super().acquire(owner, timeout_sec)
+
+    cancelling = CancellingManager(commands)
+    monkeypatch.setattr(bash_sandbox, "get_user_sandbox_manager", lambda: cancelling)
+    result = bash_sandbox.execute_bash(_local_request(root, "call-cancel-acquire", "check"), token)
+
+    assert result.status == "cancelled"
+    assert cancelling.acquired == [("code:test", 180)]
+    assert cancelling.released == ["code:test"]
+    assert synced == []

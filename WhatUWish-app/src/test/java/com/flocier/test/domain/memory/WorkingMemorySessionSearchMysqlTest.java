@@ -40,12 +40,14 @@ public class WorkingMemorySessionSearchMysqlTest {
         String unregistered = "wm-search-unregistered-" + suffix;
         String legacy = "wm-search-legacy-" + suffix;
         String legacyToken = "legacy" + suffix.replace("-", "");
+        // 跨会话 fulltext 用本次唯一 token，避免全量套件累积数据把目标会话挤出 limit。
+        String crossToken = "orchid" + suffix.replace("-", "");
         JdbcTemplate jdbc = new JdbcTemplate(workingMemoryDataSource);
         try {
             jdbc.update("INSERT INTO session_ledger (session_id, title, latest_query_text, user_id) VALUES (?, ?, ?, ?)",
                     session, "旧记忆查询验收", "Orchid 项目约定", "wm-search-owner");
             repository.persistTurn(session, "first-" + suffix, suffix, List.of(
-                message(LlmMessageRole.USER, "Orchid project uses an emerald deployment window"),
+                message(LlmMessageRole.USER, "Orchid project uses an emerald deployment window " + crossToken),
                 message(LlmMessageRole.ASSISTANT, "翡翠部署窗口在星期五。The deployment window is Friday"),
                 message(LlmMessageRole.TOOL, "Orchid diagnostic detail")));
             repository.replaceReadyProjection(session, "compact-" + suffix,
@@ -88,7 +90,7 @@ public class WorkingMemorySessionSearchMysqlTest {
         Assert.assertEquals(3, toolRead.get("message_count"));
         Assert.assertEquals(2, messageDao.selectScrollAnchor(session, anchor, null, false).getTurnStatus().intValue());
         Map<String, Object> crossSession = searchService.search(SessionSearchRequest.builder()
-                .query("Orchid").currentSessionId("other-session").build());
+                .query(crossToken).currentSessionId("other-session").build());
         Assert.assertTrue(((List<Map<String, Object>>) crossSession.get("results")).stream()
                 .anyMatch(hit -> session.equals(hit.get("session_id"))));
         Assert.assertFalse(((List<Map<String, Object>>) crossSession.get("results")).stream()

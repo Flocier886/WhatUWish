@@ -1,7 +1,12 @@
-"""Agent bash: run shell in the same E2B session as code_execution and desktop control."""
+"""Agent bash: run shell in the same E2B session as code_execution and desktop control.
+
+取消语义：运行中的远端命令通过 ``CommandHandle.kill()`` 结束；E2B sandbox 本身只会在
+最后一个租约释放后 pause（保留内存/磁盘，仍占用配额），不是 kill/destroy。
+"""
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import subprocess
@@ -36,6 +41,8 @@ from app.runtime.models import MaterialExecuteRequest, ToolExecuteResponse
 MAX_OUTPUT_CHARS = 64_000
 MAX_OBSERVATION_CHARS = 12_000
 
+logger = logging.getLogger(__name__)
+
 
 def execute_bash(request: MaterialExecuteRequest,
                  cancellation: CancellationToken | None = None) -> ToolExecuteResponse:
@@ -49,8 +56,14 @@ def execute_bash(request: MaterialExecuteRequest,
             owner = f"code:{request.context.session_id}"
             session_id = request.context.session_id
             manager = get_user_sandbox_manager()
+            # 创建 sandbox 前再检查一次：已取消时不进入 acquire，避免创建期取消仍建 sandbox。
+            if cancellation is not None and cancellation.is_cancelled:
+                return _cancelled_bash()
             lease = manager.acquire(owner, timeout_sec=timeout + 60)
             try:
+                # acquire 不可中断；若取消发生在创建期间，立即释放租约（随后 pause），不再推送工作区。
+                if cancellation is not None and cancellation.is_cancelled:
+                    return _cancelled_bash()
                 with manager.session_gate(owner, session_id):
                     before_local = _snapshot(outputs)
                     allowed = {path.relative_to(root).as_posix() for path in outputs.rglob("*") if path.is_file()}
@@ -122,8 +135,16 @@ def execute_bash(request: MaterialExecuteRequest,
                           "timedOut": timed_out, "generatedFileCount": len(produced)}],
             materialOutputs=produced,
         )
+    except ValueError as exc:
+        # _prepare 的校验文案是受控枚举，不含绝对路径；保留给调用方定位参数问题。
+        message = str(exc)[:200] or "bash 参数无效"
+        return ToolExecuteResponse(success=False, status="failed", output=message,
+                                   llmObservation=message, errorCode="bash_execution_failed",
+                                   errorMessage=message)
     except Exception as exc:
-        message = str(exc)[:1_000] or "bash 沙箱执行失败"
+        # 非受控异常（OSError/OSError from mklink 等）可能携带内部绝对路径，只进日志类型。
+        logger.warning("bash execution failed, errorType=%s", type(exc).__name__)
+        message = "bash 执行失败。"
         return ToolExecuteResponse(success=False, status="failed", output=message,
                                    llmObservation=message, errorCode="bash_execution_failed",
                                    errorMessage=message)

@@ -23,10 +23,10 @@ public class ReActToolMetricsAdminController {
     private ReActToolBatchExecutor toolBatchExecutor;
 
     @GetMapping("/tool-executor-metrics")
-    public Response<Map<String, Object>> metrics(@RequestParam(required = false) String userId,
-                                                 @RequestParam(required = false) String runId,
-                                                 @RequestParam(required = false) String traceId,
-                                                 @RequestParam(required = false, defaultValue = "100") Integer limit) {
+    public Response<Map<String, Object>> metrics(@RequestParam(name = "userId", required = false) String userId,
+                                                 @RequestParam(name = "runId", required = false) String runId,
+                                                 @RequestParam(name = "traceId", required = false) String traceId,
+                                                 @RequestParam(name = "limit", required = false, defaultValue = "100") Integer limit) {
         Map<String, Object> data = toolBatchExecutor.metricsSnapshot(
                 userId, runId, traceId, limit == null ? 100 : limit);
         return Response.<Map<String, Object>>builder()

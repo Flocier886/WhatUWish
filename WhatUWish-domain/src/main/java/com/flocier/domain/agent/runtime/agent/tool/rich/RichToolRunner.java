@@ -49,4 +49,10 @@ public class RichToolRunner implements ToolRunner {
         }
         return defaultToolRunner.execute(prepared, context);
     }
+
+    @Override
+    public ToolExecutionResult cancel(PreparedToolExecution prepared, AgentContext context) {
+        // 未进入 executeRich 的调用仍由统一预备账本收口；已进入的 Rich Tool 自己写终态。
+        return defaultToolRunner.cancel(prepared, context);
+    }
 }
