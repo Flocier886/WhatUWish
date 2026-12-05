@@ -28,8 +28,16 @@ describe('TaskComposer', () => {
     render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false} onSelect={onSelect} onSubmit={onSubmit} />);
     await user.type(screen.getByLabelText('消息'), '生成行动建议');
     await user.click(screen.getByRole('button', { name: '发送消息' }));
-    expect(onSubmit).toHaveBeenCalledWith('生成行动建议', 10);
+    expect(onSubmit).toHaveBeenCalledWith('生成行动建议');
+    expect(onSubmit.mock.calls[0]).toHaveLength(1);
     expect(screen.getByLabelText('消息')).toHaveValue('');
+  });
+
+  it('普通用户界面不再出现“最大步数 / 运行设置”', () => {
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false} onSelect={vi.fn()} onSubmit={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: '运行设置' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('最大步数')).not.toBeInTheDocument();
+    expect(screen.queryByText('最大步数')).not.toBeInTheDocument();
   });
 
   it('提交中按 Enter 不会重复发送', async () => {
@@ -98,7 +106,7 @@ describe('TaskComposer', () => {
       expect(screen.getByLabelText('消息')).toHaveValue('尚未发送的草稿');
 
       await user.click(screen.getByRole('button', { name: '发送消息' }));
-      expect(onSubmit).toHaveBeenCalledWith('尚未发送的草稿', 10);
+      expect(onSubmit).toHaveBeenCalledWith('尚未发送的草稿');
       expect(window.localStorage.getItem('test:draft')).toBeNull();
       expect(screen.getByLabelText('消息')).toHaveValue('');
     } finally {
@@ -190,7 +198,7 @@ describe('TaskComposer 空会话附件（KI-UX-003）', () => {
       onProgress(100);
       return fileView('file-1', file.name, sessionId);
     });
-    const onSubmit = vi.fn(async (_task: string, _maxStep: number, _fileIds?: string[], sessionIdOverride?: string) => {
+    const onSubmit = vi.fn(async (_task: string, _fileIds?: string[], sessionIdOverride?: string) => {
       order.push(`submit:${sessionIdOverride ?? ''}`);
       return true;
     });
@@ -204,7 +212,7 @@ describe('TaskComposer 空会话附件（KI-UX-003）', () => {
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
     expect(order).toEqual(['ensure', 'upload:session-new', 'submit:session-new']);
-    expect(onSubmit).toHaveBeenCalledWith('带附件的新任务', 10, ['file-1'], 'session-new');
+    expect(onSubmit).toHaveBeenCalledWith('带附件的新任务', ['file-1'], 'session-new');
     // pending 阶段只按真实步骤推进，附件状态同样来自真实队列。
     expect(onSendPending.mock.calls.map((call) => call[1])).toEqual([
       'preparing-session', 'uploading-attachments', 'starting-agent',
@@ -240,7 +248,7 @@ describe('TaskComposer 空会话附件（KI-UX-003）', () => {
     expect(sendButton).toBeEnabled();
 
     await user.click(sendButton);
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith('带附件的新任务', 10, ['file-1'], 'session-new'));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith('带附件的新任务', ['file-1'], 'session-new'));
     expect(onEnsureSession).toHaveBeenCalledTimes(1);
   });
 
@@ -260,7 +268,7 @@ describe('TaskComposer 空会话附件（KI-UX-003）', () => {
     expect(screen.queryByText('附件将在发送时上传，刷新页面会丢失。')).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: '发送消息' }));
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith('已有会话任务', 10, ['file-9']));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith('已有会话任务', ['file-9']));
     expect(onEnsureSession).not.toHaveBeenCalled();
   });
 });

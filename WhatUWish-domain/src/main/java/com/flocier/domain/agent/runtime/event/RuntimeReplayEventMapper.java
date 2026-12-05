@@ -163,7 +163,8 @@ public class RuntimeReplayEventMapper {
                 text = "";
             }
             return event(run, llm.getMetadata(), sequence, RuntimeEventType.LLM_RESPONSE,
-                    new LlmResponsePayload(value(llm.getLlmInvocationId(), "unknown-llm"), null, llm.getModel(), llm.getScene(),
+                    new LlmResponsePayload(value(llm.getLlmInvocationId(), "unknown-llm"), llm.getStepNo(),
+                            llm.getModel(), llm.getScene(),
                             RuntimeEventToolPresentation.summary(text)));
         }
         if (entry instanceof ArtifactReplayEntry artifact) {

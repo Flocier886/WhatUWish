@@ -1,4 +1,4 @@
-import { ArrowUp, Bot, Check, ChevronDown, FileText, FolderOpen, LoaderCircle, Paperclip, Plus, RefreshCw, SlidersHorizontal, Square, Trash2, X } from 'lucide-react';
+import { ArrowUp, Bot, Check, ChevronDown, FileText, FolderOpen, LoaderCircle, Paperclip, Plus, RefreshCw, Square, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Button, IconButton, InlineNotice, Textarea } from '@/components/ui';
 import type { AgentSummary } from '@/domain/runtime/types';
@@ -26,7 +26,7 @@ function writeDraft(key: string | undefined, value: string) {
   } catch { /* 本地存储不可用时静默降级 */ }
 }
 
-export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onSelect, onCreateSession, submitting, onSubmit, onEnsureSession, onSendPending, onSendPendingCancelled, suggestedTask, onSuggestedTaskUsed, draftKey, draft, onDraftChange, uploads: uploadsProp }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; onCancelRun?(runId: string): void; onSelect(agentId: string): void; onCreateSession?(): void; submitting: boolean; onSubmit(task: string, maxStep: number, fileIds?: string[], sessionIdOverride?: string): Promise<boolean | void>; /** 空会话首次发送前创建会话；返回 undefined 表示创建失败。 */ onEnsureSession?(): Promise<string | undefined>; /** 发送点击即触发，随真实阶段更新待启动反馈。 */ onSendPending?(task: string, stage: PendingRunStage, attachments: PendingAttachmentInfo[]): void; onSendPendingCancelled?(): void; suggestedTask?: string; onSuggestedTaskUsed?(): void; draftKey?: string; /** 受控草稿：由 ComposerProvider 持有，跨会话切换不丢。 */ draft?: string; onDraftChange?(value: string): void; uploads?: ReturnType<typeof useAttachmentUploads> }) {
+export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onSelect, onCreateSession, submitting, onSubmit, onEnsureSession, onSendPending, onSendPendingCancelled, suggestedTask, onSuggestedTaskUsed, draftKey, draft, onDraftChange, uploads: uploadsProp }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; onCancelRun?(runId: string): void; onSelect(agentId: string): void; onCreateSession?(): void; submitting: boolean; onSubmit(task: string, fileIds?: string[], sessionIdOverride?: string): Promise<boolean | void>; /** 空会话首次发送前创建会话；返回 undefined 表示创建失败。 */ onEnsureSession?(): Promise<string | undefined>; /** 发送点击即触发，随真实阶段更新待启动反馈。 */ onSendPending?(task: string, stage: PendingRunStage, attachments: PendingAttachmentInfo[]): void; onSendPendingCancelled?(): void; suggestedTask?: string; onSuggestedTaskUsed?(): void; draftKey?: string; /** 受控草稿：由 ComposerProvider 持有，跨会话切换不丢。 */ draft?: string; onDraftChange?(value: string): void; uploads?: ReturnType<typeof useAttachmentUploads> }) {
   const [internalTask, setInternalTask] = useState(() => readDraft(draftKey));
   const controlledDraft = draft !== undefined;
   const task = controlledDraft ? draft : internalTask;
@@ -36,15 +36,12 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     writeDraft(draftKey, value);
   }, [controlledDraft, draftKey, onDraftChange]);
   const [slowCancel, setSlowCancel] = useState(false);
-  const [maxStep, setMaxStep] = useState(10);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const [agentMenuOpen, setAgentMenuOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const agentPickerRef = useRef<HTMLDivElement>(null);
   const toolsRef = useRef<HTMLDivElement>(null);
-  const settingsRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const filesPanelRef = useRef<HTMLDivElement>(null);
   const filesButtonRef = useRef<HTMLButtonElement>(null);
@@ -147,14 +144,12 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
   }, [agentMenuOpen]);
 
   useEffect(() => {
-    if (!toolsOpen && !settingsOpen) return;
+    if (!toolsOpen) return;
     const closeOnOutsideClick = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (toolsOpen && !toolsRef.current?.contains(target)) setToolsOpen(false);
-      if (settingsOpen && !settingsRef.current?.contains(target)) setSettingsOpen(false);
+      if (!toolsRef.current?.contains(event.target as Node)) setToolsOpen(false);
     };
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { setToolsOpen(false); setSettingsOpen(false); }
+      if (event.key === 'Escape') setToolsOpen(false);
     };
     window.addEventListener('mousedown', closeOnOutsideClick);
     window.addEventListener('keydown', closeOnEscape);
@@ -162,7 +157,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
       window.removeEventListener('mousedown', closeOnOutsideClick);
       window.removeEventListener('keydown', closeOnEscape);
     };
-  }, [settingsOpen, toolsOpen]);
+  }, [toolsOpen]);
 
   /** 上传仍在进行或已失败时阻止发送；请求失败保留消息与附件，方便用户重试。 */
   async function submit(event: FormEvent) {
@@ -198,12 +193,12 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
         targetSessionId = ensured;
         fileIds = pending.fileIds;
       }
-      // 保持既有调用形状：无附件时只传任务与步数；沿用当前会话时不传 sessionIdOverride。
+      // 步数预算由服务端决定，前端不传 maxStep；沿用当前会话时不传 sessionIdOverride。
       const sent = targetSessionId
-        ? await onSubmit(task, maxStep, fileIds.length ? fileIds : undefined, targetSessionId)
+        ? await onSubmit(task, fileIds.length ? fileIds : undefined, targetSessionId)
         : fileIds.length
-          ? await onSubmit(task, maxStep, fileIds)
-          : await onSubmit(task, maxStep);
+          ? await onSubmit(task, fileIds)
+          : await onSubmit(task);
       if (sent === false) { onSendPendingCancelled?.(); setError('发送失败，消息和附件已保留，请重试。'); return; }
       updateTask('');
       setSelectedExisting([]);
@@ -291,13 +286,6 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
             </div>}
           </div>
           <span className="wb-composer-hint">Enter 发送</span>
-        </div>
-        <div style={{ position: 'relative' }} ref={settingsRef}>
-          <IconButton size="sm" label="运行设置" aria-expanded={settingsOpen} aria-haspopup="true" onClick={() => setSettingsOpen((open) => !open)}><SlidersHorizontal size={15} aria-hidden="true" /></IconButton>
-          {settingsOpen && <div className="wb-settings-panel" role="group" aria-label="运行设置">
-            <label className="step-control"><span>最大步数</span><input aria-label="最大步数" type="number" value={maxStep} min={1} max={20} onChange={(event) => setMaxStep(Number(event.target.value))} onBlur={() => setMaxStep((value) => Number.isFinite(value) ? Math.max(1, Math.min(20, value)) : 10)} /></label>
-            <small>步数越高，Agent 可以执行更多轮工具调用。</small>
-          </div>}
         </div>
         {activeRunId ? <IconButton variant="primary" size="sm" label={cancelling ? (slowCancel ? '重试停止运行' : '正在停止运行') : '停止运行'}
           disabled={cancelling && !slowCancel}

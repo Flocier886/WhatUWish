@@ -19,6 +19,9 @@ import java.util.Map;
 @AllArgsConstructor
 public class RunLedgerEntity {
 
+    /** D-026：Run 创建时解析出的有效步数预算，写入 ext 供执行、终态文案与续跑复用。 */
+    public static final String EXT_MAX_STEP = "maxStep";
+
     /** 本次执行的唯一标识。 */
     private String runId;
     /** 所属会话标识。 */

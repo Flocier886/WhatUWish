@@ -355,12 +355,12 @@ export function ChatPage() {
   }, [operationsByRunId, sessionRunIds, state.activeSessionId, state.artifactsById, state.runsById, workspace, inspector]);
 
   // 归档会话允许只读打开：输入区禁用并给出提示。
-  const submit = async (task: string, maxStep: number, fileIds?: string[], sessionIdOverride?: string): Promise<boolean> => {
+  const submit = async (task: string, fileIds?: string[], sessionIdOverride?: string): Promise<boolean> => {
     if (!composer.selectedAgentId || sessionArchived || activeRunId) return false;
     // TaskComposer 已按真实阶段写入 pending；这里只补 GenUi 等直接调用入口。
     setPending((current) => current && current.task === task ? current : { task, stage: 'starting-agent', attachments: [] });
     try {
-      const result = await startRun({ agentId: composer.selectedAgentId, sessionId: sessionIdOverride ?? sessionId, task, maxStep, fileIds });
+      const result = await startRun({ agentId: composer.selectedAgentId, sessionId: sessionIdOverride ?? sessionId, task, fileIds });
       if (result.ok) {
         if (result.runId) setPending((current) => current ? { ...current, runId: result.runId } : current);
         else setPending(undefined);
@@ -440,7 +440,7 @@ export function ChatPage() {
   return <WorkbenchLayout title={activeSessionTitle}
     subtitle={sessionViewState === 'READY' ? (waitingSubtitle ?? undefined) : '会话'} actions={actions}>
     <SessionRouteSync sessionId={sessionId} />
-    <GenUiActionBridge busy={composer.submitting || state.streamState === 'STREAMING'} sendMessage={(message) => { void submit(message, 20); }} />
+    <GenUiActionBridge busy={composer.submitting || state.streamState === 'STREAMING'} sendMessage={(message) => { void submit(message); }} />
     {sessionViewState === 'IDLE' || sessionViewState === 'LOADING'
       ? <div className="wb-chat"><RouteLoading label="正在加载会话…" description="正在恢复消息、运行记录与输入状态。" /></div>
       : sessionViewState === 'NOT_FOUND'

@@ -58,6 +58,30 @@ public class ReActStepBudgetTest {
     }
 
     @Test
+    public void shouldUseEffectiveContextBudgetInTerminalText() {
+        ReactAgentWorkflowExecuteStrategy strategy = new ReactAgentWorkflowExecuteStrategy();
+        LedgerFactService ledger = mock(LedgerFactService.class);
+        ReflectionTestUtils.setField(strategy, "ledgerFactService", ledger);
+
+        AgentContext context = AgentContext.builder()
+                .requestId("request-effective")
+                .sessionId("session-effective")
+                .maxStep(1)
+                .build();
+        context.setFinishReason("max_step_reached");
+        ExecuteCommandEntity command = ExecuteCommandEntity.builder()
+                .sessionId("session-effective")
+                .maxStep(10)
+                .build();
+
+        ReflectionTestUtils.invokeMethod(strategy, "recordMaxStepsFailure", context, "partial answer", command);
+
+        verify(ledger).recordRunFinished(eq(context), eq("FAILED"), eq("partial answer"),
+                eq(ReactAgentWorkflowExecuteStrategy.MAX_STEPS_REACHED),
+                argThat(message -> message.contains("（1 步）") && !message.contains("10 步")));
+    }
+
+    @Test
     public void shouldRecordFailedRunWithPartialResultAndNoCompleteResult() {
         ReactAgentWorkflowExecuteStrategy strategy = new ReactAgentWorkflowExecuteStrategy();
         LedgerFactService ledger = mock(LedgerFactService.class);

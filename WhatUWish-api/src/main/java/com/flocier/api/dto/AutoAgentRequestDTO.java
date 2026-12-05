@@ -33,8 +33,12 @@ public class AutoAgentRequestDTO implements Serializable {
     private String sessionId;
 
     /**
-     * 最大执行步数
+     * 最大执行步数。
+     *
+     * @deprecated D-026：预算由服务端唯一决定。该字段仅为旧客户端兼容保留，
+     *             dev/prod 收到非空值时会忽略并记录 warn，不再覆盖服务端配置。
      */
+    @Deprecated
     private Integer maxStep;
 
     /** 本轮选择的稳定会话文件 ID；凭据只从请求头读取。 */

@@ -225,6 +225,7 @@ public class RuntimeEventController {
         AgentExecuteCommand command = AgentExecuteCommand.builder()
                 .aiAgentId(request.getAiAgentId()).message(request.getMessage()).sessionId(request.getSessionId())
                 .userId(com.flocier.types.auth.UserRequestContext.requireUserId())
+                // D-026：仅透传旧客户端字段；case 层按服务端配置解析有效预算，客户端值只用于 warn。
                 .maxStep(request.getMaxStep()).requestId(requestId).runId(runId).build();
         command.setSelectedFiles(selectedFiles);
         runtimeAgentExecutionService.dispatch(command);
@@ -289,6 +290,7 @@ public class RuntimeEventController {
             runtimeAgentExecutionService.dispatchResume(AgentExecuteCommand.builder()
                     .aiAgentId(record.getAgentId()).sessionId(sessionId).message("")
                     .userId(com.flocier.types.auth.UserRequestContext.requireUserId())
+                    // 兼容旧接管记录；case 层优先恢复源 Run 落库的预算。
                     .maxStep(record.getMaxStep()).requestId(record.getResumeRequestId())
                     .runId(record.getResumeRunId()).resumeControlId(record.getControlId()).build());
         } catch (RuntimeException failure) {

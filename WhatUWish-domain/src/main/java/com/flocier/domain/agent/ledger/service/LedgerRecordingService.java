@@ -114,11 +114,24 @@ public class LedgerRecordingService {
                 .queryText(queryText(context))
                 .startedAt(now)
                 .idempotencyKey(idempotencyKey)
+                .ext(runStartExt(context))
                 .createdAt(now)
                 .updatedAt(now)
                 .build();
         runLedgerRepository.save(entity);
         return entity;
+    }
+
+    /**
+     * D-026：把 Run 创建时解析出的有效步数预算作为账本事实落库。
+     * 只读上下文中的服务端解析结果，不回读客户端请求值。
+     */
+    private Map<String, Object> runStartExt(AgentContext context) {
+        Map<String, Object> ext = new LinkedHashMap<>();
+        if (context != null && context.getMaxStep() != null && context.getMaxStep() > 0) {
+            ext.put(RunLedgerEntity.EXT_MAX_STEP, context.getMaxStep());
+        }
+        return ext;
     }
 
     /** 记录一次执行结束，并回填最终状态和摘要。 */

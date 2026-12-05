@@ -29,14 +29,14 @@ export function HomePage() {
   // 首页输入区没有会话凭据：附件保持 staged，直到首次发送时随新会话上传。
   useEffect(() => { bindComposerSession(''); }, [bindComposerSession]);
 
-  const submit = async (task: string, maxStep: number, fileIds?: string[], sessionIdOverride?: string): Promise<boolean> => {
+  const submit = async (task: string, fileIds?: string[], sessionIdOverride?: string): Promise<boolean> => {
     if (!composer.selectedAgentId) return false;
     // TaskComposer 已按真实阶段写入 pending；这里只补 GenUi 等直接调用入口。
     setPending((current) => current && current.task === task ? current : { task, stage: 'starting-agent', attachments: [] });
     try {
       // 首页发送意味着开始一条新会话，不复用 localStorage 恢复的 activeSessionId。
       // 空会话附件会先建会话并上传，再由 TaskComposer 传入 sessionIdOverride。
-      const result = await startRun({ agentId: composer.selectedAgentId, sessionId: sessionIdOverride ?? '', task, maxStep, fileIds });
+      const result = await startRun({ agentId: composer.selectedAgentId, sessionId: sessionIdOverride ?? '', task, fileIds });
       // 成功时 pending 一直保留到路由切换；失败或缺少会话才回滚。
       if (!result.ok || !result.sessionId) setPending(undefined);
       if (result.ok && result.sessionId) navigate(`/c/${result.sessionId}`);

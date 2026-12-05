@@ -22,6 +22,9 @@ import java.util.Map;
 @Configuration
 public class ReactorConfig {
 
+    /** D-026：@Value 兜底与代码兜底共用这一常量，避免出现两套默认预算。 */
+    public static final int DEFAULT_REACT_MAX_STEPS = 400;
+
     private static final java.util.List<String> DEFAULT_SKILL_SCRIPT_RUNTIMES =
             java.util.List.of("python", "node", "shell", "powershell", "bat");
 
@@ -133,7 +136,7 @@ public class ReactorConfig {
     @Value("${reactor.agent.react.model:}")
     private String reactModelName;
 
-    @Value("${reactor.agent.react.max-step:400}")
+    @Value("${reactor.agent.react.max-step:" + DEFAULT_REACT_MAX_STEPS + "}")
     private Integer reactMaxSteps;
 
     @Value("${reactor.agent.react.temperature:0.2}")

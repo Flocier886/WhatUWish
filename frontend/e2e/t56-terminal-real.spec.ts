@@ -10,10 +10,15 @@ import { expect, test, type Page } from '@playwright/test';
  *
  * 不用固定延时冒充终态；停止链路以“点击后 5s 内出现已停止”为准。
  * 模型/工具不确定的步骤以注释记录观察到的事实，不把未观察到写成 PASS。
+ *
+ * 步数预算由服务端唯一决定（D-026），不再通过 UI 设置：
+ *   E3/E4/E5 需要后端以 REACTOR_AGENT_REACT_MAX_STEP=1 启动，并设置 T56_SMALL_BUDGET=1；
+ *   未满足时显式 BLOCKED，而不是改用户可见控件。
  */
 const enabled = process.env.T56_REAL === '1';
 const loginName = process.env.T56_LOGIN_NAME ?? process.env.E2E_LOGIN_NAME;
 const password = process.env.T56_PASSWORD ?? process.env.E2E_PASSWORD;
+const smallBudget = process.env.T56_SMALL_BUDGET === '1';
 
 const STOP_TASK = process.env.T56_STOP_TASK
   ?? '请先调用一个可用工具查看当前工作区，再用两句话总结你看到的内容。';
@@ -25,6 +30,9 @@ const blockedReason = !enabled
   : !loginName || !password
     ? 'BLOCKED：缺少 T56_LOGIN_NAME/T56_PASSWORD 或 E2E_LOGIN_NAME/E2E_PASSWORD。'
     : '';
+const smallBudgetReason = smallBudget
+  ? ''
+  : 'BLOCKED：后端未以 REACTOR_AGENT_REACT_MAX_STEP=1 启动（T56_SMALL_BUDGET!=1），真实小预算用例跳过。';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -43,13 +51,14 @@ async function send(page: Page, task: string): Promise<void> {
   await expect(page).toHaveURL(/\/c\/[^/]+/);
 }
 
-async function setMaxStep(page: Page, value: number): Promise<void> {
-  await page.getByRole('button', { name: '运行设置' }).click();
-  const input = page.getByLabel('最大步数');
-  await expect(input).toBeVisible();
-  await input.fill(String(value));
-  await input.blur();
-  await page.getByRole('button', { name: '运行设置' }).click();
+/** 收集 POST /runtime-events/run 的请求体，断言默认发送不携带 maxStep。 */
+function captureRunBodies(page: Page): Record<string, unknown>[] {
+  const bodies: Record<string, unknown>[] = [];
+  page.on('request', (request) => {
+    if (request.method() !== 'POST' || !request.url().includes('/runtime-events/run')) return;
+    try { bodies.push(JSON.parse(request.postData() ?? '{}')); } catch { bodies.push({}); }
+  });
+  return bodies;
 }
 
 /** 等到一次工具步骤或终态；返回是否观察到步骤。 */
@@ -78,7 +87,6 @@ const stepLimitAlert = (page: Page) => page.getByRole('alert').filter({ hasText:
 const genericFailureAlert = (page: Page) => page.getByRole('alert').filter({ hasText: '运行没有完成' });
 
 async function produceFailedRun(page: Page): Promise<void> {
-  await setMaxStep(page, 1);
   await send(page, MAX_STEPS_TASK);
   await expect(stepLimitAlert(page)).toBeVisible({ timeout: 150_000 });
 }
@@ -91,7 +99,10 @@ test.beforeEach(async ({ page }, testInfo) => {
 });
 
 test('E1 真实停止：点击后 5s 内已停止，不出现最终回答', async ({ page }) => {
+  const bodies = captureRunBodies(page);
   await send(page, STOP_TASK);
+  // 默认发送由服务端决定预算：请求体不得携带 maxStep。
+  expect(bodies[0]).not.toHaveProperty('maxStep');
   // 给模型一次工具调用的机会；即使等到超时，也仍在运行态点击停止。
   const sawStep = await waitForFirstStepOrTerminal(page, 60_000);
   await stopAndExpectCancelled(page);
@@ -132,22 +143,28 @@ test('E2 真实取消后刷新：回放只读，不自动重跑', async ({ page 
 });
 
 test('E3 真实步数上限：终态失败并出现可继续文案', async ({ page }) => {
-  await setMaxStep(page, 1);
+  test.skip(Boolean(smallBudgetReason), smallBudgetReason);
   await send(page, MAX_STEPS_TASK);
 
   await expect(stepLimitAlert(page)).toBeVisible({ timeout: 150_000 });
   await expect(stepLimitAlert(page)).toContainText(/已达到本次运行步数上限|MAX_STEPS_REACHED/);
+  // UI 失败块使用固定文案，不重复预算数字；预算数字由 DB error_message 与摘要步数验证。
   await expect(stepLimitAlert(page)).toContainText(/可接着做|可继续/);
   await expect(page.getByText('最终回答', { exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /已完成 \d+ 步/ })).toBeVisible();
+  // 预算 1 时摘要必须与后端 stepNo 同口径，显示“已完成 1 步”。
+  await expect(page.getByRole('button', { name: /已完成 1 步/ })).toBeVisible();
 });
 
 test('E4 真实上限后“继续”：新 Run 产生，旧 Run 不重复最终答案', async ({ page }) => {
+  test.skip(Boolean(smallBudgetReason), smallBudgetReason);
+  const bodies = captureRunBodies(page);
   await produceFailedRun(page);
   await expect(page.locator('.conversation-run')).toHaveCount(1);
 
-  await setMaxStep(page, 10);
   await send(page, '继续');
+  // “继续”仍是普通发送：预算沿用服务端值，请求体不携带 maxStep。
+  expect(bodies).toHaveLength(2);
+  expect(bodies[1]).not.toHaveProperty('maxStep');
   await expect(page.locator('.conversation-run')).toHaveCount(2, { timeout: 30_000 });
 
   // 新 Run 可能完成，也可能再次明确失败；两种都接受，但不允许旧 Run 变成成功。
@@ -162,10 +179,13 @@ test('E4 真实上限后“继续”：新 Run 产生，旧 Run 不重复最终�
 });
 
 test('E5 真实失败 Run 回放：不显示成功终态', async ({ page }) => {
+  test.skip(Boolean(smallBudgetReason), smallBudgetReason);
   await produceFailedRun(page);
   await page.reload();
   await expect(page.getByText('回放 · 只读')).toBeVisible();
   await expect(page.locator('.conversation-run')).toHaveCount(1);
   await expect(page.getByText('最终回答', { exact: true })).toHaveCount(0);
   await expect(stepLimitAlert(page)).toBeVisible();
+  // 回放摘要同样按 stepNo 显示 1 步。
+  await expect(page.getByRole('button', { name: /已完成 1 步/ })).toBeVisible();
 });

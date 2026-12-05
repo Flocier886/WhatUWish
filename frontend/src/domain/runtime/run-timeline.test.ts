@@ -149,7 +149,9 @@ describe('真实 SSE fixture → 时间线投影', () => {
       artifactIds: ['artifact-fixture-01'],
       primaryArtifactId: 'artifact-fixture-01',
     });
-    expect(timeline.stepCount).toBe(1);
+    // 真实 fixture：工具在第 1 步，总结 LLM_RESPONSE 在第 2 步；stepCount 与后端 stepNo 同口径。
+    expect(timeline.stepCount).toBe(2);
+    expect(timeline.toolCallCount).toBe(1);
     expect(timeline.durationMs).toBe(12_000);
   });
 
@@ -234,7 +236,9 @@ describe('RunTimeline 投影规则', () => {
     expect(tool.sequence).toBe(1);
     expect(tool.operation.lifecycleStartMissing).toBe(true);
     expect(tool.durationMs).toBeNull();
-    expect(timeline.stepCount).toBe(1);
+    // 缺 stepNo 的事件不把工具调用数冒充为“步”。
+    expect(timeline.stepCount).toBe(0);
+    expect(timeline.toolCallCount).toBe(1);
   });
 
   it('Live 不依赖 TOOL_RESULT.artifactIds；Replay 仅在缺 ARTIFACT_CREATED 时回填', () => {
@@ -394,6 +398,19 @@ describe('RunTimeline 投影规则', () => {
     expect(cancelled.terminal).toMatchObject({ status: 'CANCELLED', sequence: 2, artifactIds: [] });
     expect(cancelled.terminal?.primaryArtifactId).toBeUndefined();
     expect(cancelled.finalAnswer).toBeNull();
+  });
+
+  it('同一步多个工具调用：stepCount 按 stepNo，工具调用数另计', () => {
+    const events = [
+      event(1, 'TOOL_STARTED', { ...toolStarted('tool-a'), stepNo: 3 }),
+      event(2, 'TOOL_STARTED', { ...toolStarted('tool-b'), stepNo: 3 }),
+      event(3, 'TOOL_RESULT', { ...toolResult('tool-a'), stepNo: 3 }),
+      event(4, 'TOOL_RESULT', { ...toolResult('tool-b'), stepNo: 3 }),
+      completed(5, '完成。'),
+    ];
+    const timeline = deriveRunTimeline(events, completedRun(events));
+    expect(timeline.stepCount).toBe(3);
+    expect(timeline.toolCallCount).toBe(2);
   });
 
   it('无工具时 stepCount=0，只投影最终回答', () => {

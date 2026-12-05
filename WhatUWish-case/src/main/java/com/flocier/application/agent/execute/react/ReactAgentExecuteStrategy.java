@@ -15,6 +15,11 @@ import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.RunLedgerStats;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.RunCancelledException;
+import com.flocier.domain.agent.runtime.config.ReactorConfig;
+import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRecord;
+import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRepository;
+import com.flocier.domain.agent.runtime.userinput.UserInputRequestRecord;
+import com.flocier.domain.agent.runtime.userinput.UserInputRequestRepository;
 import com.flocier.domain.agent.runtime.printer.Printer;
 import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
 import com.flocier.domain.agent.execute.react.ReactAgentWorkflowExecuteStrategy;
@@ -24,6 +29,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.UUID;
 import java.util.List;
+import java.util.Optional;
 
 @Slf4j
 @Service("reactAgentExecuteStrategy")
@@ -37,11 +43,19 @@ public class ReactAgentExecuteStrategy implements IExecuteStrategy {
     private RunCancellationRegistry runCancellationRegistry;
     @Resource
     private IRunLedgerRepository runLedgerRepository;
+    @Resource
+    private ReactorConfig reactorConfig;
+    @Resource
+    private DesktopControlRepository desktopControlRepository;
+    @Resource
+    private UserInputRequestRepository userInputRequestRepository;
 
     @Override
     public void execute(AgentExecuteCommand request, AgentSessionStream stream) throws Exception {
         String requestId = request.getRequestId() == null || request.getRequestId().isBlank() ? UUID.randomUUID().toString() : request.getRequestId();
         String runId = request.getRunId() == null || request.getRunId().isBlank() ? UUID.randomUUID().toString() : request.getRunId();
+        // D-026：有效预算只在 Run 创建时解析一次；执行、终态文案与续跑共用这个值。
+        int effectiveMaxStep = resolveEffectiveMaxStep(request, runId);
         Printer printer = new RuntimeEventStatusPrinter(new AgentSessionPrinter(stream),
                 runtimeEventPublisher, new RuntimeEventScope(request.getSessionId(), runId, requestId, request.getAiAgentId()));
         AgentContext agentContext = AgentContext.builder()
@@ -51,7 +65,7 @@ public class ReactAgentExecuteStrategy implements IExecuteStrategy {
                 .traceId(requestId)
                 .query(request.getMessage())
                 .task(request.getMessage())
-                .maxStep(request.getMaxStep())
+                .maxStep(effectiveMaxStep)
                 .printer(printer)
                 .resultWriter(new StreamAgentResultWriter(stream))
                 .build();
@@ -68,13 +82,13 @@ public class ReactAgentExecuteStrategy implements IExecuteStrategy {
                 runId,
                 requestId,
                 requestId,
-                request.getMaxStep());
+                effectiveMaxStep);
 
         ExecuteCommandEntity commandEntity = ExecuteCommandEntity.builder()
                 .aiAgentId(request.getAiAgentId())
                 .message(request.getMessage())
                 .sessionId(request.getSessionId())
-                .maxStep(request.getMaxStep())
+                .maxStep(effectiveMaxStep)
                 .build();
         // 注册与执行同生命周期：API 只对仍在本进程内运行的 Run 受理停止。
         RunCancellationHandle cancellationHandle = runCancellationRegistry.register(runId);
@@ -108,6 +122,91 @@ public class ReactAgentExecuteStrategy implements IExecuteStrategy {
             runCancellationRegistry.acknowledgeTerminal(runId, resolveTerminalStatus(runId, failure));
             runCancellationRegistry.remove(runId);
         }
+    }
+
+    /**
+     * D-026：预算由服务端唯一决定。
+     * <p>新 Run 一律使用服务端配置；客户端 maxStep 只保留兼容并记录 warn。
+     * 续跑优先恢复源 Run 创建时落库的预算，避免配置漂移改变同一条任务链。</p>
+     */
+    private int resolveEffectiveMaxStep(AgentExecuteCommand request, String runId) {
+        Integer persisted = resolvePersistedResumeBudget(request);
+        if (persisted != null) {
+            log.info("step budget restored from run ledger, runId={}, effectiveMaxStep={}", runId, persisted);
+            return persisted;
+        }
+        int configured = configuredMaxStep();
+        boolean resume = request.getResumeControlId() != null || request.getResumeUserInputId() != null;
+        if (resume) {
+            log.info("step budget fallback to server config on resume, runId={}, effectiveMaxStep={}",
+                    runId, configured);
+            return configured;
+        }
+        if (request.getMaxStep() != null) {
+            log.warn("client maxStep ignored, runId={}, ignoredMaxStep={}, effectiveMaxStep={}",
+                    runId, request.getMaxStep(), configured);
+        }
+        return configured;
+    }
+
+    /** 有效值只来自 ReactorConfig；无效配置时用与 @Value 共用同一常量的默认值兜底。 */
+    private int configuredMaxStep() {
+        Integer configured = reactorConfig == null ? null : reactorConfig.getReactMaxSteps();
+        if (configured == null || configured < 1) {
+            log.warn("invalid reactor max-step config, fallback={}", ReactorConfig.DEFAULT_REACT_MAX_STEPS);
+            return ReactorConfig.DEFAULT_REACT_MAX_STEPS;
+        }
+        return configured;
+    }
+
+    /**
+     * 续跑读取源 Run 的持久化预算：桌面接管取 sourceRunId，HITL 取原提问 runId。
+     * 旧桌面记录没有 Run.ext 时退回接管记录上服务端写入的 maxStep。
+     */
+    private Integer resolvePersistedResumeBudget(AgentExecuteCommand request) {
+        if (request.getResumeControlId() != null) {
+            Optional<DesktopControlRecord> record = desktopControlRepository
+                    .findByControlId(request.getResumeControlId());
+            if (record.isEmpty()) {
+                return null;
+            }
+            Integer fromRun = readPersistedMaxStep(record.get().getSourceRunId());
+            return fromRun != null ? fromRun : positiveMaxStep(record.get().getMaxStep());
+        }
+        if (request.getResumeUserInputId() != null) {
+            return userInputRequestRepository.findByRequestId(request.getResumeUserInputId())
+                    .map(UserInputRequestRecord::getRunId)
+                    .map(this::readPersistedMaxStep)
+                    .orElse(null);
+        }
+        return null;
+    }
+
+    private Integer readPersistedMaxStep(String runId) {
+        if (runId == null || runId.isBlank()) {
+            return null;
+        }
+        return runLedgerRepository.findByRunId(runId)
+                .map(RunLedgerEntity::getExt)
+                .map(ext -> ext == null ? null : ext.get(RunLedgerEntity.EXT_MAX_STEP))
+                .map(this::positiveMaxStep)
+                .orElse(null);
+    }
+
+    private Integer positiveMaxStep(Object value) {
+        if (value instanceof Number number) {
+            int parsed = number.intValue();
+            return parsed > 0 ? parsed : null;
+        }
+        if (value instanceof String text) {
+            try {
+                int parsed = Integer.parseInt(text.trim());
+                return parsed > 0 ? parsed : null;
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return null;
     }
 
     /** 以已落账终态为准；账本尚未回写时按异常类型兜底，保证句柄一定收敛。 */

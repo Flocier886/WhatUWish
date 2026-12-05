@@ -131,7 +131,7 @@ public class UserInputWaitingEventTest {
                 new InMemoryUserInputRequestRepository());
         RunReplayTimeline timeline = RunReplayTimeline.builder().sessionId("session-1").runId("run-1")
                 .entries(List.of(
-                        new LlmReplayEntry(metadata("llm-1", 1), "llm-1", "model", "react", null),
+                        new LlmReplayEntry(metadata("llm-1", 1), "llm-1", 1, "model", "react", null),
                         new CancelledReplayEntry(metadata("cancel-1", 2), "运行已由用户停止")))
                 .build();
 

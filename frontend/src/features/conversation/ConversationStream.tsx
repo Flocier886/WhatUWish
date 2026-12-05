@@ -185,13 +185,22 @@ function RunConversation({
   const latestOperation = effectiveOperations.at(-1)
     ?? [...timeline.items].reverse().find((item): item is RunTimelineToolItem => item.kind === 'tool')?.operation;
 
+  // 摘要统一口径：是否“直接回答”只看有没有工具；有工具时才用 stepNo 写“N 步”。
+  // 无可靠 stepNo 但有工具时写“N 个操作”，不把工具调用数标成“步”。
+  const hasToolCalls = timeline.toolCallCount > 0;
+  const progress = !hasToolCalls
+    ? ''
+    : timeline.stepCount > 0
+      ? `${timeline.stepCount} 步`
+      : `${timeline.toolCallCount} 个操作`;
+  const completedActions = progress ? `已完成 ${progress}` : '';
   const summary = (() => {
-    if (isActive) return `正在运行 · 已完成 ${timeline.stepCount} 步`;
-    if (isWaiting) return `等待你的回答 · 已完成 ${timeline.stepCount} 步`;
-    if (isFailed) return timeline.stepCount > 0 ? `已完成 ${timeline.stepCount} 步 · 运行失败` : '运行失败';
-    if (isCancelled) return timeline.stepCount > 0 ? `已完成 ${timeline.stepCount} 步 · 已停止` : '已停止';
-    if (timeline.stepCount === 0) return `直接回答${stepDuration ? ` · ${stepDuration}` : ''}`;
-    return `已完成 ${timeline.stepCount} 步${stepDuration ? ` · ${stepDuration}` : ''}`;
+    if (isActive) return progress ? `正在运行 · 已完成 ${progress}` : '正在运行';
+    if (isWaiting) return progress ? `等待你的回答 · 已完成 ${progress}` : '等待你的回答';
+    if (isFailed) return completedActions ? `${completedActions} · 运行失败` : '运行失败';
+    if (isCancelled) return completedActions ? `${completedActions} · 已停止` : '已停止';
+    if (!hasToolCalls) return `直接回答${stepDuration ? ` · ${stepDuration}` : ''}`;
+    return `${completedActions}${stepDuration ? ` · ${stepDuration}` : ''}`;
   })();
   const SummaryIcon = isFailed ? CircleAlert : isCancelled ? Square : isActive || isWaiting ? LoaderCircle : CircleCheck;
 

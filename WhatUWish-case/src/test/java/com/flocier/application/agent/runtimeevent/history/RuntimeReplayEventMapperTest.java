@@ -53,7 +53,8 @@ class RuntimeReplayEventMapperTest {
 
     @Test
     void typedLlmAndToolEntriesPreserveKnownFieldsWithoutMapKeyParsing() {
-        LlmReplayEntry llm = new LlmReplayEntry(metadata("llm:l-1", 1), "l-1", "gpt-test", "react", "I will use a tool.");
+        LlmReplayEntry llm = new LlmReplayEntry(metadata("llm:l-1", 1), "l-1", 3,
+                "gpt-test", "react", "I will use a tool.");
         ToolReplayEntry tool = new ToolReplayEntry(metadata("tool:t-1", 2), "l-1", "t-1", "call-1", 3,
                 "web_fetch", "SUCCESS", "PERSISTED", "{\"url\":\"https://example.test\"}", "fetched", null, null,
                 Instant.EPOCH, Instant.EPOCH.plusSeconds(1));
@@ -64,6 +65,8 @@ class RuntimeReplayEventMapperTest {
         assertEquals(List.of(RuntimeEventType.LLM_RESPONSE, RuntimeEventType.TOOL_STARTED,
                         RuntimeEventType.TOOL_RESULT, RuntimeEventType.RUN_COMPLETED),
                 projection.getEvents().stream().map(item -> item.getEventType()).toList());
+        LlmResponsePayload llmPayload = (LlmResponsePayload) projection.getEvents().get(0).getPayload();
+        assertEquals(3, llmPayload.getStepNo());
         ToolStartedPayload started = (ToolStartedPayload) projection.getEvents().get(1).getPayload();
         assertEquals("RUNNING", started.getStatus());
         ToolResultPayload payload = (ToolResultPayload) projection.getEvents().get(2).getPayload();
@@ -223,7 +226,7 @@ class RuntimeReplayEventMapperTest {
 
     @Test
     void llmResponseDoesNotExposePrivateStorageLocator() {
-        LlmReplayEntry llm = new LlmReplayEntry(metadata("llm:1", 1), "llm-1", "gpt-test", "summary",
+        LlmReplayEntry llm = new LlmReplayEntry(metadata("llm:1", 1), "llm-1", 4, "gpt-test", "summary",
                 "交付完成。\n- storageKey：private/run/report.md");
 
         RuntimeReplayProjection projection = mapper.project(run("COMPLETED", "done"), timeline(llm));

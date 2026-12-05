@@ -8,6 +8,7 @@ import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
 import com.flocier.domain.agent.runtime.llm.LlmRequest;
 import com.flocier.domain.agent.runtime.llm.LlmResponse;
 import com.flocier.domain.agent.ledger.model.entity.LedgerRunView;
+import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.agent.ledger.adapter.repository.IArtifactLedgerRepository;
 import com.flocier.domain.agent.ledger.adapter.repository.ILlmInvocationLedgerRepository;
 import com.flocier.domain.agent.ledger.adapter.repository.IRunLedgerRepository;
@@ -67,6 +68,7 @@ public class LedgerFullFactMysqlPersistenceTest {
                 .sessionId(sessionId)
                 .traceId(traceId)
                 .currentStep(1)
+                .maxStep(400)
                 .build();
         context.setAttribute("runId", runId);
 
@@ -117,6 +119,8 @@ public class LedgerFullFactMysqlPersistenceTest {
 
         LedgerRunView runView = ledgerQueryService.queryRunView(runId).orElse(null);
         Assert.assertNotNull(runView);
+        Assert.assertEquals(400, ((Number) runView.getRun().getExt()
+                .get(RunLedgerEntity.EXT_MAX_STEP)).intValue());
         Assert.assertEquals(1, runView.getLlmInvocations().size());
         Assert.assertEquals(1, runView.getToolInvocations().size());
         Assert.assertTrue(runView.getLlmInvocations().get(0).getRequestPayloadJson().contains(llmTail));

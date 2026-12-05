@@ -102,7 +102,10 @@ export interface RunTimeline {
     primaryArtifactId?: string;
     artifactSelection?: 'explicit' | 'fallback';
   } | null;
+  /** ReAct 轮次（与后端 stepNo 同口径）：取事件 payload 中 stepNo 的最大值。 */
   stepCount: number;
+  /** 工具调用次数（按 toolInvocationId 去重）；与 stepCount 不是同一口径，不得显示为“步”。 */
+  toolCallCount: number;
   durationMs: number | null;
   dataIncomplete: boolean;
 }
@@ -347,9 +350,13 @@ export function deriveRunTimeline(
   const unknownItems: RunTimelineUnknownPresentationItem[] = [];
   const unknownKeys = new Set<string>();
   const specialItems: RunTimelineItem[] = [];
-  const stepOperationIds = new Set<string>();
+  const toolInvocationIds = new Set<string>();
+  let maxStepNo = 0;
 
   ordered.forEach((event) => {
+    // “步”只表示 ReAct 轮次：以事件 payload.stepNo 为准，不用工具调用次数冒充。
+    const payloadStepNo = (event.payload as { stepNo?: number }).stepNo;
+    if (typeof payloadStepNo === 'number' && payloadStepNo > maxStepNo) maxStepNo = payloadStepNo;
     if (event.eventType === 'LLM_RESPONSE') {
       if (isSummaryEvent(event)) return;
       const payload = event.payload as LlmResponsePayload;
@@ -359,7 +366,7 @@ export function deriveRunTimeline(
     }
     if (event.eventType === 'TOOL_STARTED' || event.eventType === 'TOOL_RESULT') {
       const toolInvocationId = (event.payload as { toolInvocationId?: string }).toolInvocationId;
-      if (toolInvocationId) stepOperationIds.add(toolInvocationId);
+      if (toolInvocationId) toolInvocationIds.add(toolInvocationId);
     }
     if (event.eventType === 'TOOL_PROGRESS') {
       const payload = event.payload as ToolProgressPayload;
@@ -472,7 +479,8 @@ export function deriveRunTimeline(
     items,
     finalAnswer,
     terminal,
-    stepCount: stepOperationIds.size,
+    stepCount: maxStepNo,
+    toolCallCount: toolInvocationIds.size,
     durationMs,
     dataIncomplete: Boolean(run.dataIncomplete),
   };

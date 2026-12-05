@@ -135,8 +135,21 @@ public class SummaryAgent extends AbstractSummaryAgent {
         attributes.put("requestId", context.getRequestId());
         attributes.put("sessionId", context.getSessionId());
         attributes.put("traceId", StringUtils.hasText(context.getTraceId()) ? context.getTraceId() : context.getRequestId());
-        attributes.put("step", context.getCurrentStep());
+        attributes.put("step", summaryStep(context));
         return attributes;
+    }
+
+    /**
+     * 摘要不新增 ReAct 步：预算耗尽后 currentStep 已越过 maxStep（max+1），
+     * 账本按 maxStep 记账，避免把后置摘要统计成额外一步。
+     */
+    private Integer summaryStep(AgentContext context) {
+        Integer currentStep = context.getCurrentStep();
+        Integer maxStep = context.getMaxStep();
+        if (currentStep == null || maxStep == null || maxStep < 1) {
+            return currentStep;
+        }
+        return Math.min(currentStep, maxStep);
     }
 
     private void putIfPresent(Map<String, Object> target, String key, Object value) {

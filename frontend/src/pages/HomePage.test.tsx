@@ -137,7 +137,7 @@ describe('发送后待启动反馈（KI-UX-002）', () => {
     await waitFor(() => {
       expect(within(screen.getByLabelText('当前会话消息')).getAllByText(createdRun.task)).toHaveLength(1);
     });
-    await waitFor(() => expect(screen.getAllByText('正在运行 · 已完成 0 步').length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getAllByText('正在运行').length).toBeGreaterThan(0));
   });
 
   it('启动失败时移除待启动状态并保留草稿', async () => {

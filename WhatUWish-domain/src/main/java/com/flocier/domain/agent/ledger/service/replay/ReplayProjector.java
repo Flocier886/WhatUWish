@@ -68,7 +68,7 @@ public class ReplayProjector {
     private LlmReplayEntry projectLlm(LlmInvocationLedgerEntity llm, int sequence) {
         return new LlmReplayEntry(new ReplayEntryMetadata("llm:" + llm.getLlmInvocationId(), sequence,
                 llm.getFinishedAt() == null ? llm.getStartedAt() : llm.getFinishedAt(), llm.getRunId(), false),
-                llm.getLlmInvocationId(), llm.getModel(), llm.getScene(), llmText(llm));
+                llm.getLlmInvocationId(), llm.getStepNo(), llm.getModel(), llm.getScene(), llmText(llm));
     }
 
     private ArtifactReplayEntry projectArtifact(ArtifactLedgerEntity artifact, ExecutionToolInvocation tool, int sequence) {

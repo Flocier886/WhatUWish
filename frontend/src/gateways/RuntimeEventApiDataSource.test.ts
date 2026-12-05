@@ -198,6 +198,24 @@ describe('RuntimeEventApiDataSource', () => {
     expect(listener.mock.calls.map(([event]) => event.eventType)).toEqual(['RUN_STARTED', 'RUN_CANCELLED']);
   });
 
+  it('默认 startRun 请求体不携带 maxStep；显式传入时才保留', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(
+      new ReadableStream<Uint8Array>({ start(controller) { controller.close(); } }),
+      { status: 200, headers: { 'X-Run-Id': 'run-budget', 'X-Request-Id': 'request-budget' } },
+    )));
+    vi.stubGlobal('fetch', fetchMock);
+    const source = new RuntimeEventApiDataSource();
+
+    await source.startRun({ agentId: 'react-runtime', sessionId: 'session-a', task: '任务' });
+    const defaultBody = JSON.parse(String(fetchMock.mock.calls[0][1].body));
+    expect(defaultBody).toEqual({ aiAgentId: 'react-runtime', message: '任务', sessionId: 'session-a', fileIds: [] });
+    expect(defaultBody).not.toHaveProperty('maxStep');
+
+    await source.startRun({ agentId: 'react-runtime', sessionId: 'session-a', task: '任务', maxStep: 3 });
+    const explicitBody = JSON.parse(String(fetchMock.mock.calls[1][1].body));
+    expect(explicitBody.maxStep).toBe(3);
+  });
+
   it('attachRunEvents 带 Last-Event-ID，解析 id:/多行 data/心跳并复用终态语义', async () => {
     const run = { runId: 'run-attach', sessionId: 'session-a', requestId: 'request-attach', agentId: 'react-runtime', task: '任务', status: 'RUNNING' as const };
     const base = { schemaVersion: 'v1', occurredAt: '2026-12-02T00:00:00Z', sessionId: run.sessionId, runId: run.runId,

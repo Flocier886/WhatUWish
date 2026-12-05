@@ -14,7 +14,16 @@ import com.flocier.domain.agent.ledger.model.execution.ExecutionLedgerView;
 import com.flocier.domain.agent.ledger.model.execution.ToolLlmAssociation;
 import com.flocier.domain.agent.ledger.model.replay.ArtifactReplayEntry;
 import com.flocier.domain.agent.ledger.model.replay.CompletedReplayEntry;
+import com.flocier.domain.agent.ledger.model.replay.LlmReplayEntry;
+import com.flocier.domain.agent.ledger.model.replay.RunReplayTimeline;
 import com.flocier.domain.agent.ledger.model.replay.ToolReplayEntry;
+import com.flocier.domain.agent.runtime.event.LlmResponsePayload;
+import com.flocier.domain.agent.runtime.event.RuntimeEvent;
+import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
+import com.flocier.domain.agent.runtime.event.RuntimeReplayEventMapper;
+import com.flocier.domain.agent.runtime.event.RuntimeReplayProjection;
+import com.flocier.domain.agent.runtime.event.ToolResultPayload;
+import com.flocier.domain.agent.runtime.event.ToolStartedPayload;
 import com.flocier.domain.agent.ledger.service.ExecutionLedgerReadService;
 import com.flocier.domain.agent.ledger.service.ExecutionReplayService;
 import com.flocier.domain.agent.ledger.service.replay.DefaultToolReplayProjector;
@@ -82,6 +91,74 @@ public class ExecutionLedgerReadAndReplayTest {
         Assert.assertTrue(bundle.getEntries().stream().filter(ArtifactReplayEntry.class::isInstance)
                 .map(ArtifactReplayEntry.class::cast).anyMatch(item -> "artifact-replay".equals(item.getArtifactId())));
         Assert.assertTrue(bundle.getEntries().stream().anyMatch(CompletedReplayEntry.class::isInstance));
+    }
+
+    @Test
+    public void shouldKeepLiveAndReplayStepCountAlignedForSameRun() {
+        Fixture fixture = new Fixture();
+        RunLedgerEntity run = run("run-step-no");
+        fixture.runRepository.save(run);
+        Instant now = Instant.now();
+        LlmInvocationLedgerEntity llm = LlmInvocationLedgerEntity.builder()
+                .llmInvocationId("llm-step-no").runId("run-step-no").sessionId("session-replay")
+                .stepNo(13).model("gpt-test").scene("react").responseSummary("模型完成第 13 步")
+                .startedAt(now).finishedAt(now).createdAt(now).updatedAt(now).build();
+        fixture.llmRepository.save(llm);
+        ToolInvocationLedgerEntity tool = ToolInvocationLedgerEntity.builder()
+                .toolInvocationId("tool-step-no").runId("run-step-no").sessionId("session-replay")
+                .toolCallId("call-step-no").llmInvocationId("llm-step-no").dispatchOrder(0)
+                .stepNo(13).toolName("test_tool").status("SUCCESS")
+                .requestPayloadJson("{\"arguments\":{}}")
+                .responsePayloadJson("{\"llmObservation\":\"done\"}")
+                .startedAt(now).finishedAt(now).createdAt(now).updatedAt(now).build();
+        fixture.toolRepository.save(tool);
+
+        RuntimeEventMapper liveMapper = new RuntimeEventMapper();
+        LlmResponsePayload liveLlm = (LlmResponsePayload) liveMapper.llmResponse(llm, "done").getPayload();
+        ToolResultPayload liveResult = (ToolResultPayload) liveMapper.toolResult(tool, null).getPayload();
+        int liveStepCount = maxStepNo(liveLlm.getStepNo(), liveResult.getStepNo());
+
+        RunReplayTimeline replayTimeline = fixture.replayService.replayRun("run-step-no");
+        LlmReplayEntry replayLlm = replayTimeline.getEntries().stream()
+                .filter(LlmReplayEntry.class::isInstance)
+                .map(LlmReplayEntry.class::cast)
+                .findFirst()
+                .orElseThrow();
+        Assert.assertEquals(13, replayLlm.getStepNo().intValue());
+
+        RuntimeReplayProjection replay = new RuntimeReplayEventMapper().project(run, replayTimeline);
+        LlmResponsePayload replayLlmPayload = replay.getEvents().stream()
+                .filter(event -> event.getEventType() == com.flocier.domain.agent.runtime.event.RuntimeEventType.LLM_RESPONSE)
+                .map(RuntimeEvent::getPayload)
+                .filter(LlmResponsePayload.class::isInstance)
+                .map(LlmResponsePayload.class::cast)
+                .findFirst()
+                .orElseThrow();
+        Assert.assertNotNull("回放 LLM_RESPONSE.payload.stepNo 不得为空", replayLlmPayload.getStepNo());
+        Assert.assertEquals(13, replayLlmPayload.getStepNo().intValue());
+
+        int replayStepCount = replay.getEvents().stream()
+                .map(RuntimeEvent::getPayload)
+                .mapToInt(payload -> {
+                    if (payload instanceof LlmResponsePayload item) return item.getStepNo() == null ? 0 : item.getStepNo();
+                    if (payload instanceof ToolStartedPayload item) return item.getStepNo() == null ? 0 : item.getStepNo();
+                    if (payload instanceof ToolResultPayload item) return item.getStepNo() == null ? 0 : item.getStepNo();
+                    return 0;
+                })
+                .max()
+                .orElse(0);
+        Assert.assertEquals("同一 Run 的 Live/Replay stepCount 必须一致", liveStepCount, replayStepCount);
+        Assert.assertEquals(13, replayStepCount);
+    }
+
+    private static int maxStepNo(Integer... values) {
+        int max = 0;
+        for (Integer value : values) {
+            if (value != null) {
+                max = Math.max(max, value);
+            }
+        }
+        return max;
     }
 
     @Test

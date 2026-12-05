@@ -258,11 +258,18 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
 
   /** Run 请求只提交有序 fileId；后端负责重新校验文件归属与状态。 */
   async startRun(command: StartRunCommand): Promise<RunSummary> {
+    // 步数预算由服务端唯一决定：仅在显式传入（测试/内部用途）时携带，正常发送不含 maxStep。
+    const body: Record<string, unknown> = {
+      aiAgentId: command.agentId,
+      message: command.task,
+      sessionId: command.sessionId,
+      fileIds: command.fileIds ?? [],
+    };
+    if (command.maxStep !== undefined) body.maxStep = command.maxStep;
     const response = await apiFetch('/api/v1/runtime-events/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-      body: JSON.stringify({ aiAgentId: command.agentId, message: command.task, sessionId: command.sessionId,
-        maxStep: command.maxStep, fileIds: command.fileIds ?? [] }),
+      body: JSON.stringify(body),
     });
     if (!response.ok) {
       // 失败分支是 JSON envelope；成功分支才是 SSE，不得把 SSE 交给 readEnvelope。
