@@ -12,7 +12,9 @@ import type {
   ToolResultPayload,
   ToolStartedPayload,
 } from './types';
-import { deriveRunTimeline, KNOWN_TOOL_NAMES, sanitizeAssistantText, toolActionLabels } from './run-timeline';
+import {
+  deriveRunTimeline, KNOWN_TOOL_NAMES, sanitizeAssistantText, toolActionLabels,
+} from './run-timeline';
 
 const BASE_TIME = Date.parse('2026-12-04T10:00:00.000Z');
 const FORBIDDEN = [
@@ -174,11 +176,36 @@ describe('真实 SSE fixture → 时间线投影', () => {
     expect(timeline.terminal?.summary).toBe(finalText);
   });
 
-  it('主对话可见文本通过内部信息正则与工具名检查', () => {
+  it('终态 summary 回退也走同一清洗，协议段与截断 ID 不进入最终回答', () => {
+    const events = [
+      event(1, 'RUN_STARTED', { status: 'RUNNING', task: '任务' }),
+      event(2, 'RUN_COMPLETED', {
+        status: 'COMPLETED',
+        summary: '$$$ call_:: call_:: call_:: $$$ 季度复盘.md (ab246fb1..., 86 字节) 已保存。',
+      }),
+    ];
+    const timeline = deriveRunTimeline(events, run({ status: 'COMPLETED' }));
+    const finalText = timeline.finalAnswer?.text ?? '';
+    expect(finalText).toContain('季度复盘.md');
+    expect(finalText).toContain('86 字节');
+    expect(finalText).not.toContain('$$$');
+    expect(finalText).not.toContain('call_');
+    expect(finalText).not.toMatch(/\b[0-9a-f]{8,}(?:\.{2,}|…)/i);
+    expect(timeline.terminal?.summary).not.toContain('$$$');
+    expect(timeline.terminal?.summary).not.toMatch(/ab246fb1/);
+  });
+
+  it('主对话可见文本通过内部信息正则检查', () => {
     for (const text of visibleTimelineText(timeline)) {
       for (const pattern of FORBIDDEN) expect(text).not.toMatch(pattern);
-      for (const toolName of KNOWN_TOOL_NAMES) expect(text.toLowerCase()).not.toContain(toolName.toLowerCase());
     }
+  });
+
+  it('最终回答按 D-029 处理：明确工具标识转人话，正文/文件名保真', () => {
+    const finalText = timeline.finalAnswer?.text ?? '';
+    expect(finalText).not.toContain('artifact_save');
+    expect(finalText).toContain('保存产物');
+    expect(finalText).toContain('fixture-note.txt');
   });
 
   it('交付物按 sourceToolInvocationId 关联到工具项，名称来自 ARTIFACT_CREATED', () => {
@@ -193,6 +220,18 @@ describe('真实 SSE fixture → 时间线投影', () => {
 });
 
 describe('RunTimeline 投影规则', () => {
+  it('结构化工具步骤按事件 toolName 映射人话标签', () => {
+    const events = [
+      event(1, 'TOOL_STARTED', toolStarted('tool-browser', 'browser')),
+      event(2, 'TOOL_RESULT', toolResult('tool-browser', 'browser')),
+      event(3, 'TOOL_STARTED', toolStarted('tool-search', 'web_search')),
+      event(4, 'TOOL_RESULT', toolResult('tool-search', 'web_search')),
+    ];
+    const timeline = deriveRunTimeline(events, run());
+    const labels = timeline.items.filter((item) => item.kind === 'tool').map((item) => item.actionLabel);
+    expect(labels).toEqual(['浏览网页', '搜索网页']);
+  });
+
   it('工具三事件聚合为一个操作，位置取最早 sequence，Rich 阶段保留在 stages', () => {
     const progress: ToolProgressPayload = {
       runtimeEventId: 'event-4-TOOL_PROGRESS',
@@ -529,12 +568,79 @@ describe('sanitizeAssistantText 内部信息清理', () => {
     expect(stored).toContain('每份含两行要点');
   });
 
-  it('清理内部路径、storageKey、长 ID、工具名与 observation 词', () => {
+  it('清理内部路径、storageKey、长 ID 与 observation 词', () => {
     const cleaned = sanitizeAssistantText(
-      'web_search 返回 observation；路径 /home/app/data/a.txt，storageKey=secret/key，ID f602a4e6ab884adc9a1f7b74eaa37475。',
+      '模型返回 observation；路径 /home/app/data/a.txt，storageKey=secret/key，ID f602a4e6ab884adc9a1f7b74eaa37475。',
       artifacts,
     );
     for (const pattern of FORBIDDEN) expect(cleaned).not.toMatch(pattern);
+  });
+
+  it('剥离 $$$ 协议段与残留 call_::，不让工具协议进入最终回答', () => {
+    const cleaned = sanitizeAssistantText(
+      '已完成三次保存。$$$ call_:: call_:: call_:: $$$ 结论：文件均可下载。', artifacts,
+    );
+    expect(cleaned).not.toContain('$$$');
+    expect(cleaned).not.toContain('call_');
+    expect(cleaned).toContain('已完成三次保存');
+    expect(cleaned).toContain('结论：文件均可下载');
+
+    expect(sanitizeAssistantText('$$$ call_:: call_:: $$$', artifacts)).toBe('');
+  });
+
+  it('只清空/悬空反引号，合法双反引号代码内容不变', () => {
+    const cleaned = sanitizeAssistantText(
+      '已成功登记为 ：``\n\n代码：``workspace_read()`` 保持；空片段：``。\n\n注：正文保留。', artifacts,
+    );
+    expect(cleaned).not.toContain('``\n');
+    expect(cleaned).toContain('``workspace_read()``');
+    expect(cleaned).toContain('注：正文保留');
+    expect(cleaned).not.toContain('``。');
+  });
+
+  it('删除“artifact ID 为 <id>”后不留下“， 为”残句', () => {
+    const cleaned = sanitizeAssistantText('已调用 workspace_register 完成登记， 为\n下一行继续。', artifacts);
+    expect(cleaned).not.toMatch(/[，,]\s*为/);
+    expect(cleaned).toContain('完成登记');
+    expect(cleaned).not.toContain('workspace_register');
+  });
+
+  it('清理省略号截断的裸 ID，同时保留合法文件名与字节信息', () => {
+    const cleaned = sanitizeAssistantText(
+      '三次串行保存均成功：季度复盘.md (ab246fb1..., 86 字节)、市场数据.csv (0d6f00b3…, 50 字节)、交付包.bin (c634c96d…, 50 字节占位内容)。',
+      artifacts,
+    );
+    expect(cleaned).toContain('季度复盘.md');
+    expect(cleaned).toContain('市场数据.csv');
+    expect(cleaned).toContain('交付包.bin');
+    expect(cleaned).toContain('86 字节');
+    expect(cleaned).not.toMatch(/\b[0-9a-f]{8,}(?:\.{2,}|…)/i);
+    expect(cleaned).not.toMatch(/[(（]\s*[,，]/);
+  });
+
+  it('工具名替换只作用于明确上下文：正文、文件名与代码 token 原样保留', () => {
+    const source = '读取内容：browser acceptance unique 2026\n'
+      + '最终输出为纯净内容 browser acceptance unique 2026\n'
+      + '文件 browser-e2e.txt、browser-result.txt；调用 browser.open() 浏览 browser 页面。';
+    const cleaned = sanitizeAssistantText(source, artifacts);
+    expect(cleaned).toBe(source);
+    expect(cleaned).toContain('browser acceptance unique 2026');
+    expect(cleaned).not.toContain('浏览网页 acceptance');
+    expect(cleaned).toContain('browser-e2e.txt');
+    expect(cleaned).toContain('browser.open()');
+  });
+
+  it('明确工具标识在工具上下文转换为人话', () => {
+    const source = '我先用 workspace_read 处理，再用 `artifact_save` 保存，然后通过 browser 打开页面，'
+      + '最后用 web_search 搜索。';
+    const cleaned = sanitizeAssistantText(source, artifacts);
+    for (const toolName of ['workspace_read', 'artifact_save', 'browser', 'web_search']) {
+      expect(cleaned).not.toContain(toolName);
+    }
+    expect(cleaned).toContain('读取文件');
+    expect(cleaned).toContain('保存产物');
+    expect(cleaned).toContain('浏览网页');
+    expect(cleaned).toContain('搜索网页');
   });
 
   it.each(KNOWN_TOOL_NAMES)('已知工具名 %s 不会漏进主对话', (toolName) => {
@@ -554,6 +660,30 @@ describe('sanitizeAssistantText 内部信息清理', () => {
       expect(cleaned.toLowerCase()).not.toContain(toolName);
     }
     expect(cleaned).toContain('读取文件');
+  });
+
+  it('反引号/引号包裹的 inputs/、outputs/ 路径只保留文件名', () => {
+    const cleaned = sanitizeAssistantText(
+      '读取 `inputs/browser-e2e.txt`，写入 "outputs/browser-result.txt"，另存 ‘outputs/季度复盘.md’。', artifacts,
+    );
+    expect(cleaned).toContain('browser-e2e.txt');
+    expect(cleaned).toContain('browser-result.txt');
+    expect(cleaned).toContain('季度复盘.md');
+    expect(cleaned).not.toMatch(/(^|[\s`"‘“])(inputs|outputs)[\\/]/i);
+
+    // 真实上传文件带内部 UUID 前缀：UUID 被清掉后不得把前导 `-` 留在文件名上。
+    const uploaded = sanitizeAssistantText(
+      '源文件：`inputs/4e954450-caf2-4332-993b-176af69a0aa1-browser-e2e.txt`（30 字节）。', artifacts,
+    );
+    expect(uploaded).toContain('browser-e2e.txt');
+    expect(uploaded).not.toContain('-browser-e2e.txt');
+    expect(uploaded).not.toContain('4e954450');
+    expect(uploaded).not.toMatch(/(^|[\s`"‘“])inputs[\\/]/i);
+
+    const spoken = sanitizeAssistantText('用 查看目录 在 inputs 目录中找到 browser-e2e.txt，再在 outputs 里写入结果。', artifacts);
+    expect(spoken).toContain('browser-e2e.txt');
+    expect(spoken).not.toContain('inputs');
+    expect(spoken).not.toContain('outputs');
   });
 
   it('清理 32 位十六进制裸 ID、UUID 与无前缀 artifact 标识', () => {

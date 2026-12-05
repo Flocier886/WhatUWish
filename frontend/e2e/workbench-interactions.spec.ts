@@ -101,6 +101,37 @@ test('产物库行与归档会话行可用键盘聚焦并激活', async ({ page 
   await page.waitForURL(/\/c\/session-demo-archived$/);
 });
 
+test('390 产物库选中后内联详情滚入视口', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route(/\/api\/v1\/artifacts\?/, (route) => route.fulfill({
+    contentType: 'application/json',
+    body: JSON.stringify({
+      code: '0000',
+      data: {
+        items: [{
+          schemaVersion: 'v1', artifactId: 'artifact-mobile-preview', runId: 'run-workbench-fixture',
+          sessionId: DEMO_SESSION_ID, name: '季度复盘.md', artifactType: 'report', mimeType: 'text/markdown',
+          size: 55, summary: '季度复盘摘要', access: { state: 'AVAILABLE' },
+          preview: { kind: 'markdown', schemaVersion: 'v1' }, capabilities: { preview: true, download: true },
+          provenance: { sourceType: 'deep_search_tool', sourceName: '进行深度研究' },
+        }],
+        nextCursor: null,
+      },
+    }),
+  }));
+  await page.route('**/api/v1/artifacts/runs/**/preview', (route) => route.fulfill({
+    contentType: 'text/markdown', body: '# 季度复盘\n\n移动端首屏验收正文。',
+  }));
+  await page.goto('/artifacts');
+  await page.getByRole('button', { name: /季度复盘\.md/ }).first().click();
+  const panel = page.getByTestId('artifact-preview-panel');
+  await expect(panel).toBeVisible();
+  await expect(panel).toBeInViewport();
+  await expect(panel.getByRole('heading', { name: '季度复盘.md' })).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
 test('图片生成独立路由的设置、参考图、生成画廊与放大阅读可操作', async ({ page }, testInfo) => {
   if (testInfo.project.name === 'mobile') await page.setViewportSize({ width: 320, height: 760 });
   await openWithSession(page);

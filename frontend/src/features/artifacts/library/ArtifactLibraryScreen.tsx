@@ -2,7 +2,7 @@ import {
   ChevronRight, Code2, Download, File, FileSpreadsheet, FileText, Globe2, Image as ImageIcon,
   Link2, Lock, RefreshCw, Trash2, X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Badge, Button, Dialog, EmptyState, ErrorState, IconButton, InlineNotice, Input, Select, Skeleton, Toast, ToastRegion } from '@/components/ui';
 import { LibraryHeader } from '@/components/layout/LibraryHeader';
@@ -86,9 +86,10 @@ interface PreviewPanelProps {
   onClose(): void;
   onDelete(item: ArtifactViewV1): void;
   onNotify(state: ToastState): void;
+  panelRef?: Ref<HTMLElement>;
 }
 
-function ArtifactPreviewPanel({ item, sessionTitles, dataSource, online, onClose, onDelete, onNotify }: PreviewPanelProps) {
+function ArtifactPreviewPanel({ item, sessionTitles, dataSource, online, onClose, onDelete, onNotify, panelRef }: PreviewPanelProps) {
   const workbench = isWorkbenchArtifact(item);
   const reference = useMemo(() => toArtifactReference(item), [item]);
   const sourcePath = artifactSourcePath(item);
@@ -115,7 +116,7 @@ function ArtifactPreviewPanel({ item, sessionTitles, dataSource, online, onClose
     }
   };
 
-  return <section className={styles.preview} aria-label="产物预览" data-testid="artifact-preview-panel">
+  return <section ref={panelRef} className={styles.preview} aria-label="产物预览" data-testid="artifact-preview-panel">
     <header className={styles.previewHeader}>
       <span className={styles.previewIcon}><TypeIcon item={item} /></span>
       <div className={styles.previewIdentity}>
@@ -206,6 +207,7 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
   const deepLinkRef = useRef<DeepLinkState | undefined>(undefined);
   const detailRequestRef = useRef<{ artifactId: string; controller: AbortController } | null>(null);
+  const previewPanelRef = useRef<HTMLElement>(null);
   const contentSource = useMemo(() => dataSource ?? new HttpArtifactContentDataSource(), [dataSource]);
   const filters = useMemo(() => ({ type, sessionId, q }), [q, sessionId, type]);
   const library = useArtifactLibrary(filters, reloadToken);
@@ -213,6 +215,15 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
   const selected = library.items.find((item) => item.artifactId === selectedId) ?? deepLinkItem;
   const selectedInList = Boolean(selected && library.items.some((item) => item.artifactId === selected.artifactId));
   const isFiltered = Boolean(type || sessionId || q);
+
+  // 库页在 390 下选中行后详情可能落在首屏外；把内联详情滚入视口，键盘/触屏用户都能直接看到。
+  useEffect(() => {
+    if (!selectedId) return;
+    const panel = previewPanelRef.current;
+    if (typeof panel?.scrollIntoView === 'function') {
+      panel.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [selectedId]);
 
   const updateDeepLink = useCallback((next: DeepLinkState | undefined) => {
     deepLinkRef.current = next;
@@ -446,7 +457,8 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
 
         {!selectedInList && artifactParam && deepLink && deepLink.artifactId === artifactParam && <div className={styles.deepLinkWrap}>
           {deepLink.status === 'READY' && <ArtifactPreviewPanel item={deepLink.item} sessionTitles={sessionTitles}
-            dataSource={contentSource} online={online} onClose={clearArtifactParam} onDelete={setDeleteTarget} onNotify={setToast} />}
+            dataSource={contentSource} online={online} onClose={clearArtifactParam} onDelete={setDeleteTarget} onNotify={setToast}
+            panelRef={previewPanelRef} />}
           {deepLink.status === 'LOADING' && <div className={styles.loading}>
             <Skeleton variant="list" lines={4} label="正在加载产物…" />
           </div>}
@@ -498,7 +510,8 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
                 <ChevronRight className={styles.rowChevron} size={16} aria-hidden="true" />
               </button>
               {selectedRow && selected && <ArtifactPreviewPanel item={selected} sessionTitles={sessionTitles}
-                dataSource={contentSource} online={online} onClose={clearArtifactParam} onDelete={setDeleteTarget} onNotify={setToast} />}
+                dataSource={contentSource} online={online} onClose={clearArtifactParam} onDelete={setDeleteTarget} onNotify={setToast}
+                panelRef={previewPanelRef} />}
             </li>;
           })}
         </ul>}

@@ -156,9 +156,7 @@ export const toolActionLabels: Record<string, string> = {
 };
 
 export const KNOWN_TOOL_NAMES = Object.keys(toolActionLabels);
-
-const toolNameEntries = Object.entries(toolActionLabels)
-  .sort((left, right) => right[0].length - left[0].length);
+const knownToolNameSet = new Set(KNOWN_TOOL_NAMES.map((name) => name.toLowerCase()));
 
 function timestamp(value: unknown): number | null {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
@@ -189,6 +187,41 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+// 私用区字符只作代码片段占位，正常模型文本不会出现。
+const CODE_SPAN_OPEN = String.fromCharCode(0xE000);
+const CODE_SPAN_CLOSE = String.fromCharCode(0xE001);
+const CODE_SPAN_PATTERN = new RegExp(CODE_SPAN_OPEN + '([0-9]+)' + CODE_SPAN_CLOSE, 'g');
+
+/** 单字/易混工具名只在明确工具上下文替换，避免改写正文与文件名。 */
+const ambiguousToolNames = new Set(['browser', 'bash']);
+const explicitToolNames = KNOWN_TOOL_NAMES.filter((name) => !ambiguousToolNames.has(name));
+const explicitToolPattern = new RegExp(
+  `(^|[^A-Za-z0-9_.\\-/\\\\])((?:${explicitToolNames.map(escapeRegExp).join('|')}))`
+    + '(?![A-Za-z0-9_.\\-/\\\\()])',
+  'gi',
+);
+
+/**
+ * D-029：明确工具标识（带下划线）在非文件名/路径/代码 token 中直接转人话；
+ * browser/bash 只在反引号、toolName= 或“调用/使用/用/通过/借助”上下文转换。
+ */
+function replaceToolNames(text: string): string {
+  const labelOf = (name: string) => toolActionLabels[name.toLowerCase()] ?? '';
+  return text
+    .replace(explicitToolPattern, (_match, lead: string, name: string) => `${lead}${labelOf(name)}`)
+    .replace(/`(browser|bash)`/gi, (_match, name: string) => `\`${labelOf(name)}\``)
+    .replace(/\btoolName\s*([:=])\s*["'`]?(browser|bash)\b/gi,
+      (match: string, separator: string, name: string) => {
+        const label = labelOf(name);
+        return label ? `toolName${separator}${label}` : match;
+      })
+    .replace(/(调用|使用|通过|借助|用)([ \t]*[`"']?[ \t]*)(browser|bash)(?![A-Za-z0-9_.\-/\\()])/gi,
+      (match: string, verb: string, gap: string, name: string) => {
+        const label = labelOf(name);
+        return label ? `${verb}${gap}${label}` : match;
+      });
+}
+
 /**
  * 主对话只允许展示面向人的模型正文。
  * 这里清理模型可能复述的内部定位、长 ID、工具名与路径；清理后为空则调用方跳过。
@@ -200,7 +233,21 @@ export function sanitizeAssistantText(
 ): string {
   const source = userFacingText(text);
   if (!source || isInternalPlaceholder(source)) return '';
-  let value = source;
+  let value = source
+    // 模型收尾偶尔回显工具协议：`$$$ call_…:: $$$` 整段不是用户结论，一律剥离。
+    .replace(/\$\$\$[\s\S]*?(?:\$\$\$|$)/g, ' ')
+    .replace(/\bcall_[A-Za-z0-9_-]*::\s*/gi, ' ');
+
+  // 双反引号/代码块是模型给出的原文或代码，先整体遮罩，避免工具名与 ID 清洗误改；
+  // 单反引号仍按工具上下文处理（如 `workspace_read` 应转“读取文件”）。
+  const codeSpans: string[] = [];
+  value = value.replace(/```[\s\S]*?```|``[^`\n]+``/g, (match) => {
+    codeSpans.push(match);
+    return `${CODE_SPAN_OPEN}${codeSpans.length - 1}${CODE_SPAN_CLOSE}`;
+  });
+
+  // D-029：自由文本里的明确工具标识转人话；文件正文/文件名/代码 token 由边界保护。
+  value = replaceToolNames(value);
 
   // 已知产物 ID：正文已写文件名时删掉 ID 片段；只写 ID 时换成真实名称。
   Object.values(artifactsById).forEach((artifact) => {
@@ -226,33 +273,53 @@ export function sanitizeAssistantText(
     .replace(/\bstorageKey\b\s*[:：=]?\s*\S*/gi, '')
     .replace(/\bobservation\b/gi, '');
 
-  // 先替换已知工具名，再清理未知 artifact/file 内部标识，避免把 artifact_save 等已知工具误删。
-  toolNameEntries.forEach(([toolName, actionLabel]) => {
-    value = value.replace(new RegExp(`\\b${escapeRegExp(toolName)}\\b`, 'gi'), actionLabel);
-  });
-
+  // 其余内部定位清理。工具名已在上一步按上下文转人话；结构化步骤标签由事件 toolName 映射。
   value = value
-    .replace(/\b(?:artifact|file)[-_][A-Za-z0-9_-]+\b/gi, '')
+    // 未知 artifact/file 标识是内部定位，删除；已知工具名若仍在代码 token 中则保留。
+    .replace(/\b(?:artifact|file)[-_][A-Za-z0-9_-]+\b/gi,
+      (match: string) => (knownToolNameSet.has(match.toLowerCase()) ? match : ''))
     .replace(/\bart_[0-9a-f]+\b/gi, '')
     .replace(/\bfile_[0-9a-f]+\b/gi, '')
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '')
+    // 模型会写省略号截断的裸 ID（如 ab246fb1... / 0d6f00b3…），要连同前后的分隔符一起清掉。
+    .replace(/[,，]?\s*\b[0-9a-f]{8,}(?:\.{2,}|…)\s*[,，]?\s*/gi, '')
     .replace(/[0-9a-f]{24,}/gi, '')
-    // 工作区路径只保留文件名，正文不出现 outputs/、workspace/ 等内部目录。
-    .replace(/(^|[\s(（/：:])(?:[A-Za-z]:[\\/]|[\\/])?(?:outputs|workspace|mnt|tmp|Users|home)[\\/]([^\s，。；)）]*)/gi,
-      (_match, lead: string, tail: string) => `${lead}${tail.split(/[\\/]/).filter(Boolean).at(-1) ?? ''}`)
+    // 工作区路径只保留文件名，正文不出现 outputs/、inputs/、workspace/ 等内部目录。
+    // 前置字符包含反引号/中英文引号，避免 `inputs/x`、"outputs/x" 漏网；尾段遇到闭合引号即停。
+    .replace(/(^|[\s(（/：:`"'“”‘’「」『』=])(?:[A-Za-z]:[\\/]|[\\/])?(?:outputs|inputs|workspace|mnt|tmp|Users|home)[\\/]([^\s，。；)）`"'“”‘’「」『』]*)/gi,
+      (_match, lead: string, tail: string) => {
+        // 内部 UUID/ID 被删后可能留下前导 `-`（inputs/<uuid>-file.txt），文件名本身不应带分隔符。
+        const file = tail.split(/[\\/]/).filter(Boolean).at(-1) ?? '';
+        return `${lead}${file.replace(/^[._-]+/, '')}`;
+      })
+    // 目录被口语化描述时也不暴露内部工作区目录名。
+    .replace(/在\s*(?:inputs|outputs)\s*(?:目录|文件夹)?\s*[下中里]?\s*/gi, '')
     // 模型偶尔把 artifact 当占位词写进正文；主对话不保留这个工程词。
     .replace(/\bartifact\b/gi, '')
     // 去掉目录后留下的“位于/存放于 目录 / 位于 并…”残句，保持中文可读。
     .replace(/(?:均)?(?:位于|存放于|保存在)\s*目录[下中]?/g, '已保存')
     .replace(/(?:均)?(?:位于|存放于|保存在)\s+(?=[，。；;、并])/g, '')
     .replace(/（\s*[，,；;]?\s*）/g, '')
-    .replace(/\(\s*[,;]?\s*\)/g, '')
+    // 只清理由删除 ID 留下的空括号（内含分隔符/空白）；保留代码里的 `fn()`。
+    .replace(/\(\s*[,;]\s*\)/g, '')
+    .replace(/\(\s+\)/g, '')
     .replace(/[，,]\s*。/g, '。')
     .replace(/[，,]\s*\)/g, ')')
     .replace(/[，,]\s*）/g, '）')
+    // 删除 ID/工具名后可能留下“：``”的空代码片段；合法双反引号代码已遮罩，
+    // 这里只清剩余的悬空反引号，保留冒号等正常标点。
+    .replace(/[：:][ \t]*`{2,}/g, '：')
+    .replace(/`{2,}/g, '')
+    // “artifact ID 为 <id>”删除后可能留下悬空“， 为”，整段残句清掉。
+    .replace(/[，,][ \t]*为[ \t]*(?=\n|$)/g, '')
+    .replace(/[，,][ \t]*为[ \t]*(?=[。；;])/g, '')
+    .replace(/[ \t]+$/gm, '')
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+
+  // 还原双反引号/代码块原文，保证代码内容逐字不变。
+  value = value.replace(CODE_SPAN_PATTERN, (_match, index: string) => codeSpans[Number(index)] ?? '');
 
   return value;
 }
@@ -463,9 +530,11 @@ export function deriveRunTimeline(
       .filter((item) => item.text !== '');
     const lastSummary = summaryEvents[summaryEvents.length - 1];
     // 契约回退链：summary scene → 终态 payload.summary → run.summary → null。
-    const finalText = lastSummary?.text
-      || terminal?.summary
-      || sanitizeAssistantText(run.summary, artifactsById);
+    // 三个来源都必须经过同一清洗；已清洗文本再跑一次保持幂等，避免协议段/裸 ID 从任一分支漏出。
+    const finalText = sanitizeAssistantText(
+      lastSummary?.text || terminal?.summary || run.summary,
+      artifactsById,
+    );
     if (finalText) {
       finalAnswer = {
         sequence: lastSummary?.event.sequence ?? terminal?.sequence ?? ordered.at(-1)?.sequence ?? 0,

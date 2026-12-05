@@ -101,6 +101,22 @@ describe('ArtifactLibraryScreen', () => {
     expect(screen.getByTestId('location')).toHaveTextContent('/artifacts?type=report');
   });
 
+  it('选中行后把内联详情滚入视口（390 首屏外可见）', async () => {
+    const user = userEvent.setup();
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({ items: [item('a-1', '季度复盘.md')], nextCursor: null });
+    const scrollIntoView = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      renderScreen();
+      await user.click(await screen.findByRole('button', { name: /季度复盘\.md/ }));
+      expect(await screen.findByTestId('artifact-preview-panel')).toBeInTheDocument();
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' });
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
   it('删除当前选中产物后清空预览并移除列表行', async () => {
     const user = userEvent.setup();
     vi.mocked(artifactLibraryApi.list).mockResolvedValue({ items: [item('a-1', '季度报告.md')], nextCursor: null });

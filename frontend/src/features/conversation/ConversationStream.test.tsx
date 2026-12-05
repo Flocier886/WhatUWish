@@ -229,6 +229,38 @@ describe('ConversationStream', () => {
       expect(answer).toHaveTextContent('最终回答');
     });
 
+    it('最终回答回退与过程叙述均不展示协议段或截断 ID', async () => {
+      const completed = { ...baseRun, status: 'COMPLETED' as const, summary: '季度复盘.md (ab246fb1..., 86 字节) 已保存。' };
+      let state = replayState(completed, [
+        runtimeEvent(1, 'RUN_STARTED', { status: 'RUNNING', task: completed.task }),
+        runtimeEvent(2, 'TOOL_STARTED', { toolInvocationId: 'tool-save-1', toolName: 'workspace_write', status: 'RUNNING', stepNo: 1 }),
+        runtimeEvent(3, 'LLM_RESPONSE', {
+          llmInvocationId: 'llm-step-1', stepNo: 1, scene: 'step',
+          text: '读取 季度复盘.md (ab246fb1..., 86 字节)。',
+        }),
+        runtimeEvent(4, 'TOOL_RESULT', {
+          toolInvocationId: 'tool-save-1', toolName: 'workspace_write', status: 'SUCCEEDED',
+          association: 'PERSISTED', observation: '已写入',
+        }),
+        // 终态 summary 只剩协议段时必须回退到 run.summary，且回退文本同样清洗。
+        runtimeEvent(5, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '$$$ call_:: call_:: call_:: $$$' }),
+      ]);
+      // Replay 快照本身不带 run.summary；用列表快照恢复回退源，验证终态协议段为空时仍能清洗 run.summary。
+      state = runtimeReducer(state, { type: 'RUNS_LOADED', runs: [completed] });
+      render(<ConversationStream state={state} />);
+      const answer = screen.getByTestId('final-answer');
+      expect(answer).toHaveTextContent('季度复盘.md');
+      expect(answer).toHaveTextContent('86 字节');
+      expect(answer).not.toHaveTextContent('ab246fb1');
+      expect(answer).not.toHaveTextContent('$$$');
+
+      await userEvent.setup().click(screen.getByRole('button', { name: /已完成 1 步/ }));
+      const steps = screen.getByRole('list', { name: '执行步骤' });
+      expect(steps).toHaveTextContent('季度复盘.md');
+      expect(steps).not.toHaveTextContent('ab246fb1');
+      expect(steps).not.toHaveTextContent('$$$');
+    });
+
     it('无工具时只显示“直接回答”，不出现步骤行', () => {
       const run = { ...baseRun, summary: '', status: 'COMPLETED' as const };
       const state = replayState(run, [
