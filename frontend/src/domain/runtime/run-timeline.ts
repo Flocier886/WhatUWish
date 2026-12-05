@@ -281,8 +281,9 @@ export function sanitizeAssistantText(
     .replace(/\bart_[0-9a-f]+\b/gi, '')
     .replace(/\bfile_[0-9a-f]+\b/gi, '')
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '')
-    // 模型会写省略号截断的裸 ID（如 ab246fb1... / 0d6f00b3…），要连同前后的分隔符一起清掉。
-    .replace(/[,，]?\s*\b[0-9a-f]{8,}(?:\.{2,}|…)\s*[,，]?\s*/gi, '')
+    // 模型会写省略号截断的裸 ID（短前缀如 259b… / ab12…，长 ID 如 ab246fb1…），
+    // 至少 4 位十六进制即可，连同前后分隔符一起清掉。
+    .replace(/[,，]?\s*\b[0-9a-f]{4,}(?:\.{2,}|…)\s*[,，]?\s*/gi, '')
     .replace(/[0-9a-f]{24,}/gi, '')
     // 工作区路径只保留文件名，正文不出现 outputs/、inputs/、workspace/ 等内部目录。
     // 前置字符包含反引号/中英文引号，避免 `inputs/x`、"outputs/x" 漏网；尾段遇到闭合引号即停。
@@ -313,6 +314,10 @@ export function sanitizeAssistantText(
     // “artifact ID 为 <id>”删除后可能留下悬空“， 为”，整段残句清掉。
     .replace(/[，,][ \t]*为[ \t]*(?=\n|$)/g, '')
     .replace(/[，,][ \t]*为[ \t]*(?=[。；;])/g, '')
+    // P2-1：ID 被删后可能留下“登记产物：，registered = true”这类空标签与内部布尔值。
+    .replace(/\bregistered\s*[=:]\s*(?:true|false)\b/gi, '')
+    .replace(/(?:登记产物|保存产物|读取产物|查看产物|删除产物)[：:]\s*(?=[，,。；;\n]|$)/g, '')
+    .replace(/[ \t]*[，,][ \t]*(?=\n|$)/g, '')
     .replace(/[ \t]+$/gm, '')
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/\n{3,}/g, '\n\n')

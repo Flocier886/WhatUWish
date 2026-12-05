@@ -618,6 +618,28 @@ describe('sanitizeAssistantText 内部信息清理', () => {
     expect(cleaned).not.toMatch(/[(（]\s*[,，]/);
   });
 
+  it('清除 4 位以上十六进制短截断 ID，保留正文、文件名与代码', () => {
+    const source = '6 个产物：产品路线图.md（259b… 首个）、ab12…、deadbeef…；'
+      + '读取内容：browser acceptance unique 2026；调用 browser.open()；代码：``workspace_read()``。';
+    const cleaned = sanitizeAssistantText(source, artifacts);
+    expect(cleaned).not.toMatch(/\b(?:259b|ab12|deadbeef)(?:…|\.{3})/i);
+    expect(cleaned).toContain('产品路线图.md');
+    expect(cleaned).toContain('首个');
+    expect(cleaned).toContain('browser acceptance unique 2026');
+    expect(cleaned).toContain('browser.open()');
+    expect(cleaned).toContain('``workspace_read()``');
+  });
+
+  it('清理空“登记产物：，registered = true”标签', () => {
+    const cleaned = sanitizeAssistantText(
+      '输出文件：browser-result.txt\n登记产物：，registered = true\n执行步骤依次为：查看目录。', artifacts,
+    );
+    expect(cleaned).not.toContain('登记产物：');
+    expect(cleaned).not.toMatch(/\bregistered\s*[=:]/i);
+    expect(cleaned).toContain('browser-result.txt');
+    expect(cleaned).toContain('执行步骤依次为');
+  });
+
   it('工具名替换只作用于明确上下文：正文、文件名与代码 token 原样保留', () => {
     const source = '读取内容：browser acceptance unique 2026\n'
       + '最终输出为纯净内容 browser acceptance unique 2026\n'
