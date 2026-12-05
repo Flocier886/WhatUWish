@@ -2,9 +2,10 @@ import {
   Download, Eye, File as FileIcon, FileCode2, FileSpreadsheet, FileText, Image as ImageIcon,
   MoreHorizontal, RefreshCw, Trash2, UploadCloud, X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Badge, Button, Dialog, EmptyState, ErrorState, IconButton, InlineNotice, Input, Select, Skeleton, Toast, ToastRegion } from '@/components/ui';
+import { LibraryHeader } from '@/components/layout/LibraryHeader';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
 import { ConversationFilePreviewDialog } from '@/features/agents/ConversationFilePreviewDialog';
 import {
@@ -101,16 +102,18 @@ function FileActionMenu({ file, online, onPreview, onDownload, onDelete }: FileA
 
 interface FileRowProps extends FileActionsProps {
   file: ConversationFile;
+  selected?: boolean;
+  detail?: ReactNode;
   buttonRef?(node: HTMLButtonElement | null): void;
 }
 
-function FileRow({ file, online, onPreview, onDownload, onDelete, buttonRef }: FileRowProps) {
+function FileRow({ file, online, onPreview, onDownload, onDelete, selected, detail, buttonRef }: FileRowProps) {
   const status = statusPresentation(file);
   const canPreview = file.status === 'READY' && online;
   const offlineReason = !online ? '网络不可用，恢复后再操作。' : undefined;
   const meta = [filePreviewLabel(file), formatFileSize(file.size), formatFileTime(file.createdAt)].filter(Boolean).join(' · ');
   // 可访问名称包含可见名称、类型/大小/日期与状态，避免 label-content-name-mismatch。
-  return <li className={styles.fileRow}>
+  return <li className={styles.fileRow} data-selected={selected ? 'true' : undefined}>
     <span className={styles.fileIcon}><FileTypeIcon file={file} /></span>
     <button ref={buttonRef} type="button" className={styles.fileCopy}
       aria-label={[`打开文件 ${file.name}`, meta, status.label].filter(Boolean).join('，')}
@@ -130,7 +133,46 @@ function FileRow({ file, online, onPreview, onDownload, onDelete, buttonRef }: F
     <span className={styles.mobileActions}>
       <FileActionMenu file={file} online={online} onPreview={onPreview} onDownload={onDownload} onDelete={onDelete} />
     </span>
+    {detail}
   </li>;
+}
+
+function FileInlineDetail({ file, online, sessionName, onPreview, onDownload, onDelete, onClose }: {
+  file: ConversationFile;
+  online: boolean;
+  sessionName: string;
+  onPreview(file: ConversationFile): void;
+  onDownload(file: ConversationFile): void;
+  onDelete(file: ConversationFile): void;
+  onClose(): void;
+}) {
+  const status = statusPresentation(file);
+  const offlineReason = !online ? '网络不可用，恢复后再操作。' : undefined;
+  const previewable = file.status === 'READY' && Boolean(file.preview);
+  return <section className={styles.inlineDetail} aria-label={`文件详情 ${file.name}`}>
+    <div className={styles.detailHead}>
+      <strong>{file.name}</strong>
+      <Badge tone={status.tone} size="sm">{status.label}</Badge>
+      <Button size="sm" variant="ghost" onClick={onClose} aria-label={`关闭文件详情 ${file.name}`}>关闭</Button>
+    </div>
+    <dl className={styles.detailFacts}>
+      <div><dt>类型</dt><dd>{filePreviewLabel(file)}</dd></div>
+      <div><dt>大小</dt><dd>{formatFileSize(file.size)}</dd></div>
+      <div><dt>时间</dt><dd>{formatFileTime(file.createdAt) || '时间未知'}</dd></div>
+      <div><dt>来源</dt><dd>{sessionName}</dd></div>
+    </dl>
+    {!previewable && <p className={styles.detailFallback} role="status">
+      {file.status === 'REMOVED' ? '该文件已被移除，不能预览。' : '这个文件暂不支持在线预览；可在允许时下载副本。'}
+    </p>}
+    <div className={styles.detailActions}>
+      <Button size="sm" variant="secondary" disabled={!previewable || !online}
+        title={!online ? offlineReason : undefined} onClick={() => onPreview(file)}>打开预览</Button>
+      <Button size="sm" variant="secondary" disabled={!file.downloadSupported || !online}
+        title={!online ? offlineReason : undefined} onClick={() => onDownload(file)}>下载副本</Button>
+      <Button size="sm" variant="ghost" disabled={!online} title={offlineReason}
+        onClick={() => onDelete(file)} aria-label={`删除详情中的文件 ${file.name}`}>删除</Button>
+    </div>
+  </section>;
 }
 
 function UploadQueue({ queue, retryDisabledReason, onCancel, onRetry, onRemove }: {
@@ -171,7 +213,7 @@ export function FileLibraryScreen({ sessionTitles, sessionOptions, activeSession
   const [searchDraft, setSearchDraft] = useState(q);
   const [reloadToken, setReloadToken] = useState(0);
   const [previewFile, setPreviewFile] = useState<ConversationFile>();
-  const [unavailableFile, setUnavailableFile] = useState<ConversationFile>();
+  const [selectedFileId, setSelectedFileId] = useState<string>();
   const [deleteTarget, setDeleteTarget] = useState<ConversationFile>();
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
@@ -248,13 +290,22 @@ export function FileLibraryScreen({ sessionTitles, sessionOptions, activeSession
     setSearchDraft('');
   };
 
+  // 点击行只做选中并原位展开详情；真正打开预览/下载仍由详情里的动作触发。
   const openFile = (file: ConversationFile) => {
     if (!online) {
       notify('error', '网络不可用，恢复后再预览文件。');
       return;
     }
+    setSelectedFileId((current) => current === file.fileId ? undefined : file.fileId);
+  };
+
+  const openPreview = (file: ConversationFile) => {
+    if (!online) {
+      notify('error', '网络不可用，恢复后再预览文件。');
+      return;
+    }
     if (file.status === 'READY' && file.preview) setPreviewFile(file);
-    else setUnavailableFile(file);
+    else notify('error', '这个文件不可预览；仅在允许下载时提供副本。');
   };
 
   const downloadFile = async (file: ConversationFile) => {
@@ -288,7 +339,7 @@ export function FileLibraryScreen({ sessionTitles, sessionOptions, activeSession
       await conversationFileApi.remove(deleteTarget.sessionId, deleteTarget.fileId);
       library.removeItem(deleteTarget.fileId);
       if (previewFile?.fileId === deleteTarget.fileId) setPreviewFile(undefined);
-      if (unavailableFile?.fileId === deleteTarget.fileId) setUnavailableFile(undefined);
+      if (selectedFileId === deleteTarget.fileId) setSelectedFileId(undefined);
       setDeleteTarget(undefined);
       quota.refresh();
       notify('success', '已删除 1 个文件。来源会话中不再显示。');
@@ -318,6 +369,7 @@ export function FileLibraryScreen({ sessionTitles, sessionOptions, activeSession
   const uploadReason = uploads.uploadDisabledReason;
 
   return <div className={styles.stage}>
+    <LibraryHeader title="文件库" description="管理上传给 Agent 的文件；上传后可以在对话里引用。" active="files" />
     <div className={styles.toolbar}>
       <div className={styles.filters}>
         <Input variant="search" aria-label="搜索文件" hideLabel label="搜索文件" placeholder="搜索文件名"
@@ -413,11 +465,16 @@ export function FileLibraryScreen({ sessionTitles, sessionOptions, activeSession
           </header>
           <ul className={styles.fileList}>
             {group.files.map((file) => <FileRow key={file.fileId} file={file} online={online}
+              selected={selectedFileId === file.fileId}
               buttonRef={(node) => {
                 if (node) rowRefs.current.set(file.fileId, node);
                 else rowRefs.current.delete(file.fileId);
               }}
-              onPreview={openFile} onDownload={(target) => { void downloadFile(target); }} onDelete={setDeleteTarget} />)}
+              onPreview={openFile} onDownload={(target) => { void downloadFile(target); }} onDelete={setDeleteTarget}
+              detail={selectedFileId === file.fileId ? <FileInlineDetail file={file} online={online}
+                sessionName={fileSessionName(file.sessionId, sessionTitles)}
+                onPreview={openPreview} onDownload={(target) => { void downloadFile(target); }}
+                onDelete={setDeleteTarget} onClose={() => setSelectedFileId(undefined)} /> : undefined} />)}
           </ul>
         </section>)}
         <div className={styles.pagination}>
@@ -431,20 +488,6 @@ export function FileLibraryScreen({ sessionTitles, sessionOptions, activeSession
     </div>
 
     <ConversationFilePreviewDialog file={previewFile} onClose={() => setPreviewFile(undefined)} />
-
-    <Dialog open={Boolean(unavailableFile)} onClose={() => setUnavailableFile(undefined)} title="这个文件不可预览"
-      description="文件仍保留在文件库中；仅在允许下载时提供副本。"
-      footer={<>
-        <Button variant="secondary" onClick={() => setUnavailableFile(undefined)}>关闭</Button>
-        {unavailableFile?.downloadSupported && <Button variant="primary" leadingIcon={<Download size={15} />}
-          disabled={!online} title={!online ? '网络不可用，恢复后再下载。' : undefined}
-          onClick={() => { if (unavailableFile) void downloadFile(unavailableFile); }}>下载副本</Button>}
-      </>}>
-      {unavailableFile && <div className={styles.deleteBody}>
-        <p>{unavailableFile.name}</p>
-        <p>{unavailableFile.status === 'UNAVAILABLE' ? '服务端标记该文件不可读取，未返回具体原因。' : '该文件已被移除，不能预览。'}</p>
-      </div>}
-    </Dialog>
 
     <Dialog open={Boolean(deleteTarget)} onClose={closeDelete} title="删除这个文件？"
       description="从文件库和来源会话中移除；已生成的产物不受影响。" initialFocusRef={keepButtonRef}

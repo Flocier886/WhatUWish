@@ -32,7 +32,7 @@
   height: 22px;
   padding: 0 9px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: var(--fs-meta);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -56,7 +56,7 @@
 
 .expiry {
   color: var(--ink-soft);
-  font-size: 11px;
+  font-size: var(--fs-meta);
   white-space: nowrap;
 }
 
@@ -85,7 +85,7 @@
 .question {
   margin: 0;
   color: var(--ink);
-  font-size: 15px;
+  font-size: var(--fs-ui);
   font-weight: 600;
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -94,7 +94,7 @@
 .note {
   margin: 0;
   color: var(--ink-soft);
-  font-size: 12px;
+  font-size: var(--fs-meta);
   line-height: 1.55;
 }
 
@@ -102,7 +102,7 @@
 .expiredNote,
 .validation {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--fs-meta);
   line-height: 1.55;
 }
 
@@ -149,7 +149,7 @@
 .option strong {
   display: block;
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-ui);
   font-weight: 500;
   line-height: 1.45;
 }
@@ -158,7 +158,7 @@
   display: block;
   margin-top: 2px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-meta);
   line-height: 1.5;
 }
 
@@ -184,7 +184,7 @@
 
 .freeText label {
   color: var(--ink-soft);
-  font-size: 12px;
+  font-size: var(--fs-meta);
   font-weight: 500;
 }
 
@@ -198,7 +198,7 @@
   background: var(--surface);
   color: var(--ink);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-ui);
   line-height: 1.55;
   resize: vertical;
 }
@@ -223,7 +223,7 @@
   border-radius: 8px;
   background: var(--red-soft);
   color: var(--red);
-  font-size: 12px;
+  font-size: var(--fs-meta);
   line-height: 1.55;
 }
 
@@ -251,7 +251,7 @@
   border-radius: var(--radius-xs);
   background: #fff;
   color: var(--red);
-  font-size: 12px;
+  font-size: var(--fs-meta);
 }
 
 .foot {
@@ -268,7 +268,7 @@
   min-width: 0;
   margin: 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-meta);
   line-height: 1.45;
 }
 

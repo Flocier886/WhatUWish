@@ -255,7 +255,7 @@ function RunConversation({
     onFocusUserInput?.();
   };
 
-  return <article className={`conversation-run ${styles.run}`}>
+  return <article className={`conversation-run ${styles.run}`} data-run-id={run.runId}>
     {run.task && <div className="conversation-message conversation-user"><span className="conversation-avatar user-avatar">你</span><div className="message-bubble"><p>{run.task}</p>
       {inputFiles.length > 0 && <div className="conversation-input-files" aria-label="本轮输入文件">{inputFiles.map((file) =>
         <button type="button" key={file.fileId} disabled={file.status !== 'AVAILABLE'}
@@ -267,14 +267,14 @@ function RunConversation({
     <div className="conversation-message conversation-agent"><span className="conversation-avatar agent-avatar"><Bot size={15} /></span><div className="agent-message-content">
       <div className={styles.runHead}>
         {hasProcess
-          ? <button type="button" className={styles.runSummary} aria-expanded={processOpen}
+          ? <button type="button" className={styles.runSummary} data-run-summary aria-expanded={processOpen}
             onClick={() => setManualProcessOpen(!processOpen)}>
             <SummaryIcon className={isActive || isWaiting ? styles.spin : undefined} size={16} aria-hidden="true" />
             <span className={styles.runSummaryText} role={isActive ? 'status' : undefined} aria-live={isActive ? 'polite' : undefined}>{summary}</span>
             {run.isHistorical && !isActive && !isWaiting && <span className={styles.replayFlag}>回放 · 只读</span>}
             <ChevronDown className={styles.chevron} size={15} aria-hidden="true" />
           </button>
-          : <div className={styles.runSummaryStatic}>
+          : <div className={styles.runSummaryStatic} data-run-summary>
             <SummaryIcon className={isActive || isWaiting ? styles.spin : undefined} size={16} aria-hidden="true" />
             <span className={styles.runSummaryText} role={isActive ? 'status' : undefined} aria-live={isActive ? 'polite' : undefined}>{summary}</span>
             {run.isHistorical && !isActive && !isWaiting && <span className={styles.replayFlag}>回放 · 只读</span>}
@@ -345,7 +345,9 @@ function RunConversation({
 
       {(isFailed || isCancelled) && <div className={styles.terminalActions}>
         <p>{isCancelled
-          ? '已保留已完成的过程与产物；可以复制目前结果，或回到输入框继续提问。'
+          ? answerText
+            ? '已保留已完成的过程与产物；可以复制目前结果，或回到输入框继续提问。'
+            : '已保留已完成的过程与产物；回到输入框可以继续提问。'
           : '已完成的内容会保留，可以查看运行动态或回到对话继续提问。'}</p>
         <div>
           {isFailed && latestOperation && <button type="button" className={styles.secondaryButton}

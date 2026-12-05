@@ -7,6 +7,7 @@ import { LoginPage } from '@/pages/LoginPage';
 import { ArtifactsPage } from '@/pages/ArtifactsPage';
 import { FilesPage } from '@/pages/FilesPage';
 import { ImagesPage } from '@/pages/ImagesPage';
+import { ArchivePage } from '@/pages/ArchivePage';
 import { NewSessionPage } from '@/pages/NewSessionPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
 
@@ -21,6 +22,7 @@ export function App({ dataSource }: { dataSource?: RuntimeDataSource } = {}) {
       <Route path="/artifacts" element={<ArtifactsPage />} />
       <Route path="/files" element={<FilesPage />} />
       <Route path="/images" element={<ImagesPage />} />
+      <Route path="/archive" element={<ArchivePage dataSource={dataSource} />} />
       <Route path="/new" element={<NewSessionPage />} />
     </Route>
     <Route path="*" element={<NotFoundPage />} />

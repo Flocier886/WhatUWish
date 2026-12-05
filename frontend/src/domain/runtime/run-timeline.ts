@@ -217,6 +217,10 @@ export function sanitizeAssistantText(
   });
 
   value = value
+    // 模型常写“artifact ID 为 <id>”；文件名已出现时也要连同工程短语与 ID 一起清掉。
+    .replace(/[，,]\s*artifact[\s_-]?id\b[^，。；;]*/gi, '')
+    .replace(/\bartifact[\s_-]?id\b\s*(?:为|是)?\s*[:：=]?\s*[`"']?[A-Za-z0-9_.:-]{4,}[`"']?/gi, '')
+    .replace(/\bartifact[\s_-]?id\b\s*(?:为|是)?\s*[:：=]?/gi, '')
     .replace(/artifact_read\([^)]*\)/gi, '')
     .replace(/artifact[\s_-]?id\s*[:：=]?\s*`?[A-Za-z0-9_.:-]{4,}`?/gi, '')
     .replace(/\bstorageKey\b\s*[:：=]?\s*\S*/gi, '')
@@ -233,7 +237,14 @@ export function sanitizeAssistantText(
     .replace(/\bfile_[0-9a-f]+\b/gi, '')
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '')
     .replace(/[0-9a-f]{24,}/gi, '')
-    .replace(/(?:^|[\s(（/])(?:[A-Za-z]:[\\/]|[\\/])?(?:mnt|tmp|Users|home)[\\/][^\s，。；)）]*/g, '')
+    // 工作区路径只保留文件名，正文不出现 outputs/、workspace/ 等内部目录。
+    .replace(/(^|[\s(（/：:])(?:[A-Za-z]:[\\/]|[\\/])?(?:outputs|workspace|mnt|tmp|Users|home)[\\/]([^\s，。；)）]*)/gi,
+      (_match, lead: string, tail: string) => `${lead}${tail.split(/[\\/]/).filter(Boolean).at(-1) ?? ''}`)
+    // 模型偶尔把 artifact 当占位词写进正文；主对话不保留这个工程词。
+    .replace(/\bartifact\b/gi, '')
+    // 去掉目录后留下的“位于/存放于 目录 / 位于 并…”残句，保持中文可读。
+    .replace(/(?:均)?(?:位于|存放于|保存在)\s*目录[下中]?/g, '已保存')
+    .replace(/(?:均)?(?:位于|存放于|保存在)\s+(?=[，。；;、并])/g, '')
     .replace(/（\s*[，,；;]?\s*）/g, '')
     .replace(/\(\s*[,;]?\s*\)/g, '')
     .replace(/[，,]\s*。/g, '。')

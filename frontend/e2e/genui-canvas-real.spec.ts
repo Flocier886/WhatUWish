@@ -59,8 +59,7 @@ test('真实 GenUI 画布在历史会话中交互、展示 3D 并导出', async 
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toMatch(/\.pdf$/u);
   await canvas.getByRole('button', { name: '在工作台查看交互画布' }).click();
-  const workbench = info.project.name === 'mobile' ? page.getByRole('dialog')
-    : page.getByRole('complementary', { name: '运行详情工作区' });
+  const workbench = page.getByRole('dialog', { name: '运行详情' });
   await expect(workbench.getByText('季度经营分析｜销售表现总览（演示数据）')).toBeVisible();
 });
 

@@ -333,8 +333,9 @@
 }
 
 .answerBody {
+  max-width: 40em;
   color: var(--ink);
-  font-size: var(--text-lg);
+  font-size: var(--fs-read);
   line-height: 1.8;
   overflow-wrap: anywhere;
 }

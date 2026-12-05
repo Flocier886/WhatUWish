@@ -16,10 +16,12 @@ import { deriveRunTimeline, KNOWN_TOOL_NAMES, sanitizeAssistantText, toolActionL
 
 const BASE_TIME = Date.parse('2026-12-04T10:00:00.000Z');
 const FORBIDDEN = [
-  /web_search|artifact_?id|storageKey|observation/i,
+  /web_search|artifact[\s_-]?id|storageKey|observation/i,
   /art_[0-9a-f]+|file_[0-9a-f]+/i,
   /[0-9a-f]{24,}/i,
   /(^|[\\/])(mnt|tmp|Users|home)[\\/]/i,
+  /(^|[\s(（/：:])(outputs|workspace)[\\/]/i,
+  /\bartifact\b/i,
 ];
 
 function fixtureEvents(): RuntimeEvent[] {
@@ -493,6 +495,38 @@ describe('sanitizeAssistantText 内部信息清理', () => {
     const cleaned = sanitizeAssistantText('已写入 artifactId: `artifact-a`', artifacts);
     expect(cleaned).toContain('fixture-note.txt');
     expect(cleaned).not.toMatch(/artifact_?id/i);
+  });
+
+  it('文件名已出现时也清理“artifact ID 为 <id>”的工程短语', () => {
+    const cleaned = sanitizeAssistantText(
+      '已保存 `fixture-note.txt`，artifact ID 为 `artifact-a`，共 36 字节。', artifacts,
+    );
+    expect(cleaned).toContain('fixture-note.txt');
+    expect(cleaned).toContain('36 字节');
+    expect(cleaned).not.toMatch(/artifact[\s_-]?id/i);
+    expect(cleaned).not.toContain('artifact-a');
+  });
+
+  it('工作区路径只保留文件名，残留的 Artifact 占位词不进入正文', () => {
+    const cleaned = sanitizeAssistantText(
+      '已保存：outputs/季度复盘.md（55 字节，Artifact ），另存 outputs/市场数据.csv（37 字节，Artifact ）。', artifacts,
+    );
+    expect(cleaned).toContain('季度复盘.md');
+    expect(cleaned).toContain('市场数据.csv');
+    expect(cleaned).toContain('55 字节');
+    expect(cleaned).not.toMatch(/outputs[\\/]/i);
+    expect(cleaned).not.toMatch(/\bartifact\b/i);
+    expect(cleaned).not.toContain('， ）');
+
+    const located = sanitizeAssistantText('两份文件均位于 outputs/ 目录下并已登记可下载。', artifacts);
+    expect(located).not.toMatch(/outputs[\\/]/i);
+    expect(located).not.toContain('位于 ');
+    expect(located).toContain('已登记可下载');
+
+    const stored = sanitizeAssistantText('六份文件均存放于 outputs/ 目录，每份含两行要点。', artifacts);
+    expect(stored).not.toMatch(/outputs[\\/]/i);
+    expect(stored).not.toContain('存放于 ');
+    expect(stored).toContain('每份含两行要点');
   });
 
   it('清理内部路径、storageKey、长 ID、工具名与 observation 词', () => {

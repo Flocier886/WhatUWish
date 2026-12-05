@@ -37,8 +37,8 @@
 }
 
 .identity { min-width: 0; flex: 1; }
-.identity h2 { overflow: hidden; color: var(--ink); font-size: 16px; line-height: 1.35; letter-spacing: 0; text-overflow: ellipsis; white-space: nowrap; }
-.identity p { margin-top: 5px; color: var(--muted); font-size: 11px; letter-spacing: 0; }
+.identity h2 { overflow: hidden; color: var(--ink); font-size: var(--fs-read); line-height: 1.35; letter-spacing: 0; text-overflow: ellipsis; white-space: nowrap; }
+.identity p { margin-top: 5px; color: var(--muted); font-size: var(--fs-meta); letter-spacing: 0; }
 .actions { display: flex; gap: 7px; }
 .iconButton {
   width: 34px;
@@ -73,12 +73,12 @@
   flex-direction: column;
   gap: 12px;
   color: var(--muted);
-  font-size: 14px;
+  font-size: var(--fs-ui);
   text-align: center;
 }
 
 .spinner { animation: spin .9s linear infinite; }
-.retryButton { height: 34px; display: inline-flex; align-items: center; gap: 7px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 5px; color: var(--ink); background: #fff; font-size: 12px; }
+.retryButton { height: 34px; display: inline-flex; align-items: center; gap: 7px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 5px; color: var(--ink); background: #fff; font-size: var(--fs-meta); }
 
 @keyframes fadeIn { from { opacity: 0; } }
 @keyframes enter { from { opacity: 0; transform: translate(-50%, 8px); } }
@@ -87,7 +87,7 @@
 @media (max-width: 640px) {
   .dialog { top: 0; width: 100vw; height: 100dvh; max-height: none; border: 0; border-radius: 0; }
   .header { min-height: 62px; gap: 10px; padding: 10px 8px 10px 14px; }
-  .identity h2 { font-size: 14px; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .identity h2 { font-size: var(--fs-ui); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   .identity p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .scrollRoot { padding: 22px 16px 54px; }
 }

@@ -188,6 +188,7 @@ export function ChatPage() {
     : knownRun ? (runInSession ? 'FOUND' : 'MISSING')
       : runLookup === 'IDLE' ? 'LOADING' : runLookup;
 
+  const agentDisplayNames = useMemo(() => Object.fromEntries(state.agents.map((agent) => [agent.agentId, agent.name])), [state.agents]);
   const activeSessionSummary = sessionSummaries[sessionId] ?? sessions.find((session) => session.sessionId === sessionId);
   const sessionArchived = activeSessionSummary?.archived === true;
 
@@ -431,6 +432,25 @@ export function ChatPage() {
     element.scrollTop = anchor.top + (element.scrollHeight - anchor.height);
   }, [state.activeSessionId, state.runIdsBySession]);
 
+  // 打开已完成/失败/取消的历史 Run 时，首屏定位到过程摘要，保证结论与“展开 N 步”可见；
+  // 实时流式运行仍跟随最新输出，不改变用户正在观看的滚动位置。
+  const focusRunId = state.selectedRunId ?? sessionRunIds.at(-1);
+  const focusRun = focusRunId ? state.runsById[focusRunId] : undefined;
+  const historicalTerminal = focusRun?.isHistorical === true
+    && (focusRun.status === 'COMPLETED' || focusRun.status === 'FAILED' || focusRun.status === 'CANCELLED');
+  useEffect(() => {
+    if (!historicalTerminal || !focusRun) return;
+    const container = conversationRef.current;
+    if (!container) return;
+    const frame = window.requestAnimationFrame(() => {
+      const node = container.querySelector(`[data-run-id="${focusRun.runId}"] [data-run-summary]`);
+      if (!(node instanceof HTMLElement)) return;
+      const top = node.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop - 12;
+      container.scrollTop = Math.max(0, top);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusRun?.runId, focusRun?.status, historicalTerminal]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const actions = <>
     {sessionViewState === 'READY' && <IconButton ref={inspectorTriggerRef} size="sm" label={inspectorOpen ? '关闭检查器' : '打开检查器'}
       title={inspectorOpen ? '关闭检查器' : '打开检查器'} aria-pressed={inspectorOpen}
@@ -471,7 +491,7 @@ export function ChatPage() {
             {sessionArchived && <div id="archived-session-notice"><InlineNotice tone="info">此会话已归档，取消归档后可继续。</InlineNotice></div>}
             {cancelNote && <InlineNotice tone="info">{cancelNote}</InlineNotice>}
             {cancelErrorPresentation && <ErrorNotice presentation={cancelErrorPresentation} />}
-            {dockVisible && activeUserInput
+            {!runIdPath && (dockVisible && activeUserInput
               ? <UserInputDock snapshot={activeUserInput} cancelling={cancellingUserInput}
                   onAnswer={handleUserInputAnswer}
                   onStop={() => handleCancelRun(activeUserInput.runId)}
@@ -490,7 +510,7 @@ export function ChatPage() {
                       current?.runId ? current : { task, stage, attachments })}
                     onSendPendingCancelled={() => setPending(undefined)}
                     onSuggestedTaskUsed={() => setSuggestedTask('')} />
-                </fieldset>}
+                </fieldset>)}
           </div>}
     {inspectorOpen && <Dialog.Root open onOpenChange={(open) => { if (!open) closeInspector(); }}>
       <Dialog.Portal>
@@ -499,6 +519,7 @@ export function ChatPage() {
         <Dialog.Content className="wb-inspector-panel" aria-describedby={undefined} aria-modal="true"
           onCloseAutoFocus={(event) => { event.preventDefault(); restoreInspectorContext(); }}>
           <Dialog.Title className="wb-inspector-sr-title">运行详情</Dialog.Title>
+          {runIdPath && <div className="wb-replay-notice" role="status">正在回放历史运行 · 不会重新执行任务</div>}
           {runResolution === 'LOADING'
             ? <InspectorStateShell>
               <Skeleton lines={2} label="正在加载运行记录…" />
@@ -547,6 +568,7 @@ export function ChatPage() {
               onRetryReplay={(runId) => { void loadReplay(runId); }}
               waitingUserInput={inspectorWaitingInput}
               onFocusUserInput={requestUserInputDockFocus}
+              agentDisplayNames={agentDisplayNames}
             />}
         </Dialog.Content>
       </Dialog.Portal>

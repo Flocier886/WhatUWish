@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
 import type { ArtifactReference, RunStatus, RunSummary, RuntimeEvent, SessionSummary } from '@/domain/runtime/types';
-import { userFacingText } from '@/domain/runtime/user-facing-text';
+import { sanitizeAssistantText } from '@/domain/runtime/run-timeline';
 import type { WaitingUserInputSummary } from '../RuntimeWorkspace';
 import styles from './RunOverviewPanel.module.css';
 
@@ -24,6 +24,8 @@ export interface RunOverviewPanelProps {
   onOpenFiles(): void;
   waitingUserInput?: WaitingUserInputSummary;
   onFocusUserInput?(): void;
+  /** 未传时显示“执行 Agent”，不把内部 agentId 暴露给用户。 */
+  agentDisplayNames?: Record<string, string>;
 }
 
 const statusLabels: Record<RunStatus, string> = {
@@ -89,7 +91,7 @@ function errorCount(run: RunSummary | undefined, events: RuntimeEvent[]): number
 export function RunOverviewPanel({
   run, session, sessionRunCount, sessionArtifactCount, operations, artifacts, events,
   replayState = 'READY', onRetry, onOpenProcess, onOpenArtifacts, onOpenFiles,
-  waitingUserInput, onFocusUserInput,
+  waitingUserInput, onFocusUserInput, agentDisplayNames,
 }: RunOverviewPanelProps) {
   const elapsed = useElapsed(run);
   const counts = useMemo(() => ({
@@ -98,6 +100,8 @@ export function RunOverviewPanel({
     artifacts: artifacts.length,
     errors: errorCount(run, events),
   }), [artifacts.length, events, operations, run]);
+  const artifactsById = useMemo(() => Object.fromEntries(artifacts.map((artifact) => [artifact.artifactId, artifact])), [artifacts]);
+  const agentLabel = run ? agentDisplayNames?.[run.agentId] ?? '执行 Agent' : undefined;
 
   if (!run) {
     return <div className={styles.overview} aria-label="会话概览">
@@ -136,8 +140,10 @@ export function RunOverviewPanel({
 
   const status = run.status;
   const stopped = status === 'DISCONNECTED';
-  // 失败/停止不用可能残留的 summary 冒充最终结论。
-  const conclusion = status === 'FAILED' || stopped ? undefined : userFacingText(run.summary) || undefined;
+  // 失败/停止不用可能残留的 summary 冒充最终结论；检查器与主对话共用同一套可见文本清洗。
+  const conclusion = status === 'FAILED' || stopped
+    ? undefined
+    : sanitizeAssistantText(run.summary, artifactsById) || undefined;
   return <div className={styles.overview} aria-label="运行概览">
     <header className={styles.head}>
       <div><span>运行概览</span><h3>{run.task || '未命名运行'}</h3></div>
@@ -145,7 +151,7 @@ export function RunOverviewPanel({
     </header>
 
     <dl className={styles.facts}>
-      <div><dt>Agent</dt><dd>{run.agentId}</dd></div>
+      <div><dt>Agent</dt><dd>{agentLabel}</dd></div>
       <div><dt>开始时间</dt><dd>{run.startedAt ? new Date(run.startedAt).toLocaleString() : '未知'}</dd></div>
       <div><dt>耗时</dt><dd><Clock3 size={12} />{elapsed === undefined ? '未知' : formatDuration(elapsed)}</dd></div>
     </dl>

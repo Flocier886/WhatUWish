@@ -62,7 +62,7 @@
 
 .wb-brand strong {
   display: block;
-  font-size: 14px;
+  font-size: var(--fs-ui);
   font-weight: 600;
   letter-spacing: -.01em;
 }
@@ -71,7 +71,53 @@
   display: block;
   margin-top: 1px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-meta);
+}
+
+/* A 阅读流：主导航与最近会话分开；库和图片生成不再藏在 ⋯ 里。 */
+.wb-primary-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 6px;
+}
+
+.wb-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--ink-soft);
+  font-size: var(--fs-ui);
+  text-decoration: none;
+}
+
+.wb-nav-item:hover {
+  background: var(--surface-muted);
+  text-decoration: none;
+}
+
+.wb-nav-item[aria-current='page'] {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(23, 23, 23, .05);
+}
+
+.wb-rail-archive-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  text-decoration: none;
+}
+
+.wb-rail-archive-link:hover {
+  color: var(--ink);
+  text-decoration: underline;
 }
 
 .wb-search {
@@ -98,7 +144,7 @@
   outline: 0;
   background: transparent;
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-ui);
 }
 
 .wb-search button {
@@ -116,7 +162,7 @@
   justify-content: space-between;
   margin: 18px 4px 6px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-meta);
 }
 
 .wb-session-list {
@@ -156,7 +202,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: var(--fs-ui);
   font-weight: 500;
 }
 
@@ -164,19 +210,19 @@
   display: block;
   margin-top: 2px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-meta);
 }
 
 .wb-rail-empty {
   padding: 14px 10px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-meta);
 }
 
 .wb-rail-loading {
   padding: 10px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-meta);
 }
 
 .wb-rail-foot {
@@ -212,7 +258,7 @@
   border-radius: 50%;
   background: var(--ink);
   color: #fff;
-  font-size: 11px;
+  font-size: var(--fs-meta);
   font-weight: 600;
 }
 
@@ -234,13 +280,13 @@
 }
 
 .wb-account-copy strong {
-  font-size: 12.5px;
+  font-size: var(--fs-meta);
   font-weight: 500;
 }
 
 .wb-account-copy small {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-meta);
 }
 
 /* ---------- Menu ---------- */
@@ -266,7 +312,7 @@
   border-radius: 6px;
   background: transparent;
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-ui);
   text-align: left;
 }
 
@@ -277,14 +323,14 @@
 .wb-menu-meta {
   padding: 8px 9px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-meta);
   overflow-wrap: anywhere;
 }
 
 .wb-menu-label {
   padding: 8px 9px 3px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-meta);
 }
 
 .wb-menu-sep {
@@ -308,6 +354,8 @@
 }
 
 .wb-topbar {
+  position: relative;
+  z-index: 30;
   flex: 0 0 var(--topbar-height);
   display: flex;
   align-items: center;
@@ -323,20 +371,24 @@
   flex: 1;
 }
 
-.wb-title h1 {
+.wb-title-text {
   overflow: hidden;
+  margin: 0;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
+  font-size: var(--fs-ui);
   font-weight: 600;
   letter-spacing: -.01em;
 }
 
 .wb-title small {
   display: block;
+  overflow: hidden;
   margin-top: 1px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .wb-top-actions {
@@ -363,7 +415,7 @@
   border-radius: 6px;
   background: transparent;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-meta);
   font-weight: 500;
 }
 
@@ -441,7 +493,7 @@
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--ink-soft);
-  font-size: 12.5px;
+  font-size: var(--fs-meta);
   line-height: 1.5;
 }
 
@@ -455,6 +507,19 @@
 
 .wb-chat .conversation-welcome {
   margin-top: 14vh;
+  text-align: center;
+}
+
+/* 回放路由只读：不渲染输入区，明确告诉用户不会重新执行任务。
+   运行深链会打开检查器浮层，提示放在浮层顶部才不会被遮罩盖住。 */
+.wb-replay-notice {
+  flex: 0 0 auto;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-muted, var(--surface));
+  color: var(--muted);
+  font-size: var(--fs-ui);
+  line-height: 1.6;
   text-align: center;
 }
 
@@ -476,7 +541,7 @@
 }
 
 .wb-app .conversation-welcome h1 {
-  font-size: 24px;
+  font-size: var(--fs-page);
   font-weight: 600;
   line-height: 1.35;
   letter-spacing: -.02em;
@@ -487,7 +552,7 @@
   max-width: 440px;
   margin: 10px auto 0;
   color: var(--muted);
-  font-size: 13.5px;
+  font-size: var(--fs-ui);
   line-height: 1.75;
 }
 
@@ -496,10 +561,158 @@
   gap: 8px;
 }
 
+/* 首页特殊能力：三个入口都回答“是什么 / 什么时候用 / 第一次”。 */
+.wb-home-capabilities {
+  margin-top: 26px;
+  text-align: left;
+}
+
+.wb-home-cap-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 8px;
+}
+
+.wb-home-capabilities h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--fs-section);
+  font-weight: 600;
+  line-height: var(--lh-section);
+}
+
+.wb-home-cap-hint {
+  display: none;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+/* 首页首屏优先：14vh 会让三张能力卡落到滚动区底部，首屏只能看到卡片头部。 */
+.wb-app .conversation-welcome.wb-home-welcome {
+  margin-top: 8px;
+  padding-bottom: 24px;
+}
+
+.wb-home-cap-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.wb-home-cap-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.wb-home-cap-card:hover {
+  border-color: var(--control-border);
+  text-decoration: none;
+}
+
+.wb-home-cap-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-bottom: 4px;
+  border-radius: 8px;
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.wb-home-cap-card strong {
+  font-size: var(--fs-ui);
+  font-weight: 600;
+}
+
+.wb-app .conversation-welcome .wb-home-cap-card p {
+  max-width: none;
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: var(--fs-meta);
+  line-height: 1.55;
+}
+
+.wb-home-cap-card dl {
+  margin: 6px 0 0;
+  font-size: var(--fs-meta);
+  line-height: 1.55;
+}
+
+.wb-home-cap-card dt {
+  color: var(--muted);
+}
+
+.wb-home-cap-card dd {
+  margin: 0 0 4px;
+  color: var(--ink-soft);
+}
+
 /* 窄屏纵向堆叠时补足行距。 */
 @media (max-width: 760px) {
   .wb-app .suggestion-grid {
     gap: 10px;
+  }
+
+  .wb-home-cap-grid {
+    grid-template-columns: 1fr;
+  }
+
+  /* 390 首屏至少完整露出第一张能力卡：压缩欢迎头，建议项横向一行。 */
+  .wb-app .conversation-welcome.wb-home-welcome {
+    margin-top: 0;
+  }
+
+  .wb-app .wb-home-welcome .welcome-mark {
+    width: 36px;
+    height: 36px;
+    margin-bottom: 10px;
+  }
+
+  .wb-app .wb-home-welcome > p {
+    margin-top: 6px;
+    line-height: 1.6;
+  }
+
+  .wb-app .wb-home-welcome .suggestion-grid {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+    padding-bottom: 4px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+
+  .wb-app .wb-home-welcome .suggestion-grid button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .wb-home-welcome .wb-home-capabilities {
+    margin-top: 16px;
+  }
+
+  .wb-home-cap-hint {
+    display: inline;
+  }
+
+  /* 窄屏顶栏空间有限，页面内容已有 h1/用途说明，副标题不再挤占标题宽度。 */
+  .wb-title small {
+    display: none;
+  }
+
+  /* 库页/归档页自带 h1，顶栏不再重复一个被挤成“产...”的标题。 */
+  .wb-title[data-title-as='div'] .wb-title-text {
+    display: none;
   }
 }
 
@@ -517,7 +730,7 @@
   height: 28px;
   flex-basis: 28px;
   border-radius: 8px;
-  font-size: 11px;
+  font-size: var(--fs-meta);
 }
 
 .wb-app .user-avatar {
@@ -531,7 +744,7 @@
   border-top-right-radius: 14px;
   background: var(--surface-muted);
   box-shadow: none;
-  font-size: 14.5px;
+  font-size: var(--fs-ui);
   line-height: 1.65;
 }
 
@@ -552,7 +765,7 @@
 
 .wb-app .agent-answer {
   color: var(--ink);
-  font-size: 15px;
+  font-size: var(--fs-read);
   line-height: 1.8;
 }
 
@@ -656,7 +869,7 @@
 
 .wb-app .agent-error {
   border-radius: 10px;
-  font-size: 12.5px;
+  font-size: var(--fs-meta);
 }
 
 /* 取消是中性终态：灰底灰字，不复用失败红或完成绿。 */
@@ -672,7 +885,7 @@
   border: 1px solid var(--line);
   border-radius: 9px;
   background: var(--surface-muted);
-  font-size: 12.5px;
+  font-size: var(--fs-meta);
   line-height: 1.5;
 }
 
@@ -683,7 +896,7 @@
 
 .wb-app .agent-cancelled-status small {
   color: var(--ink-soft);
-  font-size: 11.5px;
+  font-size: var(--fs-meta);
 }
 
 .wb-app .answer-actions {
@@ -750,7 +963,7 @@
   resize: none;
   background: transparent;
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--fs-ui);
   line-height: 1.6;
 }
 
@@ -787,19 +1000,19 @@
 .wb-cancel-hint {
   padding: 6px 4px 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-meta);
 }
 
 .wb-composer-hint {
   color: var(--muted-soft);
-  font-size: 11px;
+  font-size: var(--fs-meta);
   white-space: nowrap;
 }
 
 .wb-composer .composer-hint {
   padding: 6px 4px 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-meta);
 }
 
 .wb-tools-panel {
@@ -827,7 +1040,7 @@
   border-radius: 6px;
   background: transparent;
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-ui);
   text-align: left;
 }
 
@@ -844,7 +1057,7 @@
   display: block;
   padding: 2px 9px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-meta);
 }
 
 .wb-settings-panel {
@@ -866,7 +1079,7 @@
   justify-content: space-between;
   gap: 12px;
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-ui);
 }
 
 .wb-settings-panel .step-control input {
@@ -877,14 +1090,14 @@
   border-radius: 6px;
   background: var(--surface);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-ui);
 }
 
 .wb-settings-panel small {
   display: block;
   margin-top: 8px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-meta);
   line-height: 1.5;
 }
 
@@ -905,7 +1118,7 @@
   border-radius: 999px;
   background: var(--surface-soft);
   color: var(--ink-soft);
-  font-size: 11px;
+  font-size: var(--fs-meta);
 }
 
 .wb-upload button {
@@ -927,7 +1140,7 @@
   margin: 4px 0 0;
   padding: 0 12px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-meta);
   line-height: 1.5;
 }
 
@@ -949,7 +1162,7 @@
   border-radius: 999px;
   background: var(--surface-soft);
   color: var(--ink-soft);
-  font-size: 11px;
+  font-size: var(--fs-meta);
 }
 
 .wb-app .pending-attachment > span {
@@ -962,7 +1175,7 @@
   flex: 0 0 auto;
   /* 10.5px 小字按 AA 正文对比度处理：--ink-soft on --surface-soft ≈ 9.52:1。 */
   color: var(--ink-soft);
-  font-size: 10.5px;
+  font-size: var(--fs-meta);
 }
 
 /* ---------- Inspector ---------- */
@@ -1030,7 +1243,7 @@
   border-radius: var(--radius-pill);
   background: var(--surface-soft);
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-meta);
   white-space: nowrap;
 }
 
@@ -1046,7 +1259,7 @@
   border-radius: 4px;
   color: var(--muted);
   font: inherit;
-  font-size: 10.5px;
+  font-size: var(--fs-meta);
 }
 
 .wb-more-menu {
@@ -1069,7 +1282,7 @@
   padding-left: 12px;
   overflow: hidden;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1132,7 +1345,7 @@
   border-radius: 4px;
   color: var(--muted);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--fs-meta);
 }
 
 .wb-command-input {
@@ -1142,7 +1355,7 @@
   outline: 0;
   background: transparent;
   color: var(--ink);
-  font-size: 15px;
+  font-size: var(--fs-ui);
 }
 
 .wb-command-input::placeholder {
@@ -1160,7 +1373,7 @@
 .wb-command-label {
   padding: 10px 10px 4px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-meta);
 }
 
 .wb-command-item {
@@ -1173,7 +1386,7 @@
   border-radius: 8px;
   background: none;
   color: var(--ink-soft);
-  font-size: 13.5px;
+  font-size: var(--fs-ui);
   text-align: left;
 }
 
@@ -1199,7 +1412,7 @@
   padding-left: 12px;
   overflow: hidden;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--fs-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1215,13 +1428,13 @@
 .wb-command-status {
   padding: 8px 10px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-meta);
 }
 
 .wb-command-empty {
   padding: 28px 12px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-ui);
   text-align: center;
 }
 
@@ -1232,7 +1445,7 @@
   padding: 10px 16px;
   border-top: 1px solid var(--line);
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--fs-meta);
 }
 
 @keyframes wb-command-in {
@@ -1408,24 +1621,24 @@
 .wb-route-state h1,
 .wb-route-state h2 {
   color: var(--ink);
-  font-size: 20px;
+  font-size: var(--fs-section);
   font-weight: 600;
   letter-spacing: -.01em;
 }
 
 .wb-route-state h1 {
-  font-size: 26px;
+  font-size: var(--fs-page);
 }
 
 .wb-route-state p {
   max-width: 420px;
-  font-size: 13px;
+  font-size: var(--fs-ui);
   line-height: 1.7;
 }
 
 .wb-route-state .eyebrow {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-meta);
   letter-spacing: .12em;
   text-transform: uppercase;
 }
@@ -1448,7 +1661,7 @@
   border-radius: 8px;
   background: var(--surface);
   color: var(--ink-soft);
-  font-size: 12.5px;
+  font-size: var(--fs-meta);
   font-weight: 500;
   text-decoration: none;
 }
@@ -1503,7 +1716,7 @@
   border-radius: 8px;
   background: #fdf7ea;
   color: #7d5a12;
-  font-size: 12px;
+  font-size: var(--fs-meta);
 }
 
 .wb-inline-alert button {
@@ -1514,14 +1727,14 @@
   border-radius: 6px;
   background: #fff;
   color: #7d5a12;
-  font-size: 12px;
+  font-size: var(--fs-meta);
 }
 
 .wb-route-inline-error {
   flex-basis: 100%;
   margin: 0;
   color: var(--red);
-  font-size: 12px;
+  font-size: var(--fs-meta);
 }
 
 .wb-inspector-state {
@@ -1539,9 +1752,9 @@
 
 .wb-inspector-state h2 {
   color: var(--ink);
-  font-size: 15px;
+  font-size: var(--fs-ui);
 }
 
 .wb-inspector-state p {
-  font-size: 12.5px;
+  font-size: var(--fs-meta);
 }

@@ -19,12 +19,12 @@
 }
 
 .compact {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   line-height: 1.6;
 }
 
 .answer {
-  font-size: 14px;
+  font-size: var(--fs-ui);
   line-height: 1.8;
 }
 
@@ -32,7 +32,7 @@
   width: min(100%, 72ch);
   margin: 0 auto;
   color: #292b2f;
-  font-size: 16px;
+  font-size: var(--fs-read);
   line-height: 1.75;
   letter-spacing: 0;
 }
@@ -52,10 +52,10 @@
   overflow-wrap: anywhere;
 }
 
-.document h1 { margin: 0 0 24px; font-size: 28px; }
-.document h2 { margin: 42px 0 16px; font-size: 22px; }
-.document h3 { margin: 30px 0 12px; font-size: 18px; }
-.document h4 { margin: 24px 0 10px; font-size: 16px; }
+.document h1 { margin: 0 0 24px; font-size: var(--fs-page); }
+.document h2 { margin: 42px 0 16px; font-size: var(--fs-section); }
+.document h3 { margin: 30px 0 12px; font-size: var(--fs-section); }
+.document h4 { margin: 24px 0 10px; font-size: var(--fs-read); }
 .document p { margin: 0 0 16px; }
 .document ul,
 .document ol { margin: 0 0 18px; padding-left: 26px; }
@@ -84,7 +84,7 @@
   overflow-x: auto;
   color: #25282d;
   font-family: Consolas, 'Courier New', monospace;
-  font-size: 13px;
+  font-size: var(--fs-ui);
   line-height: 1.65;
 }
 
@@ -114,7 +114,7 @@
   border-radius: 5px;
 }
 
-.tableScroll table { width: 100%; min-width: 520px; border-collapse: collapse; font-size: 14px; }
+.tableScroll table { width: 100%; min-width: 520px; border-collapse: collapse; font-size: var(--fs-ui); }
 .tableScroll th,
 .tableScroll td { padding: 9px 11px; border-bottom: 1px solid #e7e9ec; text-align: left; vertical-align: top; }
 .tableScroll th { background: #f4f5f6; color: #30343a; font-weight: 650; }
@@ -131,15 +131,15 @@
   border-radius: 5px;
   color: #666c74;
   background: #f8f9fa;
-  font-size: 13px;
+  font-size: var(--fs-ui);
 }
 
 .blockedImage span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 
 @media (max-width: 640px) {
-  .document { font-size: 15px; line-height: 1.7; }
-  .document h1 { font-size: 24px; }
-  .document h2 { margin-top: 34px; font-size: 20px; }
+  .document { font-size: var(--fs-ui); line-height: 1.7; }
+  .document h1 { font-size: var(--fs-page); }
+  .document h2 { margin-top: 34px; font-size: var(--fs-section); }
   .document ul, .document ol { padding-left: 22px; }
   .blockedImage { align-items: flex-start; flex-wrap: wrap; }
 }

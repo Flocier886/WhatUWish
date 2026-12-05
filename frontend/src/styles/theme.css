@@ -1,7 +1,9 @@
 :root {
   color: var(--ink);
   background: var(--canvas);
-  font-family: Inter, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  /* 真实系统栈：不声明未打包的 Inter，避免“字体名写了但没加载”。
+     Windows 走 Segoe UI + 微软雅黑，macOS 走系统 UI + 苹方。 */
+  font-family: system-ui, "Segoe UI", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
 
@@ -60,20 +62,32 @@
   --amber: #7f5c1f;
   --amber-soft: #f8f3e8;
 
-  /* 字体 */
-  --font-sans: Inter, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  /* 字体：真实系统栈（不伪造 Inter） */
+  --font-sans: system-ui, "Segoe UI", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Code", Consolas, "Liberation Mono", monospace;
 
-  /* 字号 / 行高 */
-  --text-2xs: 10.5px;
-  --text-xs: 11.5px;
-  --text-sm: 12px;
-  --text-body-sm: 13px;
-  --text-body: 14px;
-  --text-lg: 16px;
-  --text-xl: 20px;
-  --text-2xl: 24px;
-  --text-3xl: 28px;
+  /* 五级整数字号：设计范围只有 12 / 14 / 16 / 20 / 24 */
+  --fs-page: 24px;
+  --fs-section: 20px;
+  --fs-read: 16px;
+  --fs-ui: 14px;
+  --fs-meta: 12px;
+  --lh-page: 1.25;
+  --lh-section: 1.4;
+  --lh-read: 1.8;
+  --lh-ui: 1.6;
+  --lh-meta: 1.5;
+
+  /* 字号旧别名：统一映射到五档，禁止再新增中间值 */
+  --text-2xs: var(--fs-meta);
+  --text-xs: var(--fs-meta);
+  --text-sm: var(--fs-meta);
+  --text-body-sm: var(--fs-ui);
+  --text-body: var(--fs-ui);
+  --text-lg: var(--fs-read);
+  --text-xl: var(--fs-section);
+  --text-2xl: var(--fs-page);
+  --text-3xl: var(--fs-page);
   /* 旧别名 */
   --text-base: var(--text-body);
 
@@ -127,11 +141,12 @@
   --section-gap: 24px;
   --touch-min: 48px;
 
-  /* 布局 */
-  --rail-width: 256px;
+  /* 布局：A 阅读流 264px 侧栏 + 640px（40em）阅读列 */
+  --rail-width: 264px;
   --rail-collapsed: 56px;
   --topbar-height: 56px;
-  --content-width: 760px;
+  --content-width: 640px;
+  --library-width: 980px;
   --inspector-width: 480px;
 }
 

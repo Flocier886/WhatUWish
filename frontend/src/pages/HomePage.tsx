@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { WorkbenchLayout } from '@/components/layout/WorkbenchLayout';
+import { capabilities } from '@/components/layout/capabilities';
 import { Button } from '@/components/ui';
 import { TaskComposer } from '@/features/agents/TaskComposer';
 import { PendingRunMessage, type PendingRunState } from '@/features/conversation/PendingRunMessage';
@@ -52,12 +53,12 @@ export function HomePage() {
     return result.ok ? result.sessionId : undefined;
   };
 
-  return <WorkbenchLayout title="新对话" subtitle="从一句话开始">
+  return <WorkbenchLayout title="新对话" subtitle="从一句话开始" titleAs="div">
     <div className="wb-chat">
       <div className="conversation-scroll">
         {pendingRun ? <section className="conversation-stream" aria-label="当前会话消息">
           <PendingRunMessage {...pendingRun} />
-        </section> : <section className="conversation-welcome" aria-label="工作台首页">
+        </section> : <section className="conversation-welcome wb-home-welcome" aria-label="工作台首页">
           <img className="welcome-mark" src="/whatuwish-logo.png" alt="" />
           <h1>把目标交给会持续执行的 Agent</h1>
           <p>描述目标或问题，Agent 会持续思考、调用工具并交付产物。每次执行的过程与结果都会留在独立会话里。</p>
@@ -66,6 +67,26 @@ export function HomePage() {
               {suggestion}
             </Button>)}
           </div>
+          <section className="wb-home-capabilities" aria-labelledby="home-capabilities-title">
+            <div className="wb-home-cap-head">
+              <h2 id="home-capabilities-title">特殊能力</h2>
+              <span className="wb-home-cap-hint">向下滚动查看全部能力</span>
+            </div>
+            <div className="wb-home-cap-grid">
+              {capabilities.map((capability) => {
+                const Icon = capability.icon;
+                return <Link key={capability.id} className="wb-home-cap-card" to={capability.to}>
+                  <span className="wb-home-cap-icon" aria-hidden="true"><Icon size={18} /></span>
+                  <strong>{capability.title}</strong>
+                  <p>{capability.description}</p>
+                  <dl>
+                    <dt>什么时候用</dt><dd>{capability.when}</dd>
+                    <dt>第一次</dt><dd>{capability.first}</dd>
+                  </dl>
+                </Link>;
+              })}
+            </div>
+          </section>
         </section>}
       </div>
       <TaskComposer

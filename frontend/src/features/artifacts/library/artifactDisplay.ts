@@ -3,6 +3,19 @@ import type { ArtifactViewV1 } from '../view/ArtifactView';
 
 export const WORKBENCH_SOURCE_NAME = 'image_generation_workbench';
 
+/** 后端摘要会带“工作区生成文件：outputs/…”；库页与主对话都不得显示内部路径。 */
+export function humanArtifactSummary(value?: string | null): string | undefined {
+  if (!value) return undefined;
+  const cleaned = value
+    .replace(/工作区生成文件\s*[:：]\s*[^\s，。；;]*/g, ' ')
+    .replace(/(?:^|[\s(（/])(?:[A-Za-z]:[\\/]|[\\/])?(?:outputs|workspace|mnt|tmp|Users|home)[\\/][^\s，。；)）]*/g, ' ')
+    .replace(/[，,]\s*。/g, '。')
+    .replace(/[，,]\s*[，,]+/g, '，')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+  return cleaned || undefined;
+}
+
 export function formatArtifactSize(size?: number | null): string {
   if (typeof size !== 'number' || !Number.isFinite(size) || size < 0) return '';
   if (size < 1024) return `${size} B`;
@@ -60,7 +73,7 @@ export function toArtifactReference(item: ArtifactViewV1): ArtifactReference {
     artifactType: match.artifactType ?? 'artifact',
     mimeType: match.mimeType ?? undefined,
     size: match.size ?? undefined,
-    summary: match.summary ?? undefined,
+    summary: humanArtifactSummary(match.summary),
     visibility: match.visibility ?? 'VISIBLE',
     accessState: match.access?.state,
     previewSupported: Boolean(match.capabilities?.preview),

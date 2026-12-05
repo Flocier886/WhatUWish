@@ -76,6 +76,8 @@ export interface RuntimeWorkspaceProps {
   /** T-09：等待中的问题摘要；只读，回答在下方 Dock 完成。 */
   waitingUserInput?: WaitingUserInputSummary;
   onFocusUserInput?: () => void;
+  /** Agent 友好名；缺失时概览显示“执行 Agent”，不展示内部 agentId。 */
+  agentDisplayNames?: Record<string, string>;
 }
 
 function OperationDetails({ operation, runId, onSelect, showStageLinks = true }: { operation: RuntimeOperation; runId: string; onSelect: RuntimeWorkspaceProps['onSelect']; showStageLinks?: boolean }) {
@@ -256,6 +258,7 @@ function WorkspaceContent({ props, mobile }: { props: RuntimeWorkspaceProps; mob
       onOpenFiles={() => props.onViewChange('files')}
       waitingUserInput={props.waitingUserInput}
       onFocusUserInput={props.onFocusUserInput}
+      agentDisplayNames={props.agentDisplayNames}
     />;
   }
   if (panel === 'artifacts') {

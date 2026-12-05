@@ -23,7 +23,7 @@ export function ImagesPage() {
     }
   };
 
-  return <WorkbenchLayout title="图片生成" subtitle={state.activeSessionId ? undefined : '尚未选择会话'} actions={
+  return <WorkbenchLayout title="图片生成" subtitle={state.activeSessionId ? undefined : '尚未选择会话'} titleAs="div" actions={
     <Link className="wb-icon-button" to={conversationHref} aria-label="返回对话" title="返回对话"><MessageSquare size={17} /></Link>
   }>
     <div className="wb-image-stage">

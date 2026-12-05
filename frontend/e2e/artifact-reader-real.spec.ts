@@ -77,7 +77,7 @@ async function openConfiguredSession(page: Page, testInfo: TestInfo, current: Ar
   if (testInfo.project.name === 'mobile') await page.getByRole('button', { name: '打开会话导航' }).click();
   const sessionTitle = history.data?.session?.title;
   expect(sessionTitle).toBeTruthy();
-  const sessionItem = page.locator('.session-item:visible').filter({ hasText: sessionTitle! }).first();
+  const sessionItem = page.locator('.wb-session:visible').filter({ hasText: sessionTitle! }).first();
   await expect(sessionItem).toBeVisible({ timeout: 20_000 });
   await sessionItem.click();
 }
@@ -124,7 +124,7 @@ test('真实 S3 Replay 的 Artifact 交付末态正确', async ({ page }, testIn
   const detailTrigger = artifactCard.getByRole('button', { name: `查看文件详情 ${config.artifactName}` });
   await detailTrigger.click();
   if (testInfo.project.name === 'mobile') {
-    const workspaceSheet = page.getByRole('dialog');
+    const workspaceSheet = page.getByRole('dialog', { name: '运行详情' });
     await expect(workspaceSheet.getByRole('banner').getByRole('heading', { name: config.artifactName })).toBeVisible();
     await expect(workspaceSheet.getByText('AVAILABLE', { exact: true })).toBeVisible();
     await expect(workspaceSheet.getByRole('link', { name: '下载文件' })).toBeVisible();
@@ -132,7 +132,7 @@ test('真实 S3 Replay 的 Artifact 交付末态正确', async ({ page }, testIn
     await expect(workspaceSheet).not.toBeVisible();
     await expect(detailTrigger).toBeFocused();
   } else {
-    const workspace = page.getByRole('complementary', { name: '运行详情工作区' });
+    const workspace = page.getByRole('dialog', { name: '运行详情' });
     await expect(workspace.getByRole('heading', { name: config.artifactName })).toBeVisible();
     await expect(workspace.getByText('AVAILABLE', { exact: true })).toBeVisible();
     await expect(workspace.getByRole('link', { name: '下载文件' })).toBeVisible();

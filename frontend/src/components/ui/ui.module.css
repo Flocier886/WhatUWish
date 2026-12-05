@@ -121,6 +121,8 @@
 }
 .input[data-size='sm'] { height: calc(var(--control-sm) - 2px); font-size: var(--text-body-sm); }
 .input::placeholder { color: var(--muted); }
+/* 自绘清除按钮已覆盖语义，隐藏浏览器原生搜索取消按钮，避免出现两个 ×。 */
+.input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
 .input:disabled { cursor: not-allowed; }
 .inputIcon { color: var(--muted); flex: none; display: inline-flex; }
 .clearButton {

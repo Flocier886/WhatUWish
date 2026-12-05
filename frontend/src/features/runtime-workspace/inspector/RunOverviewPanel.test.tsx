@@ -50,6 +50,17 @@ describe('RunOverviewPanel', () => {
     expect(screen.getByText('最终结论正文')).toBeInTheDocument();
   });
 
+  it('最终结论与 Agent 使用用户可见文本，不泄露内部路径或 agentId', () => {
+    const { container } = render(<RunOverviewPanel {...props({
+      run: run({ agentId: 'react-runtime', summary: '两份文件均存放于 outputs/ 目录，artifact ID 为 art-1。' }),
+      agentDisplayNames: { 'react-runtime': '研究分析 Agent' },
+    })} />);
+    expect(screen.getByText('研究分析 Agent')).toBeInTheDocument();
+    expect(container.textContent).not.toContain('react-runtime');
+    expect(container.textContent).not.toMatch(/outputs[\\/]/i);
+    expect(container.textContent).not.toMatch(/\bartifact\b/i);
+  });
+
   it('失败态显示原因与重试，不显示最终结论', () => {
     render(<RunOverviewPanel {...props({ run: run({ status: 'FAILED', summary: '假的结论', error: { message: '连接超时' } }) })} />);
     expect(screen.getByText('运行失败')).toBeInTheDocument();

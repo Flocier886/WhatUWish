@@ -5,6 +5,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Badge, Button, Dialog, EmptyState, ErrorState, IconButton, InlineNotice, Input, Select, Skeleton, Toast, ToastRegion } from '@/components/ui';
+import { LibraryHeader } from '@/components/layout/LibraryHeader';
 import { isAppError } from '@/gateways/app-error';
 import type { ArtifactViewV1 } from '../view/ArtifactView';
 import { HttpArtifactContentDataSource } from '../gateway/HttpArtifactContentDataSource';
@@ -14,8 +15,8 @@ import { artifactRendererRegistry } from '../renderers/artifactRenderers';
 import { useArtifactDownload } from '../useArtifactDownload';
 import { artifactLibraryApi } from './ArtifactLibraryApi';
 import {
-  artifactSourcePath, artifactTypeLabel, formatArtifactSize, formatArtifactTime, isWorkbenchArtifact,
-  sessionName, toArtifactReference,
+  artifactSourcePath, artifactTypeLabel, formatArtifactSize, formatArtifactTime, humanArtifactSummary,
+  isWorkbenchArtifact, sessionName, toArtifactReference,
 } from './artifactDisplay';
 import { useArtifactLibrary } from './useArtifactLibrary';
 import { useOnlineStatus } from './useOnlineStatus';
@@ -101,22 +102,20 @@ function ArtifactPreviewPanel({ item, sessionTitles, dataSource, online, onClose
   const time = formatArtifactTime(item.createdAt);
   const session = sessionName(item.sessionId, sessionTitles);
 
-  const copyLink = async () => {
+  const copyName = async () => {
     if (typeof navigator === 'undefined' || !navigator.clipboard) {
-      onNotify({ tone: 'error', title: '复制失败，请手动复制地址' });
+      onNotify({ tone: 'error', title: '复制失败，请手动选择名称' });
       return;
     }
     try {
-      const url = new URL(window.location.href);
-      url.searchParams.set('artifact', item.artifactId);
-      await navigator.clipboard.writeText(url.toString());
-      onNotify({ tone: 'success', title: '已复制内部链接' });
+      await navigator.clipboard.writeText(item.name);
+      onNotify({ tone: 'success', title: '已复制名称' });
     } catch {
-      onNotify({ tone: 'error', title: '复制失败，请手动复制地址' });
+      onNotify({ tone: 'error', title: '复制失败，请手动选择名称' });
     }
   };
 
-  return <aside className={styles.preview} data-selected="true" aria-label="产物预览" data-testid="artifact-preview-panel">
+  return <section className={styles.preview} aria-label="产物预览" data-testid="artifact-preview-panel">
     <header className={styles.previewHeader}>
       <span className={styles.previewIcon}><TypeIcon item={item} /></span>
       <div className={styles.previewIdentity}>
@@ -125,7 +124,7 @@ function ArtifactPreviewPanel({ item, sessionTitles, dataSource, online, onClose
         <p>{session}</p>
       </div>
       <div className={styles.previewHeaderActions}>
-        <IconButton label="复制内部链接" size="sm" onClick={() => { void copyLink(); }}><Link2 size={16} aria-hidden="true" /></IconButton>
+        <IconButton label="复制名称" size="sm" onClick={() => { void copyName(); }}><Link2 size={16} aria-hidden="true" /></IconButton>
         <IconButton label="关闭预览" size="sm" onClick={onClose}><X size={17} aria-hidden="true" /></IconButton>
       </div>
     </header>
@@ -181,7 +180,7 @@ function ArtifactPreviewPanel({ item, sessionTitles, dataSource, online, onClose
         disabled={!online} title={!online ? '网络不可用，恢复后再删除。' : undefined}
         aria-label={`删除产物 ${item.name}`} onClick={() => onDelete(item)}>删除</Button>
     </footer>
-  </aside>;
+  </section>;
 }
 
 /** 产物库内容屏：URL 即筛选真相；列表与右侧常驻预览各自滚动。 */
@@ -212,6 +211,7 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
   const library = useArtifactLibrary(filters, reloadToken);
   const deepLinkItem = deepLink?.status === 'READY' && deepLink.artifactId === artifactParam ? deepLink.item : undefined;
   const selected = library.items.find((item) => item.artifactId === selectedId) ?? deepLinkItem;
+  const selectedInList = Boolean(selected && library.items.some((item) => item.artifactId === selected.artifactId));
   const isFiltered = Boolean(type || sessionId || q);
 
   const updateDeepLink = useCallback((next: DeepLinkState | undefined) => {
@@ -402,6 +402,7 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
     : '';
 
   return <div className={styles.stage}>
+    <LibraryHeader title="产物库" description="找回任务生成的报告、表格和图片；不用回翻对话。" active="artifacts" />
     <div className={styles.toolbar}>
       <div className={styles.filters}>
         <Input ref={searchRef} variant="search" aria-label="搜索产物" hideLabel label="搜索产物"
@@ -443,6 +444,27 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
           : <EmptyState title="产物库还是空的" description="发起一个任务，报告、表格和图片会在这里按时间出现。"
             action={<Link className="wb-route-button wb-route-button-primary" to="/">去发起任务</Link>} />)}
 
+        {!selectedInList && artifactParam && deepLink && deepLink.artifactId === artifactParam && <div className={styles.deepLinkWrap}>
+          {deepLink.status === 'READY' && <ArtifactPreviewPanel item={deepLink.item} sessionTitles={sessionTitles}
+            dataSource={contentSource} online={online} onClose={clearArtifactParam} onDelete={setDeleteTarget} onNotify={setToast} />}
+          {deepLink.status === 'LOADING' && <div className={styles.loading}>
+            <Skeleton variant="list" lines={4} label="正在加载产物…" />
+          </div>}
+          {deepLink.status === 'NOT_FOUND' && <EmptyState compact tone="warning"
+            title="这个产物不存在或已删除"
+            description="链接可能来自已删除的产物，或它不属于当前账号。列表仍可继续使用。"
+            action={<Button variant="secondary" size="sm" onClick={clearArtifactParam}>查看列表</Button>} />}
+          {deepLink.status === 'ERROR' && <ErrorState variant="inline" title="无法加载这个产物"
+            description={deepLink.message}
+            actions={<Button variant="secondary" size="sm" disabled={!online}
+              title={!online ? '网络不可用，恢复后再重试。' : undefined}
+              onClick={retryDeepLink}>重试</Button>} />}
+          {deepLink.status === 'OFFLINE' && <EmptyState compact tone="warning"
+            title="网络不可用"
+            description="这个产物的链接已保留；恢复网络后可继续加载预览。"
+            action={<Button variant="secondary" size="sm" disabled onClick={retryDeepLink}>重试</Button>} />}
+        </div>}
+
         {library.status === 'READY' && library.items.length > 0 && <ul className={styles.rows} aria-label="产物行">
           {library.items.map((item) => {
             const selectedRow = item.artifactId === selectedId;
@@ -451,9 +473,10 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
             const time = formatArtifactTime(item.createdAt);
             const session = sessionName(item.sessionId, sessionTitles);
             const meta = [time, size].filter(Boolean).join(' · ') || '时间未知';
+            const summary = humanArtifactSummary(item.summary);
             // 可访问名称先逐字复现行内可见文本（名称/摘要/徽标/会话/时间大小），再补类型；
             // 类型若插在中间会打断 axe 的可见文本连续子序列判定。
-            const visibleLabel = [item.name, item.summary, ...artifactBadges(item), session, meta]
+            const visibleLabel = [item.name, summary, ...artifactBadges(item), session, meta]
               .filter(Boolean).join('');
             const rowLabel = `${visibleLabel}，${typeLabel}`;
             return <li key={item.artifactId}>
@@ -467,13 +490,15 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
                 <span className={styles.rowIcon}><TypeIcon item={item} /></span>
                 <span className={styles.rowCopy}>
                   <span className={styles.rowName} title={item.name}>{item.name}</span>
-                  {item.summary && <span className={styles.rowSummary}>{item.summary}</span>}
+                  {summary && <span className={styles.rowSummary}>{summary}</span>}
                   <ItemBadges item={item} />
                 </span>
                 <span className={styles.rowSession}>{session}</span>
                 <span className={styles.rowMeta}>{[time, size].filter(Boolean).join(' · ') || '时间未知'}</span>
                 <ChevronRight className={styles.rowChevron} size={16} aria-hidden="true" />
               </button>
+              {selectedRow && selected && <ArtifactPreviewPanel item={selected} sessionTitles={sessionTitles}
+                dataSource={contentSource} online={online} onClose={clearArtifactParam} onDelete={setDeleteTarget} onNotify={setToast} />}
             </li>;
           })}
         </ul>}
@@ -486,32 +511,6 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
           {!library.nextCursor && <p className={styles.endOfList}>没有更多了</p>}
         </div>}
       </section>
-
-      {selected
-        ? <ArtifactPreviewPanel item={selected} sessionTitles={sessionTitles} dataSource={contentSource} online={online}
-          onClose={clearArtifactParam} onDelete={setDeleteTarget} onNotify={setToast} />
-        : deepLink && deepLink.artifactId === artifactParam
-          ? <aside className={styles.preview} data-selected="false" data-deeplink="true" aria-label="产物预览">
-            {deepLink.status === 'LOADING' && <div className={styles.loading}>
-              <Skeleton variant="list" lines={4} label="正在加载产物…" />
-            </div>}
-            {deepLink.status === 'NOT_FOUND' && <EmptyState compact tone="warning"
-              title="这个产物不存在或已删除"
-              description="链接可能来自已删除的产物，或它不属于当前账号。列表仍可继续使用。"
-              action={<Button variant="secondary" size="sm" onClick={clearArtifactParam}>查看列表</Button>} />}
-            {deepLink.status === 'ERROR' && <ErrorState variant="inline" title="无法加载这个产物"
-              description={deepLink.message}
-              actions={<Button variant="secondary" size="sm" disabled={!online}
-                title={!online ? '网络不可用，恢复后再重试。' : undefined}
-                onClick={retryDeepLink}>重试</Button>} />}
-            {deepLink.status === 'OFFLINE' && <EmptyState compact tone="warning"
-              title="网络不可用"
-              description="这个产物的链接已保留；恢复网络后可继续加载预览。"
-              action={<Button variant="secondary" size="sm" disabled onClick={retryDeepLink}>重试</Button>} />}
-          </aside>
-          : <aside className={styles.preview} data-selected="false" aria-label="产物预览">
-            <EmptyState compact title="从左侧选择一项" description="选中产物后，可以在这里预览、下载或查看来源。" />
-          </aside>}
     </div>
 
     <Dialog open={Boolean(deleteTarget)} onClose={closeDelete} title="删除这个产物？"

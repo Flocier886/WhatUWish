@@ -37,13 +37,13 @@
   min-width: 0;
   overflow: hidden;
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-ui);
   font-weight: 650;
   letter-spacing: 0;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.identity p { margin-top: 3px; overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.identity p { margin-top: 3px; overflow: hidden; color: var(--muted); font-size: var(--fs-meta); text-overflow: ellipsis; white-space: nowrap; }
 
 .primaryBadge {
   flex: 0 0 auto;
@@ -51,7 +51,7 @@
   border-radius: 999px;
   color: var(--brand-blue);
   background: var(--brand-blue-soft);
-  font-size: 9px;
+  font-size: var(--fs-meta);
   font-weight: 650;
 }
 
@@ -76,7 +76,7 @@
   padding: 8px 12px;
   color: var(--red);
   background: var(--red-soft);
-  font-size: 11px;
+  font-size: var(--fs-meta);
 }
 
 .accessBanner {
@@ -86,11 +86,11 @@
   gap: 10px;
   padding: 10px 12px;
   border-bottom: 1px solid var(--line);
-  font-size: 11px;
+  font-size: var(--fs-meta);
   line-height: 1.5;
 }
 .accessBanner > div:first-child { min-width: 0; }
-.accessBanner strong { display: block; font-size: 11px; }
+.accessBanner strong { display: block; font-size: var(--fs-meta); }
 .accessBanner p { margin-top: 2px; overflow-wrap: anywhere; }
 .info { color: var(--muted); background: var(--surface-muted); }
 .warning { color: #7a5300; background: #fff6e0; }
@@ -106,7 +106,7 @@
   border-radius: 6px;
   color: inherit;
   background: transparent;
-  font-size: 10px;
+  font-size: var(--fs-meta);
 }
 
 .previewArea { min-height: 0; flex: 1; overflow: auto; }
@@ -120,7 +120,7 @@
   gap: 9px;
   padding: 20px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-meta);
   text-align: center;
 }
 .note p { max-width: 340px; line-height: 1.55; }
@@ -133,7 +133,7 @@
   gap: 5px;
   padding: 0 12px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-meta);
   cursor: pointer;
   list-style: none;
 }
@@ -141,8 +141,8 @@
 .details[open] summary svg { transform: rotate(180deg); }
 .details dl { display: grid; gap: 7px; margin: 0; padding: 0 12px 12px; }
 .details dl div { min-width: 0; display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 8px; }
-.details dt { color: var(--muted); font-size: 10px; }
-.details dd { min-width: 0; margin: 0; color: var(--ink-soft); font-size: 10px; overflow-wrap: anywhere; }
+.details dt { color: var(--muted); font-size: var(--fs-meta); }
+.details dd { min-width: 0; margin: 0; color: var(--ink-soft); font-size: var(--fs-meta); overflow-wrap: anywhere; }
 .path { display: flex; align-items: center; gap: 5px; }
 .path code { min-width: 0; overflow: hidden; padding: 2px 5px; border-radius: 4px; background: var(--surface-muted); text-overflow: ellipsis; white-space: nowrap; }
 .path button { width: 22px; height: 22px; flex: 0 0 22px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); background: #fff; }

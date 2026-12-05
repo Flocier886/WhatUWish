@@ -22,7 +22,7 @@ export function FilesPage() {
     .map(([value, label]) => ({ value, label }))
     .sort((left, right) => left.label.localeCompare(right.label, 'zh-CN')), [sessionTitles]);
 
-  return <WorkbenchLayout title="文件库" subtitle="按会话管理上传文件；上传、取消和失败重试都在这里完成。" actions={
+  return <WorkbenchLayout title="文件库" subtitle="按会话管理上传文件；上传、取消和失败重试都在这里完成。" titleAs="div" actions={
     <Link className="wb-route-button" to="/"><Plus size={15} aria-hidden="true" />新建任务</Link>
   }>
     <FileLibraryScreen sessionTitles={sessionTitles} sessionOptions={sessionOptions}

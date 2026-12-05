@@ -29,11 +29,11 @@ describe('PendingRunMessage', () => {
 });
 
 describe('KI-UX-004 pending 对比度样式', () => {
-  it('附件状态小字改用 --ink-soft，字号不变', () => {
+  it('附件状态小字改用 --ink-soft，字号落在元信息档', () => {
     const block = blockFor(workbenchCss, '.wb-app .pending-attachment small');
     expect(block).toContain('color: var(--ink-soft)');
     expect(block).not.toContain('var(--muted)');
-    expect(block).toContain('font-size: 10.5px');
+    expect(block).toContain('font-size: var(--fs-meta)');
   });
 
   it('pending 的 live 状态只用位移入场，不含 opacity 淡入', () => {

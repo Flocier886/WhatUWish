@@ -1,5 +1,8 @@
 import type { Page, Route } from '@playwright/test';
 
+/** 契约层默认拦截 8091；本地隔离取证时可用 E2E_API_ORIGIN 指向独立前端使用的 API 基址。 */
+const API_ORIGIN = process.env.E2E_API_ORIGIN ?? 'http://127.0.0.1:8091';
+
 /**
  * 主旅程契约层 fixture：不依赖 Java/Python 服务与真实账号。
  *
@@ -165,7 +168,7 @@ export function installMainJourneyContract(page: Page, options: { terminalOn?: '
     };
   };
 
-  void page.route('http://127.0.0.1:8091/api/**', async (route) => {
+  void page.route(`${API_ORIGIN}/api/**`, async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     const path = url.pathname;

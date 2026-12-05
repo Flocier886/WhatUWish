@@ -1,6 +1,7 @@
 import { ArrowUp, Bot, Check, ChevronDown, FileText, FolderOpen, LoaderCircle, Paperclip, Plus, RefreshCw, Square, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Button, IconButton, InlineNotice, Textarea } from '@/components/ui';
+import { CapabilityMenu } from '@/components/layout/CapabilityMenu';
 import type { AgentSummary } from '@/domain/runtime/types';
 import type { PendingAttachmentInfo, PendingRunStage } from '@/features/conversation/PendingRunMessage';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
@@ -285,6 +286,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
               })}
             </div>}
           </div>
+          <CapabilityMenu variant="compact" placement="up" className="wb-composer-capability" />
           <span className="wb-composer-hint">Enter 发送</span>
         </div>
         {activeRunId ? <IconButton variant="primary" size="sm" label={cancelling ? (slowCancel ? '重试停止运行' : '正在停止运行') : '停止运行'}

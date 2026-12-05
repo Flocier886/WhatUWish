@@ -19,8 +19,7 @@ test('真实 Canvas 页面可在历史对话中打开并执行隔离脚本', asy
   const button = page.getByRole('button', { name: '打开画布 第五阶段画布验收' });
   await expect(button).toBeVisible({ timeout: 20_000 });
   await button.click();
-  const workspace = info.project.name === 'mobile' ? page.getByRole('dialog')
-    : page.getByRole('complementary', { name: '运行详情工作区' });
+  const workspace = page.getByRole('dialog', { name: '运行详情' });
   const heading = info.project.name === 'mobile'
     ? workspace.getByRole('banner').getByRole('heading', { name: 'canvas-acceptance.html' })
     : workspace.getByRole('heading', { name: 'canvas-acceptance.html', level: 2 });

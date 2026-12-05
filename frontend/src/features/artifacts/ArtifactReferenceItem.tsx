@@ -1,6 +1,7 @@
 import { Download, Eye, FileKey, Info, LockKeyhole } from 'lucide-react';
 import { useMemo } from 'react';
 import type { ArtifactReference } from '@/domain/runtime/types';
+import { humanArtifactSummary } from './library/artifactDisplay';
 import type { ArtifactContentDataSource } from './gateway/ArtifactContentDataSource';
 import { useArtifactDownload } from './useArtifactDownload';
 import { useArtifactPreview } from './useArtifactPreview';
@@ -23,6 +24,7 @@ export function ArtifactReferenceItem({ artifact, canPreview, previewUnavailable
   const inlineImage = canPreview && view.preview?.kind === 'image' && view.preview.schemaVersion === 'v1';
   const image = useArtifactPreview({ artifact, open: inlineImage, rendererSupported: inlineImage, dataSource });
   const { state: downloadState, download } = useArtifactDownload(dataSource, artifact);
+  const summary = humanArtifactSummary(artifact.summary);
   const available = view.access.state === 'AVAILABLE';
   const accessLabel = access.title;
   const sizeLabel = artifact.size === undefined ? undefined : artifact.size < 1024 ? `${artifact.size} B` : artifact.size < 1024 * 1024 ? `${(artifact.size / 1024).toFixed(1)} KB` : `${(artifact.size / 1024 / 1024).toFixed(1)} MB`;
@@ -36,7 +38,7 @@ export function ArtifactReferenceItem({ artifact, canPreview, previewUnavailable
     <span className={styles.icon}>{view.visibility === 'RESTRICTED' ? <LockKeyhole size={16} /> : <FileKey size={16} />}</span>
     <div className={styles.content}>
       <div className={styles.identity}><strong title={view.name}>{view.name}</strong>{view.primary && <span className={styles.primary}>主交付</span>}<span className={`${styles.access} ${available ? styles.available : styles.unavailable}`}>{accessLabel}</span></div>
-      <p>{artifact.summary ?? '未提供摘要。'}</p>
+      {summary && <p>{summary}</p>}
       {image.status === 'READY' && image.value?.kind === 'binary' && <img className={styles.inlineImage} src={image.value.objectUrl} alt={artifact.name} />}
       <div className={styles.metadata}><span>{artifact.artifactType}</span>{artifact.mimeType && <span>{artifact.mimeType}</span>}{sizeLabel && <span>{sizeLabel}</span>}{artifact.sourceStage && <span>来源：{artifact.sourceStage}</span>}</div>
       <div className={styles.footer}><span className={styles.capability}>{capabilityLabel}</span><div className={styles.actions}>

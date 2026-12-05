@@ -252,6 +252,18 @@ describe('ArtifactLibraryScreen', () => {
     }
   });
 
+  it('列表摘要不展示工作区内部路径', async () => {
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({
+      items: [{ ...item('a-1', '季度报告.md'), summary: '工作区生成文件：outputs/季度报告.md' }],
+      nextCursor: null,
+    });
+    renderScreen();
+
+    const row = await screen.findByRole('button', { name: /季度报告\.md/ });
+    expect(row).not.toHaveTextContent('outputs/');
+    expect(row.getAttribute('aria-label') ?? '').not.toContain('outputs/');
+  });
+
   it('表格/代码/文件筛选项发送账本类型 table/text/file', async () => {
     const user = userEvent.setup();
     vi.mocked(artifactLibraryApi.list).mockResolvedValue({ items: [], nextCursor: null });

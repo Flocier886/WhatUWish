@@ -179,7 +179,7 @@ describe('SessionSidebar', () => {
     await waitFor(() => expect(screen.getAllByRole('button', { name: /课程|下周/ })[0].textContent).toContain('课程反馈行动建议'));
   });
 
-  it('归档后默认列表消失，切换归档视图可见并显示归档标记', async () => {
+  it('归档后最近列表消失，侧栏“归档”入口进入独立归档路由', async () => {
     const user = userEvent.setup();
     render(<Harness source={new FakeSource()} />);
 
@@ -188,8 +188,9 @@ describe('SessionSidebar', () => {
     await user.click(screen.getByRole('menuitem', { name: '归档' }));
 
     await waitFor(() => expect(screen.queryByRole('button', { name: /课程反馈行动建议/ })).not.toBeInTheDocument());
-    await user.click(screen.getByRole('button', { name: '显示归档会话' }));
-    expect(await screen.findByRole('button', { name: /课程反馈行动建议/ })).toHaveTextContent('已归档');
+    // 侧栏不再切换本地归档视图；归档工作区由 /archive 页面自己加载数据。
+    await user.click(screen.getByRole('link', { name: /归档/ }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/archive?state=archive');
   });
 
   it('删除二次确认展示运行/文件/产物计数，确认后移除并跳回 /', async () => {
@@ -241,23 +242,27 @@ describe('SessionSidebar', () => {
     expect(searched[0]).toMatchObject({ q: '课程设计', archived: false, limit: 20 });
   });
 
-  it('刷新时从 URL 恢复 q/archived 并保留检查器参数', async () => {
-    render(<Harness source={new FakeSource()} initialEntry="/c/session-1?q=%E8%AF%BE%E7%A8%8B%E8%AE%BE%E8%AE%A1&archived=1&panel=artifact&artifactId=a-1" />);
+  it('刷新时从 URL 恢复 q 并保留检查器参数', async () => {
+    render(<Harness source={new FakeSource()} initialEntry="/c/session-1?q=%E8%AF%BE%E7%A8%8B%E8%AE%BE%E8%AE%A1&panel=artifact&artifactId=a-1" />);
 
     const searchbox = await screen.findByRole('searchbox', { name: '按标题搜索会话' });
     await waitFor(() => expect(searchbox).toHaveValue('课程设计'));
-    expect(await screen.findByRole('button', { name: '显示最近会话' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByTestId('location')).toHaveTextContent('?q=课程设计&archived=1&panel=artifact&artifactId=a-1');
+    expect(screen.getByTestId('location')).toHaveTextContent('?q=课程设计&panel=artifact&artifactId=a-1');
+    expect(screen.getByRole('link', { name: /归档/ })).toHaveAttribute('href', '/archive?state=archive');
   });
 
-  it('切换归档视图写入 ?archived=1 且不丢失搜索与检查器参数', async () => {
-    render(<Harness source={new FakeSource()} initialEntry="/c/session-1?q=%E8%AF%BE%E7%A8%8B&panel=artifact" />);
-    await screen.findByRole('searchbox', { name: '按标题搜索会话' });
+  it('搜索只写 q，不把归档状态写进会话 URL', async () => {
+    render(<Harness source={new FakeSource()} initialEntry="/c/session-1?panel=artifact" />);
+    const searchbox = await screen.findByRole('searchbox', { name: '按标题搜索会话' });
 
-    fireEvent.click(await screen.findByRole('button', { name: '显示归档会话' }));
+    fireEvent.change(searchbox, { target: { value: '课程' } });
 
-    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('?q=课程&panel=artifact&archived=1'));
-    expect(screen.getByRole('button', { name: '显示最近会话' })).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => {
+      const location = screen.getByTestId('location').textContent ?? '';
+      expect(location).toContain('q=课程');
+      expect(location).toContain('panel=artifact');
+      expect(location).not.toContain('archived');
+    });
   });
 
   it('首次加载显示加载态而不是空态', async () => {

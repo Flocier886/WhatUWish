@@ -7,6 +7,7 @@ import { SessionSidebar } from '@/features/sessions/SessionSidebar';
 import { AccountMenu } from '@/features/auth/AccountMenu';
 import { CommandPalette } from '@/features/command/CommandPalette';
 import { MoreMenu } from '@/features/command/MoreMenu';
+import { CapabilityMenu } from './CapabilityMenu';
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -15,10 +16,12 @@ interface WorkbenchLayoutProps {
   subtitle?: string;
   actions?: ReactNode;
   children: ReactNode;
+  /** 页面内容自带 h1 时，顶栏只显示文字，避免同页两个一级标题。 */
+  titleAs?: 'h1' | 'div';
 }
 
 /** 工作台外壳：侧栏、顶栏与移动端抽屉；页面只负责 stage 内容与顶栏操作。 */
-export function WorkbenchLayout({ title, subtitle, actions, children }: WorkbenchLayoutProps) {
+export function WorkbenchLayout({ title, subtitle, actions, children, titleAs = 'h1' }: WorkbenchLayoutProps) {
   const { state, sessions, sessionsLoading, sessionsError, sessionsHasMore, sessionsLoadingMore, loadMoreSessions } = useRuntimeContext();
   const navigate = useNavigate();
   const chatMatch = useMatch('/c/:sessionId');
@@ -131,8 +134,10 @@ export function WorkbenchLayout({ title, subtitle, actions, children }: Workbenc
           mobileNavReturnFocusRef.current = event.currentTarget;
           setMobileNavOpen(true);
         }}><Menu size={18} aria-hidden="true" /></IconButton>
-        <div className="wb-title">
-          <h1>{title}</h1>
+        <div className="wb-title" data-title-as={titleAs}>
+          {titleAs === 'h1'
+            ? <h1 className="wb-title-text">{title}</h1>
+            : <div className="wb-title-text">{title}</div>}
           {subtitle && <small>{subtitle}</small>}
         </div>
         <button ref={commandTriggerRef} type="button" className="wb-command-trigger" aria-label="搜索或命令 ⌘K"
@@ -141,6 +146,7 @@ export function WorkbenchLayout({ title, subtitle, actions, children }: Workbenc
           <span className="wb-command-trigger-text">搜索或命令</span>
           <kbd>⌘K</kbd>
         </button>
+        <CapabilityMenu className="wb-capability-menu" />
         <div className="wb-top-actions">{actions}</div>
         <MoreMenu open={moreOpen} onOpenChange={setMoreOpen} />
       </header>

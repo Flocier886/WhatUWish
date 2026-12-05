@@ -42,12 +42,6 @@ if (await agentChip.count()) {
   await page.keyboard.press('Escape');
 }
 
-// Settings popover
-await page.getByRole('button', { name: '运行设置' }).click();
-await page.waitForTimeout(300);
-await page.screenshot({ path: `${OUT}/05-settings.png` });
-await page.keyboard.press('Escape');
-
 // Account menu
 await page.getByRole('button', { name: '账号菜单' }).click();
 await page.waitForTimeout(300);

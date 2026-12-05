@@ -73,7 +73,7 @@
   border-radius: 6px;
   background: transparent;
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: var(--fs-meta);
   text-align: left;
 }
 
@@ -104,13 +104,13 @@
   border-radius: 5px;
   background: var(--surface);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--fs-ui);
 }
 
 .rowError {
   margin: 0;
   color: #b33a2f;
-  font-size: 11px;
+  font-size: var(--fs-meta);
 }
 
 .archiveToggle {
@@ -128,7 +128,7 @@
   border-radius: 6px;
   background: #fdf1ef;
   color: #9a352b;
-  font-size: 11.5px;
+  font-size: var(--fs-meta);
 }
 
 .actionError button {
@@ -158,20 +158,20 @@
 
 .dialog h2 {
   margin: 0;
-  font-size: 17px;
+  font-size: var(--fs-read);
 }
 
 .dialogSession {
   margin: 6px 0 14px;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--fs-meta);
   overflow-wrap: anywhere;
 }
 
 .dialogBody {
   margin: 0 0 16px;
   color: var(--ink-soft);
-  font-size: 13px;
+  font-size: var(--fs-ui);
   line-height: 1.6;
 }
 
@@ -186,7 +186,7 @@
 .dangerButton {
   padding: 8px 14px;
   border-radius: 7px;
-  font-size: 12.5px;
+  font-size: var(--fs-meta);
 }
 
 .secondaryButton {

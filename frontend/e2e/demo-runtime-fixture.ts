@@ -2,10 +2,15 @@ import type { Page, Route } from '@playwright/test';
 import { createLiveReplay, demoAgents, DEMO_SESSION_ID, historySuccessReplay } from '../src/mocks/runtime-fixtures';
 import type { RunSummary, SessionSummary } from '../src/domain/runtime/types';
 
+/** 演示 fixture 默认拦截 8091；本地隔离取证时可用 E2E_API_ORIGIN 覆盖。 */
+const API_ORIGIN = process.env.E2E_API_ORIGIN ?? 'http://127.0.0.1:8091';
+
 /** 给旧演示路径提供确定性的 API/SSE，避免测试依赖本机模型与历史数据。 */
 export async function installDemoRuntimeFixture(page: Page): Promise<void> {
+  const archivedSessionId = 'session-demo-archived';
   const sessions = new Map<string, SessionSummary>([
     [DEMO_SESSION_ID, { sessionId: DEMO_SESSION_ID, title: '课程反馈行动建议', updatedAt: '2026-07-23T02:00:00Z', runCount: 1 }],
+    [archivedSessionId, { sessionId: archivedSessionId, title: '已归档的发布复盘', updatedAt: '2026-07-20T02:00:00Z', runCount: 1, archived: true }],
   ]);
   let createdCount = 0;
   let runCount = 0;
@@ -23,7 +28,7 @@ export async function installDemoRuntimeFixture(page: Page): Promise<void> {
 
   // 旧演示 spec 不再依赖真实登录：启动时的刷新会话由夹具接管。
   // 账号值只存在于测试进程内，不读取、不写入任何真实凭据。
-  await page.route('http://127.0.0.1:8091/api/auth/**', async (route) => {
+  await page.route(`${API_ORIGIN}/api/auth/**`, async (route) => {
     const { pathname } = new URL(route.request().url());
     const method = route.request().method();
     const headers = cors(route);
@@ -46,7 +51,7 @@ export async function installDemoRuntimeFixture(page: Page): Promise<void> {
     return route.fulfill({ status: 404, headers, body: '' });
   });
 
-  await page.route('http://127.0.0.1:8091/api/v1/**', async (route) => {
+  await page.route(`${API_ORIGIN}/api/v1/**`, async (route) => {
     const { pathname } = new URL(route.request().url());
     const method = route.request().method();
     const headers = cors(route);
@@ -54,7 +59,10 @@ export async function installDemoRuntimeFixture(page: Page): Promise<void> {
     const json = (data: unknown) => route.fulfill({ status: 200, contentType: 'application/json', headers, body: JSON.stringify({ code: '0000', data }) });
 
     if (pathname.endsWith('/runtime-events/agents')) return json(demoAgents.map((agent) => ({ agentId: agent.agentId, displayName: agent.name, runtimeKind: agent.strategy, available: agent.availability === 'AVAILABLE' })));
-    if (pathname.endsWith('/runtime-events/sessions') && method === 'GET') return json([...sessions.values()]);
+    // 新版侧栏只有在服务端声明 sessionLifecycle 时才显示搜索/生命周期操作。
+    if (pathname.endsWith('/runtime-events/sessions') && method === 'GET') {
+      return json({ sessions: [...sessions.values()], capabilities: { sessionLifecycle: true }, hasMore: false });
+    }
     if (pathname.endsWith('/conversation-files/sessions') && method === 'POST') {
       createdCount += 1;
       const sessionId = `e2e-new-${createdCount}`;

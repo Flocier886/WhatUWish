@@ -1,6 +1,9 @@
-import { History, MessageSquarePlus, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import {
+  Archive, FileText, FolderOpen, Image as ImageIcon, MessageSquare, MessageSquarePlus,
+  PanelLeftClose, PanelLeftOpen,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button, EmptyState, ErrorState, IconButton, InlineNotice, Input, Skeleton } from '@/components/ui';
 import { parseSessionFilters, writeSessionFilters } from '@/app/query/sessionFilters';
 import { useRuntimeContext, type SessionDeletionImpact } from '@/app/RuntimeProvider';
@@ -30,10 +33,11 @@ interface SessionSidebarProps {
 
 export function SessionSidebar({ sessions, activeSessionId, collapsed, collapsible = true, hasMore = false, loadingMore = false, searchQuery = '', onSearchQueryChange, searchInputRef, footer, mobile = false, onToggle, onCreate, onSelect, onLoadMore }: SessionSidebarProps) {
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const {
-    sessionList, sessionListActive, sessionsLoading, sessionsError, sessionArchivedView, sessionLifecycleEnabled,
-    searchSessions, setSessionArchivedView, updateSession, deleteSession, loadSessionDeletionImpact, refreshSessions,
+    sessionList, sessionListActive, sessionsLoading, sessionsError, sessionLifecycleEnabled,
+    searchSessions, updateSession, deleteSession, loadSessionDeletionImpact, refreshSessions,
   } = useRuntimeContext();
   const [actionError, setActionError] = useState<string>();
   const [deleteTarget, setDeleteTarget] = useState<SessionSummary>();
@@ -46,16 +50,18 @@ export function SessionSidebar({ sessions, activeSessionId, collapsed, collapsib
   const lastInputQuery = useRef<string | null>(null);
   // URL 已发起、但受控输入还未同步到的值；用于避免输入 effect 把“迟到的 URL 值”当成用户清空。
   const pendingUrlQuery = useRef<string | null>(null);
-  const archivedViewRef = useRef(sessionArchivedView);
-  archivedViewRef.current = sessionArchivedView;
   const collapsedRail = collapsed && !mobile;
+  // 归档工作区有自己的 URL 与数据源；侧栏只负责最近会话，避免两个状态互相覆盖。
+  const onArchivePage = location.pathname === '/archive';
+  // 产物库/文件库也用 ?q= 表达本页搜索；侧栏只应在会话页同步 URL，避免两个搜索互相污染。
+  const onSessionSurface = location.pathname === '/' || location.pathname.startsWith('/c/');
 
-  /** URL → Provider：刷新、前进/后退恢复 q 与 archived；只改这两个参数。 */
+  /** URL → Provider：刷新、前进/后退恢复 q；归档与库页由各自页面管理。 */
   useEffect(() => {
-    if (mobile || !sessionLifecycleEnabled) return;
+    if (mobile || !sessionLifecycleEnabled || onArchivePage || !onSessionSurface) return;
     const applied = lastAppliedUrl.current;
-    if (applied && applied.q === urlFilters.q && applied.archived === urlFilters.archived) return;
-    lastAppliedUrl.current = urlFilters;
+    if (applied && applied.q === urlFilters.q) return;
+    lastAppliedUrl.current = { q: urlFilters.q, archived: false };
     lastInputQuery.current = urlFilters.q;
     if (urlFilters.q !== searchQuery) {
       pendingUrlQuery.current = urlFilters.q;
@@ -64,12 +70,11 @@ export function SessionSidebar({ sessions, activeSessionId, collapsed, collapsib
       pendingUrlQuery.current = null;
     }
     void searchSessions(urlFilters.q);
-    void setSessionArchivedView(urlFilters.archived);
-  }, [mobile, onSearchQueryChange, searchQuery, searchSessions, sessionLifecycleEnabled, setSessionArchivedView, urlFilters]);
+  }, [mobile, onArchivePage, onSearchQueryChange, onSessionSurface, searchQuery, searchSessions, sessionLifecycleEnabled, urlFilters]);
 
   /** 输入 → Provider + URL：250ms 防抖；清空立即恢复，检查器参数原样保留。 */
   useEffect(() => {
-    if (mobile || !sessionLifecycleEnabled) return;
+    if (mobile || !sessionLifecycleEnabled || onArchivePage) return;
     if (pendingUrlQuery.current !== null) {
       if (searchQuery.trim() === pendingUrlQuery.current) pendingUrlQuery.current = null;
       return;
@@ -79,22 +84,16 @@ export function SessionSidebar({ sessions, activeSessionId, collapsed, collapsib
     lastInputQuery.current = trimmed;
     const apply = () => {
       void searchSessions(trimmed);
-      const filters = { q: trimmed, archived: archivedViewRef.current };
-      lastAppliedUrl.current = filters;
-      setSearchParams((current) => writeSessionFilters(current, filters), { replace: true });
+      lastAppliedUrl.current = { q: trimmed, archived: false };
+      // 库页的 ?q= 属于产物/文件搜索，侧栏只过滤会话，不写回 URL。
+      if (onSessionSurface) {
+        setSearchParams((current) => writeSessionFilters(current, { q: trimmed, archived: false }), { replace: true });
+      }
     };
     if (!trimmed) { apply(); return; }
     const timer = window.setTimeout(apply, 250);
     return () => window.clearTimeout(timer);
-  }, [mobile, searchQuery, searchSessions, sessionLifecycleEnabled, setSearchParams]);
-
-  const toggleArchivedView = () => {
-    const next = !sessionArchivedView;
-    void setSessionArchivedView(next);
-    const filters = { q: searchQuery.trim(), archived: next };
-    lastAppliedUrl.current = filters;
-    setSearchParams((current) => writeSessionFilters(current, filters), { replace: true });
-  };
+  }, [mobile, onArchivePage, onSessionSurface, searchQuery, searchSessions, sessionLifecycleEnabled, setSearchParams]);
 
   const requestDelete = (session: SessionSummary) => {
     setDeleteTarget(session);
@@ -138,17 +137,30 @@ export function SessionSidebar({ sessions, activeSessionId, collapsed, collapsib
       </div>
       {!mobile && collapsible && <IconButton label="收起会话导航" size="sm" onClick={onToggle}><PanelLeftClose size={17} aria-hidden="true" /></IconButton>}
     </div>
+    <Button variant="secondary" block className={styles.newSession} leadingIcon={<MessageSquarePlus size={16} aria-hidden="true" />} onClick={onCreate}>新建对话</Button>
+    <nav className="wb-primary-nav" aria-label="主要能力">
+      <Link className="wb-nav-item" to="/" aria-current={location.pathname === '/' || location.pathname.startsWith('/c/') ? 'page' : undefined}>
+        <MessageSquare size={17} aria-hidden="true" /><span>对话</span>
+      </Link>
+      <Link className="wb-nav-item" to="/artifacts" aria-current={location.pathname === '/artifacts' ? 'page' : undefined}>
+        <FileText size={17} aria-hidden="true" /><span>产物库</span>
+      </Link>
+      <Link className="wb-nav-item" to="/files" aria-current={location.pathname === '/files' ? 'page' : undefined}>
+        <FolderOpen size={17} aria-hidden="true" /><span>文件库</span>
+      </Link>
+      <Link className="wb-nav-item" to="/images" aria-current={location.pathname === '/images' ? 'page' : undefined}>
+        <ImageIcon size={17} aria-hidden="true" /><span>图片生成</span>
+      </Link>
+    </nav>
     {sessionLifecycleEnabled && <Input ref={searchInputRef} label="按标题搜索会话" hideLabel variant="search"
       clearable clearLabel="清除会话搜索" inputSize="sm" placeholder="搜索会话" value={searchQuery}
       onChange={(event) => onSearchQueryChange?.(event.target.value)}
       onClear={() => { onSearchQueryChange?.(''); searchInputRef?.current?.focus(); }} />}
-    <Button variant="secondary" block className={styles.newSession} leadingIcon={<MessageSquarePlus size={16} aria-hidden="true" />} onClick={onCreate}>新建对话</Button>
-    {sessionLifecycleEnabled && <Button size="sm" variant="ghost" className={styles.archiveToggle} aria-pressed={sessionArchivedView}
-      onClick={toggleArchivedView}>
-      {sessionArchivedView ? '显示最近会话' : '显示归档会话'}
-    </Button>}
     <div className="wb-rail-label">
-      <span><History size={13} aria-hidden="true" /> {sessionArchivedView ? '归档' : '最近'}</span>
+      <span>最近</span>
+      <Link className="wb-rail-archive-link" to="/archive?state=archive">
+        <Archive size={13} aria-hidden="true" />归档
+      </Link>
     </div>
     {actionError && <InlineNotice tone="error" dismissLabel="关闭错误提示"
       onDismiss={() => setActionError(undefined)}>{actionError}</InlineNotice>}
@@ -160,8 +172,8 @@ export function SessionSidebar({ sessions, activeSessionId, collapsed, collapsib
       {sessionsError && displayedSessions.length === 0 && <ErrorState title="无法加载会话列表，请稍后重试。"
         actions={<Button size="sm" onClick={() => { void refreshSessions(); }}>重试</Button>} />}
       {displayedSessions.length === 0 && !sessionsLoading && !sessionsError && <EmptyState compact
-        title={sessionArchivedView ? '暂无归档会话' : sessionListActive ? '未找到匹配的会话' : '暂无会话'}
-        description={sessionArchivedView || sessionListActive ? undefined : '发出第一条消息后，它会出现在这里。'} />}
+        title={sessionListActive ? '未找到匹配的会话' : '暂无会话'}
+        description={sessionListActive ? undefined : '发出第一条消息后，它会出现在这里。'} />}
       {displayedSessions.map((session) => {
         const active = session.sessionId === activeSessionId;
         return <SessionRow key={session.sessionId} session={session} active={active} lifecycleEnabled={sessionLifecycleEnabled}
