@@ -3,7 +3,7 @@ package com.flocier.test.domain.react;
 import com.flocier.domain.agent.execute.model.ExecuteCommandEntity;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.react.ReActAgent;
-import com.flocier.domain.agent.runtime.agent.summary.SummaryAgent;
+import com.flocier.domain.agent.runtime.agent.react.ReactFinalAnswerResolver;
 import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
 import com.flocier.domain.agent.runtime.memory.working.SessionWorkingMemoryRepository;
 import com.flocier.domain.agent.execute.react.ReactAgentWorkflowExecuteStrategy;
@@ -28,6 +28,8 @@ public class ReactWorkflowLiveTest {
     private ReactAgentWorkflowExecuteStrategy reactAgentWorkflowExecuteStrategy;
     @Autowired
     private SessionWorkingMemoryRepository workingMemoryRepository;
+    @Autowired
+    private ReactFinalAnswerResolver reactFinalAnswerResolver;
 
     @Test
     public void shouldRunReactWorkflowThroughRealLlm() throws Exception {
@@ -52,7 +54,10 @@ public class ReactWorkflowLiveTest {
         reactAgentWorkflowExecuteStrategy.execute(command, context);
 
         Assert.assertNotNull(context.getAttribute(ReActAgent.REACT_RESULT_KEY));
-        Assert.assertNotNull(context.getAttribute(SummaryAgent.FINAL_SUMMARY_KEY));
+        String finalAnswer = reactFinalAnswerResolver.resolve(context);
+        Assert.assertNotNull(finalAnswer);
+        Assert.assertFalse(finalAnswer.isBlank());
+        Assert.assertEquals(finalAnswer, context.getResult());
         Assert.assertNotNull(context.getFinishReason());
         Assert.assertTrue(context.getMemory().stream().anyMatch(message ->
                 message.getRole() == LlmMessageRole.ASSISTANT

@@ -15,6 +15,7 @@ import com.flocier.domain.agent.ledger.adapter.repository.IArtifactLedgerReposit
 import com.flocier.domain.agent.ledger.adapter.repository.IRunLedgerRepository;
 import com.flocier.domain.agent.ledger.adapter.repository.ISessionLedgerRepository;
 import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
 import com.flocier.types.artifact.exception.ArtifactContentStoreException;
 import com.flocier.types.artifact.model.ArtifactAccessState;
 import com.flocier.types.auth.AuthenticatedUser;
@@ -151,7 +152,20 @@ public class ArtifactLibraryService {
         String reference = StringUtils.firstNonBlank(artifact.getSourceId(), artifact.getArtifactId());
         return ArtifactViewFactory.fromLive(artifact,
                 ArtifactDeliveryFileMapper.fromLedger(artifact, state, size,
-                        state == ArtifactAccessState.AVAILABLE), reference);
+                        state == ArtifactAccessState.AVAILABLE), reference, runTask(artifact.getRunId()));
+    }
+
+    /** 产物溯源只读该产物 Run 的原始任务，缺失时保持 null。 */
+    private String runTask(String runId) {
+        if (StringUtils.isBlank(runId)) {
+            return null;
+        }
+        try {
+            return runLedgerRepository.findByRunId(runId)
+                    .map(RunLedgerEntity::getQueryText).orElse(null);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
     }
 
     private void requireSessionOwned(AuthenticatedUser user, String sessionId) {

@@ -74,6 +74,10 @@ public class RuntimeReplayEventMapper {
                 incomplete[0] = true;
                 continue;
             }
+            if (entry instanceof LlmReplayEntry llm) {
+                events.addAll(llmEvents(run, llm, incomplete, sequence));
+                continue;
+            }
             if (entry instanceof ToolReplayEntry tool) {
                 events.addAll(toolEvents(run, tool, artifactIdsByTool, incomplete, sequence));
                 continue;
@@ -155,18 +159,6 @@ public class RuntimeReplayEventMapper {
     private RuntimeEvent mapEntry(RunLedgerEntity run, ReplayTimelineEntry entry,
                                   Map<String, List<String>> artifactIdsByTool, List<String> artifactIds,
                                   String primaryArtifactId, boolean[] incomplete, long sequence) {
-        if (entry instanceof LlmReplayEntry llm) {
-            // 缺失正文只标记 dataIncomplete，不把内部占位当模型正文展示。
-            String text = llm.getText();
-            if (!StringUtils.hasText(text)) {
-                incomplete[0] = true;
-                text = "";
-            }
-            return event(run, llm.getMetadata(), sequence, RuntimeEventType.LLM_RESPONSE,
-                    new LlmResponsePayload(value(llm.getLlmInvocationId(), "unknown-llm"), llm.getStepNo(),
-                            llm.getModel(), llm.getScene(),
-                            RuntimeEventToolPresentation.summary(text)));
-        }
         if (entry instanceof ArtifactReplayEntry artifact) {
             return artifactEvent(run, artifact, primaryArtifactId, sequence);
         }
@@ -187,6 +179,37 @@ public class RuntimeReplayEventMapper {
         }
         incomplete[0] = true;
         return null;
+    }
+
+    /**
+     * 一个 LlmReplayEntry 可能产生 reasoning + response 两个事件。
+     * 旧数据没有 toolCallCount，空正文仍按旧行为补空事件并标记 dataIncomplete；
+     * 新数据的纯工具轮没有正文时不发空事件。
+     */
+    private List<RuntimeEvent> llmEvents(RunLedgerEntity run, LlmReplayEntry llm,
+                                         boolean[] incomplete, long[] sequence) {
+        List<RuntimeEvent> events = new ArrayList<>();
+        String invocationId = value(llm.getLlmInvocationId(), "unknown-llm");
+        if (StringUtils.hasText(llm.getReasoning())) {
+            events.add(event(run, llm.getMetadata(), nextSequence(sequence), RuntimeEventType.LLM_REASONING,
+                    new LlmResponsePayload(invocationId, llm.getStepNo(), llm.getModel(), "llm_reasoning",
+                            RuntimeEventToolPresentation.summary(llm.getReasoning()), null), ":reasoning"));
+        }
+        String text = llm.getText();
+        Integer toolCallCount = llm.getToolCallCount();
+        if (StringUtils.hasText(text)) {
+            events.add(event(run, llm.getMetadata(), nextSequence(sequence), RuntimeEventType.LLM_RESPONSE,
+                    new LlmResponsePayload(invocationId, llm.getStepNo(), llm.getModel(), llm.getScene(),
+                            RuntimeEventToolPresentation.summary(text), toolCallCount)));
+            return List.copyOf(events);
+        }
+        if (toolCallCount == null) {
+            // 旧事件未知 toolCallCount：保留空正文兼容事件，并标记数据不完整。
+            incomplete[0] = true;
+            events.add(event(run, llm.getMetadata(), nextSequence(sequence), RuntimeEventType.LLM_RESPONSE,
+                    new LlmResponsePayload(invocationId, llm.getStepNo(), llm.getModel(), llm.getScene(), "", null)));
+        }
+        return List.copyOf(events);
     }
 
     private List<RuntimeEvent> toolEvents(RunLedgerEntity run, ToolReplayEntry tool,
@@ -264,7 +287,8 @@ public class RuntimeReplayEventMapper {
                         visibility(artifact.getVisibility()), value(artifact.getToolInvocationId(), artifact.getSourceToolInvocationId()),
                         delivery.getSourceStage(), delivery.getAccessState().name(),
                         delivery.getPreview(), delivery.isPreviewSupported(), delivery.isDownloadSupported(),
-                        ArtifactViewFactory.fromReplay(artifact, delivery, reference, primaryArtifactId)));
+                        ArtifactViewFactory.fromReplay(artifact, delivery, reference, primaryArtifactId,
+                                run == null ? null : run.getQueryText())));
     }
 
     private RuntimeEvent completedFallback(RunLedgerEntity run, List<String> artifactIds, String primaryArtifactId,
@@ -291,8 +315,15 @@ public class RuntimeReplayEventMapper {
 
     private RuntimeEvent event(RunLedgerEntity run, ReplayEntryMetadata metadata, long sequence,
                                RuntimeEventType type, RuntimeEventPayload payload) {
+        return event(run, metadata, sequence, type, payload, "");
+    }
+
+    /** 同一 LlmReplayEntry 的 reasoning/response 共用一个 metadata eventId，必须加后缀区分。 */
+    private RuntimeEvent event(RunLedgerEntity run, ReplayEntryMetadata metadata, long sequence,
+                               RuntimeEventType type, RuntimeEventPayload payload, String eventIdSuffix) {
         return new RuntimeEvent(RuntimeEvent.SCHEMA_VERSION_V1,
-                "history:" + runId(run) + ":" + value(metadata.getEventId(), type.name().toLowerCase(Locale.ROOT)), sequence,
+                "history:" + runId(run) + ":" + value(metadata.getEventId(), type.name().toLowerCase(Locale.ROOT))
+                        + eventIdSuffix, sequence,
                 type, occurredAt(metadata.getOccurredAt(), run), sessionId(run), runId(run), requestId(run), agentId(run), payload);
     }
 

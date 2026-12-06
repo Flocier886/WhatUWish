@@ -35,7 +35,9 @@ public class ReactorConfig {
 
              # 工作方式
              - Think, then act：非平凡工具序列前先简短规划；禁止投机式乱调工具。
+             - 每次调用工具前，先用一句用户能看懂的话说明准备做什么；不要在正文里输出工具参数、observation 或完整 artifact ID。
              - 信息够了就停下并交付，不要无限深挖。
+             - 如需交付文件，在最终回复正文后使用 $$$ 单独列出 artifactKey；只列出需要交付的 key。
              - Smallest helpful response：先结论；禁止套话开场/收尾；短问一段话。
              - Cite what you did：动过文件/工具时，结尾摘要路径与关键数字；禁止重贴 tool 大输出、整表、HTML 正文。
              - Surface failures clearly：写清工具名与错误要点；相同失败入参不反复重试。
@@ -142,14 +144,9 @@ public class ReactorConfig {
     @Value("${reactor.agent.react.temperature:0.2}")
     private Double reactTemperature;
 
+    /** 工作记忆压缩摘要使用的模型；终答已改为读取 ReAct 最后一条 assistant 文本，不再二次摘要。 */
     @Value("${reactor.agent.summary.model:}")
     private String summaryModelName;
-
-    @Value("${reactor.agent.summary.temperature:0.2}")
-    private Double summaryTemperature;
-
-    @Value("${reactor.agent.summary.prompt:}")
-    private String summaryPrompt;
 
     /** 与新版 master 一致，供宿主 CLI 与 Web Fetch 子进程复用可选代理。 */
     @Value("${autobots.autoagent.web_fetch_proxy:}")
@@ -196,10 +193,6 @@ public class ReactorConfig {
 
     public String resolveReactSystemPrompt() {
         return normalizeReactPrompt(reactSystemPromptMap.get("default"), DEFAULT_REACT_SYSTEM_PROMPT);
-    }
-
-    public String resolveSummaryPrompt() {
-        return summaryPrompt == null ? "" : summaryPrompt;
     }
 
     public java.util.List<String> getDefaultEnabledTools() {

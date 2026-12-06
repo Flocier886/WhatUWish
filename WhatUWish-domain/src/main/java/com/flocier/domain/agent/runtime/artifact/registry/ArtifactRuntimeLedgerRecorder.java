@@ -61,7 +61,11 @@ public class ArtifactRuntimeLedgerRecorder {
                 ArtifactLedgerEntity entity = recordOne(toolInvocation, result, binding);
                 if (entity != null) {
                     recorded.add(entity);
-                    publishSafely(entity, context);
+                    // 同一 Run 重复输出被账本去重时，复用原 Artifact，不再发第二条创建事件。
+                    if (binding.getDescriptor() != null
+                            && entity.getArtifactId().equals(binding.getDescriptor().getArtifactId())) {
+                        publishSafely(entity, context);
+                    }
                 }
             }
         } catch (Exception e) {

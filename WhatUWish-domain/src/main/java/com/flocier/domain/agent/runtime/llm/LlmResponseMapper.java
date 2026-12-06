@@ -2,6 +2,7 @@ package com.flocier.domain.agent.runtime.llm;
 
 import com.flocier.domain.agent.runtime.llm.LlmBehaviorConfig;
 import com.flocier.domain.agent.runtime.llm.LlmResolvedModel;
+import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.metadata.ChatResponseMetadata;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -27,10 +28,17 @@ public class LlmResponseMapper {
             extMetadata.put("rateLimit", metadata.getRateLimit());
         }
 
+        AssistantMessage output = response == null || response.getResult() == null
+                ? null : response.getResult().getOutput();
+        LlmReasoningExtractor.Extraction extraction = LlmReasoningExtractor.extract(
+                output == null ? null : output.getText(),
+                output == null ? Map.of() : output.getMetadata());
+
         return LlmResponse.builder()
                 .model(responseModel(resolvedModel, metadata))
                 .provider(resolvedModel.getConfig().getProvider())
-                .text(extractText(response))
+                .text(extraction.text())
+                .reasoning(extraction.reasoning())
                 .finishReason(extractFinishReason(response))
                 .usage(Boolean.TRUE.equals(behaviorConfig.getExtractUsage()) ? mapUsage(usage) : null)
                 .metadata(extMetadata)

@@ -3,6 +3,8 @@ package com.flocier.domain.agent.runtime.llm.toolask;
 import com.flocier.domain.agent.runtime.LlmRuntimeDependencies;
 import com.flocier.domain.agent.runtime.agent.RunCancellationToken;
 import com.flocier.domain.agent.runtime.llm.LlmCallCancellation;
+import com.flocier.domain.agent.runtime.llm.LlmReasoningExtractor;
+import com.flocier.domain.agent.runtime.llm.LlmStreamAggregator;
 import com.flocier.domain.agent.runtime.llm.ToolCall;
 import com.flocier.domain.agent.runtime.llm.LlmResolvedModel;
 import com.flocier.domain.agent.ledger.service.LedgerFactService;
@@ -55,7 +57,9 @@ public class ToolAskExecutor {
 
         ChatResponse response;
         try {
-            response = LlmCallCancellation.call(effectiveToken, () -> chatModel.call(prompt));
+            response = streamOrFallback(chatModel, prompt, resolvedModel.getConfig().getModel(),
+                    effectiveRequest.getCurrentStep(), resolvedModel.getConfig().getTimeoutSeconds(),
+                    effectiveToken);
         } catch (RuntimeException failure) {
             if (com.flocier.domain.agent.runtime.llm.LlmTimeoutException.isTimeout(failure)) {
                 throw new com.flocier.domain.agent.runtime.llm.LlmTimeoutException("LLM 调用超时", failure);
@@ -83,6 +87,21 @@ public class ToolAskExecutor {
             mapped.getMetadata().put("ledgerLlmInvocationId", invocation.getLlmInvocationId());
         }
         return mapped;
+    }
+
+    /**
+     * 流式聚合；只有正文/tool_calls/reasoning 都没有时才回退一次非流式。
+     * 单独成方法便于验证“finish-only 流必须触发回退”。
+     */
+    static ChatResponse streamOrFallback(OpenAiChatModel chatModel, Prompt prompt, String modelName,
+                                         int step, Integer timeoutSeconds, RunCancellationToken token) {
+        ChatResponse response = LlmStreamAggregator.aggregate(chatModel.stream(prompt), timeoutSeconds, token);
+        if (LlmStreamAggregator.hasPayload(response)) {
+            return response;
+        }
+        // 空流回退：部分网关首次流式返回空载荷，按 master 约定重试一次非流式。
+        log.warn("toolAsk stream empty, retry non-stream, model={}, step={}", modelName, step);
+        return LlmCallCancellation.call(token, () -> chatModel.call(prompt));
     }
 
     private ToolAskRequest validateAndReturn(ToolAskRequest request) {
@@ -118,6 +137,12 @@ public class ToolAskExecutor {
         Generation generation = response == null ? null : response.getResult();
         AssistantMessage output = generation == null ? null : generation.getOutput();
         String rawText = output == null ? null : output.getText();
+        Map<String, Object> assistantMetadata = output == null ? Map.of() : output.getMetadata();
+        LlmReasoningExtractor.Extraction extraction = LlmReasoningExtractor.extract(rawText, assistantMetadata);
+        // 只记录字段名与长度，便于定位网关是否真的返回 reasoning；不记录正文。
+        log.debug("toolAsk reasoning, length={}, metadataKeys={}",
+                extraction.reasoning() == null ? 0 : extraction.reasoning().length(),
+                assistantMetadata.keySet());
 
         Map<String, Object> metadata = new LinkedHashMap<>();
         if (response != null && response.getMetadata() != null) {
@@ -150,7 +175,8 @@ public class ToolAskExecutor {
         return ToolAskResponse.builder()
                 .completed(toolCalls.isEmpty())
                 .finishReason(finishReason)
-                .thought(rawText)
+                .thought(extraction.text())
+                .reasoning(extraction.reasoning())
                 .toolCalls(toolCalls)
                 .rawResponse(rawText)
                 .model(response != null && response.getMetadata() != null && response.getMetadata().getModel() != null

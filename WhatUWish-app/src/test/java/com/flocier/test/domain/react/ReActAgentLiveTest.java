@@ -2,7 +2,7 @@ package com.flocier.test.domain.react;
 
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.react.ReActAgent;
-import com.flocier.domain.agent.runtime.agent.summary.SummaryAgent;
+import com.flocier.domain.agent.runtime.agent.react.ReactFinalAnswerResolver;
 import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
 import org.junit.Assert;
 import org.junit.Test;
@@ -23,7 +23,7 @@ public class ReActAgentLiveTest {
     @Autowired
     private ReActAgent reActAgent;
     @Autowired
-    private SummaryAgent summaryAgent;
+    private ReactFinalAnswerResolver reactFinalAnswerResolver;
 
     @Test
     public void shouldRunReactAgentThroughRealLlm() {
@@ -37,12 +37,12 @@ public class ReActAgentLiveTest {
                 .build();
 
         String reactResult = reActAgent.run(context);
-        String finalSummary = summaryAgent.run(context);
+        String finalAnswer = reactFinalAnswerResolver.resolve(context);
 
         Assert.assertNotNull(reactResult);
         Assert.assertFalse(reactResult.isBlank());
-        Assert.assertNotNull(finalSummary);
-        Assert.assertFalse(finalSummary.isBlank());
+        Assert.assertNotNull(finalAnswer);
+        Assert.assertFalse(finalAnswer.isBlank());
         Assert.assertNotNull(context.getToolExecutionResults());
         Assert.assertFalse(context.getToolExecutionResults().isEmpty());
         Assert.assertTrue(context.getMemory().stream().anyMatch(message ->
@@ -57,7 +57,7 @@ public class ReActAgentLiveTest {
         List<String> trace = context.getAttribute(ReActAgent.REACT_TRACE_KEY);
         Assert.assertNotNull(trace);
         Assert.assertFalse(trace.isEmpty());
-        Assert.assertNotNull(context.getAttribute(SummaryAgent.FINAL_SUMMARY_KEY));
+        Assert.assertEquals(finalAnswer, context.getResult());
         Assert.assertNotNull(context.getAttribute(ReActAgent.REACT_LAST_PROMPT_KEY));
     }
 }

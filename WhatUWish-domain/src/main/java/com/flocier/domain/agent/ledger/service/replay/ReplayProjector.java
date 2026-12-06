@@ -68,7 +68,9 @@ public class ReplayProjector {
     private LlmReplayEntry projectLlm(LlmInvocationLedgerEntity llm, int sequence) {
         return new LlmReplayEntry(new ReplayEntryMetadata("llm:" + llm.getLlmInvocationId(), sequence,
                 llm.getFinishedAt() == null ? llm.getStartedAt() : llm.getFinishedAt(), llm.getRunId(), false),
-                llm.getLlmInvocationId(), llm.getStepNo(), llm.getModel(), llm.getScene(), llmText(llm));
+                llm.getLlmInvocationId(), llm.getStepNo(), llm.getModel(), llm.getScene(),
+                llmResponseValue(llm, "text"), llmResponseValue(llm, "reasoning"),
+                llmToolCallCount(llm));
     }
 
     private ArtifactReplayEntry projectArtifact(ArtifactLedgerEntity artifact, ExecutionToolInvocation tool, int sequence) {
@@ -138,13 +140,31 @@ public class ReplayProjector {
                 result.getPrimaryArtifactId()));
     }
 
-    private String llmText(LlmInvocationLedgerEntity llm) {
+    /** 读取 response_payload_json 的文本字段；旧数据缺失时正文回退 responseSummary。 */
+    private String llmResponseValue(LlmInvocationLedgerEntity llm, String field) {
         try {
             JSONObject response = JSON.parseObject(llm.getResponsePayloadJson());
-            String text = response == null ? null : response.getString("text");
-            return StringUtils.hasText(text) ? text : llm.getResponseSummary();
+            String value = response == null ? null : response.getString(field);
+            if (StringUtils.hasText(value)) {
+                return value;
+            }
+            return "text".equals(field) ? llm.getResponseSummary() : null;
         } catch (RuntimeException ignored) {
-            return llm.getResponseSummary();
+            return "text".equals(field) ? llm.getResponseSummary() : null;
+        }
+    }
+
+    /** 旧数据没有 toolCallCount；返回 null 让回放保留兼容分支。 */
+    private Integer llmToolCallCount(LlmInvocationLedgerEntity llm) {
+        try {
+            JSONObject response = JSON.parseObject(llm.getResponsePayloadJson());
+            Object value = response == null ? null : response.get("toolCallCount");
+            if (value instanceof Number number) {
+                return number.intValue();
+            }
+            return value == null ? null : Integer.valueOf(String.valueOf(value));
+        } catch (RuntimeException ignored) {
+            return null;
         }
     }
 

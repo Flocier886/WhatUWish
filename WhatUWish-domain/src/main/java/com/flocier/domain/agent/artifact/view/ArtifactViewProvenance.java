@@ -13,4 +13,6 @@ public final class ArtifactViewProvenance {
     private final String toolCallId;
     private final Integer stepNo;
     private final String stage;
+    /** 生成该产物的 Run 原始任务；取自 Run.queryText，缺失为 null。 */
+    private final String runTask;
 }

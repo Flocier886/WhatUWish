@@ -9,6 +9,7 @@ import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFile;
 import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFileMapper;
 import com.flocier.domain.agent.artifact.view.ArtifactViewFactory;
 import com.flocier.domain.agent.runtime.llm.LlmResponse;
+import com.flocier.domain.agent.ledger.adapter.repository.IRunLedgerRepository;
 import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.LlmInvocationLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
@@ -33,6 +34,9 @@ public class RuntimeEventMapper {
     private boolean hitlEnabled;
     @Autowired(required = false)
     private UserInputRequestRepository userInputRequestRepository;
+    /** 产物溯源需要 Run 的任务原文；测试直接构造时保持 null。 */
+    @Autowired(required = false)
+    private IRunLedgerRepository runLedgerRepository;
 
     public RuntimeEventDraft runStarted(RunLedgerEntity run, AgentContext context) {
         return draft(RuntimeEventType.RUN_STARTED, run, run.getStartedAt(),
@@ -70,11 +74,24 @@ public class RuntimeEventMapper {
     }
 
     public RuntimeEventDraft llmResponse(LlmInvocationLedgerEntity invocation, String text) {
+        return llmResponse(invocation, text, null);
+    }
+
+    /** toolCallCount 为 null 表示旧调用未知；空正文由调用方决定是否发布。 */
+    public RuntimeEventDraft llmResponse(LlmInvocationLedgerEntity invocation, String text, Integer toolCallCount) {
         return new RuntimeEventDraft(RuntimeEventType.LLM_RESPONSE, instant(invocation.getFinishedAt()),
                 invocation.getSessionId(), invocation.getRunId(), invocation.getRequestId(),
                 agentId(invocation.getExt()), new LlmResponsePayload(invocation.getLlmInvocationId(), invocation.getStepNo(),
                 invocation.getModel(), invocation.getScene(), RuntimeEventToolPresentation.summary(
-                        firstNonBlank(text, invocation.getResponseSummary()))));
+                        firstNonBlank(text, invocation.getResponseSummary())), toolCallCount));
+    }
+
+    /** reasoning 是独立事件，scene 固定为 llm_reasoning；与 LLM_RESPONSE 共用 invocation 身份。 */
+    public RuntimeEventDraft llmReasoning(LlmInvocationLedgerEntity invocation, String reasoning) {
+        return new RuntimeEventDraft(RuntimeEventType.LLM_REASONING, instant(invocation.getFinishedAt()),
+                invocation.getSessionId(), invocation.getRunId(), invocation.getRequestId(),
+                agentId(invocation.getExt()), new LlmResponsePayload(invocation.getLlmInvocationId(), invocation.getStepNo(),
+                        invocation.getModel(), "llm_reasoning", RuntimeEventToolPresentation.summary(reasoning), null));
     }
 
     public RuntimeEventDraft toolResult(ToolInvocationLedgerEntity invocation, ToolExecutionResult result) {
@@ -117,7 +134,21 @@ public class RuntimeEventMapper {
                         normalizeVisibility(artifact.getVisibility()), artifact.getToolInvocationId(),
                         delivery.getSourceStage(), delivery.getAccessState().name(),
                         delivery.getPreview(), delivery.isPreviewSupported(), delivery.isDownloadSupported(),
-                        ArtifactViewFactory.fromLive(artifact, delivery, reference)));
+                        ArtifactViewFactory.fromLive(artifact, delivery, reference, runTask(artifact.getRunId()))));
+    }
+
+    /** 产物溯源只读本 Run 的原始任务；读取失败降级为 null，不阻断事件发布。 */
+    private String runTask(String runId) {
+        if (runLedgerRepository == null || StringUtils.isBlank(runId)) {
+            return null;
+        }
+        try {
+            return runLedgerRepository.findByRunId(runId)
+                    .map(RunLedgerEntity::getQueryText).orElse(null);
+        } catch (RuntimeException failure) {
+            log.warn("产物任务溯源读取失败, runId={}, errorType={}", runId, failure.getClass().getSimpleName());
+            return null;
+        }
     }
 
     public RuntimeEventDraft status(AgentContext context, String message) {

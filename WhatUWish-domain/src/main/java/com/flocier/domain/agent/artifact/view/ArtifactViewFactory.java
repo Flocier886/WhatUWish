@@ -20,15 +20,22 @@ public final class ArtifactViewFactory {
     private static final Pattern RELATIVE_PATH =
             Pattern.compile("^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$");
     private static final int RELATIVE_PATH_MAX_LENGTH = 255;
+    private static final int RUN_TASK_MAX_LENGTH = 2000;
     private static final String DEFAULT_NAME = "未命名产物";
     private static final String DEFAULT_ARTIFACT_TYPE = "artifact";
 
     private ArtifactViewFactory() {
     }
 
-    /** 实时 ARTIFACT_CREATED：primary 在实时阶段固定未知。 */
+    /** 兼容旧调用：没有 Run 任务文本时 provenance.runTask 为 null。 */
     public static ArtifactViewV1 fromLive(ArtifactLedgerEntity artifact, ArtifactDeliveryFile delivery,
                                           String reference) {
+        return fromLive(artifact, delivery, reference, null);
+    }
+
+    /** 实时 ARTIFACT_CREATED：primary 在实时阶段固定未知。 */
+    public static ArtifactViewV1 fromLive(ArtifactLedgerEntity artifact, ArtifactDeliveryFile delivery,
+                                          String reference, String runTask) {
         ArtifactViewProvenance provenance = ArtifactViewProvenance.builder()
                 .sourceType(artifact == null ? null : blankToNull(artifact.getSourceType()))
                 .sourceName(artifact == null ? null : blankToNull(artifact.getSourceName()))
@@ -36,6 +43,7 @@ public final class ArtifactViewFactory {
                 .toolCallId(artifact == null ? null : blankToNull(artifact.getToolCallId()))
                 .stepNo(null)
                 .stage(delivery == null ? null : blankToNull(delivery.getSourceStage()))
+                .runTask(sanitizeRunTask(runTask))
                 .build();
         return build(delivery, reference, visibility(artifact == null ? null : artifact.getVisibility()),
                 metadataRelativePath(artifact == null ? null : artifact.getMetadataJson()), provenance, null, null,
@@ -50,6 +58,11 @@ public final class ArtifactViewFactory {
      */
     public static ArtifactViewV1 fromReplay(ArtifactReplayEntry artifact, ArtifactDeliveryFile delivery,
                                             String reference, String primaryArtifactId) {
+        return fromReplay(artifact, delivery, reference, primaryArtifactId, null);
+    }
+
+    public static ArtifactViewV1 fromReplay(ArtifactReplayEntry artifact, ArtifactDeliveryFile delivery,
+                                            String reference, String primaryArtifactId, String runTask) {
         String artifactId = delivery == null ? null : delivery.getArtifactId();
         Boolean primary = StringUtils.isBlank(primaryArtifactId) || artifactId == null
                 ? null : Boolean.valueOf(primaryArtifactId.equals(artifactId));
@@ -60,6 +73,7 @@ public final class ArtifactViewFactory {
                 .toolCallId(artifact == null ? null : blankToNull(artifact.getToolCallId()))
                 .stepNo(null)
                 .stage(delivery == null ? null : blankToNull(delivery.getSourceStage()))
+                .runTask(sanitizeRunTask(runTask))
                 .build();
         return build(delivery, reference, visibility(artifact == null ? null : artifact.getVisibility()),
                 sanitizeRelativePath(artifact == null ? null : artifact.getRelativePath()), provenance, primary, null,
@@ -201,7 +215,22 @@ public final class ArtifactViewFactory {
                 || provenance.getToolInvocationId() != null
                 || provenance.getToolCallId() != null
                 || provenance.getStepNo() != null
-                || provenance.getStage() != null);
+                || provenance.getStage() != null
+                || provenance.getRunTask() != null);
+    }
+
+    /** Run 任务来自用户输入；去掉控制字符并限长，避免视图被超长正文撑爆。 */
+    private static String sanitizeRunTask(String value) {
+        if (StringUtils.isBlank(value)) {
+            return null;
+        }
+        String normalized = value.replace("\r\n", "\n").replace('\r', '\n')
+                .replaceAll("[\\p{Cntrl}&&[^\\n\\t]]", "").trim();
+        if (normalized.isEmpty()) {
+            return null;
+        }
+        return normalized.length() <= RUN_TASK_MAX_LENGTH
+                ? normalized : normalized.substring(0, RUN_TASK_MAX_LENGTH) + "…";
     }
 
     private static ArtifactAccessState parseAccessState(String value) {

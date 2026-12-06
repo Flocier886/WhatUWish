@@ -18,7 +18,7 @@ import com.flocier.domain.agent.ledger.service.replay.ReplayProjector;
 import com.flocier.domain.agent.ledger.service.replay.ToolReplayProjectorRegistry;
 import com.flocier.domain.agent.ledger.service.replay.artifact.ArtifactReplayResolver;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
-import com.flocier.domain.agent.runtime.agent.summary.SummaryAgent;
+import com.flocier.domain.agent.runtime.agent.react.ReactFinalAnswerResolver;
 import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeDescriptor;
 import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeFormatter;
 import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeRegistry;
@@ -62,7 +62,7 @@ public class ArtifactPrimaryReplayConsistencyTest {
         fixture.saveArtifact("chart", "chart.png", "image", "image/png",
                 "{\"preview\":{\"kind\":\"image\",\"schemaVersion\":\"v1\"}}");
 
-        // SummaryAgent 显式只交付第二个产物；实时与持久化都必须以 chart 为准。
+        // ReAct 终答显式只交付第二个产物；实时与持久化都必须以 chart 为准。
         context.setAttribute(LedgerFactService.PRIMARY_ARTIFACT_ID_ATTRIBUTE, "chart");
         fixture.factService.recordRunFinished(context, "COMPLETED", "done", null, null);
 
@@ -95,11 +95,11 @@ public class ArtifactPrimaryReplayConsistencyTest {
         registry.register(source, descriptor("report", "report.md", "report", "text/markdown"));
         registry.register(source, descriptor("chart", "chart.png", "image", "image/png"));
 
-        // SummaryAgent 实际写出的选择：摘要正文 + $$$ + 非首个 artifactKey。
+        // ReAct 实际写出的选择：终答正文 + $$$ + 非首个 artifactKey。
         ArtifactSelectionResult selection = new ArtifactSelectionParser().parse(
                 "交付图表。" + ArtifactRuntimeFormatter.ARTIFACT_DELIMITER + "\ncall-1::chart", registry);
         Assert.assertEquals("chart", selection.primaryArtifactId());
-        context.setAttribute(SummaryAgent.FINAL_ARTIFACT_SELECTION_KEY, selection);
+        context.setAttribute(ReactFinalAnswerResolver.FINAL_ARTIFACT_SELECTION_KEY, selection);
 
         // strategy 投影：FINAL_ARTIFACT_SELECTION_KEY -> PRIMARY_ARTIFACT_ID_ATTRIBUTE。
         ReactAgentWorkflowExecuteStrategy.projectPrimaryArtifact(context);

@@ -51,6 +51,33 @@ def test_validate_public_http_url_rejects_dns_failure_and_non_global_ip():
     assert error.value.error_code == "fetch_target_not_allowed"
 
 
+def test_validate_public_http_url_reports_tun_fake_ip_with_actionable_message(monkeypatch):
+    for key in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+        monkeypatch.delenv(key, raising=False)
+
+    with pytest.raises(ToolExecutionError) as error:
+        validate_public_http_url("https://tun.example/page", resolver_for({"tun.example": "198.18.0.7"}))
+    assert error.value.error_code == "fetch_proxy_tun_fake_ip"
+    assert "代理" in str(error.value) and "TUN" in str(error.value)
+
+
+def test_validate_public_http_url_allows_tun_fake_ip_when_proxy_is_configured(monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:7890")
+
+    assert validate_public_http_url(
+        "https://tun.example/page", resolver_for({"tun.example": "198.18.0.7"})
+    ) == "https://tun.example/page"
+
+
+def test_validate_public_http_url_keeps_private_target_blocked_with_proxy(monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:7890")
+
+    with pytest.raises(ToolExecutionError) as error:
+        validate_public_http_url("https://internal.example/", resolver_for({"internal.example": "10.0.0.5"}))
+    assert error.value.error_code == "fetch_target_not_allowed"
+    assert "内网" in str(error.value)
+
+
 def test_safe_fetcher_rejects_redirect_to_private_target_before_request():
     requested_urls: list[str] = []
 

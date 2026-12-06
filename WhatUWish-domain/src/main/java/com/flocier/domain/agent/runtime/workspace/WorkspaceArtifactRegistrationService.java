@@ -121,6 +121,13 @@ public class WorkspaceArtifactRegistrationService {
         String idempotencyKey = "workspace:" + artifactId;
         ArtifactLedgerEntity existing = artifacts.findByIdempotencyKey(idempotencyKey).orElse(null);
         if (existing != null) return result(existing, relative, false);
+        // 显式登记命中本 Run 已自动登记的同路径/同内容产物时复用原 Artifact，不再写新对象。
+        ArtifactLedgerEntity sameRunOutput = findSameRunOutput(runId, relative, hash);
+        if (sameRunOutput != null) {
+            log.info("workspace artifact deduplicated, runId={}, path={}, existingArtifactId={}",
+                    runId, relative, sameRunOutput.getArtifactId());
+            return result(sameRunOutput, relative, false);
+        }
 
         String key = keys.build(artifactId);
         String mime = safeMime(path, content);
@@ -154,6 +161,43 @@ public class WorkspaceArtifactRegistrationService {
                 try { remover.remove(locator); } catch (Exception cleanup) { failure.addSuppressed(cleanup); }
             }
             throw failure;
+        }
+    }
+
+    /** 同一 Run 内同一相对路径且内容哈希一致即视为同一交付物。 */
+    private ArtifactLedgerEntity findSameRunOutput(String runId, String relative, String hash) {
+        try {
+            for (ArtifactLedgerEntity candidate : artifacts.findByRunId(runId)) {
+                if (candidate == null || Integer.valueOf(1).equals(candidate.getDeleted())) {
+                    continue;
+                }
+                String candidatePath = metadataPath(candidate.getMetadataJson());
+                if (relative.equals(candidatePath)
+                        && (candidate.getFileHash() == null || candidate.getFileHash().isBlank()
+                        || hash.equals(candidate.getFileHash()))) {
+                    return candidate;
+                }
+            }
+        } catch (RuntimeException failure) {
+            log.warn("workspace artifact dedupe lookup failed, runId={}, errorType={}",
+                    runId, failure.getClass().getSimpleName());
+        }
+        return null;
+    }
+
+    private String metadataPath(String metadataJson) {
+        if (metadataJson == null || metadataJson.isBlank()) {
+            return null;
+        }
+        try {
+            com.alibaba.fastjson.JSONObject metadata = JSON.parseObject(metadataJson);
+            if (metadata == null) {
+                return null;
+            }
+            String path = metadata.getString("workspacePath");
+            return path == null || path.isBlank() ? metadata.getString("relativePath") : path;
+        } catch (RuntimeException ignored) {
+            return null;
         }
     }
 

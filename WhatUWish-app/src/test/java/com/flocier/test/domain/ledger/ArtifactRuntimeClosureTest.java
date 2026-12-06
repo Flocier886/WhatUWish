@@ -27,8 +27,9 @@ import java.util.Optional;
 
 public class ArtifactRuntimeClosureTest {
 
+    /** T-20261205-07 §12：同一 Run 同一输出跨工具调用只保留首个 binding。 */
     @Test
-    public void shouldDeduplicateWithinSourceButKeepDifferentToolCalls() {
+    public void shouldDeduplicateSameOutputAcrossToolCalls() {
         ArtifactRuntimeRegistry registry = new ArtifactRuntimeRegistry();
         ArtifactRuntimeDescriptor descriptor = descriptor("artifact-1", "report.md", "visible", "output");
         ArtifactRuntimeSource first = source("call-1");
@@ -38,9 +39,9 @@ public class ArtifactRuntimeClosureTest {
         registry.register(first, descriptor);
         registry.register(second, descriptor);
 
-        Assert.assertEquals(2, registry.listBindings().size());
+        Assert.assertEquals(1, registry.listBindings().size());
         Assert.assertEquals(1, registry.findByToolCallId("call-1").size());
-        Assert.assertEquals(1, registry.findByToolCallId("call-2").size());
+        Assert.assertTrue(registry.findByToolCallId("call-2").isEmpty());
         Assert.assertEquals("call-1::artifact-1", registry.findByToolCallId("call-1").get(0).artifactKey());
     }
 

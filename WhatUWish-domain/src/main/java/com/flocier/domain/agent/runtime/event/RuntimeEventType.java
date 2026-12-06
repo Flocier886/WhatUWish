@@ -5,6 +5,8 @@ public enum RuntimeEventType {
     RUN_STARTED,
     INPUT_FILE,
     RUN_STATUS,
+    /** 模型原生 CoT / {@code <think>} 抽取；没有 reasoning 时不发。 */
+    LLM_REASONING,
     LLM_RESPONSE,
     TOOL_STARTED,
     TOOL_PROGRESS,

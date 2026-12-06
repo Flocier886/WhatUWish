@@ -5,7 +5,6 @@ import org.apache.commons.lang3.StringUtils;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.Objects;
 
 /**
  * 单次 Agent run 内 artifact 的唯一运行期事实源。
@@ -79,27 +78,43 @@ public class ArtifactRuntimeRegistry {
         return bindings.stream().filter(item -> artifactKey.equals(item.artifactKey())).findFirst().orElse(null);
     }
 
+    /**
+     * 同一 Run 内按 artifact 身份去重：artifactId、存储键、文件名+哈希或相对路径+哈希。
+     * 不同工具调用重复声明同一输出时复用首个 binding，避免重复账本与重复交付。
+     */
     private boolean sameIdentity(ArtifactRuntimeBinding left, ArtifactRuntimeBinding right) {
-        if (left == null || right == null || left.getSource() == null || right.getSource() == null
-                || left.getDescriptor() == null || right.getDescriptor() == null
-                || !Objects.equals(left.getSource().sourceKey(), right.getSource().sourceKey())) {
+        if (left == null || right == null || left.getDescriptor() == null || right.getDescriptor() == null) {
             return false;
         }
-        String leftIdentity = descriptorIdentity(left.getDescriptor());
-        String rightIdentity = descriptorIdentity(right.getDescriptor());
-        return StringUtils.isNotBlank(leftIdentity) && leftIdentity.equals(rightIdentity);
+        ArtifactRuntimeDescriptor first = left.getDescriptor();
+        ArtifactRuntimeDescriptor second = right.getDescriptor();
+        if (StringUtils.isNotBlank(first.getArtifactId()) && StringUtils.isNotBlank(second.getArtifactId())
+                && first.getArtifactId().equals(second.getArtifactId())) {
+            return true;
+        }
+        if (StringUtils.isNotBlank(first.getStorageKey()) && StringUtils.isNotBlank(second.getStorageKey())
+                && first.getStorageKey().equals(second.getStorageKey())) {
+            return true;
+        }
+        if (StringUtils.isNotBlank(first.getFileName()) && StringUtils.isNotBlank(first.getFileHash())
+                && first.getFileName().equals(second.getFileName())
+                && first.getFileHash().equals(second.getFileHash())) {
+            return true;
+        }
+        String firstPath = metadataPath(first);
+        String secondPath = metadataPath(second);
+        return StringUtils.isNotBlank(firstPath) && StringUtils.isNotBlank(first.getFileHash())
+                && firstPath.equals(secondPath) && first.getFileHash().equals(second.getFileHash());
     }
 
-    private String descriptorIdentity(ArtifactRuntimeDescriptor descriptor) {
-        if (StringUtils.isNotBlank(descriptor.getArtifactId())) {
-            return "artifactId:" + descriptor.getArtifactId();
+    private String metadataPath(ArtifactRuntimeDescriptor descriptor) {
+        if (descriptor.getMetadata() == null) {
+            return null;
         }
-        if (StringUtils.isNotBlank(descriptor.getStorageKey())) {
-            return "storageKey:" + descriptor.getStorageKey();
+        Object value = descriptor.getMetadata().get("relativePath");
+        if (value == null) {
+            value = descriptor.getMetadata().get("workspacePath");
         }
-        if (StringUtils.isNotBlank(descriptor.getStorageRef()) && StringUtils.isNotBlank(descriptor.getFileName())) {
-            return "storageRef:" + descriptor.getStorageRef() + "|" + descriptor.getFileName();
-        }
-        return null;
+        return value == null ? null : String.valueOf(value);
     }
 }

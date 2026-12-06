@@ -1,6 +1,7 @@
 package com.flocier.domain.agent.ledger.service;
 
 import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONObject;
 import com.alibaba.fastjson.serializer.SerializerFeature;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
@@ -445,6 +446,8 @@ public class LedgerRecordingService {
                 ? new LinkedHashMap<>()
                 : new LinkedHashMap<>(response.getMetadata());
         responseMetadata.put("toolCalls", serializeToolCalls(response == null ? null : response.getToolCalls()));
+        responseMetadata.put("toolCallCount",
+                response == null || response.getToolCalls() == null ? 0 : response.getToolCalls().size());
         LlmRequest syntheticRequest = LlmRequest.builder()
                 .model(request == null ? null : request.getModel())
                 .messages(request == null ? null : request.getMessages())
@@ -456,6 +459,7 @@ public class LedgerRecordingService {
                 .model(response == null ? null : response.getModel())
                 .provider(response == null ? null : response.getProvider())
                 .text(response == null ? null : response.getThought())
+                .reasoning(response == null ? null : response.getReasoning())
                 .finishReason(response == null ? null : response.getFinishReason())
                 .usage(response == null ? null : response.getUsage())
                 .metadata(responseMetadata)
@@ -493,6 +497,13 @@ public class LedgerRecordingService {
                     entity.getRequestId());
             return artifactLedgerRepository.findByIdempotencyKey(entity.getIdempotencyKey()).orElse(null);
         }
+        // T-07 §12.1：同一 Run 内同一输出路径/内容只保留一条 Artifact，显式登记复用原 ID。
+        ArtifactLedgerEntity sameRunOutput = findSameRunOutput(entity);
+        if (sameRunOutput != null) {
+            log.info("ledger artifact deduplicated, runId={}, requestedArtifactId={}, existingArtifactId={}, sourceType={}",
+                    entity.getRunId(), entity.getArtifactId(), sameRunOutput.getArtifactId(), entity.getSourceType());
+            return sameRunOutput;
+        }
         log.info("ledger artifact record, artifactType={}, artifactName={}, sourceType={}, sourceId={}, sessionId={}, runId={}, requestId={}, traceId={}",
                 entity.getArtifactType(),
                 entity.getArtifactName(),
@@ -525,6 +536,11 @@ public class LedgerRecordingService {
         payload.put("provider", response == null ? null : response.getProvider());
         payload.put("model", response == null ? null : response.getModel());
         payload.put("text", response == null ? null : response.getText());
+        payload.put("reasoning", response == null ? null : response.getReasoning());
+        // reasoning 仍属于本次 react_tool_ask 行；该标记说明它对应的事件 scene。
+        payload.put("reasoningScene", response == null || StringUtils.isBlank(response.getReasoning())
+                ? null : "llm_reasoning");
+        payload.put("toolCallCount", toolCallCount(response));
         payload.put("finishReason", response == null ? null : response.getFinishReason());
         Map<String, Object> usage = new LinkedHashMap<>();
         usage.put("promptTokens", response == null || response.getUsage() == null ? null : response.getUsage().getPromptTokens());
@@ -533,6 +549,104 @@ public class LedgerRecordingService {
         payload.put("usage", usage);
         payload.put("metadata", response == null ? Map.of() : sanitizeForLedger(response.getMetadata()));
         return payload;
+    }
+
+    /** toolAsk 在 metadata 中写入本轮 tool call 数；普通 LlmResponse 为 null（旧事件未知）。 */
+    private Integer toolCallCount(LlmResponse response) {
+        if (response == null || response.getMetadata() == null) {
+            return null;
+        }
+        Object value = response.getMetadata().get("toolCallCount");
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(String.valueOf(value));
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    /** 同一 Run 内按输出路径 + 内容哈希（或文件名 + 哈希）判定重复产物。 */
+    private ArtifactLedgerEntity findSameRunOutput(ArtifactLedgerEntity candidate) {
+        if (candidate == null || StringUtils.isBlank(candidate.getRunId())) {
+            return null;
+        }
+        String candidatePath = artifactRelativePath(candidate);
+        String candidateHash = candidate.getFileHash();
+        if (StringUtils.isBlank(candidatePath) && StringUtils.isBlank(candidateHash)) {
+            return null;
+        }
+        try {
+            for (ArtifactLedgerEntity existing : artifactLedgerRepository.findByRunId(candidate.getRunId())) {
+                if (existing == null || Integer.valueOf(1).equals(existing.getDeleted())) {
+                    continue;
+                }
+                if (StringUtils.equals(candidate.getArtifactId(), existing.getArtifactId())) {
+                    continue;
+                }
+                if (sameOutput(existing, candidate, candidatePath, candidateHash)) {
+                    return existing;
+                }
+            }
+        } catch (RuntimeException failure) {
+            log.warn("ledger artifact dedupe lookup failed, runId={}, errorType={}",
+                    candidate.getRunId(), failure.getClass().getSimpleName());
+        }
+        return null;
+    }
+
+    private boolean sameOutput(ArtifactLedgerEntity existing, ArtifactLedgerEntity candidate,
+                               String candidatePath, String candidateHash) {
+        String existingPath = artifactRelativePath(existing);
+        if (StringUtils.isNotBlank(candidatePath) && candidatePath.equals(existingPath)) {
+            if (StringUtils.isBlank(candidateHash) || StringUtils.isBlank(existing.getFileHash())) {
+                return true;
+            }
+            return candidateHash.equals(existing.getFileHash());
+        }
+        return StringUtils.isNotBlank(candidateHash)
+                && candidateHash.equals(existing.getFileHash())
+                && StringUtils.equals(candidate.getFileName(), existing.getFileName());
+    }
+
+    private String artifactRelativePath(ArtifactLedgerEntity artifact) {
+        if (artifact == null) {
+            return null;
+        }
+        if (StringUtils.isNotBlank(artifact.getMetadataJson())) {
+            try {
+                JSONObject metadata = JSON.parseObject(artifact.getMetadataJson());
+                if (metadata != null) {
+                    String relative = firstNonBlank(metadata.getString("relativePath"),
+                            metadata.getString("workspacePath"));
+                    if (StringUtils.isNotBlank(relative)) {
+                        return normalizeRelativePath(relative);
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                // 旧 metadata 格式无效时继续尝试 sourceId。
+            }
+        }
+        if ("workspace_register".equalsIgnoreCase(artifact.getSourceType())
+                && StringUtils.isNotBlank(artifact.getSourceId())) {
+            return normalizeRelativePath(artifact.getSourceId());
+        }
+        return null;
+    }
+
+    private String normalizeRelativePath(String value) {
+        if (value == null) {
+            return null;
+        }
+        String normalized = value.replace('\\', '/').trim();
+        while (normalized.startsWith("./")) {
+            normalized = normalized.substring(2);
+        }
+        return normalized;
     }
 
     private List<Map<String, Object>> serializeLlmMessages(List<LlmMessage> messages) {

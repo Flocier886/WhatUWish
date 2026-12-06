@@ -37,9 +37,12 @@ public class ArtifactRuntimeRegistrationService {
         ArtifactLedgerEntity existing = artifactRepository.findByIdempotencyKey(idempotencyKey).orElse(null);
 
         ArtifactLedgerEntity artifact = existing;
+        boolean created = existing == null;
         if (artifact == null) {
             artifact = ledgerRecorder.recordBinding(invocation, runtimeResult(invocation),
                     ArtifactRuntimeBinding.builder().source(source).descriptor(descriptor).build());
+            // 账本按 Run 输出去重时返回既有 Artifact，不能当作新创建再发事件。
+            created = artifact != null && artifact.getArtifactId().equals(descriptor.getArtifactId());
         }
         if (artifact == null) {
             throw new IllegalStateException("Artifact 运行中登记未通过统一账本准入");
@@ -47,7 +50,7 @@ public class ArtifactRuntimeRegistrationService {
 
         AgentContext context = request.getContext();
         context.requireArtifactRuntimeRegistry().register(source, descriptor);
-        return new ArtifactRuntimeRegistrationResult(artifact, existing == null);
+        return new ArtifactRuntimeRegistrationResult(artifact, created);
     }
 
     /** 由 Artifact 模块拥有 Artifact 事件映射和提交后发布；调用方只决定与其他已持久化事实的顺序。 */
@@ -80,12 +83,15 @@ public class ArtifactRuntimeRegistrationService {
         for (ArtifactRuntimeDescriptor descriptor : descriptors) {
             String key = ledgerRecorder.idempotencyKeyFor(source, descriptor);
             ArtifactLedgerEntity existing = artifactRepository.findByIdempotencyKey(key).orElse(null);
-            ArtifactLedgerEntity artifact = existing == null
-                    ? ledgerRecorder.recordBinding(invocation, runtimeResult(invocation),
-                    ArtifactRuntimeBinding.builder().source(source).descriptor(descriptor).build())
-                    : existing;
+            ArtifactLedgerEntity artifact = existing;
+            boolean created = existing == null;
+            if (artifact == null) {
+                artifact = ledgerRecorder.recordBinding(invocation, runtimeResult(invocation),
+                        ArtifactRuntimeBinding.builder().source(source).descriptor(descriptor).build());
+                created = artifact != null && artifact.getArtifactId().equals(descriptor.getArtifactId());
+            }
             if (artifact == null) throw new IllegalStateException("材料产物账本登记失败");
-            results.add(new ArtifactRuntimeRegistrationResult(artifact, existing == null));
+            results.add(new ArtifactRuntimeRegistrationResult(artifact, created));
         }
         // 批次账本写完后才更新运行期 Registry；数据库提交失败仍需调用方撤回声明。
         for (ArtifactRuntimeDescriptor descriptor : descriptors) context.requireArtifactRuntimeRegistry().register(source, descriptor);

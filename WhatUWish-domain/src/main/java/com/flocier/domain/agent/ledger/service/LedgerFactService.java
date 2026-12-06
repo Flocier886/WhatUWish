@@ -146,8 +146,15 @@ public class LedgerFactService {
     public LlmInvocationLedgerEntity recordToolAsk(ToolAskRequest request, ToolAskResponse response) {
         if (AgentRunMode.isReview(request.getAttributes())) return null;
         LlmInvocationLedgerEntity entity = ledgerRecordingService.recordToolAsk(request, response);
-        if (entity != null) {
-            publishSafely(runtimeEventMapper.llmResponse(entity, response == null ? null : response.getThought()));
+        if (entity != null && response != null) {
+            // 先 reasoning 后正文；空正文不发空 LLM_RESPONSE，只保留该轮工具事件。
+            if (StringUtils.isNotBlank(response.getReasoning())) {
+                publishSafely(runtimeEventMapper.llmReasoning(entity, response.getReasoning()));
+            }
+            if (StringUtils.isNotBlank(response.getThought())) {
+                int toolCallCount = response.getToolCalls() == null ? 0 : response.getToolCalls().size();
+                publishSafely(runtimeEventMapper.llmResponse(entity, response.getThought(), toolCallCount));
+            }
         }
         return entity;
     }

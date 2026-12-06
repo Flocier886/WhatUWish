@@ -31,7 +31,7 @@ import java.util.UUID;
 /**
  * live prompt 正文捕获：用 Spy 记录真实模型请求，验证首轮/后续轮的实际消息组合。
  *
- * <p>只捕获 {@code toolAsk}（ReAct 决策），SummaryAgent 的文本调用不在范围。</p>
+ * <p>只捕获 {@code toolAsk}（ReAct 决策），终答已由主链最后一条 assistant 文本承担，不存在二次摘要调用。</p>
  */
 @RunWith(SpringRunner.class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)

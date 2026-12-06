@@ -11,7 +11,7 @@ import org.springframework.stereotype.Component;
 import java.util.LinkedHashSet;
 import java.util.List;
 
-/** 解析 SummaryAgent 的 $$$ artifactKey 选择段，未知或内部 key 不可交付。 */
+/** 解析 ReAct 终答的 $$$ artifactKey 选择段，未知或内部 key 不可交付。 */
 @Component
 public class ArtifactSelectionParser {
     public ArtifactSelectionResult parse(String response, ArtifactRuntimeRegistry registry) {

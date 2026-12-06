@@ -3,7 +3,6 @@ package com.flocier.domain.agent.execute.react.step;
 import cn.bugstack.wrench.design.framework.tree.StrategyHandler;
 import com.flocier.domain.agent.execute.model.ExecuteCommandEntity;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
-import com.flocier.domain.agent.runtime.agent.summary.SummaryAgent;
 import com.flocier.domain.agent.execute.react.step.factory.DefaultReactWorkflowStrategyFactory;
 import org.springframework.stereotype.Service;
 
@@ -12,12 +11,8 @@ public class ReactWorkflowFinishNode extends AbstractReactWorkflowNode {
 
     @Override
     protected String doApply(ExecuteCommandEntity requestParameter, DefaultReactWorkflowStrategyFactory.DynamicContext dynamicContext) {
-        AgentContext agentContext = agentContext(dynamicContext);
-        String finalSummary = agentContext.getAttribute(SummaryAgent.FINAL_SUMMARY_KEY);
-        if (finalSummary == null) {
-            finalSummary = agentContext.getResult();
-        }
-        return finalSummary;
+        // 终答已由 ReactWorkflowRunAgentsNode 从 ReAct 记忆解析；这里不再做二次 LLM 总结。
+        return agentContext(dynamicContext).getResult();
     }
 
     @Override

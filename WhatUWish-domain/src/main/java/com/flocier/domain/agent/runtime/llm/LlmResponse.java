@@ -23,6 +23,9 @@ public class LlmResponse {
 
     private String text;
 
+    /** 网关原生 reasoning 或正文 {@code <think>} 段落；没有时保持 null。 */
+    private String reasoning;
+
     private String finishReason;
 
     private LlmUsage usage;

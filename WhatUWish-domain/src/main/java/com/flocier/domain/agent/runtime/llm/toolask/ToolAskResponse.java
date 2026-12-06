@@ -24,6 +24,9 @@ public class ToolAskResponse {
 
     private String thought;
 
+    /** 网关原生 reasoning 或 {@code <think>} 段落；没有时保持 null。 */
+    private String reasoning;
+
     @Builder.Default
     private List<ToolCall> toolCalls = new ArrayList<>();
 

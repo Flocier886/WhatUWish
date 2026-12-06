@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import os
 import socket
 from dataclasses import dataclass
 from typing import Callable
@@ -14,6 +15,15 @@ from app.runtime.errors import ToolExecutionError
 
 
 DEFAULT_MAX_REDIRECTS = 5
+# Clash/Surge 等 TUN 模式常用的 fake-IP 网段；不是真实目标地址。
+TUN_FAKE_IP_NETWORK = ipaddress.ip_network("198.18.0.0/15")
+
+
+def _proxy_configured(scheme: str) -> bool:
+    """只有显式配置了出口代理时才允许 fake-IP 交给代理解析。"""
+    keys = (("HTTPS_PROXY", "https_proxy") if scheme.lower() == "https"
+            else ("HTTP_PROXY", "http_proxy"))
+    return any((os.environ.get(key) or "").strip() for key in keys)
 
 
 def validate_public_http_url(url: str, resolver: Callable[..., list[tuple]] = socket.getaddrinfo) -> str:
@@ -45,8 +55,21 @@ def validate_public_http_url(url: str, resolver: Callable[..., list[tuple]] = so
             ip = ipaddress.ip_address(raw_ip)
         except ValueError as exc:
             raise ToolExecutionError("fetch_dns_failed", "web_fetch 得到无效目标地址") from exc
+        if ip in TUN_FAKE_IP_NETWORK:
+            # TUN fake-IP 只有在请求会走显式代理时才放行；真实私网目标仍然拒绝。
+            if _proxy_configured(parsed.scheme):
+                continue
+            raise ToolExecutionError(
+                "fetch_proxy_tun_fake_ip",
+                "web_fetch 当前网络把目标域名解析成了代理/TUN 虚拟地址（198.18.0.0/15），安全检查已拒绝。"
+                "请关闭 TUN 模式后重试，或为工具服务配置 HTTPS_PROXY/HTTP_PROXY 让请求走代理后重试。",
+            )
         if not ip.is_global:
-            raise ToolExecutionError("fetch_target_not_allowed", "web_fetch 不允许访问非公网目标地址")
+            raise ToolExecutionError(
+                "fetch_target_not_allowed",
+                "web_fetch 不允许访问内网、本机或链路本地地址。"
+                "如果这是代理返回的地址，请改用直连或为工具服务配置代理后重试。",
+            )
     return url
 
 

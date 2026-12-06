@@ -6,7 +6,7 @@ import com.flocier.domain.agent.execute.model.ExecuteCommandEntity;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.RunCancellationGuard;
 import com.flocier.domain.agent.runtime.agent.RunCancelledException;
-import com.flocier.domain.agent.runtime.agent.summary.SummaryAgent;
+import com.flocier.domain.agent.runtime.agent.react.ReactFinalAnswerResolver;
 import com.flocier.domain.agent.runtime.artifact.selection.ArtifactSelectionResult;
 import com.flocier.domain.agent.runtime.memory.MemoryFacade;
 import com.flocier.domain.agent.file.ConversationFileRecord;
@@ -69,6 +69,8 @@ public class ReactAgentWorkflowExecuteStrategy {
     private ConversationRunInputRecorder conversationRunInputRecorder;
     @Resource
     private RunWorkspaceService runWorkspaceService;
+    @Resource
+    private ReactFinalAnswerResolver reactFinalAnswerResolver;
     @Resource
     private com.flocier.domain.agent.runtime.skill.review.BackgroundSkillReviewService skillReviewService;
     @Value("${memory.working.enabled:true}")
@@ -185,7 +187,7 @@ public class ReactAgentWorkflowExecuteStrategy {
                 String segmentId = agentContext.getAttribute("workingMemory.segmentId");
                 if (StringUtils.hasText(segmentId)) workingMemoryRepository.completeSegment(segmentId);
             }
-            // 只把 SummaryAgent 已确定的交付选择投影成属性，供 RunCompletedPayload 使用；不改变执行流程。
+            // 只把 ReAct 终答已确定的交付选择投影成属性，供 RunCompletedPayload 使用；不改变执行流程。
             projectPrimaryArtifact(agentContext);
             ledgerFactService.recordRunFinished(agentContext, "COMPLETED", result, null, null);
             if (agentContext.getPrinter() != null) agentContext.getPrinter().send("result", result);
@@ -374,27 +376,23 @@ public class ReactAgentWorkflowExecuteStrategy {
     }
 
     /**
-     * 把 SummaryAgent 的交付选择投影成 Run 级主交付属性。
+     * 把 ReAct 终答的交付选择投影成 Run 级主交付属性。
      * 显式选择非首个产物时，属性取所选首项，而非交付序列中 artifactId 最小的项。
      */
     public static void projectPrimaryArtifact(AgentContext context) {
         if (context == null) return;
-        ArtifactSelectionResult delivered = context.getAttribute(SummaryAgent.FINAL_ARTIFACT_SELECTION_KEY);
+        ArtifactSelectionResult delivered = context.getAttribute(ReactFinalAnswerResolver.FINAL_ARTIFACT_SELECTION_KEY);
         context.setAttribute(LedgerFactService.PRIMARY_ARTIFACT_ID_ATTRIBUTE,
                 delivered == null ? null : delivered.primaryArtifactId());
     }
 
     private ReactExecuteResultEntity summaryResult(AgentContext context, String summary, String sessionId) {
-        ArtifactSelectionResult selection = context.getAttribute(SummaryAgent.FINAL_ARTIFACT_SELECTION_KEY);
+        ArtifactSelectionResult selection = context.getAttribute(ReactFinalAnswerResolver.FINAL_ARTIFACT_SELECTION_KEY);
         return ReactExecuteResultEntity.createSummaryResult(summary, sessionId, selection);
     }
 
     /** 步数耗尽或仍等待工具结果的尾消息不算成功的 ReAct 终答。 */
     private boolean hasReactFinalAnswer(AgentContext context) {
-        List<LlmMessage> snapshot = context.getReactMemorySnapshot();
-        if (snapshot == null || snapshot.isEmpty()) return false;
-        LlmMessage last = snapshot.get(snapshot.size() - 1);
-        return last.getRole() == LlmMessageRole.ASSISTANT && StringUtils.hasText(last.getContent())
-                && (last.getToolCalls() == null || last.getToolCalls().isEmpty());
+        return reactFinalAnswerResolver.resolve(context) != null;
     }
 }
