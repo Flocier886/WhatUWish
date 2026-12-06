@@ -56,7 +56,63 @@ public class OpenCliBrowserToolTest {
         verify(f.cli).exec(captured.capture());
         assertEquals("local-developer", captured.getValue().getEnv().get("OPENCLI_RELAY_VISITOR_ID"));
         assertEquals("http://127.0.0.1:8100/internal/browser/rpc", captured.getValue().getEnv().get("OPENCLI_RELAY_URL"));
+        assertEquals("relay-secret", captured.getValue().getEnv().get("OPENCLI_RELAY_SECRET"));
         assertEquals(List.of("reddit", "search", "java", "-f", "json"), captured.getValue().getArgs());
+        assertFalse(captured.getValue().getArgs().contains("opencli"));
+        assertFalse(captured.getValue().getEnv().containsKey("KERNEL_API_KEY"));
+        assertTrue(captured.getValue().getUnsetEnv().isEmpty());
+    }
+
+    @Test public void loginRequiredExit77KeepsAuthFactAndNeverSucceeds() throws Exception {
+        Fixture f = new Fixture(false);
+        when(f.relay.isOnline("local-developer")).thenReturn(true);
+        when(f.cli.exec(any())).thenReturn(CliResult.builder().ok(false).tool("opencli").exitCode(77)
+                .stdout("").stderr("login required: please sign in to the site").durationMs(8).build());
+
+        ToolResultPayload payload = f.run(List.of("browser", "session", "state"));
+
+        assertFalse(payload.isSuccess());
+        assertEquals("opencli_execution_failed", payload.getErrorCode());
+        assertTrue(payload.getLlmObservation().contains("login required"));
+        assertTrue(payload.getLlmObservation().contains("\"exit_code\":77"));
+        assertFalse(payload.getLlmObservation().contains("\"ok\":true"));
+    }
+
+    @Test public void failedCliKeepsExitStdoutStderrDurationAndTimeoutFacts() throws Exception {
+        Fixture f = new Fixture(false);
+        when(f.relay.isOnline("local-developer")).thenReturn(true);
+        when(f.cli.exec(any())).thenReturn(CliResult.builder().ok(false).tool("opencli").exitCode(2)
+                .stdout("partial stdout").stderr("boom stderr").durationMs(12).timedOut(true).build());
+
+        ToolResultPayload payload = f.run(List.of("reddit", "search", "java"));
+
+        assertFalse(payload.isSuccess());
+        assertTrue(payload.getLlmObservation().contains("\"exit_code\":2"));
+        assertTrue(payload.getLlmObservation().contains("partial stdout"));
+        assertTrue(payload.getLlmObservation().contains("boom stderr"));
+        assertTrue(payload.getLlmObservation().contains("\"duration_ms\":12"));
+        assertTrue(payload.getLlmObservation().contains("\"timed_out\":true"));
+    }
+
+    @Test public void screenshotRegistrationFailureDoesNotFakeArtifactId() throws Exception {
+        Fixture f = new Fixture(false);
+        when(f.relay.isOnline("local-developer")).thenReturn(true);
+        String image = Base64.getEncoder().encodeToString(new byte[] {(byte) 0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 1});
+        when(f.cli.exec(any())).thenReturn(CliResult.builder().ok(true).tool("opencli").exitCode(0)
+                .stdout("{\"data\":{\"imageBase64\":\"" + image + "\"}}").durationMs(3).build());
+        when(f.workspace.writable(eq(f.context), anyString())).thenAnswer(call -> {
+            Path path = f.workspace.root(f.context).resolve(call.getArgument(1, String.class));
+            Files.createDirectories(path.getParent());
+            return path;
+        });
+        when(f.artifacts.registerBrowserScreenshot(eq(f.context), any(Path.class), eq("call"), eq("browser")))
+                .thenThrow(new IllegalStateException("artifact store unavailable"));
+
+        ToolResultPayload payload = f.run(List.of("browser", "screenshot"));
+
+        assertTrue(payload.getArtifactRefs().isEmpty());
+        assertTrue(payload.getLlmObservation().contains("screenshot_error"));
+        assertFalse(payload.getLlmObservation().contains("artifactId"));
     }
 
     @Test public void remoteBrowserDoesNotPersistCdpOrSensitiveOutput() throws Exception {

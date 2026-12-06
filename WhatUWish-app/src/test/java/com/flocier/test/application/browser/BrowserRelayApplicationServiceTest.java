@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.util.Map;
 
 import static org.junit.Assert.*;
+import static org.mockito.Mockito.*;
 
 public class BrowserRelayApplicationServiceTest {
     @Test public void pairingCanBeClaimedAndRevokedForLocalOwner() {
@@ -55,6 +56,48 @@ public class BrowserRelayApplicationServiceTest {
         service.revokeUser("user-a");
         assertNull(service.resolveUserId(issued.getToken()));
         assertFalse(service.status("user-a").isConnected());
+    }
+
+    @Test
+    public void rejectsUnknownCodeAndRevokesOnlyTargetUser() {
+        BrowserRelaySocketPort socketPort = mock(BrowserRelaySocketPort.class);
+        BrowserRelayApplicationService service = new BrowserRelayApplicationService(new BrowserRelayProperties(), socketPort);
+        BrowserPairingView a = service.createPairing("user-a", "ws://localhost/relay");
+        BrowserPairingView b = service.createPairing("user-b", "ws://localhost/relay");
+        String unknownCode = "000000".equals(a.getCode()) || "000000".equals(b.getCode()) ? "999999" : "000000";
+
+        try {
+            service.claim(unknownCode);
+            fail("unknown code must not be claimable");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("无效或已过期"));
+        }
+
+        service.revokeUser("user-a");
+        assertNull(service.resolveUserId(a.getToken()));
+        assertEquals("user-b", service.resolveUserId(b.getToken()));
+        verify(socketPort).disconnect("user-a");
+        verify(socketPort, never()).disconnect("user-b");
+    }
+
+    @Test
+    public void expiredCodeCannotBeClaimedButTokenStillResolvesKnownDefect() throws Exception {
+        BrowserRelayProperties properties = new BrowserRelayProperties();
+        properties.setPairingTtlSeconds(1);
+        BrowserRelaySocketPort socketPort = mock(BrowserRelaySocketPort.class);
+        BrowserRelayApplicationService service = new BrowserRelayApplicationService(properties, socketPort);
+        BrowserPairingView issued = service.createPairing("user-a", "ws://localhost/relay");
+
+        Thread.sleep(1_100L);
+        try {
+            service.claim(issued.getCode());
+            fail("expired code must not be claimable");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("无效或已过期"));
+        }
+
+        // KI-BROWSER-001: purgeExpired 只移除短码，保留 token；见 docs/eval-known-issues.md。
+        assertEquals("user-a", service.resolveUserId(issued.getToken()));
     }
 
     private record FakeConnection(String userId, String id) implements BrowserRelayConnection {

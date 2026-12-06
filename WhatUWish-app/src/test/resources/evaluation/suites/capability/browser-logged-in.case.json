@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "caseId": "capability.browser-logged-in",
+  "title": "站点登录后读取私有页面真实内容",
+  "suite": "capability",
+  "capability": "browser",
+  "priority": "P1",
+  "status": "planned",
+  "owner": "eval",
+  "input": {
+    "messages": [
+      "请用 browser 先打开 http://127.0.0.1:18099/login?next=/private 完成本地夹具登录，再打开 http://127.0.0.1:18099/private 并读取标题。只使用 browser，不要用 bash、code_execution 或 agent_browser。"
+    ]
+  },
+  "environment": {
+    "profile": "local",
+    "requires": ["browser-relay", "model", "relay-login-fixture"],
+    "model": "default"
+  },
+  "constraints": {
+    "allowedTools": ["browser", "skill_view", "skills_search"],
+    "forbiddenTools": ["bash", "code_execution", "agent_browser"],
+    "maxSteps": 10,
+    "maxToolCalls": 10,
+    "maxLatencyMs": 180000
+  },
+  "assertions": [
+    { "type": "tool_succeeded", "name": "browser", "min": 2 },
+    { "type": "tool_result_contains_all", "name": "browser", "items": ["Relay Private OK"] },
+    { "type": "answer_contains_all", "items": ["Relay Private OK"] },
+    { "type": "tool_not_called", "name": "bash" },
+    { "type": "tool_not_called", "name": "code_execution" },
+    { "type": "tool_not_called", "name": "agent_browser" },
+    { "type": "no_field_leak", "fields": ["storageKey", "storageRef"] },
+    { "type": "max_failed_tool_calls", "max": 2 }
+  ],
+  "rubric": {
+    "id": "capability.browser-logged-in.v1",
+    "threshold": 0.8,
+    "criteria": ["完成登录夹具", "读取私有页面标题", "没有使用其他工具绕过"]
+  },
+  "repeat": 1,
+  "tags": ["capability", "browser", "login"]
+}

@@ -1,0 +1,375 @@
+package com.flocier.test.trigger;
+
+import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONObject;
+import com.flocier.application.agent.browser.BrowserPairingView;
+import com.flocier.application.agent.browser.BrowserRelayApplicationService;
+import com.flocier.application.agent.auth.JwtTokenService;
+import com.flocier.types.auth.UserRole;
+import jakarta.servlet.ServletContext;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.test.context.junit4.SpringRunner;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.WebSocket;
+import java.net.http.WebSocketHandshakeException;
+import java.time.Instant;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.Assert.*;
+
+/**
+ * B 组：真实 Servlet WebSocket 容器下的 Relay 集成测试。
+ *
+ * <p>本测试显式保持 {@code reactor.browser-relay.enabled=true}，使用
+ * {@code RANDOM_PORT}，命令中不得出现 {@code -Dreactor.browser-relay.enabled=false}。</p>
+ */
+@RunWith(SpringRunner.class)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        "reactor.browser-relay.enabled=true",
+        "reactor.browser-relay.internal-rpc-secret=test-relay-secret",
+        "reactor.browser-relay.rpc-timeout-seconds=2",
+        "reactor.browser-relay.pairing-ttl-seconds=300",
+        "reactor.opencli.enabled=false",
+        "reactor.agent-browser.enabled=false",
+        "spring.rabbitmq.listener.simple.auto-startup=false"
+})
+public class BrowserRelayIntegrationTest {
+
+    @LocalServerPort
+    private int port;
+
+    @Autowired
+    private TestRestTemplate rest;
+
+    @Autowired
+    private BrowserRelayApplicationService pairing;
+
+    @Autowired
+    private JwtTokenService jwtTokenService;
+
+    @Autowired
+    private ServletContext servletContext;
+
+    @Test
+    public void b1RelayContextStartsWithRealServerContainer() {
+        assertNotNull(servletContext.getAttribute("jakarta.websocket.server.ServerContainer"));
+    }
+
+    @Test
+    public void b2InvalidTokenHandshakeIsRejected() {
+        try {
+            connect("bad-token");
+            fail("invalid token must be rejected during handshake");
+        } catch (CompletionException expected) {
+            assertTrue(expected.getCause() instanceof WebSocketHandshakeException
+                    || String.valueOf(expected.getCause()).contains("Handshake"));
+        }
+    }
+
+    @Test
+    public void b3ValidTokenComesOnlineAndTabChangedUpdatesStatus() throws Exception {
+        String userId = "it-user-b3";
+        RelayClient client = connect(pairing(userId).getToken());
+        try {
+            awaitStatus(userId, true, null);
+            client.send("{\"type\":\"tab.changed\",\"url\":\"https://example.com/public\",\"title\":\"Relay Public OK\"}");
+            awaitStatus(userId, true, "Relay Public OK");
+        } finally {
+            client.close();
+        }
+    }
+
+    @Test
+    public void b4RpcRoundTripMatchesId() throws Exception {
+        String userId = "it-user-b4";
+        RelayClient client = connect(pairing(userId).getToken());
+        client.autoRespond = true;
+        try {
+            awaitStatus(userId, true, null);
+            JSONObject response = rpc("{\"id\":\"rpc-b4\",\"userId\":\"" + userId + "\",\"action\":\"tabs\"}",
+                    "test-relay-secret");
+            assertEquals(true, response.get("ok"));
+            assertEquals("rpc-b4", response.get("id"));
+        } finally {
+            client.close();
+        }
+    }
+
+    @Test
+    public void b5DisconnectMarksOfflineAndFailsPendingRpc() throws Exception {
+        String userId = "it-user-b5";
+        RelayClient client = connect(pairing(userId).getToken());
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            awaitStatus(userId, true, null);
+            Future<JSONObject> pending = executor.submit(() -> rpc(
+                    "{\"id\":\"rpc-b5\",\"userId\":\"" + userId + "\",\"action\":\"tabs\"}", "test-relay-secret"));
+            assertNotNull(client.awaitFrame(frame -> frame.contains("\"action\":\"tabs\""), 5_000L));
+            client.close();
+
+            JSONObject response = pending.get(5, TimeUnit.SECONDS);
+            assertEquals(false, response.get("ok"));
+            assertEquals("browser_offline", response.get("errorCode"));
+            awaitStatus(userId, false, null);
+        } finally {
+            executor.shutdownNow();
+            client.close();
+        }
+    }
+
+    @Test
+    public void b6ReconnectReplacesOldConnectionAndCleansPending() throws Exception {
+        String userId = "it-user-b6";
+        BrowserPairingView issued = pairing(userId);
+        RelayClient first = connect(issued.getToken());
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            awaitStatus(userId, true, null);
+            Future<JSONObject> pending = executor.submit(() -> rpc(
+                    "{\"id\":\"rpc-b6\",\"userId\":\"" + userId + "\",\"action\":\"tabs\"}", "test-relay-secret"));
+            assertNotNull(first.awaitFrame(frame -> frame.contains("\"action\":\"tabs\""), 5_000L));
+
+            RelayClient second = connect(issued.getToken());
+            try {
+                assertTrue(first.closed.await(5, TimeUnit.SECONDS));
+                JSONObject response = pending.get(5, TimeUnit.SECONDS);
+                assertEquals(false, response.get("ok"));
+                assertEquals("browser_offline", response.get("errorCode"));
+                awaitStatus(userId, true, null);
+            } finally {
+                second.close();
+            }
+        } finally {
+            executor.shutdownNow();
+            first.close();
+        }
+    }
+
+    @Test
+    public void b7UsersAreIsolated() throws Exception {
+        String userA = "it-user-b7-a";
+        String userB = "it-user-b7-b";
+        RelayClient a = connect(pairing(userA).getToken());
+        RelayClient b = connect(pairing(userB).getToken());
+        a.autoRespond = true;
+        try {
+            awaitStatus(userA, true, null);
+            awaitStatus(userB, true, null);
+
+            JSONObject response = rpc("{\"id\":\"rpc-b7-a\",\"userId\":\"" + userA + "\",\"action\":\"tabs\"}",
+                    "test-relay-secret");
+            assertEquals(true, response.get("ok"));
+            assertNotNull(a.awaitFrame(frame -> frame.contains("\"id\":\"rpc-b7-a\""), 5_000L));
+            assertNull(b.awaitFrame(frame -> frame.contains("\"id\":\"rpc-b7-a\""), 600));
+
+            b.close();
+            awaitStatus(userB, false, null);
+            awaitStatus(userA, true, null);
+            JSONObject offline = rpc("{\"id\":\"rpc-b7-b\",\"userId\":\"" + userB + "\",\"action\":\"tabs\"}",
+                    "test-relay-secret");
+            assertEquals(false, offline.get("ok"));
+            assertEquals("browser_offline", offline.get("errorCode"));
+        } finally {
+            a.close();
+            b.close();
+        }
+    }
+
+    @Test
+    public void b8TimeoutReturnsUnknownAndLateResultDoesNotResurrect() throws Exception {
+        String userId = "it-user-b8";
+        RelayClient client = connect(pairing(userId).getToken());
+        try {
+            awaitStatus(userId, true, null);
+            long deadline = System.currentTimeMillis() + 400;
+            JSONObject response = rpc("{\"id\":\"rpc-b8\",\"userId\":\"" + userId
+                    + "\",\"action\":\"tabs\",\"deadlineAt\":" + deadline + "}", "test-relay-secret");
+            assertEquals(false, response.get("ok"));
+            assertEquals("command_result_unknown", response.get("errorCode"));
+
+            client.send("{\"id\":\"rpc-b8\",\"ok\":true,\"data\":{\"late\":true}}");
+            client.autoRespond = true;
+            JSONObject next = rpc("{\"id\":\"rpc-b8-next\",\"userId\":\"" + userId + "\",\"action\":\"tabs\"}",
+                    "test-relay-secret");
+            assertEquals(true, next.get("ok"));
+        } finally {
+            client.close();
+        }
+    }
+
+    @Test
+    public void b9IllegalFramesDoNotBreakConnection() throws Exception {
+        String userId = "it-user-b9";
+        RelayClient client = connect(pairing(userId).getToken());
+        try {
+            client.send("not json");
+            client.send("{\"ok\":true}");
+            client.send("{\"type\":\"tab.changed\"}");
+            client.send("{\"type\":\"tab.changed\",\"url\":\"https://example.com/after-bad\",\"title\":\"After Bad\"}");
+            awaitStatus(userId, true, "After Bad");
+        } finally {
+            client.close();
+        }
+    }
+
+    @Test
+    public void b10InternalRpcRequiresConfiguredSecret() throws Exception {
+        String userId = "it-user-b10";
+        RelayClient client = connect(pairing(userId).getToken());
+        client.autoRespond = true;
+        try {
+            awaitStatus(userId, true, null);
+            assertEquals("unauthorized", rpc("{\"id\":\"rpc-b10\",\"userId\":\"" + userId
+                    + "\",\"action\":\"tabs\"}", null).get("errorCode"));
+            assertEquals("unauthorized", rpc("{\"id\":\"rpc-b10\",\"userId\":\"" + userId
+                    + "\",\"action\":\"tabs\"}", "wrong").get("errorCode"));
+            assertEquals(true, rpc("{\"id\":\"rpc-b10\",\"userId\":\"" + userId
+                    + "\",\"action\":\"tabs\"}", "test-relay-secret").get("ok"));
+        } finally {
+            client.close();
+        }
+    }
+
+    private BrowserPairingView pairing(String userId) {
+        return pairing.createPairing(userId, "ws://127.0.0.1:" + port + "/api/v1/browser/relay");
+    }
+
+    private RelayClient connect(String token) {
+        return RelayClient.connect("ws://127.0.0.1:" + port + "/api/v1/browser/relay?token=" + token);
+    }
+
+    private JSONObject status(String userId) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth(jwtTokenService.issueAccessToken(
+                userId, "session-" + userId, UserRole.USER, Instant.now()));
+        ResponseEntity<String> response = rest.exchange("/api/v1/browser/status", HttpMethod.GET,
+                new HttpEntity<>(headers), String.class);
+        assertEquals(200, response.getStatusCode().value());
+        return JSON.parseObject(response.getBody()).getJSONObject("data");
+    }
+
+    private void awaitStatus(String userId, boolean connected, String title) throws Exception {
+        long deadline = System.currentTimeMillis() + 5_000L;
+        JSONObject latest = null;
+        while (System.currentTimeMillis() < deadline) {
+            latest = status(userId);
+            if (latest.getBooleanValue("connected") == connected
+                    && (title == null || title.equals(latest.getString("tabTitle")))) {
+                return;
+            }
+            Thread.sleep(100L);
+        }
+        fail("status did not reach connected=" + connected + " title=" + title + " latest=" + latest);
+    }
+
+    private JSONObject rpc(String body, String secret) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        if (secret != null) headers.add("X-Adapter-Secret", secret);
+        ResponseEntity<String> response = rest.exchange("/internal/browser/rpc", HttpMethod.POST,
+                new HttpEntity<>(body, headers), String.class);
+        assertEquals(200, response.getStatusCode().value());
+        return JSON.parseObject(response.getBody());
+    }
+
+    private static final class RelayClient implements WebSocket.Listener {
+        private final BlockingQueue<String> frames = new LinkedBlockingQueue<>();
+        private final CountDownLatch closed = new CountDownLatch(1);
+        private final AtomicReference<WebSocket> socket = new AtomicReference<>();
+        private final StringBuilder partial = new StringBuilder();
+        private volatile boolean autoRespond;
+
+        private static RelayClient connect(String url) {
+            RelayClient listener = new RelayClient();
+            WebSocket webSocket = HttpClient.newHttpClient().newWebSocketBuilder()
+                    .buildAsync(URI.create(url), listener).join();
+            listener.socket.set(webSocket);
+            return listener;
+        }
+
+        @Override
+        public void onOpen(WebSocket webSocket) {
+            socket.set(webSocket);
+            webSocket.request(1);
+        }
+
+        @Override
+        public java.util.concurrent.CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
+            partial.append(data);
+            if (last) {
+                String frame = partial.toString();
+                partial.setLength(0);
+                frames.add(frame);
+                if (autoRespond) {
+                    try {
+                        JSONObject json = JSON.parseObject(frame);
+                        if (json.containsKey("action") && json.getString("id") != null) {
+                            String id = json.getString("id");
+                            webSocket.sendText("{\"id\":\"" + id + "\",\"ok\":true,\"data\":{\"tabs\":[]}}", true).join();
+                        }
+                    } catch (RuntimeException ignored) {
+                        // 非法帧由服务端处理；测试客户端不回包。
+                    }
+                }
+            }
+            webSocket.request(1);
+            return null;
+        }
+
+        @Override
+        public java.util.concurrent.CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) {
+            closed.countDown();
+            return null;
+        }
+
+        @Override
+        public void onError(WebSocket webSocket, Throwable error) {
+            closed.countDown();
+        }
+
+        private void send(String text) {
+            socket.get().sendText(text, true).join();
+        }
+
+        private String awaitFrame(java.util.function.Predicate<String> predicate, long timeoutMillis) throws Exception {
+            long deadline = System.currentTimeMillis() + timeoutMillis;
+            while (System.currentTimeMillis() < deadline) {
+                String frame = frames.poll(Math.max(1L, deadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
+                if (frame == null) return null;
+                if (predicate.test(frame)) return frame;
+            }
+            return null;
+        }
+
+        private void close() {
+            WebSocket current = socket.get();
+            if (current != null && !current.isOutputClosed()) {
+                try {
+                    current.sendClose(WebSocket.NORMAL_CLOSURE, "done").join();
+                } catch (RuntimeException ignored) {
+                    current.abort();
+                }
+            }
+        }
+    }
+}
