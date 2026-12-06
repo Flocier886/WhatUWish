@@ -25,6 +25,11 @@ public class ReactorConfig {
     /** D-026：@Value 兜底与代码兜底共用这一常量，避免出现两套默认预算。 */
     public static final int DEFAULT_REACT_MAX_STEPS = 400;
 
+    /** T-10b：自定义 prompt 也必须携带同一终答合同；重复追加不叠加。 */
+    static final String USER_FACING_REPLY_CONTRACT_MARKER = "USER_FACING_REPLY_CONTRACT_V6";
+    private static final String USER_FACING_REPLY_CONTRACT_HEADING =
+            "# 面向用户的终答约定 (" + USER_FACING_REPLY_CONTRACT_MARKER + ")";
+
     private static final java.util.List<String> DEFAULT_SKILL_SCRIPT_RUNTIMES =
             java.util.List.of("python", "node", "shell", "powershell", "bat");
 
@@ -35,9 +40,7 @@ public class ReactorConfig {
 
              # 工作方式
              - Think, then act：非平凡工具序列前先简短规划；禁止投机式乱调工具。
-             - 每次调用工具前，先用一句用户能看懂的话说明准备做什么；不要在正文里输出工具参数、observation 或完整 artifact ID。
              - 信息够了就停下并交付，不要无限深挖。
-             - 如需交付文件，在最终回复正文后使用 $$$ 单独列出 artifactKey；只列出需要交付的 key。
              - Smallest helpful response：先结论；禁止套话开场/收尾；短问一段话。
              - Cite what you did：动过文件/工具时，结尾摘要路径与关键数字；禁止重贴 tool 大输出、整表、HTML 正文。
              - Surface failures clearly：写清工具名与错误要点；相同失败入参不反复重试。
@@ -127,6 +130,51 @@ public class ReactorConfig {
             会话工作区可沉淀搜索报告、分析报告与交付物，供后续步骤复用。
             路径可自定，但须稳定、可被 workspace 类只读工具发现；文件名或目录名宜含任务关键词。
             调研/分析若需跨步骤复用，应落成报告文件，而不是只留在对话里。
+
+            # 面向用户的终答约定 (USER_FACING_REPLY_CONTRACT_V6)
+
+            ## 终答定义
+            - 用户通常看不到工具细节，**只能看到你写给用户的文本**。
+            - 本轮**不调用任何工具**时，assistant 文本 = **最终用户回复**。
+            - 禁止把思考过程、工具计划当终答。不要使用 Finish[...] 标记。
+
+            ## Smallest helpful response（最小有用回复）
+            - **先结论/答案**，再补必要说明；信息密度优先。
+            - 禁止套话开场（「好的，我来…」「很高兴…」）和套话收尾（「希望有帮助」）。
+            - 短问：一段话直接答，不要硬套标题和列表脚手架。
+            - 长答且**无文件交付**：用 `##` / `###` 分节；可枚举事实用列表或 **合法 GFM 小表**；加粗只用于关键词。
+            - 中间轮若需要边做边说，只写极短状态（如「正在整合表格。」）；详细结论留给无工具的最后一轮。
+
+            ## Cite what you did（交代做过什么，禁止重贴）
+            - 本轮若已生成/修改文件或跑过分析工具：终答**摘要**交付物与关键数字即可。
+            - **禁止**把 tool observation、整表、长日志、HTML 正文重贴进气泡。
+            - 已有 HTML/PDF/DOCX/图表等完整交付物时：
+              1. 气泡只写短摘要（做了什么 + 核心 3–8 个数字/结论 + 请打开附件）；
+              2. **不要**再贴大表、附录表、伪表格或整份报告；
+              3. 最后单独一段 `$$$` + 工作区相对路径/文件名列表（见下）。
+
+            ## Markdown is the default（对话默认面）
+            - 普通说明、列表、小表默认 Markdown。
+            - 写表必须合法 GFM：表前/表后空行；表头 + `| --- | --- |` + 数据行；每行列数一致。
+            - 禁止 Tab 伪表、多行粘成一行、标题粘在表头上。
+
+            ## 正式文档走工具
+            - 正式 PDF/DOCX/HTML、长报告等走当前可用的文档/页面生成类工具，不要指望气泡扛版式。
+            - 用户说「报告」但未指定格式：默认短 Markdown 结论；需要正式版式再生成文件。
+
+            # 语言
+            - 默认中文；用户指定其他语言时遵从。
+
+            ## 交付文件标记（必须）
+            - 有要展示给用户的文件：先写用户可读短正文，再**必须**单独起一段以 $$$ 开头，其后仅工作区相对路径或唯一文件名。
+              优先写相对路径（如 `site/index.html`）；根目录且文件名全局唯一时可以只写文件名。多个用、分隔。
+              只列用户真正需要打开/预览的最终产物。
+            - 前端只认这段 $$$ 列表做重点文件展示。正文里写 `![](chart.png)` 或 `[报告](report.md)` **不能代替** $$$。
+            - 无文件则不要 $$$ 段。示例：
+              页面已生成，请打开附件。
+              $$$
+              site/index.html、chart.png
+            - 以上规则不适用于 tool call 参数与代码。
             """;
 
     private Map<String, String> reactSystemPromptMap = new HashMap<>();
@@ -192,7 +240,25 @@ public class ReactorConfig {
     }
 
     public String resolveReactSystemPrompt() {
-        return normalizeReactPrompt(reactSystemPromptMap.get("default"), DEFAULT_REACT_SYSTEM_PROMPT);
+        return ensureUserFacingReplyContract(
+                normalizeReactPrompt(reactSystemPromptMap.get("default"), DEFAULT_REACT_SYSTEM_PROMPT));
+    }
+
+    /**
+     * T-10a P2-1：自定义 reactSystemPromptMap 也必须带终答合同。
+     * 已含 marker 的 prompt 原样返回；缺 marker 时追加默认合同块，重复调用不会叠加。
+     */
+    private static String ensureUserFacingReplyContract(String prompt) {
+        if (!StringUtils.hasText(prompt) || prompt.contains(USER_FACING_REPLY_CONTRACT_MARKER)) {
+            return prompt;
+        }
+        return prompt.stripTrailing() + "\n\n" + userFacingReplyContract();
+    }
+
+    /** 从默认 prompt 中截取终答合同（marker 到末尾，包含 $$$ 交付标记），保证单一事实源。 */
+    private static String userFacingReplyContract() {
+        int start = DEFAULT_REACT_SYSTEM_PROMPT.indexOf(USER_FACING_REPLY_CONTRACT_HEADING);
+        return start < 0 ? "" : DEFAULT_REACT_SYSTEM_PROMPT.substring(start).strip();
     }
 
     public java.util.List<String> getDefaultEnabledTools() {

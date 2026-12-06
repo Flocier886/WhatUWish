@@ -3,6 +3,7 @@ package com.flocier.domain.agent.runtime.agent.tool.python;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
+import com.flocier.domain.agent.runtime.agent.tool.ToolFailureObservation;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import lombok.RequiredArgsConstructor;
 import org.springframework.util.StringUtils;
@@ -101,7 +102,14 @@ public class PythonToolAdapter implements BaseTool {
 
     private String resolveObservation(PythonToolResponseEntity response) {
         if (response == null) {
-            return "";
+            return ToolFailureObservation.format("python_tool_empty_response", "Python 工具没有返回结果。", null);
+        }
+        if (!response.isSuccess()) {
+            if (ToolFailureObservation.isEnvelope(response.getLlmObservation())) {
+                return response.getLlmObservation();
+            }
+            return ToolFailureObservation.format(response.getErrorCode(), response.getErrorMessage(),
+                    StringUtils.hasText(response.getLlmObservation()) ? response.getLlmObservation() : null);
         }
         if (StringUtils.hasText(response.getLlmObservation())) {
             return response.getLlmObservation();
@@ -112,7 +120,7 @@ public class PythonToolAdapter implements BaseTool {
             }
             return "Python 工具已完成，但未提供可供下一步决策的 observation。";
         }
-        return StringUtils.hasText(response.getErrorMessage()) ? response.getErrorMessage() : "Python tool execution failed";
+        return ToolFailureObservation.format("python_tool_failed", response.getErrorMessage(), null);
     }
 
     private List<Map<String, Object>> copyLedgerFacts(List<Map<String, Object>> ledgerFacts) {
@@ -176,7 +184,8 @@ public class PythonToolAdapter implements BaseTool {
                 .success(false)
                 .status("failed")
                 .toolResult(errorMessage)
-                .llmObservation(llmObservation)
+                .llmObservation(ToolFailureObservation.isEnvelope(llmObservation) ? llmObservation
+                        : ToolFailureObservation.format(errorCode, errorMessage, llmObservation))
                 .errorCode(errorCode)
                 .errorMessage(errorMessage)
                 .structuredOutput(new LinkedHashMap<>())

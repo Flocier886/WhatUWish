@@ -123,7 +123,7 @@ public class WorkspaceFileTool implements BaseTool {
                         request.getToolCallId());
                 default -> throw new IllegalArgumentException("未知工作区工具");
             };
-            return ToolResultPayload.success(name + " completed", JSON.toJSONString(result), result);
+            return ToolResultPayload.success(name + " completed", observation(name, result), result);
         } catch (Exception failure) {
             String message = failure instanceof IllegalArgumentException ? failure.getMessage() : "文件操作失败，请检查路径、大小与文件状态";
             return ToolResultPayload.failure("workspace_error", message, name + " 失败：" + message);
@@ -313,6 +313,111 @@ public class WorkspaceFileTool implements BaseTool {
         readStates.mark(context, path);
         return Map.of("path", relative(context, path), "charsBefore", original.length(),
                 "charsAfter", updated.length(), "replacements", all ? occurrences : 1, "registered", false);
+    }
+
+    /** T-10b：模型可见 observation 用可执行文本，不再回传完整 JSON。 */
+    private String observation(String toolName, Map<String, Object> result) {
+        return switch (toolName) {
+            case "workspace_list" -> listObservation(result);
+            case "workspace_glob" -> globObservation(result);
+            case "workspace_grep" -> grepObservation(result);
+            case "workspace_read" -> readObservation(result);
+            case "workspace_write" -> writeObservation(result);
+            case "workspace_edit" -> editObservation(result);
+            case "workspace_register" -> registerObservation(result);
+            default -> result.toString();
+        };
+    }
+
+    private String scope(Map<String, Object> result) {
+        Object path = result.get("path");
+        String value = path == null ? "" : String.valueOf(path);
+        return value.isBlank() ? "工作区根目录" : value;
+    }
+
+    private String listObservation(Map<String, Object> result) {
+        StringBuilder text = new StringBuilder("目录：").append(result.get("path")).append('\n');
+        List<?> entries = result.get("entries") instanceof List<?> list ? list : List.of();
+        if (entries.isEmpty()) {
+            text.append("（空目录）");
+        }
+        for (Object item : entries) {
+            if (!(item instanceof Map<?, ?> entry)) continue;
+            text.append(entry.get("type")).append(' ').append(entry.get("path"));
+            if (entry.get("bytes") != null) text.append(" (").append(entry.get("bytes")).append(" B)");
+            text.append('\n');
+        }
+        if (Boolean.TRUE.equals(result.get("truncated"))) {
+            text.append("[已截断：仅显示前 ").append(MAX_LIST).append(" 项，可缩小 path/max_depth]");
+        }
+        return text.toString().stripTrailing();
+    }
+
+    private String globObservation(Map<String, Object> result) {
+        List<?> files = result.get("files") instanceof List<?> list ? list : List.of();
+        if (files.isEmpty()) {
+            return "未找到匹配文件：pattern=" + result.get("pattern") + "（范围：" + scope(result) + "）。";
+        }
+        StringBuilder text = new StringBuilder();
+        for (Object file : files) text.append("FILE ").append(file).append('\n');
+        if (Boolean.TRUE.equals(result.get("truncated"))) {
+            text.append("[已截断：仅显示前 ").append(MAX_RESULTS).append(" 个文件，可缩小 pattern/path]");
+        }
+        return text.toString().stripTrailing();
+    }
+
+    private String grepObservation(Map<String, Object> result) {
+        List<?> matches = result.get("matches") instanceof List<?> list ? list : List.of();
+        if (matches.isEmpty()) {
+            return "未找到匹配：" + result.get("pattern") + "（范围：" + scope(result) + "）。";
+        }
+        StringBuilder text = new StringBuilder();
+        for (Object item : matches) {
+            if (!(item instanceof Map<?, ?> match)) continue;
+            text.append(match.get("path")).append(':').append(match.get("line"))
+                    .append(':').append(match.get("text")).append('\n');
+        }
+        if (Boolean.TRUE.equals(result.get("truncated"))) {
+            text.append("[已截断：仅显示前 ").append(MAX_RESULTS).append(" 条匹配")
+                    .append(result.get("skippedFiles") != null ? "；跳过二进制/超限文件 " + result.get("skippedFiles") + " 个" : "")
+                    .append("]");
+        }
+        return text.toString().stripTrailing();
+    }
+
+    private String readObservation(Map<String, Object> result) {
+        String path = String.valueOf(result.get("path"));
+        if (Boolean.TRUE.equals(result.get("unchanged"))) {
+            return "文件未变化：" + path + "（start_line=" + result.get("startLine")
+                    + "）；请复用本轮先前的 workspace_read 结果。";
+        }
+        String content = String.valueOf(result.getOrDefault("content", ""));
+        StringBuilder text = new StringBuilder(path).append("（从第 ")
+                .append(result.get("startLine")).append(" 行起）:\n").append(content);
+        Object nextLine = result.get("nextLine");
+        if (nextLine != null && Integer.parseInt(String.valueOf(nextLine)) > 0) {
+            text.append("续读：workspace_read(path=").append(path)
+                    .append(", start_line=").append(nextLine).append(")");
+        } else {
+            text.append("[已到文件末尾]");
+        }
+        return text.toString().stripTrailing();
+    }
+
+    private String writeObservation(Map<String, Object> result) {
+        String next = String.valueOf(result.getOrDefault("next", ""));
+        return "已写入 " + result.get("path") + "（" + result.get("bytes") + " 字节）。" + next;
+    }
+
+    private String editObservation(Map<String, Object> result) {
+        return "已编辑 " + result.get("path") + "：替换 " + result.get("replacements")
+                + " 处，字符 " + result.get("charsBefore") + " → " + result.get("charsAfter") + "。";
+    }
+
+    private String registerObservation(Map<String, Object> result) {
+        return "已登记产物：" + result.get("artifactId") + "（created=" + result.get("created")
+                + ", updated=" + result.get("updated") + ", reason=" + result.get("reason")
+                + "），路径：" + result.get("path") + "。";
     }
 
     private static final int MAX_INPUT_READ_BYTES = 32 * 1024 * 1024;

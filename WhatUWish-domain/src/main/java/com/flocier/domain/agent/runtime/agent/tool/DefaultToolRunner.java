@@ -134,7 +134,8 @@ public class DefaultToolRunner implements ToolRunner {
                     .errorCode("tool_prepare_missing")
                     .errorMessage("Prepared tool execution is required")
                     .outputText("工具调用未能完成可信预备，因此运行时没有执行该工具。")
-                    .llmObservation("工具调用未能完成可信预备，因此运行时没有执行该工具。")
+                    .llmObservation(ToolFailureObservation.format("tool_prepare_missing",
+                            "工具调用未能完成可信预备。", "运行时没有执行该工具。"))
                     .structuredOutput(Map.of("errorCode", "tool_prepare_missing"))
                     .ledgerFacts(List.of())
                     .artifactRefs(List.of())
@@ -393,7 +394,8 @@ public class DefaultToolRunner implements ToolRunner {
                 .arguments(recordableArguments(request))
                 .metadata(copyMap(request.getMetadata()))
                 .outputText("已取消，未执行。")
-                .llmObservation("工具 " + toolName + " 已取消，未执行。")
+                .llmObservation(ToolFailureObservation.format("RUN_CANCELLED", "用户已停止运行。",
+                        "工具 " + toolName + " 已取消，未执行。"))
                 .structuredOutput(Map.of("toolName", String.valueOf(toolName), "status", "CANCELLED"))
                 .ledgerFacts(List.of())
                 .artifactRefs(List.of())
@@ -425,7 +427,8 @@ public class DefaultToolRunner implements ToolRunner {
                 .arguments(copyMap(request.getArguments()))
                 .metadata(copyMap(request.getMetadata()))
                 .outputText(errorMessage)
-                .llmObservation(llmObservation)
+                .llmObservation(ToolFailureObservation.isEnvelope(llmObservation) ? llmObservation
+                        : ToolFailureObservation.format(errorCode, errorMessage, llmObservation))
                 .structuredOutput(Map.of(
                         "toolName", request.getToolName(),
                         "errorCode", errorCode,
@@ -517,11 +520,16 @@ public class DefaultToolRunner implements ToolRunner {
     }
 
     private ToolPayloadView fromToolPayload(String toolName, ToolResultPayload payload, AgentContext context) {
-        String llmObservation = ToolObservationBudget.apply(context, toolName, firstNonBlank(
+        String rawObservation = firstNonBlank(
                 payload.getLlmObservation(),
                 payload.getToolResult(),
                 payload.getErrorMessage()
-        ));
+        );
+        String llmObservation = payload.isSuccess()
+                ? rawObservation
+                : ToolFailureObservation.isEnvelope(rawObservation) ? rawObservation
+                        : ToolFailureObservation.format(payload.getErrorCode(), payload.getErrorMessage(), rawObservation);
+        llmObservation = ToolObservationBudget.apply(context, toolName, llmObservation);
         Object structuredOutput = payload.getStructuredOutput() == null
                 ? Map.of()
                 : payload.getStructuredOutput();
@@ -544,12 +552,18 @@ public class DefaultToolRunner implements ToolRunner {
      */
     private ToolPayloadView fromLegacyPayload(Object payload) {
         String toolResult = toText(payload);
-        String observation = limitText(toolResult, 1200);
+        boolean failed = payload instanceof Map<?, ?> map
+                && (Boolean.FALSE.equals(map.get("success")) || map.get("errorCode") != null);
+        String errorCode = failed && payload instanceof Map<?, ?> map ? stringValue(map.get("errorCode")) : null;
+        String errorMessage = failed && payload instanceof Map<?, ?> map ? stringValue(map.get("errorMessage")) : null;
+        String observation = failed
+                ? ToolFailureObservation.format(errorCode, errorMessage, null)
+                : limitText(ToolObservationText.serialize(payload), 1200);
         return new ToolPayloadView(
-                true,
-                "success",
-                null,
-                null,
+                !failed,
+                failed ? "failed" : "success",
+                errorCode,
+                errorMessage,
                 toolResult,
                 observation,
                 Map.of("text", observation),
@@ -557,6 +571,10 @@ public class DefaultToolRunner implements ToolRunner {
                 List.of(),
                 List.of()
         );
+    }
+
+    private String stringValue(Object value) {
+        return value == null ? null : String.valueOf(value);
     }
 
     private String resolveStatus(ToolPayloadView payloadView) {

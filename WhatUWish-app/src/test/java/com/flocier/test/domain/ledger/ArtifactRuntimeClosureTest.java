@@ -54,7 +54,7 @@ public class ArtifactRuntimeClosureTest {
 
         ArtifactRuntimeFormatter formatter = new ArtifactRuntimeFormatter();
         String observation = formatter.appendToolArtifactSummary("tool completed", registry.findByToolCallId("call-visible"));
-        Assert.assertTrue(observation.contains(visible.artifactKey()));
+        Assert.assertTrue(observation.contains("artifact: artifact-visible"));
         Assert.assertFalse(observation.contains("secret.txt"));
         Assert.assertFalse(observation.contains("test artifact"));
 

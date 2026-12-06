@@ -8,6 +8,7 @@ import com.flocier.domain.agent.runtime.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
+import com.flocier.domain.agent.runtime.agent.tool.ToolFailureObservation;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import com.flocier.domain.agent.runtime.workspace.RunWorkspaceService;
 import com.flocier.domain.agent.runtime.workspace.WorkspaceArtifactRegistrationService;
@@ -225,7 +226,7 @@ public class HostCliTool implements BaseTool {
         fields.put("error", message);
         String output = JSON.toJSONString(fields);
         return ToolResultPayload.builder().success(false).status("failed").errorCode(errorCode)
-                .errorMessage(message).toolResult(output).llmObservation(output).structuredOutput(fields).build();
+                .errorMessage(message).toolResult(output).llmObservation(ToolFailureObservation.format(errorCode, message, null)).structuredOutput(fields).build();
     }
 
     private static List<String> stringList(Object raw) {

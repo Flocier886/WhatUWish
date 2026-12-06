@@ -1,10 +1,54 @@
 from abc import ABC, abstractmethod
 from pathlib import Path
+import re
 from typing import Any
 
 from app.runtime.context import clip_text, ensure_workspace_path
 from app.runtime.errors import ToolExecutionError
 from app.runtime.models import ToolArtifact, ToolExecuteRequest, ToolExecuteResponse
+
+
+_URL_PATTERN = re.compile(r"https?://\S+", re.IGNORECASE)
+_STACK_FRAME = re.compile(r"(?m)^\s+at\s+[\w.$]+\(.*\)\s*$")
+_JAVA_SYMBOL = re.compile(r"(?i)\b(?:java|javax|jakarta|org\.springframework|com\.flocier)\.[\w.$]+")
+
+
+def failure_observation(error_code: str, error_message: str, detail: str | None = None) -> str:
+    """T-10b：模型可见失败信封；去掉 URL/堆栈/传输细节，给出下一步。"""
+    text = f"{error_message or ''} {detail or ''}"
+    lowered = text.lower()
+    code = (error_code or "").lower()
+    if "cancel" in code or "interrupt" in code or any(word in lowered for word in ("cancel", "interrupt")) or "取消" in text or "中断" in text:
+        reason, next_step = "操作已取消，未完成。", "如需继续，请重新发起。"
+    elif "timeout" in code or "timed_out" in code or "timeout" in lowered or "timed out" in lowered or "超时" in text:
+        reason, next_step = "操作超时，未完成。", "缩小范围、减少数据量或稍后重试。"
+    elif "not_found" in code or "missing" in code or any(word in lowered for word in ("not found", "missing", "not_found")) or "未找到" in text or "不存在" in text:
+        reason, next_step = "未找到所需资源。", "检查路径、ID 或查询条件后重试；不要重复相同请求。"
+    elif "invalid" in code or "argument" in code or "parameter" in code or any(word in lowered for word in ("invalid", "argument", "parameter", "bad request")) or "参数" in text or "无效" in text:
+        reason, next_step = "调用参数不正确。", "按工具参数说明修正后重试。"
+    elif any(word in code for word in ("upstream", "provider", "denied", "forbidden", "unauthorized",
+                                            "unavailable", "storage", "config")) or any(word in lowered for word in ("upstream", "provider", "denied", "forbidden", "unauthorized",
+                                          "unavailable", "storage")) or "上游" in text or "拒绝" in text or "不可用" in text:
+        reason, next_step = "上游服务拒绝或暂时不可用。", "稍后重试、缩小请求范围或改用其他可用来源。"
+    else:
+        reason, next_step = "工具执行时出现异常。", "检查输入和运行环境；相同失败不要反复重试。"
+
+    clean_message = _clean(text)
+    if clean_message and clean_message != reason:
+        reason = f"{reason} {clean_message}"
+    envelope = f"tool_ok=false\n原因：{reason}\n下一步：{next_step}"
+    clean_detail = _clean(detail or "")
+    if clean_detail and clean_detail != clean_message:
+        envelope += f"\n详情：{clean_detail[:240]}"
+    return envelope
+
+
+def _clean(value: str) -> str:
+    value = _STACK_FRAME.sub(" ", value)
+    value = _URL_PATTERN.sub("[链接]", value)
+    value = _JAVA_SYMBOL.sub("[内部标识]", value)
+    value = re.sub(r"(?i)chunked", " ", value)
+    return re.sub(r"\s+", " ", value).strip()
 
 
 class BasePythonTool(ABC):
@@ -55,7 +99,8 @@ class BasePythonTool(ABC):
             success=False,
             status="failed",
             output=error_message,
-            llmObservation=llm_observation or error_message,
+            llmObservation=llm_observation if (llm_observation or "").lstrip().startswith("tool_ok=false")
+            else failure_observation(error_code, error_message, llm_observation),
             structured={},
             ledgerFacts=ledger_facts or [],
             artifacts=[],

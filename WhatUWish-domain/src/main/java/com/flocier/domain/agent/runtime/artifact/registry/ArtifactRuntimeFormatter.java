@@ -38,18 +38,26 @@ public class ArtifactRuntimeFormatter {
             return "";
         }
         return "可交付产物候选：\n" + candidates
-                + "\n如需交付文件，请在回复正文后使用 " + ARTIFACT_DELIMITER + " 单独列出 artifactKey；只列出需要交付的 key。";
+                + "\n如需交付文件，请在回复正文后单独一段以 " + ARTIFACT_DELIMITER
+                + " 开头，列出工作区相对路径或唯一文件名；多个用、分隔。只列用户真正需要打开/预览的最终产物。";
     }
 
+    /** T-10a P2-3：工作区文件以相对路径为主身份；artifactKey 不再进入模型可见摘要。 */
     private String formatObservationLine(ArtifactRuntimeBinding binding) {
         if (binding == null || binding.getDescriptor() == null) {
             return "";
         }
         ArtifactRuntimeDescriptor descriptor = binding.getDescriptor();
-        return "- artifactKey: " + binding.artifactKey()
-                + " | fileName: " + StringUtils.defaultString(descriptor.getFileName(), descriptor.getName())
-                + " | type: " + StringUtils.defaultString(descriptor.getArtifactType(), "file")
-                + " | size: " + (descriptor.getFileSize() == null ? "unknown" : descriptor.getFileSize())
+        String type = StringUtils.defaultString(descriptor.getArtifactType(), "file");
+        String size = descriptor.getFileSize() == null ? "unknown" : String.valueOf(descriptor.getFileSize());
+        String path = workspacePath(descriptor);
+        if (path != null) {
+            return "- file: " + path + " | type: " + type + " | size: " + size
+                    + " | read: workspace_read(path=" + path + ")";
+        }
+        return "- artifact: " + StringUtils.defaultString(descriptor.getArtifactId())
+                + " | name: " + StringUtils.defaultString(descriptor.getFileName(), descriptor.getName())
+                + " | type: " + type + " | size: " + size
                 + " | read: artifact_read(artifactId=" + StringUtils.defaultString(descriptor.getArtifactId()) + ")";
     }
 
@@ -58,8 +66,23 @@ public class ArtifactRuntimeFormatter {
             return "";
         }
         ArtifactRuntimeDescriptor descriptor = binding.getDescriptor();
-        return formatObservationLine(binding)
+        String identity = workspacePath(descriptor);
+        if (identity == null) {
+            identity = StringUtils.defaultString(descriptor.getFileName(), descriptor.getName());
+        }
+        return "- " + identity + " | type: " + StringUtils.defaultString(descriptor.getArtifactType(), "file")
                 + " | summary: " + StringUtils.abbreviate(
                 StringUtils.defaultString(descriptor.getContentSummary()), MAX_DELIVERY_DESCRIPTION_LENGTH);
+    }
+
+    private String workspacePath(ArtifactRuntimeDescriptor descriptor) {
+        if (descriptor.getMetadata() == null) {
+            return null;
+        }
+        Object value = descriptor.getMetadata().get("relativePath");
+        if (value == null) {
+            value = descriptor.getMetadata().get("workspacePath");
+        }
+        return value == null || StringUtils.isBlank(String.valueOf(value)) ? null : String.valueOf(value);
     }
 }

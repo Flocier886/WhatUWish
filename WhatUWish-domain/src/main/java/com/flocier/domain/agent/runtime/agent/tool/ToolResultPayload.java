@@ -92,13 +92,16 @@ public class ToolResultPayload {
     public static ToolResultPayload failure(String errorCode,
                                             String errorMessage,
                                             String llmObservation) {
+        String observation = ToolFailureObservation.isEnvelope(llmObservation)
+                ? llmObservation
+                : ToolFailureObservation.format(errorCode, errorMessage, llmObservation);
         return ToolResultPayload.builder()
                 .success(false)
                 .status("failed")
                 .errorCode(errorCode)
                 .errorMessage(errorMessage)
                 .toolResult(errorMessage)
-                .llmObservation(llmObservation)
+                .llmObservation(observation)
                 .build();
     }
 }

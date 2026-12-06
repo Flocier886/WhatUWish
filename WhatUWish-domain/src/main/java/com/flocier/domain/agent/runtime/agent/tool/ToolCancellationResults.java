@@ -28,7 +28,8 @@ public final class ToolCancellationResults {
                 .metadata(request == null || request.getMetadata() == null
                         ? new LinkedHashMap<>() : new LinkedHashMap<>(request.getMetadata()))
                 .outputText("已取消，未执行。")
-                .llmObservation("工具 " + toolName + " 已取消，未执行。")
+                .llmObservation(ToolFailureObservation.format("RUN_CANCELLED", "用户已停止运行。",
+                        "工具 " + toolName + " 已取消，未执行。"))
                 .structuredOutput(Map.of("toolName", String.valueOf(toolName), "status", "CANCELLED"))
                 .ledgerFacts(List.of())
                 .artifactRefs(List.of())

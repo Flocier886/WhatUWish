@@ -12,6 +12,7 @@ import com.flocier.domain.agent.browser.LocalBrowserOwner;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
+import com.flocier.domain.agent.runtime.agent.tool.ToolFailureObservation;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import com.flocier.domain.agent.runtime.agent.tool.cli.OpenCliArgv;
 import com.flocier.domain.agent.runtime.workspace.RunWorkspaceService;
@@ -248,6 +249,6 @@ public final class OpenCliBrowserTool implements BaseTool {
         Map<String, Object> fields = Map.of("ok", false, "error", message);
         String output = JSON.toJSONString(fields);
         return ToolResultPayload.builder().success(false).status("failed").errorCode(code).errorMessage(message)
-                .toolResult(output).llmObservation(output).structuredOutput(fields).build();
+                .toolResult(output).llmObservation(ToolFailureObservation.format(code, message, null)).structuredOutput(fields).build();
     }
 }

@@ -153,10 +153,10 @@ public class RunWorkspaceServiceTest {
             ToolResultPayload read = call("workspace_read", workspaces, context,
                     Map.of("path", "outputs/notes.md", "start_line", 2));
             assertTrue(read.getLlmObservation().contains("important finding"));
-            assertTrue(read.getLlmObservation().contains("nextLine"));
+            assertTrue(read.getLlmObservation().contains("[已到文件末尾]"));
             ToolResultPayload repeated = call("workspace_read", workspaces, context,
                     Map.of("path", "outputs/notes.md", "start_line", 2));
-            assertTrue(repeated.getLlmObservation().contains("\"unchanged\":true"));
+            assertTrue(repeated.getLlmObservation().contains("文件未变化"));
             assertTrue(call("workspace_grep", workspaces, context,
                     Map.of("pattern", "important")).getLlmObservation().contains("outputs/notes.md"));
             assertTrue(call("workspace_glob", workspaces, context,

@@ -232,9 +232,9 @@ public class ArtifactRuntimeLedgerTest {
         Assert.assertEquals("runner-report.md", artifacts.get(0).getFileName());
         Assert.assertEquals("call-runner", artifacts.get(0).getToolCallId());
         Assert.assertNotNull(artifacts.get(0).getToolInvocationId());
-        Assert.assertTrue(result.getLlmObservation().contains("artifactKey:"));
+        Assert.assertTrue(result.getLlmObservation().contains("artifact-runner-report"));
         Assert.assertTrue(fixture.toolRepository.findByRunId("run-runtime").get(0).getResponsePayloadJson()
-                .contains("artifactKey:"));
+                .contains("artifact-runner-report"));
         Assert.assertEquals(1, fixture.toolRepository.findByRunId("run-runtime").size());
     }
 
@@ -255,7 +255,7 @@ public class ArtifactRuntimeLedgerTest {
         ToolInvocationLedgerEntity readInvocation = findInvocation(fixture, "call-artifact-read");
 
         Assert.assertTrue(fetchResult.getLlmObservation().contains("artifactId=artifact-web-page"));
-        Assert.assertTrue(fetchResult.getLlmObservation().contains("artifactKey:"));
+        Assert.assertTrue(fetchResult.getLlmObservation().contains("artifact-web-page"));
         Assert.assertTrue(readResult.getLlmObservation().contains("nextOffset=120"));
         Assert.assertFalse(readResult.getLlmObservation().contains("WEB_BODY_MUST_NOT_ENTER_TOOL_LEDGER"));
 

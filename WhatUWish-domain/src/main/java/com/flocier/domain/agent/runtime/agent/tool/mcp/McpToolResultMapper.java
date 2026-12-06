@@ -1,6 +1,8 @@
 package com.flocier.domain.agent.runtime.agent.tool.mcp;
 
 import com.alibaba.fastjson.JSON;
+import com.flocier.domain.agent.runtime.agent.tool.ToolFailureObservation;
+import com.flocier.domain.agent.runtime.agent.tool.ToolObservationText;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import com.flocier.domain.agent.artifact.content.ArtifactContentWriteRequest;
 import com.flocier.domain.agent.artifact.content.ArtifactContentWriter;
@@ -61,7 +63,7 @@ public class McpToolResultMapper {
         Object structured = sanitize(result.structuredContent(), 0);
         if (structured != null) {
             state.structuredOutput.put("structuredContent", structured);
-            state.observationParts.add("结构化结果：" + limit(JSON.toJSONString(structured), TEXT_ITEM_LIMIT));
+            state.observationParts.add("结构化结果：" + limit(ToolObservationText.serialize(structured), TEXT_ITEM_LIMIT));
         }
         state.structuredOutput.put("contents", List.copyOf(state.contentSummaries));
         state.structuredOutput.put("artifactIds", List.copyOf(state.artifactRefs));
@@ -218,7 +220,7 @@ public class McpToolResultMapper {
     }
 
     private ToolResultPayload failure(McpToolDefinition definition, String errorCode, String message) {
-        String observation = "MCP 工具执行失败：" + limit(message, 1200);
+        String observation = ToolFailureObservation.format(errorCode, message, null);
         return ToolResultPayload.builder()
                 .success(false)
                 .status("failed")
