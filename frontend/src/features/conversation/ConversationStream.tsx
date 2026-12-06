@@ -5,7 +5,7 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useInRouterContext } from 'react-router-dom';
 import type { ArtifactReference, DesktopControlPayload, InputFilePayload, LlmResponsePayload, LlmStreamDraft, RunSummary, RuntimeConsoleState, RuntimeEvent } from '@/domain/runtime/types';
-import { deriveRunTimeline, sanitizeAssistantText, sanitizeLiveAssistantText, toolActionLabels, type RunTimelineAssistantItem, type RunTimelineItem, type RunTimelineToolItem } from '@/domain/runtime/run-timeline';
+import { deriveRunTimeline, sanitizeAssistantText, sanitizeLiveAssistantText, toolActionLabels, userFacingRunError, type RunTimelineAssistantItem, type RunTimelineItem, type RunTimelineToolItem } from '@/domain/runtime/run-timeline';
 import { projectRuntimeOperations, type RuntimeOperation } from '@/domain/runtime/runtime-operation';
 import { runtimeStageStatusLabel } from '@/domain/runtime/runtime-operation-copy';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
@@ -319,7 +319,9 @@ function RunConversation({
   const answerText = isCompleted ? finalText : isFailed || isCancelled ? partialResult : finalText;
   // 失败分支只看结构化 errorCode；回放缺终态事件时回退到 Run 快照上的 error。
   const failureErrorCode = isFailed ? timeline.terminal?.errorCode ?? run.error?.code : undefined;
-  const failureMessage = timeline.terminal?.summary ?? run.error?.message;
+  // P1-1：主对话错误块不直接渲染原始异常/内部 URL；原始值仍在 run.error / events 中供检查器查看。
+  const failureMessage = timeline.terminal?.summary
+    ?? userFacingRunError(run.error?.code, run.error?.message);
   const isMaxStepsFailure = isFailed && failureErrorCode === 'MAX_STEPS_REACHED';
   const answerLabel = isCompleted ? '最终回答' : isActive || isWaiting ? '回答' : '目前的结果 · 已保留';
   // 运行中已有 live 正文块时不再显示“正在生成回答”占位，避免同一轮出现两块。

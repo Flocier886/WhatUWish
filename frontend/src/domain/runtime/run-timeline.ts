@@ -251,6 +251,20 @@ export function sanitizeAssistantText(
   // D-029：自由文本里的明确工具标识转人话；文件正文/文件名/代码 token 由边界保护。
   value = replaceToolNames(value);
 
+  // T-08 X-1：先补语义，再删内部 token。只删 token 会留下“只有 和 两个目录”“返回 。”“产物 ID：”等空槽位。
+  value = value
+    // 空工作区：`inputs/` + `outputs/` 两个空目录 → 直接说没有文件。
+    .replace(/(?:初始\s*)?(?:工作区(?:里|中)?\s*)?(?:只有|仅有)\s*空的?\s*`?(?:inputs|outputs)[\\/]?`?\s*(?:和|与|、|及)\s*`?(?:inputs|outputs)[\\/]?`?\s*(?:两个)?\s*(?:目录|文件夹)?\s*(?:[，,]\s*(?:且)?(?:都)?是空的)?\s*(?:[，,]\s*没有(?:其他|别的)?文件)?/gi,
+      '工作区里还没有文件')
+    // 只有目录：保留“输入和输出两个目录”的自然表述，不暴露内部目录名。
+    .replace(/(?:只有|仅有|还剩|只剩)\s*`?(?:inputs|outputs)[\\/]?`?\s*(?:和|与|、|及)\s*`?(?:inputs|outputs)[\\/]?`?\s*(?:两个)?\s*(?:目录|文件夹)?/gi,
+      '只有输入和输出两个目录')
+    .replace(/(?:工作区(?:里|中)?\s*)?只有输入和输出两个目录\s*[，,]?\s*(?:且)?(?:都)?是空的/g,
+      '工作区里还没有文件')
+    // 内部布尔值不是用户结论：改成“写入/保存/登记已完成”，不留“返回 。”。
+    .replace(/((?:写入|保存|登记))[^。；;\n]{0,8}?(?:返回|结果(?:为|是)?)\s*`?registered\s*[:：=]\s*(?:true|false)`?\s*[。；;]?/gi,
+      (_match, verb: string) => `${verb}已完成。`);
+
   // 已知产物 ID：正文已写文件名时删掉 ID 片段；只写 ID 时换成真实名称。
   Object.values(artifactsById).forEach((artifact) => {
     if (!artifact?.artifactId || !artifact.name) return;
@@ -266,6 +280,9 @@ export function sanitizeAssistantText(
   });
 
   value = value
+    // 中英文 ID 标签只在值确实是内部 ID 时整段删除；已知产物名不会被误删。
+    // 必须先于下面只删标签的规则，否则会留下“： 为 ，”空槽位。
+    .replace(/(?:`?artifact[\s_-]?id`?|产物\s*ID|文件\s*ID|产物\s*标识)\s*(?:为|是)?\s*[:：=]?\s*`?(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{24,}|art_[0-9a-f]+|artifact-[A-Za-z0-9_-]+)`?/gi, '')
     // 模型常写“artifact ID 为 <id>”；文件名已出现时也要连同工程短语与 ID 一起清掉。
     .replace(/[，,]\s*artifact[\s_-]?id\b[^，。；;]*/gi, '')
     .replace(/\bartifact[\s_-]?id\b\s*(?:为|是)?\s*[:：=]?\s*[`"']?[A-Za-z0-9_.:-]{4,}[`"']?/gi, '')
@@ -307,6 +324,9 @@ export function sanitizeAssistantText(
     .replace(/\(\s*[,;]\s*\)/g, '')
     .replace(/\(\s+\)/g, '')
     .replace(/[，,]\s*。/g, '。')
+    .replace(/。\s*[，,]\s*/g, '。')
+    .replace(/[：:]\s*[，,]/g, '，')
+    .replace(/[：:]\s*[。；;]/g, '。')
     .replace(/[，,]\s*\)/g, ')')
     .replace(/[，,]\s*）/g, '）')
     // 删除 ID/工具名后可能留下“：``”的空代码片段；合法双反引号代码已遮罩，
@@ -319,6 +339,10 @@ export function sanitizeAssistantText(
     // P2-1：ID 被删后可能留下“登记产物：，registered = true”这类空标签与内部布尔值。
     .replace(/\bregistered\s*[=:]\s*(?:true|false)\b/gi, '')
     .replace(/(?:登记产物|保存产物|读取产物|查看产物|删除产物)[：:]\s*(?=[，,。；;\n]|$)/g, '')
+    // 空标签/空项目：ID 或布尔值被删后不得留下“产物 ID：”或空列表项。
+    .replace(/(?:产物|文件|附件|路径|位置|目录|名称)\s*(?:ID|Id|id)?\s*[:：]\s*(?=[，,。；;\n]|$)/g, '')
+    .replace(/(^|\n)[ \t]*[，,。；;、][ \t]*/g, '$1')
+    .replace(/^[ \t]*[-•·]\s*$/gm, '')
     .replace(/[ \t]*[，,][ \t]*(?=\n|$)/g, '')
     .replace(/[ \t]+$/gm, '')
     .replace(/[ \t]{2,}/g, ' ')
@@ -369,6 +393,26 @@ function operationDuration(events: RuntimeEvent[]): number | null {
   return duration >= 0 ? duration : null;
 }
 
+const USER_FACING_RUN_ERRORS: Record<string, string> = {
+  react_workflow_execute_failed: '上游模型服务连接中断，已完成的内容已保留，可稍后重试。',
+};
+
+/** 原始异常/内部地址/堆栈不适合直接进主对话；命中时整段替换为可读通用文案。 */
+const RAW_ERROR_PATTERN = /https?:\/\/|\bjava\.|chunked|(?:^|[\s(])POST\s|\bException\b|Traceback \(most recent call last\)|\bat [\w.$]+\(/i;
+
+/**
+ * T-08 P1-1：失败摘要优先按 errorCode 映射；未知错误命中原始异常特征时整段替换。
+ * 原始 errorMessage 仍保留在 Runtime Event / run.error 中供检查器排查。
+ */
+export function userFacingRunError(errorCode?: string, errorMessage?: string): string | undefined {
+  const mapped = errorCode ? USER_FACING_RUN_ERRORS[errorCode] : undefined;
+  if (mapped) return mapped;
+  const source = userFacingText(errorMessage);
+  if (!source) return undefined;
+  if (RAW_ERROR_PATTERN.test(source)) return '运行没有完成，已完成的内容已保留，可稍后重试。';
+  return sanitizeAssistantText(source) || undefined;
+}
+
 function terminalOf(
   ordered: RuntimeEvent[],
   artifactsById: Record<string, ArtifactReference>,
@@ -393,12 +437,14 @@ function terminalOf(
   }
   if (event.eventType === 'RUN_FAILED') {
     const payload = event.payload as RunFailedPayload;
-    const errorMessage = sanitizeAssistantText(payload.errorMessage, artifactsById) || undefined;
+    const errorCode = payload.errorCode || undefined;
+    // 主对话只显示可读文案；原始异常仍留在 eventsByRunId 供检查器查看。
+    const errorMessage = userFacingRunError(errorCode, payload.errorMessage);
     return {
       status: 'FAILED',
       sequence: event.sequence,
       summary: errorMessage,
-      errorCode: payload.errorCode || undefined,
+      errorCode,
       errorMessage,
       artifactIds: [],
     };

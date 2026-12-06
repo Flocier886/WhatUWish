@@ -489,31 +489,33 @@ export function ChatPage() {
                 onFocusUserInput={requestUserInputDockFocus} onResumeUserInput={handleResumeUserInput}
                 pendingRun={pendingRun} />
             </div>
-            {hasUnreadOutput && <Button size="sm" variant="secondary" className="return-latest-button"
-              leadingIcon={<ArrowDown size={15} aria-hidden="true" />} onClick={returnToLatest}>回到最新</Button>}
-            {sessionArchived && <div id="archived-session-notice"><InlineNotice tone="info">此会话已归档，取消归档后可继续。</InlineNotice></div>}
-            {cancelNote && <InlineNotice tone="info">{cancelNote}</InlineNotice>}
-            {cancelErrorPresentation && <ErrorNotice presentation={cancelErrorPresentation} />}
-            {!runIdPath && (dockVisible && activeUserInput
-              ? <UserInputDock snapshot={activeUserInput} cancelling={cancellingUserInput}
-                  onAnswer={handleUserInputAnswer}
-                  onStop={() => handleCancelRun(activeUserInput.runId)}
-                  onRetryLoad={() => { void refreshUserInputs(activeUserInput.runId); }}
-                  onRefreshStatus={() => { void refreshUserInputs(activeUserInput.runId); }} />
-              : <fieldset disabled={sessionArchived} aria-describedby={sessionArchived ? 'archived-session-notice' : undefined}
-                  style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
-                  <TaskComposer agents={state.agents} selectedAgentId={composer.selectedAgentId} sessionId={sessionId}
-                    activeRunId={activeRunId} cancelling={cancellingActiveRun} onCancelRun={handleCancelRun}
-                    onSelect={composer.selectAgent} onCreateSession={startNewSession}
-                    submitting={composer.submitting} onSubmit={submit} suggestedTask={suggestedTask}
-                    draft={composer.drafts[CHAT_DRAFT_KEY] ?? ''}
-                    onDraftChange={(value) => composer.setDraft(CHAT_DRAFT_KEY, value)}
-                    uploads={composer.attachments}
-                    onSendPending={(task, stage, attachments) => setPending((current) =>
-                      current?.runId ? current : { task, stage, attachments })}
-                    onSendPendingCancelled={() => setPending(undefined)}
-                    onSuggestedTaskUsed={() => setSuggestedTask('')} />
-                </fieldset>)}
+            <div className="chat-composer-shell">
+              {hasUnreadOutput && <Button size="sm" variant="secondary" className="return-latest-button"
+                leadingIcon={<ArrowDown size={15} aria-hidden="true" />} onClick={returnToLatest}>回到最新</Button>}
+              {sessionArchived && <div id="archived-session-notice"><InlineNotice tone="info">此会话已归档，取消归档后可继续。</InlineNotice></div>}
+              {cancelNote && <InlineNotice tone="info">{cancelNote}</InlineNotice>}
+              {cancelErrorPresentation && <ErrorNotice presentation={cancelErrorPresentation} />}
+              {!runIdPath && (dockVisible && activeUserInput
+                ? <UserInputDock snapshot={activeUserInput} cancelling={cancellingUserInput}
+                    onAnswer={handleUserInputAnswer}
+                    onStop={() => handleCancelRun(activeUserInput.runId)}
+                    onRetryLoad={() => { void refreshUserInputs(activeUserInput.runId); }}
+                    onRefreshStatus={() => { void refreshUserInputs(activeUserInput.runId); }} />
+                : <fieldset disabled={sessionArchived} aria-describedby={sessionArchived ? 'archived-session-notice' : undefined}
+                    style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+                    <TaskComposer agents={state.agents} selectedAgentId={composer.selectedAgentId} sessionId={sessionId}
+                      activeRunId={activeRunId} cancelling={cancellingActiveRun} onCancelRun={handleCancelRun}
+                      onSelect={composer.selectAgent} onCreateSession={startNewSession}
+                      submitting={composer.submitting} onSubmit={submit} suggestedTask={suggestedTask}
+                      draft={composer.drafts[CHAT_DRAFT_KEY] ?? ''}
+                      onDraftChange={(value) => composer.setDraft(CHAT_DRAFT_KEY, value)}
+                      uploads={composer.attachments}
+                      onSendPending={(task, stage, attachments) => setPending((current) =>
+                        current?.runId ? current : { task, stage, attachments })}
+                      onSendPendingCancelled={() => setPending(undefined)}
+                      onSuggestedTaskUsed={() => setSuggestedTask('')} />
+                  </fieldset>)}
+            </div>
           </div>}
     {inspectorOpen && <Dialog.Root open onOpenChange={(open) => { if (!open) closeInspector(); }}>
       <Dialog.Portal>

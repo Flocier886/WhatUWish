@@ -700,4 +700,37 @@ describe('ConversationStream', () => {
       expect(screen.queryByTestId('stream-cursor')).not.toBeInTheDocument();
     });
   });
+
+  describe('T-08 P1-1 失败态可读错误', () => {
+    const rawError = '200 OK from POST http://127.0.0.1:18103/v1/chat/completions, but response failed with cause: java.io.IOException: chunked transfer encoding, state: READING_LENGTH';
+
+    it('主对话只显示可读错误与重试入口，原始异常仍保留在事件中', () => {
+      const failedRun = {
+        ...historyFailureReplay.run,
+        status: 'FAILED' as const,
+        summary: undefined,
+        error: { code: 'react_workflow_execute_failed', message: rawError },
+      };
+      const failedEvent: RuntimeEvent = {
+        schemaVersion: 'v1', eventId: 't08a-failed', sequence: 1, eventType: 'RUN_FAILED',
+        occurredAt: '2026-12-06T10:00:00Z', sessionId: failedRun.sessionId,
+        runId: failedRun.runId, requestId: failedRun.requestId, agentId: failedRun.agentId,
+        payload: { status: 'FAILED', errorCode: 'react_workflow_execute_failed', errorMessage: rawError },
+      };
+      const state = runtimeReducer(createInitialState(failedRun.sessionId), {
+        type: 'REPLAY_LOADED', run: failedRun, events: [failedEvent],
+      });
+      render(<ConversationStream state={state} />);
+
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveTextContent('上游模型服务连接中断，已完成的内容已保留，可稍后重试。');
+      expect(alert).not.toHaveTextContent('http://');
+      expect(alert).not.toHaveTextContent('java.io');
+      expect(alert).not.toHaveTextContent('chunked');
+      expect(screen.getByRole('button', { name: '返回对话' })).toBeInTheDocument();
+      // 原始错误不丢失，检查器/运行动态仍可从事件中读取。
+      expect(JSON.stringify(state.eventsByRunId[failedRun.runId])).toContain('http://127.0.0.1:18103');
+      expect(state.runsById[failedRun.runId].error?.message).toBe(rawError);
+    });
+  });
 });

@@ -848,6 +848,23 @@ body {
   box-shadow: var(--shadow-soft);
 }
 
+/* T-08a P2-1：按钮相对输入区容器定位，始终浮在输入区上方，不覆盖 textarea。 */
+.chat-composer-shell {
+  position: relative;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.chat-composer-shell > .return-latest-button {
+  bottom: calc(100% + 12px);
+}
+
+@media (max-width: 760px) {
+  .chat-composer-shell > .return-latest-button {
+    bottom: calc(100% + 8px);
+  }
+}
+
 @keyframes stream-caret { 50% { opacity: .18; } }
 
 @media (prefers-reduced-motion: reduce) {

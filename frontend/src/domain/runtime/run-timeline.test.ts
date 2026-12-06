@@ -752,3 +752,101 @@ describe('T-11 live delta projection', () => {
     expect(sanitizeLiveAssistantText('使用 web_search 查询')).toContain('搜索网页');
   });
 });
+
+describe('T-08 X-1 终答残句与空标签', () => {
+  it('空工作区改写为“工作区里还没有文件”，不留“只有 和 两个目录”', () => {
+    const cleaned = sanitizeAssistantText(
+      '1. 用 `workspace_list` 查看工作区：初始只有空的 `inputs/` 和 `outputs/` 两个目录，没有其他文件。',
+    );
+    expect(cleaned).toContain('工作区里还没有文件');
+    expect(cleaned).not.toMatch(/只有\s*(?:和|与|、)|只有空的|两个目录|inputs[\\/]|outputs[\\/]/i);
+  });
+
+  it('只有目录改写为“只有输入和输出两个目录”', () => {
+    const cleaned = sanitizeAssistantText('工作区里只有 `inputs/` 和 `outputs/` 两个目录。');
+    expect(cleaned).toContain('只有输入和输出两个目录');
+    expect(cleaned).not.toMatch(/inputs[\\/]|outputs[\\/]/i);
+  });
+
+  it('两个目录都为空时直接说工作区没有文件', () => {
+    const cleaned = sanitizeAssistantText('工作区只有 `inputs/` 和 `outputs/` 两个目录，且都是空的。');
+    expect(cleaned).toContain('工作区里还没有文件');
+    expect(cleaned).not.toMatch(/只有输入和输出两个目录|两个目录|inputs[\\/]|outputs[\\/]/i);
+  });
+
+  it('目录 + 文件名只保留文件名，不留空槽位', () => {
+    const cleaned = sanitizeAssistantText('文件已写入 `outputs/t11-w5-streaming.md`，位置在 `inputs/report.md`。');
+    expect(cleaned).toContain('t11-w5-streaming.md');
+    expect(cleaned).toContain('report.md');
+    expect(cleaned).not.toMatch(/inputs[\\/]|outputs[\\/]|位于\s*[，。；;]/i);
+  });
+
+  it('registered: false 改写为“写入已完成”，不留“返回 。”', () => {
+    expect(sanitizeAssistantText('写入后返回 `registered: false`。')).toBe('写入已完成。');
+  });
+
+  it('产物 ID / artifactId 连同空标签一起删除，保留文件名与大小', () => {
+    const idOnly = sanitizeAssistantText('- 产物 ID：`9d1e900b-01ec-3dfb-970e-dfc11e122397`');
+    expect(idOnly).toBe('');
+    const sentence = sanitizeAssistantText(
+      '用 `workspace_register` 将该文件登记为可下载产物：`artifactId` 为 `9d1e900b-01ec-3dfb-970e-dfc11e122397`，大小 1258 字节。',
+    );
+    expect(sentence).toContain('登记为可下载产物');
+    expect(sentence).toContain('1258 字节');
+    expect(sentence).not.toMatch(/artifact[\s_-]?id|9d1e900b|[:：]\s*[，。；;]/i);
+    expect(sentence).not.toMatch(/产物\s*ID\s*[:：]/);
+  });
+
+  it('W5 终答样本清洗后无空标签、残句、内部路径或裸 ID', () => {
+    const cleaned = sanitizeAssistantText([
+      '已完成。',
+      '做了什么',
+      '1. 用 `workspace_list` 查看工作区：初始只有空的 `inputs/` 和 `outputs/` 两个目录，没有其他文件。',
+      '2. 用 `workspace_write` 把《WhatUWish 流式验收说明》写入 `outputs/t11-w5-streaming.md`，正文分五节。',
+      '写入后返回 `registered: false`。',
+      '3. 用 `workspace_register` 将该文件登记为可下载产物：`artifactId` 为 `9d1e900b-01ec-3dfb-970e-dfc11e122397`，大小 1258 字节。',
+      '- 产物 ID：`9d1e900b-01ec-3dfb-970e-dfc11e122397`',
+      '- 位置：会话工作区 `outputs/t11-w5-streaming.md`，已在产物列表中显示。',
+    ].join('\n'));
+
+    expect(cleaned).toContain('工作区里还没有文件');
+    expect(cleaned).toContain('写入已完成');
+    expect(cleaned).toContain('t11-w5-streaming.md');
+    expect(cleaned).not.toMatch(/只有\s*(?:和|与|、)|只有空的|两个目录|返回\s*。|产物\s*ID\s*[:：]/);
+    expect(cleaned).not.toMatch(/artifact[\s_-]?id|9d1e900b|inputs[\\/]|outputs[\\/]/i);
+    expect(cleaned).not.toMatch(/^[ \t]*[-•·]\s*$/m);
+  });
+});
+
+describe('T-08 P1-1 失败态可读错误', () => {
+  const rawError = '200 OK from POST http://127.0.0.1:18103/v1/chat/completions, but response failed with cause: java.io.IOException: chunked transfer encoding, state: READING_LENGTH';
+
+  it('react_workflow_execute_failed 映射为用户可读文案，不暴露原始异常/内部 URL', () => {
+    const timeline = deriveRunTimeline([
+      event(1, 'RUN_STARTED', { status: 'RUNNING', task: '任务' }),
+      event(2, 'RUN_FAILED', { status: 'FAILED', errorCode: 'react_workflow_execute_failed', errorMessage: rawError }),
+    ], run({ status: 'FAILED' }));
+
+    expect(timeline.terminal?.summary).toBe('上游模型服务连接中断，已完成的内容已保留，可稍后重试。');
+    expect(JSON.stringify(timeline.terminal)).not.toMatch(/https?:\/\/|java\.|chunked|READING_LENGTH/i);
+  });
+
+  it('未知 errorCode 命中原始异常特征时整段替换为通用文案', () => {
+    const timeline = deriveRunTimeline([
+      event(1, 'RUN_STARTED', { status: 'RUNNING', task: '任务' }),
+      event(2, 'RUN_FAILED', { status: 'FAILED', errorCode: 'UNKNOWN', errorMessage: rawError }),
+    ], run({ status: 'FAILED' }));
+
+    expect(timeline.terminal?.summary).toBe('运行没有完成，已完成的内容已保留，可稍后重试。');
+    expect(JSON.stringify(timeline.terminal)).not.toMatch(/https?:\/\/|java\.|chunked/i);
+  });
+
+  it('可读 errorMessage 保持原样，不被通用文案覆盖', () => {
+    const timeline = deriveRunTimeline([
+      event(1, 'RUN_STARTED', { status: 'RUNNING', task: '任务' }),
+      event(2, 'RUN_FAILED', { status: 'FAILED', errorCode: 'TOOL_TIMEOUT', errorMessage: '工具调用超时。' }),
+    ], run({ status: 'FAILED' }));
+
+    expect(timeline.terminal?.summary).toBe('工具调用超时。');
+  });
+});
