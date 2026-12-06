@@ -65,15 +65,20 @@ public class CanvasPublishingTest {
                     .toolInvocationId("invocation").toolCallId("call").toolName("canvas_publish").build()));
             LedgerRecordingService ledger = mock(LedgerRecordingService.class);
             var recorded = new AtomicReference<ArtifactLedgerEntity>();
-            when(ledger.recordArtifact(any())).thenAnswer(call -> { ArtifactLedgerEntity item = call.getArgument(0);
+            when(ledger.recordArtifact(any(), anyBoolean())).thenAnswer(call -> { ArtifactLedgerEntity item = call.getArgument(0);
                 existing.put(item.getIdempotencyKey(), item); recorded.set(item); return item; });
+            when(ledger.findArtifactByArtifactId(anyString())).thenAnswer(call ->
+                    existing.values().stream()
+                            .filter(item -> item.getArtifactId().equals(call.getArgument(0)))
+                            .findFirst().orElse(null));
+            when(ledger.findRecordedSameOutput(any())).thenReturn(null);
             var registration = new WorkspaceArtifactRegistrationService(workspace, writer,
                     mock(ArtifactContentRemover.class), artifacts, invocations, ledger,
                     new RuntimeEventMapper(), RuntimeEventPublisher.noop(), "local_artifact_storage", "");
             var tool = new CanvasPublishTool(workspace, registration);
             ToolResultPayload first = call(tool, context, "outputs/page.html", false);
             ToolResultPayload second = call(tool, context, "outputs/page.html", false);
-            assertTrue(first.isSuccess()); assertTrue(second.isSuccess());
+            assertTrue(first.getErrorMessage(), first.isSuccess()); assertTrue(second.isSuccess());
             assertEquals(1, writes.get()); assertArrayEquals(html, stored.get());
             assertEquals("html", JSON.parseObject(recorded.get().getMetadataJson())
                     .getJSONObject("preview").getString("kind"));

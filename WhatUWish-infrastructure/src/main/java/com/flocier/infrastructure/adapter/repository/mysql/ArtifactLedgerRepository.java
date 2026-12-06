@@ -34,6 +34,14 @@ public class ArtifactLedgerRepository implements IArtifactLedgerRepository, Arti
     }
 
     @Override
+    public boolean updateArtifact(ArtifactLedgerEntity entity, String expectedFileHash) {
+        if (entity == null || entity.getArtifactId() == null || entity.getArtifactId().isBlank()) {
+            return false;
+        }
+        return artifactLedgerDao.updateArtifact(toPo(entity), expectedFileHash) == 1;
+    }
+
+    @Override
     public Optional<ArtifactLedgerEntity> findByIdempotencyKey(String idempotencyKey) {
         return Optional.ofNullable(artifactLedgerDao.queryByIdempotencyKey(idempotencyKey)).map(this::toEntity);
     }

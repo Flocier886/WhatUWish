@@ -41,12 +41,14 @@ public class WorkspaceArtifactDeliveryService {
             var registered = registration.registerBatchAndPublish(context, invocation, source, descriptors);
             if (registered.size() != descriptors.size())
                 throw new IllegalStateException("材料产物未全部登记");
-            if ("code_execution".equals(result.getToolName()) || "code_interpreter".equals(result.getToolName())) {
-                List<String> ids = registered.stream().map(item -> item.getArtifact().getArtifactId()).toList();
+            if (!registered.isEmpty()) {
+                List<String> ids = registered.stream()
+                        .map(item -> item.getArtifact().getArtifactId()).distinct().toList();
                 result.setArtifactRefs(ids);
                 String prefix = result.getLlmObservation() == null ? "" : result.getLlmObservation();
                 result.setLlmObservation(prefix + "\n已登记" + (result.isSuccess() ? "" : "的部分")
-                        + "产物 Artifact ID：" + String.join("、", ids));
+                        + "产物 Artifact ID：" + String.join("、", ids)
+                        + "；同一路径以最后一次内容为准，勿再调用 workspace_register。");
             }
         } catch (RuntimeException failure) {
             log.warn("workspace artifact registration failed, toolCallId={}, errorType={}",

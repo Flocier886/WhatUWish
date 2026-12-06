@@ -38,6 +38,7 @@ public class ArtifactRuntimeRegistrationServiceTest {
             ArtifactRuntimeRegistrationResult first = fixture.service.registerAndPublish(fixture.request());
 
             Assert.assertTrue(first.isCreated());
+            // 富工具无 relativePath：保留上游协议 ID（Report/Image 终态校验直接引用），标 logical=false。
             Assert.assertEquals("artifact-research", first.getArtifact().getArtifactId());
             Assert.assertEquals(1, fixture.artifacts.findByToolInvocationId("tool-invocation").size());
             Assert.assertEquals(1, fixture.context.requireArtifactRuntimeRegistry().listDeliverableOutputs().size());

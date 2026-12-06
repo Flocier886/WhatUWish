@@ -1,5 +1,6 @@
 package com.flocier.domain.agent.runtime.artifact.registry;
 
+import com.flocier.domain.agent.runtime.artifact.lifecycle.ArtifactIdentity;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
@@ -17,8 +18,19 @@ public class ArtifactRuntimeRegistry {
         if (source == null || descriptor == null || !descriptor.hasStableLocation()) {
             return null;
         }
-        ArtifactRuntimeBinding candidate = ArtifactRuntimeBinding.builder().source(source).descriptor(descriptor).build();
-        for (ArtifactRuntimeBinding existing : bindings) {
+        // T-12：Registry 不自行生成 ID；身份统一由 ArtifactLifecycleService 决定。
+        // 这里只按逻辑身份合并同路径/同 stableRef 的 binding，保留其他来源传入的 descriptor。
+        ArtifactRuntimeBinding candidate = ArtifactRuntimeBinding.builder()
+                .source(source).descriptor(descriptor).build();
+        for (int index = 0; index < bindings.size(); index++) {
+            ArtifactRuntimeBinding existing = bindings.get(index);
+            if (sameLogicalIdentity(existing, candidate)) {
+                // 同逻辑产物内容更新：保留首次来源/artifactKey，只替换 descriptor 的当前版本字段。
+                ArtifactRuntimeBinding refreshed = ArtifactRuntimeBinding.builder()
+                        .source(existing.getSource()).descriptor(descriptor).build();
+                bindings.set(index, refreshed);
+                return refreshed;
+            }
             if (sameIdentity(existing, candidate)) {
                 return existing;
             }
@@ -82,6 +94,21 @@ public class ArtifactRuntimeRegistry {
      * 同一 Run 内按 artifact 身份去重：artifactId、存储键、文件名+哈希或相对路径+哈希。
      * 不同工具调用重复声明同一输出时复用首个 binding，避免重复账本与重复交付。
      */
+    /** 逻辑路径或 stableRef 相同时视为同一逻辑产物；version-only 返回 null，走旧兜底。 */
+    private boolean sameLogicalIdentity(ArtifactRuntimeBinding left, ArtifactRuntimeBinding right) {
+        String leftKey = logicalKey(left);
+        String rightKey = logicalKey(right);
+        return leftKey != null && leftKey.equals(rightKey);
+    }
+
+    private String logicalKey(ArtifactRuntimeBinding binding) {
+        if (binding == null || binding.getSource() == null) {
+            return null;
+        }
+        return ArtifactIdentity.logKey(binding.getSource().getRunId(), binding.getDescriptor(),
+                binding.getSource());
+    }
+
     private boolean sameIdentity(ArtifactRuntimeBinding left, ArtifactRuntimeBinding right) {
         if (left == null || right == null || left.getDescriptor() == null || right.getDescriptor() == null) {
             return false;

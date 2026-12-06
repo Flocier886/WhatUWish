@@ -10,6 +10,7 @@ import java.util.List;
 @Mapper
 public interface IArtifactLedgerDao {
     int insert(ArtifactLedgerPO po);
+    int updateArtifact(@Param("po") ArtifactLedgerPO po, @Param("expectedFileHash") String expectedFileHash);
     ArtifactLedgerPO queryByIdempotencyKey(String idempotencyKey);
     ArtifactLedgerPO queryByArtifactId(String artifactId);
     List<ArtifactLedgerPO> queryMigrationCandidates(@Param("limit") int limit);

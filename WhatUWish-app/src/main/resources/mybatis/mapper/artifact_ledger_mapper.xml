@@ -58,6 +58,42 @@
         )
     </insert>
 
+    <!--
+      T-20261206-12：同一逻辑产物的版本原地更新。
+      显式列：不更新 artifact_id/run_id/session_id/request_id/trace_id/idempotency_key/create_time/deleted。
+      expectedFileHash 做乐观校验；0 行表示不存在、已删除或版本冲突。
+    -->
+    <update id="updateArtifact">
+        UPDATE artifact_ledger
+        SET tool_invocation_id = #{po.toolInvocationId},
+            tool_call_id = #{po.toolCallId},
+            artifact_role = #{po.artifactRole},
+            visibility = #{po.visibility},
+            source_type = #{po.sourceType},
+            source_id = #{po.sourceId},
+            source_name = #{po.sourceName},
+            artifact_type = #{po.artifactType},
+            artifact_name = #{po.artifactName},
+            file_name = #{po.fileName},
+            storage_type = #{po.storageType},
+            storage_ref = #{po.storageRef},
+            storage_key = #{po.storageKey},
+            download_url = #{po.downloadUrl},
+            preview_url = #{po.previewUrl},
+            content_summary = #{po.contentSummary},
+            mime_type = #{po.mimeType},
+            size = #{po.size},
+            file_size = #{po.fileSize},
+            file_hash = #{po.fileHash},
+            metadata_json = #{po.metadataJson},
+            ext_json = #{po.extJson},
+            update_time = #{po.updateTime}
+        WHERE artifact_id = #{po.artifactId}
+          AND deleted = 0
+          AND (file_hash = #{expectedFileHash}
+               OR (#{expectedFileHash} IS NULL AND file_hash IS NULL))
+    </update>
+
     <select id="queryByIdempotencyKey" resultMap="ArtifactLedgerMap">
         SELECT * FROM artifact_ledger WHERE idempotency_key = #{idempotencyKey}
     </select>

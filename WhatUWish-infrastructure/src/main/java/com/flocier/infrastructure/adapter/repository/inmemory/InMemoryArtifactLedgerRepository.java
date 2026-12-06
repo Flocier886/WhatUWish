@@ -51,6 +51,47 @@ public class InMemoryArtifactLedgerRepository implements IArtifactLedgerReposito
     }
 
     @Override
+    public synchronized boolean updateArtifact(ArtifactLedgerEntity entity, String expectedFileHash) {
+        if (entity == null || entity.getArtifactId() == null || entity.getArtifactId().isBlank()) {
+            return false;
+        }
+        Optional<ArtifactLedgerEntity> currentOptional = findByArtifactId(entity.getArtifactId());
+        if (currentOptional.isEmpty()) {
+            return false;
+        }
+        ArtifactLedgerEntity current = currentOptional.get();
+        if (Integer.valueOf(1).equals(current.getDeleted())
+                || !java.util.Objects.equals(current.getFileHash(), expectedFileHash)) {
+            return false;
+        }
+        // 只更新版本可变字段；artifact_id/run/session/request/trace/idempotency_key/create_time/deleted 保持不变。
+        current.setToolInvocationId(entity.getToolInvocationId());
+        current.setToolCallId(entity.getToolCallId());
+        current.setArtifactRole(entity.getArtifactRole());
+        current.setVisibility(entity.getVisibility());
+        current.setSourceType(entity.getSourceType());
+        current.setSourceId(entity.getSourceId());
+        current.setSourceName(entity.getSourceName());
+        current.setArtifactType(entity.getArtifactType());
+        current.setArtifactName(entity.getArtifactName());
+        current.setFileName(entity.getFileName());
+        current.setStorageType(entity.getStorageType());
+        current.setStorageRef(entity.getStorageRef());
+        current.setStorageKey(entity.getStorageKey());
+        current.setDownloadUrl(entity.getDownloadUrl());
+        current.setPreviewUrl(entity.getPreviewUrl());
+        current.setContentSummary(entity.getContentSummary());
+        current.setMimeType(entity.getMimeType());
+        current.setSize(entity.getSize());
+        current.setFileSize(entity.getFileSize());
+        current.setFileHash(entity.getFileHash());
+        current.setMetadataJson(entity.getMetadataJson());
+        current.setExt(entity.getExt() == null ? null : new java.util.LinkedHashMap<>(entity.getExt()));
+        current.setUpdatedAt(entity.getUpdatedAt());
+        return true;
+    }
+
+    @Override
     public Optional<ArtifactLedgerEntity> findByIdempotencyKey(String idempotencyKey) {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
             return Optional.empty();

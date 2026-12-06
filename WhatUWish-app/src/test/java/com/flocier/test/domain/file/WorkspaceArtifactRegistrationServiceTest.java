@@ -18,6 +18,12 @@ import com.flocier.domain.agent.ledger.service.LedgerRecordingService;
 import com.flocier.infrastructure.artifact.adapter.LocalArtifactContentStoreBackend;
 import com.flocier.infrastructure.artifact.service.RoutingArtifactContentStore;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryConversationFileRepository;
+import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryArtifactLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryLlmInvocationLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryRunLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.inmemory.InMemorySessionLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryToolInvocationLedgerRepository;
+import com.flocier.domain.agent.runtime.artifact.lifecycle.ArtifactIdentity;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -32,6 +38,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
@@ -57,7 +64,7 @@ public class WorkspaceArtifactRegistrationServiceTest {
                     .toolInvocationId("cli-invocation").toolCallId("cli-call").toolName("host_cli").build()));
             LedgerRecordingService ledger = mock(LedgerRecordingService.class);
             AtomicReference<ArtifactLedgerEntity> saved = new AtomicReference<>();
-            when(ledger.recordArtifact(any())).thenAnswer(call -> {
+            when(ledger.recordArtifact(any(), anyBoolean())).thenAnswer(call -> {
                 ArtifactLedgerEntity entity = call.getArgument(0);
                 saved.set(entity);
                 return entity;
@@ -107,7 +114,7 @@ public class WorkspaceArtifactRegistrationServiceTest {
             when(invocations.findByRunId("run-classify")).thenReturn(List.of(ToolInvocationLedgerEntity.builder()
                     .toolInvocationId("invocation").toolCallId("call").toolName("workspace_register").build()));
             LedgerRecordingService ledger = mock(LedgerRecordingService.class);
-            when(ledger.recordArtifact(any())).thenAnswer(call -> {
+            when(ledger.recordArtifact(any(), anyBoolean())).thenAnswer(call -> {
                 ArtifactLedgerEntity artifact = call.getArgument(0);
                 saved.add(artifact);
                 return artifact;
@@ -148,8 +155,6 @@ public class WorkspaceArtifactRegistrationServiceTest {
             byte[] png = {(byte) 137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0};
             var path = workspace.writable(context, "outputs/chart.png");
             Files.write(path, png);
-            var saved = new AtomicReference<ArtifactLedgerEntity>();
-            var savedByKey = new java.util.HashMap<String, ArtifactLedgerEntity>();
             var writes = new AtomicInteger();
             var written = new AtomicReference<ArtifactContentWriteRequest>();
             var versions = new ArrayList<byte[]>();
@@ -159,53 +164,64 @@ public class WorkspaceArtifactRegistrationServiceTest {
                 versions.add(request.getContent().clone());
                 return new ArtifactStoredContent(request.getContent().length);
             };
-            IArtifactLedgerRepository artifacts = mock(IArtifactLedgerRepository.class);
-            when(artifacts.findByIdempotencyKey(anyString()))
-                    .thenAnswer(call -> Optional.ofNullable(savedByKey.get(call.getArgument(0))));
+            InMemoryArtifactLedgerRepository artifacts = new InMemoryArtifactLedgerRepository();
             IToolInvocationLedgerRepository invocations = mock(IToolInvocationLedgerRepository.class);
             when(invocations.findByRunId("run")).thenReturn(List.of(ToolInvocationLedgerEntity.builder()
                     .toolInvocationId("invocation").toolCallId("call").toolName("workspace_register").build()));
-            LedgerRecordingService ledger = mock(LedgerRecordingService.class);
-            when(ledger.recordArtifact(any())).thenAnswer(call -> {
-                ArtifactLedgerEntity artifact = call.getArgument(0);
-                saved.set(artifact);
-                savedByKey.put(artifact.getIdempotencyKey(), artifact);
-                return artifact;
-            });
+            LedgerRecordingService ledger = new LedgerRecordingService(
+                    new InMemorySessionLedgerRepository(), new InMemoryRunLedgerRepository(),
+                    new InMemoryLlmInvocationLedgerRepository(),
+                    new InMemoryToolInvocationLedgerRepository(), artifacts);
             var registration = new WorkspaceArtifactRegistrationService(workspace, writer,
                     mock(ArtifactContentRemover.class), artifacts, invocations, ledger,
                     new RuntimeEventMapper(), RuntimeEventPublisher.noop(), "local_artifact_storage", "");
+            String chartId = ArtifactIdentity.logicalArtifactId("run", "outputs/chart.png");
 
             assertThrows(IllegalArgumentException.class, () -> registration.register(context, path, "untrusted"));
-            assertEquals(true, registration.register(context, path, "call").get("created"));
-            assertEquals(false, registration.register(context, path, "call").get("created"));
+            var first = registration.register(context, path, "call");
+            assertEquals(true, first.get("created"));
+            assertEquals(false, first.get("updated"));
+            assertEquals("created", first.get("reason"));
+            var duplicate = registration.register(context, path, "call");
+            assertEquals(false, duplicate.get("created"));
+            assertEquals(false, duplicate.get("updated"));
+            assertEquals("duplicate", duplicate.get("reason"));
             assertEquals(1, writes.get());
             assertTrue(Arrays.equals(png, written.get().getContent()));
-            assertEquals("invocation", saved.get().getToolInvocationId());
-            assertEquals("image", JSON.parseObject(saved.get().getMetadataJson())
+            ArtifactLedgerEntity saved = artifacts.findByArtifactId(chartId).orElseThrow();
+            assertEquals("invocation", saved.getToolInvocationId());
+            assertEquals("image", JSON.parseObject(saved.getMetadataJson())
                     .getJSONObject("preview").getString("kind"));
-            assertEquals("output", saved.get().getArtifactRole());
+            assertEquals("output", saved.getArtifactRole());
 
-            String firstArtifactId = saved.get().getArtifactId();
             Files.write(path, new byte[]{(byte) 137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3});
-            assertEquals(true, registration.register(context, path, "call").get("created"));
-            assertNotEquals(firstArtifactId, saved.get().getArtifactId());
+            var changed = registration.register(context, path, "call");
+            assertEquals(false, changed.get("created"));
+            assertEquals(true, changed.get("updated"));
+            assertEquals("version_updated", changed.get("reason"));
+            assertEquals(chartId, changed.get("artifactId"));
             assertEquals(2, writes.get());
             assertArrayEquals(png, versions.get(0));
             assertArrayEquals(Files.readAllBytes(path), versions.get(1));
+            saved = artifacts.findByArtifactId(chartId).orElseThrow();
+            assertEquals(chartId, saved.getArtifactId());
 
             var markdown = workspace.writable(context, "outputs/readme.md");
             Files.writeString(markdown, "# Report");
             registration.register(context, markdown, "call");
-            assertEquals("text/markdown", saved.get().getMimeType());
-            assertEquals("markdown", JSON.parseObject(saved.get().getMetadataJson())
+            ArtifactLedgerEntity markdownSaved = artifacts.findByArtifactId(
+                    ArtifactIdentity.logicalArtifactId("run", "outputs/readme.md")).orElseThrow();
+            assertEquals("text/markdown", markdownSaved.getMimeType());
+            assertEquals("markdown", JSON.parseObject(markdownSaved.getMetadataJson())
                     .getJSONObject("preview").getString("kind"));
 
             var invalid = workspace.writable(context, "outputs/invalid.md");
             Files.write(invalid, new byte[]{(byte) 0xc3, (byte) 0x28});
             registration.register(context, invalid, "call");
-            assertEquals("application/octet-stream", saved.get().getMimeType());
-            assertEquals("download-only", JSON.parseObject(saved.get().getMetadataJson())
+            ArtifactLedgerEntity invalidSaved = artifacts.findByArtifactId(
+                    ArtifactIdentity.logicalArtifactId("run", "outputs/invalid.md")).orElseThrow();
+            assertEquals("application/octet-stream", invalidSaved.getMimeType());
+            assertEquals("download-only", JSON.parseObject(invalidSaved.getMetadataJson())
                     .getJSONObject("preview").getString("kind"));
         } finally {
             workspace.finish(context);

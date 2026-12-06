@@ -42,13 +42,8 @@ public final class BashTool extends MaterialTool {
 
     @Override
     public Object execute(Object input, AgentContext context) {
-        Object result = super.execute(input, context);
-        if (result instanceof ToolResultPayload payload && payload.getArtifactDescriptors() != null
-                && !payload.getArtifactDescriptors().isEmpty()) {
-            payload.setLlmObservation((payload.getLlmObservation() == null ? "" : payload.getLlmObservation())
-                    + "\n这些文件已自动登记为 Artifact；请使用下方关联产物的 artifactKey，勿再调用 workspace_register。");
-        }
-        return result;
+        // 自动登记与 Artifact ID 提示由 WorkspaceArtifactDeliveryService 统一追加，避免两套文案。
+        return super.execute(input, context);
     }
 
     @Override

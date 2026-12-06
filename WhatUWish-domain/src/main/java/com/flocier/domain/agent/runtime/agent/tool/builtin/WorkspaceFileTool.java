@@ -68,7 +68,7 @@ public class WorkspaceFileTool implements BaseTool {
             case "workspace_read" -> "按 start_line、line_count 有界读取 UTF-8 文本，结果带行号和续读位置；同范围内容未变化时返回 unchanged，请复用先前结果。二进制文件请交给相应格式工具。" + boundary;
             case "workspace_write" -> "写入 UTF-8 文本；会话文件写入 outputs/ 并由 workspace_register 交付，skills/ 直接修改技能库。" + boundary;
             case "workspace_edit" -> "编辑已读取的文本文件；skills/ 直接修改技能库，输入文件首次编辑生成 outputs/ 工作副本。old_string 默认必须唯一。" + boundary;
-            case "workspace_register" -> "把 outputs/ 中已有文件显式登记为可交付产物，支持文本和二进制文件。" + boundary;
+            case "workspace_register" -> "把 outputs/ 中已有文件显式登记为可交付产物；同 Run 同路径返回同一 Artifact ID，同内容不重复登记，内容变化只更新当前版本、不新增产物。" + boundary;
             default -> name;
         };
     }

@@ -130,7 +130,8 @@ public class MaterialToolOutputTest {
         assertTrue(result.isSuccess());
         assertEquals("failed", result.getStatus());
         assertTrue(result.getLlmObservation().contains("command failed"));
-        assertTrue(result.getLlmObservation().contains("勿再调用 workspace_register"));
+        // Artifact ID 与“勿再 workspace_register”由 DefaultToolRunner / WorkspaceArtifactDeliveryService 统一追加；
+        // 直接执行工具只验证自动登记所需的 descriptor 已产出。
         assertEquals("sample-id", result.getArtifactDescriptors().get(0).get("artifactId"));
         verify(writer).write(any());
     }

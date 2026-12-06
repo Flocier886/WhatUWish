@@ -470,8 +470,40 @@ public class LedgerRecordingService {
         return recordLlmCall(syntheticRequest, syntheticResponse);
     }
 
+    /** 按 Artifact 身份查询当前版本；供 ArtifactLifecycleService 做逻辑身份判断。 */
+    public ArtifactLedgerEntity findArtifactByArtifactId(String artifactId) {
+        if (StringUtils.isBlank(artifactId)) {
+            return null;
+        }
+        return artifactLedgerRepository.findByArtifactId(artifactId).orElse(null);
+    }
+
+    /** T-07 兜底：同 Run 同路径+hash 或同文件名+hash 的既有产物。 */
+    public ArtifactLedgerEntity findRecordedSameOutput(ArtifactLedgerEntity candidate) {
+        return findSameRunOutput(candidate);
+    }
+
+    /**
+     * 原地更新同一逻辑产物的当前版本；expectedFileHash 做乐观校验。
+     * 只更新产物内容字段，不改 LLM 行、表结构或 immutable 身份列。
+     */
+    public boolean updateArtifact(ArtifactLedgerEntity entity, String expectedFileHash) {
+        if (entity == null || StringUtils.isBlank(entity.getArtifactId())) {
+            return false;
+        }
+        return artifactLedgerRepository.updateArtifact(entity, expectedFileHash);
+    }
+
     /** 记录可复用、可寻址的运行产物。 */
     public ArtifactLedgerEntity recordArtifact(ArtifactLedgerEntity entity) {
+        return recordArtifact(entity, true);
+    }
+
+    /**
+     * @param sameRunDedupe 是否执行 T-07 同 Run 输出兜底去重。
+     *                      逻辑路径登记为 true；协议 ID / stableRef 登记为 false，避免把工具返回的新 ID 折到旧行。
+     */
+    public ArtifactLedgerEntity recordArtifact(ArtifactLedgerEntity entity, boolean sameRunDedupe) {
         if (entity == null) {
             return null;
         }
@@ -501,7 +533,7 @@ public class LedgerRecordingService {
             return artifactLedgerRepository.findByIdempotencyKey(entity.getIdempotencyKey()).orElse(null);
         }
         // T-07 §12.1：同一 Run 内同一输出路径/内容只保留一条 Artifact，显式登记复用原 ID。
-        ArtifactLedgerEntity sameRunOutput = findSameRunOutput(entity);
+        ArtifactLedgerEntity sameRunOutput = sameRunDedupe ? findSameRunOutput(entity) : null;
         if (sameRunOutput != null) {
             log.info("ledger artifact deduplicated, runId={}, requestedArtifactId={}, existingArtifactId={}, sourceType={}",
                     entity.getRunId(), entity.getArtifactId(), sameRunOutput.getArtifactId(), entity.getSourceType());

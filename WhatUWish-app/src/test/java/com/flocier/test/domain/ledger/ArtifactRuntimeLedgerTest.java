@@ -207,7 +207,8 @@ public class ArtifactRuntimeLedgerTest {
         Assert.assertEquals(1, artifacts.size());
         Assert.assertEquals(storageKey, artifacts.get(0).getStorageKey());
         Assert.assertTrue(artifacts.get(0).getIdempotencyKey().startsWith("artifact:"));
-        Assert.assertEquals(57, artifacts.get(0).getIdempotencyKey().length());
+        // 键只含前缀 + 定长摘要，不随 storageKey 长度膨胀。
+        Assert.assertTrue(artifacts.get(0).getIdempotencyKey().length() <= 80);
     }
 
     @Test

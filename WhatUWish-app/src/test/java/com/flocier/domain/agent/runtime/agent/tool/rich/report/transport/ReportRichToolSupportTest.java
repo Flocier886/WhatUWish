@@ -162,7 +162,7 @@ public class ReportRichToolSupportTest {
 
         ToolExecutionResult result = tool.executeRich(automaticRequest(), fixture.context);
 
-        Assert.assertTrue(result.isSuccess());
+        Assert.assertTrue(result.getErrorMessage(), result.isSuccess());
         String invocationId = fixture.tools.findByRunId("run-1").get(0).getToolInvocationId();
         String reportExecutionId = fixture.executions.findByToolInvocationId(invocationId).orElseThrow().getReportExecutionId();
         Assert.assertEquals(List.of("research-1"), fixture.executions.findInputsByReportExecutionId(reportExecutionId).stream()
@@ -216,7 +216,7 @@ public class ReportRichToolSupportTest {
 
         ToolExecutionResult result = tool.executeRich(request(), fixture.context);
 
-        Assert.assertTrue(result.isSuccess());
+        Assert.assertTrue(result.getErrorMessage(), result.isSuccess());
         Assert.assertEquals(List.of("artifact-out"), result.getArtifactRefs());
         Assert.assertTrue(result.getLlmObservation().contains("Artifact ID：artifact-out"));
         Assert.assertFalse(result.getLlmObservation().contains("private/output"));

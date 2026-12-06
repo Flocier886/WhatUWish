@@ -10,6 +10,15 @@ public interface IArtifactLedgerRepository {
     /** 新增一条产物账本记录。 */
     void save(ArtifactLedgerEntity entity);
 
+    /**
+     * 原地更新同一逻辑产物的当前版本。
+     * <p>只更新可变内容字段；artifact_id/run/session/request/trace/idempotency_key/create_time/deleted
+     * 必须保持不变。expectedFileHash 做乐观校验：仅当库中 file_hash 与期望值一致（含同为 null）时更新。</p>
+     *
+     * @return true 表示实际更新了未删除记录；false 表示不存在、已删除或版本已被他人更新
+     */
+    boolean updateArtifact(ArtifactLedgerEntity entity, String expectedFileHash);
+
     /** 根据幂等键查询，避免重复写入。 */
     Optional<ArtifactLedgerEntity> findByIdempotencyKey(String idempotencyKey);
 

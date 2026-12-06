@@ -9,6 +9,10 @@ import com.flocier.domain.agent.artifact.content.ArtifactContentWriter;
 import com.flocier.domain.agent.artifact.content.ArtifactObjectKeyBuilder;
 import com.flocier.domain.agent.artifact.content.ArtifactPreviewDescriptor;
 import com.flocier.domain.agent.artifact.content.ArtifactPreviewPolicy;
+import com.flocier.domain.agent.runtime.artifact.lifecycle.ArtifactLifecycleProbe;
+import com.flocier.domain.agent.runtime.artifact.lifecycle.ArtifactLifecycleResult;
+import com.flocier.domain.agent.runtime.artifact.lifecycle.ArtifactLifecycleService;
+import com.flocier.domain.agent.runtime.artifact.lifecycle.ArtifactRegistrationCommand;
 import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
 import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
 import com.flocier.domain.agent.ledger.adapter.repository.IArtifactLedgerRepository;
@@ -27,13 +31,14 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.HexFormat;
-import java.util.Map;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 /**
- * 工作区产物显式登记入口，参考 master WorkspaceFileRegistration。
- * Agent 写入 outputs/ 只形成临时文件；调用 workspace_register 并通过调用身份校验后才进入 Artifact Ledger。
+ * 工作区产物显式登记入口，统一走 ArtifactLifecycleService。
+ * 同 Run 同路径只维护一个逻辑产物：首建、同内容 no-op、内容变化原地更新。
  */
 @Service
 @Slf4j
@@ -50,6 +55,7 @@ public class WorkspaceArtifactRegistrationService {
     private final RuntimeEventPublisher publisher;
     private final ArtifactObjectKeyBuilder keys;
     private final String storageType;
+    private final ArtifactLifecycleService lifecycle;
 
     public WorkspaceArtifactRegistrationService(RunWorkspaceService workspace, ArtifactContentWriter writer,
                                                 ArtifactContentRemover remover, IArtifactLedgerRepository artifacts,
@@ -68,32 +74,23 @@ public class WorkspaceArtifactRegistrationService {
         this.publisher = publisher;
         this.storageType = storageType;
         this.keys = new ArtifactObjectKeyBuilder(prefix);
+        this.lifecycle = new ArtifactLifecycleService(ledger);
     }
 
-    /**
-     * 核对文件大小与可信工具调用，以 Run、相对路径和内容哈希形成幂等身份。
-     * 保存原始字节、记录可见 output Artifact，再发布交付事件；登记失败时尝试回收新写入对象。
-     */
     public Map<String, Object> register(AgentContext context, Path path, String toolCallId) throws Exception {
         return register(context, path, toolCallId, "workspace_register", "workspace_register");
     }
 
-    /**
-     * 宿主 CLI 新建的工作区文件由当前 host_cli invocation 直接登记，
-     * 复用同一内容存储、幂等键、Artifact Ledger 和交付事件流程。
-     */
     public Map<String, Object> registerHostCliOutput(AgentContext context, Path path, String toolCallId) throws Exception {
         workspace.writable(context, workspace.relative(context, path));
         return register(context, path, toolCallId, "host_cli", "host_cli");
     }
 
-    /** 发布既有 HTML 时沿用工作区登记合同，并核对当前 canvas_publish 调用身份。 */
     public Map<String, Object> registerCanvasHtml(AgentContext context, Path path, String toolCallId) throws Exception {
         workspace.writable(context, workspace.relative(context, path));
         return register(context, path, toolCallId, "canvas_publish", "canvas_publish");
     }
 
-    /** 浏览器截图沿用工作区产物登记链，并校验调用确实来自 browser/agent_browser。 */
     public Map<String, Object> registerBrowserScreenshot(AgentContext context, Path path,
                                                           String toolCallId, String toolName) throws Exception {
         if (!"browser".equals(toolName) && !"agent_browser".equals(toolName))
@@ -116,88 +113,80 @@ public class WorkspaceArtifactRegistrationService {
                 .findFirst().orElseThrow(() -> new IllegalArgumentException("产物登记缺少可信工具调用"));
         byte[] content = Files.readAllBytes(path);
         String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
-        String identity = runId + ":" + relative + ":" + hash;
-        String artifactId = UUID.nameUUIDFromBytes(identity.getBytes(StandardCharsets.UTF_8)).toString();
-        String idempotencyKey = "workspace:" + artifactId;
-        ArtifactLedgerEntity existing = artifacts.findByIdempotencyKey(idempotencyKey).orElse(null);
-        if (existing != null) return result(existing, relative, false);
-        // 显式登记命中本 Run 已自动登记的同路径/同内容产物时复用原 Artifact，不再写新对象。
-        ArtifactLedgerEntity sameRunOutput = findSameRunOutput(runId, relative, hash);
-        if (sameRunOutput != null) {
-            log.info("workspace artifact deduplicated, runId={}, path={}, existingArtifactId={}",
-                    runId, relative, sameRunOutput.getArtifactId());
-            return result(sameRunOutput, relative, false);
+        String mime = safeMime(path, content);
+        Map<String, Object> metadata = metadata(relative, mime, content);
+        String fileName = path.getFileName().toString();
+        ArtifactRegistrationCommand base = ArtifactRegistrationCommand.builder()
+                .runId(runId)
+                .sessionId(context.getSessionId())
+                .requestId(context.getRequestId())
+                .traceId(context.getTraceId())
+                .toolInvocationId(invocation.getToolInvocationId())
+                .toolCallId(toolCallId)
+                .sourceType(sourceName)
+                .sourceId(relative)
+                .sourceName(sourceName)
+                .artifactRole("output")
+                .visibility("visible")
+                .artifactType(artifactType(mime, fileName))
+                .artifactName(fileName)
+                .fileName(fileName)
+                .contentSummary("工作区生成文件：" + relative)
+                .mimeType(mime)
+                .fileSize(size)
+                .size(size)
+                .fileHash(hash)
+                .relativePath(relative)
+                .metadata(metadata)
+                .build();
+
+        ArtifactLifecycleProbe probe = lifecycle.probe(base);
+        if (probe.getExisting() != null && probe.isSameContent()) {
+            return result(probe.getExisting(), relative, false, false, "duplicate");
         }
 
-        String key = keys.build(artifactId);
-        String mime = safeMime(path, content);
+        String storageVersionId = UUID.nameUUIDFromBytes(("artifact-storage-v1|"
+                + probe.getIdentity().artifactId() + "|" + hash).getBytes(StandardCharsets.UTF_8)).toString();
+        String key = keys.build(storageVersionId);
         ArtifactContentLocator locator = new ArtifactContentLocator(storageType, key, null);
+        ArtifactLifecycleResult result = null;
         try {
             writer.write(ArtifactContentWriteRequest.builder().storageType(storageType).storageKey(key)
                     .content(content).mimeType(mime).build());
-            Instant now = Instant.now();
-            ArtifactLedgerEntity artifact = ArtifactLedgerEntity.builder()
-                    .artifactId(artifactId).runId(runId).sessionId(context.getSessionId())
-                    .requestId(context.getRequestId()).traceId(context.getTraceId()).toolCallId(toolCallId)
-                    .toolInvocationId(invocation.getToolInvocationId())
-                    .artifactRole("output").visibility("visible").sourceType(sourceName)
-                    .sourceId(relative).sourceName(sourceName)
-                    .artifactType(artifactType(mime, path.getFileName().toString()))
-                    .artifactName(path.getFileName().toString())
-                    .fileName(path.getFileName().toString()).storageType(storageType).storageKey(key)
-                    .mimeType(mime).size(size).fileSize(size).fileHash(hash)
-                    .contentSummary("工作区生成文件：" + relative)
-                    .metadataJson(JSON.toJSONString(metadata(relative, mime, content)))
-                    .deleted(0).idempotencyKey(idempotencyKey).createdAt(now).updatedAt(now).build();
-            ArtifactLedgerEntity recorded = ledger.recordArtifact(artifact);
-            if (recorded == null) throw new IllegalStateException("Artifact 登记失败");
-            try { publisher.publishAfterCommit(events.artifactCreated(recorded, context.getAttribute("agentId"))); }
-            catch (RuntimeException deliveryFailure) {
-                log.warn("产物已登记，但 Live 事件发布失败, artifactId={}", recorded.getArtifactId(), deliveryFailure);
+            ArtifactRegistrationCommand command = base.toBuilder()
+                    .storageType(storageType).storageKey(key).build();
+            result = lifecycle.register(command);
+            if ("update_conflict".equals(result.getReason())) {
+                throw new IllegalStateException("Artifact 版本更新冲突");
             }
-            return result(recorded, relative, true);
+            if (result.isCreated()) {
+                publishSafely(result.getEntity(), context);
+            }
+            return result(result.getEntity(), relative, result.isCreated(), result.isUpdated(), result.getReason());
         } catch (Exception failure) {
-            if (artifacts.findByIdempotencyKey(idempotencyKey).isEmpty()) {
+            if (!referencedByLedger(runId, key)) {
                 try { remover.remove(locator); } catch (Exception cleanup) { failure.addSuppressed(cleanup); }
             }
             throw failure;
         }
     }
 
-    /** 同一 Run 内同一相对路径且内容哈希一致即视为同一交付物。 */
-    private ArtifactLedgerEntity findSameRunOutput(String runId, String relative, String hash) {
+    private boolean referencedByLedger(String runId, String storageKey) {
         try {
-            for (ArtifactLedgerEntity candidate : artifacts.findByRunId(runId)) {
-                if (candidate == null || Integer.valueOf(1).equals(candidate.getDeleted())) {
-                    continue;
-                }
-                String candidatePath = metadataPath(candidate.getMetadataJson());
-                if (relative.equals(candidatePath)
-                        && (candidate.getFileHash() == null || candidate.getFileHash().isBlank()
-                        || hash.equals(candidate.getFileHash()))) {
-                    return candidate;
-                }
-            }
+            return artifacts.findByRunId(runId).stream()
+                    .anyMatch(item -> item != null && storageKey.equals(item.getStorageKey()));
         } catch (RuntimeException failure) {
-            log.warn("workspace artifact dedupe lookup failed, runId={}, errorType={}",
+            log.warn("workspace artifact cleanup lookup failed, runId={}, errorType={}",
                     runId, failure.getClass().getSimpleName());
+            return true;
         }
-        return null;
     }
 
-    private String metadataPath(String metadataJson) {
-        if (metadataJson == null || metadataJson.isBlank()) {
-            return null;
-        }
+    private void publishSafely(ArtifactLedgerEntity artifact, AgentContext context) {
         try {
-            com.alibaba.fastjson.JSONObject metadata = JSON.parseObject(metadataJson);
-            if (metadata == null) {
-                return null;
-            }
-            String path = metadata.getString("workspacePath");
-            return path == null || path.isBlank() ? metadata.getString("relativePath") : path;
-        } catch (RuntimeException ignored) {
-            return null;
+            publisher.publishAfterCommit(events.artifactCreated(artifact, context.getAttribute("agentId")));
+        } catch (RuntimeException deliveryFailure) {
+            log.warn("产物已登记，但 Live 事件发布失败, artifactId={}", artifact.getArtifactId(), deliveryFailure);
         }
     }
 
@@ -206,9 +195,18 @@ public class WorkspaceArtifactRegistrationService {
         return ArtifactPreviewPolicy.isXlsx(mime, fileName) ? "table" : "file";
     }
 
-    private Map<String, Object> result(ArtifactLedgerEntity artifact, String path, boolean created) {
-        return Map.of("artifactId", artifact.getArtifactId(), "path", path, "name", artifact.getFileName(),
-                "bytes", artifact.getFileSize(), "registered", true, "created", created);
+    private Map<String, Object> result(ArtifactLedgerEntity artifact, String path,
+                                       boolean created, boolean updated, String reason) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("artifactId", artifact.getArtifactId());
+        result.put("path", path);
+        result.put("name", artifact.getFileName());
+        result.put("bytes", artifact.getFileSize());
+        result.put("registered", true);
+        result.put("created", created);
+        result.put("updated", updated);
+        result.put("reason", reason);
+        return result;
     }
 
     /** 只有内容校验和预览预算均通过才声明 Reader 类型；否则显式标为仅下载。 */
@@ -244,9 +242,13 @@ public class WorkspaceArtifactRegistrationService {
             preview = ArtifactPreviewDescriptor.htmlV1();
         }
         // 显式禁用旧的“只按 .md 扩展名提供 Markdown 预览”兼容回退，防止伪造字节被内联。
-        return Map.of("workspacePath", relative, "preview", Map.of(
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("workspacePath", relative);
+        metadata.put("relativePath", relative);
+        metadata.put("preview", Map.of(
                 "kind", preview == null ? "download-only" : preview.getKind(),
                 "schemaVersion", ArtifactPreviewDescriptor.V1));
+        return metadata;
     }
 
     /** 对可内联的文本和图片核验实际字节；声明与内容不符时使用下载型 MIME。 */
@@ -274,5 +276,4 @@ public class WorkspaceArtifactRegistrationService {
         String detected = Files.probeContentType(path);
         return detected == null || detected.isBlank() ? "application/octet-stream" : detected;
     }
-
 }

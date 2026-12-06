@@ -16,7 +16,8 @@ public class CodeExecutionTool extends MaterialTool {
             + "需要分析 web_fetch 或 DeepSearch 已保存的来源时，将返回的 Artifact ID 放入 sourceArtifactIds。"
             + "同次调用的源码按 inputs/artifacts/<ID>-web-page.txt 或 inputs/artifacts/<ID>-deepsearch-source-package.md 读取所选来源。"
             + "生成文件必须写在 outputs/ 下，例如 df.to_csv('outputs/result.csv', index=False) "
-            + "或 plt.savefig('outputs/chart.png')。本次新增或修改的有效输出会自动登记为可下载 Artifact。"
+            + "或 plt.savefig('outputs/chart.png')。本次新增或修改的有效输出会自动登记为可下载 Artifact；"
+            + "同 Run 同路径以最后一次内容为准，勿再调用 workspace_register。"
             + "不要指定宿主绝对路径、URL 或存储定位信息。执行失败会返回 stdout、stderr 和错误原因。";
 
     public CodeExecutionTool(String pythonService, PythonToolClient client, MaterialFileAccessResolver access,

@@ -13,7 +13,7 @@ import java.util.Map;
  * 它是工具响应协议到 artifact ledger 之间的中间模型，不承载普通 observation 或 structuredOutput。
  */
 @Data
-@Builder
+@Builder(toBuilder = true)
 @NoArgsConstructor
 @AllArgsConstructor
 public class ArtifactRuntimeDescriptor {
