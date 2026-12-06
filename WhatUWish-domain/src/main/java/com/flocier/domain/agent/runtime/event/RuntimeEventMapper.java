@@ -103,7 +103,9 @@ public class RuntimeEventMapper {
                 new ToolResultPayload(invocation.getToolInvocationId(), invocation.getToolCallId(), invocation.getLlmInvocationId(),
                         invocation.getStepNo(), invocation.getDispatchOrder(), invocation.getToolName(), status,
                         invocation.getLlmInvocationId() == null ? "ORPHAN" : "PERSISTED",
-                        RuntimeEventToolPresentation.arguments(invocation.getToolName(), invocation.getRequestSummary()),
+                        ToolEventSummary.arguments(invocation.getToolName(), invocation.getRequestPayloadJson(),
+                                invocation.getRequestSummary()),
+                        extString(invocation, "resultSummary"),
                         RuntimeEventToolPresentation.observation(invocation.getToolName(),
                                 firstNonBlank(observation, "工具未返回可展示 observation")),
                         invocation.getErrorCode(), RuntimeEventToolPresentation.errorMessage(invocation.getErrorMessage()), List.of(),
@@ -120,7 +122,8 @@ public class RuntimeEventMapper {
                 new ToolStartedPayload(invocation.getToolInvocationId(), invocation.getToolCallId(),
                         invocation.getLlmInvocationId(), invocation.getStepNo(), invocation.getDispatchOrder(), invocation.getToolName(), "RUNNING",
                         invocation.getLlmInvocationId() == null ? "ORPHAN" : "PERSISTED",
-                        RuntimeEventToolPresentation.arguments(invocation.getToolName(), invocation.getRequestSummary())));
+                        ToolEventSummary.arguments(invocation.getToolName(), invocation.getRequestPayloadJson(),
+                                invocation.getRequestSummary())));
     }
 
     public RuntimeEventDraft artifactCreated(ArtifactLedgerEntity artifact, String agentId) {
@@ -135,6 +138,14 @@ public class RuntimeEventMapper {
                         delivery.getSourceStage(), delivery.getAccessState().name(),
                         delivery.getPreview(), delivery.isPreviewSupported(), delivery.isDownloadSupported(),
                         ArtifactViewFactory.fromLive(artifact, delivery, reference, runTask(artifact.getRunId()))));
+    }
+
+    private String extString(ToolInvocationLedgerEntity invocation, String key) {
+        if (invocation == null || invocation.getExt() == null) {
+            return null;
+        }
+        Object value = invocation.getExt().get(key);
+        return value == null ? null : String.valueOf(value);
     }
 
     /** 产物溯源只读本 Run 的原始任务；读取失败降级为 null，不阻断事件发布。 */

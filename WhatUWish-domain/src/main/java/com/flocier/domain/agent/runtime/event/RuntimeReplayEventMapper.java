@@ -226,7 +226,7 @@ public class RuntimeReplayEventMapper {
                 occurredAt(tool.getStartedAt(), run), RuntimeEventType.TOOL_STARTED,
                 new ToolStartedPayload(toolInvocationId, tool.getToolCallId(), tool.getLlmInvocationId(), tool.getStepNo(),
                         tool.getDispatchOrder(), toolName, "RUNNING", association,
-                        RuntimeEventToolPresentation.arguments(toolName, tool.getArgumentsSummary()))));
+                        ToolEventSummary.clean(tool.getArgumentsSummary()))));
 
         String status = terminalToolStatus(tool.getStatus(), tool.getFinishedAt(), incomplete);
         if (status == null) {
@@ -239,7 +239,8 @@ public class RuntimeReplayEventMapper {
                 occurredAt(tool.getFinishedAt(), run), RuntimeEventType.TOOL_RESULT,
                 new ToolResultPayload(toolInvocationId, tool.getToolCallId(), tool.getLlmInvocationId(), tool.getStepNo(),
                         tool.getDispatchOrder(), toolName, status, association,
-                        RuntimeEventToolPresentation.arguments(toolName, tool.getArgumentsSummary()),
+                        ToolEventSummary.clean(tool.getArgumentsSummary()),
+                        tool.getResultSummary(),
                         RuntimeEventToolPresentation.observation(toolName,
                                 requiredText(tool.getObservation(), MISSING_OBSERVATION, incomplete)),
                         tool.getErrorCode(), RuntimeEventToolPresentation.errorMessage(tool.getErrorMessage()),

@@ -18,6 +18,7 @@ public final class ToolReplayEntry implements ReplayTimelineEntry {
     private final String status;
     private final String association;
     private final String argumentsSummary;
+    private final String resultSummary;
     private final String observation;
     private final String errorCode;
     private final String errorMessage;
@@ -52,6 +53,15 @@ public final class ToolReplayEntry implements ReplayTimelineEntry {
                            String toolCallId, Integer stepNo, Integer dispatchOrder, String toolName, String status,
                            String association, String argumentsSummary, String observation, String errorCode,
                            String errorMessage, Instant startedAt, Instant finishedAt, Map<String, Object> presentation) {
+        this(metadata, llmInvocationId, toolInvocationId, toolCallId, stepNo, dispatchOrder, toolName, status,
+                association, argumentsSummary, null, observation, errorCode, errorMessage, startedAt, finishedAt, presentation);
+    }
+
+    public ToolReplayEntry(ReplayEntryMetadata metadata, String llmInvocationId, String toolInvocationId,
+                           String toolCallId, Integer stepNo, Integer dispatchOrder, String toolName, String status,
+                           String association, String argumentsSummary, String resultSummary, String observation,
+                           String errorCode, String errorMessage, Instant startedAt, Instant finishedAt,
+                           Map<String, Object> presentation) {
         this.metadata = metadata;
         this.llmInvocationId = llmInvocationId;
         this.toolInvocationId = toolInvocationId;
@@ -62,6 +72,7 @@ public final class ToolReplayEntry implements ReplayTimelineEntry {
         this.status = status;
         this.association = association;
         this.argumentsSummary = argumentsSummary;
+        this.resultSummary = resultSummary;
         this.observation = observation;
         this.errorCode = errorCode;
         this.errorMessage = errorMessage;

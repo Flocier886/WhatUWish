@@ -56,6 +56,9 @@ public final class ToolFailureObservation {
         if (code.contains("timeout") || code.contains("timed_out") || text.contains("超时")) {
             return "timeout";
         }
+        if (code.contains("browser_offline") || text.contains("浏览器未连接")) {
+            return "browser_offline";
+        }
         if (code.contains("not_found") || code.contains("missing") || code.contains("not_exist")
                 || text.contains("未找到") || text.contains("不存在")) {
             return "not_found";
@@ -95,6 +98,7 @@ public final class ToolFailureObservation {
             case "upstream" -> "上游服务拒绝或暂时不可用。";
             case "cancelled" -> "操作已取消，未完成。";
             case "timeout" -> "操作超时，未完成。";
+            case "browser_offline" -> "浏览器未连接。";
             default -> "工具执行时出现异常。";
         };
     }
@@ -106,6 +110,7 @@ public final class ToolFailureObservation {
             case "upstream" -> "稍后重试、缩小请求范围或改用其他可用来源。";
             case "cancelled" -> "如需继续，请重新发起。";
             case "timeout" -> "缩小范围、减少数据量或稍后重试。";
+            case "browser_offline" -> "连接浏览器扩展后重试；不要重复相同调用。";
             default -> "检查输入和运行环境；相同失败不要反复重试。";
         };
     }

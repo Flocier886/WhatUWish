@@ -6,6 +6,8 @@ import com.flocier.domain.agent.runtime.agent.tool.DefaultToolCollectionFactory;
 import com.flocier.domain.agent.runtime.agent.tool.mcp.McpToolAccessor;
 import com.flocier.domain.agent.runtime.agent.tool.mcp.McpToolDefinition;
 import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
+import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
+import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import com.flocier.domain.agent.runtime.agent.tool.python.PythonToolClient;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.RagRetrievalTool;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.SessionSearchTool;
@@ -97,7 +99,6 @@ public class DefaultToolCollectionFactoryTest {
         CliExecutionPort cli = Mockito.mock(CliExecutionPort.class);
         Mockito.when(cli.isResolvable("opencli")).thenReturn(true);
         BrowserRelaySocketPort relay = Mockito.mock(BrowserRelaySocketPort.class);
-        Mockito.when(relay.isOnline("user-a")).thenReturn(true);
         ObjectProvider<BrowserRelaySocketPort> relayProvider = Mockito.mock(ObjectProvider.class);
         Mockito.when(relayProvider.getIfAvailable()).thenReturn(relay);
         ObjectProvider<?> sessionProvider = Mockito.mock(ObjectProvider.class);
@@ -125,11 +126,19 @@ public class DefaultToolCollectionFactoryTest {
 
         AgentContext userA = AgentContext.builder().sessionId("session").userId("user-a").build();
         userA.setAttribute(RunWorkspaceService.ROOT_ATTRIBUTE, Path.of("run-workspace"));
-        assertTrue(factory.create(userA).getOptional("browser").isPresent());
+        ToolCollection onlineTools = factory.create(userA);
+        assertTrue("relay 离线时 browser 仍应按部署能力注册", onlineTools.getOptional("browser").isPresent());
+        ToolResultPayload offline = (ToolResultPayload) onlineTools.getRequired("browser").execute(
+                ToolInvokeRequest.builder().toolName("browser")
+                        .arguments(Map.of("args", List.of("--help"))).build(), userA);
+        assertFalse(offline.isSuccess());
+        assertTrue(offline.getLlmObservation().startsWith("tool_ok=false"));
+        assertTrue(offline.getLlmObservation().contains("浏览器未连接"));
+        assertTrue(offline.getLlmObservation().contains("连接浏览器扩展后重试"));
 
         AgentContext legacy = AgentContext.builder().sessionId("session").build();
         legacy.setAttribute(RunWorkspaceService.ROOT_ATTRIBUTE, Path.of("run-workspace"));
-        assertFalse(factory.create(legacy).getOptional("browser").isPresent());
+        assertTrue(factory.create(legacy).getOptional("browser").isPresent());
     }
 
     @Test

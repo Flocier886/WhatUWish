@@ -2,6 +2,7 @@ package com.flocier.domain.agent.ledger.service.replay;
 
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
+import com.flocier.domain.agent.runtime.event.ToolEventSummary;
 import com.flocier.domain.agent.runtime.agent.tool.canvas.CanvasPublishPresentation;
 import com.flocier.domain.agent.runtime.agent.tool.genui.GenUiPresentation;
 import com.flocier.domain.agent.ledger.model.entity.ToolInvocationLedgerEntity;
@@ -29,23 +30,23 @@ public class DefaultToolReplayProjector implements ToolReplayProjector {
                         tool.getFinishedAt() == null ? tool.getStartedAt() : tool.getFinishedAt(), tool.getRunId(),
                         view.getAssociation().name().equals("ORPHAN")),
                 view.getParentLlmInvocationId(), tool.getToolInvocationId(), tool.getToolCallId(), tool.getStepNo(), tool.getDispatchOrder(),
-                tool.getToolName(), tool.getStatus(), view.getAssociation().name(), controlledArguments(tool), observation,
+                tool.getToolName(), tool.getStatus(), view.getAssociation().name(), controlledArguments(tool),
+                resultSummary(tool), observation,
                 failed ? tool.getErrorCode() : null, failed ? tool.getErrorMessage() : null,
                 tool.getStartedAt(), tool.getFinishedAt(),
                 failed ? null : presentation(tool));
     }
 
     private String controlledArguments(ToolInvocationLedgerEntity tool) {
-        try {
-            JSONObject request = JSON.parseObject(tool.getRequestPayloadJson());
-            if (request == null || !request.containsKey("arguments")) {
-                return tool.getRequestSummary();
-            }
-            Object arguments = request.get("arguments");
-            return arguments instanceof String ? (String) arguments : JSON.toJSONString(arguments);
-        } catch (RuntimeException ignored) {
-            return tool.getRequestSummary();
+        return ToolEventSummary.arguments(tool.getToolName(), tool.getRequestPayloadJson(), tool.getRequestSummary());
+    }
+
+    private String resultSummary(ToolInvocationLedgerEntity tool) {
+        if (tool.getExt() == null) {
+            return null;
         }
+        Object value = tool.getExt().get("resultSummary");
+        return value == null ? null : String.valueOf(value);
     }
 
     private java.util.Map<String, Object> presentation(ToolInvocationLedgerEntity tool) {

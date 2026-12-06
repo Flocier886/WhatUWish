@@ -54,6 +54,11 @@ public final class RuntimeEventToolPresentation {
         return redactStorageReferences(summary);
     }
 
+    /** T-10c：供受控摘要复用同一 storage 脱敏口径。 */
+    public static String sanitizeStorage(String value) {
+        return redactStorageReferences(value);
+    }
+
     private static String redactStorageReferences(String value) {
         if (!StringUtils.hasText(value)) {
             return value;

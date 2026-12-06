@@ -298,11 +298,9 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
         BrowserRelaySocketPort relay = browserRelaySocketPorts.getIfAvailable();
         AgentBrowserSessionPort sessions = agentBrowserSessionPorts.getIfAvailable();
         String relayUrl = "http://127.0.0.1:" + serverPort + "/internal/browser/rpc";
-        // 本机浏览器工具是否可用取决于当前 Run 的用户；无认证身份的内部链路才回退到本地 owner。
-        String browserOwnerId = context != null && StringUtils.hasText(context.getUserId())
-                ? context.getUserId().trim() : localBrowserOwner.requireOwnerId();
+        // T-10c：浏览器是部署级能力；relay 离线也保留 browser，执行期返回可读失败。
         if (browserRelayProperties != null && browserRelayProperties.isEnabled() && relay != null
-                && relay.isOnline(browserOwnerId) && !hasTool(tools, "browser")) {
+                && !hasTool(tools, "browser")) {
             tools.add(new OpenCliBrowserTool(false, cliExecutionPort, openCliProperties, browserRelayProperties,
                     relay, sessions, localBrowserOwner, runWorkspaceService, workspaceArtifactRegistrationService, relayUrl));
         }

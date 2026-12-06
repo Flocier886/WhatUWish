@@ -24,6 +24,7 @@ import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.RunLedgerStats;
 import com.flocier.domain.agent.ledger.model.entity.SessionLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.ToolInvocationLedgerEntity;
+import com.flocier.domain.agent.runtime.event.ToolEventSummary;
 import com.flocier.domain.agent.ledger.model.vo.SessionLedgerStatus;
 import com.flocier.types.auth.AuthenticatedUser;
 import com.flocier.types.auth.OwnershipPolicy;
@@ -426,6 +427,7 @@ public class LedgerRecordingService {
                 .errorMessage(result == null ? "Tool did not return a final result" : result.getErrorMessage())
                 .artifactRef(result == null || result.getArtifactRefs() == null || result.getArtifactRefs().isEmpty()
                         ? null : result.getArtifactRefs().get(0))
+                .ext(withResultSummary(entity.getExt(), result))
                 .updatedAt(Instant.now())
                 .build();
         toolInvocationLedgerRepository.update(finished);
@@ -811,6 +813,26 @@ public class LedgerRecordingService {
             putIfPresent(ext, "skillExecutionId", result.getAttributes().get("skillExecutionId"));
             putIfPresent(ext, "skillResultSummary", result.getAttributes().get("skillResultSummary"));
             putIfPresent(ext, "usedTools", result.getAttributes().get("usedTools"));
+        }
+        if (result != null) {
+            putIfPresent(ext, "resultSummary", ToolEventSummary.result(result.getToolName(), result.getStatus(),
+                    result.isSuccess(), result.getStructuredOutput(), result.getArtifactDescriptors()));
+        }
+        return ext;
+    }
+
+    private Map<String, Object> withResultSummary(Map<String, Object> source, ToolExecutionResult result) {
+        Map<String, Object> ext = source == null ? new LinkedHashMap<>() : new LinkedHashMap<>(source);
+        if (result == null) {
+            ext.remove("resultSummary");
+            return ext;
+        }
+        String summary = ToolEventSummary.result(result.getToolName(), result.getStatus(), result.isSuccess(),
+                result.getStructuredOutput(), result.getArtifactDescriptors());
+        if (StringUtils.isNotBlank(summary)) {
+            ext.put("resultSummary", summary);
+        } else {
+            ext.remove("resultSummary");
         }
         return ext;
     }
