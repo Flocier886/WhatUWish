@@ -1426,6 +1426,8 @@ body {
   overflow-y: auto;
   padding: 16px 0 24px;
   scrollbar-gutter: stable;
+  /* T-11：流式增长由 useFollowLatestOutput 手动跟随，关闭浏览器锚定以免互相拉扯。 */
+  overflow-anchor: none;
 }
 
 .conversation-scroll .conversation-stream,

@@ -4,8 +4,8 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useInRouterContext } from 'react-router-dom';
-import type { ArtifactReference, DesktopControlPayload, InputFilePayload, RunSummary, RuntimeConsoleState } from '@/domain/runtime/types';
-import { deriveRunTimeline, sanitizeAssistantText, toolActionLabels, type RunTimelineAssistantItem, type RunTimelineItem, type RunTimelineToolItem } from '@/domain/runtime/run-timeline';
+import type { ArtifactReference, DesktopControlPayload, InputFilePayload, LlmResponsePayload, LlmStreamDraft, RunSummary, RuntimeConsoleState, RuntimeEvent } from '@/domain/runtime/types';
+import { deriveRunTimeline, sanitizeAssistantText, sanitizeLiveAssistantText, toolActionLabels, type RunTimelineAssistantItem, type RunTimelineItem, type RunTimelineToolItem } from '@/domain/runtime/run-timeline';
 import { projectRuntimeOperations, type RuntimeOperation } from '@/domain/runtime/runtime-operation';
 import { runtimeStageStatusLabel } from '@/domain/runtime/runtime-operation-copy';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
@@ -16,6 +16,7 @@ import { GenUiCanvasView } from '@/features/genui/GenUiCanvasView';
 import { projectGenUiCanvases } from '@/features/genui/projectGenUiCanvases';
 import type { RuntimeWorkspaceTarget } from '@/features/runtime-workspace/runtime-workspace-target';
 import { DesktopControlCard } from './DesktopControlCard';
+import { LlmLiveTurn, type LlmLiveTurnModel } from './LlmLiveTurn';
 import { PendingRunMessage, type PendingRunState } from './PendingRunMessage';
 import { ReportLiveDraftView } from './ReportLiveDraft';
 import { UserInputMarker } from './UserInputMarker';
@@ -128,6 +129,97 @@ function DeepSearchCard({ operation, runId, onSelect }: { operation: RuntimeOper
   </section>;
 }
 
+const EMPTY_LLM_DRAFTS: LlmStreamDraft[] = [];
+
+function llmInvocationIdOf(event: RuntimeEvent): string | undefined {
+  const value = (event.payload as { llmInvocationId?: unknown }).llmInvocationId;
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+/**
+ * T-11：把 live 草稿与同 invocation 的最终事件投影成同一块。
+ * - 运行中：LLM_RESPONSE / LLM_REASONING 到达后在同一 llmInvocationId 的块内替换草稿；
+ * - 终态：只额外展示 reasoning（timeline 不渲染）与失败/取消归档的已收部分；
+ * - 正文终态仍由 timeline / answer 区块投影，不在这里重复。
+ */
+function buildLlmLiveTurns(
+  run: RunSummary,
+  events: RuntimeEvent[],
+  drafts: LlmStreamDraft[],
+  archivedDrafts: LlmStreamDraft[],
+  artifactsById: Record<string, ArtifactReference>,
+): LlmLiveTurnModel[] {
+  const isActive = run.status === 'CONNECTING' || run.status === 'RUNNING';
+  const draftById = new Map<string, LlmStreamDraft>();
+  drafts.forEach((draft) => draftById.set(draft.llmInvocationId, draft));
+  archivedDrafts.forEach((draft) => {
+    if (!draftById.has(draft.llmInvocationId)) draftById.set(draft.llmInvocationId, draft);
+  });
+  const responses = new Map<string, { event: RuntimeEvent; text: string }>();
+  const reasonings = new Map<string, { event: RuntimeEvent; text: string }>();
+  const closedByTool = new Set<string>();
+  events.forEach((event) => {
+    // 工具出现即收口：去掉光标，避免同 invocation 的文本在工具执行期间继续“增长”。
+    if (event.eventType === 'TOOL_STARTED') {
+      const parentId = (event.payload as { parentLlmInvocationId?: string }).parentLlmInvocationId;
+      if (parentId) closedByTool.add(parentId);
+    }
+    const invocationId = llmInvocationIdOf(event);
+    if (!invocationId) return;
+    if (event.eventType === 'LLM_RESPONSE') {
+      responses.set(invocationId, { event, text: (event.payload as LlmResponsePayload).text ?? '' });
+    }
+    if (event.eventType === 'LLM_REASONING') {
+      reasonings.set(invocationId, { event, text: (event.payload as LlmResponsePayload).text ?? '' });
+    }
+  });
+
+  const ids = new Set<string>(draftById.keys());
+  if (isActive) responses.forEach((_value, invocationId) => ids.add(invocationId));
+  reasonings.forEach((_value, invocationId) => ids.add(invocationId));
+
+  const lastSequence = events.at(-1)?.sequence ?? 0;
+  let syntheticOffset = 0;
+  const turns: LlmLiveTurnModel[] = [];
+  ids.forEach((invocationId) => {
+    const draft = draftById.get(invocationId);
+    const response = isActive ? responses.get(invocationId) : undefined;
+    const reasoningFinal = reasonings.get(invocationId);
+    const contentRaw = response ? response.text : draft?.content ?? '';
+    const reasoningRaw = reasoningFinal ? reasoningFinal.text : draft?.reasoning ?? '';
+    const content = response
+      ? sanitizeAssistantText(response.text, artifactsById)
+      : sanitizeLiveAssistantText(contentRaw, artifactsById);
+    const reasoning = reasoningFinal
+      ? sanitizeAssistantText(reasoningRaw, artifactsById)
+      : sanitizeLiveAssistantText(reasoningRaw, artifactsById);
+    const closed = closedByTool.has(invocationId);
+    const contentStreaming = isActive && !closed && !response && Boolean(draft
+      && (draft.content.length > 0 || draft.lastChunkIndex.content > 0));
+    const reasoningStreaming = isActive && !closed && !reasoningFinal && Boolean(draft
+      && (draft.reasoning.length > 0 || draft.lastChunkIndex.reasoning > 0));
+    if (!content && !reasoning && !contentStreaming && !reasoningStreaming) return;
+    const eventSequence = Math.min(
+      response?.event.sequence ?? Number.POSITIVE_INFINITY,
+      reasoningFinal?.event.sequence ?? Number.POSITIVE_INFINITY,
+    );
+    const sequence = Number.isFinite(eventSequence) ? eventSequence : lastSequence + 0.5 + syntheticOffset * 0.001;
+    syntheticOffset += 1;
+    turns.push({
+      llmInvocationId: invocationId,
+      sequence,
+      reasoning,
+      content,
+      reasoningStreaming,
+      contentStreaming,
+      status: run.status === 'FAILED' ? 'failed'
+        : run.status === 'CANCELLED' ? 'stopped'
+          : contentStreaming || reasoningStreaming ? 'streaming' : 'final',
+    });
+  });
+  return turns.sort((left, right) => left.sequence - right.sequence);
+}
+
 function NextStepLink({ to, title, description }: { to: string; title: string; description: string }) {
   const inRouter = useInRouterContext();
   const content = <><strong>{title}</strong><small>{description}</small></>;
@@ -176,10 +268,26 @@ function RunConversation({
   const isFailed = run.status === 'FAILED';
   const isCancelled = run.status === 'CANCELLED';
   const isCompleted = run.status === 'COMPLETED';
-  const processItems = timeline.items.filter((item) => item.kind === 'assistant' || item.kind === 'tool' || item.kind === 'unknown-presentation');
-  const hasProcess = processItems.length > 0;
-  // 完成/失败/取消默认折叠；运行中与等待回答默认展开。
-  const processOpen = manualProcessOpen ?? (isActive || isWaiting);
+  const llmDrafts = useMemo(() => Object.values(state.llmDraftsByInvocationId ?? {})
+    .filter((draft) => draft.runId === run.runId), [run.runId, state.llmDraftsByInvocationId]);
+  const archivedLlmDrafts = state.llmArchivedDraftsByRunId?.[run.runId] ?? EMPTY_LLM_DRAFTS;
+  const liveTurns = useMemo(
+    () => buildLlmLiveTurns(run, events, llmDrafts, archivedLlmDrafts, state.artifactsById),
+    [run, events, llmDrafts, archivedLlmDrafts, state.artifactsById],
+  );
+  const liveTurnIds = useMemo(() => new Set(liveTurns.map((turn) => turn.llmInvocationId)), [liveTurns]);
+  // 运行中同一 invocation 的正文由 live 块渲染；避免与 timeline 的 assistant 条目重复。
+  const processEntries = [
+    ...timeline.items
+      .filter((item) => item.kind === 'assistant' || item.kind === 'tool' || item.kind === 'unknown-presentation')
+      .filter((item) => !(isActive && item.kind === 'assistant' && item.llmInvocationId
+        && liveTurnIds.has(item.llmInvocationId)))
+      .map((item) => ({ kind: 'item' as const, sequence: item.sequence, item })),
+    ...liveTurns.map((turn) => ({ kind: 'turn' as const, sequence: turn.sequence, turn })),
+  ].sort((left, right) => left.sequence - right.sequence);
+  const hasProcess = processEntries.length > 0;
+  // 完成/失败/取消默认折叠；运行中、等待回答，或失败/取消保留了已收部分时默认展开。
+  const processOpen = manualProcessOpen ?? (isActive || isWaiting || archivedLlmDrafts.length > 0);
   const stepDuration = formatDuration(timeline.durationMs);
   const deepSearch = effectiveOperations.filter((operation) => operation.toolName === 'deep_search_tool');
   const latestOperation = effectiveOperations.at(-1)
@@ -214,7 +322,11 @@ function RunConversation({
   const failureMessage = timeline.terminal?.summary ?? run.error?.message;
   const isMaxStepsFailure = isFailed && failureErrorCode === 'MAX_STEPS_REACHED';
   const answerLabel = isCompleted ? '最终回答' : isActive || isWaiting ? '回答' : '目前的结果 · 已保留';
-  const showAnswer = isCompleted ? true : isFailed || isCancelled ? Boolean(answerText) : isActive ? true : Boolean(answerText);
+  // 运行中已有 live 正文块时不再显示“正在生成回答”占位，避免同一轮出现两块。
+  const hasLiveContent = liveTurns.some((turn) => Boolean(turn.content) || turn.contentStreaming);
+  const showAnswer = isActive && hasLiveContent
+    ? false
+    : isCompleted ? true : isFailed || isCancelled ? Boolean(answerText) : isActive ? true : Boolean(answerText);
 
   const deliverables = useMemo(() => {
     const byId = new Map<string, ArtifactReference>();
@@ -282,7 +394,9 @@ function RunConversation({
       </div>
 
       {hasProcess && processOpen && <ol className={styles.steps} aria-label="执行步骤">
-        {processItems.map((item) => <ProcessItem key={`${item.kind}-${item.sequence}`} item={item} runId={run.runId} onSelect={onWorkspaceSelect} />)}
+        {processEntries.map((entry) => entry.kind === 'turn'
+          ? <LlmLiveTurn key={`llm-turn-${entry.turn.llmInvocationId}`} turn={entry.turn} />
+          : <ProcessItem key={`${entry.item.kind}-${entry.sequence}`} item={entry.item} runId={run.runId} onSelect={onWorkspaceSelect} />)}
       </ol>}
 
       {deepSearch.map((operation) => <DeepSearchCard key={operation.operationId} operation={operation} runId={run.runId} onSelect={onWorkspaceSelect} />)}
@@ -312,7 +426,7 @@ function RunConversation({
         </>}
       </div>}
 
-      {showAnswer && <section className={styles.answer} data-testid="final-answer" aria-label={answerLabel} aria-live={isActive ? 'polite' : undefined}>
+      {showAnswer && <section className={styles.answer} data-testid="final-answer" aria-label={answerLabel}>
         <div className={styles.answerLabel}>{isCompleted ? <CircleCheck size={13} aria-hidden="true" /> : isFailed || isCancelled ? <CircleAlert size={13} aria-hidden="true" /> : <LoaderCircle className={styles.spin} size={13} aria-hidden="true" />}<span>{answerLabel}</span></div>
         {answerText
           ? <div className={styles.answerBody}><SafeMarkdown content={answerText} /></div>

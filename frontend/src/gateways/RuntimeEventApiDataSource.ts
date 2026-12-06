@@ -36,7 +36,7 @@ type RuntimeUserInputAnswerResponse = { requestId?: unknown; status?: unknown; r
 type IssuedFileSession = { sessionId?: unknown };
 
 const eventTypes = new Set<RuntimeEvent['eventType']>([
-  'RUN_STARTED', 'INPUT_FILE', 'RUN_STATUS', 'LLM_RESPONSE', 'TOOL_STARTED', 'TOOL_PROGRESS', 'REPORT_CONTENT_DELTA', 'TOOL_RESULT', 'ARTIFACT_CREATED', 'DESKTOP_CONTROL', 'RUN_WAITING_USER_INPUT', 'RUN_COMPLETED', 'RUN_FAILED', 'RUN_CANCELLED',
+  'RUN_STARTED', 'INPUT_FILE', 'RUN_STATUS', 'LLM_RESPONSE', 'LLM_REASONING', 'LLM_STREAM_DELTA', 'TOOL_STARTED', 'TOOL_PROGRESS', 'REPORT_CONTENT_DELTA', 'TOOL_RESULT', 'ARTIFACT_CREATED', 'DESKTOP_CONTROL', 'RUN_WAITING_USER_INPUT', 'RUN_COMPLETED', 'RUN_FAILED', 'RUN_CANCELLED',
 ]);
 
 const cancelStatuses = new Set<CancelRunResult['status']>([

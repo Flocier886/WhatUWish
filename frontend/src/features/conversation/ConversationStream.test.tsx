@@ -6,6 +6,9 @@ import type { RuntimeEvent } from '@/domain/runtime/types';
 import { projectRuntimeOperations } from '@/domain/runtime/runtime-operation';
 import { KNOWN_TOOL_NAMES } from '@/domain/runtime/run-timeline';
 import { historyFailureReplay, historySuccessReplay } from '@/mocks/runtime-fixtures';
+import {
+  t11Delta, t11LiveRun, t11LlmReasoning, t11LlmResponse, T11_STREAM_INVOCATION,
+} from '@/domain/runtime/__fixtures__/t11-llm-stream-events';
 import { ConversationStream } from './ConversationStream';
 import type { UserInputSnapshot } from './user-input';
 
@@ -565,6 +568,136 @@ describe('ConversationStream', () => {
       }} onFocusUserInput={vi.fn()} />);
       expect(screen.getByText('Agent 已暂停，等待你回答')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /批准/ })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('T-11 live streaming', () => {
+    const liveState = (events: RuntimeEvent[]) => {
+      let state = runtimeReducer(createInitialState(t11LiveRun.sessionId), { type: 'RUN_CREATED', run: t11LiveRun });
+      events.forEach((event) => { state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event }); });
+      return state;
+    };
+    const liveTurn = (container: HTMLElement) =>
+      container.querySelector<HTMLElement>(`[data-llm-invocation-id="${T11_STREAM_INVOCATION}"]`);
+    const failedEvent = (sequence: number): RuntimeEvent => ({
+      ...t11Delta(sequence, 1, '占位'),
+      eventId: `live:t11-failed-${sequence}`,
+      sequence,
+      eventType: 'RUN_FAILED',
+      payload: { status: 'FAILED', errorMessage: '工具调用超时。' },
+    });
+
+    it('正文 delta 增量增长，最终 LLM_RESPONSE 在同一 DOM 块内权威替换', () => {
+      const events = [t11Delta(1, 1, '你好')];
+      const { container, rerender } = render(<ConversationStream state={liveState(events)} />);
+
+      expect(liveTurn(container)).toHaveTextContent('你好');
+      expect(liveTurn(container)).toHaveAttribute('aria-busy', 'true');
+      expect(screen.getByTestId('stream-cursor')).toHaveAttribute('data-motion', 'animated');
+
+      rerender(<ConversationStream state={liveState([...events, t11Delta(2, 2, '，世界')])} />);
+      expect(liveTurn(container)).toHaveTextContent('你好，世界');
+
+      const before = liveTurn(container);
+      rerender(<ConversationStream state={liveState([...events, t11Delta(2, 2, '，世界'), t11LlmResponse(3, '权威全文')])} />);
+      expect(liveTurn(container)).toBe(before);
+      expect(liveTurn(container)).toHaveTextContent('权威全文');
+      expect(liveTurn(container)).not.toHaveTextContent('你好');
+      expect(liveTurn(container)).not.toHaveAttribute('aria-busy');
+      expect(screen.queryByTestId('stream-cursor')).not.toBeInTheDocument();
+    });
+
+    it('reasoning 只在思考块增长，最终 LLM_REASONING 原地替换并默认收起', async () => {
+      const events = [t11Delta(1, 1, '先确认', 'reasoning'), t11Delta(2, 2, ' 价格页。', 'reasoning')];
+      const { container, rerender } = render(<ConversationStream state={liveState(events)} />);
+
+      expect(screen.getByText('深度思考 · 正在思考…')).toBeInTheDocument();
+      expect(liveTurn(container)).toHaveTextContent('先确认 价格页。');
+      expect(container.querySelector('[data-llm-invocation-id] [data-testid="stream-cursor"]')).toBeNull();
+
+      const before = liveTurn(container);
+      rerender(<ConversationStream state={liveState([...events, t11LlmReasoning(3, '最终思考。')])} />);
+      expect(liveTurn(container)).toBe(before);
+      expect(screen.getByText('深度思考 · 已完成')).toBeInTheDocument();
+      expect(liveTurn(container)).not.toHaveTextContent('最终思考。');
+      await userEvent.setup().click(screen.getByRole('button', { name: /深度思考 · 已完成/ }));
+      expect(liveTurn(container)).toHaveTextContent('最终思考。');
+    });
+
+    it('aria-live 只有一个状态区域，正文增长不逐 token 播报', () => {
+      const { container } = render(<ConversationStream state={liveState([t11Delta(1, 1, '草稿文本')])} />);
+      const liveRegions = container.querySelectorAll('[aria-live="polite"]');
+      expect(liveRegions).toHaveLength(1);
+      expect(liveRegions[0]).toHaveTextContent('正在运行');
+      expect(liveRegions[0]).not.toHaveTextContent('草稿文本');
+      expect(liveTurn(container)).not.toHaveAttribute('aria-live');
+    });
+
+    it('prefers-reduced-motion 下光标静止但仍可见', () => {
+      const original = window.matchMedia;
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true, writable: true,
+        value: vi.fn().mockImplementation((query: string) => ({
+          matches: query.includes('reduce'), media: query, onchange: null,
+          addEventListener: vi.fn(), removeEventListener: vi.fn(),
+          addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
+        })),
+      });
+      try {
+        render(<ConversationStream state={liveState([t11Delta(1, 1, '减少动效')])} />);
+        expect(screen.getByTestId('stream-cursor')).toHaveAttribute('data-motion', 'reduced');
+      } finally {
+        Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: original });
+      }
+    });
+
+    it('运行中草稿不出现 $$$、artifact ID、工具名或内部路径', () => {
+      const { container } = render(<ConversationStream state={liveState([
+        t11Delta(1, 1, '使用 web_search 查询，正在处理 $$$ call_abc::'),
+      ])} />);
+      const text = liveTurn(container)?.textContent ?? '';
+      expect(text).toContain('搜索网页');
+      expect(text).not.toMatch(/\$\$\$|call_/);
+
+      const second = render(<ConversationStream state={liveState([
+        t11Delta(1, 1, '使用 web_search 查询 artifact ID art_ab12 outputs/secret/report.md'),
+      ])} />);
+      const artifactText = liveTurn(second.container)?.textContent ?? '';
+      expect(artifactText).not.toMatch(/artifact[\s_-]?id/i);
+      expect(artifactText).not.toMatch(/art_[0-9a-f]+/i);
+      expect(artifactText).not.toMatch(/outputs[\\/]/i);
+      expect(artifactText).toContain('report.md');
+    });
+
+    it('工具出现时当前文本段收口，光标移除但已收文本保留', () => {
+      const toolStarted: RuntimeEvent = {
+        ...t11Delta(2, 1, '占位'),
+        eventId: 'live:t11-tool-started',
+        sequence: 2,
+        eventType: 'TOOL_STARTED',
+        payload: {
+          toolInvocationId: 'tool-t11-1', parentLlmInvocationId: T11_STREAM_INVOCATION,
+          toolName: 'web_search', status: 'RUNNING', stepNo: 2,
+        },
+      };
+      const { container } = render(<ConversationStream state={liveState([
+        t11Delta(1, 1, '先说一句'),
+        toolStarted,
+      ])} />);
+
+      expect(liveTurn(container)).toHaveTextContent('先说一句');
+      expect(screen.queryByTestId('stream-cursor')).not.toBeInTheDocument();
+      expect(liveTurn(container)).not.toHaveAttribute('aria-busy');
+    });
+
+    it('失败终态停止增长并保留已收部分', () => {
+      const { container } = render(<ConversationStream state={liveState([
+        t11Delta(1, 1, '失败前部分'),
+        failedEvent(2),
+      ])} />);
+      expect(liveTurn(container)).toHaveAttribute('data-llm-stream-state', 'failed');
+      expect(liveTurn(container)).toHaveTextContent('失败前部分');
+      expect(screen.queryByTestId('stream-cursor')).not.toBeInTheDocument();
     });
   });
 });

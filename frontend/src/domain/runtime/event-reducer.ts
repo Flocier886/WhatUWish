@@ -1,5 +1,5 @@
 import type { ArtifactViewV1 } from '@/features/artifacts/view/ArtifactView';
-import type { ArtifactCreatedPayload, ArtifactPreviewDescriptor, ArtifactReference, ReportContentDeltaPayload, ReportLiveDraft, RunSummary, RuntimeConsoleState, RuntimeEvent, RuntimeIssue, ToolProgressPayload, ToolStartedPayload } from './types';
+import type { ArtifactCreatedPayload, ArtifactPreviewDescriptor, ArtifactReference, LlmFinalChannels, LlmPendingChunks, LlmResponsePayload, LlmStreamChannel, LlmStreamDeltaPayload, LlmStreamDraft, ReportContentDeltaPayload, ReportLiveDraft, RunSummary, RuntimeConsoleState, RuntimeEvent, RuntimeIssue, ToolProgressPayload, ToolStartedPayload } from './types';
 import { isTerminalStatus } from './types';
 
 export type RuntimeAction =
@@ -24,6 +24,10 @@ export const createInitialState = (sessionId = ''): RuntimeConsoleState => ({
   eventsByRunId: {},
   artifactsById: {},
   reportDraftsByToolInvocationId: {},
+  llmDraftsByInvocationId: {},
+  llmFinalChannelsByInvocationId: {},
+  llmPendingChunksByInvocationId: {},
+  llmArchivedDraftsByRunId: {},
   streamState: 'IDLE',
   issues: [],
 });
@@ -223,6 +227,285 @@ function applyReportContentDelta(state: RuntimeConsoleState, event: RuntimeEvent
   };
 }
 
+const LLM_STREAM_SCHEMA_VERSION = 'llm.stream_delta.v1';
+const MAX_LLM_STREAM_TEXT_LENGTH = 2000;
+
+type LlmStreamValidation =
+  | { kind: 'accepted'; payload: LlmStreamDeltaPayload }
+  | { kind: 'unknown-version' }
+  | { kind: 'invalid'; message: string };
+
+/** D-041：scene 只做展示/诊断，按 channel 固定；不参与草稿合并。 */
+function sceneForLlmChannel(channel: LlmStreamChannel): string {
+  return channel === 'content' ? 'react_tool_ask' : 'llm_reasoning';
+}
+
+function emptyLlmPending(): LlmPendingChunks {
+  return { reasoning: {}, content: {} };
+}
+
+function hasLlmPending(pending: LlmPendingChunks): boolean {
+  return Object.keys(pending.reasoning).length > 0 || Object.keys(pending.content).length > 0;
+}
+
+function sanitizeLlmStreamDelta(payload: Partial<LlmStreamDeltaPayload> | undefined): LlmStreamValidation {
+  if (!payload) return { kind: 'invalid', message: 'LLM 流式增量缺少 payload。' };
+  // 未知 payload 版本是“拒绝并记录”，不是结构损坏；不得升级为 dataIncomplete。
+  if (payload.schemaVersion !== LLM_STREAM_SCHEMA_VERSION) return { kind: 'unknown-version' };
+  if (typeof payload.llmInvocationId !== 'string' || !payload.llmInvocationId.trim()) {
+    return { kind: 'invalid', message: 'LLM 流式增量缺少稳定的调用身份。' };
+  }
+  if (payload.channel !== 'content' && payload.channel !== 'reasoning') {
+    return { kind: 'invalid', message: 'LLM 流式增量的 channel 不受支持。' };
+  }
+  if (!Number.isInteger(payload.chunkIndex) || Number(payload.chunkIndex) < 1) {
+    return { kind: 'invalid', message: 'LLM 流式增量的 chunkIndex 无效。' };
+  }
+  // 空白是合法增量：只拒绝空串与超长，不 trim、不跳过。
+  if (typeof payload.text !== 'string' || payload.text.length < 1 || payload.text.length > MAX_LLM_STREAM_TEXT_LENGTH) {
+    return { kind: 'invalid', message: 'LLM 流式增量的文本为空或超过单条上限。' };
+  }
+  const sanitized: LlmStreamDeltaPayload = {
+    schemaVersion: LLM_STREAM_SCHEMA_VERSION,
+    llmInvocationId: payload.llmInvocationId.trim(),
+    channel: payload.channel,
+    chunkIndex: Number(payload.chunkIndex),
+    text: payload.text,
+  };
+  if (typeof payload.stepNo === 'number' && Number.isInteger(payload.stepNo) && payload.stepNo >= 0) {
+    sanitized.stepNo = payload.stepNo;
+  }
+  if (typeof payload.scene === 'string' || payload.scene === null) sanitized.scene = payload.scene;
+  return { kind: 'accepted', payload: sanitized };
+}
+
+function appendLlmDraftChunk(
+  draft: LlmStreamDraft,
+  channel: LlmStreamChannel,
+  chunkIndex: number,
+  text: string,
+): LlmStreamDraft {
+  if (channel === 'content') {
+    return {
+      ...draft,
+      content: draft.content + text,
+      lastChunkIndex: { ...draft.lastChunkIndex, content: chunkIndex },
+    };
+  }
+  return {
+    ...draft,
+    reasoning: draft.reasoning + text,
+    lastChunkIndex: { ...draft.lastChunkIndex, reasoning: chunkIndex },
+  };
+}
+
+/** 当前 index 补齐后，把后续连续缓冲分片按序并入。 */
+function flushLlmPending(
+  draft: LlmStreamDraft,
+  pending: LlmPendingChunks,
+  channel: LlmStreamChannel,
+): { draft: LlmStreamDraft; pending: LlmPendingChunks } {
+  const buffered = pending[channel];
+  let next = draft;
+  let index = next.lastChunkIndex[channel] + 1;
+  while (buffered[index] !== undefined) {
+    next = appendLlmDraftChunk(next, channel, index, buffered[index]);
+    index += 1;
+  }
+  const remaining: Record<number, string> = {};
+  Object.entries(buffered).forEach(([key, value]) => {
+    const chunkIndex = Number(key);
+    if (chunkIndex > next.lastChunkIndex[channel]) remaining[chunkIndex] = value;
+  });
+  return { draft: next, pending: { ...pending, [channel]: remaining } };
+}
+
+/** 工具执行期间接受同 invocation 的正文增量属于协议违例；只查当前 Run 的未结束工具调用。 */
+function hasRunningToolForInvocation(events: RuntimeEvent[], llmInvocationId: string): boolean {
+  const running = new Set<string>();
+  events.forEach((event) => {
+    const payload = event.payload as { toolInvocationId?: string; parentLlmInvocationId?: string };
+    if (event.eventType === 'TOOL_STARTED' && payload.parentLlmInvocationId === llmInvocationId
+      && typeof payload.toolInvocationId === 'string') {
+      running.add(payload.toolInvocationId);
+    }
+    if (event.eventType === 'TOOL_RESULT' && typeof payload.toolInvocationId === 'string') {
+      running.delete(payload.toolInvocationId);
+    }
+  });
+  return running.size > 0;
+}
+
+function applyLlmStreamDelta(
+  state: RuntimeConsoleState,
+  event: RuntimeEvent,
+  payload: LlmStreamDeltaPayload,
+): RuntimeConsoleState {
+  const invocationId = payload.llmInvocationId;
+  // final 后迟到的同 channel delta：丢弃，不重建草稿。
+  if (state.llmFinalChannelsByInvocationId[invocationId]?.[payload.channel]) return state;
+  if (payload.channel === 'content'
+    && hasRunningToolForInvocation(state.eventsByRunId[event.runId] ?? [], invocationId)) {
+    return appendIssue(state, {
+      id: `llm-stream-${Date.now()}-${state.issues.length}`,
+      runId: event.runId,
+      sessionId: event.sessionId,
+      message: '工具执行期间收到同一次模型调用的正文增量，已丢弃。',
+    });
+  }
+  const existing = state.llmDraftsByInvocationId[invocationId];
+  if (existing && existing.runId !== event.runId) {
+    return appendIssue(state, {
+      id: `llm-stream-${Date.now()}-${state.issues.length}`,
+      runId: event.runId,
+      sessionId: event.sessionId,
+      message: 'LLM 流式增量归属的 Run 与已有草稿冲突，已丢弃。',
+    });
+  }
+  const pending = state.llmPendingChunksByInvocationId[invocationId] ?? emptyLlmPending();
+  // 重复或回退：静默丢弃，不报错。
+  if (payload.chunkIndex <= (existing?.lastChunkIndex[payload.channel] ?? 0)
+    || pending[payload.channel][payload.chunkIndex] !== undefined) return state;
+
+  let draft: LlmStreamDraft = existing ?? {
+    runId: event.runId,
+    llmInvocationId: invocationId,
+    reasoning: '',
+    content: '',
+    lastChunkIndex: { reasoning: 0, content: 0 },
+    truncated: false,
+  };
+  if (payload.stepNo !== undefined) draft = { ...draft, stepNo: payload.stepNo };
+  draft = { ...draft, scene: sceneForLlmChannel(payload.channel) };
+
+  let nextPending = pending;
+  if (payload.chunkIndex === draft.lastChunkIndex[payload.channel] + 1) {
+    draft = appendLlmDraftChunk(draft, payload.channel, payload.chunkIndex, payload.text);
+    const flushed = flushLlmPending(draft, nextPending, payload.channel);
+    draft = flushed.draft;
+    nextPending = flushed.pending;
+  } else {
+    // 断号：先按 chunkIndex 缓冲；补齐后再按序并入，避免乱序拼接。
+    nextPending = {
+      ...nextPending,
+      [payload.channel]: { ...nextPending[payload.channel], [payload.chunkIndex]: payload.text },
+    };
+  }
+
+  const pendingByInvocation = { ...state.llmPendingChunksByInvocationId };
+  if (hasLlmPending(nextPending)) pendingByInvocation[invocationId] = nextPending;
+  else delete pendingByInvocation[invocationId];
+  return {
+    ...state,
+    llmDraftsByInvocationId: { ...state.llmDraftsByInvocationId, [invocationId]: draft },
+    llmPendingChunksByInvocationId: pendingByInvocation,
+    streamState: 'STREAMING',
+  };
+}
+
+/**
+ * 终态事件是权威全文：对应 channel 草稿立即清空并标记 final。
+ * 最终文本仍从事件投影渲染，不使用草稿二次清洗结果生成终态（D-041）。
+ */
+function applyLlmFinalChannel(
+  state: RuntimeConsoleState,
+  event: RuntimeEvent,
+  channel: LlmStreamChannel,
+  invocationId: string,
+): RuntimeConsoleState {
+  const previousFinal = state.llmFinalChannelsByInvocationId[invocationId];
+  const finalChannels: LlmFinalChannels = {
+    ...previousFinal,
+    runId: event.runId,
+    [channel]: true,
+  };
+  const drafts = { ...state.llmDraftsByInvocationId };
+  const draft = drafts[invocationId];
+  if (draft) {
+    const cleared: LlmStreamDraft = channel === 'content'
+      ? { ...draft, content: '' }
+      : { ...draft, reasoning: '' };
+    if (!cleared.reasoning && !cleared.content) delete drafts[invocationId];
+    else drafts[invocationId] = cleared;
+  }
+  const pendingByInvocation = { ...state.llmPendingChunksByInvocationId };
+  const pending = pendingByInvocation[invocationId];
+  if (pending) {
+    const clearedPending: LlmPendingChunks = { ...pending, [channel]: {} };
+    if (hasLlmPending(clearedPending)) pendingByInvocation[invocationId] = clearedPending;
+    else delete pendingByInvocation[invocationId];
+  }
+  return {
+    ...state,
+    llmDraftsByInvocationId: drafts,
+    llmFinalChannelsByInvocationId: { ...state.llmFinalChannelsByInvocationId, [invocationId]: finalChannels },
+    llmPendingChunksByInvocationId: pendingByInvocation,
+  };
+}
+
+function applyLlmFinalEvent(state: RuntimeConsoleState, event: RuntimeEvent): RuntimeConsoleState {
+  const payload = event.payload as Partial<LlmResponsePayload>;
+  const invocationId = typeof payload.llmInvocationId === 'string' ? payload.llmInvocationId.trim() : '';
+  if (!invocationId) return state;
+  return applyLlmFinalChannel(
+    state,
+    event,
+    event.eventType === 'LLM_REASONING' ? 'reasoning' : 'content',
+    invocationId,
+  );
+}
+
+type LlmArchiveMode = 'drop' | 'archive' | 'keep';
+
+/**
+ * 终态/断线清理该 Run 的草稿。
+ * - drop：完成或 replay，丢弃草稿；
+ * - archive：失败/取消，保留已收文本供展示但不再增长；
+ * - keep：断线重连，清过期草稿但保留此前归档的终态部分。
+ */
+function clearLlmStreamForRun(
+  state: RuntimeConsoleState,
+  runId: string,
+  archiveMode: LlmArchiveMode,
+): RuntimeConsoleState {
+  const runDrafts = Object.values(state.llmDraftsByInvocationId).filter((draft) => draft.runId === runId);
+  const invocationIds = new Set(runDrafts.map((draft) => draft.llmInvocationId));
+  const hasFinalMarkers = Object.values(state.llmFinalChannelsByInvocationId).some((marker) => marker.runId === runId);
+  const hasPending = [...invocationIds].some((id) => state.llmPendingChunksByInvocationId[id]);
+  const hasArchived = Boolean(state.llmArchivedDraftsByRunId[runId]);
+  if (runDrafts.length === 0 && !hasFinalMarkers && !hasPending
+    && !(archiveMode === 'drop' && hasArchived)) return state;
+
+  const drafts = Object.fromEntries(Object.entries(state.llmDraftsByInvocationId)
+    .filter(([, draft]) => draft.runId !== runId));
+  const finalChannels = Object.fromEntries(Object.entries(state.llmFinalChannelsByInvocationId)
+    .filter(([, marker]) => marker.runId !== runId));
+  const pendingChunks = Object.fromEntries(Object.entries(state.llmPendingChunksByInvocationId)
+    .filter(([invocationId]) => !invocationIds.has(invocationId)));
+
+  let archivedDrafts = state.llmArchivedDraftsByRunId;
+  if (archiveMode === 'archive') {
+    const kept = runDrafts.filter((draft) => draft.content || draft.reasoning);
+    if (kept.length > 0) archivedDrafts = { ...archivedDrafts, [runId]: kept };
+    else if (archivedDrafts[runId]) {
+      const rest = { ...archivedDrafts };
+      delete rest[runId];
+      archivedDrafts = rest;
+    }
+  } else if (archiveMode === 'drop' && archivedDrafts[runId]) {
+    const rest = { ...archivedDrafts };
+    delete rest[runId];
+    archivedDrafts = rest;
+  }
+  return {
+    ...state,
+    llmDraftsByInvocationId: drafts,
+    llmFinalChannelsByInvocationId: finalChannels,
+    llmPendingChunksByInvocationId: pendingChunks,
+    llmArchivedDraftsByRunId: archivedDrafts,
+  };
+}
+
 /** T-34：退避重连与回退轮询期间，replay 轮询不得把可见连接状态降为 STREAMING。 */
 function isTransientConnectionState(streamState: RuntimeConsoleState['streamState']): boolean {
   return streamState === 'RECONNECTING' || streamState === 'REPLAY_FALLBACK';
@@ -296,6 +579,21 @@ function ingestEvent(state: RuntimeConsoleState, event: RuntimeEvent): RuntimeCo
     if (!payload) return reportEventIssue(state, event, 'Report 正文增量不符合受控 Live 协议。');
     acceptedEvent = { ...event, payload };
   }
+  if (event.eventType === 'LLM_STREAM_DELTA') {
+    const validation = sanitizeLlmStreamDelta(event.payload as Partial<LlmStreamDeltaPayload> | undefined);
+    if (validation.kind === 'unknown-version') {
+      // 未知 payload 版本：拒绝并记录，不进入 reducer，也不把事件当成协议损坏。
+      return appendIssue(state, {
+        id: `llm-stream-version-${Date.now()}-${state.issues.length}`,
+        runId: event.runId,
+        sessionId: event.sessionId,
+        message: '收到未知版本的 LLM 流式增量事件，已忽略。',
+      });
+    }
+    if (validation.kind === 'invalid') return reportEventIssue(state, event, validation.message);
+    // live-only：只并入草稿，不进入 eventsByRunId，因此不会出现在 run-timeline / replay。
+    return applyLlmStreamDelta(state, event, validation.payload);
+  }
 
   const existing = state.eventsByRunId[event.runId] ?? [];
   if (existing.some((item) => item.eventId === event.eventId)) return state;
@@ -316,9 +614,14 @@ function ingestEvent(state: RuntimeConsoleState, event: RuntimeEvent): RuntimeCo
   if (acceptedEvent.eventType === 'REPORT_CONTENT_DELTA') {
     nextWithDraft = applyReportContentDelta(next, acceptedEvent, acceptedEvent.payload as ReportContentDeltaPayload);
   }
+  if (acceptedEvent.eventType === 'LLM_RESPONSE' || acceptedEvent.eventType === 'LLM_REASONING') {
+    nextWithDraft = applyLlmFinalEvent(nextWithDraft, acceptedEvent);
+  }
   if (acceptedEvent.eventType === 'RUN_COMPLETED' || acceptedEvent.eventType === 'RUN_FAILED'
     || acceptedEvent.eventType === 'RUN_CANCELLED') {
     nextWithDraft = clearReportDraftsForRun(nextWithDraft, event.runId);
+    nextWithDraft = clearLlmStreamForRun(nextWithDraft, event.runId,
+      acceptedEvent.eventType === 'RUN_COMPLETED' ? 'drop' : 'archive');
   }
   if (event.eventType === 'ARTIFACT_CREATED') {
     const artifact = sanitizeArtifact(event.payload as ArtifactCreatedPayload, event.runId);
@@ -368,19 +671,28 @@ export function runtimeReducer(state: RuntimeConsoleState, action: RuntimeAction
       const next = action.message
         ? appendIssue({ ...state, streamState: action.state }, { id: `stream-${Date.now()}`, message: action.message })
         : { ...state, streamState: action.state };
-      if (action.state !== 'ERROR') return next;
+      if (action.state !== 'ERROR' && action.state !== 'RECONNECTING'
+        && action.state !== 'REPLAY_FALLBACK') return next;
       const activeRunIds = Object.values(next.runsById)
         .filter((run) => !isTerminalStatus(run.status))
         .map((run) => run.runId);
-      return activeRunIds.reduce((current, runId) => clearReportDraftsForRun(current, runId), next);
+      // 断线/重连：清掉可能过期的 live 草稿；当前轮由最终事件补齐，不展示旧草稿拼接。
+      return activeRunIds.reduce((current, runId) => {
+        const cleared = clearLlmStreamForRun(current, runId, 'keep');
+        return action.state === 'ERROR' ? clearReportDraftsForRun(cleared, runId) : cleared;
+      }, next);
     }
     case 'ISSUE_REPORTED': return appendIssue(state, action.issue);
     case 'REPLAY_LOADED': {
       const previous = state.runsById[action.run.runId];
       const replayingRun = { ...action.run, status: 'RUNNING' as const, finishedAt: undefined, summary: undefined, error: undefined, isHistorical: true };
-      let next = clearReportDraftsForRun(
-        addRun({ ...state, eventsByRunId: { ...state.eventsByRunId, [action.run.runId]: [] } }, replayingRun),
+      let next = clearLlmStreamForRun(
+        clearReportDraftsForRun(
+          addRun({ ...state, eventsByRunId: { ...state.eventsByRunId, [action.run.runId]: [] } }, replayingRun),
+          action.run.runId,
+        ),
         action.run.runId,
+        'drop',
       );
       [...action.events].sort((left, right) => left.sequence - right.sequence).forEach((event) => { next = ingestEvent(next, event); });
       // T-32：非终态 replay 不继承旧摘要，避免运行中误显示上一次完成结果。

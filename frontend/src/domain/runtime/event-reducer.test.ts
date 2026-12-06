@@ -353,3 +353,196 @@ describe('runtimeReducer', () => {
     expect(state.reportDraftsByToolInvocationId).toEqual({});
   });
 });
+
+describe('T-11 LLM live stream drafts', () => {
+  const liveRun: RunSummary = { ...run, status: 'RUNNING' };
+  const setup = () => runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run: liveRun });
+  const delta = (
+    sequence: number,
+    chunkIndex: number,
+    text: string,
+    channel: 'content' | 'reasoning' = 'content',
+    llmInvocationId = 'llm-stream-1',
+  ) => makeEvent(sequence, 'LLM_STREAM_DELTA', {
+    schemaVersion: 'llm.stream_delta.v1',
+    llmInvocationId,
+    stepNo: 2,
+    scene: channel === 'content' ? 'react_tool_ask' : 'llm_reasoning',
+    channel,
+    chunkIndex,
+    text,
+  });
+  const finalResponse = (sequence: number, text: string, llmInvocationId = 'llm-stream-1') =>
+    makeEvent(sequence, 'LLM_RESPONSE', { llmInvocationId, stepNo: 2, scene: 'react_tool_ask', text });
+  const finalReasoning = (sequence: number, text: string, llmInvocationId = 'llm-stream-1') =>
+    makeEvent(sequence, 'LLM_REASONING', { llmInvocationId, stepNo: 2, scene: 'llm_reasoning', text });
+  const receive = (state: ReturnType<typeof createInitialState>, event: RuntimeEvent) =>
+    runtimeReducer(state, { type: 'EVENT_RECEIVED', event });
+
+  it('空白 delta 原样追加，不 trim、不跳过', () => {
+    let state = setup();
+    state = receive(state, delta(1, 1, ' '));
+    state = receive(state, delta(2, 2, '\n'));
+    state = receive(state, delta(3, 3, '\t'));
+    state = receive(state, delta(4, 4, 'A  B'));
+
+    const draft = state.llmDraftsByInvocationId['llm-stream-1'];
+    expect(draft.content).toBe(' \n\tA  B');
+    expect(draft.lastChunkIndex.content).toBe(4);
+  });
+
+  it('重复与回退 chunkIndex 静默丢弃', () => {
+    let state = setup();
+    state = receive(state, delta(1, 1, 'A'));
+    state = receive(state, delta(2, 3, 'C'));
+    state = receive(state, delta(3, 2, 'B'));
+    state = receive(state, delta(4, 2, '重复'));
+    state = receive(state, delta(5, 1, '回退'));
+
+    expect(state.llmDraftsByInvocationId['llm-stream-1'].content).toBe('ABC');
+    expect(state.issues).toEqual([]);
+  });
+
+  it('乱序分片按 chunkIndex 缓冲后再按序合并', () => {
+    let state = setup();
+    state = receive(state, delta(1, 3, 'C'));
+    expect(state.llmDraftsByInvocationId['llm-stream-1'].content).toBe('');
+
+    state = receive(state, delta(2, 1, 'A'));
+    expect(state.llmDraftsByInvocationId['llm-stream-1'].content).toBe('A');
+
+    state = receive(state, delta(3, 2, 'B'));
+    expect(state.llmDraftsByInvocationId['llm-stream-1'].content).toBe('ABC');
+    expect(state.llmDraftsByInvocationId['llm-stream-1'].lastChunkIndex.content).toBe(3);
+  });
+
+  it('最终 LLM_RESPONSE 清理草稿并标记 final，迟到 delta 不重建', () => {
+    let state = setup();
+    state = receive(state, delta(1, 1, '草稿'));
+    state = receive(state, finalResponse(2, '权威全文'));
+
+    expect(state.llmDraftsByInvocationId['llm-stream-1']).toBeUndefined();
+    expect(state.llmFinalChannelsByInvocationId['llm-stream-1']).toMatchObject({ runId: liveRun.runId, content: true });
+
+    state = receive(state, delta(3, 2, '迟到'));
+    expect(state.llmDraftsByInvocationId['llm-stream-1']).toBeUndefined();
+    expect(state.eventsByRunId[liveRun.runId].some((event) => event.eventType === 'LLM_STREAM_DELTA')).toBe(false);
+  });
+
+  it('最终事件正文为空时删除草稿，不保留最后一个 token', () => {
+    let state = setup();
+    state = receive(state, delta(1, 1, '草稿'));
+    state = receive(state, finalResponse(2, ''));
+
+    expect(state.llmDraftsByInvocationId['llm-stream-1']).toBeUndefined();
+    expect(state.llmFinalChannelsByInvocationId['llm-stream-1'].content).toBe(true);
+  });
+
+  it('一个 channel 终态后保留另一 channel 草稿', () => {
+    let state = setup();
+    state = receive(state, delta(1, 1, '正文草稿'));
+    state = receive(state, delta(2, 1, '思考草稿', 'reasoning'));
+    state = receive(state, finalResponse(3, '权威正文'));
+
+    expect(state.llmDraftsByInvocationId['llm-stream-1']).toMatchObject({ content: '', reasoning: '思考草稿' });
+    state = receive(state, finalReasoning(4, '权威思考'));
+    expect(state.llmDraftsByInvocationId['llm-stream-1']).toBeUndefined();
+  });
+
+  it('LLM_REASONING 替换 reasoning 草稿并阻止迟到 reasoning delta', () => {
+    let state = setup();
+    state = receive(state, delta(1, 1, '思考中', 'reasoning'));
+    state = receive(state, finalReasoning(2, '最终思考'));
+
+    expect(state.llmDraftsByInvocationId['llm-stream-1']).toBeUndefined();
+    state = receive(state, delta(3, 2, '迟到思考', 'reasoning'));
+    expect(state.llmDraftsByInvocationId['llm-stream-1']).toBeUndefined();
+  });
+
+  it('RUN_COMPLETED 清理草稿不归档；RUN_FAILED/CANCELLED 归档已收部分并停止增长', () => {
+    let completed = setup();
+    completed = receive(completed, delta(1, 1, '未完成草稿'));
+    completed = receive(completed, makeEvent(2, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '完成' }));
+    expect(completed.llmDraftsByInvocationId).toEqual({});
+    expect(completed.llmArchivedDraftsByRunId[liveRun.runId]).toBeUndefined();
+
+    let failed = setup();
+    failed = receive(failed, delta(1, 1, '失败前部分'));
+    failed = receive(failed, makeEvent(2, 'RUN_FAILED', { status: 'FAILED', errorMessage: '失败' }));
+    expect(failed.llmDraftsByInvocationId).toEqual({});
+    expect(failed.llmArchivedDraftsByRunId[liveRun.runId][0].content).toBe('失败前部分');
+    failed = receive(failed, delta(3, 2, '终态后迟到'));
+    expect(failed.llmDraftsByInvocationId).toEqual({});
+
+    let cancelled = setup();
+    cancelled = receive(cancelled, delta(1, 1, '停止前部分'));
+    cancelled = receive(cancelled, makeEvent(2, 'RUN_CANCELLED', { status: 'CANCELLED', message: '已停止' }));
+    expect(cancelled.llmArchivedDraftsByRunId[liveRun.runId][0].content).toBe('停止前部分');
+  });
+
+  it('未知 payload schemaVersion 拒绝并记录，不进入 reducer', () => {
+    let state = setup();
+    state = receive(state, makeEvent(1, 'LLM_STREAM_DELTA', {
+      schemaVersion: 'llm.stream_delta.v2', llmInvocationId: 'llm-stream-1', channel: 'content', chunkIndex: 1, text: '未来版本',
+    } as never));
+
+    expect(state.llmDraftsByInvocationId).toEqual({});
+    expect(state.eventsByRunId[liveRun.runId]).toEqual([]);
+    expect(state.issues.at(-1)?.message).toContain('未知版本的 LLM 流式增量');
+    expect(state.runsById[liveRun.runId].dataIncomplete).toBeUndefined();
+  });
+
+  it('scene 按 channel 派生，始终是 react_tool_ask / llm_reasoning', () => {
+    let state = setup();
+    state = receive(state, delta(1, 1, '正文', 'content', 'llm-content'));
+    state = receive(state, delta(2, 1, '思考', 'reasoning', 'llm-reasoning'));
+
+    expect(state.llmDraftsByInvocationId['llm-content'].scene).toBe('react_tool_ask');
+    expect(state.llmDraftsByInvocationId['llm-reasoning'].scene).toBe('llm_reasoning');
+  });
+
+  it('delta 不写入 eventsByRunId，因此不会进入 timeline / replay 投影', () => {
+    let state = setup();
+    state = receive(state, delta(1, 1, '只用于草稿'));
+
+    expect(state.eventsByRunId[liveRun.runId]).toEqual([]);
+    expect(state.llmDraftsByInvocationId['llm-stream-1'].content).toBe('只用于草稿');
+  });
+
+  it('工具执行期间同 invocation 的 content delta 丢弃并记录协议问题', () => {
+    let state = setup();
+    state = receive(state, makeEvent(1, 'TOOL_STARTED', {
+      toolInvocationId: 'tool-1', parentLlmInvocationId: 'llm-stream-1', toolName: 'web_search', status: 'RUNNING',
+    }));
+    state = receive(state, delta(2, 1, '不应出现'));
+
+    expect(state.llmDraftsByInvocationId['llm-stream-1']).toBeUndefined();
+    expect(state.issues.at(-1)?.message).toContain('工具执行期间');
+
+    state = receive(state, makeEvent(3, 'TOOL_RESULT', {
+      toolInvocationId: 'tool-1', parentLlmInvocationId: 'llm-stream-1', toolName: 'web_search', status: 'SUCCEEDED', observation: 'ok',
+    }));
+    state = receive(state, delta(4, 1, '工具后恢复'));
+    expect(state.llmDraftsByInvocationId['llm-stream-1'].content).toBe('工具后恢复');
+  });
+
+  it('断线/重连清理过期草稿，不归档', () => {
+    let state = setup();
+    state = receive(state, delta(1, 1, '断线前部分'));
+    state = runtimeReducer(state, { type: 'STREAM_STATE_CHANGED', state: 'RECONNECTING', message: '连接中断' });
+
+    expect(state.llmDraftsByInvocationId).toEqual({});
+    expect(state.llmArchivedDraftsByRunId[liveRun.runId]).toBeUndefined();
+  });
+
+  it('空串与超过单条上限的文本被拒绝并标记协议问题', () => {
+    let state = setup();
+    state = receive(state, delta(1, 1, ''));
+    expect(state.llmDraftsByInvocationId).toEqual({});
+    expect(state.runsById[liveRun.runId].dataIncomplete).toBe(true);
+
+    state = setup();
+    state = receive(state, delta(1, 1, 'x'.repeat(2001)));
+    expect(state.llmDraftsByInvocationId).toEqual({});
+  });
+});

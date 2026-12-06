@@ -6,6 +6,8 @@ export type RuntimeEventType =
   | 'INPUT_FILE'
   | 'RUN_STATUS'
   | 'LLM_RESPONSE'
+  | 'LLM_REASONING'
+  | 'LLM_STREAM_DELTA'
   | 'TOOL_STARTED'
   | 'TOOL_PROGRESS'
   | 'REPORT_CONTENT_DELTA'
@@ -140,6 +142,42 @@ export interface ArtifactReference {
 export interface RunStartedPayload { status: RunStatus; task: string }
 export interface RunStatusPayload { status: RunStatus; message?: string }
 export interface LlmResponsePayload { llmInvocationId: string; stepNo?: number; model?: string; scene?: string; text: string }
+/** T-07：reasoning 是独立终态事件，payload 与 LLM_RESPONSE 同形，scene=llm_reasoning。 */
+export type LlmReasoningPayload = LlmResponsePayload;
+/** T-11 live-only 增量；不落账本、不进 replay，仅用于当前轮草稿。 */
+export type LlmStreamChannel = 'content' | 'reasoning';
+export interface LlmStreamDeltaPayload {
+  schemaVersion: 'llm.stream_delta.v1';
+  llmInvocationId: string;
+  stepNo?: number;
+  /** 服务端按 channel 填充；前端以 channel 推导为准，不参与草稿合并。 */
+  scene?: string | null;
+  channel: LlmStreamChannel;
+  chunkIndex: number;
+  text: string;
+}
+/** 按 llmInvocationId 维护的当前轮草稿；channel 用 lastChunkIndex 独立去重。 */
+export interface LlmStreamDraft {
+  runId: string;
+  llmInvocationId: string;
+  stepNo?: number;
+  scene?: string;
+  reasoning: string;
+  content: string;
+  lastChunkIndex: { reasoning: number; content: number };
+  truncated: boolean;
+}
+/** 每个 channel 的 final 标记；final 后迟到 delta 一律丢弃，不重建草稿。 */
+export interface LlmFinalChannels {
+  runId: string;
+  reasoning?: boolean;
+  content?: boolean;
+}
+/** 断号乱序时按 chunkIndex 缓冲，补齐后按序追加。 */
+export interface LlmPendingChunks {
+  reasoning: Record<number, string>;
+  content: Record<number, string>;
+}
 export interface ToolStartedPayload {
   toolInvocationId: string;
   toolCallId?: string;
@@ -256,6 +294,8 @@ export type RuntimePayload =
   | InputFilePayload
   | RunStatusPayload
   | LlmResponsePayload
+  | LlmReasoningPayload
+  | LlmStreamDeltaPayload
   | ToolStartedPayload
   | ToolProgressPayload
   | ReportContentDeltaPayload
@@ -328,6 +368,14 @@ export interface RuntimeConsoleState {
   eventsByRunId: Record<string, RuntimeEvent[]>;
   artifactsById: Record<string, ArtifactReference>;
   reportDraftsByToolInvocationId: Record<string, ReportLiveDraft>;
+  /** T-11：按 llmInvocationId 维护的当前轮正文/思考草稿；live-only，不进 replay。 */
+  llmDraftsByInvocationId: Record<string, LlmStreamDraft>;
+  /** T-11：final 后的 channel 墓碑，用于丢弃迟到 delta。 */
+  llmFinalChannelsByInvocationId: Record<string, LlmFinalChannels>;
+  /** T-11：乱序分片缓冲；只在草稿合并内部使用。 */
+  llmPendingChunksByInvocationId: Record<string, LlmPendingChunks>;
+  /** T-11：失败/取消时保留已收部分供展示；不参与增长。 */
+  llmArchivedDraftsByRunId: Record<string, LlmStreamDraft[]>;
   /** T-18：RECONNECTING 为退避重连中，REPLAY_FALLBACK 为回退 replay + 轮询。 */
   streamState: 'IDLE' | 'CONNECTING' | 'STREAMING' | 'RECONNECTING' | 'REPLAY_FALLBACK' | 'ERROR';
   issues: RuntimeIssue[];

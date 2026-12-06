@@ -24,6 +24,8 @@ export interface RunTimelineAssistantItem {
   sequence: number;
   text: string;
   phase: 'step';
+  /** T-11：同一 invocation 的 live 草稿与终态共用 React key，避免移除重建。 */
+  llmInvocationId?: string;
 }
 
 export interface RunTimelineToolItem {
@@ -329,6 +331,24 @@ export function sanitizeAssistantText(
   return value;
 }
 
+/**
+ * D-041：流式草稿是 wire 原始增量，渲染前复用终答清洗；额外抑制分片末尾的半截协议标记，
+ * 避免 `$$$`/`call_`/`art_` 在下一帧到达前闪出。最终事件仍走 sanitizeAssistantText。
+ */
+export function sanitizeLiveAssistantText(
+  text: string | undefined | null,
+  artifactsById: Record<string, ArtifactReference> = {},
+): string {
+  const sanitized = sanitizeAssistantText(text, artifactsById);
+  if (!sanitized) return '';
+  return sanitized
+    .replace(/\$+$/g, '')
+    .replace(/\bcall_[A-Za-z0-9_-]*$/g, '')
+    // 只抑制半截的十六进制 artifact/file ID，避免误删正常 `file_name` 之类的词。
+    .replace(/\b(?:art|file)_[0-9a-f]*$/gi, '')
+    .replace(/[ \t]+$/g, '');
+}
+
 function isSummaryEvent(event: RuntimeEvent): boolean {
   if (event.eventType !== 'LLM_RESPONSE') return false;
   const scene = String((event.payload as LlmResponsePayload).scene ?? '').trim().toLowerCase();
@@ -437,6 +457,8 @@ export function deriveRunTimeline(
   let maxStepNo = 0;
 
   ordered.forEach((event) => {
+    // T-11：live delta 只用于草稿，永远不成为独立 assistant/tool 终态条目。
+    if (event.eventType === 'LLM_STREAM_DELTA') return;
     // “步”只表示 ReAct 轮次：以事件 payload.stepNo 为准，不用工具调用次数冒充。
     const payloadStepNo = (event.payload as { stepNo?: number }).stepNo;
     if (typeof payloadStepNo === 'number' && payloadStepNo > maxStepNo) maxStepNo = payloadStepNo;
@@ -445,7 +467,13 @@ export function deriveRunTimeline(
       const payload = event.payload as LlmResponsePayload;
       const text = sanitizeAssistantText(payload.text, artifactsById);
       if (!text) return;
-      assistantItems.push({ kind: 'assistant', sequence: event.sequence, text, phase: 'step' });
+      assistantItems.push({
+        kind: 'assistant',
+        sequence: event.sequence,
+        text,
+        phase: 'step',
+        ...(payload.llmInvocationId ? { llmInvocationId: payload.llmInvocationId } : {}),
+      });
     }
     if (event.eventType === 'TOOL_STARTED' || event.eventType === 'TOOL_RESULT') {
       const toolInvocationId = (event.payload as { toolInvocationId?: string }).toolInvocationId;

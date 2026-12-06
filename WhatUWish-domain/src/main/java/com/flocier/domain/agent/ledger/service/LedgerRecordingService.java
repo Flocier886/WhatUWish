@@ -246,7 +246,10 @@ public class LedgerRecordingService {
                 intAttr(attributes, "step"),
                 usage == null ? null : usage.getTotalTokens());
         LlmInvocationLedgerEntity entity = LlmInvocationLedgerEntity.builder()
-                .llmInvocationId(UUID.randomUUID().toString())
+                // T-11：允许调用方在流式开始前预分配 ID，使 live delta 与最终事件同身份；
+                // 未预分配时保持原有随机 UUID，行数/表结构/幂等语义不变。
+                .llmInvocationId(firstNonBlank(
+                        stringAttr(attributes, "llmInvocationId"), UUID.randomUUID().toString()))
                 .runId(runId)
                 .sessionId(sessionId)
                 .requestId(requestId)

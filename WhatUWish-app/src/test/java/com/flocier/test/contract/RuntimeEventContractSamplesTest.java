@@ -50,7 +50,8 @@ public class RuntimeEventContractSamplesTest {
             "run-failed.json");
 
     private static final Set<String> KNOWN_EVENT_TYPES = Set.of(
-            "RUN_STARTED", "INPUT_FILE", "RUN_STATUS", "LLM_RESPONSE", "TOOL_STARTED", "TOOL_PROGRESS",
+            "RUN_STARTED", "INPUT_FILE", "RUN_STATUS", "LLM_REASONING", "LLM_RESPONSE", "LLM_STREAM_DELTA",
+            "TOOL_STARTED", "TOOL_PROGRESS",
             "REPORT_CONTENT_DELTA", "TOOL_RESULT", "ARTIFACT_CREATED", "DESKTOP_CONTROL",
             "RUN_WAITING_USER_INPUT", "RUN_COMPLETED", "RUN_FAILED", "RUN_CANCELLED");
 

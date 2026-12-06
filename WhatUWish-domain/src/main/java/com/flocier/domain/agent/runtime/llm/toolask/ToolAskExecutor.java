@@ -1,7 +1,9 @@
 package com.flocier.domain.agent.runtime.llm.toolask;
 
 import com.flocier.domain.agent.runtime.LlmRuntimeDependencies;
+import com.flocier.domain.agent.runtime.agent.AgentRunMode;
 import com.flocier.domain.agent.runtime.agent.RunCancellationToken;
+import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
 import com.flocier.domain.agent.runtime.llm.LlmCallCancellation;
 import com.flocier.domain.agent.runtime.llm.LlmReasoningExtractor;
 import com.flocier.domain.agent.runtime.llm.LlmStreamAggregator;
@@ -9,28 +11,44 @@ import com.flocier.domain.agent.runtime.llm.ToolCall;
 import com.flocier.domain.agent.runtime.llm.LlmResolvedModel;
 import com.flocier.domain.agent.ledger.service.LedgerFactService;
 import com.flocier.domain.agent.ledger.model.entity.LlmInvocationLedgerEntity;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.openai.OpenAiChatModel;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class ToolAskExecutor {
 
     private final LlmRuntimeDependencies llmRuntimeDependencies;
     private final LedgerFactService ledgerFactService;
+    private final RuntimeEventPublisher runtimeEventPublisher;
+
+    /** 保留直接构造测试与旧调用；无 live 发布器时退化为 noop。 */
+    public ToolAskExecutor(LlmRuntimeDependencies llmRuntimeDependencies, LedgerFactService ledgerFactService) {
+        this(llmRuntimeDependencies, ledgerFactService, RuntimeEventPublisher.noop());
+    }
+
+    @Autowired
+    public ToolAskExecutor(LlmRuntimeDependencies llmRuntimeDependencies, LedgerFactService ledgerFactService,
+                           RuntimeEventPublisher runtimeEventPublisher) {
+        this.llmRuntimeDependencies = llmRuntimeDependencies;
+        this.ledgerFactService = ledgerFactService;
+        this.runtimeEventPublisher = runtimeEventPublisher == null
+                ? RuntimeEventPublisher.noop() : runtimeEventPublisher;
+    }
 
     public ToolAskResponse execute(ToolAskRequest request) {
         return execute(request, null);
@@ -55,16 +73,22 @@ public class ToolAskExecutor {
                 llmRuntimeDependencies.chatOptionsFactory().buildToolCallOptions(resolvedModel, effectiveRequest)
         );
 
+        // Live 增量只在流式成功时发布；回退轮不伪造 delta，失败/取消不 flush。
+        LlmStreamDeltaPublisher deltaPublisher = createDeltaPublisher(effectiveRequest);
         ChatResponse response;
         try {
             response = streamOrFallback(chatModel, prompt, resolvedModel.getConfig().getModel(),
                     effectiveRequest.getCurrentStep(), resolvedModel.getConfig().getTimeoutSeconds(),
-                    effectiveToken);
+                    effectiveToken, deltaPublisher == null ? null : deltaPublisher::accept);
         } catch (RuntimeException failure) {
             if (com.flocier.domain.agent.runtime.llm.LlmTimeoutException.isTimeout(failure)) {
                 throw new com.flocier.domain.agent.runtime.llm.LlmTimeoutException("LLM 调用超时", failure);
             }
             throw failure;
+        }
+        if (deltaPublisher != null) {
+            // 必须早于 recordToolAsk 里发布的最终 LLM_REASONING / LLM_RESPONSE。
+            deltaPublisher.flush();
         }
         ToolAskResponse mapped = mapResponse(resolvedModel, response);
         log.info("toolAsk completed, finishReason={}, completed={}, toolCalls={}",
@@ -95,7 +119,13 @@ public class ToolAskExecutor {
      */
     static ChatResponse streamOrFallback(OpenAiChatModel chatModel, Prompt prompt, String modelName,
                                          int step, Integer timeoutSeconds, RunCancellationToken token) {
-        ChatResponse response = LlmStreamAggregator.aggregate(chatModel.stream(prompt), timeoutSeconds, token);
+        return streamOrFallback(chatModel, prompt, modelName, step, timeoutSeconds, token, null);
+    }
+
+    static ChatResponse streamOrFallback(OpenAiChatModel chatModel, Prompt prompt, String modelName,
+                                         int step, Integer timeoutSeconds, RunCancellationToken token,
+                                         Consumer<LlmStreamAggregator.Delta> onDelta) {
+        ChatResponse response = LlmStreamAggregator.aggregate(chatModel.stream(prompt), timeoutSeconds, token, onDelta);
         if (LlmStreamAggregator.hasPayload(response)) {
             return response;
         }
@@ -114,11 +144,14 @@ public class ToolAskExecutor {
     /**
      * toolAsk 属于真正的 LLM 决策调用，必须有独立 llmCallId 才能保证账本步级轨迹完整。
      */
-    private ToolAskRequest enrichLlmCallId(ToolAskRequest request) {
+    static ToolAskRequest enrichLlmCallId(ToolAskRequest request) {
         Map<String, Object> attributes = request.getAttributes() == null
                 ? new LinkedHashMap<>()
                 : new LinkedHashMap<>(request.getAttributes());
         attributes.putIfAbsent("llmCallId", UUID.randomUUID().toString());
+        // T-11：流式 delta 与最终 LLM_RESPONSE/LLM_REASONING 必须共用同一个身份。
+        // 预分配后由 LedgerRecordingService 优先采用，保证最终事件 ID 与 delta 一致。
+        attributes.putIfAbsent("llmInvocationId", UUID.randomUUID().toString());
         return ToolAskRequest.builder()
                 .model(request.getModel())
                 .messages(request.getMessages())
@@ -131,6 +164,32 @@ public class ToolAskExecutor {
                 .cancellationToken(request.getCancellationToken())
                 .attributes(attributes)
                 .build();
+    }
+
+    /**
+     * review 模式不产生主链事件；身份不完整时也不构造发布器，避免生成无法归属的草稿。
+     */
+    private LlmStreamDeltaPublisher createDeltaPublisher(ToolAskRequest request) {
+        Map<String, Object> attributes = request.getAttributes();
+        if (attributes == null || AgentRunMode.isReview(attributes)) {
+            return null;
+        }
+        String llmInvocationId = stringValue(attributes.get("llmInvocationId"));
+        if (!StringUtils.hasText(llmInvocationId)) {
+            return null;
+        }
+        return new LlmStreamDeltaPublisher(
+                llmInvocationId,
+                request.getCurrentStep(),
+                stringValue(attributes.get("sessionId")),
+                stringValue(attributes.get("runId")),
+                stringValue(attributes.get("requestId")),
+                stringValue(attributes.get("agentId")),
+                runtimeEventPublisher);
+    }
+
+    private String stringValue(Object value) {
+        return value == null ? null : String.valueOf(value);
     }
 
     private ToolAskResponse mapResponse(LlmResolvedModel resolvedModel, ChatResponse response) {

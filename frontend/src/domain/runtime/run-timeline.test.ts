@@ -13,7 +13,7 @@ import type {
   ToolStartedPayload,
 } from './types';
 import {
-  deriveRunTimeline, KNOWN_TOOL_NAMES, sanitizeAssistantText, toolActionLabels,
+  deriveRunTimeline, KNOWN_TOOL_NAMES, sanitizeAssistantText, sanitizeLiveAssistantText, toolActionLabels,
 } from './run-timeline';
 
 const BASE_TIME = Date.parse('2026-12-04T10:00:00.000Z');
@@ -722,5 +722,33 @@ describe('sanitizeAssistantText 内部信息清理', () => {
     expect(sanitizeAssistantText('历史记录未保存可展示的模型文本。')).toBe('');
     expect(sanitizeAssistantText('artifactId: f602a4e6ab884adc9a1f7b74eaa37475')).toBe('');
     expect(sanitizeAssistantText('')).toBe('');
+  });
+});
+
+describe('T-11 live delta projection', () => {
+  it('LLM_STREAM_DELTA 不成为 timeline 条目，终态仍由 LLM_RESPONSE 提供', () => {
+    const events = [
+      event(1, 'RUN_STARTED', { status: 'RUNNING', task: '任务' }),
+      event(2, 'LLM_STREAM_DELTA', {
+        schemaVersion: 'llm.stream_delta.v1', llmInvocationId: 'llm-1', channel: 'content', chunkIndex: 1, text: '增长中',
+      }),
+      event(3, 'LLM_RESPONSE', { llmInvocationId: 'llm-1', scene: 'react_tool_ask', text: '权威正文' }),
+      event(4, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '权威正文' }),
+    ];
+
+    const timeline = deriveRunTimeline(events, run({ status: 'COMPLETED' }));
+
+    expect(timeline.items.some((item) => item.sequence === 2)).toBe(false);
+    expect(timeline.items.find((item) => item.kind === 'assistant')).toMatchObject({
+      llmInvocationId: 'llm-1',
+      text: '权威正文',
+    });
+    expect(timeline.finalAnswer?.text).toBe('权威正文');
+  });
+
+  it('草稿清洗复用终答清洗，并抑制分片末尾的半截协议标记', () => {
+    expect(sanitizeLiveAssistantText('正在处理 $$$ call_ab')).not.toMatch(/\$\$\$|call_/);
+    expect(sanitizeLiveAssistantText('artifact ID art_ab12')).not.toMatch(/art_ab12|artifact/i);
+    expect(sanitizeLiveAssistantText('使用 web_search 查询')).toContain('搜索网页');
   });
 });

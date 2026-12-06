@@ -94,7 +94,10 @@ export function ChatPage() {
   const inspectorScrollState = useRef<{ sessionId: string; top: number } | undefined>(undefined);
   const wasInspectorOpen = useRef(false);
   const earlierScrollAnchor = useRef<{ sessionId: string; height: number; top: number } | null>(null);
-  const { onScroll, hasUnreadOutput, returnToLatest } = useFollowLatestOutput(conversationRef, `${state.selectedRunId ?? ''}:${activeEvents.length}:${state.streamState}`);
+  // T-11：delta 只更新草稿、不新增事件；把草稿文本长度纳入 changeKey 才能跟随增长。
+  const liveDraftVersion = Object.values(state.llmDraftsByInvocationId ?? {})
+    .reduce((sum, draft) => sum + draft.content.length + draft.reasoning.length, 0);
+  const { onScroll, hasUnreadOutput, returnToLatest } = useFollowLatestOutput(conversationRef, `${state.selectedRunId ?? ''}:${activeEvents.length}:${liveDraftVersion}:${state.streamState}`);
   const sessionRunIds = useMemo(() => state.runIdsBySession[state.activeSessionId] ?? [], [state.activeSessionId, state.runIdsBySession]);
   /** 当前会话最近一条仍在执行（CONNECTING/RUNNING）的 Run，用于停止入口。 */
   const activeRunId = useMemo(() => {
@@ -487,7 +490,7 @@ export function ChatPage() {
                 pendingRun={pendingRun} />
             </div>
             {hasUnreadOutput && <Button size="sm" variant="secondary" className="return-latest-button"
-              leadingIcon={<ArrowDown size={15} aria-hidden="true" />} onClick={returnToLatest}>返回最新输出</Button>}
+              leadingIcon={<ArrowDown size={15} aria-hidden="true" />} onClick={returnToLatest}>回到最新</Button>}
             {sessionArchived && <div id="archived-session-notice"><InlineNotice tone="info">此会话已归档，取消归档后可继续。</InlineNotice></div>}
             {cancelNote && <InlineNotice tone="info">{cancelNote}</InlineNotice>}
             {cancelErrorPresentation && <ErrorNotice presentation={cancelErrorPresentation} />}
