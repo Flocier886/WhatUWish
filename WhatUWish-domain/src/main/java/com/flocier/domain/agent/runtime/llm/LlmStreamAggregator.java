@@ -129,7 +129,8 @@ public final class LlmStreamAggregator {
         if (output.getToolCalls() != null && !output.getToolCalls().isEmpty()) {
             return true;
         }
-        return reasoningFrom(output.getMetadata()) != null;
+        // 纯空白 reasoning 不构成可交付载荷，仍允许走一次非流式回退。
+        return StringUtils.hasText(reasoningFrom(output.getMetadata()));
     }
 
     private static boolean isEmpty(String value) {
@@ -247,7 +248,7 @@ public final class LlmStreamAggregator {
 
         private ChatResponse response() {
             Map<String, Object> metadata = new LinkedHashMap<>();
-            if (StringUtils.hasText(reasoning)) {
+            if (reasoning.length() > 0) {
                 metadata.put("reasoningContent", reasoning.toString());
             }
             List<AssistantMessage.ToolCall> calls = toolCalls.stream()
@@ -297,8 +298,13 @@ public final class LlmStreamAggregator {
         }
         for (String key : REASONING_KEYS) {
             Object value = metadata.get(key);
-            if (value != null && StringUtils.hasText(String.valueOf(value))) {
-                return String.valueOf(value);
+            if (value == null) {
+                continue;
+            }
+            // 与正文一致：只跳过 null/空串，空白分片也要参与拼接，避免 reasoning 少空格/断行。
+            String text = String.valueOf(value);
+            if (!text.isEmpty()) {
+                return text;
             }
         }
         return null;

@@ -152,6 +152,33 @@ public class LlmStreamAggregatorTest {
     }
 
     @Test
+    public void shouldPreserveWhitespaceOnlyReasoningFragments() {
+        List<LlmStreamAggregator.Delta> deltas = new ArrayList<>();
+        ChatResponse space = LlmStreamAggregator.aggregate(Flux.just(
+                chunk("", "想", null, null),
+                chunk("", " ", null, null),
+                chunk("", "一下", null, null)), 30, null, deltas::add);
+        Assert.assertEquals("想 一下", space.getResult().getOutput().getMetadata().get("reasoningContent"));
+        Assert.assertEquals(3, deltas.size());
+        Assert.assertEquals(" ", deltas.get(1).reasoning());
+        Assert.assertNull(deltas.get(1).content());
+
+        ChatResponse newline = LlmStreamAggregator.aggregate(Flux.just(
+                chunk("", "a", null, null),
+                chunk("", "\n", null, null),
+                chunk("", "b", null, null)), 30, null);
+        Assert.assertEquals("a\nb", newline.getResult().getOutput().getMetadata().get("reasoningContent"));
+    }
+
+    @Test
+    public void shouldNotTreatWhitespaceOnlyReasoningAsPayload() {
+        ChatResponse blankReasoning = LlmStreamAggregator.aggregate(
+                Flux.just(chunk("", " ", null, "STOP")), 30, null);
+        Assert.assertEquals(" ", blankReasoning.getResult().getOutput().getMetadata().get("reasoningContent"));
+        Assert.assertFalse("纯空白 reasoning 仍应回退", LlmStreamAggregator.hasPayload(blankReasoning));
+    }
+
+    @Test
     public void shouldForwardWhitespaceOnlyDeltaToObserver() {
         List<LlmStreamAggregator.Delta> deltas = new ArrayList<>();
         LlmStreamAggregator.aggregate(Flux.just(
