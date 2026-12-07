@@ -376,8 +376,11 @@ describe('T-11 LLM live stream drafts', () => {
     makeEvent(sequence, 'LLM_RESPONSE', { llmInvocationId, stepNo: 2, scene: 'react_tool_ask', text });
   const finalReasoning = (sequence: number, text: string, llmInvocationId = 'llm-stream-1') =>
     makeEvent(sequence, 'LLM_REASONING', { llmInvocationId, stepNo: 2, scene: 'llm_reasoning', text });
-  const receive = (state: ReturnType<typeof createInitialState>, event: RuntimeEvent) =>
-    runtimeReducer(state, { type: 'EVENT_RECEIVED', event });
+  const receive = (
+    state: ReturnType<typeof createInitialState>,
+    event: RuntimeEvent,
+    allowLlmBaseline = false,
+  ) => runtimeReducer(state, { type: 'EVENT_RECEIVED', event, allowLlmBaseline });
 
   it('空白 delta 原样追加，不 trim、不跳过', () => {
     let state = setup();
@@ -545,4 +548,60 @@ describe('T-11 LLM live stream drafts', () => {
     state = receive(state, delta(1, 1, 'x'.repeat(2001)));
     expect(state.llmDraftsByInvocationId).toEqual({});
   });
+
+  it('T-13：续接连接的首个 chunkIndex>1 建立新基线，不永久 pending、不补假前缀', () => {
+    let state = setup();
+    state = receive(state, delta(1, 3, 'C'), true);
+
+    expect(state.llmDraftsByInvocationId['llm-stream-1'].content).toBe('C');
+    expect(state.llmDraftsByInvocationId['llm-stream-1'].lastChunkIndex.content).toBe(3);
+    expect(state.llmPendingChunksByInvocationId['llm-stream-1']).toBeUndefined();
+
+    state = receive(state, delta(2, 4, 'D'));
+    expect(state.llmDraftsByInvocationId['llm-stream-1'].content).toBe('CD');
+    // 缺失的 1/2 不补假文本，也不回填。
+    expect(state.llmDraftsByInvocationId['llm-stream-1'].content).not.toContain('AB');
+  });
+
+  it('T-13：reasoning 先建草稿后，content 首帧 chunkIndex>1 仍建立基线', () => {
+    let state = setup();
+    // reasoning chunk 1 先创建同一 invocation 的草稿。
+    state = receive(state, delta(1, 1, 'R', 'reasoning'), true);
+    // content 首帧是 chunk 3；不能因 invocation 已有草稿而进入 pending。
+    state = receive(state, delta(2, 3, 'C'), true);
+
+    expect(state.llmDraftsByInvocationId['llm-stream-1'].reasoning).toBe('R');
+    expect(state.llmDraftsByInvocationId['llm-stream-1'].content).toBe('C');
+    expect(state.llmDraftsByInvocationId['llm-stream-1'].lastChunkIndex.content).toBe(3);
+    expect(state.llmPendingChunksByInvocationId['llm-stream-1']).toBeUndefined();
+
+    state = receive(state, delta(3, 4, 'D'), true);
+    expect(state.llmDraftsByInvocationId['llm-stream-1'].content).toBe('CD');
+  });
+
+  it('T-13：content 先建草稿后，reasoning 首帧 chunkIndex>1 仍建立基线', () => {
+    let state = setup();
+    state = receive(state, delta(1, 1, 'A'), true);
+    state = receive(state, delta(2, 3, 'R', 'reasoning'), true);
+
+    expect(state.llmDraftsByInvocationId['llm-stream-1'].content).toBe('A');
+    expect(state.llmDraftsByInvocationId['llm-stream-1'].reasoning).toBe('R');
+    expect(state.llmDraftsByInvocationId['llm-stream-1'].lastChunkIndex.reasoning).toBe(3);
+    expect(state.llmPendingChunksByInvocationId['llm-stream-1']).toBeUndefined();
+
+    state = receive(state, delta(3, 4, 'S', 'reasoning'), true);
+    expect(state.llmDraftsByInvocationId['llm-stream-1'].reasoning).toBe('RS');
+  });
+
+  it('T-13：未携带 allowLlmBaseline 时各 channel 首个高 chunkIndex 仍按 T-11 缓冲', () => {
+    let state = setup();
+    state = receive(state, delta(1, 3, 'C'));
+    state = receive(state, delta(2, 3, 'R', 'reasoning'));
+
+    expect(state.llmDraftsByInvocationId['llm-stream-1'].content).toBe('');
+    expect(state.llmDraftsByInvocationId['llm-stream-1'].reasoning).toBe('');
+    expect(state.llmPendingChunksByInvocationId['llm-stream-1'].content[3]).toBe('C');
+    expect(state.llmPendingChunksByInvocationId['llm-stream-1'].reasoning[3]).toBe('R');
+  });
+
 });

@@ -1,9 +1,10 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { RunReplay, RunSummary, RuntimeEvent } from '@/domain/runtime/types';
+import type { ConversationSnapshot, RunReplay, RunSummary, RuntimeEvent } from '@/domain/runtime/types';
 import { AppError } from '@/gateways/app-error';
 import type { RunEventAttachOptions, RuntimeDataSource } from '@/gateways/RuntimeDataSource';
 import { QueryProvider } from '@/app/query/QueryProvider';
+import type { SessionBridge } from './SessionProvider';
 import { RunStreamProvider, useRunStreamContext } from './RunStreamProvider';
 
 const run: RunSummary = {
@@ -53,6 +54,8 @@ function Probe() {
     <output data-testid="cancel">{`${String(ctx.cancellingRunIds.has(run.runId))}|${ctx.runsHasMore}`}</output>
     <output data-testid="stream">{ctx.state.streamState}</output>
     <output data-testid="artifacts">{Object.keys(ctx.state.artifactsById).join(',')}</output>
+    <output data-testid="draft">{Object.values(ctx.state.llmDraftsByInvocationId)
+      .map((draft) => `${draft.llmInvocationId}:${draft.content}`).join(',')}</output>
     <output data-testid="issue">{ctx.state.issues.at(-1)?.message ?? ''}</output>
     <button type="button" onClick={() => void ctx.refreshRuns()}>刷新</button>
     <button type="button" onClick={() => void ctx.loadReplay(run.runId)}>回放</button>
@@ -246,6 +249,143 @@ describe('RunStreamProvider', () => {
     await waitFor(() => expect(screen.getByTestId('events')).toHaveTextContent('e-1,e-wait|WAITING_USER_INPUT'));
     expect(getRunReplay).not.toHaveBeenCalled();
     expect(attachRunEvents).not.toHaveBeenCalled();
+  });
+
+  const snapshotOf = (replayData: RunReplay): ConversationSnapshot => ({
+    session: { sessionId: 's-1', title: '', updatedAt: '', runCount: 1 },
+    replays: [replayData],
+    hasMore: false,
+  });
+
+  it('新页面 replay 后自动 attach 一次，cursor 用 replay 最后 eventId，首帧 sequence 接上', async () => {
+    const historyStarted: RuntimeEvent = { ...started, eventId: 'history:run-1:3', sequence: 3 };
+    const historyResponse: RuntimeEvent = {
+      ...started, eventId: 'history:run-1:4', sequence: 4, eventType: 'LLM_RESPONSE',
+      payload: { llmInvocationId: 'llm-replay', text: '已完成前半段' },
+    };
+    const replayData: RunReplay = {
+      run: { ...run, status: 'RUNNING', isHistorical: true },
+      events: [historyStarted, historyResponse],
+    };
+    let attachOptions: RunEventAttachOptions | undefined;
+    let attachListener: ((event: RuntimeEvent) => void) | undefined;
+    const receivedSequences: number[] = [];
+    const attachRunEvents = vi.fn((_runId: string, listener: (event: RuntimeEvent) => void, options: RunEventAttachOptions) => {
+      attachOptions = options;
+      attachListener = (event) => { receivedSequences.push(event.sequence); listener(event); };
+      return new Promise<void>(() => undefined);
+    });
+    const getRunReplay = vi.fn(async () => replayData);
+    const source = createDataSource({ getRunReplay, attachRunEvents });
+    const bridge = { current: {} as SessionBridge };
+    render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1" bridge={bridge}><Probe /></RunStreamProvider></QueryProvider>);
+    await waitFor(() => expect(bridge.current.onConversationLoaded).toBeTypeOf('function'));
+
+    act(() => bridge.current.onConversationLoaded?.(snapshotOf(replayData)));
+    await waitFor(() => expect(attachRunEvents).toHaveBeenCalledTimes(1));
+
+    expect(attachOptions?.lastEventId).toBe('history:run-1:4');
+    expect(attachOptions?.run?.runId).toBe(run.runId);
+    expect(receivedSequences).toEqual([]);
+
+    const liveDelta: RuntimeEvent = {
+      ...started, eventId: 'live:run-1:5', sequence: 5, eventType: 'LLM_STREAM_DELTA',
+      payload: {
+        schemaVersion: 'llm.stream_delta.v1', llmInvocationId: 'llm-live',
+        channel: 'content', chunkIndex: 2, text: '继续增长',
+      },
+    };
+    act(() => attachListener?.(liveDelta));
+
+    // 首帧 sequence = replay 最大 sequence（4）+ 1；chunkIndex=2 作为新基线继续增长。
+    expect(receivedSequences[0]).toBe(5);
+    await waitFor(() => expect(screen.getByTestId('draft')).toHaveTextContent('llm-live:继续增长'));
+
+    // 同一页面重复 replay 不得重复 attach。
+    act(() => bridge.current.onConversationLoaded?.(snapshotOf(replayData)));
+    await waitFor(() => expect(attachRunEvents).toHaveBeenCalledTimes(1));
+  });
+
+  it('replay 已终态时不发起 attach', async () => {
+    const historyCompleted: RuntimeEvent = { ...completed, eventId: 'history:run-1:completed', sequence: 2 };
+    const replayData: RunReplay = {
+      run: { ...run, status: 'COMPLETED', isHistorical: true },
+      events: [{ ...started, eventId: 'history:run-1:started', sequence: 1 }, historyCompleted],
+    };
+    const attachRunEvents = vi.fn();
+    const source = createDataSource({ getRunReplay: async () => replayData, attachRunEvents });
+    const bridge = { current: {} as SessionBridge };
+    render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1" bridge={bridge}><Probe /></RunStreamProvider></QueryProvider>);
+    await waitFor(() => expect(bridge.current.onConversationLoaded).toBeTypeOf('function'));
+
+    act(() => bridge.current.onConversationLoaded?.(snapshotOf(replayData)));
+    await waitFor(() => expect(screen.getByTestId('events')).toHaveTextContent('COMPLETED'));
+    expect(attachRunEvents).not.toHaveBeenCalled();
+  });
+
+  it('首次 attach 失败直接回退 replay 轮询，不进入无限重连', async () => {
+    const replayData: RunReplay = { run: { ...run, status: 'RUNNING' }, events: [{ ...started, eventId: 'history:run-1:started', sequence: 3 }] };
+    const attachRunEvents = vi.fn(async () => {
+      throw new AppError({ status: 0, code: 'NETWORK_ERROR', message: '连接中断', retryable: true, action: 'RETRY' });
+    });
+    const getRunReplay = vi.fn(async () => replayData);
+    const source = createDataSource({ getRunReplay, attachRunEvents });
+    const bridge = { current: {} as SessionBridge };
+    render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1" bridge={bridge}><Probe /></RunStreamProvider></QueryProvider>);
+    await waitFor(() => expect(bridge.current.onConversationLoaded).toBeTypeOf('function'));
+
+    act(() => bridge.current.onConversationLoaded?.(snapshotOf(replayData)));
+    await waitFor(() => expect(screen.getByTestId('stream')).toHaveTextContent('REPLAY_FALLBACK'));
+
+    expect(attachRunEvents).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('issue')).toHaveTextContent('实时连接不可用，正在通过历史回放跟踪运行。');
+  });
+
+  it('cursor 忽略 replay 中的 live-only delta', async () => {
+    const persisted: RuntimeEvent = {
+      ...started, eventId: 'history:run-1:5', sequence: 5, eventType: 'LLM_RESPONSE',
+      payload: { llmInvocationId: 'llm-1', text: '正文' },
+    };
+    const liveOnlyDelta: RuntimeEvent = {
+      ...started, eventId: 'live:run-1:6', sequence: 6, eventType: 'LLM_STREAM_DELTA',
+      payload: { schemaVersion: 'llm.stream_delta.v1', llmInvocationId: 'llm-2', channel: 'content', chunkIndex: 1, text: 'x' },
+    };
+    const replayData: RunReplay = {
+      run: { ...run, status: 'RUNNING' },
+      events: [{ ...started, eventId: 'history:run-1:4', sequence: 4 }, persisted, liveOnlyDelta],
+    };
+    let attachOptions: RunEventAttachOptions | undefined;
+    const attachRunEvents = vi.fn((_runId: string, _listener: (event: RuntimeEvent) => void, options: RunEventAttachOptions) => {
+      attachOptions = options;
+      return new Promise<void>(() => undefined);
+    });
+    const source = createDataSource({ getRunReplay: async () => replayData, attachRunEvents });
+    const bridge = { current: {} as SessionBridge };
+    render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1" bridge={bridge}><Probe /></RunStreamProvider></QueryProvider>);
+    await waitFor(() => expect(bridge.current.onConversationLoaded).toBeTypeOf('function'));
+
+    act(() => bridge.current.onConversationLoaded?.(snapshotOf(replayData)));
+    await waitFor(() => expect(attachRunEvents).toHaveBeenCalledTimes(1));
+    expect(attachOptions?.lastEventId).toBe('history:run-1:5');
+  });
+
+  it('切会话 abort 旧会话的 live 连接', async () => {
+    const replayData: RunReplay = { run: { ...run, status: 'RUNNING' }, events: [{ ...started, eventId: 'history:run-1:started', sequence: 3 }] };
+    let attachOptions: RunEventAttachOptions | undefined;
+    const attachRunEvents = vi.fn((_runId: string, _listener: (event: RuntimeEvent) => void, options: RunEventAttachOptions) => {
+      attachOptions = options;
+      return new Promise<void>(() => undefined);
+    });
+    const source = createDataSource({ getRunReplay: async () => replayData, attachRunEvents });
+    const bridge = { current: {} as SessionBridge };
+    const view = render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1" bridge={bridge}><Probe /></RunStreamProvider></QueryProvider>);
+    await waitFor(() => expect(bridge.current.onConversationLoaded).toBeTypeOf('function'));
+    act(() => bridge.current.onConversationLoaded?.(snapshotOf(replayData)));
+    await waitFor(() => expect(attachRunEvents).toHaveBeenCalledTimes(1));
+    expect(attachOptions?.signal.aborted).toBe(false);
+
+    view.rerender(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-2" bridge={bridge}><Probe /></RunStreamProvider></QueryProvider>);
+    await waitFor(() => expect(attachOptions?.signal.aborted).toBe(true));
   });
 
   it('续流补发不重复工具卡与产物卡', async () => {

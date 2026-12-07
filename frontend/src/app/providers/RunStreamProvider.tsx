@@ -106,12 +106,21 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
   const mounted = useRef(true);
   // T-18：每 Run 的续流游标、退避计时器、已尝试次数与页面隐藏期间的待重连标记。
   const lastEventIdByRun = useRef(new Map<string, string>());
+  /** T-13：只记录持久化事件的 eventId；live-only delta 不得成为 attach cursor。 */
+  const lastPersistedEventIdByRun = useRef(new Map<string, string>());
   const reconnectTimers = useRef(new Map<string, number>());
   const reconnectAttempts = useRef(new Map<string, number>());
   const pendingReconnects = useRef(new Set<string>());
   const reconnectingRunIdsRef = useRef<ReadonlySet<string>>(new Set());
   const reconnectImpl = useRef<(runId: string) => void>(() => undefined);
   const reconnectNow = useRef<(runId: string) => void>(() => undefined);
+  /** T-13：新页面 replay 后每个 Run 只自动尝试一次 live 续接；失败回退后不再自动重试。 */
+  const freshAttachTried = useRef(new Set<string>());
+  /** T-13：fresh attach 正在接管该 Run 时阻止 replay 轮询；回退时清除，轮询重新接管。 */
+  const freshAttachActive = useRef(new Set<string>());
+  const freshAttachRef = useRef<(runId: string) => boolean>(() => false);
+  /** T-13：当前由续接连接接管的 Run；其 delta 允许首个 chunkIndex>1 建立新基线。 */
+  const llmBaselineRunIds = useRef(new Set<string>());
   const [reconnectingRunIds, setReconnectingRunIds] = useState<ReadonlySet<string>>(() => new Set());
   const [runPage, setRunPage] = useState<RunPageState>(emptyRunPage);
   const runPageRef = useRef<RunPageState>(emptyRunPage);
@@ -174,9 +183,20 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
 
   /** 终态/HITL 等待到达即停止重连；事件仍交给 reducer 收敛状态。 */
   const handleRuntimeEvent = useCallback((runId: string, event: RuntimeEvent) => {
+    if (event.eventType !== 'LLM_STREAM_DELTA') {
+      lastPersistedEventIdByRun.current.set(runId, event.eventId);
+    }
     if (TERMINAL_EVENT_TYPES.has(event.eventType)) {
       terminalRunIds.current.add(runId);
+      freshAttachActive.current.delete(runId);
+      llmBaselineRunIds.current.delete(runId);
       stopReconnecting(runId);
+      // 终态后立即停止 attach/轮询；迟到 delta 由 reducer 终态守卫丢弃。
+      const controller = controllers.current.get(runId);
+      if (controller) {
+        controller.abort();
+        controllers.current.delete(runId);
+      }
       // 终态后会话摘要/Run 列表需要按 §4.3 失效；事件本身仍以 reducer 为实时权威。
       void queryClient.invalidateQueries({ queryKey: queryKeys.sessions.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.runs.bySession(event.sessionId) });
@@ -185,8 +205,32 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       const control = event.payload as DesktopControlPayload;
       setDesktopControls((current) => [...current.filter((item) => item.controlId !== control.controlId), control]);
     }
-    dispatchIfMounted({ type: 'EVENT_RECEIVED', event });
+    dispatchIfMounted({
+      type: 'EVENT_RECEIVED',
+      event,
+      allowLlmBaseline: event.eventType === 'LLM_STREAM_DELTA' && llmBaselineRunIds.current.has(runId),
+    });
   }, [dispatchIfMounted, queryClient, stopReconnecting]);
+
+  /**
+   * T-13：replay 已载入的活跃 Run 自动尝试一次 live 续接。
+   * 终态/HITL、已连接、已尝试过或数据源不支持 attach 时不重复发起。
+   */
+  const maybeFreshAttach = useCallback((replay: RunReplay) => {
+    if (!dataSource.attachRunEvents) return;
+    const runId = replay.run.runId;
+    if (replay.run.sessionId !== sessionRef.current) return;
+    if (replay.run.status !== 'RUNNING' && replay.run.status !== 'CONNECTING') return;
+    if (replay.events.some((event) => TERMINAL_EVENT_TYPES.has(event.eventType))) return;
+    if (controllers.current.has(runId) || freshAttachTried.current.has(runId)) return;
+    freshAttachTried.current.add(runId);
+    freshAttachActive.current.add(runId);
+    // 连接实现由 reconnect effect 注入；尚未注入时不占用“已尝试”标记，后续 replay 仍可触发。
+    if (!freshAttachRef.current(runId)) {
+      freshAttachTried.current.delete(runId);
+      freshAttachActive.current.delete(runId);
+    }
+  }, [dataSource]);
 
   useEffect(() => {
     reconnectingRunIdsRef.current = reconnectingRunIds;
@@ -203,6 +247,23 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       timers.clear();
     };
   }, []);
+
+  // T-13：切会话时 abort 旧会话的 live/附加连接，避免旧 delta 混入新会话。
+  useEffect(() => {
+    const activeSessionId = sessionId;
+    controllers.current.forEach((controller, runId) => {
+      const run = state.runsById[runId];
+      if (run?.sessionId === activeSessionId) return;
+      controller.abort();
+      controllers.current.delete(runId);
+      freshAttachTried.current.delete(runId);
+      freshAttachActive.current.delete(runId);
+      llmBaselineRunIds.current.delete(runId);
+      lastEventIdByRun.current.delete(runId);
+      lastPersistedEventIdByRun.current.delete(runId);
+      stopReconnecting(runId);
+    });
+  }, [sessionId, state.runsById, stopReconnecting]);
 
   const refreshAgents = useCallback(async () => {
     dispatchIfMounted({ type: 'AGENTS_LOADING' });
@@ -269,7 +330,10 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         dispatchIfMounted({ type: 'RUNS_LOADED', runs: sorted.map((replay) => replay.run) });
         // 用会话快照播种 Run 查询缓存，避免同一会话再发一次 listRuns。
         queryClient.setQueryData(queryKeys.runs.bySession(snapshot.session.sessionId), sorted.map((replay) => replay.run));
-        sorted.forEach((replay) => dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events }));
+        sorted.forEach((replay) => {
+          dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events });
+          maybeFreshAttach(replay);
+        });
         applyRunPage({ sessionId: snapshot.session.sessionId, nextCursor: snapshot.nextCursor, hasMore: snapshot.hasMore, loading: false });
         if (dataSource.listDesktopControls) {
           void dataSource.listDesktopControls(snapshot.session.sessionId).then((controls) => {
@@ -293,7 +357,7 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       delete bridge.current.onConversationLoadFailed;
       delete bridge.current.onIssue;
     };
-  }, [applyRunPage, bridge, dataSource, dispatchIfMounted, queryClient]);
+  }, [applyRunPage, bridge, dataSource, dispatchIfMounted, maybeFreshAttach, queryClient]);
 
   const refreshRuns = useCallback(async (targetSessionId?: string) => {
     const target = targetSessionId ?? sessionRef.current;
@@ -371,7 +435,10 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
     .filter((id) => {
       const run = state.runsById[id];
       return run && (run.status === 'RUNNING' || run.status === 'CONNECTING')
-        && !controllers.current.has(id) && !reconnectingRunIds.has(id);
+        && !controllers.current.has(id) && !reconnectingRunIds.has(id)
+        && !terminalRunIds.current.has(id)
+        // T-13：fresh attach 进行中/已接管时不让轮询竞争；失败回退时该标记会被清除。
+        && !freshAttachActive.current.has(id);
     }).join(',');
 
   // 页面重载后 POST SSE 已不存在；持续读取账本回放，直到 Run 落入终态。
@@ -400,6 +467,8 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
 
   /** 重连失败或端点不支持续流：回退到 replay + 2s 轮询，不伪造实时输出。 */
   const recoverDisconnectedRun = useCallback(async (runId: string) => {
+    freshAttachActive.current.delete(runId);
+    llmBaselineRunIds.current.delete(runId);
     stopReconnecting(runId);
     try {
       const replay = await dataSource.getRunReplay(runId);
@@ -442,8 +511,10 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       reconnectTimers.current.set(runId, timer);
     };
 
-    const runAttempt = async (runId: string, attempt: number) => {
+    const runAttempt = async (runId: string, attempt: number, mode: 'reconnect' | 'fresh' = 'reconnect') => {
       if (terminalRunIds.current.has(runId)) {
+        freshAttachActive.current.delete(runId);
+        llmBaselineRunIds.current.delete(runId);
         stopReconnecting(runId);
         return;
       }
@@ -457,15 +528,24 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       try {
         replay = await dataSource.getRunReplay(runId);
       } catch {
+        if (mode === 'fresh' && attempt === 0) {
+          void recoverDisconnectedRun(runId);
+          return;
+        }
         scheduleAttempt(runId, attempt + 1);
         return;
       }
       if (terminalRunIds.current.has(runId)) {
+        freshAttachActive.current.delete(runId);
+        llmBaselineRunIds.current.delete(runId);
         stopReconnecting(runId);
         return;
       }
       // 会话已切换或被切换中断：不为旧会话继续重连。
       if (sessionRef.current !== replay.run.sessionId) {
+        freshAttachTried.current.delete(runId);
+        freshAttachActive.current.delete(runId);
+        llmBaselineRunIds.current.delete(runId);
         stopReconnecting(runId);
         return;
       }
@@ -474,6 +554,8 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         || replay.events.some((event) => TERMINAL_EVENT_TYPES.has(event.eventType));
       if (replayTerminal) {
         terminalRunIds.current.add(runId);
+        freshAttachActive.current.delete(runId);
+        llmBaselineRunIds.current.delete(runId);
         dispatchIfMounted({ type: 'STREAM_STATE_CHANGED', state: 'IDLE' });
         stopReconnecting(runId);
         return;
@@ -482,8 +564,13 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         void recoverDisconnectedRun(runId);
         return;
       }
-      const sorted = [...replay.events].sort((left, right) => left.sequence - right.sequence);
-      const cursor = sorted.at(-1)?.eventId ?? lastEventIdByRun.current.get(runId);
+      // 续接连接接管该 Run：允许首个高 chunkIndex delta 建立新基线。
+      llmBaselineRunIds.current.add(runId);
+      // Last-Event-ID 只用 replay 排序后的持久化事件；live-only delta 不能作 cursor。
+      const sorted = [...replay.events]
+        .filter((event) => event.eventType !== 'LLM_STREAM_DELTA')
+        .sort((left, right) => left.sequence - right.sequence);
+      const cursor = sorted.at(-1)?.eventId ?? lastPersistedEventIdByRun.current.get(runId);
       const controller = new AbortController();
       controllers.current.get(runId)?.abort();
       controllers.current.set(runId, controller);
@@ -500,9 +587,19 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
           lastEventIdByRun.current.set(runId, lastEventId);
         });
       } catch (cause) {
-        if (controller.signal.aborted || terminalRunIds.current.has(runId)) return;
+        if (controller.signal.aborted || terminalRunIds.current.has(runId)) {
+          freshAttachActive.current.delete(runId);
+          llmBaselineRunIds.current.delete(runId);
+          return;
+        }
         // 404/无权限等不可重试错误直接回退，避免无意义退避。
         if (isAppError(cause) && !cause.retryable) {
+          void recoverDisconnectedRun(runId);
+          return;
+        }
+        // T-13：首次自动续接失败直接回退 replay 轮询，不进入 5 次退避。
+        // 已连上后断开（connected=true）仍走既有重连退避。
+        if (mode === 'fresh' && attempt === 0 && !connected) {
           void recoverDisconnectedRun(runId);
           return;
         }
@@ -512,7 +609,14 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         if (controllers.current.get(runId) === controller) controllers.current.delete(runId);
       }
       if (terminalRunIds.current.has(runId)) {
+        freshAttachActive.current.delete(runId);
+        llmBaselineRunIds.current.delete(runId);
         stopReconnecting(runId);
+        return;
+      }
+      // 首次续接没有收到任何帧就关闭：直接回退轮询；已连上后关闭才按失败退避。
+      if (mode === 'fresh' && attempt === 0 && !connected) {
+        void recoverDisconnectedRun(runId);
         return;
       }
       // 正常关闭但未收到终态：按一次失败继续退避。
@@ -535,9 +639,15 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       if (controllers.current.has(runId) || terminalRunIds.current.has(runId)) return;
       void runAttempt(runId, reconnectAttempts.current.get(runId) ?? 0);
     };
+    freshAttachRef.current = (runId: string) => {
+      if (controllers.current.has(runId) || terminalRunIds.current.has(runId)) return false;
+      void runAttempt(runId, 0, 'fresh');
+      return true;
+    };
     return () => {
       reconnectImpl.current = () => undefined;
       reconnectNow.current = () => undefined;
+      freshAttachRef.current = () => false;
       timers.forEach((timer) => window.clearTimeout(timer));
       timers.clear();
     };
@@ -808,12 +918,13 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
     try {
       const replay = await dataSource.getRunReplay(runId);
       dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events });
+      maybeFreshAttach(replay);
       return replay;
     } catch {
       dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `replay-${Date.now()}`, runId, message: '无法加载该 Run 的历史回放。' } });
       return undefined;
     }
-  }, [dataSource, dispatchIfMounted]);
+  }, [dataSource, dispatchIfMounted, maybeFreshAttach]);
 
   /** 显式停止：只发起请求并进入“正在停止”；终态以 RUN_CANCELLED/回放为准。 */
   const cancelRun = useCallback(async (runId: string): Promise<CancelRunOutcome> => {
@@ -879,11 +990,12 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       // 其他会话的 Run 不注入当前会话状态，避免串会话展示。
       if (replay.run.sessionId !== targetSessionId) return 'MISSING';
       dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events });
+      maybeFreshAttach(replay);
       return 'FOUND';
     } catch (cause) {
       return isSessionMissing(cause) ? 'MISSING' : 'ERROR';
     }
-  }, [dataSource, dispatchIfMounted]);
+  }, [dataSource, dispatchIfMounted, maybeFreshAttach]);
 
   const value = useMemo<RunStreamContextValue>(() => ({
     state,

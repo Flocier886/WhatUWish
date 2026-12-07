@@ -8,7 +8,8 @@ export type RuntimeAction =
   | { type: 'AGENTS_FAILED'; message: string }
   | { type: 'RUN_CREATED'; run: RunSummary }
   | { type: 'RUNS_LOADED'; runs: RunSummary[]; prepend?: boolean }
-  | { type: 'EVENT_RECEIVED'; event: RuntimeEvent }
+  /** T-13：allowLlmBaseline 只由续接连接携带，用于首个 chunkIndex>1 建立新基线。 */
+  | { type: 'EVENT_RECEIVED'; event: RuntimeEvent; allowLlmBaseline?: boolean }
   | { type: 'REPLAY_LOADED'; run: RunSummary; events: RuntimeEvent[] }
   | { type: 'RUN_SELECTED'; runId: string }
   | { type: 'SESSION_SELECTED'; sessionId: string }
@@ -340,6 +341,7 @@ function applyLlmStreamDelta(
   state: RuntimeConsoleState,
   event: RuntimeEvent,
   payload: LlmStreamDeltaPayload,
+  allowLlmBaseline: boolean,
 ): RuntimeConsoleState {
   const invocationId = payload.llmInvocationId;
   // final 后迟到的同 channel delta：丢弃，不重建草稿。
@@ -379,7 +381,16 @@ function applyLlmStreamDelta(
   draft = { ...draft, scene: sceneForLlmChannel(payload.channel) };
 
   let nextPending = pending;
-  if (payload.chunkIndex === draft.lastChunkIndex[payload.channel] + 1) {
+  // T-13：续接后当前 invocation/channel 可能从 chunkIndex>1 开始（缺失前缀不补假文本）。
+  // 必须按 channel 判断：reasoning 已建草稿不能阻止 content 的首帧建立基线。
+  const channelLast = existing?.lastChunkIndex[payload.channel] ?? 0;
+  const establishBaseline = allowLlmBaseline && channelLast === 0 && payload.chunkIndex > 1;
+  if (establishBaseline) {
+    draft = appendLlmDraftChunk(draft, payload.channel, payload.chunkIndex, payload.text);
+    const flushed = flushLlmPending(draft, nextPending, payload.channel);
+    draft = flushed.draft;
+    nextPending = flushed.pending;
+  } else if (payload.chunkIndex === draft.lastChunkIndex[payload.channel] + 1) {
     draft = appendLlmDraftChunk(draft, payload.channel, payload.chunkIndex, payload.text);
     const flushed = flushLlmPending(draft, nextPending, payload.channel);
     draft = flushed.draft;
@@ -554,7 +565,7 @@ function applyTerminalEvent(run: RunSummary, event: RuntimeEvent): RunSummary {
   return run;
 }
 
-function ingestEvent(state: RuntimeConsoleState, event: RuntimeEvent): RuntimeConsoleState {
+function ingestEvent(state: RuntimeConsoleState, event: RuntimeEvent, allowLlmBaseline = false): RuntimeConsoleState {
   if (event.schemaVersion !== 'v1' || !event.eventId || !event.runId || !event.sessionId || !event.requestId || !event.agentId || event.sequence < 1) {
     return reportEventIssue(state, event, '收到缺少稳定关联字段、未知版本或无效 sequence 的运行事件。');
   }
@@ -592,7 +603,7 @@ function ingestEvent(state: RuntimeConsoleState, event: RuntimeEvent): RuntimeCo
     }
     if (validation.kind === 'invalid') return reportEventIssue(state, event, validation.message);
     // live-only：只并入草稿，不进入 eventsByRunId，因此不会出现在 run-timeline / replay。
-    return applyLlmStreamDelta(state, event, validation.payload);
+    return applyLlmStreamDelta(state, event, validation.payload, allowLlmBaseline);
   }
 
   const existing = state.eventsByRunId[event.runId] ?? [];
@@ -664,7 +675,7 @@ export function runtimeReducer(state: RuntimeConsoleState, action: RuntimeAction
         };
       }, state);
     }
-    case 'EVENT_RECEIVED': return ingestEvent(state, action.event);
+    case 'EVENT_RECEIVED': return ingestEvent(state, action.event, action.allowLlmBaseline === true);
     case 'SESSION_SELECTED': return { ...state, activeSessionId: action.sessionId, selectedRunId: undefined };
     case 'RUN_SELECTED': return state.runsById[action.runId] ? { ...state, selectedRunId: action.runId } : state;
     case 'STREAM_STATE_CHANGED': {
