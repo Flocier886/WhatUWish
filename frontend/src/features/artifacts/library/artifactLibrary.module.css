@@ -144,6 +144,15 @@
   white-space: nowrap;
 }
 
+.rowSource {
+  overflow: hidden;
+  color: var(--muted-soft);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .badges {
   display: flex;
   flex-wrap: wrap;

@@ -36,6 +36,19 @@ describe('SafeMarkdown', () => {
     expect(screen.getByRole('button', { name: '代码已复制' })).toBeInTheDocument();
   });
 
+  it('answer 变体同样渲染标题、列表、引用、代码块与可横向滚动表格', async () => {
+    const { container } = render(<SafeMarkdown variant="answer" content={
+      '# 一级\n\n## 二级\n\n- 列表项\n\n> 引用\n\n---\n\n`行内`\n\n```ts\nconst answer = 42;\n```\n\n| A | B |\n|---|---|\n| 1 | 2 |'
+    } />);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('一级');
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('二级');
+    expect(screen.getByText('列表项').closest('li')).toBeInTheDocument();
+    expect(container.querySelector('blockquote')).toHaveTextContent('引用');
+    expect(container.querySelector('hr')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '复制代码' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '可横向滚动的表格' })).toContainElement(container.querySelector('table'));
+  });
+
   it('不把普通非链接引用编号猜测为来源', () => {
     render(<SafeMarkdown content="结论来自多个来源 [1]，但这里没有标准链接。" variant="document" />);
     expect(screen.getByText(/\[1\]/)).toBeInTheDocument();

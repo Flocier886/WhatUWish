@@ -158,6 +158,109 @@ export const toolActionLabels: Record<string, string> = {
 };
 
 export const KNOWN_TOOL_NAMES = Object.keys(toolActionLabels);
+
+function argumentBasename(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  const tail = value.trim().split(/[\\/]/).filter(Boolean).at(-1);
+  if (!tail || /^(?:outputs|inputs|workspace|mnt|tmp|Users|home)$/i.test(tail) || /^[A-Za-z]:$/.test(tail)) {
+    return '工作区';
+  }
+  return tail;
+}
+
+function parseArgumentsObject(value?: string): Record<string, unknown> | undefined {
+  const source = value?.trim();
+  if (!source || !source.startsWith('{') || !source.endsWith('}')) return undefined;
+  try {
+    const parsed = JSON.parse(source) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function summarizeKnownArguments(toolName: string, args: Record<string, unknown>): string | undefined {
+  const label = toolActionLabels[toolName] ?? '执行一步操作';
+  const path = argumentBasename(args.path ?? args.file ?? args.filename ?? args.target);
+  if (toolName === 'workspace_list') return `查看目录 ${path ?? '工作区'}`;
+  if (toolName === 'workspace_write' || toolName === 'workspace_edit' || toolName === 'workspace_register'
+    || toolName === 'workspace_read') {
+    return path ? `${label} ${path}` : label;
+  }
+  if (toolName === 'workspace_grep' || toolName === 'workspace_search') {
+    const pattern = typeof args.pattern === 'string' ? args.pattern.trim() : typeof args.query === 'string' ? args.query.trim() : '';
+    if (pattern) return `${label} ${pattern.length > 60 ? `${pattern.slice(0, 59)}…` : pattern}`;
+    return label;
+  }
+  if (toolName === 'web_search') {
+    const query = typeof args.query === 'string' ? args.query.trim() : '';
+    return query ? `搜索：${query.length > 60 ? `${query.slice(0, 59)}…` : query}` : label;
+  }
+  if (toolName === 'web_fetch') {
+    const url = typeof args.url === 'string' ? args.url.trim() : '';
+    try { const host = url ? new URL(url).host : ''; if (host) return `读取网页 ${host}`; } catch { /* fallback */ }
+    return label;
+  }
+  if (toolName === 'code_execution' || toolName === 'code_interpreter' || toolName === 'bash') return label;
+  if (toolName === 'artifact_save' || toolName === 'artifact_read' || toolName === 'artifact_list') {
+    return path && path !== '工作区' ? `${label} ${path}` : label;
+  }
+  // 结构化 JSON 中可能有正文/代码/内部参数；不认识的工具只显示人话动作，不回显 JSON。
+  return label;
+}
+
+function humanizeArgumentsSummary(operation: RuntimeOperation): string | undefined {
+  const parsed = parseArgumentsObject(operation.argumentsSummary);
+  if (parsed) return summarizeKnownArguments(operation.toolName, parsed);
+  const summary = sanitizeAssistantText(operation.argumentsSummary);
+  if (!summary || summary.startsWith('{')) return undefined;
+  const withoutKeys = summary
+    .replace(/(^|[\s,;|])([A-Za-z_][\w.-]*)\s*=\s*/g, '$1')
+    .replace(/\s*[|]\s*/g, '、')
+    .replace(/\s*[,;]\s*/g, '、')
+    .replace(/、{2,}/g, '、')
+    .replace(/^[、\s]+|[、\s]+$/g, '')
+    .trim();
+  return withoutKeys || undefined;
+}
+
+/** 后端 argumentsSummary 已是受控单行摘要；这里只去参数名、内部路径与 ID，不编造。 */
+export function toolGoalCopy(operation: RuntimeOperation): string | undefined {
+  return humanizeArgumentsSummary(operation);
+}
+
+/**
+ * T-08c：检查器“输入摘要”不能与“目的”渲染同一行。
+ * 从 argumentsSummary 去掉动作前缀（如“搜索：”“查看目录：”）后仅保留输入本身；
+ * 若去掉后为空或与目的相同，则明确返回 undefined，由 UI 写“该步骤无摘要”。
+ */
+export function toolInputCopy(operation: RuntimeOperation): string | undefined {
+  const summary = humanizeArgumentsSummary(operation);
+  if (!summary) return undefined;
+  const goal = toolGoalCopy(operation);
+  const label = toolActionLabels[operation.toolName];
+  let input = summary;
+  if (label && input.startsWith(label)) input = input.slice(label.length);
+  else input = input.replace(/^(?:搜索|读取|查看目录|查看|写入|编辑|登记|执行命令|调研|抓取|执行)\s*[：:]\s*/, '');
+  input = input.replace(/^[：:\s]+/, '').trim();
+  if (!input || input === goal || input === label) return undefined;
+  return input;
+}
+
+/** 结果摘要只读后端 resultSummary；失败时可回退到可读 errorMessage，绝不截断 observation。 */
+export function toolResultCopy(operation: RuntimeOperation): string | undefined {
+  const summary = sanitizeAssistantText(operation.resultSummary);
+  if (summary) return summary;
+  if (operation.state === 'FAILED' || operation.state === 'PARTIAL_SUCCESS') {
+    return sanitizeAssistantText(operation.errorMessage) || undefined;
+  }
+  return undefined;
+}
+
+/** 过程区统一的人话结果：没有结构化摘要时明确写“该步骤无摘要”，不按工具名猜。 */
+export function toolResultLabel(operation: RuntimeOperation): string {
+  return toolResultCopy(operation) ?? '该步骤无摘要';
+}
 const knownToolNameSet = new Set(KNOWN_TOOL_NAMES.map((name) => name.toLowerCase()));
 
 function timestamp(value: unknown): number | null {
@@ -356,8 +459,32 @@ export function sanitizeAssistantText(
 }
 
 /**
+ * T-08b §12.2：草稿末尾可能是已知工具名的前缀（如 `web_sear`）。
+ * 只在明确边界后出现前缀时截断，等完整名字到达后由终答清洗转成人话；
+ * 不含下划线的短工具名（browser/bash）不参与前缀抑制，避免误伤普通单词。
+ */
+function trimPartialKnownToolName(text: string): string {
+  const lower = text.toLowerCase();
+  for (const name of KNOWN_TOOL_NAMES) {
+    const lowerName = name.toLowerCase();
+    if (!lowerName.includes('_')) continue;
+    // 至少 6 个字符且含下划线，避免把普通英文词（work、search）当成半截工具名。
+    for (let length = lowerName.length - 1; length >= 6; length -= 1) {
+      const prefix = lowerName.slice(0, length);
+      if (!prefix.includes('_') || !lower.endsWith(prefix)) continue;
+      const start = text.length - length;
+      const before = start === 0 ? '' : text[start - 1];
+      if (start === 0 || /[\s`"'(（【[:：]/.test(before)) {
+        return text.slice(0, start).replace(/[ \t]+$/g, '');
+      }
+    }
+  }
+  return text;
+}
+
+/**
  * D-041：流式草稿是 wire 原始增量，渲染前复用终答清洗；额外抑制分片末尾的半截协议标记，
- * 避免 `$$$`/`call_`/`art_` 在下一帧到达前闪出。最终事件仍走 sanitizeAssistantText。
+ * 避免 `$$$`/`call_`/`art_`/`web_sear` 在下一帧到达前闪出。最终事件仍走 sanitizeAssistantText。
  */
 export function sanitizeLiveAssistantText(
   text: string | undefined | null,
@@ -365,11 +492,11 @@ export function sanitizeLiveAssistantText(
 ): string {
   const sanitized = sanitizeAssistantText(text, artifactsById);
   if (!sanitized) return '';
-  return sanitized
+  return trimPartialKnownToolName(sanitized
     .replace(/\$+$/g, '')
     .replace(/\bcall_[A-Za-z0-9_-]*$/g, '')
     // 只抑制半截的十六进制 artifact/file ID，避免误删正常 `file_name` 之类的词。
-    .replace(/\b(?:art|file)_[0-9a-f]*$/gi, '')
+    .replace(/\b(?:art|file)_[0-9a-f]*$/gi, ''))
     .replace(/[ \t]+$/g, '');
 }
 
@@ -493,7 +620,7 @@ export function deriveRunTimeline(
   const operations = projectRuntimeOperations(ordered, artifactsById);
   const createdArtifacts = artifactEvents(ordered, artifactsById, run);
   const operationIds = new Set(operations.map((operation) => operation.operationId));
-  const assistantItems: RunTimelineAssistantItem[] = [];
+  let assistantItems: RunTimelineAssistantItem[] = [];
   const toolItems: RunTimelineToolItem[] = [];
   const artifactItems: RunTimelineArtifactItem[] = [];
   const unknownItems: RunTimelineUnknownPresentationItem[] = [];
@@ -511,6 +638,9 @@ export function deriveRunTimeline(
     if (event.eventType === 'LLM_RESPONSE') {
       if (isSummaryEvent(event)) return;
       const payload = event.payload as LlmResponsePayload;
+      // T-08b §12.1.10：toolCallCount=0 的是轮次终答，只能作为最后一条普通 assistant 消息，
+      // 不得再进入过程项；旧 replay 没有该字段时靠下方文本去重兜底。
+      if (payload.toolCallCount === 0) return;
       const text = sanitizeAssistantText(payload.text, artifactsById);
       if (!text) return;
       assistantItems.push({
@@ -619,17 +749,24 @@ export function deriveRunTimeline(
         sequence: lastSummary?.event.sequence ?? terminal?.sequence ?? ordered.at(-1)?.sequence ?? 0,
         text: finalText,
       };
+      // 旧数据没有 toolCallCount：同一段文本不得同时出现在过程区与终答区。
+      assistantItems = assistantItems.filter((item) => item.text !== finalAnswer?.text);
     }
   }
 
   const items = [...assistantItems, ...toolItems, ...artifactItems, ...specialItems, ...unknownItems]
     .sort((left, right) => left.sequence - right.sequence);
 
-  const startedAt = ordered.map((event) => timestamp(event.occurredAt))
+  // T-08c：纯 LLM Run 的持久化事件可能只在终态附近；运行耗时以 Run 快照 startedAt 为准，
+  // 缺失时才回退到首个事件时间。终态时间优先取终态事件，其次取 run.finishedAt。
+  const runStartedAt = timestamp(run.startedAt);
+  const eventStartedAt = ordered.map((event) => timestamp(event.occurredAt))
     .find((value): value is number => value !== null);
-  const finishedAt = terminal
+  const startedAt = runStartedAt ?? eventStartedAt;
+  const terminalEventAt = terminal
     ? timestamp(ordered.find((event) => event.sequence === terminal.sequence)?.occurredAt)
     : null;
+  const finishedAt = terminalEventAt ?? timestamp(run.finishedAt);
   const durationMs = startedAt !== undefined && finishedAt !== null && finishedAt >= startedAt
     ? finishedAt - startedAt
     : null;

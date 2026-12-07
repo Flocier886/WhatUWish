@@ -140,12 +140,12 @@ test.describe('主旅程 a11y（契约层）', () => {
     await expect(page.getByRole('button', { name: /研究分析 Agent/ })).toBeVisible();
     await page.getByRole('textbox', { name: '消息' }).fill(MAIN_JOURNEY_TASK);
     await page.getByRole('button', { name: '发送消息' }).click();
-    await expect(page.getByText('最终回答', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('final-answer')).toBeVisible();
     assertNoNewViolations('completed', await audit(page, 'completed', testInfo));
 
     await page.reload();
     await expect(page.locator('.conversation-run')).toHaveCount(1);
-    await expect(page.getByText('最终回答', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('final-answer')).toBeVisible();
     await expect(page.getByRole('region', { name: '关联产物' })).toContainText(MAIN_ARTIFACT_NAME);
     assertNoNewViolations('replay', await audit(page, 'replay', testInfo));
 

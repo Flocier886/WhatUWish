@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
 import { runtimeAssociationLabel, runtimeOperationStateLabel, runtimeStageStatusLabel, runtimeToolLabel } from '@/domain/runtime/runtime-operation-copy';
+import { toolGoalCopy, toolInputCopy, toolResultCopy, toolResultLabel } from '@/domain/runtime/run-timeline';
 import type {
   ArtifactReference, DesktopControlPayload, RunSummary, RuntimeEvent, SessionSummary,
 } from '@/domain/runtime/types';
@@ -80,19 +81,47 @@ export interface RuntimeWorkspaceProps {
   agentDisplayNames?: Record<string, string>;
 }
 
+function operationElapsed(operation: RuntimeOperation): string | undefined {
+  if (!operation.startedAt) return undefined;
+  const end = operation.state === 'RUNNING' ? Date.now() : Date.parse(operation.updatedAt);
+  const start = Date.parse(operation.startedAt);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return undefined;
+  const milliseconds = end - start;
+  return milliseconds < 1000 ? `${milliseconds} ms` : `${(milliseconds / 1000).toFixed(1)} s`;
+}
+
+/**
+ * T-08b §12.1.2：详情首屏顺序固定为
+ * 工具名称 → 这一步的目的 → 输入摘要 → 结果摘要 → 失败原因 → 状态/耗时/第几步；
+ * 原始 observation、完整 ID 与阶段细节折叠在“技术详情”里，默认不展开。
+ */
 function OperationDetails({ operation, runId, onSelect, showStageLinks = true }: { operation: RuntimeOperation; runId: string; onSelect: RuntimeWorkspaceProps['onSelect']; showStageLinks?: boolean }) {
+  const label = runtimeToolLabel(operation.toolName, operation.isRich);
+  const goal = toolGoalCopy(operation);
+  const input = toolInputCopy(operation);
+  const duration = operationElapsed(operation);
   return <div className={styles.detailBody}>
     <dl className={styles.facts}>
-      <div><dt>执行动作</dt><dd>{runtimeToolLabel(operation.toolName, operation.isRich)}</dd></div>
-      <div><dt>状态</dt><dd>{runtimeOperationStateLabel(operation.state)}</dd></div>
-      {operation.stepNo !== undefined && <div><dt>步骤</dt><dd>{operation.stepNo}</dd></div>}
-      {operation.association && <div><dt>记录状态</dt><dd>{runtimeAssociationLabel(operation.association)}</dd></div>}
+      <div><dt>执行动作</dt><dd>{label}</dd></div>
+      <div><dt>这一步的目的</dt><dd>{goal ? (goal.startsWith(label) ? goal : `${label}：${goal}`) : '该步骤无摘要'}</dd></div>
+      <div><dt>输入摘要</dt><dd>{input ?? '该步骤无摘要'}</dd></div>
+      <div><dt>结果摘要</dt><dd>{toolResultLabel(operation)}</dd></div>
+      {operation.errorMessage && <div><dt>失败原因</dt><dd className={styles.error}>{operation.errorMessage}</dd></div>}
+      <div><dt>状态 / 耗时 / 步骤</dt><dd>{runtimeOperationStateLabel(operation.state)}{duration ? ` · ${duration}` : ''}{operation.stepNo !== undefined ? ` · 第 ${operation.stepNo} 步` : ''}</dd></div>
     </dl>
     {operation.lifecycleStartMissing && <p className={styles.notice}>该历史记录缺少开始事件，已按现有过程和结果事实展示。</p>}
-    {operation.argumentsSummary && <section><h3>参数摘要</h3><p>{operation.argumentsSummary}</p></section>}
     {showStageLinks && operation.stages.length > 0 && <section><h3>过程阶段</h3><div className={styles.stageLinks}>{operation.stages.map((stage) => <button type="button" key={stage.stageId} onClick={() => onSelect({ kind: 'stage', runId, operationId: operation.operationId, stageId: stage.stageId })}><span><strong>{stage.label}</strong><small>{stage.summary}</small></span><span>查看</span></button>)}</div></section>}
-    {operation.observation && <section><h3>工具结果摘要</h3><SafeMarkdown content={operation.observation} variant="compact" /></section>}
-    {operation.errorMessage && <p className={styles.error}>{operation.errorMessage}</p>}
+    <details className={styles.technicalDetails}>
+      <summary>技术详情</summary>
+      <dl className={styles.facts}>
+        <div><dt>操作 ID</dt><dd>{operation.operationId}</dd></div>
+        {operation.toolCallId && <div><dt>工具调用 ID</dt><dd>{operation.toolCallId}</dd></div>}
+        {operation.association && <div><dt>记录状态</dt><dd>{runtimeAssociationLabel(operation.association)}</dd></div>}
+      </dl>
+      {operation.argumentsSummary && <section><h3>原始参数摘要</h3><p>{operation.argumentsSummary}</p></section>}
+      {operation.observation && <section><h3>原始 observation</h3><SafeMarkdown content={operation.observation} variant="compact" /></section>}
+      {operation.stages.length > 0 && <section><h3>阶段细节</h3>{operation.stages.map((stage) => <div key={stage.stageId}><strong>{stage.label}</strong><p>{stage.summary}</p></div>)}</section>}
+    </details>
   </div>;
 }
 
@@ -137,7 +166,7 @@ function ActivityWorkspaceContent({ props, mobile }: { props: RuntimeWorkspacePr
   return <div className={styles.activityWorkbench}>
     <section className={styles.operationOverview} aria-label={overviewLabel}>
       <div><span>{overviewLabel}</span><strong>{runtimeOperationStateLabel(operation.state)}</strong></div>
-      <p>{operation.observation || operation.argumentsSummary || '正在整理研究过程与可验证来源。'}</p>
+      <p>{toolResultCopy(operation) || toolGoalCopy(operation) || '正在整理研究过程与可验证来源。'}</p>
       <button type="button" className={target.kind === 'operation' ? styles.stageActive : ''} onClick={() => props.onSelect({ kind: 'operation', runId: target.runId, operationId: operation.operationId })}>查看总体结果与限制</button>
     </section>
     <nav className={styles.stageNavigator} aria-label={operation.toolName === 'deep_search_tool' ? '研究阶段' : '执行阶段'}>

@@ -269,8 +269,11 @@ export function installT56Fixture(page: Page, options: T56FixtureOptions = {}): 
     runCount: state.runs.length,
   });
 
-  // 夹具同时拦截 W3 隔离端口与历史默认端口，避免不同启动方式下漏拦截。
-  void page.route(/http:\/\/(127\.0\.0\.1|localhost):(18093|8091)\/api\/.*/, async (route) => {
+  // 夹具同时拦截 W3 隔离端口、历史默认端口与 E2E_API_ORIGIN 指定端口，避免不同启动方式下漏拦截。
+  const apiPorts = ['18093', '8091'];
+  const configuredPort = process.env.E2E_API_ORIGIN ? new URL(process.env.E2E_API_ORIGIN).port : '';
+  if (configuredPort && !apiPorts.includes(configuredPort)) apiPorts.push(configuredPort);
+  void page.route(new RegExp(`http:\\/\\/(127\\.0\\.0\\.1|localhost):(${apiPorts.join('|')})\\/api\\/.*`), async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     const path = url.pathname;

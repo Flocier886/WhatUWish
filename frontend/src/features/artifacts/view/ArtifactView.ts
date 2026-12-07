@@ -23,6 +23,8 @@ export interface ArtifactViewProvenanceV1 {
   toolCallId?: string | null;
   stepNo?: number | null;
   stage?: string | null;
+  /** T-07：生成该产物的 Run 原始任务；缺失为 null。 */
+  runTask?: string | null;
 }
 
 export interface ArtifactViewV1 {
@@ -137,6 +139,7 @@ function normalizeProvenance(value: unknown, artifact: ArtifactReference): Artif
     toolCallId: safeText(candidate?.toolCallId),
     stepNo: typeof candidate?.stepNo === 'number' ? candidate.stepNo : undefined,
     stage: safeText(candidate?.stage) ?? safeText(artifact.sourceStage),
+    runTask: safeText(candidate?.runTask),
   };
 }
 

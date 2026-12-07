@@ -30,22 +30,58 @@ import { useRuntimeWorkspaceSelection } from '@/features/runtime-workspace/useRu
 import { GenUiActionBridge } from '@/features/genui/GenUiActionBridge';
 import { projectGenUiCanvases } from '@/features/genui/projectGenUiCanvases';
 
-/** 停止失败用 T-02 展示模型，但保留任务文档规定的固定文案。 */
-function presentCancelError(error: unknown): ErrorPresentation {
+function runStatusLabel(status?: string): string {
+  if (status === 'CONNECTING' || status === 'RUNNING') return '运行中';
+  if (status === 'COMPLETED') return '已完成';
+  if (status === 'FAILED') return '已失败';
+  if (status === 'CANCELLED') return '已取消';
+  if (status === 'WAITING_USER_INPUT') return '等待你回答';
+  return '状态未知';
+}
+
+function isCancelUnrecoverable(error: unknown): boolean {
   const base = toAppError(error);
-  let message = base.message;
-  if (base.status === 409 || base.code === 'RUN_NOT_CANCELLABLE') message = '该运行已经结束，无需停止。';
-  else if (base.status === 404 || base.code === 'NOT_FOUND') message = '运行不存在或已被删除。';
-  else if (base.status === 0 || base.code === 'NETWORK_ERROR') message = '网络不可用，停止请求未发送。';
+  return base.status === 409 || base.status === 404
+    || base.code === 'RUN_NOT_CANCELLABLE' || base.code === 'NOT_FOUND';
+}
+
+/**
+ * T-08b §12.1.5：停止失败必须区分“网络失败/请求已发送未确认/Run 已结束/409”，
+ * 给出可执行下一步；不得在请求未发出时显示“已停止”。
+ */
+function presentCancelError(error: unknown, runStatus?: string): ErrorPresentation {
+  const base = toAppError(error);
+  const mapped = mapErrorPresentation(new AppError({
+    status: base.status, code: base.code, message: base.message,
+    retryable: base.retryable, action: base.action, traceId: base.traceId,
+  }));
+  const statusText = `本地状态：${runStatusLabel(runStatus)}。`;
+  let title = '停止请求失败';
+  let message = base.message || '停止请求没有完成，请稍后重试。';
+  let actionLabel = '重试停止';
+  if (base.status === 409 || base.code === 'RUN_NOT_CANCELLABLE') {
+    title = '运行已经结束';
+    message = '该运行已经结束，无需停止。服务端已不接受停止请求；请刷新状态查看结果。';
+    actionLabel = '刷新状态';
+  } else if (base.status === 404 || base.code === 'NOT_FOUND') {
+    title = '运行不存在';
+    message = '运行不存在或已被删除。';
+    actionLabel = '刷新状态';
+  } else if (base.status === 0 || base.code === 'NETWORK_ERROR') {
+    title = '停止请求未确认';
+    message = '网络不可用或连接中断，无法确认停止请求是否送达；运行可能仍在继续。';
+  } else if (base.status >= 500) {
+    title = '停止请求失败';
+    message = '服务端暂时不可用，停止请求没有完成；运行可能仍在继续。';
+  }
   return {
-    ...mapErrorPresentation(new AppError({
-      status: base.status, code: base.code, message,
-      retryable: base.retryable, action: base.action, traceId: base.traceId,
-    })),
+    ...mapped,
     kind: 'inline',
-    // 停止失败在输入区就地提示，不提供无目标的“返回”按钮。
-    actionLabel: undefined,
+    title,
+    message: `${message}${statusText}`,
+    actionLabel,
     actionHref: undefined,
+    details: mapped.details,
   };
 }
 
@@ -120,16 +156,18 @@ export function ChatPage() {
   useEffect(() => { setPending(undefined); }, [sessionId]);
 
   const cancellingActiveRun = Boolean(activeRunId && cancellingRunIds.has(activeRunId));
-  // 错误来源独立于停止入口：409/404 后入口消失，错误仍需可见。
-  const unstoppableCancelError = useMemo(() => {
+  // 错误来源独立于停止入口：409/404 后入口消失，错误仍需可见，并保留对应 runId 供重试/刷新。
+  const cancelFailure = useMemo(() => {
+    if (activeRunId && cancelErrors[activeRunId]) return { runId: activeRunId, error: cancelErrors[activeRunId] };
     for (let index = sessionRunIds.length - 1; index >= 0; index -= 1) {
       const runId = sessionRunIds[index];
-      if (unstoppableRunIds.has(runId) && cancelErrors[runId]) return cancelErrors[runId];
+      if (unstoppableRunIds.has(runId) && cancelErrors[runId]) return { runId, error: cancelErrors[runId] };
     }
     return undefined;
-  }, [cancelErrors, sessionRunIds, unstoppableRunIds]);
-  const cancelError = activeRunId ? cancelErrors[activeRunId] : unstoppableCancelError;
-  const cancelErrorPresentation = cancelError ? presentCancelError(cancelError) : undefined;
+  }, [activeRunId, cancelErrors, sessionRunIds, unstoppableRunIds]);
+  const cancelErrorPresentation = cancelFailure
+    ? presentCancelError(cancelFailure.error, state.runsById[cancelFailure.runId]?.status)
+    : undefined;
   const operationsByRunId = useMemo(() => Object.fromEntries(sessionRunIds.map((runId) => [
     runId,
     projectRuntimeOperations(state.eventsByRunId[runId] ?? [], state.artifactsById),
@@ -494,7 +532,11 @@ export function ChatPage() {
                 leadingIcon={<ArrowDown size={15} aria-hidden="true" />} onClick={returnToLatest}>回到最新</Button>}
               {sessionArchived && <div id="archived-session-notice"><InlineNotice tone="info">此会话已归档，取消归档后可继续。</InlineNotice></div>}
               {cancelNote && <InlineNotice tone="info">{cancelNote}</InlineNotice>}
-              {cancelErrorPresentation && <ErrorNotice presentation={cancelErrorPresentation} />}
+              {cancelErrorPresentation && <ErrorNotice presentation={cancelErrorPresentation} onAction={() => {
+                if (!cancelFailure) return;
+                if (isCancelUnrecoverable(cancelFailure.error)) void loadReplay(cancelFailure.runId);
+                else handleCancelRun(cancelFailure.runId);
+              }} />}
               {!runIdPath && (dockVisible && activeUserInput
                 ? <UserInputDock snapshot={activeUserInput} cancelling={cancellingUserInput}
                     onAnswer={handleUserInputAnswer}

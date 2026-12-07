@@ -268,6 +268,17 @@ describe('ArtifactLibraryScreen', () => {
     }
   });
 
+  it('产物行显示 provenance.sourceName；缺失写“本会话产物”，不回退会话标题', async () => {
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({ items: [
+      { ...item('a-1', '有来源.md'), provenance: { sourceName: '汇总课程反馈并给出行动建议。' } },
+      item('a-2', '无来源.md'),
+    ], nextCursor: null });
+    renderScreen();
+    expect(await screen.findByText('来源 Run：汇总课程反馈并给出行动建议。')).toBeInTheDocument();
+    expect(screen.getByText('来源 Run：本会话产物')).toBeInTheDocument();
+    expect(screen.queryByText('来源 Run：市场研究')).not.toBeInTheDocument();
+  });
+
   it('列表摘要不展示工作区内部路径', async () => {
     vi.mocked(artifactLibraryApi.list).mockResolvedValue({
       items: [{ ...item('a-1', '季度报告.md'), summary: '工作区生成文件：outputs/季度报告.md' }],

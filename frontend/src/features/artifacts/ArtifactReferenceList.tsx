@@ -15,10 +15,12 @@ interface ArtifactReferenceListProps {
   compact?: boolean;
   heading?: string;
   dataSource?: ArtifactContentDataSource;
+  /** 当前 Run 仍在执行：尚未就绪的产物显示“生成中”，不显示预览/下载失败。 */
+  runActive?: boolean;
   onSelectArtifact?: (artifact: ArtifactReference) => void;
 }
 
-export function ArtifactReferenceList({ artifacts, compact = false, heading = '关联文件', dataSource = defaultDataSource, onSelectArtifact }: ArtifactReferenceListProps) {
+export function ArtifactReferenceList({ artifacts, compact = false, heading = '关联文件', dataSource = defaultDataSource, runActive = false, onSelectArtifact }: ArtifactReferenceListProps) {
   const [selectedArtifact, setSelectedArtifact] = useState<ArtifactReference>();
   const triggerRef = useRef<HTMLButtonElement | undefined>(undefined);
   if (artifacts.length === 0) return null;
@@ -39,6 +41,7 @@ export function ArtifactReferenceList({ artifacts, compact = false, heading = '�
         artifact={artifact}
         canPreview={canPreview}
         previewUnavailable={available && view.capabilities.preview && !canPreview}
+        runActive={runActive}
         dataSource={dataSource}
         onPreview={(trigger) => selectArtifact(artifact, trigger)}
         onSelect={onSelectArtifact ? () => onSelectArtifact(artifact) : undefined}

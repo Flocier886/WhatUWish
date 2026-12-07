@@ -31,7 +31,7 @@ test('真实主旅程：登录 → 发送 → 结束 → 刷新恢复 → 检查
 
   // 真实模型耗时不可控：等到明确终态（完成或停止），不以固定延时冒充结束。
   // 完成态以“最终回答” region 为准；停止态以运行摘要中的“已停止”为准，二者都是当前终态契约。
-  const terminal = page.getByRole('region', { name: '最终回答' })
+  const terminal = page.getByTestId('final-answer')
     .or(page.locator('[data-run-summary]').filter({ hasText: '已停止' }));
   await expect(terminal.first()).toBeVisible({ timeout: 150_000 });
   const urlAfterRun = page.url();

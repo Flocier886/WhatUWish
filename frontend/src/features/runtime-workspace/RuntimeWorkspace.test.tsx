@@ -7,7 +7,7 @@ import { RuntimeWorkspace } from './RuntimeWorkspace';
 
 const operation: RuntimeOperation = {
   operationId: 'tool-1', toolName: 'deep_search_tool', state: 'PARTIAL_SUCCESS', lifecycleStartMissing: false,
-  startedAt: '2026-08-16T00:00:00Z', updatedAt: '2026-08-16T00:00:03Z', argumentsSummary: '对象存储方案', observation: '已形成带来源的研究摘要', artifactIds: ['artifact-1'], isRich: true,
+  startedAt: '2026-08-16T00:00:00Z', updatedAt: '2026-08-16T00:00:03Z', argumentsSummary: '对象存储方案', resultSummary: '已形成带来源的研究摘要', observation: '已形成带来源的研究摘要', artifactIds: ['artifact-1'], isRich: true,
   stages: [{ stageId: 'search-results', slotKey: 'search-results', eventId: 'event-2', sequence: 2, occurredAt: '2026-08-16T00:00:02Z', status: 'completed', label: '搜索完成', summary: '2 条来源', details: [{ label: '公开文档', value: 'example.com', href: 'https://example.com/docs', description: '对象存储公开文档' }] }],
 };
 const artifact: ArtifactReference = { artifactId: 'artifact-1', runId: 'run-1', reference: 'artifact:report', name: '研究报告.md', artifactType: 'report', mimeType: 'text/markdown', size: 1024, summary: '带来源的研究报告', visibility: 'VISIBLE', accessState: 'AVAILABLE', previewSupported: true, downloadSupported: true, preview: { kind: 'markdown', schemaVersion: 'v1' } };
@@ -24,6 +24,22 @@ describe('RuntimeWorkspace', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: /搜索完成/ }));
     expect(runtimeProps.onSelect).toHaveBeenCalledWith({ kind: 'stage', runId: 'run-1', operationId: 'tool-1', stageId: 'search-results' });
     expect(screen.queryByText(/storageKey|storageRef|rawBody/)).not.toBeInTheDocument();
+  });
+
+  it('详情首屏按“动作→目的→输入→结果→状态”顺序，技术详情默认折叠', () => {
+    const runtimeProps = props();
+    const { container } = render(<RuntimeWorkspace {...runtimeProps} target={{ kind: 'operation', runId: 'run-1', operationId: 'tool-1' }} />);
+    const text = container.querySelector<HTMLElement>('[class*="detailBody"]')?.textContent ?? '';
+    const order = ['执行动作', '这一步的目的', '输入摘要', '结果摘要', '状态 / 耗时 / 步骤'];
+    order.reduce((previous, label) => {
+      const index = text.indexOf(label);
+      expect(index).toBeGreaterThan(previous);
+      return index;
+    }, -1);
+    const details = screen.getByText('技术详情').closest('details');
+    expect(details).not.toHaveAttribute('open');
+    expect(details).toHaveTextContent('原始 observation');
+    expect(details).toHaveTextContent('tool-1');
   });
 
   it('展示受控阶段详情且不输出原始 JSON', () => {

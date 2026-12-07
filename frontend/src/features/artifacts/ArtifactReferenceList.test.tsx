@@ -61,6 +61,16 @@ describe('ArtifactReferenceList', () => {
     expect(source.loadPreview).toHaveBeenCalledTimes(2);
   });
 
+  it('对话产物卡显示后端 provenance.sourceName；缺失写“本会话产物”', () => {
+    const sourced = { ...markdownArtifact, view: { artifactId: 'artifact-1', name: 'report.md', access: { state: 'AVAILABLE' }, capabilities: { preview: true, download: true }, preview: { kind: 'markdown', schemaVersion: 'v1' }, provenance: { sourceName: '汇总课程反馈并给出行动建议。' } } };
+    const { unmount } = render(<ArtifactReferenceList artifacts={[sourced]} dataSource={dataSource()} />);
+    expect(screen.getByText('来源 Run：汇总课程反馈并给出行动建议。')).toBeInTheDocument();
+    unmount();
+    render(<ArtifactReferenceList artifacts={[markdownArtifact]} dataSource={dataSource()} />);
+    expect(screen.getByText('来源 Run：本会话产物')).toBeInTheDocument();
+    expect(screen.queryByText('来源 Run：市场研究')).not.toBeInTheDocument();
+  });
+
   it('下载经受控 Blob 触发保存，不暴露下载地址', async () => {
     const createObjectURL = vi.fn().mockReturnValue('blob:artifact-download');
     const revokeObjectURL = vi.fn();

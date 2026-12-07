@@ -41,6 +41,8 @@ function CopyablePre({ children }: { children?: ReactNode }) {
 }
 
 function markdownComponents(variant: SafeMarkdownVariant, onFragmentNavigate?: (fragment: string) => void): Components {
+  // T-08b：终答与过程段落都使用完整 Markdown 版式；代码块与宽表格不得只存在于 document。
+  const fullTypography = variant !== 'compact';
   return {
     a: ({ href, children, ...props }) => {
       const fragment = href?.startsWith('#') ? href.slice(1) : undefined;
@@ -55,7 +57,7 @@ function markdownComponents(variant: SafeMarkdownVariant, onFragmentNavigate?: (
       <span>远程图片未自动加载{alt ? `：${alt}` : ''}</span>
       {src && /^https?:\/\//i.test(src) ? <a href={src} target="_blank" rel="noopener noreferrer">查看图片地址</a> : null}
     </span>,
-    ...(variant === 'document' ? {
+    ...(fullTypography ? {
       pre: CopyablePre,
       table: ({ children, ...props }) => <div className={styles.tableScroll} role="region" aria-label="可横向滚动的表格" tabIndex={0}><table {...props}>{children}</table></div>,
     } satisfies Components : {}),

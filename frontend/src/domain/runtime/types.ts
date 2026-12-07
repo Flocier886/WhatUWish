@@ -141,7 +141,15 @@ export interface ArtifactReference {
 
 export interface RunStartedPayload { status: RunStatus; task: string }
 export interface RunStatusPayload { status: RunStatus; message?: string }
-export interface LlmResponsePayload { llmInvocationId: string; stepNo?: number; model?: string; scene?: string; text: string }
+export interface LlmResponsePayload {
+  llmInvocationId: string;
+  stepNo?: number;
+  model?: string;
+  scene?: string;
+  text: string;
+  /** T-07：该轮工具调用数；0 表示终答轮，主对话不得再把它当过程段落展示。 */
+  toolCallCount?: number;
+}
 /** T-07：reasoning 是独立终态事件，payload 与 LLM_RESPONSE 同形，scene=llm_reasoning。 */
 export type LlmReasoningPayload = LlmResponsePayload;
 /** T-11 live-only 增量；不落账本、不进 replay，仅用于当前轮草稿。 */
@@ -199,6 +207,8 @@ export interface ToolResultPayload {
   status: 'SUCCEEDED' | 'PARTIAL_SUCCESS' | 'FAILED';
   association?: 'PERSISTED' | 'INFERRED' | 'ORPHAN';
   argumentsSummary?: string;
+  /** T-20261206-10c：结构化结果摘要，单行、脱敏、≤80 字；来自后端 structuredOutput，不从 observation 截断。 */
+  resultSummary?: string;
   observation: string;
   errorCode?: string;
   errorMessage?: string;

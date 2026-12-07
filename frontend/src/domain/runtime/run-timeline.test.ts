@@ -14,7 +14,9 @@ import type {
 } from './types';
 import {
   deriveRunTimeline, KNOWN_TOOL_NAMES, sanitizeAssistantText, sanitizeLiveAssistantText, toolActionLabels,
+  toolGoalCopy, toolInputCopy, toolResultCopy,
 } from './run-timeline';
+import { projectRuntimeOperations } from './runtime-operation';
 
 const BASE_TIME = Date.parse('2026-12-04T10:00:00.000Z');
 const FORBIDDEN = [
@@ -739,10 +741,8 @@ describe('T-11 live delta projection', () => {
     const timeline = deriveRunTimeline(events, run({ status: 'COMPLETED' }));
 
     expect(timeline.items.some((item) => item.sequence === 2)).toBe(false);
-    expect(timeline.items.find((item) => item.kind === 'assistant')).toMatchObject({
-      llmInvocationId: 'llm-1',
-      text: '权威正文',
-    });
+    // T-08b：同一段文本作为终答只保留在 finalAnswer，不再重复进入过程项。
+    expect(timeline.items.find((item) => item.kind === 'assistant')).toBeUndefined();
     expect(timeline.finalAnswer?.text).toBe('权威正文');
   });
 
@@ -848,5 +848,86 @@ describe('T-08 P1-1 失败态可读错误', () => {
     ], run({ status: 'FAILED' }));
 
     expect(timeline.terminal?.summary).toBe('工具调用超时。');
+  });
+});
+
+describe('T-08b 终答剔除与步骤摘要', () => {
+  it('toolCallCount=0 的 LLM_RESPONSE 只作为终答，不进入过程项', () => {
+    const events = [
+      event(1, 'RUN_STARTED', { status: 'RUNNING', task: '任务' }),
+      event(2, 'TOOL_RESULT', { toolInvocationId: 'tool-1', toolName: 'workspace_read', status: 'SUCCEEDED', observation: '读取完成' }),
+      event(3, 'LLM_RESPONSE', { llmInvocationId: 'llm-step', stepNo: 1, toolCallCount: 1, text: '先读取资料。' }),
+      event(4, 'LLM_RESPONSE', { llmInvocationId: 'llm-final', stepNo: 2, toolCallCount: 0, text: '这是终答。' }),
+      event(5, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '这是终答。' }),
+    ];
+    const timeline = deriveRunTimeline(events, run({ status: 'COMPLETED' }));
+    expect(timeline.items.filter((item) => item.kind === 'assistant')).toMatchObject([
+      { llmInvocationId: 'llm-step', text: '先读取资料。' },
+    ]);
+    expect(timeline.finalAnswer?.text).toBe('这是终答。');
+  });
+
+  it('旧 replay 没有 toolCallCount 时，与终答完全相同的文本从过程项去重', () => {
+    const events = [
+      event(1, 'RUN_STARTED', { status: 'RUNNING', task: '任务' }),
+      event(2, 'LLM_RESPONSE', { llmInvocationId: 'llm-old', text: '旧数据终答。' }),
+      event(3, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '旧数据终答。' }),
+    ];
+    const timeline = deriveRunTimeline(events, run({ status: 'COMPLETED' }));
+    expect(timeline.items.some((item) => item.kind === 'assistant')).toBe(false);
+    expect(timeline.finalAnswer?.text).toBe('旧数据终答。');
+  });
+
+  it('目标/结果只读取后端摘要：去参数名与内部路径，缺失时不从 observation 猜测', () => {
+    const [operation] = projectRuntimeOperations([
+      event(1, 'TOOL_STARTED', {
+        toolInvocationId: 'tool-1', toolName: 'workspace_grep', status: 'RUNNING',
+        argumentsSummary: 'pattern=满意度|节奏, path=/workspace/feedback',
+      }),
+      event(2, 'TOOL_RESULT', {
+        toolInvocationId: 'tool-1', toolName: 'workspace_grep', status: 'SUCCEEDED',
+        argumentsSummary: 'pattern=满意度|节奏, path=/workspace/feedback',
+        resultSummary: '匹配 19 处：feedback.csv:12',
+        observation: '原始 observation 不应进入主对话',
+      }),
+    ]);
+    expect(toolGoalCopy(operation)).toBe('满意度、节奏、feedback');
+    expect(toolInputCopy(operation)).toBeUndefined();
+    expect(toolResultCopy(operation)).toBe('匹配 19 处：feedback.csv:12');
+    const [withPrefix] = projectRuntimeOperations([
+      event(4, 'TOOL_RESULT', { toolInvocationId: 'tool-3', toolName: 'web_search', status: 'SUCCEEDED', argumentsSummary: '搜索：课程反馈', observation: '' }),
+    ]);
+    expect(toolInputCopy(withPrefix)).toBe('课程反馈');
+    const [jsonArgs] = projectRuntimeOperations([
+      event(5, 'TOOL_STARTED', { toolInvocationId: 'tool-json', toolName: 'workspace_write', status: 'RUNNING', argumentsSummary: '{"path":"outputs/课程反馈总结.md","content":"这是不应进入主对话的正文"}' }),
+    ]);
+    expect(toolGoalCopy(jsonArgs)).toBe('写入文件 课程反馈总结.md');
+    expect(toolInputCopy(jsonArgs)).toBe('课程反馈总结.md');
+    expect(toolGoalCopy(jsonArgs)).not.toContain('这是不应进入主对话的正文');
+    expect(toolGoalCopy(jsonArgs)).not.toContain('outputs/');
+    const [withoutSummary] = projectRuntimeOperations([
+      event(3, 'TOOL_RESULT', { toolInvocationId: 'tool-2', toolName: 'workspace_read', status: 'SUCCEEDED', observation: '只有原始观察' }),
+    ]);
+    expect(toolResultCopy(withoutSummary)).toBeUndefined();
+  });
+
+  it('草稿层抑制跨分片的半截工具名前缀', () => {
+    expect(sanitizeLiveAssistantText('使用 web_sear')).not.toContain('web_sear');
+    expect(sanitizeLiveAssistantText('使用 workspace_rea')).not.toContain('workspace_rea');
+    expect(sanitizeLiveAssistantText('使用 web_search 查询')).toContain('搜索网页');
+    expect(sanitizeLiveAssistantText('正常文本 work')).toContain('work');
+  });
+});
+
+describe('T-08c 运行耗时口径', () => {
+  it('纯 LLM Run 用 run.startedAt 到终态时间，不用首个持久化事件算成 18ms', () => {
+    const base = { ...run({ status: 'COMPLETED' }), startedAt: '2026-12-07T09:00:00.000Z', finishedAt: '2026-12-07T09:00:13.000Z' };
+    const events = [
+      event(1, 'RUN_STARTED', { status: 'RUNNING', task: '任务' }, { occurredAt: '2026-12-07T09:00:12.982Z' }),
+      event(2, 'LLM_RESPONSE', { llmInvocationId: 'llm-1', toolCallCount: 0, text: '直接回答。' }, { occurredAt: '2026-12-07T09:00:12.990Z' }),
+      event(3, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '直接回答。' }, { occurredAt: '2026-12-07T09:00:13.000Z' }),
+    ];
+    const timeline = deriveRunTimeline(events, base);
+    expect(timeline.durationMs).toBe(13_000);
   });
 });

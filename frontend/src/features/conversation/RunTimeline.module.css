@@ -67,6 +67,25 @@
   transform: rotate(180deg);
 }
 
+.progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 6px 0 2px;
+  padding: 7px 10px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  background: var(--surface-soft);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.progressFailed {
+  color: var(--red);
+}
+
 .steps {
   display: grid;
   gap: 2px;
@@ -85,16 +104,33 @@
   overflow-wrap: anywhere;
 }
 
-.narrative p {
-  margin: 0;
+.toolRow {
+  display: block;
+  margin: 1px 0;
 }
 
-.toolRow {
+/* 整卡按钮：原生 button 自带 Enter/Space，焦点环可见。 */
+.toolCard {
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) auto;
+  grid-template-columns: 20px minmax(0, 1fr) 18px;
   gap: 10px;
   align-items: start;
-  padding: 8px 0;
+  width: 100%;
+  padding: 8px 8px 8px 2px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-button);
+  background: transparent;
+  text-align: left;
+}
+
+.toolCard:hover {
+  border-color: var(--line);
+  background: var(--surface-soft);
+}
+
+.toolCard:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
 }
 
 .toolIcon {
@@ -114,22 +150,57 @@
   padding-top: 1px;
 }
 
-.toolMain strong {
-  display: block;
-  color: var(--ink-soft);
-  font-size: var(--text-body);
-  font-weight: 500;
-  line-height: 1.55;
-}
-
-.toolMeta {
+.toolTitle {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
+  min-width: 0;
+}
+
+.toolTitle strong {
+  color: var(--ink-soft);
+  font-size: var(--text-body);
+  font-weight: 550;
+  line-height: 1.55;
+}
+
+.toolSummary {
+  display: block;
+  margin-top: 3px;
   color: var(--muted);
   font-size: var(--text-sm);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.toolSummaryKey {
+  margin-right: 6px;
+  color: var(--muted-soft);
+}
+
+.toolOpen {
+  display: grid;
+  place-items: center;
+  padding-top: 3px;
+  color: var(--muted-soft);
+}
+
+.toolCard:hover .toolOpen,
+.toolCard:focus-visible .toolOpen {
+  color: var(--brand);
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
   white-space: nowrap;
+  border: 0;
 }
 
 .badge {
@@ -154,20 +225,6 @@
 
 .duration {
   color: var(--muted);
-}
-
-.detailButton {
-  min-height: 28px;
-  padding: 0 4px;
-  color: var(--brand);
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  font-size: var(--text-sm);
-}
-
-.detailButton:hover {
-  background: var(--brand-soft);
 }
 
 .unknownPresentation {
@@ -316,6 +373,13 @@
   margin: 0;
 }
 
+/* 终答作为最后一条普通 assistant 消息：无卡片边框、无标签、无对勾。 */
+.finalAnswer {
+  min-width: 0;
+  max-width: 100%;
+  margin-top: 2px;
+}
+
 .answer {
   padding: 16px 18px;
   border: 1px solid var(--line);
@@ -333,6 +397,7 @@
 }
 
 .answerBody {
+  min-width: 0;
   max-width: 40em;
   color: var(--ink);
   font-size: var(--fs-read);
@@ -602,20 +667,16 @@
     max-height: 200px;
   }
 
-  .toolRow {
-    grid-template-columns: 20px minmax(0, 1fr);
-  }
-
-  .toolMeta {
-    grid-column: 2;
-    flex-wrap: wrap;
+  .toolCard {
+    grid-template-columns: 20px minmax(0, 1fr) 16px;
+    padding-top: 10px;
+    padding-bottom: 10px;
   }
 
   .nextRow {
     grid-template-columns: 1fr;
   }
 
-  .detailButton,
   .secondaryButton,
   .ghostButton {
     min-height: 44px;

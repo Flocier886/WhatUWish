@@ -85,7 +85,7 @@ test('流式结束路径：完成后刷新恢复，产物与检查器仍在', as
   await page.getByRole('button', { name: '发送消息' }).click();
 
   await expect(page).toHaveURL(new RegExp(`/c/${MAIN_SESSION_ID}`));
-  await expect(page.getByText('最终回答', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('final-answer')).toBeVisible();
   await expect(page.getByText('主旅程已经完成：输入、工具调用与产物均可在同一会话回看。')).toBeVisible();
   await expect(page.getByRole('region', { name: '关联产物' })).toContainText(MAIN_ARTIFACT_NAME);
   await page.getByRole('button', { name: '打开检查器' }).click();
@@ -96,7 +96,7 @@ test('流式结束路径：完成后刷新恢复，产物与检查器仍在', as
 
   await page.reload();
   await expect(page.locator('.conversation-run')).toHaveCount(1);
-  await expect(page.getByText('最终回答', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('final-answer')).toBeVisible();
   await expect(page.getByRole('region', { name: '关联产物' })).toContainText(MAIN_ARTIFACT_NAME);
   await page.getByRole('button', { name: '打开检查器' }).click();
   await expect(page.getByRole('dialog', { name: '运行详情' })).toBeVisible();

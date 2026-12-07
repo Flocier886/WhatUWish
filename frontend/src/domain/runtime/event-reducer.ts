@@ -132,12 +132,14 @@ function sanitizeArtifactView(value: unknown): ArtifactViewV1 | undefined {
     const toolInvocationId = safeViewText(provenance.toolInvocationId, 128);
     const toolCallId = safeViewText(provenance.toolCallId, 128);
     const stage = safeViewText(provenance.stage, 128);
+    const runTask = safeViewText(provenance.runTask, 2000);
     if (sourceType) sanitized.sourceType = sourceType;
     if (sourceName) sanitized.sourceName = sourceName;
     if (toolInvocationId) sanitized.toolInvocationId = toolInvocationId;
     if (toolCallId) sanitized.toolCallId = toolCallId;
     if (typeof provenance.stepNo === 'number' && Number.isInteger(provenance.stepNo) && provenance.stepNo >= 0) sanitized.stepNo = provenance.stepNo;
     if (stage) sanitized.stage = stage;
+    if (runTask) sanitized.runTask = runTask;
     if (Object.keys(sanitized).length > 0) view.provenance = sanitized;
   }
   return view;

@@ -15,8 +15,8 @@ import { artifactRendererRegistry } from '../renderers/artifactRenderers';
 import { useArtifactDownload } from '../useArtifactDownload';
 import { artifactLibraryApi } from './ArtifactLibraryApi';
 import {
-  artifactSourcePath, artifactTypeLabel, formatArtifactSize, formatArtifactTime, humanArtifactSummary,
-  isWorkbenchArtifact, sessionName, toArtifactReference,
+  artifactRunSourceLabel, artifactSourcePath, artifactTypeLabel, formatArtifactSize, formatArtifactTime,
+  humanArtifactSummary, isWorkbenchArtifact, sessionName, toArtifactReference,
 } from './artifactDisplay';
 import { useArtifactLibrary } from './useArtifactLibrary';
 import { useOnlineStatus } from './useOnlineStatus';
@@ -102,6 +102,7 @@ function ArtifactPreviewPanel({ item, sessionTitles, dataSource, online, onClose
   const size = formatArtifactSize(item.size);
   const time = formatArtifactTime(item.createdAt);
   const session = sessionName(item.sessionId, sessionTitles);
+  const runSource = artifactRunSourceLabel(item.provenance);
 
   const copyName = async () => {
     if (typeof navigator === 'undefined' || !navigator.clipboard) {
@@ -123,6 +124,7 @@ function ArtifactPreviewPanel({ item, sessionTitles, dataSource, online, onClose
         <h2 title={item.name}>{item.name}</h2>
         <p>{[typeLabel, size, time].filter(Boolean).join(' · ')}</p>
         <p>{session}</p>
+        <p data-artifact-provenance>来源 Run：{runSource}</p>
       </div>
       <div className={styles.previewHeaderActions}>
         <IconButton label="复制名称" size="sm" onClick={() => { void copyName(); }}><Link2 size={16} aria-hidden="true" /></IconButton>
@@ -484,11 +486,12 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
             const size = formatArtifactSize(item.size);
             const time = formatArtifactTime(item.createdAt);
             const session = sessionName(item.sessionId, sessionTitles);
+            const runSource = artifactRunSourceLabel(item.provenance);
             const meta = [time, size].filter(Boolean).join(' · ') || '时间未知';
             const summary = humanArtifactSummary(item.summary);
             // 可访问名称先逐字复现行内可见文本（名称/摘要/徽标/会话/时间大小），再补类型；
             // 类型若插在中间会打断 axe 的可见文本连续子序列判定。
-            const visibleLabel = [item.name, summary, ...artifactBadges(item), session, meta]
+            const visibleLabel = [item.name, summary, ...artifactBadges(item), runSource, session, meta]
               .filter(Boolean).join('');
             const rowLabel = `${visibleLabel}，${typeLabel}`;
             return <li key={item.artifactId}>
@@ -503,6 +506,7 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
                 <span className={styles.rowCopy}>
                   <span className={styles.rowName} title={item.name}>{item.name}</span>
                   {summary && <span className={styles.rowSummary}>{summary}</span>}
+                  <span className={styles.rowSource} title={runSource}>来源 Run：{runSource}</span>
                   <ItemBadges item={item} />
                 </span>
                 <span className={styles.rowSession}>{session}</span>

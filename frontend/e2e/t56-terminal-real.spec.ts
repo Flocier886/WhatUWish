@@ -168,7 +168,7 @@ test('E4 真实上限后“继续”：新 Run 产生，旧 Run 不重复最终�
   await expect(page.locator('.conversation-run')).toHaveCount(2, { timeout: 30_000 });
 
   // 新 Run 可能完成，也可能再次明确失败；两种都接受，但不允许旧 Run 变成成功。
-  const finalAnswer = page.getByText('最终回答', { exact: true });
+  const finalAnswer = page.getByTestId('final-answer');
   const failureAlerts = async () => (await stepLimitAlert(page).count()) + (await genericFailureAlert(page).count());
   await expect.poll(async () => (await finalAnswer.count()) > 0 || (await failureAlerts()) >= 2, {
     timeout: 150_000,

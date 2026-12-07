@@ -455,13 +455,13 @@ describe('RuntimeProvider', () => {
       retryable: false, action: 'BACK', traceId: 'trace-cancel-409',
     });
     const cancelRun = vi.fn().mockRejectedValue(failure);
-    render(<RuntimeProvider dataSource={createDataSource({ cancelRun })}><CancelProbe runId={run.runId} /></RuntimeProvider>);
+    render(<RuntimeProvider dataSource={createDataSource({ cancelRun, getRunReplay: async () => ({ run, events: [] }) })}><CancelProbe runId={run.runId} /></RuntimeProvider>);
 
     await user.click(screen.getByRole('button', { name: '启动' }));
     await waitFor(() => expect(screen.getByTestId('cancel-state').textContent).toBe('CONNECTING|false|false|IDLE'));
     await user.click(screen.getByRole('button', { name: '停止' }));
 
-    await waitFor(() => expect(screen.getByTestId('cancel-state').textContent).toBe('CONNECTING|false|true|false|false|'));
+    await waitFor(() => expect(screen.getByTestId('cancel-state').textContent).toBe('RUNNING|false|true|false|false|'));
   });
 
   it('409 后标记为不可停止但保留 RUNNING，重复请求不会锁死或伪造终态', async () => {
@@ -470,16 +470,16 @@ describe('RuntimeProvider', () => {
       status: 409, code: 'RUN_NOT_CANCELLABLE', message: '该运行已经结束，无需停止。',
       retryable: false, action: 'BACK', traceId: 'trace-orphan-409',
     }));
-    render(<RuntimeProvider dataSource={createDataSource({ cancelRun })}><UnstoppableProbe runId={run.runId} /></RuntimeProvider>);
+    render(<RuntimeProvider dataSource={createDataSource({ cancelRun, getRunReplay: async () => ({ run, events: [] }) })}><UnstoppableProbe runId={run.runId} /></RuntimeProvider>);
 
     await user.click(screen.getByRole('button', { name: '启动孤儿' }));
     await waitFor(() => expect(screen.getByTestId('unstoppable-state').textContent).toBe('CONNECTING|false|false|false'));
     await user.click(screen.getByRole('button', { name: '再次停止' }));
-    await waitFor(() => expect(screen.getByTestId('unstoppable-state').textContent).toBe('CONNECTING|false|true|true'));
+    await waitFor(() => expect(screen.getByTestId('unstoppable-state').textContent).toBe('RUNNING|false|true|true'));
 
     await user.click(screen.getByRole('button', { name: '再次停止' }));
     await waitFor(() => expect(cancelRun).toHaveBeenCalledTimes(2));
-    expect(screen.getByTestId('unstoppable-state').textContent).toBe('CONNECTING|false|true|true');
+    expect(screen.getByTestId('unstoppable-state').textContent).toBe('RUNNING|false|true|true');
   });
 
   it('重复点击停止保持幂等请求，终态前持续显示正在停止', async () => {

@@ -50,6 +50,22 @@ export function isWorkbenchArtifact(item: ArtifactViewV1): boolean {
   return item.provenance?.sourceName === WORKBENCH_SOURCE_NAME;
 }
 
+/**
+ * T-08c §12.4：产物行只显示后端给的 Run 任务/用户消息（provenance.sourceName）。
+ * 缺失时显示“本会话产物”，不得回退到会话首条消息或当前会话标题。
+ */
+export function artifactRunSourceLabel(provenance?: { sourceName?: string | null; runTask?: string | null } | null): string {
+  const task = provenance?.runTask?.trim();
+  if (task) return task;
+  const source = provenance?.sourceName?.trim();
+  if (!source) return '本会话产物';
+  if (source === WORKBENCH_SOURCE_NAME) return '图片生成工作台';
+  // 旧/实时投影里的 sourceName 可能是工具名（如 workspace_register），不是 Run 任务；
+  // 这种工程标识不能当用户可读来源，按缺失处理。
+  if (/^[a-z][a-z0-9_]*$/i.test(source)) return '本会话产物';
+  return source;
+}
+
 export function artifactSourcePath(item: ArtifactViewV1): string | undefined {
   if (isWorkbenchArtifact(item)) return '/images';
   if (item.sessionId && item.runId) return `/c/${encodeURIComponent(item.sessionId)}/runs/${encodeURIComponent(item.runId)}`;

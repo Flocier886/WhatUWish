@@ -80,6 +80,32 @@ describe('useArtifactPreview', () => {
     expect(signals[1].aborted).toBe(true);
   });
 
+  it('依赖抖动/用户关闭触发的客户端 abort 不显示为预览失败', async () => {
+    const first = deferred<{ kind: 'text'; content: string }>();
+    const second = deferred<{ kind: 'text'; content: string }>();
+    const source: ArtifactContentDataSource = {
+      loadPreview: vi.fn((_runId, artifactId) => (artifactId === 'a' ? first.promise : second.promise)),
+      download: vi.fn(),
+    };
+    const { result, rerender } = renderHook(
+      ({ current, open }) => useArtifactPreview({ artifact: artifact(current), open, rendererSupported: true, dataSource: source }),
+      { initialProps: { current: 'a', open: true } },
+    );
+    rerender({ current: 'b', open: true });
+    await act(async () => {
+      first.reject(new DOMException('The operation was aborted.', 'AbortError'));
+      await Promise.resolve();
+    });
+    // 旧请求被 abort 只代表依赖变化，不能把新预览打成失败。
+    expect(result.current.status).toBe('LOADING');
+    await act(async () => { second.resolve({ kind: 'text', content: 'fresh' }); });
+    expect(result.current).toMatchObject({ status: 'READY', value: { kind: 'text', content: 'fresh' } });
+
+    rerender({ current: 'b', open: false });
+    expect(result.current.status).toBe('IDLE');
+    expect(result.current.status).not.toBe('NETWORK_ERROR');
+  });
+
   it('为二进制图片创建 Object URL，并在关闭、切换和卸载时释放', async () => {
     const createObjectURL = vi.fn().mockReturnValueOnce('blob:image-a').mockReturnValueOnce('blob:image-b');
     const revokeObjectURL = vi.fn();

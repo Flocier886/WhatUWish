@@ -976,6 +976,8 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         // 只标记“不可停止”，不伪造 CANCELLED/COMPLETED/FAILED 终态。
         if (isNonCancellableError(error)) {
           setUnstoppableRunIds((current) => current.has(runId) ? current : new Set(current).add(runId));
+          // 服务端已无活跃取消令牌：以权威回放刷新真实终态，错误块才可能显示“已完成/已取消”。
+          void loadReplay(runId);
         }
         dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `cancel-${Date.now()}`, runId,
           message: error instanceof Error ? error.message : '停止请求失败，请稍后重试。' } });

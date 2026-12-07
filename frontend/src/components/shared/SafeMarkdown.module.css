@@ -24,9 +24,41 @@
 }
 
 .answer {
+  min-width: 0;
+  max-width: 100%;
   font-size: var(--fs-ui);
   line-height: 1.8;
 }
+
+/* T-08b：终答与过程段落共用完整版式；标题必须明显高于正文，表格必须可横向滚动。 */
+.answer h1,
+.answer h2,
+.answer h3,
+.answer h4 {
+  color: var(--ink);
+  line-height: 1.35;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+}
+
+.answer h1 { margin: 1.1em 0 .55em; font-size: var(--fs-page); font-weight: 700; }
+.answer h2 { margin: 1.25em 0 .5em; font-size: var(--fs-section); font-weight: 650; }
+.answer h3 { margin: 1.15em 0 .45em; font-size: 17px; font-weight: 650; }
+.answer h4 { margin: 1em 0 .4em; font-size: var(--fs-read); font-weight: 650; }
+.answer > :first-child { margin-top: 0; }
+.answer p { margin: 0 0 .75em; }
+.answer p:last-child { margin-bottom: 0; }
+.answer ul,
+.answer ol { margin: .25em 0 .9em; padding-left: 24px; }
+.answer li + li { margin-top: 4px; }
+.answer li > :where(ul, ol) { margin: 4px 0 2px; }
+.answer blockquote { margin: 1em 0; padding: 2px 0 2px 14px; border-left: 3px solid var(--line-strong); color: var(--muted); }
+.answer hr { margin: 1.4em 0; border: 0; border-top: 1px solid var(--line); }
+.answer a { color: var(--brand); text-decoration-thickness: 1px; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.answer code { padding: 2px 5px; border-radius: 4px; background: var(--surface-muted); font-family: Consolas, 'Courier New', monospace; font-size: .9em; }
+.answer .codeBlock pre code { padding: 0; background: transparent; font-size: inherit; white-space: pre; }
+.answer .tableScroll { margin: 12px 0; }
+.answer .tableScroll table { min-width: 480px; }
 
 .document {
   width: min(100%, 72ch);

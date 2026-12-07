@@ -1,11 +1,14 @@
 import {
-  Bot, Check, ChevronDown, CircleAlert, CircleCheck, CircleDashed, CircleX, Copy, FileText,
+  Bot, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleX, Copy, FileText,
   LoaderCircle, Square,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useInRouterContext } from 'react-router-dom';
 import type { ArtifactReference, DesktopControlPayload, InputFilePayload, LlmResponsePayload, LlmStreamDraft, RunSummary, RuntimeConsoleState, RuntimeEvent } from '@/domain/runtime/types';
-import { deriveRunTimeline, sanitizeAssistantText, sanitizeLiveAssistantText, toolActionLabels, userFacingRunError, type RunTimelineAssistantItem, type RunTimelineItem, type RunTimelineToolItem } from '@/domain/runtime/run-timeline';
+import {
+  deriveRunTimeline, sanitizeAssistantText, sanitizeLiveAssistantText, toolActionLabels, toolGoalCopy, toolResultLabel,
+  userFacingRunError, type RunTimelineAssistantItem, type RunTimelineItem, type RunTimelineToolItem,
+} from '@/domain/runtime/run-timeline';
 import { projectRuntimeOperations, type RuntimeOperation } from '@/domain/runtime/runtime-operation';
 import { runtimeStageStatusLabel } from '@/domain/runtime/runtime-operation-copy';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
@@ -75,22 +78,83 @@ function StateIcon({ state }: { state: RuntimeOperation['state'] }) {
   return <CircleCheck size={15} aria-hidden="true" />;
 }
 
+function formatElapsed(milliseconds: number): string {
+  const seconds = Math.max(0, Math.floor(milliseconds / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}m ${String(seconds % 60).padStart(2, '0')}s`;
+}
+
+/**
+ * T-08b §12.1.3：运行中必须能判断还在推进。
+ * 只使用已有 operation/事件事实；没有 stepNo 时显示“个操作”，不伪造步数或百分比。
+ */
+function RunProgress({ run, events, operations, active }: {
+  run: RunSummary; events: RuntimeEvent[]; operations: RuntimeOperation[]; active: boolean;
+}) {
+  const startMs = useMemo(() => {
+    const runStarted = run.startedAt ? Date.parse(run.startedAt) : Number.NaN;
+    if (Number.isFinite(runStarted)) return runStarted;
+    const first = events.map((event) => Date.parse(event.occurredAt)).find((value) => Number.isFinite(value));
+    return first ?? Date.now();
+  }, [events, run.startedAt]);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [active]);
+  if (!active) return null;
+
+  const running = operations.filter((operation) => operation.state === 'RUNNING');
+  const completed = operations.filter((operation) => operation.state === 'SUCCEEDED' || operation.state === 'PARTIAL_SUCCESS').length;
+  const failed = operations.filter((operation) => operation.state === 'FAILED').length;
+  const stepNumbers = operations.map((operation) => operation.stepNo).filter((value): value is number => typeof value === 'number');
+  const unit = stepNumbers.length > 0 ? '步' : '个操作';
+  const currentStep = running.find((operation) => typeof operation.stepNo === 'number')?.stepNo
+    ?? (stepNumbers.length > 0 ? Math.max(...stepNumbers) : undefined);
+  const currentAction = running.at(-1) ? toolActionLabels[running.at(-1)!.toolName] ?? '执行一步操作' : '等待模型输出';
+  const position = currentStep !== undefined
+    ? `正在第 ${currentStep} 步`
+    : operations.length > 0 ? `正在执行第 ${operations.length} 个操作` : '正在等待模型输出';
+
+  return <p className={styles.progress} data-testid="run-progress">
+    <span>{position}</span>
+    <span>已完成 {completed} {unit}</span>
+    {failed > 0 && <span className={styles.progressFailed}>失败 {failed} {unit}</span>}
+    <span>已运行 {formatElapsed(now - startMs)}</span>
+    <span>当前：{currentAction}</span>
+  </p>;
+}
+
+/**
+ * T-08b §12.1.1/§12.1.2：整卡可点，键盘可聚焦，Enter/Space 由原生 button 触发；
+ * 主对话只显示目标/结果/耗时，参数与 observation 仍只在右侧技术详情。
+ */
 function ToolStep({ item, runId, onSelect }: { item: RunTimelineToolItem; runId: string; onSelect: (target: RuntimeWorkspaceTarget) => void }) {
   const duration = formatStepDuration(item.durationMs);
   const state = item.operation.state;
+  const goal = toolGoalCopy(item.operation);
+  const result = toolResultLabel(item.operation);
+  const statusLabel = operationStateLabel(state);
   return <li className={`${styles.toolRow} ${state === 'RUNNING' ? styles.toolRunning : ''}`}>
-    <span className={styles.toolIcon} aria-hidden="true"><StateIcon state={state} /></span>
-    <span className={styles.toolMain}>
-      <strong>{item.actionLabel}</strong>
-    </span>
-    <span className={styles.toolMeta}>
-      <span className={`${styles.badge} ${state === 'RUNNING' ? styles.badgeRunning : state === 'FAILED' ? styles.badgeFailed : ''}`}>
-        {operationStateLabel(state)}
+    <button type="button" className={styles.toolCard} data-testid={`tool-step-${item.operation.operationId}`}
+      onClick={() => onSelect({ kind: 'operation', runId, operationId: item.operation.operationId })}>
+      <span className={styles.toolIcon} aria-hidden="true"><StateIcon state={state} /></span>
+      <span className={styles.toolMain}>
+        <span className={styles.toolTitle}>
+          <strong>{item.actionLabel}</strong>
+          <span className={`${styles.badge} ${state === 'RUNNING' ? styles.badgeRunning : state === 'FAILED' ? styles.badgeFailed : ''}`}>
+            {statusLabel}
+          </span>
+          {duration && <span className={styles.duration}>{duration}</span>}
+        </span>
+        <span className={styles.toolSummary}><span className={styles.toolSummaryKey}>目标</span>{goal ?? '该步骤无摘要'}</span>
+        <span className={styles.toolSummary}><span className={styles.toolSummaryKey}>结果</span>{result}</span>
       </span>
-      {duration && <span className={styles.duration}>{duration}</span>}
-      <button type="button" className={styles.detailButton} aria-label={`查看${item.actionLabel}明细`}
-        onClick={() => onSelect({ kind: 'operation', runId, operationId: item.operation.operationId })}>明细</button>
-    </span>
+      <span className={styles.toolOpen}><ChevronRight size={15} aria-hidden="true" /><span className={styles.visuallyHidden}>打开详情</span></span>
+    </button>
   </li>;
 }
 
@@ -167,7 +231,11 @@ function buildLlmLiveTurns(
     const invocationId = llmInvocationIdOf(event);
     if (!invocationId) return;
     if (event.eventType === 'LLM_RESPONSE') {
-      responses.set(invocationId, { event, text: (event.payload as LlmResponsePayload).text ?? '' });
+      const responsePayload = event.payload as LlmResponsePayload;
+      // toolCallCount=0 是终答轮：交给下方普通 assistant 消息，不再作为过程 live 块。
+      if (responsePayload.toolCallCount !== 0) {
+        responses.set(invocationId, { event, text: responsePayload.text ?? '' });
+      }
     }
     if (event.eventType === 'LLM_REASONING') {
       reasonings.set(invocationId, { event, text: (event.payload as LlmResponsePayload).text ?? '' });
@@ -241,6 +309,9 @@ function RunConversation({
   const [fileError, setFileError] = useState<string>();
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [manualProcessOpen, setManualProcessOpen] = useState<boolean>();
+  // T-08b §12.2：运行中转完成时不得因自动折叠造成大块 CLS；一旦自动展开就保持到用户手动切换。
+  const [autoProcessOpen, setAutoProcessOpen] = useState<boolean>(() => run.status === 'CONNECTING'
+    || run.status === 'RUNNING' || run.status === 'WAITING_USER_INPUT');
   const events = useMemo(() => state.eventsByRunId[run.runId] ?? [], [run.runId, state.eventsByRunId]);
   const inputFiles = useMemo(() => events.filter((event) => event.eventType === 'INPUT_FILE')
     .map((event) => event.payload as InputFilePayload).sort((a, b) => a.order - b.order), [events]);
@@ -271,6 +342,9 @@ function RunConversation({
   const llmDrafts = useMemo(() => Object.values(state.llmDraftsByInvocationId ?? {})
     .filter((draft) => draft.runId === run.runId), [run.runId, state.llmDraftsByInvocationId]);
   const archivedLlmDrafts = state.llmArchivedDraftsByRunId?.[run.runId] ?? EMPTY_LLM_DRAFTS;
+  useEffect(() => {
+    if (isActive || isWaiting || archivedLlmDrafts.length > 0) setAutoProcessOpen(true);
+  }, [archivedLlmDrafts.length, isActive, isWaiting]);
   const liveTurns = useMemo(
     () => buildLlmLiveTurns(run, events, llmDrafts, archivedLlmDrafts, state.artifactsById),
     [run, events, llmDrafts, archivedLlmDrafts, state.artifactsById],
@@ -287,7 +361,7 @@ function RunConversation({
   ].sort((left, right) => left.sequence - right.sequence);
   const hasProcess = processEntries.length > 0;
   // 完成/失败/取消默认折叠；运行中、等待回答，或失败/取消保留了已收部分时默认展开。
-  const processOpen = manualProcessOpen ?? (isActive || isWaiting || archivedLlmDrafts.length > 0);
+  const processOpen = manualProcessOpen ?? autoProcessOpen;
   const stepDuration = formatDuration(timeline.durationMs);
   const deepSearch = effectiveOperations.filter((operation) => operation.toolName === 'deep_search_tool');
   const latestOperation = effectiveOperations.at(-1)
@@ -316,17 +390,28 @@ function RunConversation({
     .find((item): item is RunTimelineAssistantItem => item.kind === 'assistant');
   const partialResult = lastAssistant?.text ?? '';
   const finalText = timeline.finalAnswer?.text ?? '';
-  const answerText = isCompleted ? finalText : isFailed || isCancelled ? partialResult : finalText;
+  // 运行中终答轮可能先于 RUN_COMPLETED 到达（toolCallCount=0）；把它作为同一条普通 assistant 消息展示，
+  // 避免完成瞬间再从过程区换一块 DOM。
+  const activeFinalText = useMemo(() => {
+    if (!isActive) return '';
+    const event = [...events].reverse().find((item) => item.eventType === 'LLM_RESPONSE'
+      && (item.payload as LlmResponsePayload).toolCallCount === 0);
+    return event ? sanitizeAssistantText((event.payload as LlmResponsePayload).text, state.artifactsById) : '';
+  }, [events, isActive, state.artifactsById]);
+  const answerText = isCompleted ? finalText
+    : isActive ? activeFinalText || finalText
+      : isFailed || isCancelled ? partialResult : finalText;
   // 失败分支只看结构化 errorCode；回放缺终态事件时回退到 Run 快照上的 error。
   const failureErrorCode = isFailed ? timeline.terminal?.errorCode ?? run.error?.code : undefined;
   // P1-1：主对话错误块不直接渲染原始异常/内部 URL；原始值仍在 run.error / events 中供检查器查看。
   const failureMessage = timeline.terminal?.summary
     ?? userFacingRunError(run.error?.code, run.error?.message);
   const isMaxStepsFailure = isFailed && failureErrorCode === 'MAX_STEPS_REACHED';
-  const answerLabel = isCompleted ? '最终回答' : isActive || isWaiting ? '回答' : '目前的结果 · 已保留';
+  // §12.1.7：终答是最后一条普通 assistant 消息，不再有“最终回答”卡片/标签/对勾。
+  const answerLabel = '回答';
   // 运行中已有 live 正文块时不再显示“正在生成回答”占位，避免同一轮出现两块。
   const hasLiveContent = liveTurns.some((turn) => Boolean(turn.content) || turn.contentStreaming);
-  const showAnswer = isActive && hasLiveContent
+  const showAnswer = isActive && hasLiveContent && !activeFinalText
     ? false
     : isCompleted ? true : isFailed || isCancelled ? Boolean(answerText) : isActive ? true : Boolean(answerText);
 
@@ -395,6 +480,8 @@ function RunConversation({
           </div>}
       </div>
 
+      <RunProgress run={run} events={events} operations={effectiveOperations} active={isActive} />
+
       {hasProcess && processOpen && <ol className={styles.steps} aria-label="执行步骤">
         {processEntries.map((entry) => entry.kind === 'turn'
           ? <LlmLiveTurn key={`llm-turn-${entry.turn.llmInvocationId}`} turn={entry.turn} />
@@ -428,14 +515,13 @@ function RunConversation({
         </>}
       </div>}
 
-      {showAnswer && <section className={styles.answer} data-testid="final-answer" aria-label={answerLabel}>
-        <div className={styles.answerLabel}>{isCompleted ? <CircleCheck size={13} aria-hidden="true" /> : isFailed || isCancelled ? <CircleAlert size={13} aria-hidden="true" /> : <LoaderCircle className={styles.spin} size={13} aria-hidden="true" />}<span>{answerLabel}</span></div>
+      {showAnswer && <section className={styles.finalAnswer} data-testid={isCompleted ? 'final-answer' : 'partial-result'} aria-label={answerLabel}>
         {answerText
           ? <div className={styles.answerBody}><SafeMarkdown content={answerText} /></div>
           : isCompleted
             ? <p className={styles.answerEmpty}>运行已完成，但没有可展示的结论。</p>
             : <p className={styles.answerPending}>正在生成回答</p>}
-        {answerText && isCompleted && <div className={styles.answerActions}>
+        {answerText && (isCompleted || isFailed || isCancelled) && <div className={styles.answerActions}>
           <button type="button" onClick={() => { void copyText(answerText); }} aria-label="复制回答原文" title="复制回答原文">
             {copyState === 'copied' ? <Check size={16} /> : <Copy size={16} />}<span>复制</span>
           </button>
@@ -446,7 +532,7 @@ function RunConversation({
       {deliverables.length > 0 && <div className={styles.deliverables}>
         {primaryArtifact && <p className={styles.primaryArtifact}>主产物 · <strong>{primaryArtifact.name}</strong></p>}
         {orphanCount > 0 && <p className={styles.primaryArtifact}>有 {orphanCount} 个交付物未记录来源。</p>}
-        <ArtifactReferenceList artifacts={deliverables} compact heading="交付物"
+        <ArtifactReferenceList artifacts={deliverables} compact heading="交付物" runActive={isActive || isWaiting}
           onSelectArtifact={(artifact) => onWorkspaceSelect({ kind: 'artifact', runId: run.runId, artifactId: artifact.artifactId })} />
       </div>}
 

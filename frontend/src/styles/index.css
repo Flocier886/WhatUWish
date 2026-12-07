@@ -859,9 +859,74 @@ body {
   bottom: calc(100% + 12px);
 }
 
+/* T-08b §12.1.5：停止失败固定在会话区/输入区上方，样式与文案可预期，不浮在不规则位置。 */
+.chat-composer-shell > .error-notice,
+.chat-composer-shell > .inline-notice {
+  box-sizing: border-box;
+  width: min(calc(100% - 48px), var(--content-width, 720px));
+  margin: 8px auto 0;
+}
+
+.chat-composer-shell > .error-notice {
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-button);
+  background: var(--red-soft);
+  color: var(--ink-soft);
+}
+
+.chat-composer-shell > .error-notice .error-notice-title {
+  margin: 0 0 3px;
+  color: var(--red);
+  font-size: var(--fs-ui);
+  font-weight: 650;
+}
+
+.chat-composer-shell > .error-notice .error-notice-message {
+  margin: 0;
+  font-size: var(--fs-meta);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.chat-composer-shell > .error-notice .error-notice-action {
+  min-height: 32px;
+  margin-top: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-button);
+  background: var(--surface);
+  color: var(--ink-soft);
+  font-size: var(--fs-meta);
+}
+
+.chat-composer-shell > .error-notice .error-notice-action:hover {
+  border-color: var(--control-border);
+}
+
+.chat-composer-shell > .error-notice .error-notice-details {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
 @media (max-width: 760px) {
+  .chat-composer-shell > .error-notice,
+  .chat-composer-shell > .inline-notice {
+    width: calc(100% - 28px);
+  }
+}
+
+@media (max-width: 760px) {
+  /* T-08c：390 下按钮进入文档流，避免覆盖会话里的表格/代码块内容。 */
   .chat-composer-shell > .return-latest-button {
-    bottom: calc(100% + 8px);
+    position: static;
+    left: auto;
+    bottom: auto;
+    display: flex;
+    width: fit-content;
+    margin: 0 auto 8px;
+    transform: none;
   }
 }
 

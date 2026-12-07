@@ -64,7 +64,7 @@ test('E1 运行中停止：5s 内已停止，无最终回答，步骤与部分�
   expect(state.cancelCalls).toBe(1);
   expect(state.cancelRequests).toEqual([state.runs[0].runId]);
   await expect(page.getByText('最终回答', { exact: true })).toHaveCount(0);
-  await expect(page.getByRole('region', { name: '目前的结果 · 已保留' })).toContainText(T56_PARTIAL_TEXT);
+  await expect(page.getByTestId('partial-result')).toContainText(T56_PARTIAL_TEXT);
   await expect(page.getByRole('button', { name: /已完成 1 步/ })).toBeVisible();
   await expect(page.getByRole('button', { name: '停止运行' })).toHaveCount(0);
   await expect(page.locator('.agent-live-status')).toHaveCount(0);
@@ -83,7 +83,7 @@ test('E2 取消后刷新：恢复取消态，回放只读，不自动重跑', as
   await expect(page.getByText('回放 · 只读')).toBeVisible();
   await expect(page.locator('.conversation-run')).toHaveCount(1);
   await expect(page.getByText('最终回答', { exact: true })).toHaveCount(0);
-  await expect(page.getByRole('region', { name: '目前的结果 · 已保留' })).toContainText(T56_PARTIAL_TEXT);
+  await expect(page.getByTestId('partial-result')).toContainText(T56_PARTIAL_TEXT);
   expect(state.runCalls).toBe(1);
   expect(state.cancelCalls).toBe(1);
 });
@@ -99,7 +99,7 @@ test('E3 达到步数上限：终态失败，出现可继续文案，部分结�
   await expect(alert).toContainText(/发送“继续”可接着做/);
   await expect(page.getByText('最终回答', { exact: true })).toHaveCount(0);
   await expect(page.getByText(/已停止/)).toHaveCount(0);
-  await expect(page.getByRole('region', { name: '目前的结果 · 已保留' })).toContainText(T56_PARTIAL_TEXT);
+  await expect(page.getByTestId('partial-result')).toContainText(T56_PARTIAL_TEXT);
   await expect(page.getByRole('button', { name: /已完成 1 步/ })).toBeVisible();
 });
 
@@ -134,7 +134,7 @@ test('E4 上限后发送“继续”：新 Run 产生，旧 Run 不重复最终�
   await expect(page.locator('.conversation-run')).toHaveCount(2);
   expect(state.runCalls).toBe(2);
   await expect(page.getByText(T56_COMPLETED_SUMMARY)).toBeVisible();
-  await expect(page.getByText('最终回答', { exact: true })).toHaveCount(1);
+  await expect(page.getByTestId('final-answer')).toHaveCount(1);
   // 旧 Run 的失败终态仍在，不被新 Run 的成功回答覆盖。
   await expect(stepLimitAlert).toBeVisible();
   await expect(page.getByText(T56_CONTINUE_TASK, { exact: true })).toBeVisible();
@@ -166,7 +166,7 @@ test('E5 取消 Run 回放：保留取消态与部分结果，不变成完成', 
   await expect(page.getByText(/已停止/)).toBeVisible();
   await expect(page.getByText('回放 · 只读')).toBeVisible();
   await expect(page.getByText('最终回答', { exact: true })).toHaveCount(0);
-  await expect(page.getByRole('region', { name: '目前的结果 · 已保留' })).toContainText(T56_PARTIAL_TEXT);
+  await expect(page.getByTestId('partial-result')).toContainText(T56_PARTIAL_TEXT);
   // 取消前真实产生的产物可以显示，但必须具备显式 ARTIFACT_CREATED 来源。
   await expect(page.getByText(T56_ARTIFACT_NAME).first()).toBeVisible();
 });

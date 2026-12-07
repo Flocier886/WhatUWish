@@ -111,11 +111,38 @@ describe('ChatPage 停止失败恢复', () => {
     const user = await openOrphanSession(source);
 
     await user.click(screen.getByRole('button', { name: '停止运行' }));
-    expect(await screen.findByText('该运行已经结束，无需停止。')).toBeInTheDocument();
+    expect(await screen.findByText(/该运行已经结束，无需停止。/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '刷新状态' })).toBeInTheDocument();
 
     await expectSessionRecovered(user, source);
     // 不伪造终态：Run 记录仍保持服务端返回的 RUNNING。
     expect(source.startRun).toHaveBeenCalledTimes(1);
+  });
+
+  it('网络失败：不显示“已停止”，给出原因与“重试停止”', async () => {
+    class RetryCancelSource extends OrphanSource {
+      cancelCalls = 0;
+      override async cancelRun(): Promise<CancelRunResult> {
+        this.cancelCalls += 1;
+        if (this.cancelCalls === 1) {
+          throw new AppError({
+            status: 0, code: 'NETWORK_ERROR', message: '网络不可用，停止请求未发送。',
+            retryable: true, action: 'RETRY',
+          });
+        }
+        return { runId: orphanRun.runId, status: 'CANCELLED', accepted: true };
+      }
+    }
+    const source = new RetryCancelSource(new Error('unused'));
+    const user = await openOrphanSession(source);
+
+    await user.click(screen.getByRole('button', { name: '停止运行' }));
+    expect(await screen.findByText(/无法确认停止请求是否送达/)).toBeInTheDocument();
+    expect(screen.getByText('停止请求未确认')).toBeInTheDocument();
+    expect(screen.queryByText(/已停止/)).not.toBeInTheDocument();
+    const retry = screen.getByRole('button', { name: '重试停止' });
+    await user.click(retry);
+    expect(source.cancelCalls).toBe(2);
   });
 
   it('孤儿 RUNNING + 404：同样解除锁死并保留内联错误', async () => {
@@ -126,7 +153,8 @@ describe('ChatPage 停止失败恢复', () => {
     const user = await openOrphanSession(source);
 
     await user.click(screen.getByRole('button', { name: '停止运行' }));
-    expect(await screen.findByText('运行不存在或已被删除。')).toBeInTheDocument();
+    expect(await screen.findByText(/运行不存在或已被删除。/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '刷新状态' })).toBeInTheDocument();
 
     await expectSessionRecovered(user, source);
   });

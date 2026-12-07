@@ -29,6 +29,8 @@ export interface RuntimeOperation {
   startedAt?: string;
   updatedAt: string;
   argumentsSummary?: string;
+  /** 后端受控结构化结果摘要；缺失时不从 observation 猜测。 */
+  resultSummary?: string;
   observation?: string;
   errorCode?: string;
   errorMessage?: string;
@@ -113,6 +115,7 @@ function applyResult(operation: MutableRuntimeOperation, event: RuntimeEvent): v
   operation.dispatchOrder = payload.dispatchOrder ?? operation.dispatchOrder;
   operation.association = payload.association ?? operation.association;
   operation.argumentsSummary = payload.argumentsSummary ?? operation.argumentsSummary;
+  operation.resultSummary = payload.resultSummary ?? operation.resultSummary;
   operation.observation = payload.observation;
   operation.errorCode = payload.errorCode;
   operation.errorMessage = payload.errorMessage;
