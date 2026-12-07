@@ -816,7 +816,8 @@ public class LedgerRecordingService {
         }
         if (result != null) {
             putIfPresent(ext, "resultSummary", ToolEventSummary.result(result.getToolName(), result.getStatus(),
-                    result.isSuccess(), result.getStructuredOutput(), result.getArtifactDescriptors()));
+                    result.isSuccess(), result.getStructuredOutput(), result.getArtifactDescriptors(),
+                    result.getErrorCode(), result.getErrorMessage()));
         }
         return ext;
     }
@@ -828,7 +829,8 @@ public class LedgerRecordingService {
             return ext;
         }
         String summary = ToolEventSummary.result(result.getToolName(), result.getStatus(), result.isSuccess(),
-                result.getStructuredOutput(), result.getArtifactDescriptors());
+                result.getStructuredOutput(), result.getArtifactDescriptors(),
+                result.getErrorCode(), result.getErrorMessage());
         if (StringUtils.isNotBlank(summary)) {
             ext.put("resultSummary", summary);
         } else {
