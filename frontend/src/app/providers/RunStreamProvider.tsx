@@ -101,6 +101,8 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
 }>) {
   const [state, dispatch] = useReducer(runtimeReducer, sessionId, createInitialState);
   const controllers = useRef(new Map<string, AbortController>());
+  /** T-17 P2-1：同一 Run 同一时间只允许一条 attach 在途；并发触发直接复用/忽略。 */
+  const attachInFlight = useRef(new Set<string>());
   const terminalRunIds = useRef(new Set<string>());
   const sessionRef = useRef(sessionId);
   const mounted = useRef(true);
@@ -511,7 +513,7 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       reconnectTimers.current.set(runId, timer);
     };
 
-    const runAttempt = async (runId: string, attempt: number, mode: 'reconnect' | 'fresh' = 'reconnect') => {
+    const runAttemptInner = async (runId: string, attempt: number, mode: 'reconnect' | 'fresh' = 'reconnect') => {
       if (terminalRunIds.current.has(runId)) {
         freshAttachActive.current.delete(runId);
         llmBaselineRunIds.current.delete(runId);
@@ -621,6 +623,20 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       }
       // 正常关闭但未收到终态：按一次失败继续退避。
       scheduleAttempt(runId, attempt + 1);
+    };
+
+    /**
+     * P2-1：fresh attach 与 visibility reconnectNow 可能在 replay 读取期间并发触发。
+     * 以 Run 为键占住 attach 在途窗口；重复触发直接返回，不再用同一 cursor 发第二次请求。
+     */
+    const runAttempt = async (runId: string, attempt: number, mode: 'reconnect' | 'fresh' = 'reconnect') => {
+      if (attachInFlight.current.has(runId)) return;
+      attachInFlight.current.add(runId);
+      try {
+        await runAttemptInner(runId, attempt, mode);
+      } finally {
+        attachInFlight.current.delete(runId);
+      }
     };
 
     reconnectImpl.current = (runId: string) => {

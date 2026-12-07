@@ -40,3 +40,6 @@
   white-space: pre-wrap;
 }
 .body { max-height: 320px; overflow: auto; padding: 4px 11px 11px 39px; border-top: 1px solid var(--line); color: var(--ink-soft); font-size: var(--fs-meta); line-height: 1.6; }
+.technical { margin-top: 10px; color: var(--muted); font-size: var(--fs-meta); }
+.technical > summary { width: fit-content; padding: 0; cursor: pointer; list-style: none; }
+.technical p { margin: 6px 0 0; overflow-wrap: anywhere; }

@@ -5,9 +5,9 @@ import { IconButton, InlineNotice } from '@/components/ui';
 import { useRuntimeContext } from '@/app/RuntimeProvider';
 import { SessionSidebar } from '@/features/sessions/SessionSidebar';
 import { AccountMenu } from '@/features/auth/AccountMenu';
+import { CapabilityMenu } from './CapabilityMenu';
 import { CommandPalette } from '@/features/command/CommandPalette';
 import { MoreMenu } from '@/features/command/MoreMenu';
-import { CapabilityMenu } from './CapabilityMenu';
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -146,8 +146,8 @@ export function WorkbenchLayout({ title, subtitle, actions, children, titleAs = 
           <span className="wb-command-trigger-text">搜索或命令</span>
           <kbd>⌘K</kbd>
         </button>
-        <CapabilityMenu className="wb-capability-menu" />
         <div className="wb-top-actions">{actions}</div>
+        <CapabilityMenu className="wb-capability-menu" />
         <MoreMenu open={moreOpen} onOpenChange={setMoreOpen} />
       </header>
       {offline && <div className="wb-offline-banner">

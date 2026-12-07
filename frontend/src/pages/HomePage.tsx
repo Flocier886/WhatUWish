@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { WorkbenchLayout } from '@/components/layout/WorkbenchLayout';
-import { capabilities } from '@/components/layout/capabilities';
 import { Button } from '@/components/ui';
 import { TaskComposer } from '@/features/agents/TaskComposer';
 import { PendingRunMessage, type PendingRunState } from '@/features/conversation/PendingRunMessage';
@@ -14,14 +13,34 @@ const homeSuggestions = [
   '整理一份可交付的测试报告',
 ];
 
+/**
+ * 移动端（≤760）才在主区展示 3 条最近会话；桌面只保留侧栏入口。
+ * 用 matchMedia 而不是仅靠 CSS 隐藏，避免同一会话在 DOM/读屏里重复出现。
+ */
+function useCompactViewport(): boolean {
+  const query = '(max-width: 760px)';
+  const [compact, setCompact] = useState(() => typeof window !== 'undefined' && Boolean(window.matchMedia?.(query).matches));
+  useEffect(() => {
+    const media = typeof window === 'undefined' ? undefined : window.matchMedia?.(query);
+    if (!media) return;
+    const update = () => setCompact(media.matches);
+    update();
+    media.addEventListener?.('change', update);
+    return () => media.removeEventListener?.('change', update);
+  }, []);
+  return compact;
+}
+
 /** 工作台首页：欢迎、建议与输入框；最近会话只在侧栏，不重复展示。 */
 export function HomePage() {
-  const { state, startRun, createSessionResult } = useRuntimeConsole();
+  const { state, sessions, startRun, createSessionResult } = useRuntimeConsole();
   const navigate = useNavigate();
   const composer = useComposerContext();
   const bindComposerSession = composer.bindSession;
   const [suggestedTask, setSuggestedTask] = useState('');
   const [pending, setPending] = useState<PendingRunState>();
+  const compact = useCompactViewport();
+  const recentSessions = sessions.filter((item) => item.archived !== true).slice(0, 3);
 
   // 首页不渲染真实 Run；pending 保留到成功导航并以卸载交接给 ChatPage，
   // 避免 RUN_CREATED 后、路由切换前出现“欢迎页 + 空输入框”的中间帧。
@@ -67,26 +86,15 @@ export function HomePage() {
               {suggestion}
             </Button>)}
           </div>
-          <section className="wb-home-capabilities" aria-labelledby="home-capabilities-title">
-            <div className="wb-home-cap-head">
-              <h2 id="home-capabilities-title">特殊能力</h2>
-              <span className="wb-home-cap-hint">向下滚动查看全部能力</span>
-            </div>
-            <div className="wb-home-cap-grid">
-              {capabilities.map((capability) => {
-                const Icon = capability.icon;
-                return <Link key={capability.id} className="wb-home-cap-card" to={capability.to}>
-                  <span className="wb-home-cap-icon" aria-hidden="true"><Icon size={18} /></span>
-                  <strong>{capability.title}</strong>
-                  <p>{capability.description}</p>
-                  <dl>
-                    <dt>什么时候用</dt><dd>{capability.when}</dd>
-                    <dt>第一次</dt><dd>{capability.first}</dd>
-                  </dl>
-                </Link>;
-              })}
-            </div>
-          </section>
+          {compact && recentSessions.length > 0 && <nav className="wb-home-recent" aria-label="最近会话">
+            <span className="wb-home-recent-title">最近</span>
+            {recentSessions.map((item) => <button
+              key={item.sessionId} type="button" className="wb-home-recent-row"
+              onClick={() => navigate(`/c/${item.sessionId}`)}>
+              <strong>{item.title || '新对话'}</strong>
+              <small>{item.status === 'RUNNING' ? '运行中' : item.runCount > 0 ? `${item.runCount} 次运行` : '新会话'}</small>
+            </button>)}
+          </nav>}
         </section>}
       </div>
       <TaskComposer

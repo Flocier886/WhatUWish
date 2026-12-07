@@ -201,7 +201,8 @@ function summarizeKnownArguments(toolName: string, args: Record<string, unknown>
     try { const host = url ? new URL(url).host : ''; if (host) return `读取网页 ${host}`; } catch { /* fallback */ }
     return label;
   }
-  if (toolName === 'code_execution' || toolName === 'code_interpreter' || toolName === 'bash') return label;
+  if (toolName === 'code_execution' || toolName === 'code_interpreter') return '运行一段 Python 代码并取回输出';
+  if (toolName === 'bash') return '执行 shell 命令并取回输出';
   if (toolName === 'artifact_save' || toolName === 'artifact_read' || toolName === 'artifact_list') {
     return path && path !== '工作区' ? `${label} ${path}` : label;
   }
@@ -214,6 +215,12 @@ function humanizeArgumentsSummary(operation: RuntimeOperation): string | undefin
   if (parsed) return summarizeKnownArguments(operation.toolName, parsed);
   const summary = sanitizeAssistantText(operation.argumentsSummary);
   if (!summary || summary.startsWith('{')) return undefined;
+  // 实时事件的 argumentsSummary 是后端单行投影（如“执行 Python 代码”），不是 JSON；
+  // 对代码执行类工具换成可读目的，避免首屏“执行 Python：执行 Python 代码”式重复。
+  if (operation.toolName === 'code_execution' || operation.toolName === 'code_interpreter') {
+    if (/执行\s*Python|运行\s*Python|执行代码/i.test(summary)) return '运行一段 Python 代码并取回输出';
+  }
+  if (operation.toolName === 'bash' && /执行|运行/i.test(summary)) return '执行 shell 命令并取回输出';
   const withoutKeys = summary
     .replace(/(^|[\s,;|])([A-Za-z_][\w.-]*)\s*=\s*/g, '$1')
     .replace(/\s*[|]\s*/g, '、')
@@ -232,9 +239,18 @@ export function toolGoalCopy(operation: RuntimeOperation): string | undefined {
 /**
  * T-08c：检查器“输入摘要”不能与“目的”渲染同一行。
  * 从 argumentsSummary 去掉动作前缀（如“搜索：”“查看目录：”）后仅保留输入本身；
- * 若去掉后为空或与目的相同，则明确返回 undefined，由 UI 写“该步骤无摘要”。
+ * 若去掉后为空或与目的相同，则明确返回 undefined，由 UI 省略输入摘要行。
  */
 export function toolInputCopy(operation: RuntimeOperation): string | undefined {
+  // 代码执行不直接回显源码；首屏只给可读的规模摘要，完整源码留在技术详情。
+  if (operation.toolName === 'code_execution' || operation.toolName === 'code_interpreter') {
+    const parsed = parseArgumentsObject(operation.argumentsSummary);
+    const source = parsed?.source;
+    if (typeof source === 'string' && source.trim()) {
+      const lines = source.split(/\r?\n/).filter((line) => line.trim().length > 0).length;
+      return `Python 源码 · ${lines} 行`;
+    }
+  }
   const summary = humanizeArgumentsSummary(operation);
   if (!summary) return undefined;
   const goal = toolGoalCopy(operation);
@@ -247,7 +263,10 @@ export function toolInputCopy(operation: RuntimeOperation): string | undefined {
   return input;
 }
 
-/** 结果摘要只读后端 resultSummary；失败时可回退到可读 errorMessage，绝不截断 observation。 */
+/**
+ * 结果摘要只消费后端受控 resultSummary；缺失时 UI 省略结果行（运行中也不显示死文字）。
+ * 失败原因可回退 resultSummary/errorMessage；不得从 observation/stdout/stderr 截取。
+ */
 export function toolResultCopy(operation: RuntimeOperation): string | undefined {
   const summary = sanitizeAssistantText(operation.resultSummary);
   if (summary) return summary;
@@ -257,10 +276,6 @@ export function toolResultCopy(operation: RuntimeOperation): string | undefined 
   return undefined;
 }
 
-/** 过程区统一的人话结果：没有结构化摘要时明确写“该步骤无摘要”，不按工具名猜。 */
-export function toolResultLabel(operation: RuntimeOperation): string {
-  return toolResultCopy(operation) ?? '该步骤无摘要';
-}
 const knownToolNameSet = new Set(KNOWN_TOOL_NAMES.map((name) => name.toLowerCase()));
 
 function timestamp(value: unknown): number | null {

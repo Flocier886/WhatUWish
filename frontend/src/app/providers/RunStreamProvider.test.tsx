@@ -306,6 +306,34 @@ describe('RunStreamProvider', () => {
     await waitFor(() => expect(attachRunEvents).toHaveBeenCalledTimes(1));
   });
 
+  it('同一 Run 的并发 attach 触发只发一次请求', async () => {
+    let visibility: DocumentVisibilityState = 'hidden';
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+    let resolveReplay: ((value: RunReplay) => void) | undefined;
+    const getRunReplay = vi.fn(() => new Promise<RunReplay>((resolve) => { resolveReplay = resolve; }));
+    const attachRunEvents = vi.fn(() => new Promise<void>(() => undefined));
+    const source = createDataSource({
+      getRunReplay,
+      attachRunEvents,
+      subscribeRunEvents: async (_runId, listener) => {
+        listener(started);
+        throw new Error('connection closed');
+      },
+    });
+    render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1"><Probe /></RunStreamProvider></QueryProvider>);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '启动' })); });
+    await waitFor(() => expect(screen.getByTestId('stream')).toHaveTextContent('RECONNECTING'));
+
+    visibility = 'visible';
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await waitFor(() => expect(getRunReplay).toHaveBeenCalledTimes(1));
+    await act(async () => { resolveReplay?.(replay([replayStarted])); });
+    await waitFor(() => expect(attachRunEvents).toHaveBeenCalledTimes(1));
+  });
+
   it('replay 已终态时不发起 attach', async () => {
     const historyCompleted: RuntimeEvent = { ...completed, eventId: 'history:run-1:completed', sequence: 2 };
     const replayData: RunReplay = {

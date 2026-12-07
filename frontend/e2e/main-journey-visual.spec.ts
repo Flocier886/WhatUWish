@@ -54,7 +54,7 @@ async function runMainJourney(page: Page, viewportName: string, testInfo: TestIn
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   if (viewportName === '390x844') {
     // 移动端没有独立检查器栏，运行详情以近全屏 Sheet 打开。
-    await page.getByRole('button', { name: /已完成 1 步/ }).click();
+    await page.getByRole('button', { name: '展开运行过程' }).click();
     await page.getByRole('button', { name: '查看写入文件明细' }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await capture(page, viewportName, '04-workspace', testInfo);

@@ -651,7 +651,8 @@ export function runtimeReducer(state: RuntimeConsoleState, action: RuntimeAction
     case 'AGENTS_LOADING': return { ...state, agentsLoadState: 'LOADING' };
     case 'AGENTS_LOADED': return { ...state, agents: action.agents, agentsLoadState: 'READY' };
     case 'AGENTS_FAILED': return { ...state, agentsLoadState: 'ERROR', issues: [...state.issues, { id: `agents-${Date.now()}`, message: action.message }] };
-    case 'RUN_CREATED': return addRun(state, action.run);
+    // 本页面创建的 Run 属于当前 live 会话；后续 replay 快照不得把它标成“回放 · 只读”。
+    case 'RUN_CREATED': return addRun(state, { ...action.run, isHistorical: false });
     case 'RUNS_LOADED': {
       // 更早的记录需要插到会话头部；倒序处理配合前插可保持输入顺序。
       const ordered = action.prepend ? [...action.runs].reverse() : action.runs;
@@ -664,6 +665,8 @@ export function runtimeReducer(state: RuntimeConsoleState, action: RuntimeAction
         let merged = existing && isTerminalStatus(existing.status) && !isTerminalStatus(run.status)
           ? { ...run, ...existing }
           : { ...existing, ...run };
+        // 本页面创建的 Run 保持 live 身份；列表/回放快照不能把它改回历史回放。
+        if (existing?.isHistorical === false) merged = { ...merged, isHistorical: false };
         // T-32：列表快照可能不带 summary；不得覆盖已持久化的 COMPLETED 摘要。
         if (merged.status === 'COMPLETED' && !merged.summary
           && existing?.status === 'COMPLETED' && existing.summary) {
@@ -698,7 +701,9 @@ export function runtimeReducer(state: RuntimeConsoleState, action: RuntimeAction
     case 'ISSUE_REPORTED': return appendIssue(state, action.issue);
     case 'REPLAY_LOADED': {
       const previous = state.runsById[action.run.runId];
-      const replayingRun = { ...action.run, status: 'RUNNING' as const, finishedAt: undefined, summary: undefined, error: undefined, isHistorical: true };
+      // 本页面创建并跟踪的 Run 即使走 replay 对齐也仍是 live 结果，不能显示“回放 · 只读”。
+      const liveOrigin = previous?.isHistorical === false;
+      const replayingRun = { ...action.run, status: 'RUNNING' as const, finishedAt: undefined, summary: undefined, error: undefined, isHistorical: !liveOrigin };
       let next = clearLlmStreamForRun(
         clearReportDraftsForRun(
           addRun({ ...state, eventsByRunId: { ...state.eventsByRunId, [action.run.runId]: [] } }, replayingRun),

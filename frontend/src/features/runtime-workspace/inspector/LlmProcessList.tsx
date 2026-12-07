@@ -32,13 +32,17 @@ export function LlmProcessList({ events, emptyText = '这次运行没有可展�
         <summary>
           <span className={styles.stepNo}>{payload.stepNo ?? index + 1}</span>
           <span className={styles.summaryCopy}>
-            <strong>{payload.model || '模型'} · 步骤 {payload.stepNo ?? index + 1}</strong>
+            <strong>模型步骤</strong>
             <small>{firstLines(text) || '这一步没有返回文本。'}</small>
           </span>
           <ChevronDown size={14} />
         </summary>
         <div className={styles.body}>
           {text ? <SafeMarkdown content={text} variant="compact" /> : <p>这一步没有返回文本。</p>}
+          <details className={styles.technical}>
+            <summary>技术详情</summary>
+            <p>原始模型标识：{payload.model || '未记录'}</p>
+          </details>
         </div>
       </details>;
     })}

@@ -61,13 +61,14 @@ describe('ArtifactReferenceList', () => {
     expect(source.loadPreview).toHaveBeenCalledTimes(2);
   });
 
-  it('对话产物卡显示后端 provenance.sourceName；缺失写“本会话产物”', () => {
+  it('对话产物文件行不铺 provenance/摘要；来源留给检查器', () => {
     const sourced = { ...markdownArtifact, view: { artifactId: 'artifact-1', name: 'report.md', access: { state: 'AVAILABLE' }, capabilities: { preview: true, download: true }, preview: { kind: 'markdown', schemaVersion: 'v1' }, provenance: { sourceName: '汇总课程反馈并给出行动建议。' } } };
     const { unmount } = render(<ArtifactReferenceList artifacts={[sourced]} dataSource={dataSource()} />);
-    expect(screen.getByText('来源 Run：汇总课程反馈并给出行动建议。')).toBeInTheDocument();
+    expect(screen.queryByText(/来源 Run：/)).not.toBeInTheDocument();
+    expect(screen.queryByText('safe summary')).not.toBeInTheDocument();
     unmount();
     render(<ArtifactReferenceList artifacts={[markdownArtifact]} dataSource={dataSource()} />);
-    expect(screen.getByText('来源 Run：本会话产物')).toBeInTheDocument();
+    expect(screen.queryByText(/来源 Run：/)).not.toBeInTheDocument();
     expect(screen.queryByText('来源 Run：市场研究')).not.toBeInTheDocument();
   });
 
@@ -151,8 +152,8 @@ describe('ArtifactReferenceList', () => {
     const onSelectArtifact = vi.fn();
     render(<ArtifactReferenceList artifacts={[markdownArtifact]} dataSource={dataSource()} onSelectArtifact={onSelectArtifact} />);
     expect(screen.getByText('可访问')).toBeInTheDocument();
-    expect(screen.getByText('text/markdown')).toBeInTheDocument();
-    expect(screen.getByText('来源：deep_search_tool')).toBeInTheDocument();
+    expect(screen.getByText(/text\/markdown/)).toBeInTheDocument();
+    expect(screen.queryByText('来源：deep_search_tool')).not.toBeInTheDocument();
     expect(screen.getByText('支持在线预览')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '查看文件详情 report.md' }));
     expect(onSelectArtifact).toHaveBeenCalledWith(markdownArtifact);

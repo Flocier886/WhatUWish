@@ -839,12 +839,16 @@ body {
   animation: stream-caret .85s steps(2, start) infinite;
 }
 
+/* P2-4：按钮进入输入区文档流，桌面与窄屏都不覆盖正文/产物卡。 */
 .return-latest-button {
-  position: absolute;
-  left: 50%;
-  bottom: 104px;
-  z-index: 28;
-  transform: translateX(-50%);
+  position: static;
+  left: auto;
+  bottom: auto;
+  display: flex;
+  width: fit-content;
+  /* 上下各留 8px 安全区：按钮不压住会话滚动区最后一行失败文案。 */
+  margin: 8px auto;
+  transform: none;
   box-shadow: var(--shadow-soft);
 }
 
@@ -856,7 +860,7 @@ body {
 }
 
 .chat-composer-shell > .return-latest-button {
-  bottom: calc(100% + 12px);
+  flex: 0 0 auto;
 }
 
 /* T-08b §12.1.5：停止失败固定在会话区/输入区上方，样式与文案可预期，不浮在不规则位置。 */
@@ -925,7 +929,7 @@ body {
     bottom: auto;
     display: flex;
     width: fit-content;
-    margin: 0 auto 8px;
+    margin: 8px auto;
     transform: none;
   }
 }

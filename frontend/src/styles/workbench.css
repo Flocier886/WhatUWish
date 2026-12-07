@@ -451,6 +451,13 @@
   display: none;
 }
 
+/* §4.3：顶栏能力弹层只服务移动端/无侧栏；桌面已有侧栏目的地，不重复。 */
+@media (min-width: 761px) {
+  .wb-capability-menu {
+    display: none;
+  }
+}
+
 .wb-offline-banner {
   padding: 8px 24px;
   border-bottom: 1px solid var(--line);
@@ -561,100 +568,9 @@
   gap: 8px;
 }
 
-/* 首页特殊能力：三个入口都回答“是什么 / 什么时候用 / 第一次”。 */
-.wb-home-capabilities {
-  margin-top: 26px;
-  text-align: left;
-}
-
-.wb-home-cap-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  margin: 0 0 8px;
-}
-
-.wb-home-capabilities h2 {
-  margin: 0;
-  color: var(--ink);
-  font-size: var(--fs-section);
-  font-weight: 600;
-  line-height: var(--lh-section);
-}
-
-.wb-home-cap-hint {
+/* 桌面最近会话只在侧栏；移动端才在主区显示 3 行。 */
+.wb-home-recent {
   display: none;
-  color: var(--muted);
-  font-size: var(--fs-meta);
-}
-
-/* 首页首屏优先：14vh 会让三张能力卡落到滚动区底部，首屏只能看到卡片头部。 */
-.wb-app .conversation-welcome.wb-home-welcome {
-  margin-top: 8px;
-  padding-bottom: 24px;
-}
-
-.wb-home-cap-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.wb-home-cap-card {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
-  color: var(--ink);
-  text-decoration: none;
-}
-
-.wb-home-cap-card:hover {
-  border-color: var(--control-border);
-  text-decoration: none;
-}
-
-.wb-home-cap-icon {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  margin-bottom: 4px;
-  border-radius: 8px;
-  background: var(--brand-soft);
-  color: var(--brand);
-}
-
-.wb-home-cap-card strong {
-  font-size: var(--fs-ui);
-  font-weight: 600;
-}
-
-.wb-app .conversation-welcome .wb-home-cap-card p {
-  max-width: none;
-  margin: 0;
-  color: var(--ink-soft);
-  font-size: var(--fs-meta);
-  line-height: 1.55;
-}
-
-.wb-home-cap-card dl {
-  margin: 6px 0 0;
-  font-size: var(--fs-meta);
-  line-height: 1.55;
-}
-
-.wb-home-cap-card dt {
-  color: var(--muted);
-}
-
-.wb-home-cap-card dd {
-  margin: 0 0 4px;
-  color: var(--ink-soft);
 }
 
 /* 窄屏纵向堆叠时补足行距。 */
@@ -663,11 +579,7 @@
     gap: 10px;
   }
 
-  .wb-home-cap-grid {
-    grid-template-columns: 1fr;
-  }
-
-  /* 390 首屏至少完整露出第一张能力卡：压缩欢迎头，建议项横向一行。 */
+  /* 390 首屏保持 hero + 输入；最近会话只在移动端主区出现。 */
   .wb-app .conversation-welcome.wb-home-welcome {
     margin-top: 0;
   }
@@ -697,12 +609,45 @@
     white-space: nowrap;
   }
 
-  .wb-home-welcome .wb-home-capabilities {
-    margin-top: 16px;
+  .wb-home-recent {
+    display: grid;
+    gap: 2px;
+    margin-top: 24px;
+    text-align: left;
   }
 
-  .wb-home-cap-hint {
-    display: inline;
+  .wb-home-recent-title {
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+
+  .wb-home-recent-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 46px;
+    padding: 0 2px;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    background: transparent;
+    color: var(--ink-soft);
+    text-align: left;
+  }
+
+  .wb-home-recent-row strong {
+    min-width: 0;
+    overflow: hidden;
+    font-size: var(--text-body);
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .wb-home-recent-row small {
+    flex: none;
+    color: var(--muted);
+    font-size: var(--text-sm);
   }
 
   /* 窄屏顶栏空间有限，页面内容已有 h1/用途说明，副标题不再挤占标题宽度。 */

@@ -137,7 +137,7 @@ test('E4 上限后发送“继续”：新 Run 产生，旧 Run 不重复最终�
   await expect(page.getByTestId('final-answer')).toHaveCount(1);
   // 旧 Run 的失败终态仍在，不被新 Run 的成功回答覆盖。
   await expect(stepLimitAlert).toBeVisible();
-  await expect(page.getByText(T56_CONTINUE_TASK, { exact: true })).toBeVisible();
+  await expect(page.locator('.conversation-user').getByText(T56_CONTINUE_TASK, { exact: true })).toBeVisible();
 });
 
 test('E5 失败 Run 回放：不显示成功终态，产物入口不伪造', async ({ page }, testInfo) => {

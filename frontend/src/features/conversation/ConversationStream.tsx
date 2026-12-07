@@ -3,10 +3,9 @@ import {
   LoaderCircle, Square,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useInRouterContext } from 'react-router-dom';
 import type { ArtifactReference, DesktopControlPayload, InputFilePayload, LlmResponsePayload, LlmStreamDraft, RunSummary, RuntimeConsoleState, RuntimeEvent } from '@/domain/runtime/types';
 import {
-  deriveRunTimeline, sanitizeAssistantText, sanitizeLiveAssistantText, toolActionLabels, toolGoalCopy, toolResultLabel,
+  deriveRunTimeline, sanitizeAssistantText, sanitizeLiveAssistantText, toolActionLabels, toolGoalCopy, toolResultCopy,
   userFacingRunError, type RunTimelineAssistantItem, type RunTimelineItem, type RunTimelineToolItem,
 } from '@/domain/runtime/run-timeline';
 import { projectRuntimeOperations, type RuntimeOperation } from '@/domain/runtime/runtime-operation';
@@ -135,25 +134,18 @@ function RunProgress({ run, events, operations, active }: {
 function ToolStep({ item, runId, onSelect }: { item: RunTimelineToolItem; runId: string; onSelect: (target: RuntimeWorkspaceTarget) => void }) {
   const duration = formatStepDuration(item.durationMs);
   const state = item.operation.state;
-  const goal = toolGoalCopy(item.operation);
-  const result = toolResultLabel(item.operation);
+  const result = toolResultCopy(item.operation);
   const statusLabel = operationStateLabel(state);
+  // A §5.3：有结果显示结果；运行中/无结果回退目标。不写“目标/结果”标签，不读 observation。
+  const detail = result ?? toolGoalCopy(item.operation);
   return <li className={`${styles.toolRow} ${state === 'RUNNING' ? styles.toolRunning : ''}`}>
     <button type="button" className={styles.toolCard} data-testid={`tool-step-${item.operation.operationId}`}
       onClick={() => onSelect({ kind: 'operation', runId, operationId: item.operation.operationId })}>
-      <span className={styles.toolIcon} aria-hidden="true"><StateIcon state={state} /></span>
-      <span className={styles.toolMain}>
-        <span className={styles.toolTitle}>
-          <strong>{item.actionLabel}</strong>
-          <span className={`${styles.badge} ${state === 'RUNNING' ? styles.badgeRunning : state === 'FAILED' ? styles.badgeFailed : ''}`}>
-            {statusLabel}
-          </span>
-          {duration && <span className={styles.duration}>{duration}</span>}
-        </span>
-        <span className={styles.toolSummary}><span className={styles.toolSummaryKey}>目标</span>{goal ?? '该步骤无摘要'}</span>
-        <span className={styles.toolSummary}><span className={styles.toolSummaryKey}>结果</span>{result}</span>
-      </span>
-      <span className={styles.toolOpen}><ChevronRight size={15} aria-hidden="true" /><span className={styles.visuallyHidden}>打开详情</span></span>
+      <span className={styles.toolIcon}><StateIcon state={state} /><span className={styles.visuallyHidden}>{statusLabel}</span></span>
+      <strong className={styles.toolAction}>{item.actionLabel}</strong>
+      <span className={styles.toolDetail}>{detail ?? ''}</span>
+      {duration && <span className={styles.duration}>{duration}</span>}
+      <ChevronRight className={styles.toolOpen} size={14} aria-hidden="true" />
     </button>
   </li>;
 }
@@ -288,22 +280,17 @@ function buildLlmLiveTurns(
   return turns.sort((left, right) => left.sequence - right.sequence);
 }
 
-function NextStepLink({ to, title, description }: { to: string; title: string; description: string }) {
-  const inRouter = useInRouterContext();
-  const content = <><strong>{title}</strong><small>{description}</small></>;
-  return inRouter
-    ? <Link className={styles.nextItem} to={to}>{content}</Link>
-    : <a className={styles.nextItem} href={to}>{content}</a>;
-}
-
 function RunConversation({
   run, state, operations, desktopControls = [], onCompleteDesktopControl, onWorkspaceSelect,
-  userInput, lastAnsweredRequestId, onFocusUserInput, onResumeUserInput,
+  userInput, lastAnsweredRequestId, onFocusUserInput, onResumeUserInput, onContinue,
 }: {
   run: RunSummary; state: RuntimeConsoleState; operations: RuntimeOperation[]; desktopControls?: DesktopControlPayload[];
   onCompleteDesktopControl?: (controlId: string) => Promise<boolean>; workspaceTarget?: RuntimeWorkspaceTarget;
   onWorkspaceSelect: (target: RuntimeWorkspaceTarget) => void; userInput?: UserInputSnapshot;
   lastAnsweredRequestId?: string; onFocusUserInput?: () => void; onResumeUserInput?: (runId: string, requestId: string) => void;
+  /** P2-6：失败/步数上限后发送“继续”并聚焦输入框。 */
+  onContinue?: (runId: string) => void;
+  /** T-19：Run header 进入检查器；过程展开由独立 chevron 控制。 */
 }) {
   const [previewFile, setPreviewFile] = useState<ConversationFile>();
   const [fileError, setFileError] = useState<string>();
@@ -364,9 +351,6 @@ function RunConversation({
   const processOpen = manualProcessOpen ?? autoProcessOpen;
   const stepDuration = formatDuration(timeline.durationMs);
   const deepSearch = effectiveOperations.filter((operation) => operation.toolName === 'deep_search_tool');
-  const latestOperation = effectiveOperations.at(-1)
-    ?? [...timeline.items].reverse().find((item): item is RunTimelineToolItem => item.kind === 'tool')?.operation;
-
   // 摘要统一口径：是否“直接回答”只看有没有工具；有工具时才用 stepNo 写“N 步”。
   // 无可靠 stepNo 但有工具时写“N 个操作”，不把工具调用数标成“步”。
   const hasToolCalls = timeline.toolCallCount > 0;
@@ -444,16 +428,6 @@ function RunConversation({
     } catch { setCopyState('failed'); }
   };
 
-  const focusComposer = () => {
-    const input = document.getElementById('task-input');
-    if (input) {
-      input.focus();
-      input.scrollIntoView({ block: 'nearest' });
-      return;
-    }
-    onFocusUserInput?.();
-  };
-
   return <article className={`conversation-run ${styles.run}`} data-run-id={run.runId}>
     {run.task && <div className="conversation-message conversation-user"><span className="conversation-avatar user-avatar">你</span><div className="message-bubble"><p>{run.task}</p>
       {inputFiles.length > 0 && <div className="conversation-input-files" aria-label="本轮输入文件">{inputFiles.map((file) =>
@@ -465,19 +439,19 @@ function RunConversation({
     </div></div>}
     <div className="conversation-message conversation-agent"><span className="conversation-avatar agent-avatar"><Bot size={15} /></span><div className="agent-message-content">
       <div className={styles.runHead}>
-        {hasProcess
-          ? <button type="button" className={styles.runSummary} data-run-summary aria-expanded={processOpen}
-            onClick={() => setManualProcessOpen(!processOpen)}>
-            <SummaryIcon className={isActive || isWaiting ? styles.spin : undefined} size={16} aria-hidden="true" />
-            <span className={styles.runSummaryText} role={isActive ? 'status' : undefined} aria-live={isActive ? 'polite' : undefined}>{summary}</span>
-            {run.isHistorical && !isActive && !isWaiting && <span className={styles.replayFlag}>回放 · 只读</span>}
-            <ChevronDown className={styles.chevron} size={15} aria-hidden="true" />
-          </button>
-          : <div className={styles.runSummaryStatic} data-run-summary>
-            <SummaryIcon className={isActive || isWaiting ? styles.spin : undefined} size={16} aria-hidden="true" />
-            <span className={styles.runSummaryText} role={isActive ? 'status' : undefined} aria-live={isActive ? 'polite' : undefined}>{summary}</span>
-            {run.isHistorical && !isActive && !isWaiting && <span className={styles.replayFlag}>回放 · 只读</span>}
-          </div>}
+        {hasProcess ? <button type="button" className={styles.runSummary} data-run-summary
+          aria-expanded={processOpen}
+          onClick={() => setManualProcessOpen(!processOpen)}>
+          <SummaryIcon className={isActive || isWaiting ? styles.spin : undefined} size={16} aria-hidden="true" />
+          <span className={styles.runSummaryText} role={isActive ? 'status' : undefined} aria-live={isActive ? 'polite' : undefined}>{summary}</span>
+          {run.isHistorical && !isActive && !isWaiting && <span className={styles.replayFlag}>回放 · 只读</span>}
+          <ChevronDown className={`${styles.chevron} ${processOpen ? styles.chevronOpen : ''}`} size={15} aria-hidden="true" />
+          <span className={styles.visuallyHidden}>{processOpen ? '收起运行过程' : '展开运行过程'}</span>
+        </button> : <div className={styles.runSummary}>
+          <SummaryIcon className={isActive || isWaiting ? styles.spin : undefined} size={16} aria-hidden="true" />
+          <span className={styles.runSummaryText} role={isActive ? 'status' : undefined} aria-live={isActive ? 'polite' : undefined}>{summary}</span>
+          {run.isHistorical && !isActive && !isWaiting && <span className={styles.replayFlag}>回放 · 只读</span>}
+        </div>}
       </div>
 
       <RunProgress run={run} events={events} operations={effectiveOperations} active={isActive} />
@@ -507,12 +481,16 @@ function RunConversation({
 
       {isFailed && <div className={styles.errorBlock} role="alert">
         {isMaxStepsFailure ? <>
-          <strong>已达到本次运行步数上限</strong>
+          <strong>已达到本次运行步数上限<span className="sr-only">。</span></strong>
           <p>已完成的结果已保留；发送“继续”可接着做。</p>
         </> : <>
           <strong>运行没有完成</strong>
           {failureMessage && <p>{failureMessage}</p>}
         </>}
+        <div className={styles.errorActions}>
+          <button type="button" className={styles.continueButton}
+            aria-label="继续这次运行，发送“继续”" onClick={() => onContinue?.(run.runId)}>继续</button>
+        </div>
       </div>}
 
       {showAnswer && <section className={styles.finalAnswer} data-testid={isCompleted ? 'final-answer' : 'partial-result'} aria-label={answerLabel}>
@@ -536,27 +514,15 @@ function RunConversation({
           onSelectArtifact={(artifact) => onWorkspaceSelect({ kind: 'artifact', runId: run.runId, artifactId: artifact.artifactId })} />
       </div>}
 
-      {isCompleted && <section className={styles.next} aria-labelledby={`next-${run.runId}`}>
-        <h3 id={`next-${run.runId}`}>接下来</h3>
-        <div className={styles.nextRow}>
-          <NextStepLink to="/artifacts" title="打开产物库" description="找回这次生成的文件" />
-          <NextStepLink to="/images" title="为报告生成配图" description="封面、插图或社交配图" />
-          <NextStepLink to="/files" title="上传补充文件" description="把 PDF 或表格交给 Agent" />
-        </div>
-      </section>}
-
-      {(isFailed || isCancelled) && <div className={styles.terminalActions}>
-        <p>{isCancelled
-          ? answerText
-            ? '已保留已完成的过程与产物；可以复制目前结果，或回到输入框继续提问。'
-            : '已保留已完成的过程与产物；回到输入框可以继续提问。'
-          : '已完成的内容会保留，可以查看运行动态或回到对话继续提问。'}</p>
+      {isCancelled && <div className={styles.terminalActions}>
+        <p>{answerText
+          ? '已保留已完成的过程与产物；可以复制目前结果，或继续处理未完成的部分。'
+          : '已保留已完成的过程与产物；可以继续处理未完成的部分。'}</p>
         <div>
-          {isFailed && latestOperation && <button type="button" className={styles.secondaryButton}
-            onClick={() => onWorkspaceSelect({ kind: 'operation', runId: run.runId, operationId: latestOperation.operationId })}>查看运行动态</button>}
           {answerText && <button type="button" className={styles.secondaryButton}
             aria-label="复制目前结果" onClick={() => { void copyText(answerText); }}>复制目前结果</button>}
-          <button type="button" className={styles.ghostButton} onClick={focusComposer}>返回对话</button>
+          <button type="button" className={styles.continueButton}
+            aria-label="继续这次运行，发送“继续”" onClick={() => onContinue?.(run.runId)}>继续</button>
         </div>
         {answerText && copyState !== 'idle' && <span role="status">{copyState === 'copied' ? '已复制' : '复制失败，请检查浏览器权限'}</span>}
       </div>}
@@ -565,7 +531,7 @@ function RunConversation({
   </article>;
 }
 
-export function ConversationStream({ state, operationsByRunId = {}, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect = () => undefined, onSuggestionSelect, hasEarlierRuns = false, loadingEarlierRuns = false, onLoadEarlier = () => undefined, userInputsByRunId = {}, lastAnsweredRequestId, onFocusUserInput, onResumeUserInput, pendingRun }: { state: RuntimeConsoleState; operationsByRunId?: Record<string, RuntimeOperation[]>; desktopControls?: DesktopControlPayload[]; onCompleteDesktopControl?: (controlId: string) => Promise<boolean>; workspaceTarget?: RuntimeWorkspaceTarget; onWorkspaceSelect?: (target: RuntimeWorkspaceTarget) => void; onSuggestionSelect?(suggestion: string): void; hasEarlierRuns?: boolean; loadingEarlierRuns?: boolean; onLoadEarlier?(): void; userInputsByRunId?: Record<string, UserInputSnapshot>; lastAnsweredRequestId?: string; onFocusUserInput?(): void; onResumeUserInput?(runId: string, requestId: string): void; /** 已发送但首个 Run 尚未创建时展示的本地待启动反馈。 */ pendingRun?: PendingRunState }) {
+export function ConversationStream({ state, operationsByRunId = {}, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect = () => undefined, onSuggestionSelect, hasEarlierRuns = false, loadingEarlierRuns = false, onLoadEarlier = () => undefined, userInputsByRunId = {}, lastAnsweredRequestId, onFocusUserInput, onResumeUserInput, onContinue, pendingRun }: { state: RuntimeConsoleState; operationsByRunId?: Record<string, RuntimeOperation[]>; desktopControls?: DesktopControlPayload[]; onCompleteDesktopControl?: (controlId: string) => Promise<boolean>; workspaceTarget?: RuntimeWorkspaceTarget; onWorkspaceSelect?: (target: RuntimeWorkspaceTarget) => void; onSuggestionSelect?(suggestion: string): void; hasEarlierRuns?: boolean; loadingEarlierRuns?: boolean; onLoadEarlier?(): void; userInputsByRunId?: Record<string, UserInputSnapshot>; lastAnsweredRequestId?: string; onFocusUserInput?(): void; onResumeUserInput?(runId: string, requestId: string): void; /** P2-6：失败/步数上限后发送“继续”并聚焦输入框。 */ onContinue?(runId: string): void; /** 已发送但首个 Run 尚未创建时展示的本地待启动反馈。 */ pendingRun?: PendingRunState }) {
   const runs = useMemo(() => (state.runIdsBySession[state.activeSessionId] ?? []).map((runId) => state.runsById[runId]).filter((run): run is RunSummary => Boolean(run)).sort((left, right) => (left.startedAt ?? '').localeCompare(right.startedAt ?? '')), [state]);
   const loadIssue = [...state.issues].reverse().find((issue) => issue.sessionId === state.activeSessionId && issue.id.startsWith('conversation-'));
   if (runs.length === 0 && loadIssue) return <section className="conversation-welcome" role="alert">
@@ -585,7 +551,7 @@ export function ConversationStream({ state, operationsByRunId = {}, desktopContr
         {loadingEarlierRuns ? '正在加载更早记录…' : '加载更早记录'}
       </button>
     </div>}
-    {runs.map((run) => <RunConversation key={run.runId} run={run} state={state} operations={operationsByRunId[run.runId] ?? []} desktopControls={desktopControls.filter((control) => control.sourceRunId === run.runId)} onCompleteDesktopControl={onCompleteDesktopControl} workspaceTarget={workspaceTarget} onWorkspaceSelect={onWorkspaceSelect} userInput={userInputsByRunId[run.runId]} lastAnsweredRequestId={lastAnsweredRequestId} onFocusUserInput={onFocusUserInput} onResumeUserInput={onResumeUserInput} />)}
+    {runs.map((run) => <RunConversation key={run.runId} run={run} state={state} operations={operationsByRunId[run.runId] ?? []} desktopControls={desktopControls.filter((control) => control.sourceRunId === run.runId)} onCompleteDesktopControl={onCompleteDesktopControl} workspaceTarget={workspaceTarget} onWorkspaceSelect={onWorkspaceSelect} userInput={userInputsByRunId[run.runId]} lastAnsweredRequestId={lastAnsweredRequestId} onFocusUserInput={onFocusUserInput} onResumeUserInput={onResumeUserInput} onContinue={onContinue} />)}
     {pendingRun && <PendingRunMessage {...pendingRun} />}
   </section>;
 }

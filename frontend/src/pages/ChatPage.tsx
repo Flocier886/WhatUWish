@@ -39,6 +39,15 @@ function runStatusLabel(status?: string): string {
   return '状态未知';
 }
 
+/** P2-2：URL 会话未对齐 reducer 时先按 LOADING 处理，避免旧会话快照闪入新 URL。 */
+export function alignedSessionViewState(
+  activeSessionId: string,
+  routeSessionId: string,
+  state: 'IDLE' | 'LOADING' | 'READY' | 'NOT_FOUND' | 'ERROR',
+) {
+  return activeSessionId === routeSessionId ? state : 'LOADING' as const;
+}
+
 function isCancelUnrecoverable(error: unknown): boolean {
   const base = toAppError(error);
   return base.status === 409 || base.status === 404
@@ -110,10 +119,13 @@ export function ChatPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { state, sessions, sessionSummaries, activeEvents, startRun, selectSession, selectRun, resolveRun,
-    loadReplay, desktopControls, completeDesktopControl, runsHasMore, runsLoadingEarlier, loadEarlierRuns, sessionViewState,
+    loadReplay, desktopControls, completeDesktopControl, runsHasMore, runsLoadingEarlier, loadEarlierRuns,
+    sessionViewState: providerSessionViewState,
     cancelRun, cancellingRunIds, unstoppableRunIds, cancelErrors,
     userInputsByRequestId, userInputQueryByRunId, answeringRequestIds, answerErrorsByRequestId, lastAnsweredRequestId,
     refreshUserInputs, answerUserInput, resumeAnsweredUserInput } = useRuntimeConsole();
+  // P2-2：URL 已切到新会话但 reducer 仍指向旧会话时，先显示加载态，不渲染旧 Run 的“进行中”快照。
+  const sessionViewState = alignedSessionViewState(state.activeSessionId, sessionId, providerSessionViewState);
   const inspector = useWorkspaceContext();
   const composer = useComposerContext();
   const bindComposerSession = composer.bindSession;
@@ -435,6 +447,15 @@ export function ChatPage() {
     });
   };
 
+  /** T-19：Run header 进入检查器概览；过程展开由 header 内 chevron 独立控制。 */
+  /** P2-6：失败/步数上限一键继续；新 Run 走正常发送链路，发送后把焦点还给输入框。 */
+  const handleContinueRun = () => {
+    if (activeRunId || sessionArchived) return;
+    void submit('继续').finally(() => {
+      window.requestAnimationFrame(() => document.getElementById('task-input')?.focus({ preventScroll: true }));
+    });
+  };
+
   const handleCancelRun = (runId: string) => {
     setCancelNote(undefined);
     void cancelRun(runId).then((outcome) => {
@@ -525,6 +546,7 @@ export function ChatPage() {
                 hasEarlierRuns={runsHasMore} loadingEarlierRuns={runsLoadingEarlier} onLoadEarlier={loadEarlier}
                 userInputsByRunId={userInputSnapshots} lastAnsweredRequestId={lastAnsweredRequestId}
                 onFocusUserInput={requestUserInputDockFocus} onResumeUserInput={handleResumeUserInput}
+                onContinue={() => handleContinueRun()}
                 pendingRun={pendingRun} />
             </div>
             <div className="chat-composer-shell">

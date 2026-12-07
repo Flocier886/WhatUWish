@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { App } from '@/app/App';
+import { alignedSessionViewState } from './ChatPage';
 import { AuthContext, type AuthContextValue } from '@/app/auth-context';
 import type { CancelRunResult, ConversationSnapshot, DeleteSessionResult, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand } from '@/domain/runtime/types';
 import type { RuntimeDataSource } from '@/gateways/RuntimeDataSource';
@@ -96,6 +97,13 @@ async function expectSessionRecovered(user: ReturnType<typeof userEvent.setup>, 
     expect.objectContaining({ sessionId: session.sessionId, task: '继续新的任务' }),
   ));
 }
+
+describe('ChatPage 会话切换对齐', () => {
+  it('URL 会话与 reducer 活动会话不一致时只显示 LOADING', () => {
+    expect(alignedSessionViewState('old-session', 'new-session', 'READY')).toBe('LOADING');
+    expect(alignedSessionViewState('same', 'same', 'READY')).toBe('READY');
+  });
+});
 
 describe('ChatPage 停止失败恢复', () => {
   beforeEach(() => {

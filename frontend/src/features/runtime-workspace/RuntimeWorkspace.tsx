@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
 import { runtimeAssociationLabel, runtimeOperationStateLabel, runtimeStageStatusLabel, runtimeToolLabel } from '@/domain/runtime/runtime-operation-copy';
-import { toolGoalCopy, toolInputCopy, toolResultCopy, toolResultLabel } from '@/domain/runtime/run-timeline';
+import { toolGoalCopy, toolInputCopy, toolResultCopy } from '@/domain/runtime/run-timeline';
 import type {
   ArtifactReference, DesktopControlPayload, RunSummary, RuntimeEvent, SessionSummary,
 } from '@/domain/runtime/types';
@@ -99,13 +99,14 @@ function OperationDetails({ operation, runId, onSelect, showStageLinks = true }:
   const label = runtimeToolLabel(operation.toolName, operation.isRich);
   const goal = toolGoalCopy(operation);
   const input = toolInputCopy(operation);
+  const result = toolResultCopy(operation);
   const duration = operationElapsed(operation);
   return <div className={styles.detailBody}>
     <dl className={styles.facts}>
       <div><dt>执行动作</dt><dd>{label}</dd></div>
-      <div><dt>这一步的目的</dt><dd>{goal ? (goal.startsWith(label) ? goal : `${label}：${goal}`) : '该步骤无摘要'}</dd></div>
-      <div><dt>输入摘要</dt><dd>{input ?? '该步骤无摘要'}</dd></div>
-      <div><dt>结果摘要</dt><dd>{toolResultLabel(operation)}</dd></div>
+      {goal && <div><dt>这一步的目的</dt><dd>{goal.startsWith(label) ? goal : `${label}：${goal}`}</dd></div>}
+      {input && <div><dt>输入摘要</dt><dd>{input}</dd></div>}
+      {result && <div><dt>结果摘要</dt><dd>{result}</dd></div>}
       {operation.errorMessage && <div><dt>失败原因</dt><dd className={styles.error}>{operation.errorMessage}</dd></div>}
       <div><dt>状态 / 耗时 / 步骤</dt><dd>{runtimeOperationStateLabel(operation.state)}{duration ? ` · ${duration}` : ''}{operation.stepNo !== undefined ? ` · 第 ${operation.stepNo} 步` : ''}</dd></div>
     </dl>
@@ -209,7 +210,7 @@ function ProcessWorkspaceContent({ props, mobile, runId, events, operations }: {
         key={operation.operationId}
         onClick={() => props.onSelect({ kind: 'operation', runId, operationId: operation.operationId })}
       >
-        <span><strong>{runtimeToolLabel(operation.toolName, operation.isRich)}</strong><small>{operation.argumentsSummary || operation.observation || '查看执行过程'}</small></span>
+        <span><strong>{runtimeToolLabel(operation.toolName, operation.isRich)}</strong><small>{toolGoalCopy(operation) ?? toolResultCopy(operation) ?? ''}</small></span>
         <span>{runtimeOperationStateLabel(operation.state)}</span>
       </button>)}
     </section>}

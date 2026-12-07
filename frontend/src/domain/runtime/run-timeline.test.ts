@@ -911,6 +911,54 @@ describe('T-08b 终答剔除与步骤摘要', () => {
     expect(toolResultCopy(withoutSummary)).toBeUndefined();
   });
 
+  it('代码工具结果只消费 resultSummary；observation 的长文本与路径不进入主对话', () => {
+    const observation = 'Python 执行成功。\nstdout:\n/secret/workspace/outputs/result.txt 9,000,045,000,050,000\nstderr:\n' + 'x'.repeat(500);
+    const [operation] = projectRuntimeOperations([
+      event(1, 'TOOL_STARTED', {
+        toolInvocationId: 'tool-code', toolName: 'code_execution', status: 'RUNNING',
+        argumentsSummary: '{"source":"print(1)\\nprint(2)"}',
+      }),
+      event(2, 'TOOL_RESULT', {
+        toolInvocationId: 'tool-code', toolName: 'code_execution', status: 'SUCCEEDED',
+        resultSummary: '执行完成 · 退出码 0 · n = 300000',
+        observation,
+      }),
+    ]);
+    expect(toolGoalCopy(operation)).toBe('运行一段 Python 代码并取回输出');
+    expect(toolInputCopy(operation)).toBe('Python 源码 · 2 行');
+    expect(toolResultCopy(operation)).toBe('执行完成 · 退出码 0 · n = 300000');
+    expect(toolResultCopy(operation)).not.toContain('/secret/');
+    expect(toolResultCopy(operation)).not.toContain('9,000,045,000,050,000');
+    expect(toolResultCopy(operation)).not.toContain('Python 执行成功');
+
+    const [withoutSummary] = projectRuntimeOperations([
+      event(3, 'TOOL_RESULT', {
+        toolInvocationId: 'tool-code-missing', toolName: 'code_execution', status: 'SUCCEEDED',
+        observation,
+      }),
+    ]);
+    expect(toolResultCopy(withoutSummary)).toBeUndefined();
+
+    const [failed] = projectRuntimeOperations([
+      event(4, 'TOOL_RESULT', {
+        toolInvocationId: 'tool-code-failed', toolName: 'code_execution', status: 'FAILED',
+        errorMessage: '代码执行失败，请检查输入。', observation,
+      }),
+    ]);
+    expect(toolResultCopy(failed)).toBe('代码执行失败，请检查输入。');
+    expect(toolResultCopy(failed)).not.toContain('/secret/');
+
+    // 实时事件的后端单行摘要不是 JSON，也要换成可读目的。
+    const [liveSummary] = projectRuntimeOperations([
+      event(5, 'TOOL_STARTED', {
+        toolInvocationId: 'tool-live-code', toolName: 'code_execution', status: 'RUNNING',
+        argumentsSummary: '执行 Python 代码',
+      }),
+    ]);
+    expect(toolGoalCopy(liveSummary)).toBe('运行一段 Python 代码并取回输出');
+    expect(toolInputCopy(liveSummary)).toBeUndefined();
+  });
+
   it('草稿层抑制跨分片的半截工具名前缀', () => {
     expect(sanitizeLiveAssistantText('使用 web_sear')).not.toContain('web_sear');
     expect(sanitizeLiveAssistantText('使用 workspace_rea')).not.toContain('workspace_rea');

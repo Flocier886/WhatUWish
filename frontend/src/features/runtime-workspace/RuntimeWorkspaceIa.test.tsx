@@ -45,7 +45,8 @@ describe('RuntimeWorkspace 五区 IA', () => {
 
   it('纯 LLM Run 的过程区显示模型步骤', () => {
     render(<RuntimeWorkspace {...props({ view: 'process' })} />);
-    expect(screen.getByText('模型步骤')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '模型步骤' })).toBeInTheDocument();
+    expect(screen.getAllByText('模型步骤')[1]?.closest('summary')).not.toHaveTextContent('model-x');
     expect(screen.getAllByText(/步骤 1 的文本/).length).toBeGreaterThan(0);
   });
 

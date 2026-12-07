@@ -208,6 +208,21 @@ describe('runtimeReducer', () => {
     expect(state.reportDraftsByToolInvocationId).toEqual({});
   });
 
+  it('本页面创建的 Run 经 replay/列表对齐后仍不带“回放 · 只读”身份', () => {
+    let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
+    expect(state.runsById[run.runId].isHistorical).toBe(false);
+
+    state = runtimeReducer(state, { type: 'REPLAY_LOADED', run: { ...run, status: 'COMPLETED', isHistorical: true }, events: [] });
+    expect(state.runsById[run.runId].isHistorical).toBe(false);
+
+    state = runtimeReducer(state, { type: 'RUNS_LOADED', runs: [{ ...run, status: 'COMPLETED', isHistorical: true }] });
+    expect(state.runsById[run.runId].isHistorical).toBe(false);
+
+    // 新页面只从 replay 恢复时，仍必须是历史回放。
+    const restored = runtimeReducer(createInitialState(), { type: 'REPLAY_LOADED', run: { ...run, status: 'COMPLETED', isHistorical: true }, events: [] });
+    expect(restored.runsById[run.runId].isHistorical).toBe(true);
+  });
+
   it('回放缺少终态事件时以 Run 摘要终态为准，避免等待态被误显示为 RUNNING', () => {
     let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
     state = runtimeReducer(state, { type: 'REPLAY_LOADED', run: { ...run, status: 'WAITING_USER_INPUT' }, events: [] });

@@ -12,11 +12,12 @@ import { HttpArtifactContentDataSource } from '../gateway/HttpArtifactContentDat
 import type { ArtifactContentDataSource } from '../gateway/ArtifactContentDataSource';
 import { ArtifactPreviewContent } from '../ArtifactPreviewContent';
 import { artifactRendererRegistry } from '../renderers/artifactRenderers';
+import { toolActionLabels } from '@/domain/runtime/run-timeline';
 import { useArtifactDownload } from '../useArtifactDownload';
 import { artifactLibraryApi } from './ArtifactLibraryApi';
 import {
   artifactRunSourceLabel, artifactSourcePath, artifactTypeLabel, formatArtifactSize, formatArtifactTime,
-  humanArtifactSummary, isWorkbenchArtifact, sessionName, toArtifactReference,
+  isWorkbenchArtifact, sessionName, toArtifactReference,
 } from './artifactDisplay';
 import { useArtifactLibrary } from './useArtifactLibrary';
 import { useOnlineStatus } from './useOnlineStatus';
@@ -485,32 +486,28 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
             const typeLabel = artifactTypeLabel(item.artifactType, item.preview?.kind);
             const size = formatArtifactSize(item.size);
             const time = formatArtifactTime(item.createdAt);
-            const session = sessionName(item.sessionId, sessionTitles);
             const runSource = artifactRunSourceLabel(item.provenance);
-            const meta = [time, size].filter(Boolean).join(' · ') || '时间未知';
-            const summary = humanArtifactSummary(item.summary);
-            // 可访问名称先逐字复现行内可见文本（名称/摘要/徽标/会话/时间大小），再补类型；
-            // 类型若插在中间会打断 axe 的可见文本连续子序列判定。
-            const visibleLabel = [item.name, summary, ...artifactBadges(item), runSource, session, meta]
-              .filter(Boolean).join('');
-            const rowLabel = `${visibleLabel}，${typeLabel}`;
+            const meta = [typeLabel, size].filter(Boolean).join(' · ');
+            const toolStage = item.provenance?.stage ? toolActionLabels[item.provenance.stage] : undefined;
+            // A：列表是文件行；完整摘要/provenance 在预览面板，不在行内铺开。
+            const visibleLabel = [item.name, typeLabel, size, runSource, toolStage, ...artifactBadges(item)]
+              .filter(Boolean).join('，');
             return <li key={item.artifactId}>
               <button ref={(node) => {
                 if (node) rowRefs.current.set(item.artifactId, node);
                 else rowRefs.current.delete(item.artifactId);
               }} type="button" className={styles.row} data-selected={selectedRow ? 'true' : undefined}
                 aria-current={selectedRow ? 'true' : undefined}
-                aria-label={rowLabel}
+                aria-label={visibleLabel}
                 onClick={() => selectRow(item.artifactId)}>
                 <span className={styles.rowIcon}><TypeIcon item={item} /></span>
                 <span className={styles.rowCopy}>
                   <span className={styles.rowName} title={item.name}>{item.name}</span>
-                  {summary && <span className={styles.rowSummary}>{summary}</span>}
-                  <span className={styles.rowSource} title={runSource}>来源 Run：{runSource}</span>
-                  <ItemBadges item={item} />
+                  {runSource && <span className={styles.rowSource} title={runSource}>来源 Run：{runSource}</span>}
+                  {toolStage && <span className={styles.rowTool}>{toolStage}</span>}
                 </span>
-                <span className={styles.rowSession}>{session}</span>
-                <span className={styles.rowMeta}>{[time, size].filter(Boolean).join(' · ') || '时间未知'}</span>
+                <span className={styles.rowMeta}>{meta || time || '类型未知'}</span>
+                <span className={styles.rowStatus}><ItemBadges item={item} /></span>
                 <ChevronRight className={styles.rowChevron} size={16} aria-hidden="true" />
               </button>
               {selectedRow && selected && <ArtifactPreviewPanel item={selected} sessionTitles={sessionTitles}

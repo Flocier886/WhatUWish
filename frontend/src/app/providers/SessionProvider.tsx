@@ -243,10 +243,11 @@ export function SessionProvider({ children, dataSource, bridge, initialSessionId
     await active.fetchNextPage();
   }, [browseQuery, defaultQuery]);
 
-  const hydrateSession = useCallback(async (sessionId: string) => {
+  const hydrateSession = useCallback(async (sessionId: string, keepReady = false) => {
     if (!sessionId || hydratingSession.current === sessionId) return;
     hydratingSession.current = sessionId;
-    setSessionHydration({ sessionId, state: 'LOADING' });
+    // 同会话重复选择且当前已 READY 时不闪 LOADING；快照仍在后台刷新。
+    if (!keepReady) setSessionHydration({ sessionId, state: 'LOADING' });
     try {
       const snapshot = await dataSource.getConversation(sessionId);
       if (selectedSessionId.current !== sessionId) return;
@@ -273,10 +274,17 @@ export function SessionProvider({ children, dataSource, bridge, initialSessionId
   useEffect(() => { if (activeSessionId) void hydrateSession(activeSessionId); }, [activeSessionId, hydrateSession]);
 
   const selectSession = useCallback(async (sessionId: string) => {
+    const sameSession = selectedSessionId.current === sessionId;
+    const keepReady = sameSession && sessionHydration.sessionId === sessionId && sessionHydration.state === 'READY';
     activateSession(sessionId);
     bridge?.current.onSessionSelected?.(sessionId);
-    await hydrateSession(sessionId);
-  }, [activateSession, bridge, hydrateSession]);
+    // P2-2：切回已加载过的会话也要先对齐最新快照；同会话已 READY 时只后台刷新，不闪 LOADING。
+    if (!keepReady) {
+      setSessionHydration((current) => current.sessionId === sessionId && current.state === 'LOADING'
+        ? current : { sessionId, state: 'LOADING' });
+    }
+    await hydrateSession(sessionId, keepReady);
+  }, [activateSession, bridge, hydrateSession, sessionHydration.sessionId, sessionHydration.state]);
 
   const createSessionResult = useCallback(async (): Promise<CreateSessionResult> => {
     try {

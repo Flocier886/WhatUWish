@@ -214,7 +214,7 @@ test('T-08b 富 Markdown、工具卡与详情首屏证据', async ({ page }, tes
   expect(Number.parseFloat(desktop.blockquoteBorder ?? '0')).toBeGreaterThan(0);
 
   // 过程默认折叠；展开后工具卡显示目标/结果，整卡可点进入右侧详情。
-  await page.getByRole('button', { name: /已完成 3 步/ }).click();
+  await page.getByRole('button', { name: '展开运行过程' }).click();
   await expect(page.getByTestId('tool-step-t08b-tool-1')).toBeVisible();
   await page.screenshot({ path: EVIDENCE('desktop-1440-process.png'), fullPage: true });
   await page.getByTestId('tool-step-t08b-tool-1').click();
@@ -227,7 +227,7 @@ test('T-08b 富 Markdown、工具卡与详情首屏证据', async ({ page }, tes
     expect(next).toBeGreaterThan(cursor);
     cursor = next;
   }
-  await expect(page.getByText('技术详情')).toBeVisible();
+  await expect(page.locator('summary:visible', { hasText: '技术详情' }).first()).toBeVisible();
   await page.screenshot({ path: EVIDENCE('desktop-1440-inspector.png'), fullPage: true });
 
   // 390：表格只局部滚动，页面不产生横向溢出。

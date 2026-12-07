@@ -42,6 +42,7 @@ function Probe() {
     <output data-testid="sessions">{sessions.map((session) => session.sessionId).join(',')}</output>
     <output data-testid="list">{`${sessionList.map((session) => session.sessionId).join(',')}|${String(sessionListActive)}|${String(sessionsHasMore)}`}</output>
     <button type="button" onClick={() => void selectSession('s-b')}>选择 B</button>
+    <button type="button" onClick={() => void selectSession('s-a')}>选择 A</button>
     <button type="button" onClick={() => void loadMoreSessions()}>更多</button>
     <button type="button" onClick={() => void searchSessions('needle')}>搜索</button>
   </>;
@@ -68,6 +69,52 @@ describe('SessionProvider', () => {
 
     await waitFor(() => expect(screen.getByTestId('session-state')).toHaveTextContent('s-b|READY'));
     expect(getConversation).toHaveBeenCalledWith('s-b');
+  });
+
+  it('切回已加载过的会话也先进入 LOADING，等最新快照对齐', async () => {
+    let resolveReturn: ((value: Awaited<ReturnType<RuntimeDataSource['getConversation']>>) => void) | undefined;
+    let calls = 0;
+    const getConversation = vi.fn(async (sessionId: string) => {
+      calls += 1;
+      if (calls === 3) {
+        return new Promise<Awaited<ReturnType<RuntimeDataSource['getConversation']>>>((resolve) => { resolveReturn = resolve; });
+      }
+      return { session: { sessionId, title: `会话 ${sessionId}`, updatedAt: '', runCount: 0 }, replays: [], hasMore: false };
+    });
+    renderProvider(createDataSource({ getConversation }), 's-b');
+
+    await waitFor(() => expect(screen.getByTestId('session-state')).toHaveTextContent('s-b|READY'));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '选择 A' })); });
+    await waitFor(() => expect(screen.getByTestId('session-state')).toHaveTextContent('s-a|READY'));
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '选择 B' })); });
+    await waitFor(() => expect(screen.getByTestId('session-state')).toHaveTextContent('s-b|LOADING'));
+    await act(async () => {
+      resolveReturn?.({ session: { sessionId: 's-b', title: 'B', updatedAt: '', runCount: 0 }, replays: [], hasMore: false });
+    });
+    await waitFor(() => expect(screen.getByTestId('session-state')).toHaveTextContent('s-b|READY'));
+  });
+
+  it('同会话重复选择不把已 READY 的页面闪回 LOADING', async () => {
+    let resolveRefresh: ((value: Awaited<ReturnType<RuntimeDataSource['getConversation']>>) => void) | undefined;
+    let calls = 0;
+    const getConversation = vi.fn(async (sessionId: string) => {
+      calls += 1;
+      if (calls === 2) {
+        return new Promise<Awaited<ReturnType<RuntimeDataSource['getConversation']>>>((resolve) => { resolveRefresh = resolve; });
+      }
+      return { session: { sessionId, title: 'B', updatedAt: '', runCount: 0 }, replays: [], hasMore: false };
+    });
+    renderProvider(createDataSource({ getConversation }), 's-b');
+    await waitFor(() => expect(screen.getByTestId('session-state')).toHaveTextContent('s-b|READY'));
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '选择 B' })); });
+    expect(screen.getByTestId('session-state')).toHaveTextContent('s-b|READY');
+    expect(getConversation).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      resolveRefresh?.({ session: { sessionId: 's-b', title: 'B', updatedAt: '', runCount: 0 }, replays: [], hasMore: false });
+    });
+    await waitFor(() => expect(screen.getByTestId('session-state')).toHaveTextContent('s-b|READY'));
   });
 
   it('会话分页按游标追加并去重', async () => {

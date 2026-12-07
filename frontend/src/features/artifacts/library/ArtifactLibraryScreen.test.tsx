@@ -257,15 +257,16 @@ describe('ArtifactLibraryScreen', () => {
     expect(screen.queryByRole('option', { name: 'DOCX' })).not.toBeInTheDocument();
   });
 
-  it('产物行可访问名称包含可见名称/类型/摘要/会话/大小与日期', async () => {
+  it('产物行可访问名称包含名称/类型/大小与来源', async () => {
     vi.mocked(artifactLibraryApi.list).mockResolvedValue({ items: [item('a-1', '季度报告.md')], nextCursor: null });
     renderScreen();
 
     const row = await screen.findByRole('button', { name: /季度报告\.md/ });
     const label = row.getAttribute('aria-label') ?? '';
-    for (const visible of ['季度报告.md', '报告', '可交付报告', '市场研究', '12/3', '128 B']) {
+    for (const visible of ['季度报告.md', '报告', '128 B', '本会话产物']) {
       expect(label).toContain(visible);
     }
+    expect(label).not.toContain('可交付报告');
   });
 
   it('产物行显示 provenance.sourceName；缺失写“本会话产物”，不回退会话标题', async () => {

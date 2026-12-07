@@ -26,11 +26,12 @@ describe('RuntimeWorkspace', () => {
     expect(screen.queryByText(/storageKey|storageRef|rawBody/)).not.toBeInTheDocument();
   });
 
-  it('详情首屏按“动作→目的→输入→结果→状态”顺序，技术详情默认折叠', () => {
+  it('详情首屏按“动作→目的→结果→状态”顺序，空字段省略，技术详情默认折叠', () => {
     const runtimeProps = props();
     const { container } = render(<RuntimeWorkspace {...runtimeProps} target={{ kind: 'operation', runId: 'run-1', operationId: 'tool-1' }} />);
     const text = container.querySelector<HTMLElement>('[class*="detailBody"]')?.textContent ?? '';
-    const order = ['执行动作', '这一步的目的', '输入摘要', '结果摘要', '状态 / 耗时 / 步骤'];
+    // 该夹具没有可读输入摘要；P1-2 要求空字段省略，因此不参与顺序断言。
+    const order = ['执行动作', '这一步的目的', '结果摘要', '状态 / 耗时 / 步骤'];
     order.reduce((previous, label) => {
       const index = text.indexOf(label);
       expect(index).toBeGreaterThan(previous);
@@ -40,6 +41,52 @@ describe('RuntimeWorkspace', () => {
     expect(details).not.toHaveAttribute('open');
     expect(details).toHaveTextContent('原始 observation');
     expect(details).toHaveTextContent('tool-1');
+  });
+
+  it('执行代码首屏给出可读目的/输入/结果，原始 observation 只在技术详情', () => {
+    const runtimeProps = props();
+    const codeOperation: RuntimeOperation = {
+      ...operation,
+      toolName: 'code_execution',
+      argumentsSummary: '{"source":"print(42)"}',
+      resultSummary: '执行完成',
+      observation: 'Python 执行成功。\nstdout:\n计算完成：42\n本次生成文件：outputs/result.txt。',
+    };
+    const { container } = render(<RuntimeWorkspace {...runtimeProps}
+      target={{ kind: 'operation', runId: 'run-1', operationId: 'tool-1' }}
+      operationsByRunId={{ 'run-1': [codeOperation] }} />);
+    const firstScreen = container.querySelector<HTMLElement>('dl[class*="facts"]')?.textContent ?? '';
+    expect(firstScreen).toContain('运行一段 Python 代码并取回输出');
+    expect(firstScreen).toContain('Python 源码 · 1 行');
+    expect(firstScreen).toContain('结果摘要');
+    expect(firstScreen).toContain('执行完成');
+    expect(firstScreen).not.toContain('计算完成：42');
+    expect(firstScreen).not.toContain('print(42)');
+    const details = screen.getByText('技术详情').closest('details');
+    expect(details).toHaveTextContent('原始 observation');
+    expect(details).toHaveTextContent('Python 执行成功');
+  });
+
+  it('目的/输入/结果为空时省略字段，不显示“该步骤无摘要”', () => {
+    const runtimeProps = props();
+    const emptyOperation: RuntimeOperation = {
+      ...operation,
+      argumentsSummary: undefined,
+      resultSummary: undefined,
+      errorMessage: undefined,
+      observation: '/secret/observation 不应进入首屏',
+      stages: [],
+    };
+    const { container } = render(<RuntimeWorkspace {...runtimeProps}
+      target={{ kind: 'operation', runId: 'run-1', operationId: 'tool-1' }}
+      operationsByRunId={{ 'run-1': [emptyOperation] }} />);
+    const firstScreen = container.querySelector<HTMLElement>('dl[class*="facts"]')?.textContent ?? '';
+    expect(firstScreen).toContain('执行动作');
+    expect(firstScreen).not.toContain('这一步的目的');
+    expect(firstScreen).not.toContain('输入摘要');
+    expect(firstScreen).not.toContain('结果摘要');
+    expect(firstScreen).not.toContain('该步骤无摘要');
+    expect(firstScreen).not.toContain('/secret/');
   });
 
   it('展示受控阶段详情且不输出原始 JSON', () => {
