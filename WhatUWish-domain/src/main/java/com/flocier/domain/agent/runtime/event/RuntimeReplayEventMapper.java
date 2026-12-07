@@ -240,7 +240,7 @@ public class RuntimeReplayEventMapper {
                 new ToolResultPayload(toolInvocationId, tool.getToolCallId(), tool.getLlmInvocationId(), tool.getStepNo(),
                         tool.getDispatchOrder(), toolName, status, association,
                         ToolEventSummary.clean(tool.getArgumentsSummary()),
-                        tool.getResultSummary(),
+                        tool.getResultSummary(), tool.getToolResult(), tool.isToolResultTruncated(),
                         RuntimeEventToolPresentation.observation(toolName,
                                 requiredText(tool.getObservation(), MISSING_OBSERVATION, incomplete)),
                         tool.getErrorCode(), RuntimeEventToolPresentation.errorMessage(tool.getErrorMessage()),

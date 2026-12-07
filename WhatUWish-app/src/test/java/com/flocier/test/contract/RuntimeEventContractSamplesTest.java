@@ -91,6 +91,11 @@ public class RuntimeEventContractSamplesTest {
         JSONObject result = payload("tool-result.json");
         assertEquals(started.getString("toolInvocationId"), result.getString("toolInvocationId"));
         assertFalse(result.getString("observation").isBlank());
+        assertFalse(result.getString("resultSummary").isBlank());
+        assertFalse(result.getString("toolResult").isBlank());
+        assertFalse(result.getBooleanValue("toolResultTruncated"));
+        assertFalse("toolResult 不得复制 observation",
+                result.getString("observation").equals(result.getString("toolResult")));
         assertEquals("SUCCEEDED", result.getString("status"));
 
         JSONObject progress = payload("tool-progress.json");

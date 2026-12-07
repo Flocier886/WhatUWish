@@ -1,7 +1,12 @@
 package com.flocier.domain.agent.runtime.event;
 
+import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONObject;
+import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import org.springframework.util.StringUtils;
 
+import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
@@ -17,12 +22,38 @@ public final class RuntimeEventToolPresentation {
     private static final String ARTIFACT_READ_OBSERVATION = "Agent 已分段读取既有 Artifact；正文仅用于当前运行决策，不在运行记录中展示。";
     private static final String SENSITIVE_ARGUMENTS = "工具参数可能包含正文或本地定位信息，不在运行展示中提供。";
     private static final int MAX_OBSERVATION_LENGTH = 1_200;
+    /** T-22：展开体完整结果的字符上限（UTF-8 近似）。 */
+    public static final int MAX_TOOL_RESULT_CHARS = 16 * 1024;
+    private static final String TRUNCATION_HINT = " [结果较长，已显示前 16 KB；完整内容见文件或账本]";
     private static final Pattern STORAGE_REFERENCE_LINE = Pattern.compile(
             "(?im)^.*(?:storageType|storageKey|storageRef|storage_type|storage_key|storage_ref).*(?:\\R|$)"
     );
     private static final Pattern STORAGE_REFERENCE_CALL = Pattern.compile(
             "(?i)artifact_read\\(\\s*(?:storageType|storageKey|storageRef|storage_type|storage_key|storage_ref)\\s*=\\s*[^)]*\\)"
     );
+    private static final Pattern STORAGE_VALUE = Pattern.compile(
+            "(?i)\\b(?:storageType|storageKey|storageRef|storage_type|storage_key|storage_ref)\\b\\s*[:=]\\s*"
+                    + "(?:\"[^\"]*\"|'[^']*'|[^\\s,;}\\]\"]+)");
+    private static final Pattern JSON_STORAGE_VALUE = Pattern.compile(
+            "(?i)(\"(?:storageType|storageKey|storageRef|storage_type|storage_key|storage_ref)\"\\s*:\\s*)"
+                    + "\"[^\"]*\"");
+    private static final Pattern SECRET_PAIR = Pattern.compile(
+            "(?i)\\b(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|token|secret|password|passwd"
+                    + "|authorization|client[_-]?secret)\\b\\s*[:=]\\s*(?:\"[^\"]*\"|'[^']*'|[^\"\\r\\n,;}\\]]+)");
+    private static final Pattern JSON_SECRET_PAIR = Pattern.compile(
+            "(?i)(\"(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|token|secret|password|passwd"
+                    + "|authorization|client[_-]?secret)\"\\s*:\\s*)\"[^\"]*\"");
+    private static final Pattern BEARER_TOKEN = Pattern.compile(
+            "(?i)\\bBearer\\s+[A-Za-z0-9._~+/=-]+");
+    private static final Pattern SK_TOKEN = Pattern.compile("\\b(?:sk|pk)-[A-Za-z0-9]{8,}\\b");
+    private static final Pattern ANSI_ESCAPE = Pattern.compile("\\u001B\\[[0-9;?]*[ -/]*[@-~]");
+    private static final Pattern WINDOWS_PATH = Pattern.compile(
+            "(?i)(?<![A-Za-z0-9])[A-Z]:[\\\\/][^\\s\"'<>|:]+");
+    private static final Pattern POSIX_PATH = Pattern.compile(
+            "(?<![A-Za-z0-9])/(?:tmp|home|usr|var|opt|root|etc|app|workspace|private|Users|mnt|srv|data)"
+                    + "/[^\\s\"'<>:]*");
+    private static final Pattern ARTIFACT_ID = Pattern.compile(
+            "(?i)\\b(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{24,})\\b");
 
     private RuntimeEventToolPresentation() {
     }
@@ -57,6 +88,108 @@ public final class RuntimeEventToolPresentation {
     /** T-10c：供受控摘要复用同一 storage 脱敏口径。 */
     public static String sanitizeStorage(String value) {
         return redactStorageReferences(value);
+    }
+
+    /** T-22：live 与 ledger 共用的 canonical 结果投影。 */
+    public static Object canonicalResult(ToolExecutionResult result) {
+        if (result == null) {
+            return null;
+        }
+        Object structured = result.getStructuredOutput();
+        if (structured != null && (!(structured instanceof Map<?, ?> map) || !map.isEmpty())) {
+            return structured;
+        }
+        if (StringUtils.hasText(result.getOutputText())) {
+            return Map.of("text", result.getOutputText());
+        }
+        if (result.getLedgerFacts() != null && !result.getLedgerFacts().isEmpty()) {
+            return Map.of("ledgerFacts", result.getLedgerFacts());
+        }
+        return Map.of();
+    }
+
+    /** 从 ledger responsePayloadJson 的 result 读取完整结果；缺字段/坏 JSON 返回空视图。 */
+    public static ToolResultView toolResultFromLedger(String responsePayloadJson) {
+        if (!StringUtils.hasText(responsePayloadJson)) {
+            return ToolResultView.EMPTY;
+        }
+        try {
+            JSONObject payload = JSON.parseObject(responsePayloadJson);
+            if (payload == null || !payload.containsKey("result")) {
+                return ToolResultView.EMPTY;
+            }
+            return toolResult(payload.get("result"));
+        } catch (RuntimeException ignored) {
+            return ToolResultView.EMPTY;
+        }
+    }
+
+    /** 把 canonical structured/text 结果转为 display-safe、有上限的展开体文本。 */
+    public static ToolResultView toolResult(Object canonical) {
+        String text = displayText(canonical);
+        if (!StringUtils.hasText(text)) {
+            return ToolResultView.EMPTY;
+        }
+        text = sanitizeToolResult(text);
+        if (!StringUtils.hasText(text)) {
+            return ToolResultView.EMPTY;
+        }
+        if (text.length() <= MAX_TOOL_RESULT_CHARS) {
+            return new ToolResultView(text, false);
+        }
+        int keep = Math.max(0, MAX_TOOL_RESULT_CHARS - TRUNCATION_HINT.length());
+        return new ToolResultView(text.substring(0, keep) + TRUNCATION_HINT, true);
+    }
+
+    private static String displayText(Object canonical) {
+        if (canonical == null) {
+            return null;
+        }
+        if (canonical instanceof Map<?, ?> map) {
+            if (map.isEmpty()) {
+                return null;
+            }
+            if (map.size() == 1 && map.containsKey("ledgerFacts")) {
+                return null;
+            }
+            if (map.size() == 1 && map.get("text") instanceof String text && !StringUtils.hasText(text)) {
+                return null;
+            }
+        }
+        if (canonical instanceof List<?> list && list.isEmpty()) {
+            return null;
+        }
+        if (canonical instanceof CharSequence chars) {
+            return StringUtils.hasText(chars) ? chars.toString() : null;
+        }
+        try {
+            return JSON.toJSONString(canonical);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private static String sanitizeToolResult(String value) {
+        String sanitized = value;
+        if (sanitized.indexOf('\n') >= 0 || sanitized.indexOf('\r') >= 0) {
+            sanitized = redactStorageReferences(sanitized);
+        }
+        sanitized = JSON_STORAGE_VALUE.matcher(sanitized).replaceAll("$1\"[内部定位]\"");
+        sanitized = STORAGE_VALUE.matcher(sanitized).replaceAll("[内部定位]");
+        sanitized = JSON_SECRET_PAIR.matcher(sanitized).replaceAll("$1\"[密钥]\"");
+        sanitized = SECRET_PAIR.matcher(sanitized).replaceAll("[密钥]");
+        sanitized = BEARER_TOKEN.matcher(sanitized).replaceAll("Bearer [密钥]");
+        sanitized = SK_TOKEN.matcher(sanitized).replaceAll("[密钥]");
+        sanitized = ANSI_ESCAPE.matcher(sanitized).replaceAll("");
+        sanitized = WINDOWS_PATH.matcher(sanitized).replaceAll("[内部路径]");
+        sanitized = POSIX_PATH.matcher(sanitized).replaceAll("[内部路径]");
+        sanitized = ARTIFACT_ID.matcher(sanitized).replaceAll("[产物]");
+        return sanitized.trim();
+    }
+
+    /** T-22：展开体完整结果及截断标记。 */
+    public record ToolResultView(String text, boolean truncated) {
+        public static final ToolResultView EMPTY = new ToolResultView(null, false);
     }
 
     private static String redactStorageReferences(String value) {

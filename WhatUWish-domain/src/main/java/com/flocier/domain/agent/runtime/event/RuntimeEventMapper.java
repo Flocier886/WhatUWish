@@ -98,6 +98,12 @@ public class RuntimeEventMapper {
         String observation = firstNonBlank(result == null ? null : result.getLlmObservation(),
                 result == null ? null : result.getPreferredObservationText(), invocation.getResponseSummary());
         String status = presentationStatus(invocation.getStatus(), result == null ? null : result.getStatus());
+        RuntimeEventToolPresentation.ToolResultView toolResult =
+                RuntimeEventToolPresentation.toolResultFromLedger(invocation.getResponsePayloadJson());
+        if (!StringUtils.isNotBlank(invocation.getResponsePayloadJson()) && result != null) {
+            toolResult = RuntimeEventToolPresentation.toolResult(
+                    RuntimeEventToolPresentation.canonicalResult(result));
+        }
         return new RuntimeEventDraft(RuntimeEventType.TOOL_RESULT, instant(invocation.getFinishedAt()),
                 invocation.getSessionId(), invocation.getRunId(), invocation.getRequestId(), agentId(invocation.getExt()),
                 new ToolResultPayload(invocation.getToolInvocationId(), invocation.getToolCallId(), invocation.getLlmInvocationId(),
@@ -105,7 +111,7 @@ public class RuntimeEventMapper {
                         invocation.getLlmInvocationId() == null ? "ORPHAN" : "PERSISTED",
                         ToolEventSummary.arguments(invocation.getToolName(), invocation.getRequestPayloadJson(),
                                 invocation.getRequestSummary()),
-                        extString(invocation, "resultSummary"),
+                        extString(invocation, "resultSummary"), toolResult.text(), toolResult.truncated(),
                         RuntimeEventToolPresentation.observation(invocation.getToolName(),
                                 firstNonBlank(observation, "工具未返回可展示 observation")),
                         invocation.getErrorCode(), RuntimeEventToolPresentation.errorMessage(invocation.getErrorMessage()), List.of(),

@@ -19,6 +19,8 @@ public final class ToolReplayEntry implements ReplayTimelineEntry {
     private final String association;
     private final String argumentsSummary;
     private final String resultSummary;
+    private final String toolResult;
+    private final boolean toolResultTruncated;
     private final String observation;
     private final String errorCode;
     private final String errorMessage;
@@ -62,6 +64,17 @@ public final class ToolReplayEntry implements ReplayTimelineEntry {
                            String association, String argumentsSummary, String resultSummary, String observation,
                            String errorCode, String errorMessage, Instant startedAt, Instant finishedAt,
                            Map<String, Object> presentation) {
+        this(metadata, llmInvocationId, toolInvocationId, toolCallId, stepNo, dispatchOrder, toolName, status,
+                association, argumentsSummary, resultSummary, null, false, observation, errorCode, errorMessage,
+                startedAt, finishedAt, presentation);
+    }
+
+    /** T-22：带完整结果通道的回放条目；旧构造器默认 toolResult=null/truncated=false。 */
+    public ToolReplayEntry(ReplayEntryMetadata metadata, String llmInvocationId, String toolInvocationId,
+                           String toolCallId, Integer stepNo, Integer dispatchOrder, String toolName, String status,
+                           String association, String argumentsSummary, String resultSummary, String toolResult,
+                           boolean toolResultTruncated, String observation, String errorCode, String errorMessage,
+                           Instant startedAt, Instant finishedAt, Map<String, Object> presentation) {
         this.metadata = metadata;
         this.llmInvocationId = llmInvocationId;
         this.toolInvocationId = toolInvocationId;
@@ -73,6 +86,8 @@ public final class ToolReplayEntry implements ReplayTimelineEntry {
         this.association = association;
         this.argumentsSummary = argumentsSummary;
         this.resultSummary = resultSummary;
+        this.toolResult = toolResult;
+        this.toolResultTruncated = toolResultTruncated;
         this.observation = observation;
         this.errorCode = errorCode;
         this.errorMessage = errorMessage;

@@ -2,6 +2,7 @@ package com.flocier.domain.agent.ledger.service.replay;
 
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
+import com.flocier.domain.agent.runtime.event.RuntimeEventToolPresentation;
 import com.flocier.domain.agent.runtime.event.ToolEventSummary;
 import com.flocier.domain.agent.runtime.agent.tool.canvas.CanvasPublishPresentation;
 import com.flocier.domain.agent.runtime.agent.tool.genui.GenUiPresentation;
@@ -25,13 +26,15 @@ public class DefaultToolReplayProjector implements ToolReplayProjector {
         ToolInvocationLedgerEntity tool = view.getToolInvocation();
         String observation = observation(tool);
         boolean failed = !"SUCCESS".equalsIgnoreCase(tool.getStatus()) && !"SUCCEEDED".equalsIgnoreCase(tool.getStatus());
+        RuntimeEventToolPresentation.ToolResultView toolResult =
+                RuntimeEventToolPresentation.toolResultFromLedger(tool.getResponsePayloadJson());
         return new ToolReplayEntry(
                 new ReplayEntryMetadata("tool:" + tool.getToolInvocationId(), sequence,
                         tool.getFinishedAt() == null ? tool.getStartedAt() : tool.getFinishedAt(), tool.getRunId(),
                         view.getAssociation().name().equals("ORPHAN")),
                 view.getParentLlmInvocationId(), tool.getToolInvocationId(), tool.getToolCallId(), tool.getStepNo(), tool.getDispatchOrder(),
                 tool.getToolName(), tool.getStatus(), view.getAssociation().name(), controlledArguments(tool),
-                resultSummary(tool), observation,
+                resultSummary(tool), toolResult.text(), toolResult.truncated(), observation,
                 failed ? tool.getErrorCode() : null, failed ? tool.getErrorMessage() : null,
                 tool.getStartedAt(), tool.getFinishedAt(),
                 failed ? null : presentation(tool));

@@ -24,6 +24,7 @@ import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.RunLedgerStats;
 import com.flocier.domain.agent.ledger.model.entity.SessionLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.ToolInvocationLedgerEntity;
+import com.flocier.domain.agent.runtime.event.RuntimeEventToolPresentation;
 import com.flocier.domain.agent.runtime.event.ToolEventSummary;
 import com.flocier.domain.agent.ledger.model.vo.SessionLedgerStatus;
 import com.flocier.types.auth.AuthenticatedUser;
@@ -840,17 +841,7 @@ public class LedgerRecordingService {
     }
 
     private Object canonicalToolResult(ToolExecutionResult result) {
-        if (result.getStructuredOutput() != null
-                && (!(result.getStructuredOutput() instanceof Map<?, ?> map) || !map.isEmpty())) {
-            return result.getStructuredOutput();
-        }
-        if (result.getOutputText() != null && !result.getOutputText().isBlank()) {
-            return Map.of("text", result.getOutputText());
-        }
-        if (result.getLedgerFacts() != null && !result.getLedgerFacts().isEmpty()) {
-            return Map.of("ledgerFacts", result.getLedgerFacts());
-        }
-        return Map.of();
+        return RuntimeEventToolPresentation.canonicalResult(result);
     }
 
     private Map<String, Object> buildLlmExt(Map<String, Object> attributes, String llmCallId) {
