@@ -192,6 +192,16 @@ public class ReactorConfig {
     @Value("${reactor.agent.react.temperature:0.2}")
     private Double reactTemperature;
 
+    /** T-20261207-16：交付意图任务的“研究 → 交付”阶段门开关与预算。 */
+    @Value("${reactor.agent.react.research-delivery-gate-enabled:true}")
+    private boolean researchDeliveryGateEnabled;
+
+    @Value("${reactor.agent.react.research-tool-call-budget:12}")
+    private Integer researchToolCallBudget;
+
+    @Value("${reactor.agent.react.research-time-budget-seconds:300}")
+    private Integer researchTimeBudgetSeconds;
+
     /** 工作记忆压缩摘要使用的模型；终答已改为读取 ReAct 最后一条 assistant 文本，不再二次摘要。 */
     @Value("${reactor.agent.summary.model:}")
     private String summaryModelName;

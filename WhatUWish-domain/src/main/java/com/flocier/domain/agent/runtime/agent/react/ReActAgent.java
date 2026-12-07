@@ -96,6 +96,9 @@ public class ReActAgent extends AbstractThinkActAgent {
             context.setMaxStep(resolveReactorConfig().getReactMaxSteps());
         }
         context.setAttribute("reactModel", resolveReactorConfig().getReactModelName());
+        if (context.getAttribute(ResearchDeliveryGate.STARTED_AT_ATTRIBUTE) == null) {
+            context.setAttribute(ResearchDeliveryGate.STARTED_AT_ATTRIBUTE, System.currentTimeMillis());
+        }
         if (context.getToolCollection() == null) {
             context.setToolCollection(toolCollectionFactory.create(context));
         }
@@ -182,6 +185,25 @@ public class ReActAgent extends AbstractThinkActAgent {
         return thinkResult;
     }
 
+    /**
+     * T-20261207-16：交付阶段未生成报告就尝试无工具终答时，最多纠偏一次。
+     * 已生成报告或 report_tool 不可用时直接放行，避免把任务困死在门禁里。
+     */
+    @Override
+    protected void afterThink(AgentContext context, ReactThinkResult thinkResult) {
+        super.afterThink(context, thinkResult);
+        if (!deliveryGateEnabled(context) || thinkResult == null || !thinkResult.isCompleted()) return;
+        if (!ResearchDeliveryGate.shouldNudgeBeforeFinal(context, reportToolAvailable(context))) return;
+        ResearchDeliveryGate.recordNudge(context);
+        thinkResult.setCompleted(false);
+        thinkResult.setToolCalls(new ArrayList<>());
+        appendPersisted(context, LlmMessage.builder()
+                .role(LlmMessageRole.USER)
+                .content(ResearchDeliveryGate.finalNudge())
+                .build());
+        log.info("react delivery report nudge, requestId={}, step={}", context.getRequestId(), context.getCurrentStep());
+    }
+
     @Override
     protected void act(AgentContext context, ReactThinkResult thinkResult) {
         if (thinkResult == null || thinkResult.getToolCalls() == null || thinkResult.getToolCalls().isEmpty()) {
@@ -234,6 +256,15 @@ public class ReActAgent extends AbstractThinkActAgent {
                     context.getCurrentStep(),
                     toolCall.getFunction().getName(),
                     toolCall.getId());
+            if (deliveryGateEnabled(context)
+                    && ResearchDeliveryGate.isBlockedTool(context, toolCall.getFunction().getName())) {
+                // 即使模型幻觉调用被隐藏的工具，也不能继续执行；保持 TOOL 消息配对。
+                log.info("react delivery blocked tool, requestId={}, step={}, toolName={}",
+                        context.getRequestId(), context.getCurrentStep(), toolCall.getFunction().getName());
+                preparedExecutions.add(PreparedToolExecution.failed(invokeRequest, java.time.Instant.now(),
+                        ResearchDeliveryGate.blockedResult(context, invokeRequest)));
+                continue;
+            }
             preparedExecutions.add(toolRunner.prepare(toolCollection, invokeRequest, context));
         }
 
@@ -320,6 +351,9 @@ public class ReActAgent extends AbstractThinkActAgent {
 
         // 工具自然结束后再统一退出：已完成结果已落账，未开始的工具由 executePrepared 标记为未执行。
         RunCancellationGuard.throwIfCancelled(context);
+
+        activateDeliveryPhaseIfNeeded(context);
+        announceReportReadyIfNeeded(context);
 
         context.setLastObservation(observation.toString());
         log.info("react act completed, requestId={}, step={}, toolCount={}",
@@ -633,12 +667,73 @@ public class ReActAgent extends AbstractThinkActAgent {
     /** 保留父请求定义前缀，执行权限由运行模式及独立集合控制。 */
     private String toolDescriptions(AgentContext context) {
         String frozen = context.getAttribute("review.toolDescriptions");
-        return AgentRunMode.isReview(context) && frozen != null ? frozen : requiredToolCollection(context).describeTools();
+        return AgentRunMode.isReview(context) && frozen != null ? frozen : visibleTools(context).describeTools();
     }
 
     private Map<String, Object> toolDefinitions(AgentContext context) {
         Map<String, Object> frozen = context.getAttribute("review.toolDefinitions");
-        return AgentRunMode.isReview(context) && frozen != null ? frozen : requiredToolCollection(context).exportToolDefinitions();
+        return AgentRunMode.isReview(context) && frozen != null ? frozen : visibleTools(context).exportToolDefinitions();
+    }
+
+    /** T-20261207-16：交付阶段隐藏研究类工具，使模型只能走报告/工作区/终答。 */
+    private ToolCollection visibleTools(AgentContext context) {
+        ToolCollection tools = requiredToolCollection(context);
+        return deliveryGateEnabled(context) ? ResearchDeliveryGate.visibleTools(context, tools) : tools;
+    }
+
+    private boolean deliveryGateEnabled(AgentContext context) {
+        if (AgentRunMode.isReview(context) || runtimeDependencies == null) return false;
+        ReactorConfig config = runtimeDependencies.reactorConfig();
+        return config != null && config.isResearchDeliveryGateEnabled();
+    }
+
+    private boolean reportToolAvailable(AgentContext context) {
+        return context != null && ResearchDeliveryGate.reportToolAvailable(context.getToolCollection());
+    }
+
+    private void activateDeliveryPhaseIfNeeded(AgentContext context) {
+        if (!deliveryGateEnabled(context)) return;
+        String reason = ResearchDeliveryGate.activationReason(context,
+                researchToolCallBudget(), researchTimeBudgetSeconds(), System.currentTimeMillis());
+        if (!ResearchDeliveryGate.activate(context, reason)) return;
+        boolean reportAvailable = reportToolAvailable(context);
+        appendPersisted(context, LlmMessage.builder()
+                .role(LlmMessageRole.USER)
+                .content(ResearchDeliveryGate.directive(reportAvailable))
+                .build());
+        context.setAttribute(ResearchDeliveryGate.DIRECTIVE_ATTRIBUTE, true);
+        emit(context, "status", "research delivery phase started");
+        log.info("react delivery phase activated, requestId={}, step={}, reason={}, reportToolAvailable={}",
+                context.getRequestId(), context.getCurrentStep(), reason, reportAvailable);
+    }
+
+    /** 报告一旦生成，注入一次“直接终答”指令并锁定重复生成/全文读取。 */
+    private void announceReportReadyIfNeeded(AgentContext context) {
+        if (!deliveryGateEnabled(context) || !ResearchDeliveryGate.isDeliveryPhase(context)
+                || !ResearchDeliveryGate.reportDelivered(context)
+                || Boolean.TRUE.equals(context.getAttribute(ResearchDeliveryGate.REPORT_READY_DIRECTIVE_ATTRIBUTE))) {
+            return;
+        }
+        String artifactId = ResearchDeliveryGate.firstReportArtifactId(context);
+        if (!StringUtils.hasText(artifactId)) return;
+        appendPersisted(context, LlmMessage.builder()
+                .role(LlmMessageRole.USER)
+                .content(ResearchDeliveryGate.reportReadyDirective(context))
+                .build());
+        context.setAttribute(ResearchDeliveryGate.REPORT_READY_DIRECTIVE_ATTRIBUTE, true);
+        emit(context, "status", "research report ready");
+        log.info("react delivery report ready, requestId={}, step={}, artifactId={}",
+                context.getRequestId(), context.getCurrentStep(), artifactId);
+    }
+
+    private int researchToolCallBudget() {
+        Integer configured = resolveReactorConfig().getResearchToolCallBudget();
+        return configured == null || configured < 1 ? 12 : configured;
+    }
+
+    private int researchTimeBudgetSeconds() {
+        Integer configured = resolveReactorConfig().getResearchTimeBudgetSeconds();
+        return configured == null || configured < 1 ? 300 : configured;
     }
 
     private void putIfPresent(Map<String, Object> target, String key, Object value) {
