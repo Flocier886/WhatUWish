@@ -1,5 +1,7 @@
 package com.flocier.application.agent.runtimeevent.live;
 
+import com.flocier.domain.agent.runtime.event.LlmStreamDeltaPayload;
+import com.flocier.domain.agent.runtime.event.RunCancelledPayload;
 import com.flocier.domain.agent.runtime.event.RunCompletedPayload;
 import com.flocier.domain.agent.runtime.event.RunStartedPayload;
 import com.flocier.domain.agent.runtime.event.RunStatusPayload;
@@ -14,6 +16,7 @@ import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
 import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,6 +27,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RuntimeEventSessionRegistryTest {
 
@@ -167,6 +171,145 @@ class RuntimeEventSessionRegistryTest {
         assertEquals(2, events.size());
         assertEquals(1L, events.get(0).getSequence());
         assertEquals(2L, events.get(1).getSequence());
+    }
+
+    @Test
+    void buffersTwentyThousandDeltaCharactersForResumeAfterSubscriberLeaves() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeEventScope scope = new RuntimeEventScope("session", "run", "request", "agent");
+        RuntimeEventSubscription subscription = registry.subscribe(scope, event -> { });
+        subscription.close();
+
+        for (int chunk = 1; chunk <= 10; chunk++) {
+            registry.publish(delta(scope, "llm-live", chunk, "中".repeat(2000)));
+        }
+
+        assertTrue(registry.hasLiveSession(scope.getRunId()), "最后订阅者离开后 Session 仍应保留");
+        RuntimeEventSessionRegistry.BacklogStats stats = registry.backlogStats(scope.getRunId());
+        assertEquals(10, stats.events());
+        assertTrue(stats.bytes() > 20_000, "20k 文本必须完整保留在缓冲中");
+        assertEquals(0L, stats.evictedEvents());
+
+        RuntimeEventLiveAttachment attachment = registry.attach(scope, event -> { }, true).orElseThrow();
+        List<RuntimeEvent> backlog = attachment.backlog();
+        assertEquals(10, backlog.size());
+        int totalChars = 0;
+        for (int index = 0; index < backlog.size(); index++) {
+            LlmStreamDeltaPayload payload = (LlmStreamDeltaPayload) backlog.get(index).getPayload();
+            assertEquals(index + 1, payload.getChunkIndex());
+            totalChars += payload.getText().length();
+        }
+        assertEquals(20_000, totalChars);
+        attachment.subscription().close();
+    }
+
+    @Test
+    void backlogEvictsOldestFramesWhenEventCapIsExceeded() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeEventScope scope = new RuntimeEventScope("session", "run", "request", "agent");
+        registry.subscribe(scope, event -> { }).close();
+
+        int total = RuntimeEventSessionRegistry.MAX_BACKLOG_EVENTS + 7;
+        for (int index = 1; index <= total; index++) {
+            registry.publish(draft(scope, RuntimeEventType.RUN_STATUS,
+                    new RunStatusPayload("RUNNING", "event-" + index)));
+        }
+
+        RuntimeEventSessionRegistry.BacklogStats stats = registry.backlogStats(scope.getRunId());
+        assertEquals(RuntimeEventSessionRegistry.MAX_BACKLOG_EVENTS, stats.events());
+        assertEquals(7L, stats.evictedEvents());
+        RuntimeEventLiveAttachment attachment = registry.attach(scope, event -> { }, true).orElseThrow();
+        assertEquals(8L, attachment.backlog().get(0).getSequence());
+        assertEquals((long) total, attachment.backlog().get(attachment.backlog().size() - 1).getSequence());
+        attachment.subscription().close();
+    }
+
+    @Test
+    void backlogEvictsOldestFramesWhenByteCapIsExceeded() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeEventScope scope = new RuntimeEventScope("session", "run", "request", "agent");
+        registry.subscribe(scope, event -> { }).close();
+
+        for (int chunk = 1; chunk <= 200; chunk++) {
+            registry.publish(delta(scope, "llm-big", chunk, "中".repeat(2000)));
+        }
+
+        RuntimeEventSessionRegistry.BacklogStats stats = registry.backlogStats(scope.getRunId());
+        assertTrue(stats.events() < 200, "字节上限必须生效");
+        assertTrue(stats.evictedEvents() > 0);
+        assertTrue(stats.bytes() <= RuntimeEventSessionRegistry.MAX_BACKLOG_BYTES);
+        RuntimeEventLiveAttachment attachment = registry.attach(scope, event -> { }, true).orElseThrow();
+        List<RuntimeEvent> backlog = attachment.backlog();
+        LlmStreamDeltaPayload newest = (LlmStreamDeltaPayload) backlog.get(backlog.size() - 1).getPayload();
+        LlmStreamDeltaPayload oldest = (LlmStreamDeltaPayload) backlog.get(0).getPayload();
+        assertEquals(200, newest.getChunkIndex(), "最新帧不得被淘汰");
+        assertTrue(oldest.getChunkIndex() > 1, "只淘汰最旧帧");
+        attachment.subscription().close();
+    }
+
+    @Test
+    void terminalSessionIsRetainedUntilIdleTtlThenReaped() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeEventScope scope = new RuntimeEventScope("session", "run", "request", "agent");
+        registry.subscribe(scope, event -> { }).close();
+        registry.publish(draft(scope, RuntimeEventType.RUN_COMPLETED,
+                new RunCompletedPayload("COMPLETED", "done", List.of(), null)));
+
+        assertTrue(registry.hasLiveSession(scope.getRunId()));
+        assertEquals(1, registry.backlogStats(scope.getRunId()).events());
+        assertEquals(0, registry.sweepIdleSessions(Duration.ofMinutes(1)), "默认 TTL 内不得回收终态 Session");
+        assertEquals(1, registry.sweepIdleSessions(Duration.ZERO));
+        assertFalse(registry.hasLiveSession(scope.getRunId()));
+    }
+
+    @Test
+    void cancelledSessionIsAlsoRetainedUntilIdleTtl() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeEventScope scope = new RuntimeEventScope("session", "run", "request", "agent");
+        registry.subscribe(scope, event -> { }).close();
+        registry.publish(draft(scope, RuntimeEventType.RUN_CANCELLED,
+                new RunCancelledPayload("CANCELLED", "用户已停止运行")));
+
+        assertTrue(registry.hasLiveSession(scope.getRunId()));
+        assertEquals(1, registry.backlogStats(scope.getRunId()).events());
+        assertEquals(0, registry.sweepIdleSessions(Duration.ofMinutes(1)));
+        assertEquals(1, registry.sweepIdleSessions(Duration.ZERO));
+    }
+
+    @Test
+    void sessionWithSubscriberIsNotReapedByIdleSweep() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeEventScope scope = new RuntimeEventScope("session", "run", "request", "agent");
+        RuntimeEventSubscription subscription = registry.subscribe(scope, event -> { });
+
+        assertEquals(0, registry.sweepIdleSessions(Duration.ZERO));
+        assertTrue(registry.hasLiveSession(scope.getRunId()));
+        subscription.close();
+        assertEquals(1, registry.sweepIdleSessions(Duration.ZERO));
+    }
+
+    @Test
+    void lateAbortOfOldSubscriptionKeepsNewSubscriberAndBacklog() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeEventScope scope = new RuntimeEventScope("session", "run", "request", "agent");
+        RuntimeEventSubscription old = registry.subscribe(scope, event -> { });
+        old.close();
+
+        List<RuntimeEvent> received = new ArrayList<>();
+        RuntimeEventLiveAttachment attachment = registry.attach(scope, received::add, true).orElseThrow();
+        old.close();
+
+        registry.publish(draft(scope, RuntimeEventType.RUN_STATUS, new RunStatusPayload("RUNNING", "after-abort")));
+
+        assertEquals(1, received.size());
+        attachment.subscription().close();
+    }
+
+    private RuntimeEventDraft delta(RuntimeEventScope scope, String llmInvocationId, int chunkIndex, String text) {
+        return new RuntimeEventDraft(RuntimeEventType.LLM_STREAM_DELTA, Instant.now(),
+                scope.getSessionId(), scope.getRunId(), scope.getRequestId(), scope.getAgentId(),
+                new LlmStreamDeltaPayload(llmInvocationId, 1, LlmStreamDeltaPayload.CHANNEL_CONTENT,
+                        chunkIndex, text));
     }
 
     private RuntimeEventDraft draft(RuntimeEventScope scope, RuntimeEventType type, RuntimeEventPayload payload) {

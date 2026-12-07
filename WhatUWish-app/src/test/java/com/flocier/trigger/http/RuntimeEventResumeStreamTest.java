@@ -4,15 +4,20 @@ import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeHistoryEventDTO;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeRunReplayDTO;
+import com.flocier.application.agent.runtimeevent.live.RuntimeEventLiveAttachment;
+import com.flocier.application.agent.runtimeevent.live.RuntimeEventScope;
 import com.flocier.application.agent.runtimeevent.live.RuntimeEventSessionRegistry;
 import com.flocier.domain.agent.artifact.content.ArtifactPreviewDescriptor;
 import com.flocier.domain.agent.runtime.event.ArtifactCreatedPayload;
 import com.flocier.domain.agent.runtime.event.LlmResponsePayload;
+import com.flocier.domain.agent.runtime.event.LlmStreamDeltaPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEvent;
 import com.flocier.domain.agent.runtime.event.RunCompletedPayload;
 import com.flocier.domain.agent.runtime.event.RunFailedPayload;
+import com.flocier.domain.agent.runtime.event.RunStatusPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEventDraft;
 import com.flocier.domain.agent.runtime.event.RuntimeEventType;
+import com.flocier.domain.agent.runtime.event.ToolResultPayload;
 import com.flocier.domain.agent.runtime.event.ToolStartedPayload;
 import java.io.IOException;
 import java.time.Instant;
@@ -232,6 +237,304 @@ public class RuntimeEventResumeStreamTest {
         JSONObject body = data(frame).getJSONObject("payload");
         assertEquals("text", body.getJSONObject("preview").getString("kind"));
         assertEquals("text", body.getJSONObject("view").getJSONObject("preview").getString("kind"));
+    }
+
+    @Test
+    public void retainedSessionReplaysBacklogDeltasAfterSubscriberLeavesAndRemapsSequence() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeRunReplayDTO run = run("RUNNING", List.of(llmEvent("event-1", 1, "llm-1")));
+        CapturingEmitter first = new CapturingEmitter();
+        RuntimeEventSseEmitterSubscription.Resume old = RuntimeEventSseEmitterSubscription.Resume.open(
+                first, registry, run, true);
+        old.begin(run, null, true);
+        old.close();
+
+        publishDelta(registry, "llm-live", LlmStreamDeltaPayload.CHANNEL_CONTENT, 1, "第一段");
+        publishDelta(registry, "llm-live", LlmStreamDeltaPayload.CHANNEL_CONTENT, 2, "第二段");
+
+        CapturingEmitter second = new CapturingEmitter();
+        RuntimeEventSseEmitterSubscription.Resume resumed = RuntimeEventSseEmitterSubscription.Resume.open(
+                second, registry, run, true);
+        resumed.begin(run, null, true);
+
+        List<JSONObject> events = second.events();
+        assertEquals(3, events.size());
+        assertEquals("event-1", events.get(0).getString("eventId"));
+        assertEquals(1, events.get(0).getIntValue("sequence"));
+        assertEquals("LLM_STREAM_DELTA", events.get(1).getString("eventType"));
+        assertEquals(2, events.get(1).getIntValue("sequence"));
+        assertEquals(1, events.get(1).getJSONObject("payload").getIntValue("chunkIndex"));
+        assertEquals("第一段", events.get(1).getJSONObject("payload").getString("text"));
+        assertEquals(2, events.get(2).getJSONObject("payload").getIntValue("chunkIndex"));
+        assertFalse(second.hasCompleted());
+
+        publishDelta(registry, "llm-live", LlmStreamDeltaPayload.CHANNEL_CONTENT, 3, "第三段");
+        List<JSONObject> live = second.events();
+        assertEquals(4, live.size());
+        assertEquals(4, live.get(3).getIntValue("sequence"));
+        assertEquals(3, live.get(3).getJSONObject("payload").getIntValue("chunkIndex"));
+        resumed.close();
+    }
+
+    @Test
+    public void retainedBacklogDedupesPersistedFactsAndKeepsLiveOnlyFrames() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeRunReplayDTO run = run("RUNNING", List.of(llmEvent("event-1", 1, "llm-1")));
+        registry.subscribe(scope(), event -> { }).close();
+
+        publish(registry, RuntimeEventType.LLM_RESPONSE,
+                new LlmResponsePayload("llm-1", 1, "model", "chat", "persisted text"));
+        publishDelta(registry, "llm-2", LlmStreamDeltaPayload.CHANNEL_CONTENT, 1, "live delta");
+        publish(registry, RuntimeEventType.TOOL_STARTED,
+                new ToolStartedPayload("tool-9", "call-9", "llm-2", 2, "web_search", "RUNNING", "PERSISTED", "{}"));
+
+        CapturingEmitter emitter = new CapturingEmitter();
+        RuntimeEventSseEmitterSubscription.Resume resumed = RuntimeEventSseEmitterSubscription.Resume.open(
+                emitter, registry, run, true);
+        resumed.begin(run, null, true);
+
+        List<JSONObject> events = emitter.events();
+        assertEquals(3, events.size());
+        assertEquals("event-1", events.get(0).getString("eventId"));
+        assertEquals("LLM_STREAM_DELTA", events.get(1).getString("eventType"));
+        assertEquals("TOOL_STARTED", events.get(2).getString("eventType"));
+        assertEquals(2, events.get(1).getIntValue("sequence"));
+        assertEquals(3, events.get(2).getIntValue("sequence"));
+        resumed.close();
+    }
+
+    @Test
+    public void terminalEventInRetainedBacklogIsForwardedThenCloses() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeRunReplayDTO run = run("RUNNING", List.of());
+        registry.subscribe(scope(), event -> { }).close();
+        publishDelta(registry, "llm-live", LlmStreamDeltaPayload.CHANNEL_CONTENT, 1, "tail");
+        publish(registry, RuntimeEventType.RUN_COMPLETED,
+                new RunCompletedPayload("COMPLETED", "done", List.of(), null));
+
+        CapturingEmitter emitter = new CapturingEmitter();
+        RuntimeEventSseEmitterSubscription.Resume resumed = RuntimeEventSseEmitterSubscription.Resume.open(
+                emitter, registry, run, true);
+        resumed.begin(run, null, true);
+
+        List<JSONObject> events = emitter.events();
+        assertEquals(2, events.size());
+        assertEquals("LLM_STREAM_DELTA", events.get(0).getString("eventType"));
+        assertEquals("RUN_COMPLETED", events.get(1).getString("eventType"));
+        assertEquals(2, events.get(1).getIntValue("sequence"));
+        assertTrue(emitter.hasCompleted());
+
+        publishDelta(registry, "llm-late", LlmStreamDeltaPayload.CHANNEL_CONTENT, 1, "late");
+        assertEquals(2, emitter.events().size());
+    }
+
+    @Test
+    public void lateAbortOfOldConnectionDoesNotAffectNewStream() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeRunReplayDTO run = run("RUNNING", List.of());
+        CapturingEmitter first = new CapturingEmitter();
+        RuntimeEventSseEmitterSubscription.Resume old = RuntimeEventSseEmitterSubscription.Resume.open(
+                first, registry, run, true);
+        old.begin(run, null, true);
+        old.close();
+
+        publishDelta(registry, "llm-live", LlmStreamDeltaPayload.CHANNEL_CONTENT, 1, "one");
+
+        CapturingEmitter second = new CapturingEmitter();
+        RuntimeEventSseEmitterSubscription.Resume resumed = RuntimeEventSseEmitterSubscription.Resume.open(
+                second, registry, run, true);
+        resumed.begin(run, null, true);
+        assertEquals(1, second.events().size());
+
+        old.close();
+        publishDelta(registry, "llm-live", LlmStreamDeltaPayload.CHANNEL_CONTENT, 2, "two");
+
+        List<JSONObject> events = second.events();
+        assertEquals(2, events.size());
+        assertEquals(2, events.get(1).getIntValue("sequence"));
+        assertEquals(2, events.get(1).getJSONObject("payload").getIntValue("chunkIndex"));
+        resumed.close();
+    }
+
+    @Test
+    public void lastEventIdPointingIntoBacklogSkipsAlreadySeenLiveFrames() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeRunReplayDTO run = run("RUNNING", List.of(llmEvent("event-1", 1, "llm-1")));
+        registry.subscribe(scope(), event -> { }).close();
+        publishDelta(registry, "llm-live", LlmStreamDeltaPayload.CHANNEL_CONTENT, 1, "one");
+        RuntimeEventLiveAttachment snapshot = registry.attach(scope(), event -> { }, true).orElseThrow();
+        String seenEventId = snapshot.backlog().get(snapshot.backlog().size() - 1).getEventId();
+        snapshot.subscription().close();
+        publishDelta(registry, "llm-live", LlmStreamDeltaPayload.CHANNEL_CONTENT, 2, "two");
+
+        CapturingEmitter emitter = new CapturingEmitter();
+        RuntimeEventSseEmitterSubscription.Resume resumed = RuntimeEventSseEmitterSubscription.Resume.open(
+                emitter, registry, run, true);
+        resumed.begin(run, seenEventId, true);
+
+        List<JSONObject> events = emitter.events();
+        assertEquals(2, events.size());
+        assertEquals("event-1", events.get(0).getString("eventId"));
+        assertEquals(2, events.get(1).getJSONObject("payload").getIntValue("chunkIndex"));
+        assertEquals(2, events.get(1).getIntValue("sequence"));
+        resumed.close();
+    }
+
+    @Test
+    public void replayCursorSkipsPersistedFactsAlreadyPresentInBacklog() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeRunReplayDTO run = run("RUNNING", List.of(
+                llmEvent("event-1", 1, "llm-1"),
+                llmEvent("event-2", 2, "llm-2")));
+        registry.subscribe(scope(), event -> { }).close();
+        // backlog 中同时存在游标之前与之后的持久化 live 副本，以及 live-only delta。
+        publish(registry, RuntimeEventType.LLM_RESPONSE,
+                new LlmResponsePayload("llm-1", 1, "model", "chat", "before cursor"));
+        publish(registry, RuntimeEventType.LLM_RESPONSE,
+                new LlmResponsePayload("llm-2", 2, "model", "chat", "after cursor"));
+        publishDelta(registry, "llm-3", LlmStreamDeltaPayload.CHANNEL_CONTENT, 1, "live only");
+
+        CapturingEmitter emitter = new CapturingEmitter();
+        RuntimeEventSseEmitterSubscription.Resume resumed = RuntimeEventSseEmitterSubscription.Resume.open(
+                emitter, registry, run, true);
+        resumed.begin(run, "event-1", true);
+
+        List<JSONObject> events = emitter.events();
+        assertEquals(2, events.size());
+        assertEquals("event-2", events.get(0).getString("eventId"));
+        assertEquals("LLM_STREAM_DELTA", events.get(1).getString("eventType"));
+        assertEquals(3, events.get(1).getIntValue("sequence"));
+        long llmResponses = events.stream()
+                .filter(event -> "LLM_RESPONSE".equals(event.getString("eventType"))).count();
+        assertEquals("已持久化的 live 副本不得重发", 1L, llmResponses);
+        resumed.close();
+    }
+
+    @Test
+    public void newFramesStartAfterMaxReplaySequenceWhenCursorIsLastEvent() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeRunReplayDTO run = run("RUNNING", List.of(
+                llmEvent("event-1", 1, "llm-1"),
+                llmEvent("event-2", 2, "llm-2"),
+                llmEvent("event-3", 3, "llm-3")));
+        registry.subscribe(scope(), event -> { }).close();
+        publishDelta(registry, "llm-4", LlmStreamDeltaPayload.CHANNEL_CONTENT, 1, "new frame");
+
+        CapturingEmitter emitter = new CapturingEmitter();
+        RuntimeEventSseEmitterSubscription.Resume resumed = RuntimeEventSseEmitterSubscription.Resume.open(
+                emitter, registry, run, true);
+        resumed.begin(run, "event-3", true);
+
+        List<JSONObject> events = emitter.events();
+        assertEquals(1, events.size());
+        assertEquals("LLM_STREAM_DELTA", events.get(0).getString("eventType"));
+        assertEquals("首帧必须接 replay 最大 sequence + 1", 4, events.get(0).getIntValue("sequence"));
+        resumed.close();
+    }
+
+    @Test
+    public void prefixAndNewFramesContinueFromReplayMaxSequence() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeRunReplayDTO run = run("RUNNING", List.of(
+                llmEvent("event-1", 1, "llm-1"),
+                llmEvent("event-2", 2, "llm-2")));
+        registry.subscribe(scope(), event -> { }).close();
+        publishDelta(registry, "llm-3", LlmStreamDeltaPayload.CHANNEL_CONTENT, 1, "new frame");
+
+        CapturingEmitter emitter = new CapturingEmitter();
+        RuntimeEventSseEmitterSubscription.Resume resumed = RuntimeEventSseEmitterSubscription.Resume.open(
+                emitter, registry, run, true);
+        resumed.begin(run, "event-1", true);
+
+        List<JSONObject> events = emitter.events();
+        assertEquals(2, events.size());
+        assertEquals("event-2", events.get(0).getString("eventId"));
+        assertEquals(2, events.get(0).getIntValue("sequence"));
+        assertEquals("LLM_STREAM_DELTA", events.get(1).getString("eventType"));
+        assertEquals(3, events.get(1).getIntValue("sequence"));
+        resumed.close();
+    }
+
+    @Test
+    public void replayCursorSkipsNoFactKeyBacklogBeforeCursor() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeRunReplayDTO run = run("RUNNING", List.of(llmEvent("event-1", 1, "llm-1")));
+        registry.subscribe(scope(), event -> { }).close();
+        publish(registry, RuntimeEventType.RUN_STATUS, new RunStatusPayload(
+                "RUNNING", "before cursor"));
+        publish(registry, RuntimeEventType.LLM_RESPONSE,
+                new LlmResponsePayload("llm-1", 1, "model", "chat", "persisted"));
+        publish(registry, RuntimeEventType.RUN_STATUS, new RunStatusPayload(
+                "RUNNING", "after cursor"));
+        publishDelta(registry, "llm-2", LlmStreamDeltaPayload.CHANNEL_CONTENT, 1, "live only");
+
+        CapturingEmitter emitter = new CapturingEmitter();
+        RuntimeEventSseEmitterSubscription.Resume resumed = RuntimeEventSseEmitterSubscription.Resume.open(
+                emitter, registry, run, true);
+        resumed.begin(run, "event-1", true);
+
+        List<JSONObject> events = emitter.events();
+        assertEquals(2, events.size());
+        assertEquals("RUN_STATUS", events.get(0).getString("eventType"));
+        assertEquals("after cursor", events.get(0).getJSONObject("payload").getString("message"));
+        assertEquals("LLM_STREAM_DELTA", events.get(1).getString("eventType"));
+        assertEquals(2, events.get(0).getIntValue("sequence"));
+        assertEquals(3, events.get(1).getIntValue("sequence"));
+        resumed.close();
+    }
+
+    @Test
+    public void replayCursorSkipsPersistedToolResultButKeepsNewTool() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        ToolResultPayload persistedTool = new ToolResultPayload("tool-1", "call-1", "llm-1", 1,
+                "web_search", "SUCCESS", "PERSISTED", "search", "observation", null, null, List.of());
+        RuntimeRunReplayDTO run = run("RUNNING", List.of(
+                historyEvent("event-1", 1, RuntimeEventType.TOOL_RESULT, persistedTool)));
+        registry.subscribe(scope(), event -> { }).close();
+        publish(registry, RuntimeEventType.TOOL_RESULT, persistedTool);
+        publish(registry, RuntimeEventType.TOOL_STARTED,
+                new ToolStartedPayload("tool-2", "call-2", "llm-1", 2, "workspace_read", "RUNNING",
+                        "PERSISTED", "{}"));
+
+        CapturingEmitter emitter = new CapturingEmitter();
+        RuntimeEventSseEmitterSubscription.Resume resumed = RuntimeEventSseEmitterSubscription.Resume.open(
+                emitter, registry, run, true);
+        resumed.begin(run, "event-1", true);
+
+        List<JSONObject> events = emitter.events();
+        assertEquals(1, events.size());
+        assertEquals("TOOL_STARTED", events.get(0).getString("eventType"));
+        assertEquals("tool-2", events.get(0).getJSONObject("payload").getString("toolInvocationId"));
+        resumed.close();
+    }
+
+    @Test
+    public void deltaWhosePersistedFinalChannelAlreadyReplayedIsSkipped() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeRunReplayDTO run = run("RUNNING", List.of(llmEvent("event-1", 1, "llm-1")));
+        registry.subscribe(scope(), event -> { }).close();
+        publishDelta(registry, "llm-1", LlmStreamDeltaPayload.CHANNEL_CONTENT, 1, "stale delta");
+
+        CapturingEmitter emitter = new CapturingEmitter();
+        RuntimeEventSseEmitterSubscription.Resume resumed = RuntimeEventSseEmitterSubscription.Resume.open(
+                emitter, registry, run, true);
+        resumed.begin(run, null, true);
+
+        List<JSONObject> events = emitter.events();
+        assertEquals(1, events.size());
+        assertEquals("event-1", events.get(0).getString("eventId"));
+        resumed.close();
+    }
+
+    private static RuntimeEventScope scope() {
+        return new RuntimeEventScope(SESSION_ID, RUN_ID, REQUEST_ID, AGENT_ID);
+    }
+
+    private static void publishDelta(RuntimeEventSessionRegistry registry, String llmInvocationId,
+                                     String channel, int chunkIndex, String text) {
+        registry.publish(new RuntimeEventDraft(RuntimeEventType.LLM_STREAM_DELTA, Instant.now(),
+                SESSION_ID, RUN_ID, REQUEST_ID, AGENT_ID,
+                new LlmStreamDeltaPayload(llmInvocationId, 1, channel, chunkIndex, text)));
     }
 
     private static JSONObject data(String frame) {

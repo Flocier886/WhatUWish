@@ -137,7 +137,8 @@ public class RuntimeEventResumeControllerTest {
         List<JSONObject> events = events(dispatched.getResponse().getContentAsString());
         assertEquals(1, events.size());
         assertEquals("RUN_COMPLETED", events.get(0).getString("eventType"));
-        assertEquals(1, events.get(0).getIntValue("sequence"));
+        // P1-2：replay 已有 event-1 sequence=1，续接的新帧必须从 2 开始。
+        assertEquals(2, events.get(0).getIntValue("sequence"));
     }
 
     @Test

@@ -12,6 +12,7 @@ import com.flocier.domain.agent.runtime.event.ArtifactCreatedPayload;
 import com.flocier.domain.agent.runtime.event.DesktopControlPayload;
 import com.flocier.domain.agent.runtime.event.InputFilePayload;
 import com.flocier.domain.agent.runtime.event.LlmResponsePayload;
+import com.flocier.domain.agent.runtime.event.LlmStreamDeltaPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEvent;
 import com.flocier.domain.agent.runtime.event.RuntimeEventPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEventType;
@@ -122,7 +123,10 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
         private final List<RuntimeEvent> buffer = new ArrayList<>();
         private final Set<String> sentEventIds = new HashSet<>();
         private final Set<String> persistedFactKeys = new HashSet<>();
+        private final Set<String> persistedFinalChannels = new HashSet<>();
         private final Set<String> liveFactKeys = new HashSet<>();
+        /** 挂接时 registry 中的历史 live 帧快照；只覆盖订阅前的断线窗口。 */
+        private List<RuntimeEvent> backlog = List.of();
         private RuntimeEventSubscription subscription;
         private ScheduledFuture<?> heartbeat;
         private long lastSequence;
@@ -144,11 +148,10 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
             RuntimeEventScope scope = new RuntimeEventScope(run.getSessionId(), run.getRunId(),
                     run.getRequestId(), run.getAgentId());
             Resume stream = new Resume(emitter, scope);
-            if (createIfAbsent) {
-                stream.subscription = registry.subscribe(scope, stream);
-            } else {
-                stream.subscription = registry.subscribeIfPresent(scope, stream).orElse(null);
-            }
+            registry.attach(scope, stream, createIfAbsent).ifPresent(attachment -> {
+                stream.subscription = attachment.subscription();
+                stream.backlog = attachment.backlog();
+            });
             emitter.onCompletion(stream::close);
             emitter.onTimeout(stream::close);
             emitter.onError(error -> stream.close());
@@ -166,7 +169,22 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
             synchronized (this) {
                 if (closed.get()) return;
                 started = true;
-                for (RuntimeHistoryEventDTO event : eventsAfter(fresh.getEvents(), lastEventId)) {
+                List<RuntimeHistoryEventDTO> replayEvents = fresh.getEvents() == null
+                        ? List.of() : fresh.getEvents();
+                // P1-1：去重集合必须基于「全量已持久化事实」，不能只看本次 cursor 之后补发的前缀。
+                // 否则带 replay 游标刷新时，backlog 中已在旧页面展示过的持久化事实会被重发。
+                for (RuntimeHistoryEventDTO event : replayEvents) {
+                    String key = factKey(event.getEventType(), event.getPayload());
+                    if (key != null) persistedFactKeys.add(key);
+                    recordPersistedFinalChannel(event.getEventType(), event.getPayload());
+                }
+                // P1-2：页面已加载 replay sequence 1..N；续接新帧必须从 N+1 开始，
+                // 不能因为 cursor 是最后一条 replay 事件（前缀为空）而从 1 重新开始。
+                lastSequence = 0L;
+                for (RuntimeHistoryEventDTO event : replayEvents) {
+                    lastSequence = Math.max(lastSequence, event.getSequence());
+                }
+                for (RuntimeHistoryEventDTO event : eventsAfter(replayEvents, lastEventId)) {
                     if (terminal) break;
                     if (!sentEventIds.add(event.getEventId())) continue;
                     try {
@@ -176,9 +194,18 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
                         return;
                     }
                     lastSequence = Math.max(lastSequence, event.getSequence());
-                    String key = factKey(event.getEventType(), event.getPayload());
-                    if (key != null) persistedFactKeys.add(key);
                     terminal = isTerminalType(event.getEventType());
+                }
+                // T-20261206-14：补发订阅前断线窗口内的 live-only 帧（如 LLM_STREAM_DELTA）。
+                // 与持久化事实重叠的 live 帧按 factKey 去重；无 factKey 帧按原始 live sequence
+                // 跳过 cursor 已覆盖区间（P2-3）。
+                List<RuntimeEvent> retained = backlog;
+                backlog = List.of();
+                long servedCutoff = servedCutoff(retained, replayEvents, lastEventId);
+                for (RuntimeEvent event : retained) {
+                    if (terminal || closed.get()) break;
+                    if (event.getSequence() <= servedCutoff) continue;
+                    forwardLocked(event);
                 }
                 // 订阅后到读取 replay 之间发布的事件先按业务身份去重，再按到达顺序补发。
                 for (RuntimeEvent event : buffer) forwardLocked(event);
@@ -229,6 +256,11 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
 
         private void forwardLocked(RuntimeEvent event) {
             if (closed.get() || terminal || !sentEventIds.add(event.getEventId())) return;
+            if (event.getPayload() instanceof LlmStreamDeltaPayload delta
+                    && persistedFinalChannels.contains(finalChannelKey(delta.getLlmInvocationId(), delta.getChannel()))) {
+                // 该通道最终 LLM_RESPONSE/LLM_REASONING 已进入持久化前缀；不再补发旧 delta。
+                return;
+            }
             String key = factKey(event.getEventType().name(), event.getPayload());
             if (key != null && (persistedFactKeys.contains(key) || !liveFactKeys.add(key))) return;
             long sequence = ++lastSequence;
@@ -246,6 +278,44 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
 
         private void send(String frame) throws IOException {
             emitter.send(frame);
+        }
+
+        /**
+         * cursor 在 live 缓冲中对应到的最晚原始 sequence。
+         *
+         * <p>cursor 是 backlog 的 live eventId 时直接使用该帧；是 replay 持久化 eventId 时
+         * 用其业务 factKey 找 backlog 中的 live 副本。找不到（已被淘汰/无 factKey）返回 0，
+         * 只依赖 factKey 去重与有界窗口，不假装覆盖。</p>
+         */
+        private static long servedCutoff(List<RuntimeEvent> retained,
+                                         List<RuntimeHistoryEventDTO> replayEvents, String lastEventId) {
+            if (!StringUtils.hasText(lastEventId)) return 0L;
+            String cursorFactKey = null;
+            for (RuntimeHistoryEventDTO event : replayEvents) {
+                if (lastEventId.equals(event.getEventId())) {
+                    cursorFactKey = factKey(event.getEventType(), event.getPayload());
+                    break;
+                }
+            }
+            long cutoff = 0L;
+            for (RuntimeEvent event : retained) {
+                boolean matches = lastEventId.equals(event.getEventId())
+                        || (cursorFactKey != null
+                                && cursorFactKey.equals(factKey(event.getEventType().name(), event.getPayload())));
+                if (matches) cutoff = Math.max(cutoff, event.getSequence());
+            }
+            return cutoff;
+        }
+
+        /** 记录已持久化的最终 LLM 通道，避免续接时在其后再补发旧 delta。 */
+        private void recordPersistedFinalChannel(String eventType, Object payload) {
+            if (!(payload instanceof LlmResponsePayload value)) return;
+            String channel = RuntimeEventType.LLM_RESPONSE.name().equals(eventType)
+                    ? LlmStreamDeltaPayload.CHANNEL_CONTENT
+                    : RuntimeEventType.LLM_REASONING.name().equals(eventType)
+                            ? LlmStreamDeltaPayload.CHANNEL_REASONING
+                            : null;
+            if (channel != null) persistedFinalChannels.add(finalChannelKey(value.getLlmInvocationId(), channel));
         }
     }
 
@@ -320,6 +390,10 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
      */
     static String factKey(String eventType, Object payload) {
         if (!(payload instanceof RuntimeEventPayload)) return null;
+        if (payload instanceof LlmStreamDeltaPayload value) {
+            return eventType + ":delta:" + value.getLlmInvocationId() + ":" + value.getChannel()
+                    + ":" + value.getChunkIndex();
+        }
         if (payload instanceof LlmResponsePayload value) return eventType + ":llm:" + value.getLlmInvocationId();
         if (payload instanceof ToolStartedPayload value) return eventType + ":tool:" + value.getToolInvocationId();
         if (payload instanceof ToolResultPayload value) return eventType + ":tool:" + value.getToolInvocationId();
@@ -335,5 +409,9 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
             return eventType + ":run";
         }
         return null;
+    }
+
+    private static String finalChannelKey(String llmInvocationId, String channel) {
+        return llmInvocationId + ":" + channel;
     }
 }
