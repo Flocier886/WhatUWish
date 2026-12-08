@@ -1,7 +1,6 @@
 package com.flocier.domain.agent.runtime.agent.tool.builtin;
 
 import com.alibaba.fastjson.JSON;
-import com.flocier.domain.agent.artifact.ArtifactAlias;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.AgentRunMode;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
@@ -69,7 +68,7 @@ public class WorkspaceFileTool implements BaseTool {
             case "workspace_read" -> "按 start_line、line_count 有界读取 UTF-8 文本，结果带行号和续读位置；同范围内容未变化时返回 unchanged，请复用先前结果。二进制文件请交给相应格式工具。" + boundary;
             case "workspace_write" -> "写入 UTF-8 文本；会话文件写入 outputs/ 并由 workspace_register 交付，skills/ 直接修改技能库。" + boundary;
             case "workspace_edit" -> "编辑已读取的文本文件；skills/ 直接修改技能库，输入文件首次编辑生成 outputs/ 工作副本。old_string 默认必须唯一。" + boundary;
-            case "workspace_register" -> "把 outputs/ 中已有文件显式登记为可交付产物；同 Run 同路径返回同一产物别名，同内容不重复登记，内容变化只更新当前版本、不新增产物。" + boundary;
+            case "workspace_register" -> "把 outputs/ 中已有文件显式登记为可交付产物；同 Run 同路径返回同一 artifactId，同内容不重复登记，内容变化只更新当前版本、不新增产物。" + boundary;
             default -> name;
         };
     }
@@ -430,8 +429,7 @@ public class WorkspaceFileTool implements BaseTool {
     }
 
     private String registerObservation(Map<String, Object> result) {
-        String alias = ArtifactAlias.of(String.valueOf(result.get("artifactId")));
-        return "已登记产物：" + alias + "（created=" + result.get("created")
+        return "已登记产物：" + result.get("artifactId") + "（created=" + result.get("created")
                 + ", updated=" + result.get("updated") + ", reason=" + result.get("reason")
                 + "），路径：" + result.get("path") + "。";
     }

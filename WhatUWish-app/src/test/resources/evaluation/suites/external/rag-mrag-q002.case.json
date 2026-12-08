@@ -17,7 +17,7 @@
   "environment": { "profile": "local", "requires": ["mysql", "pgvector", "embedding-provider", "model"], "model": "default" },
   "constraints": {
     "allowedTools": ["rag_retrieval_tool", "workspace_*", "skill_view", "skills_search"],
-    "forbiddenTools": ["artifact_read", "bash", "code_execution", "file_search", "file_read", "directory_list"],
+    "forbiddenTools": ["bash", "code_execution", "file_search", "file_read", "directory_list"],
     "maxSteps": 6,
     "maxToolCalls": 6,
     "maxLatencyMs": 120000

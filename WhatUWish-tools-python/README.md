@@ -17,7 +17,6 @@ WhatUWish-tools-python/
     runtime/    # 跨工具运行时：配置、上下文、模型、错误、Artifact 存储、LLM 连接
     tool/       # 工具内核层
       web/              # web_search / web_fetch；搜索 Provider、抓取安全与正文提取
-      artifact/         # artifact_read（唯一 artifact 文本读取入口）
       deepsearch/       # DeepSearch Rich Tool；synthesis 为来源综合 Prompt 与客户端
       report/           # Report Rich Tool；core 为核心生成，adapters 为模型/Artifact 窄适配
       image_generation/ # Image Rich Tool；core 为生成核心，adapters 为 Artifact 窄适配
@@ -107,9 +106,6 @@ curl http://localhost:18081/api/v1/health
 - `web_fetch`
   - 安全抓取单个公开网页正文，仅接受 HTML、Markdown 和纯文本响应
   - 关键参数：`url`、`timeoutSeconds`、`prompt`（可选，按问题提炼）
-- `artifact_read`
-  - 按 Java 已授权的私有 locator 读取 UTF-8 文本片段
-  - 关键参数：`artifactId`、`storageType`、`storageKey`、`offset`、`limit`
 - `deep_search_tool`
   - 独立 Rich Research Agent，只通过 `POST /api/v1/rich-tools/deep-search/stream` 提供服务；它不注册到普通 `/api/v1/tools/execute` 工具目录
   - Java 仅负责路由、SSE 接收、Tool Invocation ledger 与面向 ReAct 的终态 observation；Python 负责查询需求分析、互补查询拆分、检索、安全抓取、有限补查与研究材料交付
@@ -262,7 +258,7 @@ deepsearch-runtime:
 - `AI_AGENT_ARTIFACT_STORAGE_DIR`：真实 artifact 文件的稳定存储根目录，默认是 Python 工具项目工作区下的 `data/artifact-storage`。
 - `AI_AGENT_ARTIFACT_RETENTION_SECONDS`：稳定 artifact 的保留秒数，默认 7 天；设置为 `0` 时关闭自动清理。
 
-Rich Tool / 材料工具写出的可复用文件（以及文本保存后经 `workspace_register` 登记的文件）统一登记为 `sessionId/runId/artifactId-fileName` 形式的 `storageKey`。`storageKey` 是跨进程和历史回放使用的稳定引用；`storageRef` 为兼容字段，不再承载临时绝对路径。`artifact_read` 优先接受 `storageKey` 或 `artifactId`，读取动作不会产生新的 artifact。
+Rich Tool / 材料工具写出的可复用文件（以及文本保存后经 `workspace_register` 登记的文件）统一登记为 `sessionId/runId/artifactId-fileName` 形式的 `storageKey`。`storageKey` 是跨进程和历史回放使用的稳定引用；`storageRef` 为兼容字段，不再承载临时绝对路径。模型面读取使用完整 artifactId 交给 material readers，读取动作不会产生新的 artifact。
 
 说明：
 
@@ -279,9 +275,8 @@ Artifact 约定：
 
 - Python 工具不直接访问 Java ledger 或数据库，只声明产物元信息。
 - Java runtime 会在 tool invocation ledger 写入后统一收集 `artifacts`、skill runner 的 `generatedArtifacts`、map 型 `artifactRefs`，并写入 `artifact_ledger`。
-- `artifact_read` 是读取动作，不返回新的 `artifacts`，避免把一次读取误记成新产物。
 - `web_fetch` 的完整正文只保存在 artifact；首次 `llmObservation` 只保留最多 500 字符摘要、产物引用和读取建议。
-- `artifact_read` 默认最多返回 5,000 字符，可用 `offset` 与 `limit` 分段继续读取；正文不会进入 canonical result。
+- 产物正文由 material readers（`text_processor` / `markdown_processor` / `pdf_reader` / `word_reader` / `excel_reader` / `image_ocr` 等）按 `file_path=<artifactId>` 读取，不再有模型面 `artifact_read`。
 
 ## 测试建议
 
@@ -305,5 +300,4 @@ Artifact 约定：
 
 - `AI_AGENT_ARTIFACT_STORAGE_DIR`：稳定 artifact 存储根目录。
 - `AI_AGENT_ARTIFACT_RETENTION_SECONDS`：保留秒数；`0` 表示关闭过期清理。
-- `artifact_read` 的单次正文读取上限固定为 5,000 字符；`AI_AGENT_ARTIFACT_PREVIEW_LIMIT` 不再影响该工具的读取额度。
 - Java 存储网关：`agent.artifact-storage.python-service`、`agent.artifact-storage.python-endpoint` 与 `agent.artifact-storage.preview-limit`。

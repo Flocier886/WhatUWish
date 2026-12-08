@@ -112,7 +112,7 @@ public class ImageGenerationStartRequest {
     private static List<String> artifactIds(Object value, String field) {
         if (value == null) return List.of();
         if (!(value instanceof Iterable<?> values)) {
-            throw new ImageGenerationStreamException("image_generation_request_invalid", field + " 必须是 Artifact ID 数组");
+            throw new ImageGenerationStreamException("image_generation_request_invalid", field + " 必须是 artifactId 数组");
         }
         List<String> ids = new ArrayList<>();
         for (Object item : values) {

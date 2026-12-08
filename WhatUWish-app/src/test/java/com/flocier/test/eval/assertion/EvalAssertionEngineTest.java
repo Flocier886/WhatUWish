@@ -416,7 +416,7 @@ public class EvalAssertionEngineTest {
         EvalCase evalCase = evalCaseWithConstraints(
                 List.of(Map.of("type", "answer_contains_all", "items", List.of("ok"))),
                 List.of("workspace_*"),
-                List.of("artifact_read")
+                List.of("bash")
         );
         EvalTrace trace = new EvalTrace(
                 "run", "session", "request", 1,

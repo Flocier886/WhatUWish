@@ -1,6 +1,5 @@
 package com.flocier.test.domain.tool;
 
-import com.flocier.domain.agent.artifact.ArtifactAlias;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
 import com.flocier.domain.agent.runtime.agent.tool.DefaultToolRunner;
@@ -127,15 +126,6 @@ public class T25ObservationGoldenTest {
         String bounded = ToolObservationBudget.apply(null, "code_execution", "x".repeat(40_000));
         Assert.assertTrue(bounded.length() < 40_000);
         Assert.assertTrue(bounded.contains("[output truncated]"));
-    }
-
-    @Test
-    public void artifactAliasIsStableAndDoesNotExposeFullId() {
-        String id = "9df525a572d64bcdb4cb8f3c1cecfaa3";
-        Assert.assertEquals("artifact-3c14506ed111", ArtifactAlias.of(id));
-        Assert.assertTrue(ArtifactAlias.isAlias(ArtifactAlias.of(id)));
-        Assert.assertFalse(ArtifactAlias.of(id).contains(id));
-        Assert.assertFalse(ArtifactAlias.isAlias(id));
     }
 
     @Test

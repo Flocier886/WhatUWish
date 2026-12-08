@@ -4,7 +4,6 @@ import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.tool.ToolFailureObservation;
 import com.flocier.domain.agent.runtime.agent.tool.ToolObservationText;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
-import com.flocier.domain.agent.artifact.ArtifactAlias;
 import com.flocier.domain.agent.artifact.content.ArtifactContentWriteRequest;
 import com.flocier.domain.agent.artifact.content.ArtifactContentWriter;
 import com.flocier.domain.agent.artifact.content.ArtifactObjectKeyBuilder;
@@ -213,7 +212,7 @@ public class McpToolResultMapper {
             contentSummary.put("mimeType", mimeType);
             contentSummary.put("size", stored.getSize());
             state.contentSummaries.add(contentSummary);
-            state.observationParts.add("已生成产物：别名=" + ArtifactAlias.of(artifactId)
+            state.observationParts.add("已生成产物：artifactId=" + artifactId
                     + "，fileName=" + fileName + "，mimeType=" + mimeType + "，size=" + stored.getSize());
         } catch (RuntimeException exception) {
             state.binaryErrors.add(contentType + " 内容处理失败（" + safeReason(exception) + "）");

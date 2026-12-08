@@ -1,1 +1,1 @@
-"""Artifact 短工具：保存与按授权 locator 读取文本片段。"""
+"""Artifact 工具包已移除；模型面产物正文由 material readers 按 artifactId 读取。"""

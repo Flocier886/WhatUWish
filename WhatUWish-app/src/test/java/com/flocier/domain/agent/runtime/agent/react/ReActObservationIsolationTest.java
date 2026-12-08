@@ -32,11 +32,11 @@ public class ReActObservationIsolationTest {
 
         agent.act(context, ReactThinkResult.builder().toolCalls(List.of(
                 toolCall("call-search", "web_search"),
-                toolCall("call-read", "artifact_read")
+                toolCall("call-read", "workspace_read")
         )).build());
 
         Assert.assertTrue(context.getLastObservation().contains("[call-search] web_search: search observation"));
-        Assert.assertTrue(context.getLastObservation().contains("[call-read] artifact_read: read observation"));
+        Assert.assertTrue(context.getLastObservation().contains("[call-read] workspace_read: read observation"));
         Assert.assertEquals(2, context.getToolExecutionResults().size());
         List<LlmMessage> toolMessages = context.getMemory().stream()
                 .filter(message -> message.getRole() == LlmMessageRole.TOOL)

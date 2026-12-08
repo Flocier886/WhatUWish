@@ -120,7 +120,7 @@ def execute_bash(request: MaterialExecuteRequest,
             observation += f"\nstderr:\n{stderr}"
         if produced:
             observation += "\n本次生成文件：" + ", ".join(item["relativePath"] for item in produced)
-            observation += "。Artifact ID 以登记成功后的工具结果为准。"
+            observation += "。artifactId 以登记成功后的工具结果为准。"
         if synced:
             observation += "\n已回写 skill：" + ", ".join(synced)
         observation = observation[:MAX_OBSERVATION_CHARS]

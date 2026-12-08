@@ -1,6 +1,5 @@
 package com.flocier.domain.agent.runtime.artifact.registry;
 
-import com.flocier.domain.agent.artifact.ArtifactAlias;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
@@ -56,11 +55,38 @@ public class ArtifactRuntimeFormatter {
             return "- file: " + path + " | type: " + type + " | size: " + size
                     + " | read: workspace_read(path=" + path + ")";
         }
-        String alias = ArtifactAlias.of(descriptor.getArtifactId());
-        return "- artifact: " + alias
+        String artifactId = StringUtils.defaultString(descriptor.getArtifactId());
+        if (StringUtils.isBlank(artifactId)) {
+            return "";
+        }
+        return "- artifact: " + artifactId
                 + " | name: " + StringUtils.defaultString(descriptor.getFileName(), descriptor.getName())
                 + " | type: " + type + " | size: " + size
-                + " | read: artifact_read(artifactId=" + alias + ")";
+                + " | read: " + readerFor(descriptor) + "(file_path=" + artifactId + ")";
+    }
+
+    /** 按文件名后缀给出格式读取工具；未知类型回退 text_processor。 */
+    private String readerFor(ArtifactRuntimeDescriptor descriptor) {
+        String name = StringUtils.defaultString(descriptor.getFileName(), descriptor.getName()).toLowerCase(java.util.Locale.ROOT);
+        if (name.endsWith(".pdf")) return "pdf_reader";
+        if (name.endsWith(".doc") || name.endsWith(".docx") || name.endsWith(".docm")) return "word_reader";
+        if (name.endsWith(".xls") || name.endsWith(".xlsx") || name.endsWith(".xlsm")) return "excel_reader";
+        if (name.endsWith(".csv") || name.endsWith(".tsv")) return "csv_processor";
+        if (name.endsWith(".html") || name.endsWith(".htm")) return "html_processor";
+        if (name.endsWith(".md") || name.endsWith(".markdown")) return "markdown_processor";
+        if (name.endsWith(".png") || name.endsWith(".jpg") || name.endsWith(".jpeg")
+                || name.endsWith(".bmp") || name.endsWith(".webp") || name.endsWith(".tif")
+                || name.endsWith(".tiff") || name.endsWith(".gif")) return "image_ocr";
+        String mime = StringUtils.defaultString(descriptor.getMimeType()).split(";", 2)[0]
+                .trim().toLowerCase(java.util.Locale.ROOT);
+        if (mime.equals("application/pdf")) return "pdf_reader";
+        if (mime.contains("wordprocessingml") || mime.equals("application/msword")) return "word_reader";
+        if (mime.contains("spreadsheetml") || mime.equals("application/vnd.ms-excel")) return "excel_reader";
+        if (mime.equals("text/csv")) return "csv_processor";
+        if (mime.equals("text/html")) return "html_processor";
+        if (mime.equals("text/markdown") || mime.equals("text/x-markdown")) return "markdown_processor";
+        if (mime.startsWith("image/")) return "image_ocr";
+        return "text_processor";
     }
 
     private String formatDeliveryLine(ArtifactRuntimeBinding binding) {

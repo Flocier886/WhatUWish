@@ -62,7 +62,7 @@ public class ArtifactRuntimeLedgerTest {
     }
 
     @Test
-    public void shouldNotCollectPlainStructuredOutputOrArtifactReadResult() {
+    public void shouldNotCollectPlainStructuredOutputOrMaterialReaderResult() {
         ArtifactRuntimeCollector collector = new ArtifactRuntimeCollector();
         ToolExecutionResult plainResult = ToolExecutionResult.builder()
                 .toolName("workspace_read")
@@ -75,8 +75,8 @@ public class ArtifactRuntimeLedgerTest {
                 ))
                 .build();
         ToolExecutionResult artifactReadResult = ToolExecutionResult.builder()
-                .toolName("artifact_read")
-                .toolCallId("call-artifact-read")
+                .toolName("text_processor")
+                .toolCallId("call-text-read")
                 .sourceType("python")
                 .structuredOutput(Map.of(
                         "path", "D:/tmp/report.md",
@@ -86,7 +86,7 @@ public class ArtifactRuntimeLedgerTest {
                 .build();
 
         Assert.assertTrue(collector.collect(request("workspace_read", "call-plain"), plainResult, context()).isEmpty());
-        Assert.assertTrue(collector.collect(request("artifact_read", "call-artifact-read"), artifactReadResult, context()).isEmpty());
+        Assert.assertTrue(collector.collect(request("text_processor", "call-text-read"), artifactReadResult, context()).isEmpty());
     }
 
     @Test
@@ -241,16 +241,16 @@ public class ArtifactRuntimeLedgerTest {
      * 不得反向写入通用 Tool Invocation 的 canonical result。
      */
     @Test
-    public void shouldKeepWebFetchAndArtifactReadBodiesOutsideV2ToolLedger() throws Exception {
+    public void shouldKeepWebFetchAndMaterialReaderBodiesOutsideV2ToolLedger() throws Exception {
         Fixture fixture = new Fixture();
         DefaultToolRunner runner = newRunner(fixture);
-        ToolCollection tools = new ToolCollection(List.of(new WebFetchArtifactTool(), new ArtifactReadPreviewTool()));
+        ToolCollection tools = new ToolCollection(List.of(new WebFetchArtifactTool(), new TextProcessorPreviewTool()));
 
         ToolExecutionResult fetchResult = runner.run(tools, request("web_fetch", "call-web-fetch"), fixture.context);
-        ToolExecutionResult readResult = runner.run(tools, request("artifact_read", "call-artifact-read"), fixture.context);
+        ToolExecutionResult readResult = runner.run(tools, request("text_processor", "call-text-read"), fixture.context);
 
         ToolInvocationLedgerEntity fetchInvocation = findInvocation(fixture, "call-web-fetch");
-        ToolInvocationLedgerEntity readInvocation = findInvocation(fixture, "call-artifact-read");
+        ToolInvocationLedgerEntity readInvocation = findInvocation(fixture, "call-text-read");
 
         Assert.assertTrue(fetchResult.getLlmObservation().contains("artifactId=artifact-web-page"));
         Assert.assertTrue(fetchResult.getLlmObservation().contains("artifact-web-page"));
@@ -408,7 +408,7 @@ public class ArtifactRuntimeLedgerTest {
                     .success(true)
                     .status("success")
                     .toolResult(body)
-                    .llmObservation("已抓取网页：示例页面；artifactId=artifact-web-page；请用 artifact_read 分段读取正文。")
+                    .llmObservation("已抓取网页：示例页面；artifactId=artifact-web-page；正文读取用 text_processor(file_path=artifact-web-page)。")
                     .structuredOutput(Map.of(
                             "url", "https://example.test/page",
                             "artifactId", "artifact-web-page",
@@ -421,11 +421,11 @@ public class ArtifactRuntimeLedgerTest {
         }
     }
 
-    private static class ArtifactReadPreviewTool implements BaseTool {
+    private static class TextProcessorPreviewTool implements BaseTool {
 
         @Override
         public String name() {
-            return "artifact_read";
+            return "text_processor";
         }
 
         @Override
@@ -446,7 +446,7 @@ public class ArtifactRuntimeLedgerTest {
                     .status("success")
                     .toolResult(preview)
                     .llmObservation("已读取 artifact-web-page 的 0-120 字符预览；hasMore=true，nextOffset=120。"
-                            + " 如需后续内容，请使用 artifact_read 并传入 offset=120。")
+                            + " 如需后续内容，请使用 text_processor 并传入 head 参数。")
                     .structuredOutput(Map.of(
                             "artifactId", "artifact-web-page",
                             "storageKey", "artifacts/run-runtime/web-page.txt",

@@ -8,7 +8,6 @@ import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeRegistr
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
-import com.flocier.domain.agent.artifact.ArtifactAlias;
 import com.flocier.domain.agent.artifact.content.ArtifactContentLocator;
 import com.flocier.domain.agent.artifact.content.ArtifactContentRemover;
 import com.flocier.domain.agent.ledger.adapter.repository.IArtifactLedgerRepository;
@@ -46,10 +45,9 @@ public class WorkspaceArtifactDeliveryService {
                 List<String> ids = registered.stream()
                         .map(item -> item.getArtifact().getArtifactId()).distinct().toList();
                 result.setArtifactRefs(ids);
-                List<String> aliases = ids.stream().map(ArtifactAlias::of).toList();
                 String prefix = result.getLlmObservation() == null ? "" : result.getLlmObservation();
                 result.setLlmObservation(prefix + "\n已登记" + (result.isSuccess() ? "" : "的部分")
-                        + "产物别名：" + String.join("、", aliases)
+                        + "产物 artifactId：" + String.join("、", ids)
                         + "；同一路径以最后一次内容为准，勿再调用 workspace_register。");
             }
         } catch (RuntimeException failure) {

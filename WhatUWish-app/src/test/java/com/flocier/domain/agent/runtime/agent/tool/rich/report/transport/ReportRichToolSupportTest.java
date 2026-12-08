@@ -1,6 +1,5 @@
 package com.flocier.domain.agent.runtime.agent.tool.rich.report.transport;
 
-import com.flocier.domain.agent.artifact.ArtifactAlias;
 import com.flocier.domain.agent.runtime.agent.tool.rich.report.ReportInputArtifactCandidateResolver;
 import com.flocier.domain.agent.runtime.agent.tool.rich.report.ReportInputArtifactDescriptor;
 import com.flocier.domain.agent.runtime.agent.tool.rich.report.ReportInputArtifactResolver;
@@ -132,20 +131,27 @@ public class ReportRichToolSupportTest {
     }
 
     @Test
-    public void shouldResolveCurrentRunAliasForReportInput() {
+    public void shouldResolveFullArtifactIdForReportInputAndRejectAlias() {
         InMemoryArtifactLedgerRepository artifacts = new InMemoryArtifactLedgerRepository();
         artifacts.save(inputArtifact("input-1", "run-1", "session-1", "text/markdown", "notes.md", 128L));
         ReportInputArtifactResolver resolver = new ReportInputArtifactResolver(artifacts);
         AgentContext context = context();
 
         List<ReportInputArtifactDescriptor> resolved = resolver.resolve(context,
-                startRequest(List.of(ArtifactAlias.of("input-1"))));
+                startRequest(List.of("input-1")));
 
         Assert.assertEquals(1, resolved.size());
         Assert.assertEquals("input-1", resolved.get(0).getArtifactId());
         try {
+            resolver.resolve(context, startRequest(List.of("artifact-123456789abc")));
+            Assert.fail("C1 后 report 输入不再接受 alias");
+        } catch (ReportStreamException exception) {
+            Assert.assertEquals("report_input_not_found", exception.getErrorCode());
+            Assert.assertFalse(exception.getMessage().contains("input-1"));
+        }
+        try {
             resolver.resolve(context, startRequest(List.of("artifact-000000000000")));
-            Assert.fail("不存在的别名应失败");
+            Assert.fail("不存在的 artifactId 应失败");
         } catch (ReportStreamException exception) {
             Assert.assertEquals("report_input_not_found", exception.getErrorCode());
             Assert.assertFalse(exception.getMessage().contains("input-1"));
@@ -241,8 +247,8 @@ public class ReportRichToolSupportTest {
         Assert.assertTrue(result.getErrorMessage(), result.isSuccess());
         Assert.assertEquals(List.of("artifact-out"), result.getArtifactRefs());
         Assert.assertTrue(result.getLlmObservation().contains(
-                "产物别名：" + ArtifactAlias.of("artifact-out")));
-        Assert.assertFalse(result.getLlmObservation().contains("artifact-out"));
+                "产物 artifactId：artifact-out"));
+        Assert.assertFalse(result.getLlmObservation().matches("(?s).*artifact-[0-9a-f]{12}.*"));
         Assert.assertFalse(result.getLlmObservation().contains("private/output"));
         Assert.assertFalse(result.getStructuredOutput().toString().contains("private/output"));
         Assert.assertEquals(4, fixture.events.findByToolInvocationIdOrderBySequenceNo(

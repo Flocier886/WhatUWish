@@ -9,7 +9,7 @@ import org.springframework.util.StringUtils;
 /**
  * Report 对当前 Run 调研材料的运行期候选发现。
  *
- * <p>这里只提供稳定 Artifact ID，不承担存储读取或授权；最终准入仍由
+ * <p>这里只提供稳定 artifactId，不承担存储读取或授权；最终准入仍由
  * {@link ReportInputArtifactResolver} 从 Artifact Ledger 完成。</p>
  */
 @Service

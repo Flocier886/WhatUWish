@@ -1,4 +1,3 @@
-from app.runtime.artifact_alias import artifact_alias
 from app.tool.material.observation import project
 
 
@@ -17,6 +16,19 @@ def test_material_results_become_readable_without_json():
     text = project("word_reader", {"char_count": 1200, "paragraph_count": 6, "operation": "read"})
     assert "字符数 1200" in text
     assert "段数 6" in text
+
+
+def test_material_observation_never_leaks_internal_alias_and_keeps_full_artifact_id():
+    full_id = "0123456789abcdef0123456789abcdef"
+    samples = [
+        ("text_processor", {"file_name": f"{full_id}-notes.txt", "operation": "read"}),
+        ("pdf_reader", {"file": f"inputs/artifacts/{full_id}-report.pdf", "page_count": 2}),
+        ("image_ocr", {"file_name": f"inputs/artifacts/{full_id}-figure.png", "char_count": 12}),
+    ]
+    for tool_name, data in samples:
+        text = project(tool_name, data)
+        assert "artifact-" not in text, (tool_name, text)
+        assert full_id in text, (tool_name, text)
 
 
 def test_docgen_generation_is_readable_and_keeps_outputs():
@@ -38,12 +50,6 @@ def test_docgen_generation_is_readable_and_keeps_outputs():
     assert "警告：示例警告" in text
     assert not text.strip().startswith("{")
     assert '"file_size_bytes"' not in text
-
-
-def test_artifact_alias_matches_java_contract_and_hides_full_id():
-    full_id = "9df525a572d64bcdb4cb8f3c1cecfaa3"
-    assert artifact_alias(full_id) == "artifact-3c14506ed111"
-    assert full_id not in artifact_alias(full_id)
 
 
 def test_docgen_template_listing_is_not_json():

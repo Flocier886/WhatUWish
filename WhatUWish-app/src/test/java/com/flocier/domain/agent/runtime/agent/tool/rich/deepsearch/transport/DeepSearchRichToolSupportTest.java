@@ -1,6 +1,5 @@
 package com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.transport;
 
-import com.flocier.domain.agent.artifact.ArtifactAlias;
 import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.DeepSearchScopeFingerprint;
 import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.DeepSearchTool;
 
@@ -191,8 +190,8 @@ public class DeepSearchRichToolSupportTest {
         Assert.assertTrue(result.getLlmObservation().contains("后续报告交付能力"));
         Assert.assertTrue(result.getLlmObservation().contains("直接调用 report_tool"));
         Assert.assertTrue(result.getLlmObservation().contains(
-                "产物别名：" + ArtifactAlias.of("artifact-1")));
-        Assert.assertFalse(result.getLlmObservation().contains("artifact-1"));
+                "已交付研究材料 artifactId：artifact-1"));
+        Assert.assertFalse(result.getLlmObservation().matches("(?s).*artifact-[0-9a-f]{12}.*"));
         Assert.assertTrue(result.getLlmObservation().contains("sourceArtifactIds"));
         Assert.assertTrue(result.getLlmObservation().contains("导入后的工作区路径由工具结果返回"));
         Assert.assertFalse(result.getLlmObservation().contains("inputArtifactIds"));

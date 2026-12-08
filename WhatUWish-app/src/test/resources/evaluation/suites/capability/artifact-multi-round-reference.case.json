@@ -23,7 +23,7 @@
   },
   "environment": { "profile": "local", "requires": ["mysql", "minio", "model"], "model": "default" },
   "constraints": {
-    "allowedTools": ["workspace_*", "artifact_read", "skill_view", "skills_search"],
+    "allowedTools": ["workspace_*", "text_processor", "markdown_processor", "skill_view", "skills_search"],
     "forbiddenTools": ["bash", "code_execution", "file_write", "file_read", "file_glob", "file_search", "directory_list"],
     "maxSteps": 14,
     "maxToolCalls": 16,

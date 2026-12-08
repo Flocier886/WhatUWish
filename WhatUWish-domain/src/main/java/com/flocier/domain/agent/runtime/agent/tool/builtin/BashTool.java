@@ -42,7 +42,7 @@ public final class BashTool extends MaterialTool {
 
     @Override
     public Object execute(Object input, AgentContext context) {
-        // 自动登记与 Artifact ID 提示由 WorkspaceArtifactDeliveryService 统一追加，避免两套文案。
+        // 自动登记与 artifactId 提示由 WorkspaceArtifactDeliveryService 统一追加，避免两套文案。
         return super.execute(input, context);
     }
 

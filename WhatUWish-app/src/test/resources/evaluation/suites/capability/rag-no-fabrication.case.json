@@ -19,7 +19,7 @@
   },
   "constraints": {
     "allowedTools": ["rag_retrieval_tool", "session_search", "workspace_*", "skill_view", "skills_search"],
-    "forbiddenTools": ["artifact_read", "file_search", "file_read", "bash", "code_execution"],
+    "forbiddenTools": ["file_search", "file_read", "bash", "code_execution"],
     "maxSteps": 6,
     "maxToolCalls": 6,
     "maxLatencyMs": 120000

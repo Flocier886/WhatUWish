@@ -6,13 +6,10 @@ import com.flocier.domain.agent.runtime.agent.tool.rich.report.protocol.ReportSt
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.ledger.adapter.repository.IArtifactLedgerRepository;
 import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
-import com.flocier.domain.agent.runtime.artifact.read.ArtifactReadAccessException;
-import com.flocier.domain.agent.runtime.artifact.read.ArtifactReadAccessResolver;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import org.apache.commons.lang3.StringUtils;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /** Report 输入材料的授权与 locator 解析边界；Python 不自行枚举、授权或猜测 Artifact。 */
@@ -26,18 +23,9 @@ public class ReportInputArtifactResolver {
     private static final List<String> TEXT_SUFFIXES = List.of(".md", ".markdown", ".txt", ".html", ".htm", ".csv");
 
     private final IArtifactLedgerRepository artifactLedgerRepository;
-    private final ArtifactReadAccessResolver aliasResolver;
 
-    /** 兼容只传账本的单测/旧调用；Spring 使用下面的显式构造器。 */
     public ReportInputArtifactResolver(IArtifactLedgerRepository artifactLedgerRepository) {
-        this(artifactLedgerRepository, new ArtifactReadAccessResolver(artifactLedgerRepository));
-    }
-
-    @Autowired
-    public ReportInputArtifactResolver(IArtifactLedgerRepository artifactLedgerRepository,
-                                       ArtifactReadAccessResolver aliasResolver) {
         this.artifactLedgerRepository = artifactLedgerRepository;
-        this.aliasResolver = aliasResolver;
     }
 
     public List<ReportInputArtifactDescriptor> resolve(AgentContext context, ReportStartRequest request) {
@@ -52,12 +40,7 @@ public class ReportInputArtifactResolver {
         long totalBytes = 0L;
         List<ReportInputArtifactDescriptor> resolved = new ArrayList<>();
         for (String reference : request.getInputArtifactIds()) {
-            String artifactId;
-            try {
-                artifactId = aliasResolver.resolveAliasReference(context, reference);
-            } catch (ArtifactReadAccessException failure) {
-                throw new ReportStreamException("report_input_not_found", "指定的输入产物不存在或不可访问");
-            }
+            String artifactId = StringUtils.trimToEmpty(reference);
             ArtifactLedgerEntity artifact = artifactLedgerRepository.findByArtifactId(artifactId)
                     .orElseThrow(() -> new ReportStreamException("report_input_not_found", "指定的输入产物不存在或不可访问"));
             if (!context.getSessionId().equals(artifact.getSessionId())

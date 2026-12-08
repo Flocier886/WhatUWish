@@ -1,7 +1,6 @@
 package com.flocier.domain.agent.runtime.workspace;
 
 import com.flocier.domain.agent.runtime.agent.AgentContext;
-import com.flocier.domain.agent.artifact.ArtifactAlias;
 import com.flocier.domain.agent.artifact.content.ArtifactContentLocator;
 import com.flocier.domain.agent.artifact.content.ArtifactContentStore;
 import com.flocier.domain.agent.ledger.adapter.repository.IArtifactLedgerRepository;
@@ -24,7 +23,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** 材料工具的文件入口：模型只提交会话工作区相对路径、产物别名或兼容的 Artifact ID。 */
+/** 材料工具的文件入口：模型只提交会话工作区相对路径或完整 artifactId。 */
 @Service
 @RequiredArgsConstructor
 public class MaterialFileAccessResolver {
@@ -156,7 +155,7 @@ public class MaterialFileAccessResolver {
         if (value instanceof Map<?, ?> map) {
             if (map.size() == 1 && map.get("artifactId") instanceof String id)
                 return mapFileField(context, "artifact", id, files, false);
-            throw new IllegalArgumentException("数据集仅支持内联行记录、相对路径或 Artifact ID");
+            throw new IllegalArgumentException("数据集仅支持内联行记录、相对路径或 artifactId");
         }
         return mapFileField(context, "artifact", value, files, false);
     }
@@ -228,7 +227,7 @@ public class MaterialFileAccessResolver {
             if (map.size() == 1 && map.get("artifactId") instanceof String id) {
                 return mapFileField(context, "artifact", id, files, false);
             }
-            throw new IllegalArgumentException("材料引用只支持相对路径或 Artifact ID");
+            throw new IllegalArgumentException("材料引用只支持相对路径或 artifactId");
         }
         if (!(value instanceof String text) || text.isBlank()) throw new IllegalArgumentException("材料文件引用无效");
         if (text.startsWith("@input/") || text.startsWith("@output/"))
@@ -250,8 +249,8 @@ public class MaterialFileAccessResolver {
             if (!text.matches("[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
                     && !text.matches("[A-Fa-f0-9-]{36}"))
                 throw new IllegalArgumentException("产物引用格式无效");
-            String resolvedId = resolveArtifactAlias(context, text);
-            ArtifactLedgerEntity artifact = artifacts.findByArtifactId(resolvedId).orElseThrow(() ->
+            // C1 r1：模型输入与内部物化路径都使用完整 artifactId，不再生成 alias。
+            ArtifactLedgerEntity artifact = artifacts.findByArtifactId(text).orElseThrow(() ->
                     new IllegalArgumentException("产物不存在或无权访问"));
             if (!context.getSessionId().equals(artifact.getSessionId()) || Integer.valueOf(1).equals(artifact.getDeleted())
                     || !"visible".equalsIgnoreCase(artifact.getVisibility())
@@ -266,7 +265,7 @@ public class MaterialFileAccessResolver {
                 throw new IllegalArgumentException("不能直接修改 Artifact；请先复制到本轮 outputs/");
             name = artifact.getFileName() == null ? "artifact.bin" : artifact.getFileName();
             String safeName = name.replaceAll("[^\\p{L}\\p{N}._-]", "_");
-            String relative = "inputs/artifacts/" + ArtifactAlias.of(artifact.getArtifactId()) + "-" + safeName;
+            String relative = "inputs/artifacts/" + artifact.getArtifactId() + "-" + safeName;
             path = workspace.readable(context, relative);
             try {
                 Files.createDirectories(path.getParent());
@@ -311,7 +310,7 @@ public class MaterialFileAccessResolver {
         return relative;
     }
 
-    /** T-29：检索来源既接受工作区相对路径，也保留 Artifact ID/alias 兼容。 */
+    /** 检索来源接受工作区相对路径或完整 artifactId。 */
     private boolean isSourceReference(String text) {
         if (text == null || text.isBlank()) return false;
         if (text.startsWith("inputs/") || text.startsWith("outputs/")) return true;
@@ -322,27 +321,6 @@ public class MaterialFileAccessResolver {
         if (!text.startsWith("outputs/")) return false;
         Path target = workspace.writable(context, text);
         return !Files.exists(target, LinkOption.NOFOLLOW_LINKS);
-    }
-
-    private String resolveArtifactAlias(AgentContext context, String reference) {
-        if (!ArtifactAlias.isAlias(reference)) {
-            return reference;
-        }
-        Object runIdValue = context.getAttribute("runId");
-        String runId = runIdValue == null ? null : String.valueOf(runIdValue);
-        if (runId == null || runId.isBlank()) {
-            throw new IllegalArgumentException("当前运行缺少 runId，无法解析产物别名");
-        }
-        List<ArtifactLedgerEntity> matches = artifacts.findByRunId(runId).stream()
-                .filter(item -> reference.equals(ArtifactAlias.of(item.getArtifactId())))
-                .toList();
-        if (matches.size() > 1) {
-            throw new IllegalArgumentException("产物别名不唯一，请重新获取产物引用");
-        }
-        if (matches.isEmpty()) {
-            throw new IllegalArgumentException("产物别名不存在或不属于当前运行");
-        }
-        return matches.get(0).getArtifactId();
     }
 
     private boolean isAnalysisSource(ArtifactLedgerEntity artifact) {

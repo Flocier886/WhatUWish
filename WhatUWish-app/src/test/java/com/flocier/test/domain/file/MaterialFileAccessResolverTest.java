@@ -1,6 +1,5 @@
 package com.flocier.test.domain.file;
 
-import com.flocier.domain.agent.artifact.ArtifactAlias;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.artifact.content.ArtifactContentStore;
 import com.flocier.domain.agent.runtime.workspace.MaterialFileAccessResolver;
@@ -127,7 +126,7 @@ public class MaterialFileAccessResolverTest {
             var first = fixture.resolver.prepare(fixture.context, "csv_processor",
                     Map.of("artifact", "saved-id"));
             String path = String.valueOf(first.arguments().get("artifact"));
-            assertTrue(path.startsWith("inputs/artifacts/" + ArtifactAlias.of("saved-id") + "-"));
+            assertTrue(path.startsWith("inputs/artifacts/" + "saved-id" + "-"));
             assertArrayEquals(content, Files.readAllBytes(fixture.workspace.readable(fixture.context, path)));
             var second = fixture.resolver.prepare(fixture.context, "csv_processor",
                     Map.of("artifact", "saved-id"));
@@ -151,9 +150,9 @@ public class MaterialFileAccessResolverTest {
                     "content", "![图](" + id + ")",
                     "blocks", List.of(Map.of("type", "image", "file_id", id))));
             String content = String.valueOf(prepared.arguments().get("content"));
-            assertTrue(content.contains("inputs/artifacts/" + ArtifactAlias.of(id) + "-figure.png"));
+            assertTrue(content.contains("inputs/artifacts/" + id + "-figure.png"));
             Map<?, ?> block = (Map<?, ?>) ((List<?>) prepared.arguments().get("blocks")).get(0);
-            assertEquals("inputs/artifacts/" + ArtifactAlias.of(id) + "-figure.png", block.get("path"));
+            assertEquals("inputs/artifacts/" + id + "-figure.png", block.get("path"));
             assertFalse(block.containsKey("file_id"));
             ArtifactLedgerEntity other = artifact(UUID.randomUUID().toString(), "another-session", 0);
             fixture.artifacts.save(other);
@@ -194,7 +193,7 @@ public class MaterialFileAccessResolverTest {
             List<?> directPaths = (List<?>) direct.arguments().get("__authorizedInputPaths");
             assertEquals(1, directPaths.size());
             assertTrue(String.valueOf(directPaths.get(0)).startsWith(
-                    "inputs/artifacts/" + ArtifactAlias.of("web-source") + "-"));
+                    "inputs/artifacts/" + "web-source" + "-"));
             assertEquals("source facts", Files.readString(fixture.workspace.readable(fixture.context,
                     String.valueOf(directPaths.get(0)))));
 
@@ -297,7 +296,7 @@ public class MaterialFileAccessResolverTest {
     }
 
     @Test
-    public void resolvesArtifactAliasForCodeInterpreterSources() throws Exception {
+    public void resolvesArtifactIdForCodeInterpreterSources() throws Exception {
         Fixture fixture = new Fixture();
         try {
             byte[] content = "alias source facts".getBytes(StandardCharsets.UTF_8);
@@ -314,15 +313,42 @@ public class MaterialFileAccessResolverTest {
                     .thenAnswer(ignored -> new ByteArrayInputStream(content));
 
             var prepared = fixture.resolver.prepare(fixture.context, "code_interpreter",
-                    Map.of("task", "analyze", "sourceArtifactIds",
-                            List.of(com.flocier.domain.agent.artifact.ArtifactAlias.of("web-alias-source"))));
+                    Map.of("task", "analyze", "sourceArtifactIds", List.of("web-alias-source")));
             assertFalse(prepared.arguments().containsKey("sourceArtifactIds"));
             List<?> paths = (List<?>) prepared.arguments().get("__authorizedInputPaths");
             assertEquals(1, paths.size());
             assertTrue(String.valueOf(paths.get(0)).startsWith(
-                    "inputs/artifacts/" + ArtifactAlias.of("web-alias-source") + "-"));
+                    "inputs/artifacts/" + "web-alias-source" + "-"));
             assertEquals("alias source facts", Files.readString(fixture.workspace.readable(
                     fixture.context, String.valueOf(paths.get(0)))));
+        } finally { fixture.close(); }
+    }
+
+    @Test
+    public void acceptsFullArtifactIdInFilePathAndRejectsAliasAsModelInput() throws Exception {
+        Fixture fixture = new Fixture();
+        try {
+            byte[] content = "a,b\n1,2\n".getBytes(StandardCharsets.UTF_8);
+            String hex = "0123456789abcdef0123456789abcdef";
+            String uuid = UUID.randomUUID().toString();
+            fixture.artifacts.save(artifact(hex, "session-material", 0));
+            fixture.artifacts.save(artifact(uuid, "session-material", 0));
+            when(fixture.store.openDownload(org.mockito.ArgumentMatchers.any()))
+                    .thenAnswer(ignored -> new ByteArrayInputStream(content));
+
+            for (String artifactId : List.of(hex, uuid)) {
+                var prepared = fixture.resolver.prepare(fixture.context, "csv_processor",
+                        Map.of("operation", "read", "file_path", artifactId));
+                String path = String.valueOf(prepared.arguments().get("file_path"));
+                assertTrue(path.startsWith("inputs/artifacts/"));
+                assertTrue(path.contains(artifactId));
+                assertFalse(path.matches("(?s).*artifact-[0-9a-f]{12}.*"));
+                assertArrayEquals(content, Files.readAllBytes(fixture.workspace.readable(fixture.context, path)));
+            }
+
+            assertThrows(IllegalArgumentException.class, () -> fixture.resolver.prepare(fixture.context,
+                    "csv_processor", Map.of("operation", "read",
+                            "file_path", "artifact-123456789abc")));
         } finally { fixture.close(); }
     }
 

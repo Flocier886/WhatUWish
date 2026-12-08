@@ -43,8 +43,7 @@ public final class ResearchDeliveryGate {
      * 保留只读工作区工具与 skill_view，便于必要的轻量确认。
      */
     static final Set<String> POST_REPORT_LOCKED = Set.of(
-            "report_tool", "workspace_write", "workspace_edit", "workspace_register",
-            "artifact_read");
+            "report_tool", "workspace_write", "workspace_edit", "workspace_register");
 
     /** 交付意图：明确交付动词 + 交付物；阅读/解释/否定语境不触发。 */
     private static final Pattern DELIVERY_VERB_NOUN = Pattern.compile(

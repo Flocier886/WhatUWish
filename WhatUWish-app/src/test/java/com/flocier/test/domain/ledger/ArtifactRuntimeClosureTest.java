@@ -1,6 +1,5 @@
 package com.flocier.test.domain.ledger;
 
-import com.flocier.domain.agent.artifact.ArtifactAlias;
 import com.flocier.domain.agent.ledger.service.replay.artifact.ArtifactReplayResolver;
 import com.flocier.domain.agent.ledger.service.replay.artifact.ArtifactReplayResult;
 import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeBinding;
@@ -55,8 +54,8 @@ public class ArtifactRuntimeClosureTest {
 
         ArtifactRuntimeFormatter formatter = new ArtifactRuntimeFormatter();
         String observation = formatter.appendToolArtifactSummary("tool completed", registry.findByToolCallId("call-visible"));
-        Assert.assertTrue(observation.contains("artifact: " + ArtifactAlias.of("artifact-visible")));
-        Assert.assertFalse(observation.contains("artifact-visible"));
+        Assert.assertTrue(observation.contains("artifact: artifact-visible"));
+        Assert.assertTrue(observation.contains("markdown_processor(file_path=artifact-visible)"));
         Assert.assertFalse(observation.contains("secret.txt"));
         Assert.assertFalse(observation.contains("test artifact"));
 
@@ -177,7 +176,7 @@ public class ArtifactRuntimeClosureTest {
                 "storageKey", "artifacts/missing-metadata.md"
         );
         ToolExecutionResult result = ToolExecutionResult.builder()
-                .toolName("artifact_read")
+                .toolName("text_processor")
                 .toolCallId("call-read")
                 .llmObservation("read result")
                 .artifactDescriptors(List.of(incomplete))
@@ -187,7 +186,7 @@ public class ArtifactRuntimeClosureTest {
                 ))
                 .build();
 
-        Assert.assertTrue(collector.collect(request("artifact_read", "call-read"), result, context()).isEmpty());
+        Assert.assertTrue(collector.collect(request("text_processor", "call-read"), result, context()).isEmpty());
     }
 
     private LedgerQueryService runViewQueryService(List<ArtifactLedgerEntity> artifacts) {

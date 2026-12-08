@@ -63,7 +63,7 @@ def catalog() -> dict[str, dict[str, Any]]:
                                                 "(write target must be under outputs/)")
                 boundary = ("生成文件只能写入会话工作区 outputs/ 相对路径。"
                             if key.startswith("output_") else
-                            "接受会话工作区 inputs/ 或 outputs/ 相对路径，或同会话可见的产物别名 artifact-<12hex>。"
+                            "接受会话工作区 inputs/ 或 outputs/ 相对路径，或同会话可见的完整 artifactId。"
                             if key in {"file_path", "source_path"} else
                             "接受会话工作区 inputs/ 或 outputs/ 相对路径。")
                 properties[key]["description"] = (original + " " + boundary).strip()
@@ -72,17 +72,17 @@ def catalog() -> dict[str, dict[str, Any]]:
                 original = properties[key].get("description", "")
                 original = original.replace(" (e.g. minio://bucket/key, file:///abs/path)", "")
                 properties[key] = {"type": "string", "description":
-                                   (original + " 同会话可见的产物别名 artifact-<12hex>，或会话工作区相对路径。").strip()}
+                                   (original + " 同会话可见的完整 artifactId，或会话工作区相对路径。").strip()}
         if "datasets" in properties:
             original = properties["datasets"].get("description", "")
             properties["datasets"] = {"type": "array", "items": {"oneOf": [
                 {"type": "array", "items": {"type": "object"}},
                 {"type": "string"}]}, "description":
-                (original + " 内联记录集或会话工作区路径/产物别名列表。").strip()}
+                (original + " 内联记录集或会话工作区路径/artifactId 列表。").strip()}
         if "tables" in properties:
             original = properties["tables"].get("description", "")
             properties["tables"] = {"type": "object", "description":
-                                    (original + " 表名映射到内联记录集、会话工作区路径或产物别名 artifact-<12hex>。").strip(),
+                                    (original + " 表名映射到内联记录集、会话工作区路径或完整 artifactId。").strip(),
                                     "additionalProperties": {"oneOf": [
                                         {"type": "array", "items": {"type": "object"}}, {"type": "string"}]}}
         for key in ("left_data", "right_data"):
@@ -90,7 +90,7 @@ def catalog() -> dict[str, dict[str, Any]]:
                 original = properties[key].get("description", "")
                 properties[key] = {"oneOf": [{"type": "array", "items": {"type": "object"}},
                                                {"type": "string"}],
-                                   "description": (original + " 内联行记录、会话工作区路径或产物别名 artifact-<12hex>。").strip()}
+                                   "description": (original + " 内联行记录、会话工作区路径或完整 artifactId。").strip()}
         if "source_files" in properties or "merge_files" in properties:
             for key in ("source_files", "merge_files"):
                 if key in properties:

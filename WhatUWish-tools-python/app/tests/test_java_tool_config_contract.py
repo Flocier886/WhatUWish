@@ -54,23 +54,12 @@ def test_java_tool_config_no_longer_exposes_artifact_save(config_path: Path):
 
 
 @pytest.mark.parametrize("config_path", JAVA_CONFIGS)
-def test_java_tool_config_exposes_only_public_artifact_read_contract(config_path: Path):
+def test_java_tool_config_no_longer_exposes_artifact_read(config_path: Path):
     tools = read_embedded_json(config_path, "tools", "defaults")
     defaults = read_embedded_json(config_path, "defaults", "skill")
 
-    artifact_read = tools["artifact_read"]
-    assert artifact_read["type"] == "artifact_read"
-    assert artifact_read["pythonEndpoint"] == "/api/v1/tools/execute"
-    assert artifact_read["params"]["required"] == ["artifactId"]
-    assert set(artifact_read["params"]["properties"]) == {"artifactId", "offset", "limit"}
-    assert artifact_read["params"]["additionalProperties"] is False
-    assert "artifact_read" in defaults["enabledTools"]
-    # T-30b：模型面只广告产物别名，不把完整 Artifact ID 作为参数契约。
-    description = artifact_read["description"]
-    assert "产物别名" in description
-    assert "Artifact ID" not in description
-    assert "workspace_read" in description
-    assert "artifact-<12hex>" in artifact_read["params"]["properties"]["artifactId"]["description"]
+    assert "artifact_read" not in tools
+    assert "artifact_read" not in defaults["enabledTools"]
 
 
 @pytest.mark.parametrize("config_path", JAVA_CONFIGS)

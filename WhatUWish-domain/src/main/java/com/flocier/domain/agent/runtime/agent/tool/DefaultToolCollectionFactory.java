@@ -14,7 +14,6 @@ import com.flocier.domain.agent.runtime.workspace.RunWorkspaceService;
 import com.flocier.domain.agent.runtime.workspace.WorkspaceArtifactRegistrationService;
 import com.flocier.domain.agent.runtime.agent.tool.mcp.McpToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.mcp.McpToolDefinition;
-import com.flocier.domain.agent.runtime.agent.tool.builtin.ArtifactReadTool;
 import com.flocier.domain.agent.runtime.agent.tool.python.PythonToolAdapter;
 import com.flocier.domain.agent.runtime.agent.tool.python.PythonToolClient;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.MaterialTool;
@@ -51,7 +50,6 @@ import com.flocier.domain.agent.runtime.agent.tool.builtin.RagRetrievalTool;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.SessionSearchTool;
 import com.flocier.domain.agent.runtime.userinput.UserInputRequestRepository;
 import com.flocier.domain.agent.runtime.memory.search.SessionSearchService;
-import com.flocier.domain.agent.runtime.artifact.read.ArtifactReadAccessResolver;
 import com.flocier.domain.agent.rag.armory.RagAdvanceAdvisorBeansProvider;
 import com.flocier.domain.agent.rag.retrieval.EnhancedRagRetriever;
 import com.flocier.domain.agent.runtime.agent.tool.rich.deepsearch.transport.DeepSearchStreamClient;
@@ -95,8 +93,6 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
     private McpToolAccessor mcpToolAccessor;
     @Resource
     private PythonToolClient pythonToolClient;
-    @Resource
-    private ArtifactReadAccessResolver artifactReadAccessResolver;
     @Resource
     @Qualifier("vectorStore")
     private VectorStore vectorStore;
@@ -376,15 +372,6 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
                             asString(config.get("pythonEndpoint")),
                             pythonToolClient
                     );
-            case "artifact_read" -> new ArtifactReadTool(
-                    toolName,
-                    description(toolName, config),
-                    params(config),
-                    asString(config.get("pythonService")),
-                    asString(config.get("pythonEndpoint")),
-                    pythonToolClient,
-                    artifactReadAccessResolver
-            );
             case "rag_retrieval" -> createRagRetrievalTool(toolName, config);
             case "rich_python" -> new DeepSearchTool(
                     toolName,

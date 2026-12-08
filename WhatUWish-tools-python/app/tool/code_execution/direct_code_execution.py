@@ -284,7 +284,7 @@ def _result(success: bool, error_code: str | None, error_message: str | None,
         observation += f"\nresult: {details['result']}"
     if outputs:
         observation += "\n本次生成文件：" + ", ".join(item["relativePath"] for item in outputs)
-        observation += "。Artifact ID 以登记成功后的工具结果为准。"
+        observation += "。artifactId 以登记成功后的工具结果为准。"
     observation = observation[:_MAX_OBSERVATION]
     structured = {"executionStatus": "ok" if success else "error", "stdout": stdout,
                   "stderr": stderr, "errorCode": error_code, "error": error_message,

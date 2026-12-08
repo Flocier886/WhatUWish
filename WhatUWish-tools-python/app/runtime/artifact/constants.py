@@ -20,7 +20,7 @@ DEFAULT_ARTIFACT_STORAGE_ROOT = WORKSPACE_ROOT / "data" / "artifact-storage"
 
 # 未显式配置时保留 7 天；0 表示关闭过期清理。
 DEFAULT_ARTIFACT_RETENTION_SECONDS = 7 * 24 * 60 * 60
-# 旧本地预览预算；正式 artifact_read 已使用自己的固定分段上限。
+# 旧本地预览预算；模型面文本读取已由 material readers 承担。
 DEFAULT_ARTIFACT_PREVIEW_LIMIT = 4000
 
 DEFAULT_S3_REGION = "us-east-1"

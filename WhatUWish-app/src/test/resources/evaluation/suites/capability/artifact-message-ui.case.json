@@ -15,7 +15,7 @@
   "environment": { "profile": "local", "requires": ["mysql", "minio", "model"], "model": "default" },
   "constraints": {
     "allowedTools": ["workspace_*", "report_tool"],
-    "forbiddenTools": ["artifact_read"],
+    "forbiddenTools": [],
     "maxSteps": 10,
     "maxToolCalls": 14,
     "maxLatencyMs": 240000

@@ -13,7 +13,7 @@
   "environment": { "profile": "local", "requires": ["mysql", "pgvector", "embedding-provider", "model"], "model": "default" },
   "constraints": {
     "allowedTools": ["rag_retrieval_tool"],
-    "forbiddenTools": ["artifact_read"],
+    "forbiddenTools": [],
     "maxSteps": 6,
     "maxToolCalls": 6,
     "maxLatencyMs": 120000

@@ -88,6 +88,25 @@ public class ToolRunnerTest {
     }
 
     @Test
+    public void shouldExplainArtifactReadRemovalWithMaterialReaderGuidance() {
+        ToolExecutionResult result = toolRunner.run(
+                new ToolCollection(List.of()),
+                ToolInvokeRequest.builder()
+                        .toolName("artifact_read")
+                        .toolCallId("call-artifact-read")
+                        .build(),
+                AgentContext.builder().build()
+        );
+
+        Assert.assertFalse(result.isSuccess());
+        Assert.assertEquals("artifact_read_removed", result.getErrorCode());
+        Assert.assertTrue(result.getLlmObservation().contains("text_processor"));
+        Assert.assertTrue(result.getLlmObservation().contains("pdf_reader"));
+        Assert.assertTrue(result.getLlmObservation().contains("artifactId"));
+        Assert.assertTrue(result.getLlmObservation().contains("workspace_read"));
+    }
+
+    @Test
     public void shouldMapPythonFailureIntoToolOwnedObservation() {
         PythonToolClient pythonToolClient = Mockito.mock(PythonToolClient.class);
         PythonToolResponseEntity pythonResponse = new PythonToolResponseEntity();

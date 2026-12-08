@@ -15,7 +15,7 @@
   "environment": { "profile": "local", "requires": ["mysql", "python-tools", "model"], "model": "default" },
   "constraints": {
     "allowedTools": ["code_execution"],
-    "forbiddenTools": ["bash", "artifact_read"],
+    "forbiddenTools": ["bash"],
     "maxSteps": 6,
     "maxToolCalls": 6,
     "maxLatencyMs": 180000

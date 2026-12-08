@@ -14,7 +14,7 @@ public class CodeExecutionTool extends MaterialTool {
     private static final String DESCRIPTION = "在受控 Python 沙箱执行一次完整源码，用于计算、分析 CSV/Excel、制图和生成文件。"
             + "当前目录是会话工作区；先用 workspace_list 查找已授权的 inputs/ 文件，使用相对路径读取。"
             + "需要分析 web_fetch 正文时，把它的 outputs/web/... 工作区相对路径放入 sourceArtifactIds；"
-            + "旧 web_fetch/DeepSearch 产物别名仍兼容。"
+            + "也接受 web_fetch/DeepSearch 产物的完整 artifactId。"
             + "生成文件必须写在 outputs/ 下，例如 df.to_csv('outputs/result.csv', index=False) "
             + "或 plt.savefig('outputs/chart.png')。本次新增或修改的有效输出会自动登记为可下载 Artifact；"
             + "同 Run 同路径以最后一次内容为准，勿再调用 workspace_register。"
@@ -34,7 +34,7 @@ public class CodeExecutionTool extends MaterialTool {
         properties.put("timeoutSeconds", Map.of("type", "integer", "minimum", 1, "maximum", 120,
                 "description", "本次代码执行秒数上限，默认 120 秒"));
         properties.put("sourceArtifactIds", Map.of("type", "array", "items", Map.of("type", "string"),
-                "description", "可选：outputs/... 工作区相对路径（web_fetch 正文）；旧产物别名仍兼容，服务端会物化到 inputs/artifacts/"));
+                "description", "可选：outputs/... 工作区相对路径（web_fetch 正文）或完整 artifactId；服务端会物化到 inputs/artifacts/"));
         return Map.of("type", "object", "properties", properties, "required", List.of("source"),
                 "additionalProperties", false);
     }

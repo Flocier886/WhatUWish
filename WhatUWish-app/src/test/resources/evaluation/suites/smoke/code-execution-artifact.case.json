@@ -34,7 +34,7 @@
       "skill_view",
       "skills_search"
     ],
-    "forbiddenTools": ["artifact_read"],
+    "forbiddenTools": [],
     "maxSteps": 12,
     "maxToolCalls": 18,
     "maxLatencyMs": 300000

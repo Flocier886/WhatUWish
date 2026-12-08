@@ -98,7 +98,7 @@ public class T16ResearchDeliveryGateTest {
         ResearchDeliveryGate.activate(context, "research_closed");
         ToolCollection all = new ToolCollection(List.of(
                 new FakeTool("web_search"), new FakeTool("deep_search_tool"), new FakeTool("bash"),
-                new FakeTool("report_tool"), new FakeTool("workspace_write"), new FakeTool("artifact_read")));
+                new FakeTool("report_tool"), new FakeTool("workspace_write"), new FakeTool("text_processor")));
 
         List<String> visible = ResearchDeliveryGate.visibleTools(context, all).listTools().stream()
                 .map(BaseTool::name).toList();
@@ -108,7 +108,7 @@ public class T16ResearchDeliveryGateTest {
         Assert.assertFalse(visible.contains("bash"));
         Assert.assertTrue(visible.contains("report_tool"));
         Assert.assertTrue(visible.contains("workspace_write"));
-        Assert.assertTrue(visible.contains("artifact_read"));
+        Assert.assertTrue(visible.contains("text_processor"));
     }
 
     @Test
@@ -117,7 +117,7 @@ public class T16ResearchDeliveryGateTest {
         ResearchDeliveryGate.activate(context, "research_closed");
         context.appendToolExecutionResult(toolResult("report_tool", true, List.of("artifact-report")));
         ToolCollection all = new ToolCollection(List.of(
-                new FakeTool("web_search"), new FakeTool("report_tool"), new FakeTool("artifact_read"),
+                new FakeTool("web_search"), new FakeTool("report_tool"), new FakeTool("text_processor"),
                 new FakeTool("workspace_write"), new FakeTool("workspace_register"),
                 new FakeTool("workspace_read"), new FakeTool("skill_view")));
 
@@ -126,7 +126,7 @@ public class T16ResearchDeliveryGateTest {
 
         Assert.assertFalse(visible.contains("web_search"));
         Assert.assertFalse(visible.contains("report_tool"));
-        Assert.assertFalse(visible.contains("artifact_read"));
+        Assert.assertTrue(visible.contains("text_processor"));
         Assert.assertFalse(visible.contains("workspace_write"));
         Assert.assertFalse(visible.contains("workspace_register"));
         Assert.assertTrue(visible.contains("workspace_read"));

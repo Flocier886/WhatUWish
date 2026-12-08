@@ -18,7 +18,7 @@
   "environment": { "profile": "local", "requires": ["mysql", "minio", "python-tools", "model"], "model": "default" },
   "constraints": {
     "allowedTools": ["workspace_*", "csv_processor", "data_aggregate", "data_transform", "sql_query", "code_execution", "bash", "chart_generator"],
-    "forbiddenTools": ["artifact_read"],
+    "forbiddenTools": [],
     "maxSteps": 12,
     "maxToolCalls": 18,
     "maxLatencyMs": 300000
