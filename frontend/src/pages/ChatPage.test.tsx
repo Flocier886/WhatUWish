@@ -167,3 +167,109 @@ describe('ChatPage 停止失败恢复', () => {
     await expectSessionRecovered(user, source);
   });
 });
+
+const detailSession: SessionSummary = {
+  sessionId: 'session-tool-detail', title: '工具详情会话', updatedAt: '2026-12-08T00:00:10Z', runCount: 1,
+};
+const detailRun: RunSummary = {
+  runId: 'run-tool-detail', sessionId: detailSession.sessionId, requestId: 'request-tool-detail',
+  agentId: 'research-react-agent', task: '读取并汇总报告', status: 'COMPLETED',
+  startedAt: '2026-12-08T00:00:00Z', finishedAt: '2026-12-08T00:00:10Z', summary: '报告已读取。', isHistorical: true,
+};
+const detailEvents: RuntimeEvent[] = [
+  { schemaVersion: 'v1', eventId: 'detail-evt-1', sequence: 1, eventType: 'RUN_STARTED', occurredAt: '2026-12-08T00:00:00Z',
+    sessionId: detailSession.sessionId, runId: detailRun.runId, requestId: detailRun.requestId, agentId: detailRun.agentId,
+    payload: { status: 'RUNNING', task: detailRun.task } },
+  { schemaVersion: 'v1', eventId: 'detail-evt-2', sequence: 2, eventType: 'TOOL_STARTED', occurredAt: '2026-12-08T00:00:01Z',
+    sessionId: detailSession.sessionId, runId: detailRun.runId, requestId: detailRun.requestId, agentId: detailRun.agentId,
+    payload: { toolInvocationId: 'tool-detail-1', toolName: 'workspace_read', status: 'RUNNING', stepNo: 1, argumentsSummary: '读取 outputs/report.md' } },
+  { schemaVersion: 'v1', eventId: 'detail-evt-3', sequence: 3, eventType: 'TOOL_RESULT', occurredAt: '2026-12-08T00:00:02Z',
+    sessionId: detailSession.sessionId, runId: detailRun.runId, requestId: detailRun.requestId, agentId: detailRun.agentId,
+    payload: { toolInvocationId: 'tool-detail-1', toolName: 'workspace_read', status: 'SUCCEEDED', stepNo: 1,
+      argumentsSummary: '读取 outputs/report.md', resultSummary: '读取 2 行', observation: 'OBSERVATION_SECRET',
+      toolResult: JSON.stringify({ path: 'outputs/report.md', startLine: 1, endLine: 2, content: '# 标题\n正文' }) } },
+  { schemaVersion: 'v1', eventId: 'detail-evt-4', sequence: 4, eventType: 'LLM_RESPONSE', occurredAt: '2026-12-08T00:00:03Z',
+    sessionId: detailSession.sessionId, runId: detailRun.runId, requestId: detailRun.requestId, agentId: detailRun.agentId,
+    payload: { llmInvocationId: 'llm-detail-final', stepNo: 2, toolCallCount: 0, scene: 'summary', text: '报告已读取。' } },
+  { schemaVersion: 'v1', eventId: 'detail-evt-5', sequence: 5, eventType: 'RUN_COMPLETED', occurredAt: '2026-12-08T00:00:10Z',
+    sessionId: detailSession.sessionId, runId: detailRun.runId, requestId: detailRun.requestId, agentId: detailRun.agentId,
+    payload: { status: 'COMPLETED', summary: '报告已读取。' } },
+];
+const detailReplay: RunReplay = { run: detailRun, events: detailEvents };
+
+class ToolDetailSource implements RuntimeDataSource {
+  async listSessions(): Promise<SessionPage> {
+    return { sessions: [detailSession], hasMore: false, capabilities: { sessionLifecycle: true } };
+  }
+  async createSession(): Promise<SessionSummary> { return detailSession; }
+  async updateSession(): Promise<SessionSummary> { return detailSession; }
+  async deleteSession(sessionId: string): Promise<DeleteSessionResult> {
+    return { sessionId, deleted: true, runCount: 1, fileCount: 0, artifactCount: 0 };
+  }
+  async getConversation(): Promise<ConversationSnapshot> { return { session: detailSession, replays: [detailReplay], hasMore: false }; }
+  async listAgents() { return demoAgents; }
+  async startRun(command: StartRunCommand): Promise<RunSummary> {
+    return { ...detailRun, sessionId: command.sessionId, task: command.task };
+  }
+  async cancelRun(runId: string): Promise<CancelRunResult> { return { runId, status: 'CANCELLED', accepted: true }; }
+  async subscribeRunEvents(): Promise<void> { return; }
+  async listRuns(): Promise<RunSummary[]> { return [detailRun]; }
+  async getRunReplay(): Promise<RunReplay> { return detailReplay; }
+}
+
+function renderDetailApp() {
+  return render(
+    <AuthContext.Provider value={authenticated}>
+      <MemoryRouter initialEntries={[`/c/${detailSession.sessionId}`]}>
+        <App dataSource={new ToolDetailSource()} />
+      </MemoryRouter>
+    </AuthContext.Provider>,
+  );
+}
+
+describe('T-24 工具详情按需检查器', () => {
+  it('点击工具行打开桌面 dock，关闭后移除列并把焦点还给触发行', async () => {
+    const user = userEvent.setup();
+    renderDetailApp();
+    await screen.findByText('读取并汇总报告');
+    await user.click(await screen.findByRole('button', { name: /展开运行过程/ }));
+    const row = screen.getByTestId('tool-step-tool-detail-1');
+    await user.click(row);
+    const dock = screen.getByTestId('tool-detail-dock');
+    expect(dock).toHaveTextContent('outputs/report.md');
+    expect(dock).toHaveTextContent('# 标题');
+    expect(dock).not.toHaveTextContent('OBSERVATION_SECRET');
+    await user.click(screen.getByRole('button', { name: '关闭工具详情' }));
+    await waitFor(() => expect(screen.queryByTestId('tool-detail-dock')).not.toBeInTheDocument());
+    await waitFor(() => expect(row).toHaveFocus());
+  });
+
+  it('≤900 使用全屏 sheet，带 aria-modal，关闭后移除', async () => {
+    const original = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: query.includes('max-width: 900px'), media: query, onchange: null,
+        addEventListener: () => undefined, removeEventListener: () => undefined,
+        addListener: () => undefined, removeListener: () => undefined,
+        dispatchEvent: () => false,
+      }),
+    });
+    try {
+      const user = userEvent.setup();
+      renderDetailApp();
+      await screen.findByText('读取并汇总报告');
+      await user.click(await screen.findByRole('button', { name: /展开运行过程/ }));
+      await user.click(screen.getByTestId('tool-step-tool-detail-1'));
+      const dialog = screen.getByRole('dialog');
+      expect(dialog).toHaveAttribute('aria-modal', 'true');
+      expect(dialog).toHaveTextContent('# 标题');
+      expect(screen.queryByTestId('tool-detail-dock')).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: '关闭工具详情' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    } finally {
+      Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: original });
+    }
+  });
+});

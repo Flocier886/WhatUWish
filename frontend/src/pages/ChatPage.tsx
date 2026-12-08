@@ -25,10 +25,24 @@ import { useFollowLatestOutput } from '@/features/conversation/useFollowLatestOu
 import { projectRuntimeOperations } from '@/domain/runtime/runtime-operation';
 import type { RuntimeConsoleState } from '@/domain/runtime/types';
 import { RuntimeWorkspace } from '@/features/runtime-workspace/RuntimeWorkspace';
+import { ToolDetailPanel } from '@/features/runtime-workspace/tool-detail/ToolDetailPanel';
 import type { RuntimeWorkspaceTarget } from '@/features/runtime-workspace/runtime-workspace-target';
 import { useRuntimeWorkspaceSelection } from '@/features/runtime-workspace/useRuntimeWorkspaceSelection';
 import { GenUiActionBridge } from '@/features/genui/GenUiActionBridge';
 import { projectGenUiCanvases } from '@/features/genui/projectGenUiCanvases';
+
+function useCompactToolDetail(): boolean {
+  const [compact, setCompact] = useState(() => typeof window !== 'undefined'
+    && Boolean(window.matchMedia?.('(max-width: 900px)').matches));
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const query = window.matchMedia('(max-width: 900px)');
+    const update = () => setCompact(query.matches);
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  return compact;
+}
 
 function runStatusLabel(status?: string): string {
   if (status === 'CONNECTING' || status === 'RUNNING') return '运行中';
@@ -133,6 +147,8 @@ export function ChatPage() {
   const [pending, setPending] = useState<PendingRunState & { runId?: string }>();
   const [suggestedTask, setSuggestedTask] = useState('');
   const [runLookup, setRunLookup] = useState<RunResolution | 'LOADING' | 'IDLE'>('IDLE');
+  const [toolDetailTarget, setToolDetailTarget] = useState<Extract<RuntimeWorkspaceTarget, { kind: 'operation' }>>();
+  const compactToolDetail = useCompactToolDetail();
   const [runLookupAttempt, setRunLookupAttempt] = useState(0);
   const [cancelNote, setCancelNote] = useState<string>();
   const runLookupKey = useRef('');
@@ -307,6 +323,12 @@ export function ChatPage() {
 
   const selectWorkspaceTarget = (target: RuntimeWorkspaceTarget) => {
     workspace.select(target);
+    if (target.kind === 'operation') {
+      // T-24 B：工具行打开按需检查器；不再把明细塞进常驻/浮层运行详情。
+      setToolDetailTarget({ kind: 'operation', runId: target.runId, operationId: target.operationId });
+      if (inspectorOpen) inspector.closePanel();
+      return;
+    }
     if (target.kind === 'artifact') {
       // 选产物写入 URL：面板 artifacts + artifactId，刷新/后退可恢复。
       inspector.selectArtifact(target.artifactId);
@@ -314,6 +336,28 @@ export function ChatPage() {
     }
     inspector.openPanel(target.kind === 'desktop' ? 'desktop' : 'process');
   };
+
+  const toolDetailOperation = useMemo(() => toolDetailTarget
+    ? operationsByRunId[toolDetailTarget.runId]?.find((item) => item.operationId === toolDetailTarget.operationId)
+    : undefined, [operationsByRunId, toolDetailTarget]);
+  const toolDetailArtifacts = useMemo(() => toolDetailOperation
+    ? toolDetailOperation.artifactIds.map((artifactId) => state.artifactsById[artifactId]).filter((artifact): artifact is NonNullable<typeof artifact> => Boolean(artifact))
+    : [], [state.artifactsById, toolDetailOperation]);
+
+  const focusToolTrigger = useCallback((operationId?: string) => {
+    if (!operationId) return;
+    const trigger = [...document.querySelectorAll<HTMLElement>('[data-tool-operation-id]')]
+      .find((element) => element.dataset.toolOperationId === operationId);
+    trigger?.focus({ preventScroll: true });
+  }, []);
+
+  const closeToolDetail = useCallback(() => {
+    const operationId = toolDetailTarget?.operationId;
+    setToolDetailTarget(undefined);
+    window.requestAnimationFrame(() => focusToolTrigger(operationId));
+  }, [focusToolTrigger, toolDetailTarget?.operationId]);
+
+  useEffect(() => { setToolDetailTarget(undefined); }, [sessionId]);
 
   // 附件队列绑定当前会话；切会话时由 ComposerProvider 重置，草稿与 Agent 选择不动。
   useEffect(() => { bindComposerSession(sessionId); }, [bindComposerSession, sessionId]);
@@ -541,7 +585,7 @@ export function ChatPage() {
             <ConnectionStatusNotice streamState={state.streamState} />
             <div className="conversation-scroll" ref={conversationRef} onScroll={onScroll} data-testid="conversation-scroll">
               <ConversationStream state={state} operationsByRunId={operationsByRunId} desktopControls={desktopControls}
-                onCompleteDesktopControl={completeDesktopControl} workspaceTarget={workspace.target}
+                onCompleteDesktopControl={completeDesktopControl} workspaceTarget={toolDetailTarget}
                 onWorkspaceSelect={selectWorkspaceTarget} onSuggestionSelect={setSuggestedTask}
                 hasEarlierRuns={runsHasMore} loadingEarlierRuns={runsLoadingEarlier} onLoadEarlier={loadEarlier}
                 userInputsByRunId={userInputSnapshots} lastAnsweredRequestId={lastAnsweredRequestId}
@@ -581,6 +625,23 @@ export function ChatPage() {
                   </fieldset>)}
             </div>
           </div>}
+    {toolDetailOperation && !compactToolDetail && <aside className="wb-tool-detail-dock" aria-label="工具详情" data-testid="tool-detail-dock">
+      <ToolDetailPanel operation={toolDetailOperation} runId={toolDetailTarget?.runId ?? ''}
+        artifacts={toolDetailArtifacts} historical={state.runsById[toolDetailTarget?.runId ?? '']?.isHistorical === true}
+        id={`tool-detail-${toolDetailOperation.operationId}`} onClose={closeToolDetail} />
+    </aside>}
+    {toolDetailOperation && compactToolDetail && <Dialog.Root open onOpenChange={(open) => { if (!open) closeToolDetail(); }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="wb-tool-detail-scrim" />
+        <Dialog.Content className="wb-tool-detail-sheet" aria-describedby={undefined} aria-modal="true"
+          onCloseAutoFocus={(event) => { event.preventDefault(); focusToolTrigger(toolDetailOperation.operationId); }}>
+          <Dialog.Title className="wb-inspector-sr-title">工具详情</Dialog.Title>
+          <ToolDetailPanel operation={toolDetailOperation} runId={toolDetailTarget?.runId ?? ''}
+            artifacts={toolDetailArtifacts} historical={state.runsById[toolDetailTarget?.runId ?? '']?.isHistorical === true}
+            id={`tool-detail-${toolDetailOperation.operationId}`} sheet onClose={closeToolDetail} />
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>}
     {inspectorOpen && <Dialog.Root open onOpenChange={(open) => { if (!open) closeInspector(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="wb-inspector-scrim" data-testid="inspector-scrim"

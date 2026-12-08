@@ -210,6 +210,10 @@ export interface ToolResultPayload {
   /** T-20261206-10c：结构化结果摘要，单行、脱敏、≤80 字；来自后端 structuredOutput，不从 observation 截断。 */
   resultSummary?: string;
   observation: string;
+  /** T-22：完整、脱敏、display-safe 的工具结果；旧 replay 为 null。 */
+  toolResult?: string | null;
+  /** toolResult 是否因超过 16K 字符被截断。 */
+  toolResultTruncated?: boolean;
   errorCode?: string;
   errorMessage?: string;
   artifactIds?: string[];

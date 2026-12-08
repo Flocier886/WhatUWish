@@ -1,0 +1,346 @@
+import { AlertTriangle, CheckCircle2, CircleAlert, Square, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
+import { runtimeOperationStateLabel } from '@/domain/runtime/runtime-operation-copy';
+import type { ArtifactReference } from '@/domain/runtime/types';
+import { ArtifactViewerShell } from '@/features/artifacts/ArtifactViewerShell';
+import { HttpArtifactContentDataSource } from '@/features/artifacts/gateway/HttpArtifactContentDataSource';
+import type { ArtifactContentDataSource } from '@/features/artifacts/gateway/ArtifactContentDataSource';
+import { buildToolDetailModel, type ToolDetailHit } from './tool-detail-model';
+import styles from './ToolDetailPanel.module.css';
+
+const artifactDataSource = new HttpArtifactContentDataSource();
+
+const TRUNCATED_COPY = '结果较长，已显示前 16K 字符；完整内容见文件或账本';
+const LEGACY_COPY = '这条记录来自旧版回放，只有摘要；不会用模型观察内容补全。';
+const EMPTY_COPY = '这次没有返回内容。';
+const UNKNOWN_PRESENTATION_COPY = '未识别的展示协议，已显示原始结果。';
+const COLLAPSED_LINES = 20;
+const outputExpandedByOperation = new Map<string, boolean>();
+
+function outputExpanded(operationId: string): boolean {
+  return outputExpandedByOperation.get(operationId) === true;
+}
+
+function setOutputExpanded(operationId: string, expanded: boolean): void {
+  outputExpandedByOperation.set(operationId, expanded);
+}
+
+function lineCount(value: string): number {
+  return value.split(/\r?\n/u).length;
+}
+
+function sizeLabel(size?: number): string | undefined {
+  if (size === undefined) return undefined;
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function OutputBlock({ operationId, text, label }: { operationId: string; text: string; label?: string }) {
+  const total = lineCount(text);
+  const [expanded, setExpanded] = useOutputExpansion(operationId);
+  const collapsible = total > COLLAPSED_LINES;
+  const remaining = Math.max(0, total - COLLAPSED_LINES);
+  return <div className={styles.outputBlock}>
+    {label && <div className={styles.blockLabel}>{label}</div>}
+    <pre className={`${styles.pre} ${collapsible && !expanded ? styles.preCollapsed : ''}`}>{text}</pre>
+    {collapsible && <button type="button" className={styles.textButton}
+      onClick={() => setExpanded(!expanded)}>{expanded ? '收起输出' : `展开剩余 ${remaining} 行`}</button>}
+  </div>;
+}
+
+function useOutputExpansion(operationId: string): [boolean, (value: boolean) => void] {
+  // 展开态按 operationId 存在模块级 Map，父级事件更新/重挂后仍保留。
+  const [expanded, setExpandedState] = useState(() => outputExpanded(operationId));
+  const setExpanded = (value: boolean) => {
+    setOutputExpanded(operationId, value);
+    setExpandedState(value);
+  };
+  return [expanded, setExpanded];
+}
+
+function diffLineClass(line: string): string {
+  if (line.startsWith('+') && !line.startsWith('+++')) return styles.diffAdd;
+  if (line.startsWith('-') && !line.startsWith('---')) return styles.diffRemove;
+  if (line.startsWith('@@')) return styles.diffHunk;
+  return styles.diffContext;
+}
+
+function DiffBlock({ operationId, diff }: { operationId: string; diff: string }) {
+  const lines = diff.split(/\r?\n/u);
+  const [expanded, setExpanded] = useOutputExpansion(`${operationId}:diff`);
+  const collapsible = lines.length > COLLAPSED_LINES;
+  const visible = collapsible && !expanded ? lines.slice(0, COLLAPSED_LINES) : lines;
+  return <div className={styles.diffBlock}>
+    <pre className={styles.diff}>{visible.map((line, index) => <span key={index} className={diffLineClass(line)}>{line || ' '}{'\n'}</span>)}</pre>
+    {collapsible && <button type="button" className={styles.textButton}
+      onClick={() => setExpanded(!expanded)}>{expanded ? '收起 diff' : `展开剩余 ${lines.length - COLLAPSED_LINES} 行`}</button>}
+  </div>;
+}
+
+function HitList({ hits, empty }: { hits: ToolDetailHit[]; empty: string }) {
+  if (hits.length === 0) return <p className={styles.empty}>{empty}</p>;
+  return <ul className={styles.hitList}>
+    {hits.map((hit, index) => <li key={index}>
+      <div className={styles.hitHead}>
+        <strong>{hit.path ?? hit.title ?? hit.url ?? '命中'}</strong>
+        {hit.line !== undefined && <span>第 {hit.line} 行</span>}
+      </div>
+      {hit.snippet && <p>{hit.snippet}</p>}
+      {hit.url && <small>{hit.url}</small>}
+    </li>)}
+  </ul>;
+}
+
+function ErrorFirst({ operation }: { operation: RuntimeOperation }) {
+  return <section className={styles.errorBlock} role="alert">
+    <CircleAlert size={18} aria-hidden="true" />
+    <div>
+      <strong>为什么失败</strong>
+      <p>{operation.errorMessage ?? operation.errorCode ?? '工具没有完成。'}</p>
+      <p className={styles.nextStep}>下一步：检查输入、权限或文件是否存在后重试；也可关闭详情继续处理未完成部分。</p>
+    </div>
+  </section>;
+}
+
+function ArtifactPreview({ artifacts, runId, dataSource }: { artifacts: ArtifactReference[]; runId: string; dataSource: ArtifactContentDataSource }) {
+  if (artifacts.length === 0) return null;
+  return <section className={styles.artifactSection}>
+    <h3>产物</h3>
+    {artifacts.map((artifact) => <div className={styles.artifactItem} key={artifact.artifactId}>
+      <div className={styles.artifactHead}>
+        <strong>{artifact.name}</strong>
+        <small>{[artifact.artifactType, artifact.mimeType, sizeLabel(artifact.size)].filter(Boolean).join(' · ')}</small>
+      </div>
+      <ArtifactViewerShell artifact={artifact} runId={runId} dataSource={dataSource} mode="inline" />
+    </div>)}
+  </section>;
+}
+
+export interface ToolDetailPanelProps {
+  operation: RuntimeOperation;
+  runId: string;
+  artifacts?: ArtifactReference[];
+  historical?: boolean;
+  id?: string;
+  /** 移动端由外层 Radix Dialog 提供 dialog 语义，面板根节点不再嵌套 dialog。 */
+  sheet?: boolean;
+  onClose(): void;
+  artifactDataSource?: ArtifactContentDataSource;
+}
+
+/**
+ * B 按需检查器：只消费 toolResult / presentation。
+ * 失败先错误，旧 replay 不回退 observation，滚动态不伪造结果。
+ */
+export function ToolDetailPanel({
+  operation, runId, artifacts = [], historical = false, id, sheet = false, onClose, artifactDataSource: dataSource = artifactDataSource,
+}: ToolDetailPanelProps) {
+  const model = useMemo(() => buildToolDetailModel(operation), [operation]);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => { closeRef.current?.focus({ preventScroll: true }); }, [operation.operationId]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); onClose(); }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  const cancelled = operation.state === 'FAILED'
+    && (/RUN_CANCELLED/i.test(operation.errorCode ?? '') || /RUN_CANCELLED|cancelled|canceled|已停止|取消/iu.test(operation.errorMessage ?? ''));
+  const failed = operation.state === 'FAILED' && !cancelled;
+  const running = operation.state === 'RUNNING';
+  const partial = operation.state === 'PARTIAL_SUCCESS';
+  const hasRaw = Boolean(model.rawResult && model.rawResult.trim());
+  const artifactList = artifacts;
+  const renderArtifactPreview = artifactList.length > 0 && (model.family === 'artifact' || model.family === 'report' || model.family === 'image');
+  const showRawFallback = !model.hasVisibleStructured && hasRaw && !failed && !running
+    && model.family !== 'generic' && model.family !== 'mcp' && !(model.family === 'edit' && model.edit && model.hasVisibleStructured);
+
+  return <div className={styles.panel} id={id} role={sheet ? undefined : 'dialog'} aria-label={sheet ? undefined : `${model.title}详情`}>
+    <header className={styles.header}>
+      <div className={styles.headerCopy}>
+        <span className={styles.eyebrow}>工具详情</span>
+        <h2>{model.title}</h2>
+        <div className={styles.headerMeta}>
+          <span className={`${styles.state} ${cancelled ? styles.stateCancelled : failed ? styles.stateFailed : running ? styles.stateRunning : partial ? styles.statePartial : styles.stateSuccess}`}>
+            {cancelled ? <Square size={13} aria-hidden="true" /> : failed ? <CircleAlert size={13} aria-hidden="true" /> : running ? null : partial ? <AlertTriangle size={13} aria-hidden="true" /> : <CheckCircle2 size={13} aria-hidden="true" />}
+            {cancelled ? '已停止' : runtimeOperationStateLabel(operation.state)}
+          </span>
+          {!failed && (running || hasRaw || operation.presentation) && model.goal && <span className={styles.goal}>{model.goal}</span>}
+        </div>
+      </div>
+      <button ref={closeRef} type="button" className={styles.close} aria-label="关闭工具详情" title="关闭工具详情" onClick={onClose}><X size={18} /></button>
+    </header>
+
+    <div className={styles.body}>
+      {cancelled && <section className={styles.cancelledBlock} role="status">
+        <Square size={16} aria-hidden="true" />
+        <div><strong>已停止</strong><p>运行已停止，已收到结果已保留。</p></div>
+      </section>}
+      {failed && <ErrorFirst operation={operation} />}
+      {partial && <section className={styles.warningBlock} role="status">
+        <AlertTriangle size={16} aria-hidden="true" />
+        <p>工具部分完成；已成功的内容保留，未完成项见下方说明。</p>
+      </section>}
+
+      {!failed && running && <section className={styles.runningBlock} role="status">
+        <p>运行中{model.goal ? `：${model.goal}` : '。'}完成后显示结果。</p>
+      </section>}
+
+      {!failed && !cancelled && !running && !hasRaw && !operation.presentation && <section className={styles.emptyBlock}>
+        <strong>{historical ? '无详细结果' : EMPTY_COPY}</strong>
+        {historical && <p>{LEGACY_COPY}</p>}
+      </section>}
+
+      {!failed && !running && model.unknownPresentation && <section className={styles.warningBlock} role="status">
+        <AlertTriangle size={16} aria-hidden="true" />
+        <p>{UNKNOWN_PRESENTATION_COPY}</p>
+      </section>}
+
+      {!failed && !running && model.hasVisibleStructured && model.read && <section className={styles.section}>
+        <h3>文件</h3>
+        <dl className={styles.facts}>
+          <div><dt>路径</dt><dd>{model.read.path ?? model.goal ?? '工作区文件'}</dd></div>
+          {model.read.startLine !== undefined && <div><dt>起点</dt><dd>第 {model.read.startLine} 行</dd></div>}
+          {model.read.lineCount !== undefined && <div><dt>读取行数</dt><dd>{model.read.lineCount} 行</dd></div>}
+          {model.read.unchanged && <div><dt>状态</dt><dd>与上次同范围读取相同</dd></div>}
+        </dl>
+        {model.read.unchanged
+          ? <p className={styles.notice}>{model.read.message ?? '文件与上次同范围读取时相同。'}</p>
+          : model.read.content
+            ? <OutputBlock operationId={operation.operationId} text={model.read.content} label="预览" />
+            : <p className={styles.empty}>正文预览不可用；可打开文件库查看。</p>}
+        {model.read.truncated && model.read.nextLine !== undefined && model.read.nextLine > 0
+          && <p className={styles.truncated}>结果已截断；续读从第 {model.read.nextLine} 行开始。</p>}
+      </section>}
+
+      {!failed && !running && model.hasVisibleStructured && model.edit && <section className={styles.section}>
+        <h3>编辑结果</h3>
+        <dl className={styles.facts}>
+          {model.edit.path && <div><dt>路径</dt><dd>{model.edit.path}</dd></div>}
+          {model.edit.replacements !== undefined && <div><dt>替换次数</dt><dd>{model.edit.replacements} 次</dd></div>}
+          {(model.edit.charsBefore !== undefined || model.edit.charsAfter !== undefined)
+            && <div><dt>字符变化</dt><dd>{model.edit.charsBefore ?? '?'} → {model.edit.charsAfter ?? '?'}</dd></div>}
+          {model.edit.registered !== undefined && <div><dt>登记状态</dt><dd>{model.edit.registered ? '已登记' : '未登记'}</dd></div>}
+        </dl>
+        {model.edit.files.filter((file) => Boolean(file.diff)).map((file, index) => <div className={styles.fileGroup} key={`${file.path ?? 'file'}-${index}`}>
+          <div className={styles.fileHead}><strong>{file.path ?? `文件 ${index + 1}`}</strong>{file.status && <small>{file.status}</small>}</div>
+          <DiffBlock operationId={`${operation.operationId}:${index}`} diff={file.diff!} />
+        </div>)}
+        {hasRaw && <OutputBlock operationId={`${operation.operationId}:raw`} text={model.rawResult!} label="原始结果" />}
+      </section>}
+
+      {!failed && !running && model.hasVisibleStructured && model.search && <section className={styles.section}>
+        {model.search.deepSearch ? <>
+          <h3>深度研究</h3>
+          <dl className={styles.facts}>
+            {model.search.deepSearch.summary && <div><dt>摘要</dt><dd>{model.search.deepSearch.summary}</dd></div>}
+            {model.search.deepSearch.sourceCount !== undefined && <div><dt>来源</dt><dd>{model.search.deepSearch.sourceCount} 个</dd></div>}
+            {model.search.deepSearch.evidenceCount !== undefined && <div><dt>证据</dt><dd>{model.search.deepSearch.evidenceCount} 条</dd></div>}
+          </dl>
+          {model.search.deepSearch.artifacts.length > 0 && <div className={styles.generated}>
+            <strong>产物</strong>
+            <ul>{model.search.deepSearch.artifacts.map((artifact) => <li key={artifact}>{artifact}</li>)}</ul>
+          </div>}
+        </> : model.search.globFiles !== undefined ? <>
+          <h3>文件列表（{model.search.globFiles.length}）</h3>
+          <dl className={styles.facts}>
+            {model.search.searchPath && <div><dt>目录</dt><dd>{model.search.searchPath}</dd></div>}
+            {model.search.pattern && <div><dt>模式</dt><dd>{model.search.pattern}</dd></div>}
+          </dl>
+          {model.search.globFiles.length === 0
+            ? <p className={styles.empty}>{EMPTY_COPY}</p>
+            : <ul className={styles.fileList}>{model.search.globFiles.map((file) => <li key={file}>{file}</li>)}</ul>}
+          {model.search.truncated && <p className={styles.truncated}>仅显示前 {model.search.globFiles.length} 个文件。</p>}
+        </> : <>
+          <h3>命中 {model.search.count ?? model.search.hits.length} 处</h3>
+          <HitList hits={model.search.hits} empty={EMPTY_COPY} />
+          {model.search.skippedFiles !== undefined && model.search.skippedFiles > 0
+            && <p className={styles.notice}>跳过 {model.search.skippedFiles} 个二进制/超限文件。</p>}
+          {model.search.truncated && <p className={styles.truncated}>结果已截断，命中可能不完整。</p>}
+        </>}
+      </section>}
+
+      {!failed && !running && model.hasVisibleStructured && model.code && <section className={styles.section}>
+        <h3>执行输出</h3>
+        <dl className={styles.facts}>
+          {model.code.command && <div><dt>命令</dt><dd><code>{model.code.command}</code></dd></div>}
+          {model.code.exitCode !== undefined && <div><dt>退出码</dt><dd>{model.code.exitCode}</dd></div>}
+        </dl>
+        {model.code.stdout && <OutputBlock operationId={`${operation.operationId}:stdout`} text={model.code.stdout} label="stdout" />}
+        {model.code.stderr && <OutputBlock operationId={`${operation.operationId}:stderr`} text={model.code.stderr} label="stderr" />}
+        {!model.code.stdout && !model.code.stderr && <p className={styles.empty}>{EMPTY_COPY}</p>}
+        {model.code.generatedFiles.length > 0 && <div className={styles.generated}>
+          <strong>生成文件</strong>
+          <ul>{model.code.generatedFiles.map((file) => <li key={file}>{file}</li>)}</ul>
+        </div>}
+      </section>}
+
+      {!failed && !running && model.hasVisibleStructured && model.artifact && !renderArtifactPreview && <section className={styles.section}>
+        <h3>文件</h3>
+        <dl className={styles.facts}>
+          {model.artifact.name && <div><dt>名称</dt><dd>{model.artifact.name}</dd></div>}
+          {model.artifact.path && <div><dt>路径</dt><dd>{model.artifact.path}</dd></div>}
+          {model.artifact.type && <div><dt>类型</dt><dd>{model.artifact.type}</dd></div>}
+          {(model.artifact.bytes ?? model.artifact.size) !== undefined && <div><dt>大小</dt><dd>{sizeLabel(model.artifact.bytes ?? model.artifact.size)}</dd></div>}
+          {model.artifact.registered !== undefined && <div><dt>登记状态</dt><dd>{model.artifact.registered ? '已登记' : '未登记'}</dd></div>}
+          {model.artifact.created !== undefined && <div><dt>创建</dt><dd>{model.artifact.created ? '新建产物' : '已存在'}</dd></div>}
+          {model.artifact.updated !== undefined && <div><dt>更新</dt><dd>{model.artifact.updated ? '已更新版本' : '无更新'}</dd></div>}
+          {model.artifact.reason && <div><dt>原因</dt><dd>{model.artifact.reason}</dd></div>}
+          {model.artifact.next && <div><dt>下一步</dt><dd>{model.artifact.next}</dd></div>}
+        </dl>
+      </section>}
+
+      {!failed && !running && model.hasVisibleStructured && model.browser && <section className={styles.section}>
+        <h3>页面</h3>
+        <dl className={styles.facts}>
+          {model.browser.command && <div><dt>动作</dt><dd><code>{model.browser.command}</code></dd></div>}
+          {model.browser.ok !== undefined && <div><dt>结果</dt><dd>{model.browser.ok ? '执行成功' : '执行失败'}</dd></div>}
+          {model.browser.title && <div><dt>标题</dt><dd>{model.browser.title}</dd></div>}
+          {model.browser.url && <div><dt>URL</dt><dd>{model.browser.url}</dd></div>}
+          {model.browser.exitCode !== undefined && <div><dt>退出码</dt><dd>{model.browser.exitCode}</dd></div>}
+          {model.browser.durationMs !== undefined && <div><dt>耗时</dt><dd>{model.browser.durationMs} ms</dd></div>}
+        </dl>
+        {model.browser.notice && <p className={styles.notice}>{model.browser.notice}</p>}
+        {model.browser.screenshot && <p className={styles.notice}>已生成页面截图，可在浏览器会话中查看。</p>}
+        {model.browser.stdout && !model.browser.stdoutParsed
+          && <OutputBlock operationId={`${operation.operationId}:stdout`} text={model.browser.stdout} label="stdout" />}
+        {model.browser.stdout && model.browser.stdoutParsed && !model.browser.title && !model.browser.url && !model.browser.screenshot
+          && <OutputBlock operationId={`${operation.operationId}:stdout`} text={model.browser.stdout} label="stdout" />}
+        {model.browser.stderr && <OutputBlock operationId={`${operation.operationId}:stderr`} text={model.browser.stderr} label="stderr" />}
+        {model.browser.truncated && <p className={styles.truncated}>输出已截断，已显示已收到的部分。</p>}
+      </section>}
+
+      {!failed && !running && (renderArtifactPreview || (artifactList.length > 0 && (model.family === 'artifact' || model.family === 'report' || model.family === 'image'))) && <section className={styles.section}>
+        <h3>预览与下载</h3>
+        <ArtifactPreview artifacts={artifactList} runId={runId} dataSource={dataSource} />
+      </section>}
+
+      {!failed && !running && (model.family === 'generic' || model.family === 'mcp') && <section className={styles.section}>
+        <h3>参数与结果</h3>
+        <dl className={styles.facts}>
+          {model.goal && <div><dt>参数</dt><dd>{model.goal}</dd></div>}
+          {model.resultSummary && <div><dt>结果摘要</dt><dd>{model.resultSummary}</dd></div>}
+        </dl>
+        {hasRaw && <OutputBlock operationId={`${operation.operationId}:raw`} text={model.rawResult!} label="结果" />}
+        {!hasRaw && <p className={styles.empty}>{EMPTY_COPY}</p>}
+      </section>}
+
+      {!failed && !running && showRawFallback && model.family !== 'generic' && model.family !== 'mcp' && <section className={styles.section}>
+        <h3>结果</h3>
+        <OutputBlock operationId={`${operation.operationId}:raw`} text={model.rawResult!} />
+      </section>}
+
+      {!failed && !running && model.truncated && <p className={styles.truncated}>{TRUNCATED_COPY}</p>}
+
+      {!failed && !running && model.parseKind === 'json' && (model.family === 'generic' || model.family === 'mcp' || model.unknownPresentation) && hasRaw &&
+        <details className={styles.rawDetails}>
+          <summary>原始 JSON</summary>
+          <pre className={styles.pre}>{model.rawResult}</pre>
+        </details>}
+    </div>
+  </div>;
+}

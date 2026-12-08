@@ -113,7 +113,7 @@ function RunProgress({ run, events, operations, active }: {
   const unit = stepNumbers.length > 0 ? '步' : '个操作';
   const currentStep = running.find((operation) => typeof operation.stepNo === 'number')?.stepNo
     ?? (stepNumbers.length > 0 ? Math.max(...stepNumbers) : undefined);
-  const currentAction = running.at(-1) ? toolActionLabels[running.at(-1)!.toolName] ?? '执行一步操作' : '等待模型输出';
+  const currentAction = running.at(-1) ? toolActionLabels[running.at(-1)!.toolName] ?? '调用工具' : '等待模型输出';
   const position = currentStep !== undefined
     ? `正在第 ${currentStep} 步`
     : operations.length > 0 ? `正在执行第 ${operations.length} 个操作` : '正在等待模型输出';
@@ -131,15 +131,18 @@ function RunProgress({ run, events, operations, active }: {
  * T-08b §12.1.1/§12.1.2：整卡可点，键盘可聚焦，Enter/Space 由原生 button 触发；
  * 主对话只显示目标/结果/耗时，参数与 observation 仍只在右侧技术详情。
  */
-function ToolStep({ item, runId, onSelect }: { item: RunTimelineToolItem; runId: string; onSelect: (target: RuntimeWorkspaceTarget) => void }) {
+function ToolStep({ item, runId, selected, onSelect }: { item: RunTimelineToolItem; runId: string; selected?: RuntimeWorkspaceTarget; onSelect: (target: RuntimeWorkspaceTarget) => void }) {
   const duration = formatStepDuration(item.durationMs);
   const state = item.operation.state;
   const result = toolResultCopy(item.operation);
   const statusLabel = operationStateLabel(state);
   // A §5.3：有结果显示结果；运行中/无结果回退目标。不写“目标/结果”标签，不读 observation。
   const detail = result ?? toolGoalCopy(item.operation);
+  const expanded = selected?.kind === 'operation' && selected.operationId === item.operation.operationId;
   return <li className={`${styles.toolRow} ${state === 'RUNNING' ? styles.toolRunning : ''}`}>
-    <button type="button" className={styles.toolCard} data-testid={`tool-step-${item.operation.operationId}`}
+    <button type="button" className={`${styles.toolCard} ${expanded ? styles.toolSelected : ''}`}
+      data-testid={`tool-step-${item.operation.operationId}`} data-tool-operation-id={item.operation.operationId}
+      aria-expanded={expanded} aria-controls={expanded ? `tool-detail-${item.operation.operationId}` : undefined}
       onClick={() => onSelect({ kind: 'operation', runId, operationId: item.operation.operationId })}>
       <span className={styles.toolIcon}><StateIcon state={state} /><span className={styles.visuallyHidden}>{statusLabel}</span></span>
       <strong className={styles.toolAction}>{item.actionLabel}</strong>
@@ -150,11 +153,11 @@ function ToolStep({ item, runId, onSelect }: { item: RunTimelineToolItem; runId:
   </li>;
 }
 
-function ProcessItem({ item, runId, onSelect }: { item: RunTimelineItem; runId: string; onSelect: (target: RuntimeWorkspaceTarget) => void }) {
+function ProcessItem({ item, runId, selected, onSelect }: { item: RunTimelineItem; runId: string; selected?: RuntimeWorkspaceTarget; onSelect: (target: RuntimeWorkspaceTarget) => void }) {
   if (item.kind === 'assistant') {
     return <li className={styles.narrative}><SafeMarkdown content={item.text} /></li>;
   }
-  if (item.kind === 'tool') return <ToolStep item={item} runId={runId} onSelect={onSelect} />;
+  if (item.kind === 'tool') return <ToolStep item={item} runId={runId} selected={selected} onSelect={onSelect} />;
   return <li className={styles.unknownPresentation}>这部分内容暂不可展示。</li>;
 }
 
@@ -281,7 +284,7 @@ function buildLlmLiveTurns(
 }
 
 function RunConversation({
-  run, state, operations, desktopControls = [], onCompleteDesktopControl, onWorkspaceSelect,
+  run, state, operations, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect,
   userInput, lastAnsweredRequestId, onFocusUserInput, onResumeUserInput, onContinue,
 }: {
   run: RunSummary; state: RuntimeConsoleState; operations: RuntimeOperation[]; desktopControls?: DesktopControlPayload[];
@@ -290,7 +293,6 @@ function RunConversation({
   lastAnsweredRequestId?: string; onFocusUserInput?: () => void; onResumeUserInput?: (runId: string, requestId: string) => void;
   /** P2-6：失败/步数上限后发送“继续”并聚焦输入框。 */
   onContinue?: (runId: string) => void;
-  /** T-19：Run header 进入检查器；过程展开由独立 chevron 控制。 */
 }) {
   const [previewFile, setPreviewFile] = useState<ConversationFile>();
   const [fileError, setFileError] = useState<string>();
@@ -459,7 +461,7 @@ function RunConversation({
       {hasProcess && processOpen && <ol className={styles.steps} aria-label="执行步骤">
         {processEntries.map((entry) => entry.kind === 'turn'
           ? <LlmLiveTurn key={`llm-turn-${entry.turn.llmInvocationId}`} turn={entry.turn} />
-          : <ProcessItem key={`${entry.item.kind}-${entry.sequence}`} item={entry.item} runId={run.runId} onSelect={onWorkspaceSelect} />)}
+          : <ProcessItem key={`${entry.item.kind}-${entry.sequence}`} item={entry.item} runId={run.runId} selected={workspaceTarget} onSelect={onWorkspaceSelect} />)}
       </ol>}
 
       {deepSearch.map((operation) => <DeepSearchCard key={operation.operationId} operation={operation} runId={run.runId} onSelect={onWorkspaceSelect} />)}

@@ -2,7 +2,6 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { ArrowLeft, Focus, PanelRightClose, PanelRightOpen, Pin, RotateCcw, X } from 'lucide-react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { useEffect, useState } from 'react';
-import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
 import { runtimeAssociationLabel, runtimeOperationStateLabel, runtimeStageStatusLabel, runtimeToolLabel } from '@/domain/runtime/runtime-operation-copy';
 import { toolGoalCopy, toolInputCopy, toolResultCopy } from '@/domain/runtime/run-timeline';
@@ -93,7 +92,7 @@ function operationElapsed(operation: RuntimeOperation): string | undefined {
 /**
  * T-08b §12.1.2：详情首屏顺序固定为
  * 工具名称 → 这一步的目的 → 输入摘要 → 结果摘要 → 失败原因 → 状态/耗时/第几步；
- * 原始 observation、完整 ID 与阶段细节折叠在“技术详情”里，默认不展开。
+ * 完整 ID 与阶段细节折叠在“技术详情”里；产品 UI 不展示 observation。
  */
 function OperationDetails({ operation, runId, onSelect, showStageLinks = true }: { operation: RuntimeOperation; runId: string; onSelect: RuntimeWorkspaceProps['onSelect']; showStageLinks?: boolean }) {
   const label = runtimeToolLabel(operation.toolName, operation.isRich);
@@ -120,7 +119,6 @@ function OperationDetails({ operation, runId, onSelect, showStageLinks = true }:
         {operation.association && <div><dt>记录状态</dt><dd>{runtimeAssociationLabel(operation.association)}</dd></div>}
       </dl>
       {operation.argumentsSummary && <section><h3>原始参数摘要</h3><p>{operation.argumentsSummary}</p></section>}
-      {operation.observation && <section><h3>原始 observation</h3><SafeMarkdown content={operation.observation} variant="compact" /></section>}
       {operation.stages.length > 0 && <section><h3>阶段细节</h3>{operation.stages.map((stage) => <div key={stage.stageId}><strong>{stage.label}</strong><p>{stage.summary}</p></div>)}</section>}
     </details>
   </div>;

@@ -134,6 +134,10 @@
   inset: -2px 0;
 }
 
+.toolSelected {
+  background: var(--surface-muted);
+}
+
 .toolCard:hover {
   background: var(--surface-muted);
 }

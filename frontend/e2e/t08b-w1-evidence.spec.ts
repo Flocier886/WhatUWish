@@ -218,16 +218,11 @@ test('T-08b 富 Markdown、工具卡与详情首屏证据', async ({ page }, tes
   await expect(page.getByTestId('tool-step-t08b-tool-1')).toBeVisible();
   await page.screenshot({ path: EVIDENCE('desktop-1440-process.png'), fullPage: true });
   await page.getByTestId('tool-step-t08b-tool-1').click();
-  await expect(page.getByText('执行动作')).toBeVisible();
-  const detailText = await page.locator('[class*="detailBody"]').first().textContent();
-  const order = ['执行动作', '这一步的目的', '输入摘要', '结果摘要', '状态 / 耗时 / 步骤'];
-  let cursor = -1;
-  for (const label of order) {
-    const next = detailText?.indexOf(label) ?? -1;
-    expect(next).toBeGreaterThan(cursor);
-    cursor = next;
-  }
-  await expect(page.locator('summary:visible', { hasText: '技术详情' }).first()).toBeVisible();
+  const toolDetail = page.getByTestId('tool-detail-dock');
+  await expect(toolDetail).toBeVisible();
+  await expect(toolDetail).toContainText('调用工具');
+  await expect(toolDetail).toContainText('列出 feedback（3 项）');
+  await expect(toolDetail).not.toContainText('raw observation');
   await page.screenshot({ path: EVIDENCE('desktop-1440-inspector.png'), fullPage: true });
 
   // 390：表格只局部滚动，页面不产生横向溢出。

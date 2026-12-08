@@ -45,6 +45,18 @@ describe('ConversationStream', () => {
     expect(screen.queryByText(/artifact:feedback-summary-july/)).not.toBeInTheDocument();
   });
 
+  it('工具行是按钮，带 aria-expanded/aria-controls 指向按需详情', async () => {
+    const state = runtimeReducer(createInitialState(), { type: 'REPLAY_LOADED', run: historySuccessReplay.run, events: historySuccessReplay.events });
+    render(<ConversationStream state={state} operationsByRunId={operationsFor(state)}
+      workspaceTarget={{ kind: 'operation', runId: historySuccessReplay.run.runId, operationId: 'tool-history-1' }} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: /展开运行过程/ }));
+    const row = screen.getByTestId('tool-step-tool-history-1');
+    expect(row.tagName).toBe('BUTTON');
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    expect(row).toHaveAttribute('aria-controls', 'tool-detail-tool-history-1');
+    expect(row).toHaveAttribute('data-tool-operation-id', 'tool-history-1');
+  });
+
   it('only renders messages belonging to the active session', () => {
     let state = runtimeReducer(createInitialState('session-empty'), { type: 'REPLAY_LOADED', run: historySuccessReplay.run, events: historySuccessReplay.events });
     state = runtimeReducer(state, { type: 'SESSION_SELECTED', sessionId: 'session-empty' });
@@ -257,6 +269,7 @@ describe('ConversationStream', () => {
         runtimeEvent(3, 'TOOL_RESULT', {
           toolInvocationId: 'tool-code', toolName: 'code_execution', status: 'SUCCEEDED',
           resultSummary: '执行完成 · 退出码 0 · 42', observation,
+          toolResult: JSON.stringify({ stdout: 'FULL_RESULT_ONLY_IN_PANEL' }),
         }),
         runtimeEvent(4, 'LLM_RESPONSE', { llmInvocationId: 'llm-final', stepNo: 2, toolCallCount: 0, text: '执行完成。' }),
         runtimeEvent(5, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '执行完成。' }),
@@ -268,6 +281,7 @@ describe('ConversationStream', () => {
       expect(card).toHaveTextContent('执行完成 · 退出码 0 · 42');
       expect(card).not.toHaveTextContent('/secret/');
       expect(card).not.toHaveTextContent('xxxxxxxxxx');
+      expect(card).not.toHaveTextContent('FULL_RESULT_ONLY_IN_PANEL');
     });
 
     it('Run header 整行只展开/收起过程，不打开检查器', async () => {

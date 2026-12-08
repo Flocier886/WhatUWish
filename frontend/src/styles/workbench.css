@@ -1703,3 +1703,40 @@
 .wb-inspector-state p {
   font-size: var(--fs-meta);
 }
+
+/* ---------- T-24 B：按需工具详情检查器 ---------- */
+
+.wb-tool-detail-dock {
+  flex: 0 0 460px;
+  width: 460px;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+}
+
+@media (max-width: 1100px) and (min-width: 901px) {
+  .wb-tool-detail-dock {
+    flex-basis: 400px;
+    width: 400px;
+  }
+}
+
+.wb-tool-detail-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 79;
+  background: rgb(0 0 0 / 28%);
+}
+
+.wb-tool-detail-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface);
+  outline: none;
+}

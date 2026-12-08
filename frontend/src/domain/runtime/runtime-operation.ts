@@ -31,12 +31,18 @@ export interface RuntimeOperation {
   argumentsSummary?: string;
   /** 后端受控结构化结果摘要；缺失时不从 observation 猜测。 */
   resultSummary?: string;
+  /** T-22：展开体完整结果；旧 replay 为 null。产品 UI 只消费该字段。 */
+  toolResult?: string | null;
+  toolResultTruncated?: boolean;
+  /** 仅保留给模型/内部投影，不进入产品 UI。 */
   observation?: string;
   errorCode?: string;
   errorMessage?: string;
   stages: RuntimeOperationStage[];
   artifactIds: string[];
   canvasPresentation?: Extract<NonNullable<ToolResultPayload['presentation']>, { kind: 'canvas.publish.v1' }>;
+  /** 原始 presentation 信封；仅用于未知协议降级，不新增 kind。 */
+  presentation?: { kind: string; schemaVersion?: string; data?: unknown };
   isRich: boolean;
 }
 
@@ -116,12 +122,19 @@ function applyResult(operation: MutableRuntimeOperation, event: RuntimeEvent): v
   operation.association = payload.association ?? operation.association;
   operation.argumentsSummary = payload.argumentsSummary ?? operation.argumentsSummary;
   operation.resultSummary = payload.resultSummary ?? operation.resultSummary;
+  operation.toolResult = payload.toolResult ?? null;
+  operation.toolResultTruncated = payload.toolResultTruncated === true;
   operation.observation = payload.observation;
   operation.errorCode = payload.errorCode;
   operation.errorMessage = payload.errorMessage;
   operation.state = payload.status;
   operation.updatedAt = event.occurredAt;
   payload.artifactIds?.forEach((artifactId) => addArtifactId(operation, artifactId));
+  if (payload.presentation && typeof payload.presentation === 'object'
+    && typeof (payload.presentation as { kind?: unknown }).kind === 'string') {
+    const raw = payload.presentation as { kind: string; schemaVersion?: string; data?: unknown };
+    operation.presentation = { kind: raw.kind, schemaVersion: raw.schemaVersion, data: raw.data };
+  }
   if (operation.toolName === 'canvas_publish' && payload.status === 'SUCCEEDED'
     && payload.presentation?.kind === 'canvas.publish.v1'
     && payload.presentation.schemaVersion === '1'

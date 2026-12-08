@@ -11,3 +11,14 @@
 .spinning { animation: spin 1.2s linear infinite; }@keyframes spin { to { transform: rotate(360deg); } }
 @media (max-width: 600px) { .toolCopy, .stageCopy { display: block; }.toolCopy strong, .toolCopy small, .stageCopy strong, .stageCopy small { display: block; }.toolCopy small, .stageCopy small { margin-top: 2px; }.toolStatus span, .duration { display: none; }.toolDetails { margin-left: 31px; margin-right: 0; }.groupHeader span { font-size: var(--fs-meta); } }
 @media (prefers-reduced-motion: reduce) { .spinning { animation: none; }.chevron, .groupHeader > svg:last-child, .stageMain > svg:last-child { transition: none; } }
+
+.rawResult {
+  max-height: 260px;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  line-height: 18px;
+}

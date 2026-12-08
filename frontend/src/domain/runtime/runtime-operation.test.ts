@@ -49,6 +49,22 @@ describe('projectRuntimeOperations', () => {
     expect(live.artifactIds).toEqual(['artifact-canvas']);
   });
 
+  it('透传 toolResult/toolResultTruncated；旧 replay 为 null', () => {
+    const [withResult] = projectRuntimeOperations([event(1, 'TOOL_RESULT', {
+      toolInvocationId: 'tool-result', toolName: 'workspace_read', status: 'SUCCEEDED', observation: '模型观察',
+      toolResult: '{"path":"a.md","content":"正文"}', toolResultTruncated: true,
+    })]);
+    expect(withResult.toolResult).toBe('{"path":"a.md","content":"正文"}');
+    expect(withResult.toolResultTruncated).toBe(true);
+    expect(withResult.observation).toBe('模型观察');
+
+    const [legacy] = projectRuntimeOperations([event(2, 'TOOL_RESULT', {
+      toolInvocationId: 'tool-legacy', toolName: 'workspace_read', status: 'SUCCEEDED', observation: '模型观察',
+    }, 'legacy-event')]);
+    expect(legacy.toolResult).toBeNull();
+    expect(legacy.toolResultTruncated).toBe(false);
+  });
+
   it('将 Started、Progress、Result 和 Artifact 聚合为同一个 Operation', () => {
     const events: RuntimeEvent[] = [
       event(1, 'TOOL_STARTED', { toolInvocationId: 'tool-1', toolCallId: 'call-1', toolName: 'deep_search_tool', status: 'RUNNING', association: 'PERSISTED', argumentsSummary: 'AI 文件服务' }),

@@ -1,6 +1,5 @@
 import { Activity, ChevronDown, CircleCheck, CircleDashed, CircleX, ExternalLink, FileText, Globe, Image, Search, Terminal, Wrench } from 'lucide-react';
 import { useState } from 'react';
-import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import type { RuntimeOperation, RuntimeOperationStage } from '@/domain/runtime/runtime-operation';
 import { runtimeOperationStateLabel, runtimeToolLabel } from '@/domain/runtime/runtime-operation-copy';
 import type { RuntimeWorkspaceTarget } from '@/features/runtime-workspace/runtime-workspace-target';
@@ -80,15 +79,15 @@ function OperationItem({ operation, runId, selected, onSelect }: { operation: Ru
     {open && <div className={styles.toolDetails}>
       {operation.lifecycleStartMissing && <p className={styles.missingStart}>历史记录缺少开始事件，现按已有结果展示。</p>}
       {operation.argumentsSummary && <div className={styles.detailSection}><strong>参数</strong><p>{operation.argumentsSummary}</p></div>}
+      {operation.toolResult && <div className={styles.detailSection}><strong>结果</strong><pre className={styles.rawResult}>{operation.toolResult}</pre></div>}
       {operation.stages.length > 0 && <ol className={styles.stageList}>{operation.stages.map((stage) => <StageItem key={stage.stageId} stage={stage} operation={operation} runId={runId} onSelect={onSelect} />)}</ol>}
       {operation.canvasPresentation && <button type="button" className={styles.openWorkspace}
         onClick={() => onSelect({ kind: 'artifact', runId, artifactId: operation.canvasPresentation!.data.artifactId })}
         aria-label={"打开画布 " + operation.canvasPresentation.data.title}>
         <ExternalLink size={14} /> 打开画布：{operation.canvasPresentation.data.title}
       </button>}
-      {operation.observation && <div className={styles.detailSection}><strong>结果</strong><div className={styles.observation}><SafeMarkdown content={operation.observation} variant="compact" /></div></div>}
       {operation.errorMessage && <p className={styles.error}>{operation.errorMessage}</p>}
-      {!operation.observation && !operation.errorMessage && operation.stages.length === 0 && <p className={styles.waiting}>{operation.state === 'RUNNING' ? '等待工具输出…' : '暂无可展示的工具结果。'}</p>}
+      {!operation.toolResult && !operation.errorMessage && operation.stages.length === 0 && <p className={styles.waiting}>{operation.state === 'RUNNING' ? '等待工具输出…' : '无详细结果。'}</p>}
     </div>}
   </li>;
 }

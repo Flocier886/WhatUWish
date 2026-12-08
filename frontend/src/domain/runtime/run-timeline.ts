@@ -180,7 +180,7 @@ function parseArgumentsObject(value?: string): Record<string, unknown> | undefin
 }
 
 function summarizeKnownArguments(toolName: string, args: Record<string, unknown>): string | undefined {
-  const label = toolActionLabels[toolName] ?? '执行一步操作';
+  const label = toolActionLabels[toolName] ?? '调用工具';
   const path = argumentBasename(args.path ?? args.file ?? args.filename ?? args.target);
   if (toolName === 'workspace_list') return `查看目录 ${path ?? '工作区'}`;
   if (toolName === 'workspace_write' || toolName === 'workspace_edit' || toolName === 'workspace_register'
@@ -715,7 +715,7 @@ export function deriveRunTimeline(
       kind: 'tool',
       sequence,
       operation,
-      actionLabel: toolActionLabels[operation.toolName] ?? '执行一步操作',
+      actionLabel: toolActionLabels[operation.toolName] ?? '调用工具',
       artifacts: associated.length > 0 ? associated : replayBackfill,
       durationMs: operationDuration(ownEvents),
     });

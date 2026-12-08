@@ -49,7 +49,11 @@ function replays() {
       event(completedId, `${completedId}-request`, 't19-agent', 1, 'RUN_STARTED', { status: 'RUNNING', task: '汇总反馈并交付报告。' }),
       event(completedId, `${completedId}-request`, 't19-agent', 2, 'LLM_RESPONSE', { llmInvocationId: 't19-llm-1', stepNo: 1, toolCallCount: 1, scene: 'react_tool_ask', text: '先搜索现有反馈。' }),
       event(completedId, `${completedId}-request`, 't19-agent', 3, 'TOOL_STARTED', { toolInvocationId: 't19-tool-1', toolName: 'web_search', status: 'RUNNING', stepNo: 1 }),
-      event(completedId, `${completedId}-request`, 't19-agent', 4, 'TOOL_RESULT', { toolInvocationId: 't19-tool-1', toolName: 'web_search', status: 'SUCCEEDED', stepNo: 1, resultSummary: '找到 3 个来源', observation: '原始观察不应进入主对话' }),
+      event(completedId, `${completedId}-request`, 't19-agent', 4, 'TOOL_RESULT', {
+        toolInvocationId: 't19-tool-1', toolName: 'web_search', status: 'SUCCEEDED', stepNo: 1,
+        resultSummary: '找到 3 个来源', observation: '原始观察不应进入主对话',
+        toolResult: JSON.stringify({ results: [{ title: '课程反馈', url: 'https://example.com/feedback', snippet: '找到 3 个来源' }] }),
+      }),
       event(completedId, `${completedId}-request`, 't19-agent', 5, 'TOOL_STARTED', { toolInvocationId: 't19-tool-2', toolName: 'workspace_read', status: 'RUNNING', stepNo: 2, argumentsSummary: '读取：反馈明细.csv' }),
       event(completedId, `${completedId}-request`, 't19-agent', 6, 'TOOL_RESULT', { toolInvocationId: 't19-tool-2', toolName: 'workspace_read', status: 'SUCCEEDED', stepNo: 2, argumentsSummary: '读取：反馈明细.csv', observation: '无 resultSummary 的文件内容' }),
       event(completedId, `${completedId}-request`, 't19-agent', 7, 'ARTIFACT_CREATED', {
@@ -192,8 +196,10 @@ test('T-19 A 无卡时间线证据 1440/390', async ({ page }, testInfo) => {
   const content1440 = await conversationAudit(page);
   await page.screenshot({ path: EVIDENCE('shots/1440-conversation.png'), fullPage: true });
   await page.getByTestId('tool-step-t19-tool-1').click();
-  await expect(page.getByRole('dialog', { name: '运行详情' })).toBeVisible();
+  await expect(page.getByTestId('tool-detail-dock')).toBeVisible();
+  await expect(page.getByTestId('tool-detail-dock')).toContainText('找到 3 个来源');
   await page.screenshot({ path: EVIDENCE('shots/1440-inspector.png'), fullPage: true });
+  await page.keyboard.press('Escape');
 
   const failureButtonNames = await page.locator('[role="alert"] button').allTextContents();
   expect(failureButtonNames).toEqual(['继续']);
