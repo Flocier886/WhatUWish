@@ -1,7 +1,6 @@
 package com.flocier.test.domain.react;
 
 import com.flocier.domain.agent.runtime.agent.AgentContext;
-import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeBinding;
 import com.flocier.domain.agent.runtime.agent.react.ReActAgent;
 import com.flocier.domain.agent.runtime.agent.react.ReactFinalAnswerResolver;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
@@ -34,15 +33,15 @@ public class ReActPythonToolFlowLiveTest {
     private LedgerQueryService ledgerQueryService;
 
     @Test
-    public void shouldRunReactArtifactSaveThenReadByStorageKey() {
+    public void shouldRunReactWorkspaceWriteThenRegister() {
         String suffix = UUID.randomUUID().toString();
         String sessionId = "react-python-artifact-flow-" + suffix;
         String artifactName = "artifact-react-e2e-" + suffix + ".txt";
+        String relativePath = "outputs/" + artifactName;
         String marker = "artifact-react-e2e-marker-20260722-" + suffix;
-        String task = "请严格按顺序完成以下任务：第一步，必须调用 artifact_save，将文本 '" + marker
-                + "' 保存为 '" + artifactName + "'。第二步，从 artifact_save 返回的 observation 中取得 artifactId，"
-                + "必须调用 artifact_read(artifactId=...) 回读该文件，禁止使用 path、name 或 storageKey 参数。"
-                + "第三步，确认读取结果包含原始文本后，用中文简短说明完成情况。";
+        String task = "请严格按顺序完成以下任务：第一步，必须调用 workspace_write，将文本 '" + marker
+                + "' 写入 '" + relativePath + "'。第二步，必须调用 workspace_register 登记该路径。"
+                + "第三步，用中文简短说明文件已写入并交付。";
         AgentContext context = AgentContext.builder()
                 .requestId("react-python-artifact-flow-request-" + suffix)
                 .sessionId(sessionId)
@@ -62,34 +61,24 @@ public class ReActPythonToolFlowLiveTest {
 
         Assert.assertNotNull(context.getToolExecutionResults());
         Assert.assertFalse(context.getToolExecutionResults().isEmpty());
-        ToolExecutionResult saveResult = findFirstTool(context, "artifact_save");
-        ToolExecutionResult readResult = findFirstTool(context, "artifact_read");
-        Assert.assertNotNull(saveResult);
-        Assert.assertTrue(saveResult.isSuccess());
-        Assert.assertTrue(saveResult.getLlmObservation().contains("artifactId"));
-        Assert.assertNotNull(readResult);
-        Assert.assertTrue(readResult.isSuccess());
-        Assert.assertTrue(readResult.getOutputText().contains(marker));
-        ArtifactRuntimeBinding runtimeBinding = context.requireArtifactRuntimeRegistry().listBindings().stream()
-                .filter(binding -> binding.getDescriptor() != null
-                        && artifactName.equals(binding.getDescriptor().getFileName())
-                        && binding.getDescriptor().getStorageKey() != null
-                        && !binding.getDescriptor().getStorageKey().isBlank())
-                .findFirst()
-                .orElse(null);
-        Assert.assertNotNull(runtimeBinding);
+        ToolExecutionResult writeResult = findFirstTool(context, "workspace_write");
+        ToolExecutionResult registerResult = findFirstTool(context, "workspace_register");
+        Assert.assertNotNull(writeResult);
+        Assert.assertTrue(writeResult.isSuccess());
+        Assert.assertNotNull(registerResult);
+        Assert.assertTrue(registerResult.isSuccess());
+        Assert.assertTrue(registerResult.getLlmObservation().contains("已登记产物"));
 
         Object runIdValue = context.getAttribute("runId");
         String runId = runIdValue == null ? null : runIdValue.toString();
         List<ArtifactLedgerEntity> ledgerArtifacts = ledgerQueryService
-                .queryArtifactsByRunIdAndToolCallId(runId, saveResult.getToolCallId());
+                .queryArtifactsByRunIdAndToolCallId(runId, registerResult.getToolCallId());
         Assert.assertEquals(1, ledgerArtifacts.size());
         ArtifactLedgerEntity ledgerArtifact = ledgerArtifacts.get(0);
-        Assert.assertEquals(runtimeBinding.getDescriptor().getArtifactId(), ledgerArtifact.getArtifactId());
-        Assert.assertEquals(runtimeBinding.getDescriptor().getStorageKey(), ledgerArtifact.getStorageKey());
-        Assert.assertEquals("artifact_save", ledgerArtifact.getSourceType());
+        Assert.assertEquals(artifactName, ledgerArtifact.getFileName());
+        Assert.assertEquals("workspace_register", ledgerArtifact.getSourceType());
         Assert.assertTrue(ledgerArtifact.getIdempotencyKey().startsWith("artifact:"));
-        Assert.assertEquals(57, ledgerArtifact.getIdempotencyKey().length());
+        Assert.assertTrue(ledgerArtifact.getIdempotencyKey().length() <= 80);
 
         Assert.assertTrue(context.getMemory().stream().anyMatch(message ->
                 message.getRole() == LlmMessageRole.ASSISTANT

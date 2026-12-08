@@ -36,6 +36,43 @@ public class ArtifactPrimaryDeliveryTest {
     }
 
     @Test
+    public void shouldPreferUserDeliverableOverResearchSourcePackage() {
+        ArtifactSelectionResult selection = ArtifactSelectionResult.builder()
+                .summaryText("done")
+                .fileList(List.of(researchSource("source-1"), binding("report", "report", "report.md")))
+                .explicitSelection(false)
+                .build();
+        Assert.assertEquals("report", selection.primaryArtifactId());
+
+        ArtifactSelectionResult onlySource = ArtifactSelectionResult.builder()
+                .summaryText("done")
+                .fileList(List.of(researchSource("source-1")))
+                .explicitSelection(false)
+                .build();
+        Assert.assertNull(onlySource.primaryArtifactId());
+
+        ArtifactSelectionResult explicitSource = ArtifactSelectionResult.builder()
+                .summaryText("done")
+                .fileList(List.of(researchSource("source-1"), binding("report", "report", "report.md")))
+                .explicitSelection(true)
+                .build();
+        Assert.assertEquals("source-1", explicitSource.primaryArtifactId());
+    }
+
+    @Test
+    public void shouldNotLetReportNamedInputMaterialWinPrimary() {
+        ArtifactSelectionResult selection = ArtifactSelectionResult.builder()
+                .summaryText("done")
+                .fileList(List.of(
+                        artifactSaveInput("input-1", "alias-report-input.md"),
+                        reportOutput("report-1", "alias-report.md")))
+                .explicitSelection(false)
+                .build();
+
+        Assert.assertEquals("report-1", selection.primaryArtifactId());
+    }
+
+    @Test
     public void shouldPublishPrimaryArtifactIdOnCompletedRunAndKeepLegacyOverloadNull() {
         RunLedgerEntity run = RunLedgerEntity.builder().runId("run-1").sessionId("session-1")
                 .requestId("request-1").agentId("agent-1").status("COMPLETED")
@@ -61,11 +98,48 @@ public class ArtifactPrimaryDeliveryTest {
     }
 
     private ArtifactRuntimeBinding binding(String artifactId) {
+        return binding(artifactId, "file", "file.md");
+    }
+
+    private ArtifactRuntimeBinding binding(String artifactId, String type, String fileName) {
         return ArtifactRuntimeBinding.builder()
                 .source(ArtifactRuntimeSource.builder().runId("run-1").sessionId("session-1")
                         .requestId("request-1").toolCallId("call-1").toolName("tool").build())
                 .descriptor(ArtifactRuntimeDescriptor.builder().artifactId(artifactId)
-                        .name("file.md").fileName("file.md").artifactType("file")
+                        .name(fileName).fileName(fileName).artifactType(type)
+                        .artifactRole("output").visibility("visible").build())
+                .build();
+    }
+
+    private ArtifactRuntimeBinding artifactSaveInput(String artifactId, String fileName) {
+        return ArtifactRuntimeBinding.builder()
+                .source(ArtifactRuntimeSource.builder().runId("run-1").sessionId("session-1")
+                        .requestId("request-1").toolCallId("call-save").toolName("workspace_register").build())
+                .descriptor(ArtifactRuntimeDescriptor.builder().artifactId(artifactId)
+                        .name(fileName).fileName(fileName).artifactType("markdown")
+                        .sourceName("workspace_register")
+                        .artifactRole("output").visibility("visible").build())
+                .build();
+    }
+
+    private ArtifactRuntimeBinding reportOutput(String artifactId, String fileName) {
+        return ArtifactRuntimeBinding.builder()
+                .source(ArtifactRuntimeSource.builder().runId("run-1").sessionId("session-1")
+                        .requestId("request-1").toolCallId("call-report").toolName("report_tool").build())
+                .descriptor(ArtifactRuntimeDescriptor.builder().artifactId(artifactId)
+                        .name(fileName).fileName(fileName).artifactType("report")
+                        .sourceName("report_tool")
+                        .artifactRole("output").visibility("visible").build())
+                .build();
+    }
+
+    private ArtifactRuntimeBinding researchSource(String artifactId) {
+        return ArtifactRuntimeBinding.builder()
+                .source(ArtifactRuntimeSource.builder().runId("run-1").sessionId("session-1")
+                        .requestId("request-1").toolCallId("call-1").toolName("deep_search_tool").build())
+                .descriptor(ArtifactRuntimeDescriptor.builder().artifactId(artifactId)
+                        .name("deepsearch-source-package").fileName("deepsearch-source-package.md")
+                        .artifactType("research_source_package").sourceName("deep_search_tool")
                         .artifactRole("output").visibility("visible").build())
                 .build();
     }

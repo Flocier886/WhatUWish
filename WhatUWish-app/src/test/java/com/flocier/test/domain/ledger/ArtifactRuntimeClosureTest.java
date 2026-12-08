@@ -1,5 +1,6 @@
 package com.flocier.test.domain.ledger;
 
+import com.flocier.domain.agent.artifact.ArtifactAlias;
 import com.flocier.domain.agent.ledger.service.replay.artifact.ArtifactReplayResolver;
 import com.flocier.domain.agent.ledger.service.replay.artifact.ArtifactReplayResult;
 import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeBinding;
@@ -54,7 +55,8 @@ public class ArtifactRuntimeClosureTest {
 
         ArtifactRuntimeFormatter formatter = new ArtifactRuntimeFormatter();
         String observation = formatter.appendToolArtifactSummary("tool completed", registry.findByToolCallId("call-visible"));
-        Assert.assertTrue(observation.contains("artifact: artifact-visible"));
+        Assert.assertTrue(observation.contains("artifact: " + ArtifactAlias.of("artifact-visible")));
+        Assert.assertFalse(observation.contains("artifact-visible"));
         Assert.assertFalse(observation.contains("secret.txt"));
         Assert.assertFalse(observation.contains("test artifact"));
 
@@ -147,7 +149,7 @@ public class ArtifactRuntimeClosureTest {
         ArtifactRuntimeCollector collector = new ArtifactRuntimeCollector();
         Map<String, Object> valid = completeDescriptor("artifact-explicit", "report.md");
         ToolExecutionResult result = ToolExecutionResult.builder()
-                .toolName("artifact_save")
+                .toolName("workspace_register")
                 .toolCallId("call-explicit")
                 .artifactDescriptors(List.of(valid))
                 .structuredOutput(Map.of(
@@ -157,7 +159,7 @@ public class ArtifactRuntimeClosureTest {
                 .build();
 
         List<ArtifactRuntimeDescriptor> descriptors = collector.collect(
-                request("artifact_save", "call-explicit"),
+                request("workspace_register", "call-explicit"),
                 result,
                 context()
         );
@@ -226,8 +228,8 @@ public class ArtifactRuntimeClosureTest {
                 Map.entry("artifactType", "markdown"),
                 Map.entry("artifactRole", "output"),
                 Map.entry("visibility", "visible"),
-                Map.entry("sourceType", "artifact_save"),
-                Map.entry("sourceName", "artifact_save"),
+                Map.entry("sourceType", "workspace_register"),
+                Map.entry("sourceName", "workspace_register"),
                 Map.entry("fileName", fileName),
                 Map.entry("storageType", "local_artifact_storage"),
                 Map.entry("storageKey", "artifacts/" + artifactId + ".md"),

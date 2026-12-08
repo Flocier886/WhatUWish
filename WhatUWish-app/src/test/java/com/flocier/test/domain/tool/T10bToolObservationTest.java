@@ -63,6 +63,7 @@ public class T10bToolObservationTest {
         try {
             var file = workspace.writable(context, "outputs/notes.md");
             Files.writeString(file, "alpha\nbeta\n");
+            Files.write(workspace.writable(context, "outputs/blob.bin"), new byte[]{(byte) 0xff, (byte) 0xfe, 1});
 
             String read = run("workspace_read", context, Map.of("path", "outputs/notes.md"));
             Assert.assertTrue(read.contains("1 | alpha"));
@@ -82,7 +83,8 @@ public class T10bToolObservationTest {
             Assert.assertTrue(grep.contains("outputs/notes.md:1:alpha"));
 
             String miss = run("workspace_grep", context, Map.of("pattern", "zzz"));
-            Assert.assertEquals("未找到匹配：zzz（范围：工作区根目录）。", miss);
+            Assert.assertTrue(miss.startsWith("未找到匹配：zzz（范围：工作区根目录"));
+            Assert.assertTrue(miss.contains("跳过二进制/超限文件 1 个"));
 
             String write = run("workspace_write", context, Map.of("path", "outputs/new.txt", "content", "hello"));
             Assert.assertTrue(write.contains("已写入 outputs/new.txt"));

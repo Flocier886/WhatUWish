@@ -9,7 +9,7 @@
 
 ## 建议用法
 - 优先使用 `workspace_read` 读取明确路径的 README
-- 如果任务要求保存结果，再使用 `artifact_save`
+- 如果任务要求保存结果，使用 `workspace_write` 写入 `outputs/`；需要用户可下载时再调用 `workspace_register`（选型见 `deliverable-persistence`）
 - 最终回答应说明读取结论和保存结果
 
 ## 注意事项

@@ -147,7 +147,7 @@ public class HostCliTool implements BaseTool {
                 .errorCode(result.isOk() ? null : result.isTimedOut() ? "host_cli_timeout" : "host_cli_execution_failed")
                 .errorMessage(result.isOk() ? null : failureMessage(result))
                 .toolResult(output)
-                .llmObservation(output)
+                .llmObservation(CliObservationText.hostCli(fields))
                 .structuredOutput(fields)
                 .artifactRefs(artifacts.stream()
                         .filter(item -> Boolean.TRUE.equals(item.get("registered")))

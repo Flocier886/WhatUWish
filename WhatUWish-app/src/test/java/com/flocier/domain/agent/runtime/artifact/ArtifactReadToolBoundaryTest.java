@@ -1,5 +1,6 @@
 package com.flocier.domain.agent.runtime.artifact;
 
+import com.flocier.domain.agent.artifact.ArtifactAlias;
 import com.flocier.domain.agent.runtime.artifact.read.ArtifactReadAccessException;
 import com.flocier.domain.agent.runtime.artifact.read.ArtifactReadAccessResolver;
 
@@ -16,8 +17,9 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.Assert;
 import org.junit.Test;
+import org.mockito.Mockito;
 
-/** Agent Artifact 读取仅以稳定 ID 面向模型，locator 只允许出现在 Java 私有请求中。 */
+/** Agent 文本产物读取以 alias 面向模型；完整 ID 仅内部兼容，locator 只出现在 Java 私有请求中。 */
 public class ArtifactReadToolBoundaryTest {
 
     @Test
@@ -27,6 +29,7 @@ public class ArtifactReadToolBoundaryTest {
         ArtifactReadAccessResolver resolver = new ArtifactReadAccessResolver(repository);
 
         ArtifactLedgerEntity resolved = resolver.resolve(context(), "artifact-1");
+        Assert.assertEquals("artifact-1", resolver.resolve(context(), ArtifactAlias.of("artifact-1")).getArtifactId());
 
         Assert.assertEquals("s3_object_storage", resolved.getStorageType());
         Assert.assertEquals("v1/artifacts/artifact-1/content", resolved.getStorageKey());
@@ -68,6 +71,21 @@ public class ArtifactReadToolBoundaryTest {
     }
 
     @Test
+    public void shouldRejectAmbiguousAliasWithoutGuessing() {
+        InMemoryArtifactLedgerRepository repository = Mockito.mock(InMemoryArtifactLedgerRepository.class);
+        ArtifactLedgerEntity duplicate = artifact("dup-id", "run-1", "session-1", "text/plain", "dup.txt", 16L);
+        Mockito.when(repository.findByRunId("run-1")).thenReturn(java.util.List.of(duplicate, duplicate));
+        ArtifactReadAccessResolver resolver = new ArtifactReadAccessResolver(repository);
+        try {
+            resolver.resolveAliasReference(context(), ArtifactAlias.of("dup-id"));
+            Assert.fail("不唯一别名不得猜测");
+        } catch (ArtifactReadAccessException exception) {
+            Assert.assertEquals("artifact_read_invalid_argument", exception.getErrorCode());
+            Assert.assertFalse(exception.getMessage().contains("dup-id"));
+        }
+    }
+
+    @Test
     public void shouldInjectLocatorPrivatelyAndProjectOnlyPublicResultFields() {
         InMemoryArtifactLedgerRepository repository = new InMemoryArtifactLedgerRepository();
         repository.save(artifact("artifact-1", "run-1", "session-1", "text/plain", "source.txt", 128L));
@@ -76,7 +94,7 @@ public class ArtifactReadToolBoundaryTest {
 
         Object value = tool.execute(ToolInvokeRequest.builder()
                 .toolName("artifact_read")
-                .arguments(Map.of("artifactId", "artifact-1", "offset", 10, "limit", 20))
+                .arguments(Map.of("artifactId", ArtifactAlias.of("artifact-1"), "offset", 10, "limit", 20))
                 .build(), context());
 
         ToolResultPayload result = (ToolResultPayload) value;
@@ -89,6 +107,65 @@ public class ArtifactReadToolBoundaryTest {
         Assert.assertFalse(result.getStructuredOutput().toString().contains("storageType"));
         Assert.assertFalse(result.getLlmObservation().contains("storageKey"));
         Assert.assertFalse(result.getLlmObservation().contains("storageType"));
+        Assert.assertFalse(result.getLlmObservation().contains("artifact-1"));
+        Assert.assertTrue(result.getLlmObservation().contains(ArtifactAlias.of("artifact-1")));
+    }
+
+    @Test
+    public void shouldNotAdvertiseFullArtifactIdInDescriptionOrLocatorFailure() {
+        InMemoryArtifactLedgerRepository repository = new InMemoryArtifactLedgerRepository();
+        AtomicReference<ToolInvokeRequest> privateRequest = new AtomicReference<>();
+        ArtifactReadTool tool = tool(repository, privateRequest);
+
+        Assert.assertFalse(tool.description().contains("Artifact ID"));
+        ToolResultPayload result = (ToolResultPayload) tool.execute(ToolInvokeRequest.builder()
+                .toolName("artifact_read")
+                .arguments(Map.of("artifactId", "artifact-1", "storageKey", "private/key"))
+                .build(), context());
+
+        Assert.assertFalse(result.isSuccess());
+        Assert.assertEquals("artifact_read_invalid_argument", result.getErrorCode());
+        Assert.assertFalse(result.getLlmObservation().contains("Artifact ID"));
+        Assert.assertTrue(result.getLlmObservation().contains("artifact-<12hex>"));
+        Assert.assertNull(privateRequest.get());
+    }
+
+    @Test
+    public void shouldKeepFullIdAsInternalCompatibilityButResolveAliasAsPublicHandle() {
+        InMemoryArtifactLedgerRepository repository = new InMemoryArtifactLedgerRepository();
+        String fullId = "0123456789abcdef0123456789abcdef";
+        repository.save(artifact(fullId, "run-1", "session-1", "text/markdown", "full.md", 64L));
+        ArtifactReadAccessResolver resolver = new ArtifactReadAccessResolver(repository);
+
+        Assert.assertEquals(fullId, resolver.resolve(context(), fullId).getArtifactId());
+        Assert.assertEquals(fullId, resolver.resolve(context(), ArtifactAlias.of(fullId)).getArtifactId());
+    }
+
+    @Test
+    public void shouldRedactOnlyKnownFullArtifactIdsFromModelObservation() {
+        String fullId = "0123456789abcdef0123456789abcdef";
+        String uuid = "781dc20b-6e3a-339a-935d-365c150d1ec0";
+        String otherHash = "fedcba9876543210fedcba9876543210";
+        String text = "产物 " + fullId + "；UUID " + uuid + "；正文哈希 " + otherHash;
+
+        String redacted = ArtifactAlias.redactIds(text, java.util.List.of(fullId, uuid));
+
+        Assert.assertFalse(redacted.contains(fullId));
+        Assert.assertFalse(redacted.contains(uuid));
+        Assert.assertTrue(redacted.contains(ArtifactAlias.of(fullId)));
+        Assert.assertTrue(redacted.contains(ArtifactAlias.of(uuid)));
+        Assert.assertTrue(redacted.contains(otherHash));
+    }
+
+    @Test
+    public void shouldPreserveWorkspacePathInSourceArtifactIdsObservation() {
+        String path = "outputs/web/0123456789ab-spring-ai-tool-calling.md";
+        String text = "已导入 " + path + " 作为分析输入。";
+
+        String redacted = ArtifactAlias.redactIds(text, java.util.List.of(path));
+
+        Assert.assertEquals(text, redacted);
+        Assert.assertFalse(redacted.contains(ArtifactAlias.of(path)));
     }
 
     @Test
@@ -121,7 +198,8 @@ public class ArtifactReadToolBoundaryTest {
                 response.setSuccess(true);
                 response.setStatus("success");
                 response.setOutput("已读取 artifact：source.txt\n正文片段");
-                response.setLlmObservation("已读取 artifact：source.txt\nartifactId: artifact-1\n正文片段");
+                response.setLlmObservation("已读取 artifact：source.txt\n产物别名："
+                        + ArtifactAlias.of("artifact-1") + "\n正文片段");
                 response.setStructured(new LinkedHashMap<>(Map.of(
                         "artifactId", "artifact-1",
                         "fileName", "source.txt",
@@ -135,7 +213,7 @@ public class ArtifactReadToolBoundaryTest {
             }
         };
         return new ArtifactReadTool(
-                "artifact_read", "read", Map.of(), "http://unused", "/unused", client,
+                "artifact_read", "按产物别名 artifact-<12hex> 读取文本", Map.of(), "http://unused", "/unused", client,
                 new ArtifactReadAccessResolver(repository)
         );
     }

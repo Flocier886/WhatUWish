@@ -10,6 +10,7 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.rich.RichTool;
+import com.flocier.domain.agent.artifact.ArtifactAlias;
 import com.flocier.domain.agent.runtime.event.ReportContentDeltaPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEventDraft;
 import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
@@ -301,7 +302,7 @@ public class ReportTool implements RichTool {
     private String successObservation(ReportFinalResult result, String artifactId, int inputArtifactCount) {
         StringBuilder observation = new StringBuilder("报告已生成并登记为正式 Artifact。")
                 .append("输出格式：").append(result.getOutputType())
-                .append("；Artifact ID：").append(artifactId)
+                .append("；产物别名：").append(ArtifactAlias.of(artifactId))
                 .append("；已使用 ").append(inputArtifactCount).append(" 份输入材料。")
                 .append("摘要：").append(limit(result.getSummary(), 1000))
                 .append("。可通过 Artifact 预览或下载阅读全文；如需继续推理，应使用该 Artifact 的受控读取能力。");

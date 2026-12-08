@@ -71,6 +71,23 @@ public class ToolRunnerTest {
     }
 
     @Test
+    public void shouldExplainArtifactSaveRemovalWithWorkspaceGuidance() {
+        ToolExecutionResult result = toolRunner.run(
+                new ToolCollection(List.of()),
+                ToolInvokeRequest.builder()
+                        .toolName("artifact_save")
+                        .toolCallId("call-artifact-save")
+                        .build(),
+                AgentContext.builder().build()
+        );
+
+        Assert.assertFalse(result.isSuccess());
+        Assert.assertEquals("artifact_save_removed", result.getErrorCode());
+        Assert.assertTrue(result.getLlmObservation().contains("workspace_write"));
+        Assert.assertTrue(result.getLlmObservation().contains("workspace_register"));
+    }
+
+    @Test
     public void shouldMapPythonFailureIntoToolOwnedObservation() {
         PythonToolClient pythonToolClient = Mockito.mock(PythonToolClient.class);
         PythonToolResponseEntity pythonResponse = new PythonToolResponseEntity();

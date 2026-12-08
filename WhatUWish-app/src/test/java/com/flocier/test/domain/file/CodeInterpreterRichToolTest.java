@@ -33,7 +33,7 @@ public class CodeInterpreterRichToolTest {
                 mock(WorkspaceOutputPersistence.class), mock(WorkspaceArtifactDeliveryService.class),
                 mock(LedgerFactService.class));
 
-        assertTrue(tool.description().contains("本工具才登记输出并返回 Artifact ID"));
+        assertTrue(tool.description().contains("本工具才登记输出并返回产物别名"));
         assertTrue(String.valueOf(((Map<?, ?>) ((Map<?, ?>) tool.params()).get("properties"))
                 .get("task")).contains("不要求内部 Agent 预先取得"));
     }

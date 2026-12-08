@@ -253,7 +253,8 @@ def _public_text(value: str, root: Path, limit: int = _MAX_OBSERVATION) -> str:
     text = str(value or "").replace(str(root) + os.sep, "")
     text = text.replace(str(root), ".")
     text = re.sub(r"[A-Za-z]:[/\\][^\s\"']+", "[内部路径]", text)
-    text = re.sub(r"(?<![:/])/(?:[^\s\"'<>/]+/)*[^\s\"'<>/]+", "[内部路径]", text)
+    # 只脱敏绝对路径；outputs/…、inputs/… 等工作区相对路径是模型可见身份，必须原样保留。
+    text = re.sub(r"(?<![\w:/])/(?:[^\s\"'<>/]+/)*[^\s\"'<>/]+", "[内部路径]", text)
     return text[:limit] + ("...[truncated]" if len(text) > limit else "")
 
 

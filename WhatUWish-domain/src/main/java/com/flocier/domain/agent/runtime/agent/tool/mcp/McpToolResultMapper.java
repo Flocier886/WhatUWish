@@ -4,6 +4,7 @@ import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.tool.ToolFailureObservation;
 import com.flocier.domain.agent.runtime.agent.tool.ToolObservationText;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
+import com.flocier.domain.agent.artifact.ArtifactAlias;
 import com.flocier.domain.agent.artifact.content.ArtifactContentWriteRequest;
 import com.flocier.domain.agent.artifact.content.ArtifactContentWriter;
 import com.flocier.domain.agent.artifact.content.ArtifactObjectKeyBuilder;
@@ -114,7 +115,7 @@ public class McpToolResultMapper {
             put(summary, "mimeType", link.mimeType());
             put(summary, "size", link.size());
             state.contentSummaries.add(summary);
-            state.observationParts.add("资源链接：" + limit(JSON.toJSONString(summary), 1200));
+            state.observationParts.add("资源链接：\n" + limit(ToolObservationText.serialize(summary), 1200));
             return;
         }
         if (content instanceof McpSchema.EmbeddedResource embedded) {
@@ -212,7 +213,7 @@ public class McpToolResultMapper {
             contentSummary.put("mimeType", mimeType);
             contentSummary.put("size", stored.getSize());
             state.contentSummaries.add(contentSummary);
-            state.observationParts.add("已生成 Artifact：artifactId=" + artifactId
+            state.observationParts.add("已生成产物：别名=" + ArtifactAlias.of(artifactId)
                     + "，fileName=" + fileName + "，mimeType=" + mimeType + "，size=" + stored.getSize());
         } catch (RuntimeException exception) {
             state.binaryErrors.add(contentType + " 内容处理失败（" + safeReason(exception) + "）");

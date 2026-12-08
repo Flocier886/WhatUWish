@@ -36,6 +36,21 @@ def request(root: Path, task: str = "分析销售数据") -> MaterialExecuteRequ
         workspaceRoot=str(root))
 
 
+def test_prepare_accepts_outputs_workspace_path(workspace: Path):
+    source = workspace / "outputs" / "web" / "page.md"
+    source.parent.mkdir()
+    source.write_text("web body", encoding="utf-8")
+    payload = request(workspace)
+    payload.arguments["__authorizedInputPaths"] = ["outputs/web/page.md"]
+
+    root, task, file_name, files = interpreter._prepare(payload)
+
+    assert root == workspace.resolve()
+    assert task == "分析销售数据"
+    assert file_name == "代码分析报告.md"
+    assert files == [source.resolve()]
+
+
 def test_multistep_failure_recovery_and_output(workspace: Path, monkeypatch):
     (workspace / "inputs" / "sales.csv").write_text("amount\n2\n3\n", encoding="utf-8")
     monkeypatch.setattr(interpreter, "_model_config", lambda: ("test", "https://unused/v1", "test", 1024))

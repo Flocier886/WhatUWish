@@ -1,4 +1,3 @@
-from app.tool.artifact.artifact_save import ArtifactSaveTool
 from app.tool.artifact.artifact_read import ArtifactReadTool
 from app.tool.base import BasePythonTool
 from app.tool.web.web_fetch import WebFetchTool
@@ -22,5 +21,4 @@ class ToolRegistry:
 TOOL_REGISTRY = ToolRegistry()
 TOOL_REGISTRY.register(WebSearchTool())
 TOOL_REGISTRY.register(WebFetchTool())
-TOOL_REGISTRY.register(ArtifactSaveTool())
 TOOL_REGISTRY.register(ArtifactReadTool())

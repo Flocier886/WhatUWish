@@ -60,13 +60,27 @@ public final class CanvasPublishTool implements BaseTool {
             result.put("mode", "html");
             result.put("openInPanel", open);
             result.putAll(registered);
-            String observation = JSON.toJSONString(result);
-            return ToolResultPayload.builder().success(true).status("success").toolResult(observation)
+            String observation = canvasObservation(result);
+            return ToolResultPayload.builder().success(true).status("success").toolResult(JSON.toJSONString(result))
                     .llmObservation(observation).structuredOutput(result)
                     .artifactRefs(List.of(String.valueOf(registered.get("artifactId")))).build();
         } catch (Exception failure) {
             String message = failure instanceof IllegalArgumentException ? failure.getMessage() : "canvas_publish failed: " + failure.getMessage();
             return ToolResultPayload.failure("canvas_publish_failed", message, message);
         }
+    }
+
+    private String canvasObservation(Map<String, Object> result) {
+        StringBuilder text = new StringBuilder("画布已发布：")
+                .append(result.getOrDefault("title", "Canvas")).append('\n');
+        Object path = result.get("path");
+        if (path != null) text.append("文件：").append(path).append('\n');
+        Object name = result.get("name");
+        if (name == null) name = result.get("fileName");
+        if (name != null) text.append("产物：").append(name).append("（已登记）\n");
+        text.append("预览：").append(Boolean.FALSE.equals(result.get("openInPanel"))
+                ? "未请求打开" : "已请求在画布面板打开").append('\n');
+        text.append("下一步：可在画布面板查看；如需修改，先 workspace_edit 再重新发布。");
+        return text.toString();
     }
 }

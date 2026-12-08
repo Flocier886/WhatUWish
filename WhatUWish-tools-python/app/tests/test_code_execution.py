@@ -9,8 +9,18 @@ from dataclasses import replace
 
 import pytest
 
-from app.tool.code_execution.direct_code_execution import ExecutionCancellation, execute_code
+from app.tool.code_execution.direct_code_execution import ExecutionCancellation, _public_text, execute_code
 from app.runtime.models import MaterialExecuteRequest
+
+
+def test_public_text_preserves_workspace_paths_and_redacts_absolute_paths(tmp_path: Path):
+    text = "SOURCE_PATH=outputs/web/100680ad546c-example-domain.md; ABS=/tmp/private.txt"
+
+    projected = _public_text(text, tmp_path / "session-test", 1000)
+
+    assert "outputs/web/100680ad546c-example-domain.md" in projected
+    assert "/tmp/private.txt" not in projected
+    assert "[内部路径]" in projected
 
 
 @pytest.fixture

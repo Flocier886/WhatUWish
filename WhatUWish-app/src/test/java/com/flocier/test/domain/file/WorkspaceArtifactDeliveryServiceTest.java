@@ -1,5 +1,6 @@
 package com.flocier.test.domain.file;
 
+import com.flocier.domain.agent.artifact.ArtifactAlias;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
@@ -47,7 +48,9 @@ public class WorkspaceArtifactDeliveryServiceTest {
         assertTrue(result.isSuccess());
         assertEquals(List.of("artifact-1"), result.getArtifactRefs());
         assertTrue(result.getLlmObservation().contains("分析完成；报告位于 outputs/report.md"));
-        assertTrue(result.getLlmObservation().contains("已登记产物 Artifact ID：artifact-1"));
+        assertTrue(result.getLlmObservation().contains(
+                "已登记产物别名：" + ArtifactAlias.of("artifact-1")));
+        assertFalse(result.getLlmObservation().contains("artifact-1"));
     }
 
     @Test

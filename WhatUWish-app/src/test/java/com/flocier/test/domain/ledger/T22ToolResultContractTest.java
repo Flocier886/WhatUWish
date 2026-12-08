@@ -173,6 +173,36 @@ public class T22ToolResultContractTest {
         Assert.assertEquals("MODEL_ONLY_SENTINEL", live.getObservation());
     }
 
+    @Test
+    public void fallbackWhenLedgerPayloadExistsWithoutResult() {
+        ToolExecutionResult result = result("workspace_read", Map.of("path", "outputs/report.md"), "model");
+        ToolInvocationLedgerEntity ledger = record(result);
+        ledger.setResponsePayloadJson("{\"schemaVersion\":2,\"resultAvailable\":true,\"llmObservation\":\"model\"}");
+
+        ToolResultPayload live = (ToolResultPayload) new RuntimeEventMapper().toolResult(ledger, result).getPayload();
+
+        Assert.assertNotNull(live.getToolResult());
+        Assert.assertTrue(live.getToolResult().contains("outputs/report.md"));
+        Assert.assertFalse(live.getToolResult().startsWith("{\"text\""));
+    }
+
+    @Test
+    public void singleTextFieldCanonicalIsUnwrappedToBareText() {
+        ToolExecutionResult result = ToolExecutionResult.builder()
+                .toolName("artifact_save").toolCallId("call-1").sourceType("java")
+                .success(true).status("success").structuredOutput(Map.of())
+                .outputText("bare text").llmObservation("model")
+                .startedAt(Instant.EPOCH).finishedAt(Instant.EPOCH).durationMs(1L).build();
+        ToolInvocationLedgerEntity ledger = record(result);
+
+        ToolResultPayload live = (ToolResultPayload) new RuntimeEventMapper().toolResult(ledger, result).getPayload();
+
+        Assert.assertEquals("bare text", live.getToolResult());
+        Assert.assertEquals("bare text", RuntimeEventToolPresentation.toolResult(Map.of("text", "bare text")).text());
+        Assert.assertTrue(RuntimeEventToolPresentation.toolResult(Map.of("text", "x", "path", "a")).text()
+                .contains("\"text\""));
+    }
+
     private ToolInvocationLedgerEntity record(ToolExecutionResult result) {
         LedgerRecordingService recording = new LedgerRecordingService(
                 new InMemorySessionLedgerRepository(), new InMemoryRunLedgerRepository(),

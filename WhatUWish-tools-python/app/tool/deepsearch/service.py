@@ -342,7 +342,7 @@ class DeepSearchService:
         try:
             return persist_text(document, "deepsearch-source-package.md", scope)
         except (ArtifactStorageError, OSError, ValueError) as exc:
-            raise ToolExecutionError("deep_search_artifact_save_failed", "DeepSearch 研究材料无法保存为 Artifact。") from exc
+            raise ToolExecutionError("deep_search_artifact_persist_failed", "DeepSearch 研究材料无法保存为 Artifact。") from exc
 
     @staticmethod
     def _descriptor(artifact: StoredArtifact, report: DeepSearchReport, state: DeepSearchRunState) -> DeepSearchArtifactDescriptor:

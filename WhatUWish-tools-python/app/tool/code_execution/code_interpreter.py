@@ -100,13 +100,17 @@ def _prepare(request: MaterialExecuteRequest) -> tuple[Path, str, str, list[Path
     relatives = arguments.get("__authorizedInputPaths", [])
     if not isinstance(relatives, list) or len(relatives) > 100:
         raise ValueError("授权输入清单无效")
+    allowed_roots = {"inputs": root / "inputs", "outputs": root / "outputs"}
     files = []
     total = 0
     for relative in relatives:
-        if not isinstance(relative, str) or not relative.startswith("inputs/") or "\\" in relative:
+        if not isinstance(relative, str) or "\\" in relative or "/" not in relative:
+            raise ValueError("授权输入路径无效")
+        prefix = relative.split("/", 1)[0]
+        if prefix not in allowed_roots:
             raise ValueError("授权输入路径无效")
         path = (root / relative).resolve()
-        if not path.is_relative_to(root / "inputs") or not path.is_file() or path.is_symlink():
+        if not path.is_relative_to(allowed_roots[prefix]) or not path.is_file() or path.is_symlink():
             raise ValueError("授权输入文件无效")
         total += path.stat().st_size
         if path.stat().st_size > 32 * 1024 * 1024 or total > 64 * 1024 * 1024:

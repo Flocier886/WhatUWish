@@ -1,5 +1,6 @@
 package com.flocier.domain.agent.runtime.artifact.read;
 
+import com.flocier.domain.agent.artifact.ArtifactAlias;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.ledger.adapter.repository.IArtifactLedgerRepository;
 import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
@@ -27,12 +28,13 @@ public class ArtifactReadAccessResolver {
             throw new ArtifactReadAccessException("artifact_read_context_invalid", "当前运行上下文不完整，无法读取产物。");
         }
         if (StringUtils.isBlank(artifactId)) {
-            throw new ArtifactReadAccessException("artifact_read_invalid_argument", "请提供要读取的 Artifact ID。");
+            throw new ArtifactReadAccessException("artifact_read_invalid_argument", "请提供要读取的产物别名。");
         }
+        String resolvedId = resolveAliasReference(context, artifactId);
 
-        ArtifactLedgerEntity artifact = artifactLedgerRepository.findByArtifactId(artifactId)
+        ArtifactLedgerEntity artifact = artifactLedgerRepository.findByArtifactId(resolvedId)
                 .orElseThrow(() -> new ArtifactReadAccessException(
-                        "artifact_read_not_found", "指定的 Artifact 不存在或当前不可访问。"
+                        "artifact_read_not_found", "指定的产物不存在或当前不可访问。"
                 ));
         if (!context.getSessionId().equals(artifact.getSessionId())
                 || Integer.valueOf(1).equals(artifact.getDeleted())
@@ -49,6 +51,31 @@ public class ArtifactReadAccessResolver {
             throw new ArtifactReadAccessException("artifact_read_unavailable", "当前 Artifact 的存储内容不可用。");
         }
         return artifact;
+    }
+
+    /** 供 report/image 等受控输入复用：非别名原样返回；别名只在当前 Run 解析。 */
+    public String resolveAliasReference(AgentContext context, String reference) {
+        if (!ArtifactAlias.isAlias(reference)) {
+            return reference;
+        }
+        Object runIdValue = context == null ? null : context.getAttribute("runId");
+        String runId = runIdValue == null ? null : String.valueOf(runIdValue);
+        if (StringUtils.isBlank(runId)) {
+            throw new ArtifactReadAccessException("artifact_read_context_invalid",
+                    "当前运行上下文缺少 runId，无法解析产物别名。");
+        }
+        List<ArtifactLedgerEntity> matches = artifactLedgerRepository.findByRunId(runId).stream()
+                .filter(item -> reference.equals(ArtifactAlias.of(item.getArtifactId())))
+                .toList();
+        if (matches.size() > 1) {
+            throw new ArtifactReadAccessException("artifact_read_invalid_argument",
+                    "产物别名不唯一，请在当前运行内重新获取产物引用。");
+        }
+        if (matches.isEmpty()) {
+            throw new ArtifactReadAccessException("artifact_read_not_found",
+                    "指定的产物别名不存在或不属于当前运行。");
+        }
+        return matches.get(0).getArtifactId();
     }
 
     private boolean isSupportedText(ArtifactLedgerEntity artifact) {

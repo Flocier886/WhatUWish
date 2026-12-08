@@ -5,6 +5,7 @@ from app.runtime.artifact import (
     inspect_artifact,
     read_artifact_range,
 )
+from app.runtime.artifact_alias import artifact_alias
 from app.runtime.errors import ToolExecutionError
 from app.runtime.models import ToolExecuteRequest, ToolExecuteResponse
 from app.tool.base import BasePythonTool
@@ -18,7 +19,7 @@ class ArtifactReadTool(BasePythonTool):
     """按 Java 已授权的私有 locator 读取供 Agent 决策使用的 UTF-8 文本片段。"""
 
     name = "artifact_read"
-    description = "读取 Java 已授权的 Artifact 文本片段。"
+    description = "按产物别名 artifact-<12hex> 读取 Java 已授权的文本产物片段。"
 
     def execute(self, request: ToolExecuteRequest) -> ToolExecuteResponse:
         try:
@@ -90,8 +91,10 @@ class ArtifactReadTool(BasePythonTool):
     @staticmethod
     def _display_name(storage_key: str, artifact_id: str | None) -> str:
         name = PurePosixPath(storage_key).name
-        if name == "content":
-            return artifact_id or "artifact"
+        if name == "content" or not name:
+            return "文本产物"
+        if artifact_id and artifact_id in name:
+            name = name.replace(artifact_id, artifact_alias(artifact_id))
         return name
 
     @staticmethod
@@ -99,7 +102,7 @@ class ArtifactReadTool(BasePythonTool):
                      content_length: int, offset: int, returned: str, has_more: bool, next_offset: int) -> str:
         lines = [
             f"已读取 artifact：{file_name}",
-            f"artifactId: {artifact_id or 'unknown'}",
+            f"产物别名：{artifact_alias(artifact_id) or '未知产物'}",
             f"内容总长度：{content_length} 字节；本次起点：{offset}；返回：{len(returned)} 字符。",
             "",
             returned,

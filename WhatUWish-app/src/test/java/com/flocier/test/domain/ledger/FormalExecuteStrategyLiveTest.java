@@ -64,8 +64,8 @@ public class FormalExecuteStrategyLiveTest {
                 .aiAgentId("react-live")
                 .sessionId(sessionId)
                 .message("""
-                        必须调用 artifact_save，创建一个名为 memory-live-check-01.txt 的文本产物，
-                        正文必须是：MEMORY_LIVE_MARKER_20260723_21_20。
+                        先用 workspace_write 将正文 MEMORY_LIVE_MARKER_20260723_21_20 写入
+                        outputs/memory-live-check-01.txt，再调用 workspace_register 登记该文件；
                         完成后简短说明文件已保存。
                         """)
                 .maxStep(2)
@@ -75,9 +75,9 @@ public class FormalExecuteStrategyLiveTest {
                 .aiAgentId("react-live")
                 .sessionId(sessionId)
                 .message("""
-                        基于同一会话上一轮的执行历史，找到上一轮生成的 artifact。
+                        基于同一会话上一轮的执行历史，找到上一轮写入的 outputs/memory-live-check-01.txt。
                         读取并返回其中的唯一标记内容。
-                        不要重新创建文件；若需要文件正文，调用 artifact_read。
+                        不要重新创建文件；读取用 workspace_read。
                         """)
                 .maxStep(2)
                 .build(), new CapturingStream());

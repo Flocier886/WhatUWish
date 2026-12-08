@@ -182,8 +182,8 @@ def test_pdf_word_and_excel_original_bytes_are_parsed():
 
     cases = (
         ("pdf_reader", "facts.pdf", pdf_bytes, "PDF material fact"),
-        ("pdf_structure", "facts.pdf", pdf_bytes, "page_count"),
-        ("citation_extractor", "facts.pdf", pdf_bytes, "citations"),
+        ("pdf_structure", "facts.pdf", pdf_bytes, "页数 1"),
+        ("citation_extractor", "facts.pdf", pdf_bytes, "结果"),
         ("word_reader", "facts.docx", word_file.getvalue(), "Word material fact"),
         ("excel_reader", "facts.xlsx", excel_file.getvalue(), "Ada"),
     )
@@ -235,7 +235,7 @@ def test_dataprep_spill_is_stable_and_can_be_reused():
     continued = execute_material("sql_query", {"query": "SELECT SUM(amount) AS total FROM data",
         "artifact": "@input/0"}, _context(), [("continued.jsonl", content)])
     assert continued.success, continued.error_message
-    assert '"total": 4' in continued.llm_observation
+    assert "total: 4" in continued.llm_observation
 
 
 def test_material_output_returns_shared_path_without_encoded_bytes():
@@ -335,7 +335,7 @@ def test_data_transform_accepts_arithmetic_and_rejects_python_escape():
         "transformations": [{"type": "derive", "expression": "amount * 2",
                              "new_column": "double"}]}, _context(), [])
     assert ordinary.success, ordinary.error_message
-    assert '"double": 8' in ordinary.llm_observation
+    assert "double: 8" in ordinary.llm_observation
     escaped = execute_material("data_transform", {"data": [{"amount": 4}],
         "transformations": [{"type": "derive",
                              "expression": "amount.__class__.__mro__",
@@ -360,7 +360,7 @@ def test_master_fill_value_contract_is_preserved():
         "operations": [{"type": "fill_missing", "columns": ["value"], "fill_value": 0}]},
         _context(), [])
     assert result.success, result.error_message
-    assert '"values_filled": 1' in result.llm_observation
+    assert "values_filled: 1" in result.llm_observation
 
 
 def test_data_merge_aggregate_validate_and_named_sql_use_real_rows():
@@ -376,7 +376,7 @@ def test_data_merge_aggregate_validate_and_named_sql_use_real_rows():
         "operation": "groupby", "group_by": ["category"],
         "aggregations": {"amount": "sum"}}, _context(), [])
     assert aggregated.success, aggregated.error_message
-    assert '"row_count": 2' in aggregated.llm_observation
+    assert "row_count: 2" in aggregated.llm_observation
 
     validated = execute_material("data_validate", {"data": rows,
         "schema": {"required_columns": ["id", "amount", "category"]}}, _context(), [])

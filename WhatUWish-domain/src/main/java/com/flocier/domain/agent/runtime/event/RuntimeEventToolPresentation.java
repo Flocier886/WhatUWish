@@ -20,6 +20,7 @@ public final class RuntimeEventToolPresentation {
     private static final String ARTIFACT_READ_TOOL = "artifact_read";
     private static final String ARTIFACT_READ_ARGUMENTS = "Artifact 的内部读取定位参数不在运行展示中提供。";
     private static final String ARTIFACT_READ_OBSERVATION = "Agent 已分段读取既有 Artifact；正文仅用于当前运行决策，不在运行记录中展示。";
+    private static final String ARTIFACT_READ_FAILURE_OBSERVATION = "产物读取未成功；正文与内部定位不在运行记录中展示，详情见错误码与 toolResult。";
     private static final String SENSITIVE_ARGUMENTS = "工具参数可能包含正文或本地定位信息，不在运行展示中提供。";
     private static final int MAX_OBSERVATION_LENGTH = 1_200;
     /** T-22：展开体完整结果的字符上限（UTF-8 近似）。 */
@@ -70,9 +71,14 @@ public final class RuntimeEventToolPresentation {
         return redactStorageReferences(arguments);
     }
 
-    public static String observation(String toolName, String observation) {
+    /**
+     * T-30b r1：artifact_read 的展示投影必须跟随终态。
+     * 成功时隐藏正文；失败时给出可读失败语义，不能把失败投影成“已分段读取”。
+     */
+    public static String observation(String toolName, String status, String observation) {
         if (ARTIFACT_READ_TOOL.equals(toolName)) {
-            return ARTIFACT_READ_OBSERVATION;
+            return "SUCCEEDED".equalsIgnoreCase(status)
+                    ? ARTIFACT_READ_OBSERVATION : ARTIFACT_READ_FAILURE_OBSERVATION;
         }
         return limit(redactStorageReferences(observation));
     }
@@ -152,8 +158,9 @@ public final class RuntimeEventToolPresentation {
             if (map.size() == 1 && map.containsKey("ledgerFacts")) {
                 return null;
             }
-            if (map.size() == 1 && map.get("text") instanceof String text && !StringUtils.hasText(text)) {
-                return null;
+            if (map.size() == 1 && map.get("text") instanceof String text) {
+                // T-28：canonical 的 {text:"..."} 壳在投影层解包，T-24 不再处理 JSON 壳。
+                return StringUtils.hasText(text) ? text : null;
             }
         }
         if (canonical instanceof List<?> list && list.isEmpty()) {

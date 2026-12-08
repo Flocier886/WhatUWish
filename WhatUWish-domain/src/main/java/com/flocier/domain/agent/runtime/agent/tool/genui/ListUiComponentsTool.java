@@ -3,6 +3,7 @@ package com.flocier.domain.agent.runtime.agent.tool.genui;
 import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
+import com.flocier.domain.agent.runtime.agent.tool.ToolObservationText;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -25,7 +26,8 @@ public final class ListUiComponentsTool implements BaseTool {
                 "children is only for nested nodes, never strings.",
                 "Omit nodeId unless you need stable emit_ui_patch targets."));
         fields.put("components", GenUiCatalog.listCatalog());
-        String observation = JSON.toJSONString(fields);
-        return ToolResultPayload.success(observation, observation, fields);
+        return ToolResultPayload.success(JSON.toJSONString(fields),
+                "可用 UI 组件（" + GenUiCatalog.listCatalog().size() + " 个）：\n"
+                        + ToolObservationText.serialize(fields), fields);
     }
 }

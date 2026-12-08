@@ -55,8 +55,8 @@ public class ReActPromptLiveCaptureTest {
         String suffix = UUID.randomUUID().toString();
         String marker = "PROMPT-LIVE-MARKER-" + suffix;
         String artifactName = "prompt-live-" + suffix + ".txt";
-        String task = "请严格按顺序完成：第一步调用 artifact_save，将文本 '" + marker + "' 保存为 '"
-                + artifactName + "'；第二步从 observation 中取得 artifactId，调用 artifact_read 回读；"
+        String task = "请严格按顺序完成：第一步调用 workspace_write，将文本 '" + marker + "' 写入 '"
+                + "outputs/" + artifactName + "'；第二步调用 workspace_register 登记该路径；"
                 + "第三步用一句中文说明完成。";
         AgentContext context = AgentContext.builder()
                 .requestId("prompt-live-" + suffix)

@@ -3,6 +3,7 @@ package com.flocier.domain.agent.runtime.agent.tool.canvas;
 import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
+import com.flocier.domain.agent.runtime.agent.tool.ToolObservationText;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +19,7 @@ public final class GetHtmlCanvasGuideTool implements BaseTool {
     }
     @Override public Object execute(Object input, AgentContext context) {
         Map<String, Object> guide = HtmlCanvasGuidePayload.payload();
-        return ToolResultPayload.success(JSON.toJSONString(guide), JSON.toJSONString(guide), guide);
+        return ToolResultPayload.success(JSON.toJSONString(guide),
+                "HTML Canvas 指南：\n" + ToolObservationText.serialize(guide), guide);
     }
 }

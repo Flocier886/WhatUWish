@@ -321,17 +321,17 @@ public class DefaultToolCollectionFactoryTest {
                 "pythonEndpoint", "/api/v1/tools/execute",
                 "params", Map.of("type", "object")
         ));
-        tools.put("artifact_save", mapOf(
-                "name", "artifact_save",
+        tools.put("web_search", mapOf(
+                "name", "web_search",
                 "type", "python",
-                "description", "保存运行产物",
+                "description", "搜索网页",
                 "enabled", true,
                 "pythonService", "http://localhost:18081",
                 "pythonEndpoint", "/api/v1/tools/execute",
                 "params", Map.of("type", "object")
         ));
         ReflectionTestUtils.setField(reactorConfig, "toolConfigMap", tools);
-        ReflectionTestUtils.setField(reactorConfig, "toolDefaults", Map.of("enabledTools", List.of("web_fetch", "artifact_save")));
+        ReflectionTestUtils.setField(reactorConfig, "toolDefaults", Map.of("enabledTools", List.of("web_fetch", "web_search")));
         ReflectionTestUtils.setField(reactorConfig, "skillRuntimeOptions", SkillRuntimeOptions.builder()
                 .enabled(true)
                 .directories(List.of(resolveSkillRoot().toString()))
@@ -365,7 +365,7 @@ public class DefaultToolCollectionFactoryTest {
 
         assertEquals(4, toolCollection.listTools().size());
         assertTrue(toolCollection.describeTools().contains("web_fetch"));
-        assertTrue(toolCollection.describeTools().contains("artifact_save"));
+        assertTrue(toolCollection.describeTools().contains("web_search"));
         assertTrue(toolCollection.describeTools().contains("skills_search"));
         assertTrue(toolCollection.describeTools().contains("skill_view"));
         for (String legacy : List.of("skill_tool", "skill_read_tool", "skill_list_directory_tool",

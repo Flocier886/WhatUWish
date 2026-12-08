@@ -100,7 +100,9 @@ public class RuntimeEventMapper {
         String status = presentationStatus(invocation.getStatus(), result == null ? null : result.getStatus());
         RuntimeEventToolPresentation.ToolResultView toolResult =
                 RuntimeEventToolPresentation.toolResultFromLedger(invocation.getResponsePayloadJson());
-        if (!StringUtils.isNotBlank(invocation.getResponsePayloadJson()) && result != null) {
+        // T-28：ledger payload 存在但没有 result 时也必须从 canonical 兜底；
+        // 旧 replay（result==null）保持 null 行为。
+        if (toolResult.text() == null && result != null) {
             toolResult = RuntimeEventToolPresentation.toolResult(
                     RuntimeEventToolPresentation.canonicalResult(result));
         }
@@ -112,7 +114,7 @@ public class RuntimeEventMapper {
                         ToolEventSummary.arguments(invocation.getToolName(), invocation.getRequestPayloadJson(),
                                 invocation.getRequestSummary()),
                         extString(invocation, "resultSummary"), toolResult.text(), toolResult.truncated(),
-                        RuntimeEventToolPresentation.observation(invocation.getToolName(),
+                        RuntimeEventToolPresentation.observation(invocation.getToolName(), status,
                                 firstNonBlank(observation, "工具未返回可展示 observation")),
                         invocation.getErrorCode(), RuntimeEventToolPresentation.errorMessage(invocation.getErrorMessage()), List.of(),
                         "SUCCEEDED".equals(status) ? toolPresentation(invocation.getToolName(), result) : null));
@@ -220,6 +222,11 @@ public class RuntimeEventMapper {
         }
         if ("CANCELLED".equalsIgnoreCase(status)) {
             return "CANCELLED";
+        }
+        // 事件信封没有 SKIPPED 枚举；交付门跳过用 PARTIAL_SUCCESS 投影，
+        // 具体“已跳过”事实由 resultSummary 表达，不改信封/前端契约。
+        if ("SKIPPED".equalsIgnoreCase(status)) {
+            return "PARTIAL_SUCCESS";
         }
         return isSucceeded(invocationStatus, resultStatus) ? "SUCCEEDED" : "FAILED";
     }

@@ -150,7 +150,8 @@ public final class OpenCliBrowserTool implements BaseTool {
                 .status(result.isOk() ? "success" : "failed")
                 .errorCode(result.isOk() ? null : result.isTimedOut() ? "browser_timeout" : "opencli_execution_failed")
                 .errorMessage(result.isOk() ? null : "OpenCLI 退出码为 " + result.getExitCode())
-                .toolResult(output).llmObservation(output).structuredOutput(fields).artifactRefs(artifactRefs).build();
+                .toolResult(output).llmObservation(CliObservationText.browser(fields, remote))
+                .structuredOutput(fields).artifactRefs(artifactRefs).build();
     }
 
     /** 通用 browser screenshot 在固定版 OpenCLI 中将 PNG 写到指定路径。 */

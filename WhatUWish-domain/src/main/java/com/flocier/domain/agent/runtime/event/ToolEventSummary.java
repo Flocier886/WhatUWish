@@ -5,6 +5,7 @@ import com.alibaba.fastjson.JSONObject;
 import org.springframework.util.StringUtils;
 
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -79,6 +80,12 @@ public final class ToolEventSummary {
                                 String errorCode, String errorMessage) {
         Map<?, ?> data = structured instanceof Map<?, ?> map ? map : Map.of();
         int artifactCount = artifactDescriptors == null ? 0 : artifactDescriptors.size();
+        if ("research_phase_closed".equals(errorCode)) {
+            return "已跳过：研究阶段已收口";
+        }
+        if ("report_already_delivered".equals(errorCode)) {
+            return "已跳过：报告已生成";
+        }
         if (!success || isFailureStatus(status)) {
             // T-20/T-21：代码与 CLI/浏览器失败给出受控原因；其它工具维持 T-10c 的失败 null 语义。
             String codeFailure = codeSummary(toolName, data, false, status, artifactCount, errorCode, errorMessage);
@@ -412,14 +419,16 @@ public final class ToolEventSummary {
             int citations = number(result, "count");
             if (citations > 0) return "提取 " + citations + " 条引用";
         }
+        List<String> metrics = new ArrayList<>();
         int pages = firstNumber(result, "page_count", "total_pages", "pageCount", "pages");
-        if (pages > 0) return "读取 " + pages + " 页";
+        if (pages > 0) metrics.add("读取 " + pages + " 页");
         int rows = firstNumber(result, "row_count", "rows_after", "rows_before", "total_rows", "total");
-        if (rows > 0) return "处理 " + rows + " 行";
+        if (rows > 0) metrics.add("处理 " + rows + " 行");
         int chars = firstNumber(result, "char_count", "text_length", "content_length", "output_length");
-        if (chars > 0) return "处理 " + chars + " 字符";
+        if (chars > 0) metrics.add("处理 " + chars + " 字符");
         int paragraphs = number(result, "paragraph_count");
-        if (paragraphs > 0) return "读取 " + paragraphs + " 段";
+        if (paragraphs > 0) metrics.add("读取 " + paragraphs + " 段");
+        if (!metrics.isEmpty()) return clean(String.join(" · ", metrics));
         int images = number(result, "image_count");
         if (images > 0) return "识别 " + images + " 张图片";
         int tables = size(result.get("tables"));

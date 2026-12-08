@@ -1,5 +1,6 @@
 package com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.transport;
 
+import com.flocier.domain.agent.artifact.ArtifactAlias;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.DefaultImageGenerationExecutionKernel;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationInputArtifactResolver;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationRuntimeFactService;
@@ -96,6 +97,14 @@ public class ImageGenerationRichToolSupportTest {
         Assert.assertEquals("image-1", resolved.references().get(0).getArtifactId());
         Assert.assertEquals("private/image-1", resolved.references().get(0).getStorageKey());
 
+        ImageGenerationInputArtifactResolver.ResolvedInputs byAlias = resolver.resolve(context(),
+                startRequest(Map.of("prompt", "edit", "mode", "edits",
+                        "referenceArtifactIds", List.of(ArtifactAlias.of("image-1")))));
+        Assert.assertEquals("image-1", byAlias.references().get(0).getArtifactId());
+        Assert.assertEquals("private/image-1", byAlias.references().get(0).getStorageKey());
+        assertResolverError(resolver, startRequest(Map.of("prompt", "edit", "mode", "edits",
+                "referenceArtifactIds", List.of("artifact-000000000000"))), "image_generation_input_not_found");
+
         artifacts.save(inputArtifact("svg-1", "run-1", "session-1", "image/svg+xml", 256L));
         assertResolverError(resolver, startRequest(Map.of("prompt", "edit", "mode", "edits", "referenceArtifactIds", List.of("svg-1"))), "image_generation_input_unsupported");
         artifacts.save(inputArtifact("other-run", "run-2", "session-1", "image/png", 256L));
@@ -152,7 +161,9 @@ public class ImageGenerationRichToolSupportTest {
 
         Assert.assertTrue(result.isSuccess());
         Assert.assertEquals(List.of("image-out"), result.getArtifactRefs());
-        Assert.assertTrue(result.getLlmObservation().contains("Artifact ID：image-out"));
+        Assert.assertTrue(result.getLlmObservation().contains(
+                "产物别名：" + ArtifactAlias.of("image-out")));
+        Assert.assertFalse(result.getLlmObservation().contains("image-out"));
         Assert.assertFalse(result.getLlmObservation().contains("private/output"));
         Assert.assertFalse(result.getStructuredOutput().toString().contains("private/output"));
         String invocationId = fixture.tools.findByRunId("run-1").get(0).getToolInvocationId();

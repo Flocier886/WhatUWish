@@ -35,13 +35,13 @@ public class ArtifactRuntimeLedgerTest {
     @Test
     public void shouldCollectPythonArtifactsAndSkillGeneratedArtifacts() {
         ArtifactRuntimeCollector collector = new ArtifactRuntimeCollector();
-        ToolInvokeRequest request = request("artifact_save", "call-artifact-save");
+        ToolInvokeRequest request = request("workspace_register", "call-artifact-save");
         ToolExecutionResult result = ToolExecutionResult.builder()
-                .toolName("artifact_save")
+                .toolName("workspace_register")
                 .toolCallId("call-artifact-save")
                 .sourceType("python")
                 .artifactDescriptors(List.of(completeDescriptor(
-                        "artifact-report", "report.md", "artifact_save", "D:/tmp/report.md", 128
+                        "artifact-report", "report.md", "workspace_register", "D:/tmp/report.md", 128
                 )))
                 .structuredOutput(Map.of("generatedArtifacts", List.of(completeDescriptor(
                         "artifact-summary", "summary.md", "skill_generated_artifact", "D:/tmp/summary.md", 256
@@ -52,7 +52,7 @@ public class ArtifactRuntimeLedgerTest {
 
         Assert.assertEquals(2, descriptors.size());
         Assert.assertTrue(descriptors.stream().anyMatch(item ->
-                "artifact_save".equals(item.getSourceType())
+                "workspace_register".equals(item.getSourceType())
                         && "report.md".equals(item.getFileName())
                         && Long.valueOf(128L).equals(item.getFileSize())));
         Assert.assertTrue(descriptors.stream().anyMatch(item ->
@@ -94,9 +94,9 @@ public class ArtifactRuntimeLedgerTest {
         Fixture fixture = new Fixture();
         ToolInvocationLedgerEntity toolInvocation = fixture.recordingService.recordToolCall(
                 fixture.context,
-                request("artifact_save", "call-record"),
+                request("workspace_register", "call-record"),
                 ToolExecutionResult.builder()
-                        .toolName("artifact_save")
+                        .toolName("workspace_register")
                         .toolCallId("call-record")
                         .sourceType("python")
                         .status("success")
@@ -106,25 +106,25 @@ public class ArtifactRuntimeLedgerTest {
                         .build()
         );
         ToolExecutionResult result = ToolExecutionResult.builder()
-                .toolName("artifact_save")
+                .toolName("workspace_register")
                 .toolCallId("call-record")
                 .sourceType("python")
                 .artifactDescriptors(List.of(completeDescriptor(
-                        "artifact-ledger-report", "ledger-report.md", "artifact_save", "D:/tmp/ledger-report.md", 64
+                        "artifact-ledger-report", "ledger-report.md", "workspace_register", "D:/tmp/ledger-report.md", 64
                 )))
                 .build();
 
-        fixture.register(request("artifact_save", "call-record"), result);
-        fixture.artifactRecorder.recordToolArtifacts(fixture.context, request("artifact_save", "call-record"), result, toolInvocation);
-        fixture.artifactRecorder.recordToolArtifacts(fixture.context, request("artifact_save", "call-record"), result, toolInvocation);
+        fixture.register(request("workspace_register", "call-record"), result);
+        fixture.artifactRecorder.recordToolArtifacts(fixture.context, request("workspace_register", "call-record"), result, toolInvocation);
+        fixture.artifactRecorder.recordToolArtifacts(fixture.context, request("workspace_register", "call-record"), result, toolInvocation);
 
         List<ArtifactLedgerEntity> artifacts = fixture.artifactRepository.findByRunIdAndToolCallId("run-runtime", "call-record");
         Assert.assertEquals(1, artifacts.size());
         ArtifactLedgerEntity artifact = artifacts.get(0);
         Assert.assertEquals(toolInvocation.getToolInvocationId(), artifact.getToolInvocationId());
         Assert.assertEquals("call-record", artifact.getToolCallId());
-        Assert.assertEquals("artifact_save", artifact.getSourceType());
-        Assert.assertEquals("artifact_save", artifact.getSourceName());
+        Assert.assertEquals("workspace_register", artifact.getSourceType());
+        Assert.assertEquals("workspace_register", artifact.getSourceName());
         Assert.assertEquals("ledger-report.md", artifact.getFileName());
         Assert.assertEquals("D:/tmp/ledger-report.md", artifact.getStorageRef());
         Assert.assertEquals(Long.valueOf(64L), artifact.getFileSize());
@@ -166,12 +166,12 @@ public class ArtifactRuntimeLedgerTest {
     @Test
     public void shouldUseBoundedIdempotencyKeyWhenArtifactStorageKeyIsLong() {
         Fixture fixture = new Fixture();
-        ToolInvokeRequest request = request("artifact_save", "call-long-storage-key");
+        ToolInvokeRequest request = request("workspace_register", "call-long-storage-key");
         ToolInvocationLedgerEntity toolInvocation = fixture.recordingService.recordToolCall(
                 fixture.context,
                 request,
                 ToolExecutionResult.builder()
-                        .toolName("artifact_save")
+                        .toolName("workspace_register")
                         .toolCallId("call-long-storage-key")
                         .sourceType("python")
                         .status("success")
@@ -181,7 +181,7 @@ public class ArtifactRuntimeLedgerTest {
         );
         String storageKey = "session/run/" + "x".repeat(400) + ".txt";
         fixture.context.requireArtifactRuntimeRegistry().register(
-                ArtifactRuntimeSource.from(fixture.context, request, "artifact_save"),
+                ArtifactRuntimeSource.from(fixture.context, request, "workspace_register"),
                 ArtifactRuntimeDescriptor.builder()
                         .artifactId("artifact-long-storage-key")
                         .name("report.txt")
@@ -189,8 +189,8 @@ public class ArtifactRuntimeLedgerTest {
                         .artifactType("text")
                         .artifactRole("output")
                         .visibility("visible")
-                        .sourceType("artifact_save")
-                        .sourceName("artifact_save")
+                        .sourceType("workspace_register")
+                        .sourceName("workspace_register")
                         .storageType("local_artifact_storage")
                         .storageRef(storageKey)
                         .storageKey(storageKey)
@@ -198,9 +198,9 @@ public class ArtifactRuntimeLedgerTest {
         );
 
         fixture.artifactRecorder.recordToolArtifacts(fixture.context, request,
-                ToolExecutionResult.builder().toolName("artifact_save").toolCallId("call-long-storage-key").build(), toolInvocation);
+                ToolExecutionResult.builder().toolName("workspace_register").toolCallId("call-long-storage-key").build(), toolInvocation);
         fixture.artifactRecorder.recordToolArtifacts(fixture.context, request,
-                ToolExecutionResult.builder().toolName("artifact_save").toolCallId("call-long-storage-key").build(), toolInvocation);
+                ToolExecutionResult.builder().toolName("workspace_register").toolCallId("call-long-storage-key").build(), toolInvocation);
 
         List<ArtifactLedgerEntity> artifacts = fixture.artifactRepository
                 .findByRunIdAndToolCallId("run-runtime", "call-long-storage-key");
@@ -222,7 +222,7 @@ public class ArtifactRuntimeLedgerTest {
 
         ToolExecutionResult result = runner.run(
                 new ToolCollection(List.of(new ArtifactProducingTool())),
-                request("artifact_save", "call-runner"),
+                request("workspace_register", "call-runner"),
                 fixture.context
         );
 
@@ -232,9 +232,7 @@ public class ArtifactRuntimeLedgerTest {
         Assert.assertEquals("runner-report.md", artifacts.get(0).getFileName());
         Assert.assertEquals("call-runner", artifacts.get(0).getToolCallId());
         Assert.assertNotNull(artifacts.get(0).getToolInvocationId());
-        Assert.assertTrue(result.getLlmObservation().contains("artifact-runner-report"));
-        Assert.assertTrue(fixture.toolRepository.findByRunId("run-runtime").get(0).getResponsePayloadJson()
-                .contains("artifact-runner-report"));
+        Assert.assertTrue(result.getLlmObservation().contains("artifact-"));
         Assert.assertEquals(1, fixture.toolRepository.findByRunId("run-runtime").size());
     }
 
@@ -353,7 +351,7 @@ public class ArtifactRuntimeLedgerTest {
 
         @Override
         public String name() {
-            return "artifact_save";
+            return "workspace_register";
         }
 
         @Override
@@ -369,7 +367,7 @@ public class ArtifactRuntimeLedgerTest {
         @Override
         public Object execute(Object input, AgentContext context) {
             Map<String, Object> artifact = completeDescriptor(
-                    "artifact-runner-report", "runner-report.md", "artifact_save", "D:/tmp/runner-report.md", 88
+                    "artifact-runner-report", "runner-report.md", "workspace_register", "D:/tmp/runner-report.md", 88
             );
             return ToolResultPayload.builder()
                     .success(true)

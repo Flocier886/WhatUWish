@@ -11,6 +11,7 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolRunner;
+import com.flocier.domain.agent.runtime.event.ToolEventSummary;
 import com.flocier.domain.agent.runtime.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
 import com.flocier.domain.agent.runtime.llm.ToolCall;
@@ -36,8 +37,17 @@ public class T16ResearchDeliveryGateTest {
     public void deliveryIntentOnlyMatchesFormalDeliverableTasks() {
         Assert.assertTrue(ResearchDeliveryGate.hasDeliveryIntent(context(TASK)));
         Assert.assertTrue(ResearchDeliveryGate.hasDeliveryIntent(context("帮我写一份 Markdown 文档并下载")));
+        Assert.assertTrue(ResearchDeliveryGate.hasDeliveryIntent(context("生成一份报告并下载")));
+        Assert.assertTrue(ResearchDeliveryGate.hasDeliveryIntent(context("整理成一份 Markdown 文档发给同事")));
         Assert.assertFalse(ResearchDeliveryGate.hasDeliveryIntent(context("解释一下 ReAct 是什么")));
         Assert.assertFalse(ResearchDeliveryGate.hasDeliveryIntent(context("查一下这个函数的调用方")));
+        Assert.assertFalse(ResearchDeliveryGate.hasDeliveryIntent(context("总结这份报告")));
+        Assert.assertFalse(ResearchDeliveryGate.hasDeliveryIntent(context("解释这份报告里的图表")));
+        Assert.assertFalse(ResearchDeliveryGate.hasDeliveryIntent(context("不要生成报告，只回答")));
+        Assert.assertFalse(ResearchDeliveryGate.hasDeliveryIntent(context("不需要文档，直接说明")));
+        Assert.assertFalse(ResearchDeliveryGate.hasDeliveryIntent(context("我没有生成报告")));
+        Assert.assertFalse(ResearchDeliveryGate.hasDeliveryIntent(context("并没有生成任何报告，只是回答问题")));
+        Assert.assertFalse(ResearchDeliveryGate.hasDeliveryIntent(context("还没生成报告")));
     }
 
     @Test
@@ -124,7 +134,13 @@ public class T16ResearchDeliveryGateTest {
         ToolExecutionResult blocked = ResearchDeliveryGate.blockedResult(context,
                 ToolInvokeRequest.builder().toolName("report_tool").toolCallId("call-duplicate").build());
         Assert.assertEquals(ResearchDeliveryGate.REPORT_ALREADY_DELIVERED_CODE, blocked.getErrorCode());
+        Assert.assertEquals("skipped", blocked.getStatus());
+        Assert.assertTrue(blocked.getLlmObservation().startsWith("status=skipped"));
+        Assert.assertFalse(blocked.getLlmObservation().startsWith("tool_ok=false"));
         Assert.assertTrue(blocked.getLlmObservation().contains("报告已生成"));
+        Assert.assertEquals("已跳过：报告已生成", ToolEventSummary.result(
+                "report_tool", "skipped", false, blocked.getStructuredOutput(), List.of(),
+                blocked.getErrorCode(), blocked.getErrorMessage()));
     }
 
     @Test

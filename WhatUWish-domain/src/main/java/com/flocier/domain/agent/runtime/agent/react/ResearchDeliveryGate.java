@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * T-20261207-16：研究型任务的“研究 → 交付”阶段门。
@@ -43,11 +44,25 @@ public final class ResearchDeliveryGate {
      */
     static final Set<String> POST_REPORT_LOCKED = Set.of(
             "report_tool", "workspace_write", "workspace_edit", "workspace_register",
-            "artifact_read", "artifact_save");
+            "artifact_read");
 
-    /** 只做交付意图识别；普通问答/代码任务不进入阶段门。 */
-    static final Set<String> DELIVERY_HINTS = Set.of(
-            "报告", "report", "markdown", "文档", "下载", "发同事", "交付", "演示", "slides", "ppt");
+    /** 交付意图：明确交付动词 + 交付物；阅读/解释/否定语境不触发。 */
+    private static final Pattern DELIVERY_VERB_NOUN = Pattern.compile(
+            "(?i)(生成|写|做|制作|整理成|整理为|输出|创建|导出|保存|下载|发|交付|给我"
+                    + "|produce|generate|create|make|write|export|download|save|send|deliver)"
+                    + "[^，,。；;！？!?\n]{0,60}"
+                    + "(报告|文档|文件|附件|markdown|html|ppt|slides|演示|表格|图片|pdf"
+                    + "|report|document|slides|file|attachment)");
+    private static final Pattern NEGATIVE_DELIVERY = Pattern.compile(
+            "(?i)(不要|不需要|不用|无需|不必|别|没有|并没有|从未|未曾|尚未|没|don't|do not|without)"
+                    + "[^，,。；;！？!?\n]{0,30}"
+                    + "(报告|文档|文件|附件|markdown|html|ppt|slides|演示|表格|图片|pdf"
+                    + "|report|document|slides|file|attachment)");
+    private static final Pattern READ_ONLY_LEAD = Pattern.compile(
+            "(?i)^(请|帮我)?\s*(总结|解释|分析|概括|评价|说明|阅读|看一下|讲讲|如何|怎么|为什么"
+                    + "|what|how|why|explain|summari[sz]e|analy[sz]e)");
+    private static final Pattern DELIVERY_CONNECTOR = Pattern.compile(
+            "(并|然后|再|同时|最后|之后|and then|then|also)");
 
     static final int MAX_REPORT_NUDGES = 1;
 
@@ -60,7 +75,15 @@ public final class ResearchDeliveryGate {
         String text = StringUtils.hasText(query) ? query : context.getTask();
         if (!StringUtils.hasText(text)) return false;
         String normalized = text.toLowerCase(Locale.ROOT);
-        return DELIVERY_HINTS.stream().anyMatch(normalized::contains);
+        for (String clause : normalized.split("[，,。；;！？!?\n]+")) {
+            if (!StringUtils.hasText(clause)) continue;
+            if (NEGATIVE_DELIVERY.matcher(clause).find()) continue;
+            String stripped = clause.strip();
+            if (READ_ONLY_LEAD.matcher(stripped).find()
+                    && !DELIVERY_CONNECTOR.matcher(stripped).find()) continue;
+            if (DELIVERY_VERB_NOUN.matcher(clause).find()) return true;
+        }
+        return false;
     }
 
     public static boolean isResearchTool(String toolName) {
@@ -228,13 +251,13 @@ public final class ResearchDeliveryGate {
         boolean reportReady = reportDelivered(context);
         String errorCode = reportReady ? REPORT_ALREADY_DELIVERED_CODE : RESEARCH_PHASE_CLOSED_CODE;
         String observation = reportReady
-                ? "tool_ok=false\n原因：报告已生成，不能重复执行 " + toolName + " 或另存副本。\n"
-                        + "下一步：直接给出简短终答，引用已生成的报告 Artifact，不要重贴全文。"
-                : "tool_ok=false\n"
-                        + "原因：研究阶段已收口，不能继续执行 " + toolName + "。\n"
+                ? "status=skipped\n原因：报告已生成，已跳过重复执行 " + toolName + " 或另存副本。\n"
+                        + "下一步：直接给出简短终答，引用已生成的报告产物，不要重贴全文。"
+                : "status=skipped\n"
+                        + "原因：研究阶段已收口，已跳过 " + toolName + "。\n"
                         + "下一步：调用 report_tool 生成正式报告；若报告工具不可用，直接给出带限制说明的终答。";
         Map<String, Object> structured = new LinkedHashMap<>();
-        structured.put("status", "failed");
+        structured.put("status", "skipped");
         structured.put("toolName", toolName);
         structured.put("errorCode", errorCode);
         structured.put("retryable", false);
@@ -243,9 +266,9 @@ public final class ResearchDeliveryGate {
                 .toolCallId(request == null ? null : request.getToolCallId())
                 .sourceType(request == null ? null : request.getSourceHint())
                 .success(false)
-                .status("failed")
+                .status("skipped")
                 .errorCode(errorCode)
-                .errorMessage(reportReady ? "报告已生成，不能重复生成或另存副本。" : "研究阶段已收口，禁止继续研究。")
+                .errorMessage(reportReady ? "报告已生成，工具已跳过。" : "研究阶段已收口，工具已跳过。")
                 .arguments(request == null || request.getArguments() == null
                         ? new LinkedHashMap<>() : new LinkedHashMap<>(request.getArguments()))
                 .metadata(request == null || request.getMetadata() == null

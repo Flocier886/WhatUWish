@@ -8,7 +8,6 @@ from typing import Any, Mapping
 
 from bs4 import BeautifulSoup
 
-from app.runtime.artifact import ArtifactStorageError, persist_text
 from app.runtime.configuration import load_application_configuration
 from app.runtime.context import clip_text
 from app.runtime.errors import ToolExecutionError
@@ -104,31 +103,11 @@ class WebFetchTool(BasePythonTool):
             raw_text = fetched.content.decode("utf-8", errors="replace")
             title, content, extractor = self._extract_content(raw_text, fetched.content_type, fetched.final_url)
             title = title or fetched.final_url
-            stored = persist_text(content, "web-page.txt", request.context)
-            artifact = self.artifact(
-                artifact_id=stored.artifact_id,
-                name=title,
-                artifact_type="web_page",
-                artifact_role="source",
-                visibility="visible",
-                source_type="web_fetch",
-                source_name=self.name,
-                file_name=stored.file_name,
-                storage_type=stored.storage_type,
-                storage_ref=stored.storage_ref,
-                storage_key=stored.storage_key,
-                content_summary=clip_text(content, DEFAULT_OBSERVATION_LIMIT),
-                mime_type=stored.mime_type,
-                file_size=stored.file_size,
-                file_hash=stored.file_hash,
-                metadata={
-                    "finalUrl": fetched.final_url,
-                    "sourceContentChars": len(content),
-                    "extractor": extractor,
-                },
-            )
+            if not content.strip():
+                raise ToolExecutionError("web_fetch_empty_content", "网页正文为空，未写入工作区。")
             extraction = self._extract_with_prompt(prompt, content) if prompt else None
-            observation = self._observation(title, fetched.final_url, content, stored)
+            # T-29：普通抓取只把正文交回 Java 代理写入 outputs/web；不落 artifact、不登记可见产物。
+            observation = self._observation(title, fetched.final_url, content)
             if extraction is not None:
                 extracted_text, degraded, error_code = extraction
                 observation += "\n按问题提炼" + ("（模型失败，以下为原文摘录）" if degraded else "") + "：\n" + extracted_text
@@ -136,7 +115,7 @@ class WebFetchTool(BasePythonTool):
                     observation += f"\n提炼错误类别：{error_code}"
 
             return self.success(
-                output=f"已抓取网页并登记 artifact：{title}",
+                output=f"已抓取网页：{title}",
                 llm_observation=observation,
                 structured={
                     "url": url,
@@ -145,11 +124,11 @@ class WebFetchTool(BasePythonTool):
                     "contentType": fetched.content_type,
                     "sourceContentChars": len(content),
                     "extractor": extractor,
-                    "artifactId": stored.artifact_id,
+                    "workspaceContent": content,
                     **({"extractedContent": extraction[0], "extractDegraded": extraction[1],
                         "extractErrorCode": extraction[2]} if extraction else {}),
                 },
-                artifacts=[artifact],
+                artifacts=[],
                 metadata={
                     "statusCode": fetched.status_code,
                     "responseBytes": len(fetched.content),
@@ -160,11 +139,11 @@ class WebFetchTool(BasePythonTool):
             )
         except ToolExecutionError as exc:
             return self.failure(exc.error_code, exc.error_message)
-        except (ArtifactStorageError, OSError, ValueError) as exc:
+        except (OSError, ValueError) as exc:
             return self.failure(
-                "artifact_storage_error",
-                f"网页正文已提取，但无法登记 artifact：{exc}",
-                llm_observation="网页正文已提取，但 artifact storage 写入失败；当前内容不可作为可追踪来源使用。请检查存储配置后重试该 URL。",
+                "web_fetch_failed",
+                f"网页抓取失败：{exc}",
+                llm_observation="网页抓取失败，未写入会话工作区。请检查 URL、超时或响应大小后重试。",
             )
 
     @staticmethod
@@ -189,16 +168,15 @@ class WebFetchTool(BasePythonTool):
             return clip_text(content, DEFAULT_OBSERVATION_LIMIT), True, "web_fetch_extract_failed"
 
     @staticmethod
-    def _observation(title: str, final_url: str, content: str, stored) -> str:
+    def _observation(title: str, final_url: str, content: str) -> str:
         return "\n".join([
             f"已抓取网页：{title}",
             f"最终 URL：{final_url}",
-            f"正文长度：{len(content)} 字符；完整内容已保存为 artifact。",
-            f"artifactId: {stored.artifact_id}",
-            f"代码分析导入后路径：inputs/artifacts/{stored.artifact_id}-web-page.txt",
+            f"正文长度：{len(content)} 字符。",
             "摘要：",
             clip_text(content, DEFAULT_OBSERVATION_LIMIT),
-            "后续建议：如需正文细节，请用 artifact_read 并传入 artifactId 分段读取；如需代码分析，可将该 ID 放入 sourceArtifactIds。",
+            "后续建议：运行时会把正文写入会话工作区 outputs/web/，读取用 workspace_read 并传相对路径；"
+            "需要保留为交付物时用 workspace_register；代码分析可将该路径放入 sourceArtifactIds。",
         ])
 
     def _resolve_timeout(self, request: ToolExecuteRequest) -> float:

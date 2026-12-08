@@ -1,10 +1,10 @@
+import re
 import socket
 
 import httpx
 import pytest
 
 from app.runtime.errors import ToolExecutionError
-from app.runtime.artifact import resolve_storage_key
 from app.runtime.models import ToolExecuteRequest
 from app.tool.web.web_fetch import WebFetchTool
 from app.tool.web.web_security import FetchedResponse, SafeWebFetcher, validate_public_http_url
@@ -142,7 +142,7 @@ def test_safe_fetcher_translates_timeout():
     assert error.value.error_code == "fetch_timeout"
 
 
-def test_web_fetch_registers_complete_page_as_artifact_with_bounded_observation(monkeypatch, tmp_path):
+def test_web_fetch_returns_workspace_content_without_artifact(monkeypatch):
     extracted_content = "First fact. " + ("A" * 600) + " Second fact."
 
     class StubFetcher:
@@ -157,57 +157,52 @@ def test_web_fetch_registers_complete_page_as_artifact_with_bounded_observation(
             )
 
     monkeypatch.setattr("app.tool.web.web_fetch.SafeWebFetcher", StubFetcher)
-    monkeypatch.setenv("AI_AGENT_ARTIFACT_STORAGE_TYPE", "local_artifact_storage")
-    monkeypatch.setenv("AI_AGENT_ARTIFACT_S3_ENABLED", "false")
-    monkeypatch.setenv("AI_AGENT_ARTIFACT_STORAGE_DIR", str(tmp_path / "storage"))
 
     response = WebFetchTool().execute(ToolExecuteRequest(toolName="web_fetch", arguments={"url": "https://public.example/start"}))
 
     assert response.success is True
     assert response.structured["title"] == "Research Article"
-    assert "content" not in response.structured
+    assert response.structured["workspaceContent"] == extracted_content
     assert response.structured["sourceContentChars"] == len(extracted_content)
     assert response.structured["extractor"] == "beautifulsoup"
     assert response.metadata["redirectCount"] == 1
-    assert len(response.artifacts) == 1
-    artifact = response.artifacts[0]
-    assert artifact.artifact_id == response.structured["artifactId"]
+    assert response.artifacts == []
+    assert "artifactId" not in response.structured
     assert "storageKey" not in response.structured
-    assert "storageType" not in response.structured
     assert "storageKey" not in response.llm_observation
     assert "storageType" not in response.llm_observation
-    assert "artifact_read" in response.llm_observation
+    assert "artifact_read" not in response.llm_observation
+    assert "workspace_read" in response.llm_observation
+    assert "workspace_register" in response.llm_observation
     assert "sourceArtifactIds" in response.llm_observation
-    assert f"inputs/artifacts/{artifact.artifact_id}-web-page.txt" in response.llm_observation
-    assert resolve_storage_key(artifact.storage_key).read_text(encoding="utf-8") == extracted_content
+    assert re.search(r"\b[0-9a-fA-F]{32}\b", response.llm_observation) is None
     assert "Second fact." not in response.llm_observation
     assert extracted_content[:500] in response.llm_observation
     assert extracted_content[:501] not in response.llm_observation
 
 
-def test_web_fetch_does_not_claim_success_when_artifact_storage_fails(monkeypatch):
+def test_web_fetch_rejects_empty_content_before_workspace_write(monkeypatch):
     class StubFetcher:
         def fetch(self, url: str, timeout_seconds: float, max_response_bytes: int) -> FetchedResponse:
             return FetchedResponse(
-                final_url="https://public.example/article",
+                final_url="https://public.example/empty",
                 status_code=200,
                 content_type="text/plain",
-                content=b"trusted source content",
+                content=b"   ",
                 redirect_count=0,
             )
 
     monkeypatch.setattr("app.tool.web.web_fetch.SafeWebFetcher", StubFetcher)
-    monkeypatch.setattr("app.tool.web.web_fetch.persist_text", lambda *args: (_ for _ in ()).throw(OSError("disk unavailable")))
 
     response = WebFetchTool().execute(ToolExecuteRequest(toolName="web_fetch", arguments={"url": "https://public.example/start"}))
 
     assert response.success is False
-    assert response.error_code == "artifact_storage_error"
+    assert response.error_code == "web_fetch_empty_content"
     assert response.artifacts == []
 
 
 @pytest.mark.parametrize("degraded", [False, True])
-def test_web_fetch_prompt_preserves_source_artifact_and_reports_extract_state(monkeypatch, tmp_path, degraded):
+def test_web_fetch_prompt_keeps_workspace_content_and_reports_extract_state(monkeypatch, degraded):
     class StubFetcher:
         def fetch(self, url, timeout_seconds, max_response_bytes):
             return FetchedResponse("https://public.example/page", 200, "text/plain", b"Primary source fact.", 0)
@@ -215,15 +210,12 @@ def test_web_fetch_prompt_preserves_source_artifact_and_reports_extract_state(mo
     monkeypatch.setattr("app.tool.web.web_fetch.SafeWebFetcher", StubFetcher)
     monkeypatch.setattr("app.tool.web.web_fetch.WebFetchTool._extract_with_prompt", staticmethod(lambda prompt, content: (
         ("Primary source fact.", True, "deep_search_writer_timeout") if degraded else ("Extracted fact.", False, None))))
-    monkeypatch.setenv("AI_AGENT_ARTIFACT_STORAGE_TYPE", "local_artifact_storage")
-    monkeypatch.setenv("AI_AGENT_ARTIFACT_S3_ENABLED", "false")
-    monkeypatch.setenv("AI_AGENT_ARTIFACT_STORAGE_DIR", str(tmp_path / "storage"))
     response = WebFetchTool().execute(ToolExecuteRequest(
         toolName="web_fetch", arguments={"url": "https://public.example/page", "prompt": "What is the fact?"}))
     assert response.success
     assert response.structured["extractDegraded"] is degraded
-    assert response.structured["artifactId"] == response.artifacts[0].artifact_id
-    assert resolve_storage_key(response.artifacts[0].storage_key).read_text(encoding="utf-8") == "Primary source fact."
+    assert response.structured["workspaceContent"] == "Primary source fact."
+    assert response.artifacts == []
     assert "按问题提炼" in response.llm_observation
 
 

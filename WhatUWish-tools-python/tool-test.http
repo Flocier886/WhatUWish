@@ -29,17 +29,15 @@ POST http://localhost:18081/api/v1/tools/execute
 Content-Type: application/json
 
 {
-  "toolName": "artifact_save",
+  "toolName": "web_fetch",
   "arguments": {
-    "name": "test-note.txt",
-    "content": "这是一次 python 工具手工测试",
-    "artifactType": "text"
+    "url": "https://example.com"
   },
   "context": {
     "sessionId": "py-test-session",
     "runId": "py-test-run",
     "requestId": "py-test-request",
-    "toolCallId": "call-artifact-save-1",
+    "toolCallId": "call-web-fetch-1",
     "step": 2
   }
 }

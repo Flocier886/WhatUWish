@@ -8,6 +8,7 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.rich.RichTool;
+import com.flocier.domain.agent.artifact.ArtifactAlias;
 import com.flocier.domain.agent.ledger.model.entity.ToolInvocationLedgerEntity;
 import com.flocier.domain.agent.ledger.service.LedgerFactService;
 import java.time.Duration;
@@ -174,9 +175,10 @@ public class ImageGenerationTool implements RichTool {
     }
 
     private String successObservation(ImageGenerationFinalResult result, List<String> artifactIds, int referenceCount, int maskCount) {
+        List<String> aliases = artifactIds.stream().map(ArtifactAlias::of).toList();
         StringBuilder observation = new StringBuilder("图片已生成并登记为正式 Artifact。")
                 .append("模式：").append(result.getMode()).append("；生成 ").append(artifactIds.size()).append(" 张。")
-                .append("Artifact ID：").append(String.join("、", artifactIds)).append("；参考图 ").append(referenceCount).append(" 张；遮罩图 ").append(maskCount).append(" 张。")
+                .append("产物别名：").append(String.join("、", aliases)).append("；参考图 ").append(referenceCount).append(" 张；遮罩图 ").append(maskCount).append(" 张。")
                 .append("摘要：").append(limit(result.getSummary(), 900)).append("。可通过 Artifact 预览、下载或在后续受控工具中继续使用。");
         if (Boolean.TRUE.equals(result.getUsedFallback())) observation.append("本次已自动切换兼容接口。");
         return limit(observation.toString(), OBSERVATION_LIMIT);

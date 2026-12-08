@@ -68,6 +68,10 @@ public class T21ToolSummaryCoverageTest {
         assertResult("citation_extractor", Map.of("result", Map.of("count", 4)), List.of(), "提取 4 条引用");
         assertResult("word_reader", Map.of("result", Map.of("paragraph_count", 6)), List.of(), "读取 6 段");
         assertResult("text_processor", Map.of("result", Map.of("char_count", 1200)), List.of(), "处理 1200 字符");
+        assertResult("word_reader", Map.of("result", Map.of("char_count", 1200, "paragraph_count", 6)),
+                List.of(), "处理 1200 字符 · 读取 6 段");
+        assertResult("word_reader", Map.of("result", Map.of("file_name", "brief.docx")),
+                List.of(), "处理 brief.docx");
         assertResult("pdf_reader", Map.of("result", Map.of()),
                 List.of(Map.of("fileName", "pages.zip")), "生成 pages.zip");
         Assert.assertNull("材料工具字段不足必须诚实回退",

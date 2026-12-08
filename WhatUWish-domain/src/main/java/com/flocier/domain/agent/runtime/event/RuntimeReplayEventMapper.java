@@ -241,7 +241,7 @@ public class RuntimeReplayEventMapper {
                         tool.getDispatchOrder(), toolName, status, association,
                         ToolEventSummary.clean(tool.getArgumentsSummary()),
                         tool.getResultSummary(), tool.getToolResult(), tool.isToolResultTruncated(),
-                        RuntimeEventToolPresentation.observation(toolName,
+                        RuntimeEventToolPresentation.observation(toolName, status,
                                 requiredText(tool.getObservation(), MISSING_OBSERVATION, incomplete)),
                         tool.getErrorCode(), RuntimeEventToolPresentation.errorMessage(tool.getErrorMessage()),
                         artifactIdsByTool.getOrDefault(toolInvocationId, List.of()), tool.getPresentation())));
@@ -270,7 +270,8 @@ public class RuntimeReplayEventMapper {
                 || "RECORDED".equalsIgnoreCase(status) || "WAITING_USER_INPUT".equalsIgnoreCase(status)) {
             return "SUCCEEDED";
         }
-        if ("PARTIAL_SUCCESS".equalsIgnoreCase(status) || "PARTIAL-SUCCESS".equalsIgnoreCase(status)) {
+        if ("PARTIAL_SUCCESS".equalsIgnoreCase(status) || "PARTIAL-SUCCESS".equalsIgnoreCase(status)
+                || "SKIPPED".equalsIgnoreCase(status)) {
             return "PARTIAL_SUCCESS";
         }
         return "FAILED";

@@ -4,6 +4,7 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolFailureObservation;
+import com.flocier.domain.agent.runtime.agent.tool.ToolObservationText;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import lombok.RequiredArgsConstructor;
 import org.springframework.util.StringUtils;
@@ -112,11 +113,11 @@ public class PythonToolAdapter implements BaseTool {
                     StringUtils.hasText(response.getLlmObservation()) ? response.getLlmObservation() : null);
         }
         if (StringUtils.hasText(response.getLlmObservation())) {
-            return response.getLlmObservation();
+            return ToolObservationText.readable(response.getLlmObservation());
         }
         if (response.isSuccess()) {
             if (StringUtils.hasText(response.getOutput())) {
-                return response.getOutput();
+                return ToolObservationText.readable(response.getOutput());
             }
             return "Python 工具已完成，但未提供可供下一步决策的 observation。";
         }

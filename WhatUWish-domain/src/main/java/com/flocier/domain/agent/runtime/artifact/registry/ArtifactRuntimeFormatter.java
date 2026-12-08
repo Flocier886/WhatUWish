@@ -1,5 +1,6 @@
 package com.flocier.domain.agent.runtime.artifact.registry;
 
+import com.flocier.domain.agent.artifact.ArtifactAlias;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
@@ -55,10 +56,11 @@ public class ArtifactRuntimeFormatter {
             return "- file: " + path + " | type: " + type + " | size: " + size
                     + " | read: workspace_read(path=" + path + ")";
         }
-        return "- artifact: " + StringUtils.defaultString(descriptor.getArtifactId())
+        String alias = ArtifactAlias.of(descriptor.getArtifactId());
+        return "- artifact: " + alias
                 + " | name: " + StringUtils.defaultString(descriptor.getFileName(), descriptor.getName())
                 + " | type: " + type + " | size: " + size
-                + " | read: artifact_read(artifactId=" + StringUtils.defaultString(descriptor.getArtifactId()) + ")";
+                + " | read: artifact_read(artifactId=" + alias + ")";
     }
 
     private String formatDeliveryLine(ArtifactRuntimeBinding binding) {

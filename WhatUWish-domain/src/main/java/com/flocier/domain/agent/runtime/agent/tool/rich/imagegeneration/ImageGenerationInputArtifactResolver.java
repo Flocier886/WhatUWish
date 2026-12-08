@@ -6,16 +6,17 @@ import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.ledger.adapter.repository.IArtifactLedgerRepository;
 import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
+import com.flocier.domain.agent.runtime.artifact.read.ArtifactReadAccessException;
+import com.flocier.domain.agent.runtime.artifact.read.ArtifactReadAccessResolver;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /** 图片输入的授权/大小/MIME/定位解析边界；Python 不自行枚举文件或读取任意路径。 */
 @Service
-@RequiredArgsConstructor
 public class ImageGenerationInputArtifactResolver {
 
     private static final long MAX_SINGLE_ARTIFACT_BYTES = 10L * 1024L * 1024L;
@@ -25,6 +26,19 @@ public class ImageGenerationInputArtifactResolver {
     );
 
     private final IArtifactLedgerRepository artifactLedgerRepository;
+    private final ArtifactReadAccessResolver aliasResolver;
+
+    /** 兼容只传账本的单测/旧调用；Spring 使用下面的显式构造器。 */
+    public ImageGenerationInputArtifactResolver(IArtifactLedgerRepository artifactLedgerRepository) {
+        this(artifactLedgerRepository, new ArtifactReadAccessResolver(artifactLedgerRepository));
+    }
+
+    @Autowired
+    public ImageGenerationInputArtifactResolver(IArtifactLedgerRepository artifactLedgerRepository,
+                                                 ArtifactReadAccessResolver aliasResolver) {
+        this.artifactLedgerRepository = artifactLedgerRepository;
+        this.aliasResolver = aliasResolver;
+    }
 
     public ResolvedInputs resolve(AgentContext context, ImageGenerationStartRequest request) {
         if (context == null || request == null || StringUtils.isBlank(context.getSessionId())) {
@@ -49,10 +63,17 @@ public class ImageGenerationInputArtifactResolver {
             AgentContext context, String runId, List<String> artifactIds, String role, long[] totalBytes
     ) {
         List<ImageGenerationInputArtifactDescriptor> resolved = new ArrayList<>();
-        for (String artifactId : artifactIds) {
+        for (String reference : artifactIds) {
+            String artifactId;
+            try {
+                artifactId = aliasResolver.resolveAliasReference(context, reference);
+            } catch (ArtifactReadAccessException failure) {
+                throw new ImageGenerationStreamException(
+                        "image_generation_input_not_found", "指定的输入产物不存在或不可访问");
+            }
             ArtifactLedgerEntity artifact = artifactLedgerRepository.findByArtifactId(artifactId)
                     .orElseThrow(() -> new ImageGenerationStreamException(
-                            "image_generation_input_not_found", "指定的图片 Artifact 不存在或不可访问"
+                            "image_generation_input_not_found", "指定的图片产物不存在或不可访问"
                     ));
             if (!runId.equals(artifact.getRunId()) || !context.getSessionId().equals(artifact.getSessionId())
                     || Integer.valueOf(1).equals(artifact.getDeleted()) || !isAuthorizedImageInput(artifact)

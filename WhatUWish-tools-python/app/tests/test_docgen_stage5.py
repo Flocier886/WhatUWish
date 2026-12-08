@@ -31,7 +31,7 @@ def test_document_pdf_and_docx_are_real_files():
         assert len(response.material_outputs) == 1
         output = root / response.material_outputs[0]["relativePath"]
         assert output.read_bytes().startswith(signature)
-        assert response.material_outputs[0]["artifactId"] in response.llm_observation
+        assert response.material_outputs[0]["relativePath"] in response.llm_observation
         if fmt == "pdf":
             import fitz
             with fitz.open(output) as document:
@@ -128,9 +128,9 @@ def test_template_theme_metadata_and_output_boundary(monkeypatch, tmp_path):
     assert generated.success, generated.error_message
     assert (root / generated.material_outputs[0]["relativePath"]).is_file()
     removed, _ = _run("document_template", {"action": "delete", "name": "stage5-template"})
-    assert removed.success and '"deleted": true' in removed.llm_observation.lower()
+    assert removed.success and "deleted: true" in removed.llm_observation.lower()
     theme_removed, _ = _run("theme_designer", {"action": "delete", "name": "stage5-brand"})
-    assert theme_removed.success and '"deleted": true' in theme_removed.llm_observation.lower()
+    assert theme_removed.success and "deleted: true" in theme_removed.llm_observation.lower()
     invalid, _ = _run("document_generate", {"output_path": "../outside.pdf", "content": "# 错误"})
     assert not invalid.success and not invalid.material_outputs
 

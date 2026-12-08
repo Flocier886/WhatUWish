@@ -151,6 +151,45 @@ public class ExecutionLedgerReadAndReplayTest {
         Assert.assertEquals(13, replayStepCount);
     }
 
+    @Test
+    public void shouldProjectSkippedToolAsPartialSuccessInLiveAndReplay() {
+        Fixture fixture = new Fixture();
+        RunLedgerEntity run = run("run-skipped");
+        fixture.runRepository.save(run);
+        fixture.llmRepository.save(llm("llm-skipped", "run-skipped", "call-skipped"));
+        Instant now = Instant.now();
+        ToolInvocationLedgerEntity skipped = ToolInvocationLedgerEntity.builder()
+                .toolInvocationId("tool-skipped").runId("run-skipped").sessionId("session-replay")
+                .toolCallId("call-skipped").llmInvocationId("llm-skipped").dispatchOrder(0)
+                .stepNo(1).toolName("web_search").status("skipped")
+                .errorCode("research_phase_closed").errorMessage("研究阶段已收口，工具已跳过。")
+                .requestPayloadJson("{\"arguments\":{\"query\":\"test\"}}")
+                .responsePayloadJson("{\"llmObservation\":\"status=skipped\\n原因：研究阶段已收口\"}")
+                .ext(Map.of("resultSummary", "已跳过：研究阶段已收口"))
+                .startedAt(now).finishedAt(now).createdAt(now).updatedAt(now).build();
+        fixture.toolRepository.save(skipped);
+
+        ToolResultPayload live = (ToolResultPayload) new RuntimeEventMapper().toolResult(skipped, null).getPayload();
+        Assert.assertEquals("PARTIAL_SUCCESS", live.getStatus());
+        Assert.assertTrue(live.getResultSummary().startsWith("已跳过"));
+
+        RuntimeReplayProjection replay = new RuntimeReplayEventMapper()
+                .project(run, fixture.replayService.replayRun("run-skipped"));
+        ToolResultPayload replayResult = replay.getEvents().stream()
+                .filter(event -> event.getEventType() == com.flocier.domain.agent.runtime.event.RuntimeEventType.TOOL_RESULT)
+                .map(RuntimeEvent::getPayload)
+                .filter(ToolResultPayload.class::isInstance)
+                .map(ToolResultPayload.class::cast)
+                .findFirst()
+                .orElseThrow();
+
+        Assert.assertNotEquals("FAILED", replayResult.getStatus());
+        Assert.assertEquals(live.getStatus(), replayResult.getStatus());
+        Assert.assertTrue(replayResult.getResultSummary().startsWith("已跳过"));
+        Assert.assertNull(replayResult.getErrorCode());
+        Assert.assertNull(replayResult.getErrorMessage());
+    }
+
     private static int maxStepNo(Integer... values) {
         int max = 0;
         for (Integer value : values) {

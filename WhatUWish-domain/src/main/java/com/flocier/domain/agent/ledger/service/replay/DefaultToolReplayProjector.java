@@ -25,7 +25,7 @@ public class DefaultToolReplayProjector implements ToolReplayProjector {
     public ToolReplayEntry project(ExecutionToolInvocation view, int sequence) {
         ToolInvocationLedgerEntity tool = view.getToolInvocation();
         String observation = observation(tool);
-        boolean failed = !"SUCCESS".equalsIgnoreCase(tool.getStatus()) && !"SUCCEEDED".equalsIgnoreCase(tool.getStatus());
+        boolean failed = isFailed(tool.getStatus());
         RuntimeEventToolPresentation.ToolResultView toolResult =
                 RuntimeEventToolPresentation.toolResultFromLedger(tool.getResponsePayloadJson());
         return new ToolReplayEntry(
@@ -38,6 +38,14 @@ public class DefaultToolReplayProjector implements ToolReplayProjector {
                 failed ? tool.getErrorCode() : null, failed ? tool.getErrorMessage() : null,
                 tool.getStartedAt(), tool.getFinishedAt(),
                 failed ? null : presentation(tool));
+    }
+
+    /** 与 RuntimeReplayEventMapper.terminalToolStatus 对齐：skipped/partial 不是失败，保留摘要与 presentation。 */
+    private boolean isFailed(String status) {
+        return !("SUCCESS".equalsIgnoreCase(status) || "SUCCEEDED".equalsIgnoreCase(status)
+                || "RECORDED".equalsIgnoreCase(status) || "WAITING_USER_INPUT".equalsIgnoreCase(status)
+                || "PARTIAL_SUCCESS".equalsIgnoreCase(status) || "PARTIAL-SUCCESS".equalsIgnoreCase(status)
+                || "SKIPPED".equalsIgnoreCase(status));
     }
 
     private String controlledArguments(ToolInvocationLedgerEntity tool) {

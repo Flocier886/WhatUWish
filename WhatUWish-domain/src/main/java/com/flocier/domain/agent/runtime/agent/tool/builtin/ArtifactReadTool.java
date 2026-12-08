@@ -17,8 +17,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.util.StringUtils;
 
 /**
- * 受控 Agent Artifact 读取入口。
- * LLM 只使用 Artifact ID 和分段参数；存储 locator 仅在 Java 调 Python 时注入。
+ * 受控 Agent 文本产物读取入口。
+ * 模型只使用产物别名 artifact-&lt;12hex&gt; 和分段参数；完整 ID 仅作内部兼容，
+ * 存储 locator 仅在 Java 调 Python 时注入。
  */
 @RequiredArgsConstructor
 public class ArtifactReadTool implements BaseTool {
@@ -69,7 +70,7 @@ public class ArtifactReadTool implements BaseTool {
                 return ToolResultPayload.failure(
                         "artifact_read_invalid_argument",
                         "Artifact 读取不接受内部存储定位参数。",
-                        "产物读取失败：只需提供 Artifact ID 和可选的分段参数。"
+                        "产物读取失败：只需提供产物别名 artifact-<12hex> 和可选的分段参数。"
                 );
             }
             String artifactId = stringArgument(publicArguments, "artifactId");

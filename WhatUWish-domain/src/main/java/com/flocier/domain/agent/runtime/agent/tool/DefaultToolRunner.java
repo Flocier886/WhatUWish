@@ -1,6 +1,7 @@
 package com.flocier.domain.agent.runtime.agent.tool;
 
 import com.alibaba.fastjson.JSON;
+import com.flocier.domain.agent.artifact.ArtifactAlias;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.AgentRunMode;
 import com.flocier.domain.agent.runtime.agent.RunCancellationGuard;
@@ -23,8 +24,11 @@ import org.springframework.util.StringUtils;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 /**
  * 默认工具执行器。
@@ -80,12 +84,15 @@ public class DefaultToolRunner implements ToolRunner {
             } catch (RuntimeException ledgerException) {
                 return PreparedToolExecution.failed(request, startedAt, ledgerStartFailure(request, startedAt, ledgerException));
             }
+            boolean removedArtifactSave = "artifact_save".equals(request.getToolName());
             ToolExecutionResult result = buildInfrastructureFailureResult(
                     request,
                     startedAt,
-                    "tool_not_found",
-                    "当前运行时未找到该工具。",
-                    "当前运行时未找到工具 " + request.getToolName() + "，请改用其他已注册工具。"
+                    removedArtifactSave ? "artifact_save_removed" : "tool_not_found",
+                    removedArtifactSave ? "artifact_save 已移除。" : "当前运行时未找到该工具。",
+                    removedArtifactSave
+                            ? "artifact_save 已移除；保存文本请用 workspace_write 写入 outputs/，再调用 workspace_register 交付。"
+                            : "当前运行时未找到工具 " + request.getToolName() + "，请改用其他已注册工具。"
             );
             logFailure(context, request, result, e, false);
             finishInvocation(context, request, invocation, result);
@@ -193,6 +200,7 @@ public class DefaultToolRunner implements ToolRunner {
                 registerArtifactsAndEnrichObservation(context, request, result);
             if (!AgentRunMode.isReview(context) && tool instanceof MaterialTool)
                 workspaceArtifactDeliveryService.register(context, request, result, invocation);
+            redactFullArtifactIds(request, result);
             if (RunCancellationGuard.isCancelled(context)) {
                 return cancel(prepared, context);
             }
@@ -350,6 +358,54 @@ public class DefaultToolRunner implements ToolRunner {
                 request.getToolName(), request.getToolCallId(), request.getRequestId(),
                 exception == null ? null : exception.getClass().getSimpleName());
         return result;
+    }
+
+    /**
+     * T-30b：模型面只允许产物别名。生产者已按 alias 构造 observation；
+     * 这里对本次调用已知的完整 ID 再做一次兜底替换，覆盖上游摘要/错误文本回显。
+     */
+    private void redactFullArtifactIds(ToolInvokeRequest request, ToolExecutionResult result) {
+        if (result == null || result.getLlmObservation() == null) {
+            return;
+        }
+        Set<String> artifactIds = new LinkedHashSet<>();
+        collectArtifactIds(request == null ? null : request.getArguments(), artifactIds);
+        collectArtifactIds(result.getArtifactRefs(), artifactIds);
+        if (result.getArtifactDescriptors() != null) {
+            for (Map<String, Object> descriptor : result.getArtifactDescriptors()) {
+                if (descriptor != null) {
+                    collectArtifactIds(descriptor.get("artifactId"), artifactIds);
+                }
+            }
+        }
+        String redacted = ArtifactAlias.redactIds(result.getLlmObservation(), artifactIds);
+        if (!Objects.equals(redacted, result.getLlmObservation())) {
+            result.setLlmObservation(redacted);
+        }
+    }
+
+    private static final Set<String> ARTIFACT_REFERENCE_KEYS = Set.of(
+            "artifactId", "artifactIds", "inputArtifactIds", "referenceArtifactIds",
+            "maskArtifactIds", "sourceArtifactIds", "reportArtifactId");
+
+    private void collectArtifactIds(Object value, Set<String> artifactIds) {
+        if (value instanceof Map<?, ?> map) {
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (entry.getKey() != null && ARTIFACT_REFERENCE_KEYS.contains(String.valueOf(entry.getKey()))) {
+                    collectArtifactIds(entry.getValue(), artifactIds);
+                }
+            }
+        } else if (value instanceof Iterable<?> values) {
+            for (Object item : values) {
+                collectArtifactIds(item, artifactIds);
+            }
+        } else if (value instanceof String text) {
+            String candidate = text.strip();
+            // 只收集完整 ID 形状；outputs/… 工作区路径必须原样保留给 sourceArtifactIds。
+            if (ArtifactAlias.isFullId(candidate)) {
+                artifactIds.add(candidate);
+            }
+        }
     }
 
     private void recordArtifacts(AgentContext context,
@@ -526,7 +582,7 @@ public class DefaultToolRunner implements ToolRunner {
                 payload.getErrorMessage()
         );
         String llmObservation = payload.isSuccess()
-                ? rawObservation
+                ? ToolObservationText.sanitizeForModel(ToolObservationText.readable(rawObservation))
                 : ToolFailureObservation.isEnvelope(rawObservation) ? rawObservation
                         : ToolFailureObservation.format(payload.getErrorCode(), payload.getErrorMessage(), rawObservation);
         llmObservation = ToolObservationBudget.apply(context, toolName, llmObservation);
@@ -558,7 +614,9 @@ public class DefaultToolRunner implements ToolRunner {
         String errorMessage = failed && payload instanceof Map<?, ?> map ? stringValue(map.get("errorMessage")) : null;
         String observation = failed
                 ? ToolFailureObservation.format(errorCode, errorMessage, null)
-                : limitText(ToolObservationText.serialize(payload), 1200);
+                : "legacy 工具结果（已转换为可读键值文本）：\n"
+                        + limitText(ToolObservationText.sanitizeForModel(
+                                ToolObservationText.serialize(payload)), 1200);
         return new ToolPayloadView(
                 !failed,
                 failed ? "failed" : "success",

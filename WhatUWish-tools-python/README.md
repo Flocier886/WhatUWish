@@ -17,7 +17,7 @@ WhatUWish-tools-python/
     runtime/    # 跨工具运行时：配置、上下文、模型、错误、Artifact 存储、LLM 连接
     tool/       # 工具内核层
       web/              # web_search / web_fetch；搜索 Provider、抓取安全与正文提取
-      artifact/         # artifact_save / artifact_read
+      artifact/         # artifact_read（唯一 artifact 文本读取入口）
       deepsearch/       # DeepSearch Rich Tool；synthesis 为来源综合 Prompt 与客户端
       report/           # Report Rich Tool；core 为核心生成，adapters 为模型/Artifact 窄适配
       image_generation/ # Image Rich Tool；core 为生成核心，adapters 为 Artifact 窄适配
@@ -107,9 +107,6 @@ curl http://localhost:18081/api/v1/health
 - `web_fetch`
   - 安全抓取单个公开网页正文，仅接受 HTML、Markdown 和纯文本响应
   - 关键参数：`url`、`timeoutSeconds`、`prompt`（可选，按问题提炼）
-- `artifact_save`
-  - 保存文本产物并返回稳定 `artifactId` 与 `storageKey`
-  - 关键参数：`name`、`content`、`artifactType`
 - `artifact_read`
   - 按 Java 已授权的私有 locator 读取 UTF-8 文本片段
   - 关键参数：`artifactId`、`storageType`、`storageKey`、`offset`、`limit`
@@ -152,7 +149,7 @@ web-search:
 WEB_FETCH_MAX_RESPONSE_BYTES=2097152
 ```
 
-抓取工具仅允许 HTTP(S) 公开目标：初始 URL 和每一次重定向都会执行协议、主机、DNS 和 IP 校验，拒绝 localhost、私网、环回、链路本地、保留及其他非公网地址。它手动限制最多 5 次重定向、请求超时、允许的文本 MIME 类型和流式响应字节数。成功提取的完整正文会登记为 artifact；首次 `llmObservation` 只保留最多 500 字符摘要和后续 `artifact_read` 指引。
+抓取工具仅允许 HTTP(S) 公开目标：初始 URL 和每一次重定向都会执行协议、主机、DNS 和 IP 校验，拒绝 localhost、私网、环回、链路本地、保留及其他非公网地址。它手动限制最多 5 次重定向、请求超时、允许的文本 MIME 类型和流式响应字节数。成功提取的完整正文由 Java 代理写入会话工作区 `outputs/web/`，不默认登记 artifact；observation 给出相对路径和 `workspace_read` / `workspace_register` 指引。
 
 ## DeepSearch 调研配置
 
@@ -241,8 +238,8 @@ deepsearch-runtime:
       "artifactType": "markdown",
       "artifactRole": "output",
       "visibility": "visible",
-      "sourceType": "artifact_save",
-      "sourceName": "artifact_save",
+      "sourceType": "report_tool",
+      "sourceName": "report_tool",
       "fileName": "report.md",
       "artifactId": "stable-artifact-id",
       "storageType": "local_artifact_storage",
@@ -265,7 +262,7 @@ deepsearch-runtime:
 - `AI_AGENT_ARTIFACT_STORAGE_DIR`：真实 artifact 文件的稳定存储根目录，默认是 Python 工具项目工作区下的 `data/artifact-storage`。
 - `AI_AGENT_ARTIFACT_RETENTION_SECONDS`：稳定 artifact 的保留秒数，默认 7 天；设置为 `0` 时关闭自动清理。
 
-`artifact_save` 以及 Rich Tool / 材料工具写出的可复用文件统一登记为 `sessionId/runId/artifactId-fileName` 形式的 `storageKey`。`storageKey` 是跨进程和历史回放使用的稳定引用；`storageRef` 为兼容字段，不再承载临时绝对路径。`artifact_read` 优先接受 `storageKey` 或 `artifactId`，读取动作不会产生新的 artifact。
+Rich Tool / 材料工具写出的可复用文件（以及文本保存后经 `workspace_register` 登记的文件）统一登记为 `sessionId/runId/artifactId-fileName` 形式的 `storageKey`。`storageKey` 是跨进程和历史回放使用的稳定引用；`storageRef` 为兼容字段，不再承载临时绝对路径。`artifact_read` 优先接受 `storageKey` 或 `artifactId`，读取动作不会产生新的 artifact。
 
 说明：
 
@@ -300,8 +297,8 @@ Artifact 约定：
 ```text
 请先用 web_search 搜索 "Spring AI tool calling"，
 再用 web_fetch 读取最相关的一个公开网页并提炼三段要点，
-然后用 artifact_save 保存为 tool-summary.txt，
-最后通过 artifact_read 回读这个产物并告诉我结果。
+然后用 workspace_write 写为 outputs/tool-summary.txt 并调用 workspace_register 登记，
+最后通过 workspace_read 回读这个文件并告诉我结果。
 ```
 
 ## Artifact Storage 配置

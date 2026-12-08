@@ -9,6 +9,7 @@ import com.flocier.domain.agent.runtime.agent.tool.builtin.AskUserTool;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.SkillViewTool;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.SkillsSearchTool;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.WorkspaceFileTool;
+import com.flocier.domain.agent.runtime.agent.tool.builtin.WebFetchTool;
 import com.flocier.domain.agent.runtime.workspace.RunWorkspaceService;
 import com.flocier.domain.agent.runtime.workspace.WorkspaceArtifactRegistrationService;
 import com.flocier.domain.agent.runtime.agent.tool.mcp.McpToolAdapter;
@@ -357,14 +358,24 @@ public class DefaultToolCollectionFactory implements ToolCollectionFactory {
     /** 根据配置中的工具类型创建对应的运行时工具实例。 */
     private BaseTool createTool(String toolName, String type, Map<String, Object> config) {
         return switch (type) {
-            case "python" -> new PythonToolAdapter(
-                    toolName,
-                    description(toolName, config),
-                    params(config),
-                    asString(config.get("pythonService")),
-                    asString(config.get("pythonEndpoint")),
-                    pythonToolClient
-            );
+            case "python" -> "web_fetch".equals(toolName)
+                    ? new WebFetchTool(
+                            toolName,
+                            "抓取网页正文并保存到会话工作区 outputs/web/；返回相对路径。"
+                                    + "读取正文用 workspace_read；需要作为交付物时调用 workspace_register。",
+                            params(config),
+                            asString(config.get("pythonService")),
+                            asString(config.get("pythonEndpoint")),
+                            pythonToolClient,
+                            runWorkspaceService)
+                    : new PythonToolAdapter(
+                            toolName,
+                            description(toolName, config),
+                            params(config),
+                            asString(config.get("pythonService")),
+                            asString(config.get("pythonEndpoint")),
+                            pythonToolClient
+                    );
             case "artifact_read" -> new ArtifactReadTool(
                     toolName,
                     description(toolName, config),

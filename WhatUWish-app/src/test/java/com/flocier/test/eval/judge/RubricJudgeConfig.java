@@ -14,7 +14,7 @@ public record RubricJudgeConfig(
         return new RubricJudgeConfig(
                 Boolean.parseBoolean(System.getProperty("eval.judge.enabled", "false")),
                 uri(System.getProperty("eval.judge.baseUrl", "http://127.0.0.1:3425")),
-                blankToNull(System.getProperty("eval.judge.model", "workbuddy/deepseek-v4.1-flash")),
+                blankToNull(System.getProperty("eval.judge.model", "auto/deepseek-v4.1-flash")),
                 blankToNull(System.getProperty("eval.judge.apiKey",
                         System.getenv("EVAL_JUDGE_API_KEY"))),
                 Duration.ofSeconds(Long.getLong("eval.judge.timeoutSeconds", 60L))

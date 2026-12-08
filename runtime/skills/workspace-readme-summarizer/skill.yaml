@@ -6,7 +6,8 @@ scenario: 当 Agent 需要先理解某个 README，再形成可追踪的摘要�
 version: 1.0.0
 toolRequirements:
   - workspace_read
-  - artifact_save
+  - workspace_write
+  - workspace_register
 tags:
   - workspace
   - summary

@@ -21,7 +21,7 @@ web-search:
   #     model: gpt-4.1
   #     api-key: "在这里填写 OpenAI API Key（须支持 Responses web_search_preview）"
   #     # Magpie 示例：api-base 改为 http://127.0.0.1:3425/v1/responses，
-  #     # model 改为 workbuddy/deepseek-v4.1-flash，api-key 填本地占位值即可。
+  #     # model 改为 auto/deepseek-v4.1-flash，api-key 填本地占位值即可。
   #   - provider: exa
   #     api-base: https://api.exa.ai/search
   #     api-key: "在这里填写 Exa API Key"

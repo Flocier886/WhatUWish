@@ -8,6 +8,7 @@ import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeRegistr
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
+import com.flocier.domain.agent.artifact.ArtifactAlias;
 import com.flocier.domain.agent.artifact.content.ArtifactContentLocator;
 import com.flocier.domain.agent.artifact.content.ArtifactContentRemover;
 import com.flocier.domain.agent.ledger.adapter.repository.IArtifactLedgerRepository;
@@ -45,9 +46,10 @@ public class WorkspaceArtifactDeliveryService {
                 List<String> ids = registered.stream()
                         .map(item -> item.getArtifact().getArtifactId()).distinct().toList();
                 result.setArtifactRefs(ids);
+                List<String> aliases = ids.stream().map(ArtifactAlias::of).toList();
                 String prefix = result.getLlmObservation() == null ? "" : result.getLlmObservation();
                 result.setLlmObservation(prefix + "\n已登记" + (result.isSuccess() ? "" : "的部分")
-                        + "产物 Artifact ID：" + String.join("、", ids)
+                        + "产物别名：" + String.join("、", aliases)
                         + "；同一路径以最后一次内容为准，勿再调用 workspace_register。");
             }
         } catch (RuntimeException failure) {
@@ -59,7 +61,7 @@ public class WorkspaceArtifactDeliveryService {
             result.setErrorCode("material_artifact_registration_failed");
             result.setErrorMessage("材料产物登记失败");
             result.setOutputText("材料解析已完成，但产物登记失败；本次结果不可作为已交付文件使用。");
-            result.setLlmObservation("材料解析已完成，但产物登记失败；本次 Artifact ID 不可使用，请重试。");
+            result.setLlmObservation("材料解析已完成，但产物登记失败；本次产物引用不可使用，请重试。");
             result.setStructuredOutput(Map.of("errorCode", "material_artifact_registration_failed"));
             result.setArtifactDescriptors(List.of());
             result.setArtifactRefs(List.of());

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from app.tool.material._compat import ToolContext, ToolResult
+from app.tool.material.observation import project as project_observation
 from app.tool.docgen.runtime import RUNNERS as DOCGEN_RUNNERS, execute_docgen
 from app.runtime.cancellation import CancellationToken, ensure_not_cancelled
 from app.runtime.models import ToolContext as RuntimeToolContext, ToolExecuteResponse
@@ -311,14 +312,9 @@ def execute_material(name: str, arguments: dict[str, Any], context: RuntimeToolC
                                      "kind": ref.get("kind", "jsonl")}
             safe = _sanitize(result, root)
             encoded = json.dumps(safe, ensure_ascii=False, default=str)
-            observation = encoded[:_MAX_RESULT]
+            observation = project_observation(name, safe, material_outputs)
             if len(encoded) > _MAX_RESULT:
-                observation += f"…[结果已截断，原长度 {len(encoded)} 字符；请缩小读取范围或使用已登记 Artifact 继续处理]"
-            output_ids = [item["artifactId"] for item in material_outputs]
-            if output_ids:
-                observation += "\n生成的 Artifact ID: " + ", ".join(output_ids)
-                observation += "\n生成文件路径: " + ", ".join(item["relativePath"] for item in material_outputs)
-                observation += "\n本轮可直接用上述路径继续处理；后续 Run 可使用 Artifact ID。"
+                observation += "\n[结果较长，完整内容见 toolResult/已登记产物；请缩小读取范围]"
             summary = safe if len(encoded) <= _MAX_RESULT else _bounded_summary(safe)
             # 同步内核无法强杀；若断连发生在执行期间，丢弃结果与本次新登记输出。
             ensure_not_cancelled(cancellation, "material_cancelled")
@@ -340,7 +336,8 @@ def _bounded_summary(result: Any) -> dict[str, Any]:
     summary: dict[str, Any] = {"truncated": True}
     if isinstance(result, dict):
         for key in ("artifact", "valid_artifact", "row_count", "rows_before", "rows_after",
-                    "page_count", "total_pages", "file_name", "operation", "spilled"):
+                    "page_count", "total_pages", "char_count", "text_length", "content_length",
+                    "output_length", "paragraph_count", "file_name", "operation", "spilled"):
             if key in result and len(json.dumps(result[key], ensure_ascii=False, default=str)) <= 2000:
                 summary[key] = result[key]
     return summary
