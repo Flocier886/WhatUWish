@@ -73,6 +73,43 @@ public class ArtifactPrimaryDeliveryTest {
     }
 
     @Test
+    public void shouldChooseExplicitWorkspaceRegisterOutputAsPrimary() {
+        ArtifactSelectionResult selection = ArtifactSelectionResult.builder()
+                .summaryText("done")
+                .fileList(List.of(ArtifactRuntimeBinding.builder()
+                        .source(ArtifactRuntimeSource.builder().runId("run-1").sessionId("session-1")
+                                .requestId("request-1").toolCallId("call-register")
+                                .toolName("workspace_register").build())
+                        .descriptor(ArtifactRuntimeDescriptor.builder().artifactId("text-1")
+                                .name("notes.md").fileName("notes.md").artifactType("file")
+                                .artifactRole("output").visibility("visible")
+                                .sourceName("workspace_register").mimeType("text/markdown").build())
+                        .build()))
+                .explicitSelection(false)
+                .build();
+
+        Assert.assertEquals("text-1", selection.primaryArtifactId());
+    }
+
+    @Test
+    public void shouldKeepReportImageAndTextScoresStableWithWorkspaceRegisterBinding() {
+        ArtifactRuntimeBinding text = binding("text-1", "file", "notes.md");
+        ArtifactSelectionResult withReport = ArtifactSelectionResult.builder()
+                .summaryText("done").fileList(List.of(text, reportOutput("report-1", "report.md")))
+                .explicitSelection(false).build();
+        ArtifactSelectionResult withImage = ArtifactSelectionResult.builder()
+                .summaryText("done").fileList(List.of(text, binding("image-1", "image", "chart.png")))
+                .explicitSelection(false).build();
+        ArtifactSelectionResult withSource = ArtifactSelectionResult.builder()
+                .summaryText("done").fileList(List.of(researchSource("source-1"), text))
+                .explicitSelection(false).build();
+
+        Assert.assertEquals("report-1", withReport.primaryArtifactId());
+        Assert.assertEquals("image-1", withImage.primaryArtifactId());
+        Assert.assertEquals("text-1", withSource.primaryArtifactId());
+    }
+
+    @Test
     public void shouldPublishPrimaryArtifactIdOnCompletedRunAndKeepLegacyOverloadNull() {
         RunLedgerEntity run = RunLedgerEntity.builder().runId("run-1").sessionId("session-1")
                 .requestId("request-1").agentId("agent-1").status("COMPLETED")

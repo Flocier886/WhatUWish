@@ -182,11 +182,17 @@ public class WorkspaceArtifactRegistrationServiceTest {
             assertEquals(true, first.get("created"));
             assertEquals(false, first.get("updated"));
             assertEquals("created", first.get("reason"));
+            var bindings = context.requireArtifactRuntimeRegistry().listDeliverableOutputs();
+            assertEquals(1, bindings.size());
+            assertEquals(chartId, bindings.get(0).getDescriptor().getArtifactId());
+            assertEquals("call", bindings.get(0).getSource().getToolCallId());
+            assertEquals("workspace_register", bindings.get(0).getSource().getToolName());
             var duplicate = registration.register(context, path, "call");
             assertEquals(false, duplicate.get("created"));
             assertEquals(false, duplicate.get("updated"));
             assertEquals("duplicate", duplicate.get("reason"));
             assertEquals(1, writes.get());
+            assertEquals(1, context.requireArtifactRuntimeRegistry().listDeliverableOutputs().size());
             assertTrue(Arrays.equals(png, written.get().getContent()));
             ArtifactLedgerEntity saved = artifacts.findByArtifactId(chartId).orElseThrow();
             assertEquals("invocation", saved.getToolInvocationId());
@@ -205,6 +211,7 @@ public class WorkspaceArtifactRegistrationServiceTest {
             assertArrayEquals(Files.readAllBytes(path), versions.get(1));
             saved = artifacts.findByArtifactId(chartId).orElseThrow();
             assertEquals(chartId, saved.getArtifactId());
+            assertEquals(1, context.requireArtifactRuntimeRegistry().listDeliverableOutputs().size());
 
             var markdown = workspace.writable(context, "outputs/readme.md");
             Files.writeString(markdown, "# Report");
@@ -214,6 +221,7 @@ public class WorkspaceArtifactRegistrationServiceTest {
             assertEquals("text/markdown", markdownSaved.getMimeType());
             assertEquals("markdown", JSON.parseObject(markdownSaved.getMetadataJson())
                     .getJSONObject("preview").getString("kind"));
+            assertEquals(2, context.requireArtifactRuntimeRegistry().listDeliverableOutputs().size());
 
             var invalid = workspace.writable(context, "outputs/invalid.md");
             Files.write(invalid, new byte[]{(byte) 0xc3, (byte) 0x28});

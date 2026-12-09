@@ -13,6 +13,8 @@ import com.flocier.domain.agent.runtime.artifact.lifecycle.ArtifactLifecycleProb
 import com.flocier.domain.agent.runtime.artifact.lifecycle.ArtifactLifecycleResult;
 import com.flocier.domain.agent.runtime.artifact.lifecycle.ArtifactLifecycleService;
 import com.flocier.domain.agent.runtime.artifact.lifecycle.ArtifactRegistrationCommand;
+import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeDescriptor;
+import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeSource;
 import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
 import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
 import com.flocier.domain.agent.ledger.adapter.repository.IArtifactLedgerRepository;
@@ -142,6 +144,7 @@ public class WorkspaceArtifactRegistrationService {
 
         ArtifactLifecycleProbe probe = lifecycle.probe(base);
         if (probe.getExisting() != null && probe.isSameContent()) {
+            bindRuntime(context, toolCallId, invocation, probe.getExisting(), metadata);
             return result(probe.getExisting(), relative, false, false, "duplicate");
         }
 
@@ -162,6 +165,7 @@ public class WorkspaceArtifactRegistrationService {
             if (result.isCreated()) {
                 publishSafely(result.getEntity(), context);
             }
+            bindRuntime(context, toolCallId, invocation, result.getEntity(), metadata);
             return result(result.getEntity(), relative, result.isCreated(), result.isUpdated(), result.getReason());
         } catch (Exception failure) {
             if (!referencedByLedger(runId, key)) {
@@ -193,6 +197,48 @@ public class WorkspaceArtifactRegistrationService {
     /** 表格产物登记为 table；PDF/DOCX/其他仍为 file，预览由 metadata 中的 profile 决定。 */
     private static String artifactType(String mime, String fileName) {
         return ArtifactPreviewPolicy.isXlsx(mime, fileName) ? "table" : "file";
+    }
+
+    /**
+     * T-31：显式登记产物必须进入当前 Run 的 runtime registry，才能参与主产物选择。
+     * descriptor 只取自已持久化 entity；重复调用由 registry 按 artifactId/storageKey/路径+hash 合并。
+     */
+    private void bindRuntime(AgentContext context, String toolCallId, ToolInvocationLedgerEntity invocation,
+                             ArtifactLedgerEntity artifact, Map<String, Object> metadata) {
+        if (context == null || artifact == null || artifact.getArtifactId() == null) {
+            return;
+        }
+        ArtifactRuntimeSource source = ArtifactRuntimeSource.builder()
+                .runId(artifact.getRunId())
+                .sessionId(artifact.getSessionId())
+                .requestId(artifact.getRequestId())
+                .traceId(artifact.getTraceId())
+                .toolCallId(toolCallId)
+                .toolName(invocation == null ? artifact.getSourceName() : invocation.getToolName())
+                .build();
+        Long fileSize = artifact.getFileSize() != null ? artifact.getFileSize() : artifact.getSize();
+        ArtifactRuntimeDescriptor descriptor = ArtifactRuntimeDescriptor.builder()
+                .artifactId(artifact.getArtifactId())
+                .name(artifact.getArtifactName())
+                .artifactType(artifact.getArtifactType())
+                .artifactRole(artifact.getArtifactRole())
+                .visibility(artifact.getVisibility())
+                .sourceType(artifact.getSourceType())
+                .sourceId(artifact.getSourceId())
+                .sourceName(artifact.getSourceName())
+                .fileName(artifact.getFileName())
+                .storageType(artifact.getStorageType())
+                .storageRef(artifact.getStorageRef())
+                .storageKey(artifact.getStorageKey())
+                .downloadUrl(artifact.getDownloadUrl())
+                .previewUrl(artifact.getPreviewUrl())
+                .contentSummary(artifact.getContentSummary())
+                .mimeType(artifact.getMimeType())
+                .fileSize(fileSize)
+                .fileHash(artifact.getFileHash())
+                .metadata(metadata == null ? new LinkedHashMap<>() : new LinkedHashMap<>(metadata))
+                .build();
+        context.requireArtifactRuntimeRegistry().register(source, descriptor);
     }
 
     private Map<String, Object> result(ArtifactLedgerEntity artifact, String path,
