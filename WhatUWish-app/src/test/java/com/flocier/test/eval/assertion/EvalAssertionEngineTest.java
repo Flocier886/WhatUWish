@@ -360,7 +360,7 @@ public class EvalAssertionEngineTest {
                 "run", "session", "request", 1,
                 List.of(), List.of(),
                 List.of(new EvalTrace.EvalToolCall(
-                        "workspace_write", "ti", "tc", 0, "SUCCEEDED", Map.of(), "ok", 1L)),
+                        "bash", "ti", "tc", 0, "SUCCEEDED", Map.of(), "ok", 1L)),
                 List.of(), "ok", 10L, null, null
         );
 
