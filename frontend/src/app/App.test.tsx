@@ -147,7 +147,7 @@ describe('App routes', () => {
     fireEvent.click(screen.getByRole('button', { name: '新建会话' }));
 
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/));
-    expect(screen.getByLabelText('消息')).toBeInTheDocument();
+    expect(await screen.findByLabelText('消息')).toBeInTheDocument();
     expect(create).not.toHaveBeenCalled();
   });
 
@@ -157,7 +157,7 @@ describe('App routes', () => {
     renderApp('/new', source);
 
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/));
-    expect(screen.getByRole('heading', { name: '把目标交给会持续执行的 Agent' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '把目标交给会持续执行的 Agent' })).toBeInTheDocument();
     expect(create).not.toHaveBeenCalled();
   });
 

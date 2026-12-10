@@ -1,4 +1,9 @@
 import '@testing-library/jest-dom/vitest';
+import { configure } from '@testing-library/react';
+
+// 路由页面是后加载的 chunk；首个 lazy 用例需要等待模块图冷启动转换。
+// 默认 1s 会把冷启动误判为加载失败，这里只放宽异步查询等待。
+configure({ asyncUtilTimeout: 4000 });
 
 /**
  * jsdom 未实现 object URL 的完整生命周期；组件下载路径会在定时器里调用 revokeObjectURL，
