@@ -7,9 +7,13 @@ import { artifactRendererRegistry } from '@/features/artifacts/renderers/artifac
 import type { ArtifactPreviewValue } from '@/features/artifacts/useArtifactPreview';
 import styles from '@/features/artifacts/ArtifactPreview.module.css';
 
+/** 服务端已校验的二进制预览类型；其余一律按文本解码。 */
+const BINARY_PREVIEW_KINDS = new Set(['image', 'pdf', 'docx', 'pptx', 'legacy-doc', 'spreadsheet']);
+
 /** 输入文件沿用版本化 Artifact Renderer，但正文只从文件会话 API 获取。 */
 export function ConversationFilePreviewDialog({ file, onClose }: { file?: ConversationFile; onClose(): void }) {
   const scrollRootRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const [value, setValue] = useState<ArtifactPreviewValue>();
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(false);
@@ -28,7 +32,7 @@ export function ConversationFilePreviewDialog({ file, onClose }: { file?: Conver
     setLoading(true);
     void conversationFileApi.content(sessionId, fileId, 'preview').then(async (blob) => {
       if (!active) return;
-      if (previewKind === 'image') {
+      if (previewKind && BINARY_PREVIEW_KINDS.has(previewKind)) {
         objectUrl = URL.createObjectURL(blob);
         setValue({ kind: 'binary', objectUrl });
       } else {
@@ -55,10 +59,27 @@ export function ConversationFilePreviewDialog({ file, onClose }: { file?: Conver
     }
   };
 
+  // Esc 分级：元素选择态下第一次 Esc 只退出选择（弹窗保留），无选择态时交回 Radix 关闭。
+  // Radix 在 document capture 阶段监听 Escape，早于 renderer 的 window 监听；这里
+  // preventDefault 阻止 Radix 关闭，并 stopPropagation 阻止 renderer 再处理同一次按键。
+  const handleEscapeKeyDown = (event: KeyboardEvent) => {
+    const exitSelection = contentRef.current?.querySelector<HTMLButtonElement>('button[aria-label="退出元素选择"]');
+    if (!exitSelection) return;
+    event.preventDefault();
+    event.stopPropagation();
+    exitSelection.click();
+    exitSelection.focus();
+  };
+
   return <Dialog.Root open={Boolean(file)} onOpenChange={(open) => { if (!open) onClose(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className={styles.overlay} />
-      <Dialog.Content className={styles.dialog} aria-describedby={undefined}>
+      <Dialog.Content
+        ref={contentRef}
+        className={styles.dialog}
+        aria-describedby={undefined}
+        onEscapeKeyDown={handleEscapeKeyDown}
+      >
         <header className={styles.header}>
           <div className={styles.identity}><Dialog.Title>{file?.name ?? '文件'}</Dialog.Title>
             <p>{file?.mimeType} · {file?.size.toLocaleString()} B</p></div>

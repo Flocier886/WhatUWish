@@ -1,0 +1,116 @@
+.reader {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  min-height: 180px;
+  outline: none;
+}
+
+.reader:focus-visible {
+  outline: 2px solid #6b7d8f;
+  outline-offset: 2px;
+}
+
+.scroll {
+  width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: visible;
+}
+
+.viewport {
+  width: 100%;
+  min-width: 0;
+}
+
+.frame {
+  position: relative;
+  margin-inline: auto;
+}
+
+.content {
+  width: max-content;
+}
+
+.host {
+  width: max-content;
+  min-width: 0;
+}
+
+.canvas {
+  min-width: max-content;
+}
+
+.overlay {
+  min-height: 180px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 10px;
+  color: #626a72;
+  text-align: center;
+}
+
+.overlay p,
+.message p {
+  margin: 0;
+}
+
+.spinner {
+  animation: legacy-doc-spin 0.9s linear infinite;
+}
+
+.message {
+  min-height: 180px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 12px;
+  color: #626a72;
+  text-align: center;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border: 1px solid #ccd2d8;
+  border-radius: 5px;
+  background: #fff;
+  color: #263544;
+  font-size: var(--fs-meta, 13px);
+  cursor: pointer;
+}
+
+.actions button:hover {
+  background: #f4f6f8;
+}
+
+@keyframes legacy-doc-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 640px) {
+  .scroll {
+    /* 窄屏只按宽缩放；保留滚动兜底，但不给页面固定最小宽度。 */
+    padding-inline: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}

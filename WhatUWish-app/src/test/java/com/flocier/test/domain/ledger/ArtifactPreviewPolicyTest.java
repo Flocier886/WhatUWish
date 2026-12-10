@@ -197,4 +197,80 @@ public class ArtifactPreviewPolicyTest {
         Assert.assertTrue(ArtifactPreviewPolicy.matchesOfficeSignature(new byte[]{'P', 'K', 3, 4, 0}));
         Assert.assertFalse(ArtifactPreviewPolicy.matchesOfficeSignature("not an office file".getBytes()));
     }
+
+    @Test
+    public void legacyDocUsesOfficeBudgetInsteadOfTextPreviewBudget() {
+        String legacyDoc = "application/msword";
+
+        Assert.assertEquals(ArtifactPreviewDescriptor.legacyDocV1(), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, legacyDoc, "stage-five-acceptance-2p.doc", 1L));
+        // 83,968 B 超过 64KiB 文本预算，但仍应命中 Office 预览。
+        Assert.assertTrue(83_968L > ArtifactPreviewPolicy.PREVIEW_LIMIT_BYTES);
+        Assert.assertEquals(ArtifactPreviewDescriptor.legacyDocV1(), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, legacyDoc, "stage-five-acceptance-2p.doc", 83_968L));
+        Assert.assertEquals(ArtifactPreviewDescriptor.legacyDocV1(), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, legacyDoc, "stage-five-acceptance-2p.doc",
+                ArtifactPreviewPolicy.OFFICE_PREVIEW_LIMIT_BYTES));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, legacyDoc, "stage-five-acceptance-2p.doc",
+                ArtifactPreviewPolicy.OFFICE_PREVIEW_LIMIT_BYTES + 1));
+
+        // 访问状态与大小非法时仍 fail-closed。
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.UNAVAILABLE, legacyDoc, "stage-five-acceptance-2p.doc", 83_968L));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, legacyDoc, "stage-five-acceptance-2p.doc", null));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, legacyDoc, "stage-five-acceptance-2p.doc", -1L));
+    }
+
+    @Test
+    public void pptxUsesOfficeBudgetInsteadOfTextPreviewBudget() {
+        Assert.assertTrue(83_968L > ArtifactPreviewPolicy.PREVIEW_LIMIT_BYTES);
+        Assert.assertEquals(ArtifactPreviewDescriptor.pptxV1(), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, ArtifactPreviewPolicy.PPTX_MIME, "large.pptx", 83_968L));
+        Assert.assertEquals(ArtifactPreviewDescriptor.pptxV1(), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, ArtifactPreviewPolicy.PPTX_MIME, "large.pptx",
+                ArtifactPreviewPolicy.OFFICE_PREVIEW_LIMIT_BYTES));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, ArtifactPreviewPolicy.PPTX_MIME, "large.pptx",
+                ArtifactPreviewPolicy.OFFICE_PREVIEW_LIMIT_BYTES + 1));
+
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.UNAVAILABLE, ArtifactPreviewPolicy.PPTX_MIME, "large.pptx", 83_968L));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, ArtifactPreviewPolicy.PPTX_MIME, "large.pptx", null));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, ArtifactPreviewPolicy.PPTX_MIME, "large.pptx", -1L));
+    }
+
+    @Test
+    public void pdfAndDocxKeepOwnBudgetsAtBoundary() {
+        Assert.assertEquals(ArtifactPreviewDescriptor.pdfV1(), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "application/pdf", "report.pdf",
+                ArtifactPreviewPolicy.PDF_PREVIEW_LIMIT_BYTES, ArtifactPreviewDescriptor.pdfV1()));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "application/pdf", "report.pdf",
+                ArtifactPreviewPolicy.PDF_PREVIEW_LIMIT_BYTES + 1, ArtifactPreviewDescriptor.pdfV1()));
+
+        String word = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        Assert.assertEquals(ArtifactPreviewDescriptor.docxV1(), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, word, "report.docx",
+                ArtifactPreviewPolicy.OFFICE_PREVIEW_LIMIT_BYTES, ArtifactPreviewDescriptor.docxV1()));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, word, "report.docx",
+                ArtifactPreviewPolicy.OFFICE_PREVIEW_LIMIT_BYTES + 1, ArtifactPreviewDescriptor.docxV1()));
+    }
+
+    @Test
+    public void markdownStillUsesTextPreviewBudgetAtBoundary() {
+        Assert.assertEquals(ArtifactPreviewDescriptor.markdownV1(), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "text/markdown", "report.md",
+                ArtifactPreviewPolicy.PREVIEW_LIMIT_BYTES));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "text/markdown", "report.md",
+                ArtifactPreviewPolicy.PREVIEW_LIMIT_BYTES + 1));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "text/plain", "notes.txt", 1L));
+    }
 }

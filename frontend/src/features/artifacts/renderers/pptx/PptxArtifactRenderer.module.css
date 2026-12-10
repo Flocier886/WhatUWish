@@ -1,0 +1,282 @@
+/* PPTX 查看器：无 padding、满高、内部滚动；颜色/字号全部走 theme token。 */
+.viewer {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  color: var(--ink);
+  background: var(--surface-soft);
+}
+
+.viewer:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.thumbnails {
+  width: 112px;
+  flex: 0 0 112px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-right: 1px solid var(--line);
+  background: var(--surface-soft);
+}
+
+/* 缩略图条目：渲染预览与页码是 aria-hidden 的装饰内容，按钮是覆盖整块的透明点击层。
+   这样按钮的可见文本为空，aria-label 不会与渲染出的幻灯片文字冲突。 */
+.thumbnailItem {
+  position: relative;
+  width: 100%;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-button);
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.thumbnailItem:hover { border-color: var(--line); background: var(--surface-muted); }
+.thumbnailItem[data-current='true'] { border-color: var(--brand); background: var(--brand-soft); color: var(--ink); }
+
+.thumbnail {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.thumbnail:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+.thumbnailFrame {
+  width: 100%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+}
+
+.thumbnailNumber { font-variant-numeric: tabular-nums; }
+
+.main {
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.toolbar {
+  min-height: 44px;
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 8px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.toolButton,
+.iconButton,
+.actionButton,
+.copyButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-button);
+  color: var(--ink-soft);
+  background: transparent;
+  font-size: var(--fs-meta);
+  cursor: pointer;
+}
+
+.toolButton { height: 30px; flex: 0 0 auto; padding: 0 8px; font-weight: 600; }
+.toolButton:hover, .iconButton:hover { background: var(--surface-muted); color: var(--ink); }
+.toolButtonActive { border-color: var(--line-strong); color: var(--brand); background: var(--brand-soft); }
+.toolButtonActive:hover { background: var(--brand-soft); }
+
+.iconButton { width: 30px; height: 30px; flex: 0 0 30px; padding: 0; }
+.iconButton:disabled, .toolButton:disabled, .actionButton:disabled, .copyButton:disabled {
+  opacity: .38;
+  cursor: default;
+  pointer-events: none;
+}
+
+.toolButton:focus-visible, .iconButton:focus-visible, .actionButton:focus-visible, .copyButton:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.toolbarSeparator { width: 1px; height: 20px; flex: 0 0 1px; margin: 0 4px; background: var(--line); }
+
+.pageInput {
+  width: 48px;
+  height: 30px;
+  flex: 0 0 48px;
+  padding: 0 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  background: var(--surface);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.pageInput:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+.pageTotal, .zoomLabel {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.pageTotal { min-width: 38px; }
+.zoomLabel { width: 44px; }
+
+.viewport {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--surface-muted);
+}
+
+.canvas {
+  min-width: 100%;
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+.slideFrame {
+  position: relative;
+  flex: 0 0 auto;
+  overflow: hidden;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.slideSurface {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: top left;
+}
+
+.slideMount { position: absolute; inset: 0; pointer-events: none; }
+.slideMountInteractive { pointer-events: auto; }
+
+.selectionOverlay { position: absolute; inset: 0; pointer-events: none; }
+
+.selectionTarget {
+  position: absolute;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.selectionTarget:hover { border-color: var(--brand); background: rgba(47, 93, 138, .12); }
+.selectionTarget[aria-pressed='true'] { border-color: var(--brand); background: rgba(47, 93, 138, .18); }
+.selectionTarget:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+.popover {
+  position: absolute;
+  z-index: 5;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+}
+
+.popoverCard {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: min(20rem, 80vw);
+  margin-bottom: 8px;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-button);
+  background: var(--surface);
+  box-shadow: var(--shadow-soft);
+  pointer-events: auto;
+}
+
+.popoverText {
+  min-width: 0;
+  max-width: 16rem;
+  flex: 1;
+  padding: 0 6px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.copyButton { height: 28px; flex: 0 0 auto; padding: 0 8px; color: var(--ink); font-weight: 600; }
+.copyButton:hover { background: var(--surface-muted); }
+
+.state {
+  min-height: 220px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  color: var(--muted);
+  font-size: var(--fs-ui);
+  text-align: center;
+}
+.state p { margin: 0; }
+.stateHint { max-width: 460px; font-size: var(--fs-meta); line-height: var(--lh-meta); }
+.stateActions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
+
+.actionButton {
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
+  background: var(--surface);
+}
+.actionButton:hover { border-color: var(--brand); color: var(--brand); }
+
+.spinner { animation: spin .9s linear infinite; }
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+@media (max-width: 899px) {
+  .thumbnails { display: none; }
+  .canvas { padding: 10px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation: none; }
+}

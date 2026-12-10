@@ -7,6 +7,8 @@ import { PdfArtifactRenderer } from './PdfArtifactRenderer';
 import { TextArtifactRenderer } from './TextArtifactRenderer';
 import { DocxArtifactRenderer } from './DocxArtifactRenderer';
 import { SpreadsheetArtifactRenderer } from './SpreadsheetArtifactRenderer';
+import { PptxArtifactRenderer } from './pptx/PptxArtifactRenderer';
+import { LegacyDocArtifactRenderer } from './legacy-doc/LegacyDocArtifactRenderer';
 
 export type ArtifactRendererComponent = ComponentType<ArtifactRendererProps>;
 
@@ -18,4 +20,6 @@ export const artifactRendererRegistry = new ArtifactRendererRegistry<ArtifactRen
   .register({ kind: 'pdf', schemaVersion: 'v1' }, PdfArtifactRenderer)
   .register({ kind: 'docx', schemaVersion: 'v1' }, DocxArtifactRenderer)
   .register({ kind: 'spreadsheet', schemaVersion: 'v1' }, SpreadsheetArtifactRenderer)
-  .register({ kind: 'text', schemaVersion: 'v1' }, TextArtifactRenderer);
+  .register({ kind: 'text', schemaVersion: 'v1' }, TextArtifactRenderer)
+  .register({ kind: 'pptx', schemaVersion: 'v1' }, PptxArtifactRenderer, { chrome: 'viewport' })
+  .register({ kind: 'legacy-doc', schemaVersion: 'v1' }, LegacyDocArtifactRenderer);

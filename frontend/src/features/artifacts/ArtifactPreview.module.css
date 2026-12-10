@@ -100,6 +100,20 @@
   .scrollRoot { scroll-behavior: auto; }
 }
 
+/* viewport chrome：PPTX 等自带工具栏/滚动区的 renderer 使用无 padding 满高容器。
+   双类名提升优先级，覆盖查看器壳层 .preview 的 padding。 */
+.viewportRoot.viewportRoot {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 420px;
+  height: 100%;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
 /* 源码模式：只读现有内容 API 的 raw 文本，不是第 8 个 renderer。 */
 .sourceText {
   box-sizing: border-box;

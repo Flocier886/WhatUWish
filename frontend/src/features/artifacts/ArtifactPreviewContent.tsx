@@ -25,7 +25,9 @@ export function ArtifactPreviewContent({ artifact, dataSource, open = true, clas
   viewMode?: ArtifactContentViewMode;
 }) {
   const scrollRootRef = useRef<HTMLDivElement>(null);
-  const Renderer = artifactRendererRegistry.resolve(artifact?.preview);
+  const rendererEntry = artifactRendererRegistry.resolveEntry(artifact?.preview);
+  const Renderer = rendererEntry?.component;
+  const viewportChrome = rendererEntry?.chrome === 'viewport';
   const canLoad = Boolean(Renderer && artifact?.previewSupported && artifact.accessState !== 'FORBIDDEN' && artifact.accessState !== 'NOT_FOUND' && artifact.accessState !== 'UNAVAILABLE');
   const preview = useArtifactPreview({ artifact, open, rendererSupported: canLoad, dataSource });
   const canDownload = Boolean(artifact?.runId) && artifact?.downloadSupported !== false;
@@ -34,8 +36,11 @@ export function ArtifactPreviewContent({ artifact, dataSource, open = true, clas
     : artifact?.accessState === 'NOT_FOUND' ? 'NOT_FOUND'
       : preview.status;
   const sourceMode = viewMode === 'source';
+  const rootClassName = [className ?? styles.scrollRoot, viewportChrome ? styles.viewportRoot : '']
+    .filter(Boolean)
+    .join(' ');
 
-  return <div ref={scrollRootRef} className={className ?? styles.scrollRoot} data-testid="artifact-reader-scroll-root">
+  return <div ref={scrollRootRef} className={rootClassName} data-testid="artifact-reader-scroll-root" data-chrome={viewportChrome ? 'viewport' : 'document'}>
     {status === 'LOADING' && <div className={styles.state} role="status"><LoaderCircle className={styles.spinner} size={22} />正在加载产物…</div>}
     {status === 'READY' && sourceMode && preview.value?.kind === 'text' && <pre className={styles.sourceText} data-testid="artifact-source">{preview.value.content}</pre>}
     {status === 'READY' && sourceMode && preview.value?.kind === 'binary' && <div className={styles.state} role="status">这个文件是二进制内容，没有可显示的源码；请使用预览或下载。</div>}

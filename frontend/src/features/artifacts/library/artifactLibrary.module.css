@@ -265,6 +265,21 @@
   min-height: 0;
 }
 
+/* 行内/深链的 viewport chrome（PPTX 等）需要 definite 高度基准：
+   父级 auto 高度时，子级 height:100% 会退化为内容高度、flex:1 视口塌到 27px。
+   只作用于艺术库内联容器；文件库弹窗（scrollRoot）与聊天宿主各自已有确定高度。 */
+.previewBody:has(> [data-chrome='viewport']) {
+  display: flex;
+  flex-direction: column;
+  height: min(64dvh, 620px);
+  min-height: 420px;
+}
+
+.previewBody:has(> [data-chrome='viewport']) > [data-chrome='viewport'] {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .previewContent {
   max-height: 460px;
   overflow: auto;

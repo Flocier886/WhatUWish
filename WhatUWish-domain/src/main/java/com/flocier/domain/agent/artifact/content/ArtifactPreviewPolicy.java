@@ -33,11 +33,11 @@ public final class ArtifactPreviewPolicy {
 
     public static ArtifactPreviewDescriptor describe(ArtifactAccessState accessState, String mimeType,
                                                      String fileName, Long size) {
-        if (!isAvailableSize(accessState, size, PREVIEW_LIMIT_BYTES)) {
-            return null;
-        }
+        // 文本（Markdown）预算只作用于文本分支；Office 等二进制预览各用自己的预算，
+        // 不能在进入格式分支前用 64KiB 统一拦截。
         if (isMarkdown(mimeType, fileName)) {
-            return ArtifactPreviewDescriptor.markdownV1();
+            return isAvailableSize(accessState, size, PREVIEW_LIMIT_BYTES)
+                    ? ArtifactPreviewDescriptor.markdownV1() : null;
         }
         if (isPptx(mimeType, fileName)) {
             return isAvailableSize(accessState, size, OFFICE_PREVIEW_LIMIT_BYTES)

@@ -9,6 +9,22 @@ const errorByStatus: Partial<Record<number, ArtifactContentErrorCode>> = {
   409: 'UNAVAILABLE',
 };
 
+/** 二进制预览 MIME 白名单：仅按响应 Content-Type（去参数、小写）判定，不猜扩展名。 */
+const BINARY_PREVIEW_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/bmp',
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/msword',
+]);
+
+const PREVIEW_ACCEPT = 'text/markdown, text/plain;q=0.9, text/csv, image/png, image/jpeg, image/webp, image/gif, image/bmp, application/pdf, application/vnd.openxmlformats-officedocument.wordprocessingml.document, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.openxmlformats-officedocument.presentationml.presentation, application/msword';
+
 function artifactPath(runId: string, artifactId: string): string {
   return `/api/v1/artifacts/runs/${encodeURIComponent(runId)}/${encodeURIComponent(artifactId)}`;
 }
@@ -29,7 +45,7 @@ export class HttpArtifactContentDataSource implements ArtifactContentDataSource 
     let response: Response;
     try {
       response = await apiFetch(`${artifactPath(runId, artifactId)}/preview`, {
-        headers: { Accept: 'text/markdown, text/plain;q=0.9, text/csv, image/png, image/jpeg, image/webp, image/gif, image/bmp, application/pdf, application/vnd.openxmlformats-officedocument.wordprocessingml.document, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+        headers: { Accept: PREVIEW_ACCEPT },
         signal,
       });
     } catch (error) {
@@ -39,9 +55,7 @@ export class HttpArtifactContentDataSource implements ArtifactContentDataSource 
     if (!response.ok) throw await artifactFailure(response);
     try {
       const mimeType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
-      if (mimeType && ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/bmp', 'application/pdf',
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'].includes(mimeType)) {
+      if (mimeType && BINARY_PREVIEW_MIME_TYPES.has(mimeType)) {
         return { kind: 'binary', blob: await response.blob() };
       }
       return { kind: 'text', content: await response.text() };

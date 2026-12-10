@@ -75,13 +75,22 @@ public final class ConversationFilePolicy {
     }
 
     private static final String OCTET_STREAM = "application/octet-stream";
+    private static final String DOCX_MIME =
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    private static final String XLSX_MIME =
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    private static final String PDF_MIME = "application/pdf";
 
     /**
-     * 对文本 UTF-8 和栅格图片签名做校验；声明与字节不符时降为下载型内容。
+     * 对文本 UTF-8、栅格图片与 Office/PDF 签名做校验；声明与字节不符时降为下载型内容。
      *
      * <p>V-04：浏览器常把 .txt/.json 等文本文件报成 application/octet-stream（或空 MIME）。
      * 仅在这种情况下按扩展名归一化到安全文本类型；浏览器已声明具体 MIME 时保持原值。
      * 未知扩展继续 application/octet-stream。</p>
+     *
+     * <p>V-12：Office/PDF 同属浏览器容易误报为 generic MIME 的类型。generic MIME 时按扩展名
+     * 映射到官方 MIME，并只接受首字节签名；浏览器已声明具体 Office/PDF MIME 时，签名不符
+     * 降回 application/octet-stream，避免伪装文件获得预览。</p>
      */
     public static String effectiveMime(String mime, String name, byte[] content) {
         boolean genericBrowserMime = isGenericBrowserMime(mime);
@@ -100,6 +109,9 @@ public final class ConversationFilePolicy {
                 && !ArtifactPreviewPolicy.matchesRasterSignature(resolved, content)) {
             return OCTET_STREAM;
         }
+        if (isOfficeOrPdfMime(resolved) && !matchesOfficeOrPdfSignature(resolved, content)) {
+            return OCTET_STREAM;
+        }
         return resolved;
     }
 
@@ -107,10 +119,10 @@ public final class ConversationFilePolicy {
         if (mime == null || mime.isBlank()) {
             return true;
         }
-        return OCTET_STREAM.equalsIgnoreCase(mime.split(";", 2)[0].trim());
+        return OCTET_STREAM.equals(normalizedMimeValue(mime));
     }
 
-    /** 仅映射安全、常见且可按扩展名判定的文本类型；未知扩展保持二进制流。 */
+    /** 仅映射安全、常见且可按扩展名判定的类型；未知扩展保持二进制流。 */
     private static String mimeForExtension(String name) {
         String lower = name == null ? "" : name.toLowerCase(Locale.ROOT);
         if (lower.endsWith(".txt") || lower.endsWith(".log")) return "text/plain";
@@ -121,7 +133,38 @@ public final class ConversationFilePolicy {
         if (lower.endsWith(".html") || lower.endsWith(".htm")) return "text/html";
         if (lower.endsWith(".xml")) return "application/xml";
         if (lower.endsWith(".yaml") || lower.endsWith(".yml")) return "application/yaml";
+        if (lower.endsWith(".pptx")) return ArtifactPreviewPolicy.PPTX_MIME;
+        if (lower.endsWith(".docx")) return DOCX_MIME;
+        if (lower.endsWith(".doc")) return ArtifactPreviewPolicy.LEGACY_DOC_MIME;
+        if (lower.endsWith(".xlsx")) return XLSX_MIME;
+        if (lower.endsWith(".pdf")) return PDF_MIME;
         return OCTET_STREAM;
+    }
+
+    /** 只认 OOXML 的 ZIP、旧 DOC 的 OLE2 与 PDF 的首字节签名，不解析正文。 */
+    private static boolean isOfficeOrPdfMime(String mime) {
+        String value = normalizedMimeValue(mime);
+        return ArtifactPreviewPolicy.PPTX_MIME.equals(value)
+                || DOCX_MIME.equals(value)
+                || ArtifactPreviewPolicy.LEGACY_DOC_MIME.equals(value)
+                || XLSX_MIME.equals(value)
+                || PDF_MIME.equals(value);
+    }
+
+    private static boolean matchesOfficeOrPdfSignature(String mime, byte[] content) {
+        String value = normalizedMimeValue(mime);
+        if (ArtifactPreviewPolicy.PPTX_MIME.equals(value) || DOCX_MIME.equals(value)
+                || XLSX_MIME.equals(value)) {
+            return ArtifactPreviewPolicy.matchesOfficeSignature(content);
+        }
+        if (ArtifactPreviewPolicy.LEGACY_DOC_MIME.equals(value)) {
+            return ArtifactPreviewPolicy.matchesLegacyDocSignature(content);
+        }
+        return PDF_MIME.equals(value) && ArtifactPreviewPolicy.matchesPdfSignature(content);
+    }
+
+    private static String normalizedMimeValue(String mime) {
+        return mime == null ? "" : mime.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
     }
 
     private static boolean isTextual(String mime) {
@@ -161,6 +204,19 @@ public final class ConversationFilePolicy {
         if (ArtifactPreviewPolicy.isLegacyDoc(file.mimeType(), file.displayName())) {
             return ArtifactPreviewPolicy.describe(state, file.mimeType(), file.displayName(), file.fileSize(),
                     ArtifactPreviewDescriptor.legacyDocV1());
+        }
+        // docx/xlsx/pdf 的 kind 与前端 renderer 已存在；此处只把归一化后的 MIME 接入既有策略。
+        if (ArtifactPreviewPolicy.isDocx(file.mimeType(), file.displayName())) {
+            return ArtifactPreviewPolicy.describe(state, file.mimeType(), file.displayName(), file.fileSize(),
+                    ArtifactPreviewDescriptor.docxV1());
+        }
+        if (ArtifactPreviewPolicy.isXlsx(file.mimeType(), file.displayName())) {
+            return ArtifactPreviewPolicy.describe(state, file.mimeType(), file.displayName(), file.fileSize(),
+                    ArtifactPreviewDescriptor.spreadsheetV1());
+        }
+        if (ArtifactPreviewPolicy.isPdf(file.mimeType(), file.displayName())) {
+            return ArtifactPreviewPolicy.describe(state, file.mimeType(), file.displayName(), file.fileSize(),
+                    ArtifactPreviewDescriptor.pdfV1());
         }
         if (ArtifactPreviewPolicy.isPreviewableRasterImage(file.mimeType())) {
             return ArtifactPreviewPolicy.describe(state, file.mimeType(), file.displayName(), file.fileSize(),

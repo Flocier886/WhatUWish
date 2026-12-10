@@ -18,7 +18,7 @@ describe('HttpArtifactContentDataSource', () => {
       expect.objectContaining({ signal }),
     );
     const previewInit = fetchMock.mock.calls[0][1] as RequestInit;
-    expect(new Headers(previewInit.headers).get('Accept')).toBe('text/markdown, text/plain;q=0.9, text/csv, image/png, image/jpeg, image/webp, image/gif, image/bmp, application/pdf, application/vnd.openxmlformats-officedocument.wordprocessingml.document, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    expect(new Headers(previewInit.headers).get('Accept')).toBe('text/markdown, text/plain;q=0.9, text/csv, image/png, image/jpeg, image/webp, image/gif, image/bmp, application/pdf, application/vnd.openxmlformats-officedocument.wordprocessingml.document, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.openxmlformats-officedocument.presentationml.presentation, application/msword');
     expect(previewInit.credentials).toBe('include');
 
     const downloadMock = vi.fn().mockResolvedValue(new Response(new Blob(['file']), { status: 200 }));
@@ -112,6 +112,48 @@ describe('HttpArtifactContentDataSource', () => {
     const result = await new HttpArtifactContentDataSource().loadPreview('run-1', 'pdf-1', new AbortController().signal);
     expect(result.kind).toBe('binary');
     if (result.kind === 'binary') expect(result.blob.type).toBe('application/pdf');
+  });
+
+  it('将 PPTX 官方 MIME 读取为二进制并保留 blob 类型', async () => {
+    const mime = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(new Blob(['PK'], { type: mime }), {
+      status: 200, headers: { 'content-type': `${mime}; charset=binary` },
+    })));
+
+    const result = await new HttpArtifactContentDataSource().loadPreview('run-1', 'pptx-1', new AbortController().signal);
+
+    expect(result.kind).toBe('binary');
+    // 判定需剥离 Content-Type 参数；response.blob() 的 type 由响应头派生，保留原始 MIME。
+    if (result.kind === 'binary') expect(result.blob.type.startsWith(mime)).toBe(true);
+  });
+
+  it('将 legacy DOC application/msword 读取为二进制', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(new Blob(['\xd0\xcf\x11\xe0'], { type: 'application/msword' }), {
+      status: 200, headers: { 'content-type': 'application/msword' },
+    })));
+
+    const result = await new HttpArtifactContentDataSource().loadPreview('run-1', 'doc-1', new AbortController().signal);
+
+    expect(result.kind).toBe('binary');
+    if (result.kind === 'binary') expect(result.blob.type).toBe('application/msword');
+  });
+
+  it('text/markdown 保持文本预览', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('# report', {
+      status: 200, headers: { 'content-type': 'text/markdown; charset=UTF-8' },
+    })));
+
+    await expect(new HttpArtifactContentDataSource().loadPreview('run-1', 'md-1', new AbortController().signal))
+      .resolves.toEqual({ kind: 'text', content: '# report' });
+  });
+
+  it('application/octet-stream 保持现状按文本读取（非本卡修复目标）', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('raw-bytes-as-text', {
+      status: 200, headers: { 'content-type': 'application/octet-stream' },
+    })));
+
+    await expect(new HttpArtifactContentDataSource().loadPreview('run-1', 'octet-1', new AbortController().signal))
+      .resolves.toEqual({ kind: 'text', content: 'raw-bytes-as-text' });
   });
 
   it('将 DOCX/XLSX 作为二进制预览，CSV 保持文本', async () => {
