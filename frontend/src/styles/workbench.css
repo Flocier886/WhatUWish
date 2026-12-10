@@ -966,6 +966,21 @@
   min-width: 0;
 }
 
+/* T-86：指导/停止独立动作组；按钮不参与压缩，文本不竖排。 */
+.wb-composer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.wb-inject-button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 .wb-cancel-hint {
   padding: 6px 4px 0;
   color: var(--muted);
@@ -1563,6 +1578,23 @@
 
   .wb-composer-hint {
     display: none;
+  }
+
+  /* T-86 390：工具行与动作行上下两行，杜绝能力菜单溢出覆盖“加入指导”。 */
+  .wb-composer-bar {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  .wb-composer-tools {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .wb-composer-actions {
+    flex: 1 1 100%;
+    justify-content: flex-end;
   }
 
   .wb-segment span {

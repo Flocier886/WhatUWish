@@ -1,5 +1,5 @@
 import type { AgentSummary, CancelRunResult, ConversationSnapshot, DeleteSessionResult, DesktopControlPayload, ReportContentDeltaPayload, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand, ToolProgressPayload, UserInputOption, UserInputRequest, UserInputStatus } from '@/domain/runtime/types';
-import type { ListSessionsOptions, RunEventAttachOptions, RunEventCursorHandler, RuntimeDataSource, SessionUpdatePatch, UserInputAnswerAck, UserInputAnswerCommand } from './RuntimeDataSource';
+import type { ListSessionsOptions, RunEventAttachOptions, RunEventCursorHandler, RuntimeDataSource, SessionUpdatePatch, UserInputAnswerAck, UserInputAnswerCommand, UserInputAnswerItem, UserInputQuestion } from './RuntimeDataSource';
 import { apiFetch } from './apiFetch';
 import { readEnvelope } from './api-envelope';
 import { AppError, isAppError, malformedResponse } from './app-error';
@@ -27,10 +27,28 @@ type RuntimeDeleteSessionResponse = {
   sessionId?: unknown; deleted?: unknown; runCount?: unknown; fileCount?: unknown; artifactCount?: unknown;
 };
 type RuntimeCancelRunResponse = { runId?: unknown; status?: unknown; accepted?: unknown };
+type RuntimeInjectRunResponse = { accepted?: unknown; mode?: unknown; runId?: unknown; message?: unknown };
+
+/** T-20261210-86 运行中指导：服务端稳定的小写 wire mode。 */
+export type RunInjectMode = 'queued' | 'new_run' | 'cancelling' | 'waiting_user_input';
+/** 受理结果；accepted=false 时文字仍保留在输入框，由调用方按 mode 映射提示。 */
+export interface InjectRunResult {
+  accepted: boolean;
+  mode: RunInjectMode;
+  runId: string;
+  message?: string;
+}
 type RuntimeUserInputResponse = {
   requestId?: unknown; runId?: unknown; sessionId?: unknown; kind?: unknown; question?: unknown;
   options?: unknown; allowFreeText?: unknown; status?: unknown; answerOptionId?: unknown; answerText?: unknown;
   resumeRequestId?: unknown; resumeRunId?: unknown; expiresAt?: unknown; answeredAt?: unknown;
+  questions?: unknown; answers?: unknown;
+};
+
+/** T-20261210-88：请求详情在旧 UserInputRequest 之上携带已规范化的多题快照/回答。 */
+export type UserInputRequestDetails = UserInputRequest & {
+  questions?: UserInputQuestion[];
+  answers?: UserInputAnswerItem[];
 };
 type RuntimeUserInputAnswerResponse = { requestId?: unknown; status?: unknown; resumeRequestId?: unknown };
 type IssuedFileSession = { sessionId?: unknown };
@@ -42,6 +60,8 @@ const eventTypes = new Set<RuntimeEvent['eventType']>([
 const cancelStatuses = new Set<CancelRunResult['status']>([
   'CANCELLING', 'QUEUED', 'CONNECTING', 'RUNNING', 'WAITING_USER_INPUT', 'COMPLETED', 'FAILED', 'CANCELLED', 'DISCONNECTED',
 ]);
+
+const injectModes = new Set<RunInjectMode>(['queued', 'new_run', 'cancelling', 'waiting_user_input']);
 
 function ensureRuntimeEvent(candidate: unknown, run: RunSummary): RuntimeEvent {
   if (!candidate || typeof candidate !== 'object') throw malformedResponse('收到的运行事件不是对象。');
@@ -202,8 +222,59 @@ function mapUserInputOptions(value: unknown): UserInputOption[] | undefined {
   return options.length > 0 ? options : undefined;
 }
 
+/** 题目快照：id/question 必需；header/options/multiSelect/allowOther 按后端契约收敛。 */
+function mapUserInputQuestion(value: unknown): UserInputQuestion | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const candidate = value as { id?: unknown; header?: unknown; question?: unknown; options?: unknown; multiSelect?: unknown; allowOther?: unknown };
+  const id = userInputText(candidate.id, 64);
+  const question = userInputText(candidate.question, 2000);
+  if (!id || !question) return undefined;
+  const header = userInputText(candidate.header, 20);
+  return {
+    id,
+    ...(header ? { header } : {}),
+    question,
+    options: mapUserInputOptions(candidate.options) ?? [],
+    multiSelect: candidate.multiSelect === true,
+    allowOther: candidate.allowOther !== false,
+  };
+}
+
+/** 后端保证 1–4 题；前端只消费规范化结果，缺 questions 时返回 undefined 以走旧单题。 */
+function mapUserInputQuestions(value: unknown): UserInputQuestion[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const questions = value.slice(0, 4).flatMap((item) => {
+    const question = mapUserInputQuestion(item);
+    return question ? [question] : [];
+  });
+  return questions.length > 0 ? questions : undefined;
+}
+
+function mapUserInputAnswers(value: unknown): UserInputAnswerItem[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const answers = value.slice(0, 4).flatMap((item): UserInputAnswerItem[] => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
+    const candidate = item as { questionId?: unknown; optionIds?: unknown; text?: unknown };
+    const questionId = userInputText(candidate.questionId, 64);
+    if (!questionId) return [];
+    const optionIds = Array.isArray(candidate.optionIds)
+      ? candidate.optionIds.slice(0, 6).flatMap((id): string[] => {
+        const optionId = userInputText(id, 64);
+        return optionId ? [optionId] : [];
+      })
+      : [];
+    const text = userInputText(candidate.text, 10000);
+    return [{
+      questionId,
+      ...(optionIds.length > 0 ? { optionIds } : {}),
+      ...(text ? { text } : {}),
+    }];
+  });
+  return answers.length > 0 ? answers : undefined;
+}
+
 /** 未知 kind 按普通问题降级；未知 status 的条目直接丢弃，避免把终态猜成可回答。 */
-function mapUserInputRequest(item: RuntimeUserInputResponse): UserInputRequest | undefined {
+function mapUserInputRequest(item: RuntimeUserInputResponse): UserInputRequestDetails | undefined {
   if (!item || typeof item !== 'object') return undefined;
   const requestId = userInputText(item.requestId, 64);
   const runId = userInputText(item.runId, 64);
@@ -214,7 +285,7 @@ function mapUserInputRequest(item: RuntimeUserInputResponse): UserInputRequest |
   const rawKind = typeof item.kind === 'string' ? item.kind.trim() : '';
   const kind = (userInputKinds.has(rawKind as UserInputRequest['kind']) ? rawKind
     : rawKind || 'QUESTION') as UserInputRequest['kind'];
-  const request: UserInputRequest = {
+  const request: UserInputRequestDetails = {
     requestId,
     runId,
     sessionId,
@@ -237,6 +308,10 @@ function mapUserInputRequest(item: RuntimeUserInputResponse): UserInputRequest |
   if (expiresAt) request.expiresAt = expiresAt;
   const answeredAt = dateValue(item.answeredAt);
   if (answeredAt) request.answeredAt = answeredAt;
+  const questions = mapUserInputQuestions(item.questions);
+  if (questions) request.questions = questions;
+  const answers = mapUserInputAnswers(item.answers);
+  if (answers) request.answers = answers;
   return request;
 }
 
@@ -323,6 +398,37 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
       throw malformedResponse('停止请求返回了无效数据。');
     }
     return { runId, status: data.status as CancelRunResult['status'], accepted: data.accepted };
+  }
+
+  /**
+   * T-20261210-86 运行中指导：只提交一条补充文本，不停止/重启 Run。
+   * 200 无论 accepted 真假都走 code=0000；400/404 仍由 readEnvelope 抛统一 AppError。
+   */
+  async injectRun(runId: string, text: string): Promise<InjectRunResult> {
+    let response: Response;
+    try {
+      response = await apiFetch(`/api/v1/runtime-events/runs/${encodeURIComponent(runId)}/inject`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ text }),
+      });
+    } catch (cause) {
+      if (isAppError(cause)) throw cause;
+      throw networkFailure('网络不可用，指导未加入，文字已保留。');
+    }
+    const data = await readEnvelope<RuntimeInjectRunResponse>(response);
+    if (!data || typeof data !== 'object' || data.runId !== runId
+      || typeof data.accepted !== 'boolean'
+      || typeof data.mode !== 'string' || !injectModes.has(data.mode as RunInjectMode)) {
+      throw malformedResponse('加入指导返回了无效数据。');
+    }
+    const result: InjectRunResult = {
+      accepted: data.accepted,
+      mode: data.mode as RunInjectMode,
+      runId,
+    };
+    if (typeof data.message === 'string' && data.message.trim()) result.message = data.message.trim();
+    return result;
   }
 
   async subscribeRunEvents(
@@ -555,12 +661,12 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
   }
 
   /** T-09 查询 Run 的问题；未知字段一律丢弃，跨 Run 条目不得进入当前 Run 的界面。 */
-  async listUserInputs(runId: string): Promise<UserInputRequest[]> {
+  async listUserInputs(runId: string): Promise<UserInputRequestDetails[]> {
     const response = await apiFetch(`/api/v1/runtime-events/runs/${encodeURIComponent(runId)}/user-inputs`,
       { headers: { Accept: 'application/json' } });
     const data = await readEnvelope<unknown>(response);
     if (!Array.isArray(data)) throw malformedResponse('问题列表返回了无效数据。');
-    return data.flatMap((item): UserInputRequest[] => {
+    return data.flatMap((item): UserInputRequestDetails[] => {
       if (!item || typeof item !== 'object') return [];
       const request = mapUserInputRequest(item as RuntimeUserInputResponse);
       return request && request.runId === runId ? [request] : [];
@@ -574,7 +680,10 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
       response = await apiFetch(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}/user-inputs/${encodeURIComponent(requestId)}/answer`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ optionId: answer.optionId ?? null, text: answer.text ?? null }),
+        // 多题走 answers；旧单题继续用 optionId+text（后端两者都兼容，歧义时以 answers 优先）。
+        body: JSON.stringify(answer.answers
+          ? { answers: answer.answers }
+          : { optionId: answer.optionId ?? null, text: answer.text ?? null }),
       });
     } catch (cause) {
       if (isAppError(cause)) throw cause;

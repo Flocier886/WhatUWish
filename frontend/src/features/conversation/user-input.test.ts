@@ -190,4 +190,47 @@ describe('HITL user input projection', () => {
     clearUserInputDraft('ui_1');
     expect(readUserInputDraft('ui_1')).toEqual({});
   });
+
+  it('T-88 多题 questions/answers 覆盖等待事件，并生成逐题摘要', () => {
+    const questions = [
+      { id: 'q1', header: '研究范围', question: '这次研究覆盖哪些来源？',
+        options: [{ id: 'official', label: '仅官方文档' }], multiSelect: false, allowOther: true },
+      { id: 'q2', header: '来源筛选', question: '需要包含哪些来源？',
+        options: [{ id: 'blog', label: '博客' }, { id: 'news', label: '新闻' }], multiSelect: true, allowOther: true },
+    ];
+    const details = {
+      ...request({ status: 'ANSWERED' }),
+      questions,
+      answers: [
+        { questionId: 'q1', optionIds: ['official'], text: '只要官方' },
+        { questionId: 'q2', optionIds: ['blog', 'news'] },
+      ],
+    };
+    const snapshot = derive({ requests: { ui_1: details } });
+
+    expect(snapshot?.questions).toEqual(questions);
+    expect(snapshot?.answers).toEqual(details.answers);
+    expect(answeredSummary(snapshot!)).toBe('1. 研究范围：仅官方文档、只要官方；2. 来源筛选：博客、新闻');
+  });
+
+  it('T-88 多题草稿往返当前步与逐题回答', () => {
+    writeUserInputDraft('ui_multi', {
+      currentIndex: 2,
+      answers: [
+        { questionId: 'q1', optionIds: ['official'] },
+        { questionId: 'q2', text: '近 30 天' },
+      ],
+    });
+    expect(readUserInputDraft('ui_multi')).toEqual({
+      optionId: undefined,
+      text: undefined,
+      currentIndex: 2,
+      answers: [
+        { questionId: 'q1', optionIds: ['official'] },
+        { questionId: 'q2', text: '近 30 天' },
+      ],
+    });
+    clearUserInputDraft('ui_multi');
+    expect(readUserInputDraft('ui_multi')).toEqual({});
+  });
 });

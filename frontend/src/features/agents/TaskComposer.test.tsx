@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { demoAgents } from '@/mocks/runtime-fixtures';
+import { AppError } from '@/gateways/app-error';
+import type { InjectRunResult } from '@/gateways/RuntimeEventApiDataSource';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
 import { TaskComposer } from './TaskComposer';
 
@@ -454,5 +456,149 @@ describe('TaskComposer 附件队列（拖拽 / 粘贴 / 校验 / 字数）', () 
     fireEvent.change(textarea, { target: { value: 'a'.repeat(8001) } });
     expect(textarea.value).toHaveLength(8000);
     expect(screen.getByText('8000 / 8000')).toBeInTheDocument();
+  });
+});
+
+describe('TaskComposer 运行中加入指导（T-20261210-86）', () => {
+  const injected = (mode: InjectRunResult['mode'], accepted = false): InjectRunResult =>
+    ({ accepted, mode, runId: 'run-live' });
+
+  it('只有 activeRunId 且输入非空时才显示“加入指导”，首页不显示', async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      activeRunId="run-live" onSelect={vi.fn()} onSubmit={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: '加入指导' })).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText('消息'), '补充指导');
+    expect(screen.getByRole('button', { name: '加入指导' })).toBeInTheDocument();
+    unmount();
+
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={vi.fn()} />);
+    await user.type(screen.getByLabelText('消息'), '普通任务');
+    expect(screen.queryByRole('button', { name: '加入指导' })).not.toBeInTheDocument();
+  });
+
+  it('390 结构：加入指导在独立动作行，文本不换行且非绝对定位', async () => {
+    const user = userEvent.setup();
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      activeRunId="run-live" onInjectRun={vi.fn()} onCancelRun={vi.fn()} onSelect={vi.fn()} onSubmit={vi.fn()} />);
+    await user.type(screen.getByLabelText('消息'), '指导');
+
+    const button = screen.getByRole('button', { name: '加入指导' });
+    expect(button).toBeVisible();
+    expect(button).toHaveClass('wb-inject-button');
+    expect(button).toHaveTextContent(/^加入指导$/);
+    expect(button.style.position).not.toBe('absolute');
+    // 动作组与工具区分行，停止按钮与指导同组；命中区仍需 W5 真实指针复验。
+    expect(button.closest('.wb-composer-tools')).toBeNull();
+    const actions = button.closest('.wb-composer-actions');
+    expect(actions).not.toBeNull();
+    expect(actions?.contains(screen.getByRole('button', { name: '停止运行' }))).toBe(true);
+  });
+
+  it('queued：调用一次正确 runId+text，清空输入并显示成功提示，停止入口仍在', async () => {
+    const user = userEvent.setup();
+    const onInjectRun = vi.fn().mockResolvedValue(injected('queued', true));
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      activeRunId="run-live" onInjectRun={onInjectRun} onCancelRun={vi.fn()} onSelect={vi.fn()} onSubmit={vi.fn()} />);
+
+    await user.type(screen.getByLabelText('消息'), '  先查官方文档  ');
+    await user.click(screen.getByRole('button', { name: '加入指导' }));
+
+    await waitFor(() => expect(onInjectRun).toHaveBeenCalledTimes(1));
+    expect(onInjectRun).toHaveBeenCalledWith('run-live', '先查官方文档');
+    expect(screen.getByLabelText('消息')).toHaveValue('');
+    expect(screen.getByText('指导已加入，将在下一步生效。')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '停止运行' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['new_run', '当前运行已结束，可作为新消息发送。'],
+    ['cancelling', '正在停止，未加入指导。'],
+    ['waiting_user_input', '正在等待你的回答，请先回答。'],
+  ] as const)('拒绝模式 %s：保留文字并显示对应提示，不出现成功样式', async (mode, message) => {
+    const user = userEvent.setup();
+    const onInjectRun = vi.fn().mockResolvedValue(injected(mode));
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      activeRunId="run-live" onInjectRun={onInjectRun} onSelect={vi.fn()} onSubmit={vi.fn()} />);
+
+    await user.type(screen.getByLabelText('消息'), '保留的指导文字');
+    await user.click(screen.getByRole('button', { name: '加入指导' }));
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.getByLabelText('消息')).toHaveValue('保留的指导文字');
+    expect(screen.queryByText('指导已加入，将在下一步生效。')).not.toBeInTheDocument();
+  });
+
+  it('404：保留文字并提示运行已结束/刷新状态', async () => {
+    const user = userEvent.setup();
+    const onInjectRun = vi.fn().mockRejectedValue(new AppError({
+      status: 404, code: 'NOT_FOUND', message: '运行不存在或已被删除', retryable: false, action: 'BACK',
+    }));
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      activeRunId="run-live" onInjectRun={onInjectRun} onSelect={vi.fn()} onSubmit={vi.fn()} />);
+
+    await user.type(screen.getByLabelText('消息'), '不能丢的文字');
+    await user.click(screen.getByRole('button', { name: '加入指导' }));
+
+    expect(await screen.findByText('运行不存在或已结束，已刷新状态。')).toBeInTheDocument();
+    expect(screen.getByLabelText('消息')).toHaveValue('不能丢的文字');
+  });
+
+  it('400/网络错误：保留文字并给出可重试的就地错误', async () => {
+    const user = userEvent.setup();
+    const onInjectRun = vi.fn()
+      .mockRejectedValueOnce(new AppError({
+        status: 400, code: 'VALIDATION_FAILED', message: '指导内容不能为空', retryable: false, action: 'FIX_INPUT',
+      }))
+      .mockRejectedValueOnce(new AppError({
+        status: 0, code: 'NETWORK_ERROR', message: '网络不可用', retryable: true, action: 'RETRY',
+      }));
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      activeRunId="run-live" onInjectRun={onInjectRun} onSelect={vi.fn()} onSubmit={vi.fn()} />);
+
+    await user.type(screen.getByLabelText('消息'), '待重试文字');
+    await user.click(screen.getByRole('button', { name: '加入指导' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('指导内容无效，请修改后重试。');
+    expect(screen.getByLabelText('消息')).toHaveValue('待重试文字');
+
+    await user.click(screen.getByRole('button', { name: '加入指导' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('网络不可用，指导未加入，文字已保留，可重试。');
+    expect(screen.getByLabelText('消息')).toHaveValue('待重试文字');
+  });
+
+  it('提交中禁用防重复：按钮显示“正在加入…”且再次点击不重复请求', async () => {
+    const user = userEvent.setup();
+    let resolveInject: (value: InjectRunResult) => void = () => undefined;
+    const onInjectRun = vi.fn().mockImplementation(() => new Promise<InjectRunResult>((resolve) => {
+      resolveInject = resolve;
+    }));
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      activeRunId="run-live" onInjectRun={onInjectRun} onSelect={vi.fn()} onSubmit={vi.fn()} />);
+
+    await user.type(screen.getByLabelText('消息'), '提交中的指导');
+    await user.click(screen.getByRole('button', { name: '加入指导' }));
+    const busy = await screen.findByRole('button', { name: '正在加入…' });
+    expect(busy).toBeDisabled();
+    expect(busy).toHaveAttribute('aria-busy', 'true');
+    fireEvent.click(busy);
+    expect(onInjectRun).toHaveBeenCalledTimes(1);
+
+    await act(async () => { resolveInject(injected('queued', true)); });
+    expect(await screen.findByText('指导已加入，将在下一步生效。')).toBeInTheDocument();
+  });
+
+  it('Enter 不触发 inject，草稿保留', async () => {
+    const user = userEvent.setup();
+    const onInjectRun = vi.fn().mockResolvedValue(injected('queued', true));
+    const onSubmit = vi.fn();
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      activeRunId="run-live" onInjectRun={onInjectRun} onSubmit={onSubmit} onSelect={vi.fn()} />);
+
+    await user.type(screen.getByLabelText('消息'), '运行中按回车{Enter}');
+
+    expect(onInjectRun).not.toHaveBeenCalled();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('消息')).toHaveValue('运行中按回车');
   });
 });

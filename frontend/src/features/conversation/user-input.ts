@@ -1,6 +1,7 @@
 import type {
   RunSummary, RunWaitingUserInputPayload, RuntimeEvent, UserInputOption, UserInputRequest, UserInputStatus,
 } from '@/domain/runtime/types';
+import type { UserInputAnswerItem, UserInputQuestion } from '@/gateways/RuntimeDataSource';
 import { isAppError, RUN_IN_PROGRESS_MESSAGE, runInProgressDetails, toAppError } from '@/gateways/app-error';
 
 /** Provider 保存的查询状态：ERROR 时界面只能重试，不能把等待 Run 当作完成。 */
@@ -18,6 +19,10 @@ export interface UserInputSnapshot {
   question: string;
   options: UserInputOption[];
   allowFreeText: boolean;
+  /** T-88：后端多题快照；缺失表示旧单题响应，Dock 继续走原单题布局。 */
+  questions?: UserInputQuestion[];
+  /** 多题回答（已回答后供逐题摘要）；旧单题仍用 answerOptionId/answerText。 */
+  answers?: UserInputAnswerItem[];
   expiresAt?: string;
   status: UserInputStatus;
   answerOptionId?: string;
@@ -65,6 +70,9 @@ interface WaitingEventInput {
   question?: string;
   options: UserInputOption[];
   allowFreeText: boolean;
+  /** 等待事件本身不带多题；查询结果覆盖时补齐。 */
+  questions?: UserInputQuestion[];
+  answers?: UserInputAnswerItem[];
   expiresAt?: string;
 }
 
@@ -90,6 +98,11 @@ export function readWaitingUserInputEvent(event: RuntimeEvent): WaitingEventInpu
 }
 
 function overlayRequest(base: WaitingEventInput, request: UserInputRequest): WaitingEventInput {
+  // 多题字段由网关在 UserInputRequestDetails 上补齐；旧单题响应没有这两个字段。
+  const details = request as UserInputRequest & {
+    questions?: UserInputQuestion[];
+    answers?: UserInputAnswerItem[];
+  };
   return {
     ...base,
     requestId: request.requestId,
@@ -97,6 +110,8 @@ function overlayRequest(base: WaitingEventInput, request: UserInputRequest): Wai
     question: request.question || base.question,
     options: request.options ?? base.options,
     allowFreeText: request.allowFreeText,
+    ...(details.questions?.length ? { questions: details.questions } : {}),
+    ...(details.answers?.length ? { answers: details.answers } : {}),
     expiresAt: request.expiresAt ?? base.expiresAt,
   };
 }
@@ -131,6 +146,8 @@ export function deriveRunUserInput(
     question: merged.question ?? '',
     options: merged.options,
     allowFreeText: merged.allowFreeText,
+    ...(merged.questions ? { questions: merged.questions } : {}),
+    ...(merged.answers ? { answers: merged.answers } : {}),
     expiresAt: merged.expiresAt,
     status: effectiveStatus,
     answerOptionId: request?.answerOptionId,
@@ -182,7 +199,23 @@ export function selectActiveUserInput(
   return undefined;
 }
 
-export function answeredSummary(snapshot: Pick<UserInputSnapshot, 'answerOptionId' | 'answerText' | 'options'>): string {
+function clipLabel(value: string, max = 40): string {
+  return value.length > max ? `${value.slice(0, max)}…` : value;
+}
+
+/** 多题回答按题目顺序逐题摘要；旧单题仍返回原选项/文本摘要。 */
+export function answeredSummary(snapshot: Pick<UserInputSnapshot,
+  'answerOptionId' | 'answerText' | 'options' | 'questions' | 'answers'>): string {
+  if (snapshot.questions?.length && snapshot.answers?.length) {
+    return snapshot.questions.map((question, index) => {
+      const answer = snapshot.answers!.find((item) => item.questionId === question.id);
+      const labels = (answer?.optionIds ?? []).map((optionId) =>
+        question.options.find((option) => option.id === optionId)?.label ?? optionId);
+      const text = answer?.text?.trim();
+      const value = [...labels, text].filter(Boolean).join('、') || '未作答';
+      return `${index + 1}. ${question.header || clipLabel(question.question)}：${value}`;
+    }).join('；');
+  }
   if (snapshot.answerOptionId) {
     const option = snapshot.options.find((item) => item.id === snapshot.answerOptionId);
     if (option) return option.label;
@@ -270,23 +303,60 @@ export function presentResumeError(error: unknown): string {
   return appError.message.trim() || '回答已保存，但运行未能继续。请重试。';
 }
 
+/** T-88：多题草稿按 questionId 保存，并记住当前步；旧单题仍只存 optionId/text。 */
+export interface UserInputDraftAnswer {
+  questionId: string;
+  optionIds?: string[];
+  text?: string;
+}
+
 export interface UserInputDraft {
   optionId?: string;
   text?: string;
+  currentIndex?: number;
+  /** 多题最远可回看步：未访问题号禁用，刷新后仍保留已访范围。 */
+  maxVisited?: number;
+  answers?: UserInputDraftAnswer[];
 }
 
 function draftKey(requestId: string): string {
   return `whatuwish:hitl-draft:${requestId}`;
 }
 
+function readDraftAnswers(value: unknown): UserInputDraftAnswer[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const answers = value.slice(0, 4).flatMap((item): UserInputDraftAnswer[] => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
+    const candidate = item as { questionId?: unknown; optionIds?: unknown; text?: unknown };
+    if (typeof candidate.questionId !== 'string' || !candidate.questionId.trim()) return [];
+    const optionIds = Array.isArray(candidate.optionIds)
+      ? candidate.optionIds.filter((id): id is string => typeof id === 'string' && Boolean(id.trim())).slice(0, 6)
+      : undefined;
+    return [{
+      questionId: candidate.questionId,
+      ...(optionIds?.length ? { optionIds } : {}),
+      ...(typeof candidate.text === 'string' ? { text: candidate.text } : {}),
+    }];
+  });
+  return answers.length > 0 ? answers : undefined;
+}
+
 export function readUserInputDraft(requestId: string): UserInputDraft {
   try {
     const raw = window.localStorage.getItem(draftKey(requestId));
     if (!raw) return {};
-    const parsed = JSON.parse(raw) as { optionId?: unknown; text?: unknown };
+    const parsed = JSON.parse(raw) as {
+      optionId?: unknown; text?: unknown; currentIndex?: unknown; maxVisited?: unknown; answers?: unknown;
+    };
+    const answers = readDraftAnswers(parsed.answers);
     return {
       optionId: typeof parsed.optionId === 'string' ? parsed.optionId : undefined,
       text: typeof parsed.text === 'string' ? parsed.text : undefined,
+      ...(typeof parsed.currentIndex === 'number' && Number.isInteger(parsed.currentIndex) && parsed.currentIndex >= 0
+        ? { currentIndex: parsed.currentIndex } : {}),
+      ...(typeof parsed.maxVisited === 'number' && Number.isInteger(parsed.maxVisited) && parsed.maxVisited >= 0
+        ? { maxVisited: parsed.maxVisited } : {}),
+      ...(answers ? { answers } : {}),
     };
   } catch {
     return {};
@@ -295,8 +365,15 @@ export function readUserInputDraft(requestId: string): UserInputDraft {
 
 export function writeUserInputDraft(requestId: string, draft: UserInputDraft): void {
   try {
-    if (!draft.optionId && !draft.text) window.localStorage.removeItem(draftKey(requestId));
-    else window.localStorage.setItem(draftKey(requestId), JSON.stringify(draft));
+    const hasAnswers = draft.answers?.some((answer) =>
+      (answer.optionIds?.length ?? 0) > 0 || Boolean(answer.text?.trim()));
+    const hasStep = (typeof draft.currentIndex === 'number' && draft.currentIndex > 0)
+      || (typeof draft.maxVisited === 'number' && draft.maxVisited > 0);
+    if (!draft.optionId && !draft.text && !hasAnswers && !hasStep) {
+      window.localStorage.removeItem(draftKey(requestId));
+    } else {
+      window.localStorage.setItem(draftKey(requestId), JSON.stringify(draft));
+    }
   } catch {
     // 本地存储不可用时只影响刷新恢复，不阻塞回答。
   }

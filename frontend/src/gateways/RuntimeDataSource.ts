@@ -1,9 +1,27 @@
-import type { AgentSummary, CancelRunResult, ConversationSnapshot, DeleteSessionResult, DesktopControlPayload, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand, UserInputRequest } from '@/domain/runtime/types';
+import type { AgentSummary, CancelRunResult, ConversationSnapshot, DeleteSessionResult, DesktopControlPayload, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand, UserInputOption, UserInputRequest } from '@/domain/runtime/types';
 
-/** T-09 HITL：回答命令与续跑确认；optionId 与 text 至少一个非空。 */
+/** T-20261210-88：多题提问的规范化题目（后端 questions；旧单题响应没有该字段）。 */
+export interface UserInputQuestion {
+  id: string;
+  header?: string;
+  question: string;
+  options: UserInputOption[];
+  multiSelect: boolean;
+  allowOther: boolean;
+}
+
+/** 单题回答；多选 optionIds ≥1，单选恰好 1，text 为“其他/自由文本”。 */
+export interface UserInputAnswerItem {
+  questionId: string;
+  optionIds?: string[];
+  text?: string;
+}
+
+/** T-09 HITL / T-88：旧 optionId+text 与多题 answers 二选一；单题仍可走旧 payload。 */
 export interface UserInputAnswerCommand {
   optionId?: string;
   text?: string;
+  answers?: UserInputAnswerItem[];
 }
 
 export interface UserInputAnswerAck {

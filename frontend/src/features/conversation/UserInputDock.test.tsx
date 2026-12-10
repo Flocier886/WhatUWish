@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from '@/gateways/app-error';
+import type { UserInputAnswerItem, UserInputQuestion } from '@/gateways/RuntimeDataSource';
 import {
   readUserInputDraft, requestUserInputDockFocus, writeUserInputDraft, type UserInputSnapshot,
 } from './user-input';
@@ -27,7 +28,7 @@ function snapshot(overrides: Partial<UserInputSnapshot> = {}): UserInputSnapshot
 }
 
 function renderDock(overrides: Partial<UserInputSnapshot> = {}, handlers: {
-  onAnswer?: (optionId: string | undefined, text: string | undefined) => Promise<boolean>;
+  onAnswer?: (optionId: string | undefined, text: string | undefined, answers?: UserInputAnswerItem[]) => Promise<boolean>;
   onStop?: () => void; onRetryLoad?: () => void; onRefreshStatus?: () => void;
   onOpenRunningRun?: (path: string) => void; cancelling?: boolean;
 } = {}) {
@@ -186,5 +187,240 @@ describe('UserInputDock', () => {
     await user.click(screen.getByRole('button', { name: '停止运行' }));
     expect(onStop).toHaveBeenCalled();
     expect(onAnswer).not.toHaveBeenCalled();
+  });
+});
+
+const multiQuestions: UserInputQuestion[] = [
+  {
+    id: 'q1', header: '研究范围', question: '这次研究覆盖哪些来源？',
+    options: [{ id: 'official', label: '仅官方文档' }, { id: 'market', label: '市场报告' }],
+    multiSelect: false, allowOther: true,
+  },
+  {
+    id: 'q2', header: '输出格式', question: '希望输出什么格式？',
+    options: [{ id: 'md', label: 'Markdown' }, { id: 'html', label: 'HTML' }],
+    multiSelect: false, allowOther: false,
+  },
+  {
+    id: 'q3', header: '来源筛选', question: '需要包含哪些来源？',
+    options: [{ id: 'blog', label: '博客' }, { id: 'news', label: '新闻' }],
+    multiSelect: true, allowOther: true,
+  },
+];
+
+function multiOverrides(questions: UserInputQuestion[] = multiQuestions): Partial<UserInputSnapshot> {
+  return {
+    questions,
+    question: questions[0].question,
+    options: questions[0].options,
+    allowFreeText: questions[0].allowOther,
+  };
+}
+
+const singleMultiQuestions: UserInputQuestion[] = [{
+  id: 'q1', header: '时间范围', question: '统计近多久？',
+  options: [{ id: '30d', label: '近 30 天' }, { id: '90d', label: '近 90 天' }],
+  multiSelect: false, allowOther: true,
+}];
+
+describe('UserInputDock 多题逐题步进（T-20261210-88）', () => {
+  beforeEach(() => window.localStorage.clear());
+
+  it('3 题显示真实题号与 tabs；未答当前题不能前进，错误聚焦首项', async () => {
+    const user = userEvent.setup();
+    const { onAnswer } = renderDock(multiOverrides());
+
+    expect(screen.getByText('第 1 / 3 题')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^第 1 题/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /^第 1 题/ })).toHaveAttribute('aria-current', 'step');
+    expect(screen.getByRole('button', { name: '上一题' })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: '下一题' }));
+    expect(screen.getByText('第 1 / 3 题')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('请选择选项');
+    await waitFor(() => expect(screen.getByRole('radio', { name: /仅官方文档/ })).toHaveFocus());
+    expect(onAnswer).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('radio', { name: /仅官方文档/ }));
+    await user.click(screen.getByRole('button', { name: '下一题' }));
+    expect(screen.getByText('第 2 / 3 题')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^第 2 题/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /^第 1 题/ })).toHaveTextContent('✓');
+  });
+
+  it('3 题单选 + 多选 + 其他按题目顺序整体提交', async () => {
+    const user = userEvent.setup();
+    const { onAnswer } = renderDock(multiOverrides());
+
+    await user.click(screen.getByRole('radio', { name: /仅官方文档/ }));
+    await user.click(screen.getByRole('button', { name: '下一题' }));
+    await user.click(screen.getByRole('radio', { name: /Markdown/ }));
+    await user.click(screen.getByRole('button', { name: '下一题' }));
+    await user.click(screen.getByRole('checkbox', { name: /博客/ }));
+    await user.click(screen.getByRole('checkbox', { name: /新闻/ }));
+    await user.type(screen.getByLabelText('其他回答（可选）'), '只看近一周');
+    await user.click(screen.getByRole('button', { name: '提交全部回答' }));
+
+    await waitFor(() => expect(onAnswer).toHaveBeenCalledWith(undefined, undefined, [
+      { questionId: 'q1', optionIds: ['official'] },
+      { questionId: 'q2', optionIds: ['md'] },
+      { questionId: 'q3', optionIds: ['blog', 'news'], text: '只看近一周' },
+    ]));
+    expect(readUserInputDraft('ui_1')).toEqual({});
+  });
+
+  it('未访问题号禁用；答完当前题后下一题解锁，回改不会重新禁用已访题', async () => {
+    const user = userEvent.setup();
+    renderDock(multiOverrides());
+
+    expect(screen.getByRole('tab', { name: /^第 1 题/ })).toBeEnabled();
+    expect(screen.getByRole('tab', { name: /^第 2 题/ })).toBeDisabled();
+    expect(screen.getByRole('tab', { name: /^第 3 题/ })).toBeDisabled();
+
+    await user.click(screen.getByRole('radio', { name: /仅官方文档/ }));
+    await user.click(screen.getByRole('button', { name: '下一题' }));
+    expect(screen.getByRole('tab', { name: /^第 2 题/ })).toBeEnabled();
+    expect(screen.getByRole('tab', { name: /^第 3 题/ })).toBeDisabled();
+    expect(screen.getByRole('tab', { name: /^第 1 题/ })).toHaveTextContent('✓');
+
+    // 回改第 1 题：第 2 题仍保持已访可点，不会因回看而重新禁用。
+    await user.click(screen.getByRole('tab', { name: /^第 1 题/ }));
+    expect(screen.getByText('第 1 / 3 题')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^第 1 题/ })).toHaveAttribute('aria-current', 'step');
+    expect(screen.getByRole('tab', { name: /^第 2 题/ })).toBeEnabled();
+    expect(screen.getByRole('tab', { name: /^第 3 题/ })).toBeDisabled();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('提交全部时跳到第一处漏答并阻止半份提交，错误题可回改', async () => {
+    const user = userEvent.setup();
+    const { onAnswer } = renderDock(multiOverrides());
+
+    // 先用“其他”文本作答 q1，再到 q3；随后回改清空 q1 制造漏答。
+    await user.type(screen.getByLabelText('其他回答（可选）'), '只看官方');
+    await user.click(screen.getByRole('button', { name: '下一题' }));
+    await user.click(screen.getByRole('radio', { name: /Markdown/ }));
+    await user.click(screen.getByRole('button', { name: '下一题' }));
+    await user.click(screen.getByRole('checkbox', { name: /博客/ }));
+    await user.click(screen.getByRole('tab', { name: /^第 1 题/ }));
+    await user.clear(screen.getByLabelText('其他回答（可选）'));
+    await user.click(screen.getByRole('tab', { name: /^第 3 题/ }));
+    await user.click(screen.getByRole('button', { name: '提交全部回答' }));
+
+    expect(screen.getByText('第 1 / 3 题')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '这次研究覆盖哪些来源？' })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('请选择选项');
+    expect(screen.getByRole('tab', { name: /^第 1 题/ })).toBeEnabled();
+    expect(onAnswer).not.toHaveBeenCalled();
+
+    // 错误题就地修正后仍可继续。
+    await user.click(screen.getByRole('radio', { name: /仅官方文档/ }));
+    await user.click(screen.getByRole('button', { name: '下一题' }));
+    expect(screen.getByText('第 2 / 3 题')).toBeInTheDocument();
+  });
+
+  it('刷新恢复当前步、逐题选择与其他文本草稿', async () => {
+    const user = userEvent.setup();
+    writeUserInputDraft('ui_1', {
+      currentIndex: 2,
+      answers: [
+        { questionId: 'q1', optionIds: ['market'] },
+        { questionId: 'q2', optionIds: ['html'] },
+        { questionId: 'q3', optionIds: ['news'], text: '只看新闻' },
+      ],
+    });
+    renderDock(multiOverrides());
+
+    expect(screen.getByText('第 3 / 3 题')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^第 3 题/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('checkbox', { name: /新闻/ })).toBeChecked();
+    expect(screen.getByLabelText('其他回答（可选）')).toHaveValue('只看新闻');
+
+    await user.click(screen.getByRole('tab', { name: /^第 2 题/ }));
+    expect(screen.getByRole('radio', { name: /HTML/ })).toBeChecked();
+  });
+
+  it('刷新保留已访范围：已访后置题可回看，未访题仍禁用', () => {
+    writeUserInputDraft('ui_1', {
+      currentIndex: 0,
+      maxVisited: 1,
+      answers: [{ questionId: 'q1', optionIds: ['official'] }],
+    });
+    renderDock(multiOverrides());
+
+    expect(screen.getByText('第 1 / 3 题')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^第 1 题/ })).toBeEnabled();
+    expect(screen.getByRole('tab', { name: /^第 2 题/ })).toBeEnabled();
+    expect(screen.getByRole('tab', { name: /^第 3 题/ })).toBeDisabled();
+  });
+
+  it('提交中锁定输入与 tabs，停止入口保留', () => {
+    renderDock({ ...multiOverrides(singleMultiQuestions), submitting: true });
+    expect(screen.getByRole('button', { name: '正在继续…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '停止运行' })).toBeEnabled();
+    expect(screen.getByRole('radio', { name: /近 30 天/ })).toBeDisabled();
+    expect(screen.getByLabelText('其他回答（可选）')).toBeDisabled();
+    expect(screen.getByTestId('user-input-dock')).toHaveAttribute('aria-busy', 'true');
+  });
+
+  it('过期多题只读，不显示题目输入与导航', () => {
+    renderDock({ ...multiOverrides(), status: 'EXPIRED' });
+    expect(screen.getByText('问题已过期，无法回答。可以停止该运行。')).toBeInTheDocument();
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByText('第 1 / 3 题')).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '停止运行' })).toBeInTheDocument();
+  });
+
+  it('409 多题锁定输入，只提供刷新状态与停止', () => {
+    const onRefreshStatus = vi.fn();
+    renderDock({
+      ...multiOverrides(), answerError: new AppError({ status: 409, code: 'USER_INPUT_NOT_ANSWERABLE', message: '已结束' }),
+    }, { onRefreshStatus });
+
+    expect(screen.getByRole('alert')).toHaveTextContent('请刷新后查看当前状态');
+    expect(screen.queryByRole('button', { name: '提交全部回答' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '下一题' })).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^第 1 题/ })).toBeDisabled();
+    screen.getByRole('button', { name: '刷新问题状态' }).click();
+    expect(onRefreshStatus).toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: '停止运行' })).toBeInTheDocument();
+  });
+
+  it('1 题也按多题布局；网络失败保留输入并可重试提交', async () => {
+    const user = userEvent.setup();
+    const onAnswer = vi.fn().mockResolvedValue(false);
+    renderDock({
+      ...multiOverrides(singleMultiQuestions),
+      answerError: new AppError({ status: 0, code: 'NETWORK_ERROR', message: '断网' }),
+    }, { onAnswer });
+
+    expect(screen.getByText('第 1 / 1 题')).toBeInTheDocument();
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('网络连接中断');
+    await user.click(screen.getByRole('radio', { name: /近 30 天/ }));
+    await user.click(screen.getByRole('button', { name: '重试提交' }));
+    expect(onAnswer).toHaveBeenCalledWith(undefined, undefined, [{ questionId: 'q1', optionIds: ['30d'] }]);
+  });
+
+  it('4 题边界：题号与 tabs 完整，最后一题提供提交全部回答', async () => {
+    const user = userEvent.setup();
+    const four: UserInputQuestion[] = [1, 2, 3, 4].map((index) => ({
+      id: `q${index}`, header: `第 ${index} 组`, question: `问题 ${index}？`,
+      options: [{ id: `o${index}`, label: `选项 ${index}` }], multiSelect: false, allowOther: false,
+    }));
+    renderDock(multiOverrides(four));
+
+    expect(screen.getByText('第 1 / 4 题')).toBeInTheDocument();
+    expect(screen.getAllByRole('tab')).toHaveLength(4);
+    expect(screen.getByRole('tab', { name: /^第 4 题/ })).toBeDisabled();
+    for (let index = 0; index < 3; index += 1) {
+      await user.click(screen.getByRole('radio', { name: new RegExp(`选项 ${index + 1}`) }));
+      await user.click(screen.getByRole('button', { name: '下一题' }));
+    }
+    expect(screen.getByText('第 4 / 4 题')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^第 4 题/ })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '提交全部回答' })).toBeInTheDocument();
   });
 });

@@ -1,7 +1,8 @@
 import { ChevronDown, RefreshCw, Square } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Badge, Button, IconButton, InlineNotice, Skeleton, Textarea, type BadgeTone } from '@/components/ui';
 import { activeRunPath, runInProgressDetails } from '@/gateways/app-error';
+import type { UserInputAnswerItem, UserInputQuestion } from '@/gateways/RuntimeDataSource';
 import {
   clearUserInputDraft, describeExpiry, presentAnswerError, readUserInputDraft, USER_INPUT_DOCK_FOCUS_EVENT,
   writeUserInputDraft, type UserInputSnapshot,
@@ -11,7 +12,8 @@ import styles from './UserInputDock.module.css';
 interface UserInputDockProps {
   snapshot: UserInputSnapshot;
   cancelling: boolean;
-  onAnswer(optionId: string | undefined, text: string | undefined): Promise<boolean>;
+  /** 旧单题用前两个参数；多题用 answers（questionId/optionIds/text）整体提交。 */
+  onAnswer(optionId: string | undefined, text: string | undefined, answers?: UserInputAnswerItem[]): Promise<boolean>;
   onStop(): void;
   onRetryLoad(): void;
   onRefreshStatus(): void;
@@ -20,8 +22,34 @@ interface UserInputDockProps {
 }
 
 const VALIDATION_MESSAGE = '还没有回答。先选择一个选项，或写一段回答，再提交。';
+const LEGACY_QUESTION_ID = 'q1';
+const FIELD_SELECTOR = 'input[type="radio"]:not(:disabled), input[type="checkbox"]:not(:disabled), textarea:not(:disabled), button[data-hitl-primary]:not(:disabled)';
 
-/** 方案 B：等待期间替代普通输入框；桌面常驻，窄屏为底部 sheet。 */
+interface QuestionAnswer {
+  optionIds: string[];
+  text: string;
+}
+
+/** 逐题校验：漏答、多选为空、单选多选、越界选项、other 文本不被允许。 */
+function validateQuestion(question: UserInputQuestion, answer: QuestionAnswer | undefined): string | undefined {
+  const optionIds = answer?.optionIds ?? [];
+  const text = answer?.text.trim();
+  if (optionIds.length === 0 && !text) {
+    return question.options.length > 0 ? '请选择选项，或填写“其他回答”。' : '请填写回答。';
+  }
+  if (!question.multiSelect && optionIds.length > 1) return '单选题只能选择一个选项。';
+  if (question.options.length > 0 && optionIds.some((id) => !question.options.some((option) => option.id === id))) {
+    return '选项已变化，请重新选择。';
+  }
+  if (text && !question.allowOther) return '该问题不支持自由文本。';
+  return undefined;
+}
+
+function pickQuestion(questions: UserInputQuestion[], index: number): UserInputQuestion {
+  return questions[Math.min(Math.max(index, 0), questions.length - 1)] ?? questions[0];
+}
+
+/** 方案 B：等待期间替代普通输入框；桌面常驻，窄屏为底部 sheet。多题按 A 逐题步进。 */
 export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryLoad, onRefreshStatus, onOpenRunningRun }: UserInputDockProps) {
   const { requestId, options, allowFreeText } = snapshot;
   const [selectedOptionId, setSelectedOptionId] = useState<string>();
@@ -29,9 +57,32 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
   const [validation, setValidation] = useState<string>();
   const [collapsed, setCollapsed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  // 多题状态：当前步、最远已访步、逐题回答与逐题错误；旧单题继续用上面的 selectedOptionId/text。
+  const [currentIndex, setCurrentIndex] = useState(0);
+  // 未访问题号禁用；已访问题可回看/修改，步进不跳过未答当前题。
+  const [maxVisited, setMaxVisited] = useState(0);
+  const [answersByQuestion, setAnswersByQuestion] = useState<Record<string, QuestionAnswer>>({});
+  const [questionErrors, setQuestionErrors] = useState<Record<string, string>>({});
   const rootRef = useRef<HTMLDivElement>(null);
   const alertRef = useRef<HTMLDivElement>(null);
   const collapseRef = useRef<HTMLButtonElement>(null);
+
+  // 只有后端返回 questions 才进入多题步进；旧响应合成为单题但保持原布局。
+  const multi = Boolean(snapshot.questions?.length);
+  const questions = useMemo<UserInputQuestion[]>(() => {
+    if (snapshot.questions?.length) return snapshot.questions;
+    return [{
+      id: LEGACY_QUESTION_ID,
+      question: snapshot.question || 'Agent 正在等待你的回答',
+      options: snapshot.options,
+      multiSelect: false,
+      allowOther: snapshot.allowFreeText,
+    }];
+  }, [snapshot.questions, snapshot.question, snapshot.options, snapshot.allowFreeText]);
+  const currentQuestion = pickQuestion(questions, currentIndex);
+  const currentAnswer = answersByQuestion[currentQuestion.id] ?? { optionIds: [], text: '' };
+  const questionError = questionErrors[currentQuestion.id];
+  const questionErrorId = `user-input-q-error-${requestId}-${currentQuestion.id}`;
 
   const expiresAtMs = snapshot.expiresAt ? Date.parse(snapshot.expiresAt) : Number.NaN;
   // 服务端惰性判定过期；本地计时器只负责把已到的截止时间立即变成不可提交。
@@ -49,14 +100,37 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
   const disabled = expired || loading || loadFailed || locked || snapshot.submitting;
   const canSubmit = !disabled && (Boolean(selectedOptionId) || (allowFreeText && Boolean(text.trim())));
 
-  // 新问题：恢复本地草稿；过期数据不再回填。
+  // 新问题：恢复本地草稿（含多题当前步与逐题回答）；过期数据不再回填。
   useEffect(() => {
     const draft = readUserInputDraft(requestId);
-    setSelectedOptionId(options.some((option) => option.id === draft.optionId) ? draft.optionId : undefined);
-    setText(draft.text ?? '');
+    if (multi) {
+      const next: Record<string, QuestionAnswer> = {};
+      questions.forEach((question) => {
+        const saved = draft.answers?.find((item) => item.questionId === question.id);
+        const optionIds = (saved?.optionIds ?? []).filter((id) => question.options.some((option) => option.id === id));
+        next[question.id] = {
+          optionIds: question.multiSelect ? optionIds : optionIds.slice(0, 1),
+          text: saved?.text ?? '',
+        };
+      });
+      const restoredIndex = Math.min(Math.max(draft.currentIndex ?? 0, 0), questions.length - 1);
+      const restoredVisited = Math.min(Math.max(draft.maxVisited ?? restoredIndex, restoredIndex, 0), questions.length - 1);
+      setAnswersByQuestion(next);
+      setCurrentIndex(restoredIndex);
+      setMaxVisited(restoredVisited);
+      setQuestionErrors({});
+      setSelectedOptionId(undefined);
+      setText('');
+    } else {
+      setSelectedOptionId(options.some((option) => option.id === draft.optionId) ? draft.optionId : undefined);
+      setText(draft.text ?? '');
+      setAnswersByQuestion({});
+      setMaxVisited(0);
+      setQuestionErrors({});
+    }
     setValidation(undefined);
     setCollapsed(false);
-  }, [options, requestId]);
+  }, [multi, options, questions, requestId]);
 
   useEffect(() => {
     if (!snapshot.expiresAt) return;
@@ -69,14 +143,16 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
     if (snapshot.answerError) alertRef.current?.focus({ preventScroll: true });
   }, [snapshot.answerError]);
 
-  const focusFirstField = useCallback(() => {
+  const focusQuestion = useCallback((index: number) => {
     const root = rootRef.current;
     if (!root) return;
-    const target = root.querySelector<HTMLElement>(
-      'input[type="radio"]:not(:disabled), textarea:not(:disabled), button[data-hitl-primary]:not(:disabled)',
-    );
-    (target ?? collapseRef.current)?.focus({ preventScroll: true });
+    const scope = root.querySelector<HTMLElement>(`[data-question-panel="${index}"]`) ?? root;
+    (scope.querySelector<HTMLElement>(FIELD_SELECTOR) ?? collapseRef.current)?.focus({ preventScroll: true });
   }, []);
+
+  const focusFirstField = useCallback(() => {
+    focusQuestion(multi ? currentIndex : 0);
+  }, [currentIndex, focusQuestion, multi]);
 
   useEffect(() => {
     const focusDock = () => {
@@ -103,6 +179,77 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
     rememberDraft({ optionId: selectedOptionId, text: value });
   };
 
+  const rememberMulti = useCallback((nextAnswers: Record<string, QuestionAnswer>, nextIndex: number, nextMaxVisited: number) => {
+    writeUserInputDraft(requestId, {
+      currentIndex: nextIndex,
+      maxVisited: nextMaxVisited,
+      answers: questions.map((question) => {
+        const answer = nextAnswers[question.id] ?? { optionIds: [], text: '' };
+        return {
+          questionId: question.id,
+          ...(answer.optionIds.length > 0 ? { optionIds: answer.optionIds } : {}),
+          ...(answer.text ? { text: answer.text } : {}),
+        };
+      }),
+    });
+  }, [questions, requestId]);
+
+  const clearQuestionError = (questionId: string) => {
+    setQuestionErrors((current) => {
+      if (!(questionId in current)) return current;
+      const next = { ...current };
+      delete next[questionId];
+      return next;
+    });
+  };
+
+  const selectMultiOption = (question: UserInputQuestion, optionId: string, checked: boolean) => {
+    const answer = answersByQuestion[question.id] ?? { optionIds: [], text: '' };
+    const optionIds = question.multiSelect
+      ? (checked ? [...new Set([...answer.optionIds, optionId])] : answer.optionIds.filter((id) => id !== optionId))
+      : [optionId];
+    const nextAnswers = { ...answersByQuestion, [question.id]: { ...answer, optionIds } };
+    setAnswersByQuestion(nextAnswers);
+    clearQuestionError(question.id);
+    rememberMulti(nextAnswers, currentIndex, maxVisited);
+  };
+
+  const changeMultiText = (question: UserInputQuestion, value: string) => {
+    const answer = answersByQuestion[question.id] ?? { optionIds: [], text: '' };
+    const nextAnswers = { ...answersByQuestion, [question.id]: { ...answer, text: value } };
+    setAnswersByQuestion(nextAnswers);
+    clearQuestionError(question.id);
+    rememberMulti(nextAnswers, currentIndex, maxVisited);
+  };
+
+  /** 已访问题可回看；未访问题（index > maxVisited）不前进。 */
+  const goTo = (index: number, allowUnvisited = false) => {
+    const next = Math.min(Math.max(index, 0), questions.length - 1);
+    if (!allowUnvisited && next > maxVisited) return;
+    const nextVisited = Math.max(maxVisited, next);
+    setCurrentIndex(next);
+    setMaxVisited(nextVisited);
+    setValidation(undefined);
+    rememberMulti(answersByQuestion, next, nextVisited);
+  };
+
+  const goPrevious = () => {
+    if (currentIndex > 0) goTo(currentIndex - 1);
+  };
+
+  const goNext = () => {
+    const problem = validateQuestion(currentQuestion, answersByQuestion[currentQuestion.id]);
+    if (problem) {
+      setQuestionErrors((current) => ({ ...current, [currentQuestion.id]: problem }));
+      window.requestAnimationFrame(() => focusQuestion(currentIndex));
+      return;
+    }
+    clearQuestionError(currentQuestion.id);
+    goTo(currentIndex + 1, true);
+  };
+
+  const isAnswered = (question: UserInputQuestion) => !validateQuestion(question, answersByQuestion[question.id]);
+
   const submit = async () => {
     if (disabled || snapshot.submitting) return;
     if (!canSubmit) {
@@ -115,6 +262,44 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
     if (ok) clearUserInputDraft(requestId);
   };
 
+  /** 多题整体校验：任何一题不合法都不提交，跳到第一处错误并聚焦。 */
+  const submitMulti = async () => {
+    if (disabled || snapshot.submitting) return;
+    const errors: Record<string, string> = {};
+    questions.forEach((question) => {
+      const problem = validateQuestion(question, answersByQuestion[question.id]);
+      if (problem) errors[question.id] = problem;
+    });
+    const firstInvalid = questions.findIndex((question) => Boolean(errors[question.id]));
+    if (firstInvalid >= 0) {
+      setQuestionErrors(errors);
+      setCurrentIndex(firstInvalid);
+      // 提交校验跳转到第一处错误时，先把该题及之前可达题标记为已访，保证可回看/修改。
+      const nextVisited = Math.max(maxVisited, firstInvalid);
+      setMaxVisited(nextVisited);
+      rememberMulti(answersByQuestion, firstInvalid, nextVisited);
+      window.requestAnimationFrame(() => focusQuestion(firstInvalid));
+      return;
+    }
+    setQuestionErrors({});
+    const answers: UserInputAnswerItem[] = questions.map((question) => {
+      const answer = answersByQuestion[question.id] ?? { optionIds: [], text: '' };
+      return {
+        questionId: question.id,
+        ...(answer.optionIds.length > 0 ? { optionIds: answer.optionIds } : {}),
+        ...(answer.text.trim() ? { text: answer.text.trim() } : {}),
+      };
+    });
+    const ok = await onAnswer(undefined, undefined, answers);
+    if (ok) clearUserInputDraft(requestId);
+  };
+
+  const primaryAction = () => {
+    if (multi && currentIndex < questions.length - 1) goNext();
+    else if (multi) void submitMulti();
+    else void submit();
+  };
+
   const toggleCollapsed = () => {
     setCollapsed((value) => {
       if (value) window.requestAnimationFrame(focusFirstField);
@@ -125,7 +310,7 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
       event.preventDefault();
-      void submit();
+      primaryAction();
       return;
     }
     if (event.key === 'Escape' && window.matchMedia?.('(max-width: 980px)').matches) {
@@ -147,6 +332,11 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
     : error ? (conflictDetails ? '已有任务进行中' : '回答未提交') : loading ? '正在加载问题…' : '等待你的回答';
   const liveMessage = snapshot.submitting ? '正在继续执行。' : expired ? '问题已过期，无法回答。'
     : error ? `${conflictDetails ? '已有任务进行中。' : '回答未提交。'}${error.message}` : '';
+  const hintText = expired ? '问题已过期，无法回答。' : error?.locked ? '错误原因见上方提示。'
+    : conflictDetails ? '已有任务进行中，等待结束或停止后可重试。'
+      : error ? '回答没有提交成功，可重试或停止运行。'
+        : multi ? (currentIndex < questions.length - 1 ? '逐题回答，当前题完成后进入下一题。' : '检查全部回答后提交。')
+          : '回答后从原步骤继续。';
 
   return <section ref={rootRef} className={`${styles.dock} ${collapsed ? styles.collapsed : ''}`}
     id="user-input-dock" data-user-input-dock data-testid="user-input-dock" aria-label="回答 Agent 的问题"
@@ -162,10 +352,35 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
     </div>
 
     {!collapsed && <>
-      <div className={styles.body} id="user-input-dock-body">
-        <h2 className={styles.question}>{snapshot.question || 'Agent 正在等待你的回答'}</h2>
-        <p className={styles.note}>回答后从原步骤继续，已执行的工具不会重复。</p>
+      {multi && !expired && !loading && !loadFailed && <div className={styles.stepperHead}>
+        <p className={styles.stepLabel}>第 {Math.min(currentIndex + 1, questions.length)} / {questions.length} 题</p>
+        {questions.length > 1 && <div className={styles.tabs} role="tablist" aria-label="问题进度">
+          {questions.map((question, index) => {
+            const answered = isAnswered(question);
+            const current = index === currentIndex;
+            const status = [answered ? '已回答' : undefined, current ? '当前题' : undefined]
+              .filter(Boolean).join('，');
+            const label = [`第 ${index + 1} 题`, question.header, status].filter(Boolean).join('，');
+            return <button key={question.id} type="button" role="tab"
+              id={`user-input-tab-${requestId}-${index}`}
+              aria-selected={current}
+              aria-current={current ? 'step' : undefined}
+              aria-controls={`user-input-panel-${requestId}`}
+              aria-label={label}
+              title={label}
+              className={`${styles.tab} ${questionErrors[question.id] ? styles.tabError : ''}`}
+              disabled={disabled || index > maxVisited}
+              onClick={() => goTo(index)}>
+              {index + 1}
+              {answered
+                ? <span className={styles.tabCheck} aria-hidden="true">✓</span>
+                : questionErrors[question.id] && <span className={styles.tabErrorMark} aria-hidden="true">!</span>}
+            </button>;
+          })}
+        </div>}
+      </div>}
 
+      <div className={styles.body} id="user-input-dock-body">
         {loadFailed && <InlineNotice tone="error" title="无法加载问题详情。" actions={
           <Button size="sm" variant="secondary" leadingIcon={<RefreshCw size={13} aria-hidden="true" />} onClick={onRetryLoad}>重试</Button>
         }>请重试，或先停止该运行。</InlineNotice>}
@@ -175,29 +390,77 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
         {expired
           ? <p className={styles.expiredNote}>问题已过期，无法回答。可以停止该运行。</p>
           : <>
-            {options.length > 0 && <fieldset className={styles.options} disabled={disabled}>
-              <legend className="sr-only">选择一个回答</legend>
-              {options.map((option) => <label key={option.id}
-                className={`${styles.option} ${selectedOptionId === option.id ? styles.optionSelected : ''}`}>
-                <input type="radio" name={`user-input-${requestId}`} value={option.id}
-                  checked={selectedOptionId === option.id} disabled={disabled}
-                  aria-describedby={option.description ? `user-input-option-${requestId}-${option.id}` : undefined}
-                  onChange={() => selectOption(option.id)} />
-                <span>
-                  <strong>{option.label}</strong>
-                  {option.description && <small id={`user-input-option-${requestId}-${option.id}`}>{option.description}</small>}
-                </span>
-              </label>)}
-            </fieldset>}
+            {multi
+              ? <div id={`user-input-panel-${requestId}`} role="tabpanel" tabIndex={0}
+                aria-labelledby={questions.length > 1 ? `user-input-tab-${requestId}-${currentIndex}` : undefined}
+                data-question-panel={currentIndex} className={styles.questionPanel}>
+                {currentQuestion.header && <p className={styles.questionHeader}>{currentQuestion.header}</p>}
+                <h2 className={styles.question}>{currentQuestion.question}</h2>
+                <p className={styles.note}>回答后从原步骤继续，已执行的工具不会重复。</p>
 
-            {allowFreeText && <Textarea id={`user-input-text-${requestId}`}
-              label={options.length > 0 ? '补充说明（可选）' : '回答'} value={text} disabled={disabled} maxLength={2000}
-              rows={2} placeholder={options.length > 0 ? '例如：只看企业账号，排除测试用户。' : '输入你的回答…'}
-              onChange={(event) => changeText(event.target.value)} />}
+                {currentQuestion.options.length > 0 && <fieldset className={styles.options} disabled={disabled}
+                  aria-describedby={questionError ? questionErrorId : undefined}>
+                  <legend className="sr-only">{currentQuestion.multiSelect ? '选择多个回答' : '选择一个回答'}</legend>
+                  {currentQuestion.options.map((option) => {
+                    const checked = currentAnswer.optionIds.includes(option.id);
+                    return <label key={option.id} className={`${styles.option} ${checked ? styles.optionSelected : ''}`}>
+                      <input type={currentQuestion.multiSelect ? 'checkbox' : 'radio'}
+                        name={`user-input-${requestId}-${currentQuestion.id}`} value={option.id}
+                        checked={checked} disabled={disabled}
+                        aria-invalid={questionError ? true : undefined}
+                        aria-describedby={option.description ? `user-input-option-${requestId}-${currentQuestion.id}-${option.id}` : undefined}
+                        onChange={(event) => selectMultiOption(currentQuestion, option.id, event.target.checked)} />
+                      <span>
+                        <strong>{option.label}</strong>
+                        {option.description && <small id={`user-input-option-${requestId}-${currentQuestion.id}-${option.id}`}>{option.description}</small>}
+                      </span>
+                    </label>;
+                  })}
+                </fieldset>}
 
-            {options.length === 0 && !allowFreeText && <p className={styles.expiredNote}>这个问题没有提供可回答的选项，请停止该运行后重试。</p>}
+                {currentQuestion.allowOther && <div className={styles.freeText}>
+                  <label htmlFor={`user-input-text-${requestId}-${currentQuestion.id}`}>
+                    {currentQuestion.options.length > 0 ? '其他回答（可选）' : '回答'}
+                  </label>
+                  <textarea id={`user-input-text-${requestId}-${currentQuestion.id}`}
+                    value={currentAnswer.text} disabled={disabled} maxLength={2000} rows={2}
+                    placeholder={currentQuestion.options.length > 0 ? '例如：只看企业账号，排除测试用户。' : '输入你的回答…'}
+                    aria-invalid={questionError ? true : undefined}
+                    aria-describedby={questionError ? questionErrorId : undefined}
+                    onChange={(event) => changeMultiText(currentQuestion, event.target.value)} />
+                </div>}
 
-            {validation && <InlineNotice tone="error">{validation}</InlineNotice>}
+                {currentQuestion.options.length === 0 && !currentQuestion.allowOther && <p className={styles.expiredNote}>这个问题没有提供可回答的选项，请停止该运行后重试。</p>}
+
+                {questionError && <div id={questionErrorId}><InlineNotice tone="error">{questionError}</InlineNotice></div>}
+              </div>
+              : <>
+                <h2 className={styles.question}>{snapshot.question || 'Agent 正在等待你的回答'}</h2>
+                <p className={styles.note}>回答后从原步骤继续，已执行的工具不会重复。</p>
+
+                {options.length > 0 && <fieldset className={styles.options} disabled={disabled}>
+                  <legend className="sr-only">选择一个回答</legend>
+                  {options.map((option) => <label key={option.id}
+                    className={`${styles.option} ${selectedOptionId === option.id ? styles.optionSelected : ''}`}>
+                    <input type="radio" name={`user-input-${requestId}`} value={option.id}
+                      checked={selectedOptionId === option.id} disabled={disabled}
+                      aria-describedby={option.description ? `user-input-option-${requestId}-${option.id}` : undefined}
+                      onChange={() => selectOption(option.id)} />
+                    <span>
+                      <strong>{option.label}</strong>
+                      {option.description && <small id={`user-input-option-${requestId}-${option.id}`}>{option.description}</small>}
+                    </span>
+                  </label>)}
+                </fieldset>}
+
+                {allowFreeText && <Textarea id={`user-input-text-${requestId}`}
+                  label={options.length > 0 ? '补充说明（可选）' : '回答'} value={text} disabled={disabled} maxLength={2000}
+                  rows={2} placeholder={options.length > 0 ? '例如：只看企业账号，排除测试用户。' : '输入你的回答…'}
+                  onChange={(event) => changeText(event.target.value)} />}
+
+                {options.length === 0 && !allowFreeText && <p className={styles.expiredNote}>这个问题没有提供可回答的选项，请停止该运行后重试。</p>}
+              </>}
+            {!multi && validation && <InlineNotice tone="error">{validation}</InlineNotice>}
             {error && <div ref={alertRef} tabIndex={-1}>
               <InlineNotice tone="error" title={conflictDetails ? '已有任务进行中。' : '回答未提交。'} actions={
                 conflictPath && <Button size="sm" variant="secondary" onClick={openRunningRun}>打开正在运行的任务</Button>
@@ -207,11 +470,7 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
       </div>
 
       <div className={styles.foot}>
-        <p className={styles.hint}>
-          {expired ? '问题已过期，无法回答。' : error?.locked ? '错误原因见上方提示。'
-            : conflictDetails ? '已有任务进行中，等待结束或停止后可重试。'
-              : error ? '回答没有提交成功，可重试或停止运行。' : '回答后从原步骤继续。'}
-        </p>
+        <p className={styles.hint}>{hintText}</p>
         <div className={styles.actions}>
           <Button size="sm" variant="ghost" onClick={onStop}
             disabled={cancelling} loading={cancelling} loadingLabel="正在停止…"
@@ -221,11 +480,22 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
           {error?.locked
             ? <Button size="sm" variant="secondary" onClick={onRefreshStatus}
               leadingIcon={<RefreshCw size={14} aria-hidden="true" />}>刷新问题状态</Button>
-            : !expired && <Button variant="primary" data-hitl-primary onClick={() => { void submit(); }}
-              disabled={snapshot.submitting || loading || loadFailed}
-              loading={snapshot.submitting} loadingLabel="正在继续…">
-              {error?.retryable ? '重试提交' : '提交回答'}
-            </Button>}
+            : !expired && (multi
+              ? <>
+                <Button size="sm" variant="ghost" onClick={goPrevious} disabled={disabled || currentIndex === 0}>上一题</Button>
+                {currentIndex < questions.length - 1
+                  ? <Button size="sm" variant="secondary" data-hitl-primary onClick={goNext} disabled={disabled}>下一题</Button>
+                  : <Button variant="primary" data-hitl-primary onClick={() => { void submitMulti(); }}
+                    disabled={snapshot.submitting || loading || loadFailed}
+                    loading={snapshot.submitting} loadingLabel="正在继续…">
+                    {error?.retryable ? '重试提交' : '提交全部回答'}
+                  </Button>}
+              </>
+              : <Button variant="primary" data-hitl-primary onClick={() => { void submit(); }}
+                disabled={snapshot.submitting || loading || loadFailed}
+                loading={snapshot.submitting} loadingLabel="正在继续…">
+                {error?.retryable ? '重试提交' : '提交回答'}
+              </Button>)}
         </div>
       </div>
     </>}

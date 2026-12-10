@@ -5,7 +5,8 @@ import { CapabilityMenu } from '@/components/layout/CapabilityMenu';
 import type { AgentSummary } from '@/domain/runtime/types';
 import type { SendRunOutcome } from '@/app/providers/types';
 import type { PendingAttachmentInfo, PendingRunStage } from '@/features/conversation/PendingRunMessage';
-import { activeRunPath, RUN_IN_PROGRESS_MESSAGE, type AppErrorDetails } from '@/gateways/app-error';
+import { activeRunPath, RUN_IN_PROGRESS_MESSAGE, toAppError, type AppErrorDetails } from '@/gateways/app-error';
+import type { InjectRunResult } from '@/gateways/RuntimeEventApiDataSource';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
 import { isAttachmentValidationError, useAttachmentUploads } from './useAttachmentUploads';
 import { ConversationFilePreviewDialog } from './ConversationFilePreviewDialog';
@@ -33,7 +34,7 @@ function writeDraft(key: string | undefined, value: string) {
   } catch { /* 本地存储不可用时静默降级 */ }
 }
 
-export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onSelect, onCreateSession, submitting, onSubmit, onEnsureSession, onSendPending, onSendPendingCancelled, suggestedTask, onSuggestedTaskUsed, draftKey, draft, onDraftChange, uploads: uploadsProp, onOpenRunningRun }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; onCancelRun?(runId: string): void; onSelect(agentId: string): void; onCreateSession?(): void; submitting: boolean; onSubmit(task: string, fileIds?: string[], sessionIdOverride?: string): Promise<SendRunOutcome>; /** 打开 409 RUN_IN_PROGRESS 返回的已有任务；缺省用整页跳转兜底。 */ onOpenRunningRun?(path: string): void; /** 空会话首次发送前创建会话；返回 undefined 表示创建失败。 */ onEnsureSession?(): Promise<string | undefined>; /** 发送点击即触发，随真实阶段更新待启动反馈。 */ onSendPending?(task: string, stage: PendingRunStage, attachments: PendingAttachmentInfo[]): void; onSendPendingCancelled?(): void; suggestedTask?: string; onSuggestedTaskUsed?(): void; draftKey?: string; /** 受控草稿：由 ComposerProvider 持有，跨会话切换不丢。 */ draft?: string; onDraftChange?(value: string): void; uploads?: ReturnType<typeof useAttachmentUploads> }) {
+export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onInjectRun, onSelect, onCreateSession, submitting, onSubmit, onEnsureSession, onSendPending, onSendPendingCancelled, suggestedTask, onSuggestedTaskUsed, draftKey, draft, onDraftChange, uploads: uploadsProp, onOpenRunningRun }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; onCancelRun?(runId: string): void; /** T-20261210-86 运行中加入指导；结果映射与清空由本组件负责。 */ onInjectRun?(runId: string, text: string): Promise<InjectRunResult>; onSelect(agentId: string): void; onCreateSession?(): void; submitting: boolean; onSubmit(task: string, fileIds?: string[], sessionIdOverride?: string): Promise<SendRunOutcome>; /** 打开 409 RUN_IN_PROGRESS 返回的已有任务；缺省用整页跳转兜底。 */ onOpenRunningRun?(path: string): void; /** 空会话首次发送前创建会话；返回 undefined 表示创建失败。 */ onEnsureSession?(): Promise<string | undefined>; /** 发送点击即触发，随真实阶段更新待启动反馈。 */ onSendPending?(task: string, stage: PendingRunStage, attachments: PendingAttachmentInfo[]): void; onSendPendingCancelled?(): void; suggestedTask?: string; onSuggestedTaskUsed?(): void; draftKey?: string; /** 受控草稿：由 ComposerProvider 持有，跨会话切换不丢。 */ draft?: string; onDraftChange?(value: string): void; uploads?: ReturnType<typeof useAttachmentUploads> }) {
   const [internalTask, setInternalTask] = useState(() => readDraft(draftKey));
   const controlledDraft = draft !== undefined;
   const task = controlledDraft ? draft : internalTask;
@@ -45,6 +46,10 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
   const [slowCancel, setSlowCancel] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
+  // T-20261210-86：运行中指导的提交态与就地提示（不写入对话，不伪造 Run 事件）。
+  const [injecting, setInjecting] = useState(false);
+  const [injectNotice, setInjectNotice] = useState<{ tone: 'info' | 'warning' | 'error'; text: string }>();
+  const injectingRef = useRef(false);
   // composer 区域拖拽：用计数器抵消子元素间 dragenter/dragleave 的抖动。
   const [draggingFiles, setDraggingFiles] = useState(false);
   const dragDepth = useRef(0);
@@ -109,6 +114,9 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     setNotice(undefined);
     setError(undefined);
     setRunConflict(undefined);
+    setInjectNotice(undefined);
+    setInjecting(false);
+    injectingRef.current = false;
     setCreatedSessionId(undefined);
   }, [sessionId]);
 
@@ -231,6 +239,58 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     }
   }
 
+  /**
+   * T-20261210-86：明确点击才提交，Enter 永不触发（避免把普通草稿误当指导）。
+   * queued 才清空；其余模式/失败一律保留文字，并用非成功样式就地提示。
+   */
+  async function injectGuidance() {
+    if (injectingRef.current || !activeRunId) return;
+    const text = task.trim();
+    if (!text || !onInjectRun) return;
+    injectingRef.current = true;
+    setInjecting(true);
+    setInjectNotice(undefined);
+    try {
+      const result = await onInjectRun(activeRunId, text);
+      if (result.mode === 'queued') {
+        if (!result.accepted) {
+          setInjectNotice({ tone: 'warning', text: result.message || '指导未加入，请稍后重试。' });
+          return;
+        }
+        updateTask('');
+        setInjectNotice({ tone: 'info', text: '指导已加入，将在下一步生效。' });
+        return;
+      }
+      if (result.mode === 'new_run') {
+        setInjectNotice({ tone: 'warning', text: '当前运行已结束，可作为新消息发送。' });
+        return;
+      }
+      if (result.mode === 'cancelling') {
+        setInjectNotice({ tone: 'warning', text: '正在停止，未加入指导。' });
+        return;
+      }
+      if (result.mode === 'waiting_user_input') {
+        setInjectNotice({ tone: 'warning', text: '正在等待你的回答，请先回答。' });
+        return;
+      }
+      setInjectNotice({ tone: 'warning', text: result.message || '指导未加入，请稍后重试。' });
+    } catch (cause) {
+      const failure = toAppError(cause);
+      if (failure.status === 404 || failure.code === 'NOT_FOUND') {
+        setInjectNotice({ tone: 'warning', text: '运行不存在或已结束，已刷新状态。' });
+      } else if (failure.status === 400 || failure.code === 'VALIDATION_FAILED') {
+        setInjectNotice({ tone: 'error', text: '指导内容无效，请修改后重试。' });
+      } else if (failure.status === 0 || failure.code === 'NETWORK_ERROR') {
+        setInjectNotice({ tone: 'error', text: '网络不可用，指导未加入，文字已保留，可重试。' });
+      } else {
+        setInjectNotice({ tone: 'error', text: '加入指导失败，文字已保留，可重试。' });
+      }
+    } finally {
+      injectingRef.current = false;
+      setInjecting(false);
+    }
+  }
+
   function chooseFiles(event: ChangeEvent<HTMLInputElement>) {
     uploads.add(Array.from(event.target.files ?? []));
     event.target.value = '';
@@ -293,6 +353,8 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     setError(undefined);
   }
 
+  // 有活跃 Run 且输入非空才出现“加入指导”；首页无 activeRunId 时不渲染。
+  const showInjectAction = Boolean(activeRunId) && Boolean(task.trim());
   const conflictPath = activeRunPath(runConflict);
   const openRunningRun = () => {
     if (!conflictPath) return;
@@ -308,7 +370,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
       </div>}
       <Textarea id="task-input" label="消息" hideLabel bare value={task} rows={2} maxLength={TASK_MAX_LENGTH}
         showCount={task.length >= TASK_COUNT_THRESHOLD} placeholder="输入问题或任务…"
-        onChange={(event) => { updateTask(event.target.value.slice(0, TASK_MAX_LENGTH)); setNotice(undefined); }}
+        onChange={(event) => { updateTask(event.target.value.slice(0, TASK_MAX_LENGTH)); setNotice(undefined); setInjectNotice(undefined); }}
         onPaste={handlePaste}
         onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
       {queued.length > 0 && <div className="wb-uploads" aria-label="本轮附件">
@@ -366,15 +428,23 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
           <CapabilityMenu variant="compact" placement="up" className="wb-composer-capability" />
           <span className="wb-composer-hint">Enter 发送</span>
         </div>
-        {activeRunId ? <IconButton variant="primary" size="sm" label={cancelling ? (slowCancel ? '重试停止运行' : '正在停止运行') : '停止运行'}
-          disabled={cancelling && !slowCancel}
-          title={cancelling ? (slowCancel ? '仍在等待服务端确认停止，可再次点击' : '正在停止…') : '停止运行'}
-          onClick={() => onCancelRun?.(activeRunId)}>
-          {cancelling ? <LoaderCircle className="spin" size={17} aria-hidden="true" /> : <Square size={15} fill="currentColor" aria-hidden="true" />}
-        </IconButton> : <IconButton variant="primary" size="sm" label={submitting ? '正在发送' : '发送消息'} type="submit"
-          disabled={submitting || blockedByUpload || selectableAgents.length === 0}>
-          {submitting ? <LoaderCircle className="spin" size={17} aria-hidden="true" /> : <ArrowUp size={17} aria-hidden="true" />}
-        </IconButton>}
+        {/* T-86 390 修复：指导/停止独立成动作行，窄屏换到第二行，避免被工具区溢出覆盖。 */}
+        <div className="wb-composer-actions">
+          {showInjectAction && <Button size="md" variant="secondary" className="wb-inject-button"
+            onClick={() => { void injectGuidance(); }} loading={injecting} loadingLabel="正在加入…"
+            disabled={submitting}>
+            加入指导
+          </Button>}
+          {activeRunId ? <IconButton variant="primary" size="sm" label={cancelling ? (slowCancel ? '重试停止运行' : '正在停止运行') : '停止运行'}
+            disabled={cancelling && !slowCancel}
+            title={cancelling ? (slowCancel ? '仍在等待服务端确认停止，可再次点击' : '正在停止…') : '停止运行'}
+            onClick={() => onCancelRun?.(activeRunId)}>
+            {cancelling ? <LoaderCircle className="spin" size={17} aria-hidden="true" /> : <Square size={15} fill="currentColor" aria-hidden="true" />}
+          </IconButton> : <IconButton variant="primary" size="sm" label={submitting ? '正在发送' : '发送消息'} type="submit"
+            disabled={submitting || blockedByUpload || selectableAgents.length === 0}>
+            {submitting ? <LoaderCircle className="spin" size={17} aria-hidden="true" /> : <ArrowUp size={17} aria-hidden="true" />}
+          </IconButton>}
+        </div>
       </div>
     </div>
     {activeRunId && <p className="composer-hint wb-cancel-hint" role="status">
@@ -386,6 +456,8 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
       } />
       : error ? <InlineNotice tone="error" title={error} />
         : notice ? <InlineNotice tone="info">{notice}</InlineNotice> : null}
+    {/* 运行中指导提示：info/warning 使用 status，校验/网络失败使用 alert，不只靠颜色。 */}
+    {injectNotice && <InlineNotice tone={injectNotice.tone}>{injectNotice.text}</InlineNotice>}
     <ConversationFilePreviewDialog file={previewFile} onClose={() => setPreviewFile(undefined)} />
   </form>;
 }

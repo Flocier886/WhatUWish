@@ -5,8 +5,9 @@ import type {
   DesktopControlPayload, RunReplay, RuntimeConsoleState, RuntimeEvent, SessionSummary, StartRunCommand, UserInputRequest,
 } from '@/domain/runtime/types';
 import { isTerminalStatus } from '@/domain/runtime/types';
-import type { RuntimeDataSource, UserInputAnswerCommand } from '@/gateways/RuntimeDataSource';
+import type { RuntimeDataSource, UserInputAnswerCommand, UserInputAnswerItem, UserInputQuestion } from '@/gateways/RuntimeDataSource';
 import { AppError, isAppError, RUN_IN_PROGRESS_MESSAGE, runInProgressDetails } from '@/gateways/app-error';
+import type { InjectRunResult } from '@/gateways/RuntimeEventApiDataSource';
 import { queryKeys } from '@/app/query/queryKeys';
 import { useAgentsQuery } from '@/app/query/useAgentsQuery';
 import { fetchRuns, useRunsQuery } from '@/app/query/useRunsQuery';
@@ -24,6 +25,8 @@ export interface RunStreamContextValue {
   selectRun(runId: string): void;
   startRun(command: StartRunCommand): Promise<StartRunResult>;
   cancelRun(runId: string): Promise<CancelRunOutcome>;
+  /** T-20261210-86：运行中加入一条补充指导；不改 Run 状态机。 */
+  injectRun(runId: string, text: string): Promise<InjectRunResult>;
   cancellingRunIds: ReadonlySet<string>;
   unstoppableRunIds: ReadonlySet<string>;
   cancelErrors: Record<string, unknown>;
@@ -801,7 +804,15 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       if (mounted.current) {
         setUserInputsByRequestId((current) => {
           const existing = current[requestId];
-          const nextRequest: UserInputRequest = {
+          // T-88：续跑失败时仍要能显示逐题摘要，因此保留 questions 并保存本次 answers。
+          const details = existing as (UserInputRequest & {
+            questions?: UserInputQuestion[];
+            answers?: UserInputAnswerItem[];
+          }) | undefined;
+          const nextRequest: UserInputRequest & {
+            questions?: UserInputQuestion[];
+            answers?: UserInputAnswerItem[];
+          } = {
             requestId,
             runId,
             sessionId: targetSessionId,
@@ -811,6 +822,8 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
             status: 'ANSWERED',
             resumeRequestId: ack.resumeRequestId,
             ...(existing?.options ? { options: existing.options } : {}),
+            ...(details?.questions ? { questions: details.questions } : {}),
+            ...(answer.answers ? { answers: answer.answers } : {}),
             ...(answer.optionId ? { answerOptionId: answer.optionId } : {}),
             ...(answer.text ? { answerText: answer.text } : {}),
             ...(existing?.expiresAt ? { expiresAt: existing.expiresAt } : {}),
@@ -1008,6 +1021,28 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
     }
   }, [dataSource, dispatchIfMounted, loadReplay, queryClient, state.runsById]);
 
+  /**
+   * T-20261210-86：只代理注入口，不改 Run 状态机/停止语义。
+   * 404 时沿用现有回放对账刷新当前 Run；拒绝结果（new_run 等）原样返回给输入区映射。
+   */
+  const injectRun = useCallback(async (runId: string, text: string): Promise<InjectRunResult> => {
+    const injectable = dataSource as RuntimeDataSource & {
+      injectRun?: (id: string, content: string) => Promise<InjectRunResult>;
+    };
+    if (!injectable.injectRun) {
+      throw new AppError({
+        status: 0, code: 'FEATURE_UNAVAILABLE', message: '当前数据源不支持加入指导，请刷新后重试。', retryable: false,
+      });
+    }
+    try {
+      return await injectable.injectRun(runId, text);
+    } catch (error) {
+      // 404：Run 已结束/不存在，用权威回放对齐状态；不伪造终态。
+      if (isAppError(error) && (error.status === 404 || error.code === 'NOT_FOUND')) void loadReplay(runId);
+      throw error;
+    }
+  }, [dataSource, loadReplay]);
+
   const resolveRun = useCallback(async (runId: string, targetSessionId: string): Promise<RunResolution> => {
     try {
       const replay = await dataSource.getRunReplay(runId);
@@ -1030,6 +1065,7 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
     selectRun: (runId) => dispatchIfMounted({ type: 'RUN_SELECTED', runId }),
     startRun,
     cancelRun,
+    injectRun,
     cancellingRunIds,
     unstoppableRunIds,
     cancelErrors,
@@ -1046,7 +1082,7 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
     refreshUserInputs,
     answerUserInput,
     resumeAnsweredUserInput,
-  }), [state, refreshAgents, refreshRuns, loadReplay, resolveRun, startRun, cancelRun, cancellingRunIds,
+  }), [state, refreshAgents, refreshRuns, loadReplay, resolveRun, startRun, cancelRun, injectRun, cancellingRunIds,
     unstoppableRunIds, cancelErrors, runPage, sessionId, loadEarlierRuns, desktopControls, completeDesktopControl,
     userInputsByRequestId, userInputQueryByRunId, answeringRequestIds, answerErrorsByRequestId, lastAnsweredRequestId,
     refreshUserInputs, answerUserInput, resumeAnsweredUserInput, dispatchIfMounted]);

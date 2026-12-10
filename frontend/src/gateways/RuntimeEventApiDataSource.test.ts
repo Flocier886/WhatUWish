@@ -173,6 +173,72 @@ describe('RuntimeEventApiDataSource', () => {
     });
   });
 
+  describe('T-20261210-86 运行中指导 injectRun', () => {
+    it('解析 queued/new_run/cancelling/waiting_user_input 四种 200 结果', async () => {
+      const cases = [
+        { accepted: true, mode: 'queued', runId: 'run-1', message: null },
+        { accepted: false, mode: 'new_run', runId: 'run-1', message: '当前运行已结束，请作为新消息发送' },
+        { accepted: false, mode: 'cancelling', runId: 'run-1', message: '正在停止，未加入指导' },
+        { accepted: false, mode: 'waiting_user_input', runId: 'run-1', message: '正在等待你的回答，请先回答' },
+      ] as const;
+      const fetchMock = vi.fn();
+      cases.forEach((data) => fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
+        code: '0000', info: 'ok', data,
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
+      vi.stubGlobal('fetch', fetchMock);
+      const source = new RuntimeEventApiDataSource();
+
+      const queued = await source.injectRun('run-1', '先查官方文档');
+      expect(queued).toEqual({ accepted: true, mode: 'queued', runId: 'run-1' });
+      expect(fetchMock.mock.calls[0][0]).toContain('/api/v1/runtime-events/runs/run-1/inject');
+      expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'POST' });
+      expect(JSON.parse(String(fetchMock.mock.calls[0][1].body))).toEqual({ text: '先查官方文档' });
+
+      expect(await source.injectRun('run-1', '继续')).toMatchObject({ accepted: false, mode: 'new_run', message: '当前运行已结束，请作为新消息发送' });
+      expect(await source.injectRun('run-1', '继续')).toMatchObject({ accepted: false, mode: 'cancelling' });
+      expect(await source.injectRun('run-1', '继续')).toMatchObject({ accepted: false, mode: 'waiting_user_input' });
+    });
+
+    it('400/404 走统一错误契约，网络失败映射为可重试 NETWORK_ERROR', async () => {
+      vi.stubGlobal('fetch', vi.fn()
+        .mockResolvedValueOnce(new Response(JSON.stringify({
+          code: 'RUN_INJECT_TEXT_EMPTY',
+          info: '指导内容不能为空',
+          error: { code: 'VALIDATION_FAILED', message: '指导内容不能为空', retryable: false, action: 'FIX_INPUT', traceId: 'trace-400' },
+        }), { status: 400, headers: { 'Content-Type': 'application/json', 'X-Trace-Id': 'trace-400' } }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({
+          code: 'RESOURCE_NOT_FOUND', info: '运行不存在或已被删除',
+          error: { code: 'NOT_FOUND', message: '运行不存在或已被删除', retryable: false, action: 'BACK', traceId: 'trace-404' },
+        }), { status: 404, headers: { 'Content-Type': 'application/json', 'X-Trace-Id': 'trace-404' } }))
+        .mockRejectedValueOnce(new TypeError('fetch failed')));
+      const source = new RuntimeEventApiDataSource();
+
+      await expect(source.injectRun('run-1', 'x')).rejects.toMatchObject({
+        status: 400, code: 'VALIDATION_FAILED', action: 'FIX_INPUT', traceId: 'trace-400',
+      });
+      await expect(source.injectRun('run-1', 'x')).rejects.toMatchObject({
+        status: 404, code: 'NOT_FOUND', traceId: 'trace-404',
+      });
+      await expect(source.injectRun('run-1', 'x')).rejects.toMatchObject({
+        status: 0, code: 'NETWORK_ERROR', retryable: true, message: '网络不可用，指导未加入，文字已保留。',
+      });
+    });
+
+    it('拒绝 runId 回传不一致或未知 mode 的响应', async () => {
+      vi.stubGlobal('fetch', vi.fn()
+        .mockResolvedValueOnce(new Response(JSON.stringify({
+          code: '0000', data: { accepted: true, mode: 'queued', runId: 'other-run' },
+        }), { status: 200 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({
+          code: '0000', data: { accepted: true, mode: 'unknown', runId: 'run-1' },
+        }), { status: 200 })));
+      const source = new RuntimeEventApiDataSource();
+
+      await expect(source.injectRun('run-1', 'x')).rejects.toMatchObject({ code: 'UPSTREAM_UNAVAILABLE', status: 502 });
+      await expect(source.injectRun('run-1', 'x')).rejects.toMatchObject({ code: 'UPSTREAM_UNAVAILABLE', status: 502 });
+    });
+  });
+
   it('SSE 将 RUN_CANCELLED 视为终态，不误报收到终态前断开', async () => {
     const base = { schemaVersion: 'v1', occurredAt: '2026-11-29T00:00:00Z',
       sessionId: 'session-a', runId: 'run-cancel', requestId: 'request-cancel', agentId: 'react-runtime' };
@@ -421,6 +487,68 @@ describe('RuntimeEventApiDataSource', () => {
         runId: 'run-resumed', requestId: 'resume_1', sessionId: 'session-a', agentId: 'agent-a', status: 'CONNECTING',
       });
       expect(JSON.parse(String(fetchMock.mock.calls[0][1].body))).toEqual({ resumeRequestId: 'resume_1', agentId: 'agent-a' });
+    });
+
+    it('T-88 解析 questions/answers；非法题目丢弃，旧响应不产生 questions', async () => {
+      const multi = {
+        ...request,
+        question: '这次研究覆盖哪些来源？',
+        questions: [
+          { id: 'q1', header: '研究范围', question: '这次研究覆盖哪些来源？',
+            options: [{ id: 'official', label: '仅官方文档' }, { id: 'market', label: '市场报告', description: '第三方' }],
+            multiSelect: false, allowOther: true },
+          { id: 'q2', question: '需要包含哪些来源？',
+            options: [{ id: 'blog', label: '博客' }, { id: 'news', label: '新闻' }], multiSelect: true, allowOther: false },
+          { id: '', question: '缺少 id 应丢弃' },
+        ],
+        answers: [
+          { questionId: 'q1', optionIds: ['official'], text: '只要官方' },
+          { questionId: 'q2', optionIds: ['blog', 'news'] },
+        ],
+      };
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: '0000', data: [
+        multi, request,
+      ] }), { status: 200 })));
+
+      const list = await new RuntimeEventApiDataSource().listUserInputs('run-a');
+      expect(list[0].questions).toEqual([
+        {
+          id: 'q1', header: '研究范围', question: '这次研究覆盖哪些来源？',
+          options: [{ id: 'official', label: '仅官方文档' }, { id: 'market', label: '市场报告', description: '第三方' }],
+          multiSelect: false, allowOther: true,
+        },
+        {
+          id: 'q2', question: '需要包含哪些来源？',
+          options: [{ id: 'blog', label: '博客' }, { id: 'news', label: '新闻' }],
+          multiSelect: true, allowOther: false,
+        },
+      ]);
+      expect(list[0].answers).toEqual([
+        { questionId: 'q1', optionIds: ['official'], text: '只要官方' },
+        { questionId: 'q2', optionIds: ['blog', 'news'] },
+      ]);
+      // 旧单题响应没有 questions/answers：不写空数组，Dock 走原单题布局。
+      expect(list[1]).not.toHaveProperty('questions');
+      expect(list[1]).not.toHaveProperty('answers');
+    });
+
+    it('T-88 多题回答发送 answers，不混入旧 optionId/text', async () => {
+      const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: '0000', data: {
+        requestId: 'ui_1', status: 'ANSWERED', resumeRequestId: 'resume_1',
+      } }), { status: 200 }));
+      vi.stubGlobal('fetch', fetchMock);
+
+      await new RuntimeEventApiDataSource().answerUserInput('session-a', 'ui_1', {
+        answers: [
+          { questionId: 'q1', optionIds: ['official'] },
+          { questionId: 'q2', text: '近 30 天' },
+        ],
+      });
+
+      expect(JSON.parse(String(fetchMock.mock.calls[0][1].body))).toEqual({ answers: [
+        { questionId: 'q1', optionIds: ['official'] },
+        { questionId: 'q2', text: '近 30 天' },
+      ] });
     });
   });
 });

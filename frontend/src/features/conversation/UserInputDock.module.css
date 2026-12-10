@@ -82,6 +82,97 @@
   overflow-y: auto;
 }
 
+/* T-88 多题步进：题号/题号 tabs 固定，题目正文在 body 内滚动。 */
+.stepperHead {
+  display: grid;
+  gap: 8px;
+  flex: none;
+  padding: 10px 16px 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.stepLabel {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+}
+
+.tabs {
+  display: flex;
+  gap: 6px;
+  padding-bottom: 10px;
+  overflow-x: auto;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex: none;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: var(--fs-meta);
+  cursor: pointer;
+}
+
+.tab[aria-selected='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.tab:disabled {
+  opacity: .6;
+  cursor: not-allowed;
+}
+
+.tabError {
+  border-color: var(--danger);
+}
+
+.tabCheck {
+  color: var(--accent);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.tabErrorMark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: var(--surface);
+  font-size: 10px;
+  line-height: 1;
+}
+
+.questionPanel {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  outline: none;
+}
+
+.questionHeader {
+  margin: 0;
+  color: var(--accent);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+}
+
 .question {
   margin: 0;
   color: var(--ink);
@@ -275,6 +366,8 @@
 .actions {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
 }
 
@@ -293,6 +386,10 @@
 
   .head {
     padding: 10px 14px;
+  }
+
+  .stepperHead {
+    padding: 10px 14px 0;
   }
 
   .body {
@@ -322,6 +419,12 @@
 
   .actions {
     width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .actions > * {
+    flex: 1 1 auto;
+    min-height: 44px;
   }
 
   .stop,

@@ -227,6 +227,32 @@ function renderDetailApp() {
   );
 }
 
+/** T-20261210-86：仅验证 ChatPage 把 inject 回调接到 Composer；模式映射由 Composer 覆盖。 */
+class InjectSource extends OrphanSource {
+  readonly injectRun = vi.fn(async (runId: string, text: string) => ({ accepted: true, mode: 'queued' as const, runId, message: text }));
+}
+
+describe('ChatPage 运行中加入指导（T-20261210-86）', () => {
+  beforeEach(() => {
+    window.localStorage.removeItem('runtime-active-session-id');
+    window.sessionStorage.removeItem('runtime-active-session-id');
+  });
+
+  it('运行中且有文字才显示加入指导；点击后清空输入并显示提示', async () => {
+    const source = new InjectSource(new Error('unused'));
+    const user = await openOrphanSession(source);
+    expect(screen.queryByRole('button', { name: '加入指导' })).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('消息'), '先查官方文档');
+    await user.click(screen.getByRole('button', { name: '加入指导' }));
+
+    await waitFor(() => expect(source.injectRun).toHaveBeenCalledWith(orphanRun.runId, '先查官方文档'));
+    expect(screen.getByLabelText('消息')).toHaveValue('');
+    expect(await screen.findByText('指导已加入，将在下一步生效。')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '停止运行' })).toBeInTheDocument();
+  });
+});
+
 describe('T-33 唯一 host 过程 tab', () => {
   it('点击工具行打开唯一 host 过程 tab，关闭后移除并把焦点还给触发行', async () => {
     const user = userEvent.setup();

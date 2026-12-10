@@ -10,6 +10,7 @@ import { mapErrorPresentation, type ErrorPresentation } from '@/gateways/error-p
 import { SessionRouteSync } from '@/app/SessionRouteSync';
 import { panelForView, viewForPanel } from '@/app/useInspectorRoute';
 import { useComposerContext, CHAT_DRAFT_KEY } from '@/app/providers/ComposerProvider';
+import { useRunStreamContext } from '@/app/providers/RunStreamProvider';
 import { useWorkspaceContext } from '@/app/providers/WorkspaceProvider';
 import { WorkbenchLayout } from '@/components/layout/WorkbenchLayout';
 import { RouteLoading, RouteMessage } from '@/components/layout/RouteState';
@@ -24,6 +25,7 @@ import {
 import { useFollowLatestOutput } from '@/features/conversation/useFollowLatestOutput';
 import { projectRuntimeOperations } from '@/domain/runtime/runtime-operation';
 import type { RuntimeConsoleState } from '@/domain/runtime/types';
+import type { UserInputAnswerItem } from '@/gateways/RuntimeDataSource';
 import { RuntimeWorkspace } from '@/features/runtime-workspace/RuntimeWorkspace';
 import type { RuntimeWorkspaceTarget } from '@/features/runtime-workspace/runtime-workspace-target';
 import { useRuntimeWorkspaceSelection } from '@/features/runtime-workspace/useRuntimeWorkspaceSelection';
@@ -143,6 +145,8 @@ export function ChatPage() {
   const sessionViewState = alignedSessionViewState(state.activeSessionId, sessionId, providerSessionViewState);
   const inspector = useWorkspaceContext();
   const composer = useComposerContext();
+  // T-20261210-86：运行中指导只走 RunStream 现有注入代理，不新增运行状态。
+  const { injectRun } = useRunStreamContext();
   const dockedHost = useDockedHost();
   const bindComposerSession = composer.bindSession;
   // 点击发送到首个 RUN_CREATED 之间的本地待启动反馈；不写入 Runtime Event。
@@ -510,13 +514,15 @@ export function ChatPage() {
     }
   };
 
-  const handleUserInputAnswer = async (optionId: string | undefined, text: string | undefined): Promise<boolean> => {
+  const handleUserInputAnswer = async (
+    optionId: string | undefined, text: string | undefined, answers?: UserInputAnswerItem[],
+  ): Promise<boolean> => {
     if (!activeUserInput) return false;
     const outcome = await answerUserInput({
       sessionId: activeUserInput.sessionId || sessionId,
       runId: activeUserInput.runId,
       requestId: activeUserInput.requestId,
-    }, { optionId, text });
+    }, { optionId, text, answers });
     return outcome.ok;
   };
 
@@ -707,6 +713,7 @@ export function ChatPage() {
                     style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
                     <TaskComposer agents={state.agents} selectedAgentId={composer.selectedAgentId} sessionId={sessionId}
                       activeRunId={activeRunId} cancelling={cancellingActiveRun} onCancelRun={handleCancelRun}
+                      onInjectRun={injectRun}
                       onSelect={composer.selectAgent} onCreateSession={startNewSession}
                       submitting={composer.submitting} onSubmit={submit} suggestedTask={suggestedTask}
                       onOpenRunningRun={(path) => navigate(path)}
