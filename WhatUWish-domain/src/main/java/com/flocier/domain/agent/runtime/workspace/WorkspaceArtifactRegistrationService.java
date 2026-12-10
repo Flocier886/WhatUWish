@@ -267,6 +267,12 @@ public class WorkspaceArtifactRegistrationService {
         } else if (ArtifactPreviewPolicy.isDocx(mime, relative)
                 && ArtifactPreviewPolicy.matchesOfficeSignature(content)) {
             preview = ArtifactPreviewDescriptor.docxV1();
+        } else if (ArtifactPreviewPolicy.isPptx(mime, relative)
+                && ArtifactPreviewPolicy.matchesOfficeSignature(content)) {
+            preview = ArtifactPreviewDescriptor.pptxV1();
+        } else if (ArtifactPreviewPolicy.isLegacyDoc(mime, relative)
+                && ArtifactPreviewPolicy.matchesLegacyDocSignature(content)) {
+            preview = ArtifactPreviewDescriptor.legacyDocV1();
         } else if (ArtifactPreviewPolicy.isXlsx(mime, relative)
                 && ArtifactPreviewPolicy.matchesOfficeSignature(content)) {
             preview = ArtifactPreviewDescriptor.spreadsheetV1();
@@ -317,6 +323,10 @@ public class WorkspaceArtifactRegistrationService {
                 ? "application/pdf" : "application/octet-stream";
         if (name.endsWith(".docx")) return ArtifactPreviewPolicy.matchesOfficeSignature(content)
                 ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : "application/octet-stream";
+        if (name.endsWith(".pptx")) return ArtifactPreviewPolicy.matchesOfficeSignature(content)
+                ? ArtifactPreviewPolicy.PPTX_MIME : "application/octet-stream";
+        if (name.endsWith(".doc")) return ArtifactPreviewPolicy.matchesLegacyDocSignature(content)
+                ? ArtifactPreviewPolicy.LEGACY_DOC_MIME : "application/octet-stream";
         if (name.endsWith(".xlsx")) return ArtifactPreviewPolicy.matchesOfficeSignature(content)
                 ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "application/octet-stream";
         String detected = Files.probeContentType(path);

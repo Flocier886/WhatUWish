@@ -19,6 +19,10 @@ public final class ArtifactPreviewDescriptor {
     public static final String IMAGE_KIND = "image";
     public static final String PDF_KIND = "pdf";
     public static final String DOCX_KIND = "docx";
+    /** Office Open XML 演示文稿；前端 renderer 由后续任务接入。 */
+    public static final String PPTX_KIND = "pptx";
+    /** 旧二进制 Word（.doc）；与 .docx 严格区分。 */
+    public static final String LEGACY_DOC_KIND = "legacy-doc";
     public static final String SPREADSHEET_KIND = "spreadsheet";
     public static final String TEXT_KIND = "text";
     public static final String V1 = "v1";
@@ -69,6 +73,14 @@ public final class ArtifactPreviewDescriptor {
 
     public static ArtifactPreviewDescriptor docxV1() {
         return new ArtifactPreviewDescriptor(DOCX_KIND, V1);
+    }
+
+    public static ArtifactPreviewDescriptor pptxV1() {
+        return new ArtifactPreviewDescriptor(PPTX_KIND, V1);
+    }
+
+    public static ArtifactPreviewDescriptor legacyDocV1() {
+        return new ArtifactPreviewDescriptor(LEGACY_DOC_KIND, V1);
     }
 
     public static ArtifactPreviewDescriptor spreadsheetV1() {

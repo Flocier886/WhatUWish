@@ -138,6 +138,59 @@ public class WorkspaceArtifactRegistrationServiceTest {
         }
     }
 
+    @Test
+    public void registersPptxAndLegacyDocPreviewButDocxStaysDocx() throws Exception {
+        var backend = new LocalArtifactContentStoreBackend(temporary.newFolder("office-store").getPath());
+        var workspace = new RunWorkspaceService(new RoutingArtifactContentStore(List.of(backend)),
+                new InMemoryConversationFileRepository(), temporary.newFolder("office-runs").getPath());
+        var context = AgentContext.builder().sessionId("session").requestId("request").traceId("trace").build();
+        context.setAttribute("runId", "run-office");
+        workspace.prepare(context, List.of());
+        try {
+            byte[] zip = {'P', 'K', 3, 4, 0, 6, 0, 0};
+            byte[] ole = {(byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0, (byte) 0xA1, (byte) 0xB1, 0x1A, (byte) 0xE1};
+            var pptx = workspace.writable(context, "outputs/阶段五验收.pptx");
+            var doc = workspace.writable(context, "outputs/旧版说明.doc");
+            var docx = workspace.writable(context, "outputs/report.docx");
+            Files.write(pptx, zip);
+            Files.write(doc, ole);
+            Files.write(docx, zip);
+
+            var saved = new ArrayList<ArtifactLedgerEntity>();
+            ArtifactContentWriter writer = request -> new ArtifactStoredContent(request.getContent().length);
+            IArtifactLedgerRepository artifacts = mock(IArtifactLedgerRepository.class);
+            when(artifacts.findByIdempotencyKey(anyString())).thenReturn(Optional.empty());
+            IToolInvocationLedgerRepository invocations = mock(IToolInvocationLedgerRepository.class);
+            when(invocations.findByRunId("run-office")).thenReturn(List.of(ToolInvocationLedgerEntity.builder()
+                    .toolInvocationId("invocation").toolCallId("call").toolName("workspace_register").build()));
+            LedgerRecordingService ledger = mock(LedgerRecordingService.class);
+            when(ledger.recordArtifact(any(), anyBoolean())).thenAnswer(call -> {
+                ArtifactLedgerEntity artifact = call.getArgument(0);
+                saved.add(artifact);
+                return artifact;
+            });
+            var registration = new WorkspaceArtifactRegistrationService(workspace, writer,
+                    mock(ArtifactContentRemover.class), artifacts, invocations, ledger,
+                    new RuntimeEventMapper(), RuntimeEventPublisher.noop(), "local_artifact_storage", "");
+
+            registration.register(context, pptx, "call");
+            registration.register(context, doc, "call");
+            registration.register(context, docx, "call");
+
+            assertEquals("file", saved.get(0).getArtifactType());
+            assertEquals("pptx", previewKind(saved.get(0)));
+            assertEquals("application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                    saved.get(0).getMimeType());
+            assertEquals("file", saved.get(1).getArtifactType());
+            assertEquals("legacy-doc", previewKind(saved.get(1)));
+            assertEquals("application/msword", saved.get(1).getMimeType());
+            assertEquals("file", saved.get(2).getArtifactType());
+            assertEquals("docx", previewKind(saved.get(2)));
+        } finally {
+            workspace.finish(context);
+        }
+    }
+
     private static String previewKind(ArtifactLedgerEntity artifact) {
         return JSON.parseObject(artifact.getMetadataJson()).getJSONObject("preview").getString("kind");
     }

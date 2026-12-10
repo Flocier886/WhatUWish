@@ -101,6 +101,8 @@ public class WorkspaceOutputPersistence {
         String lowerName = fileName.toLowerCase(Locale.ROOT);
         if (lowerName.endsWith(".csv")) mime = "text/csv";
         if (lowerName.endsWith(".docx")) mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        if (lowerName.endsWith(".pptx")) mime = ArtifactPreviewPolicy.PPTX_MIME;
+        if (lowerName.endsWith(".doc")) mime = ArtifactPreviewPolicy.LEGACY_DOC_MIME;
         if (lowerName.endsWith(".xlsx")) mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
         if (mime == null) mime = "application/octet-stream";
         ArtifactContentLocator locator = new ArtifactContentLocator(storageType, key, null);
@@ -145,6 +147,12 @@ public class WorkspaceOutputPersistence {
         else if (ArtifactPreviewPolicy.isDocx(mime, fileName)
                 && ArtifactPreviewPolicy.matchesOfficeSignature(content))
             preview = ArtifactPreviewDescriptor.docxV1();
+        else if (ArtifactPreviewPolicy.isPptx(mime, fileName)
+                && ArtifactPreviewPolicy.matchesOfficeSignature(content))
+            preview = ArtifactPreviewDescriptor.pptxV1();
+        else if (ArtifactPreviewPolicy.isLegacyDoc(mime, fileName)
+                && ArtifactPreviewPolicy.matchesLegacyDocSignature(content))
+            preview = ArtifactPreviewDescriptor.legacyDocV1();
         else if (ArtifactPreviewPolicy.isXlsx(mime, fileName)
                 && ArtifactPreviewPolicy.matchesOfficeSignature(content))
             preview = ArtifactPreviewDescriptor.spreadsheetV1();

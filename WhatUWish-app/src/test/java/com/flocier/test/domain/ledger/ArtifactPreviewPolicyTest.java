@@ -115,6 +115,59 @@ public class ArtifactPreviewPolicyTest {
     }
 
     @Test
+    public void pptxAndLegacyDocProfilesRequireExactTypeNameAndOfficeBudget() {
+        String pptxMime = ArtifactPreviewPolicy.PPTX_MIME;
+        String docxMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+        Assert.assertEquals(ArtifactPreviewDescriptor.pptxV1(), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, pptxMime, "阶段五验收.pptx", 1024L,
+                ArtifactPreviewDescriptor.pptxV1()));
+        Assert.assertEquals(ArtifactPreviewDescriptor.pptxV1(), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, pptxMime, "阶段五验收.PPTX", 1024L));
+        Assert.assertEquals(ArtifactPreviewDescriptor.legacyDocV1(), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "application/msword", "report.doc", 1024L,
+                ArtifactPreviewDescriptor.legacyDocV1()));
+        Assert.assertEquals(ArtifactPreviewDescriptor.legacyDocV1(), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "application/msword; charset=binary", "REPORT.DOC", 1024L));
+
+        // .docx 绝不能误判为 legacy-doc。
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, docxMime, "report.docx", 1024L,
+                ArtifactPreviewDescriptor.legacyDocV1()));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "application/msword", "report.docx", 1024L,
+                ArtifactPreviewDescriptor.legacyDocV1()));
+
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, pptxMime, "slides.ppt", 1024L,
+                ArtifactPreviewDescriptor.pptxV1()));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "application/octet-stream", "slides.pptx", 1024L,
+                ArtifactPreviewDescriptor.pptxV1()));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, pptxMime, "slides.pptx", null,
+                ArtifactPreviewDescriptor.pptxV1()));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, pptxMime, "slides.pptx",
+                ArtifactPreviewPolicy.OFFICE_PREVIEW_LIMIT_BYTES + 1, ArtifactPreviewDescriptor.pptxV1()));
+        Assert.assertEquals(ArtifactPreviewDescriptor.pptxV1(), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, pptxMime, "slides.pptx",
+                ArtifactPreviewPolicy.OFFICE_PREVIEW_LIMIT_BYTES, ArtifactPreviewDescriptor.pptxV1()));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.UNAVAILABLE, pptxMime, "slides.pptx", 1024L,
+                ArtifactPreviewDescriptor.pptxV1()));
+        Assert.assertNull(ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, pptxMime, "slides.pptx", 1024L,
+                new ArtifactPreviewDescriptor("unknown-kind", ArtifactPreviewDescriptor.V1)));
+
+        Assert.assertTrue(ArtifactPreviewPolicy.isBinaryPreview(ArtifactPreviewDescriptor.pptxV1()));
+        Assert.assertTrue(ArtifactPreviewPolicy.isBinaryPreview(ArtifactPreviewDescriptor.legacyDocV1()));
+        Assert.assertTrue(ArtifactPreviewPolicy.matchesLegacyDocSignature(
+                new byte[]{(byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0, (byte) 0xA1, (byte) 0xB1, 0x1A, (byte) 0xE1}));
+        Assert.assertFalse(ArtifactPreviewPolicy.matchesLegacyDocSignature(new byte[]{'P', 'K', 3, 4}));
+    }
+
+    @Test
     public void officeProfilesRequireExactTypeNameBudgetAndAvailableContent() {
         String word = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
         String excel = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";

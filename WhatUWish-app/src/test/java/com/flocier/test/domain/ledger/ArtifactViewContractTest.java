@@ -124,6 +124,43 @@ public class ArtifactViewContractTest {
     }
 
     @Test
+    public void shouldAcceptPptxAndLegacyDocDeclaredPreviewsAndRejectUnknownKind() {
+        ArtifactLedgerEntity pptx = ledger("art_pptx", "阶段五验收.pptx", "file",
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation");
+        pptx.setMetadataJson("{\"preview\":{\"kind\":\"pptx\",\"schemaVersion\":\"v1\"}}");
+        ArtifactViewV1 pptxView = ArtifactViewFactory.fromLive(pptx,
+                ArtifactDeliveryFileMapper.fromLedger(pptx, ArtifactAccessState.AVAILABLE, true), "art_pptx");
+
+        ArtifactLedgerEntity doc = ledger("art_doc", "旧版说明.doc", "file", "application/msword");
+        doc.setMetadataJson("{\"preview\":{\"kind\":\"legacy-doc\",\"schemaVersion\":\"v1\"}}");
+        ArtifactViewV1 docView = ArtifactViewFactory.fromLive(doc,
+                ArtifactDeliveryFileMapper.fromLedger(doc, ArtifactAccessState.AVAILABLE, true), "art_doc");
+
+        Assert.assertEquals("pptx", pptxView.getPreview().getKind());
+        Assert.assertEquals("v1", pptxView.getPreview().getSchemaVersion());
+        Assert.assertTrue(pptxView.getCapabilities().isPreview());
+        Assert.assertEquals("legacy-doc", docView.getPreview().getKind());
+        Assert.assertEquals("v1", docView.getPreview().getSchemaVersion());
+        Assert.assertTrue(docView.getCapabilities().isPreview());
+
+        ArtifactLedgerEntity unknown = ledger("art_unknown", "slides.pptx", "file",
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation");
+        unknown.setMetadataJson("{\"preview\":{\"kind\":\"unknown-kind\",\"schemaVersion\":\"v1\"}}");
+        ArtifactViewV1 unknownView = ArtifactViewFactory.fromLive(unknown,
+                ArtifactDeliveryFileMapper.fromLedger(unknown, ArtifactAccessState.AVAILABLE, true), "art_unknown");
+        Assert.assertNull(unknownView.getPreview());
+        Assert.assertFalse(unknownView.getCapabilities().isPreview());
+        Assert.assertTrue(unknownView.getCapabilities().isDownload());
+
+        ArtifactLedgerEntity docx = ledger("art_docx", "report.docx", "file",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+        docx.setMetadataJson("{\"preview\":{\"kind\":\"legacy-doc\",\"schemaVersion\":\"v1\"}}");
+        ArtifactViewV1 docxView = ArtifactViewFactory.fromLive(docx,
+                ArtifactDeliveryFileMapper.fromLedger(docx, ArtifactAccessState.AVAILABLE, true), "art_docx");
+        Assert.assertNull(".docx 不能接受 legacy-doc", docxView.getPreview());
+    }
+
+    @Test
     public void shouldPreserveDeclaredPreviewParamsAndIgnoreInvalidShapes() {
         ArtifactLedgerEntity ledger = ledger("art_xlsx", "sales.xlsx", "file",
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");

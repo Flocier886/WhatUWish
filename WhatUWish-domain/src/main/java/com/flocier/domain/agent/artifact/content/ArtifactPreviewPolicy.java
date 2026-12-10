@@ -21,6 +21,9 @@ public final class ArtifactPreviewPolicy {
     public static final long IMAGE_PREVIEW_LIMIT_BYTES = 20L * 1024L * 1024L;
     public static final long PDF_PREVIEW_LIMIT_BYTES = 20L * 1024L * 1024L;
     public static final long OFFICE_PREVIEW_LIMIT_BYTES = 10L * 1024L * 1024L;
+    public static final String PPTX_MIME =
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+    public static final String LEGACY_DOC_MIME = "application/msword";
     public static final long CSV_PREVIEW_LIMIT_BYTES = 2L * 1024L * 1024L;
     /** 完整 HTML 页面可能包含内联样式和脚本；Reader 仍在隔离 iframe 内运行。 */
     public static final long HTML_PREVIEW_LIMIT_BYTES = 1024L * 1024L;
@@ -35,6 +38,14 @@ public final class ArtifactPreviewPolicy {
         }
         if (isMarkdown(mimeType, fileName)) {
             return ArtifactPreviewDescriptor.markdownV1();
+        }
+        if (isPptx(mimeType, fileName)) {
+            return isAvailableSize(accessState, size, OFFICE_PREVIEW_LIMIT_BYTES)
+                    ? ArtifactPreviewDescriptor.pptxV1() : null;
+        }
+        if (isLegacyDoc(mimeType, fileName)) {
+            return isAvailableSize(accessState, size, OFFICE_PREVIEW_LIMIT_BYTES)
+                    ? ArtifactPreviewDescriptor.legacyDocV1() : null;
         }
         return null;
     }
@@ -76,6 +87,14 @@ public final class ArtifactPreviewPolicy {
             return isAvailableSize(accessState, size, OFFICE_PREVIEW_LIMIT_BYTES)
                     ? described(declared, ArtifactPreviewDescriptor.DOCX_KIND) : null;
         }
+        if (ArtifactPreviewDescriptor.PPTX_KIND.equals(declared.getKind()) && isPptx(mimeType, fileName)) {
+            return isAvailableSize(accessState, size, OFFICE_PREVIEW_LIMIT_BYTES)
+                    ? described(declared, ArtifactPreviewDescriptor.PPTX_KIND) : null;
+        }
+        if (ArtifactPreviewDescriptor.LEGACY_DOC_KIND.equals(declared.getKind()) && isLegacyDoc(mimeType, fileName)) {
+            return isAvailableSize(accessState, size, OFFICE_PREVIEW_LIMIT_BYTES)
+                    ? described(declared, ArtifactPreviewDescriptor.LEGACY_DOC_KIND) : null;
+        }
         if (ArtifactPreviewDescriptor.SPREADSHEET_KIND.equals(declared.getKind())) {
             if (isXlsx(mimeType, fileName)) return isAvailableSize(accessState, size, OFFICE_PREVIEW_LIMIT_BYTES)
                     ? described(declared, ArtifactPreviewDescriptor.SPREADSHEET_KIND) : null;
@@ -110,6 +129,18 @@ public final class ArtifactPreviewPolicy {
                 && StringUtils.defaultString(fileName).toLowerCase(Locale.ROOT).endsWith(".docx");
     }
 
+    /** PPTX 必须同时满足受控 MIME 与 .pptx 扩展名，避免把任意 ZIP 当演示文稿。 */
+    public static boolean isPptx(String mimeType, String fileName) {
+        return PPTX_MIME.equals(normalizedMime(mimeType))
+                && StringUtils.defaultString(fileName).toLowerCase(Locale.ROOT).endsWith(".pptx");
+    }
+
+    /** 旧 Word 只认 application/msword + .doc；.docx 不会匹配 .doc 后缀。 */
+    public static boolean isLegacyDoc(String mimeType, String fileName) {
+        return LEGACY_DOC_MIME.equals(normalizedMime(mimeType))
+                && StringUtils.defaultString(fileName).toLowerCase(Locale.ROOT).endsWith(".doc");
+    }
+
     public static boolean isXlsx(String mimeType, String fileName) {
         return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".equals(normalizedMime(mimeType))
                 && StringUtils.defaultString(fileName).toLowerCase(Locale.ROOT).endsWith(".xlsx");
@@ -130,6 +161,12 @@ public final class ArtifactPreviewPolicy {
 
     public static boolean matchesPdfSignature(byte[] bytes) {
         return startsWith(bytes, "%PDF-".getBytes(StandardCharsets.US_ASCII));
+    }
+
+    /** 旧 DOC 的 OLE2 复合文档签名；只做签名校验，不解析正文。 */
+    public static boolean matchesLegacyDocSignature(byte[] bytes) {
+        return startsWith(bytes, new byte[]{
+                (byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0, (byte) 0xA1, (byte) 0xB1, 0x1A, (byte) 0xE1});
     }
 
     public static boolean isUtf8Text(byte[] content) {
@@ -195,6 +232,8 @@ public final class ArtifactPreviewPolicy {
         return descriptor != null && (ArtifactPreviewDescriptor.IMAGE_KIND.equals(descriptor.getKind())
                 || ArtifactPreviewDescriptor.PDF_KIND.equals(descriptor.getKind())
                 || ArtifactPreviewDescriptor.DOCX_KIND.equals(descriptor.getKind())
+                || ArtifactPreviewDescriptor.PPTX_KIND.equals(descriptor.getKind())
+                || ArtifactPreviewDescriptor.LEGACY_DOC_KIND.equals(descriptor.getKind())
                 || ArtifactPreviewDescriptor.SPREADSHEET_KIND.equals(descriptor.getKind()))
                 && ArtifactPreviewDescriptor.V1.equals(descriptor.getSchemaVersion());
     }
