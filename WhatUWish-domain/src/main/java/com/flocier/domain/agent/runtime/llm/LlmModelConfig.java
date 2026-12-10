@@ -5,7 +5,9 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -74,4 +76,11 @@ public class LlmModelConfig {
      */
     @Builder.Default
     private Map<String, Object> extParams = new LinkedHashMap<>();
+
+    /**
+     * 主模型耗尽重试后依次尝试的备用模型别名；空表示不启用备用链。
+     * 仅在 {@code behavior.enableFallback=true} 时生效。
+     */
+    @Builder.Default
+    private List<String> fallbackModels = new ArrayList<>();
 }

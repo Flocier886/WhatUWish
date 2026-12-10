@@ -99,6 +99,16 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
         }
     }
 
+    /**
+     * 派发失败时释放订阅与心跳，但不完成 emitter：调用方随后会把异常交给统一错误响应，
+     * 由框架写入 409/5xx。避免未返回的 emitter 在 registry 中永久占用一个订阅者。
+     */
+    void detach() {
+        if (!closed.compareAndSet(false, true)) return;
+        if (heartbeat != null) heartbeat.cancel(false);
+        if (subscription != null) subscription.close();
+    }
+
     static String frame(RuntimeEvent event) {
         return "id: " + event.getEventId() + "\n"
                 + "event: runtime-event\n"

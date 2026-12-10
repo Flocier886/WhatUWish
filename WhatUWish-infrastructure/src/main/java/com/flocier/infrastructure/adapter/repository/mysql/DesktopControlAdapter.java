@@ -31,6 +31,7 @@ public class DesktopControlAdapter implements DesktopControlRepository {
         return dao.casCompletePending(id, requestId, runId) == 1;
     }
     @Override public boolean casClaimResume(String id) { return dao.casClaimResume(id) == 1; }
+    @Override public boolean casRollbackResumeClaim(String id) { return dao.casRollbackResumeClaim(id) == 1; }
     @Override public boolean markCompleted(String id) { return dao.markCompleted(id) == 1; }
     @Override public boolean markFailed(String id) { return dao.markFailed(id) == 1; }
     @Override public boolean casExpire(String id) { return dao.casExpire(id) == 1; }

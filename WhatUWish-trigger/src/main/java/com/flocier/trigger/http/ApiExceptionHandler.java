@@ -14,6 +14,7 @@ import com.flocier.types.auth.exception.PasswordPolicyException;
 import com.flocier.types.auth.exception.ResourceAccessDeniedException;
 import com.flocier.types.exception.ApiErrorCode;
 import com.flocier.types.exception.BadRequestException;
+import com.flocier.types.exception.ConcurrentRunException;
 import com.flocier.types.exception.ConflictException;
 import com.flocier.types.file.exception.ConversationFileAccessException;
 import com.flocier.types.imagegeneration.exception.WorkbenchImageGenerationException;
@@ -39,6 +40,8 @@ import org.springframework.web.multipart.support.MissingServletRequestPartExcept
 import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -99,7 +102,19 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(ConflictException.class)
     public ResponseEntity<Response<Void>> handleConflict(ConflictException exception) {
-        return ApiErrorResponses.entity(ApiErrorCode.CONFLICT, exception.getCode(), exception.getSafeMessage());
+        return ApiErrorResponses.entity(ApiErrorCode.CONFLICT, exception.getCode(), exception.getSafeMessage(),
+                concurrentRunDetails(exception));
+    }
+
+    /** 并发 Run 冲突额外暴露已有 Run 身份；其余 409 保持原 envelope。 */
+    static Map<String, Object> concurrentRunDetails(ConflictException exception) {
+        if (!(exception instanceof ConcurrentRunException concurrent)) {
+            return null;
+        }
+        LinkedHashMap<String, Object> details = new LinkedHashMap<>();
+        if (concurrent.getActiveRunId() != null) details.put("activeRunId", concurrent.getActiveRunId());
+        if (concurrent.getActiveSessionId() != null) details.put("activeSessionId", concurrent.getActiveSessionId());
+        return details.isEmpty() ? null : details;
     }
 
     /** 泛型 IAE 只说明请求参数有误；原文可能含路径/SQL/内部标识，仅进 WARN 日志。 */

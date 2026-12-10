@@ -337,6 +337,7 @@ public class ReactorConfig {
                     .maxTokens(asInteger(item.get("maxTokens")))
                     .timeoutSeconds(asInteger(item.get("timeoutSeconds")))
                     .extParams(asMap(item.get("extParams")))
+                    .fallbackModels(asStringList(item.get("fallbackModels")))
                     .build());
         }
 
@@ -351,6 +352,7 @@ public class ReactorConfig {
                     .build());
         }
 
+        Double retryBackoffFactor = asDouble(behavior.get("retryBackoffFactor"));
         return LlmSettings.builder()
                 .defaultModel(asString(defaults.get("model")))
                 .models(models)
@@ -359,6 +361,11 @@ public class ReactorConfig {
                         .extractUsage(asBoolean(behavior.get("extractUsage"), true))
                         .logRawResponse(asBoolean(behavior.get("logRawResponse"), false))
                         .enableFallback(asBoolean(behavior.get("enableFallback"), false))
+                        .maxRetries(defaultInt(asInteger(behavior.get("maxRetries")), 2))
+                        .retryBaseDelayMs(asLong(behavior.get("retryBaseDelayMs"), 500L))
+                        .retryBackoffFactor(retryBackoffFactor == null ? 2.0d : retryBackoffFactor)
+                        .retryMaxDelayMs(asLong(behavior.get("retryMaxDelayMs"), 5000L))
+                        .retryJitter(asBoolean(behavior.get("retryJitter"), true))
                         .build())
                 .build();
     }
@@ -467,6 +474,21 @@ public class ReactorConfig {
             return result;
         }
         return java.util.List.of();
+    }
+
+    private static Long asLong(Object raw, long defaultValue) {
+        if (raw == null) {
+            return defaultValue;
+        }
+        if (raw instanceof Number number) {
+            return number.longValue();
+        }
+        try {
+            return Long.parseLong(String.valueOf(raw));
+        } catch (NumberFormatException e) {
+            log.warn("failed to parse long from reactor config value: {}", raw);
+            return defaultValue;
+        }
     }
 
     private static java.util.List<String> defaultStringList(Object raw, java.util.List<String> defaultValue) {

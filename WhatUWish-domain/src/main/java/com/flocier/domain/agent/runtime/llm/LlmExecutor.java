@@ -2,9 +2,8 @@ package com.flocier.domain.agent.runtime.llm;
 
 import com.flocier.domain.agent.runtime.LlmRuntimeDependencies;
 import com.flocier.domain.agent.runtime.agent.RunCancellationToken;
-import com.flocier.domain.agent.runtime.llm.LlmRequest;
-import com.flocier.domain.agent.runtime.llm.LlmResponse;
-import com.flocier.domain.agent.runtime.llm.LlmResolvedModel;
+import com.flocier.domain.agent.runtime.llm.retry.LlmCallRetrier;
+import com.flocier.domain.agent.runtime.llm.retry.LlmRetryPolicy;
 import com.flocier.domain.agent.ledger.service.LedgerFactService;
 import com.flocier.domain.agent.ledger.model.entity.LlmInvocationLedgerEntity;
 import lombok.RequiredArgsConstructor;
@@ -16,11 +15,18 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.stereotype.Component;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 新 LLM 运行时的执行入口。
+ *
+ * <p>对瞬态失败（超时、429、5xx、连接中断）做有界重试与退避；主模型耗尽后，
+ * 若配置了备用模型链且 {@code behavior.enableFallback=true}，按顺序切换。
+ * 重试/降级编排由 {@link LlmCallRetrier} 统一实现，与 ReAct 主路径 {@code ToolAskExecutor} 共用。
+ * 最终失败只抛稳定错误码 + 中文文案。</p>
  */
 @Slf4j
 @Component
@@ -38,51 +44,70 @@ public class LlmExecutor {
         LlmRequest validated = validateAndReturn(request);
         RunCancellationToken effectiveToken = cancellationToken != null
                 ? cancellationToken : validated.getCancellationToken();
-        LlmRequest effectiveRequest = enrichLlmCallId(validated);
+        LlmSettings settings = llmRuntimeDependencies.settingsRegistry().settings();
+        LlmRetryPolicy retryPolicy = LlmRetryPolicy.from(settings.getBehavior());
+        LlmResolvedModel primary = llmRuntimeDependencies.settingsRegistry().resolve(validated.getModel());
+        List<LlmResolvedModel> candidates = LlmCallRetrier.candidates(
+                llmRuntimeDependencies.settingsRegistry(), primary, settings.getBehavior());
 
-        LlmResolvedModel resolvedModel = llmRuntimeDependencies.settingsRegistry().resolve(effectiveRequest.getModel());
+        AtomicReference<LlmRequest> successfulRequest = new AtomicReference<>();
+        LlmCallRetrier.Outcome<LlmResponse> outcome = LlmCallRetrier.execute(
+                "llm",
+                candidates,
+                retryPolicy,
+                effectiveToken,
+                (model, attempt) -> {
+                    LlmRequest attemptRequest = enrichLlmCallId(validated);
+                    successfulRequest.set(attemptRequest);
+                    return executeOnce(attemptRequest, model, effectiveToken);
+                },
+                // 非流式入口不发布 delta，任何失败都可以安全重试。
+                () -> true);
+        // 账本只在成功后写一次，不随重试重复。
+        return recordInvocation(successfulRequest.get(), outcome.value());
+    }
+
+    private LlmResponse executeOnce(LlmRequest request,
+                                    LlmResolvedModel resolvedModel,
+                                    RunCancellationToken token) {
         OpenAiChatModel chatModel = llmRuntimeDependencies.modelResolver().resolve(resolvedModel);
-        OpenAiChatOptions options = llmRuntimeDependencies.chatOptionsFactory().build(resolvedModel, effectiveRequest);
+        OpenAiChatOptions options = llmRuntimeDependencies.chatOptionsFactory().build(resolvedModel, request);
         Prompt prompt = new Prompt(
-                llmRuntimeDependencies.messageConverter().toSpringMessages(effectiveRequest.getMessages()),
+                llmRuntimeDependencies.messageConverter().toSpringMessages(request.getMessages()),
                 options
         );
 
         log.info("llm call start, modelAlias={}, model={}, requestId={}, sessionId={}, traceId={}, runId={}, scene={}, messageCount={}",
                 resolvedModel.getAlias(),
                 resolvedModel.getConfig().getModel(),
-                attr(effectiveRequest, "requestId"),
-                attr(effectiveRequest, "sessionId"),
-                attr(effectiveRequest, "traceId"),
-                attr(effectiveRequest, "runId"),
-                attr(effectiveRequest, "scene"),
-                effectiveRequest.getMessages() == null ? 0 : effectiveRequest.getMessages().size());
+                attr(request, "requestId"),
+                attr(request, "sessionId"),
+                attr(request, "traceId"),
+                attr(request, "runId"),
+                attr(request, "scene"),
+                request.getMessages() == null ? 0 : request.getMessages().size());
 
-        ChatResponse chatResponse;
-        try {
-            chatResponse = LlmCallCancellation.call(effectiveToken, () -> chatModel.call(prompt));
-        } catch (RuntimeException failure) {
-            if (LlmTimeoutException.isTimeout(failure)) {
-                throw new LlmTimeoutException("LLM 调用超时", failure);
-            }
-            throw failure;
-        }
+        ChatResponse chatResponse = LlmCallCancellation.call(token, () -> chatModel.call(prompt));
         LlmResponse response = llmRuntimeDependencies.responseMapper()
                 .map(resolvedModel, chatResponse, llmRuntimeDependencies.settingsRegistry().settings().getBehavior());
-        LlmInvocationLedgerEntity invocation = ledgerFactService.recordLlmCall(effectiveRequest, response);
-        if (response != null && invocation != null) {
-            response.getMetadata().put("ledgerLlmInvocationId", invocation.getLlmInvocationId());
-        }
 
         log.info("llm call finished, modelAlias={}, model={}, requestId={}, traceId={}, runId={}, finishReason={}, totalTokens={}, responseLength={}",
                 resolvedModel.getAlias(),
                 resolvedModel.getConfig().getModel(),
-                attr(effectiveRequest, "requestId"),
-                attr(effectiveRequest, "traceId"),
-                attr(effectiveRequest, "runId"),
+                attr(request, "requestId"),
+                attr(request, "traceId"),
+                attr(request, "runId"),
                 response == null ? null : response.getFinishReason(),
                 response == null || response.getUsage() == null ? null : response.getUsage().getTotalTokens(),
                 response == null || response.getText() == null ? 0 : response.getText().length());
+        return response;
+    }
+
+    private LlmResponse recordInvocation(LlmRequest request, LlmResponse response) {
+        LlmInvocationLedgerEntity invocation = ledgerFactService.recordLlmCall(request, response);
+        if (response != null && invocation != null) {
+            response.getMetadata().put("ledgerLlmInvocationId", invocation.getLlmInvocationId());
+        }
         return response;
     }
 

@@ -21,6 +21,12 @@ public interface UserInputRequestRepository {
      */
     boolean casClaimResume(String requestId, String resumeRunId);
 
+    /**
+     * 派发被拒时释放续跑认领：只清空本次写入的 {@code resume_run_id}，
+     * 状态保持 ANSWERED，使同一问题可以再次续跑。
+     */
+    boolean casReleaseResumeClaim(String requestId, String resumeRunId);
+
     /** PENDING 且已到期时置为 EXPIRED。 */
     boolean casExpire(String requestId);
 

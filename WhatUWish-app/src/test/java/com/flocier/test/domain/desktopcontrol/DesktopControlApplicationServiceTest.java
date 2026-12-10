@@ -55,6 +55,29 @@ public class DesktopControlApplicationServiceTest {
     }
 
     @Test
+    public void rollbackResumeClaimReturnsToResumePendingAndAllowsRetry() {
+        InMemoryDesktopControlRepository repository = new InMemoryDesktopControlRepository();
+        DesktopControlApplicationService service =
+                new DesktopControlApplicationService(repository, mock(DesktopSessionPort.class));
+        repository.insert(pending("dc_retry", "session-a", System.currentTimeMillis() / 1000d + 600));
+
+        DesktopControlRecord prepared = service.complete("session-a", "dc_retry");
+        service.claimResume("session-a", prepared.getResumeRequestId());
+        assertEquals(DesktopControlStatuses.RESUMING,
+                repository.findByControlId("dc_retry").orElseThrow().getStatus());
+
+        assertFalse(service.rollbackResumeClaim("dc_missing"));
+        assertTrue(service.rollbackResumeClaim("dc_retry"));
+        assertEquals(DesktopControlStatuses.RESUME_PENDING,
+                repository.findByControlId("dc_retry").orElseThrow().getStatus());
+
+        // 回滚后同一续跑标识必须可以再次认领。
+        service.claimResume("session-a", prepared.getResumeRequestId());
+        assertEquals(DesktopControlStatuses.RESUMING,
+                repository.findByControlId("dc_retry").orElseThrow().getStatus());
+    }
+
+    @Test
     public void crossSessionAndExpiredRequestsCannotResume() {
         InMemoryDesktopControlRepository repository = new InMemoryDesktopControlRepository();
         DesktopControlApplicationService service = new DesktopControlApplicationService(repository, mock(DesktopSessionPort.class));

@@ -1,7 +1,9 @@
 package com.flocier.application.agent.auth;
 
 import com.flocier.domain.user.adapter.repository.IUserAccountRepository;
+import com.flocier.domain.user.adapter.repository.IUserAuthSessionRepository;
 import com.flocier.domain.user.model.entity.UserAccount;
+import com.flocier.domain.user.model.entity.UserAuthSession;
 import com.flocier.domain.user.model.enums.UserAccountStatus;
 import com.flocier.types.auth.AuthenticatedUser;
 import com.flocier.types.auth.UserRole;
@@ -26,17 +28,20 @@ public class AuthApplicationService {
     private static final int MAX_NICKNAME_LENGTH = 64;
 
     private final IUserAccountRepository accountRepository;
+    private final IUserAuthSessionRepository sessionRepository;
     private final RefreshTokenService refreshTokenService;
     private final JwtTokenService jwtTokenService;
     private final PasswordPolicy passwordPolicy;
     private final AuthProperties authProperties;
 
     public AuthApplicationService(IUserAccountRepository accountRepository,
+                                  IUserAuthSessionRepository sessionRepository,
                                   RefreshTokenService refreshTokenService,
                                   JwtTokenService jwtTokenService,
                                   PasswordPolicy passwordPolicy,
                                   AuthProperties authProperties) {
         this.accountRepository = accountRepository;
+        this.sessionRepository = sessionRepository;
         this.refreshTokenService = refreshTokenService;
         this.jwtTokenService = jwtTokenService;
         this.passwordPolicy = passwordPolicy;
@@ -120,6 +125,29 @@ public class AuthApplicationService {
             throw new AuthenticationException("UNAUTHENTICATED", "账号不可用");
         }
         return AccountView.from(account);
+    }
+
+    /**
+     * 请求级访问令牌校验：验签之后还必须确认令牌指向的服务端刷新会话仍然有效、
+     * 账号仍可用。登出全部会话、改密（吊销其他会话）与禁用账号都会让旧 access token
+     * 在 TTL 内立即失效。所有失败统一为不区分原因的 401，避免泄露账号/会话状态。
+     */
+    @Transactional(readOnly = true)
+    public AuthenticatedUser verifyAccessToken(String accessToken) {
+        AuthenticatedUser authenticated = jwtTokenService.verify(accessToken);
+        UserAccount account = accountRepository.findByUserId(authenticated.getUserId()).orElse(null);
+        UserAuthSession session = StringUtils.hasText(authenticated.getSessionId())
+                ? sessionRepository.findBySessionId(authenticated.getSessionId()).orElse(null)
+                : null;
+        if (account == null || !account.canLogin()
+                || session == null
+                || !authenticated.getUserId().equals(session.getUserId())
+                || session.getExpiresAt() == null
+                || session.getAbsoluteExpiresAt() == null
+                || !session.isActive(Instant.now())) {
+            throw new AuthenticationException("TOKEN_INVALID", "访问令牌无效");
+        }
+        return authenticated;
     }
 
     @Transactional

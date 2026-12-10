@@ -69,6 +69,14 @@
           AND resume_run_id IS NULL
     </update>
 
+    <!-- 派发被 409 拒绝时释放认领：只清空本次 runId，状态保持 ANSWERED，可再次续跑。 -->
+    <update id="casReleaseResumeClaim">
+        UPDATE run_user_input_request SET resume_run_id = NULL
+        WHERE request_id = #{requestId}
+          AND status = 'ANSWERED'
+          AND resume_run_id = #{resumeRunId}
+    </update>
+
     <update id="casExpire">
         UPDATE run_user_input_request SET status = 'EXPIRED'
         WHERE request_id = #{requestId}

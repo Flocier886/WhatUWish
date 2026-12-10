@@ -42,8 +42,9 @@ public class RuntimeAgentExecutionService {
         RuntimeAgentDescriptor agent = runtimeAgentCatalog.requireAvailableAgent(command.getAiAgentId());
         AuthenticatedUser user = currentUser(command);
         Map<String, String> capturedMdc = MDC.getCopyOfContextMap();
-        // 请求线程先登记，保证运行刚启动的窗口内停止不会因“无活跃令牌”被误判。
-        registerCancellationToken(command);
+        // 请求线程先登记，保证运行刚启动的窗口内停止不会因“无活跃令牌”被误判；
+        // 同一会话已有活跃 Run 时在这里以 409 拒绝第二个请求。
+        registerCancellationToken(command, true);
         try {
             threadPoolExecutor.execute(() -> UserContextScope.run(user, capturedMdc,
                     () -> executeReact(command, agent)));
@@ -57,7 +58,9 @@ public class RuntimeAgentExecutionService {
         RuntimeAgentDescriptor agent = runtimeAgentCatalog.requireAvailableAgent(command.getAiAgentId());
         AuthenticatedUser user = currentUser(command);
         Map<String, String> capturedMdc = MDC.getCopyOfContextMap();
-        registerCancellationToken(command);
+        // 续跑同样占会话门：同一会话已有活跃 Run 时在派发前 409，
+        // 避免 HITL/桌面接管与新 Run 并发改写同一会话。
+        registerCancellationToken(command, true);
         try {
             threadPoolExecutor.execute(() -> UserContextScope.run(user, capturedMdc, () -> {
                 boolean success = false;
@@ -72,6 +75,8 @@ public class RuntimeAgentExecutionService {
                     if (command.getResumeControlId() != null) {
                         desktopControlApplicationService.finish(command.getResumeControlId(), success);
                     }
+                    // 与执行策略内的 finally 幂等；策略在登记前失败时也不会遗留取消令牌。
+                    runCancellationRegistry.remove(command.getRunId());
                 }
             }));
         } catch (RuntimeException rejection) {
@@ -81,9 +86,10 @@ public class RuntimeAgentExecutionService {
     }
 
     /** 旧入口可能没有稳定 runId；由执行策略自行生成并登记，这里只处理已分配的情况。 */
-    private void registerCancellationToken(AgentExecuteCommand command) {
+    private void registerCancellationToken(AgentExecuteCommand command, boolean gateSession) {
         if (command.getRunId() != null && !command.getRunId().isBlank()) {
-            runCancellationRegistry.register(command.getRunId());
+            runCancellationRegistry.register(command.getRunId(),
+                    gateSession ? command.getSessionId() : null);
         }
     }
 
@@ -105,6 +111,9 @@ public class RuntimeAgentExecutionService {
         } catch (Exception e) {
             log.error("runtime agent execute failed, agentId={}, runId={}, requestId={}",
                 agent.getAgentId(), command.getRunId(), command.getRequestId(), e);
+            // 执行策略的 finally 正常会注销；这里兜底策略在登记/初始化前失败的情况，
+            // 避免会话门与取消令牌永久占用。remove 幂等。
+            runCancellationRegistry.remove(command.getRunId());
         }
     }
 }

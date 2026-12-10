@@ -22,6 +22,7 @@ public interface IUserInputRequestDao {
                          @Param("now") LocalDateTime now);
 
     int casClaimResume(@Param("requestId") String requestId, @Param("resumeRunId") String resumeRunId);
+    int casReleaseResumeClaim(@Param("requestId") String requestId, @Param("resumeRunId") String resumeRunId);
     int casExpire(@Param("requestId") String requestId, @Param("now") LocalDateTime now);
     int casCancelByRunId(@Param("runId") String runId);
 }

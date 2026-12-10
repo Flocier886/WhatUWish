@@ -55,6 +55,11 @@
         UPDATE ai_agent_desktop_control SET status = 'RESUMING'
         WHERE resume_request_id = #{resumeRequestId} AND status = 'RESUME_PENDING'
     </update>
+    <!-- 派发被 409 拒绝时回滚认领：RESUMING → RESUME_PENDING，保留续跑标识以便重试。 -->
+    <update id="casRollbackResumeClaim">
+        UPDATE ai_agent_desktop_control SET status = 'RESUME_PENDING'
+        WHERE control_id = #{controlId} AND status = 'RESUMING'
+    </update>
     <update id="markCompleted">
         UPDATE ai_agent_desktop_control SET status = 'COMPLETED'
         WHERE control_id = #{controlId} AND status = 'RESUMING'

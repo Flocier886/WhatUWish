@@ -43,6 +43,9 @@ public class InMemoryDesktopControlRepository implements DesktopControlRepositor
         if (row == null || !DesktopControlStatuses.RESUME_PENDING.equals(row.getStatus())) return false;
         row.setStatus(DesktopControlStatuses.RESUMING); return true;
     }
+    @Override public synchronized boolean casRollbackResumeClaim(String controlId) {
+        return change(controlId, DesktopControlStatuses.RESUMING, DesktopControlStatuses.RESUME_PENDING);
+    }
     @Override public synchronized boolean markCompleted(String id) { return change(id, DesktopControlStatuses.RESUMING, DesktopControlStatuses.COMPLETED); }
     @Override public synchronized boolean markFailed(String id) {
         return change(id, DesktopControlStatuses.RESUMING, DesktopControlStatuses.FAILED)

@@ -1,7 +1,15 @@
 package com.flocier.test.auth;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.flocier.application.agent.auth.AuthApplicationService;
 import com.flocier.application.agent.auth.JwtTokenService;
+import com.flocier.application.agent.auth.PasswordPolicy;
+import com.flocier.application.agent.auth.RefreshTokenService;
+import com.flocier.domain.user.model.entity.UserAccount;
+import com.flocier.domain.user.model.entity.UserAuthSession;
+import com.flocier.domain.user.model.enums.UserAccountStatus;
+import com.flocier.test.auth.support.InMemoryUserAccountRepository;
+import com.flocier.test.auth.support.InMemoryUserAuthSessionRepository;
 import com.flocier.trigger.http.support.TraceContext;
 import com.jayway.jsonpath.JsonPath;
 import com.flocier.trigger.http.auth.AuthenticationFilter;
@@ -25,7 +33,12 @@ public class AuthenticationFilterTest {
 
     private final AuthProperties properties = properties();
     private final JwtTokenService jwt = new JwtTokenService(properties);
-    private final AuthenticationFilter filter = new AuthenticationFilter(jwt, new ObjectMapper());
+    private final InMemoryUserAccountRepository accountRepository = new InMemoryUserAccountRepository();
+    private final InMemoryUserAuthSessionRepository sessionRepository = new InMemoryUserAuthSessionRepository();
+    private final AuthApplicationService authService = new AuthApplicationService(accountRepository,
+            sessionRepository, new RefreshTokenService(sessionRepository, properties), jwt,
+            new PasswordPolicy(), properties);
+    private final AuthenticationFilter filter = new AuthenticationFilter(authService, new ObjectMapper());
 
     @After
     public void cleanup() {
@@ -81,6 +94,7 @@ public class AuthenticationFilterTest {
 
     @Test
     public void shouldRejectExpiredTokenAsAuthExpired() throws Exception {
+        seedActiveSession("user-a", "session-1", UserRole.USER);
         String token = jwt.issueAccessToken("user-a", "session-1", UserRole.USER,
                 Instant.now().minusSeconds(jwt.accessTokenTtlSeconds() + 60));
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/runtime/sessions");
@@ -97,8 +111,42 @@ public class AuthenticationFilterTest {
     }
 
     @Test
+    public void shouldRejectTokenWhoseSessionWasRevoked() throws Exception {
+        String token = activeToken("user-a", "session-1", UserRole.USER);
+        sessionRepository.revokeBySessionId("session-1", Instant.now());
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/runtime/sessions");
+        request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + token);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+
+        filter.doFilter(request, response, chain);
+
+        Assert.assertEquals(401, response.getStatus());
+        String body = response.getContentAsString();
+        Assert.assertEquals("TOKEN_INVALID", JsonPath.read(body, "$.code"));
+        Assert.assertEquals("AUTH_REQUIRED", JsonPath.read(body, "$.error.code"));
+        Assert.assertNull(chain.getRequest());
+    }
+
+    @Test
+    public void shouldRejectTokenWhenAccountDisabled() throws Exception {
+        String token = activeToken("user-a", "session-1", UserRole.USER);
+        accountRepository.findByUserId("user-a").orElseThrow().disable(Instant.now());
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/runtime/sessions");
+        request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + token);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+
+        filter.doFilter(request, response, chain);
+
+        Assert.assertEquals(401, response.getStatus());
+        Assert.assertEquals("TOKEN_INVALID", JsonPath.read(response.getContentAsString(), "$.code"));
+        Assert.assertNull(chain.getRequest());
+    }
+
+    @Test
     public void shouldBindIdentityDuringChainAndClearAfterwards() throws Exception {
-        String token = jwt.issueAccessToken("user-a", "session-1", UserRole.USER, Instant.now());
+        String token = activeToken("user-a", "session-1", UserRole.USER);
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/runtime/sessions");
         request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + token);
         MockHttpServletResponse response = new MockHttpServletResponse();
@@ -114,7 +162,7 @@ public class AuthenticationFilterTest {
 
     @Test
     public void shouldRejectNormalUserOnAdminPath() throws Exception {
-        String token = jwt.issueAccessToken("user-a", "session-1", UserRole.USER, Instant.now());
+        String token = activeToken("user-a", "session-1", UserRole.USER);
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/admin/ai-client-rag-order/query-all");
         request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + token);
         MockHttpServletResponse response = new MockHttpServletResponse();
@@ -132,7 +180,7 @@ public class AuthenticationFilterTest {
 
     @Test
     public void shouldAllowAdminOnAdminPath() throws Exception {
-        String token = jwt.issueAccessToken("admin", "session-2", UserRole.ADMIN, Instant.now());
+        String token = activeToken("admin", "session-2", UserRole.ADMIN);
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/admin/ai-client-rag-order/query-all");
         request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + token);
         MockHttpServletResponse response = new MockHttpServletResponse();
@@ -154,6 +202,28 @@ public class AuthenticationFilterTest {
 
         Assert.assertNotNull(chain.getRequest());
         Assert.assertEquals(200, response.getStatus());
+    }
+
+    private String activeToken(String userId, String sessionId, UserRole role) {
+        seedActiveSession(userId, sessionId, role);
+        return jwt.issueAccessToken(userId, sessionId, role, Instant.now());
+    }
+
+    /** 过滤器现在要求令牌指向仍有效的服务端会话，测试需先落一条账号与会话。 */
+    private void seedActiveSession(String userId, String sessionId, UserRole role) {
+        Instant now = Instant.now();
+        if (accountRepository.findByUserId(userId).isEmpty()) {
+            accountRepository.insert(UserAccount.builder()
+                    .userId(userId).loginName(userId).passwordHash("unused").nickname(userId)
+                    .role(role).status(UserAccountStatus.ENABLED).deleted(false)
+                    .createdAt(now).updatedAt(now).build());
+        }
+        if (sessionRepository.findBySessionId(sessionId).isEmpty()) {
+            sessionRepository.insert(UserAuthSession.builder()
+                    .sessionId(sessionId).userId(userId).refreshTokenHash("hash-" + sessionId)
+                    .expiresAt(now.plusSeconds(3600)).absoluteExpiresAt(now.plusSeconds(86400))
+                    .createdAt(now).lastSeenAt(now).build());
+        }
     }
 
     private static AuthProperties properties() {

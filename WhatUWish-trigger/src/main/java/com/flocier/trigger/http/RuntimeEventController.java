@@ -3,8 +3,11 @@ package com.flocier.trigger.http;
 import com.flocier.api.dto.AutoAgentRequestDTO;
 import com.flocier.api.dto.RuntimeAgentResponseDTO;
 import com.flocier.api.response.Response;
+import com.flocier.application.agent.authorization.ConversationSessionAuthorizationService;
 import com.flocier.application.agent.execute.AgentExecuteCommand;
 import com.flocier.trigger.http.support.ApiErrorResponses;
+import com.flocier.types.auth.AuthenticatedUser;
+import com.flocier.types.auth.UserRequestContext;
 import com.flocier.types.auth.exception.ResourceAccessDeniedException;
 import com.flocier.types.exception.ApiErrorCode;
 import com.flocier.application.agent.file.ConversationFileService;
@@ -74,6 +77,7 @@ public class RuntimeEventController {
     @Resource private SessionLifecycleService sessionLifecycleService;
     @Resource private ConversationFileSessionService conversationFileSessionService;
     @Resource private ConversationFileService conversationFileService;
+    @Resource private ConversationSessionAuthorizationService conversationSessionAuthorizationService;
     @Resource private DesktopControlApplicationService desktopControlApplicationService;
     @Resource private UserInputApplicationService userInputApplicationService;
 
@@ -204,8 +208,12 @@ public class RuntimeEventController {
                                    HttpServletResponse response) throws Exception {
         // 在写入 SSE 响应前验证目录，避免不支持的 agentId 建立一条永远不会产出事件的连接。
         runtimeAgentCatalog.requireAvailableAgent(request.getAiAgentId());
+        AuthenticatedUser user = UserRequestContext.require();
         conversationFileSessionService.requireForRun(request.getSessionId(),
                 request.getFileIds() != null && !request.getFileIds().isEmpty());
+        // 纯文本 Run 也可能携带他人 sessionId；归属必须在建立 SSE 与派发前收口，
+        // 不能等到异步落账时才失败（否则会先返回 200 流并启动一条无效 Run）。
+        conversationSessionAuthorizationService.requireRunStartAccess(request.getSessionId(), user);
         // 请求只携带 fileId；服务端在建立 SSE Run 前固定已授权、仍可用的有序文件快照。
         var selectedFiles = conversationFileService.resolveSelection(request.getSessionId(),
                 request.getFileIds());
@@ -221,14 +229,21 @@ public class RuntimeEventController {
         response.setHeader("X-Request-Id", requestId);
         ResponseBodyEmitter emitter = new ResponseBodyEmitter(0L);
         RuntimeEventScope scope = new RuntimeEventScope(request.getSessionId(), runId, requestId, request.getAiAgentId());
-        RuntimeEventSseEmitterSubscription.open(emitter, runtimeEventSessionRegistry, scope);
+        RuntimeEventSseEmitterSubscription subscription =
+                RuntimeEventSseEmitterSubscription.open(emitter, runtimeEventSessionRegistry, scope);
         AgentExecuteCommand command = AgentExecuteCommand.builder()
                 .aiAgentId(request.getAiAgentId()).message(request.getMessage()).sessionId(request.getSessionId())
-                .userId(com.flocier.types.auth.UserRequestContext.requireUserId())
+                .userId(user.getUserId())
                 // D-026：仅透传旧客户端字段；case 层按服务端配置解析有效预算，客户端值只用于 warn。
                 .maxStep(request.getMaxStep()).requestId(requestId).runId(runId).build();
         command.setSelectedFiles(selectedFiles);
-        runtimeAgentExecutionService.dispatch(command);
+        try {
+            runtimeAgentExecutionService.dispatch(command);
+        } catch (RuntimeException failure) {
+            // 派发失败（含同会话并发 Run 的 409）不返回 SSE，先释放刚建立的订阅。
+            subscription.detach();
+            throw failure;
+        }
         return emitter;
     }
 
@@ -284,9 +299,12 @@ public class RuntimeEventController {
         ResponseBodyEmitter emitter = new ResponseBodyEmitter(0L);
         RuntimeEventScope scope = new RuntimeEventScope(sessionId, record.getResumeRunId(),
                 record.getResumeRequestId(), record.getAgentId());
-        RuntimeEventSseEmitterSubscription.open(emitter, runtimeEventSessionRegistry, scope);
+        RuntimeEventSseEmitterSubscription subscription =
+                RuntimeEventSseEmitterSubscription.open(emitter, runtimeEventSessionRegistry, scope);
+        boolean claimed = false;
         try {
             desktopControlApplicationService.claimResume(sessionId, record.getResumeRequestId());
+            claimed = true;
             runtimeAgentExecutionService.dispatchResume(AgentExecuteCommand.builder()
                     .aiAgentId(record.getAgentId()).sessionId(sessionId).message("")
                     .userId(com.flocier.types.auth.UserRequestContext.requireUserId())
@@ -294,7 +312,10 @@ public class RuntimeEventController {
                     .maxStep(record.getMaxStep()).requestId(record.getResumeRequestId())
                     .runId(record.getResumeRunId()).resumeControlId(record.getControlId()).build());
         } catch (RuntimeException failure) {
-            emitter.completeWithError(failure);
+            // 派发被拒（含会话门 409）时回滚认领并释放订阅，再由统一 JSON 出口返回错误；
+            // 不能 complete 一条已经提交的 SSE，否则客户端只看到断流而拿不到 409 身份。
+            if (claimed) rollbackDesktopResume(record.getControlId());
+            subscription.detach();
             throw failure;
         }
         return emitter;
@@ -349,19 +370,43 @@ public class RuntimeEventController {
         response.setHeader("X-Request-Id", requestId);
         ResponseBodyEmitter emitter = new ResponseBodyEmitter(0L);
         RuntimeEventScope scope = new RuntimeEventScope(sessionId, runId, requestId, agentId);
-        RuntimeEventSseEmitterSubscription.open(emitter, runtimeEventSessionRegistry, scope);
+        RuntimeEventSseEmitterSubscription subscription =
+                RuntimeEventSseEmitterSubscription.open(emitter, runtimeEventSessionRegistry, scope);
+        boolean claimed = false;
         try {
             userInputApplicationService.claimResume(sessionId, requestId, runId);
+            claimed = true;
             runtimeAgentExecutionService.dispatchResume(AgentExecuteCommand.builder()
                     .aiAgentId(agentId).sessionId(sessionId).message("")
                     .userId(com.flocier.types.auth.UserRequestContext.requireUserId())
                     .requestId(requestId).runId(runId)
                     .resumeUserInputId(record.getRequestId()).build());
         } catch (RuntimeException failure) {
-            emitter.completeWithError(failure);
+            // 派发被拒（含会话门 409）时清空 resume_run_id 并释放订阅；
+            // 状态保持 ANSWERED，用户可以重试，而不是被一次冲突永久卡死。
+            if (claimed) rollbackUserInputResume(record.getRequestId(), runId);
+            subscription.detach();
             throw failure;
         }
         return emitter;
+    }
+
+    private void rollbackDesktopResume(String controlId) {
+        try {
+            desktopControlApplicationService.rollbackResumeClaim(controlId);
+        } catch (RuntimeException rollbackFailure) {
+            log.warn("desktop resume claim rollback failed, controlId={}, errorType={}",
+                    controlId, rollbackFailure.getClass().getSimpleName());
+        }
+    }
+
+    private void rollbackUserInputResume(String requestId, String runId) {
+        try {
+            userInputApplicationService.releaseResumeClaim(requestId, runId);
+        } catch (RuntimeException rollbackFailure) {
+            log.warn("user input resume claim rollback failed, requestId={}, errorType={}",
+                    requestId, rollbackFailure.getClass().getSimpleName());
+        }
     }
 
     public record UserInputAnswerRequest(String optionId, String text) { }
@@ -374,12 +419,13 @@ public class RuntimeEventController {
         return featureUnavailable("用户提问功能尚未启用");
     }
 
-    /** 过期/取消/已认领：409；只有 USER_INPUT_NOT_ANSWERABLE 使用新错误码。 */
+    /** 过期/取消/已认领/并发 Run：409；只有 USER_INPUT_NOT_ANSWERABLE 使用新错误码。 */
     @ExceptionHandler(ConflictException.class)
     public ResponseEntity<Response<Void>> handleUserInputConflict(ConflictException exception) {
         ApiErrorCode errorCode = "USER_INPUT_NOT_ANSWERABLE".equals(exception.getCode())
                 ? ApiErrorCode.USER_INPUT_NOT_ANSWERABLE : ApiErrorCode.CONFLICT;
-        return ApiErrorResponses.entity(errorCode, exception.getCode(), exception.getSafeMessage());
+        return ApiErrorResponses.entity(errorCode, exception.getCode(), exception.getSafeMessage(),
+                ApiExceptionHandler.concurrentRunDetails(exception));
     }
 
     /** 三个字段都可选；至少一个由 case 层校验。 */

@@ -22,6 +22,7 @@ import com.flocier.domain.agent.runtime.event.DesktopControlPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEventDraft;
 import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
 import com.flocier.domain.agent.runtime.event.RuntimeEventType;
+import com.flocier.domain.agent.runtime.llm.LlmCallException;
 import com.flocier.domain.agent.runtime.llm.LlmMessage;
 import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
 import com.flocier.domain.agent.runtime.llm.LlmTimeoutException;
@@ -268,6 +269,11 @@ public class ReactAgentWorkflowExecuteStrategy {
             ledgerFactService.recordRunFinished(agentContext, "FAILED", null,
                     LlmTimeoutException.ERROR_CODE, timeout.getMessage());
             throw timeout;
+        } catch (LlmCallException llmFailure) {
+            // 只落稳定错误码与已净化的中文文案；不写 provider 原文或堆栈。
+            ledgerFactService.recordRunFinished(agentContext, "FAILED", null,
+                    llmFailure.getErrorCode(), llmFailure.getUserMessage());
+            throw llmFailure;
         } catch (Exception e) {
             ledgerFactService.recordRunFinished(agentContext, "FAILED", null, "react_workflow_execute_failed", e.getMessage());
             throw e;

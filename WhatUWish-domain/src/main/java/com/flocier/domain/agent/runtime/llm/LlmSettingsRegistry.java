@@ -72,6 +72,7 @@ public class LlmSettingsRegistry {
                 .readTimeoutSeconds(modelConfig.getReadTimeoutSeconds())
                 .parallelToolCalls(modelConfig.getParallelToolCalls())
                 .extParams(extParams)
+                .fallbackModels(modelConfig.getFallbackModels())
                 .build();
     }
 

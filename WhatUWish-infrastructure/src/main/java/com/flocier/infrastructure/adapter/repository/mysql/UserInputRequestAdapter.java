@@ -44,6 +44,10 @@ public class UserInputRequestAdapter implements UserInputRequestRepository {
         return dao.casClaimResume(requestId, resumeRunId) == 1;
     }
 
+    @Override public boolean casReleaseResumeClaim(String requestId, String resumeRunId) {
+        return dao.casReleaseResumeClaim(requestId, resumeRunId) == 1;
+    }
+
     @Override public boolean casExpire(String requestId) {
         return dao.casExpire(requestId, LocalDateTime.now()) == 1;
     }

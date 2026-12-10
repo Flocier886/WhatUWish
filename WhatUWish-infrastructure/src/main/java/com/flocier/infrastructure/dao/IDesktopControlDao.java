@@ -18,6 +18,7 @@ public interface IDesktopControlDao {
                            @Param("resumeRequestId") String resumeRequestId,
                            @Param("resumeRunId") String resumeRunId);
     int casClaimResume(@Param("resumeRequestId") String resumeRequestId);
+    int casRollbackResumeClaim(@Param("controlId") String controlId);
     int markCompleted(@Param("controlId") String controlId);
     int markFailed(@Param("controlId") String controlId);
     int casExpire(@Param("controlId") String controlId);

@@ -1,7 +1,7 @@
 package com.flocier.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.flocier.application.agent.auth.JwtTokenService;
+import com.flocier.application.agent.auth.AuthApplicationService;
 import com.flocier.trigger.http.auth.AuthenticationFilter;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
@@ -14,9 +14,9 @@ public class AuthenticationFilterConfig {
 
     @Bean
     public FilterRegistrationBean<AuthenticationFilter> authenticationFilterRegistration(
-            JwtTokenService jwtTokenService, ObjectMapper objectMapper) {
+            AuthApplicationService authApplicationService, ObjectMapper objectMapper) {
         FilterRegistrationBean<AuthenticationFilter> registration = new FilterRegistrationBean<>();
-        registration.setFilter(new AuthenticationFilter(jwtTokenService, objectMapper));
+        registration.setFilter(new AuthenticationFilter(authApplicationService, objectMapper));
         registration.addUrlPatterns("/*");
         registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 20);
         return registration;

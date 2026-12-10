@@ -38,7 +38,8 @@ public class AuthApplicationServiceTest {
         authProperties.afterPropertiesSet();
         passwordPolicy = new PasswordPolicy();
         jwtTokenService = new JwtTokenService(authProperties);
-        service = new AuthApplicationService(accountRepository, new RefreshTokenService(sessionRepository, authProperties),
+        service = new AuthApplicationService(accountRepository, sessionRepository,
+                new RefreshTokenService(sessionRepository, authProperties),
                 jwtTokenService, passwordPolicy, authProperties);
     }
 
@@ -199,6 +200,75 @@ public class AuthApplicationServiceTest {
         PasswordPolicyException weakNew = Assert.assertThrows(PasswordPolicyException.class,
                 () -> service.changePassword(current, PASSWORD, "short", NOW));
         Assert.assertEquals("PASSWORD_TOO_SHORT", weakNew.getCode());
+    }
+
+    @Test
+    public void shouldVerifyAccessTokenAgainstActiveSession() {
+        AuthApplicationService.AuthTokenResult registered = service.register("alice", PASSWORD, "Alice", client(), NOW);
+
+        AuthenticatedUser verified = service.verifyAccessToken(registered.accessToken());
+
+        Assert.assertEquals(registered.account().userId(), verified.getUserId());
+        Assert.assertNotNull(verified.getSessionId());
+    }
+
+    @Test
+    public void shouldRejectAccessTokenAfterLogoutAll() {
+        AuthApplicationService.AuthTokenResult registered = service.register("alice", PASSWORD, "Alice", client(), NOW);
+        AuthenticatedUser current = service.verifyAccessToken(registered.accessToken());
+
+        service.logoutAll(current, NOW.plusSeconds(1));
+
+        AuthenticationException error = Assert.assertThrows(AuthenticationException.class,
+                () -> service.verifyAccessToken(registered.accessToken()));
+        Assert.assertEquals("TOKEN_INVALID", error.getCode());
+    }
+
+    @Test
+    public void shouldRejectAccessTokenAfterAccountDisabled() {
+        AuthApplicationService.AuthTokenResult registered = service.register("alice", PASSWORD, "Alice", client(), NOW);
+        accountRepository.findByLoginName("alice").orElseThrow().disable(NOW.plusSeconds(1));
+
+        AuthenticationException error = Assert.assertThrows(AuthenticationException.class,
+                () -> service.verifyAccessToken(registered.accessToken()));
+        Assert.assertEquals("TOKEN_INVALID", error.getCode());
+    }
+
+    @Test
+    public void shouldRejectAccessTokenAfterSessionRevoked() {
+        AuthApplicationService.AuthTokenResult registered = service.register("alice", PASSWORD, "Alice", client(), NOW);
+
+        service.logout(registered.refreshToken(), NOW.plusSeconds(1));
+
+        Assert.assertEquals("TOKEN_INVALID", Assert.assertThrows(AuthenticationException.class,
+                () -> service.verifyAccessToken(registered.accessToken())).getCode());
+    }
+
+    @Test
+    public void shouldRejectAccessTokenWithoutServerSession() {
+        // 合法签名但没有对应服务端会话（例如历史/伪造令牌）不得放行。
+        String orphanToken = jwtTokenService.issueAccessToken("alice", "missing-session", UserRole.USER, NOW);
+        accountRepository.insert(UserAccount.builder()
+                .userId("alice").loginName("alice").passwordHash("x").nickname("Alice")
+                .role(UserRole.USER).status(com.flocier.domain.user.model.enums.UserAccountStatus.ENABLED)
+                .deleted(false).createdAt(NOW).updatedAt(NOW).build());
+
+        Assert.assertEquals("TOKEN_INVALID", Assert.assertThrows(AuthenticationException.class,
+                () -> service.verifyAccessToken(orphanToken)).getCode());
+    }
+
+    @Test
+    public void passwordChangeShouldInvalidateOtherSessionsAccessTokens() {
+        AuthApplicationService.AuthTokenResult first = service.register("alice", PASSWORD, "Alice", client(), NOW);
+        AuthApplicationService.AuthTokenResult second = service.login("alice", PASSWORD, client(), NOW.plusSeconds(1));
+        AuthenticatedUser current = service.verifyAccessToken(first.accessToken());
+
+        service.changePassword(current, PASSWORD, "new-secret-123", NOW.plusSeconds(2));
+
+        // 当前会话保持可用；其他设备的旧 access token 立即失效。
+        Assert.assertEquals(first.account().userId(), service.verifyAccessToken(first.accessToken()).getUserId());
+        Assert.assertEquals("TOKEN_INVALID", Assert.assertThrows(AuthenticationException.class,
+                () -> service.verifyAccessToken(second.accessToken())).getCode());
     }
 
     private AuthApplicationService.ClientInfo client() {

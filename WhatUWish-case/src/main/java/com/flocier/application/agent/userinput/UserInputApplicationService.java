@@ -127,6 +127,17 @@ public class UserInputApplicationService {
         if (!repository.casClaimResume(record.getRequestId(), resumeRunId)) throw alreadyResumed();
     }
 
+    /**
+     * 派发被拒时回滚认领：只清空本次 runId，状态保持 ANSWERED。
+     *
+     * <p>不重新做归属/开关校验，避免在原始 409 之后因环境变化再次抛错而掩盖真实原因；
+     * 调用方已通过 {@link #requireResume} 与 CAS 认领完成授权。</p>
+     */
+    public boolean releaseResumeClaim(String requestId, String resumeRunId) {
+        if (!StringUtils.hasText(requestId) || !StringUtils.hasText(resumeRunId)) return false;
+        return repository.casReleaseResumeClaim(requestId, resumeRunId);
+    }
+
     /** 默认取源 Run 的 agent；目录校验由控制器完成，不静默换 Agent。 */
     public String resolveAgentId(UserInputRequestRecord record) {
         return runLedgerRepository.findByRunId(record.getRunId())

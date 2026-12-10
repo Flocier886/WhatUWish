@@ -84,6 +84,31 @@ public class UserInputApplicationServiceTest {
     }
 
     @Test
+    public void releaseResumeClaimKeepsAnsweredAndAllowsRetry() {
+        UserInputApplicationService service = service(true);
+        repository.insert(pending("ui_retry", OWNER, OPTIONS, Instant.now().plusSeconds(600), true));
+        UserInputAnswerResultDTO answered = service.answer("session-1", "ui_retry",
+                new UserInputAnswerCommand("opt_1", null));
+
+        service.claimResume("session-1", answered.resumeRequestId(), "run-2");
+        assertTrue(assertThrows(ConflictException.class,
+                () -> service.requireResume("session-1", answered.resumeRequestId()))
+                .getCode().equals("USER_INPUT_ALREADY_RESUMED"));
+
+        // 错误 runId 不能释放别人的认领。
+        assertTrue(!service.releaseResumeClaim("ui_retry", "run-other"));
+        assertTrue(service.releaseResumeClaim("ui_retry", "run-2"));
+
+        UserInputRequestRecord released = repository.findByRequestId("ui_retry").orElseThrow();
+        assertEquals(UserInputRequestStatuses.ANSWERED, released.getStatus());
+        assertNotNull(service.requireResume("session-1", answered.resumeRequestId()));
+        assertTrue(service.releaseResumeClaim("ui_retry", "run-2") == false);
+
+        service.claimResume("session-1", answered.resumeRequestId(), "run-3");
+        assertEquals("run-3", repository.findByRequestId("ui_retry").orElseThrow().getResumeRunId());
+    }
+
+    @Test
     public void expiredAndCancelledRequestsConflictWithoutResume() {
         UserInputApplicationService service = service(true);
         repository.insert(pending("ui_expired", OWNER, OPTIONS, Instant.now().minusSeconds(1), true));

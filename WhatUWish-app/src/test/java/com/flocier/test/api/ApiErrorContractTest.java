@@ -2,9 +2,16 @@ package com.flocier.test.api;
 
 import com.flocier.api.response.Response;
 import com.flocier.application.agent.auth.JwtTokenService;
+import com.flocier.domain.user.adapter.repository.IUserAccountRepository;
+import com.flocier.domain.user.adapter.repository.IUserAuthSessionRepository;
+import com.flocier.domain.user.model.entity.UserAccount;
+import com.flocier.domain.user.model.entity.UserAuthSession;
+import com.flocier.domain.user.model.enums.UserAccountStatus;
+import com.flocier.test.support.TestSchemaGuard;
 import com.flocier.trigger.http.ApiErrorController;
 import com.flocier.trigger.http.support.TraceContext;
 import com.flocier.types.auth.UserRole;
+import com.flocier.types.exception.ConcurrentRunException;
 import com.jayway.jsonpath.JsonPath;
 import jakarta.servlet.RequestDispatcher;
 import org.junit.Assert;
@@ -16,6 +23,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.context.annotation.Bean;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -39,11 +47,40 @@ public class ApiErrorContractTest {
     @Autowired
     private JwtTokenService jwtTokenService;
 
+    @Autowired
+    private IUserAccountRepository accountRepository;
+
+    @Autowired
+    private IUserAuthSessionRepository sessionRepository;
+
+    @Autowired
+    private Environment environment;
+
     private String bearer;
 
     @Before
     public void setUp() {
+        // 写库前先证明目标是临时 schema；共享 dev schema 只读。
+        TestSchemaGuard.assertTemporarySchema(environment.getProperty("spring.datasource.mysql.url"));
+        // 过滤器现在会核对服务端会话与账号状态，集成测试必须先建立可用的账号/会话。
+        seedActiveSession("user-a", "session-1");
         bearer = "Bearer " + jwtTokenService.issueAccessToken("user-a", "session-1", UserRole.USER, Instant.now());
+    }
+
+    private void seedActiveSession(String userId, String sessionId) {
+        Instant now = Instant.now();
+        if (accountRepository.findByUserId(userId).isEmpty()) {
+            accountRepository.insert(UserAccount.builder()
+                    .userId(userId).loginName(userId).passwordHash("unused").nickname(userId)
+                    .role(UserRole.USER).status(UserAccountStatus.ENABLED).deleted(false)
+                    .createdAt(now).updatedAt(now).build());
+        }
+        if (sessionRepository.findBySessionId(sessionId).isEmpty()) {
+            sessionRepository.insert(UserAuthSession.builder()
+                    .sessionId(sessionId).userId(userId).refreshTokenHash("hash-" + sessionId)
+                    .expiresAt(now.plusSeconds(3600)).absoluteExpiresAt(now.plusSeconds(86400))
+                    .createdAt(now).lastSeenAt(now).build());
+        }
     }
 
     @Test
@@ -93,6 +130,20 @@ public class ApiErrorContractTest {
     }
 
     @Test
+    public void shouldExposeActiveRunIdentityOnConcurrentConflict() {
+        ResponseEntity<String> response = exchange("/api/test/concurrent-run", null);
+
+        Assert.assertEquals(409, response.getStatusCode().value());
+        Assert.assertTrue(MediaType.APPLICATION_JSON.isCompatibleWith(response.getHeaders().getContentType()));
+        Assert.assertEquals("RUN_IN_PROGRESS", JsonPath.read(response.getBody(), "$.code"));
+        Assert.assertEquals("CONFLICT", JsonPath.read(response.getBody(), "$.error.code"));
+        Assert.assertEquals("run-active", JsonPath.read(response.getBody(), "$.error.details.activeRunId"));
+        Assert.assertEquals("session-1", JsonPath.read(response.getBody(), "$.error.details.activeSessionId"));
+        Assert.assertEquals("当前会话已有运行中的任务，请等待完成或先停止",
+                JsonPath.read(response.getBody(), "$.error.message"));
+    }
+
+    @Test
     public void shouldNormalizeContainerErrorDispatch() {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/unknown");
         request.setAttribute(RequestDispatcher.ERROR_STATUS_CODE, 404);
@@ -137,6 +188,12 @@ public class ApiErrorContractTest {
         @GetMapping("/api/test/boom")
         public Response<String> boom() {
             throw new IllegalStateException("db failed at /tmp/secret.sql");
+        }
+
+        @GetMapping("/api/test/concurrent-run")
+        public Response<String> concurrentRun() {
+            throw new ConcurrentRunException("RUN_IN_PROGRESS", "当前会话已有运行中的任务，请等待完成或先停止",
+                    "run-active", "session-1");
         }
     }
 }

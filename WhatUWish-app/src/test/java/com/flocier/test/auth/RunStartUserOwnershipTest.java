@@ -1,6 +1,7 @@
 package com.flocier.test.auth;
 
 import com.flocier.api.dto.AutoAgentRequestDTO;
+import com.flocier.application.agent.authorization.ConversationSessionAuthorizationService;
 import com.flocier.application.agent.execute.AgentExecuteCommand;
 import com.flocier.application.agent.file.ConversationFileService;
 import com.flocier.application.agent.file.ConversationFileSessionService;
@@ -12,6 +13,7 @@ import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.SessionLedgerEntity;
 import com.flocier.domain.agent.ledger.service.LedgerRecordingService;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryArtifactLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryConversationFileRepository;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryLlmInvocationLedgerRepository;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryRunLedgerRepository;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemorySessionLedgerRepository;
@@ -55,6 +57,9 @@ public class RunStartUserOwnershipTest {
     private final RuntimeEventSessionRegistry sessionRegistry = Mockito.mock(RuntimeEventSessionRegistry.class);
     private final ConversationFileSessionService fileSessionService = Mockito.mock(ConversationFileSessionService.class);
     private final ConversationFileService fileService = Mockito.mock(ConversationFileService.class);
+    private final InMemoryConversationFileRepository fileRepository = new InMemoryConversationFileRepository();
+    private final ConversationSessionAuthorizationService authorizationService =
+            new ConversationSessionAuthorizationService(sessionRepository, fileRepository, false);
     private final RuntimeEventController controller = new RuntimeEventController();
 
     @Before
@@ -64,6 +69,7 @@ public class RunStartUserOwnershipTest {
         ReflectionTestUtils.setField(controller, "runtimeEventSessionRegistry", sessionRegistry);
         ReflectionTestUtils.setField(controller, "conversationFileSessionService", fileSessionService);
         ReflectionTestUtils.setField(controller, "conversationFileService", fileService);
+        ReflectionTestUtils.setField(controller, "conversationSessionAuthorizationService", authorizationService);
         Mockito.when(fileService.resolveSelection(Mockito.any(), Mockito.any())).thenReturn(Collections.emptyList());
     }
 
@@ -139,6 +145,8 @@ public class RunStartUserOwnershipTest {
     @Test
     public void clientForgedUserIdShouldBeIgnoredOnRunStart() throws Exception {
         UserRequestContext.bind(user("user-real"));
+        sessionRepository.save(SessionLedgerEntity.builder()
+                .sessionId("session-forged").userId("user-real").build());
         // 模拟客户端 JSON 携带 userId；DTO 没有该属性，反序列化后不保留。
         AutoAgentRequestDTO request = Jackson2ObjectMapperBuilder.json().build().readValue(
                 "{\"aiAgentId\":\"react\",\"message\":\"hi\",\"sessionId\":\"session-forged\",\"userId\":\"attacker\"}",
@@ -150,6 +158,55 @@ public class RunStartUserOwnershipTest {
         Mockito.verify(executionService).dispatch(captor.capture());
         Assert.assertEquals("user-real", captor.getValue().getUserId());
         Assert.assertEquals("session-forged", captor.getValue().getSessionId());
+    }
+
+    @Test
+    public void otherUsersSessionIsRejectedBeforeSseAndDispatch() throws Exception {
+        UserRequestContext.bind(user("user-b"));
+        sessionRepository.save(SessionLedgerEntity.builder()
+                .sessionId("session-other").userId("user-a").build());
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        try {
+            controller.run(request("session-other"), response);
+            Assert.fail("他人会话不应允许启动 Run");
+        } catch (ResourceAccessDeniedException expected) {
+            Assert.assertEquals("RESOURCE_NOT_FOUND", expected.getCode());
+        }
+
+        assertNoSseStarted(response);
+    }
+
+    @Test
+    public void unknownSessionIsRejectedBeforeSseAndDispatch() throws Exception {
+        UserRequestContext.bind(user("user-b"));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        try {
+            controller.run(request("session-unknown"), response);
+            Assert.fail("未知会话不应允许启动 Run");
+        } catch (ResourceAccessDeniedException expected) {
+            Assert.assertEquals("RESOURCE_NOT_FOUND", expected.getCode());
+        }
+
+        assertNoSseStarted(response);
+    }
+
+    private AutoAgentRequestDTO request(String sessionId) {
+        AutoAgentRequestDTO request = new AutoAgentRequestDTO();
+        request.setAiAgentId("react");
+        request.setMessage("hi");
+        request.setSessionId(sessionId);
+        return request;
+    }
+
+    /** 拒绝必须发生在 setContentType/派发之前：没有 SSE 头，也没有建立订阅或启动 Run。 */
+    private void assertNoSseStarted(MockHttpServletResponse response) {
+        Assert.assertNull(response.getContentType());
+        Assert.assertNull(response.getHeader("X-Run-Id"));
+        Assert.assertNull(response.getHeader("X-Request-Id"));
+        Mockito.verify(executionService, Mockito.never()).dispatch(Mockito.any());
+        Mockito.verifyNoInteractions(sessionRegistry);
     }
 
     private AgentContext context(String sessionId, String runId, String userId) {

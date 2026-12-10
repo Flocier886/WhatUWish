@@ -69,6 +69,16 @@ public class InMemoryUserInputRequestRepository implements UserInputRequestRepos
         return true;
     }
 
+    @Override public synchronized boolean casReleaseResumeClaim(String requestId, String resumeRunId) {
+        UserInputRequestRecord row = records.get(requestId);
+        if (row == null || !UserInputRequestStatuses.ANSWERED.equals(row.getStatus())
+                || resumeRunId == null || !resumeRunId.equals(row.getResumeRunId())) {
+            return false;
+        }
+        row.setResumeRunId(null);
+        return true;
+    }
+
     @Override public synchronized boolean casExpire(String requestId) {
         UserInputRequestRecord row = records.get(requestId);
         if (row == null || !UserInputRequestStatuses.PENDING.equals(row.getStatus()) || !expired(row, Instant.now())) {

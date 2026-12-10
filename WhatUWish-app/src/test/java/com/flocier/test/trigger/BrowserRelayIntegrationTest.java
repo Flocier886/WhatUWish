@@ -5,6 +5,11 @@ import com.alibaba.fastjson.JSONObject;
 import com.flocier.application.agent.browser.BrowserPairingView;
 import com.flocier.application.agent.browser.BrowserRelayApplicationService;
 import com.flocier.application.agent.auth.JwtTokenService;
+import com.flocier.domain.user.adapter.repository.IUserAccountRepository;
+import com.flocier.domain.user.adapter.repository.IUserAuthSessionRepository;
+import com.flocier.domain.user.model.entity.UserAccount;
+import com.flocier.domain.user.model.entity.UserAuthSession;
+import com.flocier.domain.user.model.enums.UserAccountStatus;
 import com.flocier.types.auth.UserRole;
 import jakarta.servlet.ServletContext;
 import org.junit.Test;
@@ -66,6 +71,12 @@ public class BrowserRelayIntegrationTest {
 
     @Autowired
     private JwtTokenService jwtTokenService;
+
+    @Autowired
+    private IUserAccountRepository accountRepository;
+
+    @Autowired
+    private IUserAuthSessionRepository sessionRepository;
 
     @Autowired
     private ServletContext servletContext;
@@ -260,12 +271,30 @@ public class BrowserRelayIntegrationTest {
 
     private JSONObject status(String userId) {
         HttpHeaders headers = new HttpHeaders();
-        headers.setBearerAuth(jwtTokenService.issueAccessToken(
-                userId, "session-" + userId, UserRole.USER, Instant.now()));
+        headers.setBearerAuth(accessToken(userId));
         ResponseEntity<String> response = rest.exchange("/api/v1/browser/status", HttpMethod.GET,
                 new HttpEntity<>(headers), String.class);
         assertEquals(200, response.getStatusCode().value());
         return JSON.parseObject(response.getBody()).getJSONObject("data");
+    }
+
+    /** 过滤器会核对服务端会话；HTTP 状态查询前先建立可用账号与会话。 */
+    private String accessToken(String userId) {
+        String sessionId = "session-" + userId;
+        Instant now = Instant.now();
+        if (accountRepository.findByUserId(userId).isEmpty()) {
+            accountRepository.insert(UserAccount.builder()
+                    .userId(userId).loginName(userId).passwordHash("unused").nickname(userId)
+                    .role(UserRole.USER).status(UserAccountStatus.ENABLED).deleted(false)
+                    .createdAt(now).updatedAt(now).build());
+        }
+        if (sessionRepository.findBySessionId(sessionId).isEmpty()) {
+            sessionRepository.insert(UserAuthSession.builder()
+                    .sessionId(sessionId).userId(userId).refreshTokenHash("hash-" + sessionId)
+                    .expiresAt(now.plusSeconds(3600)).absoluteExpiresAt(now.plusSeconds(86400))
+                    .createdAt(now).lastSeenAt(now).build());
+        }
+        return jwtTokenService.issueAccessToken(userId, sessionId, UserRole.USER, Instant.now());
     }
 
     private void awaitStatus(String userId, boolean connected, String title) throws Exception {

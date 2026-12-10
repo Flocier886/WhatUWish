@@ -73,6 +73,17 @@ public class DesktopControlApplicationService {
         return requireResume(resumeRequestId);
     }
 
+    /**
+     * 派发被拒时回滚认领：RESUMING → RESUME_PENDING，保留续跑标识以便重试。
+     *
+     * <p>调用方已通过 {@link #requireResume} 与 CAS 认领完成授权；这里不再重复归属校验，
+     * 避免回滚本身失败掩盖原始 409。</p>
+     */
+    public boolean rollbackResumeClaim(String controlId) {
+        if (controlId == null || controlId.isBlank()) return false;
+        return repository.casRollbackResumeClaim(controlId);
+    }
+
     /** 记录归属：非空归属必须匹配当前用户；空归属是升级前历史数据，只允许管理员。 */
     private void requireVisible(AuthenticatedUser viewer, DesktopControlRecord record) {
         if (!OwnershipPolicy.canAccess(viewer.getUserId(), viewer.getRole(), record.getUserId())) {

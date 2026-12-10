@@ -1,7 +1,7 @@
 package com.flocier.trigger.http.auth;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.flocier.application.agent.auth.JwtTokenService;
+import com.flocier.application.agent.auth.AuthApplicationService;
 import com.flocier.trigger.http.ApiExceptionHandler;
 import com.flocier.trigger.http.support.ApiErrorResponses;
 import com.flocier.trigger.http.support.TraceContext;
@@ -49,11 +49,11 @@ public class AuthenticationFilter extends OncePerRequestFilter {
             "/api/agent/browser/claim"
     );
 
-    private final JwtTokenService jwtTokenService;
+    private final AuthApplicationService authApplicationService;
     private final ObjectMapper objectMapper;
 
-    public AuthenticationFilter(JwtTokenService jwtTokenService, ObjectMapper objectMapper) {
-        this.jwtTokenService = jwtTokenService;
+    public AuthenticationFilter(AuthApplicationService authApplicationService, ObjectMapper objectMapper) {
+        this.authApplicationService = authApplicationService;
         this.objectMapper = objectMapper;
     }
 
@@ -73,7 +73,8 @@ public class AuthenticationFilter extends OncePerRequestFilter {
 
         AuthenticatedUser user;
         try {
-            user = jwtTokenService.verify(header.substring(BEARER_PREFIX.length()).trim());
+            // 验签之外再核对服务端会话与账号状态，撤销后的 access token 不再放行。
+            user = authApplicationService.verifyAccessToken(header.substring(BEARER_PREFIX.length()).trim());
         } catch (AuthenticationException exception) {
             writeError(response, ApiExceptionHandler.authErrorCode(exception.getCode()), exception.getCode(),
                     exception.getMessage());

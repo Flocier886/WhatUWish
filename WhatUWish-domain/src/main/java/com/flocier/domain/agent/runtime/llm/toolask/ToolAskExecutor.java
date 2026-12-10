@@ -6,9 +6,12 @@ import com.flocier.domain.agent.runtime.agent.RunCancellationToken;
 import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
 import com.flocier.domain.agent.runtime.llm.LlmCallCancellation;
 import com.flocier.domain.agent.runtime.llm.LlmReasoningExtractor;
+import com.flocier.domain.agent.runtime.llm.LlmSettings;
 import com.flocier.domain.agent.runtime.llm.LlmStreamAggregator;
 import com.flocier.domain.agent.runtime.llm.ToolCall;
 import com.flocier.domain.agent.runtime.llm.LlmResolvedModel;
+import com.flocier.domain.agent.runtime.llm.retry.LlmCallRetrier;
+import com.flocier.domain.agent.runtime.llm.retry.LlmRetryPolicy;
 import com.flocier.domain.agent.ledger.service.LedgerFactService;
 import com.flocier.domain.agent.ledger.model.entity.LlmInvocationLedgerEntity;
 import lombok.extern.slf4j.Slf4j;
@@ -26,6 +29,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 @Slf4j
@@ -60,32 +64,49 @@ public class ToolAskExecutor {
                 ? cancellationToken : validated.getCancellationToken();
         ToolAskRequest effectiveRequest = enrichLlmCallId(validated);
 
-        LlmResolvedModel resolvedModel = llmRuntimeDependencies.settingsRegistry().resolve(effectiveRequest.getModel());
-        OpenAiChatModel chatModel = llmRuntimeDependencies.modelResolver().resolve(resolvedModel);
-        log.info("execute toolAsk, modelAlias={}, model={}, toolCount={}, step={}/{}",
+        LlmSettings settings = llmRuntimeDependencies.settingsRegistry().settings();
+        LlmRetryPolicy retryPolicy = LlmRetryPolicy.from(settings.getBehavior());
+        LlmResolvedModel primary = llmRuntimeDependencies.settingsRegistry().resolve(effectiveRequest.getModel());
+        List<LlmResolvedModel> candidates = LlmCallRetrier.candidates(
+                llmRuntimeDependencies.settingsRegistry(), primary, settings.getBehavior());
+
+        // Live 增量只在流式成功时发布；回退轮不伪造 delta，失败/取消不 flush。
+        LlmStreamDeltaPublisher deltaPublisher = createDeltaPublisher(effectiveRequest);
+        AtomicBoolean attemptPublishedDelta = new AtomicBoolean(false);
+
+        LlmCallRetrier.Outcome<ChatResponse> outcome = LlmCallRetrier.execute(
+                "toolAsk",
+                candidates,
+                retryPolicy,
+                effectiveToken,
+                (model, attempt) -> {
+                    // 每次尝试重新判定：本 attempt 一旦产生 delta，后续失败不得重试/切模型。
+                    attemptPublishedDelta.set(false);
+                    OpenAiChatModel chatModel = llmRuntimeDependencies.modelResolver().resolve(model);
+                    Prompt prompt = new Prompt(
+                            llmRuntimeDependencies.messageConverter().toSpringMessages(effectiveRequest.getMessages()),
+                            llmRuntimeDependencies.chatOptionsFactory().buildToolCallOptions(model, effectiveRequest));
+                    return streamOrFallback(chatModel, prompt, model.getConfig().getModel(),
+                            effectiveRequest.getCurrentStep(), model.getConfig().getTimeoutSeconds(),
+                            effectiveToken, delta -> {
+                                attemptPublishedDelta.set(true);
+                                if (deltaPublisher != null) {
+                                    deltaPublisher.accept(delta);
+                                }
+                            });
+                },
+                // 流式语义：已发布 delta 的 attempt 失败即按失败收口，避免重复旁白/LLM_RESPONSE/账本。
+                () -> !attemptPublishedDelta.get());
+
+        ChatResponse response = outcome.value();
+        LlmResolvedModel resolvedModel = outcome.model();
+        log.info("execute toolAsk, modelAlias={}, model={}, toolCount={}, step={}/{}, attempts={}",
                 resolvedModel.getAlias(),
                 resolvedModel.getConfig().getModel(),
                 effectiveRequest.getToolDefinitions() == null ? 0 : effectiveRequest.getToolDefinitions().size(),
                 effectiveRequest.getCurrentStep(),
-                effectiveRequest.getMaxStep());
-        Prompt prompt = new Prompt(
-                llmRuntimeDependencies.messageConverter().toSpringMessages(effectiveRequest.getMessages()),
-                llmRuntimeDependencies.chatOptionsFactory().buildToolCallOptions(resolvedModel, effectiveRequest)
-        );
-
-        // Live 增量只在流式成功时发布；回退轮不伪造 delta，失败/取消不 flush。
-        LlmStreamDeltaPublisher deltaPublisher = createDeltaPublisher(effectiveRequest);
-        ChatResponse response;
-        try {
-            response = streamOrFallback(chatModel, prompt, resolvedModel.getConfig().getModel(),
-                    effectiveRequest.getCurrentStep(), resolvedModel.getConfig().getTimeoutSeconds(),
-                    effectiveToken, deltaPublisher == null ? null : deltaPublisher::accept);
-        } catch (RuntimeException failure) {
-            if (com.flocier.domain.agent.runtime.llm.LlmTimeoutException.isTimeout(failure)) {
-                throw new com.flocier.domain.agent.runtime.llm.LlmTimeoutException("LLM 调用超时", failure);
-            }
-            throw failure;
-        }
+                effectiveRequest.getMaxStep(),
+                outcome.attemptsOnModel());
         if (deltaPublisher != null) {
             // 必须早于 recordToolAsk 里发布的最终 LLM_REASONING / LLM_RESPONSE。
             deltaPublisher.flush();
