@@ -1,11 +1,11 @@
 import {
-  Download, Eye, File as FileIcon, FileCode2, FileSpreadsheet, FileText, Image as ImageIcon,
-  MoreHorizontal, RefreshCw, Trash2, UploadCloud, X,
+  Download, Eye, File as FileIcon, MoreHorizontal, RefreshCw, Trash2, UploadCloud, X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Badge, Button, Dialog, EmptyState, ErrorState, IconButton, InlineNotice, Input, Select, Skeleton, Toast, ToastRegion } from '@/components/ui';
 import { LibraryHeader } from '@/components/layout/LibraryHeader';
+import { FileKindIcon } from '@/domain/files/filePresentation';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
 import { ConversationFilePreviewDialog } from '@/features/agents/ConversationFilePreviewDialog';
 import {
@@ -27,15 +27,6 @@ export interface FileLibraryScreenProps {
 interface ToastState {
   tone: 'success' | 'error' | 'info';
   title: string;
-}
-
-function FileTypeIcon({ file }: { file: ConversationFile }) {
-  const label = filePreviewLabel(file);
-  if (label === '图片') return <ImageIcon size={18} aria-hidden="true" />;
-  if (label === '表格') return <FileSpreadsheet size={18} aria-hidden="true" />;
-  if (label === '网页' || label === 'Markdown') return <FileCode2 size={18} aria-hidden="true" />;
-  if (label === 'PDF' || label === '文档' || label === '文本') return <FileText size={18} aria-hidden="true" />;
-  return <FileIcon size={18} aria-hidden="true" />;
 }
 
 function statusPresentation(file: ConversationFile): { label: string; tone: 'success' | 'neutral' | 'warning' | 'danger' } {
@@ -114,7 +105,7 @@ function FileRow({ file, online, onPreview, onDownload, onDelete, selected, deta
   const meta = [filePreviewLabel(file), formatFileSize(file.size), formatFileTime(file.createdAt)].filter(Boolean).join(' · ');
   // 可访问名称包含可见名称、类型/大小/日期与状态，避免 label-content-name-mismatch。
   return <li className={styles.fileRow} data-selected={selected ? 'true' : undefined}>
-    <span className={styles.fileIcon}><FileTypeIcon file={file} /></span>
+    <span className={styles.fileIcon}><FileKindIcon file={file} size={18} /></span>
     <button ref={buttonRef} type="button" className={styles.fileCopy}
       aria-label={[`打开文件 ${file.name}`, meta, status.label].filter(Boolean).join('，')}
       disabled={!online} title={offlineReason} onClick={() => onPreview(file)}>

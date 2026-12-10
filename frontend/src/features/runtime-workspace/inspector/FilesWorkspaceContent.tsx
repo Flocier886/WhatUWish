@@ -1,6 +1,8 @@
 import { AlertCircle, Eye, FileText, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Input, Select } from '@/components/ui';
 import { ConversationFilePreviewDialog } from '@/features/agents/ConversationFilePreviewDialog';
+import { conversationFilePresentation, FileKindIcon } from '@/domain/files/filePresentation';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
 import type { ReplayLoadState } from '../runtime-workspace-target';
 import styles from './FilesWorkspaceContent.module.css';
@@ -17,11 +19,19 @@ export interface FilesWorkspaceContentProps {
   fileApi?: { list(sessionId: string): Promise<ConversationFile[]> };
 }
 
+type FileSort = 'recent' | 'name' | 'size';
+
 const statusLabels: Record<ConversationFile['status'], string> = {
   READY: '可读取',
   UNAVAILABLE: '暂不可用',
   REMOVED: '已移除',
 };
+
+const sortOptions = [
+  { value: 'recent', label: '最近上传' },
+  { value: 'name', label: '名称' },
+  { value: 'size', label: '大小' },
+];
 
 function formatSize(size: number): string {
   if (size < 1024) return `${size} B`;
@@ -34,6 +44,29 @@ function isCredentialError(message?: string): boolean {
   return /凭据|令牌|登录|401|403/.test(message);
 }
 
+function createdAtValue(value: string): number {
+  const time = Date.parse(value);
+  return Number.isNaN(time) ? 0 : time;
+}
+
+/** 排序只在客户端进行；同值时用名称/fileId 兜底，保证顺序稳定。 */
+function compareFiles(left: ConversationFile, right: ConversationFile, sort: FileSort): number {
+  if (sort === 'name') {
+    return left.name.localeCompare(right.name, 'zh-CN') || left.fileId.localeCompare(right.fileId);
+  }
+  if (sort === 'size') {
+    return right.size - left.size
+      || left.name.localeCompare(right.name, 'zh-CN')
+      || left.fileId.localeCompare(right.fileId);
+  }
+  return createdAtValue(right.createdAt) - createdAtValue(left.createdAt)
+    || right.fileId.localeCompare(left.fileId);
+}
+
+function toFileSort(value: string): FileSort {
+  return value === 'name' || value === 'size' ? value : 'recent';
+}
+
 /** 文件区只读会话输入文件；上传、删除由 Composer 负责。 */
 export function FilesWorkspaceContent({
   sessionId, files, state, error, hasFileAccess, onRetry, fileApi = conversationFileApi,
@@ -44,6 +77,8 @@ export function FilesWorkspaceContent({
   const [credentialMissing, setCredentialMissing] = useState(false);
   const [selectedFile, setSelectedFile] = useState<ConversationFile>();
   const [attempt, setAttempt] = useState(0);
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<FileSort>('recent');
 
   const reload = useCallback(() => {
     if (files) return;
@@ -68,6 +103,13 @@ export function FilesWorkspaceContent({
   useEffect(() => reload(), [reload, attempt]);
 
   const items = useMemo(() => files ?? loaded, [files, loaded]);
+  const normalizedQuery = query.trim().toLowerCase();
+  const visibleItems = useMemo(() => {
+    const filtered = normalizedQuery
+      ? items.filter((file) => file.name.toLowerCase().includes(normalizedQuery))
+      : items;
+    return [...filtered].sort((left, right) => compareFiles(left, right, sort));
+  }, [items, normalizedQuery, sort]);
   const resolvedState: ReplayLoadState = files ? state ?? 'READY' : loadState;
   const resolvedError = files ? error : loadError;
   const accessMissing = hasFileAccess === false || credentialMissing;
@@ -107,20 +149,51 @@ export function FilesWorkspaceContent({
     </div>;
   }
 
+  const summary = normalizedQuery
+    ? `${visibleItems.length} / ${items.length} 个文件`
+    : `${items.length} 个文件`;
+
+  const controls = <div className={styles.toolbar}>
+    <Input variant="search" inputSize="sm" hideLabel label="搜索文件" aria-label="搜索文件"
+      placeholder="搜索文件名" value={query} onChange={(event) => setQuery(event.target.value)}
+      clearable onClear={() => setQuery('')} containerClassName={styles.searchField} />
+    <Select label="排序" hideLabel options={sortOptions} value={sort}
+      onChange={(value) => setSort(toFileSort(value))} className={styles.sortField} />
+  </div>;
+
+  if (visibleItems.length === 0) {
+    return <div className={styles.workspace}>
+      {controls}
+      <div className={styles.summary} role="status" aria-live="polite"><span>{summary}</span></div>
+      <div className={styles.empty}>
+        <FileText size={22} />
+        <strong>没有匹配的文件</strong>
+        <p>换个关键词，或清除搜索查看全部文件。</p>
+        <button type="button" className={styles.clearSearch} onClick={() => setQuery('')}>清除搜索</button>
+      </div>
+    </div>;
+  }
+
   return <div className={styles.workspace}>
-    <div className={styles.summary}><span>{items.length} 个文件</span></div>
+    {controls}
+    <div className={styles.summary} role="status" aria-live="polite"><span>{summary}</span></div>
     <ul className={styles.list} aria-label="会话文件">
-      {items.map((file) => <li key={file.fileId}>
-        <span className={styles.icon}><FileText size={15} /></span>
-        <span className={styles.copy}>
-          <strong>{file.name}</strong>
-          <small>{file.mimeType} · {formatSize(file.size)}</small>
-        </span>
-        <span className={`${styles.status} ${styles[file.status.toLowerCase()]}`}>{statusLabels[file.status]}</span>
-        {file.status === 'READY' && file.preview && <button type="button" aria-label={`预览文件 ${file.name}`} title="预览文件" onClick={() => setSelectedFile(file)}>
-          <Eye size={15} />
-        </button>}
-      </li>)}
+      {visibleItems.map((file) => {
+        const presentation = conversationFilePresentation(file);
+        return <li key={file.fileId}>
+          <span className={styles.icon} data-file-kind={presentation.kind} data-tone={presentation.tone}>
+            <FileKindIcon file={file} size={15} />
+          </span>
+          <span className={styles.copy}>
+            <strong>{file.name}</strong>
+            <small>{presentation.label} · {formatSize(file.size)}</small>
+          </span>
+          <span className={`${styles.status} ${styles[file.status.toLowerCase()]}`}>{statusLabels[file.status]}</span>
+          {file.status === 'READY' && file.preview && <button type="button" aria-label={`预览文件 ${file.name}`} title="预览文件" onClick={() => setSelectedFile(file)}>
+            <Eye size={15} />
+          </button>}
+        </li>;
+      })}
     </ul>
     <ConversationFilePreviewDialog file={selectedFile} onClose={() => setSelectedFile(undefined)} />
   </div>;
