@@ -49,6 +49,23 @@ describe('SafeMarkdown', () => {
     expect(screen.getByRole('region', { name: '可横向滚动的表格' })).toContainElement(container.querySelector('table'));
   });
 
+  it('GFM 任务列表 checkbox 带可访问名称、保留状态且不透传 node', () => {
+    const { container } = render(<SafeMarkdown variant="document" content={'- [x] 已完成项\n- [ ] 未完成项'} />);
+    const boxes = container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    expect(boxes).toHaveLength(2);
+    expect(boxes[0]).toBeDisabled();
+    expect(boxes[0]).toHaveAttribute('readonly');
+    expect(boxes[0].checked).toBe(true);
+    expect(boxes[0]).toHaveAttribute('aria-label', '已完成任务');
+    expect(boxes[1].checked).toBe(false);
+    expect(boxes[1]).toHaveAttribute('aria-label', '未完成任务');
+    for (const box of boxes) {
+      expect(box.hasAttribute('node')).toBe(false);
+    }
+    expect(screen.getByRole('checkbox', { name: '已完成任务' })).toBe(boxes[0]);
+    expect(screen.getByRole('checkbox', { name: '未完成任务' })).toBe(boxes[1]);
+  });
+
   it('不把普通非链接引用编号猜测为来源', () => {
     render(<SafeMarkdown content="结论来自多个来源 [1]，但这里没有标准链接。" variant="document" />);
     expect(screen.getByText(/\[1\]/)).toBeInTheDocument();

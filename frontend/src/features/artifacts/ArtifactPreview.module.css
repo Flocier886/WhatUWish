@@ -19,7 +19,7 @@
   overflow: hidden;
   border: 1px solid var(--line-strong);
   border-radius: 14px;
-  background: #fff;
+  background: var(--surface);
   box-shadow: 0 24px 70px rgba(15, 18, 22, .25);
   transform: translateX(-50%);
   animation: enter .18s ease-out;
@@ -50,11 +50,13 @@
   border: 1px solid var(--line);
   border-radius: 8px;
   color: var(--ink-soft);
-  background: #fff;
+  background: var(--surface);
   text-decoration: none;
 }
 .iconButton:hover { border-color: var(--line-strong); color: var(--brand-blue); }
 .iconButton:focus-visible { outline: 2px solid var(--brand-blue); outline-offset: 2px; }
+
+.scrollRoot:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 
 .scrollRoot {
   min-width: 0;
@@ -78,10 +80,11 @@
 }
 
 .spinner { animation: spin .9s linear infinite; }
-.retryButton { height: 34px; display: inline-flex; align-items: center; gap: 7px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 5px; color: var(--ink); background: #fff; font-size: var(--fs-meta); }
+.retryButton { height: 34px; display: inline-flex; align-items: center; gap: 7px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-button); color: var(--ink); background: var(--surface); font-size: var(--fs-meta); }
 
 @keyframes fadeIn { from { opacity: 0; } }
-@keyframes enter { from { opacity: 0; transform: translate(-50%, 8px); } }
+/* 不给正文做 opacity 淡入：动画中间帧会降低对比度，axe/低视力用户看到瞬时低对比文本。 */
+@keyframes enter { from { transform: translate(-50%, 8px); } }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 @media (max-width: 640px) {
@@ -95,4 +98,22 @@
 @media (prefers-reduced-motion: reduce) {
   .overlay, .dialog, .spinner { animation: none; }
   .scrollRoot { scroll-behavior: auto; }
+}
+
+/* 源码模式：只读现有内容 API 的 raw 文本，不是第 8 个 renderer。 */
+.sourceText {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 14px 16px;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink-soft);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  white-space: pre-wrap;
 }

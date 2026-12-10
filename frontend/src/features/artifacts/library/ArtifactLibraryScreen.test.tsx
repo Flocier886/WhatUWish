@@ -257,16 +257,21 @@ describe('ArtifactLibraryScreen', () => {
     expect(screen.queryByRole('option', { name: 'DOCX' })).not.toBeInTheDocument();
   });
 
-  it('产物行可访问名称包含名称/类型/大小与来源', async () => {
-    vi.mocked(artifactLibraryApi.list).mockResolvedValue({ items: [item('a-1', '季度报告.md')], nextCursor: null });
+  it('产物行用可见文本作为 accessible name，不再手写 aria-label', async () => {
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({
+      items: [{ ...item('a-1', '季度报告.md'), provenance: { stage: 'workspace_register' } }], nextCursor: null,
+    });
     renderScreen();
 
     const row = await screen.findByRole('button', { name: /季度报告\.md/ });
-    const label = row.getAttribute('aria-label') ?? '';
-    for (const visible of ['季度报告.md', '报告', '128 B', '本会话产物']) {
-      expect(label).toContain(visible);
-    }
-    expect(label).not.toContain('可交付报告');
+    // 不再依赖手写 aria-label；可见文本本身就是名称。
+    expect(row).not.toHaveAttribute('aria-label');
+    expect(row).toHaveTextContent('来源：本会话产物');
+    // 名称按 DOM 顺序包含名称、来源、动作与类型/大小，避免字段顺序错位。
+    expect(screen.getByRole('button', {
+      name: /季度报告\.md.*来源：本会话产物.*登记文件.*报告.*128 B/,
+    })).toBe(row);
+    expect(row).not.toHaveTextContent('可交付报告');
   });
 
   it('产物行显示 provenance.sourceName；缺失写“本会话产物”，不回退会话标题', async () => {
@@ -275,9 +280,34 @@ describe('ArtifactLibraryScreen', () => {
       item('a-2', '无来源.md'),
     ], nextCursor: null });
     renderScreen();
-    expect(await screen.findByText('来源 Run：汇总课程反馈并给出行动建议。')).toBeInTheDocument();
-    expect(screen.getByText('来源 Run：本会话产物')).toBeInTheDocument();
-    expect(screen.queryByText('来源 Run：市场研究')).not.toBeInTheDocument();
+    expect(await screen.findByText('来源：汇总课程反馈并给出行动建议。')).toBeInTheDocument();
+    expect(screen.getByText('来源：本会话产物')).toBeInTheDocument();
+    expect(screen.queryByText('来源：市场研究')).not.toBeInTheDocument();
+  });
+
+  it('来源只显示人话标签，run/tool/session ID 不进入可见文本', async () => {
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({
+      items: [{
+        ...item('a-1', '带内部来源.md'),
+        provenance: { sourceName: 'run-1', toolInvocationId: 'tool-1', toolCallId: 'call-1', stepNo: 2, stage: 'report' },
+      }],
+      nextCursor: null,
+    });
+    const user = userEvent.setup();
+    renderScreen();
+    const row = await screen.findByRole('button', { name: /带内部来源\.md/ });
+    expect(row).toHaveTextContent('来源：本会话产物');
+    for (const internal of ['run-1', 'tool-1', 'call-1', 'session-1']) {
+      expect(row).not.toHaveTextContent(internal);
+      expect(screen.queryByRole('button', { name: new RegExp(internal, 'i') })).not.toBeInTheDocument();
+    }
+
+    await user.click(row);
+    const preview = await screen.findByTestId('artifact-preview-panel');
+    expect(preview).toHaveTextContent('来源：本会话产物');
+    for (const internal of ['run-1', 'tool-1', 'call-1', 'session-1']) {
+      expect(preview).not.toHaveTextContent(internal);
+    }
   });
 
   it('列表摘要不展示工作区内部路径', async () => {
@@ -289,7 +319,7 @@ describe('ArtifactLibraryScreen', () => {
 
     const row = await screen.findByRole('button', { name: /季度报告\.md/ });
     expect(row).not.toHaveTextContent('outputs/');
-    expect(row.getAttribute('aria-label') ?? '').not.toContain('outputs/');
+    expect(screen.queryByRole('button', { name: /outputs\// })).not.toBeInTheDocument();
   });
 
   it('表格/代码/文件筛选项发送账本类型 table/text/file', async () => {

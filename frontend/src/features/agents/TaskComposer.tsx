@@ -3,7 +3,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import { Button, IconButton, InlineNotice, Textarea } from '@/components/ui';
 import { CapabilityMenu } from '@/components/layout/CapabilityMenu';
 import type { AgentSummary } from '@/domain/runtime/types';
+import type { SendRunOutcome } from '@/app/providers/types';
 import type { PendingAttachmentInfo, PendingRunStage } from '@/features/conversation/PendingRunMessage';
+import { activeRunPath, RUN_IN_PROGRESS_MESSAGE, type AppErrorDetails } from '@/gateways/app-error';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
 import { useAttachmentUploads } from './useAttachmentUploads';
 import { ConversationFilePreviewDialog } from './ConversationFilePreviewDialog';
@@ -27,7 +29,7 @@ function writeDraft(key: string | undefined, value: string) {
   } catch { /* 本地存储不可用时静默降级 */ }
 }
 
-export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onSelect, onCreateSession, submitting, onSubmit, onEnsureSession, onSendPending, onSendPendingCancelled, suggestedTask, onSuggestedTaskUsed, draftKey, draft, onDraftChange, uploads: uploadsProp }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; onCancelRun?(runId: string): void; onSelect(agentId: string): void; onCreateSession?(): void; submitting: boolean; onSubmit(task: string, fileIds?: string[], sessionIdOverride?: string): Promise<boolean | void>; /** 空会话首次发送前创建会话；返回 undefined 表示创建失败。 */ onEnsureSession?(): Promise<string | undefined>; /** 发送点击即触发，随真实阶段更新待启动反馈。 */ onSendPending?(task: string, stage: PendingRunStage, attachments: PendingAttachmentInfo[]): void; onSendPendingCancelled?(): void; suggestedTask?: string; onSuggestedTaskUsed?(): void; draftKey?: string; /** 受控草稿：由 ComposerProvider 持有，跨会话切换不丢。 */ draft?: string; onDraftChange?(value: string): void; uploads?: ReturnType<typeof useAttachmentUploads> }) {
+export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onSelect, onCreateSession, submitting, onSubmit, onEnsureSession, onSendPending, onSendPendingCancelled, suggestedTask, onSuggestedTaskUsed, draftKey, draft, onDraftChange, uploads: uploadsProp, onOpenRunningRun }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; onCancelRun?(runId: string): void; onSelect(agentId: string): void; onCreateSession?(): void; submitting: boolean; onSubmit(task: string, fileIds?: string[], sessionIdOverride?: string): Promise<SendRunOutcome>; /** 打开 409 RUN_IN_PROGRESS 返回的已有任务；缺省用整页跳转兜底。 */ onOpenRunningRun?(path: string): void; /** 空会话首次发送前创建会话；返回 undefined 表示创建失败。 */ onEnsureSession?(): Promise<string | undefined>; /** 发送点击即触发，随真实阶段更新待启动反馈。 */ onSendPending?(task: string, stage: PendingRunStage, attachments: PendingAttachmentInfo[]): void; onSendPendingCancelled?(): void; suggestedTask?: string; onSuggestedTaskUsed?(): void; draftKey?: string; /** 受控草稿：由 ComposerProvider 持有，跨会话切换不丢。 */ draft?: string; onDraftChange?(value: string): void; uploads?: ReturnType<typeof useAttachmentUploads> }) {
   const [internalTask, setInternalTask] = useState(() => readDraft(draftKey));
   const controlledDraft = draft !== undefined;
   const task = controlledDraft ? draft : internalTask;
@@ -39,6 +41,8 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
   const [slowCancel, setSlowCancel] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
+  // 409 RUN_IN_PROGRESS 的已有任务身份；仅在有 details 时提供“打开”入口。
+  const [runConflict, setRunConflict] = useState<AppErrorDetails>();
   const [agentMenuOpen, setAgentMenuOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const agentPickerRef = useRef<HTMLDivElement>(null);
@@ -97,6 +101,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     setPreviewFile(undefined);
     setNotice(undefined);
     setError(undefined);
+    setRunConflict(undefined);
     setCreatedSessionId(undefined);
   }, [sessionId]);
 
@@ -131,6 +136,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     if (!suggestedTask) return;
     updateTask(suggestedTask);
     setError(undefined);
+    setRunConflict(undefined);
     setNotice('已把建议提示填入输入框，可以直接编辑后发送。');
     onSuggestedTaskUsed?.();
   }, [onSuggestedTaskUsed, suggestedTask, updateTask]);
@@ -168,6 +174,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     if (!task.trim()) { setError('请输入消息。'); return; }
     setError(undefined);
     setNotice(undefined);
+    setRunConflict(undefined);
     if (blockedByUpload) { setError('请先完成、重试或移除待上传文件。'); return; }
     notifyPending(hasStagedAttachments ? 'preparing-session' : 'starting-agent');
     try {
@@ -195,12 +202,19 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
         fileIds = pending.fileIds;
       }
       // 步数预算由服务端决定，前端不传 maxStep；沿用当前会话时不传 sessionIdOverride。
-      const sent = targetSessionId
+      const outcome = targetSessionId
         ? await onSubmit(task, fileIds.length ? fileIds : undefined, targetSessionId)
         : fileIds.length
           ? await onSubmit(task, fileIds)
           : await onSubmit(task);
-      if (sent === false) { onSendPendingCancelled?.(); setError('发送失败，消息和附件已保留，请重试。'); return; }
+      // 409 RUN_IN_PROGRESS：保留草稿，展示已有任务身份而不是通用“发送失败”。
+      if (typeof outcome === 'object' && outcome !== null && !outcome.ok) {
+        onSendPendingCancelled?.();
+        if (outcome.conflict) { setRunConflict(outcome.conflict); return; }
+        setError('发送失败，消息和附件已保留，请重试。');
+        return;
+      }
+      if (outcome === false) { onSendPendingCancelled?.(); setError('发送失败，消息和附件已保留，请重试。'); return; }
       updateTask('');
       setSelectedExisting([]);
       uploads.clearSucceeded();
@@ -228,6 +242,13 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     setAgentMenuOpen(false);
     setError(undefined);
   }
+
+  const conflictPath = activeRunPath(runConflict);
+  const openRunningRun = () => {
+    if (!conflictPath) return;
+    if (onOpenRunningRun) onOpenRunningRun(conflictPath);
+    else window.location.assign(conflictPath);
+  };
 
   return <form className="wb-composer" onSubmit={submit}>
     <div className="wb-composer-box">
@@ -303,7 +324,12 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     {activeRunId && <p className="composer-hint wb-cancel-hint" role="status">
       {cancelling ? (slowCancel ? '正在停止当前运行… 仍在等待服务端确认停止…' : '正在停止当前运行…') : '运行进行中；输入内容会保留，可随时停止。'}
     </p>}
-    {error ? <InlineNotice tone="error" title={error} /> : notice ? <InlineNotice tone="info">{notice}</InlineNotice> : null}
+    {runConflict
+      ? <InlineNotice tone="error" title={RUN_IN_PROGRESS_MESSAGE} actions={
+        conflictPath && <Button size="sm" variant="secondary" onClick={openRunningRun}>打开正在运行的任务</Button>
+      } />
+      : error ? <InlineNotice tone="error" title={error} />
+        : notice ? <InlineNotice tone="info">{notice}</InlineNotice> : null}
     <ConversationFilePreviewDialog file={previewFile} onClose={() => setPreviewFile(undefined)} />
   </form>;
 }

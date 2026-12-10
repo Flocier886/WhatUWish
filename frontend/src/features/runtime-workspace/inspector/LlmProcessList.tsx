@@ -1,6 +1,6 @@
-import { ChevronDown } from 'lucide-react';
 import { useMemo } from 'react';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
+import { sanitizeAssistantText } from '@/domain/runtime/run-timeline';
 import type { LlmResponsePayload, RuntimeEvent } from '@/domain/runtime/types';
 import styles from './LlmProcessList.module.css';
 
@@ -9,11 +9,10 @@ export interface LlmProcessListProps {
   emptyText?: string;
 }
 
-function firstLines(text: string, count = 3): string {
-  return text.split(/\r?\n/).filter((line) => line.trim().length > 0).slice(0, count).join('\n');
-}
-
-/** 纯 LLM Run 也有可展开的模型步骤；不复制完整对话回答，只给过程摘要。 */
+/**
+ * 过程 tab 的“模型步骤”段：正文使用完整 Markdown（真实表格 + 横向滚动），
+ * 不是 compact 卡片，也不混入 toolResult。
+ */
 export function LlmProcessList({ events, emptyText = '这次运行没有可展开的过程' }: LlmProcessListProps) {
   const steps = useMemo(() => events
     .filter((event) => event.eventType === 'LLM_RESPONSE')
@@ -27,24 +26,16 @@ export function LlmProcessList({ events, emptyText = '这次运行没有可展�
   return <section className={styles.list} aria-label="模型步骤">
     <h3>模型步骤</h3>
     {steps.map(({ event, payload }, index) => {
-      const text = typeof payload.text === 'string' ? payload.text : '';
-      return <details key={event.eventId} className={styles.item}>
-        <summary>
+      const text = sanitizeAssistantText(typeof payload.text === 'string' ? payload.text : '');
+      return <article key={event.eventId} className={styles.item}>
+        <header className={styles.stepHead}>
           <span className={styles.stepNo}>{payload.stepNo ?? index + 1}</span>
-          <span className={styles.summaryCopy}>
-            <strong>模型步骤</strong>
-            <small>{firstLines(text) || '这一步没有返回文本。'}</small>
-          </span>
-          <ChevronDown size={14} />
-        </summary>
-        <div className={styles.body}>
-          {text ? <SafeMarkdown content={text} variant="compact" /> : <p>这一步没有返回文本。</p>}
-          <details className={styles.technical}>
-            <summary>技术详情</summary>
-            <p>原始模型标识：{payload.model || '未记录'}</p>
-          </details>
-        </div>
-      </details>;
+          <span className={styles.stepTitle}>模型步骤</span>
+        </header>
+        {text
+          ? <SafeMarkdown content={text} variant="answer" />
+          : <p className={styles.empty}>这一步没有返回文本。</p>}
+      </article>;
     })}
   </section>;
 }

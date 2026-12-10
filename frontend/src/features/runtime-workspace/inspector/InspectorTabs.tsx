@@ -1,4 +1,4 @@
-import { Activity, FileText, Files, LayoutDashboard, Monitor } from 'lucide-react';
+import { Activity, FileText, Files, Monitor, PanelTop } from 'lucide-react';
 import type { KeyboardEvent } from 'react';
 import { useEffect, useRef } from 'react';
 import type { InspectorPanel } from '../runtime-workspace-target';
@@ -10,7 +10,7 @@ export interface InspectorTabsProps {
   artifactCount: number;
   fileCount?: number;
   showDesktop: boolean;
-  hasNewActivity?: boolean;
+  showCanvas: boolean;
   onChange(panel: InspectorPanel): void;
 }
 
@@ -21,21 +21,21 @@ interface TabDefinition {
   count?: number;
 }
 
-/** 五项固定顺序；桌面无接管时隐藏，其余四项顺序不变。 */
-export function InspectorTabs({ panel, processCount, artifactCount, fileCount, showDesktop, hasNewActivity, onChange }: InspectorTabsProps) {
+/** A 固定顺序：过程/产物/文件；画布、桌面按需出现，不出现概览。 */
+export function InspectorTabs({ panel, processCount, artifactCount, fileCount, showDesktop, showCanvas, onChange }: InspectorTabsProps) {
   const refs = useRef<Array<HTMLButtonElement | null>>([]);
   const tabs: TabDefinition[] = [
-    { panel: 'overview', label: '概览', icon: LayoutDashboard },
     { panel: 'process', label: '过程', icon: Activity, count: processCount },
     { panel: 'artifacts', label: '产物', icon: FileText, count: artifactCount },
     { panel: 'files', label: '文件', icon: Files, count: fileCount },
+    ...(showCanvas ? [{ panel: 'canvas' as const, label: '画布', icon: PanelTop }] : []),
     ...(showDesktop ? [{ panel: 'desktop' as const, label: '桌面', icon: Monitor }] : []),
   ];
 
   useEffect(() => {
-    const order: InspectorPanel[] = ['overview', 'process', 'artifacts', 'files', 'desktop'];
-    refs.current[order.indexOf(panel)]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  }, [panel, showDesktop]);
+    const index = tabs.findIndex((tab) => tab.panel === panel);
+    refs.current[index]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [panel, showCanvas, showDesktop]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const index = tabs.findIndex((tab) => tab.panel === panel);
@@ -67,7 +67,6 @@ export function InspectorTabs({ panel, processCount, artifactCount, fileCount, s
         <Icon size={15} />
         <span>{tab.label}</span>
         {tab.count !== undefined && <small>{tab.count}</small>}
-        {tab.panel === 'process' && hasNewActivity && <i aria-label="有新动态" />}
       </button>;
     })}
   </div>;

@@ -227,30 +227,35 @@ function renderDetailApp() {
   );
 }
 
-describe('T-24 工具详情按需检查器', () => {
-  it('点击工具行打开桌面 dock，关闭后移除列并把焦点还给触发行', async () => {
+describe('T-33 唯一 host 过程 tab', () => {
+  it('点击工具行打开唯一 host 过程 tab，关闭后移除并把焦点还给触发行', async () => {
     const user = userEvent.setup();
     renderDetailApp();
     await screen.findByText('读取并汇总报告');
     await user.click(await screen.findByRole('button', { name: /展开运行过程/ }));
     const row = screen.getByTestId('tool-step-tool-detail-1');
     await user.click(row);
-    const dock = screen.getByTestId('tool-detail-dock');
-    expect(dock).toHaveTextContent('outputs/report.md');
-    expect(dock).toHaveTextContent('# 标题');
-    expect(dock).not.toHaveTextContent('OBSERVATION_SECRET');
-    await user.click(screen.getByRole('button', { name: '关闭工具详情' }));
-    await waitFor(() => expect(screen.queryByTestId('tool-detail-dock')).not.toBeInTheDocument());
+    const dialog = await screen.findByRole('dialog');
+    // T-75：工具详情展示层只保留路径 basename。
+    expect(dialog).toHaveTextContent('report.md');
+    expect(dialog).not.toHaveTextContent('outputs/');
+    expect(dialog).toHaveTextContent('# 标题');
+    expect(dialog).toHaveTextContent('已完成');
+    expect(dialog).not.toHaveTextContent('OBSERVATION_SECRET');
+    expect(screen.getByRole('tab', { name: /过程/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByTestId('tool-detail-dock')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '关闭运行详情' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await waitFor(() => expect(row).toHaveFocus());
   });
 
-  it('≤900 使用全屏 sheet，带 aria-modal，关闭后移除', async () => {
+  it('host 在窄屏使用全屏 sheet 语义，带 aria-modal 与三项固定 tab', async () => {
     const original = window.matchMedia;
     Object.defineProperty(window, 'matchMedia', {
       configurable: true,
       writable: true,
       value: (query: string) => ({
-        matches: query.includes('max-width: 900px'), media: query, onchange: null,
+        matches: query.includes('max-width: 1040px'), media: query, onchange: null,
         addEventListener: () => undefined, removeEventListener: () => undefined,
         addListener: () => undefined, removeListener: () => undefined,
         dispatchEvent: () => false,
@@ -262,11 +267,14 @@ describe('T-24 工具详情按需检查器', () => {
       await screen.findByText('读取并汇总报告');
       await user.click(await screen.findByRole('button', { name: /展开运行过程/ }));
       await user.click(screen.getByTestId('tool-step-tool-detail-1'));
-      const dialog = screen.getByRole('dialog');
+      const dialog = await screen.findByRole('dialog');
       expect(dialog).toHaveAttribute('aria-modal', 'true');
       expect(dialog).toHaveTextContent('# 标题');
-      expect(screen.queryByTestId('tool-detail-dock')).not.toBeInTheDocument();
-      await user.click(screen.getByRole('button', { name: '关闭工具详情' }));
+      expect(screen.getByRole('tab', { name: /过程/ })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /产物/ })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /文件/ })).toBeInTheDocument();
+      expect(screen.queryByRole('tab', { name: /概览/ })).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: '关闭运行详情' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     } finally {
       Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: original });

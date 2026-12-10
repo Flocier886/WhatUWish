@@ -71,4 +71,60 @@ describe('readEnvelope', () => {
 
     expect(failure).toMatchObject({ status: 403, code: 'HTTP_403', message: '你没有访问此资源的权限' });
   });
+
+  it('409 只白名单保留 activeRunId/activeSessionId', async () => {
+    const failure = await failureOf(json({
+      code: 'RUN_IN_PROGRESS',
+      error: {
+        code: 'CONFLICT',
+        message: '当前会话已有运行中的任务，请等待完成或先停止',
+        details: { activeRunId: 'run-active', activeSessionId: 'session-1', extra: 'drop-me' },
+      },
+    }, 409));
+
+    expect(failure.status).toBe(409);
+    expect(failure.code).toBe('CONFLICT');
+    expect(failure.details).toEqual({ activeRunId: 'run-active', activeSessionId: 'session-1' });
+    expect(failure.details).not.toHaveProperty('extra');
+  });
+
+  it('details 中的非 string/空值键被丢弃，仍保留合法字段', async () => {
+    const failure = await failureOf(json({
+      code: 'RUN_IN_PROGRESS',
+      error: {
+        code: 'CONFLICT',
+        message: '已存在运行中的任务',
+        details: {
+          activeRunId: 42,
+          activeSessionId: ' session-1 ',
+          nested: { activeRunId: 'run-hidden' },
+        },
+      },
+    }, 409));
+
+    expect(failure.details).toEqual({ activeSessionId: 'session-1' });
+  });
+
+  it('details 为数组/数字/空对象或缺失时不报错且不保留', async () => {
+    const bodies = [
+      { code: 'RUN_IN_PROGRESS', error: { code: 'CONFLICT', message: 'x', details: ['run-1'] } },
+      { code: 'RUN_IN_PROGRESS', error: { code: 'CONFLICT', message: 'x', details: 7 } },
+      { code: 'RUN_IN_PROGRESS', error: { code: 'CONFLICT', message: 'x', details: {} } },
+      { code: 'RUN_IN_PROGRESS', error: { code: 'CONFLICT', message: 'x' } },
+    ];
+    for (const body of bodies) {
+      const failure = await failureOf(json(body, 409));
+      expect(failure.status).toBe(409);
+      expect(failure.details).toBeUndefined();
+    }
+  });
+
+  it('details 中两个字段都无效时整体丢弃，避免空对象扩散', async () => {
+    const failure = await failureOf(json({
+      code: 'RUN_IN_PROGRESS',
+      error: { code: 'CONFLICT', message: 'x', details: { activeRunId: {}, activeSessionId: [] } },
+    }, 409));
+
+    expect(failure.details).toBeUndefined();
+  });
 });

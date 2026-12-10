@@ -1,10 +1,11 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { ArrowLeft, Focus, PanelRightClose, PanelRightOpen, Pin, RotateCcw, X } from 'lucide-react';
+import { ArrowLeft, Focus, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { useEffect, useState } from 'react';
+import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
-import { runtimeAssociationLabel, runtimeOperationStateLabel, runtimeStageStatusLabel, runtimeToolLabel } from '@/domain/runtime/runtime-operation-copy';
-import { toolGoalCopy, toolInputCopy, toolResultCopy } from '@/domain/runtime/run-timeline';
+import { runtimeOperationStateLabel, runtimeStageStatusLabel, runtimeToolLabel } from '@/domain/runtime/runtime-operation-copy';
+import { toolGoalCopy, toolResultCopy } from '@/domain/runtime/run-timeline';
 import type {
   ArtifactReference, DesktopControlPayload, RunSummary, RuntimeEvent, SessionSummary,
 } from '@/domain/runtime/types';
@@ -14,33 +15,24 @@ import { HttpArtifactContentDataSource } from '@/features/artifacts/gateway/Http
 import type { ArtifactContentDataSource } from '@/features/artifacts/gateway/ArtifactContentDataSource';
 import {
   normalizeWorkspaceView,
+  type ReplayLoadState,
   type RuntimeWorkspaceTarget,
   type RuntimeWorkspaceView,
 } from './runtime-workspace-target';
 import type { GenUiCanvas } from '@/features/genui/projectGenUiCanvases';
 import { GenUiCanvasView } from '@/features/genui/GenUiCanvasView';
+import { ToolDetailPanel } from './tool-detail/ToolDetailPanel';
 import { ArtifactWorkspaceContent } from './inspector/ArtifactWorkspaceContent';
 import { FilesWorkspaceContent } from './inspector/FilesWorkspaceContent';
 import { InspectorTabs } from './inspector/InspectorTabs';
 import { LlmProcessList } from './inspector/LlmProcessList';
-import { RunOverviewPanel, type ReplayLoadState } from './inspector/RunOverviewPanel';
-import { deriveRunSummary } from './inspector/runFacts';
 import styles from './RuntimeWorkspace.module.css';
 
 const artifactDataSource = new HttpArtifactContentDataSource();
 
-/** 检查器只读摘要：回答动作始终留在输入区 Dock。 */
-export interface WaitingUserInputSummary {
-  question: string;
-  statusLabel: string;
-  canAnswer: boolean;
-}
-
 export interface RuntimeWorkspaceProps {
   view: RuntimeWorkspaceView;
   target?: RuntimeWorkspaceTarget;
-  following: boolean;
-  hasNewActivity: boolean;
   sessionRunIds: string[];
   operationsByRunId: Record<string, RuntimeOperation[]>;
   genUiCanvasesByRunId?: Record<string, GenUiCanvas[]>;
@@ -56,8 +48,9 @@ export interface RuntimeWorkspaceProps {
   onMobileOpenChange: (open: boolean) => void;
   onMobileCloseAutoFocus: () => void;
   onSelect: (target: RuntimeWorkspaceTarget) => void;
+  /** 产物预览“全部产物”返回列表：只清 URL artifactId，不关 host。 */
+  onClearArtifactSelection?: () => void;
   onViewChange: (view: RuntimeWorkspaceView) => void;
-  onResumeFollowing: () => void;
   onWidthChange: (width: number) => void;
   onCollapsedChange: (collapsed: boolean) => void;
   onFocusedChange: (focused: boolean) => void;
@@ -73,55 +66,6 @@ export interface RuntimeWorkspaceProps {
   onRetryReplay?: (runId: string) => void;
   onRetrySessionFiles?: () => void;
   artifactDataSource?: ArtifactContentDataSource;
-  /** T-09：等待中的问题摘要；只读，回答在下方 Dock 完成。 */
-  waitingUserInput?: WaitingUserInputSummary;
-  onFocusUserInput?: () => void;
-  /** Agent 友好名；缺失时概览显示“执行 Agent”，不展示内部 agentId。 */
-  agentDisplayNames?: Record<string, string>;
-}
-
-function operationElapsed(operation: RuntimeOperation): string | undefined {
-  if (!operation.startedAt) return undefined;
-  const end = operation.state === 'RUNNING' ? Date.now() : Date.parse(operation.updatedAt);
-  const start = Date.parse(operation.startedAt);
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return undefined;
-  const milliseconds = end - start;
-  return milliseconds < 1000 ? `${milliseconds} ms` : `${(milliseconds / 1000).toFixed(1)} s`;
-}
-
-/**
- * T-08b §12.1.2：详情首屏顺序固定为
- * 工具名称 → 这一步的目的 → 输入摘要 → 结果摘要 → 失败原因 → 状态/耗时/第几步；
- * 完整 ID 与阶段细节折叠在“技术详情”里；产品 UI 不展示 observation。
- */
-function OperationDetails({ operation, runId, onSelect, showStageLinks = true }: { operation: RuntimeOperation; runId: string; onSelect: RuntimeWorkspaceProps['onSelect']; showStageLinks?: boolean }) {
-  const label = runtimeToolLabel(operation.toolName, operation.isRich);
-  const goal = toolGoalCopy(operation);
-  const input = toolInputCopy(operation);
-  const result = toolResultCopy(operation);
-  const duration = operationElapsed(operation);
-  return <div className={styles.detailBody}>
-    <dl className={styles.facts}>
-      <div><dt>执行动作</dt><dd>{label}</dd></div>
-      {goal && <div><dt>这一步的目的</dt><dd>{goal.startsWith(label) ? goal : `${label}：${goal}`}</dd></div>}
-      {input && <div><dt>输入摘要</dt><dd>{input}</dd></div>}
-      {result && <div><dt>结果摘要</dt><dd>{result}</dd></div>}
-      {operation.errorMessage && <div><dt>失败原因</dt><dd className={styles.error}>{operation.errorMessage}</dd></div>}
-      <div><dt>状态 / 耗时 / 步骤</dt><dd>{runtimeOperationStateLabel(operation.state)}{duration ? ` · ${duration}` : ''}{operation.stepNo !== undefined ? ` · 第 ${operation.stepNo} 步` : ''}</dd></div>
-    </dl>
-    {operation.lifecycleStartMissing && <p className={styles.notice}>该历史记录缺少开始事件，已按现有过程和结果事实展示。</p>}
-    {showStageLinks && operation.stages.length > 0 && <section><h3>过程阶段</h3><div className={styles.stageLinks}>{operation.stages.map((stage) => <button type="button" key={stage.stageId} onClick={() => onSelect({ kind: 'stage', runId, operationId: operation.operationId, stageId: stage.stageId })}><span><strong>{stage.label}</strong><small>{stage.summary}</small></span><span>查看</span></button>)}</div></section>}
-    <details className={styles.technicalDetails}>
-      <summary>技术详情</summary>
-      <dl className={styles.facts}>
-        <div><dt>操作 ID</dt><dd>{operation.operationId}</dd></div>
-        {operation.toolCallId && <div><dt>工具调用 ID</dt><dd>{operation.toolCallId}</dd></div>}
-        {operation.association && <div><dt>记录状态</dt><dd>{runtimeAssociationLabel(operation.association)}</dd></div>}
-      </dl>
-      {operation.argumentsSummary && <section><h3>原始参数摘要</h3><p>{operation.argumentsSummary}</p></section>}
-      {operation.stages.length > 0 && <section><h3>阶段细节</h3>{operation.stages.map((stage) => <div key={stage.stageId}><strong>{stage.label}</strong><p>{stage.summary}</p></div>)}</section>}
-    </details>
-  </div>;
 }
 
 function StageDetails({ operation, stageId }: { operation: RuntimeOperation; stageId: string }) {
@@ -129,12 +73,12 @@ function StageDetails({ operation, stageId }: { operation: RuntimeOperation; sta
   if (!stage) return <div className={styles.empty}>这个阶段已不在当前运行投影中。</div>;
   return <div className={styles.detailBody}>
     <dl className={styles.facts}><div><dt>过程类型</dt><dd>{runtimeToolLabel(operation.toolName, operation.isRich)}</dd></div><div><dt>阶段状态</dt><dd>{runtimeStageStatusLabel(stage.status)}</dd></div></dl>
-    <section><h3>{stage.label}</h3><p>{stage.summary}</p></section>
+    <section><h3>{stage.label}</h3><SafeMarkdown content={stage.summary} variant="answer" /></section>
     {stage.unavailable && <p className={styles.notice}>当前客户端不了解该版本的展示协议，原始数据不会直接显示。</p>}
     {stage.details.length > 0 && <div className={styles.sourceList}>{stage.details.map((item, index) => <article key={`${item.label}-${index}`}>
       <div><strong>{item.label}</strong>{item.description && <small>{item.description}</small>}{item.label === '代码'
         ? <pre className={styles.codeDetail}><code>{item.value}</code></pre>
-        : <span>{item.value}</span>}</div>
+        : <SafeMarkdown content={item.value} variant="answer" />}</div>
       {item.href && <a href={item.href} target="_blank" rel="noreferrer noopener" aria-label={`打开来源 ${item.label}`}>查看来源</a>}
     </article>)}</div>}
   </div>;
@@ -146,7 +90,7 @@ function resolveOperation(props: RuntimeWorkspaceProps): RuntimeOperation | unde
   return props.operationsByRunId[target.runId]?.find((item) => item.operationId === target.operationId);
 }
 
-function ActivityWorkspaceContent({ props, mobile }: { props: RuntimeWorkspaceProps; mobile: boolean }) {
+function ActivityWorkspaceContent({ props }: { props: RuntimeWorkspaceProps }) {
   const { target } = props;
   if (!target || target.kind === 'artifact') return <div className={styles.empty}>这次运行没有可展开的工具过程；回答已经显示在会话中。</div>;
   if (target.kind === 'genui') {
@@ -155,52 +99,48 @@ function ActivityWorkspaceContent({ props, mobile }: { props: RuntimeWorkspacePr
   }
   const operation = resolveOperation(props);
   if (!operation) return <div className={styles.empty}>这个工具操作已不在当前会话投影中。</div>;
-  if (mobile || !operation.isRich || operation.stages.length === 0) {
-    return target.kind === 'stage'
-      ? <StageDetails operation={operation} stageId={target.stageId} />
-      : <OperationDetails operation={operation} runId={target.runId} onSelect={props.onSelect} />;
-  }
-
-  const overviewLabel = operation.toolName === 'deep_search_tool' ? '研究概览' : `${runtimeToolLabel(operation.toolName, true)}概览`;
-  return <div className={styles.activityWorkbench}>
-    <section className={styles.operationOverview} aria-label={overviewLabel}>
-      <div><span>{overviewLabel}</span><strong>{runtimeOperationStateLabel(operation.state)}</strong></div>
-      <p>{toolResultCopy(operation) || toolGoalCopy(operation) || '正在整理研究过程与可验证来源。'}</p>
-      <button type="button" className={target.kind === 'operation' ? styles.stageActive : ''} onClick={() => props.onSelect({ kind: 'operation', runId: target.runId, operationId: operation.operationId })}>查看总体结果与限制</button>
-    </section>
-    <nav className={styles.stageNavigator} aria-label={operation.toolName === 'deep_search_tool' ? '研究阶段' : '执行阶段'}>
-      {operation.stages.map((stage, index) => <button
-        type="button"
-        key={stage.stageId}
-        className={target.kind === 'stage' && target.stageId === stage.stageId ? styles.stageActive : ''}
-        onClick={() => props.onSelect({ kind: 'stage', runId: target.runId, operationId: operation.operationId, stageId: stage.stageId })}
-      ><span>{index + 1}</span><span><strong>{stage.label}</strong><small>{stage.summary}</small></span></button>)}
-    </nav>
-    <div className={styles.stageContent}>
-      {target.kind === 'stage'
-        ? <StageDetails operation={operation} stageId={target.stageId} />
-        : <OperationDetails operation={operation} runId={target.runId} onSelect={props.onSelect} showStageLinks={false} />}
-    </div>
+  if (target.kind === 'stage') return <StageDetails operation={operation} stageId={target.stageId} />;
+  const artifacts = operation.artifactIds
+    .map((artifactId) => props.artifactsById[artifactId])
+    .filter((artifact): artifact is ArtifactReference => Boolean(artifact));
+  return <div className={styles.processTool}>
+    <ToolDetailPanel
+      operation={operation}
+      runId={target.runId}
+      artifacts={artifacts}
+      historical={props.runsById?.[target.runId]?.isHistorical === true}
+      id={`tool-detail-${operation.operationId}`}
+      embedded
+      onClose={() => undefined}
+      artifactDataSource={props.artifactDataSource}
+    />
+    {operation.stages.length > 0 && <section className={styles.stageSection} aria-label="过程阶段">
+      <h3>过程阶段</h3>
+      <div className={styles.stageLinks}>{operation.stages.map((stage) => <button type="button" key={stage.stageId}
+        onClick={() => props.onSelect({ kind: 'stage', runId: target.runId, operationId: operation.operationId, stageId: stage.stageId })}>
+        <span><strong>{stage.label}</strong><small>{stage.summary}</small></span>
+        <span>{runtimeStageStatusLabel(stage.status)}</span>
+      </button>)}</div>
+    </section>}
   </div>;
 }
 
-function ProcessWorkspaceContent({ props, mobile, runId, events, operations }: {
-  props: RuntimeWorkspaceProps; mobile: boolean; runId?: string; events: RuntimeEvent[]; operations: RuntimeOperation[];
+function ProcessWorkspaceContent({ props, runId, events, operations }: {
+  props: RuntimeWorkspaceProps; runId?: string; events: RuntimeEvent[]; operations: RuntimeOperation[];
 }) {
   const target = props.target && props.target.runId === runId ? props.target : undefined;
   if (!runId) return <div className={styles.empty}>选择一次运行查看过程</div>;
   const hasLlm = events.some((event) => event.eventType === 'LLM_RESPONSE');
   if (target && (target.kind === 'operation' || target.kind === 'stage' || target.kind === 'genui')) {
     return <div className={styles.processStack}>
+      <ActivityWorkspaceContent props={props} />
       {hasLlm && <LlmProcessList events={events} />}
-      <ActivityWorkspaceContent props={props} mobile={mobile} />
     </div>;
   }
   if (!hasLlm && operations.length === 0) {
     return <div className={styles.empty}>这次运行没有可展开的过程</div>;
   }
   return <div className={styles.processStack}>
-    {hasLlm && <LlmProcessList events={events} />}
     {operations.length > 0 && <section className={styles.operationList} aria-label="工具操作">
       <h3>工具操作</h3>
       {operations.map((operation) => <button
@@ -212,6 +152,7 @@ function ProcessWorkspaceContent({ props, mobile, runId, events, operations }: {
         <span>{runtimeOperationStateLabel(operation.state)}</span>
       </button>)}
     </section>}
+    {hasLlm && <LlmProcessList events={events} />}
   </div>;
 }
 
@@ -245,18 +186,17 @@ function hasPendingDesktop(props: RuntimeWorkspaceProps): boolean {
   return Boolean(props.desktopControls?.some((item) => item.status === 'PENDING'));
 }
 
-function WorkspaceContent({ props, mobile }: { props: RuntimeWorkspaceProps; mobile: boolean }) {
+function WorkspaceContent({ props }: { props: RuntimeWorkspaceProps }) {
   const requestedPanel = normalizeWorkspaceView(props.view);
-  // URL 指向 desktop 但没有待处理接管时降级概览；W1 负责把 URL 一并改写。
-  const panel = requestedPanel === 'desktop' && !hasPendingDesktop(props) ? 'overview' : requestedPanel;
+  // URL 指向 desktop 但没有待处理接管时降级过程；W1 负责把 URL 一并改写。
+  const panel = requestedPanel === 'desktop' && !hasPendingDesktop(props) ? 'process' : requestedPanel;
   const selectedRunId = props.target?.runId ?? props.sessionRunIds.at(-1);
   const events = selectedRunId ? props.eventsByRunId?.[selectedRunId] ?? [] : [];
   const operations = selectedRunId ? props.operationsByRunId[selectedRunId] ?? [] : [];
   const artifacts = sessionArtifacts(props);
   const primaryByRun = primaryArtifactIds(props);
-  const run = selectedRunId ? props.runsById?.[selectedRunId] ?? deriveRunSummary(selectedRunId, events) : undefined;
   const replayState: ReplayLoadState = selectedRunId
-    ? props.replayStateByRunId?.[selectedRunId] ?? (events.length > 0 || run ? 'READY' : 'IDLE')
+    ? props.replayStateByRunId?.[selectedRunId] ?? (events.length > 0 ? 'READY' : 'IDLE')
     : 'READY';
   const selectedArtifactId = props.target?.kind === 'artifact' ? props.target.artifactId : undefined;
   const dataSource = props.artifactDataSource ?? artifactDataSource;
@@ -266,28 +206,17 @@ function WorkspaceContent({ props, mobile }: { props: RuntimeWorkspaceProps; mob
     const targetControlId = props.target?.kind === 'desktop' ? props.target.controlId : undefined;
     const pending = [...(props.desktopControls ?? [])].reverse().find((item) => item.status === 'PENDING');
     const control = props.desktopControls?.find((item) => item.controlId === targetControlId) ?? pending;
-    return control ? <DesktopPreviewPanel control={control} onClose={props.onResumeFollowing}
+    return control ? <DesktopPreviewPanel control={control} onClose={() => props.onViewChange('process')}
       onComplete={props.onCompleteDesktopControl ?? (async () => false)} />
       : <div className={styles.empty}>该桌面接管已结束</div>;
   }
-  if (panel === 'overview') {
-    return <RunOverviewPanel
-      run={run}
-      session={props.session}
-      sessionRunCount={props.sessionRunIds.length}
-      sessionArtifactCount={artifacts.length}
-      operations={operations}
-      artifacts={artifacts.filter((artifact) => !selectedRunId || artifact.runId === selectedRunId)}
-      events={events}
-      replayState={replayState}
-      onRetry={selectedRunId && props.onRetryReplay ? () => props.onRetryReplay!(selectedRunId) : undefined}
-      onOpenProcess={() => props.onViewChange('process')}
-      onOpenArtifacts={() => props.onViewChange('artifacts')}
-      onOpenFiles={() => props.onViewChange('files')}
-      waitingUserInput={props.waitingUserInput}
-      onFocusUserInput={props.onFocusUserInput}
-      agentDisplayNames={props.agentDisplayNames}
-    />;
+  if (panel === 'canvas') {
+    const targetCanvas = props.target?.kind === 'genui' ? props.target : undefined;
+    const canvases = props.sessionRunIds.flatMap((runId) => props.genUiCanvasesByRunId?.[runId] ?? []);
+    const selectedCanvas = targetCanvas
+      ? props.genUiCanvasesByRunId?.[targetCanvas.runId]?.find((item) => item.id === targetCanvas.canvasId)
+      : [...canvases].reverse()[0];
+    return selectedCanvas ? <GenUiCanvasView canvas={selectedCanvas} /> : <div className={styles.empty}>这次运行没有可展示的交互画布。</div>;
   }
   if (panel === 'artifacts') {
     return <ArtifactWorkspaceContent
@@ -303,6 +232,7 @@ function WorkspaceContent({ props, mobile }: { props: RuntimeWorkspaceProps; mob
         const runId = artifact?.runId ?? selectedRunId ?? '';
         if (runId) props.onSelect({ kind: 'artifact', runId, artifactId });
       }}
+      onClearSelection={props.onClearArtifactSelection}
       onRetry={selectedRunId && props.onRetryReplay ? () => props.onRetryReplay!(selectedRunId) : undefined}
     />;
   }
@@ -317,16 +247,13 @@ function WorkspaceContent({ props, mobile }: { props: RuntimeWorkspaceProps; mob
       onRetry={props.onRetrySessionFiles}
     />;
   }
-  return <ProcessWorkspaceContent props={props} mobile={mobile} runId={selectedRunId} events={events} operations={operations} />;
+  return <ProcessWorkspaceContent props={props} runId={selectedRunId} events={events} operations={operations} />;
 }
 
 function titleFor(props: RuntimeWorkspaceProps, mobile = false): string {
   const panel = normalizeWorkspaceView(props.view);
   const { target } = props;
-  if (panel === 'overview') {
-    const runId = target?.runId ?? props.sessionRunIds.at(-1);
-    return (runId ? props.runsById?.[runId] : undefined)?.task || (runId ? '运行概览' : '会话概览');
-  }
+  if (panel === 'canvas') return '交互画布';
   if (panel === 'artifacts') {
     if (target?.kind === 'artifact') return props.artifactsById[target.artifactId]?.name ?? '产物详情';
     return '产物';
@@ -344,18 +271,22 @@ function titleFor(props: RuntimeWorkspaceProps, mobile = false): string {
 
 function headerContext(props: RuntimeWorkspaceProps): string {
   const panel = normalizeWorkspaceView(props.view);
-  if (panel === 'overview') return '运行概览';
-  if (panel === 'artifacts') return '产物';
-  if (panel === 'files') return '当前会话文件';
+  if (panel === 'artifacts') return '工作台';
+  if (panel === 'files') return '工作台';
+  if (panel === 'canvas') return '交互画布';
   if (panel === 'desktop') return '用户接管';
-  return props.following ? '正在跟随最新' : '已固定详情';
+  return props.target ? '工具过程' : '运行';
 }
 
-function Header({ props, mobile = false }: { props: RuntimeWorkspaceProps; mobile?: boolean }) {
+function Header({ props, mobile = false, titleAsDialog = false }: {
+  props: RuntimeWorkspaceProps; mobile?: boolean; titleAsDialog?: boolean;
+}) {
   const stageTarget = props.target?.kind === 'stage' ? props.target : undefined;
   const parentOperation = stageTarget
     ? props.operationsByRunId[stageTarget.runId]?.find((item) => item.operationId === stageTarget.operationId)
     : undefined;
+  const title = titleFor(props, mobile);
+  const context = headerContext(props);
   return <header className={styles.header}>
     <div className={styles.headerCopy}>
       {mobile && stageTarget
@@ -364,12 +295,13 @@ function Header({ props, mobile = false }: { props: RuntimeWorkspaceProps; mobil
             className={styles.parentLink}
             onClick={() => props.onSelect({ kind: 'operation', runId: stageTarget.runId, operationId: stageTarget.operationId })}
           ><ArrowLeft size={13} /><span>返回{parentOperation?.toolName === 'deep_search_tool' ? '研究概览' : '工具概览'}</span></button>
-        : <span>{headerContext(props)}{!props.following && normalizeWorkspaceView(props.view) === 'process' && <Pin size={11} />}</span>}
-      <h2>{titleFor(props, mobile)}</h2>
+        : context !== title && <span>{context}</span>}
+      {titleAsDialog
+        ? <Dialog.Title asChild><h2>{title}</h2></Dialog.Title>
+        : <h2>{title}</h2>}
       {mobile && stageTarget && <small>{runtimeToolLabel(parentOperation?.toolName ?? '', parentOperation?.isRich)} / 过程阶段</small>}
     </div>
     <div className={styles.headerActions}>
-      {(!props.following || props.hasNewActivity) && <button type="button" className={styles.resumeButton} onClick={props.onResumeFollowing} aria-label="恢复跟随最新" title="恢复跟随最新"><RotateCcw size={16} /><span>跟随最新</span></button>}
       {!mobile && <button type="button" onClick={() => props.onFocusedChange(!props.focused)} aria-label={props.focused ? '退出详情专注模式' : '进入详情专注模式'} title={props.focused ? '退出详情专注模式' : '进入详情专注模式'}><Focus size={16} /></button>}
       {mobile && <Dialog.Close aria-label="关闭运行详情" title="关闭运行详情"><X size={18} /></Dialog.Close>}
     </div>
@@ -381,13 +313,14 @@ function WorkspaceTabs({ props }: { props: RuntimeWorkspaceProps }) {
   const operations = props.sessionRunIds.reduce((count, runId) => count + (props.operationsByRunId[runId]?.length ?? 0), 0);
   const artifacts = sessionArtifacts(props).length;
   const showDesktop = Boolean(props.desktopControls?.some((item) => item.status === 'PENDING'));
+  const showCanvas = Object.values(props.genUiCanvasesByRunId ?? {}).some((canvases) => canvases.length > 0);
   return <InspectorTabs
     panel={panel}
     processCount={operations}
     artifactCount={artifacts}
     fileCount={props.sessionFiles?.length}
     showDesktop={showDesktop}
-    hasNewActivity={props.hasNewActivity}
+    showCanvas={showCanvas}
     onChange={(next) => props.onViewChange(next)}
   />;
 }
@@ -419,7 +352,7 @@ export function RuntimeWorkspace(props: RuntimeWorkspaceProps) {
       <Header props={props} mobile />
       <WorkspaceTabs props={props} />
       {desktopDegraded && <p className={styles.degradeNotice} role="status">该桌面接管已结束</p>}
-      <div className={styles.scroll}><WorkspaceContent props={props} mobile={false} /></div>
+      <div className={styles.scroll}><WorkspaceContent props={props} /></div>
     </div>;
   }
 
@@ -431,11 +364,11 @@ export function RuntimeWorkspace(props: RuntimeWorkspaceProps) {
         <Header props={props} />
         <WorkspaceTabs props={props} />
         {desktopDegraded && <p className={styles.degradeNotice} role="status">该桌面接管已结束</p>}
-        <div className={styles.scroll}><WorkspaceContent props={props} mobile={false} /></div>
+        <div className={styles.scroll}><WorkspaceContent props={props} /></div>
       </>}
     </aside>
     <Dialog.Root open={props.mobileOpen} onOpenChange={props.onMobileOpenChange}>
-      <Dialog.Portal><Dialog.Overlay className={styles.overlay} /><Dialog.Content className={styles.mobile} aria-describedby={undefined} onCloseAutoFocus={(event) => { event.preventDefault(); props.onMobileCloseAutoFocus(); }}><Dialog.Title className={styles.visuallyHidden}>{titleFor(props, true)}</Dialog.Title><Header props={props} mobile /><WorkspaceTabs props={props} /><div className={styles.scroll}><WorkspaceContent props={props} mobile /></div></Dialog.Content></Dialog.Portal>
+      <Dialog.Portal><Dialog.Overlay className={styles.overlay} /><Dialog.Content className={styles.mobile} aria-describedby={undefined} onCloseAutoFocus={(event) => { event.preventDefault(); props.onMobileCloseAutoFocus(); }}><Header props={props} mobile titleAsDialog /><WorkspaceTabs props={props} /><div className={styles.scroll}><WorkspaceContent props={props} /></div></Dialog.Content></Dialog.Portal>
     </Dialog.Root>
   </>;
 }

@@ -18,14 +18,47 @@ function draw(operation: RuntimeOperation, onClose = vi.fn(), historical = false
 }
 
 describe('ToolDetailPanel（B 按需检查器）', () => {
-  it('read：文件身份、起点、行数和正文；不显示 observation', () => {
-    draw(op({ toolResult: JSON.stringify({ path: 'outputs/report.md', startLine: 1, content: '1 | # 标题\n2 | 第一行' }) }));
+  it('read：文件身份、起点、行数和正文；路径只显示 basename，不显示 observation', () => {
+    draw(op({ argumentsSummary: '读取报告', toolResult: JSON.stringify({ path: 'outputs/report.md', startLine: 1, content: '1 | # 标题\n2 | 第一行' }) }));
     const dialog = screen.getByRole('dialog', { name: '读取文件详情' });
-    expect(dialog).toHaveTextContent('outputs/report.md');
+    expect(screen.getByText('report.md')).toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent('outputs/');
     expect(dialog).toHaveTextContent('第 1 行');
     expect(dialog).toHaveTextContent('2 行');
     expect(dialog).toHaveTextContent('# 标题');
     expect(dialog).not.toHaveTextContent('OBSERVATION_SECRET');
+  });
+
+  it('read：inputs/.whatuwish/Windows/POSIX 绝对路径都只保留文件名', () => {
+    const cases = [
+      { path: 'inputs/notes/a.md', file: 'a.md', hidden: 'inputs/' },
+      { path: '.whatuwish/observations/skill_view-1796709360797-1.txt', file: 'skill_view-1796709360797-1.txt', hidden: '.whatuwish/' },
+      { path: 'C:\\Users\\agent\\report.md', file: 'report.md', hidden: 'C:\\Users' },
+      { path: '/home/agent/report.md', file: 'report.md', hidden: '/home/' },
+    ];
+    for (const [index, { path, file, hidden }] of cases.entries()) {
+      const view = draw(op({ operationId: `read-path-${index}`, argumentsSummary: '读取报告',
+        toolResult: JSON.stringify({ path, content: '内容' }) }));
+      const dialog = screen.getByRole('dialog');
+      expect(screen.getByText(file)).toBeInTheDocument();
+      expect(dialog).not.toHaveTextContent(hidden);
+      view.unmount();
+    }
+  });
+
+  it('read：空路径或只有目录时显示“工作区文件”', () => {
+    const cases = [undefined, '', 'outputs', 'outputs/', 'inputs', 'inputs/', '.whatuwish', '.whatuwish/observations/', 'observations', 'C:\\', '/home/agent/', '00000000-0000-4000-8000-000000000000'];
+    for (const [index, path] of cases.entries()) {
+      const view = draw(op({ operationId: `read-empty-${index}`, argumentsSummary: '读取报告',
+        toolResult: JSON.stringify({ path, content: '内容' }) }));
+      const dialog = screen.getByRole('dialog');
+      expect(screen.getByText('工作区文件')).toBeInTheDocument();
+      expect(dialog).not.toHaveTextContent('outputs/');
+      expect(dialog).not.toHaveTextContent('inputs/');
+      expect(dialog).not.toHaveTextContent('.whatuwish/');
+      expect(dialog).not.toHaveTextContent('00000000-0000-4000-8000-000000000000');
+      view.unmount();
+    }
   });
 
   it('read unchanged 时不显示“正文预览不可用”', () => {
@@ -39,38 +72,97 @@ describe('ToolDetailPanel（B 按需检查器）', () => {
 
   it('edit：真实 {path,charsBefore,charsAfter,replacements,registered} + 原始结果', () => {
     const raw = JSON.stringify({ path: 'outputs/report.md', charsBefore: 120, charsAfter: 130, replacements: 2, registered: false });
-    draw(op({ toolName: 'workspace_edit', argumentsSummary: '编辑 outputs/report.md', toolResult: raw }));
+    draw(op({ toolName: 'workspace_edit', argumentsSummary: '编辑报告', toolResult: raw }));
     const dialog = screen.getByRole('dialog');
-    expect(dialog).toHaveTextContent('outputs/report.md');
+    const pathRow = screen.getByText('路径').closest('div');
+    expect(pathRow).toHaveTextContent('report.md');
+    expect(pathRow).not.toHaveTextContent('outputs/');
     expect(dialog).toHaveTextContent('2 次');
     expect(dialog).toHaveTextContent('120 → 130');
     expect(dialog).toHaveTextContent('未登记');
     expect(dialog).toHaveTextContent('原始结果');
-    expect(dialog).toHaveTextContent(raw);
+    // 原始结果先清洗：路径只留 basename，其他字段保留。
+    expect(dialog).toHaveTextContent('"path":"report.md"');
+    expect(dialog).toHaveTextContent('"charsBefore":120');
+    expect(dialog).not.toHaveTextContent('outputs/report.md');
+  });
+
+  it('edit：多文件 diff 的文件名只显示 basename', () => {
+    draw(op({
+      toolName: 'workspace_edit', argumentsSummary: '编辑文件',
+      toolResult: JSON.stringify({
+        files: [
+          { path: 'outputs/a.md', diff: '@@ -1 +1 @@\n-old\n+new' },
+          { path: 'inputs/b.md', diff: '@@ -1 +1 @@\n-old\n+new' },
+        ],
+      }),
+    }));
+    expect(screen.getByText('a.md')).toBeInTheDocument();
+    expect(screen.getByText('b.md')).toBeInTheDocument();
+    expect(screen.queryByText('outputs/a.md')).toBeNull();
+    expect(screen.queryByText('inputs/b.md')).toBeNull();
   });
 
   it('search：grep 命中/截断/跳过；glob 文件列表与 truncated', () => {
     const { unmount } = draw(op({
-      toolName: 'workspace_grep',
+      toolName: 'workspace_grep', argumentsSummary: '搜索文件',
       toolResult: JSON.stringify({ path: 'outputs', pattern: 'deadline', matches: [{ path: 'a.md', line: 7, text: 'deadline' }], truncated: true, skippedFiles: 3 }),
     }));
     let dialog = screen.getByRole('dialog');
     expect(dialog).toHaveTextContent('命中 1 处');
+    expect(screen.getByText('a.md')).toBeInTheDocument();
     expect(dialog).toHaveTextContent('deadline');
     expect(dialog).toHaveTextContent('跳过 3 个二进制/超限文件');
     expect(dialog).toHaveTextContent('结果已截断');
     unmount();
 
     draw(op({
-      operationId: 'tool-glob', toolName: 'workspace_glob',
+      operationId: 'tool-glob', toolName: 'workspace_glob', argumentsSummary: '列出文件',
       toolResult: JSON.stringify({ path: 'outputs', pattern: '*.md', files: ['outputs/a.md', 'outputs/b.md'], truncated: true }),
     }));
     dialog = screen.getByRole('dialog');
     expect(dialog).toHaveTextContent('文件列表（2）');
-    expect(dialog).toHaveTextContent('outputs/a.md');
-    expect(dialog).toHaveTextContent('outputs/b.md');
+    expect(screen.getByText('a.md')).toBeInTheDocument();
+    expect(screen.getByText('b.md')).toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent('outputs/');
+    expect(screen.queryByText('目录')).toBeNull();
     expect(dialog).toHaveTextContent('仅显示前 2 个文件');
     expect(dialog).not.toHaveTextContent('命中 0 处');
+  });
+
+  it('search：命中路径只显示 basename，已有 basename 保持不变', () => {
+    draw(op({
+      toolName: 'workspace_grep', argumentsSummary: '搜索文件',
+      toolResult: JSON.stringify({
+        path: 'outputs', pattern: 'deadline',
+        matches: [
+          { path: 'outputs/a.md', line: 3, text: 'deadline' },
+          { path: 'b.md', line: 9, text: 'deadline' },
+        ],
+      }),
+    }));
+    const dialog = screen.getByRole('dialog');
+    expect(screen.getByText('a.md')).toBeInTheDocument();
+    expect(screen.getByText('b.md')).toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent('outputs/');
+    expect(screen.queryByText('outputs/a.md')).toBeNull();
+  });
+
+  it('search 命中摘要按安全 Markdown 渲染，不出现字面量 ** 或原始 HTML', () => {
+    draw(op({
+      toolName: 'workspace_grep',
+      toolResult: JSON.stringify({
+        path: 'outputs',
+        pattern: 'deadline',
+        matches: [{ path: 'a.md', line: 7, text: '**重点**：见 [说明](https://example.com/doc) <script>alert(1)</script>' }],
+      }),
+    }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('重点');
+    expect(dialog).not.toHaveTextContent('**重点**');
+    expect(screen.getByText('重点').tagName).toBe('STRONG');
+    expect(screen.getByRole('link', { name: '说明' })).toHaveAttribute('href', 'https://example.com/doc');
+    expect(dialog).not.toHaveTextContent('<script>');
   });
 
   it('browser：真实顶层形状 + stdout JSON 解析 title/url', () => {
@@ -137,6 +229,19 @@ describe('ToolDetailPanel（B 按需检查器）', () => {
     expect(dialog).not.toHaveTextContent('命中 0 处');
   });
 
+  it('deep_search 摘要按 Markdown 渲染，不出现字面量 ## 或表格分隔符', () => {
+    draw(op({
+      operationId: 'tool-deep-md', toolName: 'deep_search_tool',
+      toolResult: JSON.stringify({ summary: '## 竞品结论\n\n| 维度 | 结论 |\n| --- | --- |\n| 价格 | 偏低 |' }),
+    }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('竞品结论');
+    expect(dialog).not.toHaveTextContent('## 竞品结论');
+    expect(dialog).not.toHaveTextContent('| --- | --- |');
+    expect(screen.getByRole('table')).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: '偏低' })).toBeInTheDocument();
+  });
+
   it('code：命令、stdout/stderr、退出码与生成文件', () => {
     draw(op({
       toolName: 'code_execution', argumentsSummary: '运行检查脚本',
@@ -147,14 +252,16 @@ describe('ToolDetailPanel（B 按需检查器）', () => {
     expect(dialog).toHaveTextContent('stdout');
     expect(dialog).toHaveTextContent('stderr');
     expect(dialog).toHaveTextContent('退出码');
-    expect(dialog).toHaveTextContent('outputs/a.csv');
+    expect(screen.getByText('a.csv')).toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent('outputs/');
   });
 
   it('运行中只显示进度，不伪造输出', () => {
     draw(op({ state: 'RUNNING', toolResult: null }));
     const dialog = screen.getByRole('dialog');
-    expect(dialog).toHaveTextContent('运行中');
-    expect(dialog).toHaveTextContent('完成后显示结果');
+    expect(dialog).toHaveTextContent('运行中：读取 report.md。完成后显示结果。');
+    expect(dialog).not.toHaveTextContent('outputs/');
+    expect(dialog).not.toHaveTextContent('report.md完成后显示结果');
     expect(dialog).not.toHaveTextContent('OBSERVATION_SECRET');
   });
 
@@ -236,6 +343,20 @@ describe('ToolDetailPanel（B 按需检查器）', () => {
     expect(screen.getByRole('button', { name: '收起输出' })).toBeInTheDocument();
   });
 
+  it('产物事实：名称与路径都只显示 basename，目录不出现', () => {
+    draw(op({
+      toolName: 'artifact_save', argumentsSummary: '保存报告',
+      toolResult: JSON.stringify({ name: 'outputs/report.md', path: 'inputs/2026/report.md', artifactType: 'report' }),
+    }));
+    const dialog = screen.getByRole('dialog');
+    const nameRow = screen.getByText('名称').closest('div');
+    const pathRow = screen.getByText('路径').closest('div');
+    expect(nameRow).toHaveTextContent('report.md');
+    expect(pathRow).toHaveTextContent('report.md');
+    expect(dialog).not.toHaveTextContent('outputs/');
+    expect(dialog).not.toHaveTextContent('inputs/');
+  });
+
   it('产物族在面板内嵌文件身份与预览外壳，不出现 storageKey', () => {
     const artifact: ArtifactReference = {
       artifactId: 'artifact-1', runId: 'run-1', reference: 'artifact:report', name: '季度报告.md',
@@ -248,6 +369,91 @@ describe('ToolDetailPanel（B 按需检查器）', () => {
     expect(dialog).toHaveTextContent('季度报告.md');
     expect(dialog).toHaveTextContent('预览与下载');
     expect(dialog).not.toHaveTextContent('storageKey');
+  });
+
+  it('搜索命中卡显示 hostname、标题、Markdown 摘要与外开链接', () => {
+    draw(op({
+      toolName: 'web_search',
+      toolResult: JSON.stringify({
+        results: [
+          { title: '课程反馈指南', url: 'https://www.example.com/guide', snippet: '**重点**：先看节奏' },
+          { title: '无链接结果', snippet: '纯文本命中' },
+        ],
+      }),
+    }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('课程反馈指南');
+    expect(dialog).toHaveTextContent('example.com');
+    expect(dialog).toHaveTextContent('无链接结果');
+    expect(screen.getByText('重点').tagName).toBe('STRONG');
+    const link = screen.getByRole('link', { name: '在新窗口打开 example.com' });
+    expect(link).toHaveAttribute('href', 'https://www.example.com/guide');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noreferrer noopener');
+    expect(screen.getAllByRole('link')).toHaveLength(1);
+  });
+
+  it('搜索摘要清理危险 HTML，无 URL 命中降级为纯文本', () => {
+    draw(op({
+      toolName: 'web_search',
+      toolResult: JSON.stringify({
+        results: [
+          { title: '危险来源', url: 'https://evil.example/x', snippet: '**安全** <script>alert(1)</script>' },
+          { title: '本地来源', snippet: '<img src=x onerror=alert(1)> 纯文本' },
+        ],
+      }),
+    }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.querySelector('script, img')).toBeNull();
+    expect(dialog).not.toHaveTextContent('<script>');
+    expect(screen.getByText('安全').tagName).toBe('STRONG');
+    expect(dialog).toHaveTextContent('纯文本');
+    // 只有带 URL 的命中渲染外开链接，无 URL 命中不生成可点击元素。
+    expect(screen.getAllByRole('link')).toHaveLength(1);
+  });
+
+  it('命中缺少标题时用 URL，空 hostname 不渲染空标签', () => {
+    draw(op({
+      toolName: 'web_search',
+      toolResult: JSON.stringify({
+        results: [
+          { url: 'https://example.org/a' },
+          { title: '边界链接', url: 'https://' },
+        ],
+      }),
+    }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('https://example.org/a');
+    const fallbackLink = screen.getByRole('link', { name: '在新窗口打开 example.org' });
+    expect(fallbackLink).toHaveTextContent('example.org');
+    const noHostLink = screen.getByRole('link', { name: '在新窗口打开链接' });
+    expect(noHostLink).toHaveAttribute('href', 'https://');
+    expect(noHostLink.textContent).toBe('');
+  });
+
+  it('goal 与原始结果显示前清洗内部路径/键，正文保留', () => {
+    draw(op({
+      toolName: 'workspace_edit',
+      argumentsSummary: '编辑 outputs/report.md',
+      toolResult: JSON.stringify({
+        path: 'outputs/report.md',
+        nested: { storageKey: 'secret/key', runId: 'run-1', toolInvocationId: 'tool-1' },
+        content: '保留 outputs/raw.txt',
+      }),
+    }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('编辑 report.md');
+    expect(dialog).toHaveTextContent('原始结果');
+    expect(dialog).not.toHaveTextContent('outputs/');
+    expect(dialog).not.toHaveTextContent('storageKey');
+    expect(dialog).not.toHaveTextContent('run-1');
+    expect(dialog).not.toHaveTextContent('tool-1');
+    expect(dialog).toHaveTextContent('保留 raw.txt');
+  });
+
+  it('非 JSON 原始结果清洗后为空时显示安全占位', () => {
+    draw(op({ toolResult: '00000000-0000-4000-8000-000000000000' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('结果包含内部定位信息，已隐藏');
   });
 
   it('关闭按钮与 Esc 调用 onClose；打开后焦点在关闭按钮', async () => {

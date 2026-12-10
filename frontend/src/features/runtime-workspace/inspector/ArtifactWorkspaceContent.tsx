@@ -1,10 +1,11 @@
-import { AlertCircle, FileText, Image as ImageIcon, RefreshCw } from 'lucide-react';
-import { useMemo } from 'react';
+import { AlertCircle, ArrowLeft, FileText, RefreshCw } from 'lucide-react';
+import { useEffect, useMemo, useRef, type Ref } from 'react';
 import type { ArtifactReference, RunSummary } from '@/domain/runtime/types';
 import { ArtifactViewerShell } from '@/features/artifacts/ArtifactViewerShell';
+import { artifactTypePresentation } from '@/features/artifacts/artifactTypePresentation';
 import type { ArtifactContentDataSource } from '@/features/artifacts/gateway/ArtifactContentDataSource';
 import { accessPresentation, fromReference } from '@/features/artifacts/view/ArtifactView';
-import type { ReplayLoadState } from './RunOverviewPanel';
+import type { ReplayLoadState } from '../runtime-workspace-target';
 import styles from './ArtifactWorkspaceContent.module.css';
 
 export interface ArtifactWorkspaceContentProps {
@@ -13,10 +14,11 @@ export interface ArtifactWorkspaceContentProps {
   runsById?: Record<string, RunSummary>;
   selectedArtifactId?: string;
   primaryArtifactIdByRun?: Record<string, string | undefined>;
-  scope?: 'run' | 'session';
   replayState?: ReplayLoadState;
   dataSource: ArtifactContentDataSource;
   onSelectArtifact(artifactId: string): void;
+  /** 预览页“全部产物”返回列表；清空 URL artifactId。 */
+  onClearSelection?(): void;
   onRetry?(): void;
 }
 
@@ -50,6 +52,13 @@ function groupArtifacts(artifacts: ArtifactReference[], runOrder: string[], runs
     }));
 }
 
+/** 分组头只展示合法时间；缺失或非法值统一“时间未知”，绝不回退 runId。 */
+function runTimeLabel(value?: string | null): string {
+  if (!value) return '时间未知';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '时间未知' : date.toLocaleString();
+}
+
 function sizeLabel(size?: number): string | undefined {
   if (size === undefined) return undefined;
   if (size < 1024) return `${size} B`;
@@ -57,24 +66,54 @@ function sizeLabel(size?: number): string | undefined {
   return `${(size / 1024 / 1024).toFixed(1)} MB`;
 }
 
-/** 产物区：按 Run 分组、主交付优先，选中后在同一查看器展示。 */
+function BackToList({ onClearSelection, buttonRef, onBack }: {
+  onClearSelection?: () => void; buttonRef?: Ref<HTMLButtonElement>; onBack?: () => void;
+}) {
+  return <button ref={buttonRef} type="button" className={styles.backButton} onClick={() => {
+    onBack?.();
+    onClearSelection?.();
+  }} disabled={!onClearSelection}>
+    <ArrowLeft size={16} aria-hidden="true" /><span>全部产物</span>
+  </button>;
+}
+
+/** 产物区：列表优先；点行在同一 tab 进入预览；“全部产物”返回列表。 */
 export function ArtifactWorkspaceContent({
-  artifacts, runOrder, runsById, selectedArtifactId, primaryArtifactIdByRun, scope = 'session',
-  replayState = 'READY', dataSource, onSelectArtifact, onRetry,
+  artifacts, runOrder, runsById, selectedArtifactId, primaryArtifactIdByRun,
+  replayState = 'READY', dataSource, onSelectArtifact, onClearSelection, onRetry,
 }: ArtifactWorkspaceContentProps) {
   const groups = useMemo(() => groupArtifacts(artifacts, runOrder, runsById, primaryArtifactIdByRun),
     [artifacts, primaryArtifactIdByRun, runOrder, runsById]);
   const flattened = useMemo(() => groups.flatMap((group) => group.artifacts), [groups]);
   const missingSelection = Boolean(selectedArtifactId) && !flattened.some((artifact) => artifact.artifactId === selectedArtifactId);
-  const selected = missingSelection
-    ? undefined
-    : flattened.find((artifact) => artifact.artifactId === selectedArtifactId) ?? flattened.at(-1);
+  const selected = selectedArtifactId && !missingSelection
+    ? flattened.find((artifact) => artifact.artifactId === selectedArtifactId)
+    : undefined;
+  const selectedId = selected?.artifactId;
+  const backRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusId = useRef<string | undefined>(undefined);
+  const wasInPreview = useRef(false);
+
+  // 键盘/焦点：进入预览聚焦“全部产物”；返回列表时把焦点还给原文件行。
+  useEffect(() => {
+    if (selectedId || missingSelection) {
+      if (!wasInPreview.current) backRef.current?.focus({ preventScroll: true });
+      wasInPreview.current = true;
+      return;
+    }
+    wasInPreview.current = false;
+    const restoreId = restoreFocusId.current;
+    restoreFocusId.current = undefined;
+    if (!restoreId) return;
+    const row = [...document.querySelectorAll<HTMLElement>('[data-artifact-row-id]')]
+      .find((element) => element.dataset.artifactRowId === restoreId);
+    row?.focus({ preventScroll: true });
+  }, [missingSelection, selectedId]);
 
   if (replayState === 'LOADING') {
     return <div className={styles.workspace} aria-busy="true">
-      <p className={styles.loadingText} role="status">正在加载产物列表…</p>
+      <p className={styles.loadingText} role="status">正在加载产物…</p>
       <div className={styles.skeleton}><i /><i /><i /></div>
-      <div className={styles.viewerPlaceholder}>正在准备查看器…</div>
     </div>;
   }
 
@@ -82,7 +121,7 @@ export function ArtifactWorkspaceContent({
     return <div className={styles.workspace}>
       <div className={styles.errorBlock} role="alert">
         <AlertCircle size={18} />
-        <div><strong>无法加载产物</strong><p>产物列表没有返回，可重试。</p></div>
+        <div><strong>产物暂时无法加载</strong><p>网络或文件服务暂时不可用。</p></div>
       </div>
       {onRetry && <button type="button" className={styles.retry} onClick={onRetry}><RefreshCw size={15} />重试</button>}
     </div>;
@@ -91,8 +130,40 @@ export function ArtifactWorkspaceContent({
   if (flattened.length === 0) {
     return <div className={styles.empty} role="status">
       <FileText size={22} />
-      <strong>{scope === 'run' ? '这次运行没有产物' : '这个会话还没有产物'}</strong>
-      <p>产物会在工具交付后出现。</p>
+      <strong>这次运行没有产物。</strong>
+      <p>运行结束后，生成的文件会出现在这里。</p>
+    </div>;
+  }
+
+  if (missingSelection) {
+    return <div className={styles.workspace}>
+      <BackToList onClearSelection={onClearSelection} buttonRef={backRef} />
+      <div className={styles.missing} role="alert">
+        <strong>产物不存在或已删除</strong>
+        <p>选择的产物已不在当前会话中，请从列表重新选择。</p>
+      </div>
+    </div>;
+  }
+
+  if (selected) {
+    const selectedView = fromReference(selected, {
+      runId: selected.runId ?? '',
+      primaryArtifactId: selected.runId ? primaryArtifactIdByRun?.[selected.runId] : undefined,
+    });
+    return <div className={styles.workspace}>
+      <BackToList onClearSelection={onClearSelection} buttonRef={backRef}
+        onBack={() => { restoreFocusId.current = selected.artifactId; }} />
+      <ArtifactViewerShell
+        key={selected.artifactId}
+        artifact={selected}
+        runId={selected.runId ?? ''}
+        dataSource={dataSource}
+        primaryArtifactId={selected.runId ? primaryArtifactIdByRun?.[selected.runId] : undefined}
+        embedded
+      />
+      {accessPresentation(selectedView).state === 'FORBIDDEN' && <p className={styles.forbiddenHint}>
+        当前账号无权查看这个文件；返回列表可查看其他产物。
+      </p>}
     </div>;
   }
 
@@ -100,8 +171,8 @@ export function ArtifactWorkspaceContent({
     <div className={styles.groups} aria-label="产物列表">
       {groups.map((group) => <section key={group.runId || 'unknown'} className={styles.group}>
         <header>
-          <strong>{group.run?.task || group.runId || '未知运行'}</strong>
-          <small>{group.run?.startedAt ? new Date(group.run.startedAt).toLocaleString() : group.runId}</small>
+          <strong>{group.run?.task?.trim() || '本次运行'}</strong>
+          <small>{runTimeLabel(group.run?.startedAt)}</small>
         </header>
         <div className={styles.rows}>
           {group.artifacts.map((artifact) => {
@@ -110,37 +181,26 @@ export function ArtifactWorkspaceContent({
               primaryArtifactId: primaryArtifactIdByRun?.[group.runId],
             });
             const access = accessPresentation(view);
-            const isSelected = selected?.artifactId === artifact.artifactId;
+            const typePresentation = artifactTypePresentation({ preview: view.preview, mimeType: view.mimeType });
+            const Icon = typePresentation.icon;
             return <button
               type="button"
               key={artifact.artifactId}
-              className={isSelected ? styles.selected : undefined}
-              aria-current={isSelected ? 'true' : undefined}
+              data-artifact-row-id={artifact.artifactId}
               onClick={() => onSelectArtifact(artifact.artifactId)}
             >
-              <span className={styles.rowIcon}>{view.preview?.kind === 'image' ? <ImageIcon size={15} /> : <FileText size={15} />}</span>
+              <span className={styles.rowIcon} data-tone={typePresentation.tone} data-artifact-type={typePresentation.kind}>
+                <Icon size={16} aria-hidden="true" />
+              </span>
               <span className={styles.rowCopy}>
                 <strong>{view.name}</strong>
-                <small>{[access.title, sizeLabel(view.size)].filter(Boolean).join(' · ')}</small>
+                <small>{[typePresentation.label, access.title, sizeLabel(view.size)].filter(Boolean).join(' · ')}</small>
               </span>
-              {view.primary && <span className={styles.primaryBadge}>主交付</span>}
+              {view.primary && <span className={styles.primaryBadge}>主产物</span>}
             </button>;
           })}
         </div>
       </section>)}
-    </div>
-    <div className={styles.viewer}>
-      {missingSelection && <div className={styles.missing} role="alert">
-        <strong>产物不存在或已删除</strong>
-        <p>选择的产物已不在当前会话中，请从列表重新选择。</p>
-      </div>}
-      {selected && <ArtifactViewerShell
-        key={selected.artifactId}
-        artifact={selected}
-        runId={selected.runId ?? ''}
-        dataSource={dataSource}
-        primaryArtifactId={selected.runId ? primaryArtifactIdByRun?.[selected.runId] : undefined}
-      />}
     </div>
   </div>;
 }

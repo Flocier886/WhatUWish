@@ -88,8 +88,13 @@ describe('ConversationStream', () => {
     const state = runtimeReducer(createInitialState(), { type: 'REPLAY_LOADED', run: historySuccessReplay.run, events: historySuccessReplay.events });
     render(<ConversationStream state={state} operationsByRunId={operationsFor(state)} />);
     expect(screen.getByRole('button', { name: /展开运行过程/ })).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.getAllByRole('button', { name: '查看文件详情 课程反馈聚合表.csv' })).toHaveLength(1);
-    expect(screen.queryByRole('button', { name: '展开运行状态' })).not.toBeInTheDocument();
+    const row = screen.getByRole('button', { name: /课程反馈聚合表\.csv[\s\S]*在右侧打开/ });
+    expect(row).toHaveAccessibleName(/课程反馈聚合表\.csv[\s\S]*在右侧打开/);
+    expect(screen.getAllByRole('button', { name: /在右侧打开/ })).toHaveLength(1);
+    expect(row.querySelector('svg')).toHaveAttribute('data-tone', 'success');
+    expect(row).toHaveTextContent('Spreadsheet');
+    expect(screen.queryByRole('button', { name: /预览文件|下载文件/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/主产物|交付物/)).not.toBeInTheDocument();
   });
 
   it('完成态默认折叠过程，用户可展开再看人话步骤', async () => {
@@ -103,32 +108,37 @@ describe('ConversationStream', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
   });
 
-  it('renders the formal artifact delivery card for a historical replay', () => {
+  it('完成态终答后只保留一行文件入口，点击打开唯一 host 产物 tab', async () => {
     const state = runtimeReducer(createInitialState(), {
       type: 'REPLAY_LOADED', run: historySuccessReplay.run,
       events: historySuccessReplay.events.map((event) => event.eventType === 'ARTIFACT_CREATED'
         ? { ...event, payload: { ...event.payload, previewSupported: true, downloadSupported: true, preview: { kind: 'markdown', schemaVersion: 'v1' } } }
         : event),
     });
-    render(<ConversationStream state={state} />);
-    expect(screen.getByRole('button', { name: '预览文件 课程反馈聚合表.csv' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '下载文件 课程反馈聚合表.csv' })).toBeInTheDocument();
+    const onWorkspaceSelect = vi.fn();
+    render(<ConversationStream state={state} onWorkspaceSelect={onWorkspaceSelect} />);
+    const row = screen.getByRole('button', { name: /课程反馈聚合表\.csv[\s\S]*在右侧打开/ });
+    expect(screen.getAllByRole('button', { name: /在右侧打开/ })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: /预览文件|下载文件/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/主产物|交付物/)).not.toBeInTheDocument();
+    await userEvent.setup().click(row);
+    expect(onWorkspaceSelect).toHaveBeenCalledWith({ kind: 'artifact', runId: historySuccessReplay.run.runId, artifactId: expect.any(String) });
   });
 
-  it('为当前 Run 与 History Replay 复用同一文件卡入口', () => {
+  it('当前 Run 与 History Replay 复用同一行文件入口', () => {
     const events = historySuccessReplay.events.map((event) => event.eventType === 'ARTIFACT_CREATED'
       ? { ...event, payload: { ...event.payload, previewSupported: true, downloadSupported: true, preview: { kind: 'markdown', schemaVersion: 'v1' } } }
       : event);
-    const liveRun = { ...historySuccessReplay.run, status: 'RUNNING' as const, summary: undefined, isHistorical: false };
-    let liveState = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run: liveRun });
-    events.filter((event) => event.eventType !== 'RUN_COMPLETED').forEach((event) => { liveState = runtimeReducer(liveState, { type: 'EVENT_RECEIVED', event }); });
+    const currentRun = { ...historySuccessReplay.run, status: 'RUNNING' as const, summary: undefined, isHistorical: false };
+    let liveState = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run: currentRun });
+    events.forEach((event) => { liveState = runtimeReducer(liveState, { type: 'EVENT_RECEIVED', event }); });
     const { unmount } = render(<ConversationStream state={liveState} />);
-    expect(screen.getByRole('button', { name: '预览文件 课程反馈聚合表.csv' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /课程反馈聚合表\.csv[\s\S]*在右侧打开/ })).toBeInTheDocument();
     unmount();
 
     const replayState = runtimeReducer(createInitialState(), { type: 'REPLAY_LOADED', run: historySuccessReplay.run, events });
     render(<ConversationStream state={replayState} />);
-    expect(screen.getByRole('button', { name: '预览文件 课程反馈聚合表.csv' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /课程反馈聚合表\.csv[\s\S]*在右侧打开/ })).toBeInTheDocument();
   });
 
   it('取消回放显示中性“已停止”，保留此前回答与产物，不显示失败或完成', () => {
@@ -158,7 +168,7 @@ describe('ConversationStream', () => {
     expect(screen.queryByText('本次运行未能完成')).not.toBeInTheDocument();
     expect(screen.queryByText('回答已整理完成')).not.toBeInTheDocument();
     expect(screen.getByTestId('partial-result')).toHaveTextContent('反馈集中在节奏、作业反馈和案例关联度');
-    expect(screen.getByRole('button', { name: '预览文件 课程反馈聚合表.csv' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /课程反馈聚合表\.csv[\s\S]*在右侧打开/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '复制目前结果' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /继续这次运行/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '返回对话' })).not.toBeInTheDocument();
@@ -432,7 +442,7 @@ describe('ConversationStream', () => {
       expect(screen.getAllByText('这部分内容暂不可展示。')).toHaveLength(1);
     });
 
-    it('深度研究阶段数来自结构化阶段，无数据时写“多阶段”', () => {
+    it('深度研究不再单独成卡，只作为普通工具行打开 host 过程', async () => {
       const progress = (sequence: number, kind: string, data: Record<string, unknown>) => runtimeEvent(sequence, 'TOOL_PROGRESS', {
         runtimeEventId: `evt-s2-${sequence}`, toolInvocationId: 'tool-deep', toolName: 'deep_search_tool',
         stage: kind, status: 'completed', message: '阶段完成',
@@ -447,7 +457,10 @@ describe('ConversationStream', () => {
         runtimeEvent(6, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '研究完成。' }),
       ]);
       const { unmount } = render(<ConversationStream state={withStages} />);
-      expect(screen.getByRole('region', { name: '深度研究 · 2 个阶段' })).toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: /深度研究 ·/ })).not.toBeInTheDocument();
+      expect(screen.queryByText('搜索完成')).not.toBeInTheDocument();
+      await userEvent.setup().click(screen.getByRole('button', { name: /展开运行过程/ }));
+      expect(screen.getByText('进行深度研究')).toBeInTheDocument();
       unmount();
 
       const withoutStages = replayState(baseRun, [
@@ -457,12 +470,11 @@ describe('ConversationStream', () => {
         runtimeEvent(4, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '研究完成。' }),
       ]);
       render(<ConversationStream state={withoutStages} />);
-      expect(screen.getByRole('region', { name: '深度研究 · 多阶段' })).toBeInTheDocument();
-      expect(screen.queryByText('深度研究 · 3 个阶段')).not.toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: /深度研究 ·/ })).not.toBeInTheDocument();
     });
 
-    it('终态运行的遗留 running 阶段不再显示“执行中”', () => {
-      const state = replayState(baseRun, [
+    it('运行中的深度研究只在工具行显示小 pill，不铺阶段列表', () => {
+      const state = replayState({ ...baseRun, status: 'RUNNING', summary: undefined, isHistorical: false }, [
         runtimeEvent(1, 'RUN_STARTED', { status: 'RUNNING', task: baseRun.task }),
         runtimeEvent(2, 'TOOL_STARTED', { toolInvocationId: 'tool-deep', toolName: 'deep_search_tool', status: 'RUNNING' }),
         runtimeEvent(3, 'TOOL_PROGRESS', {
@@ -471,16 +483,15 @@ describe('ConversationStream', () => {
           presentationKind: 'deep_search.search_results.v1', presentationSchemaVersion: '1',
           presentationData: { sources: [{ title: '来源 A' }] },
         }),
-        runtimeEvent(4, 'TOOL_RESULT', { toolInvocationId: 'tool-deep', toolName: 'deep_search_tool', status: 'SUCCEEDED', observation: '' }),
-        runtimeEvent(5, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '研究完成。' }),
       ]);
       render(<ConversationStream state={state} />);
-      expect(screen.getByRole('region', { name: '深度研究 · 1 个阶段' })).toBeInTheDocument();
-      expect(screen.getByText('已结束')).toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: /深度研究 ·/ })).not.toBeInTheDocument();
       expect(screen.queryByText('执行中')).not.toBeInTheDocument();
+      expect(screen.getAllByText('进行中').length).toBeGreaterThan(0);
+      expect(screen.getByText('进行深度研究')).toBeInTheDocument();
     });
 
-    it('终态 artifactIds 兜底交付物，主产物只认显式 primaryArtifactId', () => {
+    it('终态只保留一个文件入口，并优先显式 primaryArtifactId', () => {
       const run = { ...baseRun, summary: '', status: 'COMPLETED' as const };
       let state = runtimeReducer(createInitialState(run.sessionId), { type: 'RUN_CREATED', run });
       state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: runtimeEvent(1, 'RUN_COMPLETED', {
@@ -491,9 +502,11 @@ describe('ConversationStream', () => {
         'artifact-b': { artifactId: 'artifact-b', reference: 'ref-b', name: '明细表.csv', artifactType: 'dataset', visibility: 'VISIBLE' as const },
       } };
       render(<ConversationStream state={withArtifacts} />);
-      expect(screen.getByText(/主产物/)).toHaveTextContent('汇总报告.md');
-      expect(screen.getByRole('button', { name: '查看文件详情 汇总报告.md' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: '查看文件详情 明细表.csv' })).toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: /在右侧打开/ })).toHaveLength(1);
+      const reportEntry = screen.getByRole('button', { name: /汇总报告\.md[\s\S]*在右侧打开/ });
+      expect(reportEntry).toHaveAccessibleName(/汇总报告\.md[\s\S]*在右侧打开/);
+      expect(screen.queryByText(/主产物|交付物/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /明细表/ })).not.toBeInTheDocument();
     });
 
     it('无工具但有 stepNo=1 时显示“直接回答”，不显示“已完成 1 步”', () => {
@@ -900,7 +913,7 @@ describe('ConversationStream', () => {
       expect(screen.getAllByText('这是最终结论。')).toHaveLength(1);
     });
 
-    it('运行中未就绪产物显示“生成中”，不显示预览/下载失败', () => {
+    it('运行中不铺产物入口，也不出现预览/下载失败', () => {
       const events = [
         ev(1, 'RUN_STARTED', { status: 'RUNNING', task: baseRun.task }),
         ev(2, 'ARTIFACT_CREATED', {
@@ -910,10 +923,7 @@ describe('ConversationStream', () => {
       ];
       const state = liveState(events);
       render(<ConversationStream state={state} />);
-      expect(screen.getByText('生成中')).toBeInTheDocument();
-      expect(screen.getByText('生成中，完成后可预览/下载。')).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /预览文件/ })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /下载文件/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /在右侧打开|预览文件/ })).not.toBeInTheDocument();
       expect(screen.queryByText(/预览失败|下载失败/)).not.toBeInTheDocument();
     });
 
@@ -939,15 +949,23 @@ describe('ConversationStream', () => {
       expect(finalText.length).toBeGreaterThan(0);
     });
 
-    it('同名产物按 artifactId 全部展示，不按文件名合并', () => {
-      const events = [
+    it('多产物无 primary 只给“查看产物”列表入口，不任选第一个', async () => {
+      const completedRun = { ...baseRun, status: 'RUNNING' as const, summary: undefined, isHistorical: false };
+      const state = liveState([
         ev(1, 'RUN_STARTED', { status: 'RUNNING', task: baseRun.task }),
         ev(2, 'ARTIFACT_CREATED', { artifactId: 'artifact-same-1', reference: 'artifact:same-1', name: '同名.md', artifactType: 'report', visibility: 'VISIBLE' }),
         ev(3, 'ARTIFACT_CREATED', { artifactId: 'artifact-same-2', reference: 'artifact:same-2', name: '同名.md', artifactType: 'report', visibility: 'VISIBLE' }),
-      ];
-      const state = liveState(events);
-      render(<ConversationStream state={state} />);
-      expect(screen.getAllByRole('button', { name: '查看文件详情 同名.md' })).toHaveLength(2);
+        ev(4, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '完成。' }),
+      ], completedRun);
+      const onOpenArtifacts = vi.fn();
+      render(<ConversationStream state={state} onOpenArtifacts={onOpenArtifacts} />);
+      expect(screen.queryByRole('button', { name: /在右侧打开/ })).not.toBeInTheDocument();
+      const entry = screen.getByRole('button', { name: /查看产物 · 2 个文件[\s\S]*打开产物/ });
+      expect(entry).toHaveAccessibleName(/查看产物 · 2 个文件[\s\S]*打开产物/);
+      expect(entry).toHaveTextContent('查看产物 · 2 个文件');
+      expect(screen.queryByText('主产物')).not.toBeInTheDocument();
+      await userEvent.setup().click(entry);
+      expect(onOpenArtifacts).toHaveBeenCalledOnce();
     });
 
     it('半截工具名不闪出：分片累计到完整工具名后才转人话', () => {
@@ -966,4 +984,261 @@ describe('ConversationStream', () => {
     });
   });
 
+  describe('T-20261210-57 工具行分型', () => {
+    const baseRun = { ...historySuccessReplay.run, status: 'COMPLETED' as const, summary: '完成。' };
+    const ev = <T extends RuntimeEvent['payload']>(sequence: number, eventType: RuntimeEvent['eventType'], payload: T): RuntimeEvent => ({
+      schemaVersion: 'v1', eventId: `evt-w7-${sequence}`, sequence, eventType,
+      occurredAt: `2026-12-10T00:00:${String(sequence).padStart(2, '0')}Z`, sessionId: baseRun.sessionId, runId: baseRun.runId,
+      requestId: baseRun.requestId, agentId: baseRun.agentId, payload,
+    });
+    const replay = (events: RuntimeEvent[]) =>
+      runtimeReducer(createInitialState(baseRun.sessionId), { type: 'REPLAY_LOADED', run: baseRun, events });
+    const renderExpanded = (events: RuntimeEvent[]) => {
+      const state = replay(events);
+      const operations = projectRuntimeOperations(state.eventsByRunId[baseRun.runId] ?? [], state.artifactsById);
+      render(<ConversationStream state={state} operationsByRunId={{ [baseRun.runId]: operations }} />);
+      return userEvent.setup().click(screen.getByRole('button', { name: /展开运行过程/ }));
+    };
+    const row = (family: string) => {
+      const element = document.querySelector<HTMLElement>(`[data-tool-family="${family}"]`);
+      if (!element) throw new Error(`未找到工具家族行：${family}`);
+      return element;
+    };
+
+    const familyEvents = (): RuntimeEvent[] => [
+      ev(1, 'RUN_STARTED', { status: 'RUNNING', task: baseRun.task }),
+      ev(2, 'TOOL_STARTED', { toolInvocationId: 'op-web', toolName: 'web_search', status: 'RUNNING', stepNo: 1, argumentsSummary: '搜索：课程反馈' }),
+      ev(3, 'TOOL_RESULT', { toolInvocationId: 'op-web', toolName: 'web_search', status: 'SUCCEEDED', stepNo: 1, argumentsSummary: '搜索：课程反馈', resultSummary: '找到 3 个来源', observation: '' }),
+      ev(4, 'TOOL_STARTED', { toolInvocationId: 'op-read', toolName: 'workspace_read', status: 'RUNNING', stepNo: 2, argumentsSummary: '{"path":"outputs/notes.md"}' }),
+      ev(5, 'TOOL_RESULT', { toolInvocationId: 'op-read', toolName: 'workspace_read', status: 'SUCCEEDED', stepNo: 2, argumentsSummary: '{"path":"outputs/notes.md"}', observation: '' }),
+      ev(6, 'TOOL_STARTED', { toolInvocationId: 'op-edit', toolName: 'workspace_edit', status: 'RUNNING', stepNo: 3, argumentsSummary: '{"path":"outputs/notes.md"}' }),
+      ev(7, 'TOOL_RESULT', {
+        toolInvocationId: 'op-edit', toolName: 'workspace_edit', status: 'SUCCEEDED', stepNo: 3,
+        argumentsSummary: '{"path":"outputs/notes.md"}', observation: '',
+        toolResult: JSON.stringify({ files: [{ path: 'notes.md', diff: '@@\n-a\n+b\n+c' }] }),
+      }),
+      ev(8, 'TOOL_STARTED', { toolInvocationId: 'op-cmd', toolName: 'code_execution', status: 'RUNNING', stepNo: 4, argumentsSummary: '{"source":"print(1)\\nprint(2)"}' }),
+      ev(9, 'TOOL_RESULT', { toolInvocationId: 'op-cmd', toolName: 'code_execution', status: 'SUCCEEDED', stepNo: 4, argumentsSummary: '{"source":"print(1)\\nprint(2)"}', observation: '' }),
+      ev(10, 'TOOL_STARTED', { toolInvocationId: 'op-mcp', toolName: 'mcp__filesystem__read', status: 'RUNNING', stepNo: 5 }),
+      ev(11, 'TOOL_RESULT', { toolInvocationId: 'op-mcp', toolName: 'mcp__filesystem__read', status: 'SUCCEEDED', stepNo: 5, observation: '' }),
+      ev(12, 'TOOL_STARTED', { toolInvocationId: 'op-sub', toolName: 'task', status: 'RUNNING', stepNo: 6, argumentsSummary: '{"agent":"reviewer","prompt":"检查计划"}' }),
+      ev(13, 'TOOL_RESULT', { toolInvocationId: 'op-sub', toolName: 'task', status: 'SUCCEEDED', stepNo: 6, argumentsSummary: '{"agent":"reviewer","prompt":"检查计划"}', resultSummary: '审查完成', observation: '' }),
+      ev(14, 'TOOL_STARTED', { toolInvocationId: 'op-ask', toolName: 'ask_user', status: 'RUNNING', stepNo: 7, argumentsSummary: '{"question":"用哪个口径统计？"}' }),
+      ev(15, 'TOOL_RESULT', { toolInvocationId: 'op-ask', toolName: 'ask_user', status: 'SUCCEEDED', stepNo: 7, argumentsSummary: '{"question":"用哪个口径统计？"}', observation: '' }),
+      ev(16, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '完成。' }),
+    ];
+
+    it('每类工具行显示家族动作与关键对象，不显示内部 ID', async () => {
+      await renderExpanded(familyEvents());
+
+      expect(row('web-search')).toHaveTextContent('搜索网页');
+      expect(row('web-search')).toHaveTextContent('课程反馈');
+      expect(row('web-search')).toHaveTextContent('找到 3 个来源');
+      expect(row('file-read')).toHaveTextContent('读取文件');
+      expect(row('file-read')).toHaveTextContent('notes.md');
+      expect(row('file-write')).toHaveTextContent('编辑文件');
+      expect(row('file-write')).toHaveTextContent('notes.md');
+      expect(row('file-write')).toHaveTextContent('+2 −1');
+      expect(row('command')).toHaveTextContent('执行代码');
+      expect(row('command')).toHaveTextContent('Python 源码 · 2 行');
+      expect(row('mcp')).toHaveTextContent('调用 MCP 工具');
+      expect(row('mcp')).toHaveTextContent('filesystem · read');
+      expect(row('subagent')).toHaveTextContent('交给子 Agent');
+      expect(row('subagent')).toHaveTextContent('reviewer');
+      expect(row('subagent')).toHaveTextContent('审查完成');
+      expect(row('ask-user')).toHaveTextContent('等待你回答');
+      expect(row('ask-user')).toHaveTextContent('用哪个口径统计？');
+
+      const text = document.body.textContent ?? '';
+      ['op-web', 'op-read', 'op-edit', 'op-cmd', 'op-mcp', 'op-sub', 'op-ask', baseRun.runId]
+        .forEach((id) => expect(text).not.toContain(id));
+    });
+
+    it('编辑行没有可解析行数变化时只显示文件名，不出现假数字', async () => {
+      await renderExpanded([
+        ev(1, 'RUN_STARTED', { status: 'RUNNING', task: baseRun.task }),
+        ev(2, 'TOOL_STARTED', { toolInvocationId: 'op-edit-nodiff', toolName: 'workspace_edit', status: 'RUNNING', stepNo: 1, argumentsSummary: '{"path":"outputs/notes.md"}' }),
+        ev(3, 'TOOL_RESULT', {
+          toolInvocationId: 'op-edit-nodiff', toolName: 'workspace_edit', status: 'SUCCEEDED', stepNo: 1,
+          argumentsSummary: '{"path":"outputs/notes.md"}', observation: '',
+          toolResult: JSON.stringify({ path: 'notes.md', charsBefore: 10, charsAfter: 12 }),
+        }),
+        ev(4, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '完成。' }),
+      ]);
+      const editRow = row('file-write');
+      expect(editRow).toHaveTextContent('notes.md');
+      expect(editRow?.textContent ?? '').not.toMatch(/\+\d+\s*−\d+/u);
+      expect(editRow?.textContent ?? '').not.toContain('已写入');
+    });
+
+    it('工具行仍是原生按钮，状态与展开属性保持不变', async () => {
+      await renderExpanded([
+        ev(1, 'RUN_STARTED', { status: 'RUNNING', task: baseRun.task }),
+        ev(2, 'TOOL_STARTED', { toolInvocationId: 'op-running', toolName: 'workspace_read', status: 'RUNNING', stepNo: 1, argumentsSummary: '{"path":"outputs/notes.md"}' }),
+      ]);
+      const runningRow = row('file-read');
+      expect(runningRow?.tagName).toBe('BUTTON');
+      expect(runningRow).toHaveAttribute('aria-expanded', 'false');
+      expect(runningRow).toHaveTextContent('进行中');
+      expect(runningRow).toHaveTextContent('读取文件');
+      expect(runningRow).toHaveTextContent('notes.md');
+    });
+  });
+});
+
+describe('T-20261210-77 主对话工具分组', () => {
+  const baseRun = historySuccessReplay.run;
+  const completedRun = { ...baseRun, status: 'COMPLETED' as const, summary: '完成。' };
+  const ev = <T extends RuntimeEvent['payload']>(sequence: number, eventType: RuntimeEvent['eventType'], payload: T): RuntimeEvent => ({
+    schemaVersion: 'v1', eventId: `evt-w11-${sequence}`, sequence, eventType,
+    occurredAt: `2026-12-10T00:00:${String(sequence).padStart(2, '0')}Z`, sessionId: baseRun.sessionId,
+    runId: baseRun.runId, requestId: baseRun.requestId, agentId: baseRun.agentId, payload,
+  });
+  const replay = (events: RuntimeEvent[], run = completedRun) =>
+    runtimeReducer(createInitialState(run.sessionId), { type: 'REPLAY_LOADED', run, events });
+  const start = (sequence: number, id: string, toolName = 'workspace_read') =>
+    ev(sequence, 'TOOL_STARTED', {
+      toolInvocationId: id, toolName, status: 'RUNNING', argumentsSummary: '{"path":"outputs/notes.md"}',
+    });
+  const finish = (
+    sequence: number, id: string,
+    status: 'SUCCEEDED' | 'FAILED' | 'PARTIAL_SUCCESS' = 'SUCCEEDED', toolName = 'workspace_read',
+  ) => ev(sequence, 'TOOL_RESULT', {
+    toolInvocationId: id, toolName, status, argumentsSummary: '{"path":"outputs/notes.md"}',
+    resultSummary: '已完成', observation: '',
+  });
+  const operationsForState = (state: ReturnType<typeof createInitialState>) =>
+    projectRuntimeOperations(state.eventsByRunId[baseRun.runId] ?? [], state.artifactsById);
+  const renderRun = (state: ReturnType<typeof createInitialState>, props: Record<string, unknown> = {}) =>
+    render(<ConversationStream state={state} operationsByRunId={{ [baseRun.runId]: operationsForState(state) }} {...props} />);
+  const basicThreeTools = (): RuntimeEvent[] => [
+    ev(1, 'RUN_STARTED', { status: 'RUNNING', task: completedRun.task }),
+    start(2, 'op-a'), finish(3, 'op-a'),
+    start(4, 'op-b'), finish(5, 'op-b'),
+    start(6, 'op-c'), finish(7, 'op-c'),
+    ev(8, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '完成。' }),
+  ];
+  const groupBody = () => document.querySelector<HTMLOListElement>('ol[aria-label$="个操作"]');
+
+  it('连续 3 个工具合成 1 组，组头显示数量与状态；终态默认折叠', async () => {
+    renderRun(replay(basicThreeTools()));
+    await userEvent.setup().click(screen.getByRole('button', { name: /展开运行过程/ }));
+
+    expect(screen.getAllByTestId('tool-group')).toHaveLength(1);
+    const header = screen.getByRole('button', { name: /3 个操作 · 已完成/ });
+    expect(header).toHaveAttribute('aria-expanded', 'false');
+    const body = groupBody();
+    expect(body).not.toBeNull();
+    expect(body).toHaveAttribute('hidden');
+    expect(document.getElementById(header.getAttribute('aria-controls') ?? '')).toBe(body);
+    // 折叠时组内工具行仍保留在 DOM，展开后直接复用 W7 工具行。
+    expect(screen.getAllByTestId(/^tool-step-/)).toHaveLength(3);
+  });
+
+  it('assistant 叙述打断分组，前后各成一组', async () => {
+    renderRun(replay([
+      ev(1, 'RUN_STARTED', { status: 'RUNNING', task: completedRun.task }),
+      start(2, 'op-a'), finish(3, 'op-a'),
+      start(4, 'op-b'), finish(5, 'op-b'),
+      ev(6, 'LLM_RESPONSE', { llmInvocationId: 'llm-mid', scene: 'react-think', text: '我先汇总这两步，然后继续。' }),
+      start(7, 'op-c'), finish(8, 'op-c'),
+      start(9, 'op-d'), finish(10, 'op-d'),
+      ev(11, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '完成。' }),
+    ]));
+    await userEvent.setup().click(screen.getByRole('button', { name: /展开运行过程/ }));
+    expect(screen.getAllByTestId('tool-group')).toHaveLength(2);
+    expect(screen.getAllByText('2 个操作 · 已完成')).toHaveLength(2);
+    expect(screen.getByText('我先汇总这两步，然后继续。')).toBeInTheDocument();
+  });
+
+  it('单个工具保持原工具行，不套组', async () => {
+    const state = runtimeReducer(createInitialState(), {
+      type: 'REPLAY_LOADED', run: baseRun, events: historySuccessReplay.events,
+    });
+    render(<ConversationStream state={state} operationsByRunId={{ [baseRun.runId]: operationsForState(state) }} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: /展开运行过程/ }));
+    expect(screen.queryByTestId('tool-group')).not.toBeInTheDocument();
+    expect(screen.getByTestId('tool-step-tool-history-1')).toHaveAttribute('data-tool-family');
+  });
+
+  it('运行中默认展开；全部终态后未手动操作则自动折叠', () => {
+    const liveRun = { ...baseRun, status: 'RUNNING' as const, summary: undefined, isHistorical: false };
+    const running = runtimeReducer(createInitialState(liveRun.sessionId), { type: 'RUN_CREATED', run: liveRun });
+    const withStarted = [
+      ev(1, 'RUN_STARTED', { status: 'RUNNING', task: liveRun.task }),
+      start(2, 'op-a'), start(3, 'op-b'),
+    ].reduce((state, event) => runtimeReducer(state, { type: 'EVENT_RECEIVED', event }), running);
+    const { rerender } = renderRun(withStarted);
+
+    expect(screen.getByRole('button', { name: /2 个操作 · 执行中/ })).toHaveAttribute('aria-expanded', 'true');
+    expect(groupBody()).not.toHaveAttribute('hidden');
+
+    const finished = [
+      finish(4, 'op-a'), finish(5, 'op-b'),
+      ev(6, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '完成。' }),
+    ].reduce((state, event) => runtimeReducer(state, { type: 'EVENT_RECEIVED', event }), withStarted);
+    rerender(<ConversationStream state={finished} operationsByRunId={{ [baseRun.runId]: operationsForState(finished) }} />);
+
+    expect(screen.getByRole('button', { name: /2 个操作 · 已完成/ })).toHaveAttribute('aria-expanded', 'false');
+    expect(groupBody()).toHaveAttribute('hidden');
+  });
+
+  it('用户手动开合后，后续事件不重置', async () => {
+    const liveRun = { ...baseRun, status: 'RUNNING' as const, summary: undefined, isHistorical: false };
+    const running = runtimeReducer(createInitialState(liveRun.sessionId), { type: 'RUN_CREATED', run: liveRun });
+    const withStarted = [
+      ev(1, 'RUN_STARTED', { status: 'RUNNING', task: liveRun.task }),
+      start(2, 'op-a'), start(3, 'op-b'),
+    ].reduce((state, event) => runtimeReducer(state, { type: 'EVENT_RECEIVED', event }), running);
+    const { rerender } = renderRun(withStarted);
+
+    const user = userEvent.setup();
+    // 运行中默认展开 → 手动收起 → 再手动展开，留下 manualOpen=true。
+    await user.click(screen.getByRole('button', { name: /2 个操作 · 执行中/ }));
+    await user.click(screen.getByRole('button', { name: /2 个操作 · 执行中/ }));
+
+    const finished = [
+      finish(4, 'op-a'), finish(5, 'op-b'),
+      ev(6, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '完成。' }),
+    ].reduce((state, event) => runtimeReducer(state, { type: 'EVENT_RECEIVED', event }), withStarted);
+    rerender(<ConversationStream state={finished} operationsByRunId={{ [baseRun.runId]: operationsForState(finished) }} />);
+    expect(screen.getByRole('button', { name: /2 个操作 · 已完成/ })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('失败组头保留可见失败计数；部分失败与全失败文案正确', async () => {
+    const { unmount } = renderRun(replay([
+      ev(1, 'RUN_STARTED', { status: 'RUNNING', task: completedRun.task }),
+      start(2, 'op-fail'), finish(3, 'op-fail', 'FAILED'),
+      start(4, 'op-ok'), finish(5, 'op-ok'),
+      ev(6, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '完成。' }),
+    ]));
+    await userEvent.setup().click(screen.getByRole('button', { name: /展开运行过程/ }));
+    expect(screen.getByRole('button', { name: /2 个操作 · 部分失败 · 1 个失败/ })).toBeInTheDocument();
+    unmount();
+
+    renderRun(replay([
+      ev(1, 'RUN_STARTED', { status: 'RUNNING', task: completedRun.task }),
+      start(2, 'op-fail-1'), finish(3, 'op-fail-1', 'FAILED'),
+      start(4, 'op-fail-2'), finish(5, 'op-fail-2', 'FAILED'),
+      ev(6, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '完成。' }),
+    ]));
+    await userEvent.setup().click(screen.getByRole('button', { name: /展开运行过程/ }));
+    expect(screen.getByRole('button', { name: /2 个操作 · 未完成 · 2 个失败/ })).toBeInTheDocument();
+  });
+
+  it('组内工具点击仍选中正确 target，且可见文本不出现内部 ID 或路径', async () => {
+    const onWorkspaceSelect = vi.fn();
+    renderRun(replay(basicThreeTools()), { onWorkspaceSelect });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /展开运行过程/ }));
+    await user.click(screen.getByRole('button', { name: /3 个操作 · 已完成/ }));
+    await user.click(screen.getByTestId('tool-step-op-b'));
+    expect(onWorkspaceSelect).toHaveBeenCalledWith({ kind: 'operation', runId: baseRun.runId, operationId: 'op-b' });
+
+    const text = document.body.textContent ?? '';
+    ['op-a', 'op-b', 'op-c', baseRun.runId, 'toolCallId', 'operationId'].forEach((value) => {
+      expect(text).not.toContain(value);
+    });
+    expect(text).not.toMatch(/outputs[\\/]/i);
+  });
 });

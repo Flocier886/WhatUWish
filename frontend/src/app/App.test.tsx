@@ -80,14 +80,15 @@ describe('App routes', () => {
 
     await waitFor(() => expect(screen.getByRole('region', { name: '当前会话消息' })).toBeInTheDocument(), { timeout: 4000 });
     fireEvent.click(screen.getByRole('button', { name: '打开检查器' }));
-    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/c/session-demo-001?panel=overview'));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/c/session-demo-001?panel=process'));
     fireEvent.click(screen.getByRole('button', { name: '关闭运行详情' }));
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/c\/session-demo-001$/));
   });
 
-  it('检查器五区按 URL panel 选中，activity 兼容为 process', async () => {
+  it('检查器按 URL panel 选中，旧 overview 兼容为 process', async () => {
     const { unmount } = renderApp('/c/session-demo-001?panel=overview');
-    await waitFor(() => expect(screen.getByRole('tab', { name: /概览/ })).toHaveAttribute('aria-selected', 'true'));
+    await waitFor(() => expect(screen.getByRole('tab', { name: /过程/ })).toHaveAttribute('aria-selected', 'true'));
+    expect(screen.queryByRole('tab', { name: /概览/ })).not.toBeInTheDocument();
     unmount();
 
     renderApp('/c/session-demo-001?panel=process');

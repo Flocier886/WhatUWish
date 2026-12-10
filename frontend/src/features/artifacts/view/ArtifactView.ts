@@ -216,7 +216,7 @@ export function accessPresentation(view: ArtifactView): ArtifactAccessPresentati
     return {
       state: 'FORBIDDEN',
       title: '无权限',
-      message: message ?? '你没有访问此产物的权限',
+      message: message ?? '当前账号无权查看这个文件。下载也受权限限制。可以切换到有权限的账号，或联系文件所有者。',
       tone: 'danger',
       canRetry: false,
       canDownload: false,

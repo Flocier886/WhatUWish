@@ -54,7 +54,7 @@
 .quota strong {
   color: var(--ink-soft);
   font-size: var(--text-sm);
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .quota small {
@@ -117,7 +117,7 @@
 .uploadCopy strong {
   color: var(--ink);
   font-size: var(--text-body-sm);
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .uploadCopy p,
@@ -184,7 +184,7 @@
   overflow: hidden;
   color: var(--ink);
   font-size: var(--text-body-sm);
-  font-weight: 550;
+  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -332,7 +332,7 @@
   display: -webkit-box;
   overflow: hidden;
   font-size: var(--text-body-sm);
-  font-weight: 550;
+  font-weight: 500;
   line-height: 1.4;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -514,7 +514,7 @@
 
 .deleteBody p:first-child {
   color: var(--ink);
-  font-weight: 550;
+  font-weight: 500;
 }
 
 @media (max-width: 900px) {

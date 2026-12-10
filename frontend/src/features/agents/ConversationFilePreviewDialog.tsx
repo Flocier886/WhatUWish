@@ -5,7 +5,7 @@ import type { ConversationFile } from '@/gateways/ConversationFileApi';
 import { conversationFileApi } from '@/gateways/ConversationFileApi';
 import { artifactRendererRegistry } from '@/features/artifacts/renderers/artifactRenderers';
 import type { ArtifactPreviewValue } from '@/features/artifacts/useArtifactPreview';
-import styles from '@/features/artifacts/ArtifactPreviewDialog.module.css';
+import styles from '@/features/artifacts/ArtifactPreview.module.css';
 
 /** 输入文件沿用版本化 Artifact Renderer，但正文只从文件会话 API 获取。 */
 export function ConversationFilePreviewDialog({ file, onClose }: { file?: ConversationFile; onClose(): void }) {
@@ -67,7 +67,7 @@ export function ConversationFilePreviewDialog({ file, onClose }: { file?: Conver
             <Dialog.Close className={styles.iconButton} aria-label="关闭文件预览" title="关闭文件预览"><X size={19} /></Dialog.Close>
           </div>
         </header>
-        <div ref={scrollRootRef} className={styles.scrollRoot}>
+        <div ref={scrollRootRef} className={styles.scrollRoot} tabIndex={0} role="region" aria-label={`${file?.name ?? '文件'}预览内容`}>
           {loading && <div className={styles.state} role="status"><LoaderCircle size={20} />正在加载文件内容</div>}
           {error && <div className={styles.state} role="alert">{error}</div>}
           {!loading && !error && value && Renderer && <Renderer preview={value} scrollRootRef={scrollRootRef} />}

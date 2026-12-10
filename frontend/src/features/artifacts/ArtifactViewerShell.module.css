@@ -7,7 +7,7 @@
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: #fff;
+  background: var(--surface);
 }
 
 .header {
@@ -26,10 +26,13 @@
   flex: 0 0 34px;
   display: grid;
   place-items: center;
-  border-radius: 9px;
-  color: var(--brand-blue);
-  background: var(--brand-blue-soft);
+  border-radius: var(--radius-button);
+  color: var(--muted);
+  background: var(--surface-muted);
 }
+.icon[data-tone='brand'] { color: var(--brand); background: var(--brand-soft); }
+.icon[data-tone='danger'] { color: var(--red); background: var(--red-soft); }
+.icon[data-tone='success'] { color: var(--green); background: var(--green-soft); }
 
 .identity { min-width: 0; flex: 1; }
 .titleRow { min-width: 0; display: flex; align-items: center; gap: 7px; }
@@ -38,22 +41,25 @@
   overflow: hidden;
   color: var(--ink);
   font-size: var(--fs-ui);
-  font-weight: 650;
+  font-weight: 600;
   letter-spacing: 0;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .identity p { margin-top: 3px; overflow: hidden; color: var(--muted); font-size: var(--fs-meta); text-overflow: ellipsis; white-space: nowrap; }
 
-.primaryBadge {
-  flex: 0 0 auto;
-  padding: 2px 6px;
-  border-radius: 999px;
-  color: var(--brand-blue);
-  background: var(--brand-blue-soft);
+.modeBar { display: flex; gap: 4px; padding: 7px 12px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.modeBar button {
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-button);
+  color: var(--muted);
+  background: transparent;
   font-size: var(--fs-meta);
-  font-weight: 650;
 }
+.modeBar button[aria-pressed='true'] { border-color: var(--line-strong); color: var(--brand); background: var(--brand-soft); }
+.modeBar button:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
 
 .actions { flex: 0 0 auto; display: flex; gap: 5px; }
 .actions button {
@@ -63,13 +69,12 @@
   place-items: center;
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: var(--radius-button);
   color: var(--ink-soft);
-  background: #fff;
+  background: var(--surface);
 }
 .actions button:hover { border-color: var(--line-strong); color: var(--brand-blue); }
 .actions button:disabled { opacity: .55; cursor: progress; }
-.actions .close { color: var(--muted); }
 
 .downloadError {
   margin: 0;
@@ -89,11 +94,13 @@
   font-size: var(--fs-meta);
   line-height: 1.5;
 }
-.accessBanner > div:first-child { min-width: 0; }
+.accessCopy { min-width: 0; display: flex; align-items: flex-start; gap: 8px; }
+.accessCopy > div { min-width: 0; }
+.accessIcon { flex: none; margin-top: 1px; }
 .accessBanner strong { display: block; font-size: var(--fs-meta); }
 .accessBanner p { margin-top: 2px; overflow-wrap: anywhere; }
 .info { color: var(--muted); background: var(--surface-muted); }
-.warning { color: #7a5300; background: #fff6e0; }
+.warning { color: var(--warning); background: var(--warning-soft); }
 .danger { color: var(--red); background: var(--red-soft); }
 .accessActions { flex: 0 0 auto; display: flex; gap: 5px; }
 .accessActions button {
@@ -103,7 +110,7 @@
   gap: 4px;
   padding: 0 8px;
   border: 1px solid currentColor;
-  border-radius: 6px;
+  border-radius: var(--radius-button);
   color: inherit;
   background: transparent;
   font-size: var(--fs-meta);
@@ -123,7 +130,7 @@
   font-size: var(--fs-meta);
   text-align: center;
 }
-.note p { max-width: 340px; line-height: 1.55; }
+.note p { max-width: 340px; line-height: var(--lh-meta); }
 
 .details { flex: 0 0 auto; border-top: 1px solid var(--line); background: var(--surface-soft); }
 .details summary {
@@ -141,37 +148,20 @@
 .details[open] summary svg { transform: rotate(180deg); }
 .details dl { display: grid; gap: 7px; margin: 0; padding: 0 12px 12px; }
 .details dl div { min-width: 0; display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 8px; }
+.technical { border-top: 1px solid var(--line); }
+.technical > summary { min-height: 32px; }
+.technical dl { padding-top: 4px; }
 .details dt { color: var(--muted); font-size: var(--fs-meta); }
 .details dd { min-width: 0; margin: 0; color: var(--ink-soft); font-size: var(--fs-meta); overflow-wrap: anywhere; }
 .path { display: flex; align-items: center; gap: 5px; }
-.path code { min-width: 0; overflow: hidden; padding: 2px 5px; border-radius: 4px; background: var(--surface-muted); text-overflow: ellipsis; white-space: nowrap; }
-.path button { width: 22px; height: 22px; flex: 0 0 22px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); background: #fff; }
-
-.overlay { position: fixed; z-index: 80; inset: 0; background: rgba(15, 18, 22, .62); }
-.dialog {
-  position: fixed;
-  z-index: 81;
-  top: 5vh;
-  left: 50%;
-  width: min(1040px, calc(100vw - 48px));
-  height: min(88vh, 860px);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border: 1px solid var(--line-strong);
-  border-radius: 14px;
-  background: #fff;
-  box-shadow: 0 24px 70px rgba(15, 18, 22, .25);
-  transform: translateX(-50%);
-}
-.dialog > .shell { height: 100%; border: 0; border-radius: 0; }
-
-.visuallyHidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
+.path code { min-width: 0; overflow: hidden; padding: 2px 5px; border-radius: var(--radius-xs); background: var(--surface-muted); text-overflow: ellipsis; white-space: nowrap; }
+.path button { width: 22px; height: 22px; flex: 0 0 22px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-xs); color: var(--muted); background: var(--surface); }
 
 @media (max-width: 640px) {
-  .dialog { top: 0; width: 100vw; height: 100dvh; max-height: none; border: 0; border-radius: 0; transform: none; left: 0; }
   .header { position: sticky; top: 0; z-index: 2; padding-bottom: calc(11px + env(safe-area-inset-bottom, 0px)); }
   .preview { padding: 12px 12px 24px; }
+  .actions button { width: 40px; height: 40px; }
+  .modeBar button { min-height: 40px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

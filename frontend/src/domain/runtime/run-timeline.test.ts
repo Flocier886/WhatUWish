@@ -13,10 +13,12 @@ import type {
   ToolStartedPayload,
 } from './types';
 import {
-  deriveRunTimeline, KNOWN_TOOL_NAMES, sanitizeAssistantText, sanitizeLiveAssistantText, toolActionLabels,
-  toolGoalCopy, toolInputCopy, toolResultCopy,
+  deriveRunTimeline, groupConsecutiveToolEntries, KNOWN_TOOL_NAMES, sanitizeAssistantText,
+  sanitizeLiveAssistantText, summarizeToolGroup, toolActionLabels, toolChangeSummary, toolFamily, toolGoalCopy,
+  toolGroupTitle, toolInputCopy, toolKeyObject, toolResultCopy,
+  type RunProcessBlock, type RunTimelineToolItem,
 } from './run-timeline';
-import { projectRuntimeOperations } from './runtime-operation';
+import { projectRuntimeOperations, type RuntimeOperation, type RuntimeOperationState } from './runtime-operation';
 
 const BASE_TIME = Date.parse('2026-12-04T10:00:00.000Z');
 const FORBIDDEN = [
@@ -590,6 +592,31 @@ describe('sanitizeAssistantText 内部信息清理', () => {
     expect(sanitizeAssistantText('$$$ call_:: call_:: $$$', artifacts)).toBe('');
   });
 
+  it('剥离 $$ 文件名协议残留，保留文件名本体且不误伤货币/公式', () => {
+    expect(sanitizeAssistantText('$$ w9-checklist.md', artifacts)).toBe('w9-checklist.md');
+    expect(sanitizeAssistantText('$$report.md$$', artifacts)).toBe('report.md');
+    expect(sanitizeAssistantText('$$ report.json $$', artifacts)).toBe('report.json');
+
+    // “$$ 5.00”不是文件名：符号与金额都不得被吞掉或改写。
+    const price = sanitizeAssistantText('价格 $$ 5.00', artifacts);
+    expect(price).toContain('价格');
+    expect(price).toContain('5.00');
+
+    // 句中出现时只去掉协议标记，保留文件名与上下文。
+    const sentence = sanitizeAssistantText('清单已保存。$$ w9-checklist.md 复制 w9-checklist.md', artifacts);
+    expect(sentence).toBe('清单已保存。w9-checklist.md 复制 w9-checklist.md');
+
+    // 既有 $$$ call_…:: $$$ 协议清理不回退。
+    expect(sanitizeAssistantText('$$$ call_:: call_:: $$$', artifacts)).toBe('');
+    expect(sanitizeAssistantText('完成。$$$ call_:: call_:: $$$ 结论保留。', artifacts)).not.toContain('$$$');
+
+    // 代码围栏在协议清理前已遮罩：shell 的 $$ 与代码里的 $$ file.md 原样保留。
+    const fenced = '示例：\n```sh\necho $$file.md\n```\n```text\n$$ notes.md\n```';
+    const kept = sanitizeAssistantText(fenced, artifacts);
+    expect(kept).toContain('echo $$file.md');
+    expect(kept).toContain('$$ notes.md');
+  });
+
   it('只清空/悬空反引号，合法双反引号代码内容不变', () => {
     const cleaned = sanitizeAssistantText(
       '已成功登记为 ：``\n\n代码：``workspace_read()`` 保持；空片段：``。\n\n注：正文保留。', artifacts,
@@ -630,6 +657,32 @@ describe('sanitizeAssistantText 内部信息清理', () => {
     expect(cleaned).toContain('browser acceptance unique 2026');
     expect(cleaned).toContain('browser.open()');
     expect(cleaned).toContain('``workspace_read()``');
+  });
+
+  it('清理哈希文件名中的截断片段，保留可读槽位', () => {
+    const source = '正文已落在 47c6f3b6ab65-...-2--1-0-...md 与 361f90809662-...-v2-0...md。';
+    const cleaned = sanitizeAssistantText(source, artifacts);
+    expect(cleaned).not.toContain('47c6');
+    expect(cleaned).not.toContain('361f');
+    expect(cleaned).toContain('工作区文件');
+    expect(cleaned).toBe('正文已落在 工作区文件 与 工作区文件。');
+
+    // 既有短截断 ID 与含 _ 的片段同样清理，不被扩展名吞掉。
+    expect(sanitizeAssistantText('259b… 已读取', artifacts)).toBe('工作区文件 已读取');
+    expect(sanitizeAssistantText('ab12_cd34...md 已登记', artifacts)).toBe('工作区文件 已登记');
+  });
+
+  it('截断哈希规则不误伤版本号/日期/价格/正常文件名', () => {
+    const source = '版本 v2.0.0，日期 2026-12-10，价格 5.00，文件 report.md。';
+    const cleaned = sanitizeAssistantText(source, artifacts);
+    expect(cleaned).toBe(source);
+  });
+
+  it('代码围栏内的哈希文件名原样保留', () => {
+    const fenced = '示例：\n```sh\ncp 47c6f3b6ab65-...-2--1-0-...md report.md\n```';
+    const cleaned = sanitizeAssistantText(fenced, artifacts);
+    expect(cleaned).toContain('47c6f3b6ab65-...-2--1-0-...md');
+    expect(cleaned).toContain('cp 47c6');
   });
 
   it('清理空“登记产物：，registered = true”标签', () => {
@@ -967,6 +1020,65 @@ describe('T-08b 终答剔除与步骤摘要', () => {
   });
 });
 
+describe('T-20261210-57 工具家族、关键对象与行数变化', () => {
+  function operationFor(
+    toolName: string,
+    argumentsSummary?: string,
+    toolResult?: string,
+    presentation?: RuntimeOperation['presentation'],
+  ): RuntimeOperation {
+    const [operation] = projectRuntimeOperations([
+      event(1, 'TOOL_STARTED', { toolInvocationId: 'op-family', toolName, status: 'RUNNING', argumentsSummary }),
+      event(2, 'TOOL_RESULT', {
+        toolInvocationId: 'op-family', toolName, status: 'SUCCEEDED', argumentsSummary, observation: '',
+        toolResult, presentation: presentation as never,
+      }),
+    ]);
+    return operation;
+  }
+
+  it('按工具名归入八类家族，未知工具落到 other', () => {
+    expect(toolFamily('web_search')).toBe('web-search');
+    expect(toolFamily('workspace_read')).toBe('file-read');
+    expect(toolFamily('workspace_edit')).toBe('file-write');
+    expect(toolFamily('code_execution')).toBe('command');
+    expect(toolFamily('mcp__filesystem__read')).toBe('mcp');
+    expect(toolFamily('mcp_filesystem_read')).toBe('mcp');
+    expect(toolFamily('task')).toBe('subagent');
+    expect(toolFamily('ask_user')).toBe('ask-user');
+    expect(toolFamily('report_tool')).toBe('other');
+  });
+
+  it('关键对象：文件 basename、查询词、命令规模、MCP server/tool、Agent 名与问题摘要', () => {
+    expect(toolKeyObject(operationFor('workspace_read', '{"path":"outputs/report.md"}'))).toContain('report.md');
+    expect(toolKeyObject(operationFor('web_search', '搜索：课程反馈'))).toBe('课程反馈');
+    expect(toolKeyObject(operationFor('code_execution', '{"source":"print(1)\\nprint(2)"}'))).toBe('Python 源码 · 2 行');
+    expect(toolKeyObject(operationFor('mcp__filesystem__read', '{"path":"a.md"}'))).toBe('filesystem · read');
+    expect(toolKeyObject(operationFor('task', '{"agent":"reviewer","prompt":"检查计划"}'))).toBe('reviewer');
+    expect(toolKeyObject(operationFor('ask_user', '{"question":"用哪个口径统计？"}'))).toBe('用哪个口径统计？');
+  });
+
+  it('编辑/写入行只从 toolResult/presentation 解析行数变化，缺失时不伪造', () => {
+    expect(toolChangeSummary(operationFor(
+      'workspace_edit', '{"path":"outputs/a.md"}',
+      JSON.stringify({ files: [{ path: 'a.md', diff: '@@ -1 +1 @@\n-old\n+new\n+more' }] }),
+    ))).toBe('+2 −1');
+    expect(toolChangeSummary(operationFor(
+      'workspace_write', '{"path":"outputs/a.md"}',
+      JSON.stringify({ path: 'a.md', content: 'a\nb\nc' }),
+    ))).toBe('已写入 3 行');
+    expect(toolChangeSummary(operationFor('workspace_edit', '{"path":"outputs/a.md"}', '{"path":"a.md","charsBefore":10,"charsAfter":12}'))).toBeUndefined();
+    expect(toolChangeSummary(operationFor('workspace_read', '{"path":"outputs/a.md"}'))).toBeUndefined();
+  });
+
+  it('presentation 中的 diff 也可解析，不读 observation', () => {
+    expect(toolChangeSummary(operationFor(
+      'workspace_edit', '{"path":"outputs/a.md"}', undefined,
+      { kind: 'edit.diff.v1', schemaVersion: '1', data: { diff: '--- a\n+++ b\n-old\n+new' } },
+    ))).toBe('+1 −1');
+  });
+});
+
 describe('T-08c 运行耗时口径', () => {
   it('纯 LLM Run 用 run.startedAt 到终态时间，不用首个持久化事件算成 18ms', () => {
     const base = { ...run({ status: 'COMPLETED' }), startedAt: '2026-12-07T09:00:00.000Z', finishedAt: '2026-12-07T09:00:13.000Z' };
@@ -977,5 +1089,90 @@ describe('T-08c 运行耗时口径', () => {
     ];
     const timeline = deriveRunTimeline(events, base);
     expect(timeline.durationMs).toBe(13_000);
+  });
+});
+
+describe('T-20261210-77 连续工具分组', () => {
+  function toolItem(operationId: string, state: RuntimeOperationState, sequence: number): RunTimelineToolItem {
+    return {
+      kind: 'tool', sequence, actionLabel: '调用工具', artifacts: [], durationMs: null,
+      operation: {
+        operationId, toolName: 'workspace_read', state, lifecycleStartMissing: false,
+        updatedAt: '2026-12-10T00:00:00.000Z', stages: [], artifactIds: [], isRich: false,
+      },
+    };
+  }
+  type Entry = { kind: 'tool'; item: RunTimelineToolItem } | { kind: 'assistant'; text: string };
+  const toolOf = (entry: Entry) => (entry.kind === 'tool' ? entry.item : undefined);
+
+  it('连续 3 个工具收成 1 组；单个工具不套组', () => {
+    const entries: Entry[] = [
+      { kind: 'tool', item: toolItem('op-1', 'SUCCEEDED', 1) },
+      { kind: 'tool', item: toolItem('op-2', 'SUCCEEDED', 2) },
+      { kind: 'tool', item: toolItem('op-3', 'SUCCEEDED', 3) },
+    ];
+    const blocks = groupConsecutiveToolEntries(entries, toolOf);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].kind).toBe('group');
+    if (blocks[0].kind !== 'group') throw new Error('expected group');
+    expect(blocks[0].items.map((item) => item.operation.operationId)).toEqual(['op-1', 'op-2', 'op-3']);
+    expect(blocks[0].summary.count).toBe(3);
+
+    const single = groupConsecutiveToolEntries<Entry>([{ kind: 'tool', item: toolItem('op-only', 'SUCCEEDED', 1) }], toolOf);
+    expect(single).toHaveLength(1);
+    expect(single[0].kind).toBe('single');
+  });
+
+  it('assistant 叙述打断分组，前后各成一组', () => {
+    const entries: Entry[] = [
+      { kind: 'tool', item: toolItem('op-1', 'SUCCEEDED', 1) },
+      { kind: 'tool', item: toolItem('op-2', 'SUCCEEDED', 2) },
+      { kind: 'assistant', text: '我继续处理。' },
+      { kind: 'tool', item: toolItem('op-3', 'SUCCEEDED', 3) },
+      { kind: 'tool', item: toolItem('op-4', 'SUCCEEDED', 4) },
+    ];
+    const blocks = groupConsecutiveToolEntries(entries, toolOf);
+    expect(blocks.map((block) => block.kind)).toEqual(['group', 'single', 'group']);
+    expect(screenKinds(blocks)).toEqual(['group:op-1', 'assistant', 'group:op-3']);
+  });
+
+  function screenKinds(blocks: Array<RunProcessBlock<Entry>>): string[] {
+    return blocks.map((block) => {
+      if (block.kind === 'group') return `group:${block.groupKey}`;
+      return block.entry.kind === 'tool' ? `tool:${block.entry.item.operation.operationId}` : block.entry.kind;
+    });
+  }
+
+  it('组状态只由已有 operation 状态聚合：全部 SUCCEEDED 才是已完成', () => {
+    const allSucceeded = summarizeToolGroup([
+      toolItem('op-1', 'SUCCEEDED', 1), toolItem('op-2', 'SUCCEEDED', 2),
+    ]);
+    expect(allSucceeded.state).toBe('completed');
+    expect(allSucceeded.stateLabel).toBe('已完成');
+
+    const allPartial = summarizeToolGroup([
+      toolItem('op-1', 'PARTIAL_SUCCESS', 1), toolItem('op-2', 'PARTIAL_SUCCESS', 2),
+    ]);
+    expect(allPartial.partialCount).toBe(2);
+    expect(allPartial.completedCount).toBe(0);
+    expect(allPartial.stateLabel).toBe('部分完成');
+    expect(allPartial.stateLabel).not.toBe('已完成');
+
+    const mixedFailure = summarizeToolGroup([
+      toolItem('op-1', 'FAILED', 1), toolItem('op-2', 'SUCCEEDED', 2),
+    ]);
+    expect(mixedFailure.state).toBe('partial-failure');
+    expect(mixedFailure.stateLabel).toBe('部分失败');
+    expect(mixedFailure.failedCount).toBe(1);
+    expect(toolGroupTitle(mixedFailure)).toBe('2 个操作 · 部分失败 · 1 个失败');
+
+    const allFailed = summarizeToolGroup([toolItem('op-1', 'FAILED', 1), toolItem('op-2', 'FAILED', 2)]);
+    expect(allFailed.state).toBe('failed');
+    expect(allFailed.stateLabel).toBe('未完成');
+    expect(allFailed.failedCount).toBe(2);
+
+    const running = summarizeToolGroup([toolItem('op-1', 'RUNNING', 1), toolItem('op-2', 'SUCCEEDED', 2)]);
+    expect(running.state).toBe('running');
+    expect(running.stateLabel).toBe('执行中');
   });
 });

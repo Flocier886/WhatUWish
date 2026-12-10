@@ -1,12 +1,13 @@
-import { AlertTriangle, CheckCircle2, CircleAlert, Square, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, CircleAlert, ExternalLink, Square, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
 import { runtimeOperationStateLabel } from '@/domain/runtime/runtime-operation-copy';
 import type { ArtifactReference } from '@/domain/runtime/types';
 import { ArtifactViewerShell } from '@/features/artifacts/ArtifactViewerShell';
 import { HttpArtifactContentDataSource } from '@/features/artifacts/gateway/HttpArtifactContentDataSource';
 import type { ArtifactContentDataSource } from '@/features/artifacts/gateway/ArtifactContentDataSource';
-import { buildToolDetailModel, type ToolDetailHit } from './tool-detail-model';
+import { buildToolDetailModel, displayFileName, type ToolDetailHit } from './tool-detail-model';
 import styles from './ToolDetailPanel.module.css';
 
 const artifactDataSource = new HttpArtifactContentDataSource();
@@ -79,17 +80,40 @@ function DiffBlock({ operationId, diff }: { operationId: string; diff: string })
   </div>;
 }
 
+function hostnameFromUrl(url?: string): string | undefined {
+  if (!url) return undefined;
+  try {
+    const parsed = new URL(url.startsWith('http') ? url : `https://${url}`);
+    return parsed.hostname.replace(/^www\./, '') || undefined;
+  } catch {
+    const stripped = url.replace(/^https?:\/\//i, '').split('/')[0];
+    return stripped || undefined;
+  }
+}
+
 function HitList({ hits, empty }: { hits: ToolDetailHit[]; empty: string }) {
   if (hits.length === 0) return <p className={styles.empty}>{empty}</p>;
   return <ul className={styles.hitList}>
-    {hits.map((hit, index) => <li key={index}>
-      <div className={styles.hitHead}>
-        <strong>{hit.path ?? hit.title ?? hit.url ?? '命中'}</strong>
-        {hit.line !== undefined && <span>第 {hit.line} 行</span>}
-      </div>
-      {hit.snippet && <p>{hit.snippet}</p>}
-      {hit.url && <small>{hit.url}</small>}
-    </li>)}
+    {hits.map((hit, index) => {
+      // 标题缺失时用 URL；本地命中只展示文件名，不暴露目录。
+      const pathLabel = hit.path ? displayFileName(hit.path) : undefined;
+      const title = hit.title ?? (hit.url ? hit.url : pathLabel) ?? '命中';
+      const host = hostnameFromUrl(hit.url);
+      return <li key={index}>
+        <div className={styles.hitHead}>
+          <strong>{title}</strong>
+          {hit.line !== undefined && <span>第 {hit.line} 行</span>}
+        </div>
+        {hit.snippet && <div className={styles.hitSnippet}><SafeMarkdown content={hit.snippet} variant="compact" /></div>}
+        {hit.url
+          ? <a className={styles.hitLink} href={hit.url} target="_blank" rel="noreferrer noopener"
+            aria-label={host ? `在新窗口打开 ${host}` : '在新窗口打开链接'}>
+            {host && <span>{host}</span>}
+            <ExternalLink size={12} aria-hidden="true" />
+          </a>
+          : pathLabel && pathLabel !== title ? <small>{pathLabel}</small> : null}
+      </li>;
+    })}
   </ul>;
 }
 
@@ -113,7 +137,7 @@ function ArtifactPreview({ artifacts, runId, dataSource }: { artifacts: Artifact
         <strong>{artifact.name}</strong>
         <small>{[artifact.artifactType, artifact.mimeType, sizeLabel(artifact.size)].filter(Boolean).join(' · ')}</small>
       </div>
-      <ArtifactViewerShell artifact={artifact} runId={runId} dataSource={dataSource} mode="inline" />
+      <ArtifactViewerShell artifact={artifact} runId={runId} dataSource={dataSource} embedded />
     </div>)}
   </section>;
 }
@@ -126,6 +150,8 @@ export interface ToolDetailPanelProps {
   id?: string;
   /** 移动端由外层 Radix Dialog 提供 dialog 语义，面板根节点不再嵌套 dialog。 */
   sheet?: boolean;
+  /** 迁移进唯一 host 的过程 tab：不渲染自身 header/关闭按钮与 Esc。 */
+  embedded?: boolean;
   onClose(): void;
   artifactDataSource?: ArtifactContentDataSource;
 }
@@ -135,23 +161,25 @@ export interface ToolDetailPanelProps {
  * 失败先错误，旧 replay 不回退 observation，滚动态不伪造结果。
  */
 export function ToolDetailPanel({
-  operation, runId, artifacts = [], historical = false, id, sheet = false, onClose, artifactDataSource: dataSource = artifactDataSource,
+  operation, runId, artifacts = [], historical = false, id, sheet = false, embedded = false, onClose, artifactDataSource: dataSource = artifactDataSource,
 }: ToolDetailPanelProps) {
   const model = useMemo(() => buildToolDetailModel(operation), [operation]);
   const closeRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => { closeRef.current?.focus({ preventScroll: true }); }, [operation.operationId]);
+  useEffect(() => { if (!embedded) closeRef.current?.focus({ preventScroll: true }); }, [embedded, operation.operationId]);
   useEffect(() => {
+    if (embedded) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { event.preventDefault(); onClose(); }
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [embedded, onClose]);
 
   const cancelled = operation.state === 'FAILED'
     && (/RUN_CANCELLED/i.test(operation.errorCode ?? '') || /RUN_CANCELLED|cancelled|canceled|已停止|取消/iu.test(operation.errorMessage ?? ''));
   const failed = operation.state === 'FAILED' && !cancelled;
   const running = operation.state === 'RUNNING';
+  const runningGoal = model.goal?.trim().replace(/[。！？!?；;，,…]$/u, '');
   const partial = operation.state === 'PARTIAL_SUCCESS';
   const hasRaw = Boolean(model.rawResult && model.rawResult.trim());
   const artifactList = artifacts;
@@ -159,11 +187,11 @@ export function ToolDetailPanel({
   const showRawFallback = !model.hasVisibleStructured && hasRaw && !failed && !running
     && model.family !== 'generic' && model.family !== 'mcp' && !(model.family === 'edit' && model.edit && model.hasVisibleStructured);
 
-  return <div className={styles.panel} id={id} role={sheet ? undefined : 'dialog'} aria-label={sheet ? undefined : `${model.title}详情`}>
+  return <div className={`${styles.panel} ${embedded ? styles.embedded : ''}`} id={id} role={!embedded && !sheet ? 'dialog' : undefined} aria-label={!embedded && !sheet ? `${model.title}详情` : undefined}>
     <header className={styles.header}>
       <div className={styles.headerCopy}>
-        <span className={styles.eyebrow}>工具详情</span>
-        <h2>{model.title}</h2>
+        {!embedded && <span className={styles.eyebrow}>工具详情</span>}
+        {!embedded && <h2>{model.title}</h2>}
         <div className={styles.headerMeta}>
           <span className={`${styles.state} ${cancelled ? styles.stateCancelled : failed ? styles.stateFailed : running ? styles.stateRunning : partial ? styles.statePartial : styles.stateSuccess}`}>
             {cancelled ? <Square size={13} aria-hidden="true" /> : failed ? <CircleAlert size={13} aria-hidden="true" /> : running ? null : partial ? <AlertTriangle size={13} aria-hidden="true" /> : <CheckCircle2 size={13} aria-hidden="true" />}
@@ -172,7 +200,7 @@ export function ToolDetailPanel({
           {!failed && (running || hasRaw || operation.presentation) && model.goal && <span className={styles.goal}>{model.goal}</span>}
         </div>
       </div>
-      <button ref={closeRef} type="button" className={styles.close} aria-label="关闭工具详情" title="关闭工具详情" onClick={onClose}><X size={18} /></button>
+      {!embedded && <button ref={closeRef} type="button" className={styles.close} aria-label="关闭工具详情" title="关闭工具详情" onClick={onClose}><X size={18} /></button>}
     </header>
 
     <div className={styles.body}>
@@ -187,7 +215,7 @@ export function ToolDetailPanel({
       </section>}
 
       {!failed && running && <section className={styles.runningBlock} role="status">
-        <p>运行中{model.goal ? `：${model.goal}` : '。'}完成后显示结果。</p>
+        <p>{runningGoal ? `运行中：${runningGoal}。` : '运行中。'}完成后显示结果。</p>
       </section>}
 
       {!failed && !cancelled && !running && !hasRaw && !operation.presentation && <section className={styles.emptyBlock}>
@@ -203,7 +231,7 @@ export function ToolDetailPanel({
       {!failed && !running && model.hasVisibleStructured && model.read && <section className={styles.section}>
         <h3>文件</h3>
         <dl className={styles.facts}>
-          <div><dt>路径</dt><dd>{model.read.path ?? model.goal ?? '工作区文件'}</dd></div>
+          <div><dt>路径</dt><dd>{displayFileName(model.read.path)}</dd></div>
           {model.read.startLine !== undefined && <div><dt>起点</dt><dd>第 {model.read.startLine} 行</dd></div>}
           {model.read.lineCount !== undefined && <div><dt>读取行数</dt><dd>{model.read.lineCount} 行</dd></div>}
           {model.read.unchanged && <div><dt>状态</dt><dd>与上次同范围读取相同</dd></div>}
@@ -220,14 +248,14 @@ export function ToolDetailPanel({
       {!failed && !running && model.hasVisibleStructured && model.edit && <section className={styles.section}>
         <h3>编辑结果</h3>
         <dl className={styles.facts}>
-          {model.edit.path && <div><dt>路径</dt><dd>{model.edit.path}</dd></div>}
+          <div><dt>路径</dt><dd>{displayFileName(model.edit.path)}</dd></div>
           {model.edit.replacements !== undefined && <div><dt>替换次数</dt><dd>{model.edit.replacements} 次</dd></div>}
           {(model.edit.charsBefore !== undefined || model.edit.charsAfter !== undefined)
             && <div><dt>字符变化</dt><dd>{model.edit.charsBefore ?? '?'} → {model.edit.charsAfter ?? '?'}</dd></div>}
           {model.edit.registered !== undefined && <div><dt>登记状态</dt><dd>{model.edit.registered ? '已登记' : '未登记'}</dd></div>}
         </dl>
         {model.edit.files.filter((file) => Boolean(file.diff)).map((file, index) => <div className={styles.fileGroup} key={`${file.path ?? 'file'}-${index}`}>
-          <div className={styles.fileHead}><strong>{file.path ?? `文件 ${index + 1}`}</strong>{file.status && <small>{file.status}</small>}</div>
+          <div className={styles.fileHead}><strong>{file.path ? displayFileName(file.path) : `文件 ${index + 1}`}</strong>{file.status && <small>{file.status}</small>}</div>
           <DiffBlock operationId={`${operation.operationId}:${index}`} diff={file.diff!} />
         </div>)}
         {hasRaw && <OutputBlock operationId={`${operation.operationId}:raw`} text={model.rawResult!} label="原始结果" />}
@@ -236,24 +264,24 @@ export function ToolDetailPanel({
       {!failed && !running && model.hasVisibleStructured && model.search && <section className={styles.section}>
         {model.search.deepSearch ? <>
           <h3>深度研究</h3>
+          {model.search.deepSearch.summary
+            && <SafeMarkdown content={model.search.deepSearch.summary} variant="answer" />}
           <dl className={styles.facts}>
-            {model.search.deepSearch.summary && <div><dt>摘要</dt><dd>{model.search.deepSearch.summary}</dd></div>}
             {model.search.deepSearch.sourceCount !== undefined && <div><dt>来源</dt><dd>{model.search.deepSearch.sourceCount} 个</dd></div>}
             {model.search.deepSearch.evidenceCount !== undefined && <div><dt>证据</dt><dd>{model.search.deepSearch.evidenceCount} 条</dd></div>}
           </dl>
           {model.search.deepSearch.artifacts.length > 0 && <div className={styles.generated}>
             <strong>产物</strong>
-            <ul>{model.search.deepSearch.artifacts.map((artifact) => <li key={artifact}>{artifact}</li>)}</ul>
+            <ul>{model.search.deepSearch.artifacts.map((artifact) => <li key={artifact}>{displayFileName(artifact)}</li>)}</ul>
           </div>}
         </> : model.search.globFiles !== undefined ? <>
           <h3>文件列表（{model.search.globFiles.length}）</h3>
-          <dl className={styles.facts}>
-            {model.search.searchPath && <div><dt>目录</dt><dd>{model.search.searchPath}</dd></div>}
-            {model.search.pattern && <div><dt>模式</dt><dd>{model.search.pattern}</dd></div>}
-          </dl>
+          {model.search.pattern && <dl className={styles.facts}>
+            <div><dt>模式</dt><dd>{model.search.pattern}</dd></div>
+          </dl>}
           {model.search.globFiles.length === 0
             ? <p className={styles.empty}>{EMPTY_COPY}</p>
-            : <ul className={styles.fileList}>{model.search.globFiles.map((file) => <li key={file}>{file}</li>)}</ul>}
+            : <ul className={styles.fileList}>{model.search.globFiles.map((file) => <li key={file}>{displayFileName(file)}</li>)}</ul>}
           {model.search.truncated && <p className={styles.truncated}>仅显示前 {model.search.globFiles.length} 个文件。</p>}
         </> : <>
           <h3>命中 {model.search.count ?? model.search.hits.length} 处</h3>
@@ -275,15 +303,15 @@ export function ToolDetailPanel({
         {!model.code.stdout && !model.code.stderr && <p className={styles.empty}>{EMPTY_COPY}</p>}
         {model.code.generatedFiles.length > 0 && <div className={styles.generated}>
           <strong>生成文件</strong>
-          <ul>{model.code.generatedFiles.map((file) => <li key={file}>{file}</li>)}</ul>
+          <ul>{model.code.generatedFiles.map((file) => <li key={file}>{displayFileName(file)}</li>)}</ul>
         </div>}
       </section>}
 
       {!failed && !running && model.hasVisibleStructured && model.artifact && !renderArtifactPreview && <section className={styles.section}>
         <h3>文件</h3>
         <dl className={styles.facts}>
-          {model.artifact.name && <div><dt>名称</dt><dd>{model.artifact.name}</dd></div>}
-          {model.artifact.path && <div><dt>路径</dt><dd>{model.artifact.path}</dd></div>}
+          {model.artifact.name && <div><dt>名称</dt><dd>{displayFileName(model.artifact.name)}</dd></div>}
+          <div><dt>路径</dt><dd>{displayFileName(model.artifact.path)}</dd></div>
           {model.artifact.type && <div><dt>类型</dt><dd>{model.artifact.type}</dd></div>}
           {(model.artifact.bytes ?? model.artifact.size) !== undefined && <div><dt>大小</dt><dd>{sizeLabel(model.artifact.bytes ?? model.artifact.size)}</dd></div>}
           {model.artifact.registered !== undefined && <div><dt>登记状态</dt><dd>{model.artifact.registered ? '已登记' : '未登记'}</dd></div>}

@@ -2,7 +2,7 @@ import { AlertCircle, Eye, FileText, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ConversationFilePreviewDialog } from '@/features/agents/ConversationFilePreviewDialog';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
-import type { ReplayLoadState } from './RunOverviewPanel';
+import type { ReplayLoadState } from '../runtime-workspace-target';
 import styles from './FilesWorkspaceContent.module.css';
 
 export interface FilesWorkspaceContentProps {
@@ -108,7 +108,7 @@ export function FilesWorkspaceContent({
   }
 
   return <div className={styles.workspace}>
-    <div className={styles.summary}><strong>会话文件</strong><span>{items.length} 个</span></div>
+    <div className={styles.summary}><span>{items.length} 个文件</span></div>
     <ul className={styles.list} aria-label="会话文件">
       {items.map((file) => <li key={file.fileId}>
         <span className={styles.icon}><FileText size={15} /></span>

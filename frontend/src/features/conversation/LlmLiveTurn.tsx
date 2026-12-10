@@ -39,7 +39,9 @@ export function LlmLiveTurn({ turn }: { turn: LlmLiveTurnModel }) {
         <span>深度思考 · {reasoningStateLabel(turn)}</span>
         <ChevronDown className={reasoningOpen ? styles.chevronOpen : undefined} size={14} aria-hidden="true" />
       </button>
-      {reasoningOpen && <div id={reasoningPanelId} className={styles.reasoningBody}>{turn.reasoning}</div>}
+      {reasoningOpen && <div id={reasoningPanelId} className={styles.reasoningBody}>
+        <SafeMarkdown content={turn.reasoning} variant="compact" />
+      </div>}
     </section>}
     {(turn.content || turn.contentStreaming) && <>
       <div className={`${styles.liveContent} ${turn.contentStreaming ? styles.liveContentStreaming : ''}`}>

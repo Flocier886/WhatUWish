@@ -87,7 +87,7 @@
   color: var(--ink);
   font-size: var(--fs-ui);
   font-weight: 600;
-  line-height: 1.5;
+  line-height: var(--lh-ui);
   overflow-wrap: anywhere;
 }
 
@@ -95,7 +95,7 @@
   margin: 0;
   color: var(--ink-soft);
   font-size: var(--fs-meta);
-  line-height: 1.55;
+  line-height: var(--lh-meta);
 }
 
 .loadingNote,
@@ -103,7 +103,7 @@
 .validation {
   margin: 0;
   font-size: var(--fs-meta);
-  line-height: 1.55;
+  line-height: var(--lh-meta);
 }
 
 .loadingNote {
@@ -151,7 +151,7 @@
   color: var(--ink);
   font-size: var(--fs-ui);
   font-weight: 500;
-  line-height: 1.45;
+  line-height: var(--lh-meta);
 }
 
 .option small {
@@ -199,7 +199,7 @@
   color: var(--ink);
   font: inherit;
   font-size: var(--fs-ui);
-  line-height: 1.55;
+  line-height: var(--lh-meta);
   resize: vertical;
 }
 
@@ -219,12 +219,12 @@
   align-items: center;
   gap: 4px 8px;
   padding: 8px 10px;
-  border: 1px solid #ecd2ce;
+  border: 1px solid var(--danger);
   border-radius: 8px;
   background: var(--red-soft);
   color: var(--red);
   font-size: var(--fs-meta);
-  line-height: 1.55;
+  line-height: var(--lh-meta);
 }
 
 .alert strong {
@@ -247,9 +247,9 @@
   gap: 4px;
   min-height: 28px;
   padding: 0 9px;
-  border: 1px solid #e3bdb8;
+  border: 1px solid var(--danger);
   border-radius: var(--radius-xs);
-  background: #fff;
+  background: var(--surface);
   color: var(--red);
   font-size: var(--fs-meta);
 }
@@ -269,7 +269,7 @@
   margin: 0;
   color: var(--muted);
   font-size: var(--fs-meta);
-  line-height: 1.45;
+  line-height: var(--lh-meta);
 }
 
 .actions {

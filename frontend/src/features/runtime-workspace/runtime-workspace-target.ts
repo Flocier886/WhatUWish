@@ -5,15 +5,17 @@ export type RuntimeWorkspaceTarget =
   | { kind: 'genui'; runId: string; canvasId: string }
   | { kind: 'desktop'; runId: string; controlId: string };
 
-/** T-06 五区 IA；activity 仅作为 process 的兼容别名。 */
-export type InspectorPanel = 'overview' | 'process' | 'artifacts' | 'files' | 'desktop';
+/** A 单工作台：过程/产物/文件固定，画布/桌面按需；activity 仅作为 process 的兼容别名。 */
+export type InspectorPanel = 'process' | 'artifacts' | 'files' | 'canvas' | 'desktop';
 
 export type RuntimeWorkspaceView = InspectorPanel | 'activity';
 
+export type ReplayLoadState = 'IDLE' | 'LOADING' | 'READY' | 'ERROR';
+
 export function normalizeInspectorPanel(value: string | null | undefined): InspectorPanel | undefined {
   if (value === null || value === undefined) return undefined;
-  if (value === 'activity') return 'process';
-  if (value === 'overview' || value === 'process' || value === 'artifacts' || value === 'files' || value === 'desktop') {
+  if (value === 'activity' || value === 'overview') return 'process';
+  if (value === 'process' || value === 'artifacts' || value === 'files' || value === 'canvas' || value === 'desktop') {
     return value;
   }
   return undefined;
@@ -27,6 +29,7 @@ export function normalizeWorkspaceView(view: RuntimeWorkspaceView): InspectorPan
 export function panelForTarget(target: RuntimeWorkspaceTarget): InspectorPanel {
   if (target.kind === 'artifact') return 'artifacts';
   if (target.kind === 'desktop') return 'desktop';
+  if (target.kind === 'genui') return 'canvas';
   return 'process';
 }
 

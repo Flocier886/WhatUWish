@@ -14,7 +14,7 @@
 
 .answered {
   background: var(--green-soft);
-  border-color: #cfe3d7;
+  border-color: var(--success);
 }
 
 .answered:focus-visible {
@@ -50,8 +50,8 @@
 
 .iconDone {
   color: var(--green);
-  background: #fff;
-  border: 1px solid #cfe3d7;
+  background: var(--surface);
+  border: 1px solid var(--success);
 }
 
 .iconNeutral {
@@ -70,7 +70,7 @@
 .copy strong {
   font-size: var(--fs-ui);
   font-weight: 600;
-  line-height: 1.45;
+  line-height: var(--lh-meta);
 }
 
 .copy small {
@@ -171,7 +171,7 @@
   padding: 6px 0 2px;
   color: var(--ink-soft);
   font-size: var(--fs-meta);
-  line-height: 1.55;
+  line-height: var(--lh-meta);
   overflow-wrap: anywhere;
 }
 

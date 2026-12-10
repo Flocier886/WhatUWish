@@ -1,19 +1,16 @@
-.list { display: grid; gap: 6px; }
-.list > h3 { color: var(--muted); font-size: var(--fs-meta); font-weight: 600; }
-.empty { min-height: 120px; display: grid; place-items: center; color: var(--muted); font-size: var(--fs-meta); text-align: center; }
+.list { display: grid; gap: 10px; }
+.list > h3 { margin: 0; color: var(--muted); font-size: var(--fs-ui); font-weight: 600; }
+.empty { margin: 0; color: var(--muted); font-size: var(--fs-meta); line-height: 1.5; }
 
-.item { border: 1px solid var(--line); border-radius: 8px; background: #fff; }
-.item summary {
+.item {
   min-width: 0;
-  display: flex;
-  align-items: flex-start;
+  display: grid;
   gap: 8px;
-  padding: 8px 9px;
-  cursor: pointer;
-  list-style: none;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
 }
-.item summary::-webkit-details-marker { display: none; }
-.item[open] summary svg { transform: rotate(180deg); }
+.item:first-of-type { padding-top: 0; border-top: 0; }
+.stepHead { display: flex; align-items: center; gap: 8px; }
 .stepNo {
   width: 22px;
   height: 22px;
@@ -25,21 +22,4 @@
   background: var(--surface-muted);
   font-size: var(--fs-meta);
 }
-.summaryCopy { min-width: 0; flex: 1; }
-.summaryCopy strong { display: block; color: var(--ink-soft); font-size: var(--fs-meta); }
-.summaryCopy small {
-  display: -webkit-box;
-  margin-top: 3px;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: var(--fs-meta);
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  white-space: pre-wrap;
-}
-.body { max-height: 320px; overflow: auto; padding: 4px 11px 11px 39px; border-top: 1px solid var(--line); color: var(--ink-soft); font-size: var(--fs-meta); line-height: 1.6; }
-.technical { margin-top: 10px; color: var(--muted); font-size: var(--fs-meta); }
-.technical > summary { width: fit-content; padding: 0; cursor: pointer; list-style: none; }
-.technical p { margin: 6px 0 0; overflow-wrap: anywhere; }
+.stepTitle { color: var(--ink-soft); font-size: var(--fs-ui); font-weight: 600; }

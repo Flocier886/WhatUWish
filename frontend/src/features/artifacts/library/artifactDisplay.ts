@@ -66,6 +66,56 @@ export function artifactRunSourceLabel(provenance?: { sourceName?: string | null
   return source;
 }
 
+const MACHINE_IDENTIFIER = /^[a-z][a-z0-9_]*$/;
+
+const artifactSourceNameLabels: Record<string, string> = {
+  deep_search_tool: '深度研究',
+  report_tool: '生成报告',
+  image_generation_tool: '生成图片',
+  workspace_register: '工作区文件',
+  workspace_write: '工作区文件',
+  code_execution: '代码执行',
+  python_tool: '工具产物',
+  python_artifact: '工具产物',
+  bash: '命令执行',
+};
+
+const artifactSourceTypeLabels: Record<string, string> = {
+  tool_output: '工具产出',
+  python_artifact: '工具产物',
+  code_execution: '代码执行',
+  workspace_write: '工作区',
+  workspace_register: '工作区',
+  deep_search: '深度研究',
+  image_generation: '图片生成',
+};
+
+/**
+ * 查看器“来源”：把后端工具机器标识翻成人话；未知机器标识回退“本会话产物”，
+ * 绝不把 `deep_search_tool` 这类内部名称直接展示给用户。
+ */
+export function artifactProvenanceSourceLabel(sourceName?: string | null): string | undefined {
+  const name = sourceName?.trim();
+  if (!name) return undefined;
+  const label = artifactSourceNameLabels[name];
+  if (label) return label;
+  if (name === WORKBENCH_SOURCE_NAME) return '图片生成工作台';
+  if (MACHINE_IDENTIFIER.test(name)) return '本会话产物';
+  return name;
+}
+
+/**
+ * 查看器“来源类型”：只展示已知映射；未知机器标识返回 undefined 让调用方整行省略。
+ */
+export function artifactProvenanceSourceTypeLabel(sourceType?: string | null): string | undefined {
+  const type = sourceType?.trim();
+  if (!type) return undefined;
+  const label = artifactSourceTypeLabels[type];
+  if (label) return label;
+  if (MACHINE_IDENTIFIER.test(type)) return undefined;
+  return type;
+}
+
 export function artifactSourcePath(item: ArtifactViewV1): string | undefined {
   if (isWorkbenchArtifact(item)) return '/images';
   if (item.sessionId && item.runId) return `/c/${encodeURIComponent(item.sessionId)}/runs/${encodeURIComponent(item.runId)}`;

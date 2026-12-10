@@ -89,6 +89,127 @@ export type RunTimelineItem =
   | RunTimelineInputFileItem
   | RunTimelineUnknownPresentationItem;
 
+/** T-20261210-77：连续工具项聚合状态，只由已有 operation 状态推导，不用百分比。 */
+export type ToolGroupState = 'running' | 'completed' | 'partial' | 'partial-failure' | 'failed';
+
+export interface ToolGroupSummary {
+  count: number;
+  runningCount: number;
+  failedCount: number;
+  /** 仅完整成功；PARTIAL_SUCCESS 单独计数，不能冒充“已完成”。 */
+  completedCount: number;
+  partialCount: number;
+  state: ToolGroupState;
+  /** 组头人话状态：执行中 / 已完成 / 部分完成 / 部分失败 / 未完成。 */
+  stateLabel: string;
+}
+
+export interface RunTimelineToolGroupItem {
+  kind: 'tool-group';
+  sequence: number;
+  /** 仅作 React key，不渲染到界面。 */
+  groupKey: string;
+  items: RunTimelineToolItem[];
+  summary: ToolGroupSummary;
+}
+
+/** 阅读流分组后的块：单条过程项，或两个及以上连续工具项组成的组。 */
+export interface RunProcessSingleBlock<T> {
+  kind: 'single';
+  entry: T;
+}
+
+export interface RunProcessToolGroupBlock<T> {
+  kind: 'group';
+  groupKey: string;
+  sequence: number;
+  entries: T[];
+  items: RunTimelineToolItem[];
+  summary: ToolGroupSummary;
+}
+
+export type RunProcessBlock<T> = RunProcessSingleBlock<T> | RunProcessToolGroupBlock<T>;
+
+const TOOL_GROUP_STATE_LABELS: Record<ToolGroupState, string> = {
+  running: '执行中',
+  completed: '已完成',
+  partial: '部分完成',
+  'partial-failure': '部分失败',
+  failed: '未完成',
+};
+
+/** 组头只聚合已有 operation 状态；不伪造进度、步数或百分比。 */
+export function summarizeToolGroup(items: RunTimelineToolItem[]): ToolGroupSummary {
+  const runningCount = items.filter((item) => item.operation.state === 'RUNNING').length;
+  const failedCount = items.filter((item) => item.operation.state === 'FAILED').length;
+  const completedCount = items.filter((item) => item.operation.state === 'SUCCEEDED').length;
+  const partialCount = items.filter((item) => item.operation.state === 'PARTIAL_SUCCESS').length;
+  const hasUsableResult = completedCount > 0 || partialCount > 0;
+  const state: ToolGroupState = runningCount > 0
+    ? 'running'
+    : failedCount > 0 && hasUsableResult
+      ? 'partial-failure'
+      : failedCount > 0
+        ? 'failed'
+        : partialCount > 0 ? 'partial' : 'completed';
+  return {
+    count: items.length,
+    runningCount,
+    failedCount,
+    completedCount,
+    partialCount,
+    state,
+    stateLabel: TOOL_GROUP_STATE_LABELS[state],
+  };
+}
+
+/** 组头文案：“N 个操作 · 执行中/已完成/部分完成/部分失败/未完成”；失败时追加失败计数。 */
+export function toolGroupTitle(summary: ToolGroupSummary): string {
+  const parts = [`${summary.count} 个操作`, summary.stateLabel];
+  if (summary.failedCount > 0) parts.push(`${summary.failedCount} 个失败`);
+  return parts.join(' · ');
+}
+
+/**
+ * 连续工具项（两个及以上）收进一个组；任何非工具项都会打断分组。
+ * 单个工具保持原工具行，不套组。输入顺序即渲染顺序。
+ */
+export function groupConsecutiveToolEntries<T>(
+  entries: T[],
+  toolItemOf: (entry: T) => RunTimelineToolItem | undefined,
+): Array<RunProcessBlock<T>> {
+  const blocks: Array<RunProcessBlock<T>> = [];
+  let pending: Array<{ entry: T; tool: RunTimelineToolItem }> = [];
+  const flush = () => {
+    if (pending.length === 0) return;
+    if (pending.length === 1) {
+      blocks.push({ kind: 'single', entry: pending[0].entry });
+    } else {
+      const items = pending.map((item) => item.tool);
+      blocks.push({
+        kind: 'group',
+        groupKey: items[0].operation.operationId,
+        sequence: items[0].sequence,
+        entries: pending.map((item) => item.entry),
+        items,
+        summary: summarizeToolGroup(items),
+      });
+    }
+    pending = [];
+  };
+  entries.forEach((entry) => {
+    const tool = toolItemOf(entry);
+    if (tool) {
+      pending.push({ entry, tool });
+      return;
+    }
+    flush();
+    blocks.push({ kind: 'single', entry });
+  });
+  flush();
+  return blocks;
+}
+
 export interface RunTimeline {
   items: RunTimelineItem[];
   finalAnswer: { sequence: number; text: string } | null;
@@ -276,6 +397,221 @@ export function toolResultCopy(operation: RuntimeOperation): string | undefined 
   return undefined;
 }
 
+/** 主对话工具行家族：只决定图标与关键对象口径，不改变事件投影语义。 */
+export type ToolFamily =
+  | 'web-search' | 'file-read' | 'file-write' | 'command' | 'mcp' | 'subagent' | 'ask-user' | 'other';
+
+const TOOL_FAMILY_BY_NAME: Record<string, ToolFamily> = {
+  // 网页与检索
+  web_search: 'web-search',
+  web_fetch: 'web-search',
+  deep_search_tool: 'web-search',
+  browser: 'web-search',
+  agent_browser: 'web-search',
+  workspace_search: 'web-search',
+  workspace_grep: 'web-search',
+  workspace_glob: 'web-search',
+  skills_search: 'web-search',
+  skill_grep_tool: 'web-search',
+  // 文件读取
+  workspace_read: 'file-read',
+  artifact_read: 'file-read',
+  skill_read_tool: 'file-read',
+  workspace_list: 'file-read',
+  skill_list_directory_tool: 'file-read',
+  artifact_list: 'file-read',
+  // 文件写入/编辑
+  workspace_write: 'file-write',
+  workspace_edit: 'file-write',
+  workspace_register: 'file-write',
+  artifact_save: 'file-write',
+  artifact_delete: 'file-write',
+  skill_write_tool: 'file-write',
+  // 命令执行
+  code_execution: 'command',
+  code_interpreter: 'command',
+  bash: 'command',
+  host_cli: 'command',
+  skill_script_runner_tool: 'command',
+};
+
+const SUBAGENT_TOOL_NAMES = new Set([
+  'subagent', 'sub_agent', 'agent_dispatch', 'dispatch_agent', 'spawn_agent', 'task', 'delegate_agent', 'run_subagent',
+]);
+const ASK_USER_TOOL_NAMES = new Set(['ask_user', 'ask_question', 'request_user_input', 'user_input', 'elicitation']);
+
+/** 工具名 → 主对话家族；MCP 前缀优先于名字表。 */
+export function toolFamily(toolName: string): ToolFamily {
+  const lower = toolName.toLowerCase();
+  if (lower.startsWith('mcp') || lower.includes('mcp__')) return 'mcp';
+  const known = TOOL_FAMILY_BY_NAME[toolName];
+  if (known) return known;
+  if (SUBAGENT_TOOL_NAMES.has(lower) || lower.includes('subagent') || lower.includes('sub_agent')) return 'subagent';
+  if (ASK_USER_TOOL_NAMES.has(lower) || lower.includes('ask_user')) return 'ask-user';
+  return 'other';
+}
+
+/** 家族兜底动作名；已有 toolActionLabels 时仍以人话动作为准。 */
+export const toolFamilyActionLabels: Record<ToolFamily, string> = {
+  'web-search': '搜索',
+  'file-read': '读取文件',
+  'file-write': '写入文件',
+  command: '执行命令',
+  mcp: '调用 MCP 工具',
+  subagent: '交给子 Agent',
+  'ask-user': '等待你回答',
+  other: '调用工具',
+};
+
+function clipText(value: string, max = 60): string {
+  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+}
+
+function recordValue(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+function firstString(source: Record<string, unknown>, names: string[]): string | undefined {
+  for (const name of names) {
+    const value = source[name];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return undefined;
+}
+
+function parseMcpIdentity(toolName: string): { server?: string; tool?: string } {
+  const rest = toolName.replace(/^mcp(?:__|[_.:/-])/i, '');
+  const parts = rest.split(/__|[./:]/).filter(Boolean);
+  if (parts.length >= 2) return { server: parts[0], tool: parts.slice(1).join('__') };
+  const single = parts[0] ?? rest;
+  const underscore = single.indexOf('_');
+  if (underscore > 0) return { server: single.slice(0, underscore), tool: single.slice(underscore + 1) };
+  return { tool: single || undefined };
+}
+
+/**
+ * 行内关键对象：只从 argumentsSummary/toolResult/presentation 的已知字段提取。
+ * 文件取 basename 口径（沿用 toolGoalCopy），命令取规模，MCP 取 server/tool，
+ * 子 Agent 取名字或任务，提问取问题摘要；缺失时回退人话目标，不猜字段。
+ */
+export function toolKeyObject(operation: RuntimeOperation): string | undefined {
+  const family = toolFamily(operation.toolName);
+  if (family === 'mcp') {
+    const identity = parseMcpIdentity(operation.toolName);
+    return [identity.server, identity.tool].filter(Boolean).join(' · ') || undefined;
+  }
+  const args = parseArgumentsObject(operation.argumentsSummary);
+  if (family === 'subagent') {
+    const name = args ? firstString(args, ['agentName', 'agent', 'name', 'subagentType', 'subagent', 'type']) : undefined;
+    const task = args ? firstString(args, ['task', 'prompt', 'description']) : undefined;
+    const value = name ?? task;
+    return value ? clipText(value) : toolGoalCopy(operation);
+  }
+  if (family === 'ask-user') {
+    const question = args ? firstString(args, ['question', 'prompt', 'message', 'text']) : undefined;
+    return question ? clipText(question) : toolGoalCopy(operation);
+  }
+  if (family === 'command' || family === 'web-search') {
+    return toolInputCopy(operation) ?? toolGoalCopy(operation);
+  }
+  if (family === 'file-read' || family === 'file-write') {
+    return toolGoalCopy(operation) ?? toolInputCopy(operation);
+  }
+  return toolGoalCopy(operation);
+}
+
+const ADDED_FIELDS = ['added', 'additions', 'linesAdded', 'addedLines', 'insertions'];
+const REMOVED_FIELDS = ['removed', 'deletions', 'linesRemoved', 'removedLines', 'deletedLines'];
+
+function numberField(source: Record<string, unknown>, names: string[]): number | undefined {
+  for (const name of names) {
+    const value = source[name];
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+    if (typeof value === 'string' && value.trim() && Number.isFinite(Number(value))) return Number(value);
+  }
+  return undefined;
+}
+
+function unifiedDiffStats(diff: string): { added: number; removed: number } | undefined {
+  if (!diff.trim()) return undefined;
+  let added = 0;
+  let removed = 0;
+  diff.split(/\r?\n/).forEach((line) => {
+    if (line.startsWith('+++') || line.startsWith('---')) return;
+    if (line.startsWith('+')) added += 1;
+    else if (line.startsWith('-')) removed += 1;
+  });
+  return added === 0 && removed === 0 ? undefined : { added, removed };
+}
+
+function changeStatsFromRecord(source: Record<string, unknown>): string | undefined {
+  const added = numberField(source, ADDED_FIELDS);
+  const removed = numberField(source, REMOVED_FIELDS);
+  if (added !== undefined || removed !== undefined) return `+${added ?? 0} −${removed ?? 0}`;
+  const diff = firstString(source, ['diff', 'patch']);
+  const stats = diff ? unifiedDiffStats(diff) : undefined;
+  return stats ? `+${stats.added} −${stats.removed}` : undefined;
+}
+
+function writtenLinesFromRecord(source: Record<string, unknown>): string | undefined {
+  const lines = numberField(source, ['lineCount', 'lines', 'totalLines', 'writtenLines']);
+  if (lines !== undefined) return `已写入 ${lines} 行`;
+  const content = firstString(source, ['content', 'text']);
+  if (!content) return undefined;
+  const count = content.split(/\r?\n/).filter((line) => line.length > 0).length;
+  return count > 0 ? `已写入 ${count} 行` : undefined;
+}
+
+/**
+ * 写入/编辑行的行数变化：优先显式 added/removed，其次 unified diff 计数，最后写入正文行数。
+ * 只读 toolResult/presentation，不读 observation；解析不到时返回 undefined，由 UI 只显示文件名。
+ */
+export function toolChangeSummary(operation: RuntimeOperation): string | undefined {
+  if (toolFamily(operation.toolName) !== 'file-write') return undefined;
+  const candidates: Record<string, unknown>[] = [];
+  const parsedResult = parseArgumentsObject(operation.toolResult ?? undefined);
+  if (parsedResult) candidates.push(parsedResult);
+  const presentationData = recordValue(operation.presentation?.data);
+  if (presentationData) candidates.push(presentationData);
+  for (const source of candidates) {
+    const nested = [source, recordValue(source.file), recordValue(source.artifact), recordValue(source.result)]
+      .filter((item): item is Record<string, unknown> => Boolean(item));
+    for (const item of nested) {
+      const stats = changeStatsFromRecord(item);
+      if (stats) return stats;
+      const files = Array.isArray(item.files) ? item.files : Array.isArray(item.changes) ? item.changes : [];
+      if (files.length > 0) {
+        let added = 0;
+        let removed = 0;
+        let found = false;
+        files.forEach((file) => {
+          const fileRecord = recordValue(file);
+          if (!fileRecord) return;
+          const fileAdded = numberField(fileRecord, ADDED_FIELDS);
+          const fileRemoved = numberField(fileRecord, REMOVED_FIELDS);
+          if (fileAdded !== undefined || fileRemoved !== undefined) {
+            added += fileAdded ?? 0;
+            removed += fileRemoved ?? 0;
+            found = true;
+            return;
+          }
+          const fileDiff = firstString(fileRecord, ['diff', 'patch']);
+          const fileStats = fileDiff ? unifiedDiffStats(fileDiff) : undefined;
+          if (fileStats) {
+            added += fileStats.added;
+            removed += fileStats.removed;
+            found = true;
+          }
+        });
+        if (found) return `+${added} −${removed}`;
+      }
+      const written = writtenLinesFromRecord(item);
+      if (written) return written;
+    }
+  }
+  return undefined;
+}
+
 const knownToolNameSet = new Set(KNOWN_TOOL_NAMES.map((name) => name.toLowerCase()));
 
 function timestamp(value: unknown): number | null {
@@ -366,6 +702,11 @@ export function sanitizeAssistantText(
     return `${CODE_SPAN_OPEN}${codeSpans.length - 1}${CODE_SPAN_CLOSE}`;
   });
 
+  // 模型协议残留：`$$ 文件名` / `$$文件名$$` 是产物引用标记，去掉包裹符号、保留文件名本体。
+  // 放在代码块遮罩之后，避免误改 shell 的 `$$` 或代码围栏里的 `$$ file.md`。
+  // 只匹配字母扩展名的文件名，避免误伤货币/公式（如“价格 $$ 5.00”“$$x^2$$”）。
+  value = value.replace(/\$\$\s*([A-Za-z0-9_][\w.-]*\.[A-Za-z]{1,8})(?:\s*\$\$)?/g, '$1');
+
   // D-029：自由文本里的明确工具标识转人话；文件正文/文件名/代码 token 由边界保护。
   value = replaceToolNames(value);
 
@@ -418,9 +759,11 @@ export function sanitizeAssistantText(
     .replace(/\bart_[0-9a-f]+\b/gi, '')
     .replace(/\bfile_[0-9a-f]+\b/gi, '')
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '')
-    // 模型会写省略号截断的裸 ID（短前缀如 259b… / ab12…，长 ID 如 ab246fb1…），
-    // 至少 4 位十六进制即可，连同前后分隔符一起清掉。
-    .replace(/[,，]?\s*\b[0-9a-f]{4,}(?:\.{2,}|…)\s*[,，]?\s*/gi, '')
+    // 模型会写省略号截断的裸 ID / 哈希文件名：259b…、ab246fb1…、
+    // 47c6f3b6ab65-...-2--1-0-...md、361f90809662-...-v2-0...md。
+    // 至少 4 位十六进制起头，可带 -/_ 分段，遇到 .../… 后连同扩展名一起替换为“工作区文件”，
+    // 保留句子槽位，避免留下“与 ...”空档。代码围栏已在前面遮罩。
+    .replace(/\b[0-9a-f]{4,}(?:[-_][\w.-]*)*(?:\.{2,}|…)[\w.-]*/gi, '工作区文件')
     .replace(/[0-9a-f]{24,}/gi, '')
     // 工作区路径只保留文件名，正文不出现 outputs/、inputs/、workspace/ 等内部目录。
     // 前置字符包含反引号/中英文引号，避免 `inputs/x`、"outputs/x" 漏网；尾段遇到闭合引号即停。

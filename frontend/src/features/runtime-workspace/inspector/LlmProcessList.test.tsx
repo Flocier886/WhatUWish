@@ -1,5 +1,4 @@
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { RuntimeEvent } from '@/domain/runtime/types';
 import { LlmProcessList } from './LlmProcessList';
@@ -18,20 +17,37 @@ describe('LlmProcessList', () => {
     expect(screen.getByText('这次运行没有可展开的过程')).toBeInTheDocument();
   });
 
-  it('按 sequence 展示多个模型步骤，首屏不出现原始模型别名', () => {
+  it('按 sequence 展示多个模型步骤，正文不再折叠', () => {
     render(<LlmProcessList events={[event(2, '第二步'), event(1, '第一步')]} />);
+    expect(screen.getByRole('heading', { name: '模型步骤' })).toBeInTheDocument();
     expect(screen.getAllByText('模型步骤')).toHaveLength(3);
-    expect(screen.getAllByText('模型步骤')[1]?.closest('summary')).not.toHaveTextContent('gpt-test');
+    const text = document.body.textContent ?? '';
+    expect(text.indexOf('第一步')).toBeLessThan(text.indexOf('第二步'));
+    expect(screen.queryByText('技术详情')).not.toBeInTheDocument();
   });
 
-  it('展开后显示完整文本，默认只显示摘要；模型标识收进技术详情', async () => {
+  it('完整 Markdown 直接渲染，模型标识与内部 ID 不进入用户可见 UI', () => {
     const long = '第一行\n第二行\n第三行\n第四行隐藏内容';
-    const user = userEvent.setup();
     render(<LlmProcessList events={[event(1, long)]} />);
-    expect(screen.queryByText('第四行隐藏内容')).not.toBeInTheDocument();
-    await user.click(screen.getAllByText('模型步骤')[1]);
-    expect(await screen.findByText(/第四行隐藏内容/)).toBeInTheDocument();
-    await user.click(screen.getByText('技术详情'));
-    expect(screen.getByText(/原始模型标识/)).toHaveTextContent('gpt-test');
+    expect(screen.getByText(/第四行隐藏内容/)).toBeInTheDocument();
+    expect(screen.queryByText('技术信息')).not.toBeInTheDocument();
+    expect(screen.queryByText(/gpt-test/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/模型：/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/l-1/)).not.toBeInTheDocument();
+  });
+
+  it('模型正文先经主对话清洗，不展示协议回显与内部路径', () => {
+    render(<LlmProcessList events={[event(1, '结论在正文。\n$$$ outputs/web/report.md')]} />);
+    expect(screen.getByText(/结论在正文/)).toBeInTheDocument();
+    expect(screen.queryByText(/outputs\/web/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\$\$\$/)).not.toBeInTheDocument();
+  });
+
+  it('模型正文里的表格真实渲染为可横向滚动区域', () => {
+    const table = '| 维度 | 结论 |\n| --- | --- |\n| 节奏 | 偏快 |';
+    render(<LlmProcessList events={[event(1, table)]} />);
+    expect(screen.getByRole('region', { name: '可横向滚动的表格' })).toBeInTheDocument();
+    expect(screen.getByRole('table')).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: '偏快' })).toBeInTheDocument();
   });
 });

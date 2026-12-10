@@ -18,6 +18,106 @@ export interface ToolDetailFileDiff {
   status?: string;
 }
 
+/** 无法从路径取出可展示文件名时的统一回退文案。 */
+export const WORKSPACE_FILE_FALLBACK = '工作区文件';
+
+const UUID_BASENAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const DRIVE_ROOT = /^[a-z]:$/iu;
+// 已知工作区内部目录；值本身就是目录时不当作文件名展示。
+const INTERNAL_DIRECTORY_BASENAMES = new Set(['outputs', 'inputs', '.whatuwish', 'observations']);
+
+/**
+ * 只展示文件名 basename，隐去目录、绝对路径与 UUID。
+ * 空值、仅目录（含尾部分隔符）、盘符根与 UUID 文件名回退“工作区文件”。
+ * Windows 与 POSIX 分隔符都按目录处理；已有 basename 原样返回。
+ */
+export function displayFileName(value?: string | null): string {
+  const raw = value?.trim();
+  if (!raw) return WORKSPACE_FILE_FALLBACK;
+  if (/[\\/]$/u.test(raw)) return WORKSPACE_FILE_FALLBACK;
+  const segments = raw.split(/[\\/]+/u).filter(Boolean);
+  const basename = segments[segments.length - 1];
+  if (!basename || basename === '.' || basename === '..') return WORKSPACE_FILE_FALLBACK;
+  if (DRIVE_ROOT.test(basename) || UUID_BASENAME.test(basename)) return WORKSPACE_FILE_FALLBACK;
+  if (INTERNAL_DIRECTORY_BASENAMES.has(basename.toLowerCase())) return WORKSPACE_FILE_FALLBACK;
+  return basename;
+}
+
+/** 原始结果清洗后为空时的安全占位，避免展示 `{}` 或空白。 */
+export const HIDDEN_RESULT_PLACEHOLDER = '结果包含内部定位信息，已隐藏';
+
+// JSON 中的内部定位键：递归删除，不进入用户可见的“原始结果”。
+const INTERNAL_JSON_KEYS = new Set([
+  'storagekey', 'storageref', 'runid', 'requestid', 'sessionid', 'traceid',
+  'toolcallid', 'toolinvocationid', 'artifactid', 'userid', 'observation',
+]);
+// 文件身份键：只展示 basename，隐去目录。
+const PATH_JSON_KEYS = new Set(['path', 'relativepath', 'file', 'filename']);
+
+// 文本中的工作区内部目录（相对路径）：保留文件名，去掉 outputs/inputs/.whatuwish 前缀。
+const INTERNAL_PATH_IN_TEXT = /(^|[\s("'`=：])((?:[A-Za-z]:[\\/]|[\\/])?(?:outputs|inputs|\.whatuwish|observations)[\\/][^\s，。；;、"'`）)】\]]*)/giu;
+// 绝对文件路径：要求最后一段有扩展名，避免把 /api/users 之类的普通路径误当文件。
+const ABSOLUTE_FILE_PATH_IN_TEXT = /(^|[\s("'`=：])((?:[A-Za-z]:[\\/]|\/)[^\s，。；;、"'`）)】\]]*\.[A-Za-z0-9]{1,8})/gu;
+const UUID_IN_TEXT = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/giu;
+
+/**
+ * 展示层路径清洗：任意字符串中的工作区目录、绝对文件路径与 UUID 都隐去，
+ * 文件名保留 basename。只用于 UI，不改工具结果原文。
+ */
+export function humanPathText(value?: string | null): string {
+  const source = value ?? '';
+  if (!source) return '';
+  const replacePath = (_match: string, lead: string, path: string) => `${lead}${displayFileName(path)}`;
+  return source
+    .replace(ABSOLUTE_FILE_PATH_IN_TEXT, replacePath)
+    .replace(INTERNAL_PATH_IN_TEXT, replacePath)
+    .replace(UUID_IN_TEXT, '');
+}
+
+function sanitizeJsonValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sanitizeJsonValue);
+  const object = record(value);
+  if (object) {
+    const cleaned: Record<string, unknown> = {};
+    Object.entries(object).forEach(([key, raw]) => {
+      const lower = key.toLowerCase();
+      if (INTERNAL_JSON_KEYS.has(lower)) return;
+      if (PATH_JSON_KEYS.has(lower) && typeof raw === 'string') {
+        cleaned[key] = displayFileName(raw);
+        return;
+      }
+      cleaned[key] = sanitizeJsonValue(raw);
+    });
+    return cleaned;
+  }
+  if (typeof value === 'string') return humanPathText(value);
+  return value;
+}
+
+/**
+ * 原始结果展示清洗：
+ * - JSON 可解析时递归删除内部键、路径键只留 basename，并清洗任意字符串中的路径/UUID；
+ * - JSON 不可解析时按字符串规则清洗；
+ * - 清洗后为空显示安全占位。
+ * content/text/command/stdout/stderr 正文只替换路径片段，不做删减。
+ */
+export function sanitizeToolResultDisplay(raw?: string | null): string | undefined {
+  const source = raw?.trim();
+  if (!source) return undefined;
+  if (source.startsWith('{') || source.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(source) as unknown;
+      const text = JSON.stringify(sanitizeJsonValue(parsed), null, source.includes('\n') ? 2 : undefined);
+      if (!text || text === '{}' || text === '[]') return HIDDEN_RESULT_PLACEHOLDER;
+      return text;
+    } catch {
+      // 非法 JSON 继续走下面的字符串规则，保留可读部分。
+    }
+  }
+  const text = humanPathText(source);
+  return text.trim() ? text : HIDDEN_RESULT_PLACEHOLDER;
+}
+
 export interface ToolDetailModel {
   family: ToolDetailFamily;
   title: string;
@@ -210,11 +310,13 @@ function buildRead(source: Record<string, unknown>): ToolDetailModel['read'] {
   const explicitCount = firstNumber(source, ['lineCount', 'lines', 'totalLines']);
   const nextLine = firstNumber(source, ['nextLine', 'next_line']);
   const lineCount = explicitCount ?? (startLine !== undefined && endLine !== undefined ? Math.max(0, endLine - startLine + 1) : content ? content.split(/\r?\n/u).length : undefined);
+  const message = firstText(source, ['message']);
   return {
     path: firstText(source, ['path', 'file', 'fileName', 'name']),
-    startLine, endLine, lineCount, content,
+    startLine, endLine, lineCount,
+    content: content ? humanPathText(content) : undefined,
     unchanged: firstBoolean(source, ['unchanged']),
-    message: firstText(source, ['message']),
+    message: message ? humanPathText(message) : undefined,
     nextLine,
     truncated: firstBoolean(source, ['truncated']),
   };
@@ -280,9 +382,11 @@ function buildSearch(source: Record<string, unknown>, toolName: string): ToolDet
 function buildCode(source: Record<string, unknown>, goal?: string): ToolDetailModel['code'] {
   const stdout = text(source.stdout) ?? text(source.output);
   const stderr = text(source.stderr);
+  const command = firstText(source, ['command', 'cmd', 'script', 'source']) ?? goal;
   return {
-    command: firstText(source, ['command', 'cmd', 'script', 'source']) ?? goal,
-    stdout, stderr,
+    command: command ? humanPathText(command) : undefined,
+    stdout: stdout ? humanPathText(stdout) : undefined,
+    stderr: stderr ? humanPathText(stderr) : undefined,
     exitCode: firstText(source, ['exitCode', 'exit_code', 'code']),
     generatedFiles: stringList(source.generatedFiles ?? source.files ?? source.outputs),
   };
@@ -290,6 +394,8 @@ function buildCode(source: Record<string, unknown>, goal?: string): ToolDetailMo
 
 function buildArtifact(source: Record<string, unknown>): ToolDetailModel['artifact'] {
   const compact = compactRecord(source) ?? source;
+  const next = firstText(compact, ['next', 'nextStep']);
+  const reason = firstText(compact, ['reason']);
   return {
     name: firstText(compact, ['name', 'fileName', 'title']),
     path: firstText(compact, ['path', 'relativePath']),
@@ -298,10 +404,10 @@ function buildArtifact(source: Record<string, unknown>): ToolDetailModel['artifa
     mimeType: firstText(compact, ['mimeType', 'mime']),
     bytes: firstNumber(compact, ['bytes', 'sizeBytes', 'size']),
     registered: firstBoolean(compact, ['registered']),
-    next: firstText(compact, ['next', 'nextStep']),
+    next: next ? humanPathText(next) : undefined,
     created: firstBoolean(compact, ['created']),
     updated: firstBoolean(compact, ['updated']),
-    reason: firstText(compact, ['reason']),
+    reason: reason ? humanPathText(reason) : undefined,
     artifactId: firstText(compact, ['artifactId']),
   };
 }
@@ -310,17 +416,19 @@ function buildBrowser(source: Record<string, unknown>, goal?: string): ToolDetai
   const stdout = text(source.stdout);
   const parsedStdout = embeddedJson(stdout);
   const screenshot = parsedStdout ? firstText(parsedStdout, ['screenshot', 'screenshotPath', 'image']) : undefined;
+  const stderr = text(source.stderr);
+  const notice = firstText(source, ['notice']);
   return {
-    command: goal,
+    command: goal ? humanPathText(goal) : undefined,
     url: firstText(source, ['url', 'pageUrl', 'href']) ?? (parsedStdout ? firstText(parsedStdout, ['url', 'pageUrl', 'href']) : undefined),
     title: firstText(source, ['title', 'pageTitle']) ?? (parsedStdout ? firstText(parsedStdout, ['title', 'pageTitle']) : undefined),
     screenshot: firstText(source, ['screenshot', 'screenshotPath', 'image']) ?? screenshot,
     exitCode: firstText(source, ['exitCode', 'exit_code', 'code', 'statusCode']),
     ok: firstBoolean(source, ['ok', 'success']),
-    stdout,
-    stderr: text(source.stderr),
+    stdout: stdout ? humanPathText(stdout) : undefined,
+    stderr: stderr ? humanPathText(stderr) : undefined,
     truncated: firstBoolean(source, ['truncated']),
-    notice: firstText(source, ['notice']),
+    notice: notice ? humanPathText(notice) : undefined,
     durationMs: firstNumber(source, ['durationMs', 'duration_ms']),
     stdoutParsed: Boolean(parsedStdout),
   };
@@ -356,12 +464,15 @@ export function buildToolDetailModel(operation: RuntimeOperation): ToolDetailMod
   const source = record(parsed.value);
   const presentationKind = operation.presentation?.kind;
   const unknownPresentation = Boolean(presentationKind && !['canvas.publish.v1', 'genui.tree.v1', 'genui.patch.v1'].includes(presentationKind));
+  const goal = humanPathText(operation.argumentsSummary?.trim());
+  const resultSummary = humanPathText(operation.resultSummary?.trim());
   const model: ToolDetailModel = {
     family,
     title: detailTitle(operation.toolName, family),
-    goal: operation.argumentsSummary?.trim() || undefined,
-    resultSummary: operation.resultSummary?.trim() || undefined,
-    rawResult: operation.toolResult ?? undefined,
+    goal: goal || undefined,
+    resultSummary: resultSummary || undefined,
+    rawResult: sanitizeToolResultDisplay(operation.toolResult),
+
     truncated: operation.toolResultTruncated === true,
     parseKind: parsed.kind,
     parsed: parsed.value,
@@ -375,9 +486,9 @@ export function buildToolDetailModel(operation: RuntimeOperation): ToolDetailMod
     if (family === 'read') model.read = buildRead(source);
     if (family === 'edit') model.edit = buildEdit(source);
     if (family === 'search') model.search = buildSearch(source, operation.toolName);
-    if (family === 'code') model.code = buildCode(source, operation.argumentsSummary?.trim() || undefined);
+    if (family === 'code') model.code = buildCode(source, goal || undefined);
     if (family === 'artifact' || family === 'report' || family === 'image') model.artifact = buildArtifact(source);
-    if (family === 'browser') model.browser = buildBrowser(source, operation.argumentsSummary?.trim() || undefined);
+    if (family === 'browser') model.browser = buildBrowser(source, goal || undefined);
   }
   model.hasVisibleStructured = hasVisibleStructured(model);
   return remember(key, model);

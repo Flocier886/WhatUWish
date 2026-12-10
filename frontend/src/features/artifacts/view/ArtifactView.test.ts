@@ -58,7 +58,7 @@ describe('ArtifactView', () => {
     expect(normalized.preview?.params).toEqual({ truncated: false });
   });
 
-  it('主交付来自 view.primary 或 Run 的 primaryArtifactId', () => {
+  it('主产物来自 view.primary 或 Run 的 primaryArtifactId', () => {
     expect(fromReference(withView(view({ primary: true }))).primary).toBe(true);
     expect(fromReference(base, { primaryArtifactId: 'art-1' }).primary).toBe(true);
     expect(fromReference(base, { primaryArtifactId: 'other' }).primary).toBe(false);
@@ -72,7 +72,7 @@ describe('ArtifactView', () => {
     }))))).toMatchObject({ message: '产物暂时无法读取，请稍后重试', canRetry: true, canDownload: true });
     expect(accessPresentation(fromReference(withView(view({
       access: { state: 'FORBIDDEN', missingReason: 'ACCESS_DENIED', missingMessage: null },
-    }))))).toMatchObject({ message: '你没有访问此产物的权限', canRetry: false, canDownload: false });
+    }))))).toMatchObject({ message: '当前账号无权查看这个文件。下载也受权限限制。可以切换到有权限的账号，或联系文件所有者。', canRetry: false, canDownload: false });
     expect(accessPresentation(fromReference(withView(view({
       access: { state: 'NOT_FOUND', missingReason: 'DELETED', missingMessage: null },
     }))))).toMatchObject({ message: '产物已被删除', canDownload: false });

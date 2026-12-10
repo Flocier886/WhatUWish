@@ -9,7 +9,7 @@ import {
 } from './runtime-workspace-target';
 
 export interface RuntimeWorkspaceSelectionOptions {
-  /** URL 或调用方指定的初始面板；缺省 overview。 */
+  /** URL 或调用方指定的初始面板；缺省 process。 */
   initialPanel?: InspectorPanel;
   initialArtifactId?: string;
   /** URL 同步由调用方完成：这里只上报选择结果，不读写 location。 */
@@ -18,8 +18,9 @@ export interface RuntimeWorkspaceSelectionOptions {
 }
 
 /**
- * 五区选择状态。URL 是上层事实源：调用方通过 initialPanel/initialArtifactId 注入，
+ * A 单工作台选择状态。URL 是上层事实源：调用方通过 initialPanel/initialArtifactId 注入，
  * 并通过 onPanelChange/onArtifactSelect 回写，不在本 hook 内操作路由。
+ * 不再维护 follow 模式：tab 选中态就是当前位置。
  */
 export function useRuntimeWorkspaceSelection(
   activeSessionId: string,
@@ -28,10 +29,9 @@ export function useRuntimeWorkspaceSelection(
   latestArtifact?: RuntimeWorkspaceTarget,
   options: RuntimeWorkspaceSelectionOptions = {},
 ) {
-  const [panel, setPanel] = useState<InspectorPanel>(options.initialPanel ?? 'overview');
+  const [panel, setPanel] = useState<InspectorPanel>(options.initialPanel ?? 'process');
   const [target, setTarget] = useState<RuntimeWorkspaceTarget | undefined>(latestActivity ?? latestArtifact);
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | undefined>(options.initialArtifactId);
-  const [following, setFollowing] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
   const mobileTriggerRef = useRef<HTMLElement | undefined>(undefined);
   const previousSessionIdRef = useRef(activeSessionId);
@@ -50,31 +50,25 @@ export function useRuntimeWorkspaceSelection(
   useEffect(() => {
     if (previousSessionIdRef.current === activeSessionId) return;
     previousSessionIdRef.current = activeSessionId;
-    setPanel('overview');
-    setFollowing(true);
+    setPanel('process');
     setTarget(latestActivity ?? latestArtifact);
     setSelectedArtifactId(undefined);
     setMobileOpen(false);
-    callbacksRef.current.onPanelChange?.('overview');
+    callbacksRef.current.onPanelChange?.('process');
     callbacksRef.current.onArtifactSelect?.(undefined);
   }, [activeSessionId, latestActivity, latestArtifact]);
 
+  // 选中的目标不在当前投影里时回到最近活动，避免 host 停留在已消失的工具上。
   useEffect(() => {
-    if (following) {
-      setTarget(latestActivity ?? latestArtifact);
-      return;
-    }
     if (target && !availableKeys.has(runtimeWorkspaceTargetKey(target))) {
-      setFollowing(true);
       setTarget(latestActivity ?? latestArtifact);
     }
-  }, [availableKeys, following, latestActivity, latestArtifact, target]);
+  }, [availableKeys, latestActivity, latestArtifact, target]);
 
   const select = (next: RuntimeWorkspaceTarget) => {
     const nextPanel = panelForTarget(next);
     setPanel(nextPanel);
     setTarget(next);
-    setFollowing(false);
     setSelectedArtifactId(next.kind === 'artifact' ? next.artifactId : undefined);
     notifyPanel(nextPanel);
     notifyArtifact(next.kind === 'artifact' ? next.artifactId : undefined);
@@ -90,38 +84,27 @@ export function useRuntimeWorkspaceSelection(
 
   const restoreMobileTriggerFocus = () => mobileTriggerRef.current?.focus({ preventScroll: true });
 
-  const resumeFollowing = () => {
-    setPanel('process');
-    setFollowing(true);
-    setTarget(latestActivity ?? latestArtifact);
-    setSelectedArtifactId(undefined);
-    notifyPanel('process');
-    notifyArtifact(undefined);
-  };
-
   const selectView = (nextView: RuntimeWorkspaceView) => {
     const nextPanel = normalizeWorkspaceView(nextView);
     changePanel(nextPanel);
     if (nextPanel === 'process') {
-      setFollowing(true);
       setTarget(latestActivity);
       setSelectedArtifactId(undefined);
       notifyArtifact(undefined);
       return;
     }
-    if (nextPanel === 'overview') {
-      setFollowing(true);
-      setTarget(latestActivity ?? latestArtifact);
+    if (nextPanel === 'artifacts') {
+      // A/T-34：产物 tab 先显示列表；只有点行（select artifact target）才进入预览。
+      setTarget(undefined);
       setSelectedArtifactId(undefined);
       notifyArtifact(undefined);
       return;
     }
-    setFollowing(false);
-    if (nextPanel === 'artifacts') {
-      const artifactId = latestArtifact?.kind === 'artifact' ? latestArtifact.artifactId : undefined;
-      setTarget(latestArtifact);
-      setSelectedArtifactId(artifactId);
-      notifyArtifact(artifactId);
+    if (nextPanel === 'canvas') {
+      const canvasTarget = [...available].reverse().find((item) => item.kind === 'genui');
+      setTarget(canvasTarget);
+      setSelectedArtifactId(undefined);
+      notifyArtifact(undefined);
       return;
     }
     if (nextPanel === 'desktop') {
@@ -138,23 +121,16 @@ export function useRuntimeWorkspaceSelection(
 
   const selectPanel = (nextPanel: InspectorPanel) => selectView(nextPanel);
 
-  const hasNewActivity = !following
-    && Boolean(latestActivity)
-    && (!target || runtimeWorkspaceTargetKey(target) !== runtimeWorkspaceTargetKey(latestActivity!));
-
   return {
     panel,
     view: panel,
     target,
     selectedArtifactId,
-    following,
-    hasNewActivity,
     mobileOpen,
     setMobileOpen: changeMobileOpen,
     restoreMobileTriggerFocus,
     select,
     selectView,
     selectPanel,
-    resumeFollowing,
   };
 }

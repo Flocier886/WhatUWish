@@ -1,5 +1,6 @@
 import type { DeleteSessionResult, DesktopControlPayload, RunReplay, RuntimeConsoleState, SessionSummary, StartRunCommand, UserInputRequest } from '@/domain/runtime/types';
 import type { SessionUpdatePatch, UserInputAnswerCommand } from '@/gateways/RuntimeDataSource';
+import type { AppErrorDetails } from '@/gateways/app-error';
 
 export type SessionViewState = 'IDLE' | 'LOADING' | 'READY' | 'NOT_FOUND' | 'ERROR';
 
@@ -7,7 +8,12 @@ export interface StartRunResult {
   ok: boolean;
   sessionId?: string;
   runId?: string;
+  /** 409 RUN_IN_PROGRESS：服务端给出的已有活跃 Run 身份；缺失时按普通发送失败处理。 */
+  conflict?: AppErrorDetails;
 }
+
+/** 输入区发送结果；兼容既有只返回 boolean 的调用方。 */
+export type SendRunOutcome = boolean | StartRunResult | void;
 
 export interface CreateSessionResult {
   ok: boolean;

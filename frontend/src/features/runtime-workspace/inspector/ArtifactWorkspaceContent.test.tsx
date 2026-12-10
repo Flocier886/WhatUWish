@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -18,8 +19,8 @@ function artifact(artifactId: string, name: string, extra: Partial<ArtifactRefer
   };
 }
 
-function source(): ArtifactContentDataSource {
-  return { loadPreview: vi.fn(), download: vi.fn().mockResolvedValue(new Blob(['x'])) };
+function source(content = '# 正文标题'): ArtifactContentDataSource {
+  return { loadPreview: vi.fn().mockResolvedValue({ kind: 'text', content }), download: vi.fn().mockResolvedValue(new Blob(['x'])) };
 }
 
 function renderPanel(overrides: Partial<ComponentProps<typeof ArtifactWorkspaceContent>> = {}) {
@@ -34,40 +35,140 @@ function renderPanel(overrides: Partial<ComponentProps<typeof ArtifactWorkspaceC
 }
 
 describe('ArtifactWorkspaceContent', () => {
-  it('空会话给出说明而不是空白', () => {
+  it('空产物给出可执行说明而不是空白', () => {
     renderPanel({ artifacts: [] });
-    expect(screen.getByText('这个会话还没有产物')).toBeInTheDocument();
-    expect(screen.getByText('产物会在工具交付后出现。')).toBeInTheDocument();
+    expect(screen.getByText('这次运行没有产物。')).toBeInTheDocument();
+    expect(screen.getByText('运行结束后，生成的文件会出现在这里。')).toBeInTheDocument();
   });
 
-  it('按 Run 分组且主交付排在前面', () => {
+  it('按 Run 分组且主产物排在前面、只标一次', () => {
     renderPanel({ primaryArtifactIdByRun: { 'run-1': 'b' } });
     expect(screen.getByText('分析市场')).toBeInTheDocument();
     const rows = screen.getAllByRole('button').filter((button) => /\.md/.test(button.textContent ?? ''));
     expect(rows[0]).toHaveTextContent('b.md');
-    expect(rows[0]).toHaveTextContent('主交付');
+    expect(rows[0]).toHaveTextContent('主产物');
     expect(rows[1]).toHaveTextContent('a.md');
+    expect(rows[1]).not.toHaveTextContent('主产物');
+    expect(screen.getAllByText('主产物')).toHaveLength(1);
   });
 
-  it('点击行回传 artifactId', async () => {
+  it('Run 任务缺失时分组头显示“本次运行/时间未知”，不渲染 runId', () => {
+    renderPanel({ runsById: {} });
+    expect(screen.getByText('本次运行')).toBeInTheDocument();
+    expect(screen.getByText('时间未知')).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('run-1');
+  });
+
+  it('Run 任务为空且 startedAt 非法时同样回退人话，不渲染 runId', () => {
+    renderPanel({
+      runsById: { 'run-1': { ...run, task: '   ', startedAt: 'not-a-date' } },
+    });
+    expect(screen.getByText('本次运行')).toBeInTheDocument();
+    expect(screen.getByText('时间未知')).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('run-1');
+    expect(document.body.textContent).not.toContain('not-a-date');
+  });
+
+  it('Run 任务存在时只显示任务文本与合法时间', () => {
+    renderPanel();
+    expect(screen.getByText('分析市场')).toBeInTheDocument();
+    expect(screen.queryByText('本次运行')).not.toBeInTheDocument();
+    expect(screen.queryByText('时间未知')).not.toBeInTheDocument();
+  });
+
+  it('7 类类型图标/语义色覆盖，html-slides 归 HTML', () => {
+    const kinds: Array<[string, Partial<ArtifactReference>]> = [
+      ['markdown', { preview: { kind: 'markdown', schemaVersion: 'v1' }, previewSupported: true, mimeType: 'text/markdown' }],
+      ['html', { preview: { kind: 'html-slides', schemaVersion: 'v1' }, previewSupported: true, mimeType: 'text/html' }],
+      ['image', { preview: { kind: 'image', schemaVersion: 'v1' }, previewSupported: true, mimeType: 'image/png' }],
+      ['pdf', { preview: { kind: 'pdf', schemaVersion: 'v1' }, previewSupported: true, mimeType: 'application/pdf' }],
+      ['docx', { preview: { kind: 'docx', schemaVersion: 'v1' }, previewSupported: true }],
+      ['spreadsheet', { preview: { kind: 'spreadsheet', schemaVersion: 'v1' }, previewSupported: true }],
+      ['text', { preview: { kind: 'text', schemaVersion: 'v1' }, previewSupported: true }],
+    ];
+    const { container } = renderPanel({
+      artifacts: kinds.map(([name, extra], index) => artifact(`art-${index}`, `${name}.file`, extra)),
+    });
+    const icons = [...container.querySelectorAll('[data-artifact-type]')];
+    expect(icons.map((node) => node.getAttribute('data-artifact-type'))).toEqual([
+      'markdown', 'html', 'image', 'pdf', 'docx', 'spreadsheet', 'text',
+    ]);
+    const htmlIcon = icons.find((node) => node.getAttribute('data-artifact-type') === 'html');
+    expect(htmlIcon).toHaveAttribute('data-tone', 'brand');
+    expect(icons.find((node) => node.getAttribute('data-artifact-type') === 'pdf')).toHaveAttribute('data-tone', 'danger');
+    expect(icons.find((node) => node.getAttribute('data-artifact-type') === 'spreadsheet')).toHaveAttribute('data-tone', 'success');
+  });
+
+  it('点击行回传 artifactId，不自动选别的文件', async () => {
     const onSelectArtifact = vi.fn();
     renderPanel({ onSelectArtifact });
     await userEvent.setup().click(screen.getByRole('button', { name: /a\.md/ }));
     expect(onSelectArtifact).toHaveBeenCalledWith('a');
   });
 
-  it('选中的 artifactId 不存在时显示明确提示，不自动跳到别的产物', () => {
-    renderPanel({ selectedArtifactId: 'missing' });
-    expect(screen.getByRole('alert')).toHaveTextContent('产物不存在或已删除');
+  it('选中产物进入同一 tab 预览，返回全部产物清空选择', async () => {
+    const onClearSelection = vi.fn();
+    const dataSource = source('# 报告正文');
+    renderPanel({
+      selectedArtifactId: 'a',
+      dataSource,
+      onClearSelection,
+      artifacts: [artifact('a', 'a.md', {
+        preview: { kind: 'markdown', schemaVersion: 'v1' }, previewSupported: true, mimeType: 'text/markdown',
+      })],
+    });
+    expect(await screen.findByRole('heading', { name: '报告正文' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '预览' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '源码' })).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: /全部产物/ }));
+    expect(onClearSelection).toHaveBeenCalledOnce();
   });
 
-  it('加载中显示骨架，错误显示重试', async () => {
+  it('进入预览聚焦“全部产物”，返回列表后焦点回到原文件行', async () => {
+    const dataSource = source('# 报告正文');
+    function Harness() {
+      const [selectedArtifactId, setSelectedArtifactId] = useState<string | undefined>('a');
+      return <ArtifactWorkspaceContent
+        artifacts={[artifact('a', 'a.md', {
+          preview: { kind: 'markdown', schemaVersion: 'v1' }, previewSupported: true, mimeType: 'text/markdown',
+        })]}
+        runOrder={['run-1']} dataSource={dataSource} selectedArtifactId={selectedArtifactId}
+        onSelectArtifact={setSelectedArtifactId} onClearSelection={() => setSelectedArtifactId(undefined)} />;
+    }
+    render(<Harness />);
+    expect(await screen.findByRole('heading', { name: '报告正文' })).toBeInTheDocument();
+    const back = screen.getByRole('button', { name: /全部产物/ });
+    expect(back).toHaveFocus();
+    await userEvent.setup().click(back);
+    await waitFor(() => expect(screen.getByRole('button', { name: /a\.md/ })).toHaveFocus());
+  });
+
+  it('选中的 artifactId 不存在时显示明确提示，不自动跳到别的产物', () => {
+    renderPanel({ selectedArtifactId: 'missing', onClearSelection: vi.fn() });
+    expect(screen.getByRole('alert')).toHaveTextContent('产物不存在或已删除');
+    expect(screen.getByRole('button', { name: /全部产物/ })).toBeInTheDocument();
+  });
+
+  it('无权限行标“无权限”，预览给锁与说明', async () => {
+    renderPanel({
+      selectedArtifactId: 'forbidden',
+      artifacts: [artifact('forbidden', 'secret.pdf', {
+        accessState: 'FORBIDDEN', preview: { kind: 'pdf', schemaVersion: 'v1' }, previewSupported: true,
+      })],
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('当前账号无权查看这个文件');
+    expect(screen.getByText(/返回列表可查看其他产物/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /下载文件/ })).not.toBeInTheDocument();
+  });
+
+  it('加载中显示骨架，错误显示固定文案与重试', async () => {
     const onRetry = vi.fn();
     const { rerender } = renderPanel({ replayState: 'LOADING' });
-    expect(screen.getByText('正在加载产物列表…')).toBeInTheDocument();
+    expect(screen.getByText('正在加载产物…')).toBeInTheDocument();
     rerender(<ArtifactWorkspaceContent artifacts={[artifact('a', 'a.md')]} runOrder={['run-1']}
       dataSource={source()} onSelectArtifact={vi.fn()} replayState="ERROR" onRetry={onRetry} />);
-    expect(screen.getByRole('alert')).toHaveTextContent('无法加载产物');
+    expect(screen.getByRole('alert')).toHaveTextContent('产物暂时无法加载');
+    expect(screen.getByText('网络或文件服务暂时不可用。')).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('button', { name: /重试/ }));
     expect(onRetry).toHaveBeenCalledOnce();
   });

@@ -1,4 +1,5 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
@@ -7,86 +8,71 @@ import { RuntimeWorkspace } from './RuntimeWorkspace';
 
 const operation: RuntimeOperation = {
   operationId: 'tool-1', toolName: 'deep_search_tool', state: 'PARTIAL_SUCCESS', lifecycleStartMissing: false,
-  startedAt: '2026-08-16T00:00:00Z', updatedAt: '2026-08-16T00:00:03Z', argumentsSummary: '对象存储方案', resultSummary: '已形成带来源的研究摘要', observation: '已形成带来源的研究摘要', artifactIds: ['artifact-1'], isRich: true,
+  startedAt: '2026-08-16T00:00:00Z', updatedAt: '2026-08-16T00:00:03Z', argumentsSummary: '对象存储方案', resultSummary: '已形成带来源的研究摘要',
+  toolResult: JSON.stringify({ summary: '已形成带来源的研究摘要', sourceCount: 2, evidenceCount: 1 }),
+  observation: '原始 observation 不应进入产品 UI', artifactIds: ['artifact-1'], isRich: true,
   stages: [{ stageId: 'search-results', slotKey: 'search-results', eventId: 'event-2', sequence: 2, occurredAt: '2026-08-16T00:00:02Z', status: 'completed', label: '搜索完成', summary: '2 条来源', details: [{ label: '公开文档', value: 'example.com', href: 'https://example.com/docs', description: '对象存储公开文档' }] }],
 };
 const artifact: ArtifactReference = { artifactId: 'artifact-1', runId: 'run-1', reference: 'artifact:report', name: '研究报告.md', artifactType: 'report', mimeType: 'text/markdown', size: 1024, summary: '带来源的研究报告', visibility: 'VISIBLE', accessState: 'AVAILABLE', previewSupported: true, downloadSupported: true, preview: { kind: 'markdown', schemaVersion: 'v1' } };
 
 function props() {
-  return { view: 'activity' as const, target: { kind: 'operation' as const, runId: 'run-1', operationId: 'tool-1' }, following: false, hasNewActivity: false, sessionRunIds: ['run-1'], operationsByRunId: { 'run-1': [operation] }, artifactsById: { 'artifact-1': artifact }, width: 390, collapsed: false, focused: false, mobileOpen: false, onMobileOpenChange: vi.fn(), onMobileCloseAutoFocus: vi.fn(), onSelect: vi.fn(), onViewChange: vi.fn(), onResumeFollowing: vi.fn(), onWidthChange: vi.fn(), onCollapsedChange: vi.fn(), onFocusedChange: vi.fn() };
+  return { view: 'process' as const, target: { kind: 'operation' as const, runId: 'run-1', operationId: 'tool-1' }, sessionRunIds: ['run-1'], operationsByRunId: { 'run-1': [operation] }, artifactsById: { 'artifact-1': artifact }, width: 560, collapsed: false, focused: false, mobileOpen: false, onMobileOpenChange: vi.fn(), onMobileCloseAutoFocus: vi.fn(), onSelect: vi.fn(), onViewChange: vi.fn(), onWidthChange: vi.fn(), onCollapsedChange: vi.fn(), onFocusedChange: vi.fn() };
 }
 
 describe('RuntimeWorkspace', () => {
-  it('展示安全 Operation 详情并通过同一 target 选择阶段', async () => {
+  it('过程 tab 迁移 T-24 深度研究 renderer，并通过阶段入口选择同一 target', async () => {
     const runtimeProps = props();
     render(<RuntimeWorkspace {...runtimeProps} />);
     expect(screen.getByRole('complementary', { name: '运行详情工作区' })).toHaveTextContent('已形成带来源的研究摘要');
+    expect(screen.getAllByRole('heading', { name: '深度研究' }).length).toBeGreaterThan(0);
+    expect(screen.getByText('2 个')).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('button', { name: /搜索完成/ }));
     expect(runtimeProps.onSelect).toHaveBeenCalledWith({ kind: 'stage', runId: 'run-1', operationId: 'tool-1', stageId: 'search-results' });
-    expect(screen.queryByText(/storageKey|storageRef|rawBody/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/storageKey|storageRef|rawBody|原始 observation/)).not.toBeInTheDocument();
   });
 
-  it('详情首屏按“动作→目的→结果→状态”顺序，空字段省略，技术详情不含 observation', () => {
+  it('过程 tab 使用 toolResult 渲染，不回退 observation', () => {
     const runtimeProps = props();
-    const { container } = render(<RuntimeWorkspace {...runtimeProps} target={{ kind: 'operation', runId: 'run-1', operationId: 'tool-1' }} />);
-    const text = container.querySelector<HTMLElement>('[class*="detailBody"]')?.textContent ?? '';
-    // 该夹具没有可读输入摘要；P1-2 要求空字段省略，因此不参与顺序断言。
-    const order = ['执行动作', '这一步的目的', '结果摘要', '状态 / 耗时 / 步骤'];
-    order.reduce((previous, label) => {
-      const index = text.indexOf(label);
-      expect(index).toBeGreaterThan(previous);
-      return index;
-    }, -1);
-    const details = screen.getByText('技术详情').closest('details');
-    expect(details).not.toHaveAttribute('open');
-    expect(details).not.toHaveTextContent('原始 observation');
-    expect(details).toHaveTextContent('tool-1');
+    render(<RuntimeWorkspace {...runtimeProps} />);
+    expect(screen.getByText('已形成带来源的研究摘要')).toBeInTheDocument();
+    expect(screen.queryByText('原始 observation 不应进入产品 UI')).not.toBeInTheDocument();
   });
 
-  it('执行代码首屏给出可读目的/输入/结果，产品 UI 不展示 observation', () => {
+  it('代码过程使用 T-24 执行输出，不展示 observation', () => {
     const runtimeProps = props();
     const codeOperation: RuntimeOperation = {
       ...operation,
       toolName: 'code_execution',
       argumentsSummary: '{"source":"print(42)"}',
       resultSummary: '执行完成',
-      observation: 'Python 执行成功。\nstdout:\n计算完成：42\n本次生成文件：outputs/result.txt。',
+      toolResult: JSON.stringify({ command: 'python -c print(42)', stdout: '计算完成：42', exitCode: 0 }),
+      observation: 'Python 执行成功。\nstdout:\n不应展示的内部观察',
+      stages: [],
     };
-    const { container } = render(<RuntimeWorkspace {...runtimeProps}
+    render(<RuntimeWorkspace {...runtimeProps}
       target={{ kind: 'operation', runId: 'run-1', operationId: 'tool-1' }}
       operationsByRunId={{ 'run-1': [codeOperation] }} />);
-    const firstScreen = container.querySelector<HTMLElement>('dl[class*="facts"]')?.textContent ?? '';
-    expect(firstScreen).toContain('运行一段 Python 代码并取回输出');
-    expect(firstScreen).toContain('Python 源码 · 1 行');
-    expect(firstScreen).toContain('结果摘要');
-    expect(firstScreen).toContain('执行完成');
-    expect(firstScreen).not.toContain('计算完成：42');
-    expect(firstScreen).not.toContain('print(42)');
-    const details = screen.getByText('技术详情').closest('details');
-    expect(details).not.toHaveTextContent('原始 observation');
-    expect(details).not.toHaveTextContent('Python 执行成功');
+    expect(screen.getByRole('heading', { name: '执行输出' })).toBeInTheDocument();
+    expect(screen.getByText('计算完成：42')).toBeInTheDocument();
+    expect(screen.queryByText(/不应展示的内部观察/)).not.toBeInTheDocument();
   });
 
-  it('目的/输入/结果为空时省略字段，不显示“该步骤无摘要”', () => {
+  it('没有 toolResult 时显示无详细结果，不显示 observation 或死文案', () => {
     const runtimeProps = props();
     const emptyOperation: RuntimeOperation = {
       ...operation,
+      toolResult: null,
       argumentsSummary: undefined,
       resultSummary: undefined,
       errorMessage: undefined,
       observation: '/secret/observation 不应进入首屏',
       stages: [],
     };
-    const { container } = render(<RuntimeWorkspace {...runtimeProps}
+    render(<RuntimeWorkspace {...runtimeProps}
       target={{ kind: 'operation', runId: 'run-1', operationId: 'tool-1' }}
       operationsByRunId={{ 'run-1': [emptyOperation] }} />);
-    const firstScreen = container.querySelector<HTMLElement>('dl[class*="facts"]')?.textContent ?? '';
-    expect(firstScreen).toContain('执行动作');
-    expect(firstScreen).not.toContain('这一步的目的');
-    expect(firstScreen).not.toContain('输入摘要');
-    expect(firstScreen).not.toContain('结果摘要');
-    expect(firstScreen).not.toContain('该步骤无摘要');
-    expect(firstScreen).not.toContain('/secret/');
+    expect(screen.queryByText('/secret/')).not.toBeInTheDocument();
+    expect(screen.queryByText('该步骤无摘要')).not.toBeInTheDocument();
   });
 
   it('展示受控阶段详情且不输出原始 JSON', () => {
@@ -97,12 +83,12 @@ describe('RuntimeWorkspace', () => {
     expect(screen.getByText(/原始数据不会直接显示/)).toBeInTheDocument();
   });
 
-  it('桌面阶段详情保持研究概览和阶段导航同屏，不需要进入返回页', () => {
+  it('阶段详情只显示受控阶段内容，不再重复研究概览与阶段导航', () => {
     const runtimeProps = props();
     render(<RuntimeWorkspace {...runtimeProps} target={{ kind: 'stage', runId: 'run-1', operationId: 'tool-1', stageId: 'search-results' }} />);
-    expect(screen.getByRole('navigation', { name: '研究阶段' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '查看总体结果与限制' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '返回研究概览' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '搜索完成' })).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: '研究阶段' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '查看总体结果与限制' })).not.toBeInTheDocument();
   });
 
   it('阶段详情安全展示 versioned adapter 提供的来源链接', () => {
@@ -116,10 +102,9 @@ describe('RuntimeWorkspace', () => {
     const runtimeProps = props();
     render(<RuntimeWorkspace {...runtimeProps} operationsByRunId={{ 'run-1': [{ ...operation, toolName: 'code_interpreter' }] }} />);
     expect(screen.getByRole('heading', { name: '多步代码分析详情' })).toBeInTheDocument();
-    expect(screen.getByLabelText('多步代码分析概览')).toBeInTheDocument();
   });
 
-  it('产物区用统一查看器加载后端许可的预览并保留放大和下载', async () => {
+  it('产物区用统一查看器加载后端许可的预览并保留下载', async () => {
     const previousFetch = globalThis.fetch;
     globalThis.fetch = vi.fn().mockResolvedValue({ ok: true, headers: new Headers({ 'content-type': 'text/markdown' }), text: async () => '# 可阅读的研究报告' });
     const runtimeProps = props();
@@ -127,7 +112,7 @@ describe('RuntimeWorkspace', () => {
       render(<RuntimeWorkspace {...runtimeProps} view="artifacts" target={{ kind: 'artifact', runId: 'run-1', artifactId: 'artifact-1' }} />);
       expect(await screen.findByRole('heading', { name: '可阅读的研究报告' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: '下载文件 研究报告.md' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: '放大阅读 研究报告.md' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /放大阅读/ })).not.toBeInTheDocument();
     } finally { globalThis.fetch = previousFetch; }
   });
 
@@ -143,27 +128,27 @@ describe('RuntimeWorkspace', () => {
     } finally { globalThis.fetch = previousFetch; }
   });
 
-  it('过程与产物一级视图通过受控回调切换，产物视图保留放大入口', async () => {
+  it('过程与产物一级视图通过受控回调切换，产物预览保持内联', async () => {
     const runtimeProps = props();
     const { rerender } = render(<RuntimeWorkspace {...runtimeProps} />);
     await userEvent.setup().click(screen.getByRole('tab', { name: /产物/ }));
     expect(runtimeProps.onViewChange).toHaveBeenCalledWith('artifacts');
     rerender(<RuntimeWorkspace {...runtimeProps} view="artifacts" target={{ kind: 'artifact', runId: 'run-1', artifactId: 'artifact-1' }} />);
-    expect(screen.getByRole('button', { name: '放大阅读 研究报告.md' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /放大阅读/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '下载文件 研究报告.md' })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('预览服务暂时不可用'));
   });
 
-  it('折叠、专注与恢复跟随均由外部受控状态负责', async () => {
+  it('折叠与专注由外部受控状态负责，不再出现跟随按钮', async () => {
     const runtimeProps = props();
     render(<RuntimeWorkspace {...runtimeProps} />);
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: '折叠运行详情' }));
     await user.click(screen.getByRole('button', { name: '进入详情专注模式' }));
-    await user.click(screen.getByRole('button', { name: '恢复跟随最新' }));
     expect(runtimeProps.onCollapsedChange).toHaveBeenCalledWith(true);
     expect(runtimeProps.onFocusedChange).toHaveBeenCalledWith(true);
-    expect(runtimeProps.onResumeFollowing).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: /跟随最新/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('正在跟随最新')).not.toBeInTheDocument();
   });
 
   it('移动 Sheet 关闭动作交给受控 Dialog 并保留同一详情内容', async () => {
@@ -179,5 +164,80 @@ describe('RuntimeWorkspace', () => {
     render(<RuntimeWorkspace {...runtimeProps} target={{ kind: 'stage', runId: 'run-1', operationId: 'tool-1', stageId: 'search-results' }} mobileOpen />);
     await userEvent.setup().click(screen.getByRole('button', { name: '返回研究概览' }));
     expect(runtimeProps.onSelect).toHaveBeenCalledWith({ kind: 'operation', runId: 'run-1', operationId: 'tool-1' });
+  });
+
+  it('header 只在上下文与标题不同时显示，不重复产物/文件/过程标题', () => {
+    const runtimeProps = props();
+    const headerText = () => screen.getByRole('complementary', { name: '运行详情工作区' })
+      .querySelector('header')?.textContent ?? '';
+    const safeArtifact = { ...artifact, previewSupported: false, downloadSupported: false, accessState: 'UNAVAILABLE' as const, preview: undefined };
+    const { rerender } = render(<RuntimeWorkspace {...runtimeProps}
+      view="artifacts" target={{ kind: 'artifact', runId: 'run-1', artifactId: 'artifact-1' }}
+      artifactsById={{ 'artifact-1': safeArtifact }} />);
+    expect(headerText()).toContain('工作台');
+    expect(headerText()).toContain('研究报告.md');
+
+    rerender(<RuntimeWorkspace {...runtimeProps} view="artifacts" target={undefined} />);
+    expect(headerText()).toContain('工作台产物');
+    expect(headerText()).not.toContain('产物产物');
+
+    rerender(<RuntimeWorkspace {...runtimeProps} view="files" target={undefined} sessionFiles={[]} />);
+    expect(headerText()).toContain('工作台会话文件');
+
+    rerender(<RuntimeWorkspace {...runtimeProps} view="process" target={undefined} />);
+    expect(headerText()).toContain('运行过程');
+    expect(headerText()).not.toContain('工具过程');
+  });
+
+  it('产物 tab 选中产物时 host 只保留一个标题，viewer 不再重复 h2', () => {
+    const safeArtifact = { ...artifact, previewSupported: false, preview: undefined };
+    render(<RuntimeWorkspace {...props()} view="artifacts"
+      target={{ kind: 'artifact', runId: 'run-1', artifactId: 'artifact-1' }}
+      artifactsById={{ 'artifact-1': safeArtifact }} />);
+    expect(screen.getAllByRole('heading', { name: '研究报告.md' })).toHaveLength(1);
+  });
+
+  it('文件 tab 只保留一个“会话文件”标题，列表不再重复标题', () => {
+    render(<RuntimeWorkspace {...props()} view="files" target={undefined} sessionFilesState="READY"
+      sessionFiles={[{
+        fileId: 'f-1', sessionId: 's-1', name: 'brief.pdf', mimeType: 'application/pdf', size: 2048,
+        status: 'READY', createdAt: '2026-11-29T00:00:00Z', preview: { kind: 'pdf', schemaVersion: 'v1' }, downloadSupported: true,
+      }]} />);
+    expect(screen.getAllByText('会话文件')).toHaveLength(1);
+    expect(screen.getByText('1 个文件')).toBeInTheDocument();
+  });
+
+  it('移动 sheet 文件 tab 也只有一个标题', () => {
+    render(<RuntimeWorkspace {...props()} view="files" target={undefined} mobileOpen sessionFilesState="READY"
+      sessionFiles={[{
+        fileId: 'f-1', sessionId: 's-1', name: 'brief.pdf', mimeType: 'application/pdf', size: 2048,
+        status: 'READY', createdAt: '2026-11-29T00:00:00Z', preview: { kind: 'pdf', schemaVersion: 'v1' }, downloadSupported: true,
+      }]} />);
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getAllByText('会话文件')).toHaveLength(1);
+  });
+
+  it('.detailBody 主正文使用 14px token，时间/计数/状态等元信息保持 12px', () => {
+    const css = readFileSync('src/features/runtime-workspace/RuntimeWorkspace.module.css', 'utf8');
+    const block = css.match(/\.detailBody\s*\{([^}]*)\}/s)?.[1] ?? '';
+    expect(block).toMatch(/font-size:\s*var\(--fs-ui\)/);
+    expect(block).not.toMatch(/font-size:\s*var\(--fs-meta\)/);
+    expect(css).toMatch(/\.facts dt[^}]*font-size:\s*var\(--fs-meta\)/s);
+  });
+
+  it('阶段摘要与详情按 Markdown 渲染，不出现字面量 ## 或表格分隔符', () => {
+    const runtimeProps = props();
+    const stage = {
+      ...operation.stages[0],
+      summary: '## 搜索结论\n\n**2 条来源**',
+      details: [{ label: '公开文档', value: '## 来源页\n\nexample.com' }],
+    };
+    render(<RuntimeWorkspace {...runtimeProps}
+      target={{ kind: 'stage', runId: 'run-1', operationId: 'tool-1', stageId: 'search-results' }}
+      operationsByRunId={{ 'run-1': [{ ...operation, stages: [stage] }] }} />);
+    expect(screen.getByRole('heading', { name: '搜索结论' })).toBeInTheDocument();
+    expect(screen.getByText('2 条来源')).toBeInTheDocument();
+    expect(screen.queryByText('## 搜索结论')).not.toBeInTheDocument();
+    expect(screen.queryByText('## 来源页')).not.toBeInTheDocument();
   });
 });

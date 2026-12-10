@@ -1,0 +1,37 @@
+import { describe, expect, it } from 'vitest';
+import { artifactTypePresentation, artifactVisualKind } from './artifactTypePresentation';
+
+describe('artifactTypePresentation', () => {
+  it.each([
+    ['markdown', 'markdown', 'neutral', true],
+    ['html', 'html', 'brand', true],
+    ['html-slides', 'html', 'brand', true],
+    ['image', 'image', 'neutral', false],
+    ['pdf', 'pdf', 'danger', false],
+    ['docx', 'docx', 'neutral', false],
+    ['spreadsheet', 'spreadsheet', 'success', true],
+    ['text', 'text', 'neutral', true],
+  ] as const)('preview kind %s -> %s (%s, source=%s)', (kind, expectedKind, tone, sourceCapable) => {
+    const presentation = artifactTypePresentation({ preview: { kind } });
+    expect(presentation.kind).toBe(expectedKind);
+    expect(presentation.tone).toBe(tone);
+    expect(presentation.sourceCapable).toBe(sourceCapable);
+    expect(presentation.icon).toBeTruthy();
+  });
+
+  it('无 preview 时只用 MIME 兜底展示身份，未知落文本中性态', () => {
+    expect(artifactVisualKind({ mimeType: 'image/png' })).toBe('image');
+    expect(artifactVisualKind({ mimeType: 'application/pdf' })).toBe('pdf');
+    expect(artifactVisualKind({ mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' })).toBe('docx');
+    expect(artifactVisualKind({ mimeType: 'text/csv' })).toBe('spreadsheet');
+    expect(artifactVisualKind({ mimeType: 'text/html' })).toBe('html');
+    expect(artifactVisualKind({ mimeType: 'text/markdown' })).toBe('markdown');
+    expect(artifactVisualKind({ mimeType: 'application/octet-stream' })).toBe('text');
+    expect(artifactVisualKind({})).toBe('text');
+  });
+
+  it('8 个 preview kind 覆盖 7 个展示类型', () => {
+    const kinds = ['markdown', 'html', 'html-slides', 'image', 'pdf', 'docx', 'spreadsheet', 'text'];
+    expect(new Set(kinds.map((kind) => artifactVisualKind({ preview: { kind } }))).size).toBe(7);
+  });
+});

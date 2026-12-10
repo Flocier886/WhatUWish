@@ -1,4 +1,4 @@
-import { Download, ExternalLink } from 'lucide-react';
+import { Download, ExternalLink, LayoutPanelTop } from 'lucide-react';
 import { useSyncExternalStore, useState } from 'react';
 import type { GenUiCanvas } from './projectGenUiCanvases';
 import GenUiInline from './GenUiInline';
@@ -6,7 +6,12 @@ import { applyUiPatches } from './applyUiPatch';
 import { genUiLocalScopeKey, getLocalUiPatches, getGenUiLocalSnapshot, subscribeGenUiLocalTree } from './genUiLocalTreeStore';
 import { exportGenUiFile, type GenUiExportFormat } from './genUiExport';
 
-export function GenUiCanvasView({ canvas, onOpenWorkspace }: { canvas: GenUiCanvas; onOpenWorkspace?: () => void }) {
+/**
+ * 主对话只保留紧凑入口；完整交互画布在唯一 host 的“画布”tab 内渲染。
+ */
+export function GenUiCanvasView({ canvas, onOpenWorkspace, compactEntry = false }: {
+  canvas: GenUiCanvas; onOpenWorkspace?: () => void; compactEntry?: boolean;
+}) {
   useSyncExternalStore(subscribeGenUiLocalTree, getGenUiLocalSnapshot, getGenUiLocalSnapshot);
   const [exporting, setExporting] = useState<GenUiExportFormat>();
   const [error, setError] = useState('');
@@ -19,6 +24,16 @@ export function GenUiCanvasView({ canvas, onOpenWorkspace }: { canvas: GenUiCanv
     catch (cause) { setError(cause instanceof Error ? cause.message : '导出失败。'); }
     finally { setExporting(undefined); }
   };
+
+  if (compactEntry) {
+    const meta = canvas.issue ?? (canvas.patchCount > 0 ? `已更新 ${canvas.patchCount} 处` : '可交互');
+    return <button type="button" className="genui-entry" aria-label="打开交互画布" onClick={onOpenWorkspace}>
+      <LayoutPanelTop size={16} aria-hidden="true" />
+      <span className="genui-entry-copy"><strong>交互画布</strong><small>{meta}</small></span>
+      <span className="genui-entry-action">打开画布<ExternalLink size={14} aria-hidden="true" /></span>
+    </button>;
+  }
+
   return <section className="genui-surface" aria-label="交互画布">
     <div className="genui-toolbar">
       <strong>交互画布</strong>

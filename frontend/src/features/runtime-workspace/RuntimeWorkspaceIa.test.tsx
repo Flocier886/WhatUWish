@@ -19,34 +19,30 @@ function llmEvent(sequence: number): RuntimeEvent {
 
 function props(overrides: Partial<RuntimeWorkspaceProps> = {}): RuntimeWorkspaceProps {
   return {
-    view: 'overview', target: undefined, following: true, hasNewActivity: false,
+    view: 'process', target: undefined,
     sessionRunIds: ['run-1'], operationsByRunId: { 'run-1': [] }, artifactsById: {},
-    width: 480, collapsed: false, focused: false, mobileOpen: false,
+    width: 560, collapsed: false, focused: false, mobileOpen: false,
     onMobileOpenChange: vi.fn(), onMobileCloseAutoFocus: vi.fn(), onSelect: vi.fn(), onViewChange: vi.fn(),
-    onResumeFollowing: vi.fn(), onWidthChange: vi.fn(), onCollapsedChange: vi.fn(), onFocusedChange: vi.fn(),
+    onWidthChange: vi.fn(), onCollapsedChange: vi.fn(), onFocusedChange: vi.fn(),
     runsById: { 'run-1': run }, eventsByRunId: { 'run-1': [llmEvent(1)] },
     ...overrides,
   };
 }
 
-describe('RuntimeWorkspace 五区 IA', () => {
-  it('固定四个基础 tab，桌面无接管时隐藏', () => {
+describe('RuntimeWorkspace 单工作台 IA', () => {
+  it('固定三项 tab 过程/产物/文件，没有概览；画布/桌面按需隐藏', () => {
     render(<RuntimeWorkspace {...props()} />);
     const labels = screen.getAllByRole('tab').map((tab) => tab.textContent);
-    expect(labels.map((label) => label?.replace(/\d+/g, '').trim())).toEqual(['概览', '过程', '产物', '文件']);
+    expect(labels.map((label) => label?.replace(/\d+/g, '').trim())).toEqual(['过程', '产物', '文件']);
+    expect(screen.queryByRole('tab', { name: /概览/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: /桌面/ })).not.toBeInTheDocument();
   });
 
-  it('默认概览展示 Run 状态与最终结论', () => {
-    render(<RuntimeWorkspace {...props()} />);
-    expect(screen.getByText('已完成')).toBeInTheDocument();
-    expect(screen.getByText('这是最终回答')).toBeInTheDocument();
-  });
-
-  it('纯 LLM Run 的过程区显示模型步骤', () => {
+  it('纯 LLM Run 的过程区显示完整模型步骤，不暴露模型标识', () => {
     render(<RuntimeWorkspace {...props({ view: 'process' })} />);
     expect(screen.getByRole('heading', { name: '模型步骤' })).toBeInTheDocument();
-    expect(screen.getAllByText('模型步骤')[1]?.closest('summary')).not.toHaveTextContent('model-x');
+    expect(screen.queryByText('技术信息')).not.toBeInTheDocument();
+    expect(screen.queryByText(/model-x/)).not.toBeInTheDocument();
     expect(screen.getAllByText(/步骤 1 的文本/).length).toBeGreaterThan(0);
   });
 
@@ -80,9 +76,9 @@ describe('RuntimeWorkspace 五区 IA', () => {
     expect(screen.queryByText('该桌面接管已结束')).not.toBeInTheDocument();
   });
 
-  it('URL 指向桌面但没有待处理接管时降级概览并提示一次', () => {
+  it('URL 指向桌面但没有待处理接管时降级过程并提示一次', () => {
     render(<RuntimeWorkspace {...props({ view: 'desktop' })} />);
     expect(screen.getByText('该桌面接管已结束')).toBeInTheDocument();
-    expect(screen.getByText('这是最终回答')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '模型步骤' })).toBeInTheDocument();
   });
 });

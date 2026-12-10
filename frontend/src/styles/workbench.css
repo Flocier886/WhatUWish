@@ -1,9 +1,9 @@
 /* Workbench shell: warm paper canvas, ink-blue accent, quiet chrome. */
 
 .wb-app {
-  /* T-27 混合外壳：S1 轻侧栏 + S2 680px 检查器浮层。 */
+  /* S1 轻侧栏 + A 方向唯一 560px 工作台 host。 */
   --shell-rail-width: 264px;
-  --shell-inspector-width: 680px;
+  --shell-inspector-width: 560px;
   min-height: 100vh;
   display: flex;
   background: var(--canvas);
@@ -103,7 +103,6 @@
   background: var(--surface);
   color: var(--ink);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(23, 23, 23, .05);
 }
 
 .wb-rail-archive-link {
@@ -194,7 +193,6 @@
   border-color: var(--line);
   background: var(--surface);
   color: var(--ink);
-  box-shadow: var(--shadow-card);
 }
 
 .wb-session span {
@@ -517,6 +515,14 @@
   text-align: center;
 }
 
+/* T-39：桌面 host 停靠时，主对话在变窄的剩余宽度内保持约 572–592 的阅读列。 */
+.wb-chat-host-docked .conversation-stream,
+.wb-chat-host-docked .conversation-welcome,
+.wb-chat-host-docked .wb-composer,
+.wb-chat-host-docked .wb-connection-notice {
+  width: min(calc(100% - 24px), var(--content-width));
+}
+
 /* 回放路由只读：不渲染输入区，明确告诉用户不会重新执行任务。
    运行深链会打开检查器浮层，提示放在浮层顶部才不会被遮罩盖住。 */
 .wb-replay-notice {
@@ -533,7 +539,7 @@
 /* ---------- Conversation surface ---------- */
 
 .wb-app .conversation-welcome {
-  max-width: 620px;
+  max-width: var(--content-width);
   margin-top: 14vh;
   margin-inline: auto;
   text-align: center;
@@ -543,8 +549,8 @@
   width: 44px;
   height: 44px;
   margin: 0 auto 18px;
-  border-radius: 12px;
-  box-shadow: 0 6px 18px rgba(28, 26, 23, .10);
+  border-radius: var(--radius-button);
+  box-shadow: none;
 }
 
 .wb-app .conversation-welcome h1 {
@@ -560,7 +566,7 @@
   margin: 10px auto 0;
   color: var(--muted);
   font-size: var(--fs-ui);
-  line-height: 1.75;
+  line-height: var(--lh-ui);
 }
 
 .wb-app .suggestion-grid {
@@ -674,8 +680,9 @@
   width: 28px;
   height: 28px;
   flex-basis: 28px;
-  border-radius: 8px;
+  border-radius: var(--radius-button);
   font-size: var(--fs-meta);
+  font-weight: 600;
 }
 
 .wb-app .user-avatar {
@@ -683,14 +690,14 @@
 }
 
 .wb-app .message-bubble {
-  max-width: min(560px, 86%);
+  max-width: 100%;
   padding: 10px 14px;
-  border-radius: 14px;
-  border-top-right-radius: 14px;
+  border-radius: var(--radius-card);
+  border-top-right-radius: var(--radius-card);
   background: var(--surface-muted);
   box-shadow: none;
   font-size: var(--fs-ui);
-  line-height: 1.65;
+  line-height: var(--lh-ui);
 }
 
 .wb-app .message-bubble p {
@@ -701,7 +708,7 @@
 .wb-app .agent-avatar {
   color: var(--brand-blue);
   background: var(--brand-blue-soft);
-  border: 1px solid #dbe6ef;
+  border: 1px solid var(--line);
 }
 
 .wb-app .agent-message-content {
@@ -718,8 +725,8 @@
   min-height: 28px;
   padding: 4px 10px 4px 5px;
   color: var(--brand-blue);
-  border-color: #dbe6ef;
-  border-radius: 8px;
+  border-color: var(--line);
+  border-radius: var(--radius-button);
   background: var(--brand-blue-soft);
   font-weight: 500;
 }
@@ -738,8 +745,8 @@
 
 .wb-app .live-status-icon {
   color: var(--brand-blue);
-  border-radius: 5px;
-  background: #fff;
+  border-radius: var(--radius-xs);
+  background: var(--surface);
 }
 
 .wb-app .live-status-dots i {
@@ -789,8 +796,8 @@
 }
 
 .wb-app .conversation-activity-failed {
-  border-color: #ecd2ce;
-  background: #fdf7f6;
+  border-color: var(--danger);
+  background: var(--danger-soft);
 }
 
 .wb-app .conversation-activity-failed .activity-icon {
@@ -1076,7 +1083,7 @@
 }
 
 .wb-upload-error {
-  border-color: #e8c9c5;
+  border-color: var(--danger);
   color: var(--red);
 }
 
@@ -1125,7 +1132,7 @@
 
 /* ---------- Inspector ---------- */
 
-/* T-27：检查器不再占用主对话列，改为 680px 浮层 + 遮罩；窄屏全屏。 */
+/* A 单工作台：560px 浮层 + 遮罩；窄屏全屏 sheet。 */
 .wb-inspector-scrim {
   position: fixed;
   z-index: 69;
@@ -1139,8 +1146,8 @@
   z-index: 70;
   inset-block: 0;
   inset-inline-end: 0;
-  /* Portal 挂在 body 下，读不到 .wb-app 的局部变量；保留 680px 兜底。 */
-  width: min(var(--shell-inspector-width, 680px), 100%);
+  /* Portal 挂在 body 下，读不到 .wb-app 的局部变量；保留 560px 兜底。 */
+  width: min(var(--shell-inspector-width, 560px), 100%);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1154,6 +1161,21 @@
 .wb-inspector-panel > * {
   flex: 1 1 auto;
   min-height: 0;
+}
+
+/* T-39 / D-062：桌面停靠列。与主对话并列，不覆盖、不锁焦点。 */
+.wb-inspector-panel-docked {
+  position: relative;
+  z-index: 1;
+  inset: auto;
+  flex: 0 0 min(var(--shell-inspector-width, 560px), 100%);
+  width: min(var(--shell-inspector-width, 560px), 100%);
+  height: 100%;
+  min-height: 0;
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: none;
+  animation: none;
 }
 
 .wb-inspector-sr-title {
@@ -1657,21 +1679,21 @@
   gap: 10px;
   margin: 10px 18px 0;
   padding: 8px 12px;
-  border: 1px solid #e5c78f;
-  border-radius: 8px;
-  background: #fdf7ea;
-  color: #7d5a12;
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-button);
+  background: var(--warning-soft);
+  color: var(--warning);
   font-size: var(--fs-meta);
 }
 
 .wb-inline-alert button {
   flex: none;
-  min-height: 26px;
+  min-height: 40px;
   padding: 0 10px;
-  border: 1px solid #d8b978;
-  border-radius: 6px;
-  background: #fff;
-  color: #7d5a12;
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-button);
+  background: var(--surface);
+  color: var(--warning);
   font-size: var(--fs-meta);
 }
 
@@ -1702,41 +1724,4 @@
 
 .wb-inspector-state p {
   font-size: var(--fs-meta);
-}
-
-/* ---------- T-24 B：按需工具详情检查器 ---------- */
-
-.wb-tool-detail-dock {
-  flex: 0 0 460px;
-  width: 460px;
-  min-width: 0;
-  height: 100%;
-  overflow: hidden;
-  border-left: 1px solid var(--line);
-  background: var(--surface);
-}
-
-@media (max-width: 1100px) and (min-width: 901px) {
-  .wb-tool-detail-dock {
-    flex-basis: 400px;
-    width: 400px;
-  }
-}
-
-.wb-tool-detail-scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 79;
-  background: rgb(0 0 0 / 28%);
-}
-
-.wb-tool-detail-sheet {
-  position: fixed;
-  inset: 0;
-  z-index: 80;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  background: var(--surface);
-  outline: none;
 }

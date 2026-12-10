@@ -5,7 +5,7 @@
   padding: 7px 10px;
   overflow-x: auto;
   border-bottom: 1px solid var(--line);
-  background: #fff;
+  background: var(--surface);
   scrollbar-width: none;
 }
 .tabs::-webkit-scrollbar { display: none; }
@@ -13,7 +13,7 @@
 .tabs button {
   position: relative;
   min-width: 0;
-  min-height: 33px;
+  min-height: 36px;
   flex: 1 0 auto;
   display: inline-flex;
   align-items: center;
@@ -21,7 +21,7 @@
   gap: 5px;
   padding: 0 9px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: var(--radius-button);
   color: var(--muted);
   background: transparent;
   font-size: var(--fs-meta);
@@ -32,3 +32,7 @@
 .tabs button:focus-visible { outline: 2px solid var(--brand-blue); outline-offset: 1px; }
 .tabs small { min-width: 17px; padding: 1px 5px; border-radius: 999px; color: var(--muted); background: var(--surface-muted); font-size: var(--fs-meta); }
 .tabs i { width: 6px; height: 6px; border-radius: 50%; background: var(--red); }
+
+@media (max-width: 640px) {
+  .tabs button { min-height: 40px; }
+}

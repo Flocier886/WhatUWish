@@ -2,6 +2,15 @@
 
 export type AppErrorAction = 'LOGIN' | 'RETRY' | 'BACK' | 'FIX_INPUT' | 'CONTACT_SUPPORT' | 'REFRESH';
 
+/** 409 RUN_IN_PROGRESS 的已有活跃 Run 身份；只允许 api-envelope 白名单填充这两个字段。 */
+export interface AppErrorDetails {
+  activeRunId?: string;
+  activeSessionId?: string;
+}
+
+/** 并发冲突的安全文案；后端 message 只作兜底，界面固定使用该句。 */
+export const RUN_IN_PROGRESS_MESSAGE = '当前会话已有运行中的任务，请等待完成或先停止';
+
 export interface AppErrorInput {
   status: number;
   code: string;
@@ -9,6 +18,7 @@ export interface AppErrorInput {
   retryable?: boolean;
   action?: AppErrorAction;
   traceId?: string;
+  details?: AppErrorDetails;
 }
 
 const ACTIONS = new Set<AppErrorAction>(['LOGIN', 'RETRY', 'BACK', 'FIX_INPUT', 'CONTACT_SUPPORT', 'REFRESH']);
@@ -20,6 +30,7 @@ export class AppError extends Error {
   readonly retryable: boolean;
   readonly action?: AppErrorAction;
   readonly traceId?: string;
+  readonly details?: AppErrorDetails;
 
   constructor(input: AppErrorInput) {
     super(input.message);
@@ -29,7 +40,28 @@ export class AppError extends Error {
     this.retryable = input.retryable ?? false;
     this.action = input.action;
     this.traceId = input.traceId;
+    this.details = input.details;
   }
+}
+
+/**
+ * 只有 409 且带活跃 Run 身份才是“已有任务在跑”的并发冲突。
+ * 普通 409 没有 details，仍按既有 CONFLICT/REFRESH 处理。
+ */
+export function runInProgressDetails(error: unknown): AppErrorDetails | undefined {
+  if (!isAppError(error) || error.status !== 409 || !error.details) return undefined;
+  if (!error.details.activeRunId && !error.details.activeSessionId) return undefined;
+  return error.details;
+}
+
+/** 打开已有活跃 Run 的唯一 URL 约定；缺少会话身份时无法定位，返回 undefined。 */
+export function activeRunPath(details: AppErrorDetails | undefined): string | undefined {
+  const sessionId = details?.activeSessionId;
+  if (!sessionId) return undefined;
+  const params = new URLSearchParams();
+  if (details?.activeRunId) params.set('run', details.activeRunId);
+  params.set('panel', 'process');
+  return `/c/${encodeURIComponent(sessionId)}?${params.toString()}`;
 }
 
 export function isAppError(value: unknown): value is AppError {

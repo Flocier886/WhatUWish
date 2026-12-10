@@ -5,7 +5,7 @@ import type { ArtifactContentDataSource } from './gateway/ArtifactContentDataSou
 import { artifactRendererRegistry } from './renderers/artifactRenderers';
 import { useArtifactDownload } from './useArtifactDownload';
 import { useArtifactPreview, type ArtifactPreviewStatus } from './useArtifactPreview';
-import styles from './ArtifactPreviewDialog.module.css';
+import styles from './ArtifactPreview.module.css';
 
 const statusMessage: Record<Exclude<ArtifactPreviewStatus, 'IDLE' | 'LOADING' | 'READY'>, string> = {
   FORBIDDEN: '你当前没有权限访问这个文件。',
@@ -14,7 +14,16 @@ const statusMessage: Record<Exclude<ArtifactPreviewStatus, 'IDLE' | 'LOADING' | 
   NETWORK_ERROR: '预览服务暂时不可用，请稍后重试。',
 };
 
-export function ArtifactPreviewContent({ artifact, dataSource, open = true, className }: { artifact?: ArtifactReference; dataSource: ArtifactContentDataSource; open?: boolean; className?: string }) {
+export type ArtifactContentViewMode = 'preview' | 'source';
+
+export function ArtifactPreviewContent({ artifact, dataSource, open = true, className, viewMode = 'preview' }: {
+  artifact?: ArtifactReference;
+  dataSource: ArtifactContentDataSource;
+  open?: boolean;
+  className?: string;
+  /** 源码模式复用同一内容 API；仅文本结果可显示，二进制不伪造源码。 */
+  viewMode?: ArtifactContentViewMode;
+}) {
   const scrollRootRef = useRef<HTMLDivElement>(null);
   const Renderer = artifactRendererRegistry.resolve(artifact?.preview);
   const canLoad = Boolean(Renderer && artifact?.previewSupported && artifact.accessState !== 'FORBIDDEN' && artifact.accessState !== 'NOT_FOUND' && artifact.accessState !== 'UNAVAILABLE');
@@ -24,11 +33,14 @@ export function ArtifactPreviewContent({ artifact, dataSource, open = true, clas
   const status = artifact?.accessState === 'FORBIDDEN' ? 'FORBIDDEN'
     : artifact?.accessState === 'NOT_FOUND' ? 'NOT_FOUND'
       : preview.status;
+  const sourceMode = viewMode === 'source';
 
   return <div ref={scrollRootRef} className={className ?? styles.scrollRoot} data-testid="artifact-reader-scroll-root">
-    {status === 'LOADING' && <div className={styles.state} role="status"><LoaderCircle className={styles.spinner} size={22} />正在加载文件内容</div>}
-    {status === 'READY' && preview.value?.kind === 'text' && preview.value.content.trim() === '' && <div className={styles.state} role="status">这个文件没有可显示的内容。</div>}
-    {status === 'READY' && preview.value && (preview.value.kind === 'binary' || preview.value.content.trim() !== '') && Renderer && <Renderer preview={preview.value} scrollRootRef={scrollRootRef} onDownload={canDownload ? () => { void download(); } : undefined} />}
+    {status === 'LOADING' && <div className={styles.state} role="status"><LoaderCircle className={styles.spinner} size={22} />正在加载产物…</div>}
+    {status === 'READY' && sourceMode && preview.value?.kind === 'text' && <pre className={styles.sourceText} data-testid="artifact-source">{preview.value.content}</pre>}
+    {status === 'READY' && sourceMode && preview.value?.kind === 'binary' && <div className={styles.state} role="status">这个文件是二进制内容，没有可显示的源码；请使用预览或下载。</div>}
+    {status === 'READY' && !sourceMode && preview.value?.kind === 'text' && preview.value.content.trim() === '' && <div className={styles.state} role="status">这个文件没有可显示的内容。</div>}
+    {status === 'READY' && !sourceMode && preview.value && (preview.value.kind === 'binary' || preview.value.content.trim() !== '') && Renderer && <Renderer preview={preview.value} scrollRootRef={scrollRootRef} onDownload={canDownload ? () => { void download(); } : undefined} />}
     {status !== 'IDLE' && status !== 'LOADING' && status !== 'READY' && <div className={styles.state} role="alert">
       <p>{statusMessage[status]}</p>
       {(status === 'NETWORK_ERROR' || status === 'UNAVAILABLE') && <button type="button" className={styles.retryButton} onClick={preview.retry}><RefreshCw size={16} />重试</button>}

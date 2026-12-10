@@ -63,6 +63,16 @@ function TypeIcon({ item }: { item: ArtifactViewV1 }) {
   return <FileText size={18} aria-hidden="true" />;
 }
 
+/** 来源标签只保留人话；run-/session-/call- 等内部 ID 一律回退“本会话产物”。 */
+const INTERNAL_SOURCE_LABEL = /^(?:run|session|call|tool|artifact|llm|invocation|req|request|agent)[-_][\w-]+$/i;
+const UUID_LABEL = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function humanSourceLabel(provenance?: ArtifactViewV1['provenance']): string {
+  const label = artifactRunSourceLabel(provenance);
+  if (label === '本会话产物' || label === '图片生成工作台') return label;
+  return INTERNAL_SOURCE_LABEL.test(label) || UUID_LABEL.test(label) ? '本会话产物' : label;
+}
+
 function artifactBadges(item: ArtifactViewV1): string[] {
   const unavailable = item.access.state !== 'AVAILABLE' || !item.capabilities?.preview || !item.preview;
   return [
@@ -103,7 +113,7 @@ function ArtifactPreviewPanel({ item, sessionTitles, dataSource, online, onClose
   const size = formatArtifactSize(item.size);
   const time = formatArtifactTime(item.createdAt);
   const session = sessionName(item.sessionId, sessionTitles);
-  const runSource = artifactRunSourceLabel(item.provenance);
+  const sourceLabel = humanSourceLabel(item.provenance);
 
   const copyName = async () => {
     if (typeof navigator === 'undefined' || !navigator.clipboard) {
@@ -125,7 +135,7 @@ function ArtifactPreviewPanel({ item, sessionTitles, dataSource, online, onClose
         <h2 title={item.name}>{item.name}</h2>
         <p>{[typeLabel, size, time].filter(Boolean).join(' · ')}</p>
         <p>{session}</p>
-        <p data-artifact-provenance>来源 Run：{runSource}</p>
+        <p data-artifact-provenance>来源：{sourceLabel}</p>
       </div>
       <div className={styles.previewHeaderActions}>
         <IconButton label="复制名称" size="sm" onClick={() => { void copyName(); }}><Link2 size={16} aria-hidden="true" /></IconButton>
@@ -139,7 +149,7 @@ function ArtifactPreviewPanel({ item, sessionTitles, dataSource, online, onClose
       {workbench && <div className={styles.previewFallback}>
         <ImageIcon size={24} aria-hidden="true" />
         <h3>在图片生成中打开</h3>
-        <p>这是图片工作台产物；它的 runId 是执行 ID，不能在本页内联预览。</p>
+        <p>这是图片工作台产物，不能在本页内联预览。</p>
         <Link className={styles.primaryLink} to="/images">在图片生成中打开</Link>
       </div>}
 
@@ -486,24 +496,23 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
             const typeLabel = artifactTypeLabel(item.artifactType, item.preview?.kind);
             const size = formatArtifactSize(item.size);
             const time = formatArtifactTime(item.createdAt);
-            const runSource = artifactRunSourceLabel(item.provenance);
+            const sourceLabel = humanSourceLabel(item.provenance);
             const meta = [typeLabel, size].filter(Boolean).join(' · ');
             const toolStage = item.provenance?.stage ? toolActionLabels[item.provenance.stage] : undefined;
             // A：列表是文件行；完整摘要/provenance 在预览面板，不在行内铺开。
-            const visibleLabel = [item.name, typeLabel, size, runSource, toolStage, ...artifactBadges(item)]
-              .filter(Boolean).join('，');
+            // 不再手写 aria-label：按钮自身的可见文本就是 accessible name，
+            // 避免字段顺序与 DOM 顺序不一致触发 label-content-name-mismatch。
             return <li key={item.artifactId}>
               <button ref={(node) => {
                 if (node) rowRefs.current.set(item.artifactId, node);
                 else rowRefs.current.delete(item.artifactId);
               }} type="button" className={styles.row} data-selected={selectedRow ? 'true' : undefined}
                 aria-current={selectedRow ? 'true' : undefined}
-                aria-label={visibleLabel}
                 onClick={() => selectRow(item.artifactId)}>
                 <span className={styles.rowIcon}><TypeIcon item={item} /></span>
                 <span className={styles.rowCopy}>
                   <span className={styles.rowName} title={item.name}>{item.name}</span>
-                  {runSource && <span className={styles.rowSource} title={runSource}>来源 Run：{runSource}</span>}
+                  {sourceLabel && <span className={styles.rowSource} title={sourceLabel}>来源：{sourceLabel}</span>}
                   {toolStage && <span className={styles.rowTool}>{toolStage}</span>}
                 </span>
                 <span className={styles.rowMeta}>{meta || time || '类型未知'}</span>

@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
-import { buildToolDetailModel, clearToolDetailCacheForTests, toolDetailFamily } from './tool-detail-model';
+import {
+  HIDDEN_RESULT_PLACEHOLDER, WORKSPACE_FILE_FALLBACK, buildToolDetailModel, clearToolDetailCacheForTests,
+  displayFileName, humanPathText, sanitizeToolResultDisplay, toolDetailFamily,
+} from './tool-detail-model';
 
 function op(patch: Partial<RuntimeOperation> = {}): RuntimeOperation {
   return {
@@ -178,6 +181,84 @@ describe('tool-detail-model', () => {
     const second = buildToolDetailModel(op({ toolResult: '{"path":"a.md","content":"B"}' }));
     expect(first.read?.content).toBe('A');
     expect(second.read?.content).toBe('B');
+  });
+
+  it('displayFileName：只保留 basename，隐去目录/绝对路径/UUID；空值回退工作区文件', () => {
+    expect(displayFileName('outputs/report.md')).toBe('report.md');
+    expect(displayFileName('inputs/notes/a.md')).toBe('a.md');
+    expect(displayFileName('.whatuwish/observations/skill_view-1796709360797-1.txt')).toBe('skill_view-1796709360797-1.txt');
+    expect(displayFileName('C:\\Users\\agent\\report.md')).toBe('report.md');
+    expect(displayFileName('/home/agent/report.md')).toBe('report.md');
+    // 已有 basename 保持不变。
+    expect(displayFileName('report.md')).toBe('report.md');
+    // 空值、仅目录、盘符根、UUID 都回退。
+    expect(displayFileName(undefined)).toBe(WORKSPACE_FILE_FALLBACK);
+    expect(displayFileName('')).toBe(WORKSPACE_FILE_FALLBACK);
+    expect(displayFileName('   ')).toBe(WORKSPACE_FILE_FALLBACK);
+    expect(displayFileName('outputs/')).toBe(WORKSPACE_FILE_FALLBACK);
+    expect(displayFileName('outputs')).toBe(WORKSPACE_FILE_FALLBACK);
+    expect(displayFileName('inputs')).toBe(WORKSPACE_FILE_FALLBACK);
+    expect(displayFileName('.whatuwish')).toBe(WORKSPACE_FILE_FALLBACK);
+    expect(displayFileName('observations')).toBe(WORKSPACE_FILE_FALLBACK);
+    expect(displayFileName('inputs\\')).toBe(WORKSPACE_FILE_FALLBACK);
+    expect(displayFileName('C:\\')).toBe(WORKSPACE_FILE_FALLBACK);
+    expect(displayFileName('/home/agent/')).toBe(WORKSPACE_FILE_FALLBACK);
+    expect(displayFileName('00000000-0000-4000-8000-000000000000')).toBe(WORKSPACE_FILE_FALLBACK);
+  });
+
+  it('goal/resultSummary 只留路径 basename', () => {
+    const model = buildToolDetailModel(op({
+      toolName: 'workspace_read',
+      argumentsSummary: '读取 outputs/report.md',
+      resultSummary: '已读取 /home/agent/notes.md',
+    }));
+    expect(model.goal).toBe('读取 report.md');
+    expect(model.resultSummary).toBe('已读取 notes.md');
+  });
+
+  it('rawResult：嵌套 JSON 删除内部键、路径只留 basename，正文保留', () => {
+    const raw = JSON.stringify({
+      path: 'outputs/report.md',
+      storageKey: 'secret/key',
+      runId: 'run-1',
+      nested: {
+        items: [
+          { relativePath: 'inputs/notes/a.md', toolInvocationId: 'tool-1', content: '内容 outputs/raw.txt 保留' },
+          { fileName: 'C:\\Users\\agent\\b.md', observation: 'OBSERVATION_SECRET' },
+        ],
+      },
+      stdout: 'saved to outputs/result.md',
+    });
+    const display = sanitizeToolResultDisplay(raw)!;
+    for (const hidden of ['storageKey', 'runId', 'toolInvocationId', 'observation', 'outputs/', 'inputs/', 'C:\\Users']) {
+      expect(display).not.toContain(hidden);
+    }
+    expect(display).toContain('"path":"report.md"');
+    expect(display).toContain('a.md');
+    expect(display).toContain('b.md');
+    // 正文保留，只替换路径片段。
+    expect(display).toContain('内容 raw.txt 保留');
+    expect(display).toContain('saved to result.md');
+  });
+
+  it('rawResult：非 JSON 清洗路径与 UUID；清空后显示安全占位', () => {
+    const display = sanitizeToolResultDisplay('写入 outputs/a.md；读取 /home/agent/x.txt；ID 00000000-0000-4000-8000-000000000000')!;
+    expect(display).not.toContain('outputs/');
+    expect(display).not.toContain('/home/agent');
+    expect(display).not.toContain('00000000-0000-4000-8000-000000000000');
+    expect(display).toContain('a.md');
+    expect(display).toContain('x.txt');
+
+    expect(sanitizeToolResultDisplay('00000000-0000-4000-8000-000000000000')).toBe(HIDDEN_RESULT_PLACEHOLDER);
+    expect(sanitizeToolResultDisplay('{"storageKey":"x","runId":"y"}')).toBe(HIDDEN_RESULT_PLACEHOLDER);
+    expect(sanitizeToolResultDisplay('{}')).toBe(HIDDEN_RESULT_PLACEHOLDER);
+    expect(sanitizeToolResultDisplay('  ')).toBeUndefined();
+  });
+
+  it('humanPathText 不误改普通 URL 与非文件绝对路径', () => {
+    expect(humanPathText('见 https://example.com/docs/a.md')).toBe('见 https://example.com/docs/a.md');
+    expect(humanPathText('接口 /api/users 正常')).toBe('接口 /api/users 正常');
+    expect(humanPathText('文件 /home/agent/report.md')).toBe('文件 report.md');
   });
 
   it('未知 presentation 标记降级；工具族稳定映射', () => {

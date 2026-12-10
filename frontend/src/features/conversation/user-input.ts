@@ -1,7 +1,7 @@
 import type {
   RunSummary, RunWaitingUserInputPayload, RuntimeEvent, UserInputOption, UserInputRequest, UserInputStatus,
 } from '@/domain/runtime/types';
-import { isAppError, toAppError } from '@/gateways/app-error';
+import { isAppError, RUN_IN_PROGRESS_MESSAGE, runInProgressDetails, toAppError } from '@/gateways/app-error';
 
 /** Provider 保存的查询状态：ERROR 时界面只能重试，不能把等待 Run 当作完成。 */
 export interface UserInputQueryState {
@@ -223,6 +223,10 @@ export interface AnswerErrorPresentation {
 /** 不自动重试；把 AppError 转成任务规定的文案与下一步。 */
 export function presentAnswerError(error: unknown): AnswerErrorPresentation {
   if (isAppError(error)) {
+    // 并发会话门不是“问题已结束”：不锁定输入，等待已有 Run 结束后可重试。
+    if (runInProgressDetails(error)) {
+      return { kind: 'CONFLICT', message: RUN_IN_PROGRESS_MESSAGE, locked: false, retryable: true };
+    }
     if (error.status === 409) {
       return {
         kind: 'CONFLICT',
@@ -259,6 +263,9 @@ export function presentAnswerError(error: unknown): AnswerErrorPresentation {
  */
 export function presentResumeError(error: unknown): string {
   const appError = isAppError(error) ? error : toAppError(error);
+  if (runInProgressDetails(appError)) {
+    return '回答已保存，但当前会话已有运行中的任务；请等待完成或停止后重试继续。';
+  }
   if (appError.status === 409) return '该问题已结束，无法继续。已刷新运行状态。';
   return appError.message.trim() || '回答已保存，但运行未能继续。请重试。';
 }

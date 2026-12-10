@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationSnapshot, RunReplay, RunSummary, RuntimeEvent } from '@/domain/runtime/types';
 import { AppError } from '@/gateways/app-error';
@@ -48,11 +49,13 @@ function Probe() {
   const ctx = useRunStreamContext();
   const ids = ctx.state.runIdsBySession['s-1'] ?? [];
   const events = ids.flatMap((runId) => ctx.state.eventsByRunId[runId] ?? []);
+  const [startResult, setStartResult] = useState('');
   return <>
     <output data-testid="runs">{ids.join(',')}</output>
     <output data-testid="events">{`${events.map((event) => event.eventId).join(',')}|${ctx.state.runsById[run.runId]?.status ?? 'MISSING'}`}</output>
     <output data-testid="cancel">{`${String(ctx.cancellingRunIds.has(run.runId))}|${ctx.runsHasMore}`}</output>
     <output data-testid="stream">{ctx.state.streamState}</output>
+    <output data-testid="start-result">{startResult}</output>
     <output data-testid="artifacts">{Object.keys(ctx.state.artifactsById).join(',')}</output>
     <output data-testid="draft">{Object.values(ctx.state.llmDraftsByInvocationId)
       .map((draft) => `${draft.llmInvocationId}:${draft.content}`).join(',')}</output>
@@ -60,7 +63,8 @@ function Probe() {
     <button type="button" onClick={() => void ctx.refreshRuns()}>刷新</button>
     <button type="button" onClick={() => void ctx.loadReplay(run.runId)}>回放</button>
     <button type="button" onClick={() => void ctx.cancelRun(run.runId)}>停止</button>
-    <button type="button" onClick={() => void ctx.startRun({ agentId: run.agentId, sessionId: run.sessionId, task: run.task })}>启动</button>
+    <button type="button" onClick={() => void ctx.startRun({ agentId: run.agentId, sessionId: run.sessionId, task: run.task })
+      .then((result) => setStartResult(JSON.stringify(result)))}>启动</button>
   </>;
 }
 
@@ -98,6 +102,44 @@ describe('RunStreamProvider', () => {
 
     await waitFor(() => expect(screen.getByTestId('events')).toHaveTextContent('|CANCELLED'));
     await waitFor(() => expect(screen.getByTestId('cancel')).toHaveTextContent('false'));
+  });
+
+  it('startRun 遇到 409 RUN_IN_PROGRESS 返回 conflict 与安全文案', async () => {
+    const source = createDataSource({
+      startRun: async () => {
+        throw new AppError({
+          status: 409, code: 'CONFLICT', message: '当前会话已有运行中的任务，请等待完成或先停止',
+          details: { activeRunId: 'run-active', activeSessionId: 's-1' },
+        });
+      },
+    });
+    render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1"><Probe /></RunStreamProvider></QueryProvider>);
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '启动' })); });
+
+    await waitFor(() => expect(screen.getByTestId('start-result')).toHaveTextContent('"conflict"'));
+    expect(screen.getByTestId('start-result')).toHaveTextContent('"activeRunId":"run-active"');
+    expect(screen.getByTestId('start-result')).toHaveTextContent('"activeSessionId":"s-1"');
+    expect(screen.getByTestId('issue')).toHaveTextContent('当前会话已有运行中的任务，请等待完成或先停止');
+  });
+
+  it('普通 409 或网络错误不返回 conflict', async () => {
+    const plainConflict = createDataSource({
+      startRun: async () => { throw new AppError({ status: 409, code: 'CONFLICT', message: '状态已变化' }); },
+    });
+    const view = render(<QueryProvider><RunStreamProvider dataSource={plainConflict} sessionId="s-1"><Probe /></RunStreamProvider></QueryProvider>);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '启动' })); });
+    await waitFor(() => expect(screen.getByTestId('start-result')).toHaveTextContent('"ok":false'));
+    expect(screen.getByTestId('start-result')).not.toHaveTextContent('"conflict"');
+    view.unmount();
+
+    const network = createDataSource({
+      startRun: async () => { throw new AppError({ status: 0, code: 'NETWORK_ERROR', message: '网络中断', retryable: true }); },
+    });
+    render(<QueryProvider><RunStreamProvider dataSource={network} sessionId="s-1"><Probe /></RunStreamProvider></QueryProvider>);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '启动' })); });
+    await waitFor(() => expect(screen.getByTestId('start-result')).toHaveTextContent('"ok":false'));
+    expect(screen.getByTestId('start-result')).not.toHaveTextContent('"conflict"');
   });
 
   afterEach(() => { vi.useRealTimers(); });

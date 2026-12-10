@@ -6,7 +6,7 @@ import type {
 } from '@/domain/runtime/types';
 import { isTerminalStatus } from '@/domain/runtime/types';
 import type { RuntimeDataSource, UserInputAnswerCommand } from '@/gateways/RuntimeDataSource';
-import { AppError, isAppError } from '@/gateways/app-error';
+import { AppError, isAppError, RUN_IN_PROGRESS_MESSAGE, runInProgressDetails } from '@/gateways/app-error';
 import { queryKeys } from '@/app/query/queryKeys';
 import { useAgentsQuery } from '@/app/query/useAgentsQuery';
 import { fetchRuns, useRunsQuery } from '@/app/query/useRunsQuery';
@@ -731,9 +731,15 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       subscribe(run.runId);
       return { ok: true, sessionId: targetSessionId, runId: run.runId };
     } catch (cause) {
-      dispatchIfMounted({ type: 'STREAM_STATE_CHANGED', state: 'ERROR', message:
-        cause instanceof Error ? cause.message : '无法创建新的 Run，请检查输入后重试。' });
-      return { ok: false, sessionId: targetSessionId || undefined };
+      const conflict = runInProgressDetails(cause);
+      dispatchIfMounted({ type: 'STREAM_STATE_CHANGED', state: 'ERROR', message: conflict
+        ? RUN_IN_PROGRESS_MESSAGE
+        : cause instanceof Error ? cause.message : '无法创建新的 Run，请检查输入后重试。' });
+      return {
+        ok: false,
+        sessionId: targetSessionId || undefined,
+        ...(conflict ? { conflict } : {}),
+      };
     }
   }, [applyRunPage, dataSource, dispatchIfMounted, ensureSessionForRun, onRunStarted, queryClient, subscribe]);
 

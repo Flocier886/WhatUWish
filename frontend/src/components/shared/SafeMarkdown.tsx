@@ -6,7 +6,7 @@ import rehypeSlug from 'rehype-slug';
 import remarkGfm from 'remark-gfm';
 import styles from './SafeMarkdown.module.css';
 
-export type SafeMarkdownVariant = 'compact' | 'answer' | 'document';
+export type SafeMarkdownVariant = 'compact' | 'answer' | 'answerFinal' | 'document';
 
 interface SafeMarkdownProps {
   content: string;
@@ -57,6 +57,14 @@ function markdownComponents(variant: SafeMarkdownVariant, onFragmentNavigate?: (
       <span>远程图片未自动加载{alt ? `：${alt}` : ''}</span>
       {src && /^https?:\/\//i.test(src) ? <a href={src} target="_blank" rel="noopener noreferrer">查看图片地址</a> : null}
     </span>,
+    // GFM 任务列表的 disabled checkbox 没有原生 label，读屏会丢任务状态；
+    // 只接管 checkbox，其余 input（sanitize 后通常不存在）不渲染。
+    // 不展开 rest，避免把 react-markdown 的 node 透传到 DOM。
+    input: ({ type, checked }) => {
+      if (type !== 'checkbox') return null;
+      const done = Boolean(checked);
+      return <input type="checkbox" checked={done} disabled readOnly aria-label={done ? '已完成任务' : '未完成任务'} />;
+    },
     ...(fullTypography ? {
       pre: CopyablePre,
       table: ({ children, ...props }) => <div className={styles.tableScroll} role="region" aria-label="可横向滚动的表格" tabIndex={0}><table {...props}>{children}</table></div>,

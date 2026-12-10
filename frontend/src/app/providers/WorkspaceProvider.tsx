@@ -52,7 +52,7 @@ function LocalWorkspaceProvider({ children }: PropsWithChildren) {
   const [runParam, setRunParam] = useState<string>();
   const [artifactId, setArtifactId] = useState<string>();
 
-  const openPanel = useCallback((next: InspectorPanel = 'overview') => { setPanel(next); }, []);
+  const openPanel = useCallback((next: InspectorPanel = 'process') => { setPanel(next); }, []);
   const selectPanel = useCallback((next: InspectorPanel) => {
     setPanel(next);
     if (next !== 'artifacts') setArtifactId(undefined);

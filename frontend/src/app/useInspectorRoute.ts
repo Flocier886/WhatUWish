@@ -2,21 +2,22 @@ import { useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import type { RuntimeWorkspaceView } from '@/features/runtime-workspace/runtime-workspace-target';
 
-/** T-01 冻结的检查器视图名；activity 仅作为 process 的兼容别名。 */
-export type InspectorPanel = 'overview' | 'process' | 'artifacts' | 'files' | 'desktop';
+/** A 单工作台视图名；overview/activity 作为 process 的兼容别名。 */
+export type InspectorPanel = 'process' | 'artifacts' | 'files' | 'canvas' | 'desktop';
 
 const panelAliases: Record<string, InspectorPanel> = {
-  overview: 'overview',
+  overview: 'process',
   process: 'process',
   activity: 'process',
   artifacts: 'artifacts',
   files: 'files',
+  canvas: 'canvas',
   desktop: 'desktop',
 };
 
 export function parseInspectorPanel(value: string | null): InspectorPanel | undefined {
   if (value === null) return undefined;
-  return panelAliases[value.trim().toLowerCase()] ?? 'overview';
+  return panelAliases[value.trim().toLowerCase()] ?? 'process';
 }
 
 /** T-06 五区一一映射；activity 仅是 process 的兼容别名，由解析层归一。 */
@@ -46,15 +47,16 @@ export function useInspectorRoute() {
     }, { replace });
   }, [setSearchParams]);
 
-  const openPanel = useCallback((next: InspectorPanel = 'overview', options?: { replace?: boolean }) => {
+  const openPanel = useCallback((next: InspectorPanel = 'process', options?: { replace?: boolean }) => {
     if (parseInspectorPanel(searchParams.get('panel')) === next) return;
     write((params) => { params.set('panel', next); }, options?.replace ?? false);
   }, [searchParams, write]);
 
   const selectPanel = useCallback((next: InspectorPanel) => {
+    // 切 tab 只表达“我要去哪个 tab”；产物列表优先，选中文件由点行单独写入 artifactId。
     write((params) => {
       params.set('panel', next);
-      if (next !== 'artifacts') params.delete('artifactId');
+      params.delete('artifactId');
     }, true);
   }, [write]);
 

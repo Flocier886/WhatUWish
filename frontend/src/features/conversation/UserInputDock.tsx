@@ -1,6 +1,7 @@
 import { ChevronDown, RefreshCw, Square } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Badge, Button, IconButton, InlineNotice, Skeleton, Textarea, type BadgeTone } from '@/components/ui';
+import { activeRunPath, runInProgressDetails } from '@/gateways/app-error';
 import {
   clearUserInputDraft, describeExpiry, presentAnswerError, readUserInputDraft, USER_INPUT_DOCK_FOCUS_EVENT,
   writeUserInputDraft, type UserInputSnapshot,
@@ -14,12 +15,14 @@ interface UserInputDockProps {
   onStop(): void;
   onRetryLoad(): void;
   onRefreshStatus(): void;
+  /** 409 RUN_IN_PROGRESS 时打开已有任务；缺省用整页跳转兜底。 */
+  onOpenRunningRun?(path: string): void;
 }
 
 const VALIDATION_MESSAGE = '还没有回答。先选择一个选项，或写一段回答，再提交。';
 
 /** 方案 B：等待期间替代普通输入框；桌面常驻，窄屏为底部 sheet。 */
-export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryLoad, onRefreshStatus }: UserInputDockProps) {
+export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryLoad, onRefreshStatus, onOpenRunningRun }: UserInputDockProps) {
   const { requestId, options, allowFreeText } = snapshot;
   const [selectedOptionId, setSelectedOptionId] = useState<string>();
   const [text, setText] = useState('');
@@ -37,6 +40,8 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
   // 已过期时不再显示倒计时，避免「已过期 + 还剩 N 分钟」自相矛盾。
   const expiryLabel = expired ? undefined : describeExpiry(snapshot.expiresAt, now);
   const error = snapshot.answerError ? presentAnswerError(snapshot.answerError) : undefined;
+  const conflictDetails = runInProgressDetails(snapshot.answerError);
+  const conflictPath = activeRunPath(conflictDetails);
   // IDLE 表示等待事件已到、查询尚未开始；先按载入态禁用，避免用未校验状态提交。
   const loading = snapshot.loadState === 'LOADING' || snapshot.loadState === 'IDLE';
   const loadFailed = snapshot.loadState === 'ERROR';
@@ -130,11 +135,18 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
     }
   };
 
+  const openRunningRun = () => {
+    if (!conflictPath) return;
+    if (onOpenRunningRun) onOpenRunningRun(conflictPath);
+    else window.location.assign(conflictPath);
+  };
+
   const pillTone: BadgeTone = snapshot.submitting ? 'info' : expired ? 'neutral' : error ? 'danger' : loading ? 'info' : 'warning';
+  // 并发会话门不是“回答未提交”；回答保存后的续跑冲突在标记行展示，Dock 只显示任务进行中。
   const pillLabel = snapshot.submitting ? '正在继续…' : expired ? '已过期'
-    : error ? '回答未提交' : loading ? '正在加载问题…' : '等待你的回答';
+    : error ? (conflictDetails ? '已有任务进行中' : '回答未提交') : loading ? '正在加载问题…' : '等待你的回答';
   const liveMessage = snapshot.submitting ? '正在继续执行。' : expired ? '问题已过期，无法回答。'
-    : error ? `回答未提交。${error.message}` : '';
+    : error ? `${conflictDetails ? '已有任务进行中。' : '回答未提交。'}${error.message}` : '';
 
   return <section ref={rootRef} className={`${styles.dock} ${collapsed ? styles.collapsed : ''}`}
     id="user-input-dock" data-user-input-dock data-testid="user-input-dock" aria-label="回答 Agent 的问题"
@@ -187,7 +199,9 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
 
             {validation && <InlineNotice tone="error">{validation}</InlineNotice>}
             {error && <div ref={alertRef} tabIndex={-1}>
-              <InlineNotice tone="error" title="回答未提交。">{error.message}</InlineNotice>
+              <InlineNotice tone="error" title={conflictDetails ? '已有任务进行中。' : '回答未提交。'} actions={
+                conflictPath && <Button size="sm" variant="secondary" onClick={openRunningRun}>打开正在运行的任务</Button>
+              }>{error.message}</InlineNotice>
             </div>}
           </>}
       </div>
@@ -195,7 +209,8 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
       <div className={styles.foot}>
         <p className={styles.hint}>
           {expired ? '问题已过期，无法回答。' : error?.locked ? '错误原因见上方提示。'
-            : error ? '回答没有提交成功，可重试或停止运行。' : '回答后从原步骤继续。'}
+            : conflictDetails ? '已有任务进行中，等待结束或停止后可重试。'
+              : error ? '回答没有提交成功，可重试或停止运行。' : '回答后从原步骤继续。'}
         </p>
         <div className={styles.actions}>
           <Button size="sm" variant="ghost" onClick={onStop}

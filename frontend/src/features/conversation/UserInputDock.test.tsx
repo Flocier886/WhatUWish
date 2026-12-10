@@ -28,13 +28,14 @@ function snapshot(overrides: Partial<UserInputSnapshot> = {}): UserInputSnapshot
 
 function renderDock(overrides: Partial<UserInputSnapshot> = {}, handlers: {
   onAnswer?: (optionId: string | undefined, text: string | undefined) => Promise<boolean>;
-  onStop?: () => void; onRetryLoad?: () => void; onRefreshStatus?: () => void; cancelling?: boolean;
+  onStop?: () => void; onRetryLoad?: () => void; onRefreshStatus?: () => void;
+  onOpenRunningRun?: (path: string) => void; cancelling?: boolean;
 } = {}) {
   const onAnswer = handlers.onAnswer ?? vi.fn().mockResolvedValue(true);
   const onStop = handlers.onStop ?? vi.fn();
   render(<UserInputDock snapshot={snapshot(overrides)} cancelling={handlers.cancelling ?? false}
     onAnswer={onAnswer} onStop={onStop} onRetryLoad={handlers.onRetryLoad ?? vi.fn()}
-    onRefreshStatus={handlers.onRefreshStatus ?? vi.fn()} />);
+    onRefreshStatus={handlers.onRefreshStatus ?? vi.fn()} onOpenRunningRun={handlers.onOpenRunningRun} />);
   return { onAnswer, onStop };
 }
 
@@ -113,6 +114,26 @@ describe('UserInputDock', () => {
     screen.getByRole('button', { name: '刷新问题状态' }).click();
     expect(onRefreshStatus).toHaveBeenCalled();
     expect(screen.getByRole('button', { name: '停止运行' })).toBeInTheDocument();
+  });
+
+  it('409 已有运行中的任务时可重试并可打开该任务，不误报回答未提交', async () => {
+    const user = userEvent.setup();
+    const onOpenRunningRun = vi.fn();
+    renderDock({
+      answerError: new AppError({
+        status: 409,
+        code: 'CONFLICT',
+        message: '当前会话已有运行中的任务，请等待完成或先停止',
+        details: { activeRunId: 'run-active', activeSessionId: 'session-1' },
+      }),
+    }, { onOpenRunningRun });
+
+    expect(screen.getByRole('alert')).toHaveTextContent('当前会话已有运行中的任务，请等待完成或先停止');
+    expect(screen.queryByText(/回答未提交/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重试提交' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '打开正在运行的任务' }));
+    expect(onOpenRunningRun).toHaveBeenCalledWith('/c/session-1?run=run-active&panel=process');
   });
 
   it('网络失败保留输入并提供重试提交', async () => {

@@ -20,52 +20,56 @@
 
 .compact {
   font-size: var(--fs-meta);
-  line-height: 1.6;
+  line-height: var(--lh-meta);
 }
 
+/* T-35：过程叙述/工具说明 = 正文 14/1.6；终答 = 16/1.8。 */
 .answer {
   min-width: 0;
   max-width: 100%;
   font-size: var(--fs-ui);
-  line-height: 1.8;
+  line-height: var(--lh-ui);
+}
+
+.answerFinal {
+  min-width: 0;
+  max-width: 100%;
+  font-size: var(--fs-read);
+  line-height: var(--lh-read);
 }
 
 /* T-08b：终答与过程段落共用完整版式；标题必须明显高于正文，表格必须可横向滚动。 */
-.answer h1,
-.answer h2,
-.answer h3,
-.answer h4 {
+:is(.answer, .answerFinal) :is(h1, h2, h3, h4) {
   color: var(--ink);
   line-height: 1.35;
   letter-spacing: 0;
   overflow-wrap: anywhere;
 }
 
-.answer h1 { margin: 1.1em 0 .55em; font-size: var(--fs-page); font-weight: 700; }
-.answer h2 { margin: 1.25em 0 .5em; font-size: var(--fs-section); font-weight: 650; }
-.answer h3 { margin: 1.15em 0 .45em; font-size: 17px; font-weight: 650; }
-.answer h4 { margin: 1em 0 .4em; font-size: var(--fs-read); font-weight: 650; }
-.answer > :first-child { margin-top: 0; }
-.answer p { margin: 0 0 .75em; }
-.answer p:last-child { margin-bottom: 0; }
-.answer ul,
-.answer ol { margin: .25em 0 .9em; padding-left: 24px; }
-.answer li + li { margin-top: 4px; }
-.answer li > :where(ul, ol) { margin: 4px 0 2px; }
-.answer blockquote { margin: 1em 0; padding: 2px 0 2px 14px; border-left: 3px solid var(--line-strong); color: var(--muted); }
-.answer hr { margin: 1.4em 0; border: 0; border-top: 1px solid var(--line); }
-.answer a { color: var(--brand); text-decoration-thickness: 1px; text-underline-offset: 3px; overflow-wrap: anywhere; }
-.answer code { padding: 2px 5px; border-radius: 4px; background: var(--surface-muted); font-family: Consolas, 'Courier New', monospace; font-size: .9em; }
-.answer .codeBlock pre code { padding: 0; background: transparent; font-size: inherit; white-space: pre; }
-.answer .tableScroll { margin: 12px 0; }
-.answer .tableScroll table { min-width: 480px; }
+:is(.answer, .answerFinal) h1 { margin: 1.1em 0 .55em; font-size: var(--fs-page); font-weight: 700; }
+:is(.answer, .answerFinal) h2 { margin: 1.25em 0 .5em; font-size: var(--fs-section); font-weight: 600; }
+:is(.answer, .answerFinal) h3 { margin: 1.15em 0 .45em; font-size: var(--fs-read); font-weight: 600; }
+:is(.answer, .answerFinal) h4 { margin: 1em 0 .4em; font-size: var(--fs-read); font-weight: 600; }
+:is(.answer, .answerFinal) > :first-child { margin-top: 0; }
+:is(.answer, .answerFinal) p { margin: 0 0 .75em; }
+:is(.answer, .answerFinal) p:last-child { margin-bottom: 0; }
+:is(.answer, .answerFinal) :is(ul, ol) { margin: .25em 0 .9em; padding-left: 24px; }
+:is(.answer, .answerFinal) li + li { margin-top: 4px; }
+:is(.answer, .answerFinal) li > :where(ul, ol) { margin: 4px 0 2px; }
+:is(.answer, .answerFinal) blockquote { margin: 1em 0; padding: 2px 0 2px 14px; border-left: 3px solid var(--line-strong); color: var(--muted); }
+:is(.answer, .answerFinal) hr { margin: 1.4em 0; border: 0; border-top: 1px solid var(--line); }
+:is(.answer, .answerFinal) a { color: var(--brand); text-decoration-thickness: 1px; text-underline-offset: 3px; overflow-wrap: anywhere; }
+:is(.answer, .answerFinal) code { padding: 2px 5px; border-radius: 6px; background: var(--surface-muted); font-family: var(--font-mono); font-size: .9em; }
+:is(.answer, .answerFinal) .codeBlock pre code { padding: 0; background: transparent; font-size: inherit; white-space: pre; }
+:is(.answer, .answerFinal) .tableScroll { margin: 12px 0; }
+:is(.answer, .answerFinal) .tableScroll table { min-width: 480px; }
 
 .document {
   width: min(100%, 72ch);
   margin: 0 auto;
-  color: #292b2f;
+  color: var(--ink-soft);
   font-size: var(--fs-read);
-  line-height: 1.75;
+  line-height: var(--lh-read);
   letter-spacing: 0;
 }
 
@@ -78,7 +82,7 @@
 .document h3,
 .document h4 {
   scroll-margin-top: 24px;
-  color: #18191c;
+  color: var(--ink);
   line-height: 1.3;
   letter-spacing: 0;
   overflow-wrap: anywhere;
@@ -94,19 +98,19 @@
 .document li > :where(ul, ol) { margin: 7px 0 4px; }
 .document li > p { margin-bottom: 7px; }
 .document li + li { margin-top: 5px; }
-.document blockquote { margin: 20px 0; padding: 2px 0 2px 18px; border-left: 3px solid #c8ccd2; color: #5c6169; }
-.document hr { margin: 34px 0; border: 0; border-top: 1px solid #dfe1e5; }
-.document a { color: #245c9d; text-decoration-thickness: 1px; text-underline-offset: 3px; overflow-wrap: anywhere; }
-.document a:hover { color: #173f70; text-decoration-thickness: 2px; }
-.document code { padding: 2px 5px; border-radius: 4px; background: #eef0f2; font-family: Consolas, 'Courier New', monospace; font-size: .9em; }
+.document blockquote { margin: 20px 0; padding: 2px 0 2px 18px; border-left: 3px solid var(--line-strong); color: var(--muted); }
+.document hr { margin: 34px 0; border: 0; border-top: 1px solid var(--line); }
+.document a { color: var(--brand); text-decoration-thickness: 1px; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.document a:hover { color: var(--brand); text-decoration-thickness: 2px; }
+.document code { padding: 2px 5px; border-radius: 6px; background: var(--surface-muted); font-family: var(--font-mono); font-size: .9em; }
 
 .codeBlock {
   position: relative;
   max-width: 100%;
   margin: 20px 0;
-  border: 1px solid #d9dde2;
-  border-radius: 6px;
-  background: #f6f7f8;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  background: var(--surface-soft);
 }
 
 .codeBlock pre {
@@ -114,10 +118,10 @@
   margin: 0;
   padding: 42px 16px 16px;
   overflow-x: auto;
-  color: #25282d;
-  font-family: Consolas, 'Courier New', monospace;
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
   font-size: var(--fs-ui);
-  line-height: 1.65;
+  line-height: var(--lh-ui);
 }
 
 .codeBlock pre code { padding: 0; background: transparent; font-size: inherit; white-space: pre; }
@@ -132,24 +136,27 @@
   display: grid;
   place-items: center;
   padding: 0;
-  border: 1px solid #d5d9de;
-  border-radius: 5px;
-  background: #fff;
-  color: #4f555d;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--muted);
 }
 
 .tableScroll {
+  box-sizing: border-box;
+  width: 100%;
   max-width: 100%;
+  min-width: 0;
   margin: 22px 0;
   overflow-x: auto;
-  border: 1px solid #dfe1e5;
-  border-radius: 5px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
 }
 
 .tableScroll table { width: 100%; min-width: 520px; border-collapse: collapse; font-size: var(--fs-ui); }
 .tableScroll th,
-.tableScroll td { padding: 9px 11px; border-bottom: 1px solid #e7e9ec; text-align: left; vertical-align: top; }
-.tableScroll th { background: #f4f5f6; color: #30343a; font-weight: 650; }
+.tableScroll td { padding: 9px 11px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; line-height: var(--lh-ui); }
+.tableScroll th { background: var(--surface-muted); color: var(--ink-soft); font-weight: 600; }
 .tableScroll tr:last-child td { border-bottom: 0; }
 
 .blockedImage {
@@ -159,17 +166,17 @@
   max-width: 100%;
   margin: 16px 0;
   padding: 11px 12px;
-  border: 1px dashed #cfd3d8;
-  border-radius: 5px;
-  color: #666c74;
-  background: #f8f9fa;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-button);
+  color: var(--muted);
+  background: var(--surface-soft);
   font-size: var(--fs-ui);
 }
 
 .blockedImage span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 
 @media (max-width: 640px) {
-  .document { font-size: var(--fs-ui); line-height: 1.7; }
+  .document { font-size: var(--fs-ui); line-height: var(--lh-ui); }
   .document h1 { font-size: var(--fs-page); }
   .document h2 { margin-top: 34px; font-size: var(--fs-section); }
   .document ul, .document ol { padding-left: 22px; }

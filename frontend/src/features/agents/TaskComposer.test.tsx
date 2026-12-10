@@ -131,6 +131,42 @@ describe('TaskComposer', () => {
     }
   });
 
+  it('409 已有运行中的任务时显示安全文案并可打开该任务', async () => {
+    const user = userEvent.setup();
+    const onOpenRunningRun = vi.fn();
+    const onSubmit = vi.fn().mockResolvedValue({
+      ok: false,
+      sessionId: 'session-1',
+      conflict: { activeRunId: 'run-active', activeSessionId: 'session-1' },
+    });
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={onSubmit} onOpenRunningRun={onOpenRunningRun} />);
+
+    await user.type(screen.getByLabelText('消息'), '不要丢的草稿');
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+
+    expect(await screen.findByText('当前会话已有运行中的任务，请等待完成或先停止')).toBeInTheDocument();
+    expect(screen.queryByText('发送失败，消息和附件已保留，请重试。')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('消息')).toHaveValue('不要丢的草稿');
+
+    await user.click(screen.getByRole('button', { name: '打开正在运行的任务' }));
+    expect(onOpenRunningRun).toHaveBeenCalledWith('/c/session-1?run=run-active&panel=process');
+  });
+
+  it('409 缺少 details 时不显示打开按钮，保持通用发送失败', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockResolvedValue({ ok: false, sessionId: 'session-1' });
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={onSubmit} onOpenRunningRun={vi.fn()} />);
+
+    await user.type(screen.getByLabelText('消息'), '普通失败');
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+
+    expect(await screen.findByText('发送失败，消息和附件已保留，请重试。')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '打开正在运行的任务' })).not.toBeInTheDocument();
+    expect(screen.queryByText('当前会话已有运行中的任务，请等待完成或先停止')).not.toBeInTheDocument();
+  });
+
   it('使用自绘浮层切换 Agent，而不是依赖原生 select', async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();

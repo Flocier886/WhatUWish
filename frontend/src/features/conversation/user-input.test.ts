@@ -143,6 +143,30 @@ describe('HITL user input projection', () => {
     expect(network.message).toContain('网络连接中断');
   });
 
+  it('409 RUN_IN_PROGRESS 不视为问题结束，可重试且不锁定输入', () => {
+    const conflict = presentAnswerError(new AppError({
+      status: 409,
+      code: 'CONFLICT',
+      message: '当前会话已有运行中的任务，请等待完成或先停止',
+      details: { activeRunId: 'run-active', activeSessionId: 'session-1' },
+    }));
+    expect(conflict).toMatchObject({ kind: 'CONFLICT', locked: false, retryable: true });
+    expect(conflict.message).toBe('当前会话已有运行中的任务，请等待完成或先停止');
+  });
+
+  it('续跑 RUN_IN_PROGRESS 冲突明确回答已保存且可重试', () => {
+    const message = presentResumeError(new AppError({
+      status: 409,
+      code: 'CONFLICT',
+      message: '当前会话已有运行中的任务，请等待完成或先停止',
+      details: { activeRunId: 'run-active', activeSessionId: 'session-1' },
+    }));
+    expect(message).toContain('回答已保存');
+    expect(message).toContain('已有运行中的任务');
+    expect(message).not.toContain('回答未提交');
+    expect(message).not.toContain('回答没有提交成功');
+  });
+
   it('续跑失败使用网关真实说明，不再声称回答未提交', () => {
     const message = presentResumeError(new AppError({
       status: 0, code: 'NETWORK_ERROR', message: '网络连接中断，回答已保存但运行未能继续。请重试。', retryable: true,

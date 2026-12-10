@@ -1,6 +1,5 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useRef, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ArtifactReference } from '@/domain/runtime/types';
 import { ArtifactViewerShell } from './ArtifactViewerShell';
@@ -50,12 +49,33 @@ function source(overrides: Partial<ArtifactContentDataSource> = {}): ArtifactCon
 }
 
 describe('ArtifactViewerShell', () => {
-  it('AVAILABLE 可预览时用统一 renderer，并显示主交付徽标', async () => {
+  it('AVAILABLE 可预览时用统一 renderer，并按类型显示 Markdown 身份', async () => {
     render(<ArtifactViewerShell artifact={artifactWith(view({ primary: true }))} runId="run-1" dataSource={source()} />);
     expect(await screen.findByRole('heading', { name: '正文标题' })).toBeInTheDocument();
-    expect(screen.getByText('主交付')).toBeInTheDocument();
+    expect(screen.getByText('Markdown · 1.0 KB')).toBeInTheDocument();
+    expect(screen.queryByText('主产物')).not.toBeInTheDocument();
+    expect(screen.queryByText('主交付')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '下载文件 report.md' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '放大阅读 report.md' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /放大阅读/ })).not.toBeInTheDocument();
+  });
+
+  it('文本类可切“预览/源码”，源码复用同一内容 API', async () => {
+    const dataSource = source({ loadPreview: vi.fn().mockResolvedValue({ kind: 'text', content: '# 正文标题\n\n表格 | A' }) });
+    render(<ArtifactViewerShell artifact={artifactWith(view())} runId="run-1" dataSource={dataSource} />);
+    expect(await screen.findByRole('heading', { name: '正文标题' })).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: '源码' }));
+    expect(screen.getByTestId('artifact-source')).toHaveTextContent('# 正文标题');
+    expect(screen.queryByRole('heading', { name: '正文标题' })).not.toBeInTheDocument();
+    expect(dataSource.loadPreview).toHaveBeenCalledTimes(1);
+    await userEvent.setup().click(screen.getByRole('button', { name: '预览' }));
+    expect(await screen.findByRole('heading', { name: '正文标题' })).toBeInTheDocument();
+  });
+
+  it('图片/PDF/DOCX 二进制不显示源码按钮', () => {
+    render(<ArtifactViewerShell artifact={artifactWith(view({
+      preview: { kind: 'pdf', schemaVersion: 'v1' },
+    }))} runId="run-1" dataSource={source({ loadPreview: vi.fn().mockResolvedValue({ kind: 'binary', blob: new Blob(['x']) }) })} />);
+    expect(screen.queryByRole('button', { name: '源码' })).not.toBeInTheDocument();
   });
 
   it('AVAILABLE 但没有 preview 时说明格式不支持，不显示错误', () => {
@@ -78,7 +98,7 @@ describe('ArtifactViewerShell', () => {
     render(<ArtifactViewerShell artifact={artifactWith(view({
       access: { state: 'FORBIDDEN', missingReason: 'ACCESS_DENIED', missingMessage: null },
     }))} runId="run-1" dataSource={source()} />);
-    expect(screen.getByRole('alert')).toHaveTextContent('你没有访问此产物的权限');
+    expect(screen.getByRole('alert')).toHaveTextContent('当前账号无权查看这个文件');
     expect(screen.queryByRole('button', { name: /重试/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /下载文件/ })).not.toBeInTheDocument();
   });
@@ -100,31 +120,72 @@ describe('ArtifactViewerShell', () => {
     expect(screen.getByRole('button', { name: '下载文件 report.md' })).toBeEnabled();
   });
 
-  it('详情只显示安全相对路径，不暴露存储字段', async () => {
+  it('standalone 保留 viewer 标题；embedded 时由外层 host 提供唯一标题', () => {
+    const { rerender } = render(<ArtifactViewerShell artifact={artifactWith(view())} runId="run-1" dataSource={source()} />);
+    expect(screen.getByRole('heading', { name: 'report.md' })).toBeInTheDocument();
+    rerender(<ArtifactViewerShell artifact={artifactWith(view())} runId="run-1" dataSource={source()} embedded />);
+    expect(screen.queryByRole('heading', { name: 'report.md' })).not.toBeInTheDocument();
+  });
+
+  it('详情把已知工具机器标识翻成人话，不显示内部标识', async () => {
+    render(<ArtifactViewerShell artifact={artifactWith(view({
+      provenance: {
+        sourceType: 'tool_output', sourceName: 'deep_search_tool',
+        toolInvocationId: 'tool-1', toolCallId: 'call-1', stepNo: 2, stage: 'report',
+      },
+    }))} runId="run-1" dataSource={source()} />);
+    await userEvent.setup().click(screen.getByText('详情'));
+    expect(screen.getByText('深度研究')).toBeInTheDocument();
+    expect(screen.getByText('工具产出')).toBeInTheDocument();
+    for (const raw of ['deep_search_tool', 'tool_output']) {
+      expect(screen.queryByText(raw)).not.toBeInTheDocument();
+      expect(document.body.textContent).not.toContain(raw);
+    }
+  });
+
+  it('详情映射工作区/代码执行来源，仍不暴露 runId', async () => {
+    render(<ArtifactViewerShell artifact={artifactWith(view({
+      provenance: {
+        sourceType: 'code_execution', sourceName: 'workspace_register',
+        toolInvocationId: 'tool-1', toolCallId: 'call-1', stepNo: 2, stage: 'report',
+      },
+    }))} runId="run-1" dataSource={source()} />);
+    await userEvent.setup().click(screen.getByText('详情'));
+    expect(screen.getByText('工作区文件')).toBeInTheDocument();
+    expect(screen.getByText('代码执行')).toBeInTheDocument();
+    for (const raw of ['workspace_register', 'code_execution', 'run-1']) {
+      expect(document.body.textContent).not.toContain(raw);
+    }
+  });
+
+  it('详情对未知机器标识回退人话，未知来源类型整行省略', async () => {
+    render(<ArtifactViewerShell artifact={artifactWith(view({
+      provenance: {
+        sourceType: 'mystery_type', sourceName: 'mystery_tool',
+        toolInvocationId: 'tool-1', toolCallId: 'call-1', stepNo: 2, stage: 'report',
+      },
+    }))} runId="run-1" dataSource={source()} />);
+    await userEvent.setup().click(screen.getByText('详情'));
+    expect(screen.getByText('来源')).toBeInTheDocument();
+    expect(screen.getByText('本会话产物')).toBeInTheDocument();
+    expect(screen.queryByText('来源类型')).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('mystery_tool');
+    expect(document.body.textContent).not.toContain('mystery_type');
+  });
+
+  it('详情只显示人话来源/类型/访问态，不暴露 runId、工具调用 ID 或相对路径', async () => {
     const artifact = { ...artifactWith(view()), storageKey: 'private/key', storageRef: '/private/file' } as ArtifactReference;
     render(<ArtifactViewerShell artifact={artifact} runId="run-1" dataSource={source()} />);
     await userEvent.setup().click(screen.getByText('详情'));
-    expect(screen.getByText('outputs/report.md')).toBeInTheDocument();
+    expect(screen.getByText('来源')).toBeInTheDocument();
+    expect(screen.getByText('文件类型')).toBeInTheDocument();
+    expect(screen.getByText('访问状态')).toBeInTheDocument();
+    expect(screen.queryByText('技术信息')).not.toBeInTheDocument();
+    expect(screen.queryByText('outputs/report.md')).not.toBeInTheDocument();
+    expect(screen.queryByText('run-1')).not.toBeInTheDocument();
+    expect(screen.queryByText('tool-1')).not.toBeInTheDocument();
+    expect(screen.queryByText('call-1')).not.toBeInTheDocument();
     expect(screen.queryByText(/private\/key|private\/file/)).not.toBeInTheDocument();
   });
 
-  it('dialog 模式 Esc 关闭并把焦点还给触发器', async () => {
-    const trigger = document.createElement('button');
-    document.body.appendChild(trigger);
-    trigger.focus();
-    const onClose = vi.fn();
-    function Harness() {
-      const [open, setOpen] = useState(true);
-      const ref = useRef<HTMLElement | undefined>(trigger);
-      return <ArtifactViewerShell artifact={artifactWith(view())} runId="run-1" dataSource={source()}
-        mode="dialog" open={open} returnFocusRef={ref}
-        onClose={() => { setOpen(false); onClose(); }} />;
-    }
-    render(<Harness />);
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
-    await userEvent.setup().keyboard('{Escape}');
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
-    await waitFor(() => expect(trigger).toHaveFocus());
-    trigger.remove();
-  });
 });

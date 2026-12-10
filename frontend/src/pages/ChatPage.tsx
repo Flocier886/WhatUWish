@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ArrowDown, PanelRight, X } from 'lucide-react';
 import { useRuntimeConsole } from '@/app/useRuntimeConsole';
-import type { RunResolution } from '@/app/RuntimeProvider';
+import type { RunResolution, StartRunResult } from '@/app/RuntimeProvider';
 import { ErrorNotice } from '@/gateways/ErrorNotice';
 import { AppError, toAppError } from '@/gateways/app-error';
 import { mapErrorPresentation, type ErrorPresentation } from '@/gateways/error-presentation';
@@ -25,24 +25,10 @@ import { useFollowLatestOutput } from '@/features/conversation/useFollowLatestOu
 import { projectRuntimeOperations } from '@/domain/runtime/runtime-operation';
 import type { RuntimeConsoleState } from '@/domain/runtime/types';
 import { RuntimeWorkspace } from '@/features/runtime-workspace/RuntimeWorkspace';
-import { ToolDetailPanel } from '@/features/runtime-workspace/tool-detail/ToolDetailPanel';
 import type { RuntimeWorkspaceTarget } from '@/features/runtime-workspace/runtime-workspace-target';
 import { useRuntimeWorkspaceSelection } from '@/features/runtime-workspace/useRuntimeWorkspaceSelection';
 import { GenUiActionBridge } from '@/features/genui/GenUiActionBridge';
 import { projectGenUiCanvases } from '@/features/genui/projectGenUiCanvases';
-
-function useCompactToolDetail(): boolean {
-  const [compact, setCompact] = useState(() => typeof window !== 'undefined'
-    && Boolean(window.matchMedia?.('(max-width: 900px)').matches));
-  useEffect(() => {
-    if (!window.matchMedia) return;
-    const query = window.matchMedia('(max-width: 900px)');
-    const update = () => setCompact(query.matches);
-    query.addEventListener('change', update);
-    return () => query.removeEventListener('change', update);
-  }, []);
-  return compact;
-}
 
 function runStatusLabel(status?: string): string {
   if (status === 'CONNECTING' || status === 'RUNNING') return '运行中';
@@ -51,6 +37,21 @@ function runStatusLabel(status?: string): string {
   if (status === 'CANCELLED') return '已取消';
   if (status === 'WAITING_USER_INPUT') return '等待你回答';
   return '状态未知';
+}
+
+/** 桌面 ≥901 停靠列；≤900 继续全屏 sheet。 */
+function useDockedHost(): boolean {
+  const [docked, setDocked] = useState(() => typeof window !== 'undefined'
+    && Boolean(window.matchMedia?.('(min-width: 901px)').matches));
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const query = window.matchMedia('(min-width: 901px)');
+    const update = () => setDocked(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  return docked;
 }
 
 /** P2-2：URL 会话未对齐 reducer 时先按 LOADING 处理，避免旧会话快照闪入新 URL。 */
@@ -142,18 +143,19 @@ export function ChatPage() {
   const sessionViewState = alignedSessionViewState(state.activeSessionId, sessionId, providerSessionViewState);
   const inspector = useWorkspaceContext();
   const composer = useComposerContext();
+  const dockedHost = useDockedHost();
   const bindComposerSession = composer.bindSession;
   // 点击发送到首个 RUN_CREATED 之间的本地待启动反馈；不写入 Runtime Event。
   const [pending, setPending] = useState<PendingRunState & { runId?: string }>();
   const [suggestedTask, setSuggestedTask] = useState('');
   const [runLookup, setRunLookup] = useState<RunResolution | 'LOADING' | 'IDLE'>('IDLE');
-  const [toolDetailTarget, setToolDetailTarget] = useState<Extract<RuntimeWorkspaceTarget, { kind: 'operation' }>>();
-  const compactToolDetail = useCompactToolDetail();
   const [runLookupAttempt, setRunLookupAttempt] = useState(0);
   const [cancelNote, setCancelNote] = useState<string>();
   const runLookupKey = useRef('');
   const conversationRef = useRef<HTMLDivElement>(null);
   const inspectorTriggerRef = useRef<HTMLButtonElement>(null);
+  // 唯一 host 由工具行/入口打开时，关闭后焦点回到实际触发行。
+  const hostTriggerRef = useRef<HTMLElement | null>(null);
   // 浮层打开时记录主对话滚动位置；关闭后原样恢复，不跳回顶部。
   const inspectorScrollState = useRef<{ sessionId: string; top: number } | undefined>(undefined);
   const wasInspectorOpen = useRef(false);
@@ -230,6 +232,12 @@ export function ChatPage() {
     }
     return undefined;
   }, [operationsByRunId, sessionRunIds]);
+  // P2-1：自动打开必须绑定当前 Run；sessionRunIds 的顺序不保证 live Run 在末尾。
+  const activeRunOperationTarget = useMemo<RuntimeWorkspaceTarget | undefined>(() => {
+    if (!activeRunId) return undefined;
+    const operation = operationsByRunId[activeRunId]?.at(-1);
+    return operation ? { kind: 'operation', runId: activeRunId, operationId: operation.operationId } : undefined;
+  }, [activeRunId, operationsByRunId]);
   const latestArtifactTarget = useMemo<RuntimeWorkspaceTarget | undefined>(() => {
     for (let runIndex = sessionRunIds.length - 1; runIndex >= 0; runIndex -= 1) {
       const runId = sessionRunIds[runIndex];
@@ -246,9 +254,16 @@ export function ChatPage() {
   const workspace = useRuntimeWorkspaceSelection(state.activeSessionId, workspaceTargets, latestActivityTarget, latestArtifactTarget);
   const lastAutoOpenedDesktop = useRef('');
   const lastAutoOpenedCanvas = useRef('');
+  // A 自动打开一次：host 不可见、用户未手动关闭、同一 Run 未自动开过；关闭后保持关闭。
+  const autoOpenedProcessRuns = useRef(new Set<string>());
+  const manuallyClosedRun = useRef('');
+  // 新 Run 自动打开时，首个操作还没入投影：等 activeRunId 对应的操作出现后再绑定 target。
+  const autoOpenPendingRun = useRef<string | undefined>(undefined);
+  // “全部产物”由用户主动清空 artifactId：URL 更新前跳过旧 artifactId 的重新选中帧。
+  const clearedArtifactIntent = useRef<string | undefined>(undefined);
 
   const runIdForInspector = runIdPath ?? inspector.runParam;
-  const panel = inspector.panel ?? (runIdForInspector ? 'overview' : undefined);
+  const panel = inspector.panel ?? (runIdForInspector ? 'process' : undefined);
   const inspectorOpen = Boolean(panel);
   const knownRun = runIdForInspector ? state.runsById[runIdForInspector] : undefined;
   const runInSession = Boolean(knownRun && knownRun.sessionId === sessionId);
@@ -257,7 +272,6 @@ export function ChatPage() {
     : knownRun ? (runInSession ? 'FOUND' : 'MISSING')
       : runLookup === 'IDLE' ? 'LOADING' : runLookup;
 
-  const agentDisplayNames = useMemo(() => Object.fromEntries(state.agents.map((agent) => [agent.agentId, agent.name])), [state.agents]);
   const activeSessionSummary = sessionSummaries[sessionId] ?? sessions.find((session) => session.sessionId === sessionId);
   const sessionArchived = activeSessionSummary?.archived === true;
 
@@ -280,21 +294,9 @@ export function ChatPage() {
     window.requestAnimationFrame(() => document.getElementById('task-input')?.focus({ preventScroll: true }));
   }, [activeUserInput?.requestId, dockVisible, lastAnsweredRequestId]);
 
-  /** 检查器只显示当前 Run 的摘要与跳转，不承载回答表单。 */
-  const inspectorWaitingInput = useMemo(() => {
-    const runId = workspace.target?.runId ?? runIdForInspector ?? sessionRunIds.at(-1);
-    const snapshot = runId ? userInputSnapshots[runId] : undefined;
-    if (!snapshot) return undefined;
-    return {
-      question: snapshot.question || 'Agent 正在等待你的回答',
-      statusLabel: snapshot.submitting ? '正在继续…' : snapshot.status === 'ANSWERED' ? '已回答'
-        : snapshot.status === 'EXPIRED' ? '问题已过期' : snapshot.status === 'CANCELLED' ? '已停止'
-          : snapshot.loadState === 'ERROR' ? '问题详情不可用' : '等待你的回答',
-      canAnswer: snapshot.status === 'PENDING' && !snapshot.submitting,
-    };
-  }, [runIdForInspector, sessionRunIds, userInputSnapshots, workspace.target?.runId]);
-
   const closeInspector = useCallback(() => {
+    autoOpenPendingRun.current = undefined;
+    manuallyClosedRun.current = workspace.target?.runId ?? runIdForInspector ?? sessionRunIds.at(-1) ?? '';
     if (!runIdPath) { inspector.closePanel(); return; }
     // 关闭路径驱动的 Run 检查器时退回会话 URL，保留其它查询参数。
     const params = new URLSearchParams(location.search);
@@ -303,7 +305,7 @@ export function ChatPage() {
     params.delete('artifactId');
     const search = params.toString();
     navigate(`/c/${sessionId}${search ? `?${search}` : ''}`, { replace: true });
-  }, [inspector, location.search, navigate, runIdPath, sessionId]);
+  }, [inspector, location.search, navigate, runIdForInspector, runIdPath, sessionId, sessionRunIds, workspace.target?.runId]);
 
   useEffect(() => {
     if (inspectorOpen && !wasInspectorOpen.current) {
@@ -318,51 +320,46 @@ export function ChatPage() {
     if (saved && saved.sessionId === state.activeSessionId && conversationRef.current) {
       conversationRef.current.scrollTop = saved.top;
     }
-    inspectorTriggerRef.current?.focus({ preventScroll: true });
+    const trigger = hostTriggerRef.current;
+    if (trigger && trigger.isConnected) trigger.focus({ preventScroll: true });
+    else inspectorTriggerRef.current?.focus({ preventScroll: true });
   }, [state.activeSessionId]);
 
+  // T-34：产物列表优先；终答“查看产物”与预览“全部产物”都回到同一列表。
+  const openArtifactsList = useCallback(() => {
+    // 记录用户清空的 artifactId；URL→target effect 在路由更新前跳过同一 id 的重选。
+    clearedArtifactIntent.current = workspace.target?.kind === 'artifact'
+      ? workspace.target.artifactId
+      : inspector.artifactId;
+    autoOpenPendingRun.current = undefined;
+    workspace.selectView('artifacts');
+    inspector.selectPanel('artifacts');
+  }, [inspector, workspace]);
+
   const selectWorkspaceTarget = (target: RuntimeWorkspaceTarget) => {
+    clearedArtifactIntent.current = undefined;
+    autoOpenPendingRun.current = undefined;
+    hostTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     workspace.select(target);
-    if (target.kind === 'operation') {
-      // T-24 B：工具行打开按需检查器；不再把明细塞进常驻/浮层运行详情。
-      setToolDetailTarget({ kind: 'operation', runId: target.runId, operationId: target.operationId });
-      if (inspectorOpen) inspector.closePanel();
-      return;
-    }
     if (target.kind === 'artifact') {
       // 选产物写入 URL：面板 artifacts + artifactId，刷新/后退可恢复。
       inspector.selectArtifact(target.artifactId);
       return;
     }
-    inspector.openPanel(target.kind === 'desktop' ? 'desktop' : 'process');
+    // 工具行/阶段/画布/桌面都打开同一个 host 的对应 tab。
+    inspector.openPanel(target.kind === 'desktop' ? 'desktop' : target.kind === 'genui' ? 'canvas' : 'process');
   };
-
-  const toolDetailOperation = useMemo(() => toolDetailTarget
-    ? operationsByRunId[toolDetailTarget.runId]?.find((item) => item.operationId === toolDetailTarget.operationId)
-    : undefined, [operationsByRunId, toolDetailTarget]);
-  const toolDetailArtifacts = useMemo(() => toolDetailOperation
-    ? toolDetailOperation.artifactIds.map((artifactId) => state.artifactsById[artifactId]).filter((artifact): artifact is NonNullable<typeof artifact> => Boolean(artifact))
-    : [], [state.artifactsById, toolDetailOperation]);
-
-  const focusToolTrigger = useCallback((operationId?: string) => {
-    if (!operationId) return;
-    const trigger = [...document.querySelectorAll<HTMLElement>('[data-tool-operation-id]')]
-      .find((element) => element.dataset.toolOperationId === operationId);
-    trigger?.focus({ preventScroll: true });
-  }, []);
-
-  const closeToolDetail = useCallback(() => {
-    const operationId = toolDetailTarget?.operationId;
-    setToolDetailTarget(undefined);
-    window.requestAnimationFrame(() => focusToolTrigger(operationId));
-  }, [focusToolTrigger, toolDetailTarget?.operationId]);
-
-  useEffect(() => { setToolDetailTarget(undefined); }, [sessionId]);
 
   // 附件队列绑定当前会话；切会话时由 ComposerProvider 重置，草稿与 Agent 选择不动。
   useEffect(() => { bindComposerSession(sessionId); }, [bindComposerSession, sessionId]);
 
-  useEffect(() => { setCancelNote(undefined); }, [sessionId]);
+  useEffect(() => {
+    setCancelNote(undefined);
+    autoOpenedProcessRuns.current = new Set();
+    manuallyClosedRun.current = '';
+    autoOpenPendingRun.current = undefined;
+    clearedArtifactIntent.current = undefined;
+  }, [sessionId]);
 
   // 深链 Run 可能不在首屏分页内：定向取一次 replay 并校验所属会话，不无界翻页。
   useEffect(() => {
@@ -407,16 +404,27 @@ export function ChatPage() {
   }, [runIdForInspector, operationsByRunId, state.artifactsById]);
 
   useEffect(() => {
-    if (runResolution !== 'FOUND' || !runWorkspaceTarget || (panel !== 'overview' && panel !== 'process')) return;
-    if (!workspace.following) return;
+    if (runResolution !== 'FOUND' || !runWorkspaceTarget || panel !== 'process') return;
+    if (workspace.target?.runId === runWorkspaceTarget.runId) return;
+    autoOpenPendingRun.current = undefined;
     workspace.select(runWorkspaceTarget);
   }, [runResolution, runWorkspaceTarget, panel, workspace]);
 
+  // 用户清空后 URL 不再带 artifactId；下一次真正的 URL 变化（后退/深链）再恢复预览。
+  useEffect(() => {
+    if (clearedArtifactIntent.current && clearedArtifactIntent.current !== inspector.artifactId) {
+      clearedArtifactIntent.current = undefined;
+    }
+  }, [inspector.artifactId]);
+
   useEffect(() => {
     if (panel !== 'artifacts' || !inspector.artifactId) return;
+    // P1-1：清空选择的事件帧里 URL 可能仍是旧 artifactId，不能把用户刚退回的列表再打开成预览。
+    if (clearedArtifactIntent.current === inspector.artifactId) return;
     const artifact = state.artifactsById[inspector.artifactId];
     if (!artifact?.runId) return;
     if (workspace.target?.kind === 'artifact' && workspace.target.artifactId === artifact.artifactId) return;
+    autoOpenPendingRun.current = undefined;
     workspace.select({ kind: 'artifact', runId: artifact.runId, artifactId: artifact.artifactId });
   }, [panel, inspector.artifactId, state.artifactsById, workspace]);
 
@@ -446,14 +454,43 @@ export function ChatPage() {
       const key = state.activeSessionId + ':' + runId + ':' + publication.operationId;
       if (lastAutoOpenedCanvas.current === key) break;
       lastAutoOpenedCanvas.current = key;
+      autoOpenPendingRun.current = undefined;
       inspector.openPanel('artifacts');
       workspace.select({ kind: 'artifact', runId, artifactId });
       break;
     }
   }, [operationsByRunId, sessionRunIds, state.activeSessionId, state.artifactsById, state.runsById, workspace, inspector]);
 
+  useEffect(() => {
+    if (!activeRunId || inspectorOpen) return;
+    if (state.runsById[activeRunId]?.isHistorical) return;
+    if (manuallyClosedRun.current === activeRunId) return;
+    if (autoOpenedProcessRuns.current.has(activeRunId)) return;
+    autoOpenedProcessRuns.current.add(activeRunId);
+    inspector.openPanel('process');
+    if (activeRunOperationTarget) {
+      workspace.select(activeRunOperationTarget);
+    } else {
+      // 新 Run 还没有操作；等它的首个操作进入投影后再绑定，而不是沿用上一 Run 的 latestOperationTarget。
+      autoOpenPendingRun.current = activeRunId;
+    }
+  }, [activeRunId, activeRunOperationTarget, inspectorOpen, state.runsById, workspace, inspector]);
+
+  useEffect(() => {
+    const pendingRunId = autoOpenPendingRun.current;
+    if (!pendingRunId) return;
+    const pendingOperation = operationsByRunId[pendingRunId]?.at(-1);
+    if (!pendingOperation) return;
+    if (manuallyClosedRun.current === pendingRunId) {
+      autoOpenPendingRun.current = undefined;
+      return;
+    }
+    autoOpenPendingRun.current = undefined;
+    workspace.select({ kind: 'operation', runId: pendingRunId, operationId: pendingOperation.operationId });
+  }, [operationsByRunId, workspace]);
+
   // 归档会话允许只读打开：输入区禁用并给出提示。
-  const submit = async (task: string, fileIds?: string[], sessionIdOverride?: string): Promise<boolean> => {
+  const submit = async (task: string, fileIds?: string[], sessionIdOverride?: string): Promise<boolean | StartRunResult> => {
     if (!composer.selectedAgentId || sessionArchived || activeRunId) return false;
     // TaskComposer 已按真实阶段写入 pending；这里只补 GenUi 等直接调用入口。
     setPending((current) => current && current.task === task ? current : { task, stage: 'starting-agent', attachments: [] });
@@ -462,10 +499,11 @@ export function ChatPage() {
       if (result.ok) {
         if (result.runId) setPending((current) => current ? { ...current, runId: result.runId } : current);
         else setPending(undefined);
-      } else {
-        setPending(undefined);
+        return true;
       }
-      return result.ok;
+      setPending(undefined);
+      // 失败时保留完整结果，输入区才能消费 409 RUN_IN_PROGRESS 的已有任务身份。
+      return result;
     } catch {
       setPending(undefined);
       return false;
@@ -560,7 +598,61 @@ export function ChatPage() {
   const actions = <>
     {sessionViewState === 'READY' && <IconButton ref={inspectorTriggerRef} size="sm" label={inspectorOpen ? '关闭检查器' : '打开检查器'}
       title={inspectorOpen ? '关闭检查器' : '打开检查器'} aria-pressed={inspectorOpen}
-      onClick={() => { if (inspectorOpen) closeInspector(); else inspector.openPanel('overview'); }}><PanelRight size={17} aria-hidden="true" /></IconButton>}
+      onClick={() => { if (inspectorOpen) closeInspector(); else { hostTriggerRef.current = null; inspector.openPanel('process'); } }}><PanelRight size={17} aria-hidden="true" /></IconButton>}
+  </>;
+
+  const renderInspectorBody = () => <>
+<Dialog.Title className="wb-inspector-sr-title">运行详情</Dialog.Title>
+  {runIdPath && <div className="wb-replay-notice" role="status">正在回放历史运行 · 不会重新执行任务</div>}
+  {runResolution === 'LOADING'
+    ? <InspectorStateShell>
+      <Skeleton lines={2} label="正在加载运行记录…" />
+      <p>该运行可能位于更早的分页中。</p>
+    </InspectorStateShell>
+    : runResolution === 'MISSING'
+      ? <InspectorStateShell><EmptyState title="运行不存在或已删除"
+        description="它可能属于其他会话，或已经被清理。"
+        action={<Button variant="secondary" onClick={closeInspector}>关闭检查器</Button>} /></InspectorStateShell>
+      : runResolution === 'ERROR'
+        ? <InspectorStateShell><ErrorState title="无法加载该运行" description="网络或服务暂时不可用，请重试。"
+          actions={<>
+            <Button variant="primary" onClick={() => setRunLookupAttempt((value) => value + 1)}>重试</Button>
+            <Button variant="secondary" onClick={closeInspector}>关闭检查器</Button>
+          </>} /></InspectorStateShell>
+        : <RuntimeWorkspace
+      embedded
+      view={panel ? viewForPanel(panel) : workspace.view}
+      target={workspace.target}
+      sessionRunIds={sessionRunIds}
+      operationsByRunId={operationsByRunId}
+      genUiCanvasesByRunId={genUiCanvasesByRunId}
+      artifactsById={state.artifactsById}
+      desktopControls={desktopControls}
+      onCompleteDesktopControl={completeDesktopControl}
+      width={560}
+      collapsed={false}
+      focused={false}
+      mobileOpen={false}
+      onMobileOpenChange={() => undefined}
+      onMobileCloseAutoFocus={() => undefined}
+      onSelect={selectWorkspaceTarget}
+      onClearArtifactSelection={openArtifactsList}
+      onViewChange={(view) => {
+        autoOpenPendingRun.current = undefined;
+        workspace.selectView(view);
+        inspector.selectPanel(panelForView(view));
+      }}
+      onWidthChange={() => undefined}
+      onCollapsedChange={() => undefined}
+      onFocusedChange={() => undefined}
+      runsById={state.runsById}
+      eventsByRunId={state.eventsByRunId}
+      session={activeSessionSummary ?? {
+        sessionId, title: activeSessionTitle, updatedAt: '', runCount: sessionRunIds.length,
+      }}
+      hasFileAccess={Boolean(sessionId)}
+      onRetryReplay={(runId) => { void loadReplay(runId); }}
+    />}
   </>;
 
   return <WorkbenchLayout title={activeSessionTitle}
@@ -581,12 +673,13 @@ export function ChatPage() {
             description="暂时无法读取会话内容。请检查网络后重试；若无权访问，请切换有权限的账号。"
             actions={<><Button variant="primary" onClick={() => { void selectSession(sessionId); }}>重试</Button>
               <Button variant="secondary" onClick={() => navigate('/')}>回工作台</Button></>} /></div>
-          : <div className="wb-chat">
+          : <div className={`wb-chat${dockedHost && inspectorOpen ? ' wb-chat-host-docked' : ''}`}>
             <ConnectionStatusNotice streamState={state.streamState} />
             <div className="conversation-scroll" ref={conversationRef} onScroll={onScroll} data-testid="conversation-scroll">
               <ConversationStream state={state} operationsByRunId={operationsByRunId} desktopControls={desktopControls}
-                onCompleteDesktopControl={completeDesktopControl} workspaceTarget={toolDetailTarget}
-                onWorkspaceSelect={selectWorkspaceTarget} onSuggestionSelect={setSuggestedTask}
+                onCompleteDesktopControl={completeDesktopControl} workspaceTarget={workspace.target}
+                onWorkspaceSelect={selectWorkspaceTarget} onOpenArtifacts={openArtifactsList}
+                onSuggestionSelect={setSuggestedTask}
                 hasEarlierRuns={runsHasMore} loadingEarlierRuns={runsLoadingEarlier} onLoadEarlier={loadEarlier}
                 userInputsByRunId={userInputSnapshots} lastAnsweredRequestId={lastAnsweredRequestId}
                 onFocusUserInput={requestUserInputDockFocus} onResumeUserInput={handleResumeUserInput}
@@ -608,13 +701,15 @@ export function ChatPage() {
                     onAnswer={handleUserInputAnswer}
                     onStop={() => handleCancelRun(activeUserInput.runId)}
                     onRetryLoad={() => { void refreshUserInputs(activeUserInput.runId); }}
-                    onRefreshStatus={() => { void refreshUserInputs(activeUserInput.runId); }} />
+                    onRefreshStatus={() => { void refreshUserInputs(activeUserInput.runId); }}
+                    onOpenRunningRun={(path) => navigate(path)} />
                 : <fieldset disabled={sessionArchived} aria-describedby={sessionArchived ? 'archived-session-notice' : undefined}
                     style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
                     <TaskComposer agents={state.agents} selectedAgentId={composer.selectedAgentId} sessionId={sessionId}
                       activeRunId={activeRunId} cancelling={cancellingActiveRun} onCancelRun={handleCancelRun}
                       onSelect={composer.selectAgent} onCreateSession={startNewSession}
                       submitting={composer.submitting} onSubmit={submit} suggestedTask={suggestedTask}
+                      onOpenRunningRun={(path) => navigate(path)}
                       draft={composer.drafts[CHAT_DRAFT_KEY] ?? ''}
                       onDraftChange={(value) => composer.setDraft(CHAT_DRAFT_KEY, value)}
                       uploads={composer.attachments}
@@ -625,83 +720,23 @@ export function ChatPage() {
                   </fieldset>)}
             </div>
           </div>}
-    {toolDetailOperation && !compactToolDetail && <aside className="wb-tool-detail-dock" aria-label="工具详情" data-testid="tool-detail-dock">
-      <ToolDetailPanel operation={toolDetailOperation} runId={toolDetailTarget?.runId ?? ''}
-        artifacts={toolDetailArtifacts} historical={state.runsById[toolDetailTarget?.runId ?? '']?.isHistorical === true}
-        id={`tool-detail-${toolDetailOperation.operationId}`} onClose={closeToolDetail} />
-    </aside>}
-    {toolDetailOperation && compactToolDetail && <Dialog.Root open onOpenChange={(open) => { if (!open) closeToolDetail(); }}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="wb-tool-detail-scrim" />
-        <Dialog.Content className="wb-tool-detail-sheet" aria-describedby={undefined} aria-modal="true"
-          onCloseAutoFocus={(event) => { event.preventDefault(); focusToolTrigger(toolDetailOperation.operationId); }}>
-          <Dialog.Title className="wb-inspector-sr-title">工具详情</Dialog.Title>
-          <ToolDetailPanel operation={toolDetailOperation} runId={toolDetailTarget?.runId ?? ''}
-            artifacts={toolDetailArtifacts} historical={state.runsById[toolDetailTarget?.runId ?? '']?.isHistorical === true}
-            id={`tool-detail-${toolDetailOperation.operationId}`} sheet onClose={closeToolDetail} />
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>}
-    {inspectorOpen && <Dialog.Root open onOpenChange={(open) => { if (!open) closeInspector(); }}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="wb-inspector-scrim" data-testid="inspector-scrim"
-          onMouseDown={(event) => { if (event.target === event.currentTarget) closeInspector(); }} />
-        <Dialog.Content className="wb-inspector-panel" aria-describedby={undefined} aria-modal="true"
+    {inspectorOpen && (dockedHost
+      ? <Dialog.Root open modal={false} onOpenChange={(open) => { if (!open) closeInspector(); }}>
+        <Dialog.Content className="wb-inspector-panel wb-inspector-panel-docked" aria-describedby={undefined}
+          onInteractOutside={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => { event.preventDefault(); restoreInspectorContext(); }}>
-          <Dialog.Title className="wb-inspector-sr-title">运行详情</Dialog.Title>
-          {runIdPath && <div className="wb-replay-notice" role="status">正在回放历史运行 · 不会重新执行任务</div>}
-          {runResolution === 'LOADING'
-            ? <InspectorStateShell>
-              <Skeleton lines={2} label="正在加载运行记录…" />
-              <p>该运行可能位于更早的分页中。</p>
-            </InspectorStateShell>
-            : runResolution === 'MISSING'
-              ? <InspectorStateShell><EmptyState title="运行不存在或已删除"
-                description="它可能属于其他会话，或已经被清理。"
-                action={<Button variant="secondary" onClick={closeInspector}>关闭检查器</Button>} /></InspectorStateShell>
-              : runResolution === 'ERROR'
-                ? <InspectorStateShell><ErrorState title="无法加载该运行" description="网络或服务暂时不可用，请重试。"
-                  actions={<>
-                    <Button variant="primary" onClick={() => setRunLookupAttempt((value) => value + 1)}>重试</Button>
-                    <Button variant="secondary" onClick={closeInspector}>关闭检查器</Button>
-                  </>} /></InspectorStateShell>
-                : <RuntimeWorkspace
-              embedded
-              view={panel ? viewForPanel(panel) : workspace.view}
-              target={workspace.target}
-              following={workspace.following}
-              hasNewActivity={workspace.hasNewActivity}
-              sessionRunIds={sessionRunIds}
-              operationsByRunId={operationsByRunId}
-              genUiCanvasesByRunId={genUiCanvasesByRunId}
-              artifactsById={state.artifactsById}
-              desktopControls={desktopControls}
-              onCompleteDesktopControl={completeDesktopControl}
-              width={680}
-              collapsed={false}
-              focused={false}
-              mobileOpen={false}
-              onMobileOpenChange={() => undefined}
-              onMobileCloseAutoFocus={() => undefined}
-              onSelect={selectWorkspaceTarget}
-              onViewChange={(view) => { workspace.selectView(view); inspector.selectPanel(panelForView(view)); }}
-              onResumeFollowing={workspace.resumeFollowing}
-              onWidthChange={() => undefined}
-              onCollapsedChange={() => undefined}
-              onFocusedChange={() => undefined}
-              runsById={state.runsById}
-              eventsByRunId={state.eventsByRunId}
-              session={activeSessionSummary ?? {
-                sessionId, title: activeSessionTitle, updatedAt: '', runCount: sessionRunIds.length,
-              }}
-              hasFileAccess={Boolean(sessionId)}
-              onRetryReplay={(runId) => { void loadReplay(runId); }}
-              waitingUserInput={inspectorWaitingInput}
-              onFocusUserInput={requestUserInputDockFocus}
-              agentDisplayNames={agentDisplayNames}
-            />}
+          {renderInspectorBody()}
         </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>}
+      </Dialog.Root>
+      : <Dialog.Root open onOpenChange={(open) => { if (!open) closeInspector(); }}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="wb-inspector-scrim" data-testid="inspector-scrim"
+            onMouseDown={(event) => { if (event.target === event.currentTarget) closeInspector(); }} />
+          <Dialog.Content className="wb-inspector-panel" aria-describedby={undefined} aria-modal="true"
+            onCloseAutoFocus={(event) => { event.preventDefault(); restoreInspectorContext(); }}>
+            {renderInspectorBody()}
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>)}
   </WorkbenchLayout>;
 }

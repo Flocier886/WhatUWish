@@ -91,6 +91,8 @@
 
 .steps {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 2px;
   margin: 2px 0 0 10px;
   padding: 2px 0 2px 12px;
@@ -98,12 +100,14 @@
   list-style: none;
 }
 
+.steps > li { min-width: 0; }
+
 .narrative {
   margin: 0;
   padding: 6px 0 8px 2px;
   color: var(--ink-soft);
   font-size: var(--text-body);
-  line-height: 1.8;
+  line-height: var(--lh-ui);
   overflow-wrap: anywhere;
 }
 
@@ -112,18 +116,106 @@
   margin: 0;
 }
 
+/* T-20261210-77：连续工具项折叠组。组头单行，组体内复用 W7 工具行。 */
+.toolGroup {
+  display: block;
+  min-width: 0;
+  margin: 0;
+}
+
+.toolGroupHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 4px 0 2px;
+  color: var(--ink-soft);
+  border: 0;
+  border-radius: var(--radius-button);
+  background: transparent;
+  font-size: var(--text-body);
+  line-height: var(--lh-ui);
+  text-align: left;
+}
+
+.toolGroupHead:hover {
+  color: var(--ink);
+  background: var(--surface-muted);
+}
+
+.toolGroupHead:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+
+.toolGroupStateIcon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  color: var(--muted);
+}
+
+.toolGroupHead[data-state='running'] .toolGroupStateIcon { color: var(--brand); }
+.toolGroupHead[data-state='completed'] .toolGroupStateIcon { color: var(--green); }
+.toolGroupHead[data-state='failed'] .toolGroupStateIcon { color: var(--red); }
+.toolGroupHead[data-state='partial-failure'] .toolGroupStateIcon,
+.toolGroupHead[data-state='partial'] .toolGroupStateIcon { color: var(--warning); }
+
+.toolGroupTitle {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+
+.toolGroupHead[data-state='failed'] .toolGroupTitle,
+.toolGroupHead[data-state='partial-failure'] .toolGroupTitle { color: var(--red); }
+.toolGroupHead[data-state='partial'] .toolGroupTitle { color: var(--warning); }
+
+.toolGroupChevron {
+  flex: none;
+  color: var(--muted);
+  transition: transform .18s ease;
+}
+
+.toolGroupChevronOpen {
+  transform: rotate(180deg);
+}
+
+.toolGroupBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  min-width: 0;
+  margin: 2px 0 2px 9px;
+  padding: 2px 0 2px 9px;
+  border-left: 1px solid var(--line);
+  list-style: none;
+}
+
+.toolGroupBody[hidden] {
+  display: none;
+}
+
+.toolGroupBody > li {
+  min-width: 0;
+}
+
 /* A：36px 单行工具行；无标签、无嵌套卡。::after 把命中区扩到 40px 而不加高视觉行。 */
 .toolCard {
   position: relative;
   display: grid;
-  grid-template-columns: 18px auto minmax(0, 1fr) auto 14px;
+  grid-template-columns: 18px auto minmax(0, 1fr) 16px auto 14px;
   gap: 8px;
   align-items: center;
   width: 100%;
   min-height: 36px;
   padding: 0 4px 0 2px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-button);
   background: transparent;
   text-align: left;
 }
@@ -159,12 +251,48 @@
   color: var(--brand);
 }
 
+/* 状态图标独立成列：家族图标表达“在做什么”，这里表达“做到哪一步”。 */
+.toolState {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+
+.toolState[data-state='RUNNING'] { color: var(--brand); }
+.toolState[data-state='FAILED'] { color: var(--red); }
+.toolState[data-state='PARTIAL_SUCCESS'] { color: var(--warning); }
+.toolState[data-state='SUCCEEDED'] { color: var(--green); }
+
 .toolAction {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--ink-soft);
   font-size: var(--text-body);
   font-weight: 500;
-  line-height: 20px;
+  line-height: var(--lh-ui);
   white-space: nowrap;
+}
+
+.statusPill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  color: var(--green);
+  background: var(--green-soft);
+  font-size: var(--fs-meta);
+  font-weight: 500;
+  line-height: var(--lh-meta);
+  white-space: nowrap;
+}
+
+.statusPillRunning {
+  color: var(--brand);
+  background: var(--brand-soft);
 }
 
 .toolDetail {
@@ -205,123 +333,11 @@
   border: 0;
 }
 
-.badge {
-  display: inline-flex;
-  align-items: center;
-  min-height: 20px;
-  padding: 0 6px;
-  color: var(--green);
-  border-radius: var(--radius-pill);
-  background: var(--green-soft);
-}
-
-.badgeRunning {
-  color: var(--brand);
-  background: var(--brand-soft);
-}
-
-.badgeFailed {
-  color: var(--red);
-  background: var(--red-soft);
-}
-
 .unknownPresentation {
   margin: 0;
   padding: 8px 0;
   color: var(--muted);
   font-size: var(--text-body);
-}
-
-.deepSearch {
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-card);
-  background: var(--surface);
-}
-
-.deepSearchHead {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--line);
-  background: var(--surface-soft);
-}
-
-.deepSearchTitle {
-  flex: 1;
-  min-width: 0;
-}
-
-.deepSearchTitle strong {
-  display: block;
-  color: var(--ink);
-  font-size: var(--text-body);
-  font-weight: 600;
-}
-
-.deepSearchTitle small {
-  display: block;
-  margin-top: 2px;
-  color: var(--muted);
-  font-size: var(--text-sm);
-  line-height: 1.5;
-}
-
-.deepSearchStages {
-  display: grid;
-  gap: 2px;
-  margin: 0;
-  padding: 8px 14px;
-  list-style: none;
-}
-
-.deepSearchStages li {
-  display: grid;
-  grid-template-columns: 12px minmax(0, 1fr) auto;
-  gap: 8px;
-  align-items: start;
-  padding: 6px 0;
-}
-
-.stageDot {
-  width: 7px;
-  height: 7px;
-  margin-top: 7px;
-  border-radius: 50%;
-  background: var(--line-strong);
-}
-
-.stageCopy {
-  min-width: 0;
-}
-
-.stageCopy strong {
-  display: block;
-  color: var(--ink-soft);
-  font-size: var(--text-body);
-  font-weight: 500;
-}
-
-.stageCopy small {
-  display: block;
-  color: var(--muted);
-  font-size: var(--text-sm);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-.stageState {
-  color: var(--muted);
-  font-size: var(--text-sm);
-  white-space: nowrap;
-}
-
-.deepSearchActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 0 14px 14px;
 }
 
 .secondaryButton,
@@ -381,7 +397,7 @@
   display: block;
   margin-bottom: 2px;
   font-size: var(--text-body);
-  line-height: 20px;
+  line-height: var(--lh-ui);
 }
 
 .errorBlock p {
@@ -421,10 +437,10 @@
 
 .answerBody {
   min-width: 0;
-  max-width: 40em;
+  max-width: var(--content-width);
   color: var(--ink);
   font-size: var(--fs-read);
-  line-height: 1.8;
+  line-height: var(--lh-read);
   overflow-wrap: anywhere;
 }
 
@@ -470,19 +486,64 @@
   background: var(--surface-muted);
 }
 
-.deliverables {
-  margin-top: 2px;
+.terminalArtifact {
+  margin-top: 6px;
 }
 
-.primaryArtifact {
-  margin: 0 0 6px;
+.artifactEntry {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 4px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+}
+
+.artifactEntry:hover { background: var(--surface-muted); }
+.artifactEntry:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.artifactEntry > svg { flex: none; color: var(--muted); }
+.artifactEntryIcon[data-tone='brand'] { color: var(--brand); }
+.artifactEntryIcon[data-tone='danger'] { color: var(--red); }
+.artifactEntryIcon[data-tone='success'] { color: var(--green); }
+
+.artifactEntryCopy {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 1px;
+}
+
+.artifactEntryCopy strong {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.artifactEntryCopy small {
+  min-width: 0;
+  overflow: hidden;
   color: var(--muted);
   font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.primaryArtifact strong {
-  color: var(--ink-soft);
-  font-weight: 500;
+.artifactEntryAction {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--brand);
+  font-size: var(--text-sm);
 }
 
 .next {
@@ -597,17 +658,20 @@
   overflow: auto;
   color: var(--muted);
   font-size: var(--text-sm);
-  line-height: 1.83;
-  white-space: pre-wrap;
+  line-height: var(--lh-meta);
   overflow-wrap: anywhere;
 }
+
+.reasoningBody :is(p, ul, ol, pre) { margin: 0 0 6px; }
+.reasoningBody :is(ul, ol) { padding-left: 20px; }
+.reasoningBody > :last-child { margin-bottom: 0; }
 
 .liveContent {
   min-width: 0;
   padding-right: 3px;
   color: var(--ink-soft);
   font-size: var(--text-body);
-  line-height: 1.8;
+  line-height: var(--lh-ui);
   overflow-wrap: anywhere;
 }
 
@@ -623,7 +687,7 @@
   margin: 0;
   color: var(--muted);
   font-size: var(--text-body);
-  line-height: 1.8;
+  line-height: var(--lh-ui);
 }
 
 /* 视觉光标由正文最后一个块级子元素 ::after 绘制，保证 inline 跟在最后字符后。 */
@@ -690,8 +754,22 @@
   }
 
   .toolCard {
-    grid-template-columns: 18px auto minmax(0, 1fr) auto 14px;
+    grid-template-columns: 18px auto minmax(0, 1fr) 16px auto 14px;
     gap: 7px;
+    min-height: 40px;
+  }
+
+  .toolGroupHead {
+    min-height: 40px;
+  }
+
+  .toolGroupBody {
+    margin-left: 2px;
+    padding-left: 8px;
+  }
+
+  .artifactEntry {
+    min-height: 48px;
   }
 
   .nextRow {
