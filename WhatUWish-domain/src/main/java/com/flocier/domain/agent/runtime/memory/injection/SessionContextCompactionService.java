@@ -20,6 +20,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -107,9 +108,19 @@ public class SessionContextCompactionService {
         this.budgetOverride = budgetOverride;
     }
 
-    /** 先做旧工具结果微压缩；仍超阈值时生成摘要，并只在投影写入成功后返回新上下文。 */
+    /** 兼容无 Run 上下文的调用方；摘要请求不携带 runId，由账本侧辅助场景守卫跳过落账。 */
     public List<LlmMessage> applyIfNeeded(String sessionId, String requestId, String systemPrompt,
                                           String toolDescription, List<LlmMessage> messages) {
+        return applyIfNeeded(sessionId, requestId, null, null, systemPrompt, toolDescription, messages);
+    }
+
+    /**
+     * 先做旧工具结果微压缩；仍超阈值时生成摘要，并只在投影写入成功后返回新上下文。
+     * runId/agentId 只随摘要 LLM 请求进入账本 attributes，使辅助调用附着到当前真实 Run。
+     */
+    public List<LlmMessage> applyIfNeeded(String sessionId, String requestId, String runId, String agentId,
+                                          String systemPrompt, String toolDescription,
+                                          List<LlmMessage> messages) {
         if (!enabled || !compactionEnabled || messages == null || messages.isEmpty()) return messages;
         WorkingMemoryCompactionBudget budget = budget();
         int threshold = budget.threshold();
@@ -147,7 +158,7 @@ public class SessionContextCompactionService {
             error = "compaction circuit open";
         } else {
             try {
-                summary = summarize(window.middle(), previous, sessionId, requestId, budget);
+                summary = summarize(window.middle(), previous, sessionId, requestId, runId, agentId, budget);
                 if (summary == null || summary.isBlank()) {
                     throw new IllegalStateException("empty compaction summary");
                 }
@@ -189,7 +200,8 @@ public class SessionContextCompactionService {
 
     /** 用现有 LLM 入口限时生成摘要；PTL 时按 tool-safe 前缀截断 middle 重试，最多 3 次。 */
     private String summarize(List<LlmMessage> middle, String previous, String sessionId,
-                             String requestId, WorkingMemoryCompactionBudget budget) throws Exception {
+                             String requestId, String runId, String agentId,
+                             WorkingMemoryCompactionBudget budget) throws Exception {
         String model = config == null ? null : config.getSummaryModelName();
         if (model == null || model.isBlank()) model = config == null ? null : config.getReactModelName();
         boolean iterative = previous != null && !previous.isBlank();
@@ -200,6 +212,12 @@ public class SessionContextCompactionService {
             String payload = iterative
                     ? WorkingMemoryCompactionPrompt.buildIterativeUserPayload(previous, serialized)
                     : serialized + "\n\nPlease provide the conversation checkpoint now.";
+            Map<String, Object> attributes = new java.util.LinkedHashMap<>();
+            attributes.put("scene", "working_memory_compaction");
+            attributes.put("sessionId", sessionId);
+            attributes.put("requestId", requestId);
+            if (runId != null && !runId.isBlank()) attributes.put("runId", runId);
+            if (agentId != null && !agentId.isBlank()) attributes.put("agentId", agentId);
             LlmRequest request = LlmRequest.builder().model(model).temperature(budget.temperature())
                     .messages(List.of(
                             LlmMessage.builder().role(LlmMessageRole.SYSTEM)
@@ -207,8 +225,7 @@ public class SessionContextCompactionService {
                                             ? WorkingMemoryCompactionPrompt.iterativeUpdatePrompt()
                                             : WorkingMemoryCompactionPrompt.compactPrompt()).build(),
                             LlmMessage.builder().role(LlmMessageRole.USER).content(payload).build()))
-                    .attributes(java.util.Map.of("scene", "working_memory_compaction", "sessionId", sessionId,
-                            "requestId", requestId)).build();
+                    .attributes(attributes).build();
             CompletableFuture<String> future = CompletableFuture.supplyAsync(() -> llm.callText(request));
             try {
                 String raw = future.get(Math.max(1, budget.summarizerTimeoutSeconds()), TimeUnit.SECONDS);

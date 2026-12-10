@@ -4,6 +4,7 @@ import com.flocier.domain.agent.runtime.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.llm.LLM;
 import com.flocier.domain.agent.runtime.llm.LlmMessage;
 import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
+import com.flocier.domain.agent.runtime.llm.LlmRequest;
 import com.flocier.domain.agent.runtime.llm.ToolCall;
 import com.flocier.domain.agent.runtime.llm.LlmResponse;
 import com.flocier.domain.agent.runtime.memory.injection.SessionContextCompactionService;
@@ -164,6 +165,26 @@ public class SessionWorkingMemoryTest {
         Assert.assertEquals("latest task", compacted.get(compacted.size() - 1).getContent());
         Assert.assertEquals(compacted, repository.loadReadyMessages("session", "later-request"));
         Mockito.verify(llm).callText(Mockito.any());
+    }
+
+    @Test
+    public void compactionSummaryRequestCarriesCurrentRunIdAndAgentId() {
+        WorkingMemoryCompactor compactor = new WorkingMemoryCompactor();
+        SessionWorkingMemoryRepository repository = Mockito.mock(SessionWorkingMemoryRepository.class);
+        Mockito.when(repository.replaceReadyProjection(Mockito.anyString(), Mockito.anyString(), Mockito.anyList()))
+                .thenReturn(true);
+        LLM llm = Mockito.mock(LLM.class);
+        Mockito.when(llm.callText(Mockito.any())).thenReturn("## Goal\nContinue with verified facts.");
+        SessionContextCompactionService service = service(compactor, repository, llm, testBudget());
+
+        service.applyIfNeeded("session", "request", "run-current", "agent-current",
+                "system", "tools", largeHistory());
+
+        ArgumentCaptor<LlmRequest> captor = ArgumentCaptor.forClass(LlmRequest.class);
+        Mockito.verify(llm).callText(captor.capture());
+        Assert.assertEquals("working_memory_compaction", captor.getValue().getAttributes().get("scene"));
+        Assert.assertEquals("run-current", captor.getValue().getAttributes().get("runId"));
+        Assert.assertEquals("agent-current", captor.getValue().getAttributes().get("agentId"));
     }
 
     @Test

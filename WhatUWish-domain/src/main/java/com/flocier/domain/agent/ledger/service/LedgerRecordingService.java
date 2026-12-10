@@ -60,6 +60,12 @@ public class LedgerRecordingService {
     private static final String STORAGE_TYPE_INLINE_SUMMARY = "inline_summary";
     private static final int PAYLOAD_SCHEMA_VERSION = 1;
     private static final int TOOL_PAYLOAD_SCHEMA_VERSION = 2;
+    /**
+     * 辅助 LLM 场景（工作记忆压缩摘要）：没有显式 runId 时不得用 requestId 冒充 Run，
+     * 否则会话历史会把辅助行当成幽灵 Run。正常 ReAct/工具调用不受影响。
+     */
+    private static final Set<String> AUXILIARY_SCENES_WITHOUT_IMPLICIT_RUN =
+            Set.of("working_memory_compaction");
     private static final Set<String> SENSITIVE_LEDGER_KEYS = Set.of(
             "authorization", "proxy-authorization", "cookie", "set-cookie",
             "password", "passwd", "secret", "api_key", "apikey",
@@ -208,8 +214,15 @@ public class LedgerRecordingService {
         String requestId = stringAttr(attributes, "requestId");
         String sessionId = stringAttr(attributes, "sessionId");
         String traceId = firstNonBlank(stringAttr(attributes, "traceId"), requestId, sessionId, UUID.randomUUID().toString());
-        String runId = resolveRunId(stringAttr(attributes, "runId"), requestId, sessionId, traceId);
         String scene = stringAttr(attributes, "scene");
+        String explicitRunId = stringAttr(attributes, "runId");
+        // 防回归：压缩摘要等辅助场景缺少显式 runId 时跳过落账，禁止以 requestId 新建辅助 Run。
+        if (isAuxiliarySceneWithoutRun(scene, explicitRunId)) {
+            log.warn("ledger llm skipped for auxiliary scene without explicit runId, scene={}, requestId={}, sessionId={}",
+                    scene, requestId, sessionId);
+            return null;
+        }
+        String runId = resolveRunId(explicitRunId, requestId, sessionId, traceId);
         String llmCallId = firstNonBlank(
                 stringAttr(attributes, "llmCallId"),
                 stringAttr(attributes, "callId"),
@@ -872,6 +885,13 @@ public class LedgerRecordingService {
 
     private String resolveRunId(String explicitRunId, String requestId, String sessionId, String traceId) {
         return firstNonBlank(explicitRunId, requestId, sessionId, traceId, UUID.randomUUID().toString());
+    }
+
+    /** 辅助场景是否缺少可附着的显式 Run。 */
+    private boolean isAuxiliarySceneWithoutRun(String scene, String explicitRunId) {
+        return StringUtils.isNotBlank(scene)
+                && StringUtils.isBlank(explicitRunId)
+                && AUXILIARY_SCENES_WITHOUT_IMPLICIT_RUN.contains(scene.trim().toLowerCase(Locale.ROOT));
     }
 
     private String resolveTraceId(AgentContext context, String requestId, String sessionId) {

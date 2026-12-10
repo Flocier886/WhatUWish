@@ -122,7 +122,8 @@ public class ReActAgent extends AbstractThinkActAgent {
         // 每次模型决策前同步压缩；只有数据库投影替换成功才调整本轮消息和增量基准。
         if (!AgentRunMode.isReview(context)) try {
             List<LlmMessage> compacted = contextCompactionService.applyIfNeeded(
-                    context.getSessionId(), context.getRequestId(), prompt,
+                    context.getSessionId(), context.getRequestId(),
+                    context.getAttribute("runId"), context.getAttribute("agentId"), prompt,
                     requiredToolCollection(context).describeTools()
                             + JSON.toJSONString(requiredToolCollection(context).exportToolDefinitions()),
                     new ArrayList<>(context.getMemory()));
