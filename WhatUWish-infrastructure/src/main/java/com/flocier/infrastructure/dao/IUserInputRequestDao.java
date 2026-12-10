@@ -17,6 +17,7 @@ public interface IUserInputRequestDao {
     int casAnswerPending(@Param("requestId") String requestId,
                          @Param("answerOptionId") String answerOptionId,
                          @Param("answerText") String answerText,
+                         @Param("answersJson") String answersJson,
                          @Param("resumeRequestId") String resumeRequestId,
                          @Param("answeredAt") LocalDateTime answeredAt,
                          @Param("now") LocalDateTime now);

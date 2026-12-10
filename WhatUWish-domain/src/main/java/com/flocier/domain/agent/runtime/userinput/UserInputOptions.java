@@ -37,7 +37,13 @@ public final class UserInputOptions {
 
     /** 续跑观察展示：优先选项 label，其次自由文本；绝不返回空串。 */
     public static String answerDisplay(UserInputRequestRecord record) {
-        String optionId = record.getAnswerOptionId();
+        if (record != null && record.getAnswersJson() != null && !record.getAnswersJson().isBlank()) {
+            String multi = UserInputAnswers.display(record.getQuestionsJson(), record.getAnswersJson());
+            if (!multi.isBlank()) {
+                return multi;
+            }
+        }
+        String optionId = record == null ? null : record.getAnswerOptionId();
         if (optionId != null && !optionId.isBlank()) {
             for (Map<String, Object> option : parse(record.getOptionsJson())) {
                 if (optionId.equals(String.valueOf(option.get("id")))) {

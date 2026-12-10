@@ -22,10 +22,14 @@ public class UserInputRequestRecord {
     private String question;
     /** [{id,label,description}]；无选项为 null。 */
     private String optionsJson;
+    /** 规范问题数组 [{id,header,question,options,multiSelect,allowOther}]；旧记录为空。 */
+    private String questionsJson;
     private Boolean allowFreeText;
     private String status;
     private String answerOptionId;
     private String answerText;
+    /** 多题回答 [{questionId,optionIds,text}]；旧单题回答为空。 */
+    private String answersJson;
     private String resumeRequestId;
     private String resumeRunId;
     private Instant expiresAt;

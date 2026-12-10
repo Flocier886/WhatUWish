@@ -26,6 +26,7 @@ import com.flocier.application.agent.userinput.UserInputApplicationService;
 import com.flocier.application.agent.userinput.UserInputFeatureUnavailableException;
 import com.flocier.application.agent.userinput.UserInputRequestDTO;
 import com.flocier.domain.agent.runtime.event.DesktopControlPayload;
+import com.flocier.domain.agent.runtime.userinput.UserInputAnswer;
 import com.flocier.domain.agent.runtime.userinput.UserInputRequestRecord;
 import com.flocier.types.exception.BizException;
 import com.flocier.types.exception.ConflictException;
@@ -337,7 +338,8 @@ public class RuntimeEventController {
             @RequestBody(required = false) UserInputAnswerRequest request) {
         UserInputAnswerResultDTO result = userInputApplicationService.answer(sessionId, requestId,
                 new UserInputAnswerCommand(request == null ? null : request.optionId(),
-                        request == null ? null : request.text()));
+                        request == null ? null : request.text(),
+                        request == null ? null : request.answers()));
         return Response.<UserInputAnswerResultDTO>builder().code("0000").info("已回答").data(result).build();
     }
 
@@ -409,7 +411,8 @@ public class RuntimeEventController {
         }
     }
 
-    public record UserInputAnswerRequest(String optionId, String text) { }
+    /** 旧客户端传 optionId/text；新客户端传 answers 一次回答全部题目。 */
+    public record UserInputAnswerRequest(String optionId, String text, List<UserInputAnswer> answers) { }
 
     public record UserInputResumeRequest(String resumeRequestId, String agentId) { }
 

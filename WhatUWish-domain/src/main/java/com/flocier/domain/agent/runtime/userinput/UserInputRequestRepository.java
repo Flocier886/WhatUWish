@@ -11,8 +11,8 @@ public interface UserInputRequestRepository {
     Optional<UserInputRequestRecord> findByResumeRequestId(String resumeRequestId);
     List<UserInputRequestRecord> listByRunId(String runId);
 
-    /** PENDING 且未过期时写入回答并生成续跑请求标识。 */
-    boolean casAnswerPending(String requestId, String answerOptionId, String answerText,
+    /** PENDING 且未过期时写入回答并生成续跑请求标识；answersJson 为空时保持旧单题语义。 */
+    boolean casAnswerPending(String requestId, String answerOptionId, String answerText, String answersJson,
                              String resumeRequestId, Instant answeredAt);
 
     /**

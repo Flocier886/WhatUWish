@@ -10,10 +10,12 @@
         <result column="kind" property="kind"/>
         <result column="question" property="question"/>
         <result column="options_json" property="optionsJson"/>
+        <result column="questions_json" property="questionsJson"/>
         <result column="allow_free_text" property="allowFreeText"/>
         <result column="status" property="status"/>
         <result column="answer_option_id" property="answerOptionId"/>
         <result column="answer_text" property="answerText"/>
+        <result column="answers_json" property="answersJson"/>
         <result column="resume_request_id" property="resumeRequestId"/>
         <result column="resume_run_id" property="resumeRunId"/>
         <result column="expires_at" property="expiresAt"/>
@@ -22,16 +24,17 @@
     </resultMap>
 
     <sql id="columns">request_id, run_id, session_id, user_id, tool_call_id, kind, question, options_json,
-        allow_free_text, status, answer_option_id, answer_text, resume_request_id, resume_run_id,
-        expires_at, created_at, answered_at</sql>
+        questions_json, allow_free_text, status, answer_option_id, answer_text, answers_json,
+        resume_request_id, resume_run_id, expires_at, created_at, answered_at</sql>
 
     <insert id="insert" parameterType="com.flocier.infrastructure.dao.po.UserInputRequestPO">
         INSERT INTO run_user_input_request (request_id, run_id, session_id, user_id, tool_call_id, kind,
-            question, options_json, allow_free_text, status, answer_option_id, answer_text,
-            resume_request_id, resume_run_id, expires_at, created_at, answered_at)
+            question, options_json, questions_json, allow_free_text, status, answer_option_id, answer_text,
+            answers_json, resume_request_id, resume_run_id, expires_at, created_at, answered_at)
         VALUES (#{requestId}, #{runId}, #{sessionId}, #{userId}, #{toolCallId}, #{kind},
-            #{question}, #{optionsJson}, #{allowFreeText}, #{status}, #{answerOptionId}, #{answerText},
-            #{resumeRequestId}, #{resumeRunId}, #{expiresAt}, #{createdAt}, #{answeredAt})
+            #{question}, #{optionsJson}, #{questionsJson}, #{allowFreeText}, #{status}, #{answerOptionId},
+            #{answerText}, #{answersJson}, #{resumeRequestId}, #{resumeRunId}, #{expiresAt}, #{createdAt},
+            #{answeredAt})
     </insert>
 
     <select id="selectByRequestId" resultMap="UserInputRequestMap">
@@ -54,6 +57,7 @@
             status = 'ANSWERED',
             answer_option_id = #{answerOptionId},
             answer_text = #{answerText},
+            answers_json = #{answersJson},
             resume_request_id = #{resumeRequestId},
             answered_at = #{answeredAt}
         WHERE request_id = #{requestId}

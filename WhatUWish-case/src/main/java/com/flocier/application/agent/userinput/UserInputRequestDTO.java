@@ -20,5 +20,7 @@ public record UserInputRequestDTO(
         Instant createdAt,
         Instant answeredAt,
         String resumeRequestId,
-        String resumeRunId) {
+        String resumeRunId,
+        List<Map<String, Object>> questions,
+        List<Map<String, Object>> answers) {
 }

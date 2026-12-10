@@ -4,7 +4,9 @@ import com.flocier.domain.agent.ledger.adapter.repository.IRunLedgerRepository;
 import com.flocier.domain.agent.ledger.adapter.repository.ISessionLedgerRepository;
 import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.SessionLedgerEntity;
+import com.flocier.domain.agent.runtime.userinput.UserInputAnswers;
 import com.flocier.domain.agent.runtime.userinput.UserInputOptions;
+import com.flocier.domain.agent.runtime.userinput.UserInputQuestions;
 import com.flocier.domain.agent.runtime.userinput.UserInputRequestRecord;
 import com.flocier.domain.agent.runtime.userinput.UserInputRequestRepository;
 import com.flocier.domain.agent.runtime.userinput.UserInputRequestStatuses;
@@ -73,7 +75,31 @@ public class UserInputApplicationService {
             throw notAnswerable();
         }
 
-        List<Map<String, Object>> options = UserInputOptions.parse(record.getOptionsJson());
+        List<Map<String, Object>> questions = UserInputQuestions.resolve(record);
+        String resumeRequestId = "resume_" + UUID.randomUUID().toString().replace("-", "");
+
+        // 新 answers 形态：全量校验通过后只做一次 CAS，任何一个问题不合法都整体拒绝。
+        if (command != null && command.answers() != null) {
+            UserInputAnswers.Validation validation = UserInputAnswers.validate(questions, command.answers());
+            if (!validation.valid()) {
+                throw new BadRequestException(validation.errorCode(), validation.errorMessage());
+            }
+            return submitAnswer(record, resumeRequestId,
+                    UserInputAnswers.legacyOptionId(validation.answers()),
+                    UserInputAnswers.legacyText(validation.answers()),
+                    UserInputAnswers.toJson(validation.answers()));
+        }
+
+        // 旧 {optionId,text} 只对单题记录有效；多题必须提交完整 answers。
+        if (questions.size() > 1) {
+            throw new BadRequestException("USER_INPUT_ANSWERS_REQUIRED", "该问题包含多个子问题，请提交完整回答");
+        }
+        List<Map<String, Object>> options = questions.isEmpty()
+                ? UserInputOptions.parse(record.getOptionsJson())
+                : UserInputQuestions.options(questions.get(0));
+        boolean allowFreeText = questions.isEmpty()
+                ? Boolean.TRUE.equals(record.getAllowFreeText())
+                : UserInputQuestions.allowOther(questions.get(0));
         String optionId = trimToNull(command == null ? null : command.optionId());
         String text = normalizeAnswerText(command == null ? null : command.text());
         boolean optionExists = optionId != null && options.stream()
@@ -81,16 +107,20 @@ public class UserInputApplicationService {
         if (optionId != null && !optionExists) {
             throw new BadRequestException("USER_INPUT_OPTION_INVALID", "所选选项不存在，请刷新后重试");
         }
-        boolean freeTextAllowed = Boolean.TRUE.equals(record.getAllowFreeText()) && text != null;
+        boolean freeTextAllowed = allowFreeText && text != null;
         if (!optionExists && !freeTextAllowed) {
             throw new BadRequestException("USER_INPUT_ANSWER_MISSING", "请选择选项或输入回答内容");
         }
 
-        String resumeRequestId = "resume_" + UUID.randomUUID().toString().replace("-", "");
-        boolean answered = repository.casAnswerPending(record.getRequestId(), optionExists ? optionId : null,
-                text, resumeRequestId, Instant.now());
+        return submitAnswer(record, resumeRequestId, optionExists ? optionId : null, text, null);
+    }
+
+    /** 单条 CAS；并发回答或恰好过期时以最新状态为准，已答返回同一续跑标识，其余显式 409。 */
+    private UserInputAnswerResultDTO submitAnswer(UserInputRequestRecord record, String resumeRequestId,
+                                                  String answerOptionId, String answerText, String answersJson) {
+        boolean answered = repository.casAnswerPending(record.getRequestId(), answerOptionId, answerText,
+                answersJson, resumeRequestId, Instant.now());
         if (!answered) {
-            // 并发回答或恰好过期：以最新状态为准，已答返回同一续跑标识，其余显式 409。
             UserInputRequestRecord latest = repository.findByRequestId(record.getRequestId()).orElse(null);
             if (latest != null && UserInputRequestStatuses.ANSWERED.equals(latest.getStatus())) {
                 return new UserInputAnswerResultDTO(latest.getRequestId(), latest.getStatus(),
@@ -190,7 +220,8 @@ public class UserInputApplicationService {
                 record.getKind(), record.getQuestion(), UserInputOptions.parse(record.getOptionsJson()),
                 Boolean.TRUE.equals(record.getAllowFreeText()), record.getStatus(), record.getAnswerOptionId(),
                 record.getAnswerText(), record.getExpiresAt(), record.getCreatedAt(), record.getAnsweredAt(),
-                record.getResumeRequestId(), record.getResumeRunId());
+                record.getResumeRequestId(), record.getResumeRunId(),
+                UserInputQuestions.resolve(record), UserInputAnswers.parse(record.getAnswersJson()));
     }
 
     private String normalizeAnswerText(String raw) {

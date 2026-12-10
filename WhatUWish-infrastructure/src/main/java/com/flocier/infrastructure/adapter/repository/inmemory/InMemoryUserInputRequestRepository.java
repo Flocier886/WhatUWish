@@ -45,14 +45,15 @@ public class InMemoryUserInputRequestRepository implements UserInputRequestRepos
     }
 
     @Override public synchronized boolean casAnswerPending(String requestId, String answerOptionId,
-                                                           String answerText, String resumeRequestId,
-                                                           Instant answeredAt) {
+                                                           String answerText, String answersJson,
+                                                           String resumeRequestId, Instant answeredAt) {
         UserInputRequestRecord row = records.get(requestId);
         if (row == null || !UserInputRequestStatuses.PENDING.equals(row.getStatus()) || expired(row, answeredAt)) {
             return false;
         }
         row.setAnswerOptionId(answerOptionId);
         row.setAnswerText(answerText);
+        row.setAnswersJson(answersJson);
         row.setResumeRequestId(resumeRequestId);
         row.setAnsweredAt(answeredAt);
         row.setStatus(UserInputRequestStatuses.ANSWERED);

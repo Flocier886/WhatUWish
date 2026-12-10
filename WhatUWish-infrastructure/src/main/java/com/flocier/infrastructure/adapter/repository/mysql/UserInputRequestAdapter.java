@@ -35,8 +35,8 @@ public class UserInputRequestAdapter implements UserInputRequestRepository {
     }
 
     @Override public boolean casAnswerPending(String requestId, String answerOptionId, String answerText,
-                                              String resumeRequestId, Instant answeredAt) {
-        return dao.casAnswerPending(requestId, answerOptionId, answerText, resumeRequestId,
+                                              String answersJson, String resumeRequestId, Instant answeredAt) {
+        return dao.casAnswerPending(requestId, answerOptionId, answerText, answersJson, resumeRequestId,
                 local(answeredAt), LocalDateTime.now()) == 1;
     }
 
@@ -66,10 +66,12 @@ public class UserInputRequestAdapter implements UserInputRequestRepository {
         row.setKind(source.getKind());
         row.setQuestion(source.getQuestion());
         row.setOptionsJson(source.getOptionsJson());
+        row.setQuestionsJson(source.getQuestionsJson());
         row.setAllowFreeText(source.getAllowFreeText());
         row.setStatus(source.getStatus());
         row.setAnswerOptionId(source.getAnswerOptionId());
         row.setAnswerText(source.getAnswerText());
+        row.setAnswersJson(source.getAnswersJson());
         row.setResumeRequestId(source.getResumeRequestId());
         row.setResumeRunId(source.getResumeRunId());
         row.setExpiresAt(local(source.getExpiresAt()));
@@ -88,10 +90,12 @@ public class UserInputRequestAdapter implements UserInputRequestRepository {
         record.setKind(row.getKind());
         record.setQuestion(row.getQuestion());
         record.setOptionsJson(row.getOptionsJson());
+        record.setQuestionsJson(row.getQuestionsJson());
         record.setAllowFreeText(row.getAllowFreeText());
         record.setStatus(row.getStatus());
         record.setAnswerOptionId(row.getAnswerOptionId());
         record.setAnswerText(row.getAnswerText());
+        record.setAnswersJson(row.getAnswersJson());
         record.setResumeRequestId(row.getResumeRequestId());
         record.setResumeRunId(row.getResumeRunId());
         record.setExpiresAt(instant(row.getExpiresAt()));

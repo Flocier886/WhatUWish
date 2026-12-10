@@ -15,10 +15,12 @@ public class UserInputRequestPO {
     private String kind;
     private String question;
     private String optionsJson;
+    private String questionsJson;
     private Boolean allowFreeText;
     private String status;
     private String answerOptionId;
     private String answerText;
+    private String answersJson;
     private String resumeRequestId;
     private String resumeRunId;
     private LocalDateTime expiresAt;
