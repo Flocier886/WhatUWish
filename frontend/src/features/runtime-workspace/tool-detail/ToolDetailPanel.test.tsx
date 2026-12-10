@@ -456,6 +456,54 @@ describe('ToolDetailPanel（B 按需检查器）', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent('结果包含内部定位信息，已隐藏');
   });
 
+  it('通配工具结果清洗后以 JSON 视图渲染 path，隐藏 outputs/storageKey/runId，复制完整清洗文本', async () => {
+    const raw = JSON.stringify({
+      path: 'outputs/w9-checklist.md', count: 3, ok: true,
+      meta: { storageKey: 'secret/key', runId: 'run-1', toolInvocationId: 'tool-1' },
+    });
+    const clipboardWrite = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+    draw(op({ operationId: 'json-generic', toolName: 'custom.tool', toolResult: raw }));
+    const region = screen.getByRole('region', { name: 'JSON 结果' });
+    expect(region).toHaveTextContent('"path":"w9-checklist.md"');
+    expect(region).toHaveTextContent('"count":3');
+    expect(region).toHaveTextContent('"ok":true');
+    expect(region).not.toHaveTextContent('outputs/');
+    expect(region).not.toHaveTextContent('storageKey');
+    expect(region).not.toHaveTextContent('run-1');
+    expect(region).not.toHaveTextContent('tool-1');
+    expect(region).not.toHaveTextContent('OBSERVATION_SECRET');
+    await userEvent.setup().click(screen.getByRole('button', { name: '复制 JSON' }));
+    expect(clipboardWrite).toHaveBeenCalledWith('{"path":"w9-checklist.md","count":3,"ok":true,"meta":{}}');
+    clipboardWrite.mockRestore();
+  });
+
+  it('长 JSON 工具结果默认折叠 8 行，展开/收起并在重渲染后保持', async () => {
+    const payload = Object.fromEntries(Array.from({ length: 25 }, (_, index) => [`key${index}`, index]));
+    const pretty = JSON.stringify(payload, null, 2);
+    const operation = op({ operationId: 'json-long', toolName: 'custom.tool', toolResult: pretty });
+    const { rerender } = render(<ToolDetailPanel operation={operation} runId="run-1" onClose={vi.fn()} />);
+    const regionText = () => screen.getByRole('region', { name: 'JSON 结果' }).querySelector('code')!.textContent!;
+    expect(regionText().split('\n')).toHaveLength(8);
+    const expand = screen.getByRole('button', { name: '展开全部（27 行）' });
+    expect(expand).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.setup().click(expand);
+    expect(regionText().split('\n')).toHaveLength(27);
+    rerender(<ToolDetailPanel operation={op({ operationId: 'json-long', toolName: 'custom.tool', toolResult: pretty })} runId="run-1" onClose={vi.fn()} />);
+    expect(regionText().split('\n')).toHaveLength(27);
+    const collapse = screen.getByRole('button', { name: '收起' });
+    expect(collapse).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.setup().click(collapse);
+    expect(regionText().split('\n')).toHaveLength(8);
+  });
+
+  it('非 JSON 文本保持普通 pre，不渲染 JSON 视图', () => {
+    draw(op({ operationId: 'plain-raw', toolName: 'code_execution', toolResult: '纯文本结果' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('纯文本结果');
+    expect(screen.queryByRole('region', { name: 'JSON 结果' })).toBeNull();
+    expect(screen.getByText('纯文本结果')).toBeInTheDocument();
+  });
+
   it('关闭按钮与 Esc 调用 onClose；打开后焦点在关闭按钮', async () => {
     const onClose = vi.fn();
     draw(op({ toolResult: '{"content":"x"}' }), onClose);

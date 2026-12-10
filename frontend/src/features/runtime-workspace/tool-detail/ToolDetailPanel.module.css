@@ -117,6 +117,19 @@
 }
 .preCollapsed { max-height: 360px; overflow: hidden; }
 
+.jsonRegion { min-width: 0; display: grid; gap: 6px; }
+.jsonToolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.jsonActions { display: inline-flex; align-items: center; gap: 8px; }
+.jsonStatus { color: var(--muted); font-size: var(--fs-meta); line-height: var(--lh-meta); }
+.jsonCopy { display: inline-flex; align-items: center; gap: 4px; }
+.jsonPre { tab-size: 2; }
+.jsonKey { color: var(--brand); font-weight: 500; }
+.jsonString { color: var(--green); }
+.jsonNumber { color: var(--warning); }
+.jsonBoolean { color: var(--danger); font-weight: 500; }
+.jsonNull { color: var(--muted); }
+.jsonPunct { color: var(--ink-soft); }
+
 .textButton {
   width: fit-content;
   min-height: 40px;

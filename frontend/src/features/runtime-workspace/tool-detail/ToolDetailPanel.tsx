@@ -7,6 +7,7 @@ import type { ArtifactReference } from '@/domain/runtime/types';
 import { ArtifactViewerShell } from '@/features/artifacts/ArtifactViewerShell';
 import { HttpArtifactContentDataSource } from '@/features/artifacts/gateway/HttpArtifactContentDataSource';
 import type { ArtifactContentDataSource } from '@/features/artifacts/gateway/ArtifactContentDataSource';
+import { isJsonObjectText, JsonResultBlock } from './JsonResultBlock';
 import { buildToolDetailModel, displayFileName, type ToolDetailHit } from './tool-detail-model';
 import styles from './ToolDetailPanel.module.css';
 
@@ -49,6 +50,13 @@ function OutputBlock({ operationId, text, label }: { operationId: string; text: 
     {collapsible && <button type="button" className={styles.textButton}
       onClick={() => setExpanded(!expanded)}>{expanded ? '收起输出' : `展开剩余 ${remaining} 行`}</button>}
   </div>;
+}
+
+/** 原始结果/结果：清洗后是对象或数组时走 JSON token 视图，其余保持原 pre 行为。 */
+function RawResultBlock({ operationId, text, label }: { operationId: string; text: string; label?: string }) {
+  return isJsonObjectText(text)
+    ? <JsonResultBlock operationId={operationId} text={text} label={label} />
+    : <OutputBlock operationId={operationId} text={text} label={label} />;
 }
 
 function useOutputExpansion(operationId: string): [boolean, (value: boolean) => void] {
@@ -258,7 +266,7 @@ export function ToolDetailPanel({
           <div className={styles.fileHead}><strong>{file.path ? displayFileName(file.path) : `文件 ${index + 1}`}</strong>{file.status && <small>{file.status}</small>}</div>
           <DiffBlock operationId={`${operation.operationId}:${index}`} diff={file.diff!} />
         </div>)}
-        {hasRaw && <OutputBlock operationId={`${operation.operationId}:raw`} text={model.rawResult!} label="原始结果" />}
+        {hasRaw && <RawResultBlock operationId={`${operation.operationId}:raw`} text={model.rawResult!} label="原始结果" />}
       </section>}
 
       {!failed && !running && model.hasVisibleStructured && model.search && <section className={styles.section}>
@@ -353,13 +361,13 @@ export function ToolDetailPanel({
           {model.goal && <div><dt>参数</dt><dd>{model.goal}</dd></div>}
           {model.resultSummary && <div><dt>结果摘要</dt><dd>{model.resultSummary}</dd></div>}
         </dl>
-        {hasRaw && <OutputBlock operationId={`${operation.operationId}:raw`} text={model.rawResult!} label="结果" />}
+        {hasRaw && <RawResultBlock operationId={`${operation.operationId}:raw`} text={model.rawResult!} label="结果" />}
         {!hasRaw && <p className={styles.empty}>{EMPTY_COPY}</p>}
       </section>}
 
       {!failed && !running && showRawFallback && model.family !== 'generic' && model.family !== 'mcp' && <section className={styles.section}>
         <h3>结果</h3>
-        <OutputBlock operationId={`${operation.operationId}:raw`} text={model.rawResult!} />
+        <RawResultBlock operationId={`${operation.operationId}:raw`} text={model.rawResult!} />
       </section>}
 
       {!failed && !running && model.truncated && <p className={styles.truncated}>{TRUNCATED_COPY}</p>}
