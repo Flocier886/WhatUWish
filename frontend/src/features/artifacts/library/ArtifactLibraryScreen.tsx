@@ -12,7 +12,6 @@ import { HttpArtifactContentDataSource } from '../gateway/HttpArtifactContentDat
 import type { ArtifactContentDataSource } from '../gateway/ArtifactContentDataSource';
 import { ArtifactPreviewContent } from '../ArtifactPreviewContent';
 import { artifactRendererRegistry } from '../renderers/artifactRenderers';
-import { toolActionLabels } from '@/domain/runtime/run-timeline';
 import { useArtifactDownload } from '../useArtifactDownload';
 import { artifactLibraryApi } from './ArtifactLibraryApi';
 import {
@@ -63,14 +62,9 @@ function TypeIcon({ item }: { item: ArtifactViewV1 }) {
   return <FileText size={18} aria-hidden="true" />;
 }
 
-/** 来源标签只保留人话；run-/session-/call- 等内部 ID 一律回退“本会话产物”。 */
-const INTERNAL_SOURCE_LABEL = /^(?:run|session|call|tool|artifact|llm|invocation|req|request|agent)[-_][\w-]+$/i;
-const UUID_LABEL = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
+/** 来源标签只保留人话；未知/内部标识由 artifactRunSourceLabel 统一回退“本次运行”。 */
 function humanSourceLabel(provenance?: ArtifactViewV1['provenance']): string {
-  const label = artifactRunSourceLabel(provenance);
-  if (label === '本会话产物' || label === '图片生成工作台') return label;
-  return INTERNAL_SOURCE_LABEL.test(label) || UUID_LABEL.test(label) ? '本会话产物' : label;
+  return artifactRunSourceLabel(provenance);
 }
 
 function artifactBadges(item: ArtifactViewV1): string[] {
@@ -422,7 +416,7 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
   }, [sessionId, sessionOptions]);
 
   const countLabel = library.status === 'READY'
-    ? `已加载 ${library.items.length} 个产物${library.nextCursor ? '' : '，没有更多了'}`
+    ? `已加载 ${library.items.length} 个产物${library.items.length > 0 && !library.nextCursor ? '，没有更多了' : ''}`
     : '';
 
   return <div className={styles.stage}>
@@ -498,7 +492,6 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
             const time = formatArtifactTime(item.createdAt);
             const sourceLabel = humanSourceLabel(item.provenance);
             const meta = [typeLabel, size].filter(Boolean).join(' · ');
-            const toolStage = item.provenance?.stage ? toolActionLabels[item.provenance.stage] : undefined;
             // A：列表是文件行；完整摘要/provenance 在预览面板，不在行内铺开。
             // 不再手写 aria-label：按钮自身的可见文本就是 accessible name，
             // 避免字段顺序与 DOM 顺序不一致触发 label-content-name-mismatch。
@@ -513,7 +506,6 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
                 <span className={styles.rowCopy}>
                   <span className={styles.rowName} title={item.name}>{item.name}</span>
                   {sourceLabel && <span className={styles.rowSource} title={sourceLabel}>来源：{sourceLabel}</span>}
-                  {toolStage && <span className={styles.rowTool}>{toolStage}</span>}
                 </span>
                 <span className={styles.rowMeta}>{meta || time || '类型未知'}</span>
                 <span className={styles.rowStatus}><ItemBadges item={item} /></span>
@@ -526,12 +518,11 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
           })}
         </ul>}
 
-        {library.status === 'READY' && library.items.length > 0 && <div className={styles.pagination}>
+        {library.status === 'READY' && library.items.length > 0 && (library.pageError || library.nextCursor) && <div className={styles.pagination}>
           {library.pageError && <p className={styles.pageError} role="alert">{library.pageError}</p>}
           {library.nextCursor && <Button variant="secondary" size="sm" disabled={!online} loading={library.loadingMore}
             title={!online ? '网络不可用，恢复后再加载更多。' : undefined}
             loadingLabel="正在加载…" onClick={library.loadMore}>加载更多</Button>}
-          {!library.nextCursor && <p className={styles.endOfList}>没有更多了</p>}
         </div>}
       </section>
     </div>

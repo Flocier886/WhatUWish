@@ -550,9 +550,22 @@
     width: calc(50% - 4px);
   }
 
+  /* V-05：配额压到两行，不同上传/说明挤成三行。 */
   .quota {
     width: 100%;
-    align-items: flex-start;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
+    text-align: left;
+  }
+
+  .quota > span {
+    display: none;
+  }
+
+  .quota small {
+    flex-basis: 100%;
   }
 
   .resultCount {
@@ -570,8 +583,9 @@
     flex-basis: calc(100% - 38px);
   }
 
+  /* V-05：只保留一个选择入口，按钮不再全宽铺第二行。 */
   .uploadZone > button {
-    width: 100%;
+    width: auto;
     min-height: 40px;
   }
 

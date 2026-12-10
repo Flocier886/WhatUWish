@@ -29,6 +29,21 @@ interface ToastState {
   title: string;
 }
 
+/** V-05：390 只保留拖拽区一个选择入口；窄屏不渲染工具栏重复上传按钮。 */
+function useNarrowViewport(): boolean {
+  const query = '(max-width: 560px)';
+  const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && Boolean(window.matchMedia?.(query).matches));
+  useEffect(() => {
+    const media = typeof window === 'undefined' ? undefined : window.matchMedia?.(query);
+    if (!media) return;
+    const update = () => setNarrow(media.matches);
+    update();
+    media.addEventListener?.('change', update);
+    return () => media.removeEventListener?.('change', update);
+  }, []);
+  return narrow;
+}
+
 function statusPresentation(file: ConversationFile): { label: string; tone: 'success' | 'neutral' | 'warning' | 'danger' } {
   if (file.status === 'REMOVED') return { label: '已移除', tone: 'danger' };
   if (file.status === 'UNAVAILABLE') return { label: '不可预览 · 可下载副本', tone: 'warning' };
@@ -215,6 +230,7 @@ export function FileLibraryScreen({ sessionTitles, sessionOptions, activeSession
   const listRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
   const online = useOnlineStatus();
+  const narrow = useNarrowViewport();
   const filters = useMemo(() => ({ sessionId, q }), [q, sessionId]);
   const filtersRef = useRef(filters);
   const library = useFileLibrary(filters, reloadToken);
@@ -352,7 +368,7 @@ export function FileLibraryScreen({ sessionTitles, sessionOptions, activeSession
   }, [sessionId, sessionOptions]);
 
   const countLabel = library.status === 'READY'
-    ? `已加载 ${library.items.length} 个文件${library.nextCursor ? '' : '，没有更多了'}`
+    ? `已加载 ${library.items.length} 个文件${library.items.length > 0 && !library.nextCursor ? '，没有更多了' : ''}`
     : '';
   const quotaLabel = quota.quota
     ? `已用 ${formatFileSize(quota.quota.usedBytes)} · ${quota.quota.usedFiles} 个文件`
@@ -378,8 +394,8 @@ export function FileLibraryScreen({ sessionTitles, sessionOptions, activeSession
         {quota.status === 'ERROR' && <button type="button" className={styles.retryLink} onClick={quota.refresh}
           disabled={!online} title={!online ? '网络不可用，恢复后再重试。' : undefined}>重试</button>}
       </div>
-      <Button variant="primary" size="sm" leadingIcon={<UploadCloud size={16} />} disabled={!uploads.canUpload}
-        title={uploadReason || undefined} onClick={() => fileInputRef.current?.click()}>上传文件</Button>
+      {!narrow && <Button variant="primary" size="sm" leadingIcon={<UploadCloud size={16} />} disabled={!uploads.canUpload}
+        title={uploadReason || undefined} onClick={() => fileInputRef.current?.click()}>上传文件</Button>}
       <span className={styles.resultCount} role="status" aria-live="polite">{countLabel}</span>
     </div>
 
@@ -468,13 +484,12 @@ export function FileLibraryScreen({ sessionTitles, sessionOptions, activeSession
                 onDelete={setDeleteTarget} onClose={() => setSelectedFileId(undefined)} /> : undefined} />)}
           </ul>
         </section>)}
-        <div className={styles.pagination}>
+        {(library.pageError || library.nextCursor) && <div className={styles.pagination}>
           {library.pageError && <p className={styles.pageError} role="alert">{library.pageError}</p>}
           {library.nextCursor && <Button variant="secondary" size="sm" disabled={!online} loading={library.loadingMore}
             title={!online ? '网络不可用，恢复后再加载更多。' : undefined}
             loadingLabel="正在加载…" onClick={library.loadMore}>加载更多</Button>}
-          {!library.nextCursor && <p className={styles.endOfList}>没有更多了</p>}
-        </div>
+        </div>}
       </div>}
     </div>
 

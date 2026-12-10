@@ -4,20 +4,28 @@ import {
 } from './artifactDisplay';
 
 describe('artifactRunSourceLabel', () => {
-  it('优先显示 Run 任务文本', () => {
-    expect(artifactRunSourceLabel({ runTask: '整理课程反馈并导出总结', sourceName: 'workspace_register' }))
-      .toBe('整理课程反馈并导出总结');
+  it('V-02：绝不把 runTask 原文（含换行/长 prompt）当来源', () => {
+    expect(artifactRunSourceLabel({
+      runTask: '整理课程反馈\n并导出总结，登记文件 workspace_register', sourceName: 'workspace_register',
+    })).toBe('工作区文件');
+    expect(artifactRunSourceLabel({ runTask: '原始 prompt\n第二行' })).toBe('本次运行');
+    expect(artifactRunSourceLabel({ runTask: '登记文件'.repeat(20), sourceName: 'report_tool' })).toBe('生成报告');
   });
 
-  it('sourceName 是工具名时不得当作 Run 任务，回退本会话产物', () => {
-    expect(artifactRunSourceLabel({ sourceName: 'workspace_register' })).toBe('本会话产物');
-    expect(artifactRunSourceLabel({ sourceName: 'artifact_save' })).toBe('本会话产物');
+  it('sourceName 走人话映射：工作区文件 / 深度研究 / 生成报告等', () => {
+    expect(artifactRunSourceLabel({ sourceName: 'workspace_write' })).toBe('工作区文件');
+    expect(artifactRunSourceLabel({ sourceName: 'deep_search_tool' })).toBe('深度研究');
+    expect(artifactRunSourceLabel({ sourceName: 'report_tool' })).toBe('生成报告');
+    expect(artifactRunSourceLabel({ sourceName: 'image_generation_tool' })).toBe('生成图片');
   });
 
-  it('缺失 provenance 时显示本会话产物', () => {
-    expect(artifactRunSourceLabel(undefined)).toBe('本会话产物');
-    expect(artifactRunSourceLabel({})).toBe('本会话产物');
-    expect(artifactRunSourceLabel({ sourceName: '   ' })).toBe('本会话产物');
+  it('未知机器标识/缺失 provenance 回退“本次运行”，不出现字面换行或“登记文件”', () => {
+    for (const provenance of [undefined, {}, { sourceName: '   ' }, { sourceName: 'artifact_save' }]) {
+      const label = artifactRunSourceLabel(provenance);
+      expect(label).toBe('本次运行');
+      expect(label).not.toContain('\n');
+      expect(label).not.toContain('登记文件');
+    }
   });
 
   it('工作台来源保留专用文案', () => {

@@ -51,22 +51,24 @@ export function isWorkbenchArtifact(item: ArtifactViewV1): boolean {
 }
 
 /**
- * T-08c §12.4：产物行只显示后端给的 Run 任务/用户消息（provenance.sourceName）。
- * 缺失时显示“本会话产物”，不得回退到会话首条消息或当前会话标题。
+ * T-20261210-89 V-02：库页来源只使用 sourceName 的人话映射。
+ * 绝不把 runTask（原始 prompt，可能含换行/长文本）当来源；缺失或未知回退“本次运行”。
  */
 export function artifactRunSourceLabel(provenance?: { sourceName?: string | null; runTask?: string | null } | null): string {
-  const task = provenance?.runTask?.trim();
-  if (task) return task;
   const source = provenance?.sourceName?.trim();
-  if (!source) return '本会话产物';
+  if (!source) return '本次运行';
   if (source === WORKBENCH_SOURCE_NAME) return '图片生成工作台';
-  // 旧/实时投影里的 sourceName 可能是工具名（如 workspace_register），不是 Run 任务；
-  // 这种工程标识不能当用户可读来源，按缺失处理。
-  if (/^[a-z][a-z0-9_]*$/i.test(source)) return '本会话产物';
+  const label = artifactSourceNameLabels[source];
+  if (label) return label;
+  // 机器标识/内部 ID 不能当用户可读来源；可读文本（如旧数据里的中文来源）保留。
+  if (MACHINE_IDENTIFIER.test(source) || INTERNAL_SOURCE_ID.test(source) || UUID_LABEL.test(source)) return '本次运行';
   return source;
 }
 
 const MACHINE_IDENTIFIER = /^[a-z][a-z0-9_]*$/;
+/** run-/session-/call-/tool- 等内部 ID 不能作为用户来源。 */
+const INTERNAL_SOURCE_ID = /^(?:run|session|call|tool|artifact|llm|invocation|req|request|agent)[-_][\w-]+$/i;
+const UUID_LABEL = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const artifactSourceNameLabels: Record<string, string> = {
   deep_search_tool: '深度研究',

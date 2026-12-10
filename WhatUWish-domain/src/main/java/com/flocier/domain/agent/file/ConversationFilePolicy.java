@@ -74,19 +74,63 @@ public final class ConversationFilePolicy {
                 ? mime : "application/octet-stream";
     }
 
-    /** 对文本 UTF-8 和栅格图片签名做校验；声明与字节不符时降为下载型内容。 */
+    private static final String OCTET_STREAM = "application/octet-stream";
+
+    /**
+     * 对文本 UTF-8 和栅格图片签名做校验；声明与字节不符时降为下载型内容。
+     *
+     * <p>V-04：浏览器常把 .txt/.json 等文本文件报成 application/octet-stream（或空 MIME）。
+     * 仅在这种情况下按扩展名归一化到安全文本类型；浏览器已声明具体 MIME 时保持原值。
+     * 未知扩展继续 application/octet-stream。</p>
+     */
     public static String effectiveMime(String mime, String name, byte[] content) {
-        boolean markdown = "text/markdown".equals(mime) || "text/x-markdown".equals(mime)
-                || ("application/octet-stream".equals(mime) && name.toLowerCase(Locale.ROOT).endsWith(".md"));
-        if (ArtifactPreviewPolicy.isPlainText(mime) || markdown) {
-            return ArtifactPreviewPolicy.isUtf8Text(content) ? (markdown ? "text/markdown" : mime)
-                    : "application/octet-stream";
+        boolean genericBrowserMime = isGenericBrowserMime(mime);
+        String resolved = genericBrowserMime ? mimeForExtension(name) : mime;
+        boolean markdown = "text/markdown".equalsIgnoreCase(resolved)
+                || "text/x-markdown".equalsIgnoreCase(resolved);
+        if (ArtifactPreviewPolicy.isPlainText(resolved) || markdown) {
+            return ArtifactPreviewPolicy.isUtf8Text(content) ? (markdown ? "text/markdown" : resolved)
+                    : OCTET_STREAM;
         }
-        if (ArtifactPreviewPolicy.isPreviewableRasterImage(mime)
-                && !ArtifactPreviewPolicy.matchesRasterSignature(mime, content)) {
-            return "application/octet-stream";
+        // 归一化出的文本类型同样要求 UTF-8；已声明的具体 MIME 不因内容校验被改写。
+        if (genericBrowserMime && isTextual(resolved) && !ArtifactPreviewPolicy.isUtf8Text(content)) {
+            return OCTET_STREAM;
         }
-        return mime;
+        if (ArtifactPreviewPolicy.isPreviewableRasterImage(resolved)
+                && !ArtifactPreviewPolicy.matchesRasterSignature(resolved, content)) {
+            return OCTET_STREAM;
+        }
+        return resolved;
+    }
+
+    private static boolean isGenericBrowserMime(String mime) {
+        if (mime == null || mime.isBlank()) {
+            return true;
+        }
+        return OCTET_STREAM.equalsIgnoreCase(mime.split(";", 2)[0].trim());
+    }
+
+    /** 仅映射安全、常见且可按扩展名判定的文本类型；未知扩展保持二进制流。 */
+    private static String mimeForExtension(String name) {
+        String lower = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".txt") || lower.endsWith(".log")) return "text/plain";
+        if (lower.endsWith(".md") || lower.endsWith(".markdown")) return "text/markdown";
+        if (lower.endsWith(".csv")) return "text/csv";
+        if (lower.endsWith(".tsv")) return "text/tab-separated-values";
+        if (lower.endsWith(".json")) return "application/json";
+        if (lower.endsWith(".html") || lower.endsWith(".htm")) return "text/html";
+        if (lower.endsWith(".xml")) return "application/xml";
+        if (lower.endsWith(".yaml") || lower.endsWith(".yml")) return "application/yaml";
+        return OCTET_STREAM;
+    }
+
+    private static boolean isTextual(String mime) {
+        String value = mime == null ? "" : mime.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+        return value.startsWith("text/")
+                || "application/json".equals(value)
+                || "application/xml".equals(value)
+                || "application/yaml".equals(value)
+                || "application/x-yaml".equals(value);
     }
 
     public static String sha256(byte[] value) {
@@ -109,6 +153,14 @@ public final class ConversationFilePolicy {
         }
         if ("text/markdown".equals(file.mimeType()) || "text/x-markdown".equals(file.mimeType())) {
             return ArtifactPreviewPolicy.describe(state, file.mimeType(), file.displayName(), file.fileSize());
+        }
+        if (ArtifactPreviewPolicy.isPptx(file.mimeType(), file.displayName())) {
+            return ArtifactPreviewPolicy.describe(state, file.mimeType(), file.displayName(), file.fileSize(),
+                    ArtifactPreviewDescriptor.pptxV1());
+        }
+        if (ArtifactPreviewPolicy.isLegacyDoc(file.mimeType(), file.displayName())) {
+            return ArtifactPreviewPolicy.describe(state, file.mimeType(), file.displayName(), file.fileSize(),
+                    ArtifactPreviewDescriptor.legacyDocV1());
         }
         if (ArtifactPreviewPolicy.isPreviewableRasterImage(file.mimeType())) {
             return ArtifactPreviewPolicy.describe(state, file.mimeType(), file.displayName(), file.fileSize(),

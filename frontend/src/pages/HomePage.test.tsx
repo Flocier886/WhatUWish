@@ -115,6 +115,42 @@ describe('HomePage 建议按钮（KI-UX-001）', () => {
   });
 });
 
+describe('V-01 首页最近会话行（390 结构）', () => {
+  it('390 主区显示最近行：标题与元信息同层，行使用固定网格 class', async () => {
+    const original = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: query.includes('max-width: 760px'), media: query, onchange: null,
+        addEventListener: () => undefined, removeEventListener: () => undefined,
+        addListener: () => undefined, removeListener: () => undefined,
+        dispatchEvent: () => false,
+      }),
+    });
+    try {
+      renderAt('/', new FollowupSource());
+      await screen.findByRole('heading', { name: '把目标交给会持续执行的 Agent' });
+      const recent = await screen.findByRole('navigation', { name: '最近会话' });
+      expect(within(recent).getByText('最近')).toHaveClass('wb-home-recent-title');
+      const row = within(recent).getAllByRole('button')[0];
+      expect(row).toHaveClass('wb-home-recent-row');
+      expect(row.querySelector('strong')).toHaveTextContent('新对话');
+      expect(row.querySelector('small')).toHaveTextContent('新会话');
+      // 标题与元信息是同一行的直接子元素；单行省略/固定列由 CSS 负责，W5 在 390 复验。
+      expect(row.children).toHaveLength(2);
+    } finally {
+      Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: original });
+    }
+  });
+
+  it('桌面（非 compact）主区不渲染最近会话行，避免与侧栏重复', async () => {
+    renderAt('/', new FollowupSource());
+    await screen.findByRole('heading', { name: '把目标交给会持续执行的 Agent' });
+    expect(screen.queryByRole('navigation', { name: '最近会话' })).not.toBeInTheDocument();
+  });
+});
+
 describe('发送后待启动反馈（KI-UX-002）', () => {
   it('点击发送立即显示用户消息与“正在启动 Agent…”，RUN_CREATED 后只保留一条用户气泡', async () => {
     const source = new FollowupSource();

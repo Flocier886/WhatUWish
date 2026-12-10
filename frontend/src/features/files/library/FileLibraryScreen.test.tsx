@@ -209,6 +209,59 @@ describe('FileLibraryScreen', () => {
     expect(screen.getByRole('button', { name: '加载更多' })).toBeDisabled();
   });
 
+  it('V-08：文件行显示人类类型而非裸 MIME', async () => {
+    vi.mocked(conversationFileApi.listLibrary).mockResolvedValue(page([
+      { ...file('f-1', '扫描件.pdf'), mimeType: 'application/pdf', preview: undefined },
+      { ...file('f-2', '无预览.txt'), mimeType: 'application/octet-stream', preview: undefined },
+    ]));
+    renderScreen();
+
+    const pdf = await screen.findByRole('button', { name: /打开文件 扫描件\.pdf/ });
+    const text = screen.getByRole('button', { name: /打开文件 无预览\.txt/ });
+    expect(pdf.getAttribute('aria-label')).toContain('PDF');
+    expect(pdf.getAttribute('aria-label')).not.toContain('application/pdf');
+    expect(text.getAttribute('aria-label')).toContain('文本');
+    expect(text.getAttribute('aria-label')).not.toContain('application/octet-stream');
+  });
+
+  it('V-03：摘要已含“没有更多了”时底部不再重复；有下一页时不显示', async () => {
+    vi.mocked(conversationFileApi.listLibrary).mockResolvedValue(page([file('f-1', '唯一.txt')], null));
+    const view = renderScreen();
+    await screen.findByText('唯一.txt');
+    expect(screen.getByText('已加载 1 个文件，没有更多了')).toBeInTheDocument();
+    expect(screen.getAllByText(/没有更多了/)).toHaveLength(1);
+
+    view.unmount();
+    vi.mocked(conversationFileApi.listLibrary).mockResolvedValue(page([file('f-2', '还有.txt')], 'cursor-1'));
+    renderScreen();
+    await screen.findByText('还有.txt');
+    expect(screen.queryByText(/没有更多了/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '加载更多' })).toBeInTheDocument();
+  });
+
+  it('V-05：390 窄屏只渲染拖拽区一个选择入口，不重复工具栏上传', async () => {
+    const original = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: query.includes('max-width: 560px'), media: query, onchange: null,
+        addEventListener: () => undefined, removeEventListener: () => undefined,
+        addListener: () => undefined, removeListener: () => undefined,
+        dispatchEvent: () => false,
+      }),
+    });
+    try {
+      renderScreen();
+      await screen.findByText('报告.txt');
+      expect(screen.queryByRole('button', { name: '上传文件' })).not.toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: '选择文件' })).toHaveLength(1);
+      expect(screen.getByLabelText('选择文件上传')).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: original });
+    }
+  });
+
   it('删除后焦点落到相邻文件行', async () => {
     const user = userEvent.setup();
     vi.mocked(conversationFileApi.listLibrary).mockResolvedValue(page([

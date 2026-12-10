@@ -618,6 +618,7 @@
   .wb-home-recent {
     display: grid;
     gap: 2px;
+    min-width: 0;
     margin-top: 24px;
     text-align: left;
   }
@@ -627,11 +628,14 @@
     font-size: var(--text-sm);
   }
 
+  /* V-01：390 最近会话行固定两列；标题单行省略，元信息固定列，行宽不溢出。 */
   .wb-home-recent-row {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    justify-content: space-between;
     gap: 10px;
+    width: 100%;
+    min-width: 0;
     min-height: 46px;
     padding: 0 2px;
     border: 0;
@@ -651,9 +655,12 @@
   }
 
   .wb-home-recent-row small {
-    flex: none;
+    max-width: 45%;
+    overflow: hidden;
     color: var(--muted);
     font-size: var(--text-sm);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   /* 窄屏顶栏空间有限，页面内容已有 h1/用途说明，副标题不再挤占标题宽度。 */

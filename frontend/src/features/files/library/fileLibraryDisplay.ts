@@ -1,3 +1,4 @@
+import { conversationFilePresentation } from '@/domain/files/filePresentation';
 import type { ConversationFile } from '@/gateways/ConversationFileApi';
 
 export interface ConversationFileGroup {
@@ -21,16 +22,9 @@ export function formatFileTime(value?: string | null): string {
   return date.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
 }
 
+/** V-08：统一用 filePresentation 的人类类型；绝不回退裸 MIME（如 application/pdf）。 */
 export function filePreviewLabel(file: ConversationFile): string {
-  const kind = file.preview?.kind?.toLowerCase();
-  if (kind === 'image') return '图片';
-  if (kind === 'pdf') return 'PDF';
-  if (kind === 'docx') return '文档';
-  if (kind === 'spreadsheet') return '表格';
-  if (kind === 'html') return '网页';
-  if (kind === 'markdown') return 'Markdown';
-  if (kind === 'text') return '文本';
-  return file.mimeType || '文件';
+  return conversationFilePresentation(file).label;
 }
 
 /** 组按最近上传倒序；组内同样倒序，与服务端 (created_at DESC, file_id DESC) 一致。 */

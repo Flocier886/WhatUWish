@@ -266,22 +266,44 @@ describe('ArtifactLibraryScreen', () => {
     const row = await screen.findByRole('button', { name: /季度报告\.md/ });
     // 不再依赖手写 aria-label；可见文本本身就是名称。
     expect(row).not.toHaveAttribute('aria-label');
-    expect(row).toHaveTextContent('来源：本会话产物');
-    // 名称按 DOM 顺序包含名称、来源、动作与类型/大小，避免字段顺序错位。
+    expect(row).toHaveTextContent('来源：本次运行');
+    expect(row).not.toHaveTextContent('登记文件');
+    // 名称按 DOM 顺序包含名称、来源、类型/大小，避免字段顺序错位。
     expect(screen.getByRole('button', {
-      name: /季度报告\.md.*来源：本会话产物.*登记文件.*报告.*128 B/,
+      name: /季度报告\.md.*来源：本次运行.*报告 · 128 B/,
     })).toBe(row);
     expect(row).not.toHaveTextContent('可交付报告');
   });
 
-  it('产物行显示 provenance.sourceName；缺失写“本会话产物”，不回退会话标题', async () => {
+  it('V-02：来源用 sourceName 人话映射；runTask 原文/换行/“登记文件”不出现', async () => {
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({ items: [
+      {
+        ...item('a-1', '工作区报告.md'),
+        provenance: { sourceName: 'workspace_register', runTask: '登记文件\n请分析这次输出的全部内容并整理成长报告' },
+      },
+      { ...item('a-2', '研究.md'), provenance: { sourceName: 'deep_search_tool' } },
+      item('a-3', '无来源.md'),
+    ], nextCursor: null });
+    renderScreen();
+
+    expect(await screen.findByText('来源：工作区文件')).toBeInTheDocument();
+    expect(screen.getByText('来源：深度研究')).toBeInTheDocument();
+    expect(screen.getByText('来源：本次运行')).toBeInTheDocument();
+    const row = screen.getByRole('button', { name: /工作区报告\.md/ });
+    expect(row).not.toHaveTextContent('登记文件');
+    expect(row).not.toHaveTextContent('请分析这次输出');
+    expect(row).not.toHaveTextContent('\n');
+    expect(screen.queryByText(/请分析这次输出的全部内容/)).not.toBeInTheDocument();
+  });
+
+  it('产物行显示 provenance.sourceName；缺失回退“本次运行”，不回退会话标题', async () => {
     vi.mocked(artifactLibraryApi.list).mockResolvedValue({ items: [
       { ...item('a-1', '有来源.md'), provenance: { sourceName: '汇总课程反馈并给出行动建议。' } },
       item('a-2', '无来源.md'),
     ], nextCursor: null });
     renderScreen();
     expect(await screen.findByText('来源：汇总课程反馈并给出行动建议。')).toBeInTheDocument();
-    expect(screen.getByText('来源：本会话产物')).toBeInTheDocument();
+    expect(screen.getByText('来源：本次运行')).toBeInTheDocument();
     expect(screen.queryByText('来源：市场研究')).not.toBeInTheDocument();
   });
 
@@ -296,7 +318,7 @@ describe('ArtifactLibraryScreen', () => {
     const user = userEvent.setup();
     renderScreen();
     const row = await screen.findByRole('button', { name: /带内部来源\.md/ });
-    expect(row).toHaveTextContent('来源：本会话产物');
+    expect(row).toHaveTextContent('来源：本次运行');
     for (const internal of ['run-1', 'tool-1', 'call-1', 'session-1']) {
       expect(row).not.toHaveTextContent(internal);
       expect(screen.queryByRole('button', { name: new RegExp(internal, 'i') })).not.toBeInTheDocument();
@@ -304,10 +326,35 @@ describe('ArtifactLibraryScreen', () => {
 
     await user.click(row);
     const preview = await screen.findByTestId('artifact-preview-panel');
-    expect(preview).toHaveTextContent('来源：本会话产物');
+    expect(preview).toHaveTextContent('来源：本次运行');
     for (const internal of ['run-1', 'tool-1', 'call-1', 'session-1']) {
       expect(preview).not.toHaveTextContent(internal);
     }
+  });
+
+  it('V-03：摘要已含“没有更多了”时底部不再重复；有下一页时不显示', async () => {
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({ items: [item('a-1', '唯一.md')], nextCursor: null });
+    const view = renderScreen();
+    await screen.findByText('唯一.md');
+    expect(screen.getByText('已加载 1 个产物，没有更多了')).toBeInTheDocument();
+    expect(screen.getAllByText(/没有更多了/)).toHaveLength(1);
+
+    view.unmount();
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({ items: [item('a-2', '还有.md')], nextCursor: 'cursor-1' });
+    renderScreen();
+    await screen.findByText('还有.md');
+    expect(screen.queryByText(/没有更多了/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '加载更多' })).toBeInTheDocument();
+  });
+
+  it('V-06：行内保留“类型 · 大小”，来源在次行', async () => {
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({
+      items: [{ ...item('a-1', '季度报告.md'), provenance: { sourceName: 'report_tool' } }], nextCursor: null,
+    });
+    renderScreen();
+    const row = await screen.findByRole('button', { name: /季度报告\.md/ });
+    expect(row).toHaveTextContent('来源：生成报告');
+    expect(row).toHaveTextContent('报告 · 128 B');
   });
 
   it('列表摘要不展示工作区内部路径', async () => {
