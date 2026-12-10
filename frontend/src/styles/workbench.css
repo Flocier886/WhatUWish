@@ -904,6 +904,23 @@
   box-shadow: 0 0 0 1px var(--focus);
 }
 
+/* 文件拖拽投放层：覆盖 composer，不接收指针事件，避免挡住 drop 目标。 */
+.wb-composer-drop {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px dashed var(--focus);
+  border-radius: inherit;
+  background: var(--surface);
+  color: var(--ink-soft);
+  font-size: var(--fs-ui);
+  pointer-events: none;
+}
+
 .wb-composer textarea {
   display: block;
   width: 100%;

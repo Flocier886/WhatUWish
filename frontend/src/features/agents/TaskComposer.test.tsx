@@ -308,3 +308,151 @@ describe('TaskComposer 空会话附件（KI-UX-003）', () => {
     expect(onEnsureSession).not.toHaveBeenCalled();
   });
 });
+
+/** 文件内容只为占位；size 用 defineProperty 模拟，避免真的分配 32 MB。 */
+function fileOfSize(name: string, size: number, content = 'abc'): File {
+  const file = new File([content], name, { type: 'text/plain' });
+  Object.defineProperty(file, 'size', { value: size });
+  return file;
+}
+
+function dragData(files: File[] = [], types: string[] = ['Files']) {
+  return {
+    files,
+    types,
+    items: files.map((file) => ({ kind: 'file', type: file.type, getAsFile: () => file })),
+  };
+}
+
+function selectFiles(files: File[]) {
+  fireEvent.change(screen.getByLabelText('选择附件'), { target: { files } });
+}
+
+describe('TaskComposer 附件队列（拖拽 / 粘贴 / 校验 / 字数）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(conversationFileApi.list).mockResolvedValue([]);
+  });
+
+  it('选择两个文件产生两个队列项，空会话仍只登记待发送', () => {
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={vi.fn()} />);
+
+    selectFiles([new File(['a'], 'a.txt', { type: 'text/plain' }), new File(['b'], 'b.txt', { type: 'text/plain' })]);
+
+    expect(screen.getByText('a.txt')).toBeInTheDocument();
+    expect(screen.getByText('b.txt')).toBeInTheDocument();
+    expect(screen.getAllByText('待发送')).toHaveLength(2);
+    expect(conversationFileApi.upload).not.toHaveBeenCalled();
+  });
+
+  it('拖入两个文件显示投放层，拖拽中不闪烁，放下后入队且投放层消失', () => {
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={vi.fn()} />);
+    const textarea = screen.getByLabelText('消息');
+    const more = screen.getByRole('button', { name: '更多操作' });
+    const files = [new File(['a'], 'drop-a.txt', { type: 'text/plain' }), new File(['b'], 'drop-b.txt', { type: 'text/plain' })];
+
+    fireEvent.dragEnter(textarea, { dataTransfer: dragData(files) });
+    expect(screen.getByText('松开以上传文件')).toBeInTheDocument();
+    fireEvent.dragOver(textarea, { dataTransfer: dragData(files) });
+    expect(screen.getByText('松开以上传文件')).toBeInTheDocument();
+
+    // 在子元素之间移动：dragenter 子元素后 dragleave 原元素，投放层不能闪烁消失。
+    fireEvent.dragEnter(more, { dataTransfer: dragData(files) });
+    fireEvent.dragLeave(textarea, { dataTransfer: dragData(files) });
+    expect(screen.getByText('松开以上传文件')).toBeInTheDocument();
+
+    fireEvent.drop(more, { dataTransfer: dragData(files) });
+    expect(screen.queryByText('松开以上传文件')).not.toBeInTheDocument();
+    expect(screen.getByText('drop-a.txt')).toBeInTheDocument();
+    expect(screen.getByText('drop-b.txt')).toBeInTheDocument();
+    expect(screen.getAllByText('待发送')).toHaveLength(2);
+  });
+
+  it('非文件拖拽不显示投放层也不入队，默认行为放行', () => {
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={vi.fn()} />);
+    const textarea = screen.getByLabelText('消息');
+
+    fireEvent.dragEnter(textarea, { dataTransfer: dragData([], ['text/plain']) });
+    fireEvent.dragOver(textarea, { dataTransfer: dragData([], ['text/plain']) });
+    expect(screen.queryByText('松开以上传文件')).not.toBeInTheDocument();
+
+    const notPrevented = fireEvent.drop(textarea, { dataTransfer: dragData([], ['text/plain']) });
+    expect(notPrevented).toBe(true);
+    expect(screen.queryByText('待发送')).not.toBeInTheDocument();
+  });
+
+  it('粘贴文件入队且不阻止默认；纯文本粘贴完全放行', () => {
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={vi.fn()} />);
+    const textarea = screen.getByLabelText('消息');
+
+    const filePaste = fireEvent.paste(textarea, {
+      clipboardData: { files: [new File(['png'], 'shot.png', { type: 'image/png' })], types: ['Files'] },
+    });
+    expect(filePaste).toBe(true);
+    expect(screen.getByText('shot.png')).toBeInTheDocument();
+    expect(screen.getByText('待发送')).toBeInTheDocument();
+
+    const textPaste = fireEvent.paste(textarea, {
+      clipboardData: { files: [], types: ['text/plain'], getData: () => '纯文本' },
+    });
+    expect(textPaste).toBe(true);
+    expect(screen.getAllByText('待发送')).toHaveLength(1);
+    expect(screen.queryByText('纯文本')).not.toBeInTheDocument();
+  });
+
+  it('逐文件校验：超限与空文件显示错误且只有有效文件上传', async () => {
+    vi.mocked(conversationFileApi.upload).mockImplementation(async (sessionId, file) =>
+      fileView(`file-${file.name}`, file.name, sessionId));
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" sessionId="session-x" submitting={false}
+      onSelect={vi.fn()} onSubmit={vi.fn()} />);
+
+    selectFiles([
+      fileOfSize('big.bin', 32 * 1024 * 1024 + 1),
+      fileOfSize('empty.txt', 0, ''),
+      new File(['ok'], 'ok.txt', { type: 'text/plain' }),
+    ]);
+
+    expect(await screen.findByText('文件超过 32 MB')).toBeInTheDocument();
+    expect(screen.getByText('不能上传空文件')).toBeInTheDocument();
+    await waitFor(() => expect(conversationFileApi.upload).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(conversationFileApi.upload).mock.calls[0][1].name).toBe('ok.txt');
+    // 校验失败项保留在队列中，但不提供没有意义的重试入口。
+    expect(screen.getByText('big.bin')).toBeInTheDocument();
+    expect(screen.getByText('empty.txt')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '重试 big.bin' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '重试 empty.txt' })).not.toBeInTheDocument();
+  });
+
+  it('附件可移除，移除后空会话回到无附件状态', () => {
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={vi.fn()} />);
+    selectFiles([new File(['abc'], 'remove-me.txt', { type: 'text/plain' })]);
+    expect(screen.getByText('remove-me.txt')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '移除本轮附件 remove-me.txt' }));
+
+    expect(screen.queryByText('remove-me.txt')).not.toBeInTheDocument();
+    expect(screen.queryByText('附件将在发送时上传，刷新页面会丢失。')).not.toBeInTheDocument();
+  });
+
+  it('输入上限 8000：7200 才显示计数，超过 8000 不再增长', () => {
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={vi.fn()} />);
+    const textarea = screen.getByLabelText('消息') as HTMLTextAreaElement;
+    expect(textarea).toHaveAttribute('maxLength', '8000');
+
+    fireEvent.change(textarea, { target: { value: 'a'.repeat(7199) } });
+    expect(screen.queryByText(/\/ 8000$/)).not.toBeInTheDocument();
+
+    fireEvent.change(textarea, { target: { value: 'a'.repeat(7200) } });
+    expect(screen.getByText('7200 / 8000')).toBeInTheDocument();
+
+    fireEvent.change(textarea, { target: { value: 'a'.repeat(8001) } });
+    expect(textarea.value).toHaveLength(8000);
+    expect(screen.getByText('8000 / 8000')).toBeInTheDocument();
+  });
+});

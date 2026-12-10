@@ -1,5 +1,5 @@
 import { ArrowUp, Bot, Check, ChevronDown, FileText, FolderOpen, LoaderCircle, Paperclip, Plus, RefreshCw, Square, Trash2, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent } from 'react';
 import { Button, IconButton, InlineNotice, Textarea } from '@/components/ui';
 import { CapabilityMenu } from '@/components/layout/CapabilityMenu';
 import type { AgentSummary } from '@/domain/runtime/types';
@@ -7,9 +7,13 @@ import type { SendRunOutcome } from '@/app/providers/types';
 import type { PendingAttachmentInfo, PendingRunStage } from '@/features/conversation/PendingRunMessage';
 import { activeRunPath, RUN_IN_PROGRESS_MESSAGE, type AppErrorDetails } from '@/gateways/app-error';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
-import { useAttachmentUploads } from './useAttachmentUploads';
+import { isAttachmentValidationError, useAttachmentUploads } from './useAttachmentUploads';
 import { ConversationFilePreviewDialog } from './ConversationFilePreviewDialog';
 import { AgentBrowserControl, BrowserRelayControl } from './BrowserControls';
+
+/** 输入上限；接近上限才显示计数，避免常驻噪音。 */
+const TASK_MAX_LENGTH = 8000;
+const TASK_COUNT_THRESHOLD = 7200;
 
 function agentStrategyLabel(agent?: AgentSummary) {
   if (!agent) return '请选择一个 Agent';
@@ -41,6 +45,9 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
   const [slowCancel, setSlowCancel] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
+  // composer 区域拖拽：用计数器抵消子元素间 dragenter/dragleave 的抖动。
+  const [draggingFiles, setDraggingFiles] = useState(false);
+  const dragDepth = useRef(0);
   // 409 RUN_IN_PROGRESS 的已有任务身份；仅在有 details 时提供“打开”入口。
   const [runConflict, setRunConflict] = useState<AppErrorDetails>();
   const [agentMenuOpen, setAgentMenuOpen] = useState(false);
@@ -229,6 +236,49 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     event.target.value = '';
   }
 
+  /** 只对文件拖拽显示投放层；选中文本等非文件拖拽完全放行。 */
+  function dragHasFiles(event: DragEvent<HTMLFormElement>) {
+    return Array.from(event.dataTransfer?.types ?? []).includes('Files');
+  }
+
+  function handleDragEnter(event: DragEvent<HTMLFormElement>) {
+    if (!dragHasFiles(event)) return;
+    // 必须 preventDefault，浏览器才会把 drop 交给 composer 而不是直接打开文件。
+    event.preventDefault();
+    dragDepth.current += 1;
+    setDraggingFiles(true);
+  }
+
+  function handleDragOver(event: DragEvent<HTMLFormElement>) {
+    if (!dragHasFiles(event)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+  }
+
+  function handleDragLeave() {
+    // dragleave 的 dataTransfer.types 在部分浏览器离开时不可读，因此只按计数器收敛。
+    if (dragDepth.current === 0) return;
+    dragDepth.current -= 1;
+    if (dragDepth.current === 0) setDraggingFiles(false);
+  }
+
+  function handleDrop(event: DragEvent<HTMLFormElement>) {
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    const isFileDrag = files.length > 0 || dragHasFiles(event);
+    dragDepth.current = 0;
+    setDraggingFiles(false);
+    if (!isFileDrag) return;
+    event.preventDefault();
+    if (files.length > 0) uploads.add(files);
+  }
+
+  /** 有文件就入队；不 preventDefault，剪贴板同时携带文本时仍按浏览器默认插入。 */
+  function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const files = Array.from(event.clipboardData?.files ?? []);
+    if (files.length === 0) return;
+    uploads.add(files);
+  }
+
   async function removeSessionFile(file: ConversationFile) {
     try {
       await conversationFileApi.remove(sessionId, file.fileId);
@@ -250,16 +300,22 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     else window.location.assign(conflictPath);
   };
 
-  return <form className="wb-composer" onSubmit={submit}>
+  return <form className="wb-composer" onSubmit={submit}
+    onDragEnter={handleDragEnter} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
     <div className="wb-composer-box">
-      <Textarea id="task-input" label="消息" hideLabel bare value={task} rows={2} maxLength={2000} placeholder="输入问题或任务…"
-        onChange={(event) => { updateTask(event.target.value); setNotice(undefined); }}
+      {draggingFiles && <div className="wb-composer-drop" role="status" aria-live="polite">
+        <Paperclip size={16} aria-hidden="true" /><span>松开以上传文件</span>
+      </div>}
+      <Textarea id="task-input" label="消息" hideLabel bare value={task} rows={2} maxLength={TASK_MAX_LENGTH}
+        showCount={task.length >= TASK_COUNT_THRESHOLD} placeholder="输入问题或任务…"
+        onChange={(event) => { updateTask(event.target.value.slice(0, TASK_MAX_LENGTH)); setNotice(undefined); }}
+        onPaste={handlePaste}
         onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
       {queued.length > 0 && <div className="wb-uploads" aria-label="本轮附件">
         {queued.map((item) => <div className={`wb-upload ${item.status === 'error' ? 'wb-upload-error' : ''}`} key={item.id}>
           <FileText size={14} /><span>{item.file.name}</span>
           <small>{item.status === 'uploading' ? `${item.progress}%` : item.status === 'staged' ? '待发送' : item.status === 'pending' ? '等待上传' : item.status === 'success' ? '已就绪' : item.error}</small>
-          {item.status === 'error' && <IconButton size="sm" label={`重试 ${item.file.name}`} title="重试上传" onClick={() => uploads.retry(item.id, createdSessionId)}><RefreshCw size={14} aria-hidden="true" /></IconButton>}
+          {item.status === 'error' && !isAttachmentValidationError(item.error) && <IconButton size="sm" label={`重试 ${item.file.name}`} title="重试上传" onClick={() => uploads.retry(item.id, createdSessionId)}><RefreshCw size={14} aria-hidden="true" /></IconButton>}
           <IconButton size="sm" label={`移除本轮附件 ${item.file.name}`} title="移除本轮附件" onClick={() => uploads.remove(item.id)}><X size={14} aria-hidden="true" /></IconButton>
         </div>)}
       </div>}
