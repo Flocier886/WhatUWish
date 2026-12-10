@@ -10,6 +10,7 @@ import com.flocier.domain.agent.runtime.agent.AgentRunMode;
 import com.flocier.domain.agent.runtime.agent.RunCancellationGuard;
 import com.flocier.domain.agent.runtime.agent.RunCancellationToken;
 import com.flocier.domain.agent.runtime.agent.RunCancelledException;
+import com.flocier.domain.agent.runtime.agent.inject.RunInjectRegistry;
 import com.flocier.domain.agent.runtime.agent.react.plan.ReactThinkResult;
 import com.flocier.domain.agent.runtime.agent.react.prompt.ReactPromptTemplateRenderer;
 import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
@@ -75,6 +76,8 @@ public class ReActAgent extends AbstractThinkActAgent {
     private SessionContextCompactionService contextCompactionService;
     @Resource
     private SessionWorkingMemoryRepository workingMemoryRepository;
+    @Resource
+    private RunInjectRegistry runInjectRegistry;
     @Value("${memory.working.enabled:true}")
     private boolean workingMemoryEnabled;
 
@@ -146,6 +149,8 @@ public class ReActAgent extends AbstractThinkActAgent {
                 context.getMemory() == null ? 0 : context.getMemory().size());
 
         RunCancellationGuard.throwIfCancelled(context);
+        // 每个 step 调用模型前取空一次 mid-run guidance；取消后不会再进入这里。
+        drainMidRunGuidance(context);
         ToolAskResponse response = llm.toolAsk(ToolAskRequest.builder()
                 .model(resolveReactorConfig().getReactModelName())
                 .maxStep(context.getMaxStep())
@@ -183,6 +188,34 @@ public class ReActAgent extends AbstractThinkActAgent {
         trace(context).add("step " + context.getCurrentStep() + " thought: " + thinkResult.getThought());
         emit(context, "step", "react think step " + context.getCurrentStep());
         return thinkResult;
+    }
+
+    /**
+     * 取空当前 Run 的 mid-run guidance，并按提交顺序写入 USER 工作记忆。
+     *
+     * <p>指导只作为模型上下文补充，使用既有 appendPersisted 路径持久化增量段，
+     * 不伪造新的 Run 输入或 HITL 回答；无注入时不产生任何消息，行为与旧链路一致。</p>
+     */
+    private void drainMidRunGuidance(AgentContext context) {
+        if (runInjectRegistry == null) {
+            return;
+        }
+        String runId = context.getAttribute("runId");
+        if (!StringUtils.hasText(runId)) {
+            return;
+        }
+        List<String> guidance = runInjectRegistry.drain(runId);
+        if (guidance.isEmpty()) {
+            return;
+        }
+        for (String text : guidance) {
+            appendPersisted(context, LlmMessage.builder()
+                    .role(LlmMessageRole.USER)
+                    .content(RunInjectRegistry.formatGuidance(text))
+                    .build());
+        }
+        log.info("react mid-run inject applied, requestId={}, step={}, count={}",
+                context.getRequestId(), context.getCurrentStep(), guidance.size());
     }
 
     /**

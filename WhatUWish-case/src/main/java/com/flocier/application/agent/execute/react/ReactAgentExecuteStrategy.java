@@ -15,6 +15,7 @@ import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.RunLedgerStats;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.RunCancelledException;
+import com.flocier.domain.agent.runtime.agent.inject.RunInjectRegistry;
 import com.flocier.domain.agent.runtime.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRecord;
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRepository;
@@ -49,6 +50,8 @@ public class ReactAgentExecuteStrategy implements IExecuteStrategy {
     private DesktopControlRepository desktopControlRepository;
     @Resource
     private UserInputRequestRepository userInputRequestRepository;
+    @Resource
+    private RunInjectRegistry runInjectRegistry;
 
     @Override
     public void execute(AgentExecuteCommand request, AgentSessionStream stream) throws Exception {
@@ -121,6 +124,8 @@ public class ReactAgentExecuteStrategy implements IExecuteStrategy {
         } finally {
             runCancellationRegistry.acknowledgeTerminal(runId, resolveTerminalStatus(runId, failure));
             runCancellationRegistry.remove(runId);
+            // 与取消句柄同生命周期释放待注入指导，进程内队列不得跨 Run 泄漏。
+            runInjectRegistry.remove(runId);
         }
     }
 
