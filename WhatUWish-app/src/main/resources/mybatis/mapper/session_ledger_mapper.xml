@@ -32,6 +32,15 @@
         <result column="deleted_at" property="deletedAt"/>
     </resultMap>
 
+    <resultMap id="SessionAggregateMap" type="com.flocier.infrastructure.dao.po.SessionAggregatePO">
+        <result column="id" property="id"/>
+        <result column="session_id" property="sessionId"/>
+        <result column="run_count" property="runCount"/>
+        <result column="finished_run_count" property="finishedRunCount"/>
+        <result column="failed_run_count" property="failedRunCount"/>
+        <result column="latest_status" property="latestStatus"/>
+    </resultMap>
+
     <insert id="insert" parameterType="com.flocier.infrastructure.dao.po.SessionLedgerPO" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO session_ledger (
             session_id, tenant_id, user_id, agent_id, title, status,
@@ -155,5 +164,84 @@
             deleted_at = COALESCE(deleted_at, #{deletedAt}),
             update_time = #{updateTime}
         WHERE session_id = #{sessionId}
+    </update>
+
+    <!-- 启动对账：按 id 键集扫描 session 聚合并与 run_ledger 事实不一致的会话。 -->
+    <select id="querySessionsWithAggregateMismatch" resultMap="SessionAggregateMap">
+        SELECT s.id, s.session_id
+        FROM session_ledger s
+        LEFT JOIN (
+            SELECT session_id,
+                   COUNT(*) AS run_count,
+                   COALESCE(SUM(CASE WHEN status = 'COMPLETED' THEN 1 ELSE 0 END), 0) AS finished_run_count,
+                   COALESCE(SUM(CASE WHEN status IN ('FAILED', 'ERROR') THEN 1 ELSE 0 END), 0) AS failed_run_count,
+                   (
+                       SELECT l.status
+                       FROM run_ledger l
+                       WHERE l.session_id = r.session_id
+                       ORDER BY l.started_at DESC, l.run_id DESC
+                       LIMIT 1
+                   ) AS latest_status
+            FROM run_ledger r
+            WHERE r.session_id IS NOT NULL AND r.session_id &lt;&gt; ''
+            GROUP BY r.session_id
+        ) r ON r.session_id = s.session_id
+        WHERE s.id &gt; #{afterId}
+          AND (
+              COALESCE(s.run_count, 0) &lt;&gt; COALESCE(r.run_count, 0)
+              OR COALESCE(s.finished_run_count, 0) &lt;&gt; COALESCE(r.finished_run_count, 0)
+              OR COALESCE(s.failed_run_count, 0) &lt;&gt; COALESCE(r.failed_run_count, 0)
+              OR (COALESCE(s.status, '') &lt;&gt; 'ARCHIVED'
+                  AND COALESCE(s.status, '') &lt;&gt; CASE
+                      WHEN r.latest_status IN ('FAILED', 'ERROR') THEN 'FAILED'
+                      WHEN r.latest_status = 'COMPLETED' THEN 'COMPLETED'
+                      ELSE 'ACTIVE'
+                  END)
+          )
+        ORDER BY s.id ASC
+        LIMIT #{limit}
+    </select>
+
+    <!-- 启动对账：以 run_ledger 为准重算会话计数；latest_status 取最近开始的一次 Run。 -->
+    <select id="querySessionRunAggregate" resultMap="SessionAggregateMap">
+        SELECT
+            agg.run_count,
+            agg.finished_run_count,
+            agg.failed_run_count,
+            (
+                SELECT l.status
+                FROM run_ledger l
+                WHERE l.session_id = #{sessionId}
+                ORDER BY l.started_at DESC, l.run_id DESC
+                LIMIT 1
+            ) AS latest_status
+        FROM (
+            SELECT
+                COUNT(*) AS run_count,
+                COALESCE(SUM(CASE WHEN status = 'COMPLETED' THEN 1 ELSE 0 END), 0) AS finished_run_count,
+                COALESCE(SUM(CASE WHEN status IN ('FAILED', 'ERROR') THEN 1 ELSE 0 END), 0) AS failed_run_count
+            FROM run_ledger
+            WHERE session_id = #{sessionId}
+        ) agg
+    </select>
+
+    <!-- 启动对账：仅当值与目标不同才更新；重复执行 0 行。ARCHIVED 状态保留。 -->
+    <update id="updateSessionRunAggregate">
+        UPDATE session_ledger SET
+            run_count = #{runCount},
+            finished_run_count = #{finishedRunCount},
+            failed_run_count = #{failedRunCount},
+            status = CASE
+                WHEN COALESCE(status, '') = 'ARCHIVED' THEN status
+                ELSE #{status}
+            END,
+            update_time = #{updateTime}
+        WHERE session_id = #{sessionId}
+          AND (
+              COALESCE(run_count, 0) &lt;&gt; #{runCount}
+              OR COALESCE(finished_run_count, 0) &lt;&gt; #{finishedRunCount}
+              OR COALESCE(failed_run_count, 0) &lt;&gt; #{failedRunCount}
+              OR (COALESCE(status, '') &lt;&gt; 'ARCHIVED' AND COALESCE(status, '') &lt;&gt; #{status})
+          )
     </update>
 </mapper>

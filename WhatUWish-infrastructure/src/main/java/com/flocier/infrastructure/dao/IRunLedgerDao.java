@@ -22,4 +22,16 @@ public interface IRunLedgerDao {
                                               @Param("userId") String userId,
                                               @Param("limit") Integer limit);
     List<RunLedgerPO> queryByTraceId(@Param("traceId") String traceId, @Param("limit") Integer limit);
+
+    /** 启动对账：按 id 键集扫描早于 cutoff 的 RUNNING Run。 */
+    List<RunLedgerPO> queryRunningRunsStartedBefore(@Param("cutoff") LocalDateTime cutoff,
+                                                    @Param("afterId") Long afterId,
+                                                    @Param("limit") Integer limit);
+
+    /** 启动对账：RUNNING -> CANCELLED 的 CAS 更新。 */
+    int cancelRunningRun(@Param("runId") String runId,
+                         @Param("errorCode") String errorCode,
+                         @Param("errorMessage") String errorMessage,
+                         @Param("finishedAt") LocalDateTime finishedAt,
+                         @Param("durationMs") Long durationMs);
 }

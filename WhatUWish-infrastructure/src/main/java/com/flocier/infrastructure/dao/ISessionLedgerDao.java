@@ -1,5 +1,6 @@
 package com.flocier.infrastructure.dao;
 
+import com.flocier.infrastructure.dao.po.SessionAggregatePO;
 import com.flocier.infrastructure.dao.po.SessionLedgerPO;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -42,4 +43,19 @@ public interface ISessionLedgerDao {
 
     /** 只更新生命周期字段；不触碰 last_active_at 与 run 统计。 */
     int updateLifecycleBySessionId(SessionLedgerPO po);
+
+    /** 启动对账：扫描 session 聚合与 run_ledger 事实不一致的会话。 */
+    List<SessionAggregatePO> querySessionsWithAggregateMismatch(@Param("afterId") Long afterId,
+                                                               @Param("limit") Integer limit);
+
+    /** 启动对账：以 run_ledger 为准重算单会话聚合。 */
+    SessionAggregatePO querySessionRunAggregate(@Param("sessionId") String sessionId);
+
+    /** 启动对账：仅当值与目标不同才更新，返回 0 表示幂等。ARCHIVED 状态不覆盖。 */
+    int updateSessionRunAggregate(@Param("sessionId") String sessionId,
+                                  @Param("runCount") Integer runCount,
+                                  @Param("finishedRunCount") Integer finishedRunCount,
+                                  @Param("failedRunCount") Integer failedRunCount,
+                                  @Param("status") String status,
+                                  @Param("updateTime") LocalDateTime updateTime);
 }

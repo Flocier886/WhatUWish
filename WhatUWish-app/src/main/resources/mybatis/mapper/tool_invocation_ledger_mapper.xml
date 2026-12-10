@@ -79,4 +79,28 @@
     <select id="queryByTraceId" resultMap="ToolInvocationLedgerMap">
         SELECT * FROM tool_invocation_ledger WHERE trace_id = #{traceId} ORDER BY started_at ASC, create_time ASC LIMIT #{limit}
     </select>
+
+    <!-- 启动对账：父 Run 已终态、工具仍 RUNNING；只处理宽限窗之前的行，避免影响新进程刚结束的调用。 -->
+    <select id="queryRunningToolsWithTerminalRun" resultMap="ToolInvocationLedgerMap">
+        SELECT t.* FROM tool_invocation_ledger t
+        INNER JOIN run_ledger r ON r.run_id = t.run_id
+        WHERE t.status = 'RUNNING'
+          AND (t.started_at IS NULL OR t.started_at &lt; #{cutoff})
+          AND r.status IN ('COMPLETED', 'SUCCESS', 'FAILED', 'ERROR', 'CANCELLED')
+          AND t.id &gt; #{afterId}
+        ORDER BY t.id ASC
+        LIMIT #{limit}
+    </select>
+
+    <!-- 终态 CAS：仅 RUNNING 可被收敛；重复执行 0 行。 -->
+    <update id="failRunningTool">
+        UPDATE tool_invocation_ledger SET
+            status = 'ERROR',
+            error_code = #{errorCode},
+            error_message = #{errorMessage},
+            finished_at = #{finishedAt},
+            update_time = #{finishedAt}
+        WHERE tool_invocation_id = #{toolInvocationId}
+          AND status = 'RUNNING'
+    </update>
 </mapper>

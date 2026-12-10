@@ -108,4 +108,31 @@
         ORDER BY started_at DESC, run_id DESC
         LIMIT #{limit}
     </select>
+
+    <!-- 启动对账：id 键集分页，避免收敛过程中行集合变化导致跳页/重复。started_at 为空按孤儿处理。 -->
+    <select id="queryRunningRunsStartedBefore" resultMap="RunLedgerMap">
+        SELECT * FROM run_ledger
+        WHERE status = 'RUNNING'
+          AND (started_at IS NULL OR started_at &lt; #{cutoff})
+          AND id &gt; #{afterId}
+        ORDER BY id ASC
+        LIMIT #{limit}
+    </select>
+
+    <!-- 终态 CAS：仅 RUNNING 可被收敛；重复执行 0 行。duration 写入 ext，不覆盖既有 maxStep 等字段。 -->
+    <update id="cancelRunningRun">
+        UPDATE run_ledger SET
+            status = 'CANCELLED',
+            error_code = #{errorCode},
+            error_message = #{errorMessage},
+            finished_at = #{finishedAt},
+            ext_json = CASE
+                WHEN ext_json IS NULL THEN JSON_OBJECT('reconcileDurationMs', #{durationMs})
+                WHEN JSON_VALID(ext_json) THEN JSON_SET(ext_json, '$.reconcileDurationMs', #{durationMs})
+                ELSE ext_json
+            END,
+            update_time = #{finishedAt}
+        WHERE run_id = #{runId}
+          AND status = 'RUNNING'
+    </update>
 </mapper>
