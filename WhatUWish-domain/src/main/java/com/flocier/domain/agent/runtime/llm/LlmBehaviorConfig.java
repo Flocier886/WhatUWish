@@ -21,12 +21,6 @@ public class LlmBehaviorConfig {
     private Boolean extractUsage = Boolean.TRUE;
 
     /**
-     * 是否打印原始响应。
-     */
-    @Builder.Default
-    private Boolean logRawResponse = Boolean.FALSE;
-
-    /**
      * 是否启用主模型耗尽后的备用模型链。只有同时配置了模型级 fallbackModels 才生效。
      */
     @Builder.Default

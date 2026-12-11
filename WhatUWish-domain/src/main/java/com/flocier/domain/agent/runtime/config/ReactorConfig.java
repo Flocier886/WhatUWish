@@ -359,7 +359,6 @@ public class ReactorConfig {
                 .providers(providers)
                 .behavior(LlmBehaviorConfig.builder()
                         .extractUsage(asBoolean(behavior.get("extractUsage"), true))
-                        .logRawResponse(asBoolean(behavior.get("logRawResponse"), false))
                         .enableFallback(asBoolean(behavior.get("enableFallback"), false))
                         .maxRetries(defaultInt(asInteger(behavior.get("maxRetries")), 2))
                         .retryBaseDelayMs(asLong(behavior.get("retryBaseDelayMs"), 500L))

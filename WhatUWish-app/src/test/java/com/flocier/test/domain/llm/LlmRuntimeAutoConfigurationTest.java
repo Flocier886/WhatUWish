@@ -15,7 +15,7 @@ public class LlmRuntimeAutoConfigurationTest {
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
             .withUserConfiguration(ReactorConfig.class, LlmRuntimeAutoConfiguration.class)
             .withPropertyValues(
-                    "reactor.llm.settings={\"defaults\":{\"model\":\"default-chat\"},\"behavior\":{\"extractUsage\":true,\"logRawResponse\":false,\"enableFallback\":false},\"providers\":{\"default-openai\":{\"baseUrl\":\"https://api.example.com\",\"apiKey\":\"test-key\",\"interfacePath\":\"/v1/chat/completions\"}},\"models\":{\"default-chat\":{\"provider\":\"default-openai\",\"model\":\"gpt-4o-mini\",\"temperature\":0.7,\"maxTokens\":2048,\"extParams\":{\"top_p\":0.8}}}}"
+                    "reactor.llm.settings={\"defaults\":{\"model\":\"default-chat\"},\"behavior\":{\"extractUsage\":true,\"enableFallback\":false},\"providers\":{\"default-openai\":{\"baseUrl\":\"https://api.example.com\",\"apiKey\":\"test-key\",\"interfacePath\":\"/v1/chat/completions\"}},\"models\":{\"default-chat\":{\"provider\":\"default-openai\",\"model\":\"gpt-4o-mini\",\"temperature\":0.7,\"maxTokens\":2048,\"extParams\":{\"top_p\":0.8}}}}"
             );
 
     @Test
