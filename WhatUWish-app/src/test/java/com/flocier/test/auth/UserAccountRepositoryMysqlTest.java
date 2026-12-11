@@ -3,6 +3,7 @@ package com.flocier.test.auth;
 import com.flocier.domain.user.model.entity.UserAccount;
 import com.flocier.domain.user.model.entity.UserAuthSession;
 import com.flocier.domain.user.model.enums.UserAccountStatus;
+import com.flocier.domain.user.model.query.UserAccountQuery;
 import com.flocier.infrastructure.adapter.repository.mysql.UserAccountRepository;
 import com.flocier.infrastructure.adapter.repository.mysql.UserAuthSessionRepository;
 import com.flocier.infrastructure.dao.IUserAccountDao;
@@ -34,6 +35,7 @@ import org.springframework.test.context.junit4.SpringRunner;
 import javax.sql.DataSource;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 /** 真实 MySQL 验证账号与刷新会话仓储的写入、唯一键、条件轮换与吊销。 */
@@ -164,6 +166,97 @@ public class UserAccountRepositoryMysqlTest {
 
         Assert.assertEquals(1, sessionRepository.revokeAllByUserId(userId, now.plusSeconds(30), null));
         Assert.assertTrue(sessionRepository.findBySessionId(session.getSessionId()).orElseThrow().isRevoked());
+    }
+
+    @Test
+    public void shouldPageFilterAndEscapeLikeInSql() {
+        accountRepository = new UserAccountRepository(accountDao);
+        String prefix = LOGIN_PREFIX + "page-" + UUID.randomUUID().toString().substring(0, 8) + "-";
+        Instant base = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        UserAccount oldest = insertAccount(prefix + "oldest", "Alpha", UserRole.USER,
+                UserAccountStatus.ENABLED, base.minusSeconds(30));
+        UserAccount newest = insertAccount(prefix + "newest", "100%done", UserRole.USER,
+                UserAccountStatus.ENABLED, base.minusSeconds(10));
+        insertAccount(prefix + "disabled", "Carol", UserRole.USER,
+                UserAccountStatus.DISABLED, base.minusSeconds(20));
+
+        UserAccountQuery pageQuery = UserAccountQuery.builder()
+                .q(prefix)
+                .deleted(false)
+                .limit(10)
+                .offset(0)
+                .build();
+        List<UserAccount> page = accountRepository.findPage(pageQuery);
+        // create_time DESC：newest(-10s) → disabled(-20s) → oldest(-30s)。
+        Assert.assertEquals(3, page.size());
+        Assert.assertEquals(newest.getUserId(), page.get(0).getUserId());
+        Assert.assertEquals(oldest.getUserId(), page.get(2).getUserId());
+        Assert.assertEquals(3, accountRepository.count(pageQuery));
+
+        UserAccountQuery statusQuery = UserAccountQuery.builder()
+                .q(prefix)
+                .status(UserAccountStatus.DISABLED)
+                .deleted(false)
+                .limit(10)
+                .offset(0)
+                .build();
+        Assert.assertEquals(1, accountRepository.count(statusQuery));
+        Assert.assertEquals(1, accountRepository.findPage(statusQuery).size());
+
+        // q 传入已转义文本 "100!%done"，SQL 必须按字面量 % 匹配而不是通配。
+        UserAccountQuery escapedQuery = UserAccountQuery.builder()
+                .q("100!%done")
+                .deleted(false)
+                .limit(10)
+                .offset(0)
+                .build();
+        List<UserAccount> escaped = accountRepository.findPage(escapedQuery);
+        Assert.assertEquals(1, escaped.size());
+        Assert.assertEquals(newest.getUserId(), escaped.get(0).getUserId());
+    }
+
+    @Test
+    public void shouldLockEnabledAdminsAndPersistSoftDelete() {
+        accountRepository = new UserAccountRepository(accountDao);
+        String prefix = LOGIN_PREFIX + "admin-" + UUID.randomUUID().toString().substring(0, 8) + "-";
+        Instant base = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        UserAccount enabledAdmin = insertAccount(prefix + "on", "Admin On", UserRole.ADMIN,
+                UserAccountStatus.ENABLED, base.minusSeconds(30));
+        UserAccount disabledAdmin = insertAccount(prefix + "off", "Admin Off", UserRole.ADMIN,
+                UserAccountStatus.DISABLED, base.minusSeconds(20));
+        UserAccount deletedAdmin = insertAccount(prefix + "gone", "Admin Gone", UserRole.ADMIN,
+                UserAccountStatus.ENABLED, base.minusSeconds(10));
+        deletedAdmin.softDelete(base);
+        accountRepository.update(deletedAdmin);
+
+        List<String> enabledAdminIds = accountRepository.findEnabledAdminsForUpdate().stream()
+                .map(UserAccount::getUserId)
+                .toList();
+        Assert.assertTrue(enabledAdminIds.contains(enabledAdmin.getUserId()));
+        Assert.assertFalse(enabledAdminIds.contains(disabledAdmin.getUserId()));
+        Assert.assertFalse(enabledAdminIds.contains(deletedAdmin.getUserId()));
+
+        UserAccount reloaded = accountRepository.findByUserId(deletedAdmin.getUserId()).orElseThrow();
+        Assert.assertTrue(reloaded.isDeleted());
+        Assert.assertEquals(UserAccountStatus.DISABLED, reloaded.getStatus());
+        Assert.assertEquals(base, reloaded.getUpdatedAt());
+    }
+
+    private UserAccount insertAccount(String loginName, String nickname, UserRole role,
+                                      UserAccountStatus status, Instant createdAt) {
+        UserAccount account = UserAccount.builder()
+                .userId(UUID.randomUUID().toString())
+                .loginName(loginName)
+                .passwordHash("hash-" + loginName)
+                .nickname(nickname)
+                .role(role)
+                .status(status)
+                .deleted(false)
+                .createdAt(createdAt)
+                .updatedAt(createdAt)
+                .build();
+        accountRepository.insert(account);
+        return account;
     }
 
     @Configuration

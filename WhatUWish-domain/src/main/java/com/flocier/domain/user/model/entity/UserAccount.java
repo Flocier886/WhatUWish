@@ -55,8 +55,15 @@ public class UserAccount {
         this.updatedAt = at;
     }
 
+    public void enable(Instant at) {
+        this.status = UserAccountStatus.ENABLED;
+        this.updatedAt = at;
+    }
+
+    /** 注销必须同时禁用，保证「已注销账号不可登录」是实体不变量。 */
     public void softDelete(Instant at) {
         this.deleted = true;
+        this.status = UserAccountStatus.DISABLED;
         this.updatedAt = at;
     }
 }

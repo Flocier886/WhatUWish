@@ -55,4 +55,39 @@
         WHERE user_id = #{userId}
     </update>
 
+    <!-- q 已由服务层做 LIKE 通配转义；显式 ESCAPE 保证 % / _ 按字面量匹配。 -->
+    <sql id="pageFilter">
+        <where>
+            deleted = #{query.deleted}
+            <if test="query.q != null and query.q != ''">
+                AND (login_name LIKE CONCAT('%', #{query.q}, '%') ESCAPE '!'
+                     OR nickname LIKE CONCAT('%', #{query.q}, '%') ESCAPE '!')
+            </if>
+            <if test="query.role != null">
+                AND role = #{query.role}
+            </if>
+            <if test="query.status != null">
+                AND status = #{query.status}
+            </if>
+        </where>
+    </sql>
+
+    <select id="selectPage" resultMap="UserAccountMap">
+        SELECT <include refid="columns"/> FROM user_account
+        <include refid="pageFilter"/>
+        ORDER BY create_time DESC, user_id DESC
+        LIMIT #{query.limit} OFFSET #{query.offset}
+    </select>
+
+    <select id="countByQuery" resultType="long">
+        SELECT COUNT(*) FROM user_account
+        <include refid="pageFilter"/>
+    </select>
+
+    <select id="selectEnabledAdminsForUpdate" resultMap="UserAccountMap">
+        SELECT <include refid="columns"/> FROM user_account
+        WHERE role = 'ADMIN' AND status = 'ENABLED' AND deleted = 0
+        FOR UPDATE
+    </select>
+
 </mapper>

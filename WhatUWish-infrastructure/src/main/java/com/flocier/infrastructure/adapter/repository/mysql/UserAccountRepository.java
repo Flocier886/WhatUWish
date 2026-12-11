@@ -3,6 +3,7 @@ package com.flocier.infrastructure.adapter.repository.mysql;
 import com.flocier.domain.user.adapter.repository.IUserAccountRepository;
 import com.flocier.domain.user.model.entity.UserAccount;
 import com.flocier.domain.user.model.enums.UserAccountStatus;
+import com.flocier.domain.user.model.query.UserAccountQuery;
 import com.flocier.infrastructure.dao.IUserAccountDao;
 import com.flocier.infrastructure.dao.po.UserAccountPO;
 import com.flocier.types.auth.UserRole;
@@ -14,6 +15,7 @@ import org.springframework.stereotype.Repository;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.Optional;
 
 /** MySQL 账号仓储；登录名冲突统一转换为可展示的业务错误。 */
@@ -64,6 +66,21 @@ public class UserAccountRepository implements IUserAccountRepository {
     @Override
     public void updateLastLogin(String userId, Instant lastLoginAt) {
         dao.updateLastLogin(userId, toLocal(lastLoginAt));
+    }
+
+    @Override
+    public List<UserAccount> findPage(UserAccountQuery query) {
+        return dao.selectPage(query).stream().map(this::toDomain).toList();
+    }
+
+    @Override
+    public long count(UserAccountQuery query) {
+        return dao.countByQuery(query);
+    }
+
+    @Override
+    public List<UserAccount> findEnabledAdminsForUpdate() {
+        return dao.selectEnabledAdminsForUpdate().stream().map(this::toDomain).toList();
     }
 
     private UserAccount toDomain(UserAccountPO po) {
