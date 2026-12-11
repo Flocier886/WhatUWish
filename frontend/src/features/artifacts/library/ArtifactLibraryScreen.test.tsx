@@ -78,6 +78,35 @@ describe('ArtifactLibraryScreen', () => {
     vi.restoreAllMocks();
   });
 
+  it('类型图标使用共享 artifactTypePresentation 的 7 种 kind，未知 preview/MIME 回退 text', async () => {
+    const previewKinds = ['markdown', 'html', 'image', 'pdf', 'docx', 'spreadsheet', 'text'] as const;
+    const items: ArtifactViewV1[] = [
+      ...previewKinds.map((kind) => ({
+        ...item(`kind-${kind}`, `kind-${kind}.md`),
+        mimeType: 'application/octet-stream',
+        preview: { kind, schemaVersion: 'v1' },
+      })),
+      {
+        ...item('kind-unknown-preview', 'kind-unknown-preview.bin'),
+        mimeType: 'application/octet-stream',
+        preview: { kind: 'unknown-kind', schemaVersion: 'v1' },
+      },
+      {
+        ...item('kind-unknown-mime', 'kind-unknown-mime.bin'),
+        mimeType: 'application/octet-stream',
+        preview: null,
+      },
+    ];
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({ items, nextCursor: null });
+    renderScreen();
+    await screen.findByText('kind-markdown.md');
+
+    // TypeIcon 只从共享映射取 kind/icon；data-artifact-kind 用于稳定断言。
+    const renderedKinds = Array.from(document.querySelectorAll('[data-artifact-kind]'))
+      .map((element) => element.getAttribute('data-artifact-kind'));
+    expect(renderedKinds).toEqual([...previewKinds, 'text', 'text']);
+  });
+
   it('筛选变化重置游标并从第一页重新加载', async () => {
     const user = userEvent.setup();
     vi.mocked(artifactLibraryApi.list)

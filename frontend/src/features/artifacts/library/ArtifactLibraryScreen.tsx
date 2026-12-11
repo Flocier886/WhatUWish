@@ -1,6 +1,5 @@
 import {
-  ChevronRight, Code2, Download, File, FileSpreadsheet, FileText, Globe2, Image as ImageIcon,
-  Link2, Lock, RefreshCw, Trash2, X,
+  ChevronRight, Download, File, Image as ImageIcon, Link2, Lock, RefreshCw, Trash2, X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -11,6 +10,7 @@ import type { ArtifactViewV1 } from '../view/ArtifactView';
 import { HttpArtifactContentDataSource } from '../gateway/HttpArtifactContentDataSource';
 import type { ArtifactContentDataSource } from '../gateway/ArtifactContentDataSource';
 import { ArtifactPreviewContent } from '../ArtifactPreviewContent';
+import { artifactTypePresentation } from '../artifactTypePresentation';
 import { artifactRendererRegistry } from '../renderers/artifactRenderers';
 import { useArtifactDownload } from '../useArtifactDownload';
 import { artifactLibraryApi } from './ArtifactLibraryApi';
@@ -52,14 +52,10 @@ type DeepLinkState =
   | { status: 'ERROR'; artifactId: string; message: string }
   | { status: 'OFFLINE'; artifactId: string };
 
+/** 与检查器/对话共用展示身份；未知 preview/MIME 由 artifactTypePresentation 回退 text。 */
 function TypeIcon({ item }: { item: ArtifactViewV1 }) {
-  const label = artifactTypeLabel(item.artifactType, item.preview?.kind);
-  if (label === '图片') return <ImageIcon size={18} aria-hidden="true" />;
-  if (label === '表格') return <FileSpreadsheet size={18} aria-hidden="true" />;
-  if (label === '网页') return <Globe2 size={18} aria-hidden="true" />;
-  if (label === '代码') return <Code2 size={18} aria-hidden="true" />;
-  if (label === '文件') return <File size={18} aria-hidden="true" />;
-  return <FileText size={18} aria-hidden="true" />;
+  const { kind, icon: Icon } = artifactTypePresentation({ preview: item.preview, mimeType: item.mimeType });
+  return <span data-artifact-kind={kind}><Icon size={18} aria-hidden="true" /></span>;
 }
 
 /** 来源标签只保留人话；未知/内部标识由 artifactRunSourceLabel 统一回退“本次运行”。 */
