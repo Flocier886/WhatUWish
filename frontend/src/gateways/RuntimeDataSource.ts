@@ -88,6 +88,8 @@ export interface RuntimeDataSource {
   resumeDesktopControl?(sessionId: string, resumeRequestId: string, agentId: string): Promise<RunSummary>;
   /** T-09 HITL：查询 Run 的问题、回答并续跑；Demo/Fake source 可不实现。 */
   listUserInputs?(runId: string): Promise<UserInputRequest[]>;
+  /** T-116：会话级待答问题；补上首屏分页/回放裁剪遗漏的等待 Run。 */
+  listPendingUserInputs?(sessionId: string): Promise<UserInputRequest[]>;
   answerUserInput?(sessionId: string, requestId: string, answer: UserInputAnswerCommand): Promise<UserInputAnswerAck>;
   resumeUserInput?(sessionId: string, resumeRequestId: string, agentId?: string): Promise<RunSummary>;
 }

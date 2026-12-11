@@ -532,6 +532,58 @@ describe('RuntimeEventApiDataSource', () => {
       expect(list[1]).not.toHaveProperty('answers');
     });
 
+    it('T-116 会话级待答：URL/Accept 正确，只保留同 session 条目并丢弃未知字段', async () => {
+      const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: '0000', data: [
+        { ...request, storageKey: 'secret/locator', internalNote: '不应进入前端' },
+        { ...request, requestId: 'ui_cross', sessionId: 'session-b' },
+        { ...request, requestId: 'ui_bad', status: 'UNKNOWN' },
+        { ...request, requestId: 'ui_null', expiresAt: null, runId: 'run-old' },
+      ] }), { status: 200 }));
+      vi.stubGlobal('fetch', fetchMock);
+
+      const list = await new RuntimeEventApiDataSource().listPendingUserInputs('session-a');
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        'http://127.0.0.1:8091/api/v1/runtime-events/sessions/session-a/user-inputs',
+        expect.objectContaining({ credentials: 'include' }),
+      );
+      expect(new Headers(fetchMock.mock.calls[0][1].headers).get('Accept')).toBe('application/json');
+      expect(list.map((item) => item.requestId)).toEqual(['ui_1', 'ui_null']);
+      expect(list[0]).not.toHaveProperty('storageKey');
+      expect(list[0]).not.toHaveProperty('internalNote');
+      // expiresAt=null 表示永不过期：不得据此丢弃问题。
+      expect(list[1]).not.toHaveProperty('expiresAt');
+    });
+
+    it('T-116 会话级待答：非数组响应按 malformed 失败', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: '0000', data: {
+        items: [request],
+      } }), { status: 200 })));
+
+      await expect(new RuntimeEventApiDataSource().listPendingUserInputs('session-a'))
+        .rejects.toMatchObject({ code: 'UPSTREAM_UNAVAILABLE', status: 502, retryable: true });
+    });
+
+    it('T-116 无 agentId 的孤儿续跑仍能消费服务端真实 agent 的终态事件', async () => {
+      const terminal = {
+        schemaVersion: 'v1', eventId: 'e-resume-1', sequence: 1, eventType: 'RUN_COMPLETED',
+        occurredAt: '2026-12-11T10:00:00.000Z', sessionId: 'session-a', runId: 'run-resumed',
+        requestId: 'resume_1', agentId: 'agent-real', payload: { status: 'COMPLETED', summary: '完成' },
+      };
+      const body = `event: runtime-event\ndata: ${JSON.stringify(terminal)}\n\n`;
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, {
+        status: 200,
+        headers: { 'X-Run-Id': 'run-resumed', 'X-Request-Id': 'resume_1' },
+      })));
+      const source = new RuntimeEventApiDataSource();
+      const run = await source.resumeUserInput('session-a', 'resume_1');
+      expect(run.agentId).toBe('');
+
+      const listener = vi.fn();
+      await expect(source.subscribeRunEvents(run.runId, listener, new AbortController().signal)).resolves.toBeUndefined();
+      expect(listener).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'RUN_COMPLETED' }));
+    });
+
     it('T-88 多题回答发送 answers，不混入旧 optionId/text', async () => {
       const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: '0000', data: {
         requestId: 'ui_1', status: 'ANSWERED', resumeRequestId: 'resume_1',

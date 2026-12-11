@@ -1,10 +1,11 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ConversationSnapshot, RunReplay, RunSummary, RuntimeEvent } from '@/domain/runtime/types';
+import type { ConversationSnapshot, RunReplay, RunSummary, RuntimeEvent, UserInputRequest } from '@/domain/runtime/types';
 import { AppError } from '@/gateways/app-error';
 import type { RunEventAttachOptions, RuntimeDataSource } from '@/gateways/RuntimeDataSource';
 import { QueryProvider } from '@/app/query/QueryProvider';
+import { deriveSessionUserInputs, selectActiveUserInput } from '@/features/conversation/user-input';
 import type { SessionBridge } from './SessionProvider';
 import { RunStreamProvider, useRunStreamContext } from './RunStreamProvider';
 
@@ -50,6 +51,11 @@ function Probe() {
   const ids = ctx.state.runIdsBySession['s-1'] ?? [];
   const events = ids.flatMap((runId) => ctx.state.eventsByRunId[runId] ?? []);
   const [startResult, setStartResult] = useState('');
+  // T-116：用与 ChatPage 相同的投影验证“Run 不在快照时仍可得到 Dock 数据”。
+  const snapshots = deriveSessionUserInputs(ids, ctx.state.runsById, ctx.state.eventsByRunId,
+    ctx.userInputsByRequestId, {}, {}, new Set(), ctx.state.activeSessionId);
+  const dock = selectActiveUserInput(ids, ctx.state.runsById, snapshots, ctx.state.activeSessionId);
+  const pendingRequests = Object.values(ctx.userInputsByRequestId);
   return <>
     <output data-testid="runs">{ids.join(',')}</output>
     <output data-testid="events">{`${events.map((event) => event.eventId).join(',')}|${ctx.state.runsById[run.runId]?.status ?? 'MISSING'}`}</output>
@@ -60,11 +66,20 @@ function Probe() {
     <output data-testid="draft">{Object.values(ctx.state.llmDraftsByInvocationId)
       .map((draft) => `${draft.llmInvocationId}:${draft.content}`).join(',')}</output>
     <output data-testid="issue">{ctx.state.issues.at(-1)?.message ?? ''}</output>
+    <output data-testid="dock">{dock?.requestId ?? ''}</output>
+    <output data-testid="pending-states">{pendingRequests.map((request) => `${request.requestId}:${request.status}`).join(',')}</output>
+    <output data-testid="pending-ids">{pendingRequests.map((request) => request.requestId).join(',')}</output>
     <button type="button" onClick={() => void ctx.refreshRuns()}>刷新</button>
     <button type="button" onClick={() => void ctx.loadReplay(run.runId)}>回放</button>
     <button type="button" onClick={() => void ctx.cancelRun(run.runId)}>停止</button>
     <button type="button" onClick={() => void ctx.startRun({ agentId: run.agentId, sessionId: run.sessionId, task: run.task })
       .then((result) => setStartResult(JSON.stringify(result)))}>启动</button>
+    <button type="button" onClick={() => {
+      const pending = pendingRequests.find((request) => request.status === 'PENDING');
+      if (!pending) return;
+      void ctx.answerUserInput({ sessionId: pending.sessionId, runId: pending.runId, requestId: pending.requestId },
+        { optionId: 'opt_1' });
+    }}>作答</button>
   </>;
 }
 
@@ -490,5 +505,102 @@ describe('RunStreamProvider', () => {
 
     expect(screen.getByTestId('events')).toHaveTextContent('history:run-1:started,history:run-1:tool,history:run-1:artifact,history:run-1:completed|COMPLETED');
     expect(screen.getByTestId('artifacts')).toHaveTextContent('artifact-1');
+  });
+
+  describe('T-116 会话级待答问题', () => {
+    const emptySnapshot: ConversationSnapshot = {
+      session: { sessionId: 's-1', title: '', updatedAt: '', runCount: 0 },
+      replays: [],
+      hasMore: false,
+    };
+    const orphanRequest: UserInputRequest = {
+      requestId: 'ui_orphan', runId: 'run-orphan', sessionId: 's-1', kind: 'QUESTION',
+      question: '继续分析这个会话吗？', options: [{ id: 'opt_1', label: '继续' }],
+      allowFreeText: true, status: 'PENDING',
+    };
+
+    it('会话加载后查询一次；Run 不在快照时仍生成 Dock 投影', async () => {
+      const listPendingUserInputs = vi.fn(async () => [orphanRequest]);
+      const source = createDataSource({ listPendingUserInputs });
+      const bridge = { current: {} as SessionBridge };
+      render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1" bridge={bridge}><Probe /></RunStreamProvider></QueryProvider>);
+      await waitFor(() => expect(bridge.current.onConversationLoaded).toBeTypeOf('function'));
+
+      act(() => bridge.current.onConversationLoaded?.(emptySnapshot));
+
+      await waitFor(() => expect(listPendingUserInputs).toHaveBeenCalledWith('s-1'));
+      expect(listPendingUserInputs).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(screen.getByTestId('dock')).toHaveTextContent('ui_orphan'));
+      // 不用会话级请求伪造 Run：当前 Run 列表仍为空。
+      expect(screen.getByTestId('runs').textContent).toBe('');
+      expect(screen.getByTestId('pending-states')).toHaveTextContent('ui_orphan:PENDING');
+    });
+
+    it('Run 不在快照时回答→resume→新 Run；后续查询不覆盖已回答记录', async () => {
+      const listPendingUserInputs = vi.fn(async () => [orphanRequest]);
+      const resumed: RunSummary = {
+        runId: 'run-resumed', sessionId: 's-1', requestId: 'resume_1', agentId: 'agent-1', task: '', status: 'CONNECTING',
+      };
+      const source = createDataSource({
+        listPendingUserInputs,
+        answerUserInput: async (_sessionId, requestId) => ({ requestId, status: 'ANSWERED', resumeRequestId: 'resume_1' }),
+        resumeUserInput: async () => resumed,
+      });
+      const bridge = { current: {} as SessionBridge };
+      render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1" bridge={bridge}><Probe /></RunStreamProvider></QueryProvider>);
+      await waitFor(() => expect(bridge.current.onConversationLoaded).toBeTypeOf('function'));
+      act(() => bridge.current.onConversationLoaded?.(emptySnapshot));
+      await waitFor(() => expect(screen.getByTestId('dock')).toHaveTextContent('ui_orphan'));
+
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '作答' })); });
+
+      await waitFor(() => expect(screen.getByTestId('runs')).toHaveTextContent('run-resumed'));
+      await waitFor(() => expect(screen.getByTestId('pending-states')).toHaveTextContent('ui_orphan:ANSWERED'));
+
+      // 再次加载同会话：旧的 PENDING 结果不得把已回答记录覆盖回去。
+      act(() => bridge.current.onConversationLoaded?.(emptySnapshot));
+      await waitFor(() => expect(listPendingUserInputs).toHaveBeenCalledTimes(2));
+      expect(screen.getByTestId('pending-states')).toHaveTextContent('ui_orphan:ANSWERED');
+      expect(screen.getByTestId('pending-states')).not.toHaveTextContent('ui_orphan:PENDING');
+    });
+
+    it('切换会话后丢弃旧会话的待答响应', async () => {
+      let resolvePending: ((requests: UserInputRequest[]) => void) | undefined;
+      const listPendingUserInputs = vi.fn(() => new Promise<UserInputRequest[]>((resolve) => { resolvePending = resolve; }));
+      const source = createDataSource({ listPendingUserInputs });
+      const bridge = { current: {} as SessionBridge };
+      const view = render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1" bridge={bridge}><Probe /></RunStreamProvider></QueryProvider>);
+      await waitFor(() => expect(bridge.current.onConversationLoaded).toBeTypeOf('function'));
+      act(() => bridge.current.onConversationLoaded?.(emptySnapshot));
+      await waitFor(() => expect(listPendingUserInputs).toHaveBeenCalledTimes(1));
+
+      view.rerender(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-2" bridge={bridge}><Probe /></RunStreamProvider></QueryProvider>);
+      act(() => bridge.current.onSessionSelected?.('s-2'));
+      await act(async () => { resolvePending?.([orphanRequest]); });
+
+      await waitFor(() => expect(screen.getByTestId('pending-ids').textContent).toBe(''));
+      expect(screen.getByTestId('dock').textContent).toBe('');
+    });
+
+    it('待答查询失败只记录 issue，不阻塞会话正文', async () => {
+      const listPendingUserInputs = vi.fn(async () => {
+        throw new AppError({ status: 502, code: 'UPSTREAM_UNAVAILABLE', message: '待答服务不可用', retryable: true });
+      });
+      const source = createDataSource({ listPendingUserInputs });
+      const bridge = { current: {} as SessionBridge };
+      const replayData: RunReplay = {
+        run: { ...run, status: 'COMPLETED', isHistorical: true },
+        events: [{ ...started, eventId: 'history:run-1:started', sequence: 1 }, { ...completed, eventId: 'history:run-1:completed', sequence: 2 }],
+      };
+      render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1" bridge={bridge}><Probe /></RunStreamProvider></QueryProvider>);
+      await waitFor(() => expect(bridge.current.onConversationLoaded).toBeTypeOf('function'));
+
+      act(() => bridge.current.onConversationLoaded?.(snapshotOf(replayData)));
+
+      await waitFor(() => expect(screen.getByTestId('issue')).toHaveTextContent('无法读取会话的待回答问题'));
+      // 正文仍由会话快照正常渲染，失败没有把页面打成错误态。
+      expect(screen.getByTestId('events')).toHaveTextContent('history:run-1:started,history:run-1:completed|COMPLETED');
+      expect(screen.getByTestId('dock').textContent).toBe('');
+    });
   });
 });

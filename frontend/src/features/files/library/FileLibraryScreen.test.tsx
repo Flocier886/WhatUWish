@@ -1,7 +1,8 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AppError } from '@/gateways/app-error';
 import { conversationFileApi, type ConversationFile, type ConversationFilePage } from '@/gateways/ConversationFileApi';
 import { FileLibraryScreen } from './FileLibraryScreen';
 
@@ -12,6 +13,7 @@ vi.mock('@/gateways/ConversationFileApi', () => ({
     remove: vi.fn(),
     upload: vi.fn(),
     content: vi.fn(),
+    archive: vi.fn(),
     list: vi.fn(),
     metadata: vi.fn(),
   },
@@ -60,6 +62,9 @@ describe('FileLibraryScreen', () => {
     });
     vi.mocked(conversationFileApi.remove).mockResolvedValue(undefined);
     vi.mocked(conversationFileApi.content).mockResolvedValue(new Blob(['download']));
+    vi.mocked(conversationFileApi.archive).mockResolvedValue({
+      blob: new Blob(['PK']), filename: 'workspace-session-1.zip',
+    });
     vi.mocked(conversationFileApi.listLibrary).mockImplementation(async (query) => {
       if (query?.sessionId) return page([]);
       return page([file('f-1', '报告.txt')]);
@@ -293,5 +298,132 @@ describe('FileLibraryScreen', () => {
 
     await waitFor(() => expect(conversationFileApi.remove).toHaveBeenCalledWith('session-1', 'f-1'));
     await waitFor(() => expect(screen.getByRole('button', { name: /打开文件 第二份\.txt/ })).toHaveFocus());
+  });
+
+  describe('T-118 全部下载', () => {
+    const withSessionFiles = () => {
+      vi.mocked(conversationFileApi.listLibrary).mockImplementation(async (query) => (
+        query?.sessionId ? page([file('f-session', '会话文件.txt')]) : page([file('f-1', '报告.txt')])
+      ));
+    };
+
+    it('空会话禁用并给出“暂无可下载文件”原因', async () => {
+      renderScreen();
+      await screen.findByText('报告.txt');
+      const button = screen.getByRole('button', { name: '全部下载' });
+      await waitFor(() => expect(button).toHaveAttribute('title', '暂无可下载文件'));
+      expect(button).toBeDisabled();
+    });
+
+    it('离线时禁用并给出离线原因', async () => {
+      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      renderScreen();
+      await screen.findByText('报告.txt');
+      const button = screen.getByRole('button', { name: '全部下载' });
+      await waitFor(() => expect(button).toHaveAttribute('title', '离线时无法下载'));
+      expect(button).toBeDisabled();
+    });
+
+    it('200 保存 zip：调用当前会话 archive 并提示开始下载', async () => {
+      withSessionFiles();
+      const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+      const user = userEvent.setup();
+      renderScreen();
+      await screen.findByText('报告.txt');
+      const button = screen.getByRole('button', { name: '全部下载' });
+      await waitFor(() => expect(button).not.toBeDisabled());
+
+      await user.click(button);
+
+      await waitFor(() => expect(conversationFileApi.archive).toHaveBeenCalledWith('session-1'));
+      expect(await screen.findByText('已开始下载全部文件。')).toBeInTheDocument();
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('204 提示空会话且不生成下载', async () => {
+      withSessionFiles();
+      vi.mocked(conversationFileApi.archive).mockResolvedValue(null);
+      const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+      const user = userEvent.setup();
+      renderScreen();
+      await screen.findByText('报告.txt');
+      const button = screen.getByRole('button', { name: '全部下载' });
+      await waitFor(() => expect(button).not.toBeDisabled());
+
+      await user.click(button);
+
+      expect(await screen.findByText('这个会话还没有可下载的文件')).toBeInTheDocument();
+      expect(clickSpy).not.toHaveBeenCalled();
+    });
+
+    it('413 提示先单独下载', async () => {
+      withSessionFiles();
+      vi.mocked(conversationFileApi.archive).mockRejectedValueOnce(new AppError({
+        status: 413, code: 'FILE_ARCHIVE_TOO_LARGE', message: '总量超限', retryable: false,
+      }));
+      const user = userEvent.setup();
+      renderScreen();
+      await screen.findByText('报告.txt');
+      const button = screen.getByRole('button', { name: '全部下载' });
+      await waitFor(() => expect(button).not.toBeDisabled());
+
+      await user.click(button);
+
+      expect(await screen.findByText('文件总量超过下载上限，请先单独下载')).toBeInTheDocument();
+    });
+
+    it('404 提示会话不存在或已删除', async () => {
+      withSessionFiles();
+      vi.mocked(conversationFileApi.archive).mockRejectedValueOnce(new AppError({
+        status: 404, code: 'NOT_FOUND', message: '不存在', retryable: false,
+      }));
+      const user = userEvent.setup();
+      renderScreen();
+      await screen.findByText('报告.txt');
+      const button = screen.getByRole('button', { name: '全部下载' });
+      await waitFor(() => expect(button).not.toBeDisabled());
+
+      await user.click(button);
+
+      expect(await screen.findByText('会话不存在或已被删除')).toBeInTheDocument();
+    });
+
+    it('网络失败给出可重试文案', async () => {
+      withSessionFiles();
+      vi.mocked(conversationFileApi.archive).mockRejectedValueOnce(new AppError({
+        status: 0, code: 'NETWORK_ERROR', message: 'Failed to fetch', retryable: true,
+      }));
+      const user = userEvent.setup();
+      renderScreen();
+      await screen.findByText('报告.txt');
+      const button = screen.getByRole('button', { name: '全部下载' });
+      await waitFor(() => expect(button).not.toBeDisabled());
+
+      await user.click(button);
+
+      expect(await screen.findByText('网络不可用，下载失败，请重试。')).toBeInTheDocument();
+    });
+
+    it('下载中禁用 + aria-busy，重复点击不重复请求', async () => {
+      withSessionFiles();
+      let resolveArchive: ((value: { blob: Blob; filename: string } | null) => void) | undefined;
+      vi.mocked(conversationFileApi.archive).mockReturnValue(new Promise((resolve) => { resolveArchive = resolve; }));
+      const user = userEvent.setup();
+      renderScreen();
+      await screen.findByText('报告.txt');
+      const button = screen.getByRole('button', { name: '全部下载' });
+      await waitFor(() => expect(button).not.toBeDisabled());
+
+      await user.click(button);
+
+      expect(conversationFileApi.archive).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(button).toBeDisabled());
+      expect(button).toHaveAttribute('aria-busy', 'true');
+      fireEvent.click(button);
+      expect(conversationFileApi.archive).toHaveBeenCalledTimes(1);
+
+      await act(async () => { resolveArchive?.(null); });
+      await waitFor(() => expect(button).not.toHaveAttribute('aria-busy', 'true'));
+    });
   });
 });

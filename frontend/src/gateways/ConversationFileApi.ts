@@ -1,6 +1,7 @@
 import { apiUrl } from './api-base';
 import { refreshSession, apiFetch } from './apiFetch';
 import { readEnvelope } from './api-envelope';
+import { AppError, isAppError } from './app-error';
 import { getAccessToken } from './authTokenStore';
 
 /** 后端公开的安全文件视图；预览类型取决于服务端 preview 合同，而不是扩展名。 */
@@ -35,7 +36,34 @@ export interface ConversationFileQuota {
   maxFilesPerSession: number;
 }
 
+/** T-118：会话工作区 zip；204（空会话）由调用方按 null 处理。 */
+export interface ConversationFileArchive {
+  blob: Blob;
+  filename: string;
+}
+
 type ApiResult<T> = { code?: string; info?: string; data?: T };
+
+/** RFC 5987 优先；文件名只保留最后一段，避免把路径分隔符带进下载属性。 */
+export function archiveFilename(header: string | null, sessionId: string): string {
+  const fallback = `workspace-${sessionId}.zip`;
+  const safe = (value: string): string => {
+    const trimmed = value.trim().replace(/^["']|["']$/g, '');
+    const base = trimmed.split(/[\\/]/).pop()?.trim();
+    return base || fallback;
+  };
+  if (!header) return fallback;
+  const encoded = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(header);
+  if (encoded?.[1]) {
+    try {
+      const decoded = decodeURIComponent(encoded[1].trim().replace(/^"|"$/g, ''));
+      if (decoded.trim()) return safe(decoded);
+    } catch { /* 非法百分号编码时回退普通 filename。 */ }
+  }
+  const plain = /filename\s*=\s*("?)([^";]+)\1/i.exec(header);
+  if (plain?.[2]) return safe(plain[2]);
+  return fallback;
+}
 
 function path(sessionId: string, suffix = ''): string {
   return `/api/v1/conversation-files/sessions/${encodeURIComponent(sessionId)}${suffix}`;
@@ -161,5 +189,31 @@ export const conversationFileApi = {
     });
     if (!response.ok) throw new Error(`读取文件失败（HTTP ${response.status}）。`);
     return response.blob();
+  },
+
+  /**
+   * T-118 当前会话工作区全部下载：200 返回 zip + 文件名；204 表示空会话。
+   * 失败分支仍走统一 JSON envelope（413/404 等），不把二进制响应当作 envelope 读取。
+   */
+  async archive(sessionId: string, signal?: AbortSignal): Promise<ConversationFileArchive | null> {
+    let response: Response;
+    try {
+      response = await apiFetch(path(sessionId, '/archive'), {
+        headers: { Accept: 'application/zip' },
+        cache: 'no-store',
+        signal,
+      });
+    } catch (cause) {
+      if (isAppError(cause)) throw cause;
+      throw new AppError({
+        status: 0, code: 'NETWORK_ERROR', message: '网络不可用，下载失败，请重试。', retryable: true, action: 'RETRY',
+      });
+    }
+    if (response.status === 204) return null;
+    if (!response.ok) {
+      await readEnvelope<never>(response);
+    }
+    const blob = await response.blob();
+    return { blob, filename: archiveFilename(response.headers.get('Content-Disposition'), sessionId) };
   },
 };

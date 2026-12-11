@@ -288,11 +288,11 @@ export function ChatPage() {
 
   // T-09：会话内问题投影只读消费 Runtime Event 与查询结果，不读取后端表。
   const userInputSnapshots = useMemo(() => deriveSessionUserInputs(sessionRunIds, state.runsById, state.eventsByRunId,
-    userInputsByRequestId, userInputQueryByRunId, answerErrorsByRequestId, answeringRequestIds),
-  [answerErrorsByRequestId, answeringRequestIds, sessionRunIds, state.eventsByRunId, state.runsById,
+    userInputsByRequestId, userInputQueryByRunId, answerErrorsByRequestId, answeringRequestIds, state.activeSessionId),
+  [answerErrorsByRequestId, answeringRequestIds, sessionRunIds, state.activeSessionId, state.eventsByRunId, state.runsById,
     userInputQueryByRunId, userInputsByRequestId]);
-  const activeUserInput = useMemo(() => selectActiveUserInput(sessionRunIds, state.runsById, userInputSnapshots),
-    [sessionRunIds, state.runsById, userInputSnapshots]);
+  const activeUserInput = useMemo(() => selectActiveUserInput(sessionRunIds, state.runsById, userInputSnapshots, state.activeSessionId),
+    [sessionRunIds, state.activeSessionId, state.runsById, userInputSnapshots]);
   const dockVisible = Boolean(activeUserInput && !sessionArchived);
   const cancellingUserInput = Boolean(activeUserInput && cancellingRunIds.has(activeUserInput.runId));
   const previousDock = useRef<{ visible: boolean; requestId?: string }>({ visible: false });

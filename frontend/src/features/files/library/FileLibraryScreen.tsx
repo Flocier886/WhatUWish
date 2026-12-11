@@ -7,6 +7,7 @@ import { Badge, Button, Dialog, EmptyState, ErrorState, IconButton, InlineNotice
 import { LibraryHeader } from '@/components/layout/LibraryHeader';
 import { FileKindIcon } from '@/domain/files/filePresentation';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
+import { isAppError } from '@/gateways/app-error';
 import { ConversationFilePreviewDialog } from '@/features/agents/ConversationFilePreviewDialog';
 import {
   fileMatchesLibraryFilters, filePreviewLabel, fileSessionName, formatFileSize, formatFileTime,
@@ -223,6 +224,7 @@ export function FileLibraryScreen({ sessionTitles, sessionOptions, activeSession
   const [deleteTarget, setDeleteTarget] = useState<ConversationFile>();
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const [archiving, setArchiving] = useState(false);
   const [toast, setToast] = useState<ToastState>();
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -331,6 +333,38 @@ export function FileLibraryScreen({ sessionTitles, sessionOptions, activeSession
     }
   };
 
+  /** T-118：当前会话全部下载；空会话、离线和下载中禁用，防止重复请求。 */
+  const archiveDisabledReason = !activeSessionId ? '先选择或新建会话'
+    : !online ? '离线时无法下载'
+      : quota.status === 'LOADING' ? '正在读取会话文件…'
+        : quota.status === 'READY' && quota.sessionFileCount === 0 ? '暂无可下载文件'
+          : undefined;
+  const downloadAll = async () => {
+    if (archiving || archiveDisabledReason || !activeSessionId) return;
+    setArchiving(true);
+    try {
+      const archive = await conversationFileApi.archive(activeSessionId);
+      if (!archive) {
+        notify('info', '这个会话还没有可下载的文件');
+        return;
+      }
+      saveFileBlob(archive.blob, archive.filename);
+      notify('success', '已开始下载全部文件。');
+    } catch (cause) {
+      if (isAppError(cause) && cause.status === 413) {
+        notify('error', '文件总量超过下载上限，请先单独下载');
+      } else if (isAppError(cause) && cause.status === 404) {
+        notify('error', '会话不存在或已被删除');
+      } else if (isAppError(cause) && (cause.status === 0 || cause.code === 'NETWORK_ERROR')) {
+        notify('error', '网络不可用，下载失败，请重试。');
+      } else {
+        notify('error', cause instanceof Error && cause.message.trim() ? cause.message : '下载失败，请重试。');
+      }
+    } finally {
+      setArchiving(false);
+    }
+  };
+
   const closeDelete = () => {
     if (deleting) return;
     setDeleteTarget(undefined);
@@ -379,7 +413,13 @@ export function FileLibraryScreen({ sessionTitles, sessionOptions, activeSession
   const uploadReason = uploads.uploadDisabledReason;
 
   return <div className={styles.stage}>
-    <LibraryHeader title="文件库" description="管理上传给 Agent 的文件；上传后可以在对话里引用。" active="files" />
+    <LibraryHeader title="文件库" description="管理上传给 Agent 的文件；上传后可以在对话里引用。" active="files"
+      actions={<Button variant="secondary" size="sm" leadingIcon={<Download size={16} aria-hidden="true" />}
+        disabled={Boolean(archiveDisabledReason)}
+        loading={archiving} loadingLabel="正在打包…"
+        title={archiving ? '正在打包下载…' : archiveDisabledReason}
+        aria-busy={archiving || undefined}
+        onClick={() => { void downloadAll(); }}>全部下载</Button>} />
     <div className={styles.toolbar}>
       <div className={styles.filters}>
         <Input variant="search" aria-label="搜索文件" hideLabel label="搜索文件" placeholder="搜索文件名"

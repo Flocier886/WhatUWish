@@ -141,6 +141,8 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
   const answeringRef = useRef<Set<string>>(new Set());
   const userInputQuerySeq = useRef(new Map<string, number>());
   const autoQueriedUserInputs = useRef<Set<string>>(new Set());
+  /** T-116：会话级待答查询的世代号；切会话后旧响应直接丢弃。 */
+  const pendingUserInputSeq = useRef(0);
 
   // T-16：Agent/Run 列表统一走查询层；Run 查询只提供摘要，事件流仍由 reducer 收敛。
   const queryClient = useQueryClient();
@@ -318,6 +320,8 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
    */
   useEffect(() => {
     sessionRef.current = sessionId;
+    // 会话切换（含组合根直接改 sessionId）同样让旧待答响应失效。
+    pendingUserInputSeq.current += 1;
     dispatchIfMounted({ type: 'SESSION_SELECTED', sessionId });
   }, [dispatchIfMounted, sessionId]);
 
@@ -327,6 +331,8 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
     const handlers: SessionBridge = {
       onSessionSelected: (selectedSessionId) => {
         sessionRef.current = selectedSessionId;
+        // 会话切换后，旧会话的待答响应不得再写入当前 Dock 数据源。
+        pendingUserInputSeq.current += 1;
         setDesktopControls([]);
         applyRunPage(emptyRunPage);
       },
@@ -345,6 +351,35 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
             if (mounted.current && sessionRef.current === snapshot.session.sessionId) setDesktopControls(controls);
           }).catch(() => {
             if (mounted.current && sessionRef.current === snapshot.session.sessionId) setDesktopControls([]);
+          });
+        }
+        // T-116：会话加载后补拉一次会话级待答问题；失败只影响 Dock 数据源，不影响正文。
+        if (dataSource.listPendingUserInputs) {
+          const sequence = ++pendingUserInputSeq.current;
+          const targetSessionId = snapshot.session.sessionId;
+          void dataSource.listPendingUserInputs(targetSessionId).then((requests) => {
+            if (!mounted.current || sessionRef.current !== targetSessionId
+              || pendingUserInputSeq.current !== sequence) return;
+            setUserInputsByRequestId((current) => {
+              const next = { ...current };
+              requests.forEach((request) => {
+                // 已回答/已离场记录以本地为准；会话级查询只补缺失的待答项。
+                if (next[request.requestId]) return;
+                next[request.requestId] = request;
+              });
+              return next;
+            });
+          }).catch(() => {
+            if (!mounted.current || sessionRef.current !== targetSessionId
+              || pendingUserInputSeq.current !== sequence) return;
+            dispatchIfMounted({
+              type: 'ISSUE_REPORTED',
+              issue: {
+                id: `pending-user-inputs-${Date.now()}`,
+                sessionId: targetSessionId,
+                message: '无法读取会话的待回答问题，问题面板可能不完整。',
+              },
+            });
           });
         }
       },

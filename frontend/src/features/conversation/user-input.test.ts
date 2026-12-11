@@ -129,6 +129,32 @@ describe('HITL user input projection', () => {
     expect(Object.keys(snapshots)).toEqual([run.runId]);
   });
 
+  it('T-116 等待事件被回放裁剪时，用会话级待答补全 Run 投影', () => {
+    const snapshots = deriveSessionUserInputs([run.runId], { [run.runId]: run }, {}, { ui_1: request() },
+      {}, {}, new Set(), run.sessionId);
+    expect(snapshots[run.runId]).toMatchObject({ requestId: 'ui_1', loadState: 'READY', status: 'PENDING' });
+    expect(selectActiveUserInput([run.runId], { [run.runId]: run }, snapshots, run.sessionId)?.requestId).toBe('ui_1');
+  });
+
+  it('T-116 Run 不在当前快照时仍生成待答 Dock 投影', () => {
+    const snapshots = deriveSessionUserInputs([], {}, {}, { ui_1: request() }, {}, {}, new Set(), run.sessionId);
+    expect(snapshots[run.runId]).toMatchObject({ requestId: 'ui_1', runId: run.runId, sessionId: run.sessionId });
+    // 不伪造 Run：只按 request 自带身份生成 Dock 投影。
+    expect(selectActiveUserInput([], {}, snapshots, run.sessionId)?.requestId).toBe('ui_1');
+  });
+
+  it('T-116 跨会话或已回答请求不生成孤儿 Dock；非等待 Run 不重新弹表单', () => {
+    const otherSession = deriveSessionUserInputs([], {}, {}, { ui_1: request() }, {}, {}, new Set(), 'session-other');
+    expect(otherSession).toEqual({});
+    const answered = deriveSessionUserInputs([], {}, {}, {
+      ui_1: request({ status: 'ANSWERED' }),
+    }, {}, {}, new Set(), run.sessionId);
+    expect(answered).toEqual({});
+    const completed = deriveSessionUserInputs([run.runId], { [run.runId]: { ...run, status: 'COMPLETED' } },
+      {}, { ui_1: request() }, {}, {}, new Set(), run.sessionId);
+    expect(completed).toEqual({});
+  });
+
   it('409/404/网络错误映射固定文案，409/404 锁定输入', () => {
     const conflict = presentAnswerError(new AppError({ status: 409, code: 'USER_INPUT_NOT_ANSWERABLE', message: 'x' }));
     expect(conflict).toMatchObject({ kind: 'CONFLICT', locked: true });
@@ -137,6 +163,7 @@ describe('HITL user input projection', () => {
     const missing = presentAnswerError(new AppError({ status: 404, code: 'NOT_FOUND', message: 'x' }));
     expect(missing).toMatchObject({ kind: 'NOT_FOUND', locked: true });
     expect(missing.message).toContain('问题不存在或已被删除');
+    expect(missing.message).toContain('问题已失效或会话已更新');
 
     const network = presentAnswerError(new AppError({ status: 0, code: 'NETWORK_ERROR', message: 'x' }));
     expect(network).toMatchObject({ kind: 'NETWORK', locked: false, retryable: true });

@@ -69,7 +69,10 @@ function ensureRuntimeEvent(candidate: unknown, run: RunSummary): RuntimeEvent {
   if (event.schemaVersion !== 'v1' || !event.eventId || !eventTypes.has(event.eventType) || !Number.isInteger(event.sequence) || event.sequence < 1) {
     throw malformedResponse('收到的运行事件不符合 Runtime Event v1 协议。');
   }
-  if (event.runId !== run.runId || event.requestId !== run.requestId || event.sessionId !== run.sessionId || event.agentId !== run.agentId) {
+  // 会话级待答问题续跑时调用方可能不知道 agentId（Run 不在当前快照）；此时只校验
+  // run/session/request 关联，仍接受服务端返回的真实 agentId，不再把事件误判为越权连接。
+  if (event.runId !== run.runId || event.requestId !== run.requestId || event.sessionId !== run.sessionId
+    || (run.agentId && event.agentId !== run.agentId)) {
     throw malformedResponse('收到的运行事件与当前连接关联信息不一致。');
   }
   if (event.eventType === 'TOOL_PROGRESS') ensureToolProgress(event);
@@ -670,6 +673,22 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
       if (!item || typeof item !== 'object') return [];
       const request = mapUserInputRequest(item as RuntimeUserInputResponse);
       return request && request.runId === runId ? [request] : [];
+    });
+  }
+
+  /**
+   * T-116 会话级待答问题：补上首屏分页之外或等待事件被回放裁剪的 Run。
+   * 只接受与请求 sessionId 严格一致的条目；未知字段沿用 mapUserInputRequest 白名单丢弃。
+   */
+  async listPendingUserInputs(sessionId: string): Promise<UserInputRequestDetails[]> {
+    const response = await apiFetch(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}/user-inputs`,
+      { headers: { Accept: 'application/json' } });
+    const data = await readEnvelope<unknown>(response);
+    if (!Array.isArray(data)) throw malformedResponse('待回答问题列表返回了无效数据。');
+    return data.flatMap((item): UserInputRequestDetails[] => {
+      if (!item || typeof item !== 'object') return [];
+      const request = mapUserInputRequest(item as RuntimeUserInputResponse);
+      return request && request.sessionId === sessionId ? [request] : [];
     });
   }
 

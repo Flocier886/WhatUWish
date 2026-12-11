@@ -161,6 +161,47 @@ export function deriveRunUserInput(
   };
 }
 
+/** 会话级待答问题自带 runId/sessionId，可直接构建 Dock 投影，不依赖 Run/事件是否在首屏快照中。 */
+function deriveRequestUserInput(
+  request: UserInputRequest,
+  answerErrorsByRequestId: Record<string, unknown>,
+  answeringRequestIds: ReadonlySet<string>,
+): UserInputSnapshot {
+  const details = request as UserInputRequest & {
+    questions?: UserInputQuestion[];
+    answers?: UserInputAnswerItem[];
+  };
+  const expiredLocally = request.status === 'PENDING' && request.expiresAt !== undefined
+    && Date.parse(request.expiresAt) <= Date.now();
+  return {
+    requestId: request.requestId,
+    runId: request.runId,
+    sessionId: request.sessionId,
+    kind: request.kind ?? 'QUESTION',
+    question: request.question,
+    options: request.options ?? [],
+    allowFreeText: request.allowFreeText,
+    ...(details.questions?.length ? { questions: details.questions } : {}),
+    ...(details.answers?.length ? { answers: details.answers } : {}),
+    ...(request.expiresAt ? { expiresAt: request.expiresAt } : {}),
+    status: expiredLocally ? 'EXPIRED' : request.status,
+    answerOptionId: request.answerOptionId,
+    answerText: request.answerText,
+    resumeRequestId: request.resumeRequestId,
+    resumeRunId: request.resumeRunId,
+    // 会话级查询返回的就是服务端当前状态，无需再等 Run 级查询。
+    loadState: 'READY',
+    answerError: answerErrorsByRequestId[request.requestId],
+    submitting: answeringRequestIds.has(request.requestId),
+  };
+}
+
+/**
+ * T-116：等待事件可能被首屏分页/回放裁剪，或 Run 不在当前快照。
+ * 传入 sessionId 时，用会话级 PENDING 请求补全投影：
+ * - Run 在快照但缺少等待事件：按 runId 关联；
+ * - Run 不在快照：仍按 request 自带 runId 生成投影，由 Dock 直接用 request 身份回答。
+ */
 export function deriveSessionUserInputs(
   runIds: string[],
   runsById: Record<string, RunSummary>,
@@ -169,15 +210,36 @@ export function deriveSessionUserInputs(
   queryByRunId: Record<string, UserInputQueryState | undefined>,
   answerErrorsByRequestId: Record<string, unknown>,
   answeringRequestIds: ReadonlySet<string>,
+  sessionId?: string,
 ): Record<string, UserInputSnapshot> {
   const snapshots: Record<string, UserInputSnapshot> = {};
+  const pendingByRunId = new Map<string, UserInputRequest>();
+  if (sessionId) {
+    Object.values(requestsByRequestId).forEach((request) => {
+      if (request.sessionId === sessionId && request.status === 'PENDING') pendingByRunId.set(request.runId, request);
+    });
+  }
   runIds.forEach((runId) => {
     const run = runsById[runId];
     if (!run) return;
-    const snapshot = deriveRunUserInput(run, eventsByRunId[runId] ?? [], requestsByRequestId,
+    let snapshot = deriveRunUserInput(run, eventsByRunId[runId] ?? [], requestsByRequestId,
       queryByRunId, answerErrorsByRequestId, answeringRequestIds);
+    if (!snapshot) {
+      const pending = pendingByRunId.get(runId);
+      // 只补服务端仍判定为等待中的 Run；其它状态不把旧问题重新弹成可回答表单。
+      if (pending && (run.status === 'WAITING_USER_INPUT' || run.status === 'RUNNING')) {
+        snapshot = deriveRequestUserInput(pending, answerErrorsByRequestId, answeringRequestIds);
+      }
+    }
     if (snapshot) snapshots[runId] = snapshot;
   });
+  if (sessionId) {
+    const knownRunIds = new Set(runIds);
+    pendingByRunId.forEach((request) => {
+      if (knownRunIds.has(request.runId) || snapshots[request.runId]) return;
+      snapshots[request.runId] = deriveRequestUserInput(request, answerErrorsByRequestId, answeringRequestIds);
+    });
+  }
   return snapshots;
 }
 
@@ -186,6 +248,7 @@ export function selectActiveUserInput(
   runIds: string[],
   runsById: Record<string, RunSummary>,
   snapshots: Record<string, UserInputSnapshot>,
+  sessionId?: string,
 ): UserInputSnapshot | undefined {
   for (let index = runIds.length - 1; index >= 0; index -= 1) {
     const runId = runIds[index];
@@ -195,6 +258,14 @@ export function selectActiveUserInput(
     if (snapshot.status === 'PENDING' || snapshot.status === 'EXPIRED' || snapshot.loadState === 'ERROR') {
       return snapshot;
     }
+  }
+  // Run 不在当前快照/缓存：仍展示会话级待答 Dock；不伪造 Run，回答与续跑只用 request 自带身份。
+  if (sessionId) {
+    const known = new Set(runIds);
+    const orphan = Object.values(snapshots).filter((snapshot) =>
+      snapshot.sessionId === sessionId && !known.has(snapshot.runId) && !runsById[snapshot.runId]
+      && (snapshot.status === 'PENDING' || snapshot.status === 'EXPIRED' || snapshot.loadState === 'ERROR'));
+    return orphan.at(-1);
   }
   return undefined;
 }
@@ -271,7 +342,7 @@ export function presentAnswerError(error: unknown): AnswerErrorPresentation {
     if (error.status === 404) {
       return {
         kind: 'NOT_FOUND',
-        message: '问题不存在或已被删除。它可能属于其他账号，或已经被清理。',
+        message: '问题已失效或会话已更新：问题不存在或已被删除。它可能属于其他账号，或已经被清理。',
         locked: true,
         retryable: false,
       };
@@ -299,6 +370,7 @@ export function presentResumeError(error: unknown): string {
   if (runInProgressDetails(appError)) {
     return '回答已保存，但当前会话已有运行中的任务；请等待完成或停止后重试继续。';
   }
+  if (appError.status === 404) return '问题已失效或会话已更新，无法继续。已刷新运行状态。';
   if (appError.status === 409) return '该问题已结束，无法继续。已刷新运行状态。';
   return appError.message.trim() || '回答已保存，但运行未能继续。请重试。';
 }
