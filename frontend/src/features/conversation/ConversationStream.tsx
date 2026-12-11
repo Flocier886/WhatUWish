@@ -17,7 +17,7 @@ import { artifactTypePresentation } from '@/features/artifacts/artifactTypePrese
 import { fromReference } from '@/features/artifacts/view/ArtifactView';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
 import { ConversationFilePreviewDialog } from '@/features/agents/ConversationFilePreviewDialog';
-import { GenUiCanvasView } from '@/features/genui/GenUiCanvasView';
+import { LazyGenUiCanvasView } from '@/features/genui/LazyGenUiCanvasView';
 import { projectGenUiCanvases } from '@/features/genui/projectGenUiCanvases';
 import type { RuntimeWorkspaceTarget } from '@/features/runtime-workspace/runtime-workspace-target';
 import { DesktopControlCard } from './DesktopControlCard';
@@ -576,7 +576,7 @@ function RunConversation({
         onOpen={() => onWorkspaceSelect({ kind: 'desktop', runId: run.runId, controlId: control.controlId })}
         onComplete={() => onCompleteDesktopControl?.(control.controlId) ?? Promise.resolve(false)} />)}
 
-      {genUiCanvases.map((canvas) => <GenUiCanvasView key={canvas.id} canvas={canvas} compactEntry
+      {genUiCanvases.map((canvas) => <LazyGenUiCanvasView key={canvas.id} canvas={canvas} compactEntry
         onOpenWorkspace={() => onWorkspaceSelect({ kind: 'genui', runId: run.runId, canvasId: canvas.id })} />)}
 
       {userInput && <UserInputMarker snapshot={userInput} runStatus={run.status}

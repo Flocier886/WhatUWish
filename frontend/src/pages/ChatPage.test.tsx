@@ -262,8 +262,8 @@ describe('T-33 唯一 host 过程 tab', () => {
     const row = screen.getByTestId('tool-step-tool-detail-1');
     await user.click(row);
     const dialog = await screen.findByRole('dialog');
-    // T-75：工具详情展示层只保留路径 basename。
-    expect(dialog).toHaveTextContent('report.md');
+    // 检查器是 T-109 的懒边界：等 RuntimeWorkspace chunk 到达后再断言内容。
+    await waitFor(() => expect(dialog).toHaveTextContent('report.md'));
     expect(dialog).not.toHaveTextContent('outputs/');
     expect(dialog).toHaveTextContent('# 标题');
     expect(dialog).toHaveTextContent('已完成');
@@ -295,7 +295,7 @@ describe('T-33 唯一 host 过程 tab', () => {
       await user.click(screen.getByTestId('tool-step-tool-detail-1'));
       const dialog = await screen.findByRole('dialog');
       expect(dialog).toHaveAttribute('aria-modal', 'true');
-      expect(dialog).toHaveTextContent('# 标题');
+      await waitFor(() => expect(dialog).toHaveTextContent('# 标题'));
       expect(screen.getByRole('tab', { name: /过程/ })).toBeInTheDocument();
       expect(screen.getByRole('tab', { name: /产物/ })).toBeInTheDocument();
       expect(screen.getByRole('tab', { name: /文件/ })).toBeInTheDocument();

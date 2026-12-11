@@ -20,7 +20,7 @@ import {
   type RuntimeWorkspaceView,
 } from './runtime-workspace-target';
 import type { GenUiCanvas } from '@/features/genui/projectGenUiCanvases';
-import { GenUiCanvasView } from '@/features/genui/GenUiCanvasView';
+import { LazyGenUiCanvasView } from '@/features/genui/LazyGenUiCanvasView';
 import { ToolDetailPanel } from './tool-detail/ToolDetailPanel';
 import { ArtifactWorkspaceContent } from './inspector/ArtifactWorkspaceContent';
 import { FilesWorkspaceContent } from './inspector/FilesWorkspaceContent';
@@ -95,7 +95,7 @@ function ActivityWorkspaceContent({ props }: { props: RuntimeWorkspaceProps }) {
   if (!target || target.kind === 'artifact') return <div className={styles.empty}>这次运行没有可展开的工具过程；回答已经显示在会话中。</div>;
   if (target.kind === 'genui') {
     const canvas = props.genUiCanvasesByRunId?.[target.runId]?.find((item) => item.id === target.canvasId);
-    return canvas ? <GenUiCanvasView canvas={canvas} /> : <div className={styles.empty}>画布当前不可用。</div>;
+    return canvas ? <LazyGenUiCanvasView canvas={canvas} /> : <div className={styles.empty}>画布当前不可用。</div>;
   }
   const operation = resolveOperation(props);
   if (!operation) return <div className={styles.empty}>这个工具操作已不在当前会话投影中。</div>;
@@ -216,7 +216,7 @@ function WorkspaceContent({ props }: { props: RuntimeWorkspaceProps }) {
     const selectedCanvas = targetCanvas
       ? props.genUiCanvasesByRunId?.[targetCanvas.runId]?.find((item) => item.id === targetCanvas.canvasId)
       : [...canvases].reverse()[0];
-    return selectedCanvas ? <GenUiCanvasView canvas={selectedCanvas} /> : <div className={styles.empty}>这次运行没有可展示的交互画布。</div>;
+    return selectedCanvas ? <LazyGenUiCanvasView canvas={selectedCanvas} /> : <div className={styles.empty}>这次运行没有可展示的交互画布。</div>;
   }
   if (panel === 'artifacts') {
     return <ArtifactWorkspaceContent

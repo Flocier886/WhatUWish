@@ -1,4 +1,4 @@
-.reader { min-width: 0; display: flex; flex-direction: column; width: 100%; min-height: 350px; height: min(72vh, 850px); border: 1px solid #d7dade; background: #f3f4f5; }
+.reader { position: relative; min-width: 0; display: flex; flex-direction: column; width: 100%; min-height: 350px; height: min(72vh, 850px); border: 1px solid #d7dade; background: #f3f4f5; }
 .toolbar { flex: 0 0 42px; display: flex; align-items: center; justify-content: center; gap: 4px; padding: 4px; border-bottom: 1px solid #d7dade; background: white; }
 .toolbar button { width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 4px; background: transparent; color: #454c53; }
 .toolbar button:hover:not(:disabled) { background: #edf0f2; }
@@ -7,11 +7,16 @@
 .pageInput input { width: 37px; padding: 4px 2px; border: 1px solid #d1d6da; background: white; color: #252a2e; text-align: center; font: inherit; }
 .separator { width: 1px; height: 18px; margin: 0 4px; background: #d8dcdf; }
 .zoom { min-width: 40px; text-align: center; font-size: var(--fs-meta); }
-.pageScroller { min-width: 0; min-height: 0; flex: 1; overflow: auto; padding: 16px 10px; }
+.pageScroller { min-width: 0; min-height: 0; flex: 1; overflow: auto; scrollbar-gutter: stable; padding: 16px 10px; }
+/* 滚动区可聚焦，键盘用户可直接滚动页面（axe scrollable-region-focusable）。 */
+.pageScroller:focus-visible { outline: 2px solid var(--focus, #2f6fed); outline-offset: -2px; }
+.textLayerAlert { position: absolute; z-index: 2; top: 52px; left: 50%; transform: translateX(-50%); width: min(calc(100% - 24px), 560px); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px; padding: 8px 12px; border: 1px solid #d9b84a; border-radius: 6px; background: #fff8e5; color: #5c4300; font-size: var(--fs-meta); box-shadow: 0 4px 14px #0002; }
+.textLayerAlert button { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border: 1px solid #c9a63a; border-radius: 5px; background: #fff; color: #4a3300; font: inherit; }
 .page { position: relative; width: max-content; margin: 0 auto; background: white; box-shadow: 0 1px 4px #0002; }
 .page canvas { display: block; }
 .textLayer { position: absolute; inset: 0; overflow: hidden; }
-.loading { margin: 12px; color: #616971; text-align: center; font-size: var(--fs-meta); }
+/* 加载提示绝对定位，不占用滚动区高度（避免状态切换时滚动区尺寸变化）。 */
+.loading { position: absolute; z-index: 3; top: 50px; left: 50%; transform: translateX(-50%); margin: 0; padding: 4px 10px; border-radius: 4px; background: #ffffffee; color: #616971; text-align: center; font-size: var(--fs-meta); }
 .state { min-height: 210px; display: flex; justify-content: center; align-items: center; flex-direction: column; gap: 12px; color: #60676f; }
 .state div { display: flex; gap: 10px; }
 .state button, .state a { display: inline-flex; gap: 6px; align-items: center; padding: 7px 10px; border: 1px solid #cbd1d6; border-radius: 5px; background: white; color: #263544; text-decoration: none; font-size: var(--fs-meta); }

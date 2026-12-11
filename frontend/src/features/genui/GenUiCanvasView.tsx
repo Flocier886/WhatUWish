@@ -27,7 +27,9 @@ export function GenUiCanvasView({ canvas, onOpenWorkspace, compactEntry = false 
 
   if (compactEntry) {
     const meta = canvas.issue ?? (canvas.patchCount > 0 ? `已更新 ${canvas.patchCount} 处` : '可交互');
-    return <button type="button" className="genui-entry" aria-label="打开交互画布" onClick={onOpenWorkspace}>
+    // 可访问名直接来自可见文本（交互画布 + 状态 + 打开画布），不另设 aria-label，
+    // 避免 axe label-content-name-mismatch。
+    return <button type="button" className="genui-entry" onClick={onOpenWorkspace}>
       <LayoutPanelTop size={16} aria-hidden="true" />
       <span className="genui-entry-copy"><strong>交互画布</strong><small>{meta}</small></span>
       <span className="genui-entry-action">打开画布<ExternalLink size={14} aria-hidden="true" /></span>

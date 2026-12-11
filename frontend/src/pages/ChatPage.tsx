@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ArrowDown, PanelRight, X } from 'lucide-react';
 import { useRuntimeConsole } from '@/app/useRuntimeConsole';
@@ -26,11 +26,18 @@ import { useFollowLatestOutput } from '@/features/conversation/useFollowLatestOu
 import { projectRuntimeOperations } from '@/domain/runtime/runtime-operation';
 import type { RuntimeConsoleState } from '@/domain/runtime/types';
 import type { UserInputAnswerItem } from '@/gateways/RuntimeDataSource';
-import { RuntimeWorkspace } from '@/features/runtime-workspace/RuntimeWorkspace';
 import type { RuntimeWorkspaceTarget } from '@/features/runtime-workspace/runtime-workspace-target';
 import { useRuntimeWorkspaceSelection } from '@/features/runtime-workspace/useRuntimeWorkspaceSelection';
 import { GenUiActionBridge } from '@/features/genui/GenUiActionBridge';
 import { projectGenUiCanvases } from '@/features/genui/projectGenUiCanvases';
+
+/**
+ * T-20261211-109：检查器不是首屏阅读消息的必需内容，打开时才开始下载；
+ * 关闭不会触发 import，再次打开复用浏览器缓存。待回答 dock 体积小且可能在
+ * 首屏直接需要，保持同步，避免为首屏增加额外异步等待。
+ */
+const RuntimeWorkspace = lazy(() => import('@/features/runtime-workspace/RuntimeWorkspace')
+  .then((module) => ({ default: module.RuntimeWorkspace })));
 
 function runStatusLabel(status?: string): string {
   if (status === 'CONNECTING' || status === 'RUNNING') return '运行中';
@@ -625,7 +632,11 @@ export function ChatPage() {
             <Button variant="primary" onClick={() => setRunLookupAttempt((value) => value + 1)}>重试</Button>
             <Button variant="secondary" onClick={closeInspector}>关闭检查器</Button>
           </>} /></InspectorStateShell>
-        : <RuntimeWorkspace
+        : <Suspense fallback={<InspectorStateShell>
+          <Skeleton lines={2} label="正在加载运行详情…" />
+          <p>正在准备检查器。</p>
+        </InspectorStateShell>}>
+          <RuntimeWorkspace
       embedded
       view={panel ? viewForPanel(panel) : workspace.view}
       target={workspace.target}
@@ -658,7 +669,8 @@ export function ChatPage() {
       }}
       hasFileAccess={Boolean(sessionId)}
       onRetryReplay={(runId) => { void loadReplay(runId); }}
-    />}
+          />
+        </Suspense>}
   </>;
 
   return <WorkbenchLayout title={activeSessionTitle}

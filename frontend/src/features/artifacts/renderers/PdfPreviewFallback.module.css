@@ -1,0 +1,21 @@
+/* T-20261211-109 r2：PDF 懒加载占位与 PdfArtifactRenderer.module.css 的 .reader 同高，
+   延迟 1.8s 装载阅读器时 1440/390 都不产生布局跳动。 */
+.fallback {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 350px;
+  height: min(72vh, 850px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  border: 1px solid #d7dade;
+  background: #f3f4f5;
+  color: #616971;
+  font-size: var(--fs-meta);
+  text-align: center;
+}
+
+@media (max-width: 640px) {
+  .fallback { height: calc(100dvh - 130px); }
+}
