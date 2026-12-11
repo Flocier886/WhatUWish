@@ -113,6 +113,24 @@ describe('FileLibraryScreen', () => {
     expect(screen.getByTestId('location')).toHaveTextContent('/files');
   });
 
+  it('无激活会话且文件库为空时只出现一条新建会话提示', async () => {
+    vi.mocked(conversationFileApi.listLibrary).mockResolvedValue(page([]));
+    renderScreen('');
+
+    await screen.findByText('文件库还是空的');
+    expect(screen.getAllByText(/先选择或新建/)).toHaveLength(1);
+    expect(screen.queryByText(/还没有激活会话/)).not.toBeInTheDocument();
+  });
+
+  it('无激活会话但已有历史文件时上传区只提示一次', async () => {
+    renderScreen('');
+
+    await screen.findByText('报告.txt');
+    // 非空列表没有空态区，上传区保留唯一一条无会话提示。
+    expect(screen.getAllByText(/先选择或新建/)).toHaveLength(1);
+    expect(screen.queryByText('先选择或新建一个会话，再上传第一个文件。')).not.toBeInTheDocument();
+  });
+
   it('删除确认失败时保留文件行并恢复可操作状态', async () => {
     const user = userEvent.setup();
     vi.mocked(conversationFileApi.remove).mockRejectedValueOnce(new Error('服务暂时不可用'));

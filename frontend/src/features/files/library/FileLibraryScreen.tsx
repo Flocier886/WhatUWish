@@ -238,6 +238,9 @@ export function FileLibraryScreen({ sessionTitles, sessionOptions, activeSession
   const isFiltered = Boolean(sessionId || q);
   const groups = useMemo(() => groupFilesBySession(library.items), [library.items]);
   const targetSessionName = activeSessionId ? fileSessionName(activeSessionId, sessionTitles) : '';
+  // 空列表且未筛选时，下方空态区已给出无会话提示；上传区不再重复，保证同一状态只出现一次。
+  const showUploadNoSessionHint = !activeSessionId
+    && !(library.status === 'READY' && library.items.length === 0 && !isFiltered);
   const sessionFull = Boolean(quota.quota && quota.sessionFileCount >= quota.quota.maxFilesPerSession);
   const quotaReady = quota.status === 'READY' && Boolean(quota.quota);
   const retryDisabledReason = !online
@@ -420,8 +423,11 @@ export function FileLibraryScreen({ sessionTitles, sessionOptions, activeSession
       <UploadCloud size={22} aria-hidden="true" />
       <div className={styles.uploadCopy}>
         <strong>拖拽文件到这里，或选择文件</strong>
-        <p>{activeSessionId ? `上传到当前会话：${targetSessionName}` : '还没有激活会话。先选择或新建会话，再上传文件。'}</p>
-        {uploadReason && <small>{uploadReason}</small>}
+        {/* 无激活会话时，空列表已用空态说明“先选择或新建会话”；上传区不再重复同类提示。 */}
+        {activeSessionId
+          ? <p>上传到当前会话：{targetSessionName}</p>
+          : showUploadNoSessionHint && <p>还没有激活会话。先选择或新建会话，再上传文件。</p>}
+        {uploadReason && activeSessionId && <small>{uploadReason}</small>}
       </div>
       <Button variant="secondary" size="sm" disabled={!uploads.canUpload} onClick={() => fileInputRef.current?.click()}>选择文件</Button>
       <input ref={fileInputRef} type="file" multiple className={styles.fileInput} aria-label="选择文件上传"
