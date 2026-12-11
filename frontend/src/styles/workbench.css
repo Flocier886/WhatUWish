@@ -119,42 +119,6 @@
   text-decoration: underline;
 }
 
-.wb-search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 36px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-xs);
-  background: var(--surface);
-  color: var(--muted);
-}
-
-.wb-search:focus-within {
-  border-color: var(--line-strong);
-  box-shadow: 0 0 0 3px rgba(47, 93, 138, .08);
-}
-
-.wb-search input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--ink);
-  font-size: var(--fs-ui);
-}
-
-.wb-search button {
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-}
-
 .wb-rail-label {
   display: flex;
   align-items: center;
@@ -207,12 +171,6 @@
 .wb-session small {
   display: block;
   margin-top: 2px;
-  color: var(--muted);
-  font-size: var(--fs-meta);
-}
-
-.wb-rail-empty {
-  padding: 14px 10px;
   color: var(--muted);
   font-size: var(--fs-meta);
 }
@@ -393,38 +351,6 @@
   display: flex;
   align-items: center;
   gap: 8px;
-}
-
-.wb-segmented {
-  display: inline-flex;
-  padding: 2px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
-}
-
-.wb-segment {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--fs-meta);
-  font-weight: 500;
-}
-
-.wb-segment:hover {
-  color: var(--ink);
-}
-
-.wb-segment-active,
-.wb-segment-active:hover {
-  background: var(--ink);
-  color: #fff;
 }
 
 .wb-icon-button {
@@ -725,12 +651,6 @@
   gap: 12px;
 }
 
-.wb-app .agent-answer {
-  color: var(--ink);
-  font-size: var(--fs-read);
-  line-height: 1.8;
-}
-
 .wb-app .agent-live-status {
   min-height: 28px;
   padding: 4px 10px 4px 5px;
@@ -763,103 +683,7 @@
   background: var(--brand-blue);
 }
 
-.wb-app .conversation-activity {
-  border-color: var(--line);
-  border-radius: 8px;
-  background: var(--surface);
-}
-
-.wb-app .conversation-activity strong {
-  color: var(--ink-soft);
-  font-weight: 600;
-}
-
-.wb-app .conversation-activity small {
-  color: var(--muted);
-}
-
-.wb-app .activity-icon {
-  color: var(--amber);
-  background: var(--amber-soft);
-  border-radius: 6px;
-}
-
-.wb-app .conversation-activity-artifact .activity-icon {
-  color: var(--brand-blue);
-  background: var(--brand-blue-soft);
-}
-
-.wb-app .activity-detail {
-  border-top-color: var(--line);
-  color: var(--muted);
-}
-
-.wb-app .activity-expand {
-  color: var(--muted);
-  border-radius: 5px;
-}
-
-.wb-app .activity-expand:hover,
-.wb-app .activity-expand[aria-expanded="true"] {
-  color: var(--brand-blue);
-  background: var(--brand-blue-soft);
-}
-
-.wb-app .conversation-activity-failed {
-  border-color: var(--danger);
-  background: var(--danger-soft);
-}
-
-.wb-app .conversation-activity-failed .activity-icon {
-  color: var(--red);
-  background: var(--red-soft);
-}
-
-.wb-app .process-trace > button {
-  color: var(--muted);
-}
-
-.wb-app .process-trace > button:hover {
-  color: var(--brand-blue);
-}
-
-.wb-app .process-trace-content {
-  border-left-color: var(--line-strong);
-  background: var(--surface-soft);
-  color: var(--muted);
-}
-
-.wb-app .agent-error {
-  border-radius: 10px;
-  font-size: var(--fs-meta);
-}
-
 /* 取消是中性终态：灰底灰字，不复用失败红或完成绿。 */
-.wb-app .agent-cancelled-status {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-  width: fit-content;
-  max-width: 100%;
-  padding: 7px 11px;
-  color: var(--muted);
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--surface-muted);
-  font-size: var(--fs-meta);
-  line-height: 1.5;
-}
-
-.wb-app .agent-cancelled-status span {
-  color: var(--ink-soft);
-  font-weight: 600;
-}
-
-.wb-app .agent-cancelled-status small {
-  color: var(--ink-soft);
-  font-size: var(--fs-meta);
-}
 
 .wb-app .answer-actions {
   display: flex;
@@ -876,10 +700,6 @@
 
 @media (hover: none) {
   .wb-app .answer-actions { opacity: 1; }
-}
-
-.wb-app .answer-finalized {
-  color: var(--muted-soft);
 }
 
 .wb-app .conversation-earlier button {
@@ -1054,47 +874,6 @@
   font-size: var(--fs-meta);
 }
 
-.wb-settings-panel {
-  position: absolute;
-  z-index: 70;
-  right: 0;
-  bottom: calc(100% + 8px);
-  min-width: 200px;
-  padding: 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: var(--shadow-soft);
-}
-
-.wb-settings-panel .step-control {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  color: var(--ink);
-  font-size: var(--fs-ui);
-}
-
-.wb-settings-panel .step-control input {
-  width: 56px;
-  height: 30px;
-  padding: 0 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--ink);
-  font-size: var(--fs-ui);
-}
-
-.wb-settings-panel small {
-  display: block;
-  margin-top: 8px;
-  color: var(--muted);
-  font-size: var(--fs-meta);
-  line-height: 1.5;
-}
-
 .wb-uploads {
   display: flex;
   flex-wrap: wrap;
@@ -1127,15 +906,6 @@
 .wb-upload-error {
   border-color: var(--danger);
   color: var(--red);
-}
-
-/* 空会话“待发送”附件提示：刷新会丢失，不得让用户误以为已上传。 */
-.wb-upload-hint {
-  margin: 4px 0 0;
-  padding: 0 12px;
-  color: var(--muted);
-  font-size: var(--fs-meta);
-  line-height: 1.5;
 }
 
 /* pending 用户气泡里的本轮附件：只读文件名 + 本地状态，不显示 fileId。 */
@@ -1614,28 +1384,9 @@
     min-height: 48px;
   }
 
-  .wb-segment span {
-    display: none;
-  }
-
-  .wb-segmented {
-    padding: 2px;
-  }
-
-  .wb-segment {
-    padding: 0 8px;
-  }
 }
 
 /* ---------- Routed pages (T-01) ---------- */
-
-.wb-route-scroll {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 40px 24px;
-}
 
 .wb-route-state {
   flex: 1;
@@ -1760,13 +1511,6 @@
   border-radius: var(--radius-button);
   background: var(--surface);
   color: var(--warning);
-  font-size: var(--fs-meta);
-}
-
-.wb-route-inline-error {
-  flex-basis: 100%;
-  margin: 0;
-  color: var(--red);
   font-size: var(--fs-meta);
 }
 
