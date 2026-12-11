@@ -37,10 +37,11 @@ public class ArchitectureBoundaryTest {
     private static final Set<String> DOMAIN_ALLOWLIST = Set.of(
             // S4 / W2：RAG MultipartFile 上移后删除
             "com.flocier.domain.agent.rag.service.IRagService",
-            "com.flocier.domain.agent.rag.service.RagService",
-            // S2 / W2：RestClient 构造移入 infrastructure adapter 后删除
-            "com.flocier.domain.agent.runtime.llm.YamlLlmModelResolver"
+            "com.flocier.domain.agent.rag.service.RagService"
     );
+
+    /** T-20261211-121：domain 不得直接依赖 Spring Web 客户端。 */
+    private static final String SPRING_WEB_CLIENT = "org.springframework.web.client";
 
     /** 存量违规：case 依赖 trigger/infrastructure。当前为空。 */
     private static final Set<String> CASE_ALLOWLIST = Collections.emptySet();
@@ -54,6 +55,9 @@ public class ArchitectureBoundaryTest {
             "com.flocier.trigger.http.ArtifactContentController",
             "com.flocier.trigger.http.ImageGenerationWorkbenchController",
             "com.flocier.trigger.http.RuntimeEventController",
+            // T-20261211-121：RuntimeEventController 的嵌套请求体同样引用 domain userinput 类型；
+            // 随上方 RuntimeEventController 一并处置，不扩大为整包排除。
+            "com.flocier.trigger.http.RuntimeEventController$UserInputAnswerRequest",
             "com.flocier.trigger.http.GenUiExportController",
             "com.flocier.trigger.http.admin.LedgerFactAdminController",
             "com.flocier.trigger.http.browser.AgentBrowserController",
@@ -73,6 +77,11 @@ public class ArchitectureBoundaryTest {
     @Test
     public void domainMustNotDependOnWebJdbcMyBatisOrInfrastructure() {
         domainBoundaryRule(DOMAIN, DOMAIN_ALLOWLIST).check(MAIN_CLASSES);
+    }
+
+    @Test
+    public void domainMustNotDependOnSpringWebClient() {
+        springWebClientBoundaryRule(DOMAIN).check(MAIN_CLASSES);
     }
 
     @Test
@@ -106,6 +115,18 @@ public class ArchitectureBoundaryTest {
         JavaClasses fixture = new ClassFileImporter()
                 .importPackages("com.flocier.test.arch.fixture");
         assertRuleFails(domainBoundaryRule("com.flocier.test.arch.fixture", Collections.emptySet()), fixture);
+    }
+
+    @Test
+    public void springWebClientRuleCanFailOnSyntheticViolation() {
+        JavaClasses fixture = new ClassFileImporter()
+                .importPackages("com.flocier.test.arch.fixture");
+        assertRuleFails(springWebClientBoundaryRule("com.flocier.test.arch.fixture"), fixture);
+    }
+
+    private static ArchRule springWebClientBoundaryRule(String packageRoot) {
+        return noClasses().that().resideInAPackage(packageRoot + "..")
+                .should().dependOnClassesThat().resideInAPackage(SPRING_WEB_CLIENT + "..");
     }
 
     private static ArchRule domainBoundaryRule(String packageRoot, Set<String> allowlist) {

@@ -15,6 +15,8 @@ import com.flocier.domain.agent.runtime.llm.LlmResponse;
 import com.flocier.domain.agent.runtime.llm.LlmResponseMapper;
 import com.flocier.domain.agent.runtime.llm.LlmResolvedModel;
 import com.flocier.domain.agent.runtime.llm.LlmSettingsRegistry;
+import com.flocier.domain.agent.runtime.llm.toolask.ToolAskExecutor;
+import com.flocier.domain.agent.ledger.service.LedgerFactService;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.Mockito;
@@ -64,6 +66,12 @@ public class LlmRuntimeIntegrationTest {
 
     @MockitoBean
     private LlmModelResolver llmModelResolver;
+
+    @MockitoBean
+    private LedgerFactService ledgerFactService;
+
+    @MockitoBean
+    private ToolAskExecutor toolAskExecutor;
 
     @Test
     public void shouldRunFullRuntimeChainFromSpringContext() {

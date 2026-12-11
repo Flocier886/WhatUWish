@@ -37,6 +37,7 @@ import com.flocier.domain.agent.runtime.memory.injection.SessionContextCompactio
 import com.flocier.domain.agent.runtime.llm.YamlLlmModelResolver;
 import com.flocier.domain.agent.runtime.llm.toolask.ToolAskExecutor;
 import com.flocier.domain.agent.runtime.llm.toolask.ToolAskRequest;
+import com.flocier.infrastructure.adapter.port.SpringAiLlmChatModelFactory;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.Assert;
 import org.junit.Test;
@@ -305,7 +306,7 @@ public class LlmHttpCancellationTest {
                 .build();
         LlmRuntimeDependencies dependencies = new LlmRuntimeDependencies(
                 new LlmSettingsRegistry(settings),
-                new YamlLlmModelResolver(),
+                new YamlLlmModelResolver(new SpringAiLlmChatModelFactory()),
                 new OpenAiChatOptionsFactory(),
                 new DomainMessageConverter(),
                 new LlmResponseMapper());
@@ -344,7 +345,7 @@ public class LlmHttpCancellationTest {
                 .build();
         LlmRuntimeDependencies dependencies = new LlmRuntimeDependencies(
                 new LlmSettingsRegistry(settings),
-                new YamlLlmModelResolver(),
+                new YamlLlmModelResolver(new SpringAiLlmChatModelFactory()),
                 new OpenAiChatOptionsFactory(),
                 new DomainMessageConverter(),
                 new LlmResponseMapper());
