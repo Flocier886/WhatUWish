@@ -106,6 +106,44 @@ function assertNoNewViolations(state: string, violations: AxeViolation[]) {
   expect(added, `${state} 新增 serious/critical 违规（已登记基线 ${allowed.size} 条）`).toEqual([]);
 }
 
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** 终答入口 accessible name 由可见文本组成：文件名 … 在右侧打开。 */
+const terminalArtifactEntry = (page: Page) =>
+  page.getByRole('button', { name: new RegExp(`${escapeRegExp(MAIN_ARTIFACT_NAME)}[\\s\\S]*在右侧打开`) });
+
+/** 自动打开与手动点击交叉时只重试一次；不使用固定 sleep。 */
+async function ensureInspectorOpen(page: Page) {
+  const host = page.locator('.wb-inspector-panel');
+  const trigger = page.locator('button[aria-pressed][aria-label*="检查器"]').first();
+  await expect(trigger).toBeVisible();
+  // 运行中由产品自动打开过程；不要点 trigger（会把刚打开的 host 关掉）。
+  const activeRun = await page.getByRole('button', { name: '停止运行' }).isVisible().catch(() => false);
+  if (activeRun) {
+    await expect(host).toBeVisible();
+    return host;
+  }
+  if (await trigger.getAttribute('aria-pressed') !== 'true') await trigger.click();
+  if (!(await host.isVisible().catch(() => false))) {
+    if (await trigger.getAttribute('aria-pressed') !== 'true') await trigger.click();
+  }
+  await expect(host).toBeVisible();
+  return host;
+}
+
+async function closeInspector(page: Page) {
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.wb-inspector-panel')).toHaveCount(0);
+}
+
+/** 运行中：从唯一 host 产物 tab 进入列表，断言后关闭继续原链路。 */
+async function expectArtifactInHost(page: Page) {
+  await ensureInspectorOpen(page);
+  await page.getByRole('tab', { name: /产物/ }).click();
+  await expect(page.locator('.wb-inspector-panel [aria-label="产物列表"]')).toContainText(MAIN_ARTIFACT_NAME);
+  await closeInspector(page);
+}
+
 test.describe('主旅程 a11y（契约层）', () => {
   test('首页 → 流式 → 停止 → 检查器：serious/critical 不新增', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', 'a11y 基线在 desktop 1440×900 采集；移动端由视觉脚本覆盖');
@@ -118,16 +156,17 @@ test.describe('主旅程 a11y（契约层）', () => {
     await page.getByRole('textbox', { name: '消息' }).fill(MAIN_JOURNEY_TASK);
     await page.getByRole('button', { name: '发送消息' }).click();
     await expect(page).toHaveURL(new RegExp(`/c/${MAIN_SESSION_ID}`));
-    await expect(page.getByText('正在核对主旅程的输入、运行状态与产物。')).toBeVisible();
-    await expect(page.getByRole('region', { name: '关联产物' })).toContainText(MAIN_ARTIFACT_NAME);
+    // 会话正文与检查器“模型步骤”可能同时出现同一句 LLM 文本；断言限定在会话滚动区，
+    // 避免 strict mode 命中检查器里的过程副本。
+    await expect(page.getByTestId('conversation-scroll').getByText('正在核对主旅程的输入、运行状态与产物。')).toBeVisible();
+    await expectArtifactInHost(page);
     assertNoNewViolations('streaming', await audit(page, 'streaming', testInfo));
 
     await page.getByRole('button', { name: '停止运行' }).click();
     await expect(page.getByText(/已停止/)).toBeVisible({ timeout: 15_000 });
     assertNoNewViolations('stopped', await audit(page, 'stopped', testInfo));
 
-    await page.getByRole('button', { name: '打开检查器' }).click();
-    await expect(page.getByRole('dialog', { name: '运行详情' })).toBeVisible();
+    await ensureInspectorOpen(page);
     await waitForInspectorSettled(page);
     assertNoNewViolations('inspector', await audit(page, 'inspector', testInfo));
   });
@@ -146,11 +185,14 @@ test.describe('主旅程 a11y（契约层）', () => {
     await page.reload();
     await expect(page.locator('.conversation-run')).toHaveCount(1);
     await expect(page.getByTestId('final-answer')).toBeVisible();
-    await expect(page.getByRole('region', { name: '关联产物' })).toContainText(MAIN_ARTIFACT_NAME);
+    await expect(terminalArtifactEntry(page)).toBeVisible();
+    await terminalArtifactEntry(page).click();
+    await expect(page.getByRole('dialog', { name: '运行详情' })).toBeVisible();
+    await expect(page.getByTestId('artifact-viewer-shell')).toContainText(MAIN_ARTIFACT_NAME);
+    await closeInspector(page);
     assertNoNewViolations('replay', await audit(page, 'replay', testInfo));
 
-    await page.getByRole('button', { name: '打开检查器' }).click();
-    await expect(page.getByRole('dialog', { name: '运行详情' })).toBeVisible();
+    await ensureInspectorOpen(page);
     await waitForInspectorSettled(page);
     assertNoNewViolations('replay-inspector', await audit(page, 'replay-inspector', testInfo));
   });
