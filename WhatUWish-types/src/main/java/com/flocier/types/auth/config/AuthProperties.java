@@ -118,6 +118,11 @@ public class AuthProperties implements InitializingBean {
     public static class Registration {
         /** 生产环境可通过配置关闭开放注册。 */
         private boolean enabled = true;
+        /**
+         * 生产环境开放注册的显式声明；默认 false，只有置为 true 才允许在 prod 下保持开放注册。
+         * 生产启动守卫据此阻止“默认 enabled=true 但未声明”的静默开放状态。
+         */
+        private boolean allowInProd = false;
     }
 
     @Getter

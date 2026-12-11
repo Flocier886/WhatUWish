@@ -40,6 +40,8 @@ public class AuthPropertiesTest {
         Assert.assertEquals("whatuwish_refresh_token", properties.getRefreshCookie().getName());
         Assert.assertEquals("/api/auth", properties.getRefreshCookie().getPath());
         Assert.assertTrue(properties.getRegistration().isEnabled());
+        // 生产开放注册必须显式声明；默认值必须为 false。
+        Assert.assertFalse(properties.getRegistration().isAllowInProd());
         Assert.assertEquals("", properties.getBootstrap().getAdminLoginName());
         // 密钥不进入 toString（属性类未生成 toString），避免误打日志。
         Assert.assertFalse(properties.toString().contains(VALID_SECRET));

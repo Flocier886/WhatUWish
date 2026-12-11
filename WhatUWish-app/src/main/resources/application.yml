@@ -24,6 +24,8 @@ auth:
     secure: ${AUTH_REFRESH_COOKIE_SECURE:false}
   registration:
     enabled: ${AUTH_REGISTRATION_ENABLED:true}
+    # 生产环境开放注册必须显式声明；prod 启动守卫会拒绝“开放但未声明”的配置。
+    allow-in-prod: ${AUTH_REGISTRATION_ALLOW_IN_PROD:false}
   login-rate-limit:
     # 默认开启；生产应急可通过环境变量关闭。非法阈值会导致启动失败。
     enabled: ${AUTH_LOGIN_RATE_LIMIT_ENABLED:true}
