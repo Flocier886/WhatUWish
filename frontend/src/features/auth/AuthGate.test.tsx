@@ -78,6 +78,7 @@ describe('AuthGate', () => {
     fireEvent.change(screen.getByLabelText('登录名'), { target: { value: 'alice' } });
     fireEvent.change(screen.getByLabelText('昵称'), { target: { value: 'Alice' } });
     fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'correct-horse' } });
+    fireEvent.change(screen.getByLabelText('确认密码'), { target: { value: 'correct-horse' } });
     fireEvent.click(screen.getByRole('button', { name: '创建账号' }));
 
     await waitFor(() => expect(screen.getByText('工作台内容')).toBeInTheDocument());

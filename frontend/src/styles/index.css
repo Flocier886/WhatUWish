@@ -1016,12 +1016,14 @@ body,
 .auth-tab:hover { color: var(--ink); }
 .auth-tab-active, .auth-tab-active:hover { color: var(--ink); background: var(--surface); box-shadow: 0 1px 2px rgba(28, 26, 23, .06); }
 .auth-form { display: grid; gap: 14px; }
+.auth-field-block { display: grid; gap: 6px; }
 .auth-field { display: grid; gap: 6px; color: var(--ink-soft); font-size: var(--fs-meta); font-weight: 500; }
 .auth-field input { min-height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 7px; color: var(--ink); background: var(--surface); font-size: var(--fs-ui); font-weight: 400; }
 .auth-field input::placeholder { color: var(--muted-soft); }
 .auth-field input:focus { outline: 0; border-color: rgba(47, 93, 138, .55); box-shadow: 0 0 0 3px rgba(47, 93, 138, .10); }
 .auth-field input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .auth-error { padding: 8px 10px; border-radius: 6px; color: var(--red); background: var(--red-soft); font-size: var(--fs-meta); line-height: 1.55; }
+.auth-field-error { color: var(--red); font-size: var(--fs-meta); font-weight: 400; line-height: 1.55; }
 .auth-submit { min-height: 40px; margin-top: 4px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 0; border-radius: 7px; color: #fff; background: var(--ink); font-size: var(--fs-ui); font-weight: 500; }
 .auth-submit:hover { background: #000; }
 .auth-submit:disabled { opacity: .6; }

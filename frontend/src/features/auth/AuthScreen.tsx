@@ -4,33 +4,59 @@ import { useAuth } from '@/app/useAuth';
 
 type Mode = 'login' | 'register';
 
+interface FieldErrors {
+  password?: string;
+  confirmPassword?: string;
+}
+
 /** 登录 / 注册二合一入口；凭据只提交给 /api/auth，不写入本地存储。 */
 export function AuthScreen() {
   const { login, register } = useAuth();
   const [mode, setMode] = useState<Mode>('login');
   const [loginName, setLoginName] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [nickname, setNickname] = useState('');
   const [error, setError] = useState<string>();
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [submitting, setSubmitting] = useState(false);
 
   const switchMode = (next: Mode) => {
     setMode(next);
     setError(undefined);
+    setFieldErrors({});
+    if (next === 'login') setConfirmPassword('');
+  };
+
+  const clearFieldError = (field: keyof FieldErrors) => {
+    setFieldErrors((previous) => (previous[field] ? { ...previous, [field]: undefined } : previous));
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!loginName.trim() || !password) {
+      setFieldErrors({});
       setError('请输入登录名和密码');
       return;
     }
     if (mode === 'register' && !nickname.trim()) {
+      setFieldErrors({});
       setError('请输入昵称');
       return;
     }
+    if (mode === 'register') {
+      const nextErrors: FieldErrors = {};
+      if (confirmPassword !== password) nextErrors.confirmPassword = '两次输入的密码不一致';
+      if (password.length < 8) nextErrors.password = '密码至少 8 位';
+      if (nextErrors.password || nextErrors.confirmPassword) {
+        setError(undefined);
+        setFieldErrors(nextErrors);
+        return;
+      }
+    }
     setSubmitting(true);
     setError(undefined);
+    setFieldErrors({});
     try {
       if (mode === 'login') {
         await login(loginName.trim(), password);
@@ -91,13 +117,37 @@ export function AuthScreen() {
                 onChange={(event) => setNickname(event.target.value)} placeholder="显示名称" />
             </label>
           )}
-          <label className="auth-field">
-            <span>密码</span>
-            <input name="password" type="password"
-              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-              value={password} maxLength={72}
-              onChange={(event) => setPassword(event.target.value)} placeholder="至少 8 位" />
-          </label>
+          <div className="auth-field-block">
+            <label className="auth-field" htmlFor="auth-password">
+              <span>密码</span>
+              <input id="auth-password" name="password" type="password"
+                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                value={password} maxLength={72}
+                aria-invalid={fieldErrors.password ? true : undefined}
+                aria-describedby={fieldErrors.password ? 'auth-password-error' : undefined}
+                onChange={(event) => { setPassword(event.target.value); clearFieldError('password'); }}
+                placeholder="至少 8 位" />
+            </label>
+            {fieldErrors.password && (
+              <span className="auth-field-error" id="auth-password-error" role="alert">{fieldErrors.password}</span>
+            )}
+          </div>
+          {mode === 'register' && (
+            <div className="auth-field-block">
+              <label className="auth-field" htmlFor="auth-confirm-password">
+                <span>确认密码</span>
+                <input id="auth-confirm-password" name="confirmPassword" type="password" autoComplete="new-password"
+                  value={confirmPassword} maxLength={72}
+                  aria-invalid={fieldErrors.confirmPassword ? true : undefined}
+                  aria-describedby={fieldErrors.confirmPassword ? 'auth-confirm-password-error' : undefined}
+                  onChange={(event) => { setConfirmPassword(event.target.value); clearFieldError('confirmPassword'); }}
+                  placeholder="再次输入密码" />
+              </label>
+              {fieldErrors.confirmPassword && (
+                <span className="auth-field-error" id="auth-confirm-password-error" role="alert">{fieldErrors.confirmPassword}</span>
+              )}
+            </div>
+          )}
 
           {error && <p className="auth-error" role="alert">{error}</p>}
 
