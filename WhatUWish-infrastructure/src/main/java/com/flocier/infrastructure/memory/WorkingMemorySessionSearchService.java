@@ -5,6 +5,7 @@ import com.flocier.domain.agent.runtime.memory.search.SessionSearchService;
 import com.flocier.domain.agent.runtime.memory.model.WorkingMemorySearchMessage;
 import com.flocier.domain.agent.runtime.memory.model.WorkingMemoryTurn;
 import com.flocier.infrastructure.dao.IWorkingMemoryMessageDao;
+import com.flocier.types.auth.UserRequestContext;
 import com.flocier.types.auth.UserRole;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -31,11 +32,14 @@ public class WorkingMemorySessionSearchService implements SessionSearchService {
     private static final int MAX_CONTENT = 4000;
     private final IWorkingMemoryMessageDao messages;
 
-    /** 按参数组合选择发现、锚点滚动、会话阅读或近期浏览，并统一校验角色及数量边界。 */
+    /** 按参数组合选择发现、锚点滚动、会话阅读或近期浏览，并统一解析身份、校验角色及数量边界。 */
     @Override
     public Map<String, Object> search(SessionSearchRequest request) {
+        // 工具面禁止无身份检索：入口统一解析，后续所有查询与登记检查都使用该 userId。
+        String userId = resolveUserId(request);
+        if (userId == null) return unauthenticated();
         if (request == null) {
-            return browse(null, null, DEFAULT_LIMIT);
+            return browse(null, null, DEFAULT_LIMIT, userId);
         }
         if (request.getLimit() != null && request.getLimit() < 1) return error("limit must be >= 1");
         if (request.getWindow() != null && request.getWindow() < 1) return error("window must be >= 1");
@@ -49,11 +53,11 @@ public class WorkingMemorySessionSearchService implements SessionSearchService {
         if (roles == null) return error("role_filter must contain user, assistant, tool or system");
         int limit = Math.min(MAX_LIMIT, request.getLimit() == null ? DEFAULT_LIMIT : request.getLimit());
         if (anchor != null) return scroll(request, sessionId, anchor,
-                Math.min(MAX_WINDOW, request.getWindow() == null ? DEFAULT_WINDOW : request.getWindow()), roles);
+                Math.min(MAX_WINDOW, request.getWindow() == null ? DEFAULT_WINDOW : request.getWindow()), roles, userId);
         if (query != null) return discover(request, sessionId, trim(request.getCurrentSessionId()), query,
-                request.getScope(), limit, roles);
-        if (sessionId != null) return read(request, sessionId, roles);
-        return browse(request, trim(request.getCurrentSessionId()), limit);
+                request.getScope(), limit, roles, userId);
+        if (sessionId != null) return read(request, sessionId, roles, userId);
+        return browse(request, trim(request.getCurrentSessionId()), limit, userId);
     }
 
     /**
@@ -61,18 +65,15 @@ public class WorkingMemorySessionSearchService implements SessionSearchService {
      * 跨会话结果限定在 session_ledger 已登记的本地会话；显式会话必须先通过登记检查。
      */
     private Map<String, Object> discover(SessionSearchRequest request, String requestedSession, String currentSession,
-                                         String query, String scope, int limit, List<String> roles) {
+                                         String query, String scope, int limit, List<String> roles, String userId) {
         boolean oneSession = requestedSession != null || "session".equalsIgnoreCase(scope);
         String sessionId = requestedSession != null ? requestedSession : oneSession ? currentSession : null;
         if (oneSession && sessionId == null) return error("session_id is required for scope=session");
-        if (oneSession && !registered(request, sessionId)) return error("session_id " + sessionId + " not found");
+        if (oneSession && !registered(request, sessionId, userId)) return error("session_id " + sessionId + " not found");
         List<String> tokens = List.of(query.split("\\s+"));
-        String userId = userId(request);
         boolean includeLegacy = includeLegacy(request);
-        // 已按用户过滤时无需为他人会话预留余量；无身份的内部链路仍按全库召回。
-        int scanLimit = userId == null
-                ? Math.min(200, Math.max(100, limit * 10))
-                : Math.min(100, Math.max(limit * 4, limit));
+        // 查询已按 userId 过滤，召回余量只按条数上限控制。
+        int scanLimit = Math.min(100, Math.max(limit * 4, limit));
         List<WorkingMemorySearchMessage> found;
         String backend = "fulltext";
         try {
@@ -128,9 +129,8 @@ public class WorkingMemorySessionSearchService implements SessionSearchService {
 
     /** 校验锚点归属和可见角色，再按历史顺序拼接锚点前后的受限消息窗口。 */
     private Map<String, Object> scroll(SessionSearchRequest request, String sessionId, long anchorId, int window,
-                                       List<String> roles) {
-        if (!registered(request, sessionId)) return error("session_id " + sessionId + " not found");
-        String userId = userId(request);
+                                       List<String> roles, String userId) {
+        if (!registered(request, sessionId, userId)) return error("session_id " + sessionId + " not found");
         boolean includeLegacy = includeLegacy(request);
         try {
             WorkingMemorySearchMessage anchor = messages.selectScrollAnchor(sessionId, anchorId, userId, includeLegacy);
@@ -161,9 +161,8 @@ public class WorkingMemorySessionSearchService implements SessionSearchService {
     }
 
     /** 小会话完整阅读；超过 30 条时只返回前 20 条和后 10 条，提示模型用锚点补读中段。 */
-    private Map<String, Object> read(SessionSearchRequest request, String sessionId, List<String> roles) {
-        if (!registered(request, sessionId)) return error("session_id " + sessionId + " not found");
-        String userId = userId(request);
+    private Map<String, Object> read(SessionSearchRequest request, String sessionId, List<String> roles, String userId) {
+        if (!registered(request, sessionId, userId)) return error("session_id " + sessionId + " not found");
         boolean includeLegacy = includeLegacy(request);
         try {
             List<WorkingMemorySearchMessage> history = visible(
@@ -192,13 +191,13 @@ public class WorkingMemorySessionSearchService implements SessionSearchService {
     }
 
     /** 浏览有主工作记忆的近期会话，只提供元信息，不展开消息正文。 */
-    private Map<String, Object> browse(SessionSearchRequest request, String currentSession, int limit) {
+    private Map<String, Object> browse(SessionSearchRequest request, String currentSession, int limit, String userId) {
         try {
             List<Map<String, Object>> results = new ArrayList<>();
             // 归属过滤已在 SQL 内完成，多取 1 条只用于判断是否还有下一页。
             int candidateLimit = limit + 1;
             for (Map<String, Object> row : messages.selectRecentSessions(candidateLimit,
-                    userId(request), includeLegacy(request))) {
+                    userId, includeLegacy(request))) {
                 String sessionId = String.valueOf(row.get("sessionId"));
                 if (sessionId.equals(currentSession)) continue;
                 Map<String, Object> item = new LinkedHashMap<>();
@@ -222,14 +221,15 @@ public class WorkingMemorySessionSearchService implements SessionSearchService {
     }
 
     /** 显式访问要求会话属于当前用户且已登记，并确有未删除的主工作记忆消息。 */
-    private boolean registered(SessionSearchRequest request, String sessionId) {
+    private boolean registered(SessionSearchRequest request, String sessionId, String userId) {
         return sessionId != null && messages.selectSessionSummary(sessionId,
-                userId(request), includeLegacy(request)) != null;
+                userId, includeLegacy(request)) != null;
     }
 
-    /** 未携带 userId 的是服务端内部/升级前链路，沿用不区分用户的旧行为。 */
-    private static String userId(SessionSearchRequest request) {
-        return request == null ? null : trim(request.getUserId());
+    /** 显式 userId 优先，其次当前请求身份；仍为空时返回 null，由入口拒绝查询。 */
+    private static String resolveUserId(SessionSearchRequest request) {
+        String explicit = request == null ? null : trim(request.getUserId());
+        return explicit != null ? explicit : trim(UserRequestContext.currentUserId());
     }
 
     /** 空归属历史数据只对 ADMIN 放开；其余角色只匹配本人会话。 */
@@ -347,5 +347,10 @@ public class WorkingMemorySessionSearchService implements SessionSearchService {
         result.put("success", false);
         result.put("error", message);
         return result;
+    }
+
+    /** 稳定的无身份失败；调用方不得在此之后执行任何会话查询。 */
+    private static Map<String, Object> unauthenticated() {
+        return error("UNAUTHENTICATED");
     }
 }

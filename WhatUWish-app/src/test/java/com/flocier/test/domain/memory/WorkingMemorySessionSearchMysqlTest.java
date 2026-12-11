@@ -89,7 +89,7 @@ public class WorkingMemorySessionSearchMysqlTest {
         Assert.assertEquals("ft_wm_msg_content", index);
 
         Map<String, Object> discovery = searchService.search(SessionSearchRequest.builder()
-                .query("Orchid").sessionId(session).build());
+                .query("Orchid").sessionId(session).userId("wm-search-owner").build());
         Assert.assertEquals(true, discovery.get("success"));
         Assert.assertEquals("fulltext", discovery.get("search_backend"));
         List<Map<String, Object>> results = (List<Map<String, Object>>) discovery.get("results");
@@ -98,41 +98,44 @@ public class WorkingMemorySessionSearchMysqlTest {
         Long anchor = ((Number) results.get(0).get("match_message_id")).longValue();
 
         Map<String, Object> scroll = searchService.search(SessionSearchRequest.builder()
-                .sessionId(session).aroundMessageId(anchor).build());
+                .sessionId(session).aroundMessageId(anchor).userId("wm-search-owner").build());
         Assert.assertEquals(true, scroll.get("success"));
         Assert.assertEquals(2, ((List<?>) scroll.get("messages")).size());
         Assert.assertEquals(true, ((Map<?, ?>) ((List<?>) scroll.get("messages")).get(0)).get("anchor"));
 
-        Map<String, Object> read = searchService.search(SessionSearchRequest.builder().sessionId(session).build());
+        Map<String, Object> read = searchService.search(SessionSearchRequest.builder()
+                .sessionId(session).userId("wm-search-owner").build());
         Assert.assertEquals(true, read.get("success"));
         Assert.assertEquals(2, read.get("message_count"));
         Assert.assertEquals(false, read.get("truncated"));
 
         Map<String, Object> toolRead = searchService.search(SessionSearchRequest.builder()
-                .sessionId(session).roleFilter("user,assistant,tool").build());
+                .sessionId(session).roleFilter("user,assistant,tool").userId("wm-search-owner").build());
         Assert.assertEquals(3, toolRead.get("message_count"));
         Assert.assertEquals(2, messageDao.selectScrollAnchor(session, anchor, null, false).getTurnStatus().intValue());
         Map<String, Object> crossSession = searchService.search(SessionSearchRequest.builder()
-                .query(crossToken).currentSessionId("other-session").build());
+                .query(crossToken).currentSessionId("other-session").userId("wm-search-owner").build());
         Assert.assertTrue(((List<Map<String, Object>>) crossSession.get("results")).stream()
                 .anyMatch(hit -> session.equals(hit.get("session_id"))));
         Assert.assertFalse(((List<Map<String, Object>>) crossSession.get("results")).stream()
                 .anyMatch(hit -> unregistered.equals(hit.get("session_id"))));
         Assert.assertEquals(1, ((List<?>) searchService.search(SessionSearchRequest.builder()
-                .sessionId(session).query("部署").build()).get("results")).size());
+                .sessionId(session).query("部署").userId("wm-search-owner").build()).get("results")).size());
         Assert.assertEquals(1, messageDao.scanHistory(session, "翡", List.of("ASSISTANT"), 5, null, false).size());
         Assert.assertEquals(1, ((List<?>) searchService.search(SessionSearchRequest.builder()
-                .sessionId(session).query("diagnostic").roleFilter("tool").build()).get("results")).size());
+                .sessionId(session).query("diagnostic").roleFilter("tool").userId("wm-search-owner").build())
+                .get("results")).size());
         Assert.assertEquals(0, ((List<?>) searchService.search(SessionSearchRequest.builder()
-                .sessionId(session).query("diagnostic").build()).get("results")).size());
+                .sessionId(session).query("diagnostic").userId("wm-search-owner").build()).get("results")).size());
         Assert.assertEquals(0, ((List<?>) searchService.search(SessionSearchRequest.builder()
-                .sessionId(session).query("no-such-memory-" + suffix).build()).get("results")).size());
+                .sessionId(session).query("no-such-memory-" + suffix).userId("wm-search-owner").build())
+                .get("results")).size());
         Assert.assertEquals(false, searchService.search(SessionSearchRequest.builder()
-                .sessionId(session).aroundMessageId(Long.MAX_VALUE).build()).get("success"));
+                .sessionId(session).aroundMessageId(Long.MAX_VALUE).userId("wm-search-owner").build()).get("success"));
         Assert.assertEquals(false, searchService.search(SessionSearchRequest.builder()
-                .sessionId("missing-" + suffix).build()).get("success"));
+                .sessionId("missing-" + suffix).userId("wm-search-owner").build()).get("success"));
         Assert.assertTrue(((List<Map<String, Object>>) searchService.search(SessionSearchRequest.builder()
-                .currentSessionId("other-session").build()).get("results")).stream()
+                .currentSessionId("other-session").userId("wm-search-owner").build()).get("results")).stream()
                 .anyMatch(hit -> session.equals(hit.get("session_id"))));
 
         // 真实 MySQL 下会话检索按 session_ledger.user_id 过滤。

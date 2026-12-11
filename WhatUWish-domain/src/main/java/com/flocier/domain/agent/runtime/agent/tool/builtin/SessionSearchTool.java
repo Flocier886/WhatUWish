@@ -66,6 +66,10 @@ public class SessionSearchTool implements BaseTool {
             if (StringUtils.isBlank(userId) && user != null) {
                 userId = user.getUserId();
             }
+            // 无身份时工具面直接失败，绝不把 null 交给检索服务形成跨用户扫描。
+            if (StringUtils.isBlank(userId)) {
+                return unauthenticated();
+            }
             SessionSearchRequest search = SessionSearchRequest.builder()
                     .userId(userId)
                     .role(user == null ? UserRole.USER : user.getRole())
@@ -95,6 +99,20 @@ public class SessionSearchTool implements BaseTool {
         } catch (Exception e) {
             return ToolResultPayload.failure("session_search_failed", e.getMessage(), "历史查询失败：" + e.getMessage());
         }
+    }
+
+    /** 稳定的无身份失败信封；说明可执行的下一步，不泄露内部细节。 */
+    private static ToolResultPayload unauthenticated() {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("success", false);
+        result.put("error", "UNAUTHENTICATED");
+        return ToolResultPayload.builder().success(false).status("failed")
+                .errorCode("session_search_unauthenticated")
+                .errorMessage("当前请求缺少用户身份，无法检索历史会话")
+                .toolResult(ToolObservationText.serialize(result))
+                .llmObservation("tool_ok=false\n原因：当前请求缺少用户身份，无法检索历史会话。\n"
+                        + "下一步：请重新登录，或在已认证用户的会话中重试。")
+                .structuredOutput(result).build();
     }
 
     private String observation(Map<String, Object> result) {

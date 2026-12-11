@@ -76,7 +76,8 @@ public class T25ObservationGoldenTest {
                 "success", true, "mode", "discover", "count", 1,
                 "results", List.of(Map.of("matched_role", "user", "snippet", "预算为什么总在最后一周讨论？")));
         SessionSearchTool tool = new SessionSearchTool(service);
-        AgentContext context = AgentContext.builder().sessionId("s").requestId("r").traceId("t").build();
+        AgentContext context = AgentContext.builder().sessionId("s").requestId("r").traceId("t")
+                .userId("user-a").build();
         ToolInvokeRequest request = ToolInvokeRequest.builder().toolName("session_search").toolCallId("c")
                 .arguments(Map.of("query", "预算")).build();
 

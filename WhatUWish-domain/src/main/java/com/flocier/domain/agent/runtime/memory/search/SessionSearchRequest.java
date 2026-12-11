@@ -8,7 +8,7 @@ import lombok.Data;
 @Data
 @Builder
 public class SessionSearchRequest {
-    /** 当前认证用户；为空表示服务端内部/升级前的本地链路，沿用不区分用户的旧行为。 */
+    /** 当前认证用户；为空时服务入口回退 UserRequestContext，仍无身份则拒绝查询。 */
     private String userId;
     /** 当前用户角色；用于空归属历史数据的 ADMIN 例外。 */
     private UserRole role;
