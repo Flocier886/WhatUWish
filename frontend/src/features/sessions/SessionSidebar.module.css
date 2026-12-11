@@ -17,6 +17,24 @@
   padding-right: 34px;
 }
 
+/* 标题由 JS 按实际宽度做“头…尾”中间省略；这里只保证单行与溢出兜底。 */
+.sessionTitle {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 视觉隐藏的完整标题，供读屏与可访问名使用，不参与视觉截断。 */
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
 .menuTrigger {
   position: absolute;
   top: 50%;

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { SessionSummary } from '@/domain/runtime/types';
 import type { SessionMutationOutcome } from '@/app/RuntimeProvider';
 import type { SessionUpdatePatch } from '@/gateways/RuntimeDataSource';
+import { middleEllipsis } from './sessionTitle';
 import styles from './SessionSidebar.module.css';
 
 interface SessionRowProps {
@@ -21,6 +22,16 @@ function outcomeMessage(outcome: SessionMutationOutcome, fallback: string): stri
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** 复用同一个 canvas 上下文做文本宽度测量，避免每行会话各自创建。 */
+let measureContext: CanvasRenderingContext2D | null | undefined;
+
+function getMeasureContext(): CanvasRenderingContext2D | null {
+  if (measureContext === undefined) {
+    measureContext = document.createElement('canvas').getContext('2d');
+  }
+  return measureContext;
+}
 
 function formatWhen(updatedAt: string, now: Date): string {
   if (!updatedAt) return '刚刚';
@@ -62,6 +73,11 @@ export function SessionRow({ session, active, lifecycleEnabled, onSelect, onUpda
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const titleRef = useRef<HTMLSpanElement>(null);
+  const fullTitle = session.title || '新对话';
+  // 记录被截断文本对应的完整标题；标题变化时先回到完整标题，避免旧截断文本闪一帧。
+  const [display, setDisplay] = useState({ source: fullTitle, text: fullTitle });
+  const displayTitle = display.source === fullTitle ? display.text : fullTitle;
 
   const closeMenu = (restoreFocus = false) => {
     setMenuOpen(false);
@@ -110,6 +126,49 @@ export function SessionRow({ session, active, lifecycleEnabled, onSelect, onUpda
     inputRef.current?.select();
   }, [renaming]);
 
+  /**
+   * 单行标题的真实中间省略：按实际字体测量可用宽度，保留头尾、中间用 `…`。
+   * 容器宽度变化（侧栏 264px / 抽屉）时通过 ResizeObserver 重新测量并在卸载时 disconnect；
+   * jsdom 中 clientWidth 为 0，直接保持完整标题，纯函数由 sessionTitle.test.ts 覆盖。
+   */
+  useEffect(() => {
+    if (renaming) return;
+    const title = titleRef.current;
+    if (!title) return;
+    let cancelled = false;
+
+    const recompute = () => {
+      if (cancelled) return;
+      const width = title.clientWidth;
+      if (width <= 0) {
+        setDisplay({ source: fullTitle, text: fullTitle });
+        return;
+      }
+      const context = getMeasureContext();
+      if (!context) {
+        setDisplay({ source: fullTitle, text: fullTitle });
+        return;
+      }
+      const style = getComputedStyle(title);
+      context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      const next = middleEllipsis(fullTitle, width - 1, (value) => context.measureText(value).width);
+      setDisplay((current) => (current.source === fullTitle && current.text === next.text)
+        ? current
+        : { source: fullTitle, text: next.text });
+    };
+
+    recompute();
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(recompute);
+    observer?.observe(title);
+    // 字体异步加载会改变实际宽度，ready 后补测一次；卸载后不再写入。
+    void document.fonts?.ready.then(() => { if (!cancelled) recompute(); });
+
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+    };
+  }, [fullTitle, renaming]);
+
   const runMutation = async (patch: SessionUpdatePatch) => {
     closeMenu();
     const outcome = await onUpdate(session.sessionId, patch);
@@ -118,7 +177,7 @@ export function SessionRow({ session, active, lifecycleEnabled, onSelect, onUpda
 
   const beginRename = () => {
     closeMenu();
-    setDraft(session.title || '新对话');
+    setDraft(fullTitle);
     setRenameError(undefined);
     setRenaming(true);
   };
@@ -171,8 +230,10 @@ export function SessionRow({ session, active, lifecycleEnabled, onSelect, onUpda
 
   return <div className={`${styles.row} ${canManage ? styles.rowLifecycle : ''}`}>
     <button className={`wb-session ${active ? 'wb-session-active' : ''}`} onClick={() => onSelect(session.sessionId)}
-      aria-current={active ? 'page' : undefined}>
-      <span>{session.title || '新对话'}</span>
+      aria-current={active ? 'page' : undefined} title={fullTitle}>
+      {/* 视觉层可能被截断；读屏与可访问名改用下方视觉隐藏的完整标题，省略号不进入可访问名。 */}
+      <span ref={titleRef} className={styles.sessionTitle} aria-hidden="true">{displayTitle}</span>
+      <span className={styles.visuallyHidden}>{fullTitle}</span>
       <small>{meta}</small>
     </button>
     {canManage && <button ref={triggerRef} type="button" className={styles.menuTrigger} aria-label="会话操作"

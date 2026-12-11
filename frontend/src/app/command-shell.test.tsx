@@ -71,7 +71,7 @@ describe('T-28 命令面板与库/能力入口', () => {
 
   it('输入过滤最近会话与已实现页面，↑↓/Enter 导航', async () => {
     renderApp('/');
-    await screen.findByText('课程反馈行动建议');
+    expect((await screen.findAllByText('课程反馈行动建议')).length).toBeGreaterThan(0);
 
     const { dialog, input } = await openCommand();
     // 空输入：两个已实现入口 + 最近会话。
@@ -88,7 +88,7 @@ describe('T-28 命令面板与库/能力入口', () => {
 
   it('最近会话过滤最多 5 条，↑↓ 选择后 Enter 进入该会话', async () => {
     renderApp('/');
-    await screen.findByText('课程反馈行动建议');
+    expect((await screen.findAllByText('课程反馈行动建议')).length).toBeGreaterThan(0);
 
     const { dialog, input } = await openCommand();
     fireEvent.change(input, { target: { value: '课程' } });
@@ -104,7 +104,7 @@ describe('T-28 命令面板与库/能力入口', () => {
 
   it('点击遮罩关闭命令面板并保留当前 URL', async () => {
     renderApp('/');
-    await screen.findByText('课程反馈行动建议');
+    expect((await screen.findAllByText('课程反馈行动建议')).length).toBeGreaterThan(0);
     const trigger = screen.getByRole('button', { name: /搜索或命令/ });
     await openCommand();
 
@@ -116,7 +116,7 @@ describe('T-28 命令面板与库/能力入口', () => {
 
   it('侧栏搜索框不再显示 Ctrl K 提示，搜索保留且快捷键仍打开命令面板', async () => {
     renderApp('/');
-    await screen.findByText('课程反馈行动建议');
+    expect((await screen.findAllByText('课程反馈行动建议')).length).toBeGreaterThan(0);
 
     expect(screen.getByLabelText('按标题搜索会话')).toBeInTheDocument();
     expect(screen.queryByText('Ctrl K')).not.toBeInTheDocument();
@@ -214,7 +214,7 @@ describe('T-28 命令面板与库/能力入口', () => {
 
   it('回归：命令入口不破坏首页去重、会话切换与检查器开关', async () => {
     renderApp('/');
-    await screen.findByText('课程反馈行动建议');
+    expect((await screen.findAllByText('课程反馈行动建议')).length).toBeGreaterThan(0);
     expect(screen.queryByRole('region', { name: '最近会话' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /搜索或命令/ }));

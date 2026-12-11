@@ -359,6 +359,53 @@ describe('SessionSidebar', () => {
     rows.forEach((row) => expect(row.textContent).toMatch(/请用一句话介绍你自己/));
   });
 
+  it('长标题按钮带完整 title，可访问名含完整标题且不含省略号', async () => {
+    const longTitle = '请用一句话介绍你自己，不要使用复杂术语并保持简洁';
+    const source = new FakeSource([{ sessionId: 'long-1', title: longTitle, updatedAt: '2026-07-24T09:30:00Z', runCount: 1 }]);
+    render(<Harness source={source} activeSessionId="long-1" />);
+
+    const button = await screen.findByRole('button', {
+      name: (name) => name.includes(longTitle) && !name.includes('…'),
+    });
+    expect(button).toHaveAttribute('title', longTitle);
+    // 视觉层被 aria-hidden，真实截断后的省略号不会进入可访问名。
+    expect(button.querySelector('span[aria-hidden="true"]')).toHaveTextContent(longTitle);
+    // jsdom 没有布局宽度，实际“头…尾”截断由 sessionTitle.test.ts 覆盖；
+    // 这里确认 DOM 中仍保留完整标题文本（视觉隐藏层），读屏不会拿到省略号。
+    expect(button.textContent).toContain(longTitle);
+  });
+
+  it('短标题完整显示且带原生 title，不出现省略号', async () => {
+    render(<Harness source={new FakeSource()} />);
+
+    const button = await screen.findByRole('button', { name: /课程反馈行动建议/ });
+    expect(button).toHaveAttribute('title', '课程反馈行动建议');
+    expect(button.textContent).not.toContain('…');
+  });
+
+  it('空标题回退“新对话”，title 与可访问名一致', async () => {
+    const source = new FakeSource([{ sessionId: 'empty-1', title: '', updatedAt: '', runCount: 0 }]);
+    render(<Harness source={source} activeSessionId="empty-1" />);
+
+    const button = await screen.findByRole('button', { name: /^新对话/ });
+    expect(button).toHaveAttribute('title', '新对话');
+  });
+
+  it('重命名输入态保留完整标题，不应用省略号', async () => {
+    const user = userEvent.setup();
+    const longTitle = '请用一句话介绍你自己，不要使用复杂术语并保持简洁';
+    const source = new FakeSource([{ sessionId: 'long-1', title: longTitle, updatedAt: '', runCount: 0 }]);
+    render(<Harness source={source} activeSessionId="long-1" />);
+
+    const row = (await screen.findByRole('button', { name: /请用一句话介绍你自己/ })).parentElement!;
+    await user.click(await within(row).findByRole('button', { name: '会话操作' }));
+    await user.click(screen.getByRole('menuitem', { name: '重命名' }));
+
+    const input = screen.getByRole('textbox', { name: '重命名会话' });
+    expect(input).toHaveValue(longTitle);
+    expect((input as HTMLInputElement).value).not.toContain('…');
+  });
+
   it('更新失败时回滚标题并显示错误', async () => {
     const user = userEvent.setup();
     const source = new FakeSource();
