@@ -1,9 +1,9 @@
 /* Workbench shell: warm paper canvas, ink-blue accent, quiet chrome. */
 
 .wb-app {
-  /* S1 轻侧栏 + A 方向唯一 560px 工作台 host。 */
+  /* S1 轻侧栏 + A 方向唯一工作台 host；检查器宽度统一读 --inspector-width。 */
   --shell-rail-width: 264px;
-  --shell-inspector-width: 560px;
+  --shell-inspector-width: var(--inspector-width);
   min-height: 100vh;
   display: flex;
   background: var(--canvas);
@@ -446,12 +446,12 @@
   text-align: center;
 }
 
-/* T-39：桌面 host 停靠时，主对话在变窄的剩余宽度内保持约 572–592 的阅读列。 */
+/* T-39 / T-61：桌面 host 停靠时边距收到 20px，1440 三栏仍保证正文 prose ≥620px。 */
 .wb-chat-host-docked .conversation-stream,
 .wb-chat-host-docked .conversation-welcome,
 .wb-chat-host-docked .wb-composer,
 .wb-chat-host-docked .wb-connection-notice {
-  width: min(calc(100% - 24px), var(--content-width));
+  width: min(calc(100% - 20px), var(--content-width));
 }
 
 /* 回放路由只读：不渲染输入区，明确告诉用户不会重新执行任务。
@@ -588,7 +588,7 @@
   /* V-09：元信息列按内容宽度完整显示，不再用百分比 max-width + ellipsis 截断日期。 */
   .wb-home-recent-row small {
     color: var(--muted);
-    font-size: var(--text-sm);
+    font-size: var(--text-xs);
     white-space: nowrap;
   }
 
@@ -944,7 +944,7 @@
 
 /* ---------- Inspector ---------- */
 
-/* A 单工作台：560px 浮层 + 遮罩；窄屏全屏 sheet。 */
+/* A 单工作台：按需检查器（最大 480px）+ 遮罩；窄屏全屏 sheet。 */
 .wb-inspector-scrim {
   position: fixed;
   z-index: 69;
@@ -958,8 +958,8 @@
   z-index: 70;
   inset-block: 0;
   inset-inline-end: 0;
-  /* Portal 挂在 body 下，读不到 .wb-app 的局部变量；保留 560px 兜底。 */
-  width: min(var(--shell-inspector-width, 560px), 100%);
+  /* Portal 挂在 body 下，读 :root 的 --inspector-width；窄屏由媒体查询改为全屏。 */
+  width: min(var(--inspector-width, 480px), 100%);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -980,8 +980,9 @@
   position: relative;
   z-index: 1;
   inset: auto;
-  flex: 0 0 min(var(--shell-inspector-width, 560px), 100%);
-  width: min(var(--shell-inspector-width, 560px), 100%);
+  /* docked 同时改 flex-basis，否则 flex 布局仍按旧值占位。 */
+  flex: 0 0 min(var(--inspector-width, 480px), 100%);
+  width: min(var(--inspector-width, 480px), 100%);
   height: 100%;
   min-height: 0;
   border-left: 1px solid var(--line);
@@ -1251,7 +1252,19 @@
 
 /* ---------- Responsive ---------- */
 
-@media (max-width: 1040px) {
+/* T-61 §5 / D-074：1201–1400 保持侧栏，检查器按可用宽度收缩。 */
+@media (max-width: 1400px) {
+  .wb-app {
+    --inspector-width: clamp(301px, calc(100vw - 900px), 480px);
+  }
+}
+
+/* 901–1200：侧栏改抽屉，检查器继续停靠；1024 时检查器 388px、stream 599px。 */
+@media (max-width: 1200px) {
+  .wb-app {
+    --inspector-width: clamp(265px, calc(100vw - 636px), 480px);
+  }
+
   .wb-main {
     width: 100%;
   }
@@ -1262,26 +1275,6 @@
 
   .wb-mobile-nav {
     display: inline-grid;
-  }
-
-  .wb-inspector-panel {
-    width: 100%;
-    border-left: 0;
-  }
-
-  .wb-chat .conversation-stream,
-  .wb-chat .conversation-welcome,
-  .wb-connection-notice,
-  .wb-composer {
-    width: calc(100% - 28px);
-  }
-
-  .wb-topbar {
-    padding: 0 14px;
-  }
-
-  .wb-composer {
-    margin-bottom: 10px;
   }
 
   /* 窄屏抽屉：整条侧栏从左侧滑出，复用同一套 rail 组件。 */
@@ -1327,6 +1320,29 @@
 
   .mobile-session-layer .wb-rail-head {
     padding-right: 38px;
+  }
+}
+
+/* ≤900：检查器回到全屏 sheet；窄屏内边距与 Composer 间距。 */
+@media (max-width: 900px) {
+  .wb-inspector-panel {
+    width: 100%;
+    border-left: 0;
+  }
+
+  .wb-chat .conversation-stream,
+  .wb-chat .conversation-welcome,
+  .wb-connection-notice,
+  .wb-composer {
+    width: calc(100% - 28px);
+  }
+
+  .wb-topbar {
+    padding: 0 14px;
+  }
+
+  .wb-composer {
+    margin-bottom: 10px;
   }
 }
 

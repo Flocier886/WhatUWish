@@ -646,7 +646,7 @@ export function ChatPage() {
       artifactsById={state.artifactsById}
       desktopControls={desktopControls}
       onCompleteDesktopControl={completeDesktopControl}
-      width={560}
+      width={480}
       collapsed={false}
       focused={false}
       mobileOpen={false}

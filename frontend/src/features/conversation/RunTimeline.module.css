@@ -57,7 +57,7 @@
   color: var(--muted);
   border: 1px solid var(--line);
   border-radius: var(--radius-pill);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   font-weight: 400;
 }
 
@@ -103,6 +103,7 @@
 .steps > li { min-width: 0; }
 
 .narrative {
+  max-width: var(--reading-measure);
   margin: 0;
   padding: 6px 0 8px 2px;
   color: var(--ink-soft);
@@ -307,7 +308,7 @@
 
 .duration {
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -437,7 +438,7 @@
 
 .answerBody {
   min-width: 0;
-  max-width: var(--content-width);
+  max-width: var(--reading-measure);
   color: var(--ink);
   font-size: var(--fs-read);
   line-height: var(--lh-read);
@@ -532,7 +533,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -587,7 +588,7 @@
 
 .nextItem small {
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   line-height: 1.5;
 }
 
