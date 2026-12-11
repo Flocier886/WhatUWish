@@ -1,16 +1,21 @@
 package com.flocier.trigger.http;
 
 import com.flocier.api.response.Response;
+import com.flocier.trigger.http.support.ApiErrorResponses;
+import com.flocier.types.exception.ApiErrorCode;
 import com.flocier.types.file.exception.ConversationFileAccessException;
 import com.flocier.application.agent.file.ConversationFileService;
 import com.flocier.application.agent.file.ConversationFileSessionService;
 import com.flocier.application.agent.file.ConversationFileView;
+import com.flocier.application.agent.file.WorkspaceArchiveApplicationService;
+import com.flocier.application.agent.file.WorkspaceArchiveLimitException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -23,6 +28,7 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.List;
 
 /** 会话文件 HTTP 边界：按登录用户、会话和文件身份读取安全元数据与受控内容。 */
@@ -32,6 +38,7 @@ import java.util.List;
 public class ConversationFileController {
     private final ConversationFileSessionService sessions;
     private final ConversationFileService files;
+    private final WorkspaceArchiveApplicationService archives;
 
     @PostMapping("/sessions")
     public Response<ConversationFileSessionService.IssuedSession> createSession() {
@@ -100,6 +107,38 @@ public class ConversationFileController {
                         .filename(file.name(), StandardCharsets.UTF_8).build().toString())
                 .header("X-Content-Type-Options", "nosniff")
                 .header(HttpHeaders.CACHE_CONTROL, "no-store").body(body);
+    }
+
+    /**
+     * 会话工作区全部下载：application/zip，文件名 RFC 5987 UTF-8。
+     * 空会话 204；归属失败 404；单文件/总量超限 413；流式写出结束后删除临时文件。
+     */
+    @GetMapping("/sessions/{sessionId}/archive")
+    public ResponseEntity<StreamingResponseBody> archive(@PathVariable("sessionId") String sessionId) {
+        WorkspaceArchiveApplicationService.WorkspaceArchive archive = archives.archive(sessionId);
+        if (archive.empty()) {
+            return ResponseEntity.noContent().build();
+        }
+        StreamingResponseBody body = output -> {
+            try (archive) {
+                Files.copy(archive.path(), output);
+            }
+        };
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType("application/zip"))
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+                        .filename(archive.fileName(), StandardCharsets.UTF_8).build().toString())
+                .header("X-Content-Type-Options", "nosniff")
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .contentLength(archive.archiveBytes())
+                .body(body);
+    }
+
+    /** 打包超限在响应提交前收敛为 413；稳定业务码保留在顶层 code。 */
+    @ExceptionHandler(WorkspaceArchiveLimitException.class)
+    public ResponseEntity<Response<Void>> handleArchiveLimit(WorkspaceArchiveLimitException exception) {
+        return ApiErrorResponses.entity(ApiErrorCode.FILE_TOO_LARGE, exception.getCode(),
+                exception.getMessage());
     }
 
     private <T> Response<T> success(T data) {

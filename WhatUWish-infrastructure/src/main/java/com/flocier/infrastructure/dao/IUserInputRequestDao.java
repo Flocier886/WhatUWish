@@ -13,6 +13,7 @@ public interface IUserInputRequestDao {
     UserInputRequestPO selectByRequestId(@Param("requestId") String requestId);
     UserInputRequestPO selectByResumeRequestId(@Param("resumeRequestId") String resumeRequestId);
     List<UserInputRequestPO> selectByRunId(@Param("runId") String runId);
+    List<UserInputRequestPO> selectPendingBySessionId(@Param("sessionId") String sessionId);
 
     int casAnswerPending(@Param("requestId") String requestId,
                          @Param("answerOptionId") String answerOptionId,

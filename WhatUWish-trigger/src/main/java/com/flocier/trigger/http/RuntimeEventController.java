@@ -331,6 +331,16 @@ public class RuntimeEventController {
                 .data(userInputApplicationService.listByRun(runId)).build();
     }
 
+    /**
+     * 会话级待答问题：只返回 PENDING 且未过期的记录，按创建时间升序。
+     * 新标签页/刷新后不知道 runId 时仍能发现 HITL 问题；跨用户/不存在统一 404。
+     */
+    @GetMapping("sessions/{sessionId}/user-inputs")
+    public Response<List<UserInputRequestDTO>> sessionUserInputs(@PathVariable("sessionId") String sessionId) {
+        return Response.<List<UserInputRequestDTO>>builder().code("0000").info("查询成功")
+                .data(userInputApplicationService.listPendingBySession(sessionId)).build();
+    }
+
     /** 回答只落状态并返回续跑标识；幂等重复回答返回同一 resumeRequestId。 */
     @PostMapping("sessions/{sessionId}/user-inputs/{requestId}/answer")
     public Response<UserInputAnswerResultDTO> answerUserInput(@PathVariable("sessionId") String sessionId,

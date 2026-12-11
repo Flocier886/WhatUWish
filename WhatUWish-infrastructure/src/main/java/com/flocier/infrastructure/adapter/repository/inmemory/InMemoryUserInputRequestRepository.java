@@ -44,6 +44,20 @@ public class InMemoryUserInputRequestRepository implements UserInputRequestRepos
         return rows;
     }
 
+    @Override public List<UserInputRequestRecord> listPendingBySessionId(String sessionId) {
+        Instant now = Instant.now();
+        List<UserInputRequestRecord> rows = new ArrayList<>(records.values().stream()
+                .filter(row -> sessionId != null && sessionId.equals(row.getSessionId()))
+                .filter(row -> UserInputRequestStatuses.PENDING.equals(row.getStatus()))
+                // expiresAt 为 NULL 表示不过期；与 casAnswerPending 的语义保持一致。
+                .filter(row -> row.getExpiresAt() == null || row.getExpiresAt().isAfter(now))
+                .toList());
+        rows.sort(Comparator.comparing(UserInputRequestRecord::getCreatedAt,
+                        Comparator.nullsFirst(Comparator.naturalOrder()))
+                .thenComparing(UserInputRequestRecord::getRequestId));
+        return rows;
+    }
+
     @Override public synchronized boolean casAnswerPending(String requestId, String answerOptionId,
                                                            String answerText, String answersJson,
                                                            String resumeRequestId, Instant answeredAt) {

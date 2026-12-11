@@ -51,6 +51,15 @@
         WHERE run_id = #{runId} ORDER BY created_at ASC, request_id ASC
     </select>
 
+    <!-- 会话级待答：过期记录在 SQL 内排除；expires_at 为 NULL 表示永不过期，必须保留。 -->
+    <select id="selectPendingBySessionId" resultMap="UserInputRequestMap">
+        SELECT <include refid="columns"/> FROM run_user_input_request
+        WHERE session_id = #{sessionId}
+          AND status = 'PENDING'
+          AND (expires_at IS NULL OR expires_at &gt; NOW())
+        ORDER BY created_at ASC, request_id ASC
+    </select>
+
     <!-- 回答幂等：只有 PENDING 且未过期的请求可被首次回答；过期判定与写入在同一条语句内完成。 -->
     <update id="casAnswerPending">
         UPDATE run_user_input_request SET

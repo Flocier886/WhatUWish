@@ -34,6 +34,10 @@ public class UserInputRequestAdapter implements UserInputRequestRepository {
         return dao.selectByRunId(runId).stream().map(this::toRecord).toList();
     }
 
+    @Override public List<UserInputRequestRecord> listPendingBySessionId(String sessionId) {
+        return dao.selectPendingBySessionId(sessionId).stream().map(this::toRecord).toList();
+    }
+
     @Override public boolean casAnswerPending(String requestId, String answerOptionId, String answerText,
                                               String answersJson, String resumeRequestId, Instant answeredAt) {
         return dao.casAnswerPending(requestId, answerOptionId, answerText, answersJson, resumeRequestId,

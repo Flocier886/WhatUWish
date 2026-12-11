@@ -11,6 +11,13 @@ public interface UserInputRequestRepository {
     Optional<UserInputRequestRecord> findByResumeRequestId(String resumeRequestId);
     List<UserInputRequestRecord> listByRunId(String runId);
 
+    /**
+     * 会话级待答问题：只返回 PENDING 且尚未过期的记录，按创建时间升序（先问先答）。
+     *
+     * <p>新标签页/刷新后可能不知道 runId，前端凭会话即可发现仍在等待回答的问题。</p>
+     */
+    List<UserInputRequestRecord> listPendingBySessionId(String sessionId);
+
     /** PENDING 且未过期时写入回答并生成续跑请求标识；answersJson 为空时保持旧单题语义。 */
     boolean casAnswerPending(String requestId, String answerOptionId, String answerText, String answersJson,
                              String resumeRequestId, Instant answeredAt);

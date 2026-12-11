@@ -1,5 +1,7 @@
 package com.flocier.application.agent.userinput;
 
+import com.flocier.domain.agent.file.ConversationFileRepository;
+import com.flocier.domain.agent.file.ConversationFileSession;
 import com.flocier.domain.agent.ledger.adapter.repository.IRunLedgerRepository;
 import com.flocier.domain.agent.ledger.adapter.repository.ISessionLedgerRepository;
 import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
@@ -15,6 +17,7 @@ import com.flocier.types.auth.UserRequestContext;
 import com.flocier.types.auth.exception.ResourceAccessDeniedException;
 import com.flocier.types.exception.BadRequestException;
 import com.flocier.types.exception.ConflictException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -39,6 +42,13 @@ public class UserInputApplicationService {
     private final ISessionLedgerRepository sessionLedgerRepository;
     private final boolean enabled;
 
+    /**
+     * 首次 Run 尚未写 session_ledger 时，会话归属以文件会话记录为准。
+     * 手工构造（单测）时缺省为 null，此时只认 session_ledger。
+     */
+    @Autowired(required = false)
+    private ConversationFileRepository fileSessionRepository;
+
     public UserInputApplicationService(UserInputRequestRepository repository,
                                        IRunLedgerRepository runLedgerRepository,
                                        ISessionLedgerRepository sessionLedgerRepository,
@@ -57,6 +67,25 @@ public class UserInputApplicationService {
         requireOwnedRun(runId, viewer);
         return repository.listByRunId(runId).stream()
                 .peek(this::expireIfNeeded)
+                .map(this::toDto)
+                .toList();
+    }
+
+    /**
+     * 会话级待答问题：新标签页/刷新后不知道 runId 时仍能发现仍在等待回答的问题。
+     *
+     * <p>只读；跨用户、已删除与未知会话统一 404。仓储层已按 PENDING + 未过期过滤，
+     * 服务层再做一次防御性过滤，保证过期记录不会到达前端。</p>
+     */
+    public List<UserInputRequestDTO> listPendingBySession(String sessionId) {
+        requireEnabled();
+        AuthenticatedUser viewer = UserRequestContext.require();
+        requireVisibleSession(sessionId, viewer);
+        Instant now = Instant.now();
+        return repository.listPendingBySessionId(sessionId).stream()
+                .filter(record -> UserInputRequestStatuses.PENDING.equals(record.getStatus()))
+                // expiresAt 为 NULL 表示不过期；过期只按非空且不晚于 now 判定。
+                .filter(record -> record.getExpiresAt() == null || record.getExpiresAt().isAfter(now))
                 .map(this::toDto)
                 .toList();
     }
@@ -196,6 +225,30 @@ public class UserInputApplicationService {
         if (session != null && session.getDeletedAt() != null) throw notFound();
     }
 
+    /**
+     * 会话级读取授权：会话账本优先；首次 Run 尚未落账时退回文件会话。
+     * 空归属为升级前历史数据，与跨用户一致按不存在处理。
+     */
+    private void requireVisibleSession(String sessionId, AuthenticatedUser viewer) {
+        if (!StringUtils.hasText(sessionId)) throw sessionNotFound();
+        SessionLedgerEntity session = sessionLedgerRepository.findBySessionId(sessionId).orElse(null);
+        if (session != null) {
+            if (session.getDeletedAt() != null) throw sessionNotFound();
+            if (!StringUtils.hasText(session.getUserId()) || !session.getUserId().equals(viewer.getUserId())) {
+                throw sessionNotFound();
+            }
+            return;
+        }
+        ConversationFileSession fileSession = fileSessionRepository == null ? null
+                : fileSessionRepository.findSession(sessionId).orElse(null);
+        if (fileSession != null && fileSession.deletedAt() == null
+                && StringUtils.hasText(fileSession.userId())
+                && fileSession.userId().equals(viewer.getUserId())) {
+            return;
+        }
+        throw sessionNotFound();
+    }
+
     private void requireOwnedRun(String runId, AuthenticatedUser viewer) {
         if (!StringUtils.hasText(runId)) throw notFound();
         RunLedgerEntity run = runLedgerRepository.findByRunId(runId).orElseThrow(this::notFound);
@@ -252,6 +305,10 @@ public class UserInputApplicationService {
 
     private ResourceAccessDeniedException notFound() {
         return new ResourceAccessDeniedException("RESOURCE_NOT_FOUND", "问题不存在或已被删除");
+    }
+
+    private ResourceAccessDeniedException sessionNotFound() {
+        return new ResourceAccessDeniedException("RESOURCE_NOT_FOUND", "会话不存在或已被删除");
     }
 
     private ConflictException notAnswerable() {
