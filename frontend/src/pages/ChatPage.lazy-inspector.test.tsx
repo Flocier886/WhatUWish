@@ -82,6 +82,7 @@ describe('ChatPage 检查器懒装载', () => {
     window.sessionStorage.removeItem('runtime-active-session-id');
   });
 
+  // 懒 chunk 首次转换在并行负载下可能超过默认 5s，单独放宽该用例的 per-test 超时。
   it('未打开检查器时不加载 RuntimeWorkspace；打开后才加载', async () => {
     const user = userEvent.setup();
     render(
@@ -101,5 +102,5 @@ describe('ChatPage 检查器懒装载', () => {
 
     expect(await screen.findByTestId('lazy-workspace')).toBeInTheDocument();
     await waitFor(() => expect(loads.count).toBe(1));
-  });
+  }, 15_000);
 });

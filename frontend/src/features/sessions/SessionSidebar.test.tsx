@@ -207,8 +207,10 @@ describe('SessionSidebar', () => {
     await user.click(within(dialog).getByRole('button', { name: '删除会话' }));
 
     await waitFor(() => expect(source.deleted).toEqual(['session-1']));
-    expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/);
-  });
+    // 删除完成后跳 "/" 是异步导航：source.deleted 先落账，路由跳转可能晚一拍，必须用 waitFor 等待。
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/));
+    // userEvent 交互在并行负载下可能超过默认 5s，单独放宽该用例的 per-test 超时。
+  }, 15_000);
 
   it('搜索 250ms 防抖后请求服务端并写入 URL，清空立即恢复', async () => {
     render(<Harness source={new FakeSource()} />);
