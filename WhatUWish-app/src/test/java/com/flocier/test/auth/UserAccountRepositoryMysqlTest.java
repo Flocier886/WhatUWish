@@ -7,11 +7,14 @@ import com.flocier.infrastructure.adapter.repository.mysql.UserAccountRepository
 import com.flocier.infrastructure.adapter.repository.mysql.UserAuthSessionRepository;
 import com.flocier.infrastructure.dao.IUserAccountDao;
 import com.flocier.infrastructure.dao.IUserAuthSessionDao;
+import com.flocier.test.support.TemporarySchemaContextInitializer;
+import com.flocier.test.support.TestSchemaGuard;
 import com.flocier.types.auth.UserRole;
 import com.flocier.types.auth.exception.AuthValidationException;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.After;
 import org.junit.Assert;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mybatis.spring.SqlSessionFactoryBean;
@@ -25,6 +28,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringRunner;
 
 import javax.sql.DataSource;
@@ -34,6 +38,7 @@ import java.util.UUID;
 
 /** 真实 MySQL 验证账号与刷新会话仓储的写入、唯一键、条件轮换与吊销。 */
 @RunWith(SpringRunner.class)
+@ContextConfiguration(initializers = TemporarySchemaContextInitializer.class)
 @SpringBootTest(classes = UserAccountRepositoryMysqlTest.MysqlTestConfiguration.class,
         webEnvironment = SpringBootTest.WebEnvironment.NONE)
 @ActiveProfiles("dev")
@@ -50,11 +55,36 @@ public class UserAccountRepositoryMysqlTest {
     @Autowired
     private DataSource dataSource;
 
+    @Autowired
+    private Environment environment;
+
     private UserAccountRepository accountRepository;
     private UserAuthSessionRepository sessionRepository;
+    private boolean temporarySchemaVerified;
+
+    /** 自定义 DataSource 直接读取该配置；同时校验实际连接 URL，防止配置被覆盖后误写共享 schema。 */
+    @Before
+    public void requireTemporarySchema() {
+        String configuredUrl = environment.getRequiredProperty("spring.datasource.mysql.url");
+        TestSchemaGuard.assertTemporarySchema(configuredUrl);
+        try (java.sql.Connection connection = dataSource.getConnection()) {
+            String actualUrl = connection.getMetaData().getURL();
+            TestSchemaGuard.assertTemporarySchema(actualUrl);
+            Assert.assertEquals("自定义 DataSource 实际连接库必须与配置一致",
+                    TestSchemaGuard.extractDatabaseName(configuredUrl),
+                    TestSchemaGuard.extractDatabaseName(actualUrl));
+        } catch (java.sql.SQLException e) {
+            throw new IllegalStateException("无法校验测试数据源 URL: " + e.getClass().getSimpleName());
+        }
+        temporarySchemaVerified = true;
+    }
 
     @After
     public void cleanup() {
+        // @Before 失败时 JUnit 仍会执行 @After；未通过守卫时不得清理，避免误删共享 schema。
+        if (!temporarySchemaVerified) {
+            return;
+        }
         JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
         jdbcTemplate.update("DELETE FROM user_auth_session WHERE user_id IN "
                 + "(SELECT user_id FROM user_account WHERE login_name LIKE ?)", LOGIN_PREFIX + "%");

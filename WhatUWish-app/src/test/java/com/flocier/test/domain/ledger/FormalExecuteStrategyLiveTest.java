@@ -7,13 +7,18 @@ import com.flocier.domain.agent.ledger.model.entity.LedgerRunQueryEntity;
 import com.flocier.domain.agent.ledger.model.entity.LedgerRunView;
 import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.agent.ledger.service.LedgerQueryService;
+import com.flocier.test.support.TemporarySchemaContextInitializer;
+import com.flocier.test.support.TestSchemaGuard;
 import org.junit.Assert;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.env.Environment;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringRunner;
 
 import java.util.ArrayList;
@@ -22,6 +27,7 @@ import java.util.List;
 import java.util.UUID;
 
 @RunWith(SpringRunner.class)
+@ContextConfiguration(initializers = TemporarySchemaContextInitializer.class)
 @SpringBootTest
 @ActiveProfiles("dev")
 public class FormalExecuteStrategyLiveTest {
@@ -32,6 +38,16 @@ public class FormalExecuteStrategyLiveTest {
 
     @Autowired
     private LedgerQueryService ledgerQueryService;
+
+    @Autowired
+    private Environment environment;
+
+    /** 本测试通过正式执行入口写 ledger；写库前先证明目标是临时 schema。 */
+    @Before
+    public void requireTemporarySchema() {
+        TestSchemaGuard.assertTemporarySchema(
+                environment.getRequiredProperty("spring.datasource.mysql.url"));
+    }
 
     @Test
     public void shouldRunReactFormalEntryAndRecordUnifiedLedger() throws Exception {

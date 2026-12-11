@@ -4,18 +4,24 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.react.ReActAgent;
 import com.flocier.domain.agent.runtime.agent.react.ReactFinalAnswerResolver;
 import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
+import com.flocier.test.support.TemporarySchemaContextInitializer;
+import com.flocier.test.support.TestSchemaGuard;
 import org.junit.Assert;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.env.Environment;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringRunner;
 
 import java.util.List;
 import java.util.UUID;
 
 @RunWith(SpringRunner.class)
+@ContextConfiguration(initializers = TemporarySchemaContextInitializer.class)
 @SpringBootTest
 @ActiveProfiles("dev")
 public class ReActAgentLiveTest {
@@ -24,6 +30,15 @@ public class ReActAgentLiveTest {
     private ReActAgent reActAgent;
     @Autowired
     private ReactFinalAnswerResolver reactFinalAnswerResolver;
+    @Autowired
+    private Environment environment;
+
+    /** ReAct 增量消息会写入工作记忆；写库前先证明目标是临时 schema。 */
+    @Before
+    public void requireTemporarySchema() {
+        TestSchemaGuard.assertTemporarySchema(
+                environment.getRequiredProperty("spring.datasource.mysql.url"));
+    }
 
     @Test
     public void shouldRunReactAgentThroughRealLlm() {

@@ -4,6 +4,7 @@ import com.flocier.domain.agent.ledger.reconcile.LedgerReconcilePort;
 import com.flocier.domain.agent.ledger.reconcile.OrphanRunReconciler;
 import com.flocier.domain.agent.ledger.reconcile.ReconcileReport;
 import com.flocier.infrastructure.dao.reconcile.MybatisLedgerReconcileDao;
+import com.flocier.test.support.TemporarySchemaContextInitializer;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.After;
 import org.junit.Assert;
@@ -20,6 +21,7 @@ import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringRunner;
 
 import javax.sql.DataSource;
@@ -41,6 +43,7 @@ import java.util.regex.Pattern;
  * 本类只插入/清理自己的 {@code t101-*} 前缀行。</p>
  */
 @RunWith(SpringRunner.class)
+@ContextConfiguration(initializers = TemporarySchemaContextInitializer.class)
 @SpringBootTest(classes = {OrphanRunReconcileMysqlTest.Config.class, MybatisLedgerReconcileDao.class},
         webEnvironment = SpringBootTest.WebEnvironment.NONE)
 @ActiveProfiles("dev")

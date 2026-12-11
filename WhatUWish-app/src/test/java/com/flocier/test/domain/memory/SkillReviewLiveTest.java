@@ -10,14 +10,18 @@ import com.flocier.domain.agent.runtime.skill.SkillDefinition;
 import com.flocier.domain.agent.runtime.skill.SkillRegistry;
 import com.flocier.domain.agent.execute.react.ReactAgentWorkflowExecuteStrategy;
 import com.flocier.domain.agent.ledger.service.ExecutionReplayService;
+import com.flocier.test.support.TemporarySchemaContextInitializer;
+import com.flocier.test.support.TestSchemaGuard;
 import org.junit.*;
 import org.junit.runner.RunWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.env.Environment;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.junit4.SpringRunner;
@@ -33,6 +37,7 @@ import java.util.regex.Pattern;
  * 仅测试进程缩短复盘间隔；Skill 使用独立临时根，结束后定向清理本次会话。
  */
 @RunWith(SpringRunner.class)
+@ContextConfiguration(initializers = TemporarySchemaContextInitializer.class)
 @SpringBootTest
 @ActiveProfiles("dev")
 public class SkillReviewLiveTest {
@@ -51,6 +56,14 @@ public class SkillReviewLiveTest {
     @Autowired private SessionWorkingMemoryRepository memory;
     @Autowired private ExecutionReplayService replay;
     @Autowired private DataSource dataSource;
+    @Autowired private Environment environment;
+
+    /** 本测试会直接建表并写 ledger/工作记忆；任何写入前先证明目标是临时 schema。 */
+    @Before
+    public void requireTemporarySchema() {
+        TestSchemaGuard.assertTemporarySchema(
+                environment.getRequiredProperty("spring.datasource.mysql.url"));
+    }
 
     @BeforeClass
     public static void explicitOptIn() {

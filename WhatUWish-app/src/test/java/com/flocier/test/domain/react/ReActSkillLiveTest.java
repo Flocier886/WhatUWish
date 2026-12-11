@@ -6,20 +6,26 @@ import com.flocier.domain.agent.runtime.agent.react.ReActAgent;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
 import com.flocier.domain.agent.execute.react.ReactAgentWorkflowExecuteStrategy;
+import com.flocier.test.support.TemporarySchemaContextInitializer;
+import com.flocier.test.support.TestSchemaGuard;
 import org.junit.Assert;
 import org.junit.Assume;
+import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.env.Environment;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringRunner;
 
 import java.util.List;
 import java.util.UUID;
 
 @RunWith(SpringRunner.class)
+@ContextConfiguration(initializers = TemporarySchemaContextInitializer.class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("dev")
 public class ReActSkillLiveTest {
@@ -29,6 +35,15 @@ public class ReActSkillLiveTest {
 
     @Autowired
     private ReactAgentWorkflowExecuteStrategy workflow;
+    @Autowired
+    private Environment environment;
+
+    /** 本测试通过正式工作流写 ledger/工作记忆；写库前先证明目标是临时 schema。 */
+    @Before
+    public void requireTemporarySchema() {
+        TestSchemaGuard.assertTemporarySchema(
+                environment.getRequiredProperty("spring.datasource.mysql.url"));
+    }
 
     @BeforeClass
     public static void explicitOptIn() {

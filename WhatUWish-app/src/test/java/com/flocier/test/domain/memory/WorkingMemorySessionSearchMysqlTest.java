@@ -7,13 +7,18 @@ import com.flocier.domain.agent.runtime.memory.working.SessionWorkingMemoryRepos
 import com.flocier.infrastructure.adapter.repository.mysql.SessionLedgerRepository;
 import com.flocier.infrastructure.dao.IWorkingMemoryMessageDao;
 import com.flocier.infrastructure.memory.WorkingMemorySessionSearchService;
+import com.flocier.test.support.TemporarySchemaContextInitializer;
+import com.flocier.test.support.TestSchemaGuard;
 import com.flocier.types.auth.UserRole;
 import org.junit.Assert;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringRunner;
 
 import javax.sql.DataSource;
@@ -23,6 +28,7 @@ import java.util.UUID;
 
 /** 使用真实 MySQL 验证 FULLTEXT、INVALID 历史和消息锚点 SQL。 */
 @RunWith(SpringRunner.class)
+@ContextConfiguration(initializers = TemporarySchemaContextInitializer.class)
 @SpringBootTest(classes = {SessionWorkingMemoryMysqlTest.Config.class, WorkingMemorySessionSearchService.class,
         SessionLedgerRepository.class}, webEnvironment = SpringBootTest.WebEnvironment.NONE)
 @ActiveProfiles("dev")
@@ -31,6 +37,23 @@ public class WorkingMemorySessionSearchMysqlTest {
     @jakarta.annotation.Resource private WorkingMemorySessionSearchService searchService;
     @jakarta.annotation.Resource private IWorkingMemoryMessageDao messageDao;
     @jakarta.annotation.Resource private DataSource workingMemoryDataSource;
+    @jakarta.annotation.Resource private Environment environment;
+
+    /** 自定义 DataSource 直接读取该配置；同时校验实际连接 URL，防止配置被覆盖后误写共享 schema。 */
+    @Before
+    public void requireTemporarySchema() {
+        String configuredUrl = environment.getRequiredProperty("spring.datasource.mysql.url");
+        TestSchemaGuard.assertTemporarySchema(configuredUrl);
+        try (java.sql.Connection connection = workingMemoryDataSource.getConnection()) {
+            String actualUrl = connection.getMetaData().getURL();
+            TestSchemaGuard.assertTemporarySchema(actualUrl);
+            Assert.assertEquals("自定义 DataSource 实际连接库必须与配置一致",
+                    TestSchemaGuard.extractDatabaseName(configuredUrl),
+                    TestSchemaGuard.extractDatabaseName(actualUrl));
+        } catch (java.sql.SQLException e) {
+            throw new IllegalStateException("无法校验测试数据源 URL: " + e.getClass().getSimpleName());
+        }
+    }
 
     @Test
     @SuppressWarnings("unchecked")

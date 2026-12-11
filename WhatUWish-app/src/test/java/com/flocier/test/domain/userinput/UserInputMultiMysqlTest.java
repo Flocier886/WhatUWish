@@ -4,6 +4,7 @@ import com.flocier.domain.agent.runtime.userinput.UserInputRequestRecord;
 import com.flocier.domain.agent.runtime.userinput.UserInputRequestStatuses;
 import com.flocier.infrastructure.adapter.repository.mysql.UserInputRequestAdapter;
 import com.flocier.infrastructure.dao.IUserInputRequestDao;
+import com.flocier.test.support.TemporarySchemaContextInitializer;
 import com.flocier.test.support.TestSchemaGuard;
 import jakarta.annotation.Resource;
 import org.apache.ibatis.session.SqlSessionFactory;
@@ -22,6 +23,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringRunner;
 
 import javax.sql.DataSource;
@@ -38,6 +40,7 @@ import java.util.UUID;
  * 运行前需在临时 schema 执行 docs/sql/hitl-user-input-multi.sql。</p>
  */
 @RunWith(SpringRunner.class)
+@ContextConfiguration(initializers = TemporarySchemaContextInitializer.class)
 @SpringBootTest(classes = UserInputMultiMysqlTest.MysqlConfig.class,
         webEnvironment = SpringBootTest.WebEnvironment.NONE)
 @ActiveProfiles("dev")

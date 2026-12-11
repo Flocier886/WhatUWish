@@ -10,19 +10,24 @@ import com.flocier.domain.user.adapter.repository.IUserAuthSessionRepository;
 import com.flocier.domain.user.model.entity.UserAccount;
 import com.flocier.domain.user.model.entity.UserAuthSession;
 import com.flocier.domain.user.model.enums.UserAccountStatus;
+import com.flocier.test.support.TemporarySchemaContextInitializer;
+import com.flocier.test.support.TestSchemaGuard;
 import com.flocier.types.auth.UserRole;
 import jakarta.servlet.ServletContext;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringRunner;
 
 import java.net.URI;
@@ -49,6 +54,7 @@ import static org.junit.Assert.*;
  * {@code RANDOM_PORT}，命令中不得出现 {@code -Dreactor.browser-relay.enabled=false}。</p>
  */
 @RunWith(SpringRunner.class)
+@ContextConfiguration(initializers = TemporarySchemaContextInitializer.class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "reactor.browser-relay.enabled=true",
         "reactor.browser-relay.internal-rpc-secret=test-relay-secret",
@@ -80,6 +86,16 @@ public class BrowserRelayIntegrationTest {
 
     @Autowired
     private ServletContext servletContext;
+
+    @Autowired
+    private Environment environment;
+
+    /** 本测试会插入账号与会话；写库前先证明目标是临时 schema。 */
+    @Before
+    public void requireTemporarySchema() {
+        TestSchemaGuard.assertTemporarySchema(
+                environment.getRequiredProperty("spring.datasource.mysql.url"));
+    }
 
     @Test
     public void b1RelayContextStartsWithRealServerContainer() {

@@ -6,8 +6,11 @@ import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.SessionLedgerEntity;
 import com.flocier.infrastructure.adapter.repository.mysql.RunLedgerRepository;
 import com.flocier.infrastructure.adapter.repository.mysql.SessionLedgerRepository;
+import com.flocier.test.support.TemporarySchemaContextInitializer;
+import com.flocier.test.support.TestSchemaGuard;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.Assert;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mybatis.spring.SqlSessionFactoryBean;
@@ -16,11 +19,13 @@ import org.springframework.boot.jdbc.DataSourceBuilder;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringRunner;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
@@ -34,6 +39,7 @@ import java.util.UUID;
 
 /** 使用真实 MySQL 验证会话与 Run 的键集分页：同时间戳、连续翻页与顺序稳定。 */
 @RunWith(SpringRunner.class)
+@ContextConfiguration(initializers = TemporarySchemaContextInitializer.class)
 @SpringBootTest(classes = {RuntimeHistoryPaginationMysqlTest.Config.class, SessionLedgerRepository.class,
         RunLedgerRepository.class}, webEnvironment = SpringBootTest.WebEnvironment.NONE)
 @ActiveProfiles("dev")
@@ -42,6 +48,24 @@ public class RuntimeHistoryPaginationMysqlTest {
     @jakarta.annotation.Resource private ISessionLedgerRepository sessionRepository;
     @jakarta.annotation.Resource private IRunLedgerRepository runRepository;
     @jakarta.annotation.Resource private DataSource paginationDataSource;
+
+    @jakarta.annotation.Resource private Environment environment;
+
+    /** 自定义 DataSource 直接读取该配置；同时校验实际连接 URL，防止配置被覆盖后误写共享 schema。 */
+    @Before
+    public void requireTemporarySchema() {
+        String configuredUrl = environment.getRequiredProperty("spring.datasource.mysql.url");
+        TestSchemaGuard.assertTemporarySchema(configuredUrl);
+        try (java.sql.Connection connection = paginationDataSource.getConnection()) {
+            String actualUrl = connection.getMetaData().getURL();
+            TestSchemaGuard.assertTemporarySchema(actualUrl);
+            Assert.assertEquals("自定义 DataSource 实际连接库必须与配置一致",
+                    TestSchemaGuard.extractDatabaseName(configuredUrl),
+                    TestSchemaGuard.extractDatabaseName(actualUrl));
+        } catch (java.sql.SQLException e) {
+            throw new IllegalStateException("无法校验测试数据源 URL: " + e.getClass().getSimpleName());
+        }
+    }
 
     @Test
     public void sessionCursorPagesCoverAllRowsWithoutRepeat() {

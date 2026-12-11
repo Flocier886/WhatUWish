@@ -8,6 +8,7 @@ import com.flocier.infrastructure.adapter.repository.mysql.DesktopControlAdapter
 import com.flocier.infrastructure.adapter.repository.mysql.UserInputRequestAdapter;
 import com.flocier.infrastructure.dao.IDesktopControlDao;
 import com.flocier.infrastructure.dao.IUserInputRequestDao;
+import com.flocier.test.support.TemporarySchemaContextInitializer;
 import com.flocier.test.support.TestSchemaGuard;
 import jakarta.annotation.Resource;
 import org.apache.ibatis.session.SqlSessionFactory;
@@ -26,6 +27,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringRunner;
 
 import javax.sql.DataSource;
@@ -40,6 +42,7 @@ import java.util.UUID;
  * {@code SPRING_DATASOURCE_MYSQL_URL=jdbc:mysql://host:port/whatuwish_*_verify_* ...}。</p>
  */
 @RunWith(SpringRunner.class)
+@ContextConfiguration(initializers = TemporarySchemaContextInitializer.class)
 @SpringBootTest(classes = ResumeClaimRollbackMysqlTest.MysqlConfig.class,
         webEnvironment = SpringBootTest.WebEnvironment.NONE)
 @ActiveProfiles("dev")

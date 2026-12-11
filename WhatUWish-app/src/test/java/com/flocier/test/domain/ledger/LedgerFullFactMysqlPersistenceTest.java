@@ -21,19 +21,24 @@ import com.flocier.infrastructure.adapter.repository.mysql.LlmInvocationLedgerRe
 import com.flocier.infrastructure.adapter.repository.mysql.RunLedgerRepository;
 import com.flocier.infrastructure.adapter.repository.mysql.SessionLedgerRepository;
 import com.flocier.infrastructure.adapter.repository.mysql.ToolInvocationLedgerRepository;
+import com.flocier.test.support.TemporarySchemaContextInitializer;
+import com.flocier.test.support.TestSchemaGuard;
 import jakarta.annotation.Resource;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.Assert;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.jdbc.DataSourceBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.mybatis.spring.SqlSessionFactoryBean;
 import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringRunner;
 
 import javax.sql.DataSource;
@@ -43,6 +48,7 @@ import java.util.Map;
 import java.util.UUID;
 
 @RunWith(SpringRunner.class)
+@ContextConfiguration(initializers = TemporarySchemaContextInitializer.class)
 @SpringBootTest(classes = LedgerFullFactMysqlPersistenceTest.LedgerMysqlTestConfiguration.class,
         webEnvironment = SpringBootTest.WebEnvironment.NONE)
 @ActiveProfiles("dev")
@@ -53,6 +59,28 @@ public class LedgerFullFactMysqlPersistenceTest {
 
     @Resource
     private LedgerQueryService ledgerQueryService;
+
+    @Resource(name = "ledgerDataSource")
+    private DataSource dataSource;
+
+    @Resource
+    private Environment environment;
+
+    /** 自定义 DataSource 直接读取该配置；同时校验实际连接 URL，防止配置被覆盖后误写共享 schema。 */
+    @Before
+    public void requireTemporarySchema() {
+        String configuredUrl = environment.getRequiredProperty("spring.datasource.mysql.url");
+        TestSchemaGuard.assertTemporarySchema(configuredUrl);
+        try (java.sql.Connection connection = dataSource.getConnection()) {
+            String actualUrl = connection.getMetaData().getURL();
+            TestSchemaGuard.assertTemporarySchema(actualUrl);
+            Assert.assertEquals("自定义 DataSource 实际连接库必须与配置一致",
+                    TestSchemaGuard.extractDatabaseName(configuredUrl),
+                    TestSchemaGuard.extractDatabaseName(actualUrl));
+        } catch (java.sql.SQLException e) {
+            throw new IllegalStateException("无法校验测试数据源 URL: " + e.getClass().getSimpleName());
+        }
+    }
 
     @Test
     public void shouldPersistAndReadBackFullPayloadThroughMysqlMapper() {

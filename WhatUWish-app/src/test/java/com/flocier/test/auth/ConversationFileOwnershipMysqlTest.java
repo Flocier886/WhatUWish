@@ -4,9 +4,12 @@ import com.flocier.domain.agent.file.ConversationFileRepository;
 import com.flocier.domain.agent.file.ConversationFileSession;
 import com.flocier.infrastructure.adapter.repository.mysql.ConversationFileAdapter;
 import com.flocier.infrastructure.dao.IConversationFileDao;
+import com.flocier.test.support.TemporarySchemaContextInitializer;
+import com.flocier.test.support.TestSchemaGuard;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.After;
 import org.junit.Assert;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mybatis.spring.SqlSessionFactoryBean;
@@ -20,6 +23,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringRunner;
 
 import javax.sql.DataSource;
@@ -28,6 +32,7 @@ import java.util.UUID;
 
 /** 真实 MySQL 验证文件会话的归属写入与读取，历史空归属保持为空。 */
 @RunWith(SpringRunner.class)
+@ContextConfiguration(initializers = TemporarySchemaContextInitializer.class)
 @SpringBootTest(classes = ConversationFileOwnershipMysqlTest.MysqlTestConfiguration.class,
         webEnvironment = SpringBootTest.WebEnvironment.NONE)
 @ActiveProfiles("dev")
@@ -41,8 +46,34 @@ public class ConversationFileOwnershipMysqlTest {
     @Autowired
     private DataSource dataSource;
 
+    @Autowired
+    private Environment environment;
+
+    private boolean temporarySchemaVerified;
+
+    /** 自定义 DataSource 直接读取该配置；同时校验实际连接 URL，防止配置被覆盖后误写共享 schema。 */
+    @Before
+    public void requireTemporarySchema() {
+        String configuredUrl = environment.getRequiredProperty("spring.datasource.mysql.url");
+        TestSchemaGuard.assertTemporarySchema(configuredUrl);
+        try (java.sql.Connection connection = dataSource.getConnection()) {
+            String actualUrl = connection.getMetaData().getURL();
+            TestSchemaGuard.assertTemporarySchema(actualUrl);
+            Assert.assertEquals("自定义 DataSource 实际连接库必须与配置一致",
+                    TestSchemaGuard.extractDatabaseName(configuredUrl),
+                    TestSchemaGuard.extractDatabaseName(actualUrl));
+        } catch (java.sql.SQLException e) {
+            throw new IllegalStateException("无法校验测试数据源 URL: " + e.getClass().getSimpleName());
+        }
+        temporarySchemaVerified = true;
+    }
+
     @After
     public void cleanup() {
+        // @Before 失败时 JUnit 仍会执行 @After；未通过守卫时不得清理，避免误删共享 schema。
+        if (!temporarySchemaVerified) {
+            return;
+        }
         new JdbcTemplate(dataSource).update(
                 "DELETE FROM conversation_file_session WHERE session_id LIKE ?", PREFIX + "%");
     }

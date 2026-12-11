@@ -7,6 +7,7 @@ import com.flocier.domain.user.adapter.repository.IUserAuthSessionRepository;
 import com.flocier.domain.user.model.entity.UserAccount;
 import com.flocier.domain.user.model.entity.UserAuthSession;
 import com.flocier.domain.user.model.enums.UserAccountStatus;
+import com.flocier.test.support.TemporarySchemaContextInitializer;
 import com.flocier.test.support.TestSchemaGuard;
 import com.flocier.trigger.http.ApiErrorController;
 import com.flocier.trigger.http.support.TraceContext;
@@ -30,6 +31,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringRunner;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -38,6 +40,7 @@ import java.time.Instant;
 
 /** 随机端口下的真实 HTTP 错误 envelope、未知路径与 traceId 契约；探针只在测试源码。 */
 @RunWith(SpringRunner.class)
+@ContextConfiguration(initializers = TemporarySchemaContextInitializer.class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 public class ApiErrorContractTest {
 

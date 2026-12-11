@@ -6,13 +6,18 @@ import com.flocier.domain.agent.runtime.llm.LlmMessage;
 import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
 import com.flocier.domain.agent.runtime.memory.working.SessionWorkingMemoryRepository;
 import com.flocier.domain.agent.execute.react.ReactAgentWorkflowExecuteStrategy;
+import com.flocier.test.support.TemporarySchemaContextInitializer;
+import com.flocier.test.support.TestSchemaGuard;
 import org.junit.Assert;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringRunner;
 
 import javax.sql.DataSource;
@@ -21,12 +26,21 @@ import java.util.UUID;
 
 /** 真实模型验收：主 ReAct 通过 session_search 找回压缩前历史。 */
 @RunWith(SpringRunner.class)
+@ContextConfiguration(initializers = TemporarySchemaContextInitializer.class)
 @SpringBootTest
 @ActiveProfiles("dev")
 public class WorkingMemorySessionSearchLiveTest {
     @Autowired private SessionWorkingMemoryRepository repository;
     @Autowired private ReactAgentWorkflowExecuteStrategy workflow;
     @Autowired private DataSource dataSource;
+    @Autowired private Environment environment;
+
+    /** 本测试直接写 session_ledger 并跑真实工作流；写库前先证明目标是临时 schema。 */
+    @Before
+    public void requireTemporarySchema() {
+        TestSchemaGuard.assertTemporarySchema(
+                environment.getRequiredProperty("spring.datasource.mysql.url"));
+    }
 
     @Test
     public void reactFindsCompactedHistoryThroughTool() throws Exception {
