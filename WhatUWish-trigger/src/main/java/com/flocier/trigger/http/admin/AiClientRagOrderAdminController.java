@@ -5,6 +5,7 @@ import com.flocier.api.dto.AiClientRagOrderQueryRequestDTO;
 import com.flocier.api.dto.AiClientRagOrderRequestDTO;
 import com.flocier.api.dto.AiClientRagOrderResponseDTO;
 import com.flocier.api.response.Response;
+import com.flocier.domain.agent.rag.model.RagDocumentSource;
 import com.flocier.domain.agent.rag.service.IRagService;
 import com.flocier.infrastructure.dao.IAiClientRagOrderDao;
 import com.flocier.infrastructure.dao.po.AiClientRagOrder;
@@ -16,7 +17,9 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -417,7 +420,7 @@ public class AiClientRagOrderAdminController implements IAiClientRagOrderAdminSe
     public Response<Boolean> uploadRagFile(@RequestParam("name") String name, @RequestParam("tag") String tag, @RequestParam("files") List<MultipartFile> files) {
         try {
             log.info("上传知识库，请求 {}", name);
-            ragService.storeRagFile(name, tag, files);
+            ragService.storeRagFile(name, tag, toDocumentSources(files));
             Response<Boolean> response = Response.<Boolean>builder()
                     .code(ResponseCode.SUCCESS.getCode())
                     .info(ResponseCode.SUCCESS.getInfo())
@@ -433,6 +436,15 @@ public class AiClientRagOrderAdminController implements IAiClientRagOrderAdminSe
                     .data(false)
                     .build();
         }
+    }
+
+    /** 在 trigger 边界把上传文件转换为 domain 输入，读取失败沿用上传接口的异常返回。 */
+    private static List<RagDocumentSource> toDocumentSources(List<MultipartFile> files) throws IOException {
+        List<RagDocumentSource> sources = new ArrayList<>(files.size());
+        for (MultipartFile file : files) {
+            sources.add(new RagDocumentSource(file.getOriginalFilename(), file.getBytes()));
+        }
+        return sources;
     }
 
     /**

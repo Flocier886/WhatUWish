@@ -12,7 +12,7 @@ import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGen
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationFinalResult;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationStreamEvent;
 import com.flocier.domain.agent.artifact.content.ArtifactContentAccessService;
-import com.flocier.domain.agent.artifact.content.TrustedLocalArtifactAccessAuthorizer;
+import com.flocier.domain.agent.artifact.content.UserAwareArtifactAccessAuthorizer;
 import com.flocier.domain.agent.ledger.model.entity.rich.imagegeneration.ImageGenerationExecutionEntity;
 import com.flocier.domain.agent.ledger.model.entity.rich.imagegeneration.ImageGenerationExecutionSource;
 import com.flocier.domain.agent.ledger.service.LedgerRecordingService;
@@ -186,7 +186,7 @@ public class ImageWorkbenchGenerationServiceTest {
             );
             ArtifactContentAccessService accessService = new ArtifactContentAccessService(
                     artifacts,
-                    new TrustedLocalArtifactAccessAuthorizer(),
+                    new UserAwareArtifactAccessAuthorizer(),
                     new RoutingArtifactContentStore(List.of(backend)),
                     runs,
                     new InMemorySessionLedgerRepository(),

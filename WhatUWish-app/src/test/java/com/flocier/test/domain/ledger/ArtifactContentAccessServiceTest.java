@@ -5,7 +5,7 @@ import com.flocier.domain.agent.artifact.content.ArtifactAccessSubject;
 import com.flocier.types.artifact.exception.ArtifactContentAccessException;
 import com.flocier.domain.agent.artifact.content.ArtifactContentAccessService;
 import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFile;
-import com.flocier.domain.agent.artifact.content.TrustedLocalArtifactAccessAuthorizer;
+import com.flocier.domain.agent.artifact.content.UserAwareArtifactAccessAuthorizer;
 import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.infrastructure.artifact.adapter.LocalArtifactContentStoreBackend;
 import com.flocier.infrastructure.artifact.service.RoutingArtifactContentStore;
@@ -281,7 +281,7 @@ public class ArtifactContentAccessServiceTest {
     }
 
     private ArtifactContentAccessService service(InMemoryArtifactLedgerRepository repository) {
-        return new ArtifactContentAccessService(repository, new TrustedLocalArtifactAccessAuthorizer(),
+        return new ArtifactContentAccessService(repository, new UserAwareArtifactAccessAuthorizer(),
                 new RoutingArtifactContentStore(java.util.List.of(
                         new LocalArtifactContentStoreBackend(root().toString()))),
                 new com.flocier.infrastructure.adapter.repository.inmemory.InMemoryRunLedgerRepository(),

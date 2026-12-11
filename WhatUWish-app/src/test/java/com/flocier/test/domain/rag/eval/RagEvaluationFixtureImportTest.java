@@ -1,5 +1,6 @@
 package com.flocier.test.domain.rag.eval;
 
+import com.flocier.domain.agent.rag.model.RagDocumentSource;
 import com.flocier.domain.agent.rag.service.IRagService;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.Assume;
@@ -8,10 +9,8 @@ import org.junit.runner.RunWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.junit4.SpringRunner;
 
-import java.io.InputStream;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -38,22 +37,15 @@ public class RagEvaluationFixtureImportTest {
         List<String> filenames = listFixtureDocNames();
         Assume.assumeFalse("评测文档目录为空，请先补充 " + DOCS_RESOURCE_DIR, filenames.isEmpty());
 
-        List<MockMultipartFile> files = new ArrayList<>();
+        List<RagDocumentSource> sources = new ArrayList<>();
         for (String filename : filenames) {
             ClassPathResource resource = new ClassPathResource(DOCS_RESOURCE_DIR + "/" + filename);
-            try (InputStream inputStream = resource.getInputStream()) {
-                files.add(new MockMultipartFile(
-                        "files",
-                        filename,
-                        "text/plain",
-                        inputStream
-                ));
-            }
+            sources.add(new RagDocumentSource(filename, resource.getContentAsByteArray()));
         }
 
-        ragService.storeRagFile(RAG_NAME, KNOWLEDGE_TAG, new ArrayList<>(files));
+        ragService.storeRagFile(RAG_NAME, KNOWLEDGE_TAG, sources);
         log.info("RAG 评测文档导入完成 ragName:{} knowledgeTag:{} fileCount:{} files:{}",
-                RAG_NAME, KNOWLEDGE_TAG, files.size(), filenames);
+                RAG_NAME, KNOWLEDGE_TAG, sources.size(), filenames);
     }
 
     private List<String> listFixtureDocNames() throws Exception {

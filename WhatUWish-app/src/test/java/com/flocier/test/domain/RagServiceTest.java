@@ -4,6 +4,7 @@ import com.flocier.domain.agent.adapter.port.IEventPublisher;
 import com.flocier.domain.agent.adapter.repository.IAgentRepository;
 import com.flocier.domain.agent.rag.event.SyncRagChunkToEsMessageEvent;
 import com.flocier.domain.agent.rag.model.AiRagOrderVO;
+import com.flocier.domain.agent.rag.model.RagDocumentSource;
 import com.flocier.domain.agent.rag.service.RagService;
 import com.flocier.domain.agent.rag.splitter.DocumentChunkSplitter;
 import com.flocier.types.event.BaseEvent;
@@ -15,7 +16,6 @@ import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnitRunner;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.pgvector.PgVectorStore;
-import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.nio.charset.StandardCharsets;
@@ -93,10 +93,8 @@ public class RagServiceTest {
                     .build();
         });
 
-        MockMultipartFile file = new MockMultipartFile(
-                "files",
+        RagDocumentSource file = new RagDocumentSource(
                 "kb_001.txt",
-                "text/plain",
                 "RAG 测试文档内容".getBytes(StandardCharsets.UTF_8)
         );
 

@@ -34,14 +34,13 @@ public class ArchitectureBoundaryTest {
      * 存量违规：domain 依赖 Web/JDBC/MyBatis/infrastructure。
      * 逐类 allowlist；债务清单与 owner/下一动作见 handoff S1 节。
      */
-    private static final Set<String> DOMAIN_ALLOWLIST = Set.of(
-            // S4 / W2：RAG MultipartFile 上移后删除
-            "com.flocier.domain.agent.rag.service.IRagService",
-            "com.flocier.domain.agent.rag.service.RagService"
-    );
+    private static final Set<String> DOMAIN_ALLOWLIST = Set.of();
 
     /** T-20261211-121：domain 不得直接依赖 Spring Web 客户端。 */
     private static final String SPRING_WEB_CLIENT = "org.springframework.web.client";
+
+    /** T-20261211-124：domain 不得直接依赖 Spring Web 上传类型。 */
+    private static final String SPRING_WEB_MULTIPART = "org.springframework.web.multipart";
 
     /** 存量违规：case 依赖 trigger/infrastructure。当前为空。 */
     private static final Set<String> CASE_ALLOWLIST = Collections.emptySet();
@@ -85,6 +84,11 @@ public class ArchitectureBoundaryTest {
     }
 
     @Test
+    public void domainMustNotDependOnSpringWebMultipart() {
+        springWebMultipartBoundaryRule(DOMAIN).check(MAIN_CLASSES);
+    }
+
+    @Test
     public void caseMustNotDependOnTriggerOrInfrastructure() {
         noClasses().that().resideInAPackage(CASE + "..")
                 .and(notAllowlisted(CASE_ALLOWLIST))
@@ -124,9 +128,21 @@ public class ArchitectureBoundaryTest {
         assertRuleFails(springWebClientBoundaryRule("com.flocier.test.arch.fixture"), fixture);
     }
 
+    @Test
+    public void springWebMultipartRuleCanFailOnSyntheticViolation() {
+        JavaClasses fixture = new ClassFileImporter()
+                .importPackages("com.flocier.test.arch.fixture");
+        assertRuleFails(springWebMultipartBoundaryRule("com.flocier.test.arch.fixture"), fixture);
+    }
+
     private static ArchRule springWebClientBoundaryRule(String packageRoot) {
         return noClasses().that().resideInAPackage(packageRoot + "..")
                 .should().dependOnClassesThat().resideInAPackage(SPRING_WEB_CLIENT + "..");
+    }
+
+    private static ArchRule springWebMultipartBoundaryRule(String packageRoot) {
+        return noClasses().that().resideInAPackage(packageRoot + "..")
+                .should().dependOnClassesThat().resideInAPackage(SPRING_WEB_MULTIPART + "..");
     }
 
     private static ArchRule domainBoundaryRule(String packageRoot, Set<String> allowlist) {

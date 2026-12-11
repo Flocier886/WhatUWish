@@ -4,6 +4,7 @@ import com.flocier.domain.agent.adapter.repository.IAgentRepository;
 import com.flocier.domain.agent.adapter.port.IEventPublisher;
 import com.flocier.domain.agent.rag.event.SyncRagChunkToEsMessageEvent;
 import com.flocier.domain.agent.rag.model.AiRagOrderVO;
+import com.flocier.domain.agent.rag.model.RagDocumentSource;
 import com.flocier.domain.agent.rag.service.IRagService;
 import com.flocier.domain.agent.rag.splitter.DocumentChunkSplitter;
 import jakarta.annotation.Resource;
@@ -12,7 +13,6 @@ import org.springframework.ai.document.Document;
 import org.springframework.ai.reader.tika.TikaDocumentReader;
 import org.springframework.ai.vectorstore.pgvector.PgVectorStore;
 import org.springframework.stereotype.Service;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -37,9 +37,9 @@ public class RagService implements IRagService {
     private IEventPublisher eventPublisher;
 
     @Override
-    public void storeRagFile(String name, String tag, List<MultipartFile> files) {
-        for (MultipartFile file : files) {
-            TikaDocumentReader documentReader = new TikaDocumentReader(file.getResource());
+    public void storeRagFile(String name, String tag, List<RagDocumentSource> files) {
+        for (RagDocumentSource file : files) {
+            TikaDocumentReader documentReader = new TikaDocumentReader(file.toResource());
             List<Document> documentList = documentChunkSplitter.split(documentReader.get());
 
             // 添加知识库标签，并把框架生成的 Document ID 落到 metadata.chunk_id
@@ -64,7 +64,7 @@ public class RagService implements IRagService {
         }
     }
 
-    private void publishRagChunkSyncEvent(String ragName, String knowledgeTag, MultipartFile file, List<Document> documentList) {
+    private void publishRagChunkSyncEvent(String ragName, String knowledgeTag, RagDocumentSource file, List<Document> documentList) {
         List<SyncRagChunkToEsMessageEvent.ChunkPayload> chunks = documentList.stream()
                 .map(doc -> SyncRagChunkToEsMessageEvent.ChunkPayload.builder()
                         .chunkId(doc.getId())
@@ -76,13 +76,13 @@ public class RagService implements IRagService {
         SyncRagChunkToEsMessageEvent.SyncRagChunkToEsMessage data = SyncRagChunkToEsMessageEvent.SyncRagChunkToEsMessage.builder()
                 .ragName(ragName)
                 .knowledgeTag(knowledgeTag)
-                .sourceFile(file == null ? null : file.getOriginalFilename())
+                .sourceFile(file == null ? null : file.filename())
                 .chunks(chunks)
                 .build();
 
         eventPublisher.publish(syncRagChunkToEsMessageEvent.topic(), syncRagChunkToEsMessageEvent.buildEventMessage(data));
         log.info("RAG 文档切片同步事件已发布 topic:{} ragName:{} sourceFile:{} chunks:{}",
-                syncRagChunkToEsMessageEvent.topic(), ragName, file == null ? null : file.getOriginalFilename(), chunks.size());
+                syncRagChunkToEsMessageEvent.topic(), ragName, file == null ? null : file.filename(), chunks.size());
     }
 
     private static Map<String, Object> copyMetadata(Map<String, Object> metadata) {
