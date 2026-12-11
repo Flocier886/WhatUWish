@@ -14,6 +14,12 @@ public interface ISessionLedgerDao {
     int updateBySessionId(SessionLedgerPO po);
     SessionLedgerPO queryBySessionId(String sessionId);
     SessionLedgerPO queryByIdempotencyKey(String idempotencyKey);
+
+    /** 读取会话 SSE 高水位；未迁移列或不存在时返回 null。 */
+    Long queryEventSeq(String sessionId);
+
+    /** GREATEST 回写会话 SSE 高水位，已存在的更大值不会被覆盖。 */
+    int bumpEventSeq(@Param("sessionId") String sessionId, @Param("eventSeq") long eventSeq);
     List<SessionLedgerPO> queryRecentActiveSessions(Integer limit);
     List<SessionLedgerPO> queryRecentActiveSessionsByUser(@Param("userId") String userId,
                                                           @Param("cursorActiveAt") LocalDateTime cursorActiveAt,

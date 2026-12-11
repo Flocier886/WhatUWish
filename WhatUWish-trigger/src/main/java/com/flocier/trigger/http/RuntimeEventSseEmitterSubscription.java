@@ -128,7 +128,9 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
     static final class Resume implements RuntimeEventSubscriber, AutoCloseable {
 
         private final ResponseBodyEmitter emitter;
+        private final RuntimeEventSessionRegistry registry;
         private final RuntimeEventScope scope;
+        private final boolean sessionSeqIds;
         private final AtomicBoolean closed = new AtomicBoolean();
         private final List<RuntimeEvent> buffer = new ArrayList<>();
         private final Set<String> sentEventIds = new HashSet<>();
@@ -137,6 +139,8 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
         private final Set<String> liveFactKeys = new HashSet<>();
         /** 挂接时 registry 中的历史 live 帧快照；只覆盖订阅前的断线窗口。 */
         private List<RuntimeEvent> backlog = List.of();
+        /** 与 backlog 同序的会话 seq；数字游标只作用于这些 live 帧。 */
+        private List<Long> backlogSessionSeq = List.of();
         private RuntimeEventSubscription subscription;
         private ScheduledFuture<?> heartbeat;
         private long lastSequence;
@@ -144,9 +148,12 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
         private boolean started;
         private boolean terminal;
 
-        private Resume(ResponseBodyEmitter emitter, RuntimeEventScope scope) {
+        private Resume(ResponseBodyEmitter emitter, RuntimeEventSessionRegistry registry,
+                       RuntimeEventScope scope, boolean sessionSeqIds) {
             this.emitter = emitter;
+            this.registry = registry;
             this.scope = scope;
+            this.sessionSeqIds = sessionSeqIds;
         }
 
         /**
@@ -155,12 +162,22 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
          */
         static Resume open(ResponseBodyEmitter emitter, RuntimeEventSessionRegistry registry,
                            RuntimeRunReplayDTO run, boolean createIfAbsent) {
+            return open(emitter, registry, run, createIfAbsent, false);
+        }
+
+        /**
+         * @param sessionSeqIds true 时会话跟随流的 live 帧 {@code id:} 使用会话 seq；
+         *                      replay 前缀与 per-run 端点仍使用 eventId。
+         */
+        static Resume open(ResponseBodyEmitter emitter, RuntimeEventSessionRegistry registry,
+                           RuntimeRunReplayDTO run, boolean createIfAbsent, boolean sessionSeqIds) {
             RuntimeEventScope scope = new RuntimeEventScope(run.getSessionId(), run.getRunId(),
                     run.getRequestId(), run.getAgentId());
-            Resume stream = new Resume(emitter, scope);
+            Resume stream = new Resume(emitter, registry, scope, sessionSeqIds);
             registry.attach(scope, stream, createIfAbsent).ifPresent(attachment -> {
                 stream.subscription = attachment.subscription();
                 stream.backlog = attachment.backlog();
+                stream.backlogSessionSeq = attachment.backlogSessionSeq();
             });
             emitter.onCompletion(stream::close);
             emitter.onTimeout(stream::close);
@@ -194,7 +211,11 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
                 for (RuntimeHistoryEventDTO event : replayEvents) {
                     lastSequence = Math.max(lastSequence, event.getSequence());
                 }
-                for (RuntimeHistoryEventDTO event : eventsAfter(replayEvents, lastEventId)) {
+                // 纯数字游标按会话 seq 处理：不参与 eventId 匹配，durable replay 前缀照常补发。
+                Long sessionCursor = parseSessionSeqCursor(lastEventId);
+                for (RuntimeHistoryEventDTO event : sessionCursor != null
+                        ? eventsAfter(replayEvents, null)
+                        : eventsAfter(replayEvents, lastEventId)) {
                     if (terminal) break;
                     if (!sentEventIds.add(event.getEventId())) continue;
                     try {
@@ -207,18 +228,33 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
                     terminal = isTerminalType(event.getEventType());
                 }
                 // T-20261206-14：补发订阅前断线窗口内的 live-only 帧（如 LLM_STREAM_DELTA）。
-                // 与持久化事实重叠的 live 帧按 factKey 去重；无 factKey 帧按原始 live sequence
-                // 跳过 cursor 已覆盖区间（P2-3）。
+                // eventId 游标按原始 live sequence 跳过已覆盖区间（P2-3）；数字游标按会话 seq
+                // 跳过 backlog 中 seq ≤ cursor 的帧，未知/过大数字不报错。
                 List<RuntimeEvent> retained = backlog;
+                List<Long> retainedSeqs = backlogSessionSeq;
                 backlog = List.of();
-                long servedCutoff = servedCutoff(retained, replayEvents, lastEventId);
-                for (RuntimeEvent event : retained) {
+                backlogSessionSeq = List.of();
+                long servedCutoff = sessionCursor != null ? 0L
+                        : servedCutoff(retained, replayEvents, lastEventId);
+                for (int index = 0; index < retained.size(); index++) {
                     if (terminal || closed.get()) break;
-                    if (event.getSequence() <= servedCutoff) continue;
-                    forwardLocked(event);
+                    RuntimeEvent event = retained.get(index);
+                    long eventSessionSeq = index < retainedSeqs.size() ? retainedSeqs.get(index) : 0L;
+                    if (sessionCursor != null) {
+                        if (eventSessionSeq > 0L && eventSessionSeq <= sessionCursor) continue;
+                    } else if (event.getSequence() <= servedCutoff) {
+                        continue;
+                    }
+                    forwardLocked(event, eventSessionSeq);
                 }
                 // 订阅后到读取 replay 之间发布的事件先按业务身份去重，再按到达顺序补发。
-                for (RuntimeEvent event : buffer) forwardLocked(event);
+                for (RuntimeEvent event : buffer) {
+                    long eventSessionSeq = registry.sessionSeq(scope.getRunId(), event.getEventId());
+                    if (sessionCursor != null && eventSessionSeq > 0L && eventSessionSeq <= sessionCursor) {
+                        continue;
+                    }
+                    forwardLocked(event, eventSessionSeq);
+                }
                 buffer.clear();
                 boolean terminalRun = terminal || isTerminalStatus(fresh.getStatus());
                 if (closed.get()) return;
@@ -265,6 +301,10 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
         }
 
         private void forwardLocked(RuntimeEvent event) {
+            forwardLocked(event, registry.sessionSeq(scope.getRunId(), event.getEventId()));
+        }
+
+        private void forwardLocked(RuntimeEvent event, long eventSessionSeq) {
             if (closed.get() || terminal || !sentEventIds.add(event.getEventId())) return;
             if (event.getPayload() instanceof LlmStreamDeltaPayload delta
                     && persistedFinalChannels.contains(finalChannelKey(delta.getLlmInvocationId(), delta.getChannel()))) {
@@ -275,7 +315,9 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
             if (key != null && (persistedFactKeys.contains(key) || !liveFactKeys.add(key))) return;
             long sequence = ++lastSequence;
             try {
-                send(historyFrame(toHistory(event, sequence)));
+                RuntimeHistoryEventDTO history = toHistory(event, sequence);
+                // 会话跟随流的 live 帧使用会话 seq；per-run 端点保持 eventId。
+                send(sessionSeqIds ? historyFrame(history, eventSessionSeq) : historyFrame(history));
             } catch (IOException failure) {
                 close();
                 return;
@@ -347,6 +389,23 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
         }
     }
 
+    /**
+     * 纯数字游标视为会话 seq；非数字保持 eventId 语义。
+     * 超出 long 范围的纯数字按「已超过水位」处理，不报错。
+     */
+    static Long parseSessionSeqCursor(String lastEventId) {
+        if (!StringUtils.hasText(lastEventId)) return null;
+        for (int index = 0; index < lastEventId.length(); index++) {
+            char value = lastEventId.charAt(index);
+            if (value < '0' || value > '9') return null;
+        }
+        try {
+            return Long.parseLong(lastEventId);
+        } catch (NumberFormatException overflow) {
+            return Long.MAX_VALUE;
+        }
+    }
+
     static List<RuntimeHistoryEventDTO> eventsAfter(List<RuntimeHistoryEventDTO> events, String lastEventId) {
         if (events == null || events.isEmpty()) return List.of();
         List<RuntimeHistoryEventDTO> ordered = events.stream()
@@ -370,7 +429,13 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
     }
 
     static String historyFrame(RuntimeHistoryEventDTO event) {
-        return "id: " + event.getEventId() + "\n"
+        return historyFrame(event, 0L);
+    }
+
+    /** 会话 seq 有效时用十进制字符串作为 SSE id；否则回退 eventId（兼容 unknown 帧）。 */
+    static String historyFrame(RuntimeHistoryEventDTO event, long sessionSeq) {
+        String id = sessionSeq > 0L ? Long.toString(sessionSeq) : event.getEventId();
+        return "id: " + id + "\n"
                 + "event: runtime-event\n"
                 + "data: " + serialize(event) + "\n\n";
     }

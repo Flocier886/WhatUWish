@@ -526,8 +526,119 @@ public class RuntimeEventResumeStreamTest {
         resumed.close();
     }
 
+    @Test
+    public void sessionFollowLiveFramesUseSessionSeqWhileReplayPrefixKeepsEventId() {
+        CapturingEmitter emitter = new CapturingEmitter();
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeRunReplayDTO run = run("RUNNING", List.of(llmEvent("event-1", 1, "llm-1")));
+
+        RuntimeEventSseEmitterSubscription.Resume stream = RuntimeEventSseEmitterSubscription.Resume.open(
+                emitter, registry, run, true, true);
+        stream.begin(run, null, true);
+        publish(registry, RuntimeEventType.LLM_RESPONSE,
+                new LlmResponsePayload("llm-2", 2, "model", "chat", "next"));
+
+        List<String> ids = emitter.ids();
+        assertEquals(2, ids.size());
+        assertEquals("persisted replay 前缀必须保持 eventId", "event-1", ids.get(0));
+        assertEquals("会话跟随 live 帧必须使用会话 seq", "1", ids.get(1));
+        stream.close();
+    }
+
+    @Test
+    public void numericCursorSkipsBacklogFramesAtOrBelowCursorButKeepsReplayPrefix() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeRunReplayDTO run = run("RUNNING", List.of(llmEvent("event-1", 1, "llm-1")));
+        registry.subscribe(scope(), event -> { }).close();
+        for (int chunk = 1; chunk <= 3; chunk++) {
+            publishDelta(registry, "llm-live", LlmStreamDeltaPayload.CHANNEL_CONTENT, chunk, "chunk-" + chunk);
+        }
+
+        CapturingEmitter emitter = new CapturingEmitter();
+        RuntimeEventSseEmitterSubscription.Resume stream = RuntimeEventSseEmitterSubscription.Resume.open(
+                emitter, registry, run, true, true);
+        stream.begin(run, "2", true);
+
+        List<JSONObject> events = emitter.events();
+        List<String> ids = emitter.ids();
+        assertEquals("durable replay 前缀不得因数字游标丢失", 2, events.size());
+        assertEquals("event-1", ids.get(0));
+        assertEquals("3", ids.get(1));
+        assertEquals(3, events.get(1).getJSONObject("payload").getIntValue("chunkIndex"));
+        stream.close();
+    }
+
+    @Test
+    public void overflowingNumericCursorSkipsBacklogWithoutErrorAndKeepsReplayPrefix() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeRunReplayDTO run = run("RUNNING", List.of(llmEvent("event-1", 1, "llm-1")));
+        registry.subscribe(scope(), event -> { }).close();
+        publishDelta(registry, "llm-live", LlmStreamDeltaPayload.CHANNEL_CONTENT, 1, "chunk-1");
+
+        CapturingEmitter emitter = new CapturingEmitter();
+        RuntimeEventSseEmitterSubscription.Resume stream = RuntimeEventSseEmitterSubscription.Resume.open(
+                emitter, registry, run, true, true);
+        stream.begin(run, "999999999999999999999", true);
+
+        assertEquals(1, emitter.events().size());
+        assertEquals("event-1", emitter.ids().get(0));
+        stream.close();
+    }
+
+    @Test
+    public void perRunLiveFramesStillUseEventId() {
+        CapturingEmitter emitter = new CapturingEmitter();
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeRunReplayDTO run = run("RUNNING", List.of(llmEvent("event-1", 1, "llm-1")));
+
+        RuntimeEventSseEmitterSubscription.Resume stream = RuntimeEventSseEmitterSubscription.Resume.open(
+                emitter, registry, run, true);
+        stream.begin(run, "event-1", true);
+        publish(registry, RuntimeEventType.LLM_RESPONSE,
+                new LlmResponsePayload("llm-2", 2, "model", "chat", "next"));
+
+        List<String> ids = emitter.ids();
+        assertEquals(1, ids.size());
+        String liveEventId = emitter.events().get(0).getString("eventId");
+        assertEquals("per-run 端点 live id 必须保持 eventId", liveEventId, ids.get(0));
+        stream.close();
+    }
+
+    @Test
+    public void sessionFollowIdsIncreaseAcrossConsecutiveRuns() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+
+        CapturingEmitter first = new CapturingEmitter();
+        RuntimeRunReplayDTO firstRun = run("run-1", "RUNNING", List.of());
+        RuntimeEventSseEmitterSubscription.Resume firstStream = RuntimeEventSseEmitterSubscription.Resume.open(
+                first, registry, firstRun, true, true);
+        firstStream.begin(firstRun, null, true);
+        publish(registry, new RuntimeEventScope(SESSION_ID, "run-1", REQUEST_ID, AGENT_ID),
+                RuntimeEventType.RUN_STATUS, new RunStatusPayload("RUNNING", "run-1"));
+        firstStream.close();
+
+        CapturingEmitter second = new CapturingEmitter();
+        RuntimeRunReplayDTO secondRun = run("run-2", "RUNNING", List.of());
+        RuntimeEventSseEmitterSubscription.Resume secondStream = RuntimeEventSseEmitterSubscription.Resume.open(
+                second, registry, secondRun, true, true);
+        secondStream.begin(secondRun, null, true);
+        publish(registry, new RuntimeEventScope(SESSION_ID, "run-2", REQUEST_ID, AGENT_ID),
+                RuntimeEventType.RUN_STATUS, new RunStatusPayload("RUNNING", "run-2"));
+
+        assertEquals("1", first.ids().get(0));
+        assertEquals("同会话跨 Run follow id 必须严格递增", "2", second.ids().get(0));
+        secondStream.close();
+    }
+
     private static RuntimeEventScope scope() {
         return new RuntimeEventScope(SESSION_ID, RUN_ID, REQUEST_ID, AGENT_ID);
+    }
+
+    private static void publish(RuntimeEventSessionRegistry registry, RuntimeEventScope scope,
+                                RuntimeEventType type,
+                                com.flocier.domain.agent.runtime.event.RuntimeEventPayload payload) {
+        registry.publish(new RuntimeEventDraft(type, Instant.now(), scope.getSessionId(), scope.getRunId(),
+                scope.getRequestId(), scope.getAgentId(), payload));
     }
 
     private static void publishDelta(RuntimeEventSessionRegistry registry, String llmInvocationId,
@@ -552,7 +663,11 @@ public class RuntimeEventResumeStreamTest {
     }
 
     private static RuntimeRunReplayDTO run(String status, List<RuntimeHistoryEventDTO> events) {
-        return new RuntimeRunReplayDTO(RUN_ID, SESSION_ID, REQUEST_ID, AGENT_ID, "demo task", status,
+        return run(RUN_ID, status, events);
+    }
+
+    private static RuntimeRunReplayDTO run(String runId, String status, List<RuntimeHistoryEventDTO> events) {
+        return new RuntimeRunReplayDTO(runId, SESSION_ID, REQUEST_ID, AGENT_ID, "demo task", status,
                 Instant.parse("2026-12-01T08:00:00Z"), null, null, null, null, false, false, events);
     }
 
@@ -622,6 +737,16 @@ public class RuntimeEventResumeStreamTest {
                 }
             }
             return events;
+        }
+
+        List<String> ids() {
+            List<String> ids = new ArrayList<>();
+            for (String frame : rawFrames()) {
+                if (frame.startsWith("id: ")) {
+                    ids.add(frame.substring("id: ".length(), frame.indexOf('\n')));
+                }
+            }
+            return ids;
         }
     }
 }

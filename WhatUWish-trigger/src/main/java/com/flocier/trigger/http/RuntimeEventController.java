@@ -220,8 +220,9 @@ public class RuntimeEventController {
         // 否则后续 publish 会因“无活跃会话”被丢弃，续流永远等不到实时事件。
         RuntimeEventSseEmitterSubscription.Resume stream;
         try {
+            // 会话跟随流的 live 帧 id 使用会话 seq；per-run 端点保持 eventId。
             stream = RuntimeEventSseEmitterSubscription.Resume.open(
-                    emitter, runtimeEventSessionRegistry, run, true);
+                    emitter, runtimeEventSessionRegistry, run, true, exposeRunId);
         } catch (RuntimeException failure) {
             log.warn("runtime resume attach failed, falling back to replay only, runId={}, errorType={}",
                     runId, failure.getClass().getSimpleName());

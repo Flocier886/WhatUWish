@@ -12,9 +12,12 @@ import com.flocier.domain.agent.runtime.event.RuntimeEventPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEventType;
 import com.flocier.domain.agent.runtime.event.ToolProgressPayload;
 import com.flocier.domain.agent.runtime.event.ArtifactCreatedPayload;
+import com.flocier.domain.agent.runtime.event.LlmResponsePayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
+import com.flocier.domain.agent.ledger.adapter.repository.ISessionLedgerRepository;
 import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -28,6 +31,12 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 class RuntimeEventSessionRegistryTest {
 
@@ -303,6 +312,86 @@ class RuntimeEventSessionRegistryTest {
 
         assertEquals(1, received.size());
         attachment.subscription().close();
+    }
+
+    @Test
+    void assignsSessionSeqAcrossConsecutiveRunsAndKeepsEnvelopeUnchanged() {
+        ISessionLedgerRepository repository = mock(ISessionLedgerRepository.class);
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry(new SessionEventClock(repository));
+        RuntimeEventScope firstRun = new RuntimeEventScope("session", "run-1", "request-1", "agent");
+        RuntimeEventScope secondRun = new RuntimeEventScope("session", "run-2", "request-2", "agent");
+        List<RuntimeEvent> events = new java.util.ArrayList<>();
+        registry.subscribe(firstRun, events::add);
+        registry.subscribe(secondRun, events::add);
+
+        registry.publish(draft(firstRun, RuntimeEventType.RUN_STARTED, new RunStartedPayload("RUNNING", "task")));
+        registry.publish(delta(firstRun, "llm-1", 1, "a"));
+        registry.publish(draft(secondRun, RuntimeEventType.RUN_STARTED, new RunStartedPayload("RUNNING", "task")));
+
+        assertEquals(1L, registry.sessionSeq("run-1", events.get(0).getEventId()));
+        assertEquals(2L, registry.sessionSeq("run-1", events.get(1).getEventId()));
+        assertEquals(3L, registry.sessionSeq("run-2", events.get(2).getEventId()),
+                "同会话跨 Run 必须连续递增");
+        String envelope = com.alibaba.fastjson.JSON.toJSONString(events.get(0));
+        assertFalse(envelope.contains("eventSeq"), "会话 seq 不得进入 RuntimeEvent 信封");
+        assertFalse(envelope.contains("sessionSeq"), "会话 seq 不得进入 RuntimeEvent 信封");
+    }
+
+    @Test
+    void durableEventsPersistWatermarkWhileDeltaAndProgressOnlyTakeNumbers() {
+        ISessionLedgerRepository repository = mock(ISessionLedgerRepository.class);
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry(new SessionEventClock(repository));
+        RuntimeEventScope scope = new RuntimeEventScope("session", "run", "request", "agent");
+        registry.subscribe(scope, event -> { });
+
+        registry.publish(draft(scope, RuntimeEventType.RUN_STARTED, new RunStartedPayload("RUNNING", "task")));
+        registry.publish(delta(scope, "llm-1", 1, "delta"));
+        registry.publish(draft(scope, RuntimeEventType.RUN_STATUS, new RunStatusPayload("RUNNING", "working")));
+        registry.publish(draft(scope, RuntimeEventType.LLM_RESPONSE,
+                new LlmResponsePayload("llm-1", 1, "model", "chat", "answer")));
+
+        ArgumentCaptor<Long> persisted = ArgumentCaptor.forClass(Long.class);
+        verify(repository, times(2)).bumpEventSeq(eq("session"), persisted.capture());
+        assertEquals(List.of(1L, 4L), persisted.getAllValues(),
+                "delta 与 RUN_STATUS 只占号，不回写水位");
+    }
+
+    @Test
+    void durablePersistFailureDoesNotBlockSubscriberDelivery() {
+        ISessionLedgerRepository repository = mock(ISessionLedgerRepository.class);
+        doThrow(new IllegalStateException("write down")).when(repository).bumpEventSeq(eq("session"), anyLong());
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry(new SessionEventClock(repository));
+        RuntimeEventScope scope = new RuntimeEventScope("session", "run", "request", "agent");
+        List<RuntimeEvent> events = new java.util.ArrayList<>();
+        registry.subscribe(scope, events::add);
+
+        registry.publish(draft(scope, RuntimeEventType.RUN_STARTED, new RunStartedPayload("RUNNING", "task")));
+
+        assertEquals(1, events.size());
+        assertEquals(RuntimeEventType.RUN_STARTED, events.get(0).getEventType());
+    }
+
+    @Test
+    void backlogSnapshotCarriesSessionSeqAndIsBoundedByEviction() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeEventScope scope = new RuntimeEventScope("session", "run", "request", "agent");
+        registry.subscribe(scope, event -> { }).close();
+
+        for (int index = 1; index <= 3; index++) {
+            registry.publish(delta(scope, "llm-live", index, "chunk-" + index));
+        }
+        RuntimeEventLiveAttachment snapshot = registry.attach(scope, event -> { }, true).orElseThrow();
+        assertEquals(List.of(1L, 2L, 3L), snapshot.backlogSessionSeq());
+        snapshot.subscription().close();
+
+        int overflow = RuntimeEventSessionRegistry.MAX_BACKLOG_EVENTS + 3;
+        List<RuntimeEvent> events = new java.util.ArrayList<>();
+        registry.subscribe(scope, events::add);
+        for (int index = 1; index <= overflow; index++) {
+            registry.publish(draft(scope, RuntimeEventType.RUN_STATUS, new RunStatusPayload("RUNNING", "e-" + index)));
+        }
+        assertEquals(0L, registry.sessionSeq("run", events.get(0).getEventId()), "淘汰帧的旁路映射必须同步移除");
+        assertTrue(registry.sessionSeq("run", events.get(events.size() - 1).getEventId()) > 0L);
     }
 
     private RuntimeEventDraft delta(RuntimeEventScope scope, String llmInvocationId, int chunkIndex, String text) {

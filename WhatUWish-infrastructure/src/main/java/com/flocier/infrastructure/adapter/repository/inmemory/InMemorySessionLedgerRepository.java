@@ -24,17 +24,48 @@ public class InMemorySessionLedgerRepository implements ISessionLedgerRepository
     }
 
     @Override
-    public void update(SessionLedgerEntity entity) {
+    public synchronized void update(SessionLedgerEntity entity) {
         if (entity == null || entity.getSessionId() == null) {
             return;
         }
         for (int i = 0; i < storage.size(); i++) {
             if (entity.getSessionId().equals(storage.get(i).getSessionId())) {
+                // 全字段更新不得把 GREATEST 回写过的高水位覆盖成 null/更小值。
+                entity.setEventSeq(watermark(storage.get(i).getEventSeq(), entity.getEventSeq()));
                 storage.set(i, entity);
                 return;
             }
         }
         storage.add(entity);
+    }
+
+    @Override
+    public long findEventSeq(String sessionId) {
+        return findBySessionId(sessionId)
+                .map(SessionLedgerEntity::getEventSeq)
+                .filter(value -> value != null && value > 0L)
+                .orElse(0L);
+    }
+
+    @Override
+    public synchronized void bumpEventSeq(String sessionId, long eventSeq) {
+        if (sessionId == null || sessionId.isBlank() || eventSeq <= 0L) {
+            return;
+        }
+        String normalized = sessionId.trim();
+        for (int i = 0; i < storage.size(); i++) {
+            if (normalized.equals(storage.get(i).getSessionId())) {
+                SessionLedgerEntity existing = storage.get(i);
+                existing.setEventSeq(watermark(existing.getEventSeq(), eventSeq));
+                return;
+            }
+        }
+    }
+
+    private Long watermark(Long current, Long candidate) {
+        long safeCurrent = current == null ? 0L : Math.max(current, 0L);
+        long safeCandidate = candidate == null ? 0L : Math.max(candidate, 0L);
+        return Math.max(safeCurrent, safeCandidate);
     }
 
     @Override

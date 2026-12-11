@@ -28,6 +28,16 @@ public interface ISessionLedgerRepository {
     Optional<SessionLedgerEntity> findBySessionId(String sessionId);
 
     /**
+     * 读取会话内 SSE 事件高水位；会话不存在或列尚未迁移时返回 0。
+     */
+    long findEventSeq(String sessionId);
+
+    /**
+     * 以 GREATEST 语义回写会话内 SSE 高水位；不得回退已有值。
+     */
+    void bumpEventSeq(String sessionId, long eventSeq);
+
+    /**
      * 根据幂等键查询，避免重复创建 session。
      */
     Optional<SessionLedgerEntity> findByIdempotencyKey(String idempotencyKey);

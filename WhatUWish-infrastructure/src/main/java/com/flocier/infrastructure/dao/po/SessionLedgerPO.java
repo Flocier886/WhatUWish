@@ -32,6 +32,7 @@ public class SessionLedgerPO {
     private String extJson;
     private LocalDateTime startedAt;
     private LocalDateTime lastActiveAt;
+    private Long eventSeq;
     private Boolean pinned;
     private Boolean archived;
     private LocalDateTime deletedAt;

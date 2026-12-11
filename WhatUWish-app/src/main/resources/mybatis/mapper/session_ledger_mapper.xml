@@ -20,6 +20,8 @@
         <result column="ext_json" property="extJson"/>
         <result column="started_at" property="startedAt"/>
         <result column="last_active_at" property="lastActiveAt"/>
+        <!-- event_seq 只在迁移 SQL 执行后存在；迁移前 SELECT * 不含该列，MyBatis 会跳过未出现的映射。 -->
+        <result column="event_seq" property="eventSeq"/>
         <result column="create_time" property="createTime"/>
         <result column="update_time" property="updateTime"/>
     </resultMap>
@@ -83,6 +85,18 @@
     <select id="queryByIdempotencyKey" resultMap="SessionLedgerMap">
         SELECT * FROM session_ledger WHERE idempotency_key = #{idempotencyKey}
     </select>
+
+    <!-- 会话内 SSE 高水位。列由 docs/sql/session-event-seq.sql 引入；未迁移时调用方按 0 处理。 -->
+    <select id="queryEventSeq" resultType="java.lang.Long">
+        SELECT event_seq FROM session_ledger WHERE session_id = #{sessionId}
+    </select>
+
+    <!-- 只回写高水位，不触碰 last_active_at / update_time，避免影响会话排序。 -->
+    <update id="bumpEventSeq">
+        UPDATE session_ledger
+        SET event_seq = GREATEST(COALESCE(event_seq, 0), #{eventSeq})
+        WHERE session_id = #{sessionId}
+    </update>
 
     <!-- 键集分页：排序时间倒序 + 唯一标识倒序，保证同时间戳下跨页稳定。 -->
     <sql id="sessionCursor">

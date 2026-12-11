@@ -46,6 +46,20 @@ public class SessionLedgerRepository implements ISessionLedgerRepository {
     }
 
     @Override
+    public long findEventSeq(String sessionId) {
+        Long eventSeq = sessionLedgerDao.queryEventSeq(sessionId);
+        return eventSeq == null ? 0L : Math.max(eventSeq, 0L);
+    }
+
+    @Override
+    public void bumpEventSeq(String sessionId, long eventSeq) {
+        if (sessionId == null || sessionId.isBlank() || eventSeq <= 0L) {
+            return;
+        }
+        sessionLedgerDao.bumpEventSeq(sessionId.trim(), eventSeq);
+    }
+
+    @Override
     public List<SessionLedgerEntity> findRecentActiveSessions(Integer limit) {
         return sessionLedgerDao.queryRecentActiveSessions(limit).stream().map(this::toEntity).toList();
     }
@@ -122,6 +136,7 @@ public class SessionLedgerRepository implements ISessionLedgerRepository {
                 .extJson(writeExt(entity.getExt()))
                 .startedAt(toLocalDateTime(entity.getStartedAt()))
                 .lastActiveAt(toLocalDateTime(entity.getLastActiveAt()))
+                .eventSeq(entity.getEventSeq())
                 .pinned(entity.getPinned())
                 .archived(entity.getArchived())
                 .deletedAt(toLocalDateTime(entity.getDeletedAt()))
@@ -148,6 +163,7 @@ public class SessionLedgerRepository implements ISessionLedgerRepository {
                 .ext(readExt(po.getExtJson()))
                 .startedAt(toInstant(po.getStartedAt()))
                 .lastActiveAt(toInstant(po.getLastActiveAt()))
+                .eventSeq(po.getEventSeq())
                 .pinned(po.getPinned())
                 .archived(po.getArchived())
                 .deletedAt(toInstant(po.getDeletedAt()))

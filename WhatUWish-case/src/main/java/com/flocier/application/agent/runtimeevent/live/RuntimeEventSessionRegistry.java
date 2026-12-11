@@ -14,7 +14,9 @@ import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -26,6 +28,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import org.springframework.beans.factory.annotation.Autowired;
 
 /**
  * 管理实时 Run 的 sequence、终态约束、订阅广播与跨订阅者的有界 live 缓冲，不承担事实持久化。
@@ -46,13 +49,21 @@ public class RuntimeEventSessionRegistry {
     private static final long SWEEP_INTERVAL_SECONDS = 30L;
 
     private final ConcurrentHashMap<String, Session> sessions = new ConcurrentHashMap<>();
+    private final SessionEventClock sessionEventClock;
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread thread = new Thread(r, "runtime-event-heartbeat");
         thread.setDaemon(true);
         return thread;
     });
 
+    /** 测试/手工构造使用内存时钟；生产由 Spring 注入持久化时钟。 */
     public RuntimeEventSessionRegistry() {
+        this(new SessionEventClock());
+    }
+
+    @Autowired
+    public RuntimeEventSessionRegistry(SessionEventClock sessionEventClock) {
+        this.sessionEventClock = sessionEventClock == null ? new SessionEventClock() : sessionEventClock;
         scheduler.scheduleAtFixedRate(this::sweepIdleSessionsSafely,
                 SWEEP_INTERVAL_SECONDS, SWEEP_INTERVAL_SECONDS, TimeUnit.SECONDS);
     }
@@ -98,6 +109,18 @@ public class RuntimeEventSessionRegistry {
     /** 进程内是否存在该 Run 的实时会话；只读，不创建。缓冲保留期间即使无订阅者也返回 true。 */
     public boolean hasLiveSession(String runId) {
         return runId != null && sessions.containsKey(runId);
+    }
+
+    /**
+     * 查询某个 live 事件的会话 seq；仅作为「事件 → 会话 seq」的有界旁路映射，
+     * 不进入 {@link RuntimeEvent} 信封。事件已从 backlog 淘汰时返回 0。
+     */
+    public long sessionSeq(String runId, String eventId) {
+        Session session = runId == null ? null : sessions.get(runId);
+        if (session == null || eventId == null) {
+            return 0L;
+        }
+        return session.sessionSeq(eventId);
     }
 
     /** 非敏感 backlog 指标，供续接诊断与测试使用。 */
@@ -185,6 +208,8 @@ public class RuntimeEventSessionRegistry {
         private final Set<RuntimeEventSubscriber> subscribers = ConcurrentHashMap.newKeySet();
         private final Set<String> publishedFacts = ConcurrentHashMap.newKeySet();
         private final Deque<BacklogFrame> backlog = new ArrayDeque<>();
+        /** 与会话 backlog 同生命周期的有界旁路映射；淘汰帧时同步移除，避免无界增长。 */
+        private final Map<String, Long> eventSeqByEventId = new LinkedHashMap<>();
         private long backlogBytes;
         private long evictedEvents;
         private long evictedBytes;
@@ -205,11 +230,14 @@ public class RuntimeEventSessionRegistry {
             lastActivityMillis = System.currentTimeMillis();
             subscribers.add(subscriber);
             List<RuntimeEvent> snapshot = new ArrayList<>(backlog.size());
+            List<Long> snapshotSeqs = new ArrayList<>(backlog.size());
             for (BacklogFrame frame : backlog) {
                 snapshot.add(frame.event());
+                snapshotSeqs.add(frame.sessionSeq());
             }
             return new RuntimeEventLiveAttachment(
-                    () -> unsubscribe(scope.getRunId(), subscriber), List.copyOf(snapshot));
+                    () -> unsubscribe(scope.getRunId(), subscriber),
+                    List.copyOf(snapshot), List.copyOf(snapshotSeqs));
         }
 
         private synchronized void detach(RuntimeEventSubscriber subscriber) {
@@ -223,6 +251,11 @@ public class RuntimeEventSessionRegistry {
 
         private synchronized int backlogSize() {
             return backlog.size();
+        }
+
+        private synchronized long sessionSeq(String eventId) {
+            Long seq = eventSeqByEventId.get(eventId);
+            return seq == null ? 0L : seq;
         }
 
         private synchronized BacklogStats backlogStats() {
@@ -248,12 +281,18 @@ public class RuntimeEventSessionRegistry {
                 return;
             }
             long nextSequence = sequence.incrementAndGet();
+            // 会话 seq 只存在于 registry 旁路，不写入 RuntimeEvent 信封。
+            long sessionSeq = sessionEventClock.next(scope.getSessionId());
             RuntimeEvent event = new RuntimeEvent(RuntimeEvent.SCHEMA_VERSION_V1, eventId(draft), nextSequence,
                     draft.getEventType(), draft.getOccurredAt() == null ? Instant.now() : draft.getOccurredAt(), draft.getSessionId(),
                     draft.getRunId(), draft.getRequestId(), draft.getAgentId(), draft.getPayload());
             lastActivityMillis = System.currentTimeMillis();
-            appendBacklog(event);
+            appendBacklog(event, sessionSeq);
             if (event.isTerminal()) terminal.set(true);
+            if (SessionEventClock.isDurable(event.getEventType())) {
+                // GREATEST 回写；失败只 WARN，不阻断已分配 seq 的事件发布。
+                sessionEventClock.persist(scope.getSessionId(), sessionSeq);
+            }
             for (RuntimeEventSubscriber subscriber : subscribers) {
                 try {
                     subscriber.onEvent(event);
@@ -266,13 +305,15 @@ public class RuntimeEventSessionRegistry {
         }
 
         /** 有界双上限：淘汰最旧帧，至少保留最新一帧；只记录非敏感计数。 */
-        private void appendBacklog(RuntimeEvent event) {
-            BacklogFrame frame = new BacklogFrame(event, eventBytes(event));
+        private void appendBacklog(RuntimeEvent event, long sessionSeq) {
+            BacklogFrame frame = new BacklogFrame(event, sessionSeq, eventBytes(event));
             backlog.addLast(frame);
+            eventSeqByEventId.put(event.getEventId(), sessionSeq);
             backlogBytes += frame.bytes();
             while (backlog.size() > MAX_BACKLOG_EVENTS
                     || (backlogBytes > MAX_BACKLOG_BYTES && backlog.size() > 1)) {
                 BacklogFrame evicted = backlog.removeFirst();
+                eventSeqByEventId.remove(evicted.event().getEventId(), evicted.sessionSeq());
                 backlogBytes -= evicted.bytes();
                 evictedEvents++;
                 evictedBytes += evicted.bytes();
@@ -312,6 +353,6 @@ public class RuntimeEventSessionRegistry {
         }
     }
 
-    private record BacklogFrame(RuntimeEvent event, int bytes) {
+    private record BacklogFrame(RuntimeEvent event, long sessionSeq, int bytes) {
     }
 }

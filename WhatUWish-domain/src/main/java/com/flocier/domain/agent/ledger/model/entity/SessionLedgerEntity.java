@@ -47,6 +47,8 @@ public class SessionLedgerEntity {
     private Instant startedAt;
     /** 最近活跃时间。 */
     private Instant lastActiveAt;
+    /** 会话内 SSE 事件高水位；delta 占号但不逐帧回写。 */
+    private Long eventSeq;
     /** 是否置顶；会话生命周期关闭或迁移前为 null。 */
     private Boolean pinned;
     /** 是否归档；会话生命周期关闭或迁移前为 null。 */
