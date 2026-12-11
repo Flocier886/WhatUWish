@@ -17,6 +17,8 @@ export const MAIN_REQUEST_ID = 'e2e-main-request';
 export const MAIN_AGENT_ID = 'e2e-main-agent';
 export const MAIN_ARTIFACT_ID = 'e2e-main-artifact';
 export const MAIN_ARTIFACT_NAME = '主旅程验收报告.md';
+/** 预览正文；同时包含文件名，供检查器 viewer 的可见文本断言。 */
+export const MAIN_ARTIFACT_PREVIEW_TEXT = '主旅程输入、运行状态与产物已核对完成。';
 
 const occurredAt = '2026-11-30T10:00:00.000Z';
 const userTask = '为 Wave 收口整理一份主旅程验收结论。';
@@ -250,6 +252,33 @@ export function installMainJourneyContract(page: Page, options: { terminalOn?: '
 
     if (/\/runtime-events\/sessions\/[^/]+\/desktop-controls$/.test(path)) {
       return json([]);
+    }
+
+    // 真实契约：GET /api/v1/artifacts/runs/{runId}/{artifactId}/preview
+    // 成功返回原始文本（非 envelope），非二进制内容固定 text/plain; charset=UTF-8。
+    // 见 WhatUWish-trigger ArtifactContentController#preview 与前端
+    // HttpArtifactContentDataSource#loadPreview。
+    if (/\/api\/v1\/artifacts\/runs\/[^/]+\/[^/]+\/preview$/.test(path) && method === 'GET') {
+      const match = path.match(/\/api\/v1\/artifacts\/runs\/([^/]+)\/([^/]+)\/preview$/);
+      const [, runId, artifactId] = match ?? [];
+      if (runId === MAIN_RUN_ID && artifactId === MAIN_ARTIFACT_ID) {
+        return route.fulfill({
+          status: 200,
+          contentType: 'text/plain; charset=UTF-8',
+          headers,
+          body: `# ${MAIN_ARTIFACT_NAME}\n\n${MAIN_ARTIFACT_PREVIEW_TEXT}\n`,
+        });
+      }
+      return route.fulfill({
+        status: 404,
+        contentType: 'application/json',
+        headers,
+        body: JSON.stringify({
+          code: 'NOT_FOUND',
+          info: '内容不存在或已被删除',
+          error: { code: 'NOT_FOUND', message: '内容不存在或已被删除', retryable: false, action: 'BACK' },
+        }),
+      });
     }
 
     if (path.endsWith('/browser/status')) return json({ connected: false });
