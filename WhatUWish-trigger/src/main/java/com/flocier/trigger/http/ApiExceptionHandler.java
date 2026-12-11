@@ -10,6 +10,7 @@ import com.flocier.types.artifact.model.ArtifactAccessState;
 import com.flocier.types.auth.exception.AuthValidationException;
 import com.flocier.types.auth.exception.AuthenticationException;
 import com.flocier.types.auth.exception.AuthorizationException;
+import com.flocier.types.auth.exception.LoginRateLimitedException;
 import com.flocier.types.auth.exception.PasswordPolicyException;
 import com.flocier.types.auth.exception.ResourceAccessDeniedException;
 import com.flocier.types.exception.ApiErrorCode;
@@ -22,6 +23,8 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.BindException;
@@ -70,6 +73,23 @@ public class ApiExceptionHandler {
     public ResponseEntity<Response<Void>> handleAuthentication(AuthenticationException exception) {
         ApiErrorCode errorCode = authErrorCode(exception.getCode());
         return ApiErrorResponses.entity(errorCode, exception.getCode(), curated(exception.getMessage(), exception.getCode(), errorCode));
+    }
+
+    /**
+     * 登录失败限流：429 + 稳定业务码 + Retry-After 秒数。文案与普通登录失败保持同样克制，
+     * 不携带账号是否存在等信息。
+     */
+    @ExceptionHandler(LoginRateLimitedException.class)
+    public ResponseEntity<Response<Void>> handleLoginRateLimited(LoginRateLimitedException exception) {
+        ApiErrorCode errorCode = ApiErrorCode.RATE_LIMITED;
+        String traceId = TraceContext.currentOrNew();
+        Response<Void> body = ApiErrorResponses.body(errorCode, exception.getCode(), exception.getMessage(),
+                errorCode.getHttpStatus(), traceId);
+        return ResponseEntity.status(errorCode.getHttpStatus())
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(TraceContext.HEADER_NAME, traceId)
+                .header(HttpHeaders.RETRY_AFTER, Long.toString(Math.max(1L, exception.getRetryAfterSeconds())))
+                .body(body);
     }
 
     @ExceptionHandler(AuthorizationException.class)

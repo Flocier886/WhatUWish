@@ -25,6 +25,7 @@ public class AuthProperties implements InitializingBean {
     private RefreshCookie refreshCookie = new RefreshCookie();
     private Registration registration = new Registration();
     private Bootstrap bootstrap = new Bootstrap();
+    private LoginRateLimit loginRateLimit = new LoginRateLimit();
 
     @Override
     public void afterPropertiesSet() {
@@ -69,6 +70,18 @@ public class AuthProperties implements InitializingBean {
         if (bootstrapLogin && !StringUtils.hasText(bootstrap.getAdminNickname())) {
             bootstrap.setAdminNickname(bootstrap.getAdminLoginName());
         }
+        if (loginRateLimit == null) {
+            throw new IllegalStateException("auth.login-rate-limit 配置缺失");
+        }
+        if (loginRateLimit.getWindowSeconds() <= 0) {
+            throw new IllegalStateException("auth.login-rate-limit.window-seconds 必须为正数");
+        }
+        if (loginRateLimit.getLoginMaxFailures() <= 0) {
+            throw new IllegalStateException("auth.login-rate-limit.login-max-failures 必须为正数");
+        }
+        if (loginRateLimit.getIpMaxFailures() <= 0) {
+            throw new IllegalStateException("auth.login-rate-limit.ip-max-failures 必须为正数");
+        }
     }
 
     @Getter
@@ -105,6 +118,19 @@ public class AuthProperties implements InitializingBean {
     public static class Registration {
         /** 生产环境可通过配置关闭开放注册。 */
         private boolean enabled = true;
+    }
+
+    @Getter
+    @Setter
+    public static class LoginRateLimit {
+        /** 默认开启；生产应急可关闭，关闭后登录不再累计失败次数。 */
+        private boolean enabled = true;
+        /** 固定窗口长度，默认 10 分钟。 */
+        private long windowSeconds = 600;
+        /** 同一登录名在一个窗口内允许的失败次数。 */
+        private int loginMaxFailures = 5;
+        /** 同一客户端 IP 在一个窗口内允许的失败次数。 */
+        private int ipMaxFailures = 20;
     }
 
     @Getter

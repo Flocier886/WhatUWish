@@ -7,9 +7,11 @@ import com.flocier.api.dto.AuthRegisterRequestDTO;
 import com.flocier.api.dto.AuthTokenResponseDTO;
 import com.flocier.api.response.Response;
 import com.flocier.application.agent.auth.AuthApplicationService;
+import com.flocier.application.agent.auth.LoginRateLimiter;
 import com.flocier.types.auth.AuthenticatedUser;
 import com.flocier.types.auth.UserRequestContext;
 import com.flocier.types.auth.config.AuthProperties;
+import com.flocier.types.auth.exception.AuthenticationException;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
@@ -33,6 +35,7 @@ public class AuthController {
 
     private final AuthApplicationService authApplicationService;
     private final AuthProperties authProperties;
+    private final LoginRateLimiter loginRateLimiter;
 
     @PostMapping("/register")
     public ResponseEntity<Response<AuthTokenResponseDTO>> register(@RequestBody AuthRegisterRequestDTO request,
@@ -46,8 +49,18 @@ public class AuthController {
     @PostMapping("/login")
     public ResponseEntity<Response<AuthTokenResponseDTO>> login(@RequestBody AuthLoginRequestDTO request,
                                                                 HttpServletRequest httpRequest) {
-        AuthApplicationService.AuthTokenResult result = authApplicationService.login(
-                request.getLoginName(), request.getPassword(), clientInfo(httpRequest), Instant.now());
+        String clientIp = clientIp(httpRequest);
+        // 密码校验前先检查限流，避免被无限次在线尝试；限流与密码错误都不暴露账号存在性。
+        loginRateLimiter.requireAllowed(request.getLoginName(), clientIp);
+        AuthApplicationService.AuthTokenResult result;
+        try {
+            result = authApplicationService.login(
+                    request.getLoginName(), request.getPassword(), clientInfo(httpRequest), Instant.now());
+        } catch (AuthenticationException exception) {
+            loginRateLimiter.recordFailure(request.getLoginName(), clientIp);
+            throw exception;
+        }
+        loginRateLimiter.recordSuccess(request.getLoginName());
         return tokenResponse(result);
     }
 
@@ -110,6 +123,14 @@ public class AuthController {
             userAgent = userAgent.substring(0, 512);
         }
         return new AuthApplicationService.ClientInfo(deviceName, request.getRemoteAddr(), userAgent);
+    }
+
+    /**
+     * 项目没有受信代理配置，因此不读取 X-Forwarded-For（客户端可伪造以绕过限流）。
+     * 若部署在反向代理后，应在容器/Spring 的可信代理层统一处理。
+     */
+    private String clientIp(HttpServletRequest request) {
+        return request.getRemoteAddr();
     }
 
     private String readRefreshToken(HttpServletRequest request) {

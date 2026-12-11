@@ -1,6 +1,7 @@
 package com.flocier.test.api;
 
 import com.flocier.application.agent.auth.AuthApplicationService;
+import com.flocier.application.agent.auth.LoginRateLimiter;
 import com.flocier.trigger.http.ApiExceptionHandler;
 import com.flocier.trigger.http.auth.AuthController;
 import com.flocier.trigger.http.support.TraceContext;
@@ -28,6 +29,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Clock;
 import java.time.Instant;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -55,7 +57,8 @@ public class ApiExceptionHandlerTest {
         AuthApplicationService authService = Mockito.mock(AuthApplicationService.class);
         Mockito.when(authService.login(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(Instant.class)))
                 .thenThrow(new AuthenticationException("LOGIN_FAILED", "登录名或密码错误"));
-        auth = MockMvcBuilders.standaloneSetup(new AuthController(authService, properties))
+        auth = MockMvcBuilders.standaloneSetup(new AuthController(authService, properties,
+                        new LoginRateLimiter(properties, Clock.systemUTC())))
                 .setControllerAdvice(new ApiExceptionHandler())
                 .build();
     }

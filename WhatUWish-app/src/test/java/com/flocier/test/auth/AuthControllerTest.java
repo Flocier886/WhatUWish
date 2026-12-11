@@ -1,6 +1,7 @@
 package com.flocier.test.auth;
 
 import com.flocier.application.agent.auth.AuthApplicationService;
+import com.flocier.application.agent.auth.LoginRateLimiter;
 import com.flocier.trigger.http.auth.AuthController;
 import com.flocier.types.auth.AuthenticatedUser;
 import com.flocier.types.auth.UserRequestContext;
@@ -17,6 +18,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.time.Clock;
 import java.time.Instant;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -28,11 +30,13 @@ public class AuthControllerTest {
 
     private final AuthApplicationService authService = Mockito.mock(AuthApplicationService.class);
     private final AuthProperties properties = properties();
+    private final LoginRateLimiter loginRateLimiter = new LoginRateLimiter(properties, Clock.systemUTC());
     private MockMvc mockMvc;
 
     @Before
     public void setUp() {
-        mockMvc = MockMvcBuilders.standaloneSetup(new AuthController(authService, properties)).build();
+        mockMvc = MockMvcBuilders.standaloneSetup(new AuthController(authService, properties, loginRateLimiter))
+                .build();
     }
 
     @After
