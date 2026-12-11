@@ -98,4 +98,16 @@ class RunCancellationRegistryTest {
 
         assertDoesNotThrow(() -> registry.register("run-2", "session-1"));
     }
+
+    @Test
+    void activeRunLookupBySessionIsReadOnlyAndFollowsLifecycle() {
+        assertTrue(registry.findActiveRunIdBySession("session-1").isEmpty());
+
+        registry.register("run-1", "session-1");
+        assertEquals("run-1", registry.findActiveRunIdBySession("session-1").orElseThrow());
+        assertTrue(registry.find("run-1").isPresent(), "只读查询不得注销句柄");
+
+        registry.acknowledgeTerminal("run-1", "COMPLETED");
+        assertTrue(registry.findActiveRunIdBySession("session-1").isEmpty());
+    }
 }

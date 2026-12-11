@@ -51,6 +51,24 @@ public class RunCancellationRegistry {
         return StringUtils.hasText(runId) ? Optional.ofNullable(handles.get(runId)) : Optional.empty();
     }
 
+    /**
+     * 只读查询会话当前正在运行的 Run；不会创建、修改或延长任何句柄。
+     *
+     * <p>会话级跟随流用它把 sessionId 解析成活跃 runId。句柄已被注销但索引残留时
+     * 顺手清理并返回空，避免跟随到一个已经结束的 Run。</p>
+     */
+    public Optional<String> findActiveRunIdBySession(String sessionId) {
+        if (!StringUtils.hasText(sessionId)) return Optional.empty();
+        String sid = sessionId.trim();
+        String runId = activeRunBySession.get(sid);
+        if (runId == null) return Optional.empty();
+        if (!handles.containsKey(runId)) {
+            activeRunBySession.remove(sid, runId);
+            return Optional.empty();
+        }
+        return Optional.of(runId);
+    }
+
     /** 只有存在活跃令牌且首次受理时返回 true。 */
     public boolean requestCancel(String runId) {
         RunCancellationHandle handle = handles.get(runId);

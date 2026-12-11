@@ -31,6 +31,8 @@ import com.flocier.domain.agent.runtime.userinput.UserInputRequestRecord;
 import com.flocier.types.exception.BizException;
 import com.flocier.types.exception.ConflictException;
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRecord;
+import com.flocier.application.agent.runtimeevent.follow.SessionFollowApplicationService;
+import com.flocier.application.agent.runtimeevent.follow.SessionFollowTarget;
 import com.flocier.application.agent.runtimeevent.live.RuntimeEventScope;
 import com.flocier.application.agent.runtimeevent.live.RuntimeEventSessionRegistry;
 import com.flocier.application.agent.runtimeevent.history.RuntimeHistoryQueryService;
@@ -75,6 +77,7 @@ public class RuntimeEventController {
     @Resource private RunCancellationRegistry runCancellationRegistry;
     @Resource private RuntimeEventSessionRegistry runtimeEventSessionRegistry;
     @Resource private RuntimeHistoryQueryService runtimeHistoryQueryService;
+    @Resource private SessionFollowApplicationService sessionFollowApplicationService;
     @Resource private SessionLifecycleService sessionLifecycleService;
     @Resource private ConversationFileSessionService conversationFileSessionService;
     @Resource private ConversationFileService conversationFileService;
@@ -170,11 +173,44 @@ public class RuntimeEventController {
             HttpServletResponse response) {
         RuntimeRunReplayDTO run = runtimeHistoryQueryService.findRun(runId)
                 .orElseThrow(() -> new ResourceAccessDeniedException("RESOURCE_NOT_FOUND", "运行不存在或已删除"));
+        return streamRunEvents(run, lastEventId, false, response);
+    }
+
+    /**
+     * 会话级只读跟随流：不创建 Run，按 sessionId 解析当前应跟随的 Run。
+     *
+     * <p>有活跃 Run 时等价订阅该 Run 的实时流并从游标后续发；无活跃 Run 时回放最近一个
+     * Run 的已落账事件，推送终态后关闭。游标来自其它 Run 时只跟随该 Run，不混流。
+     * 跨用户 / 不存在统一 404，响应头 {@code X-Run-Id} 标明当前跟随的 Run。</p>
+     */
+    @GetMapping(value = "sessions/{sessionId}/events", produces = "text/event-stream")
+    public ResponseBodyEmitter followSessionEvents(@PathVariable("sessionId") String sessionId,
+            @RequestParam(name = "lastEventId", required = false) String lastEventIdQuery,
+            @RequestHeader(name = "Last-Event-ID", required = false) String lastEventIdHeader,
+            HttpServletResponse response) {
+        // 沿用旧客户端习惯：显式 query 优先，其次标准 SSE 头。
+        String lastEventId = StringUtils.hasText(lastEventIdQuery) ? lastEventIdQuery : lastEventIdHeader;
+        SessionFollowTarget target = sessionFollowApplicationService.resolve(sessionId, lastEventId);
+        return streamRunEvents(target.run(), lastEventId, true, response);
+    }
+
+    /**
+     * Run 级与会话级跟随流共用的 SSE 写出协议。
+     *
+     * <p>终态 Run、或非终态但没有同进程 worker（进程重启遗留）只补发已持久化事件后关闭，
+     * 不创建内存会话。活跃 Run 先挂接实时会话再补发 replay，保证断线窗口不丢帧。</p>
+     */
+    private ResponseBodyEmitter streamRunEvents(RuntimeRunReplayDTO run, String lastEventId,
+                                                boolean exposeRunId, HttpServletResponse response) {
         response.setContentType("text/event-stream");
         response.setCharacterEncoding("UTF-8");
         response.setHeader("Cache-Control", "no-cache");
         response.setHeader("Connection", "keep-alive");
+        if (exposeRunId) {
+            response.setHeader("X-Run-Id", run.getRunId());
+        }
         ResponseBodyEmitter emitter = new ResponseBodyEmitter(0L);
+        String runId = run.getRunId();
         // 终态 Run 不创建内存会话；非终态但没有同进程 worker（进程重启遗留）同样只补发。
         if (!"RUNNING".equalsIgnoreCase(run.getStatus()) || runCancellationRegistry.find(runId).isEmpty()) {
             RuntimeEventSseEmitterSubscription.writeReplayOnly(emitter, run, lastEventId);

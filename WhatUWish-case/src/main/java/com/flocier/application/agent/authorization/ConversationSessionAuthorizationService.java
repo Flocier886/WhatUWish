@@ -51,6 +51,24 @@ public class ConversationSessionAuthorizationService {
      * @throws AuthorizationException        已归档只读会话（403）
      */
     public void requireRunStartAccess(String sessionId, AuthenticatedUser user) {
+        SessionLedgerEntity session = requireVisibleSession(sessionId, user);
+        if (lifecycleEnabled && session != null && Boolean.TRUE.equals(session.getArchived())) {
+            // 归档会话在前端是只读详情页；继续对话会绕过“只读”语义。
+            throw new AuthorizationException("SESSION_ARCHIVED", "会话已归档，仅可查看，不能继续对话");
+        }
+    }
+
+    /**
+     * 只读接入（跟随流、历史回放等）的会话归属校验。
+     *
+     * <p>与启动 Run 共用存在性 / 归属规则，但不拒绝已归档会话：只读跟随不改变会话内容。
+     * 跨用户、未知、已删除统一 {@link ResourceAccessDeniedException}（404）。</p>
+     */
+    public void requireSessionAccess(String sessionId, AuthenticatedUser user) {
+        requireVisibleSession(sessionId, user);
+    }
+
+    private SessionLedgerEntity requireVisibleSession(String sessionId, AuthenticatedUser user) {
         if (user == null || !StringUtils.hasText(user.getUserId())) {
             throw new AuthenticationException("UNAUTHENTICATED", "当前请求缺少认证身份");
         }
@@ -61,8 +79,8 @@ public class ConversationSessionAuthorizationService {
                 ? sessionLedgerRepository.findLifecycleBySessionId(sessionId)
                 : sessionLedgerRepository.findBySessionId(sessionId);
         if (session.isPresent()) {
-            requireAccessible(session.get(), user);
-            return;
+            requireVisible(session.get(), user);
+            return session.get();
         }
         // 首次 Run 只签发了文件会话；会话账本要到落账阶段才创建。
         ConversationFileSession fileSession = (lifecycleEnabled
@@ -75,18 +93,15 @@ public class ConversationSessionAuthorizationService {
         if (!OwnershipPolicy.canAccess(user.getUserId(), user.getRole(), fileSession.userId())) {
             throw notFound();
         }
+        return null;
     }
 
-    private void requireAccessible(SessionLedgerEntity session, AuthenticatedUser user) {
+    private void requireVisible(SessionLedgerEntity session, AuthenticatedUser user) {
         if (lifecycleEnabled && session.getDeletedAt() != null) {
             throw notFound();
         }
         if (!OwnershipPolicy.canAccess(user.getUserId(), user.getRole(), session.getUserId())) {
             throw notFound();
-        }
-        if (lifecycleEnabled && Boolean.TRUE.equals(session.getArchived())) {
-            // 归档会话在前端是只读详情页；继续对话会绕过“只读”语义。
-            throw new AuthorizationException("SESSION_ARCHIVED", "会话已归档，仅可查看，不能继续对话");
         }
     }
 
