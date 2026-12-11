@@ -33,7 +33,14 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
-/** 真实 MySQL 验证会话/运行归属写入与按用户过滤查询。 */
+/**
+ * 真实 MySQL 验证会话归属查询与 Run 事实的会话级读取。
+ *
+ * <p>Run 的用户过滤不属于仓储层职责：运行时读路径由 {@code RuntimeHistoryQueryService}
+ * 先校验会话/运行归属（见 {@code HistoryUserScopeTest}），写路径由
+ * {@code LedgerRecordingService} 在落库前校验。因此这里不再断言生产运行查询按用户过滤，
+ * 只验证会话归属事实与 Run 按会话读取。</p>
+ */
 @RunWith(SpringRunner.class)
 @ContextConfiguration(initializers = TemporarySchemaContextInitializer.class)
 @SpringBootTest(classes = LedgerUserOwnershipMysqlTest.MysqlTestConfiguration.class,
@@ -86,7 +93,7 @@ public class LedgerUserOwnershipMysqlTest {
     }
 
     @Test
-    public void shouldFilterSessionsRunsByOwnerAndKeepLegacyAdminOnly() {
+    public void shouldFilterSessionsByOwnerAndReadRunFactsBySession() {
         Instant now = Instant.now();
         String userA = "user-a";
         String userB = "user-b";
@@ -110,11 +117,13 @@ public class LedgerUserOwnershipMysqlTest {
         Assert.assertTrue(legacySessions.stream().anyMatch(item -> legacySession.equals(item.getSessionId())));
         Assert.assertTrue(legacySessions.stream().allMatch(item -> item.getUserId() == null || item.getUserId().isBlank()));
 
-        List<RunLedgerEntity> userARuns = runRepository.findBySessionIdAndUser(sessionA, userA, 100);
-        Assert.assertEquals(1, userARuns.size());
-        Assert.assertEquals(userA, userARuns.get(0).getUserId());
-        Assert.assertTrue(runRepository.findBySessionIdAndUser(sessionA, userB, 100)
-                .stream().allMatch(item -> userB.equals(item.getUserId())));
+        // 仓储层只提供会话级 Run 事实读取；归属过滤由读侧边界（RuntimeHistoryQueryService）
+        // 与写侧边界（LedgerRecordingService）负责，仓储层不再保留"看似已按用户过滤"的死查询。
+        List<RunLedgerEntity> sessionRuns = runRepository.findBySessionId(sessionA, 100);
+        Assert.assertEquals(2, sessionRuns.size());
+        Assert.assertTrue(sessionRuns.stream().anyMatch(item -> userA.equals(item.getUserId())));
+        Assert.assertTrue(sessionRuns.stream().anyMatch(item -> userB.equals(item.getUserId())));
+        Assert.assertTrue(sessionRuns.stream().allMatch(item -> sessionA.equals(item.getSessionId())));
     }
 
     private SessionLedgerEntity session(String sessionId, String userId, Instant now) {

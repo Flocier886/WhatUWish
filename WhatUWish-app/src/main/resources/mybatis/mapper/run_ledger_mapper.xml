@@ -91,13 +91,6 @@
         LIMIT #{limit}
     </select>
 
-    <select id="queryBySessionIdAndUser" resultMap="RunLedgerMap">
-        SELECT * FROM run_ledger
-        WHERE session_id = #{sessionId} AND user_id = #{userId}
-        ORDER BY started_at DESC, run_id DESC
-        LIMIT #{limit}
-    </select>
-
     <select id="queryByTraceId" resultMap="RunLedgerMap">
         SELECT * FROM run_ledger
         <where>

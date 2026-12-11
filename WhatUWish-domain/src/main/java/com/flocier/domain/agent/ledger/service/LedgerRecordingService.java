@@ -30,7 +30,6 @@ import com.flocier.domain.agent.ledger.model.vo.SessionLedgerStatus;
 import com.flocier.types.auth.AuthenticatedUser;
 import com.flocier.types.auth.OwnershipPolicy;
 import com.flocier.types.auth.UserRequestContext;
-import com.flocier.types.auth.exception.ResourceAccessDeniedException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -89,9 +88,14 @@ public class LedgerRecordingService {
         String requestId = context == null ? null : context.getRequestId();
         String traceId = resolveTraceId(context, requestId, sessionId);
         String idempotencyKey = String.join(":", "run", "start", defaultString(runId));
+        String userId = resolveUserId(context);
         Optional<RunLedgerEntity> existingStart = runLedgerRepository.findByIdempotencyKey(idempotencyKey);
         if (existingStart.isPresent()) {
             RunLedgerEntity entity = existingStart.get();
+            SessionLedgerEntity contextSession = findSession(sessionId);
+            // 幂等分支也会回填 queryText；归属校验必须在任何 update 之前，避免他人身份改写既有 Run。
+            // 归属会话优先取 Run 自身的 sessionId，防止调用方用自己的会话掩盖他人的 Run 归属。
+            requireWriteOwnership(findOwnershipSession(entity, sessionId, contextSession), entity, userId);
             String recoveredQuery = firstNonBlank(effectiveQueryText(entity), queryText(context));
             if (StringUtils.isBlank(entity.getQueryText()) && StringUtils.isNotBlank(recoveredQuery)) {
                 entity.setQueryText(recoveredQuery);
@@ -102,8 +106,11 @@ public class LedgerRecordingService {
             return entity;
         }
         Instant now = Instant.now();
-        String userId = resolveUserId(context);
-        touchSessionOnRunStart(sessionId, userId, agentId, requestId, context == null ? null : context.getQuery(), now);
+        SessionLedgerEntity existingSession = findSession(sessionId);
+        // 先把归属校验前移到会话/Run 的任何写入之前，拒绝时不得留下半条会话或隐式 Run。
+        requireWriteOwnership(existingSession, null, userId);
+        touchSessionOnRunStart(existingSession, sessionId, userId, agentId, requestId,
+                context == null ? null : context.getQuery(), now);
         log.info("ledger run start record, agentId={}, triggerSource={}, sessionId={}, runId={}, requestId={}, traceId={}",
                 agentId,
                 triggerSource,
@@ -149,6 +156,14 @@ public class LedgerRecordingService {
         String sessionId = context == null ? null : context.getSessionId();
         String requestId = context == null ? null : context.getRequestId();
         String traceId = resolveTraceId(context, requestId, sessionId);
+        String userId = resolveUserId(context);
+        Optional<RunLedgerEntity> existingRun = runLedgerRepository.findByRunId(runId);
+        RunLedgerEntity existing = existingRun.orElse(null);
+        SessionLedgerEntity existingSession = findSession(sessionId);
+        // 旧实现先 update Run、再在 touchSession 中校验会话归属；跨用户 finish 会先覆盖他人
+        // Run 的状态/摘要/错误。这里把归属校验前移到构建、修改和落库之前，并且归属会话
+        // 优先取 Run 自身的 sessionId，避免 context.sessionId 与 Run.sessionId 不一致时被绕过。
+        requireWriteOwnership(findOwnershipSession(existing, sessionId, existingSession), existing, userId);
         Instant now = Instant.now();
         log.info("ledger run finish record, sessionId={}, runId={}, requestId={}, traceId={}, status={}, errorCode={}, summaryLength={}",
                 sessionId,
@@ -158,8 +173,6 @@ public class LedgerRecordingService {
                 status,
                 errorCode,
                 summary == null ? 0 : summary.length());
-        String userId = resolveUserId(context);
-        Optional<RunLedgerEntity> existingRun = runLedgerRepository.findByRunId(runId);
         RunLedgerEntity entity = existingRun
                 .orElseGet(() -> RunLedgerEntity.builder()
                         .runId(runId)
@@ -184,7 +197,7 @@ public class LedgerRecordingService {
         } else {
             runLedgerRepository.save(entity);
         }
-        touchSessionOnRunFinish(sessionId, userId, requestId, status, summary, now);
+        touchSessionOnRunFinish(existingSession, sessionId, userId, requestId, status, summary, now);
         return entity;
     }
 
@@ -1063,16 +1076,19 @@ public class LedgerRecordingService {
         return expected.equalsIgnoreCase(defaultString(actual));
     }
 
-    /** 当主链路未显式创建 run 时，按最小信息补一条隐式 run，保证子账本可关联。 */
-    private void touchSessionOnRunStart(String sessionId, String userId, String agentId, String requestId,
-                                        String queryText, Instant now) {
+    /**
+     * 当主链路未显式创建 run 时，按最小信息补一条隐式 run，保证子账本可关联。
+     * 归属校验由调用方在任何写入前完成，本方法不再重复校验，以保证拒绝路径零行变更。
+     */
+    private void touchSessionOnRunStart(SessionLedgerEntity existing, String sessionId, String userId, String agentId,
+                                        String requestId, String queryText, Instant now) {
         if (StringUtils.isBlank(sessionId)) {
             return;
         }
-        Optional<SessionLedgerEntity> existing = sessionLedgerRepository.findBySessionId(sessionId);
-        boolean exists = existing.isPresent();
-        SessionLedgerEntity session = existing
-                .orElseGet(() -> SessionLedgerEntity.builder()
+        boolean exists = existing != null;
+        SessionLedgerEntity session = exists
+                ? existing
+                : SessionLedgerEntity.builder()
                         .sessionId(sessionId)
                         .userId(userId)
                         .agentId(agentId)
@@ -1085,10 +1101,7 @@ public class LedgerRecordingService {
                         .idempotencyKey(String.join(":", "session", "create", defaultString(sessionId)))
                         .createdAt(now)
                         .updatedAt(now)
-                        .build());
-        if (exists) {
-            requireSessionOwnership(session, userId);
-        }
+                        .build();
         session.setAgentId(firstNonBlank(agentId, session.getAgentId()));
         session.setStatus(SessionLedgerStatus.ACTIVE.name());
         session.setLatestRequestId(firstNonBlank(requestId, session.getLatestRequestId()));
@@ -1106,16 +1119,16 @@ public class LedgerRecordingService {
         }
     }
 
-    private void touchSessionOnRunFinish(String sessionId, String userId, String requestId, String status,
-                                         String summary, Instant now) {
+    private void touchSessionOnRunFinish(SessionLedgerEntity existing, String sessionId, String userId, String requestId,
+                                         String status, String summary, Instant now) {
         if (StringUtils.isBlank(sessionId)) {
             return;
         }
         RunLedgerStats stats = runLedgerRepository.countBySessionId(sessionId);
-        Optional<SessionLedgerEntity> existing = sessionLedgerRepository.findBySessionId(sessionId);
-        boolean exists = existing.isPresent();
-        SessionLedgerEntity session = existing
-                .orElseGet(() -> SessionLedgerEntity.builder()
+        boolean exists = existing != null;
+        SessionLedgerEntity session = exists
+                ? existing
+                : SessionLedgerEntity.builder()
                         .sessionId(sessionId)
                         .userId(userId)
                         .status(SessionLedgerStatus.ACTIVE.name())
@@ -1127,10 +1140,7 @@ public class LedgerRecordingService {
                         .idempotencyKey(String.join(":", "session", "create", defaultString(sessionId)))
                         .createdAt(now)
                         .updatedAt(now)
-                        .build());
-        if (exists) {
-            requireSessionOwnership(session, userId);
-        }
+                        .build();
         session.setLatestRequestId(firstNonBlank(requestId, session.getLatestRequestId()));
         session.setLatestSummaryText(firstNonBlank(summary, session.getLatestSummaryText()));
         session.setLastActiveAt(now);
@@ -1172,18 +1182,83 @@ public class LedgerRecordingService {
     }
 
     /**
+     * 写侧归属总入口：在 {@code recordRunStarted}/{@code recordRunFinished} 的任何 Run/会话写之前调用。
+     *
+     * <p>规则（与读侧 {@code RuntimeHistoryQueryService#ownerOf} / {@code ArtifactOwnership} 对齐）：</p>
+     * <ul>
+     *   <li>{@code userId == null}：升级前/服务端内部链路，保持原有放行语义（测试需注明不是 HTTP 用户可触发路径）；</li>
+     *   <li>已有 Run 且 {@code run.userId} 非空：Run 归属必须匹配，再校验会话归属；
+     *       会话归属更严格时以会话为准（数据不一致时不允许用 Run 归属放宽）；</li>
+     *   <li>已有 Run 但 {@code run.userId} 为空：回退会话归属。会话存在时按会话归属判定
+     *       （会话 A 即使调用者是 ADMIN 也拒绝；会话空归属才允许 ADMIN）；只有真正无会话的
+     *       旧数据 Run 才按空归属 Run 处理，仅 ADMIN 可写。</li>
+     *   <li>无既有 Run：按会话归属校验；新会话/无会话时由 {@link OwnershipPolicy} 放行。</li>
+     * </ul>
+     */
+    private void requireWriteOwnership(SessionLedgerEntity session, RunLedgerEntity run, String userId) {
+        if (userId == null) {
+            return;
+        }
+        if (run != null && StringUtils.isBlank(run.getUserId())) {
+            if (session != null) {
+                // 空归属 Run 回退会话归属：与读侧 ownerOf / ArtifactOwnership 的规则一致。
+                requireSessionOwnership(session, userId);
+            } else {
+                // 真正无归属的旧数据 Run（无会话可回退）：仅 ADMIN 可写。
+                requireRunOwnership(run, userId);
+            }
+            return;
+        }
+        if (run != null) {
+            requireRunOwnership(run, userId);
+        }
+        requireSessionOwnership(session, userId);
+    }
+
+    /** Run 归属校验：空归属 Run 属升级前旧数据，仅 ADMIN 可写。 */
+    private void requireRunOwnership(RunLedgerEntity run, String userId) {
+        if (run == null || userId == null) {
+            return;
+        }
+        AuthenticatedUser current = UserRequestContext.current();
+        OwnershipPolicy.requireAccess(userId, current == null ? null : current.getRole(), run.getUserId());
+    }
+
+    /**
      * 会话归属校验：调用方携带 userId 时按统一规则判断——本人放行、空归属仅管理员、
      * 他人按不存在处理；未携带 userId 的是服务端内部链路，沿用升级前行为不做归属判断。
      */
     private void requireSessionOwnership(SessionLedgerEntity session, String userId) {
         // 未携带用户的是服务端内部/升级前的本地链路；一旦携带用户就按统一归属规则校验。
-        if (userId == null) {
+        if (userId == null || session == null) {
             return;
         }
         AuthenticatedUser current = UserRequestContext.current();
-        if (!OwnershipPolicy.canAccess(userId, current == null ? null : current.getRole(), session.getUserId())) {
-            throw new ResourceAccessDeniedException("RESOURCE_NOT_FOUND", "资源不存在");
+        OwnershipPolicy.requireAccess(userId, current == null ? null : current.getRole(), session.getUserId());
+    }
+
+    /** 仅在 sessionId 有值时读取会话；供写侧归属校验与 touch 复用同一次查询结果。 */
+    private SessionLedgerEntity findSession(String sessionId) {
+        if (StringUtils.isBlank(sessionId)) {
+            return null;
         }
+        return sessionLedgerRepository.findBySessionId(sessionId).orElse(null);
+    }
+
+    /**
+     * 归属校验使用的会话：既有 Run 自身带 sessionId 时优先使用它，只有没有既有 Run 或
+     * Run 未记录 sessionId 时才回退 context.sessionId。
+     *
+     * <p>防止调用方传入自己的 session + 他人的 runId：归属必须按 Run 所在会话判断，
+     * 不能因为 Run.userId 为空而用调用方会话的归属放行。</p>
+     */
+    private SessionLedgerEntity findOwnershipSession(RunLedgerEntity run, String contextSessionId,
+                                                     SessionLedgerEntity contextSession) {
+        if (run != null && StringUtils.isNotBlank(run.getSessionId())
+                && !run.getSessionId().equals(contextSessionId)) {
+            return findSession(run.getSessionId());
+        }
+        return contextSession;
     }
 
     /** Run 输入是不可被完成态覆盖的一等事实；ext.queryText 仅兼容升级前的旧记录。 */

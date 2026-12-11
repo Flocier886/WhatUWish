@@ -18,9 +18,6 @@ public interface IRunLedgerDao {
                                        @Param("cursorStartedAt") LocalDateTime cursorStartedAt,
                                        @Param("cursorRunId") String cursorRunId,
                                        @Param("limit") Integer limit);
-    List<RunLedgerPO> queryBySessionIdAndUser(@Param("sessionId") String sessionId,
-                                              @Param("userId") String userId,
-                                              @Param("limit") Integer limit);
     List<RunLedgerPO> queryByTraceId(@Param("traceId") String traceId, @Param("limit") Integer limit);
 
     /** 启动对账：按 id 键集扫描早于 cutoff 的 RUNNING Run。 */

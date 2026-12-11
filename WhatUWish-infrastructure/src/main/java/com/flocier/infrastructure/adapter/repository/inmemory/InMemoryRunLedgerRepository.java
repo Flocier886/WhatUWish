@@ -73,16 +73,6 @@ public class InMemoryRunLedgerRepository implements IRunLedgerRepository {
                 .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
     }
 
-    @Override
-    public List<RunLedgerEntity> findBySessionIdAndUser(String sessionId, String userId, Integer limit) {
-        return storage.stream()
-                .filter(item -> sessionId == null || sessionId.equals(item.getSessionId()))
-                .filter(item -> userId != null && userId.equals(item.getUserId()))
-                .sorted(RUN_ORDER)
-                .limit(normalizeLimit(limit))
-                .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
-    }
-
     /** 与 SQL 一致：开始时间倒序 + Run 标识倒序。 */
     private static final Comparator<RunLedgerEntity> RUN_ORDER =
             Comparator.comparing(RunLedgerEntity::getStartedAt, Comparator.nullsLast(Comparator.reverseOrder()))
