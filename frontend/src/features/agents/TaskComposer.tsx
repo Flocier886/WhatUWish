@@ -1,5 +1,5 @@
 import { ArrowUp, Bot, Check, ChevronDown, FileText, FolderOpen, LoaderCircle, Paperclip, Plus, RefreshCw, Square, Trash2, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { Button, IconButton, InlineNotice, Textarea } from '@/components/ui';
 import { CapabilityMenu } from '@/components/layout/CapabilityMenu';
 import type { AgentSummary } from '@/domain/runtime/types';
@@ -11,10 +11,40 @@ import { conversationFileApi, type ConversationFile } from '@/gateways/Conversat
 import { isAttachmentValidationError, useAttachmentUploads } from './useAttachmentUploads';
 import { ConversationFilePreviewDialog } from './ConversationFilePreviewDialog';
 import { AgentBrowserControl, BrowserRelayControl } from './BrowserControls';
+import {
+  applyMarkdownEdit, computeMarkdownEdit, MARKDOWN_FAILURE_MESSAGE, MARKDOWN_LIMIT_MESSAGE,
+  type MarkdownEdit, type MarkdownFormatKind,
+} from './markdownFormat';
+import { MarkdownFormatToolbar, MarkdownFormatTrigger, type MarkdownFormatToolbarHandle } from './MarkdownFormatToolbar';
 
 /** 输入上限；接近上限才显示计数，避免常驻噪音。 */
 const TASK_MAX_LENGTH = 8000;
 const TASK_COUNT_THRESHOLD = 7200;
+
+/**
+ * T-20261211-120：优先走 execCommand('insertText')，让浏览器把替换记成一次原生 Undo；
+ * 不可用时回退 setRangeText + input 事件，至少保证文本与受控草稿同步。
+ */
+function insertTextIntoTextarea(element: HTMLTextAreaElement, edit: MarkdownEdit): boolean {
+  try {
+    element.focus();
+    element.setSelectionRange(edit.rangeStart, edit.rangeEnd);
+    let inserted = false;
+    try {
+      inserted = typeof document.execCommand === 'function'
+        && document.execCommand('insertText', false, edit.text);
+    } catch {
+      inserted = false;
+    }
+    if (!inserted) {
+      element.setRangeText(edit.text, edit.rangeStart, edit.rangeEnd, 'preserve');
+      element.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function agentStrategyLabel(agent?: AgentSummary) {
   if (!agent) return '请选择一个 Agent';
@@ -57,6 +87,17 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
   const [runConflict, setRunConflict] = useState<AppErrorDetails>();
   const [agentMenuOpen, setAgentMenuOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  // T-20261211-120：B · 按需展开格式行；默认折叠，展开行位于 textarea 与底部动作行之间。
+  const [formatOpen, setFormatOpen] = useState(false);
+  const formatRowId = useId();
+  const formatTriggerRef = useRef<HTMLButtonElement>(null);
+  const formatToolbarRef = useRef<MarkdownFormatToolbarHandle>(null);
+  const focusFormatOnOpenRef = useRef(false);
+  const composingRef = useRef(false);
+  const savedSelectionRef = useRef({ start: 0, end: 0 });
+  const pendingSelectionRef = useRef<{ start: number; end: number; scrollTop: number } | null>(null);
+  const [selectionRestoreTick, setSelectionRestoreTick] = useState(0);
+  const [live, setLive] = useState<{ id: number; text: string }>({ id: 0, text: '' });
   const agentPickerRef = useRef<HTMLDivElement>(null);
   const toolsRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -119,6 +160,8 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     setInjecting(false);
     injectingRef.current = false;
     setCreatedSessionId(undefined);
+    setFormatOpen(false);
+    composingRef.current = false;
   }, [sessionId]);
 
   useEffect(() => { if (filesOpen) void refreshFiles(); }, [filesOpen, refreshFiles]);
@@ -196,6 +239,101 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
       window.removeEventListener('keydown', closeOnEscape);
     };
   }, [toolsOpen]);
+
+  // 键盘展开后把焦点送进格式行；鼠标展开保持 textarea 焦点。
+  useEffect(() => {
+    if (!formatOpen || !focusFormatOnOpenRef.current) return;
+    focusFormatOnOpenRef.current = false;
+    formatToolbarRef.current?.focusFirst();
+  }, [formatOpen]);
+
+  // Esc 收起格式行：焦点原本在触发按钮/行内时回到触发按钮，在输入区时保持输入区。
+  useEffect(() => {
+    if (!formatOpen) return;
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      const active = document.activeElement;
+      const row = document.getElementById(formatRowId);
+      const focusWasInside = active === formatTriggerRef.current || Boolean(row?.contains(active));
+      setFormatOpen(false);
+      if (focusWasInside) formatTriggerRef.current?.focus();
+    };
+    document.addEventListener('keydown', onEscape);
+    return () => document.removeEventListener('keydown', onEscape);
+  }, [formatOpen, formatRowId]);
+
+  // React 受控提交可能把光标移到末尾；在 layout effect 里恢复选区与 scrollTop。
+  useLayoutEffect(() => {
+    const pending = pendingSelectionRef.current;
+    if (!pending) return;
+    pendingSelectionRef.current = null;
+    const element = taskInputRef.current;
+    if (!element) return;
+    element.focus();
+    element.setSelectionRange(pending.start, pending.end);
+    element.scrollTop = pending.scrollTop;
+    savedSelectionRef.current = { start: pending.start, end: pending.end };
+  }, [selectionRestoreTick]);
+
+  /** 记录 textarea 最后选区；键盘把焦点移出输入框后仍能按原选区插入。 */
+  function rememberSelection() {
+    const element = taskInputRef.current;
+    if (!element) return;
+    savedSelectionRef.current = { start: element.selectionStart ?? 0, end: element.selectionEnd ?? 0 };
+  }
+
+  /** aria-live 播报一次；用自增 id 让相同文案重复动作也能重新播报。 */
+  function announce(text: string) {
+    setLive((current) => ({ id: current.id + 1, text }));
+  }
+
+  function applyFormat(kind: MarkdownFormatKind) {
+    const element = taskInputRef.current;
+    if (!element || element.disabled || element.readOnly) return;
+    // 归档只读用 fieldset disabled 表达；显式再挡一次，避免合成事件绕过原生禁用。
+    if (element.closest('fieldset[disabled]')) return;
+    // IME 组合期间静默忽略：不插入、不播报、不打断组合。
+    if (composingRef.current) return;
+
+    const value = element.value;
+    let start = savedSelectionRef.current.start;
+    let end = savedSelectionRef.current.end;
+    if (document.activeElement === element) {
+      start = element.selectionStart ?? start;
+      end = element.selectionEnd ?? end;
+    }
+    start = Math.max(0, Math.min(start, value.length));
+    end = Math.max(start, Math.min(end, value.length));
+
+    const edit = computeMarkdownEdit(value, start, end, kind);
+    if (applyMarkdownEdit(value, edit).length > TASK_MAX_LENGTH) {
+      announce(MARKDOWN_LIMIT_MESSAGE);
+      return;
+    }
+
+    const scrollTop = element.scrollTop;
+    if (!insertTextIntoTextarea(element, edit)) {
+      announce(MARKDOWN_FAILURE_MESSAGE);
+      return;
+    }
+    pendingSelectionRef.current = { start: edit.selectionStart, end: edit.selectionEnd, scrollTop };
+    setSelectionRestoreTick((tick) => tick + 1);
+    announce(edit.message);
+  }
+
+  function toggleFormat(event: ReactMouseEvent<HTMLButtonElement>) {
+    if (event.currentTarget.closest('fieldset[disabled]')) return;
+    const keyboard = event.detail === 0;
+    if (!formatOpen) {
+      focusFormatOnOpenRef.current = keyboard;
+      setFormatOpen(true);
+      return;
+    }
+    const focusWasTrigger = document.activeElement === formatTriggerRef.current;
+    setFormatOpen(false);
+    // 鼠标关闭时焦点原本在输入区，保持不动；键盘关闭时回到触发按钮。
+    if (keyboard || focusWasTrigger) formatTriggerRef.current?.focus();
+  }
 
   /** 上传仍在进行或已失败时阻止发送；请求失败保留消息与附件，方便用户重试。 */
   async function submit(event: FormEvent) {
@@ -388,6 +526,12 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
         showCount={task.length >= TASK_COUNT_THRESHOLD} placeholder="输入问题或任务…"
         onChange={(event) => { updateTask(event.target.value.slice(0, TASK_MAX_LENGTH)); setNotice(undefined); setInjectNotice(undefined); }}
         onPaste={handlePaste}
+        onSelect={rememberSelection}
+        onKeyUp={rememberSelection}
+        onMouseUp={rememberSelection}
+        onBlur={rememberSelection}
+        onCompositionStart={() => { composingRef.current = true; }}
+        onCompositionEnd={() => { composingRef.current = false; rememberSelection(); }}
         onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
       {queued.length > 0 && <div className="wb-uploads" aria-label="本轮附件">
         {queued.map((item) => <div className={`wb-upload ${item.status === 'error' ? 'wb-upload-error' : ''}`} key={item.id}>
@@ -411,9 +555,11 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
           </div>)}
         </>}
       </div>}
+      <MarkdownFormatToolbar ref={formatToolbarRef} id={formatRowId} open={formatOpen} onFormat={applyFormat} />
       <div className="wb-composer-bar">
         <input ref={fileInputRef} type="file" multiple hidden onChange={chooseFiles} aria-label="选择附件" />
         <div className="wb-composer-tools" ref={toolsRef}>
+          <MarkdownFormatTrigger ref={formatTriggerRef} open={formatOpen} controls={formatRowId} onClick={toggleFormat} />
           <IconButton size="sm" label="更多操作" aria-expanded={toolsOpen} aria-haspopup="true" onClick={() => setToolsOpen((open) => !open)}><Plus size={16} aria-hidden="true" /></IconButton>
           {toolsOpen && <div className="wb-tools-panel" role="group" aria-label="更多操作">
             <button className="composer-tool-chip" type="button" aria-label="附件" title="上传附件" onClick={() => { setToolsOpen(false); fileInputRef.current?.click(); }}><Paperclip size={15} /><span>附件</span>{queued.length > 0 && <small>{queued.length}</small>}</button>
@@ -474,6 +620,8 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
         : notice ? <InlineNotice tone="info">{notice}</InlineNotice> : null}
     {/* 运行中指导提示：info/warning 使用 status，校验/网络失败使用 alert，不只靠颜色。 */}
     {injectNotice && <InlineNotice tone={injectNotice.tone}>{injectNotice.text}</InlineNotice>}
+    {/* 格式动作播报：不使用 role=status，避免与现有运行状态提示争抢同一 role。 */}
+    <p className="sr-only" aria-live="polite" aria-atomic="true"><span key={live.id}>{live.text}</span></p>
     <ConversationFilePreviewDialog file={previewFile} onClose={() => setPreviewFile(undefined)} />
   </form>;
 }

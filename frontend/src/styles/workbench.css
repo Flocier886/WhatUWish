@@ -796,6 +796,62 @@
   min-width: 0;
 }
 
+/* T-20261211-120：B · 按需展开格式行。默认 hidden，展开后位于 textarea 与动作行之间。 */
+.wb-format-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--line);
+}
+
+/* 作者样式的 display:flex 会压过 UA 的 [hidden]，这里显式收起。 */
+.wb-format-row[hidden] {
+  display: none;
+}
+
+.wb-format-row .wb-format-button {
+  border-radius: var(--radius-control);
+}
+
+.wb-format-row .wb-format-button:active:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.wb-format-sep {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--line);
+}
+
+.wb-composer .wb-format-trigger {
+  flex: 0 0 auto;
+  color: var(--ink-soft);
+}
+
+.wb-composer .wb-format-trigger[aria-expanded='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* 展开态 hover 仍保持强调色；特异性需高于全局 ghost hover。 */
+.wb-composer .wb-format-trigger[aria-expanded='true']:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.wb-format-trigger .wb-format-chevron {
+  transition: transform var(--motion-fast) var(--ease-standard);
+}
+
+.wb-format-trigger[aria-expanded='true'] .wb-format-chevron {
+  transform: rotate(180deg);
+}
+
 /* T-86：指导/停止独立动作组；按钮不参与压缩，文本不竖排。 */
 .wb-composer-actions {
   display: flex;
@@ -1248,6 +1304,8 @@
   .wb-inspector-panel,
   .wb-command-scrim,
   .wb-command-panel { animation: none; }
+
+  .wb-format-trigger .wb-format-chevron { transition: none; }
 }
 
 /* ---------- Responsive ---------- */
@@ -1386,6 +1444,22 @@
     flex: 1 1 100%;
     flex-wrap: wrap;
     row-gap: 2px;
+  }
+
+  /* T-20261211-120：390 下 6 个 48px 按钮单行放下，左右压缩内边距。 */
+  .wb-format-row {
+    gap: 0;
+    padding: 4px 6px;
+  }
+
+  /* 全局 .iconButton[data-size='sm'] 的 32px 特异性高于媒体规则，需在 Composer 局部补齐宽高。 */
+  .wb-format-row .wb-format-button[data-size='sm'] {
+    width: var(--touch-min);
+    height: var(--touch-min);
+  }
+
+  .wb-composer .wb-format-trigger {
+    min-height: var(--touch-min);
   }
 
   .wb-composer-actions {
