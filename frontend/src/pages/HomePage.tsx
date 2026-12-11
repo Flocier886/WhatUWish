@@ -1,18 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { WorkbenchLayout } from '@/components/layout/WorkbenchLayout';
-import { Button } from '@/components/ui';
 import { TaskComposer } from '@/features/agents/TaskComposer';
 import { PendingRunMessage, type PendingRunState } from '@/features/conversation/PendingRunMessage';
+import { HomeDiscovery } from '@/features/home/HomeDiscovery';
+import styles from '@/features/home/HomeDiscovery.module.css';
+import { formatSessionMeta } from '@/features/sessions/SessionRow';
 import { useRuntimeConsole } from '@/app/useRuntimeConsole';
 import type { StartRunResult } from '@/app/providers/types';
 import { useComposerContext, HOME_DRAFT_KEY } from '@/app/providers/ComposerProvider';
-
-const homeSuggestions = [
-  '帮我分析这次运行输出是否合理',
-  '根据当前需求生成实现计划',
-  '整理一份可交付的测试报告',
-];
 
 /**
  * 移动端（≤760）才在主区展示 3 条最近会话；桌面只保留侧栏入口。
@@ -34,14 +30,23 @@ function useCompactViewport(): boolean {
 
 /** 工作台首页：欢迎、建议与输入框；最近会话只在侧栏，不重复展示。 */
 export function HomePage() {
-  const { state, sessions, startRun, createSessionResult } = useRuntimeConsole();
+  const { state, sessions, startRun, createSessionResult, refreshAgents } = useRuntimeConsole();
   const navigate = useNavigate();
   const composer = useComposerContext();
   const bindComposerSession = composer.bindSession;
   const [suggestedTask, setSuggestedTask] = useState('');
+  const [focusInputToken, setFocusInputToken] = useState(0);
   const [pending, setPending] = useState<PendingRunState>();
   const compact = useCompactViewport();
   const recentSessions = sessions.filter((item) => item.archived !== true).slice(0, 3);
+  // 只有 Agent 列表已加载且确实没有可用项时才显示说明；加载中/失败不伪造“无 Agent”。
+  const noAgent = state.agentsLoadState === 'READY' && !state.agents.some((agent) => agent.availability === 'AVAILABLE');
+
+  /** 建议点击只填入 Composer，不发送；用递增 token 请求最小聚焦通道。 */
+  const pickSuggestion = (task: string) => {
+    setSuggestedTask(task);
+    setFocusInputToken((token) => token + 1);
+  };
 
   // 首页不渲染真实 Run；pending 保留到成功导航并以卸载交接给 ChatPage，
   // 避免 RUN_CREATED 后、路由切换前出现“欢迎页 + 空输入框”的中间帧。
@@ -77,47 +82,46 @@ export function HomePage() {
     return result.ok ? result.sessionId : undefined;
   };
 
+  const composerNode = <TaskComposer
+    agents={state.agents}
+    selectedAgentId={composer.selectedAgentId}
+    onSelect={composer.selectAgent}
+    submitting={composer.submitting}
+    onSubmit={submit}
+    onOpenRunningRun={(path) => navigate(path)}
+    onEnsureSession={ensureSessionForSend}
+    onSendPending={(task, stage, attachments) => setPending({ task, stage, attachments })}
+    onSendPendingCancelled={() => setPending(undefined)}
+    suggestedTask={suggestedTask}
+    onSuggestedTaskUsed={() => setSuggestedTask('')}
+    focusInputToken={focusInputToken}
+    draft={composer.drafts[HOME_DRAFT_KEY] ?? ''}
+    onDraftChange={(value) => composer.setDraft(HOME_DRAFT_KEY, value)}
+    uploads={composer.attachments}
+  />;
+
   return <WorkbenchLayout title="新对话" subtitle="从一句话开始" titleAs="div">
     <div className="wb-chat">
-      <div className="conversation-scroll">
-        {pendingRun ? <section className="conversation-stream" aria-label="当前会话消息">
-          <PendingRunMessage {...pendingRun} />
-        </section> : <section className="conversation-welcome wb-home-welcome" aria-label="工作台首页">
-          <img className="welcome-mark" src="/whatuwish-logo.png" alt="" />
-          <h1>把目标交给会持续执行的 Agent</h1>
-          <p>描述目标或问题，Agent 会持续思考、调用工具并交付产物。每次执行的过程与结果都会留在独立会话里。</p>
-          <div className="suggestion-grid" aria-label="建议提示">
-            {homeSuggestions.map((suggestion) => <Button key={suggestion} variant="secondary" onClick={() => setSuggestedTask(suggestion)}>
-              {suggestion}
-            </Button>)}
-          </div>
-          {compact && recentSessions.length > 0 && <nav className="wb-home-recent" aria-label="最近会话">
+      <div className="conversation-scroll wb-home-scroll">
+        <div className={styles.homePage}>
+          {pendingRun ? <section className="conversation-stream" aria-label="当前会话消息">
+            <PendingRunMessage {...pendingRun} />
+          </section> : <HomeDiscovery
+            noAgent={noAgent}
+            onPickSuggestion={pickSuggestion}
+            onRetryAgents={() => { void refreshAgents(); }} />}
+          <div className={styles.composerHost}>{composerNode}</div>
+          {!pendingRun && compact && recentSessions.length > 0 && <nav className={`wb-home-recent ${styles.recent}`} aria-label="最近会话">
             <span className="wb-home-recent-title">最近</span>
             {recentSessions.map((item) => <button
               key={item.sessionId} type="button" className="wb-home-recent-row"
               onClick={() => navigate(`/c/${item.sessionId}`)}>
               <strong>{item.title || '新对话'}</strong>
-              <small>{item.status === 'RUNNING' ? '运行中' : item.runCount > 0 ? `${item.runCount} 次运行` : '新会话'}</small>
+              <small>{formatSessionMeta(item)}</small>
             </button>)}
           </nav>}
-        </section>}
+        </div>
       </div>
-      <TaskComposer
-        agents={state.agents}
-        selectedAgentId={composer.selectedAgentId}
-        onSelect={composer.selectAgent}
-        submitting={composer.submitting}
-        onSubmit={submit}
-        onOpenRunningRun={(path) => navigate(path)}
-        onEnsureSession={ensureSessionForSend}
-        onSendPending={(task, stage, attachments) => setPending({ task, stage, attachments })}
-        onSendPendingCancelled={() => setPending(undefined)}
-        suggestedTask={suggestedTask}
-        onSuggestedTaskUsed={() => setSuggestedTask('')}
-        draft={composer.drafts[HOME_DRAFT_KEY] ?? ''}
-        onDraftChange={(value) => composer.setDraft(HOME_DRAFT_KEY, value)}
-        uploads={composer.attachments}
-      />
     </div>
   </WorkbenchLayout>;
 }

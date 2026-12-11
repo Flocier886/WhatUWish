@@ -8,6 +8,7 @@ import type { ListSessionsOptions, RuntimeDataSource, SessionUpdatePatch } from 
 import { AppError } from '@/gateways/app-error';
 import { RuntimeProvider } from '@/app/RuntimeProvider';
 import { SessionSidebar } from './SessionSidebar';
+import { formatSessionMeta } from './SessionRow';
 
 const { listedFiles } = vi.hoisted(() => ({ listedFiles: [
   { fileId: 'file-1', sessionId: 'session-1', name: '反馈.csv', mimeType: 'text/csv', size: 10, status: 'READY', createdAt: '', downloadSupported: true },
@@ -320,6 +321,42 @@ describe('SessionSidebar', () => {
     const ledgerRow = (await screen.findByRole('button', { name: /课程反馈行动建议/ })).parentElement!;
     expect(await within(ledgerRow).findByRole('button', { name: '会话操作' })).toBeInTheDocument();
     expect(within(shellRow).queryByRole('button', { name: '会话操作' })).not.toBeInTheDocument();
+  });
+
+  it('formatSessionMeta 输出运行中/次数与今天/昨天/跨日日期', () => {
+    const now = new Date(2026, 11, 10, 18, 0);
+    const at = (year: number, month: number, day: number, hour: number, minute: number) =>
+      new Date(year, month, day, hour, minute).toISOString();
+    const base = { sessionId: 's', title: 't', updatedAt: '', runCount: 0 };
+
+    expect(formatSessionMeta({ ...base, runCount: 3, updatedAt: at(2026, 11, 10, 14, 20) }, now))
+      .toBe('3 次运行 · 今天 14:20');
+    expect(formatSessionMeta({ ...base, runCount: 1, updatedAt: at(2026, 11, 9, 18, 40) }, now))
+      .toBe('1 次运行 · 昨天 18:40');
+    expect(formatSessionMeta({ ...base, status: 'RUNNING', updatedAt: at(2026, 11, 1, 9, 5) }, now))
+      .toBe('运行中 · 12月1日');
+    expect(formatSessionMeta({ ...base, pinned: true, runCount: 2, archived: true, updatedAt: at(2026, 11, 1, 9, 5) }, now))
+      .toBe('已置顶 · 2 次运行 · 12月1日 · 已归档');
+  });
+
+  it('同前缀会话第二行显示状态/次数与日期，3 条可区分（V-09）', async () => {
+    const samePrefix: SessionSummary[] = [
+      { sessionId: 'same-1', title: '请用一句话介绍你自己，不要使用复杂术语', updatedAt: '2026-07-24T06:30:00Z', runCount: 3 },
+      { sessionId: 'same-2', title: '请用一句话介绍你自己，控制在二十字以内', updatedAt: '2026-07-23T03:05:00Z', runCount: 1 },
+      { sessionId: 'same-3', title: '请用一句话介绍你自己，但要用英文回答', updatedAt: '2026-07-22T10:40:00Z', runCount: 2, status: 'RUNNING' },
+    ];
+    render(<Harness source={new FakeSource(samePrefix)} activeSessionId="same-1" />);
+
+    const rows = await screen.findAllByRole('button', { name: /请用一句话介绍你自己/ });
+    expect(rows).toHaveLength(3);
+    const metas = rows.map((row) => row.querySelector('small')?.textContent ?? '');
+    expect(metas.every((meta) => /(次运行|运行中)/.test(meta))).toBe(true);
+    expect(new Set(metas).size).toBe(3);
+    expect(metas[0]).toContain('3 次运行');
+    expect(metas[1]).toContain('1 次运行');
+    expect(metas[2]).toContain('运行中');
+    // 标题仍保留完整可访问名（第二行元信息不替换标题）。
+    rows.forEach((row) => expect(row.textContent).toMatch(/请用一句话介绍你自己/));
   });
 
   it('更新失败时回滚标题并显示错误', async () => {

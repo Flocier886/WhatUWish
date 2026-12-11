@@ -34,7 +34,7 @@ function writeDraft(key: string | undefined, value: string) {
   } catch { /* 本地存储不可用时静默降级 */ }
 }
 
-export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onInjectRun, onSelect, onCreateSession, submitting, onSubmit, onEnsureSession, onSendPending, onSendPendingCancelled, suggestedTask, onSuggestedTaskUsed, draftKey, draft, onDraftChange, uploads: uploadsProp, onOpenRunningRun }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; onCancelRun?(runId: string): void; /** T-20261210-86 运行中加入指导；结果映射与清空由本组件负责。 */ onInjectRun?(runId: string, text: string): Promise<InjectRunResult>; onSelect(agentId: string): void; onCreateSession?(): void; submitting: boolean; onSubmit(task: string, fileIds?: string[], sessionIdOverride?: string): Promise<SendRunOutcome>; /** 打开 409 RUN_IN_PROGRESS 返回的已有任务；缺省用整页跳转兜底。 */ onOpenRunningRun?(path: string): void; /** 空会话首次发送前创建会话；返回 undefined 表示创建失败。 */ onEnsureSession?(): Promise<string | undefined>; /** 发送点击即触发，随真实阶段更新待启动反馈。 */ onSendPending?(task: string, stage: PendingRunStage, attachments: PendingAttachmentInfo[]): void; onSendPendingCancelled?(): void; suggestedTask?: string; onSuggestedTaskUsed?(): void; draftKey?: string; /** 受控草稿：由 ComposerProvider 持有，跨会话切换不丢。 */ draft?: string; onDraftChange?(value: string): void; uploads?: ReturnType<typeof useAttachmentUploads> }) {
+export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onInjectRun, onSelect, onCreateSession, submitting, onSubmit, onEnsureSession, onSendPending, onSendPendingCancelled, suggestedTask, onSuggestedTaskUsed, focusInputToken, draftKey, draft, onDraftChange, uploads: uploadsProp, onOpenRunningRun }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; onCancelRun?(runId: string): void; /** T-20261210-86 运行中加入指导；结果映射与清空由本组件负责。 */ onInjectRun?(runId: string, text: string): Promise<InjectRunResult>; onSelect(agentId: string): void; onCreateSession?(): void; submitting: boolean; onSubmit(task: string, fileIds?: string[], sessionIdOverride?: string): Promise<SendRunOutcome>; /** 打开 409 RUN_IN_PROGRESS 返回的已有任务；缺省用整页跳转兜底。 */ onOpenRunningRun?(path: string): void; /** 空会话首次发送前创建会话；返回 undefined 表示创建失败。 */ onEnsureSession?(): Promise<string | undefined>; /** 发送点击即触发，随真实阶段更新待启动反馈。 */ onSendPending?(task: string, stage: PendingRunStage, attachments: PendingAttachmentInfo[]): void; onSendPendingCancelled?(): void; suggestedTask?: string; onSuggestedTaskUsed?(): void; /** T-20261210-97：首页建议填入后把焦点移到文本域；只变聚焦，不改控件结构。 */ focusInputToken?: number; draftKey?: string; /** 受控草稿：由 ComposerProvider 持有，跨会话切换不丢。 */ draft?: string; onDraftChange?(value: string): void; uploads?: ReturnType<typeof useAttachmentUploads> }) {
   const [internalTask, setInternalTask] = useState(() => readDraft(draftKey));
   const controlledDraft = draft !== undefined;
   const task = controlledDraft ? draft : internalTask;
@@ -60,6 +60,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
   const agentPickerRef = useRef<HTMLDivElement>(null);
   const toolsRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const taskInputRef = useRef<HTMLTextAreaElement>(null);
   const filesPanelRef = useRef<HTMLDivElement>(null);
   const filesButtonRef = useRef<HTMLButtonElement>(null);
   const [filesOpen, setFilesOpen] = useState(false);
@@ -155,6 +156,21 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     setNotice('已把建议提示填入输入框，可以直接编辑后发送。');
     onSuggestedTaskUsed?.();
   }, [onSuggestedTaskUsed, suggestedTask, updateTask]);
+
+  // T-20261210-97：首页建议填入后聚焦文本域并把光标放到末尾。
+  // 用 token 而不是 suggestedTask 触发，避免已有会话页复用本组件时行为变化；
+  // 延迟一个事件循环，等待受控草稿提交完成后再读 value 定位光标。
+  useEffect(() => {
+    if (!focusInputToken) return;
+    const timer = window.setTimeout(() => {
+      const element = taskInputRef.current;
+      if (!element) return;
+      element.focus();
+      const end = element.value.length;
+      element.setSelectionRange(end, end);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [focusInputToken]);
 
   useEffect(() => {
     if (!agentMenuOpen) return;
@@ -368,7 +384,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
       {draggingFiles && <div className="wb-composer-drop" role="status" aria-live="polite">
         <Paperclip size={16} aria-hidden="true" /><span>松开以上传文件</span>
       </div>}
-      <Textarea id="task-input" label="消息" hideLabel bare value={task} rows={2} maxLength={TASK_MAX_LENGTH}
+      <Textarea ref={taskInputRef} id="task-input" label="消息" hideLabel bare value={task} rows={2} maxLength={TASK_MAX_LENGTH}
         showCount={task.length >= TASK_COUNT_THRESHOLD} placeholder="输入问题或任务…"
         onChange={(event) => { updateTask(event.target.value.slice(0, TASK_MAX_LENGTH)); setNotice(undefined); setInjectNotice(undefined); }}
         onPaste={handlePaste}

@@ -52,7 +52,8 @@ describe('App routes', () => {
     renderApp('/');
 
     await waitFor(() => expect(screen.getByRole('heading', { name: '把目标交给会持续执行的 Agent' })).toBeInTheDocument());
-    expect(screen.getByText('帮我分析这次运行输出是否合理')).toBeInTheDocument();
+    expect(screen.getByText('搜索最近一周的 AI 行业动态')).toBeInTheDocument();
+    expect(within(screen.getByLabelText('建议提示')).getAllByRole('button')).toHaveLength(4);
     expect(screen.queryByRole('region', { name: '当前会话消息' })).not.toBeInTheDocument();
     // T-27：首页不再重复最近会话列表；最近会话只保留在侧栏。
     expect(screen.queryByRole('region', { name: '最近会话' })).not.toBeInTheDocument();

@@ -488,6 +488,11 @@
   scrollbar-gutter: stable;
 }
 
+/* T-20261210-97：首页发现区自己控制顶部对齐与 920 列内边距。 */
+.wb-chat > .conversation-scroll.wb-home-scroll {
+  padding: 0;
+}
+
 /* T-18 §4.4：重连/回退状态条；不覆盖对话滚动，终态/HITL/IDLE 由组件移除。 */
 .wb-connection-notice {
   box-sizing: border-box;
@@ -654,12 +659,10 @@
     white-space: nowrap;
   }
 
+  /* V-09：元信息列按内容宽度完整显示，不再用百分比 max-width + ellipsis 截断日期。 */
   .wb-home-recent-row small {
-    max-width: 45%;
-    overflow: hidden;
     color: var(--muted);
     font-size: var(--text-sm);
-    text-overflow: ellipsis;
     white-space: nowrap;
   }
 
@@ -1602,6 +1605,13 @@
   .wb-composer-actions {
     flex: 1 1 100%;
     justify-content: flex-end;
+  }
+
+  /* T-105：动作行被 --touch-min 拉高时，发送/停止图标按钮保持正方形并与行高一致。 */
+  .wb-composer-actions button[data-size='sm'] {
+    width: 48px;
+    height: 48px;
+    min-height: 48px;
   }
 
   .wb-segment span {

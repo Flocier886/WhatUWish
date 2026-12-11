@@ -20,6 +20,37 @@ function outcomeMessage(outcome: SessionMutationOutcome, fallback: string): stri
   return error && typeof error.message === 'string' && error.message ? error.message : fallback;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function formatWhen(updatedAt: string, now: Date): string {
+  if (!updatedAt) return '刚刚';
+  const date = new Date(updatedAt);
+  if (Number.isNaN(date.getTime())) return '刚刚';
+  const time = date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  const utcDay = (value: Date) => Date.UTC(value.getFullYear(), value.getMonth(), value.getDate());
+  const dayDiff = Math.round((utcDay(now) - utcDay(date)) / DAY_MS);
+  if (dayDiff === 0) return `今天 ${time}`;
+  if (dayDiff === 1) return `昨天 ${time}`;
+  // 跨日只显示日期，避免 264px 侧栏把日期/时间一起截断。
+  return `${date.getMonth() + 1}月${date.getDate()}日`;
+}
+
+/**
+ * V-09 侧栏/最近会话第二行：运行状态 + 运行次数 + 日期。
+ * 同前缀会话即使标题被截断，也能靠这一行区分；置顶/归档状态继续保留。
+ */
+export function formatSessionMeta(session: SessionSummary, now: Date = new Date()): string {
+  const state = session.status === 'RUNNING'
+    ? '运行中'
+    : session.runCount > 0 ? `${session.runCount} 次运行` : '新会话';
+  return [
+    session.pinned ? '已置顶' : '',
+    state,
+    formatWhen(session.updatedAt, now),
+    session.archived ? '已归档' : '',
+  ].filter(Boolean).join(' · ');
+}
+
 /** 单个会话行：选中、更多菜单、行内重命名与乐观置顶/归档。 */
 export function SessionRow({ session, active, lifecycleEnabled, onSelect, onUpdate, onRequestDelete, onActionError }: SessionRowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -133,12 +164,8 @@ export function SessionRow({ session, active, lifecycleEnabled, onSelect, onUpda
     </div>;
   }
 
-  const updatedLabel = session.updatedAt
-    ? new Date(session.updatedAt).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })
-    : '刚刚';
-  // 列表只保留“状态 + 时间”；运行数进入检查器/会话详情，避免统计噪声。
-  const meta = [session.pinned ? '已置顶' : '', updatedLabel, session.archived ? '已归档' : '']
-    .filter(Boolean).join(' · ');
+  // V-09：状态/运行次数 + 日期放在第二行，让同前缀标题在侧栏也能区分。
+  const meta = formatSessionMeta(session);
   // 未落账的壳会话没有可改写的实体，隐藏生命周期菜单，避免误导性的 404。
   const canManage = lifecycleEnabled && session.localOnly !== true;
 
