@@ -136,6 +136,22 @@
 .modeBar button[aria-pressed='true'], .zoomBar button[aria-pressed='true'] { border-color: var(--line-strong); color: var(--brand); background: var(--brand-soft); }
 .modeBar button:focus-visible, .zoomBar button:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
 .zoomBar { border-left: 1px solid var(--line); padding-left: 7px; }
+.versionBar { display: flex; align-items: center; margin-left: auto; }
+.toolRow > .versionBar:only-child { margin-left: 0; }
+.versionBar button {
+  min-width: 32px;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  color: var(--ink-soft);
+  background: var(--surface);
+}
+.versionBar button[aria-expanded='true'] { border-color: var(--line-strong); color: var(--brand); background: var(--brand-soft); }
+.versionBar button:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
 .zoomValue { min-width: 42px; color: var(--muted); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; text-align: center; }
 
 .feedback { margin: 0; padding: 6px 9px; color: var(--brand); background: var(--brand-soft); font-size: var(--fs-meta); }
@@ -198,6 +214,7 @@
   .header { flex-wrap: wrap; }
   .backButton { min-height: 36px; }
   .actions > button { width: 40px; height: 40px; }
+  .versionBar button { min-width: 44px; min-height: 44px; }
   .recent > summary { min-height: 40px; }
   .modeBar button, .zoomBar button { min-height: 40px; }
   .previewArea { padding: 10px 10px 20px; }

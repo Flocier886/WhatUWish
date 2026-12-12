@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ArtifactReference, ArtifactPreviewDescriptor } from '@/domain/runtime/types';
-import { accessPresentation, fromReference, safeRelativePath, type ArtifactViewV1 } from './ArtifactView';
+import { accessPresentation, fromReference, hasVersionHistory, safeRelativePath, type ArtifactViewV1 } from './ArtifactView';
 
 const base: ArtifactReference = {
   artifactId: 'art-1',
@@ -103,5 +103,43 @@ describe('ArtifactView', () => {
     expect(serialized).not.toContain('storageKey');
     expect(serialized).not.toContain('private/key');
     expect(serialized).not.toContain('persistent.example');
+  });
+
+  it('T-145：保留受控版本字段，当前版本最后，并剔除存储字段', () => {
+    const normalized = fromReference(withView(view({
+      versionCount: 3,
+      currentVersionId: 'ver-cur-abcdef123456',
+      versions: [
+        {
+          versionId: 'ver-1-0123456789ab', index: 1, createdAt: '2026-12-12T09:00:00Z', size: 100,
+          current: false, storageKey: 'secret/key',
+        },
+        {
+          versionId: 'ver-cur-abcdef123456', index: 3, createdAt: '2026-12-12T10:00:00Z', size: 120,
+          current: true, sourceToolName: 'workspace_write',
+        },
+        {
+          versionId: 'not-a-version-id', index: 2, createdAt: '2026-12-12T09:30:00Z', size: 110,
+          current: false,
+        },
+      ] as never,
+    })));
+
+    expect(normalized.versionCount).toBe(3);
+    expect(normalized.currentVersionId).toBe('ver-cur-abcdef123456');
+    expect(normalized.versions?.map((version) => version.versionId))
+      .toEqual(['ver-1-0123456789ab', 'ver-cur-abcdef123456']);
+    expect(normalized.versions?.at(-1)).toMatchObject({ current: true, size: 120 });
+    expect(hasVersionHistory(normalized)).toBe(true);
+    const serialized = JSON.stringify(normalized);
+    expect(serialized).not.toContain('storageKey');
+    expect(serialized).not.toContain('secret/key');
+    expect(serialized).not.toContain('not-a-version-id');
+  });
+
+  it('T-145：旧产物/单版本不显示版本入口', () => {
+    expect(hasVersionHistory(fromReference(withView(view())))).toBe(false);
+    expect(hasVersionHistory(fromReference(withView(view({ versionCount: 1 }))))).toBe(false);
+    expect(hasVersionHistory(fromReference(base))).toBe(false);
   });
 });

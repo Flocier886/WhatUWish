@@ -161,6 +161,7 @@
   .header { position: sticky; top: 0; z-index: 2; padding-bottom: calc(11px + env(safe-area-inset-bottom, 0px)); }
   .preview { padding: 12px 12px 24px; }
   .actions button { width: 40px; height: 40px; }
+  .actions button[data-version-trigger='true'] { width: 44px; height: 44px; }
   .modeBar button { min-height: 40px; }
 }
 

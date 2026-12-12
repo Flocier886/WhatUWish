@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from '@/gateways/app-error';
-import { ArtifactContentError } from './ArtifactContentDataSource';
+import { ArtifactContentError, ArtifactVersionError } from './ArtifactContentDataSource';
 import { HttpArtifactContentDataSource } from './HttpArtifactContentDataSource';
 
 describe('HttpArtifactContentDataSource', () => {
@@ -18,6 +18,7 @@ describe('HttpArtifactContentDataSource', () => {
       expect.objectContaining({ signal }),
     );
     const previewInit = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(previewInit.cache).toBe('no-store');
     const accept = new Headers(previewInit.headers).get('Accept') ?? '';
     for (const mime of ['text/markdown', 'text/csv', 'image/png', 'application/pdf',
       'image/svg+xml', 'video/mp4', 'video/webm', 'audio/mpeg', 'model/gltf-binary', 'application/json']) {
@@ -175,5 +176,127 @@ describe('HttpArtifactContentDataSource', () => {
     })));
     await expect(source.loadPreview('run', 'csv', new AbortController().signal))
       .resolves.toEqual({ kind: 'text', content: '名称,金额\n华东,42' });
+  });
+});
+
+describe('HttpArtifactContentDataSource version history', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const versionListBody = (versions: unknown[]) => new Response(JSON.stringify({
+    code: '0000',
+    data: {
+      artifactId: 'artifact-1',
+      currentVersionId: 'ver-cur-abcdef123456',
+      versionCount: versions.length,
+      versions,
+    },
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+  it('GET /versions 按服务端顺序返回，当前版本最后，并丢弃 storageKey', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(versionListBody([
+      {
+        versionId: 'ver-1-0123456789ab', index: 1, createdAt: '2026-12-12T09:00:00Z', size: 100,
+        current: false, storageKey: 'secret/key', storageRef: 'ref',
+      },
+      {
+        versionId: 'ver-cur-abcdef123456', index: 2, createdAt: '2026-12-12T10:00:00Z', size: 120,
+        current: true, sourceToolName: 'workspace_write', storageKey: 'secret/current',
+      },
+    ]));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const list = await new HttpArtifactContentDataSource().listVersions('run / 1', 'artifact?#1');
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:8091/api/v1/artifacts/runs/run%20%2F%201/artifact%3F%231/versions',
+      expect.objectContaining({ cache: 'no-store', credentials: 'include' }),
+    );
+    expect(list.versionCount).toBe(2);
+    expect(list.currentVersionId).toBe('ver-cur-abcdef123456');
+    expect(list.versions.map((version) => version.versionId))
+      .toEqual(['ver-1-0123456789ab', 'ver-cur-abcdef123456']);
+    expect(list.versions[1]).toMatchObject({ index: 2, current: true, sourceToolName: 'workspace_write' });
+    expect(JSON.stringify(list)).not.toContain('storageKey');
+    expect(JSON.stringify(list)).not.toContain('storageRef');
+  });
+
+  it.each([
+    ['VERSION_NOT_FOUND', 404],
+    ['VERSION_STALE', 409],
+    ['VERSION_STORAGE_UNAVAILABLE', 409],
+    ['VERSION_CONFLICT', 409],
+  ] as const)('将顶层业务码 %s 映射为稳定 versionCode，而不是通用 CONFLICT', async (code, status) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      code,
+      info: '版本已变化，请刷新后查看',
+      error: {
+        code: status === 404 ? 'NOT_FOUND' : 'CONFLICT',
+        message: '版本已变化，请刷新后查看', retryable: false, action: 'REFRESH', traceId: 'trace-version',
+      },
+    }), { status, headers: { 'Content-Type': 'application/json' } })));
+
+    const failure = await new HttpArtifactContentDataSource()
+      .listVersions('run-1', 'artifact-1')
+      .catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(ArtifactVersionError);
+    expect(failure).toBeInstanceOf(ArtifactContentError);
+    expect(failure).toMatchObject({ versionCode: code, status, traceId: 'trace-version' });
+  });
+
+  it('历史版本预览/下载走 versions/{versionId} 路径', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response('# old version', {
+        status: 200, headers: { 'content-type': 'text/markdown; charset=UTF-8' },
+      }))
+      .mockResolvedValueOnce(new Response(new Blob(['old-file']), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const source = new HttpArtifactContentDataSource();
+
+    await expect(source.loadVersionPreview('run-1', 'artifact-1', 'ver-1-0123456789ab', new AbortController().signal))
+      .resolves.toEqual({ kind: 'text', content: '# old version' });
+    await expect(source.downloadVersion('run-1', 'artifact-1', 'ver-1-0123456789ab'))
+      .resolves.toBeInstanceOf(Blob);
+
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      'http://127.0.0.1:8091/api/v1/artifacts/runs/run-1/artifact-1/versions/ver-1-0123456789ab/preview',
+    );
+    expect(fetchMock.mock.calls[1][0]).toBe(
+      'http://127.0.0.1:8091/api/v1/artifacts/runs/run-1/artifact-1/versions/ver-1-0123456789ab/download',
+    );
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ cache: 'no-store' });
+  });
+
+  it('POST restore 只返回版本读模型，不把 storageKey/hash 带进前端状态', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      code: '0000',
+      data: {
+        artifactId: 'artifact-1', versionCount: 3, currentVersionId: 'ver-cur-fedcba654321',
+        versions: [
+          { versionId: 'ver-2-aaaaaaaaaaaa', index: 2, createdAt: '2026-12-12T10:00:00Z', size: 20, current: false },
+          { versionId: 'ver-cur-fedcba654321', index: 3, createdAt: '2026-12-12T10:05:00Z', size: 30, current: true },
+        ],
+        storageKey: 'secret/key', downloadUrl: 'https://storage.example/file', path: '/private',
+      },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const restored = await new HttpArtifactContentDataSource()
+      .restoreVersion('run-1', 'artifact-1', 'ver-1-0123456789ab');
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:8091/api/v1/artifacts/runs/run-1/artifact-1/versions/ver-1-0123456789ab/restore',
+      expect.objectContaining({ method: 'POST', credentials: 'include' }),
+    );
+    expect(restored).toMatchObject({ artifactId: 'artifact-1', versionCount: 3, currentVersionId: 'ver-cur-fedcba654321' });
+    expect(JSON.stringify(restored)).not.toContain('storageKey');
+    expect(JSON.stringify(restored)).not.toContain('downloadUrl');
+    expect(JSON.stringify(restored)).not.toContain('/private');
+  });
+
+  it('网络失败收敛为带版本的稳定错误', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('socket leaked private host')));
+    await expect(new HttpArtifactContentDataSource().listVersions('run-1', 'artifact-1'))
+      .rejects.toMatchObject({ versionCode: 'NETWORK_ERROR', code: 'NETWORK_ERROR', message: 'NETWORK_ERROR' });
   });
 });

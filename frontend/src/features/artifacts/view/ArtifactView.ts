@@ -27,6 +27,26 @@ export interface ArtifactViewProvenanceV1 {
   runTask?: string | null;
 }
 
+/** T-20261212-145：服务端受控版本读模型；versionId 不是 storageKey。 */
+export interface ArtifactVersionViewV1 {
+  versionId: string;
+  index: number;
+  createdAt?: string | null;
+  size?: number | null;
+  sourceToolName?: string | null;
+  current?: boolean;
+}
+
+/** 归一化后的版本项；非法/敏感字段在进入查看器前已被丢弃。 */
+export interface ArtifactVersion {
+  versionId: string;
+  index: number;
+  createdAt?: string;
+  size?: number;
+  sourceToolName?: string;
+  current: boolean;
+}
+
 export interface ArtifactViewV1 {
   schemaVersion?: string;
   artifactId: string;
@@ -51,6 +71,12 @@ export interface ArtifactViewV1 {
   preview?: ArtifactViewPreviewV1 | null;
   capabilities?: { preview?: boolean; download?: boolean };
   provenance?: ArtifactViewProvenanceV1;
+  /** T-20261212-145 additive：含当前版本；旧产物缺失时按无历史处理。 */
+  versionCount?: number | null;
+  /** 当前版本句柄；不暴露 storageKey。 */
+  currentVersionId?: string | null;
+  /** 最旧→最新，当前版本最后；旧产物可空。 */
+  versions?: ArtifactVersionViewV1[] | null;
 }
 
 /** 归一化后的视图：扁平旧字段与 view 字段统一成同一读取面。 */
@@ -72,6 +98,10 @@ export interface ArtifactView {
   preview?: ArtifactViewPreviewV1;
   capabilities: { preview: boolean; download: boolean };
   provenance: ArtifactViewProvenanceV1;
+  /** T-20261212-145：versionCount >= 2 时才显示版本入口。 */
+  versionCount?: number;
+  currentVersionId?: string;
+  versions?: ArtifactVersion[];
   /** 是否来自 T-05 view；false 表示旧事件按扁平字段归一化。 */
   hasContractView: boolean;
 }
@@ -102,6 +132,54 @@ function safeText(value: unknown): string | undefined {
 
 function safeNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+/** 版本句柄只接受服务端 `ver-…` 形态；任何含路径/存储语义的值一律丢弃。 */
+const VERSION_ID = /^ver-[a-z0-9-]{1,60}$/;
+
+export function safeVersionId(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return VERSION_ID.test(trimmed) ? trimmed : undefined;
+}
+
+export function safeVersionCount(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 10_000
+    ? value : undefined;
+}
+
+/** 一次性白名单清洗版本项；不保留任何额外键（storageKey/hash/路径等）。 */
+export function safeArtifactVersion(value: unknown): ArtifactVersion | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const candidate = value as Record<string, unknown>;
+  const versionId = safeVersionId(candidate.versionId);
+  const index = safeNumber(candidate.index);
+  if (!versionId || index === undefined || !Number.isInteger(index) || index < 1) return undefined;
+  const createdAt = safeText(candidate.createdAt);
+  const size = safeNumber(candidate.size);
+  const sourceToolName = safeText(candidate.sourceToolName);
+  return {
+    versionId,
+    index,
+    ...(createdAt && createdAt.length <= 64 ? { createdAt } : {}),
+    ...(size !== undefined ? { size } : {}),
+    ...(sourceToolName && sourceToolName.length <= 128 ? { sourceToolName } : {}),
+    current: candidate.current === true,
+  };
+}
+
+export function safeArtifactVersions(value: unknown): ArtifactVersion[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const seen = new Set<string>();
+  const versions = value.flatMap((item): ArtifactVersion[] => {
+    const version = safeArtifactVersion(item);
+    if (!version || seen.has(version.versionId)) return [];
+    seen.add(version.versionId);
+    return [version];
+  });
+  if (versions.length === 0) return undefined;
+  // 服务端已按最旧→最新返回；这里再保证“当前版本最后”，避免旧后端顺序漂移。
+  return versions.sort((left, right) => (left.current === right.current ? left.index - right.index : left.current ? 1 : -1));
 }
 
 function normalizePreview(value: unknown): ArtifactViewPreviewV1 | undefined {
@@ -169,6 +247,10 @@ export function fromReference(artifact: ArtifactReference, options: ArtifactView
   };
   const primary = view?.primary === true
     || Boolean(options.primaryArtifactId && options.primaryArtifactId === artifact.artifactId);
+  const versions = view ? safeArtifactVersions(view.versions) : undefined;
+  const versionCount = safeVersionCount(view?.versionCount) ?? versions?.length;
+  const currentVersionId = safeVersionId(view?.currentVersionId)
+    ?? versions?.find((version) => version.current)?.versionId;
   return {
     artifactId: safeText(view?.artifactId) ?? artifact.artifactId,
     runId: options.runId ?? artifact.runId,
@@ -186,8 +268,16 @@ export function fromReference(artifact: ArtifactReference, options: ArtifactView
     preview,
     capabilities,
     provenance: normalizeProvenance(view?.provenance, artifact),
+    ...(versionCount !== undefined ? { versionCount } : {}),
+    ...(currentVersionId ? { currentVersionId } : {}),
+    ...(versions ? { versions } : {}),
     hasContractView: Boolean(view),
   };
+}
+
+/** 版本入口的产品口径：至少 2 个版本（含当前）。 */
+export function hasVersionHistory(view: ArtifactView): boolean {
+  return (view.versionCount ?? view.versions?.length ?? 0) >= 2;
 }
 
 export interface ArtifactAccessPresentation {

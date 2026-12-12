@@ -14,7 +14,12 @@ import {
 import { ArtifactRendererErrorBoundary } from '../renderers/ArtifactRendererErrorBoundary';
 import { artifactRendererRegistry } from '../renderers/artifactRenderers';
 import { useArtifactDownload } from '../useArtifactDownload';
-import { accessPresentation, fromReference, isPreviewAvailable } from '../view/ArtifactView';
+import { accessPresentation, fromReference, hasVersionHistory, isPreviewAvailable } from '../view/ArtifactView';
+import { ArtifactHistoryPreview } from '../versions/ArtifactHistoryPreview';
+import {
+  ArtifactVersionHistoryPanel, ArtifactVersionHistoryTrigger, ArtifactVersionNoticeLine,
+} from '../versions/ArtifactVersionHistoryPanel';
+import { useArtifactVersionHistory } from '../versions/useArtifactVersionHistory';
 import type { ArtifactBrowserItem, RecentArtifactGroup } from './artifactBrowserModel';
 import type { ArtifactViewerState } from './viewState';
 import { zoomIn, zoomLabel, zoomOut } from './viewState';
@@ -67,6 +72,19 @@ export function ArtifactViewerPane({
     preview: view.preview,
   }), [artifact, runId, view]);
   const { state: downloadState, download } = useArtifactDownload(dataSource, boundArtifact);
+  const versionHistory = useArtifactVersionHistory({
+    runId,
+    artifactId: view.artifactId,
+    dataSource,
+    initialVersionCount: view.versionCount,
+    initialCurrentVersionId: view.currentVersionId,
+    initialVersions: view.versions,
+    discoveryEnabled: view.access.state === 'AVAILABLE',
+    onCurrentRestored: onRefresh,
+  });
+  const historySelected = Boolean(versionHistory.selectedVersion);
+  const versionEntryVisible = view.access.state === 'AVAILABLE' && versionHistory.canUseVersions
+    && (hasVersionHistory(view) || versionHistory.versionCount >= 2);
   const access = accessPresentation(view);
   const presentation = artifactTypePresentation({ preview: view.preview, mimeType: view.mimeType });
   const TypeIcon = presentation.icon;
@@ -86,7 +104,7 @@ export function ArtifactViewerPane({
     refreshToken,
   });
   const sourceCapable = previewKindSupportsSource(descriptor?.kind) && view.access.state === 'AVAILABLE'
-    && view.capabilities.preview && Boolean(Renderer);
+    && view.capabilities.preview && Boolean(Renderer) && !historySelected;
   const sourceMode = viewState.mode === 'source';
   const [feedback, setFeedback] = useState('');
   const feedbackTimer = useRef<number | undefined>(undefined);
@@ -114,7 +132,7 @@ export function ArtifactViewerPane({
   const sourceLabel = artifactProvenanceSourceLabel(view.provenance.sourceName);
   const sourceTypeLabel = artifactProvenanceSourceTypeLabel(view.provenance.sourceType);
   const scrollRootRef: RefObject<HTMLDivElement | null> = useRef<HTMLDivElement>(null);
-  const showZoom = kindMeta.zoomable && previewOpen;
+  const showZoom = kindMeta.zoomable && previewOpen && !historySelected;
   const errorStatus = preview.status !== 'IDLE' && preview.status !== 'LOADING' && preview.status !== 'READY'
     && preview.status !== 'OVERSIZE' && preview.status !== 'UNSUPPORTED';
 
@@ -157,17 +175,17 @@ export function ArtifactViewerPane({
           </div>
         </details>}
         <button type="button" aria-label="刷新预览" title="刷新预览"
-          disabled={!previewOpen || preview.status === 'LOADING'} onClick={onRefresh}><RefreshCw size={16} /></button>
+          disabled={!previewOpen || preview.status === 'LOADING' || historySelected} onClick={onRefresh}><RefreshCw size={16} /></button>
         <button type="button" aria-label={`复制产物名称 ${view.name}`} title="复制产物名称" onClick={() => { void copyName(); }}>
           <Copy size={16} />
         </button>
-        {access.canDownload && <button type="button" aria-label={`下载文件 ${view.name}`}
+        {access.canDownload && !historySelected && <button type="button" aria-label={`下载文件 ${view.name}`}
           title={downloadState === 'ERROR' ? '下载失败，点击重试' : '下载文件'}
           disabled={downloadState === 'LOADING'} onClick={() => { void startDownload(); }}><Download size={16} /></button>}
       </div>
     </header>
 
-    {(sourceCapable || showZoom) && <div className={styles.toolRow}>
+    {(sourceCapable || showZoom || versionEntryVisible) && <div className={styles.toolRow}>
       {sourceCapable && <div className={styles.modeBar} role="group" aria-label="查看方式">
         <button type="button" aria-pressed={!sourceMode} onClick={() => onViewStateChange({ mode: 'preview' })}>预览</button>
         <button type="button" aria-pressed={sourceMode} onClick={() => onViewStateChange({ mode: 'source' })}>源码</button>
@@ -179,7 +197,18 @@ export function ArtifactViewerPane({
         <button type="button" aria-pressed={viewState.fitWidth} aria-label="适应宽度"
           onClick={() => onViewStateChange({ fitWidth: !viewState.fitWidth, zoom: 1 })}><Maximize2 size={15} /></button>
       </div>}
+      {versionEntryVisible && <div className={styles.versionBar}>
+        <ArtifactVersionHistoryTrigger
+          count={Math.max(view.versionCount ?? 0, versionHistory.versionCount)}
+          open={versionHistory.panelOpen}
+          onToggle={versionHistory.togglePanel}
+          showLabel
+        />
+      </div>}
     </div>}
+
+    {versionHistory.panelOpen && <ArtifactVersionHistoryPanel history={versionHistory} />}
+    {!versionHistory.panelOpen && <ArtifactVersionNoticeLine notice={versionHistory.notice} onDismiss={versionHistory.dismissNotice} />}
 
     {feedback && <p className={styles.feedback} role="status">{feedback}</p>}
     {downloadState === 'ERROR' && <p className={styles.feedback} role="alert">下载失败，请重试</p>}
@@ -200,6 +229,16 @@ export function ArtifactViewerPane({
     {view.access.state === 'FORBIDDEN' && <p className={styles.forbiddenHint}>当前账号无权查看这个文件；返回列表可查看其他产物。</p>}
 
     <div ref={scrollRootRef} className={styles.previewArea} data-testid="artifact-reader-scroll-root">
+      {versionHistory.selectedVersion
+        ? <ArtifactHistoryPreview
+            history={versionHistory}
+            version={versionHistory.selectedVersion}
+            artifact={boundArtifact}
+            view={view}
+            runId={runId}
+            dataSource={dataSource}
+          />
+        : <>
       {previewOpen && preview.status === 'LOADING' && <div className={styles.state} role="status">
         <RefreshCw className={styles.spinner} size={20} />正在加载产物…
       </div>}
@@ -273,6 +312,7 @@ export function ArtifactViewerPane({
           <button type="button" onClick={onBackToList}>返回列表</button>
         </div>
       </div>}
+        </>}
     </div>
 
     <details className={styles.details}>

@@ -1,0 +1,135 @@
+.panel {
+  min-width: 0;
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.panelHeader {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.panelTitle { color: var(--ink); font-size: var(--fs-ui); font-weight: 600; }
+.panelMeta { min-width: 0; overflow: hidden; color: var(--muted); font-size: var(--fs-meta); text-overflow: ellipsis; white-space: nowrap; }
+.closeButton {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  display: grid;
+  place-items: center;
+  margin-left: auto;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  color: var(--muted);
+  background: var(--surface);
+}
+.closeButton:hover { border-color: var(--line-strong); color: var(--ink); }
+.closeButton:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+
+.noticeWrap { padding: 8px 12px 0; }
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 236px;
+  margin: 0;
+  padding: 5px 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.row {
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-button);
+  color: var(--ink-soft);
+  background: transparent;
+  font: inherit;
+  text-align: start;
+}
+
+button.row { cursor: pointer; }
+button.row:hover { background: var(--surface-muted); }
+button.row:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+button.row[aria-pressed='true'] { border-color: var(--line-strong); background: var(--brand-soft); color: var(--ink); }
+.rowCurrent { background: var(--surface-soft); }
+
+.index { color: var(--ink); font-size: var(--fs-meta); font-weight: 600; white-space: nowrap; }
+.meta { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.meta strong { overflow: hidden; font-size: var(--fs-meta); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.meta small { overflow: hidden; color: var(--muted); font-size: var(--fs-meta); text-overflow: ellipsis; white-space: nowrap; }
+.currentBadge { flex: none; padding: 1px 7px; border-radius: 999px; color: var(--brand); background: var(--brand-soft); font-size: var(--fs-meta); font-weight: 600; }
+.actionBadge { flex: none; color: var(--muted); font-size: var(--fs-meta); }
+
+.empty { margin: 0; padding: 12px; color: var(--muted); font-size: var(--fs-meta); }
+.hint { margin: 0; padding: 2px 12px 9px; color: var(--muted); font-size: var(--fs-meta); }
+
+/* 窄屏检查器是 Radix 模态（z-index 70），独立 portal 的确认框必须浮在其上。 */
+:global(body[data-artifact-restore-dialog='true'] > div[data-kind='dialog']) {
+  z-index: 90;
+  /* Radix 模态会给 body 设 pointer-events:none，portal 会继承；确认框必须恢复交互。 */
+  pointer-events: auto;
+}
+
+.historyPreview { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.historyBanner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--brand-soft);
+  font-size: var(--fs-meta);
+}
+.historyCopy { min-width: 0; }
+.historyCopy strong { display: block; color: var(--brand); font-size: var(--fs-ui); font-weight: 600; }
+.historyCopy p { margin-top: 2px; color: var(--ink-soft); overflow-wrap: anywhere; }
+.historyActions { display: flex; flex-wrap: wrap; gap: 6px; }
+.historyActions button {
+  min-height: 34px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-button);
+  color: var(--ink-soft);
+  background: var(--surface);
+  font-size: var(--fs-meta);
+  white-space: nowrap;
+}
+.historyActions button:hover:not(:disabled) { border-color: var(--brand); color: var(--brand); }
+.historyActions button:disabled { opacity: .55; cursor: progress; }
+.historyActions button:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.historyError { margin: 0; padding: 8px 12px; color: var(--red); background: var(--red-soft); font-size: var(--fs-meta); }
+.historyBody { min-width: 0; min-height: 180px; flex: 1; padding: 14px 16px 20px; }
+.dialogCopy { margin: 0; color: var(--ink-soft); font-size: var(--fs-meta); line-height: var(--lh-meta); }
+
+@media (max-width: 640px) {
+  .panelHeader { padding: 8px 10px; }
+  .panelMeta { display: none; }
+  .closeButton { width: 44px; height: 44px; flex-basis: 44px; }
+  .list { padding: 4px 6px; }
+  .row { grid-template-columns: 56px minmax(0, 1fr) auto; padding: 6px; }
+  .historyBanner { padding: 9px 10px; }
+  .historyActions { width: 100%; }
+  .historyActions button { min-height: 44px; }
+  .historyBody { padding: 12px 12px 24px; }
+}

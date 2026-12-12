@@ -9,7 +9,12 @@ import { artifactProvenanceSourceLabel, artifactProvenanceSourceTypeLabel } from
 import type { ArtifactContentDataSource } from './gateway/ArtifactContentDataSource';
 import { artifactRendererRegistry } from './renderers/artifactRenderers';
 import { useArtifactDownload } from './useArtifactDownload';
-import { accessPresentation, fromReference, isPreviewAvailable } from './view/ArtifactView';
+import { accessPresentation, fromReference, hasVersionHistory, isPreviewAvailable } from './view/ArtifactView';
+import { ArtifactHistoryPreview } from './versions/ArtifactHistoryPreview';
+import {
+  ArtifactVersionHistoryPanel, ArtifactVersionHistoryTrigger, ArtifactVersionNoticeLine,
+} from './versions/ArtifactVersionHistoryPanel';
+import { useArtifactVersionHistory } from './versions/useArtifactVersionHistory';
 import styles from './ArtifactViewerShell.module.css';
 
 export interface ArtifactViewerShellProps {
@@ -50,6 +55,19 @@ export function ArtifactViewerShell(props: ArtifactViewerShellProps) {
     preview: view.preview,
   }), [artifact, runId, view]);
   const { state: downloadState, download } = useArtifactDownload(dataSource, boundArtifact);
+  const versionHistory = useArtifactVersionHistory({
+    runId,
+    artifactId: view.artifactId,
+    dataSource,
+    initialVersionCount: view.versionCount,
+    initialCurrentVersionId: view.currentVersionId,
+    initialVersions: view.versions,
+    discoveryEnabled: view.access.state === 'AVAILABLE',
+    onCurrentRestored: () => setRetryToken((value) => value + 1),
+  });
+  const historySelected = Boolean(versionHistory.selectedVersion);
+  const versionEntryVisible = view.access.state === 'AVAILABLE' && versionHistory.canUseVersions
+    && (hasVersionHistory(view) || versionHistory.versionCount >= 2);
   const access = accessPresentation(view);
   const Renderer = view.preview ? artifactRendererRegistry.resolve(view.preview) : undefined;
   const previewReady = isPreviewAvailable(view) && view.capabilities.preview && Boolean(Renderer);
@@ -75,7 +93,12 @@ export function ArtifactViewerShell(props: ArtifactViewerShellProps) {
         <p>{[typePresentation.label, sizeLabel].filter(Boolean).join(' · ') || '类型未知'}</p>
       </div>
       <div className={styles.actions}>
-        {access.canDownload && <button type="button" aria-label={`下载文件 ${view.name}`}
+        {versionEntryVisible && <ArtifactVersionHistoryTrigger
+          count={Math.max(view.versionCount ?? 0, versionHistory.versionCount)}
+          open={versionHistory.panelOpen}
+          onToggle={versionHistory.togglePanel}
+        />}
+        {!historySelected && access.canDownload && <button type="button" aria-label={`下载文件 ${view.name}`}
           title={downloadState === 'ERROR' ? '下载失败，点击重试' : '下载文件'}
           disabled={downloadState === 'LOADING'} onClick={() => { void startDownload(); }}>
           <Download size={17} />
@@ -83,7 +106,10 @@ export function ArtifactViewerShell(props: ArtifactViewerShellProps) {
       </div>
     </header>
 
-    {sourceCapable && <div className={styles.modeBar} role="group" aria-label="查看方式">
+    {versionHistory.panelOpen && <ArtifactVersionHistoryPanel history={versionHistory} />}
+    {!versionHistory.panelOpen && <ArtifactVersionNoticeLine notice={versionHistory.notice} onDismiss={versionHistory.dismissNotice} />}
+
+    {sourceCapable && !historySelected && <div className={styles.modeBar} role="group" aria-label="查看方式">
       <button type="button" aria-pressed={viewMode === 'preview'} onClick={() => setViewMode('preview')}>预览</button>
       <button type="button" aria-pressed={viewMode === 'source'} onClick={() => setViewMode('source')}>源码</button>
     </div>}
@@ -107,15 +133,26 @@ export function ArtifactViewerShell(props: ArtifactViewerShellProps) {
     </div>}
 
     <div className={styles.previewArea}>
-      {previewReady && <ArtifactPreviewContent key={`${view.artifactId}:${retryToken}`} artifact={boundArtifact} dataSource={dataSource} className={styles.preview} viewMode={viewMode} />}
-      {view.access.state === 'AVAILABLE' && !view.preview && <div className={styles.note} role="status">
-        <Info size={18} />
-        <p>此格式暂不支持预览{access.canDownload ? '，可下载后查看。' : '。'}</p>
-      </div>}
-      {view.access.state === 'AVAILABLE' && view.preview && !Renderer && <div className={styles.note} role="status">
-        <Info size={18} />
-        <p>当前客户端不支持在线预览此格式{access.canDownload ? '，可下载后查看。' : '。'}</p>
-      </div>}
+      {versionHistory.selectedVersion
+        ? <ArtifactHistoryPreview
+            history={versionHistory}
+            version={versionHistory.selectedVersion}
+            artifact={boundArtifact}
+            view={view}
+            runId={runId}
+            dataSource={dataSource}
+          />
+        : <>
+            {previewReady && <ArtifactPreviewContent key={`${view.artifactId}:${retryToken}`} artifact={boundArtifact} dataSource={dataSource} className={styles.preview} viewMode={viewMode} />}
+            {view.access.state === 'AVAILABLE' && !view.preview && <div className={styles.note} role="status">
+              <Info size={18} />
+              <p>此格式暂不支持预览{access.canDownload ? '，可下载后查看。' : '。'}</p>
+            </div>}
+            {view.access.state === 'AVAILABLE' && view.preview && !Renderer && <div className={styles.note} role="status">
+              <Info size={18} />
+              <p>当前客户端不支持在线预览此格式{access.canDownload ? '，可下载后查看。' : '。'}</p>
+            </div>}
+          </>}
     </div>
 
     <details className={styles.details}>

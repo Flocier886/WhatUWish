@@ -797,4 +797,56 @@ describe('T-11 LLM live stream drafts', () => {
     });
   });
 
+  it('T-145：view 版本字段只保留安全白名单，存储字段仍被剔除', () => {
+    const artifact = sanitizeArtifact({
+      artifactId: 'artifact-versioned', reference: 'artifact:versioned', name: '报告.md', artifactType: 'report',
+      visibility: 'VISIBLE',
+      view: {
+        artifactId: 'artifact-versioned', name: '报告.md', access: { state: 'AVAILABLE' },
+        versionCount: 3,
+        currentVersionId: 'ver-cur-abcdef123456',
+        versions: [
+          {
+            versionId: 'ver-1-0123456789ab', index: 1, createdAt: '2026-12-12T09:00:00Z', size: 100,
+            current: false, storageKey: 'secret/key', downloadUrl: 'https://storage.example/file',
+          },
+          {
+            versionId: 'ver-cur-abcdef123456', index: 3, createdAt: '2026-12-12T10:00:00Z', size: 120,
+            current: true, sourceToolName: 'workspace_write', path: '/private',
+          },
+          { versionId: 'storage-key-not-version', index: 2, current: false },
+        ],
+        storageKey: 'private-key', path: '/private',
+      },
+    } as never, 'run-1');
+
+    expect(artifact.view).toMatchObject({
+      versionCount: 3,
+      currentVersionId: 'ver-cur-abcdef123456',
+    });
+    const versions = (artifact.view as { versions?: Array<Record<string, unknown>> }).versions ?? [];
+    expect(versions.map((version) => version.versionId))
+      .toEqual(['ver-1-0123456789ab', 'ver-cur-abcdef123456']);
+    expect(versions.at(-1)).toMatchObject({ index: 3, current: true, sourceToolName: 'workspace_write' });
+    const serialized = JSON.stringify(artifact.view);
+    expect(serialized).not.toContain('storageKey');
+    expect(serialized).not.toContain('downloadUrl');
+    expect(serialized).not.toContain('/private');
+    expect(serialized).not.toContain('storage-key-not-version');
+  });
+
+  it('T-145：非法版本句柄/数量被丢弃，不显示伪造历史', () => {
+    const artifact = sanitizeArtifact({
+      artifactId: 'artifact-bad-version', name: '报告.md', visibility: 'VISIBLE',
+      view: {
+        artifactId: 'artifact-bad-version', name: '报告.md', access: { state: 'AVAILABLE' },
+        versionCount: '3', currentVersionId: 'storage/key', versions: 'v1',
+      },
+    } as never, 'run-1');
+    const view = artifact.view as Record<string, unknown>;
+    expect(view).not.toHaveProperty('versionCount');
+    expect(view).not.toHaveProperty('currentVersionId');
+    expect(view).not.toHaveProperty('versions');
+  });
+
 });

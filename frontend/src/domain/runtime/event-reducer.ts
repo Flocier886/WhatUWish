@@ -1,4 +1,7 @@
-import type { ArtifactViewV1 } from '@/features/artifacts/view/ArtifactView';
+import {
+  safeArtifactVersions, safeVersionCount, safeVersionId,
+  type ArtifactViewV1,
+} from '@/features/artifacts/view/ArtifactView';
 import { latestContextUsage, sanitizeContextUsage, sanitizeLlmFailed, sanitizeLlmRetry } from './observability';
 import type { ArtifactCreatedPayload, ArtifactPreviewDescriptor, ArtifactReference, LlmFinalChannels, LlmPendingChunks, LlmResponsePayload, LlmRetryPayload, LlmStreamChannel, LlmStreamDeltaPayload, LlmStreamDraft, ReportContentDeltaPayload, ReportLiveDraft, RunSummary, RunSupersededPayload, RuntimeConsoleState, RuntimeEvent, RuntimeIssue, SupersedeMode, ToolProgressPayload, ToolStartedPayload } from './types';
 import { isTerminalStatus } from './types';
@@ -147,6 +150,13 @@ function sanitizeArtifactView(value: unknown): ArtifactViewV1 | undefined {
     if (runTask) sanitized.runTask = runTask;
     if (Object.keys(sanitized).length > 0) view.provenance = sanitized;
   }
+  // T-20261212-145：只保留版本句柄与安全元数据；未知字段/存储字段不会进入视图。
+  const versionCount = safeVersionCount(candidate.versionCount);
+  if (versionCount !== undefined) view.versionCount = versionCount;
+  const currentVersionId = safeVersionId(candidate.currentVersionId);
+  if (currentVersionId) view.currentVersionId = currentVersionId;
+  const versions = safeArtifactVersions(candidate.versions);
+  if (versions) view.versions = versions;
   return view;
 }
 
