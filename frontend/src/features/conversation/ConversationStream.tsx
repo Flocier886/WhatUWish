@@ -29,7 +29,10 @@ import { LlmLiveTurn, type LlmLiveTurnModel } from './LlmLiveTurn';
 import { PendingRunMessage, type PendingRunState } from './PendingRunMessage';
 import { UserInputMarker } from './UserInputMarker';
 import type { UserInputSnapshot } from './user-input';
-import { buildConversationTurns, PENDING_TURN_ID, type ConversationTurn } from './conversation-turns';
+import {
+  buildConversationTurns, PENDING_TURN_ID, turnDurationMs, turnStatusLabel,
+  type ConversationTurn, type TurnHydration,
+} from './conversation-turns';
 import { TurnActionBar, type TurnAction } from './TurnActionBar';
 import { VirtualizedTurnList, type TurnJumpRequest } from './VirtualizedTurnList';
 import styles from './RunTimeline.module.css';
@@ -416,10 +419,24 @@ function buildLlmLiveTurns(
   return turns.sort((left, right) => left.sequence - right.sequence);
 }
 
+/** T-154：回合披露头部的状态/耗时/事件数；未装事件时不显示 0。 */
+function TurnDisclosureMeta({ status, reconnecting, duration, eventCount }: {
+  status?: string; reconnecting: boolean; duration?: string; eventCount?: number;
+}) {
+  return <span className={styles.turnMeta} data-testid="run-disclosure-meta" data-status={status}>
+    {status && <span>{status}</span>}
+    {reconnecting && <span className={styles.reconnecting} data-testid="turn-reconnecting">
+      <LoaderCircle className={styles.spin} size={12} aria-hidden="true" />重连中
+    </span>}
+    {duration && <span>{duration}</span>}
+    {eventCount !== undefined && <span>{eventCount} 条事件</span>}
+  </span>;
+}
+
 function RunConversation({
   run, state, operations, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect,
   onOpenArtifacts, userInput, lastAnsweredRequestId, onFocusUserInput, onResumeUserInput, onContinue,
-  isLastTurn = false, supersede,
+  isLastTurn = false, supersede, hydration = 'ready', reconnecting = false, onHydrate,
 }: {
   run: RunSummary; state: RuntimeConsoleState; operations: RuntimeOperation[]; desktopControls?: DesktopControlPayload[];
   onCompleteDesktopControl?: (controlId: string) => Promise<boolean>; workspaceTarget?: RuntimeWorkspaceTarget;
@@ -429,6 +446,12 @@ function RunConversation({
   onContinue?: (runId: string) => void;
   isLastTurn?: boolean;
   supersede?: TurnSupersedeActions;
+  /** T-154：正文装配状态；summary/loading/error 时不渲染未装内容。 */
+  hydration?: TurnHydration;
+  /** T-154：该 Run 正在重连；只在对应回合显示。 */
+  reconnecting?: boolean;
+  /** T-154：按需水合；error 时同一入口即“重试”。 */
+  onHydrate?: (runId: string) => void;
 }) {
   const [previewFile, setPreviewFile] = useState<ConversationFile>();
   const [revertOpen, setRevertOpen] = useState(false);
@@ -514,15 +537,28 @@ function RunConversation({
       ? `${timeline.stepCount} 步`
       : `${timeline.toolCallCount} 个操作`;
   const completedActions = progress ? `已完成 ${progress}` : '';
-  const summary = (() => {
-    if (isActive) return progress ? `正在运行 · 已完成 ${progress}` : '正在运行';
-    if (isWaiting) return progress ? `等待你的回答 · 已完成 ${progress}` : '等待你的回答';
-    if (isFailed) return completedActions ? `${completedActions} · 运行失败` : '运行失败';
-    if (isCancelled) return completedActions ? `${completedActions} · 已停止` : '已停止';
-    if (!hasToolCalls) return `直接回答${stepDuration ? ` · ${stepDuration}` : ''}`;
-    return `${completedActions}${stepDuration ? ` · ${stepDuration}` : ''}`;
-  })();
-  const SummaryIcon = isFailed ? CircleAlert : isCancelled ? Square : isActive || isWaiting ? LoaderCircle : CircleCheck;
+  // T-154：正文未水合时不把空时间线当成“直接回答/已完成”，只说明装载状态。
+  const notReady = hydration !== 'ready';
+  const summary = notReady
+    ? hydration === 'loading' ? '正在加载该回合'
+      : hydration === 'error' ? '该回合加载失败'
+        : '尚未加载'
+    : (() => {
+      if (isActive) return progress ? `正在运行 · 已完成 ${progress}` : '正在运行';
+      if (isWaiting) return progress ? `等待你的回答 · 已完成 ${progress}` : '等待你的回答';
+      if (isFailed) return completedActions ? `${completedActions} · 运行失败` : '运行失败';
+      if (isCancelled) return completedActions ? `${completedActions} · 已停止` : '已停止';
+      if (!hasToolCalls) return `直接回答${stepDuration ? ` · ${stepDuration}` : ''}`;
+      return `${completedActions}${stepDuration ? ` · ${stepDuration}` : ''}`;
+    })();
+  const SummaryIcon = notReady
+    ? hydration === 'loading' ? LoaderCircle : hydration === 'error' ? CircleAlert : CircleDashed
+    : isFailed ? CircleAlert : isCancelled ? Square : isActive || isWaiting ? LoaderCircle : CircleCheck;
+  const summarySpinning = notReady ? hydration === 'loading' : isActive || isWaiting;
+  // 披露层只展示已经装载的事实；未水合不显示 0 事件/假耗时。
+  const disclosureDuration = notReady ? turnDurationMs(run.startedAt, run.finishedAt) : timeline.durationMs;
+  const disclosureDurationLabel = formatDuration(disclosureDuration ?? null);
+  const disclosureStatus = reconnecting ? '重连中' : turnStatusLabel(run.statusRaw ?? run.status);
 
   const lastAssistant = [...timeline.items].reverse()
     .find((item): item is RunTimelineAssistantItem => item.kind === 'assistant');
@@ -661,20 +697,41 @@ function RunConversation({
     </div></div>}
     <div className="conversation-message conversation-agent"><span className="conversation-avatar agent-avatar"><Bot size={15} /></span><div className="agent-message-content">
       <div className={styles.runHead}>
-        {hasProcess ? <button type="button" className={styles.runSummary} data-run-summary
+        {hasProcess && !notReady ? <button type="button" className={styles.runSummary} data-run-summary
           aria-expanded={processOpen}
           onClick={() => setManualProcessOpen(!processOpen)}>
-          <SummaryIcon className={isActive || isWaiting ? styles.spin : undefined} size={16} aria-hidden="true" />
+          <SummaryIcon className={summarySpinning ? styles.spin : undefined} size={16} aria-hidden="true" />
           <span className={styles.runSummaryText} role={isActive ? 'status' : undefined} aria-live={isActive ? 'polite' : undefined}>{summary}</span>
+          <TurnDisclosureMeta status={summary.includes(disclosureStatus) ? undefined : disclosureStatus}
+            reconnecting={reconnecting} duration={disclosureDurationLabel}
+            eventCount={notReady ? undefined : events.length} />
           {run.isHistorical && !isActive && !isWaiting && <span className={styles.replayFlag}>回放 · 只读</span>}
           <ChevronDown className={`${styles.chevron} ${processOpen ? styles.chevronOpen : ''}`} size={15} aria-hidden="true" />
           <span className={styles.visuallyHidden}>{processOpen ? '收起运行过程' : '展开运行过程'}</span>
         </button> : <div className={styles.runSummary}>
-          <SummaryIcon className={isActive || isWaiting ? styles.spin : undefined} size={16} aria-hidden="true" />
-          <span className={styles.runSummaryText} role={isActive ? 'status' : undefined} aria-live={isActive ? 'polite' : undefined}>{summary}</span>
-          {run.isHistorical && !isActive && !isWaiting && <span className={styles.replayFlag}>回放 · 只读</span>}
+          <SummaryIcon className={summarySpinning ? styles.spin : undefined} size={16} aria-hidden="true" />
+          <span className={styles.runSummaryText} role={isActive || hydration === 'loading' ? 'status' : undefined}
+            aria-live={isActive || hydration === 'loading' ? 'polite' : undefined}>{summary}</span>
+          <TurnDisclosureMeta status={summary.includes(disclosureStatus) ? undefined : disclosureStatus}
+            reconnecting={reconnecting} duration={disclosureDurationLabel}
+            eventCount={notReady ? undefined : events.length} />
+          {run.isHistorical && !isActive && !isWaiting && !notReady && <span className={styles.replayFlag}>回放 · 只读</span>}
         </div>}
       </div>
+
+      {hydration === 'loading' && <p className={styles.hydrationRow} role="status" data-testid="turn-hydration-loading">
+        <LoaderCircle className={styles.spin} size={14} aria-hidden="true" />正在加载该回合
+      </p>}
+      {hydration === 'summary' && <div className={styles.hydrationRow} data-testid="turn-hydration-summary">
+        <CircleDashed size={14} aria-hidden="true" />
+        <span>尚未加载</span>
+        <button type="button" className={styles.continueButton} onClick={() => onHydrate?.(run.runId)}>加载该回合内容</button>
+      </div>}
+      {hydration === 'error' && <div className={styles.hydrationError} role="alert" data-testid="turn-hydration-error">
+        <CircleAlert size={14} aria-hidden="true" />
+        <span>该回合加载失败</span>
+        <button type="button" className={styles.continueButton} onClick={() => onHydrate?.(run.runId)}>重试</button>
+      </div>}
 
       <RunProgress run={run} events={events} operations={effectiveOperations} active={isActive} />
       {run.llmRetry && <LlmRetryNotice retry={run.llmRetry} />}
@@ -719,7 +776,7 @@ function RunConversation({
         </div>
       </div>}
 
-      {showAnswer && <section className={styles.finalAnswer} data-testid={isCompleted ? 'final-answer' : 'partial-result'} aria-label={answerLabel}>
+      {showAnswer && !notReady && <section className={styles.finalAnswer} data-testid={isCompleted ? 'final-answer' : 'partial-result'} aria-label={answerLabel}>
         {answerText
           ? <div className={styles.answerBody}><SafeMarkdown content={answerText} variant="answerFinal" /></div>
           : isCompleted
@@ -733,10 +790,10 @@ function RunConversation({
         </div>}
       </section>}
 
-      {(isCompleted || isFailed || isCancelled) && terminalArtifact && <div className={styles.terminalArtifact}>
+      {!notReady && (isCompleted || isFailed || isCancelled) && terminalArtifact && <div className={styles.terminalArtifact}>
         <TerminalArtifactRow artifact={terminalArtifact} onOpen={onWorkspaceSelect} />
       </div>}
-      {(isCompleted || isFailed || isCancelled) && showArtifactListEntry && <div className={styles.terminalArtifact}>
+      {!notReady && (isCompleted || isFailed || isCancelled) && showArtifactListEntry && <div className={styles.terminalArtifact}>
         <TerminalArtifactsRow count={deliverables.length} onOpen={onOpenArtifacts} />
       </div>}
 
@@ -776,7 +833,7 @@ function RunConversation({
   </article>;
 }
 
-export function ConversationStream({ state, operationsByRunId = {}, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect = () => undefined, onOpenArtifacts, onSuggestionSelect, hasEarlierRuns = false, loadingEarlierRuns = false, onLoadEarlier = () => undefined, userInputsByRunId = {}, lastAnsweredRequestId, onFocusUserInput, onResumeUserInput, onContinue, pendingRun, scrollElement, turnJump, supersede }: { state: RuntimeConsoleState; operationsByRunId?: Record<string, RuntimeOperation[]>; desktopControls?: DesktopControlPayload[]; onCompleteDesktopControl?: (controlId: string) => Promise<boolean>; workspaceTarget?: RuntimeWorkspaceTarget; onWorkspaceSelect?: (target: RuntimeWorkspaceTarget) => void; onOpenArtifacts?: () => void; onSuggestionSelect?(suggestion: string): void; hasEarlierRuns?: boolean; loadingEarlierRuns?: boolean; onLoadEarlier?(): void; userInputsByRunId?: Record<string, UserInputSnapshot>; lastAnsweredRequestId?: string; onFocusUserInput?(): void; onResumeUserInput?(runId: string, requestId: string): void; /** P2-6：失败/步数上限后发送“继续”并聚焦输入框。 */ onContinue?(runId: string): void; /** 已发送但首个 Run 尚未创建时展示的本地待启动反馈。 */ pendingRun?: PendingRunState; /** 真实滚动容器；用于长会话窗口化，空值时降级为全量渲染。 */ scrollElement?: HTMLElement | null; /** 逐轮导航点选请求。 */ turnJump?: TurnJumpRequest | null; /** T-20261212-148：编辑重跑/重新生成/回退的页面回调。 */ supersede?: TurnSupersedeActions }) {
+export function ConversationStream({ state, operationsByRunId = {}, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect = () => undefined, onOpenArtifacts, onSuggestionSelect, hasEarlierRuns = false, loadingEarlierRuns = false, onLoadEarlier = () => undefined, userInputsByRunId = {}, lastAnsweredRequestId, onFocusUserInput, onResumeUserInput, onContinue, pendingRun, scrollElement, turnJump, supersede, turnHydration = {}, reconnectingRunIds, onHydrateTurn, onTurnVisible }: { state: RuntimeConsoleState; operationsByRunId?: Record<string, RuntimeOperation[]>; desktopControls?: DesktopControlPayload[]; onCompleteDesktopControl?: (controlId: string) => Promise<boolean>; workspaceTarget?: RuntimeWorkspaceTarget; onWorkspaceSelect?: (target: RuntimeWorkspaceTarget) => void; onOpenArtifacts?: () => void; onSuggestionSelect?(suggestion: string): void; hasEarlierRuns?: boolean; loadingEarlierRuns?: boolean; onLoadEarlier?(): void; userInputsByRunId?: Record<string, UserInputSnapshot>; lastAnsweredRequestId?: string; onFocusUserInput?(): void; onResumeUserInput?(runId: string, requestId: string): void; /** P2-6：失败/步数上限后发送“继续”并聚焦输入框。 */ onContinue?(runId: string): void; /** 已发送但首个 Run 尚未创建时展示的本地待启动反馈。 */ pendingRun?: PendingRunState; /** 真实滚动容器；用于长会话窗口化，空值时降级为全量渲染。 */ scrollElement?: HTMLElement | null; /** 逐轮导航点选请求。 */ turnJump?: TurnJumpRequest | null; /** T-20261212-148：编辑重跑/重新生成/回退的页面回调。 */ supersede?: TurnSupersedeActions; /** T-154：逐 Run 正文装配状态；缺省视为已装配。 */ turnHydration?: Readonly<Record<string, TurnHydration>>; /** T-154：逐 Run 重连标记。 */ reconnectingRunIds?: ReadonlySet<string>; /** T-154：按需水合入口。 */ onHydrateTurn?(runId: string): void; /** T-154：回合进入窗口时按需水合。 */ onTurnVisible?(key: string): void }) {
   // 与 ChatPage 的轮模型共用同一有序选择器；渲染顺序不得由导航组件二次排序。
   const runs = useMemo(
     () => selectSessionRuns({
@@ -786,9 +843,20 @@ export function ConversationStream({ state, operationsByRunId = {}, desktopContr
     }),
     [state.activeSessionId, state.runIdsBySession, state.runsById],
   );
+  // T-154：仅对已水合的 Run 报真实事件数；未水合保持 undefined，不显示 0。
+  const eventCountByRunId = useMemo(() => Object.fromEntries(runs.map((run) => [
+    run.runId, (state.eventsByRunId[run.runId] ?? []).length,
+  ])), [runs, state.eventsByRunId]);
   // 轮模型只按 Run 快照派生：一个 Run 即一轮“用户输入 + 过程/回答”。
   // LLM delta 只改草稿、不动 runsById，因此流式期间 turns 身份稳定。
-  const turns = useMemo(() => buildConversationTurns(runs, pendingRun?.task), [runs, pendingRun?.task]);
+  const turns = useMemo(
+    () => buildConversationTurns(runs, pendingRun?.task, new Date(), {
+      hydrationByRunId: turnHydration,
+      reconnectingRunIds,
+      eventCountByRunId,
+    }),
+    [eventCountByRunId, pendingRun?.task, reconnectingRunIds, runs, turnHydration],
+  );
   const liveTailKey = turns.at(-1)?.key;
   const lastRunId = [...turns].reverse().find((turn) => turn.runId)?.runId;
   const loadIssue = [...state.issues].reverse().find((issue) => issue.sessionId === state.activeSessionId && issue.id.startsWith('conversation-'));
@@ -809,7 +877,7 @@ export function ConversationStream({ state, operationsByRunId = {}, desktopContr
     }
     const run = state.runsById[turn.key];
     if (!run) return null;
-    return <RunConversation run={run} state={state} operations={operationsByRunId[run.runId] ?? []} desktopControls={desktopControls.filter((control) => control.sourceRunId === run.runId)} onCompleteDesktopControl={onCompleteDesktopControl} workspaceTarget={workspaceTarget} onWorkspaceSelect={onWorkspaceSelect} onOpenArtifacts={onOpenArtifacts} userInput={userInputsByRunId[run.runId]} lastAnsweredRequestId={lastAnsweredRequestId} onFocusUserInput={onFocusUserInput} onResumeUserInput={onResumeUserInput} onContinue={onContinue} isLastTurn={run.runId === lastRunId} supersede={supersede} />;
+    return <RunConversation run={run} state={state} operations={operationsByRunId[run.runId] ?? []} desktopControls={desktopControls.filter((control) => control.sourceRunId === run.runId)} onCompleteDesktopControl={onCompleteDesktopControl} workspaceTarget={workspaceTarget} onWorkspaceSelect={onWorkspaceSelect} onOpenArtifacts={onOpenArtifacts} userInput={userInputsByRunId[run.runId]} lastAnsweredRequestId={lastAnsweredRequestId} onFocusUserInput={onFocusUserInput} onResumeUserInput={onResumeUserInput} onContinue={onContinue} isLastTurn={run.runId === lastRunId} supersede={supersede} hydration={turn.hydration ?? 'ready'} reconnecting={turn.reconnecting === true} onHydrate={onHydrateTurn} />;
   };
 
   return <section className="conversation-stream" aria-label="当前会话消息">
@@ -819,6 +887,6 @@ export function ConversationStream({ state, operationsByRunId = {}, desktopContr
       </button>
     </div>}
     <VirtualizedTurnList turns={turns} liveTailKey={liveTailKey} sessionKey={state.activeSessionId}
-      scrollElement={scrollElement} jump={turnJump} renderTurn={renderTurn} />
+      scrollElement={scrollElement} jump={turnJump} onTurnVisible={onTurnVisible} renderTurn={renderTurn} />
   </section>;
 }

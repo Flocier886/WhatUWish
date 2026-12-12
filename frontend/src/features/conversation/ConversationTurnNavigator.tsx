@@ -75,20 +75,35 @@ export function ConversationTurnNavigator({ turns, activeKey, onJump, minTurns =
       <ol className={styles.list}>
         {turns.map((turn, index) => {
           const active = turn.key === activeKey;
+          const hydration = turn.hydration ?? 'ready';
+          // T-154：未水合只说明状态，不显示空白或伪造助手文本。
+          const hydrationCopy = hydration === 'loading' ? '正在加载该回合'
+            : hydration === 'error' ? '该回合加载失败'
+              : hydration === 'summary' ? '尚未加载' : undefined;
+          const statusLabel = turn.reconnecting ? '重连中' : turn.statusLabel;
           return <li key={turn.key}>
             <button type="button" className={styles.item} data-turn-nav-item
-              data-turn-nav-key={turn.key} data-status={turn.status}
+              data-turn-nav-key={turn.key} data-status={turn.status} data-hydration={hydration}
+              data-reconnecting={turn.reconnecting ? 'true' : undefined}
               aria-current={active ? 'true' : undefined}
               onClick={() => choose(turn.key)}>
               <span className={styles.index} aria-hidden="true">{index + 1}</span>
               <span className={styles.body}>
                 <span className={styles.preview}>{turn.userPreview}</span>
+                {turn.assistantPreview
+                  ? <span className={styles.assistantPreview} data-testid="turn-nav-assistant">{turn.assistantPreview}</span>
+                  : hydrationCopy
+                    ? <span className={styles.assistantPreview} data-testid="turn-nav-assistant"
+                      data-empty="true" data-hydration={hydration}>{hydrationCopy}</span>
+                    : null}
                 <span className={styles.meta}>
                   {turn.timeLabel && <time dateTime={turn.startedAt}>{turn.timeLabel}</time>}
-                  <span className={styles.status} data-status={turn.status}>
+                  <span className={styles.status} data-status={turn.status}
+                    data-reconnecting={turn.reconnecting ? 'true' : undefined}>
                     <span className={styles.dot} aria-hidden="true" />
-                    {turn.statusLabel}
+                    {statusLabel}
                   </span>
+                  {turn.eventCount !== undefined && <span>{turn.eventCount} 条事件</span>}
                 </span>
               </span>
             </button>

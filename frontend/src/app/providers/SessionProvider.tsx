@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { ConversationSnapshot, RuntimeIssue, SessionSummary } from '@/domain/runtime/types';
+import type { ConversationSnapshot, RuntimeIssue, SessionRunSummaryPage, SessionSummary } from '@/domain/runtime/types';
 import type { RuntimeDataSource, SessionUpdatePatch } from '@/gateways/RuntimeDataSource';
+import type { SessionRunSummarySource } from '@/gateways/RuntimeEventApiDataSource';
 import { conversationFileApi } from '@/gateways/ConversationFileApi';
 import { queryKeys } from '@/app/query/queryKeys';
 import { flattenSessionPages, sessionPageCapabilities, SESSION_PAGE_SIZE, useSessionListQuery } from '@/app/query/useSessionListQuery';
@@ -12,6 +13,8 @@ import type {
 /** RunStreamProvider 通过组合根注册的会话事件；SessionProvider 不直接读取 RunStreamContext。 */
 export interface SessionBridge {
   onSessionSelected?(sessionId: string): void;
+  /** T-154：摘要优先 hydration 的唯一投递口；RunStreamProvider 不再自行请求摘要。 */
+  onConversationSummariesLoaded?(sessionId: string, page: SessionRunSummaryPage): void;
   onConversationLoaded?(snapshot: ConversationSnapshot): void;
   onConversationLoadFailed?(sessionId: string, cause: unknown): void;
   onIssue?(issue: RuntimeIssue): void;
@@ -249,6 +252,31 @@ export function SessionProvider({ children, dataSource, bridge, initialSessionId
     // 同会话重复选择且当前已 READY 时不闪 LOADING；快照仍在后台刷新。
     if (!keepReady) setSessionHydration({ sessionId, state: 'LOADING' });
     try {
+      // T-154：摘要能力存在时整页只发一次摘要，不拉全量详情；由 bridge 把骨架页交给
+      // RunStreamProvider。摘要失败才回退旧详情（错误不外抛，避免误判 NOT_FOUND）。
+      const summarySource = dataSource as RuntimeDataSource & SessionRunSummarySource;
+      const listSummaries = summarySource.listSessionRunSummaries;
+      const deliverSummaries = bridge?.current.onConversationSummariesLoaded;
+      if (typeof listSummaries === 'function' && typeof deliverSummaries === 'function') {
+        try {
+          const page = await listSummaries.call(dataSource, sessionId, { limit: 50 });
+          if (selectedSessionId.current !== sessionId) return;
+          const session = page.session;
+          if (session) {
+            mergeSummaries([session]);
+            // 归档会话可通过直链只读打开，但不回到“最近”列表；标题由 sessionSummaries 提供。
+            if (session.archived !== true) {
+              setSupplementalSessions((current) => sortSessionSummaries([session,
+                ...current.filter((item) => item.sessionId !== sessionId)]));
+            }
+          }
+          deliverSummaries(sessionId, page);
+          if (selectedSessionId.current === sessionId) setSessionHydration({ sessionId, state: 'READY' });
+          return;
+        } catch {
+          // 404/501/网络错误/契约异常：继续走旧详情，最终状态由详情请求决定。
+        }
+      }
       const snapshot = await dataSource.getConversation(sessionId);
       if (selectedSessionId.current !== sessionId) return;
       mergeSummaries([snapshot.session]);

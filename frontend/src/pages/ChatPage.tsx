@@ -192,7 +192,8 @@ export function ChatPage() {
   const composer = useComposerContext();
   // T-20261210-86：运行中指导只走 RunStream 现有注入代理，不新增运行状态。
   // T-20261212-148：回退也只走 RunStream 代理，成功后由本页重拉历史并回填草稿。
-  const { injectRun, revertRun } = useRunStreamContext();
+  const { injectRun, revertRun, reconnectingRunIds, turnHydration, sessionTurnSummaryState, sessionSummaryTitle,
+    hydrateTurn } = useRunStreamContext();
   const dockedHost = useDockedHost();
   const bindComposerSession = composer.bindSession;
   // 每会话草稿键：A/B 切换互不串稿；删除/归档后由下面 effect 清理。
@@ -221,10 +222,6 @@ export function ChatPage() {
   // 逐轮导航点选：token 递增确保重复点选同一轮也会重新滚动。
   const turnJumpToken = useRef(0);
   const [turnJump, setTurnJump] = useState<TurnJumpRequest | null>(null);
-  const jumpToTurn = useCallback((key: string) => {
-    turnJumpToken.current += 1;
-    setTurnJump({ key, token: turnJumpToken.current });
-  }, []);
   const inspectorTriggerRef = useRef<HTMLButtonElement>(null);
   // 唯一 host 由工具行/入口打开时，关闭后焦点回到实际触发行。
   const hostTriggerRef = useRef<HTMLElement | null>(null);
@@ -276,9 +273,17 @@ export function ChatPage() {
     }),
     [state.activeSessionId, state.runIdsBySession, state.runsById],
   );
+  // T-154：导航/回合共享同一份水合状态；事件数只在 ready 时交给轮模型。
+  const turnEventCountByRunId = useMemo(() => Object.fromEntries(turnRuns.map((run) => [
+    run.runId, (state.eventsByRunId[run.runId] ?? []).length,
+  ])), [turnRuns, state.eventsByRunId]);
   const conversationTurns = useMemo(
-    () => buildConversationTurns(turnRuns, pendingRun?.task),
-    [turnRuns, pendingRun?.task],
+    () => buildConversationTurns(turnRuns, pendingRun?.task, new Date(), {
+      hydrationByRunId: turnHydration,
+      reconnectingRunIds,
+      eventCountByRunId: turnEventCountByRunId,
+    }),
+    [pendingRun?.task, reconnectingRunIds, turnEventCountByRunId, turnHydration, turnRuns],
   );
   // S2b：Composer 只消费实测上下文；活跃 Run 优先，否则取会话最新 Run。
   // 旧回放缺少字段时隐藏；仍在运行的 Run 尚无实测时显示“等待用量”。
@@ -288,6 +293,30 @@ export function ChatPage() {
     ?? (contextUsageRun && !contextUsageRun.isHistorical ? null : undefined);
   const turnKeys = useMemo(() => conversationTurns.map((turn) => turn.key), [conversationTurns]);
   const activeTurnKey = useActiveTurnKey(conversationRef, turnKeys);
+  // 逐轮导航点选：先确保目标回合已水合，再提交滚动定位；重复跳转命中缓存不重复请求。
+  const jumpToTurn = useCallback((key: string) => {
+    turnJumpToken.current += 1;
+    const token = turnJumpToken.current;
+    const turn = conversationTurns.find((item) => item.key === key);
+    if (!turn?.runId || (turn.hydration ?? 'ready') === 'ready') {
+      setTurnJump({ key, token });
+      return;
+    }
+    void hydrateTurn(turn.runId).then(() => {
+      // 期间用户又点了别的轮：只让最后一次跳转生效。
+      if (turnJumpToken.current === token) setTurnJump({ key, token });
+    });
+  }, [conversationTurns, hydrateTurn]);
+
+  // T-154：虚拟窗口内的旧回合按需水合；Provider 按 runId 去重/缓存。
+  const handleTurnVisible = useCallback((key: string) => {
+    const turn = conversationTurns.find((item) => item.key === key);
+    if (turn?.runId && (turn.hydration ?? 'ready') !== 'ready') void hydrateTurn(turn.runId);
+  }, [conversationTurns, hydrateTurn]);
+  // T-154：摘要先到时先渲染骨架，不等旧详情全量响应；会话就绪后自然切换。
+  const summarySkeletonReady = sessionTurnSummaryState === 'READY' && conversationTurns.length > 0
+    && (sessionViewState === 'IDLE' || sessionViewState === 'LOADING');
+  const displaySessionViewState = summarySkeletonReady ? 'READY' : sessionViewState;
 
   const cancellingActiveRun = Boolean(activeRunId && cancellingRunIds.has(activeRunId));
   // 错误来源独立于停止入口：409/404 后入口消失，错误仍需可见，并保留对应 runId 供重试/刷新。
@@ -757,8 +786,9 @@ export function ChatPage() {
   /** 新对话回到首页输入区；发送第一条消息时才落会话，避免产生空会话。 */
   const startNewSession = () => { navigate('/'); };
 
-  const activeSessionTitle = activeSessionSummary?.title
-    ?? (sessionViewState === 'READY' ? '新对话' : sessionViewState === 'NOT_FOUND' ? '会话不存在' : '正在加载会话…');
+  const activeSessionTitle = activeSessionSummary?.title ?? sessionSummaryTitle
+    ?? (displaySessionViewState === 'READY' ? '新对话'
+      : displaySessionViewState === 'NOT_FOUND' ? '会话不存在' : '正在加载会话…');
 
   const waitingSubtitle = activeUserInput
     ? activeUserInput.submitting ? '正在继续…'
@@ -809,7 +839,7 @@ export function ChatPage() {
   }, [focusRun?.runId, focusRun?.status, historicalTerminal]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const actions = <>
-    {sessionViewState === 'READY' && <IconButton ref={inspectorTriggerRef} size="sm" label={inspectorOpen ? '关闭检查器' : '打开检查器'}
+    {displaySessionViewState === 'READY' && <IconButton ref={inspectorTriggerRef} size="sm" label={inspectorOpen ? '关闭检查器' : '打开检查器'}
       title={inspectorOpen ? '关闭检查器' : '打开检查器'} aria-pressed={inspectorOpen}
       onClick={() => { if (inspectorOpen) closeInspector(); else { hostTriggerRef.current = null; inspector.openPanel('process'); } }}><PanelRight size={17} aria-hidden="true" /></IconButton>}
   </>;
@@ -874,19 +904,19 @@ export function ChatPage() {
   </>;
 
   return <WorkbenchLayout title={activeSessionTitle}
-    subtitle={sessionViewState === 'READY' ? (waitingSubtitle ?? undefined) : '会话'} actions={actions}>
+    subtitle={displaySessionViewState === 'READY' ? (waitingSubtitle ?? undefined) : '会话'} actions={actions}>
     <SessionRouteSync sessionId={sessionId} />
     <GenUiActionBridge busy={composer.submitting || state.streamState === 'STREAMING'} sendMessage={(message) => { void submit(message); }} />
-    {sessionViewState === 'IDLE' || sessionViewState === 'LOADING'
+    {displaySessionViewState === 'IDLE' || displaySessionViewState === 'LOADING'
       ? <div className="wb-chat"><RouteLoading label="正在加载会话…" description="正在恢复消息、运行记录与输入状态。" /></div>
-      : sessionViewState === 'NOT_FOUND'
+      : displaySessionViewState === 'NOT_FOUND'
         ? <div className="wb-chat"><RouteMessage tone="warning" title="会话不存在或已被删除"
           description="该会话可能已被删除，或当前账号没有访问权限。请检查链接，或切换有权限的账号。"
           actions={<>
             <Button variant="secondary" onClick={() => navigate('/')}>回工作台</Button>
             <Button variant="primary" onClick={startNewSession}>新建会话</Button>
           </>} /></div>
-        : sessionViewState === 'ERROR'
+        : displaySessionViewState === 'ERROR'
           ? <div className="wb-chat"><RouteMessage tone="warning" title="加载失败，请重试"
             description="暂时无法读取会话内容。请检查网络后重试；若无权访问，请切换有权限的账号。"
             actions={<><Button variant="primary" onClick={() => { void selectSession(sessionId); }}>重试</Button>
@@ -905,6 +935,8 @@ export function ChatPage() {
                 onContinue={() => handleContinueRun()}
                 pendingRun={pendingRun}
                 scrollElement={scrollElement} turnJump={turnJump}
+                turnHydration={turnHydration} reconnectingRunIds={reconnectingRunIds}
+                onHydrateTurn={(runId) => { void hydrateTurn(runId); }} onTurnVisible={handleTurnVisible}
                 supersede={{
                   sessionArchived,
                   busy: composer.submitting || Boolean(regeneratingRunId) || Boolean(revertingRunId),

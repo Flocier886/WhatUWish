@@ -30,6 +30,8 @@ interface VirtualizedTurnListProps<T extends TurnListItem> {
   scrollElement?: HTMLElement | null;
   jump?: TurnJumpRequest | null;
   onJumpApplied?: (key: string) => void;
+  /** T-154：回合进入虚拟窗口时通知调用方按需水合正文。 */
+  onTurnVisible?: (key: string) => void;
   renderTurn: (turn: T) => ReactNode;
 }
 
@@ -63,12 +65,17 @@ function focusTurn(root: HTMLElement | null, key: string): boolean {
 }
 
 function VirtualTurnRows<T extends TurnListItem>({
-  turns, liveTailKey, sessionKey, scrollElement, jump, onJumpApplied, renderTurn,
+  turns, liveTailKey, sessionKey, scrollElement, jump, onJumpApplied, onTurnVisible, renderTurn,
 }: VirtualizedTurnListProps<T> & { scrollElement: HTMLElement }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
   const [focusKey, setFocusKey] = useState<string>();
+  /**
+   * T-154：首屏窗口含 overscan 行，不能在打开瞬间把最近 8 之外的回合也水合。
+   * 只有用户真实上翻/滚动后才对进入窗口的旧回合按需加载。
+   */
+  const [userScrolled, setUserScrolled] = useState(false);
   const reducedMotion = usePrefersReducedMotion();
 
   const virtualTurns = useMemo(
@@ -120,6 +127,14 @@ function VirtualTurnRows<T extends TurnListItem>({
   }, [scrollElement, syncScrollMargin]);
 
   const virtualItems = virtualizer.getVirtualItems();
+  // T-154：只对用户主动滚动后进入窗口的旧行请求正文；去重/缓存由 Provider 负责。
+  useEffect(() => {
+    if (!onTurnVisible || !userScrolled) return;
+    virtualItems.forEach((item) => {
+      const turn = virtualTurns[item.index];
+      if (turn) onTurnVisible(turn.key);
+    });
+  }, [onTurnVisible, userScrolled, virtualItems, virtualTurns]);
   const appliedJump = useRef<number | undefined>(undefined);
   const totalSize = virtualizer.getTotalSize();
   /**
@@ -144,12 +159,13 @@ function VirtualTurnRows<T extends TurnListItem>({
   }, [sessionKey]);
   useEffect(() => {
     const stopInitialPin = () => { initialPin.current = false; };
-    scrollElement.addEventListener('wheel', stopInitialPin, { passive: true });
-    scrollElement.addEventListener('touchstart', stopInitialPin, { passive: true });
+    const markUserScrolled = () => { initialPin.current = false; setUserScrolled(true); };
+    scrollElement.addEventListener('wheel', markUserScrolled, { passive: true });
+    scrollElement.addEventListener('touchstart', markUserScrolled, { passive: true });
     scrollElement.addEventListener('pointerdown', stopInitialPin);
     return () => {
-      scrollElement.removeEventListener('wheel', stopInitialPin);
-      scrollElement.removeEventListener('touchstart', stopInitialPin);
+      scrollElement.removeEventListener('wheel', markUserScrolled);
+      scrollElement.removeEventListener('touchstart', markUserScrolled);
       scrollElement.removeEventListener('pointerdown', stopInitialPin);
     };
   }, [scrollElement]);
@@ -158,7 +174,10 @@ function VirtualTurnRows<T extends TurnListItem>({
       const gap = scrollElement.scrollHeight - scrollElement.scrollTop - scrollElement.clientHeight;
       stickToBottom.current = gap < 96;
       if (gap < 96) wasEverAtBottom.current = true;
-      if (gap > 400) initialPin.current = false;
+      if (gap > 400) {
+        initialPin.current = false;
+        setUserScrolled(true);
+      }
     };
     scrollElement.addEventListener('scroll', onScroll, { passive: true });
     return () => scrollElement.removeEventListener('scroll', onScroll);

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { RunSummary } from '@/domain/runtime/types';
 import {
-  buildConversationTurns, formatTurnTime, PENDING_TURN_ID, TURN_NAVIGATOR_MIN_TURNS,
-  turnStatusLabel, turnUserPreview,
+  buildConversationTurns, formatTurnTime, PENDING_TURN_ID, RECENT_TURN_HYDRATION_COUNT, TURN_NAVIGATOR_MIN_TURNS,
+  turnAssistantPreview, turnDurationMs, turnStatusLabel, turnUserPreview,
 } from './conversation-turns';
 
 const run = (overrides: Partial<RunSummary> = {}): RunSummary => ({
@@ -59,7 +59,40 @@ describe('conversation-turns', () => {
     expect(turns[0].isLive).toBe(false);
   });
 
-  it('导航阈值是 8 轮', () => {
+  it('导航阈值是 8 轮，首屏水合上限也是 8', () => {
     expect(TURN_NAVIGATOR_MIN_TURNS).toBe(8);
+    expect(RECENT_TURN_HYDRATION_COUNT).toBe(8);
+  });
+
+  it('助手预览复用清洗并截断；空摘要不伪造文本', () => {
+    expect(turnAssistantPreview('  第一行\n第二行  ')).toBe('第一行 第二行');
+    const long = '助手结论。'.repeat(20);
+    expect(turnAssistantPreview(long)).toHaveLength(60);
+    expect(turnAssistantPreview(long)?.endsWith('…')).toBe(true);
+    expect(turnAssistantPreview(undefined)).toBeUndefined();
+    expect(turnAssistantPreview('   ')).toBeUndefined();
+  });
+
+  it('水合状态/重连标记/事件数只落到对应回合', () => {
+    const turns = buildConversationTurns([
+      run({ runId: 'run-a', summary: '甲轮结论' }),
+      run({ runId: 'run-b', summary: '乙轮结论' }),
+    ], undefined, new Date(), {
+      hydrationByRunId: { 'run-a': 'summary', 'run-b': 'ready' },
+      reconnectingRunIds: new Set(['run-b']),
+      eventCountByRunId: { 'run-a': 9, 'run-b': 3 },
+    });
+    expect(turns[0]).toMatchObject({ hydration: 'summary', assistantPreview: '甲轮结论' });
+    expect(turns[0].eventCount).toBeUndefined();
+    expect(turns[0].reconnecting).toBeUndefined();
+    expect(turns[1]).toMatchObject({ hydration: 'ready', reconnecting: true, eventCount: 3 });
+  });
+
+  it('未知 status 显示“未知状态”，不抛错；耗时只从合法起止时间计算', () => {
+    expect(turnStatusLabel('FUTURE_STATUS')).toBe('未知状态');
+    expect(turnStatusLabel(undefined)).toBe('未知状态');
+    expect(turnDurationMs('2026-01-01T00:00:00Z', '2026-01-01T00:00:03Z')).toBe(3000);
+    expect(turnDurationMs('2026-01-01T00:00:03Z', '2026-01-01T00:00:00Z')).toBeUndefined();
+    expect(turnDurationMs(undefined, '2026-01-01T00:00:03Z')).toBeUndefined();
   });
 });

@@ -2,7 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useReducer,
 import { useQueryClient } from '@tanstack/react-query';
 import { createInitialState, runtimeReducer, type RuntimeAction } from '@/domain/runtime/event-reducer';
 import type {
-  DesktopControlPayload, RevertRunResult, RunReplay, RuntimeConsoleState, RuntimeEvent, SessionSummary, StartRunCommand, UserInputRequest,
+  ConversationSnapshot, DesktopControlPayload, RevertRunResult, RunHydrationState, RunReplay, RunSummary,
+  RuntimeConsoleState, RuntimeEvent, SessionRunSummary, SessionSummary, StartRunCommand, UserInputRequest,
 } from '@/domain/runtime/types';
 import { isTerminalStatus } from '@/domain/runtime/types';
 import type { RuntimeDataSource, UserInputAnswerCommand, UserInputAnswerItem, UserInputQuestion } from '@/gateways/RuntimeDataSource';
@@ -32,6 +33,16 @@ export interface RunStreamContextValue {
   cancellingRunIds: ReadonlySet<string>;
   unstoppableRunIds: ReadonlySet<string>;
   cancelErrors: Record<string, unknown>;
+  /** T-154：逐 Run 重连标记；回合行与导航消费，不再只依赖全局连接条。 */
+  reconnectingRunIds: ReadonlySet<string>;
+  /** T-154：逐 Run 正文装配状态（summary/loading/ready/error）。 */
+  turnHydration: Readonly<Record<string, RunHydrationState>>;
+  /** T-154：会话摘要端点状态；UNAVAILABLE 表示已回退旧详情全量路径。 */
+  sessionTurnSummaryState: SessionTurnSummaryState;
+  /** T-154：摘要端点返回的会话标题；会话详情未就绪时先用于页头。 */
+  sessionSummaryTitle?: string;
+  /** T-154：按需水合单个 Run 正文；按 runId 去重并缓存，失败返回 false 可重试。 */
+  hydrateTurn(runId: string): Promise<boolean>;
   runsHasMore: boolean;
   runsLoadingEarlier: boolean;
   loadEarlierRuns(): Promise<void>;
@@ -53,6 +64,10 @@ interface RunPageState {
   hasMore: boolean;
   loading: boolean;
 }
+
+export type SessionTurnSummaryState = 'IDLE' | 'LOADING' | 'READY' | 'UNAVAILABLE';
+/** T-154：首屏只水合最近 8 个 Run；更早回合在窗口/跳转时按需水合。 */
+export const RECENT_RUN_HYDRATION_LIMIT = 8;
 
 const emptyRunPage: RunPageState = { sessionId: '', hasMore: false, loading: false };
 const RunStreamContext = createContext<RunStreamContextValue | undefined>(undefined);
@@ -76,6 +91,26 @@ function isSessionMissing(cause: unknown): boolean {
 
 function replayOrder(replay: RunReplay): string {
   return replay.run.startedAt ?? '';
+}
+
+/** T-154：摘要行 → 既有 Run 快照；不带事件，首屏装配成本只与轮数相关。 */
+function summaryToRun(summary: SessionRunSummary): RunSummary {
+  return {
+    runId: summary.runId,
+    sessionId: summary.sessionId,
+    requestId: summary.requestId,
+    agentId: summary.agentId,
+    task: summary.task,
+    status: summary.status,
+    ...(summary.statusRaw ? { statusRaw: summary.statusRaw } : {}),
+    ...(summary.startedAt ? { startedAt: summary.startedAt } : {}),
+    ...(summary.finishedAt ? { finishedAt: summary.finishedAt } : {}),
+    ...(summary.summary ? { summary: summary.summary } : {}),
+    ...(summary.error ? { error: summary.error } : {}),
+    ...(summary.isSuperseded ? { isSuperseded: true } : {}),
+    ...(summary.supersededByRunId ? { supersededByRunId: summary.supersededByRunId } : {}),
+    isHistorical: true,
+  };
 }
 
 const TERMINAL_EVENT_TYPES = new Set<RuntimeEvent['eventType']>([
@@ -129,6 +164,16 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
   /** T-13：当前由续接连接接管的 Run；其 delta 允许首个 chunkIndex>1 建立新基线。 */
   const llmBaselineRunIds = useRef(new Set<string>());
   const [reconnectingRunIds, setReconnectingRunIds] = useState<ReadonlySet<string>>(() => new Set());
+  // T-154：逐 Run 正文装配状态；ref 供跳转/水合去重同步读取。
+  const [turnHydration, setTurnHydration] = useState<Record<string, RunHydrationState>>({});
+  const turnHydrationRef = useRef<Record<string, RunHydrationState>>({});
+  const hydrationPromises = useRef(new Map<string, Promise<boolean>>());
+  const hydrationControllers = useRef(new Map<string, AbortController>());
+  /** bridge 回调注册早于 hydrateTurn 定义，用 ref 保持两者解耦。 */
+  const hydrateTurnRef = useRef<(runId: string) => Promise<boolean>>(() => Promise.resolve(false));
+  const [sessionTurnSummaryState, setSessionTurnSummaryState] = useState<SessionTurnSummaryState>('IDLE');
+  const sessionTurnSummaryStateRef = useRef<SessionTurnSummaryState>('IDLE');
+  const [sessionSummaryTitle, setSessionSummaryTitle] = useState<string>();
   const [runPage, setRunPage] = useState<RunPageState>(emptyRunPage);
   const runPageRef = useRef<RunPageState>(emptyRunPage);
   const [desktopControls, setDesktopControls] = useState<DesktopControlPayload[]>([]);
@@ -173,6 +218,21 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       else next.delete(runId);
       return next;
     });
+  }, []);
+
+  const setRunHydration = useCallback((runId: string, state: RunHydrationState) => {
+    if (turnHydrationRef.current[runId] === state) return;
+    const next = { ...turnHydrationRef.current, [runId]: state };
+    turnHydrationRef.current = next;
+    if (mounted.current) setTurnHydration(next);
+  }, []);
+
+  const resetRunHydration = useCallback(() => {
+    turnHydrationRef.current = {};
+    hydrationPromises.current.clear();
+    hydrationControllers.current.forEach((controller) => controller.abort());
+    hydrationControllers.current.clear();
+    if (mounted.current) setTurnHydration({});
   }, []);
 
   const clearReconnectTimer = useCallback((runId: string) => {
@@ -240,6 +300,62 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       freshAttachActive.current.delete(runId);
     }
   }, [dataSource]);
+
+  /** T-154：任何来源的 replay 成功都表示正文已装配，统一更新水合状态。 */
+  const applyReplay = useCallback((replay: RunReplay) => {
+    dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events });
+    setRunHydration(replay.run.runId, 'ready');
+  }, [dispatchIfMounted, setRunHydration]);
+
+  /** 旧详情全量回退：仅在摘要端点缺失/失败时使用，行为与改造前一致。 */
+  const applyFullConversationSnapshot = useCallback((snapshot: ConversationSnapshot) => {
+    const sorted = [...snapshot.replays].sort((left, right) => replayOrder(left).localeCompare(replayOrder(right)));
+    dispatchIfMounted({ type: 'RUNS_LOADED', runs: sorted.map((replay) => replay.run) });
+    sorted.forEach((replay) => {
+      applyReplay(replay);
+      maybeFreshAttach(replay);
+    });
+    applyRunPage({ sessionId: snapshot.session.sessionId, nextCursor: snapshot.nextCursor, hasMore: snapshot.hasMore, loading: false });
+  }, [applyReplay, applyRunPage, dispatchIfMounted, maybeFreshAttach]);
+
+  /** T-154：摘要与旧详情两条 hydration 路径共享的会话附属数据加载。 */
+  const loadSessionAuxiliary = useCallback((targetSessionId: string) => {
+    if (dataSource.listDesktopControls) {
+      void dataSource.listDesktopControls(targetSessionId).then((controls) => {
+        if (mounted.current && sessionRef.current === targetSessionId) setDesktopControls(controls);
+      }).catch(() => {
+        if (mounted.current && sessionRef.current === targetSessionId) setDesktopControls([]);
+      });
+    }
+    // T-116：会话加载后补拉一次会话级待答问题；失败只影响 Dock 数据源，不影响正文。
+    if (dataSource.listPendingUserInputs) {
+      const sequence = ++pendingUserInputSeq.current;
+      void dataSource.listPendingUserInputs(targetSessionId).then((requests) => {
+        if (!mounted.current || sessionRef.current !== targetSessionId
+          || pendingUserInputSeq.current !== sequence) return;
+        setUserInputsByRequestId((current) => {
+          const next = { ...current };
+          requests.forEach((request) => {
+            // 已回答/已离场记录以本地为准；会话级查询只补缺失的待答项。
+            if (next[request.requestId]) return;
+            next[request.requestId] = request;
+          });
+          return next;
+        });
+      }).catch(() => {
+        if (!mounted.current || sessionRef.current !== targetSessionId
+          || pendingUserInputSeq.current !== sequence) return;
+        dispatchIfMounted({
+          type: 'ISSUE_REPORTED',
+          issue: {
+            id: `pending-user-inputs-${Date.now()}`,
+            sessionId: targetSessionId,
+            message: '无法读取会话的待回答问题，问题面板可能不完整。',
+          },
+        });
+      });
+    }
+  }, [dataSource, dispatchIfMounted]);
 
   useEffect(() => {
     reconnectingRunIdsRef.current = reconnectingRunIds;
@@ -338,52 +454,32 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         setDesktopControls([]);
         applyRunPage(emptyRunPage);
       },
+      /** T-154：摘要优先 hydration 的唯一消费入口；不发第二次摘要/详情请求。 */
+      onConversationSummariesLoaded: (targetSessionId, page) => {
+        if (sessionRef.current !== targetSessionId) return;
+        const runs = page.runs.map(summaryToRun);
+        if (page.session?.title) setSessionSummaryTitle(page.session.title);
+        dispatchIfMounted({ type: 'RUNS_LOADED', runs });
+        runs.forEach((run) => setRunHydration(run.runId, 'summary'));
+        applyRunPage({ sessionId: targetSessionId, nextCursor: page.nextCursor, hasMore: page.hasMore, loading: false });
+        sessionTurnSummaryStateRef.current = 'READY';
+        setSessionTurnSummaryState('READY');
+        const latest = [...runs]
+          .sort((left, right) => (left.startedAt ?? '').localeCompare(right.startedAt ?? ''))
+          .slice(-RECENT_RUN_HYDRATION_LIMIT);
+        latest.forEach((run) => { void hydrateTurnRef.current(run.runId); });
+        loadSessionAuxiliary(targetSessionId);
+      },
+      /** 旧详情全量路径：仅当摘要能力缺失/404/501/失败时由 SessionProvider 调用。 */
       onConversationLoaded: (snapshot) => {
         const sorted = [...snapshot.replays].sort((left, right) => replayOrder(left).localeCompare(replayOrder(right)));
-        dispatchIfMounted({ type: 'RUNS_LOADED', runs: sorted.map((replay) => replay.run) });
         // 用会话快照播种 Run 查询缓存，避免同一会话再发一次 listRuns。
         queryClient.setQueryData(queryKeys.runs.bySession(snapshot.session.sessionId), sorted.map((replay) => replay.run));
-        sorted.forEach((replay) => {
-          dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events });
-          maybeFreshAttach(replay);
-        });
-        applyRunPage({ sessionId: snapshot.session.sessionId, nextCursor: snapshot.nextCursor, hasMore: snapshot.hasMore, loading: false });
-        if (dataSource.listDesktopControls) {
-          void dataSource.listDesktopControls(snapshot.session.sessionId).then((controls) => {
-            if (mounted.current && sessionRef.current === snapshot.session.sessionId) setDesktopControls(controls);
-          }).catch(() => {
-            if (mounted.current && sessionRef.current === snapshot.session.sessionId) setDesktopControls([]);
-          });
-        }
-        // T-116：会话加载后补拉一次会话级待答问题；失败只影响 Dock 数据源，不影响正文。
-        if (dataSource.listPendingUserInputs) {
-          const sequence = ++pendingUserInputSeq.current;
-          const targetSessionId = snapshot.session.sessionId;
-          void dataSource.listPendingUserInputs(targetSessionId).then((requests) => {
-            if (!mounted.current || sessionRef.current !== targetSessionId
-              || pendingUserInputSeq.current !== sequence) return;
-            setUserInputsByRequestId((current) => {
-              const next = { ...current };
-              requests.forEach((request) => {
-                // 已回答/已离场记录以本地为准；会话级查询只补缺失的待答项。
-                if (next[request.requestId]) return;
-                next[request.requestId] = request;
-              });
-              return next;
-            });
-          }).catch(() => {
-            if (!mounted.current || sessionRef.current !== targetSessionId
-              || pendingUserInputSeq.current !== sequence) return;
-            dispatchIfMounted({
-              type: 'ISSUE_REPORTED',
-              issue: {
-                id: `pending-user-inputs-${Date.now()}`,
-                sessionId: targetSessionId,
-                message: '无法读取会话的待回答问题，问题面板可能不完整。',
-              },
-            });
-          });
-        }
+        sessionTurnSummaryStateRef.current = 'UNAVAILABLE';
+        setSessionTurnSummaryState('UNAVAILABLE');
+        setSessionSummaryTitle(undefined);
+        applyFullConversationSnapshot(snapshot);
+        loadSessionAuxiliary(snapshot.session.sessionId);
       },
       onConversationLoadFailed: (failedSessionId) => {
         applyRunPage({ sessionId: failedSessionId, hasMore: false, loading: false });
@@ -395,11 +491,13 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
     bridge.current = { ...bridge.current, ...handlers };
     return () => {
       delete bridge.current.onSessionSelected;
+      delete bridge.current.onConversationSummariesLoaded;
       delete bridge.current.onConversationLoaded;
       delete bridge.current.onConversationLoadFailed;
       delete bridge.current.onIssue;
     };
-  }, [applyRunPage, bridge, dataSource, dispatchIfMounted, maybeFreshAttach, queryClient]);
+  }, [applyFullConversationSnapshot, applyRunPage, bridge, dataSource, dispatchIfMounted,
+    loadSessionAuxiliary, queryClient, setRunHydration]);
 
   const refreshRuns = useCallback(async (targetSessionId?: string) => {
     const target = targetSessionId ?? sessionRef.current;
@@ -464,14 +562,14 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       if (sessionRef.current !== activeSessionId) return;
       const replays = [...snapshot.replays].sort((left, right) => replayOrder(left).localeCompare(replayOrder(right)));
       dispatchIfMounted({ type: 'RUNS_LOADED', runs: replays.map((replay) => replay.run), prepend: true });
-      replays.forEach((replay) => dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events }));
+      replays.forEach((replay) => applyReplay(replay));
       applyRunPage({ sessionId: activeSessionId, nextCursor: snapshot.nextCursor, hasMore: snapshot.hasMore, loading: false });
     } catch {
       applyRunPage({ ...current, loading: false });
       dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `history-earlier-${Date.now()}`, sessionId: activeSessionId,
         message: '无法加载更早的历史记录，请稍后重试。' } });
     }
-  }, [applyRunPage, dataSource, dispatchIfMounted]);
+  }, [applyReplay, applyRunPage, dataSource, dispatchIfMounted]);
 
   const runningReplayIds = (state.runIdsBySession[sessionId] ?? [])
     .filter((id) => {
@@ -498,14 +596,14 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
           if (controllers.current.has(runId)) continue;
           const replay = await dataSource.getRunReplay(runId);
           if (stopped || sessionRef.current !== activeSessionId) return;
-          dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events });
+          applyReplay(replay);
         }
       } catch { /* 下一轮继续尝试；已显示的回放不受临时网络故障影响。 */ }
       finally { pending = false; }
     };
     const timer = window.setInterval(() => { void poll(); }, 2000);
     return () => { stopped = true; window.clearInterval(timer); };
-  }, [dataSource, dispatchIfMounted, runningReplayIds]);
+  }, [applyReplay, dataSource, runningReplayIds]);
 
   /** 重连失败或端点不支持续流：回退到 replay + 2s 轮询，不伪造实时输出。 */
   const recoverDisconnectedRun = useCallback(async (runId: string) => {
@@ -514,7 +612,7 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
     stopReconnecting(runId);
     try {
       const replay = await dataSource.getRunReplay(runId);
-      dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events });
+      applyReplay(replay);
       const terminal = isTerminalStatus(replay.run.status)
         || replay.events.some((event) => TERMINAL_EVENT_TYPES.has(event.eventType));
       if (terminal) terminalRunIds.current.add(runId);
@@ -526,7 +624,7 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
     } catch {
       dispatchIfMounted({ type: 'STREAM_STATE_CHANGED', state: 'ERROR', message: RECOVERY_FAILED_COPY });
     }
-  }, [dataSource, dispatchIfMounted, stopReconnecting]);
+  }, [applyReplay, dataSource, dispatchIfMounted, stopReconnecting]);
 
   /**
    * T-18 重连主流程。每次尝试先加载 replay 对齐 Run 摘要与事件，再带 replay 最后 eventId 接入；
@@ -591,7 +689,7 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         stopReconnecting(runId);
         return;
       }
-      dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events });
+      applyReplay(replay);
       const replayTerminal = isTerminalStatus(replay.run.status)
         || replay.events.some((event) => TERMINAL_EVENT_TYPES.has(event.eventType));
       if (replayTerminal) {
@@ -707,7 +805,7 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       timers.forEach((timer) => window.clearTimeout(timer));
       timers.clear();
     };
-  }, [clearReconnectTimer, dataSource, dispatchIfMounted, handleRuntimeEvent, recoverDisconnectedRun,
+  }, [applyReplay, clearReconnectTimer, dataSource, dispatchIfMounted, handleRuntimeEvent, recoverDisconnectedRun,
     setReconnectMarker, stopReconnecting]);
 
   // 页面可见：立即重试所有待重连 Run（每次尝试内部会先 replay 对齐）。
@@ -764,6 +862,8 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       sessionRef.current = targetSessionId;
       const run = await dataSource.startRun({ ...command, sessionId: targetSessionId });
       dispatchIfMounted({ type: 'RUN_CREATED', run });
+      // live Run 正文由 SSE 直接装配，不需要再水合。
+      setRunHydration(run.runId, 'ready');
       // T-20261212-137：只有服务端 2xx（已建立 SSE）后才隐藏旧轮；事件到达时再幂等收敛。
       if (command.supersedesRunId) {
         dispatchIfMounted({
@@ -802,7 +902,7 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         error: cause,
       };
     }
-  }, [applyRunPage, dataSource, dispatchIfMounted, ensureSessionForRun, onRunStarted, queryClient, subscribe]);
+  }, [applyRunPage, dataSource, dispatchIfMounted, ensureSessionForRun, onRunStarted, queryClient, setRunHydration, subscribe]);
 
   const completeDesktopControl = useCallback(async (controlId: string) => {
     if (!dataSource.completeDesktopControl || !dataSource.resumeDesktopControl) return false;
@@ -815,6 +915,7 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       if (!source) throw new Error('无法定位源 Run');
       const run = await dataSource.resumeDesktopControl(sessionId, control.resumeRequestId, source.agentId);
       dispatchIfMounted({ type: 'RUN_CREATED', run });
+      setRunHydration(run.runId, 'ready');
       void queryClient.invalidateQueries({ queryKey: queryKeys.sessions.all, refetchType: 'none' });
       void queryClient.invalidateQueries({ queryKey: queryKeys.runs.bySession(sessionId) });
       subscribe(run.runId);
@@ -824,7 +925,7 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         message: cause instanceof Error ? cause.message : '桌面续跑失败' } });
       return false;
     }
-  }, [dataSource, dispatchIfMounted, queryClient, state.runsById, subscribe]);
+  }, [dataSource, dispatchIfMounted, queryClient, setRunHydration, state.runsById, subscribe]);
 
   /**
    * T-09/KI-HITL-002：answer 与 resume 分两段记账。
@@ -901,6 +1002,7 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
             return { ...current, [requestId]: { ...existing, resumeRunId: run.runId } };
           });
           dispatchIfMounted({ type: 'RUN_CREATED', run });
+          setRunHydration(run.runId, 'ready');
           void queryClient.invalidateQueries({ queryKey: queryKeys.sessions.all, refetchType: 'none' });
           void queryClient.invalidateQueries({ queryKey: queryKeys.runs.bySession(targetSessionId) });
           subscribe(run.runId);
@@ -937,8 +1039,8 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         });
       }
     }
-  }, [dataSource, dispatchIfMounted, onRunStarted, queryClient, refreshRuns, refreshUserInputs, state.runsById,
-    subscribe, userInputsByRequestId]);
+  }, [dataSource, dispatchIfMounted, onRunStarted, queryClient, refreshRuns, refreshUserInputs, setRunHydration,
+    state.runsById, subscribe, userInputsByRequestId]);
 
   /** answer 已成功但 resume 未完成：只重试续跑，绝不再发 answer。 */
   const resumeAnsweredUserInput = useCallback(async (target: UserInputAnswerTarget): Promise<AnswerUserInputOutcome> => {
@@ -979,6 +1081,7 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         });
         setLastAnsweredRequestId(requestId);
         dispatchIfMounted({ type: 'RUN_CREATED', run });
+        setRunHydration(run.runId, 'ready');
         void queryClient.invalidateQueries({ queryKey: queryKeys.sessions.all, refetchType: 'none' });
         void queryClient.invalidateQueries({ queryKey: queryKeys.runs.bySession(targetSessionId) });
         subscribe(run.runId);
@@ -1004,20 +1107,67 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         });
       }
     }
-  }, [dataSource, dispatchIfMounted, onRunStarted, queryClient, refreshRuns, refreshUserInputs, state.runsById,
-    subscribe, userInputsByRequestId]);
+  }, [dataSource, dispatchIfMounted, onRunStarted, queryClient, refreshRuns, refreshUserInputs, setRunHydration,
+    state.runsById, subscribe, userInputsByRequestId]);
 
   const loadReplay = useCallback(async (runId: string) => {
     try {
       const replay = await dataSource.getRunReplay(runId);
-      dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events });
+      applyReplay(replay);
       maybeFreshAttach(replay);
       return replay;
     } catch {
       dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `replay-${Date.now()}`, runId, message: '无法加载该 Run 的历史回放。' } });
       return undefined;
     }
-  }, [dataSource, dispatchIfMounted, maybeFreshAttach]);
+  }, [applyReplay, dataSource, dispatchIfMounted, maybeFreshAttach]);
+
+  /**
+   * T-154：按需水合单个 Run 正文。
+   * - 已 ready 直接返回，重复跳转/进入窗口不重复请求；
+   * - 同 runId 在途复用同一 Promise，避免请求风暴；
+   * - 失败置 error 并允许再次调用重试；会话切换会 abort 旧请求。
+   */
+  const hydrateTurn = useCallback(async (runId: string): Promise<boolean> => {
+    if (!runId) return false;
+    if (turnHydrationRef.current[runId] === 'ready') return true;
+    const inFlight = hydrationPromises.current.get(runId);
+    if (inFlight) return inFlight;
+    const controller = new AbortController();
+    hydrationControllers.current.set(runId, controller);
+    setRunHydration(runId, 'loading');
+    const promise = (async () => {
+      try {
+        const replay = await dataSource.getRunReplay(runId);
+        if (controller.signal.aborted || !mounted.current) return false;
+        if (replay.run.sessionId !== sessionRef.current) return false;
+        applyReplay(replay);
+        maybeFreshAttach(replay);
+        return true;
+      } catch {
+        if (!controller.signal.aborted && mounted.current) setRunHydration(runId, 'error');
+        return false;
+      } finally {
+        hydrationPromises.current.delete(runId);
+        hydrationControllers.current.delete(runId);
+      }
+    })();
+    hydrationPromises.current.set(runId, promise);
+    return promise;
+  }, [applyReplay, dataSource, maybeFreshAttach, setRunHydration]);
+
+  useEffect(() => { hydrateTurnRef.current = hydrateTurn; }, [hydrateTurn]);
+
+  /**
+   * T-154：切会话先清空水合与摘要态；摘要请求由 SessionProvider 统一发起，
+   * 经 bridge 交给本 Provider 装配骨架和最近 8 个 Run，避免双请求。
+   */
+  useEffect(() => {
+    resetRunHydration();
+    sessionTurnSummaryStateRef.current = 'IDLE';
+    setSessionTurnSummaryState('IDLE');
+    setSessionSummaryTitle(undefined);
+  }, [resetRunHydration, sessionId]);
 
   /** 显式停止：只发起请求并进入“正在停止”；终态以 RUN_CANCELLED/回放为准。 */
   const cancelRun = useCallback(async (runId: string): Promise<CancelRunOutcome> => {
@@ -1124,13 +1274,13 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       const replay = await dataSource.getRunReplay(runId);
       // 其他会话的 Run 不注入当前会话状态，避免串会话展示。
       if (replay.run.sessionId !== targetSessionId) return 'MISSING';
-      dispatchIfMounted({ type: 'REPLAY_LOADED', run: replay.run, events: replay.events });
+      applyReplay(replay);
       maybeFreshAttach(replay);
       return 'FOUND';
     } catch (cause) {
       return isSessionMissing(cause) ? 'MISSING' : 'ERROR';
     }
-  }, [dataSource, dispatchIfMounted, maybeFreshAttach]);
+  }, [applyReplay, dataSource, maybeFreshAttach]);
 
   const value = useMemo<RunStreamContextValue>(() => ({
     state,
@@ -1146,6 +1296,11 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
     cancellingRunIds,
     unstoppableRunIds,
     cancelErrors,
+    reconnectingRunIds,
+    turnHydration,
+    sessionTurnSummaryState,
+    sessionSummaryTitle,
+    hydrateTurn,
     runsHasMore: runPage.sessionId === sessionId && runPage.hasMore,
     runsLoadingEarlier: runPage.sessionId === sessionId && runPage.loading,
     loadEarlierRuns,
@@ -1160,7 +1315,8 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
     answerUserInput,
     resumeAnsweredUserInput,
   }), [state, refreshAgents, refreshRuns, loadReplay, resolveRun, startRun, cancelRun, revertRun, injectRun, cancellingRunIds,
-    unstoppableRunIds, cancelErrors, runPage, sessionId, loadEarlierRuns, desktopControls, completeDesktopControl,
+    unstoppableRunIds, cancelErrors, reconnectingRunIds, turnHydration, sessionTurnSummaryState, sessionSummaryTitle,
+    hydrateTurn, runPage, sessionId, loadEarlierRuns, desktopControls, completeDesktopControl,
     userInputsByRequestId, userInputQueryByRunId, answeringRequestIds, answerErrorsByRequestId, lastAnsweredRequestId,
     refreshUserInputs, answerUserInput, resumeAnsweredUserInput, dispatchIfMounted]);
 

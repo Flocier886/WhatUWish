@@ -95,6 +95,41 @@ export interface RunError {
   message: string;
 }
 
+/**
+ * T-20261212-153/154：会话 Run 摘要（不含 events）。
+ * 后端只提供账本原样摘要；助手预览由前端 sanitize + 截断。
+ */
+export interface SessionRunSummary {
+  runId: string;
+  sessionId: string;
+  requestId: string;
+  agentId: string;
+  task: string;
+  status: RunStatus;
+  /** 未知 status 的原样值；仅用于文案兜底。 */
+  statusRaw?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  summary?: string;
+  error?: RunError | null;
+  isSuperseded?: boolean;
+  supersededByRunId?: string;
+}
+
+/**
+ * T-154：逐 Run 正文装配状态。
+ * summary=只有摘要；loading=按需水合中；ready=事件已装配；error=水合失败可重试。
+ */
+export type RunHydrationState = 'summary' | 'loading' | 'ready' | 'error';
+
+/** 摘要分页；session 仅在首屏返回，旧/精简后端可缺省。 */
+export interface SessionRunSummaryPage {
+  session?: SessionSummary;
+  runs: SessionRunSummary[];
+  nextCursor?: string;
+  hasMore: boolean;
+}
+
 export interface RunSummary {
   runId: string;
   sessionId: string;
@@ -102,6 +137,8 @@ export interface RunSummary {
   agentId: string;
   task: string;
   status: RunStatus;
+  /** T-154：未知 status 的原样值；仅用于文案兜底，不参与状态机判断。 */
+  statusRaw?: string;
   startedAt?: string;
   finishedAt?: string;
   summary?: string;

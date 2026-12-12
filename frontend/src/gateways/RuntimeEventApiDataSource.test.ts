@@ -700,3 +700,121 @@ describe('RuntimeEventApiDataSource', () => {
     });
   });
 });
+
+describe('RuntimeEventApiDataSource T-154 会话 Run 摘要', () => {
+  it('只映射轻量字段并按契约拼查询参数；未知 status 保留原值兜底', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      code: '0000',
+      data: {
+        // T-153 摘要 brief：只有 lastActiveAt，没有 updatedAt/runCount。
+        session: { sessionId: 'session-a', title: '摘要会话', lastActiveAt: '2026-07-25T12:00:00.000Z' },
+        runs: [
+          {
+            runId: 'run-a', sessionId: 'session-a', requestId: 'req-a', agentId: 'react-runtime',
+            task: '任务 A', status: 'COMPLETED', startedAt: '2026-07-25T12:00:00.000Z',
+            finishedAt: '2026-07-25T12:00:03.000Z', summary: '助手结论', error: null,
+            isSuperseded: false,
+          },
+          {
+            runId: 'run-future', sessionId: 'session-a', requestId: 'req-f', agentId: 'react-runtime',
+            task: '任务 F', status: 'FUTURE_STATUS',
+          },
+          // 缺 requestId：整条丢弃，不产生半行。
+          { runId: 'run-broken', sessionId: 'session-a', agentId: 'react-runtime', status: 'FAILED' },
+          {
+            runId: 'run-failed', sessionId: 'session-a', requestId: 'req-x', agentId: 'react-runtime',
+            task: '任务 X', status: 'FAILED', error: { code: 'UPSTREAM_TIMEOUT', message: '上游超时' },
+            isSuperseded: true, supersededByRunId: 'run-new',
+          },
+        ],
+        nextCursor: 'cursor-2',
+        hasMore: true,
+      },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const page = await new RuntimeEventApiDataSource().listSessionRunSummaries('session-a', { limit: 50 });
+
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/api/v1/runtime-events/sessions/session-a/runs?limit=50');
+    expect(page.runs).toHaveLength(3);
+    expect(page.session?.title).toBe('摘要会话');
+    expect(page.session?.updatedAt).toBe('2026-07-25T12:00:00.000Z');
+    expect(page.runs[0]).toMatchObject({
+      runId: 'run-a', status: 'COMPLETED', summary: '助手结论',
+      startedAt: '2026-07-25T12:00:00.000Z', finishedAt: '2026-07-25T12:00:03.000Z',
+    });
+    // error:null 表示确实没有错误，不得伪造错误对象。
+    expect(page.runs[0].error).toBeUndefined();
+    expect((page.runs[0] as { events?: unknown }).events).toBeUndefined();
+    expect(page.runs[1]).toMatchObject({ status: 'COMPLETED', statusRaw: 'FUTURE_STATUS' });
+    expect(page.runs[2]).toMatchObject({
+      runId: 'run-failed', status: 'FAILED', isSuperseded: true, supersededByRunId: 'run-new',
+      error: { code: 'UPSTREAM_TIMEOUT', message: '上游超时' },
+    });
+    expect(page.nextCursor).toBe('cursor-2');
+    expect(page.hasMore).toBe(true);
+  });
+
+  it('旧后端的扁平 errorCode/errorMessage 仍兼容', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      code: '0000',
+      data: {
+        session: { sessionId: 'session-a' },
+        runs: [{
+          runId: 'run-flat', sessionId: 'session-a', requestId: 'req-flat', agentId: 'react-runtime',
+          task: '任务 Flat', status: 'FAILED', errorCode: 'UPSTREAM_TIMEOUT', errorMessage: '上游超时',
+        }],
+        hasMore: false,
+      },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
+
+    const page = await new RuntimeEventApiDataSource().listSessionRunSummaries('session-a');
+
+    expect(page.runs[0].error).toEqual({ code: 'UPSTREAM_TIMEOUT', message: '上游超时' });
+  });
+
+  it('摘要 brief 用 lastActiveAt 回退 updatedAt，与缓存会话合并且不清零已有元数据', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        code: '0000',
+        data: {
+          sessions: [{
+            sessionId: 'session-cache', title: '缓存标题', updatedAt: '2026-01-01T00:00:00.000Z', runCount: 12,
+            pinned: true, archived: true, status: 'WAITING_USER_INPUT', latestSummaryText: '旧摘要',
+          }],
+          hasMore: false,
+        },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        code: '0000',
+        data: {
+          // brief 缺 title/runCount/pinned/archived：必须保留缓存值。
+          session: { sessionId: 'session-cache', lastActiveAt: '2026-02-02T00:00:00.000Z' },
+          runs: [],
+          hasMore: false,
+        },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const source = new RuntimeEventApiDataSource();
+
+    await source.listSessions();
+    const page = await source.listSessionRunSummaries('session-cache');
+
+    expect(page.session).toMatchObject({
+      sessionId: 'session-cache', title: '缓存标题', updatedAt: '2026-02-02T00:00:00.000Z',
+      runCount: 12, pinned: true, archived: true, status: 'WAITING_USER_INPUT',
+      latestSummaryText: '旧摘要',
+    });
+  });
+
+  it('摘要端点 404 原样抛 AppError，供上层回退旧详情路径', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      code: 'NOT_FOUND',
+      info: '未找到该会话历史',
+      error: { code: 'NOT_FOUND', message: '未找到该会话历史', retryable: false, action: 'BACK' },
+    }), { status: 404, headers: { 'Content-Type': 'application/json' } })));
+
+    await expect(new RuntimeEventApiDataSource().listSessionRunSummaries('missing-session'))
+      .rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+  });
+});

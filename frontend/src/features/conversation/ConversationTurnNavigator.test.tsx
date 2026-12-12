@@ -56,6 +56,32 @@ describe('ConversationTurnNavigator', () => {
     expect(toggle).toHaveFocus();
   });
 
+  it('显示助手预览；未水合显示“尚未加载”，重连标记只在该轮', async () => {
+    const user = userEvent.setup();
+    const base = turns(8);
+    const withState: ConversationTurn[] = base.map((turn, index) => index === 0
+      ? { ...turn, assistantPreview: '助手第一轮结论', hydration: 'ready' }
+      : index === 1
+        ? { ...turn, hydration: 'summary' }
+        : index === 2
+          ? { ...turn, hydration: 'error' }
+          : index === 7
+            ? { ...turn, hydration: 'ready', reconnecting: true, statusLabel: '运行中' }
+            : { ...turn, hydration: 'ready' });
+    render(<ConversationTurnNavigator turns={withState} activeKey="run-0" onJump={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: /打开逐轮导航/ }));
+    const panel = screen.getByRole('dialog', { name: '逐轮导航' });
+    const items = within(panel).getAllByRole('button').filter((item) => item.dataset.turnNavItem !== undefined);
+
+    expect(items[0]).toHaveTextContent('助手第一轮结论');
+    expect(items[1]).toHaveTextContent('尚未加载');
+    expect(items[2]).toHaveTextContent('该回合加载失败');
+    expect(items[3]).not.toHaveTextContent('尚未加载');
+    expect(items[7]).toHaveTextContent('重连中');
+    expect(items[7]).toHaveAttribute('data-reconnecting', 'true');
+    expect(items[0]).not.toHaveAttribute('data-reconnecting');
+  });
+
   it('Enter 激活轮次；Esc 关闭并归还焦点', async () => {
     const user = userEvent.setup();
     const onJump = vi.fn();

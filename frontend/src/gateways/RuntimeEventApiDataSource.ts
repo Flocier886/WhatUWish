@@ -1,5 +1,5 @@
 import { sanitizeContextUsage, sanitizeTokenSummary } from '@/domain/runtime/observability';
-import type { AgentSummary, CancelRunResult, ConversationSnapshot, DeleteSessionResult, DesktopControlPayload, ReportContentDeltaPayload, RevertRunResult, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand, ToolProgressPayload, UserInputOption, UserInputRequest, UserInputStatus } from '@/domain/runtime/types';
+import type { AgentSummary, CancelRunResult, ConversationSnapshot, DeleteSessionResult, DesktopControlPayload, ReportContentDeltaPayload, RevertRunResult, RunReplay, RunStatus, RunSummary, RuntimeEvent, SessionPage, SessionRunSummary, SessionRunSummaryPage, SessionSummary, StartRunCommand, ToolProgressPayload, UserInputOption, UserInputRequest, UserInputStatus } from '@/domain/runtime/types';
 import type { ListSessionsOptions, RunEventAttachOptions, RunEventCursorHandler, RuntimeDataSource, SessionUpdatePatch, UserInputAnswerAck, UserInputAnswerCommand, UserInputAnswerItem, UserInputQuestion } from './RuntimeDataSource';
 import { apiFetch } from './apiFetch';
 import { readEnvelope } from './api-envelope';
@@ -11,17 +11,20 @@ type RuntimeAgentResponse = {
   available?: unknown;
 };
 type RuntimeSessionResponse = {
-  sessionId?: unknown; title?: unknown; updatedAt?: unknown; runCount?: unknown; latestQueryText?: unknown;
+  sessionId?: unknown; title?: unknown; updatedAt?: unknown; lastActiveAt?: unknown; runCount?: unknown; latestQueryText?: unknown;
   status?: unknown; latestSummaryText?: unknown; pinned?: unknown; archived?: unknown;
 };
 type RuntimeRunResponse = {
   runId?: unknown; sessionId?: unknown; requestId?: unknown; agentId?: unknown; task?: unknown; status?: unknown;
-  startedAt?: unknown; finishedAt?: unknown; summary?: unknown; errorCode?: unknown; errorMessage?: unknown;
+  startedAt?: unknown; finishedAt?: unknown; summary?: unknown; error?: unknown; errorCode?: unknown; errorMessage?: unknown;
   historical?: unknown; dataIncomplete?: unknown; events?: unknown;
+  /** T-154：摘要端点带替代字段；旧详情不返回时保持 undefined。 */
+  isSuperseded?: unknown; supersededByRunId?: unknown;
   /** S2b：回放 DTO；旧后端/旧回放缺失时保持 undefined。 */
   contextUsage?: unknown; tokenSummary?: unknown;
 };
 type RuntimeSessionHistoryResponse = { session?: RuntimeSessionResponse; replays?: RuntimeRunResponse[]; historical?: unknown; nextCursor?: unknown; hasMore?: unknown };
+type RuntimeSessionRunsResponse = { session?: RuntimeSessionResponse; runs?: RuntimeRunResponse[]; nextCursor?: unknown; hasMore?: unknown };
 type RuntimeSessionPageResponse = {
   sessions?: RuntimeSessionResponse[]; nextCursor?: unknown; hasMore?: unknown;
   capabilities?: { sessionLifecycle?: unknown };
@@ -56,6 +59,21 @@ export type UserInputRequestDetails = UserInputRequest & {
 };
 type RuntimeUserInputAnswerResponse = { requestId?: unknown; status?: unknown; resumeRequestId?: unknown };
 type IssuedFileSession = { sessionId?: unknown };
+
+/** T-154 摘要端点入参；limit 默认 50，includeSuperseded 默认 false。 */
+export interface SessionRunSummaryOptions {
+  limit?: number;
+  after?: string;
+  includeSuperseded?: boolean;
+}
+
+/**
+ * T-154：会话 Run 摘要能力。作为可选数据源能力暴露，避免影响只实现旧接口的
+ * 数据源；运行时缺失时由 Provider 回退到会话详情全量路径。
+ */
+export interface SessionRunSummarySource {
+  listSessionRunSummaries?(sessionId: string, options?: SessionRunSummaryOptions): Promise<SessionRunSummaryPage>;
+}
 
 const eventTypes = new Set<RuntimeEvent['eventType']>([
   'RUN_STARTED', 'INPUT_FILE', 'RUN_STATUS', 'LLM_RESPONSE', 'LLM_REASONING', 'LLM_STREAM_DELTA',
@@ -172,19 +190,28 @@ function stringValue(value: unknown, fallback = ''): string { return typeof valu
 function numberValue(value: unknown, fallback = 0): number { return typeof value === 'number' && Number.isFinite(value) ? value : fallback; }
 function dateValue(value: unknown): string | undefined { return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : undefined; }
 
-function mapSession(item: RuntimeSessionResponse): SessionSummary {
+/**
+ * 会话头映射。摘要页的 brief 只带 `lastActiveAt` 等少数字段：
+ * - `lastActiveAt` 与 `updatedAt` 等价回退；
+ * - 缺失字段与缓存会话合并，不用默认值清零 title/runCount/pinned/archived。
+ */
+function mapSession(item: RuntimeSessionResponse, cached?: SessionSummary): SessionSummary {
   const sessionId = stringValue(item.sessionId);
   if (!sessionId) throw malformedResponse('历史会话缺少 sessionId。');
+  const title = stringValue(item.title) || stringValue(item.latestQueryText) || cached?.title || '新建对话';
   const session: SessionSummary = {
     sessionId,
-    title: stringValue(item.title, stringValue(item.latestQueryText, '新建对话')),
-    updatedAt: dateValue(item.updatedAt) ?? new Date(0).toISOString(),
-    runCount: numberValue(item.runCount),
-    pinned: item.pinned === true,
-    archived: item.archived === true,
+    title,
+    updatedAt: dateValue(item.updatedAt) ?? dateValue(item.lastActiveAt) ?? cached?.updatedAt ?? new Date(0).toISOString(),
+    runCount: typeof item.runCount === 'number' && Number.isFinite(item.runCount) ? item.runCount : cached?.runCount ?? 0,
+    pinned: typeof item.pinned === 'boolean' ? item.pinned : cached?.pinned ?? false,
+    archived: typeof item.archived === 'boolean' ? item.archived : cached?.archived ?? false,
   };
   if (typeof item.status === 'string') session.status = item.status;
+  else if (cached?.status) session.status = cached.status;
   if (typeof item.latestSummaryText === 'string') session.latestSummaryText = item.latestSummaryText;
+  else if (cached?.latestSummaryText) session.latestSummaryText = cached.latestSummaryText;
+  if (typeof cached?.messageCount === 'number') session.messageCount = cached.messageCount;
   return session;
 }
 
@@ -212,6 +239,65 @@ function mapHistoricalRun(item: RuntimeRunResponse): RunReplay {
   }
   const candidates = Array.isArray(item.events) ? item.events : [];
   return { run, events: candidates.map((event) => ensureRuntimeEvent(event, run)) };
+}
+
+const runStatuses = new Set<RunStatus>([
+  'QUEUED', 'CONNECTING', 'RUNNING', 'WAITING_USER_INPUT', 'COMPLETED', 'FAILED', 'CANCELLED', 'DISCONNECTED',
+]);
+
+/**
+ * 未知 status 不抛错：用惰性终态兜底，并保留原值供文案显示“未知状态”。
+ * 不用 RUNNING 兜底，避免未知状态触发 2s replay 轮询。
+ */
+function mapSummaryStatus(value: unknown): Pick<RunSummary, 'status' | 'statusRaw'> {
+  if (typeof value === 'string' && runStatuses.has(value as RunStatus)) return { status: value as RunStatus };
+  const raw = typeof value === 'string' ? value.trim() : '';
+  return { status: 'COMPLETED', ...(raw ? { statusRaw: raw } : { statusRaw: 'UNKNOWN' }) };
+}
+
+/**
+ * T-153 契约错误为嵌套 `error:{code,message}`；旧后端/旧回放仍可能给扁平
+ * `errorCode/errorMessage`，这里嵌套优先、扁平兜底。`error: null` 不产生错误。
+ */
+function mapRunError(item: RuntimeRunResponse): RunSummary['error'] | undefined {
+  const nested = item.error;
+  if (nested && typeof nested === 'object') {
+    const candidate = nested as { code?: unknown; message?: unknown };
+    const message = stringValue(candidate.message);
+    if (message) return { code: stringValue(candidate.code) || undefined, message };
+  }
+  const flatMessage = stringValue(item.errorMessage);
+  if (flatMessage) return { code: stringValue(item.errorCode) || undefined, message: flatMessage };
+  return undefined;
+}
+
+/** 摘要行只接受稳定关联字段；缺 runId/sessionId/requestId/agentId 的行整条丢弃。 */
+function mapSessionRunSummary(item: RuntimeRunResponse): SessionRunSummary | undefined {
+  if (!item || typeof item !== 'object') return undefined;
+  const runId = stringValue(item.runId).trim();
+  const sessionId = stringValue(item.sessionId).trim();
+  const requestId = stringValue(item.requestId).trim();
+  const agentId = stringValue(item.agentId).trim();
+  if (!runId || !sessionId || !requestId || !agentId) return undefined;
+  const error = mapRunError(item);
+  const summary: SessionRunSummary = {
+    runId,
+    sessionId,
+    requestId,
+    agentId,
+    task: stringValue(item.task),
+    ...mapSummaryStatus(item.status),
+  };
+  const startedAt = dateValue(item.startedAt);
+  if (startedAt) summary.startedAt = startedAt;
+  const finishedAt = dateValue(item.finishedAt);
+  if (finishedAt) summary.finishedAt = finishedAt;
+  if (stringValue(item.summary)) summary.summary = stringValue(item.summary);
+  if (error) summary.error = error;
+  if (item.isSuperseded === true) summary.isSuperseded = true;
+  const supersededByRunId = stringValue(item.supersededByRunId).trim();
+  if (supersededByRunId) summary.supersededByRunId = supersededByRunId;
+  return summary;
 }
 
 const userInputStatuses = new Set<UserInputStatus>(['PENDING', 'ANSWERED', 'EXPIRED', 'CANCELLED']);
@@ -578,7 +664,7 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
     const data = await readEnvelope<RuntimeSessionPageResponse | RuntimeSessionResponse[]>(response);
     const items = Array.isArray(data) ? data : data.sessions;
     if (!Array.isArray(items)) throw malformedResponse('历史会话分页返回了无效数据。');
-    const remote = items.map(mapSession);
+    const remote = items.map((item) => mapSession(item));
     const remoteIds = new Set(remote.map((session) => session.sessionId));
     remote.forEach((session) => this.sessions.set(session.sessionId, session));
     const nextCursor = !Array.isArray(data) && typeof data.nextCursor === 'string' ? data.nextCursor : undefined;
@@ -671,6 +757,39 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
   async listRuns(sessionId: string): Promise<RunSummary[]> {
     const conversation = await this.getConversation(sessionId);
     return conversation.replays.map((replay) => replay.run);
+  }
+
+  /**
+   * T-154：会话 Run 摘要（不含 events）。后端未部署时由调用方回退到全量详情；
+   * 这里只做契约映射，不把摘要伪装成已装事件。
+   */
+  async listSessionRunSummaries(sessionId: string, options: SessionRunSummaryOptions = {}): Promise<SessionRunSummaryPage> {
+    const query = new URLSearchParams({ limit: String(options.limit ?? 50) });
+    if (options.after) query.set('after', options.after);
+    if (options.includeSuperseded) query.set('includeSuperseded', 'true');
+    const response = await apiFetch(
+      `/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}/runs?${query.toString()}`,
+      { headers: { Accept: 'application/json' } },
+    );
+    const detail = await readEnvelope<RuntimeSessionRunsResponse>(response);
+    if (!detail || !Array.isArray(detail.runs)) throw malformedResponse('会话 Run 摘要缺少必要字段。');
+    const runs = detail.runs.flatMap((item): SessionRunSummary[] => {
+      const mapped = mapSessionRunSummary(item);
+      return mapped && mapped.sessionId === sessionId ? [mapped] : [];
+    });
+    const page: SessionRunSummaryPage = {
+      runs,
+      hasMore: detail.hasMore === true && typeof detail.nextCursor === 'string',
+    };
+    if (detail.session) {
+      // 摘要 brief 只有 lastActiveAt：与缓存合并，避免把 runCount/pinned/archived 降级清零。
+      const session = mapSession(detail.session, this.sessions.get(sessionId));
+      if (session.sessionId !== sessionId) throw malformedResponse('会话 Run 摘要与请求的 sessionId 不一致。');
+      page.session = session;
+      this.sessions.set(sessionId, session);
+    }
+    if (typeof detail.nextCursor === 'string') page.nextCursor = detail.nextCursor;
+    return page;
   }
 
   async getRunReplay(runId: string): Promise<RunReplay> {

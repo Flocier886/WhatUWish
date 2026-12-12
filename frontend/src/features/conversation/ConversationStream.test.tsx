@@ -1451,3 +1451,58 @@ describe('T-20261210-77 主对话工具分组', () => {
     });
   });
 });
+
+describe('ConversationStream T-154 逐回合水合', () => {
+  function summaryState() {
+    return runtimeReducer(createInitialState(), {
+      type: 'REPLAY_LOADED', run: historySuccessReplay.run, events: [],
+    });
+  }
+
+  it('未水合显示“尚未加载”，不渲染假结论；点击才请求正文', async () => {
+    const user = userEvent.setup();
+    const runId = historySuccessReplay.run.runId;
+    const onHydrateTurn = vi.fn();
+    render(<ConversationStream state={summaryState()} turnHydration={{ [runId]: 'summary' }} onHydrateTurn={onHydrateTurn} />);
+
+    expect(screen.getByTestId('turn-hydration-summary')).toHaveTextContent('尚未加载');
+    expect(screen.queryByTestId('final-answer')).not.toBeInTheDocument();
+    expect(screen.queryByText('运行已完成，但没有可展示的结论。')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '加载该回合内容' }));
+    expect(onHydrateTurn).toHaveBeenCalledWith(runId);
+  });
+
+  it('水合失败显示本回合错误与重试；其他回合不受影响', async () => {
+    const user = userEvent.setup();
+    const runId = historySuccessReplay.run.runId;
+    const onHydrateTurn = vi.fn();
+    render(<ConversationStream state={summaryState()} turnHydration={{ [runId]: 'error' }} onHydrateTurn={onHydrateTurn} />);
+
+    expect(screen.getByTestId('turn-hydration-error')).toHaveTextContent('该回合加载失败');
+    await user.click(screen.getByRole('button', { name: '重试' }));
+    expect(onHydrateTurn).toHaveBeenCalledWith(runId);
+  });
+
+  it('水合中显示 spinner 文案；ready 后披露显示事件数', () => {
+    const runId = historySuccessReplay.run.runId;
+    const state = runtimeReducer(createInitialState(), {
+      type: 'REPLAY_LOADED', run: historySuccessReplay.run, events: historySuccessReplay.events,
+    });
+    const { rerender } = render(<ConversationStream state={state} turnHydration={{ [runId]: 'loading' }} />);
+    expect(screen.getByTestId('turn-hydration-loading')).toHaveTextContent('正在加载该回合');
+
+    rerender(<ConversationStream state={state} turnHydration={{ [runId]: 'ready' }} />);
+    expect(screen.queryByTestId('turn-hydration-loading')).not.toBeInTheDocument();
+    expect(screen.getByTestId('run-disclosure-meta')).toHaveTextContent(`${historySuccessReplay.events.length} 条事件`);
+  });
+
+  it('重连标记出现在对应回合', () => {
+    const runId = historySuccessReplay.run.runId;
+    const state = runtimeReducer(createInitialState(), {
+      type: 'REPLAY_LOADED', run: { ...historySuccessReplay.run, status: 'RUNNING', isHistorical: false },
+      events: historySuccessReplay.events,
+    });
+    render(<ConversationStream state={state} reconnectingRunIds={new Set([runId])} turnHydration={{ [runId]: 'ready' }} />);
+    expect(screen.getByTestId('turn-reconnecting')).toHaveTextContent('重连中');
+  });
+});

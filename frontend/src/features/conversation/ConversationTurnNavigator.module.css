@@ -147,6 +147,22 @@
   overflow-wrap: anywhere;
 }
 
+/* T-154：助手预览第二行；未水合时显示状态说明，不用空白占位。 */
+.assistantPreview {
+  display: block;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+
+.assistantPreview[data-empty="true"] {
+  color: var(--muted-soft);
+}
+
 .meta {
   display: flex;
   flex-wrap: wrap;
@@ -176,6 +192,18 @@
 .status[data-status="FAILED"] .dot { background: var(--danger); }
 .status[data-status="CANCELLED"] .dot { background: var(--muted-soft); }
 .status[data-status="COMPLETED"] .dot { background: var(--success); }
+
+/* T-154：逐 Run 重连只在对应回合标记；全局连接条仍保留。 */
+.status[data-reconnecting="true"] { color: var(--warning); }
+.status[data-reconnecting="true"] .dot {
+  background: var(--warning);
+  animation: nav-reconnecting-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes nav-reconnecting-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .35; }
+}
 
 @media (max-width: 900px) {
   .nav {
@@ -216,4 +244,5 @@
 
 @media (prefers-reduced-motion: reduce) {
   .toggle { transition: none; }
+  .status[data-reconnecting="true"] .dot { animation: none; }
 }
