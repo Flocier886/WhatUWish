@@ -104,7 +104,14 @@ public class ImageGenerationWorkbenchController {
         MediaType contentType = preview.isBinary()
                 ? mediaType(preview.getMimeType())
                 : new MediaType("text", "plain", StandardCharsets.UTF_8);
-        return ResponseEntity.ok().contentType(contentType).body(body);
+        ResponseEntity.BodyBuilder response = ResponseEntity.ok().contentType(contentType)
+                .header(ArtifactContentController.HEADER_CONTENT_TYPE_OPTIONS, "nosniff");
+        if (ArtifactContentController.isSvg(preview.getDescriptor().getKind(),
+                preview.getMimeType(), null)) {
+            response.header(ArtifactContentController.HEADER_CONTENT_SECURITY_POLICY,
+                    ArtifactContentController.SVG_CSP);
+        }
+        return response.body(body);
     }
 
     @GetMapping("executions/{executionId}/artifacts/{artifactId}/download")
@@ -118,11 +125,16 @@ public class ImageGenerationWorkbenchController {
                 input.transferTo(output);
             }
         };
-        return ResponseEntity.ok()
+        ResponseEntity.BodyBuilder response = ResponseEntity.ok()
                 .contentType(mediaType(download.getMimeType()))
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
                         .filename(safeFileName(download.getFileName()), StandardCharsets.UTF_8).build().toString())
-                .body(body);
+                .header(ArtifactContentController.HEADER_CONTENT_TYPE_OPTIONS, "nosniff");
+        if (ArtifactContentController.isSvg(null, download.getMimeType(), download.getFileName())) {
+            response.header(ArtifactContentController.HEADER_CONTENT_SECURITY_POLICY,
+                    ArtifactContentController.SVG_CSP);
+        }
+        return response.body(body);
     }
 
     private List<ImageWorkbenchUpload> inputs(List<MultipartFile> files) throws IOException {

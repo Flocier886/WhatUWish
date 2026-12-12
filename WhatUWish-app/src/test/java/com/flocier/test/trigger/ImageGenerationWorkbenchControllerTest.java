@@ -188,6 +188,7 @@ public class ImageGenerationWorkbenchControllerTest {
                 .andReturn();
         mockMvc.perform(asyncDispatch(result))
                 .andExpect(status().isOk())
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
                 .andExpect(content().contentTypeCompatibleWith("image/png"))
                 .andExpect(content().bytes(png));
         MvcResult downloadResult = mockMvc.perform(get("/api/v1/image-generation-workbench/executions/workbench-execution-1/artifacts/artifact-1/download"))
@@ -195,6 +196,7 @@ public class ImageGenerationWorkbenchControllerTest {
                 .andReturn();
         mockMvc.perform(asyncDispatch(downloadResult))
                 .andExpect(status().isOk())
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
                 .andExpect(header().string("Content-Disposition", containsString("attachment")))
                 .andExpect(content().contentTypeCompatibleWith("image/png"))
                 .andExpect(content().bytes(png));
@@ -202,6 +204,32 @@ public class ImageGenerationWorkbenchControllerTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.error.code").value("NOT_FOUND"))
                 .andExpect(content().string(not(containsString("storage"))));
+    }
+
+    @Test
+    public void shouldSandboxSvgArtifactServedThroughWorkbenchPath() throws Exception {
+        byte[] svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        when(artifactContentService.preview("workbench-execution-1", "artifact-svg")).thenReturn(
+                ArtifactContentAccessService.ArtifactPreview.binary(ArtifactPreviewDescriptor.svgV1(),
+                        "image/svg+xml", new ByteArrayInputStream(svg)));
+        when(artifactContentService.download("workbench-execution-1", "artifact-svg")).thenReturn(
+                new ArtifactContentAccessService.ArtifactDownload("figure.svg", "image/svg+xml",
+                        new ByteArrayInputStream(svg)));
+
+        MvcResult preview = mockMvc.perform(get("/api/v1/image-generation-workbench/executions/workbench-execution-1/artifacts/artifact-svg/preview"))
+                .andExpect(request().asyncStarted()).andReturn();
+        mockMvc.perform(asyncDispatch(preview))
+                .andExpect(status().isOk())
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(header().string("Content-Security-Policy", containsString("sandbox")))
+                .andExpect(content().contentTypeCompatibleWith("image/svg+xml"));
+
+        MvcResult download = mockMvc.perform(get("/api/v1/image-generation-workbench/executions/workbench-execution-1/artifacts/artifact-svg/download"))
+                .andExpect(request().asyncStarted()).andReturn();
+        mockMvc.perform(asyncDispatch(download))
+                .andExpect(status().isOk())
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(header().string("Content-Security-Policy", containsString("sandbox")));
     }
 
     @Test

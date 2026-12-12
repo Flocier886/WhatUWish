@@ -66,20 +66,51 @@ public class ArtifactContentAccessService {
                         throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
                     return ArtifactPreview.text(preview, new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
                 }
-                return ArtifactPreview.binary(preview, normalizedMime(resolved.getArtifact().getMimeType()),
+                String contentType = ArtifactPreviewPolicy.previewContentType(preview,
+                        resolved.getArtifact().getMimeType(), resolved.getArtifact().getFileName());
+                // 新增二进制 kind 不能只信 MIME：读取路径至少复核一次头部/完整内容签名。
+                if (ArtifactPreviewPolicy.isNewPreviewKind(preview.getKind())
+                        && !newKindContentValid(preview, contentType, resolved.getArtifact().getFileName(),
+                        resolved.getLocator())) {
+                    throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
+                }
+                return ArtifactPreview.binary(preview, contentType,
                         artifactContentStore.openDownload(resolved.getLocator()));
             }
-            return ArtifactPreview.text(preview, new String(artifactContentStore.readPreview(resolved.getLocator(),
-                    Math.toIntExact(ArtifactPreviewDescriptor.HTML_KIND.equals(preview.getKind())
-                            ? ArtifactPreviewPolicy.HTML_PREVIEW_LIMIT_BYTES : ArtifactPreviewPolicy.PREVIEW_LIMIT_BYTES)),
-                    java.nio.charset.StandardCharsets.UTF_8));
+            byte[] bytes = artifactContentStore.readPreview(resolved.getLocator(),
+                    Math.toIntExact(ArtifactPreviewPolicy.textPreviewLimit(preview)));
+            if (ArtifactPreviewPolicy.isNewPreviewKind(preview.getKind())
+                    && !ArtifactPreviewPolicy.isUtf8Text(bytes)) {
+                throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
+            }
+            return ArtifactPreview.text(preview, new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
         } catch (ArtifactContentStoreException exception) {
             throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
         }
     }
 
-    private String normalizedMime(String mimeType) {
-        return StringUtils.defaultIfBlank(mimeType, "application/octet-stream").split(";", 2)[0].trim();
+    /**
+     * 新 kind 的读取期内容复核：文本/JSON/SVG/GLTF 读完整内容，媒体与 GLB 只读头部；
+     * 校验失败一律按不可用处理，绝不让伪造字节拿到媒体 Content-Type。
+     */
+    private boolean newKindContentValid(ArtifactPreviewDescriptor preview, String contentType,
+                                        String fileName, ArtifactContentLocator locator) {
+        int limit = ArtifactPreviewPolicy.previewValidationLimit(preview, fileName);
+        byte[] content;
+        try {
+            if (ArtifactPreviewPolicy.requiresWholeContentValidation(preview, fileName)) {
+                content = artifactContentStore.readPreview(locator, limit);
+            } else {
+                try (InputStream input = artifactContentStore.openDownload(locator)) {
+                    content = input.readNBytes(limit);
+                }
+            }
+        } catch (ArtifactContentStoreException exception) {
+            throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
+        } catch (java.io.IOException exception) {
+            return false;
+        }
+        return ArtifactPreviewPolicy.matchesPreviewContent(preview, contentType, fileName, content);
     }
 
     public ArtifactDownload download(String runId, String artifactId, ArtifactAccessSubject subject) {

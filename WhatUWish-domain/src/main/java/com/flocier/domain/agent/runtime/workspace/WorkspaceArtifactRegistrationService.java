@@ -34,7 +34,6 @@ import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -116,8 +115,8 @@ public class WorkspaceArtifactRegistrationService {
         byte[] content = Files.readAllBytes(path);
         String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
         String mime = safeMime(path, content);
-        Map<String, Object> metadata = metadata(relative, mime, content);
         String fileName = path.getFileName().toString();
+        Map<String, Object> metadata = metadata(relative, fileName, mime, content);
         ArtifactRegistrationCommand base = ArtifactRegistrationCommand.builder()
                 .runId(runId)
                 .sessionId(context.getSessionId())
@@ -256,79 +255,25 @@ public class WorkspaceArtifactRegistrationService {
     }
 
     /** 只有内容校验和预览预算均通过才声明 Reader 类型；否则显式标为仅下载。 */
-    private Map<String, Object> metadata(String relative, String mime, byte[] content) {
-        ArtifactPreviewDescriptor preview = null;
-        if (ArtifactPreviewPolicy.isPreviewableRasterImage(mime)
-                && ArtifactPreviewPolicy.matchesRasterSignature(mime, content)) {
-            preview = ArtifactPreviewDescriptor.imageV1();
-        } else if (ArtifactPreviewPolicy.isPdf(mime, relative)
-                && ArtifactPreviewPolicy.matchesPdfSignature(content)) {
-            preview = ArtifactPreviewDescriptor.pdfV1();
-        } else if (ArtifactPreviewPolicy.isDocx(mime, relative)
-                && ArtifactPreviewPolicy.matchesOfficeSignature(content)) {
-            preview = ArtifactPreviewDescriptor.docxV1();
-        } else if (ArtifactPreviewPolicy.isPptx(mime, relative)
-                && ArtifactPreviewPolicy.matchesOfficeSignature(content)) {
-            preview = ArtifactPreviewDescriptor.pptxV1();
-        } else if (ArtifactPreviewPolicy.isLegacyDoc(mime, relative)
-                && ArtifactPreviewPolicy.matchesLegacyDocSignature(content)) {
-            preview = ArtifactPreviewDescriptor.legacyDocV1();
-        } else if (ArtifactPreviewPolicy.isXlsx(mime, relative)
-                && ArtifactPreviewPolicy.matchesOfficeSignature(content)) {
-            preview = ArtifactPreviewDescriptor.spreadsheetV1();
-        } else if (ArtifactPreviewPolicy.isCsv(mime, relative)
-                && content.length <= ArtifactPreviewPolicy.CSV_PREVIEW_LIMIT_BYTES
-                && ArtifactPreviewPolicy.isUtf8Text(content)) {
-            preview = ArtifactPreviewDescriptor.spreadsheetV1();
-        } else if (ArtifactPreviewPolicy.isPlainText(mime)
-                && content.length <= ArtifactPreviewPolicy.PREVIEW_LIMIT_BYTES
-                && ArtifactPreviewPolicy.isUtf8Text(content)) {
-            preview = ArtifactPreviewDescriptor.textV1();
-        } else if ("text/markdown".equals(mime)
-                && content.length <= ArtifactPreviewPolicy.PREVIEW_LIMIT_BYTES
-                && ArtifactPreviewPolicy.isUtf8Text(content)) {
-            preview = ArtifactPreviewDescriptor.markdownV1();
-        } else if ("text/html".equals(mime)
-                && content.length <= ArtifactPreviewPolicy.HTML_PREVIEW_LIMIT_BYTES
-                && ArtifactPreviewPolicy.isUtf8Text(content)) {
-            preview = ArtifactPreviewDescriptor.htmlV1();
+    private Map<String, Object> metadata(String relative, String fileName, String mime, byte[] content) {
+        ArtifactPreviewDescriptor preview = ArtifactPreviewPolicy.infer(mime, fileName, content);
+        Map<String, Object> previewMetadata = new LinkedHashMap<>();
+        previewMetadata.put("kind", preview == null ? "download-only" : preview.getKind());
+        previewMetadata.put("schemaVersion", ArtifactPreviewDescriptor.V1);
+        if (preview != null && !preview.getParams().isEmpty()) {
+            previewMetadata.put("params", preview.getParams());
         }
-        // 显式禁用旧的“只按 .md 扩展名提供 Markdown 预览”兼容回退，防止伪造字节被内联。
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("workspacePath", relative);
         metadata.put("relativePath", relative);
-        metadata.put("preview", Map.of(
-                "kind", preview == null ? "download-only" : preview.getKind(),
-                "schemaVersion", ArtifactPreviewDescriptor.V1));
+        metadata.put("preview", previewMetadata);
         return metadata;
     }
 
-    /** 对可内联的文本和图片核验实际字节；声明与内容不符时使用下载型 MIME。 */
+    /** 对可内联的文本和媒体核验实际字节；声明与内容不符时使用下载型 MIME。 */
     private String safeMime(Path path, byte[] content) throws Exception {
-        String name = path.getFileName().toString().toLowerCase(Locale.ROOT);
-        String imageMime = name.endsWith(".png") ? "image/png"
-                : name.endsWith(".jpg") || name.endsWith(".jpeg") ? "image/jpeg"
-                : name.endsWith(".gif") ? "image/gif"
-                : name.endsWith(".webp") ? "image/webp"
-                : name.endsWith(".bmp") ? "image/bmp" : null;
-        if (imageMime != null) return ArtifactPreviewPolicy.matchesRasterSignature(imageMime, content)
-                ? imageMime : "application/octet-stream";
-        if (name.endsWith(".md")) return ArtifactPreviewPolicy.isUtf8Text(content)
-                ? "text/markdown" : "application/octet-stream";
-        if (name.endsWith(".txt") || name.endsWith(".csv")) return ArtifactPreviewPolicy.isUtf8Text(content)
-                ? (name.endsWith(".csv") ? "text/csv" : "text/plain") : "application/octet-stream";
-        if (name.endsWith(".html") || name.endsWith(".htm")) return ArtifactPreviewPolicy.isUtf8Text(content)
-                ? "text/html" : "application/octet-stream";
-        if (name.endsWith(".pdf")) return ArtifactPreviewPolicy.matchesPdfSignature(content)
-                ? "application/pdf" : "application/octet-stream";
-        if (name.endsWith(".docx")) return ArtifactPreviewPolicy.matchesOfficeSignature(content)
-                ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : "application/octet-stream";
-        if (name.endsWith(".pptx")) return ArtifactPreviewPolicy.matchesOfficeSignature(content)
-                ? ArtifactPreviewPolicy.PPTX_MIME : "application/octet-stream";
-        if (name.endsWith(".doc")) return ArtifactPreviewPolicy.matchesLegacyDocSignature(content)
-                ? ArtifactPreviewPolicy.LEGACY_DOC_MIME : "application/octet-stream";
-        if (name.endsWith(".xlsx")) return ArtifactPreviewPolicy.matchesOfficeSignature(content)
-                ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "application/octet-stream";
+        String canonical = ArtifactPreviewPolicy.canonicalMime(path.getFileName().toString(), content);
+        if (canonical != null) return canonical;
         String detected = Files.probeContentType(path);
         return detected == null || detected.isBlank() ? "application/octet-stream" : detected;
     }

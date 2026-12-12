@@ -101,26 +101,26 @@ public class ArtifactContentAccessServiceTest {
     @Test
     public void shouldKeepDownloadButDisablePreviewForUnsupportedAndOversizedFiles() throws Exception {
         InMemoryArtifactLedgerRepository repository = new InMemoryArtifactLedgerRepository();
-        write("session-a/run-a/data.json", "{\"ok\":true}");
-        ArtifactLedgerEntity jsonArtifact = artifact("run-a", "json", "session-a/run-a/data.json");
-        jsonArtifact.setFileName("data.json");
-        jsonArtifact.setMimeType("application/json");
-        repository.save(jsonArtifact);
+        write("session-a/run-a/data.bin", "unknown bytes");
+        ArtifactLedgerEntity unsupported = artifact("run-a", "unsupported", "session-a/run-a/data.bin");
+        unsupported.setFileName("data.bin");
+        unsupported.setMimeType("application/x-unknown");
+        repository.save(unsupported);
         writeBytes("session-a/run-a/large.md", new byte[PREVIEW_LIMIT_BYTES + 1]);
         repository.save(artifact("run-a", "large", "session-a/run-a/large.md"));
         ArtifactContentAccessService service = service(repository);
 
-        ArtifactDeliveryFile json = service.metadata("run-a", "json", trusted());
+        ArtifactDeliveryFile binary = service.metadata("run-a", "unsupported", trusted());
         ArtifactDeliveryFile large = service.metadata("run-a", "large", trusted());
 
-        assertFalse(json.isPreviewSupported());
-        assertEquals(null, json.getPreview());
-        assertTrue(json.isDownloadSupported());
+        assertFalse(binary.isPreviewSupported());
+        assertEquals(null, binary.getPreview());
+        assertTrue(binary.isDownloadSupported());
         assertFalse(large.isPreviewSupported());
         assertEquals(null, large.getPreview());
         assertTrue(large.isDownloadSupported());
         assertState(ArtifactAccessState.UNAVAILABLE,
-                () -> service.preview("run-a", "json", trusted()));
+                () -> service.preview("run-a", "unsupported", trusted()));
         assertState(ArtifactAccessState.UNAVAILABLE,
                 () -> service.preview("run-a", "large", trusted()));
     }

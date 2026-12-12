@@ -57,7 +57,8 @@ public class DocGenMaterialToolTest {
                 .build(), AgentContext.builder().build());
         assertTrue(result.isSuccess());
         assertEquals("docgen-pdf-1", result.getArtifactDescriptors().get(0).get("artifactId"));
-        assertEquals(Map.of("preview", Map.of("kind", "pdf", "schemaVersion", "v1")),
+        assertEquals(Map.of("relativePath", "outputs/report.pdf",
+                        "preview", Map.of("kind", "pdf", "schemaVersion", "v1")),
                 result.getArtifactDescriptors().get(0).get("metadata"));
         verify(writer).write(any());
     }

@@ -25,6 +25,15 @@ public final class ArtifactPreviewDescriptor {
     public static final String LEGACY_DOC_KIND = "legacy-doc";
     public static final String SPREADSHEET_KIND = "spreadsheet";
     public static final String TEXT_KIND = "text";
+    /** 矢量图；只以 {@code <img>} 方式渲染，内容端点不得返回 text/html。 */
+    public static final String SVG_KIND = "svg";
+    public static final String VIDEO_KIND = "video";
+    public static final String AUDIO_KIND = "audio";
+    public static final String JSON_KIND = "json";
+    /** 源码文本；params.language 只来自 policy 内的固定扩展名映射。 */
+    public static final String CODE_KIND = "code";
+    /** glTF/GLB 三维模型；前端复用 GenUiModel3D。 */
+    public static final String MODEL3D_KIND = "model3d";
     public static final String V1 = "v1";
 
     private final String kind;
@@ -89,5 +98,31 @@ public final class ArtifactPreviewDescriptor {
 
     public static ArtifactPreviewDescriptor textV1() {
         return new ArtifactPreviewDescriptor(TEXT_KIND, V1);
+    }
+
+    public static ArtifactPreviewDescriptor svgV1() {
+        return new ArtifactPreviewDescriptor(SVG_KIND, V1);
+    }
+
+    public static ArtifactPreviewDescriptor videoV1() {
+        return new ArtifactPreviewDescriptor(VIDEO_KIND, V1);
+    }
+
+    public static ArtifactPreviewDescriptor audioV1() {
+        return new ArtifactPreviewDescriptor(AUDIO_KIND, V1);
+    }
+
+    public static ArtifactPreviewDescriptor jsonV1() {
+        return new ArtifactPreviewDescriptor(JSON_KIND, V1);
+    }
+
+    /** 语言只接受 policy 固定映射产生的小写值。 */
+    public static ArtifactPreviewDescriptor codeV1(String language) {
+        return new ArtifactPreviewDescriptor(CODE_KIND, V1,
+                language == null || language.isBlank() ? Map.of() : Map.of("language", language));
+    }
+
+    public static ArtifactPreviewDescriptor model3dV1() {
+        return new ArtifactPreviewDescriptor(MODEL3D_KIND, V1);
     }
 }

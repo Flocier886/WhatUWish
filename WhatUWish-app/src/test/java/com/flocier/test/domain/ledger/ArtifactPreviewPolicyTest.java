@@ -17,7 +17,8 @@ public class ArtifactPreviewPolicyTest {
 
         Assert.assertEquals(ArtifactPreviewDescriptor.markdownV1(), markdown);
         Assert.assertEquals(ArtifactPreviewDescriptor.markdownV1(), extensionFallback);
-        Assert.assertNull(ArtifactPreviewPolicy.describe(
+        // T-20261212-135：JSON 属于新增预览 kind，未声明历史产物也按 MIME + 扩展名 + 预算回退。
+        Assert.assertEquals(ArtifactPreviewDescriptor.jsonV1(), ArtifactPreviewPolicy.describe(
                 ArtifactAccessState.AVAILABLE, "application/json", "data.json", 128L));
         Assert.assertNull(ArtifactPreviewPolicy.describe(
                 ArtifactAccessState.NOT_FOUND, "text/markdown", "report.md", 128L));

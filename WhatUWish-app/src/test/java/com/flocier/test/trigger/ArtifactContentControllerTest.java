@@ -72,8 +72,55 @@ public class ArtifactContentControllerTest {
 
         mockMvc.perform(asyncDispatch(result))
                 .andExpect(status().isOk())
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
                 .andExpect(content().contentType("text/plain;charset=UTF-8"))
                 .andExpect(content().string("# Preview"));
+    }
+
+    @Test
+    public void shouldSandboxSvgPreviewAgainstTopLevelScriptExecution() throws Exception {
+        byte[] svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".getBytes(StandardCharsets.UTF_8);
+        when(service.preview("run-1", "artifact-svg")).thenReturn(
+                ArtifactContentAccessService.ArtifactPreview.binary(ArtifactPreviewDescriptor.svgV1(),
+                        "image/svg+xml", new ByteArrayInputStream(svg)));
+
+        MvcResult result = mockMvc.perform(get("/api/v1/artifacts/runs/run-1/artifact-svg/preview"))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+
+        mockMvc.perform(asyncDispatch(result))
+                .andExpect(status().isOk())
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(header().string("Content-Security-Policy", containsString("default-src 'none'")))
+                .andExpect(header().string("Content-Security-Policy", containsString("sandbox")))
+                .andExpect(content().contentTypeCompatibleWith("image/svg+xml"))
+                .andExpect(content().bytes(svg));
+    }
+
+    @Test
+    public void shouldSandboxSvgDownloadAndKeepNosniffForOtherDownloads() throws Exception {
+        byte[] svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".getBytes(StandardCharsets.UTF_8);
+        when(service.download("run-1", "artifact-svg")).thenReturn(
+                new ArtifactContentAccessService.ArtifactDownload("figure.svg", "image/svg+xml",
+                        new ByteArrayInputStream(svg)));
+        when(service.download("run-1", "artifact-md")).thenReturn(
+                new ArtifactContentAccessService.ArtifactDownload("report.md", "text/markdown",
+                        new ByteArrayInputStream("# report".getBytes(StandardCharsets.UTF_8))));
+
+        MvcResult svgResult = mockMvc.perform(get("/api/v1/artifacts/runs/run-1/artifact-svg/download"))
+                .andExpect(request().asyncStarted()).andReturn();
+        mockMvc.perform(asyncDispatch(svgResult))
+                .andExpect(status().isOk())
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(header().string("Content-Security-Policy", containsString("sandbox")))
+                .andExpect(content().contentTypeCompatibleWith("image/svg+xml"));
+
+        MvcResult markdownResult = mockMvc.perform(get("/api/v1/artifacts/runs/run-1/artifact-md/download"))
+                .andExpect(request().asyncStarted()).andReturn();
+        mockMvc.perform(asyncDispatch(markdownResult))
+                .andExpect(status().isOk())
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(header().doesNotExist("Content-Security-Policy"));
     }
 
     @Test
@@ -89,6 +136,7 @@ public class ArtifactContentControllerTest {
 
         mockMvc.perform(asyncDispatch(result))
                 .andExpect(status().isOk())
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
                 .andExpect(content().contentTypeCompatibleWith("image/png"))
                 .andExpect(content().bytes(png));
     }

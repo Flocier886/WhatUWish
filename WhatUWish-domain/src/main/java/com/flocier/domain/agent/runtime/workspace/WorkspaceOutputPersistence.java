@@ -18,7 +18,6 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 /** 对 Python 声明的工作区输出进行原字节复核，并写入正式内容存储。 */
@@ -97,13 +96,9 @@ public class WorkspaceOutputPersistence {
                 && !hash.equals(output.get("sha256")))
             throw new IllegalArgumentException("代码执行输出在采集后发生变化");
         String key = keys.build(id);
-        String mime = URLConnection.guessContentTypeFromName(fileName);
-        String lowerName = fileName.toLowerCase(Locale.ROOT);
-        if (lowerName.endsWith(".csv")) mime = "text/csv";
-        if (lowerName.endsWith(".docx")) mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-        if (lowerName.endsWith(".pptx")) mime = ArtifactPreviewPolicy.PPTX_MIME;
-        if (lowerName.endsWith(".doc")) mime = ArtifactPreviewPolicy.LEGACY_DOC_MIME;
-        if (lowerName.endsWith(".xlsx")) mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+        // 与显式登记路径共用同一 MIME 收敛规则，避免两条路径产出不同预览。
+        String mime = ArtifactPreviewPolicy.canonicalMime(fileName, content);
+        if (mime == null) mime = URLConnection.guessContentTypeFromName(fileName);
         if (mime == null) mime = "application/octet-stream";
         ArtifactContentLocator locator = new ArtifactContentLocator(storageType, key, null);
         boolean written = false;
@@ -137,47 +132,17 @@ public class WorkspaceOutputPersistence {
         descriptor.put("mimeType", mime);
         descriptor.put("fileSize", content.length);
         descriptor.put("fileHash", hash);
-        ArtifactPreviewDescriptor preview = null;
-        if (ArtifactPreviewPolicy.isPreviewableRasterImage(mime)
-                && ArtifactPreviewPolicy.matchesRasterSignature(mime, content))
-            preview = ArtifactPreviewDescriptor.imageV1();
-        else if (ArtifactPreviewPolicy.isPdf(mime, fileName)
-                && ArtifactPreviewPolicy.matchesPdfSignature(content))
-            preview = ArtifactPreviewDescriptor.pdfV1();
-        else if (ArtifactPreviewPolicy.isDocx(mime, fileName)
-                && ArtifactPreviewPolicy.matchesOfficeSignature(content))
-            preview = ArtifactPreviewDescriptor.docxV1();
-        else if (ArtifactPreviewPolicy.isPptx(mime, fileName)
-                && ArtifactPreviewPolicy.matchesOfficeSignature(content))
-            preview = ArtifactPreviewDescriptor.pptxV1();
-        else if (ArtifactPreviewPolicy.isLegacyDoc(mime, fileName)
-                && ArtifactPreviewPolicy.matchesLegacyDocSignature(content))
-            preview = ArtifactPreviewDescriptor.legacyDocV1();
-        else if (ArtifactPreviewPolicy.isXlsx(mime, fileName)
-                && ArtifactPreviewPolicy.matchesOfficeSignature(content))
-            preview = ArtifactPreviewDescriptor.spreadsheetV1();
-        else if (ArtifactPreviewPolicy.isCsv(mime, fileName)
-                && content.length <= ArtifactPreviewPolicy.CSV_PREVIEW_LIMIT_BYTES
-                && ArtifactPreviewPolicy.isUtf8Text(content))
-            preview = ArtifactPreviewDescriptor.spreadsheetV1();
-        else if ("text/markdown".equals(mime)
-                && content.length <= ArtifactPreviewPolicy.PREVIEW_LIMIT_BYTES
-                && ArtifactPreviewPolicy.isUtf8Text(content))
-            preview = ArtifactPreviewDescriptor.markdownV1();
-        else if ("text/html".equals(mime)
-                && content.length <= ArtifactPreviewPolicy.HTML_PREVIEW_LIMIT_BYTES
-                && ArtifactPreviewPolicy.isUtf8Text(content))
-            preview = ArtifactPreviewDescriptor.htmlV1();
-        else if (ArtifactPreviewPolicy.isPlainText(mime)
-                && content.length <= ArtifactPreviewPolicy.PREVIEW_LIMIT_BYTES
-                && ArtifactPreviewPolicy.isUtf8Text(content))
-            preview = ArtifactPreviewDescriptor.textV1();
+        ArtifactPreviewDescriptor preview = ArtifactPreviewPolicy.infer(mime, fileName, content);
         // 只写入已通过 outputs/ 白名单校验的相对路径；宿主绝对路径不得进入 metadata。
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("relativePath", relative);
-        if (preview != null)
-            metadata.put("preview", Map.of("kind", preview.getKind(),
-                    "schemaVersion", ArtifactPreviewDescriptor.V1));
+        if (preview != null) {
+            Map<String, Object> previewMetadata = new LinkedHashMap<>();
+            previewMetadata.put("kind", preview.getKind());
+            previewMetadata.put("schemaVersion", ArtifactPreviewDescriptor.V1);
+            if (!preview.getParams().isEmpty()) previewMetadata.put("params", preview.getParams());
+            metadata.put("preview", previewMetadata);
+        }
         descriptor.put("metadata", metadata);
         return descriptor;
     }
