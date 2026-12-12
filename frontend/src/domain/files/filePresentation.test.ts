@@ -26,6 +26,22 @@ describe('conversationFileKind', () => {
   it('html-slides 复用 HTML 类型', () => {
     expect(conversationFileKind({ preview: { kind: 'html-slides' } })).toBe('html');
   });
+
+  it('PPTX / 旧 Word 不再落到文本', () => {
+    expect(conversationFileKind({ preview: { kind: 'pptx' } })).toBe('pptx');
+    expect(conversationFileKind({ preview: { kind: 'legacy-doc' } })).toBe('legacy-doc');
+    expect(conversationFilePresentation({ preview: { kind: 'pptx' } }).label).toBe('PPTX');
+    expect(conversationFilePresentation({ preview: { kind: 'legacy-doc' } }).label).toBe('Word');
+  });
+
+  it('新增媒体/3D kind 有独立展示身份', () => {
+    expect(conversationFileKind({ preview: { kind: 'svg' } })).toBe('svg');
+    expect(conversationFileKind({ preview: { kind: 'video' } })).toBe('video');
+    expect(conversationFileKind({ preview: { kind: 'audio' } })).toBe('audio');
+    expect(conversationFileKind({ preview: { kind: 'model3d' } })).toBe('model3d');
+    expect(conversationFileKind({ preview: { kind: 'json' } })).toBe('json');
+    expect(conversationFileKind({ preview: { kind: 'code' } })).toBe('code');
+  });
 });
 
 describe('conversationFilePresentation', () => {

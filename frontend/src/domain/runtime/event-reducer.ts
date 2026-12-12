@@ -104,6 +104,8 @@ function sanitizeArtifactView(value: unknown): ArtifactViewV1 | undefined {
   if (typeof candidate.size === 'number' && Number.isFinite(candidate.size) && candidate.size >= 0) view.size = candidate.size;
   const summary = safeViewText(candidate.summary, 1000);
   if (summary) view.summary = summary;
+  const createdAt = safeViewText(candidate.createdAt, 64);
+  if (createdAt) view.createdAt = createdAt;
   if (candidate.visibility === 'VISIBLE' || candidate.visibility === 'RESTRICTED') view.visibility = candidate.visibility;
   if (typeof candidate.primary === 'boolean' || candidate.primary === null) view.primary = candidate.primary;
   const relativePath = safeViewText(candidate.relativePath, 255);

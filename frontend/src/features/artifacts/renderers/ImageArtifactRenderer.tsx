@@ -1,10 +1,21 @@
 import type { ArtifactRendererProps } from './MarkdownArtifactRenderer';
 import styles from './ImageArtifactRenderer.module.css';
 
-/** 只接收 useArtifactPreview 在 Reader 生命周期中创建的临时 Object URL。 */
-export function ImageArtifactRenderer({ preview }: ArtifactRendererProps) {
+/**
+ * 图片预览：受控 Blob URL + 透明底棋盘格 + 缩放/适应宽度。
+ * 不按文件名猜类型；alt 使用已清洗的产物文件名。
+ */
+export function ImageArtifactRenderer({ preview, zoom = 1, fitWidth = false, fileName }: ArtifactRendererProps) {
   if (preview.kind !== 'binary') return null;
+  const width = fitWidth ? '100%' : `${Math.round(zoom * 100)}%`;
   return <figure className={styles.figure}>
-    <img className={styles.image} src={preview.objectUrl} alt="Artifact 图片预览" />
+    <div className={styles.checker}>
+      <img
+        className={styles.image}
+        src={preview.objectUrl}
+        alt={fileName ? `图片预览 ${fileName}` : '图片预览'}
+        style={{ width, maxWidth: fitWidth ? '100%' : 'none', height: 'auto' }}
+      />
+    </div>
   </figure>;
 }

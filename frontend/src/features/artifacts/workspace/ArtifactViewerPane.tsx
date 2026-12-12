@@ -1,0 +1,289 @@
+import {
+  AlertCircle, ArrowLeft, ChevronDown, Copy, Download, Info, Lock, Maximize2, Minus,
+  Plus, RefreshCw,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import type { ArtifactReference } from '@/domain/runtime/types';
+import { artifactTypePresentation } from '../artifactTypePresentation';
+import { copyText } from '../clipboard';
+import type { ArtifactContentDataSource } from '../gateway/ArtifactContentDataSource';
+import { artifactProvenanceSourceLabel, artifactProvenanceSourceTypeLabel } from '../library/artifactDisplay';
+import {
+  formatByteSize, previewCodeLanguage, previewKindMeta, previewKindSupportsSource, previewOversize,
+} from '../preview/previewKindCatalog';
+import { ArtifactRendererErrorBoundary } from '../renderers/ArtifactRendererErrorBoundary';
+import { artifactRendererRegistry } from '../renderers/artifactRenderers';
+import { useArtifactDownload } from '../useArtifactDownload';
+import { accessPresentation, fromReference, isPreviewAvailable } from '../view/ArtifactView';
+import type { ArtifactBrowserItem, RecentArtifactGroup } from './artifactBrowserModel';
+import type { ArtifactViewerState } from './viewState';
+import { zoomIn, zoomLabel, zoomOut } from './viewState';
+import { artifactPreviewCacheKey, useArtifactPreviewCacheEntry, type ArtifactPreviewCache } from './useArtifactPreviewCache';
+import styles from './ArtifactViewerPane.module.css';
+
+export interface ArtifactViewerPaneProps {
+  artifact: ArtifactReference;
+  runId: string;
+  primaryArtifactId?: string;
+  dataSource: ArtifactContentDataSource;
+  cache: ArtifactPreviewCache;
+  refreshToken: number;
+  viewState: ArtifactViewerState;
+  onViewStateChange(patch: Partial<ArtifactViewerState>): void;
+  onRefresh(): void;
+  onBackToList(): void;
+  listButtonRef?: RefObject<HTMLButtonElement | null>;
+  recentGroups: RecentArtifactGroup[];
+  onSelectArtifact(artifact: ArtifactBrowserItem): void;
+}
+
+const statusCopy: Record<string, string> = {
+  FORBIDDEN: '你当前没有权限访问这个文件。',
+  NOT_FOUND: '这个文件不存在或已被删除。',
+  UNAVAILABLE: '预览服务暂时不可用，请稍后重试。',
+  NETWORK_ERROR: '预览服务暂时不可用，请稍后重试。',
+  OVERSIZE: '文件超过预览上限。',
+  UNSUPPORTED: '当前客户端不支持在线预览此格式。',
+};
+
+/** 单查看器：统一工具栏、最近产物切换、预览家族与统一错误出口。 */
+export function ArtifactViewerPane({
+  artifact, runId, primaryArtifactId, dataSource, cache, refreshToken, viewState,
+  onViewStateChange, onRefresh, onBackToList, listButtonRef, recentGroups, onSelectArtifact,
+}: ArtifactViewerPaneProps) {
+  const view = useMemo(() => fromReference(artifact, { runId, primaryArtifactId }), [artifact, primaryArtifactId, runId]);
+  const boundArtifact = useMemo<ArtifactReference>(() => ({
+    ...artifact,
+    runId,
+    name: view.name,
+    artifactType: view.artifactType,
+    mimeType: view.mimeType,
+    size: view.size,
+    summary: view.summary,
+    visibility: view.visibility,
+    accessState: view.access.state,
+    previewSupported: view.capabilities.preview,
+    downloadSupported: view.capabilities.download,
+    preview: view.preview,
+  }), [artifact, runId, view]);
+  const { state: downloadState, download } = useArtifactDownload(dataSource, boundArtifact);
+  const access = accessPresentation(view);
+  const presentation = artifactTypePresentation({ preview: view.preview, mimeType: view.mimeType });
+  const TypeIcon = presentation.icon;
+  const descriptor = view.preview;
+  const kindMeta = previewKindMeta(descriptor?.kind);
+  const Renderer = descriptor ? artifactRendererRegistry.resolve(descriptor) : undefined;
+  const oversize = previewOversize(descriptor?.kind, view.size);
+  const previewOpen = isPreviewAvailable(view) && view.capabilities.preview && Boolean(Renderer) && !oversize.oversize;
+  const preview = useArtifactPreviewCacheEntry({
+    cacheKey: artifactPreviewCacheKey(runId, view.artifactId),
+    artifact: boundArtifact,
+    open: previewOpen,
+    supported: Boolean(Renderer),
+    oversize: oversize.oversize,
+    dataSource,
+    cache,
+    refreshToken,
+  });
+  const sourceCapable = previewKindSupportsSource(descriptor?.kind) && view.access.state === 'AVAILABLE'
+    && view.capabilities.preview && Boolean(Renderer);
+  const sourceMode = viewState.mode === 'source';
+  const [feedback, setFeedback] = useState('');
+  const feedbackTimer = useRef<number | undefined>(undefined);
+  const recentRef = useRef<HTMLDetailsElement>(null);
+
+  const say = (message: string) => {
+    setFeedback(message);
+    if (feedbackTimer.current) window.clearTimeout(feedbackTimer.current);
+    feedbackTimer.current = window.setTimeout(() => setFeedback(''), 2600);
+  };
+  useEffect(() => () => { if (feedbackTimer.current) window.clearTimeout(feedbackTimer.current); }, []);
+
+  const startDownload = async () => {
+    if (await download()) say('已开始下载');
+    else say('下载失败，请重试');
+  };
+
+  const copyName = async () => {
+    say(await copyText(view.name) ? '已复制产物名称' : '复制名称失败');
+  };
+
+  const readyText = preview.status === 'READY' && preview.value?.kind === 'text' ? preview.value.content : undefined;
+  const readyBinary = preview.status === 'READY' && preview.value?.kind === 'binary' ? preview.value : undefined;
+  const sizeLabel = formatByteSize(view.size);
+  const sourceLabel = artifactProvenanceSourceLabel(view.provenance.sourceName);
+  const sourceTypeLabel = artifactProvenanceSourceTypeLabel(view.provenance.sourceType);
+  const scrollRootRef: RefObject<HTMLDivElement | null> = useRef<HTMLDivElement>(null);
+  const showZoom = kindMeta.zoomable && previewOpen;
+  const errorStatus = preview.status !== 'IDLE' && preview.status !== 'LOADING' && preview.status !== 'READY'
+    && preview.status !== 'OVERSIZE' && preview.status !== 'UNSUPPORTED';
+
+  return <div className={styles.shell} data-testid="artifact-viewer-shell">
+    <header className={styles.header}>
+      <button ref={listButtonRef} type="button" className={styles.backButton} onClick={onBackToList}>
+        <ArrowLeft size={15} aria-hidden="true" /><span>全部产物</span>
+      </button>
+      <span className={styles.icon} data-tone={presentation.tone} aria-hidden="true"><TypeIcon size={16} /></span>
+      <div className={styles.identity}>
+        <div className={styles.titleRow}>
+          <strong className={styles.name}>{view.name}</strong>
+          {view.primary && <span className={styles.primaryBadge}>主产物</span>}
+        </div>
+        <p>{[kindMeta.label, sizeLabel].filter(Boolean).join(' · ') || '类型未知'}</p>
+      </div>
+      <div className={styles.actions}>
+        {recentGroups.length > 0 && <details ref={recentRef} className={styles.recent}>
+          <summary aria-label="最近产物" title="最近产物">
+            <span>最近产物</span><ChevronDown size={13} aria-hidden="true" />
+          </summary>
+          <div className={styles.recentMenu} role="group" aria-label="最近产物"
+            onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); recentRef.current?.removeAttribute('open'); } }}>
+            {recentGroups.map((group) => <div key={group.title} className={styles.recentGroup}>
+              <p className={styles.recentTitle}>{group.title}</p>
+              {group.items.map((item) => <button
+                key={item.key}
+                type="button"
+                data-recent-artifact={item.view.artifactId}
+                aria-current={item.view.artifactId === view.artifactId ? 'true' : undefined}
+                onClick={() => {
+                  recentRef.current?.removeAttribute('open');
+                  onSelectArtifact(item);
+                }}
+              >
+                <span className={styles.recentName}>{item.view.name}</span>
+                <small>{[item.presentation.label, item.view.primary ? '主产物' : ''].filter(Boolean).join(' · ')}</small>
+              </button>)}
+            </div>)}
+          </div>
+        </details>}
+        <button type="button" aria-label="刷新预览" title="刷新预览"
+          disabled={!previewOpen || preview.status === 'LOADING'} onClick={onRefresh}><RefreshCw size={16} /></button>
+        <button type="button" aria-label={`复制产物名称 ${view.name}`} title="复制产物名称" onClick={() => { void copyName(); }}>
+          <Copy size={16} />
+        </button>
+        {access.canDownload && <button type="button" aria-label={`下载文件 ${view.name}`}
+          title={downloadState === 'ERROR' ? '下载失败，点击重试' : '下载文件'}
+          disabled={downloadState === 'LOADING'} onClick={() => { void startDownload(); }}><Download size={16} /></button>}
+      </div>
+    </header>
+
+    {(sourceCapable || showZoom) && <div className={styles.toolRow}>
+      {sourceCapable && <div className={styles.modeBar} role="group" aria-label="查看方式">
+        <button type="button" aria-pressed={!sourceMode} onClick={() => onViewStateChange({ mode: 'preview' })}>预览</button>
+        <button type="button" aria-pressed={sourceMode} onClick={() => onViewStateChange({ mode: 'source' })}>源码</button>
+      </div>}
+      {showZoom && <div className={styles.zoomBar} role="group" aria-label="缩放">
+        <button type="button" aria-label="缩小" onClick={() => onViewStateChange({ zoom: zoomOut(viewState.zoom), fitWidth: false })}><Minus size={15} /></button>
+        <span aria-live="polite" className={styles.zoomValue}>{zoomLabel(viewState.zoom)}</span>
+        <button type="button" aria-label="放大" onClick={() => onViewStateChange({ zoom: zoomIn(viewState.zoom), fitWidth: false })}><Plus size={15} /></button>
+        <button type="button" aria-pressed={viewState.fitWidth} aria-label="适应宽度"
+          onClick={() => onViewStateChange({ fitWidth: !viewState.fitWidth, zoom: 1 })}><Maximize2 size={15} /></button>
+      </div>}
+    </div>}
+
+    {feedback && <p className={styles.feedback} role="status">{feedback}</p>}
+    {downloadState === 'ERROR' && <p className={styles.feedback} role="alert">下载失败，请重试</p>}
+
+    {view.access.state !== 'AVAILABLE' && <div className={`${styles.accessBanner} ${styles[access.tone]}`} role="alert">
+      <div className={styles.accessCopy}>
+        <span className={styles.accessIcon} aria-hidden="true">
+          {view.access.state === 'FORBIDDEN' ? <Lock size={16} /> : <AlertCircle size={16} />}
+        </span>
+        <div><strong>{access.title}</strong><p>{access.message}</p></div>
+      </div>
+      <div className={styles.accessActions}>
+        {access.canRetry && <button type="button" onClick={onRefresh}><RefreshCw size={14} />重试</button>}
+        {access.canDownload && <button type="button" onClick={() => { void startDownload(); }}><Download size={14} />下载</button>}
+        <button type="button" onClick={onBackToList}>返回列表</button>
+      </div>
+    </div>}
+    {view.access.state === 'FORBIDDEN' && <p className={styles.forbiddenHint}>当前账号无权查看这个文件；返回列表可查看其他产物。</p>}
+
+    <div ref={scrollRootRef} className={styles.previewArea} data-testid="artifact-reader-scroll-root">
+      {previewOpen && preview.status === 'LOADING' && <div className={styles.state} role="status">
+        <RefreshCw className={styles.spinner} size={20} />正在加载产物…
+      </div>}
+
+      {previewOpen && preview.status === 'READY' && !sourceMode && readyText !== undefined && readyText.trim() === '' &&
+        <div className={styles.state} role="status">这个文件没有可显示的内容。</div>}
+
+      {previewOpen && preview.status === 'READY' && sourceMode && readyText !== undefined &&
+        <pre className={styles.source} data-testid="artifact-source">{readyText}</pre>}
+      {previewOpen && preview.status === 'READY' && sourceMode && !readyText &&
+        <div className={styles.state} role="status">这个文件是二进制内容，没有可显示的源码；请使用预览或下载。</div>}
+
+      {previewOpen && preview.status === 'READY' && !sourceMode && Renderer &&
+        (readyBinary || (readyText !== undefined && readyText.trim() !== '')) &&
+        <ArtifactRendererErrorBoundary
+          resetKey={`${view.artifactId}:${view.size ?? 0}`}
+          onRetry={onRefresh}
+          onDownload={access.canDownload ? () => { void startDownload(); } : undefined}
+        >
+          <Renderer
+            preview={preview.value!}
+            scrollRootRef={scrollRootRef}
+            descriptor={descriptor ?? undefined}
+            fileName={view.name}
+            zoom={viewState.zoom}
+            fitWidth={viewState.fitWidth}
+            expandedPaths={viewState.expandedPaths}
+            onTogglePath={(path) => onViewStateChange({
+              expandedPaths: viewState.expandedPaths.includes(path)
+                ? viewState.expandedPaths.filter((item) => item !== path)
+                : [...viewState.expandedPaths, path],
+            })}
+            wrap={viewState.wrap}
+            onWrapChange={(wrap) => onViewStateChange({ wrap })}
+            onDownload={access.canDownload ? () => { void startDownload(); } : undefined}
+            onRetry={onRefresh}
+          />
+        </ArtifactRendererErrorBoundary>}
+
+      {!previewOpen && view.access.state === 'AVAILABLE' && oversize.oversize && <div className={styles.state} role="status">
+        <Info size={20} />
+        <strong>文件过大，未加载预览</strong>
+        <p>该类型预览上限为 {formatByteSize(oversize.limit)}，当前文件 {sizeLabel ?? '大小未知'}。下载后可本地查看。</p>
+        <div className={styles.stateActions}>
+          {access.canDownload && <button type="button" onClick={() => { void startDownload(); }}><Download size={15} />下载文件</button>}
+          <button type="button" onClick={onBackToList}>返回列表</button>
+        </div>
+      </div>}
+      {!previewOpen && view.access.state === 'AVAILABLE' && !oversize.oversize && !descriptor &&
+        <div className={styles.state} role="status"><Info size={18} /><p>此格式暂不支持预览{access.canDownload ? '，可下载后查看。' : '。'}</p>
+          <div className={styles.stateActions}>
+            {access.canDownload && <button type="button" onClick={() => { void startDownload(); }}><Download size={15} />下载文件</button>}
+            <button type="button" onClick={onBackToList}>返回列表</button>
+          </div>
+        </div>}
+      {!previewOpen && view.access.state === 'AVAILABLE' && !oversize.oversize && descriptor && !Renderer &&
+        <div className={styles.state} role="status"><Info size={18} /><p>当前客户端不支持在线预览此格式{access.canDownload ? '，可下载后查看。' : '。'}</p>
+          <div className={styles.stateActions}>
+            {access.canDownload && <button type="button" onClick={() => { void startDownload(); }}><Download size={15} />下载文件</button>}
+            <button type="button" onClick={onBackToList}>返回列表</button>
+          </div>
+        </div>}
+
+      {errorStatus && <div className={styles.state} role="alert">
+        <AlertCircle size={18} />
+        <p>{statusCopy[preview.status] ?? '预览暂时不可用。'}</p>
+        <div className={styles.stateActions}>
+          {(preview.status === 'NETWORK_ERROR' || preview.status === 'UNAVAILABLE') &&
+            <button type="button" onClick={onRefresh}><RefreshCw size={15} />重试</button>}
+          {access.canDownload && <button type="button" onClick={() => { void startDownload(); }}><Download size={15} />下载文件</button>}
+          <button type="button" onClick={onBackToList}>返回列表</button>
+        </div>
+      </div>}
+    </div>
+
+    <details className={styles.details}>
+      <summary><ChevronDown size={14} />详情</summary>
+      <dl>
+        {sourceLabel && <div><dt>来源</dt><dd>{sourceLabel}</dd></div>}
+        {sourceTypeLabel && <div><dt>来源类型</dt><dd>{sourceTypeLabel}</dd></div>}
+        <div><dt>文件类型</dt><dd>{presentation.label}</dd></div>
+        <div><dt>访问状态</dt><dd>{access.title}</dd></div>
+        {descriptor?.kind === 'code' && previewCodeLanguage(descriptor) && <div><dt>语言</dt><dd>{previewCodeLanguage(descriptor)}</dd></div>}
+      </dl>
+    </details>
+  </div>;
+}

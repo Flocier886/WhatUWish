@@ -18,7 +18,11 @@ describe('HttpArtifactContentDataSource', () => {
       expect.objectContaining({ signal }),
     );
     const previewInit = fetchMock.mock.calls[0][1] as RequestInit;
-    expect(new Headers(previewInit.headers).get('Accept')).toBe('text/markdown, text/plain;q=0.9, text/csv, image/png, image/jpeg, image/webp, image/gif, image/bmp, application/pdf, application/vnd.openxmlformats-officedocument.wordprocessingml.document, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.openxmlformats-officedocument.presentationml.presentation, application/msword');
+    const accept = new Headers(previewInit.headers).get('Accept') ?? '';
+    for (const mime of ['text/markdown', 'text/csv', 'image/png', 'application/pdf',
+      'image/svg+xml', 'video/mp4', 'video/webm', 'audio/mpeg', 'model/gltf-binary', 'application/json']) {
+      expect(accept).toContain(mime);
+    }
     expect(previewInit.credentials).toBe('include');
 
     const downloadMock = vi.fn().mockResolvedValue(new Response(new Blob(['file']), { status: 200 }));

@@ -1,0 +1,36 @@
+.wrap { min-height: 100%; display: grid; align-content: center; gap: 12px; padding: 8px; }
+.video { display: block; width: 100%; max-height: 62vh; border-radius: var(--radius-button); background: #0f172a; }
+.audioCard { display: grid; gap: 10px; padding: 18px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface-soft); }
+.audio { width: 100%; }
+.state { min-height: 180px; display: grid; place-content: center; color: var(--muted); font-size: var(--fs-meta); }
+.error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 11px;
+  border-radius: var(--radius-button);
+  color: var(--red);
+  background: var(--red-soft);
+  font-size: var(--fs-meta);
+}
+.error strong { display: block; }
+.error p { margin-top: 2px; color: var(--ink-soft); line-height: 1.5; }
+.errorActions { margin-left: auto; display: flex; gap: 6px; }
+.errorActions button {
+  min-height: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-button);
+  color: inherit;
+  background: transparent;
+  font-size: var(--fs-meta);
+}
+.errorActions button:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+
+@media (max-width: 640px) {
+  .error { flex-wrap: wrap; }
+  .errorActions { margin-left: 24px; }
+}

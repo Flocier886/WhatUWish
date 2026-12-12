@@ -1,12 +1,29 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import styles from './MarkdownArtifactRenderer.module.css';
+import type { ArtifactPreviewDescriptorWithParams } from '../preview/previewKindCatalog';
 import type { ArtifactPreviewValue } from '../useArtifactPreview';
 
 export interface ArtifactRendererProps {
   preview: ArtifactPreviewValue;
   scrollRootRef: RefObject<HTMLDivElement | null>;
   onDownload?: () => void;
+  /** T-134：受控 preview 描述符，供 code 语言等参数读取；renderer 仍按 kind 解析。 */
+  descriptor?: ArtifactPreviewDescriptorWithParams;
+  /** 图片/SVG 的缩放（1 = 100%）。 */
+  zoom?: number;
+  /** 图片/SVG 适应容器宽度。 */
+  fitWidth?: boolean;
+  /** JSON 展开路径（受控，由工作区按 tab 保存）。 */
+  expandedPaths?: readonly string[];
+  onTogglePath?: (path: string) => void;
+  /** 代码换行开关。 */
+  wrap?: boolean;
+  onWrapChange?: (wrap: boolean) => void;
+  /** 媒体/渲染失败后的重试（重新拉取受控 blob）。 */
+  onRetry?: () => void;
+  /** 可访问名称/alt 使用真实文件名，不用固定文案。 */
+  fileName?: string;
 }
 
 interface HeadingEntry {

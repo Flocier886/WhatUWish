@@ -21,9 +21,18 @@ const BINARY_PREVIEW_MIME_TYPES = new Set([
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   'application/msword',
+  // T-134：媒体/3D 以受控 blob 读取；SVG 保持文本以便源码切换，JSON/代码同样走文本。
+  'video/mp4',
+  'video/webm',
+  'audio/mpeg',
+  'audio/wav',
+  'audio/ogg',
+  'audio/mp4',
+  'model/gltf-binary',
+  'model/gltf+json',
 ]);
 
-const PREVIEW_ACCEPT = 'text/markdown, text/plain;q=0.9, text/csv, image/png, image/jpeg, image/webp, image/gif, image/bmp, application/pdf, application/vnd.openxmlformats-officedocument.wordprocessingml.document, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.openxmlformats-officedocument.presentationml.presentation, application/msword';
+const PREVIEW_ACCEPT = 'text/markdown, text/plain;q=0.9, text/csv, text/json;q=0.9, application/json;q=0.9, image/png, image/jpeg, image/webp, image/gif, image/bmp, image/svg+xml, video/mp4, video/webm, audio/mpeg, audio/wav, audio/ogg, audio/mp4, model/gltf-binary, model/gltf+json, application/pdf, application/vnd.openxmlformats-officedocument.wordprocessingml.document, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.openxmlformats-officedocument.presentationml.presentation, application/msword';
 
 function artifactPath(runId: string, artifactId: string): string {
   return `/api/v1/artifacts/runs/${encodeURIComponent(runId)}/${encodeURIComponent(artifactId)}`;

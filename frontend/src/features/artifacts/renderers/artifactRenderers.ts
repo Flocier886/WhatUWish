@@ -13,6 +13,28 @@ import fallbackStyles from './PdfPreviewFallback.module.css';
 const PdfArtifactRenderer = lazy(() => import('./PdfArtifactRenderer')
   .then((module) => ({ default: module.PdfArtifactRenderer })));
 
+// T-134：新预览家族按需装载，避免进入对话首屏；高亮 tokenizer 再按 code 渲染懒加载。
+const SvgArtifactRenderer = lazy(() => import('./SvgArtifactRenderer')
+  .then((module) => ({ default: module.SvgArtifactRenderer })));
+const MediaArtifactRenderer = lazy(() => import('./MediaArtifactRenderer')
+  .then((module) => ({ default: module.MediaArtifactRenderer })));
+const JsonArtifactRenderer = lazy(() => import('./JsonArtifactRenderer')
+  .then((module) => ({ default: module.JsonArtifactRenderer })));
+const CodeArtifactRenderer = lazy(() => import('./CodeArtifactRenderer')
+  .then((module) => ({ default: module.CodeArtifactRenderer })));
+const Model3dArtifactRenderer = lazy(() => import('./Model3dArtifactRenderer')
+  .then((module) => ({ default: module.Model3dArtifactRenderer })));
+
+function lazyFallback(label: string): ReactNode {
+  return createElement('div', { role: 'status', className: fallbackStyles.fallback }, label);
+}
+
+function withSuspense(component: ComponentType<ArtifactRendererProps>, label: string): ArtifactRendererComponent {
+  return function LazyArtifactRenderer(props: ArtifactRendererProps): ReactNode {
+    return createElement(Suspense, { fallback: lazyFallback(label) }, createElement(component, props));
+  };
+}
+
 /**
  * 懒加载 PDF 阅读器时的占位：高度与 `PdfArtifactRenderer.module.css` 的 `.reader`
  * 一致（桌面 min(72vh, 850px)、≤640px 为 calc(100dvh - 130px)），
@@ -44,4 +66,10 @@ export const artifactRendererRegistry = new ArtifactRendererRegistry<ArtifactRen
   .register({ kind: 'spreadsheet', schemaVersion: 'v1' }, SpreadsheetArtifactRenderer)
   .register({ kind: 'text', schemaVersion: 'v1' }, TextArtifactRenderer)
   .register({ kind: 'pptx', schemaVersion: 'v1' }, PptxArtifactRenderer, { chrome: 'viewport' })
-  .register({ kind: 'legacy-doc', schemaVersion: 'v1' }, LegacyDocArtifactRenderer);
+  .register({ kind: 'legacy-doc', schemaVersion: 'v1' }, LegacyDocArtifactRenderer)
+  .register({ kind: 'svg', schemaVersion: 'v1' }, withSuspense(SvgArtifactRenderer, '正在加载 SVG 预览…'))
+  .register({ kind: 'video', schemaVersion: 'v1' }, withSuspense(MediaArtifactRenderer, '正在加载视频预览…'))
+  .register({ kind: 'audio', schemaVersion: 'v1' }, withSuspense(MediaArtifactRenderer, '正在加载音频预览…'))
+  .register({ kind: 'json', schemaVersion: 'v1' }, withSuspense(JsonArtifactRenderer, '正在加载 JSON 预览…'))
+  .register({ kind: 'code', schemaVersion: 'v1' }, withSuspense(CodeArtifactRenderer, '正在加载代码预览…'))
+  .register({ kind: 'model3d', schemaVersion: 'v1' }, withSuspense(Model3dArtifactRenderer, '正在加载 3D 预览…'));

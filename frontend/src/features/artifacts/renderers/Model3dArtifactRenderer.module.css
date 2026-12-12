@@ -1,0 +1,10 @@
+.stage { min-height: 360px; display: grid; align-items: stretch; padding: 4px; }
+.state {
+  min-height: 180px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}

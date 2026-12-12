@@ -1,0 +1,49 @@
+.layout { min-width: 0; display: grid; gap: 8px; }
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: var(--fs-meta); }
+.bar button {
+  min-height: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  color: var(--ink-soft);
+  background: var(--surface);
+  font-size: var(--fs-meta);
+}
+.bar button:hover { border-color: var(--line-strong); }
+.bar button:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.tree { min-width: 0; font-family: var(--font-mono); font-size: 12px; line-height: 1.7; }
+.node { min-width: 0; }
+.toggle {
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  color: var(--ink-soft);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+}
+.toggle:hover { background: var(--surface-muted); }
+.toggle:focus-visible { outline: 2px solid var(--brand); outline-offset: -1px; }
+.bracket { color: var(--brand); }
+.path { color: var(--muted); }
+.children { margin-left: 14px; padding-left: 8px; border-left: 1px solid var(--line); }
+.row { min-width: 0; display: flex; align-items: flex-start; gap: 4px; flex-wrap: wrap; }
+.key { color: var(--success); }
+.colon { color: var(--muted); }
+.primitive { min-width: 0; overflow-wrap: anywhere; color: var(--ink); }
+.primitive[data-type='string'] { color: var(--warning); }
+.primitive[data-type='number'] { color: var(--brand); }
+.primitive[data-type='boolean'] { color: var(--teal); }
+.primitive[data-type='null'] { color: var(--muted); }
+.muted { color: var(--muted); font-size: var(--fs-meta); }
+.source { margin: 0; overflow-x: auto; padding: 10px; border-radius: var(--radius-button); background: var(--surface-muted); font-family: var(--font-mono); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.notice { margin: 0; color: var(--warning); font-size: var(--fs-meta); }
+.state { min-height: 180px; display: grid; place-content: center; color: var(--muted); font-size: var(--fs-meta); }

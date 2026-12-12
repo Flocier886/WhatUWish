@@ -2,6 +2,7 @@ import { LoaderCircle, RefreshCw } from 'lucide-react';
 import { useRef } from 'react';
 import type { ArtifactReference } from '@/domain/runtime/types';
 import type { ArtifactContentDataSource } from './gateway/ArtifactContentDataSource';
+import { ArtifactRendererErrorBoundary } from './renderers/ArtifactRendererErrorBoundary';
 import { artifactRendererRegistry } from './renderers/artifactRenderers';
 import { useArtifactDownload } from './useArtifactDownload';
 import { useArtifactPreview, type ArtifactPreviewStatus } from './useArtifactPreview';
@@ -45,7 +46,21 @@ export function ArtifactPreviewContent({ artifact, dataSource, open = true, clas
     {status === 'READY' && sourceMode && preview.value?.kind === 'text' && <pre className={styles.sourceText} data-testid="artifact-source">{preview.value.content}</pre>}
     {status === 'READY' && sourceMode && preview.value?.kind === 'binary' && <div className={styles.state} role="status">这个文件是二进制内容，没有可显示的源码；请使用预览或下载。</div>}
     {status === 'READY' && !sourceMode && preview.value?.kind === 'text' && preview.value.content.trim() === '' && <div className={styles.state} role="status">这个文件没有可显示的内容。</div>}
-    {status === 'READY' && !sourceMode && preview.value && (preview.value.kind === 'binary' || preview.value.content.trim() !== '') && Renderer && <Renderer preview={preview.value} scrollRootRef={scrollRootRef} onDownload={canDownload ? () => { void download(); } : undefined} />}
+    {status === 'READY' && !sourceMode && preview.value && (preview.value.kind === 'binary' || preview.value.content.trim() !== '') && Renderer &&
+      <ArtifactRendererErrorBoundary
+        resetKey={`${artifact?.artifactId ?? 'none'}:${artifact?.size ?? 0}`}
+        onRetry={preview.retry}
+        onDownload={canDownload ? () => { void download(); } : undefined}
+      >
+        <Renderer
+          preview={preview.value}
+          scrollRootRef={scrollRootRef}
+          descriptor={artifact?.preview}
+          fileName={artifact?.name}
+          onDownload={canDownload ? () => { void download(); } : undefined}
+          onRetry={preview.retry}
+        />
+      </ArtifactRendererErrorBoundary>}
     {status !== 'IDLE' && status !== 'LOADING' && status !== 'READY' && <div className={styles.state} role="alert">
       <p>{statusMessage[status]}</p>
       {(status === 'NETWORK_ERROR' || status === 'UNAVAILABLE') && <button type="button" className={styles.retryButton} onClick={preview.retry}><RefreshCw size={16} />重试</button>}

@@ -112,6 +112,47 @@ describe('runtimeReducer', () => {
     expect(sanitizeArtifact({ artifactId: 'artifact-1', preview: 'markdown/v1' } as never).preview).toBeUndefined();
   });
 
+  it('T-134：保留 view.createdAt 字符串，非字符串或超长值丢弃', () => {
+    const baseView = {
+      artifactId: 'artifact-time', reference: 'artifact:time', name: '报告.md', artifactType: 'report',
+      visibility: 'VISIBLE', access: { state: 'AVAILABLE' }, preview: { kind: 'markdown', schemaVersion: 'v1' },
+    };
+    const payload = (view: unknown) => ({
+      artifactId: 'artifact-time', reference: 'artifact:time', name: '报告.md', artifactType: 'report',
+      visibility: 'VISIBLE', accessState: 'AVAILABLE', previewSupported: true, downloadSupported: true,
+      view,
+    });
+
+    let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
+    state = runtimeReducer(state, {
+      type: 'EVENT_RECEIVED',
+      event: makeEvent(1, 'ARTIFACT_CREATED', payload({ ...baseView, createdAt: '2026-12-12T10:00:00Z' }) as never),
+    });
+    const stored = state.artifactsById['artifact-time'];
+    expect((stored.view as { createdAt?: string } | undefined)?.createdAt).toBe('2026-12-12T10:00:00Z');
+    expect(stored).toMatchObject({
+      artifactId: 'artifact-time',
+      reference: 'artifact:time',
+      name: '报告.md',
+      artifactType: 'report',
+      visibility: 'VISIBLE',
+      accessState: 'AVAILABLE',
+    });
+    expect(stored.view).toMatchObject({
+      artifactId: 'artifact-time',
+      name: '报告.md',
+      access: { state: 'AVAILABLE' },
+      preview: { kind: 'markdown', schemaVersion: 'v1' },
+    });
+
+    const invalidValues: unknown[] = [123, { iso: '2026-12-12T10:00:00Z' }, ['2026-12-12'], 'x'.repeat(65)];
+    invalidValues.forEach((createdAt) => {
+      const artifact = sanitizeArtifact(payload({ ...baseView, createdAt }) as never, 'run-1');
+      expect((artifact.view as { createdAt?: string } | undefined)?.createdAt).toBeUndefined();
+      expect(artifact.view).toMatchObject({ artifactId: 'artifact-time', name: '报告.md', access: { state: 'AVAILABLE' } });
+    });
+  });
+
   it('按持久化 runtimeEventId 对同一 Rich Progress 去重', () => {
     let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
     const progress = makeEvent(1, 'TOOL_PROGRESS', {

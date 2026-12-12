@@ -66,6 +66,8 @@ export interface ArtifactView {
   visibility: 'VISIBLE' | 'RESTRICTED';
   primary: boolean;
   relativePath?: string;
+  /** T-134：会话内按时间排序；缺失时回退 Run 开始时间。 */
+  createdAt?: string;
   access: ArtifactViewAccessV1;
   preview?: ArtifactViewPreviewV1;
   capabilities: { preview: boolean; download: boolean };
@@ -179,6 +181,7 @@ export function fromReference(artifact: ArtifactReference, options: ArtifactView
     visibility: view?.visibility === 'RESTRICTED' || artifact.visibility === 'RESTRICTED' ? 'RESTRICTED' : 'VISIBLE',
     primary,
     relativePath: safeRelativePath(view?.relativePath),
+    createdAt: safeText(view?.createdAt),
     access,
     preview,
     capabilities,

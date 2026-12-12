@@ -1,13 +1,16 @@
 import {
-  AlignLeft, FileCode2, FileSpreadsheet, FileText, Image as ImageIcon,
+  AlignLeft, Box, Braces, FileCode2, FileSpreadsheet, FileText, FileVideo,
+  Image as ImageIcon, Music,
   type LucideIcon,
 } from 'lucide-react';
 
 /**
- * 7 个 renderer 组件 / 8 个 preview kind 的展示身份。
+ * 预览家族展示身份：原有 7 个 renderer 组件 / 8 个 kind，
+ * 加 T-134 的 svg/video/audio/json/code/model3d。
  * 只用于图标/语义色/源码能力；renderer 仍由 artifactRendererRegistry 按 preview 解析。
  */
-export type ArtifactVisualKind = 'markdown' | 'html' | 'image' | 'pdf' | 'docx' | 'spreadsheet' | 'text';
+export type ArtifactVisualKind = 'markdown' | 'html' | 'image' | 'pdf' | 'docx' | 'spreadsheet' | 'text'
+  | 'svg' | 'video' | 'audio' | 'json' | 'code' | 'model3d';
 export type ArtifactTone = 'neutral' | 'brand' | 'danger' | 'success';
 
 export interface ArtifactTypePresentation {
@@ -27,6 +30,12 @@ const presentations: Record<ArtifactVisualKind, ArtifactTypePresentation> = {
   docx: { kind: 'docx', label: 'DOCX', icon: FileText, tone: 'neutral', sourceCapable: false },
   spreadsheet: { kind: 'spreadsheet', label: 'Spreadsheet', icon: FileSpreadsheet, tone: 'success', sourceCapable: true },
   text: { kind: 'text', label: 'Text', icon: AlignLeft, tone: 'neutral', sourceCapable: true },
+  svg: { kind: 'svg', label: 'SVG', icon: ImageIcon, tone: 'brand', sourceCapable: true },
+  video: { kind: 'video', label: '视频', icon: FileVideo, tone: 'brand', sourceCapable: false },
+  audio: { kind: 'audio', label: '音频', icon: Music, tone: 'brand', sourceCapable: false },
+  json: { kind: 'json', label: 'JSON', icon: Braces, tone: 'neutral', sourceCapable: true },
+  code: { kind: 'code', label: '代码', icon: FileCode2, tone: 'neutral', sourceCapable: true },
+  model3d: { kind: 'model3d', label: '3D 模型', icon: Box, tone: 'success', sourceCapable: false },
 };
 
 const kindByPreview: Record<string, ArtifactVisualKind> = {
@@ -36,8 +45,16 @@ const kindByPreview: Record<string, ArtifactVisualKind> = {
   image: 'image',
   pdf: 'pdf',
   docx: 'docx',
+  'legacy-doc': 'docx',
+  pptx: 'docx',
   spreadsheet: 'spreadsheet',
   text: 'text',
+  svg: 'svg',
+  video: 'video',
+  audio: 'audio',
+  json: 'json',
+  code: 'code',
+  model3d: 'model3d',
 };
 
 export interface ArtifactTypeInput {
@@ -53,7 +70,12 @@ export function artifactVisualKind(input: ArtifactTypeInput): ArtifactVisualKind
   const byPreview = input.preview?.kind ? kindByPreview[input.preview.kind] : undefined;
   if (byPreview) return byPreview;
   const mime = (input.mimeType ?? '').toLowerCase();
+  if (mime === 'image/svg+xml') return 'svg';
   if (mime.startsWith('image/')) return 'image';
+  if (mime.startsWith('video/')) return 'video';
+  if (mime.startsWith('audio/')) return 'audio';
+  if (mime === 'application/json' || mime === 'text/json') return 'json';
+  if (mime.startsWith('model/gltf')) return 'model3d';
   if (mime === 'application/pdf') return 'pdf';
   if (mime === 'application/msword' || mime.includes('wordprocessingml')) return 'docx';
   if (mime.includes('spreadsheetml') || mime.includes('ms-excel')

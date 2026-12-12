@@ -36,11 +36,17 @@ export function artifactTypeLabel(artifactType?: string | null, previewKind?: st
   const kind = (previewKind ?? '').toLowerCase();
   if (type === 'report' || type === 'deep_search_report' || kind === 'markdown') return '报告';
   if (type === 'table' || type === 'spreadsheet' || kind === 'spreadsheet') return '表格';
-  if (type === 'image' || kind === 'image') return '图片';
+  if (type === 'image' || kind === 'image' || kind === 'svg') return '图片';
   if (type === 'web_page' || type === 'html' || type === 'html-slides' || kind === 'html' || kind === 'html-slides') return '网页';
-  if (type === 'text' || type === 'code' || kind === 'text') return '代码';
+  if (type === 'code' || kind === 'code') return '代码';
+  if (kind === 'pptx' || type === 'pptx') return '演示文稿';
+  if (kind === 'legacy-doc') return 'Word 文档';
   if (type === 'docx' || kind === 'docx') return '文档';
   if (type === 'pdf' || kind === 'pdf') return 'PDF';
+  if (kind === 'json') return 'JSON';
+  if (kind === 'video' || kind === 'audio') return '媒体';
+  if (kind === 'model3d') return '3D 模型';
+  if (type === 'text' || kind === 'text') return '文本';
   if (type === 'file') return '文件';
   return artifactType?.trim() || '产物';
 }

@@ -34,4 +34,15 @@ describe('artifactTypePresentation', () => {
     const kinds = ['markdown', 'html', 'html-slides', 'image', 'pdf', 'docx', 'spreadsheet', 'text'];
     expect(new Set(kinds.map((kind) => artifactVisualKind({ preview: { kind } }))).size).toBe(7);
   });
+
+  it('T-134 新 kind 有独立展示身份；PPTX/旧 Word 不再落文本', () => {
+    expect(artifactVisualKind({ preview: { kind: 'pptx' } })).toBe('docx');
+    expect(artifactVisualKind({ preview: { kind: 'legacy-doc' } })).toBe('docx');
+    expect(artifactTypePresentation({ preview: { kind: 'svg' } })).toMatchObject({ kind: 'svg', sourceCapable: true });
+    expect(artifactTypePresentation({ preview: { kind: 'video' } })).toMatchObject({ kind: 'video', sourceCapable: false });
+    expect(artifactTypePresentation({ preview: { kind: 'audio' } })).toMatchObject({ kind: 'audio' });
+    expect(artifactTypePresentation({ preview: { kind: 'json' } })).toMatchObject({ kind: 'json', sourceCapable: true });
+    expect(artifactTypePresentation({ preview: { kind: 'code' } })).toMatchObject({ kind: 'code', sourceCapable: true });
+    expect(artifactTypePresentation({ preview: { kind: 'model3d' } })).toMatchObject({ kind: 'model3d' });
+  });
 });
