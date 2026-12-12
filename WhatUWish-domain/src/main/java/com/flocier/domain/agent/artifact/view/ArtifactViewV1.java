@@ -4,6 +4,8 @@ import com.flocier.domain.agent.artifact.content.ArtifactPreviewDescriptor;
 import lombok.Builder;
 import lombok.Getter;
 
+import java.util.List;
+
 /**
  * 产物卡片与查看器共用的受控视图模型。
  *
@@ -11,7 +13,7 @@ import lombok.Getter;
  * 不包含 {@code storageKey/storageRef/downloadUrl/previewUrl} 或宿主机路径。</p>
  */
 @Getter
-@Builder
+@Builder(toBuilder = true)
 public final class ArtifactViewV1 {
     public static final String SCHEMA_VERSION = "v1";
 
@@ -40,4 +42,13 @@ public final class ArtifactViewV1 {
     private final ArtifactPreviewDescriptor preview;
     private final ArtifactViewCapabilities capabilities;
     private final ArtifactViewProvenance provenance;
+    /**
+     * T-20261212-145：版本总数（含当前版本）。旧事件/旧 DTO 为 null；
+     * 没有历史快照的旧产物为 1，不报错。
+     */
+    private final Integer versionCount;
+    /** 当前版本服务端句柄；hash 不可用时为 null。不得等于 storageKey。 */
+    private final String currentVersionId;
+    /** 最旧→最新、当前最后；不可用时为 null，前端据此隐藏版本入口。 */
+    private final List<ArtifactVersionView> versions;
 }

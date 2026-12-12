@@ -5,6 +5,8 @@ import com.flocier.application.agent.artifact.ArtifactContentApplicationService;
 import com.flocier.domain.agent.artifact.content.ArtifactContentAccessService;
 import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFile;
 import com.flocier.domain.agent.artifact.content.ArtifactPreviewDescriptor;
+import com.flocier.domain.agent.artifact.view.ArtifactVersionListView;
+import com.flocier.domain.agent.artifact.view.ArtifactViewV1;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -12,6 +14,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
@@ -41,7 +44,47 @@ public class ArtifactContentController {
     @GetMapping("/preview")
     public ResponseEntity<StreamingResponseBody> preview(@PathVariable("runId") String runId,
                                                           @PathVariable("artifactId") String artifactId) {
-        ArtifactContentAccessService.ArtifactPreview preview = artifactContentApplicationService.preview(runId, artifactId);
+        return previewResponse(artifactContentApplicationService.preview(runId, artifactId));
+    }
+
+    @GetMapping("/download")
+    public ResponseEntity<StreamingResponseBody> download(@PathVariable("runId") String runId,
+                                                           @PathVariable("artifactId") String artifactId) {
+        return downloadResponse(artifactContentApplicationService.download(runId, artifactId));
+    }
+
+    /** T-20261212-145：版本列表；不含 storageKey/hash。 */
+    @GetMapping("/versions")
+    public ResponseEntity<Response<ArtifactVersionListView>> versions(@PathVariable("runId") String runId,
+                                                                      @PathVariable("artifactId") String artifactId) {
+        return ResponseEntity.ok(success(artifactContentApplicationService.versions(runId, artifactId)));
+    }
+
+    @GetMapping("/versions/{versionId}/preview")
+    public ResponseEntity<StreamingResponseBody> previewVersion(@PathVariable("runId") String runId,
+                                                                 @PathVariable("artifactId") String artifactId,
+                                                                 @PathVariable("versionId") String versionId) {
+        return previewResponse(artifactContentApplicationService.previewVersion(runId, artifactId, versionId));
+    }
+
+    @GetMapping("/versions/{versionId}/download")
+    public ResponseEntity<StreamingResponseBody> downloadVersion(@PathVariable("runId") String runId,
+                                                                  @PathVariable("artifactId") String artifactId,
+                                                                  @PathVariable("versionId") String versionId) {
+        return downloadResponse(artifactContentApplicationService.downloadVersion(runId, artifactId, versionId));
+    }
+
+    /** 恢复成功返回更新后的受控视图；前端据此刷新版本列表与预览。 */
+    @PostMapping("/versions/{versionId}/restore")
+    public ResponseEntity<Response<ArtifactViewV1>> restoreVersion(@PathVariable("runId") String runId,
+                                                                    @PathVariable("artifactId") String artifactId,
+                                                                    @PathVariable("versionId") String versionId) {
+        return ResponseEntity.ok(success(
+                artifactContentApplicationService.restoreVersion(runId, artifactId, versionId)));
+    }
+
+    private ResponseEntity<StreamingResponseBody> previewResponse(
+            ArtifactContentAccessService.ArtifactPreview preview) {
         StreamingResponseBody body = output -> {
             if (!preview.isBinary()) {
                 output.write(preview.getText().getBytes(StandardCharsets.UTF_8));
@@ -58,10 +101,8 @@ public class ArtifactContentController {
                 isSvg(preview.getDescriptor().getKind(), preview.getMimeType(), null)).body(body);
     }
 
-    @GetMapping("/download")
-    public ResponseEntity<StreamingResponseBody> download(@PathVariable("runId") String runId,
-                                                           @PathVariable("artifactId") String artifactId) {
-        ArtifactContentAccessService.ArtifactDownload download = artifactContentApplicationService.download(runId, artifactId);
+    private ResponseEntity<StreamingResponseBody> downloadResponse(
+            ArtifactContentAccessService.ArtifactDownload download) {
         MediaType mediaType = parseMediaType(download.getMimeType());
         StreamingResponseBody body = output -> {
             try (var input = download.getStream()) {
@@ -113,7 +154,7 @@ public class ArtifactContentController {
         return name.isBlank() ? "artifact.bin" : name;
     }
 
-    private Response<ArtifactDeliveryFile> success(ArtifactDeliveryFile data) {
-        return Response.<ArtifactDeliveryFile>builder().code("0000").info("查询成功").data(data).build();
+    private <T> Response<T> success(T data) {
+        return Response.<T>builder().code("0000").info("查询成功").data(data).build();
     }
 }

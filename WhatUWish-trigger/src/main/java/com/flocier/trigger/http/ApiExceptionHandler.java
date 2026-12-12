@@ -178,10 +178,11 @@ public class ApiExceptionHandler {
     @ExceptionHandler(ArtifactContentAccessException.class)
     public ResponseEntity<Response<Void>> handleArtifactContent(ArtifactContentAccessException exception) {
         ArtifactAccessState state = exception.getState();
+        String code = exception.getCode() == null ? state.name() : exception.getCode();
         if (state == ArtifactAccessState.UNAVAILABLE) {
-            return ApiErrorResponses.entity(ApiErrorCode.CONFLICT, state.name(), "内容暂时不可用，请刷新后查看");
+            return ApiErrorResponses.entity(ApiErrorCode.CONFLICT, code, "内容暂时不可用，请刷新后查看");
         }
-        return ApiErrorResponses.entity(ApiErrorCode.NOT_FOUND, state.name(), "内容不存在或已被删除");
+        return ApiErrorResponses.entity(ApiErrorCode.NOT_FOUND, code, "内容不存在或已被删除");
     }
 
     /**

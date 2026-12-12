@@ -8,6 +8,7 @@ import com.flocier.domain.agent.artifact.content.ArtifactOwnership;
 import com.flocier.domain.agent.artifact.content.ArtifactStoredContent;
 import com.flocier.domain.agent.artifact.library.ArtifactLibraryQuery;
 import com.flocier.domain.agent.artifact.library.ArtifactLibraryRepository;
+import com.flocier.domain.agent.artifact.version.ArtifactVersionHistory;
 import com.flocier.domain.agent.artifact.view.ArtifactViewFactory;
 import com.flocier.domain.agent.artifact.view.ArtifactViewV1;
 import com.flocier.domain.agent.file.ConversationFileRepository;
@@ -150,9 +151,11 @@ public class ArtifactLibraryService {
             }
         }
         String reference = StringUtils.firstNonBlank(artifact.getSourceId(), artifact.getArtifactId());
-        return ArtifactViewFactory.fromLive(artifact,
+        ArtifactViewV1 view = ArtifactViewFactory.fromLive(artifact,
                 ArtifactDeliveryFileMapper.fromLedger(artifact, state, size,
                         state == ArtifactAccessState.AVAILABLE), reference, runTask(artifact.getRunId()));
+        // T-20261212-145：详情/列表带上版本读模型；旧产物无历史时为 1，不影响既有字段。
+        return ArtifactViewFactory.withVersionHistory(view, ArtifactVersionHistory.from(artifact));
     }
 
     /** 产物溯源只读该产物 Run 的原始任务，缺失时保持 null。 */

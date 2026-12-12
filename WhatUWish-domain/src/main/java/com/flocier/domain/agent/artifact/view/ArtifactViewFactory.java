@@ -3,6 +3,7 @@ package com.flocier.domain.agent.artifact.view;
 import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFile;
 import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFileMapper;
 import com.flocier.domain.agent.artifact.content.ArtifactPreviewDescriptor;
+import com.flocier.domain.agent.artifact.version.ArtifactVersionHistory;
 import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.agent.ledger.model.replay.ArtifactReplayEntry;
 import com.flocier.types.artifact.model.ArtifactAccessState;
@@ -113,6 +114,22 @@ public final class ArtifactViewFactory {
                 .preview(effectivePreview)
                 .capabilities(capabilities(effectivePreview, downloadSupported))
                 .provenance(null)
+                .build();
+    }
+
+    /**
+     * T-20261212-145：在既有受控视图上附加版本读模型。字段是 additive/nullable，
+     * 不改变任何既有字段或访问/预览语义；旧产物无历史时为 1 个版本。
+     */
+    public static ArtifactViewV1 withVersionHistory(ArtifactViewV1 view, ArtifactVersionHistory history) {
+        if (view == null) {
+            return null;
+        }
+        ArtifactVersionHistory resolved = history == null ? ArtifactVersionHistory.from(null) : history;
+        return view.toBuilder()
+                .versionCount(resolved.versionCount())
+                .currentVersionId(resolved.currentVersionId())
+                .versions(resolved.versions())
                 .build();
     }
 

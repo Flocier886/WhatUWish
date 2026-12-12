@@ -1,8 +1,7 @@
 package com.flocier.domain.agent.runtime.artifact.lifecycle;
 
 import com.alibaba.fastjson.JSON;
-import com.alibaba.fastjson.JSONArray;
-import com.alibaba.fastjson.JSONObject;
+import com.flocier.domain.agent.artifact.version.ArtifactVersionHistory;
 import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.agent.ledger.service.LedgerRecordingService;
 import lombok.RequiredArgsConstructor;
@@ -13,7 +12,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -239,13 +237,8 @@ public class ArtifactLifecycleService {
     }
 
     private Map<String, Object> versionSnapshot(ArtifactLedgerEntity existing) {
-        Map<String, Object> snapshot = new LinkedHashMap<>();
-        snapshot.put("fileHash", existing.getFileHash());
-        snapshot.put("storageKey", existing.getStorageKey());
-        snapshot.put("fileSize", existing.getFileSize() != null ? existing.getFileSize() : existing.getSize());
-        snapshot.put("toolCallId", existing.getToolCallId());
-        snapshot.put("updatedAt", existing.getUpdatedAt() == null ? null : existing.getUpdatedAt().toString());
-        return snapshot;
+        // 快照形状与版本读模型共用一份实现，避免写入/读取两侧漂移。
+        return ArtifactVersionHistory.snapshotOf(existing);
     }
 
     private Map<String, Object> mergeExt(Map<String, Object> existingExt, Map<String, Object> commandExt,
@@ -267,32 +260,9 @@ public class ArtifactLifecycleService {
         return merged;
     }
 
-    @SuppressWarnings("unchecked")
     private List<Map<String, Object>> supersededVersions(Map<String, Object> ext) {
-        List<Map<String, Object>> versions = new ArrayList<>();
-        if (ext == null) {
-            return versions;
-        }
-        Object raw = ext.get(SUPERSEDED_VERSIONS_KEY);
-        if (raw instanceof JSONArray array) {
-            for (Object item : array) {
-                if (item instanceof JSONObject object) {
-                    versions.add(new LinkedHashMap<>(object));
-                }
-            }
-        } else if (raw instanceof List<?> list) {
-            for (Object item : list) {
-                if (item instanceof Map<?, ?> map) {
-                    Map<String, Object> copy = new LinkedHashMap<>();
-                    map.forEach((key, value) -> copy.put(String.valueOf(key), value));
-                    versions.add(copy);
-                }
-            }
-        }
-        while (versions.size() > MAX_SUPERSEDED_VERSIONS) {
-            versions.remove(0);
-        }
-        return versions;
+        // 与版本读模型共用同一解析/截断语义。
+        return ArtifactVersionHistory.snapshotsOf(ext);
     }
 
     private String idempotencyKey(ArtifactRegistrationCommand command,

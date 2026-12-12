@@ -1,5 +1,7 @@
 package com.flocier.domain.agent.artifact.content;
 
+import com.flocier.domain.agent.artifact.version.ArtifactVersionHistory;
+import com.flocier.domain.agent.artifact.view.ArtifactVersionListView;
 import com.flocier.types.artifact.exception.ArtifactContentAccessException;
 import com.flocier.types.artifact.exception.ArtifactContentStoreException;
 import com.flocier.types.artifact.model.ArtifactAccessState;
@@ -15,6 +17,11 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.InputStream;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
 /** 用户文件服务的领域入口：先判定账本与授权，再交给内容存储 Port。 */
 @Service
@@ -45,39 +52,42 @@ public class ArtifactContentAccessService {
 
     public ArtifactPreview preview(String runId, String artifactId, ArtifactAccessSubject subject) {
         ResolvedArtifact resolved = resolve(runId, artifactId, subject);
+        return previewOf(resolved.getArtifact(), resolved.getLocator());
+    }
+
+    private ArtifactPreview previewOf(ArtifactLedgerEntity artifact, ArtifactContentLocator locator) {
         try {
-            ArtifactStoredContent storedContent = artifactContentStore.inspect(resolved.getLocator());
+            ArtifactStoredContent storedContent = artifactContentStore.inspect(locator);
             ArtifactPreviewDescriptor preview = ArtifactPreviewPolicy.describe(
                     ArtifactAccessState.AVAILABLE,
-                    resolved.getArtifact().getMimeType(),
-                    resolved.getArtifact().getFileName(),
+                    artifact.getMimeType(),
+                    artifact.getFileName(),
                     storedContent.getSize(),
-                    ArtifactDeliveryFileMapper.declaredPreview(resolved.getArtifact().getMetadataJson())
+                    ArtifactDeliveryFileMapper.declaredPreview(artifact.getMetadataJson())
             );
             if (preview == null) {
                 throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
             }
             if (ArtifactPreviewPolicy.isBinaryPreview(preview)) {
                 if (ArtifactPreviewDescriptor.SPREADSHEET_KIND.equals(preview.getKind())
-                        && ArtifactPreviewPolicy.isCsv(resolved.getArtifact().getMimeType(), resolved.getArtifact().getFileName())) {
-                    byte[] bytes = artifactContentStore.readPreview(resolved.getLocator(),
+                        && ArtifactPreviewPolicy.isCsv(artifact.getMimeType(), artifact.getFileName())) {
+                    byte[] bytes = artifactContentStore.readPreview(locator,
                             Math.toIntExact(ArtifactPreviewPolicy.CSV_PREVIEW_LIMIT_BYTES));
                     if (!ArtifactPreviewPolicy.isUtf8Text(bytes))
                         throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
                     return ArtifactPreview.text(preview, new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
                 }
                 String contentType = ArtifactPreviewPolicy.previewContentType(preview,
-                        resolved.getArtifact().getMimeType(), resolved.getArtifact().getFileName());
+                        artifact.getMimeType(), artifact.getFileName());
                 // 新增二进制 kind 不能只信 MIME：读取路径至少复核一次头部/完整内容签名。
                 if (ArtifactPreviewPolicy.isNewPreviewKind(preview.getKind())
-                        && !newKindContentValid(preview, contentType, resolved.getArtifact().getFileName(),
-                        resolved.getLocator())) {
+                        && !newKindContentValid(preview, contentType, artifact.getFileName(), locator)) {
                     throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
                 }
                 return ArtifactPreview.binary(preview, contentType,
-                        artifactContentStore.openDownload(resolved.getLocator()));
+                        artifactContentStore.openDownload(locator));
             }
-            byte[] bytes = artifactContentStore.readPreview(resolved.getLocator(),
+            byte[] bytes = artifactContentStore.readPreview(locator,
                     Math.toIntExact(ArtifactPreviewPolicy.textPreviewLimit(preview)));
             if (ArtifactPreviewPolicy.isNewPreviewKind(preview.getKind())
                     && !ArtifactPreviewPolicy.isUtf8Text(bytes)) {
@@ -115,15 +125,160 @@ public class ArtifactContentAccessService {
 
     public ArtifactDownload download(String runId, String artifactId, ArtifactAccessSubject subject) {
         ResolvedArtifact resolved = resolve(runId, artifactId, subject);
+        return downloadOf(resolved.getArtifact(), resolved.getLocator());
+    }
+
+    private ArtifactDownload downloadOf(ArtifactLedgerEntity artifact, ArtifactContentLocator locator) {
         try {
-            InputStream stream = artifactContentStore.openDownload(resolved.getLocator());
-            return new ArtifactDownload(resolved.getArtifact().getFileName(), resolved.getArtifact().getMimeType(), stream);
+            InputStream stream = artifactContentStore.openDownload(locator);
+            return new ArtifactDownload(artifact.getFileName(), artifact.getMimeType(), stream);
         } catch (ArtifactContentStoreException exception) {
             throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
         }
     }
 
+    /**
+     * T-20261212-145：版本列表。访问/归属规则与当前内容一致；
+     * 返回模型只含服务端版本句柄，不含 storageKey/hash。
+     */
+    public ArtifactVersionListView versions(String runId, String artifactId, ArtifactAccessSubject subject) {
+        ArtifactLedgerEntity artifact = resolveArtifact(runId, artifactId, subject);
+        ArtifactVersionHistory history = ArtifactVersionHistory.from(artifact);
+        return ArtifactVersionListView.builder()
+                .artifactId(artifact.getArtifactId())
+                .currentVersionId(history.currentVersionId())
+                .versionCount(history.versionCount())
+                .versions(history.versions())
+                .build();
+    }
+
+    public ArtifactPreview previewVersion(String runId, String artifactId, String versionId,
+                                          ArtifactAccessSubject subject) {
+        ResolvedVersion version = resolveVersion(runId, artifactId, versionId, subject);
+        return previewOf(version.getArtifact(), version.getLocator());
+    }
+
+    public ArtifactDownload downloadVersion(String runId, String artifactId, String versionId,
+                                            ArtifactAccessSubject subject) {
+        ResolvedVersion version = resolveVersion(runId, artifactId, versionId, subject);
+        return downloadOf(version.getArtifact(), version.getLocator());
+    }
+
+    /**
+     * T-20261212-145：把选中的历史快照原子切换为当前内容，并把原当前版本追加进历史（cap 5）。
+     *
+     * <p>幂等：目标 hash 已是当前内容时为 no-op。写路径复用仓储的 expectedFileHash 乐观校验，
+     * 与内容/历史在同一条账本更新中落库；冲突时重读一次再判定，绝不在未校验的情况下覆盖他人更新。
+     * 不删除对象、不新增/删除账本行。</p>
+     */
+    public ArtifactLedgerEntity restoreVersion(String runId, String artifactId, String versionId,
+                                               ArtifactAccessSubject subject) {
+        ArtifactLedgerEntity base = resolveArtifact(runId, artifactId, subject);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            ArtifactVersionHistory history = ArtifactVersionHistory.from(base);
+            ArtifactVersionHistory.Resolution resolution = history.resolve(versionId);
+            if (resolution.getStatus() == ArtifactVersionHistory.Status.NOT_FOUND) {
+                throw new ArtifactContentAccessException(ArtifactAccessState.NOT_FOUND, "VERSION_NOT_FOUND");
+            }
+            if (resolution.getStatus() == ArtifactVersionHistory.Status.STALE) {
+                throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE, "VERSION_STALE");
+            }
+            ArtifactVersionHistory.Entry target = resolution.getEntry();
+            if (target.isCurrent() || Objects.equals(base.getFileHash(), target.getFileHash())) {
+                return base;
+            }
+            if (StringUtils.isBlank(target.getStorageKey())) {
+                throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE,
+                        "VERSION_STORAGE_UNAVAILABLE");
+            }
+            Map<String, Object> ext = base.getExt() == null
+                    ? new LinkedHashMap<>() : new LinkedHashMap<>(base.getExt());
+            List<Map<String, Object>> snapshots = ArtifactVersionHistory.snapshotsOf(base.getExt());
+            ext.put(ArtifactVersionHistory.SUPERSEDED_VERSIONS_KEY,
+                    ArtifactVersionHistory.appendBounded(snapshots, ArtifactVersionHistory.snapshotOf(base)));
+            ArtifactLedgerEntity restored = restoredEntity(base, target, ext);
+            if (artifactLedgerRepository.updateArtifact(restored, base.getFileHash())) {
+                return artifactLedgerRepository.findByArtifactId(artifactId).orElse(restored);
+            }
+            // 0 行：他人已更新。重新做完整访问/归属校验后再判定一次，避免覆盖或越权。
+            base = resolveArtifact(runId, artifactId, subject);
+        }
+        throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE, "VERSION_CONFLICT");
+    }
+
+    private ArtifactLedgerEntity restoredEntity(ArtifactLedgerEntity base, ArtifactVersionHistory.Entry target,
+                                                Map<String, Object> ext) {
+        Long size = target.getSize() != null ? target.getSize()
+                : (base.getFileSize() != null ? base.getFileSize() : base.getSize());
+        String toolCallId = StringUtils.firstNonBlank(target.getToolCallId(), base.getToolCallId());
+        return ArtifactLedgerEntity.builder()
+                .artifactId(base.getArtifactId())
+                .runId(base.getRunId())
+                .sessionId(base.getSessionId())
+                .requestId(base.getRequestId())
+                .traceId(base.getTraceId())
+                .toolInvocationId(base.getToolInvocationId())
+                .toolCallId(toolCallId)
+                .artifactRole(base.getArtifactRole())
+                .visibility(base.getVisibility())
+                .sourceType(base.getSourceType())
+                .sourceId(base.getSourceId())
+                .sourceName(base.getSourceName())
+                .artifactType(base.getArtifactType())
+                .artifactName(base.getArtifactName())
+                .fileName(base.getFileName())
+                .storageType(base.getStorageType())
+                // 历史快照只保存 storageKey；切换后 storageRef 与之一致，避免两个定位列分叉。
+                .storageRef(target.getStorageKey())
+                .storageKey(target.getStorageKey())
+                .downloadUrl(base.getDownloadUrl())
+                .previewUrl(base.getPreviewUrl())
+                .contentSummary(base.getContentSummary())
+                .mimeType(base.getMimeType())
+                .size(size)
+                .fileSize(size)
+                .fileHash(target.getFileHash())
+                .metadataJson(base.getMetadataJson())
+                .deleted(base.getDeleted())
+                .idempotencyKey(base.getIdempotencyKey())
+                .ext(ext)
+                .createdAt(base.getCreatedAt())
+                .updatedAt(Instant.now())
+                .build();
+    }
+
+    private ResolvedVersion resolveVersion(String runId, String artifactId, String versionId,
+                                           ArtifactAccessSubject subject) {
+        ArtifactLedgerEntity artifact = resolveArtifact(runId, artifactId, subject);
+        ArtifactVersionHistory.Resolution resolution = ArtifactVersionHistory.from(artifact).resolve(versionId);
+        if (resolution.getStatus() == ArtifactVersionHistory.Status.NOT_FOUND) {
+            throw new ArtifactContentAccessException(ArtifactAccessState.NOT_FOUND, "VERSION_NOT_FOUND");
+        }
+        if (resolution.getStatus() == ArtifactVersionHistory.Status.STALE) {
+            throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE, "VERSION_STALE");
+        }
+        ArtifactVersionHistory.Entry entry = resolution.getEntry();
+        ArtifactContentLocator locator = new ArtifactContentLocator(artifact.getStorageType(),
+                entry.getStorageKey(), null);
+        if (locator.isEmpty()) {
+            throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE,
+                    "VERSION_STORAGE_UNAVAILABLE");
+        }
+        return new ResolvedVersion(artifact, locator);
+    }
+
     private ResolvedArtifact resolve(String runId, String artifactId, ArtifactAccessSubject subject) {
+        ArtifactLedgerEntity artifact = resolveArtifact(runId, artifactId, subject);
+        ArtifactContentLocator locator = new ArtifactContentLocator(artifact.getStorageType(),
+                artifact.getStorageKey(), artifact.getStorageRef());
+        if (locator.isEmpty()) {
+            throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
+        }
+        return new ResolvedArtifact(artifact, locator);
+    }
+
+    /** 账本存在性、交付型、归属与归档校验；不要求当前内容 locator 完备（历史版本可独立定位）。 */
+    private ArtifactLedgerEntity resolveArtifact(String runId, String artifactId, ArtifactAccessSubject subject) {
         if (StringUtils.isBlank(runId) || StringUtils.isBlank(artifactId)) {
             throw new ArtifactContentAccessException(ArtifactAccessState.NOT_FOUND);
         }
@@ -139,12 +294,7 @@ public class ArtifactContentAccessService {
         if (sessionLifecycleEnabled && sessionDeleted(artifact, runId)) {
             throw new ArtifactContentAccessException(ArtifactAccessState.NOT_FOUND);
         }
-        ArtifactContentLocator locator = new ArtifactContentLocator(artifact.getStorageType(),
-                artifact.getStorageKey(), artifact.getStorageRef());
-        if (locator.isEmpty()) {
-            throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
-        }
-        return new ResolvedArtifact(artifact, locator);
+        return artifact;
     }
 
     /**
@@ -177,6 +327,12 @@ public class ArtifactContentAccessService {
 
     @lombok.Value
     private static class ResolvedArtifact {
+        ArtifactLedgerEntity artifact;
+        ArtifactContentLocator locator;
+    }
+
+    @lombok.Value
+    private static class ResolvedVersion {
         ArtifactLedgerEntity artifact;
         ArtifactContentLocator locator;
     }
