@@ -243,9 +243,8 @@ public class RuntimeEventMapper {
             return new RunWaitingUserInputPayload();
         }
         try {
-            return userInputRequestRepository.listByRunId(run.getRunId()).stream()
-                    .findFirst().map(RunWaitingUserInputPayload::from)
-                    .orElseGet(RunWaitingUserInputPayload::new);
+            // 与回放共用同一选择口径：优先最近 PENDING，其次最近记录，绝不把第一问答案挂到第二问。
+            return RunWaitingUserInputPayload.from(userInputRequestRepository.listByRunId(run.getRunId()));
         } catch (RuntimeException failure) {
             log.warn("等待用户输入 payload 读取失败，回退桌面语义, runId={}, errorType={}",
                     run.getRunId(), failure.getClass().getSimpleName());

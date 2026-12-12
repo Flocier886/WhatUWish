@@ -124,7 +124,7 @@ public class RuntimeReplayEventMapper {
         if (events.stream().anyMatch(event -> event.getEventType() == RuntimeEventType.RUN_WAITING_USER_INPUT)) {
             return events;
         }
-        UserInputRequestRecord request = firstUserInput(run);
+        UserInputRequestRecord request = latestUserInput(run);
         if (request == null) return events;
         int cancelIndex = -1;
         for (int index = 0; index < events.size(); index++) {
@@ -357,22 +357,28 @@ public class RuntimeReplayEventMapper {
 
     /** 回放等待事件带出问题快照；旧归档或开关关闭时保持桌面语义。 */
     private RunWaitingUserInputPayload replayWaitingPayload(RunLedgerEntity run) {
-        UserInputRequestRecord request = firstUserInput(run);
-        return request == null ? new RunWaitingUserInputPayload() : RunWaitingUserInputPayload.from(request);
+        List<UserInputRequestRecord> records = userInputRecords(run);
+        return records.isEmpty() ? new RunWaitingUserInputPayload() : RunWaitingUserInputPayload.from(records);
     }
 
-    /** HITL 关闭、缺表或无记录时返回 null，调用方回退桌面语义。 */
-    private UserInputRequestRecord firstUserInput(RunLedgerEntity run) {
+    /** 停止快照只补最近一条提问；HITL 关闭、缺表或无记录时返回 null。 */
+    private UserInputRequestRecord latestUserInput(RunLedgerEntity run) {
+        return RunWaitingUserInputPayload.select(userInputRecords(run));
+    }
+
+    /** HITL 关闭、缺表或读取失败时返回空列表，调用方回退桌面语义。 */
+    private List<UserInputRequestRecord> userInputRecords(RunLedgerEntity run) {
         if (!hitlEnabled || userInputRequestRepository == null || run == null
                 || !StringUtils.hasText(run.getRunId())) {
-            return null;
+            return List.of();
         }
         try {
-            return userInputRequestRepository.listByRunId(run.getRunId()).stream().findFirst().orElse(null);
+            List<UserInputRequestRecord> records = userInputRequestRepository.listByRunId(run.getRunId());
+            return records == null ? List.of() : records;
         } catch (RuntimeException failure) {
             log.warn("回放等待用户输入 payload 读取失败，回退桌面语义, runId={}, errorType={}",
                     run.getRunId(), failure.getClass().getSimpleName());
-            return null;
+            return List.of();
         }
     }
 

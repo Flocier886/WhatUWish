@@ -9,6 +9,8 @@ import com.flocier.domain.agent.runtime.event.RunStartedPayload;
 import com.flocier.domain.agent.runtime.event.RunStatusPayload;
 import com.flocier.domain.agent.runtime.event.RunWaitingUserInputPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEvent;
+import com.flocier.domain.agent.runtime.userinput.UserInputRequestRecord;
+import com.flocier.domain.agent.runtime.userinput.UserInputRequestStatuses;
 import com.flocier.domain.agent.runtime.event.RuntimeEventType;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -125,6 +127,45 @@ public class RuntimeEventContractSamplesTest {
             assertFalse(option.getString("id").isBlank());
             assertFalse(option.getString("label").isBlank());
         }
+    }
+
+    @Test
+    public void hitlSnapshotOptionalFieldsRoundTripWithoutChangingWireStatus() {
+        UserInputRequestRecord record = new UserInputRequestRecord();
+        record.setRequestId("uir-contract-0002");
+        record.setRunId("run-contract-0002");
+        record.setSessionId("sess-contract-0002");
+        record.setUserId("user-contract");
+        record.setToolCallId("call-contract-0002");
+        record.setKind("QUESTION");
+        record.setQuestion("摘要要按产品线还是按客户拆分？");
+        record.setQuestionsJson("[{\"id\":\"q1\",\"question\":\"摘要要按产品线还是按客户拆分？\","
+                + "\"options\":[{\"id\":\"by-product\",\"label\":\"按产品线\"}],"
+                + "\"multiSelect\":false,\"allowOther\":true}]");
+        record.setAllowFreeText(true);
+        record.setStatus(UserInputRequestStatuses.ANSWERED);
+        record.setAnswersJson("[{\"questionId\":\"q1\",\"optionIds\":[\"by-product\"]}]");
+        record.setAnsweredAt(Instant.parse("2026-12-01T08:11:00Z"));
+        record.setResumeRequestId("resume-contract-0002");
+        record.setResumeRunId("run-contract-0003");
+
+        JSONObject json = JSON.parseObject(JSON.toJSONString(RunWaitingUserInputPayload.from(record)));
+
+        // wire status 保持 v1 语义；问题生命周期放在 requestStatus。
+        assertEquals("WAITING_USER_INPUT", json.getString("status"));
+        assertEquals("ANSWERED", json.getString("requestStatus"));
+        assertEquals("2026-12-01T08:11:00Z", json.getString("answeredAt"));
+        assertEquals("resume-contract-0002", json.getString("resumeRequestId"));
+        assertEquals("run-contract-0003", json.getString("resumeRunId"));
+        assertFalse(json.getJSONArray("questions").isEmpty());
+        assertFalse(json.getJSONArray("answers").isEmpty());
+        assertEquals("uir-contract-0002", json.getString("requestId"));
+
+        // 样例中的 PENDING payload 仍可读；新增字段缺失时按现状降级。
+        RunWaitingUserInputPayload pending = new RunWaitingUserInputPayload();
+        assertNull(pending.getQuestions());
+        assertNull(pending.getAnswers());
+        assertNull(pending.getRequestStatus());
     }
 
     @Test
