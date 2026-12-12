@@ -3,6 +3,7 @@ package com.flocier.infrastructure.artifact.adapter;
 import com.flocier.infrastructure.artifact.port.ArtifactContentStoreBackend;
 import com.flocier.infrastructure.artifact.port.ArtifactContentWriterBackend;
 
+import com.flocier.domain.agent.artifact.content.ArtifactBoundedInputStream;
 import com.flocier.domain.agent.artifact.content.ArtifactContentLocator;
 import com.flocier.domain.agent.artifact.content.ArtifactContentWriteRequest;
 import com.flocier.types.artifact.exception.ArtifactContentStoreException;
@@ -51,6 +52,36 @@ public class LocalArtifactContentStoreBackend implements ArtifactContentStoreBac
         Path path = resolve(locator);
         try {
             return Files.newInputStream(path);
+        } catch (IOException exception) {
+            throw new ArtifactContentStoreException("ARTIFACT_UNAVAILABLE", exception);
+        }
+    }
+
+    /**
+     * 本地对象直接按 offset 定位后只读取区间字节；绝不因 Range 先把整包读入内存。
+     */
+    @Override
+    public InputStream openRange(ArtifactContentLocator locator, long offset, long length) {
+        if (offset < 0 || length <= 0) {
+            throw new ArtifactContentStoreException("ARTIFACT_UNAVAILABLE");
+        }
+        Path path = resolve(locator);
+        try {
+            long size = Files.size(path);
+            if (offset >= size) {
+                throw new ArtifactContentStoreException("ARTIFACT_UNAVAILABLE");
+            }
+            long boundedLength = Math.min(length, size - offset);
+            InputStream input = Files.newInputStream(path);
+            try {
+                input.skipNBytes(offset);
+            } catch (IOException exception) {
+                input.close();
+                throw exception;
+            }
+            return new ArtifactBoundedInputStream(input, boundedLength);
+        } catch (ArtifactContentStoreException exception) {
+            throw exception;
         } catch (IOException exception) {
             throw new ArtifactContentStoreException("ARTIFACT_UNAVAILABLE", exception);
         }

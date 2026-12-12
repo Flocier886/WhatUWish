@@ -49,6 +49,23 @@ public class S3ArtifactContentStoreBackendTest {
     }
 
     @Test
+    public void shouldPassNativeRangeToS3AndReadOnlySegment() throws Exception {
+        byte[] content = "0123456789".getBytes(StandardCharsets.UTF_8);
+        byte[] slice = "3456".getBytes(StandardCharsets.UTF_8);
+        S3Client client = mock(S3Client.class);
+        when(client.getObject(any(GetObjectRequest.class))).thenAnswer(invocation -> {
+            GetObjectRequest request = invocation.getArgument(0);
+            assertEquals("bytes=3-6", request.range());
+            return stream(slice);
+        });
+        S3ArtifactContentStoreBackend backend = new S3ArtifactContentStoreBackend(client, properties());
+
+        try (var input = backend.openRange(locator(), 3, 4)) {
+            assertArrayEquals(slice, input.readAllBytes());
+        }
+    }
+
+    @Test
     public void shouldRejectOversizedPreviewBeforeGetAndRejectInvalidKey() {
         S3Client client = mock(S3Client.class);
         when(client.headObject(any(HeadObjectRequest.class)))

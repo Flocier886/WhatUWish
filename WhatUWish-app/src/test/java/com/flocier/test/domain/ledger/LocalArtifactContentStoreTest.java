@@ -37,6 +37,20 @@ public class LocalArtifactContentStoreTest {
     }
 
     @Test
+    public void shouldReadOnlyRequestedRangeFromLocalFile() throws Exception {
+        byte[] content = "0123456789".getBytes(StandardCharsets.UTF_8);
+        Files.write(root().resolve("range.bin"), content);
+        LocalArtifactContentStoreBackend store = new LocalArtifactContentStoreBackend(root().toString());
+
+        try (var stream = store.openRange(locator("range.bin"), 3, 4)) {
+            assertArrayEquals("3456".getBytes(StandardCharsets.UTF_8), stream.readAllBytes());
+        }
+        try (var stream = store.openRange(locator("range.bin"), 8, 100)) {
+            assertArrayEquals("89".getBytes(StandardCharsets.UTF_8), stream.readAllBytes());
+        }
+    }
+
+    @Test
     public void shouldRejectPathEscapeMissingAndNonRegularContentWithControlledCode() throws Exception {
         Files.createDirectory(root().resolve("directory-only"));
         LocalArtifactContentStoreBackend store = new LocalArtifactContentStoreBackend(root().toString());

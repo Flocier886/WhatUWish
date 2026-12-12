@@ -51,11 +51,18 @@ public class ArtifactContentAccessService {
     }
 
     public ArtifactPreview preview(String runId, String artifactId, ArtifactAccessSubject subject) {
-        ResolvedArtifact resolved = resolve(runId, artifactId, subject);
-        return previewOf(resolved.getArtifact(), resolved.getLocator());
+        return preview(runId, artifactId, subject, -1L, -1L);
     }
 
-    private ArtifactPreview previewOf(ArtifactLedgerEntity artifact, ArtifactContentLocator locator) {
+    public ArtifactPreview preview(String runId, String artifactId, ArtifactAccessSubject subject,
+                                   long offset, long length) {
+        ResolvedArtifact resolved = resolve(runId, artifactId, subject);
+        return previewOf(resolved.getArtifact(), resolved.getLocator(), resolved.getArtifact().getFileHash(),
+                false, offset, length);
+    }
+
+    private ArtifactPreview previewOf(ArtifactLedgerEntity artifact, ArtifactContentLocator locator,
+                                      String fileHash, boolean immutable, long offset, long length) {
         try {
             ArtifactStoredContent storedContent = artifactContentStore.inspect(locator);
             ArtifactPreviewDescriptor preview = ArtifactPreviewPolicy.describe(
@@ -75,7 +82,7 @@ public class ArtifactContentAccessService {
                             Math.toIntExact(ArtifactPreviewPolicy.CSV_PREVIEW_LIMIT_BYTES));
                     if (!ArtifactPreviewPolicy.isUtf8Text(bytes))
                         throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
-                    return ArtifactPreview.text(preview, new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
+                    return textPreview(preview, bytes, artifact, fileHash, immutable, offset, length);
                 }
                 String contentType = ArtifactPreviewPolicy.previewContentType(preview,
                         artifact.getMimeType(), artifact.getFileName());
@@ -84,8 +91,10 @@ public class ArtifactContentAccessService {
                         && !newKindContentValid(preview, contentType, artifact.getFileName(), locator)) {
                     throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
                 }
+                long size = storedContent.getSize();
                 return ArtifactPreview.binary(preview, contentType,
-                        artifactContentStore.openDownload(locator));
+                        openContent(locator, offset, length), size,
+                        ArtifactContentEtag.strong(fileHash, size, artifact.getFileName()), immutable);
             }
             byte[] bytes = artifactContentStore.readPreview(locator,
                     Math.toIntExact(ArtifactPreviewPolicy.textPreviewLimit(preview)));
@@ -93,10 +102,30 @@ public class ArtifactContentAccessService {
                     && !ArtifactPreviewPolicy.isUtf8Text(bytes)) {
                 throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
             }
-            return ArtifactPreview.text(preview, new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
+            return textPreview(preview, bytes, artifact, fileHash, immutable, offset, length);
         } catch (ArtifactContentStoreException exception) {
             throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
         }
+    }
+
+    /** 文本预览的 Range 在已读取的预览字节上切片；长度始终报告完整预览正文长度。 */
+    private ArtifactPreview textPreview(ArtifactPreviewDescriptor descriptor, byte[] bytes,
+                                        ArtifactLedgerEntity artifact, String fileHash, boolean immutable,
+                                        long offset, long length) {
+        byte[] body = bytes;
+        if (offset >= 0) {
+            int start = (int) Math.min(offset, bytes.length);
+            int end = (int) Math.min((long) start + length, bytes.length);
+            body = java.util.Arrays.copyOfRange(bytes, start, end);
+        }
+        return ArtifactPreview.text(descriptor, new String(body, java.nio.charset.StandardCharsets.UTF_8),
+                bytes.length, ArtifactContentEtag.strong(fileHash, bytes.length, artifact.getFileName()), immutable);
+    }
+
+    private InputStream openContent(ArtifactContentLocator locator, long offset, long length) {
+        return offset < 0
+                ? artifactContentStore.openDownload(locator)
+                : artifactContentStore.openRange(locator, offset, length);
     }
 
     /**
@@ -124,14 +153,24 @@ public class ArtifactContentAccessService {
     }
 
     public ArtifactDownload download(String runId, String artifactId, ArtifactAccessSubject subject) {
-        ResolvedArtifact resolved = resolve(runId, artifactId, subject);
-        return downloadOf(resolved.getArtifact(), resolved.getLocator());
+        return download(runId, artifactId, subject, -1L, -1L);
     }
 
-    private ArtifactDownload downloadOf(ArtifactLedgerEntity artifact, ArtifactContentLocator locator) {
+    public ArtifactDownload download(String runId, String artifactId, ArtifactAccessSubject subject,
+                                     long offset, long length) {
+        ResolvedArtifact resolved = resolve(runId, artifactId, subject);
+        return downloadOf(resolved.getArtifact(), resolved.getLocator(), resolved.getArtifact().getFileHash(),
+                false, offset, length);
+    }
+
+    private ArtifactDownload downloadOf(ArtifactLedgerEntity artifact, ArtifactContentLocator locator,
+                                        String fileHash, boolean immutable, long offset, long length) {
         try {
-            InputStream stream = artifactContentStore.openDownload(locator);
-            return new ArtifactDownload(artifact.getFileName(), artifact.getMimeType(), stream);
+            ArtifactStoredContent storedContent = artifactContentStore.inspect(locator);
+            long size = storedContent.getSize();
+            InputStream stream = openContent(locator, offset, length);
+            return new ArtifactDownload(artifact.getFileName(), artifact.getMimeType(), stream, size,
+                    ArtifactContentEtag.strong(fileHash, size, artifact.getFileName()), immutable);
         } catch (ArtifactContentStoreException exception) {
             throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE);
         }
@@ -154,14 +193,25 @@ public class ArtifactContentAccessService {
 
     public ArtifactPreview previewVersion(String runId, String artifactId, String versionId,
                                           ArtifactAccessSubject subject) {
+        return previewVersion(runId, artifactId, versionId, subject, -1L, -1L);
+    }
+
+    public ArtifactPreview previewVersion(String runId, String artifactId, String versionId,
+                                          ArtifactAccessSubject subject, long offset, long length) {
         ResolvedVersion version = resolveVersion(runId, artifactId, versionId, subject);
-        return previewOf(version.getArtifact(), version.getLocator());
+        // 历史快照按 fileHash 内容寻址，可长期私有缓存。
+        return previewOf(version.getArtifact(), version.getLocator(), version.getFileHash(), true, offset, length);
     }
 
     public ArtifactDownload downloadVersion(String runId, String artifactId, String versionId,
                                             ArtifactAccessSubject subject) {
+        return downloadVersion(runId, artifactId, versionId, subject, -1L, -1L);
+    }
+
+    public ArtifactDownload downloadVersion(String runId, String artifactId, String versionId,
+                                            ArtifactAccessSubject subject, long offset, long length) {
         ResolvedVersion version = resolveVersion(runId, artifactId, versionId, subject);
-        return downloadOf(version.getArtifact(), version.getLocator());
+        return downloadOf(version.getArtifact(), version.getLocator(), version.getFileHash(), true, offset, length);
     }
 
     /**
@@ -264,7 +314,7 @@ public class ArtifactContentAccessService {
             throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE,
                     "VERSION_STORAGE_UNAVAILABLE");
         }
-        return new ResolvedVersion(artifact, locator);
+        return new ResolvedVersion(artifact, locator, entry.getFileHash());
     }
 
     private ResolvedArtifact resolve(String runId, String artifactId, ArtifactAccessSubject subject) {
@@ -335,28 +385,65 @@ public class ArtifactContentAccessService {
     private static class ResolvedVersion {
         ArtifactLedgerEntity artifact;
         ArtifactContentLocator locator;
+        String fileHash;
     }
 
+    /**
+     * 下载交付：size 为完整对象长度，etag 为强校验值；offset 为空表示整包，
+     * 否则 stream 只暴露请求区间。immutable 仅用于历史快照/内容寻址对象。
+     */
     @lombok.Value
     public static class ArtifactDownload {
         String fileName;
         String mimeType;
         InputStream stream;
+        long size;
+        String etag;
+        boolean immutable;
+
+        public ArtifactDownload(String fileName, String mimeType, InputStream stream) {
+            this(fileName, mimeType, stream, -1L, null, false);
+        }
+
+        public ArtifactDownload(String fileName, String mimeType, InputStream stream, long size, String etag,
+                                boolean immutable) {
+            this.fileName = fileName;
+            this.mimeType = mimeType;
+            this.stream = stream;
+            this.size = size;
+            this.etag = etag;
+            this.immutable = immutable;
+        }
     }
 
+    /** 预览交付：size/etag 描述本次响应正文，immutable 仅用于历史快照。 */
     @lombok.Value
     public static class ArtifactPreview {
         ArtifactPreviewDescriptor descriptor;
         String mimeType;
         String text;
         InputStream stream;
+        long size;
+        String etag;
+        boolean immutable;
 
         public static ArtifactPreview text(ArtifactPreviewDescriptor descriptor, String text) {
-            return new ArtifactPreview(descriptor, "text/plain", text, null);
+            byte[] bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            return text(descriptor, text, bytes.length, null, false);
+        }
+
+        public static ArtifactPreview text(ArtifactPreviewDescriptor descriptor, String text, long size,
+                                           String etag, boolean immutable) {
+            return new ArtifactPreview(descriptor, "text/plain", text, null, size, etag, immutable);
         }
 
         public static ArtifactPreview binary(ArtifactPreviewDescriptor descriptor, String mimeType, InputStream stream) {
-            return new ArtifactPreview(descriptor, mimeType, null, stream);
+            return binary(descriptor, mimeType, stream, -1L, null, false);
+        }
+
+        public static ArtifactPreview binary(ArtifactPreviewDescriptor descriptor, String mimeType, InputStream stream,
+                                             long size, String etag, boolean immutable) {
+            return new ArtifactPreview(descriptor, mimeType, null, stream, size, etag, immutable);
         }
 
         public boolean isBinary() { return stream != null; }

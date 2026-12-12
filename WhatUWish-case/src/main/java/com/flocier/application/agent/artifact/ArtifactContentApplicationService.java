@@ -33,8 +33,18 @@ public class ArtifactContentApplicationService {
         return artifactContentAccessService.preview(runId, artifactId, currentSubject());
     }
 
+    public ArtifactContentAccessService.ArtifactPreview preview(String runId, String artifactId,
+                                                                 long offset, long length) {
+        return artifactContentAccessService.preview(runId, artifactId, currentSubject(), offset, length);
+    }
+
     public ArtifactContentAccessService.ArtifactDownload download(String runId, String artifactId) {
         return artifactContentAccessService.download(runId, artifactId, currentSubject());
+    }
+
+    public ArtifactContentAccessService.ArtifactDownload download(String runId, String artifactId,
+                                                                  long offset, long length) {
+        return artifactContentAccessService.download(runId, artifactId, currentSubject(), offset, length);
     }
 
     /** T-20261212-145：版本列表（不含 storageKey）。 */
@@ -47,9 +57,23 @@ public class ArtifactContentApplicationService {
         return artifactContentAccessService.previewVersion(runId, artifactId, versionId, currentSubject());
     }
 
+    public ArtifactContentAccessService.ArtifactPreview previewVersion(String runId, String artifactId,
+                                                                        String versionId,
+                                                                        long offset, long length) {
+        return artifactContentAccessService.previewVersion(runId, artifactId, versionId, currentSubject(),
+                offset, length);
+    }
+
     public ArtifactContentAccessService.ArtifactDownload downloadVersion(String runId, String artifactId,
                                                                           String versionId) {
         return artifactContentAccessService.downloadVersion(runId, artifactId, versionId, currentSubject());
+    }
+
+    public ArtifactContentAccessService.ArtifactDownload downloadVersion(String runId, String artifactId,
+                                                                          String versionId,
+                                                                          long offset, long length) {
+        return artifactContentAccessService.downloadVersion(runId, artifactId, versionId, currentSubject(),
+                offset, length);
     }
 
     /** 恢复后返回最新 {@link ArtifactViewV1}，由前端直接刷新；不发布共享事件（见 handoff 延期项）。 */

@@ -49,6 +49,11 @@ public class RoutingArtifactContentStore implements ArtifactContentStore {
         return backend(locator).readPreview(locator, maxBytes);
     }
 
+    @Override
+    public InputStream openRange(ArtifactContentLocator locator, long offset, long length) {
+        return backend(locator).openRange(locator, offset, length);
+    }
+
     private ArtifactContentStoreBackend backend(ArtifactContentLocator locator) {
         if (locator == null || locator.getStorageType() == null || locator.getStorageType().isBlank()) {
             throw new ArtifactContentStoreException("ARTIFACT_UNAVAILABLE");

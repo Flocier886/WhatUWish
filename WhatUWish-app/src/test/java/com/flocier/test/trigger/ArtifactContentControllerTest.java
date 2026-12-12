@@ -10,6 +10,7 @@ import com.flocier.trigger.http.ApiExceptionHandler;
 import com.flocier.trigger.http.ArtifactContentController;
 import org.junit.Before;
 import org.junit.Test;
+import org.springframework.http.HttpHeaders;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -19,10 +20,14 @@ import java.nio.charset.StandardCharsets;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -208,5 +213,156 @@ public class ArtifactContentControllerTest {
                 .andExpect(jsonPath("$.error.code").value("CONFLICT"))
                 .andExpect(jsonPath("$.error.action").value("REFRESH"))
                 .andExpect(content().string(not(containsString("private"))));
+    }
+
+    @Test
+    public void shouldServeByteRangeWith206AndContentRange() throws Exception {
+        byte[] content = "0123456789".getBytes(StandardCharsets.UTF_8);
+        byte[] slice = "3456".getBytes(StandardCharsets.UTF_8);
+        when(service.preview("run-1", "artifact-pdf")).thenReturn(
+                ArtifactContentAccessService.ArtifactPreview.binary(ArtifactPreviewDescriptor.pdfV1(),
+                        "application/pdf", new ByteArrayInputStream(content), content.length, "\"hash-pdf\"", false));
+        when(service.preview("run-1", "artifact-pdf", 3L, 4L)).thenReturn(
+                ArtifactContentAccessService.ArtifactPreview.binary(ArtifactPreviewDescriptor.pdfV1(),
+                        "application/pdf", new ByteArrayInputStream(slice), content.length, "\"hash-pdf\"", false));
+
+        MvcResult result = mockMvc.perform(get("/api/v1/artifacts/runs/run-1/artifact-pdf/preview")
+                        .header(HttpHeaders.RANGE, "bytes=3-6"))
+                .andExpect(request().asyncStarted()).andReturn();
+        mockMvc.perform(asyncDispatch(result))
+                .andExpect(status().isPartialContent())
+                .andExpect(header().string("Accept-Ranges", "bytes"))
+                .andExpect(header().string("Content-Range", "bytes 3-6/10"))
+                .andExpect(header().string("Content-Length", "4"))
+                .andExpect(header().string("ETag", "\"hash-pdf\""))
+                .andExpect(header().string("Cache-Control", "private, no-cache"))
+                .andExpect(content().bytes(slice));
+        assertNoLocator(result);
+    }
+
+    @Test
+    public void shouldReturn304WithoutBodyAndCloseStream() throws Exception {
+        byte[] content = "# report".getBytes(StandardCharsets.UTF_8);
+        TrackingInputStream stream = new TrackingInputStream(content);
+        when(service.download("run-1", "artifact-1")).thenReturn(
+                new ArtifactContentAccessService.ArtifactDownload("report.md", "text/markdown", stream,
+                        content.length, "\"hash-md\"", false));
+
+        mockMvc.perform(get("/api/v1/artifacts/runs/run-1/artifact-1/download")
+                        .header(HttpHeaders.IF_NONE_MATCH, "\"hash-md\""))
+                .andExpect(status().isNotModified())
+                .andExpect(header().string("ETag", "\"hash-md\""))
+                .andExpect(header().string("Cache-Control", "private, no-cache"))
+                .andExpect(header().string("Accept-Ranges", "bytes"))
+                .andExpect(content().string(""));
+        assertTrue(stream.closed);
+        assertEquals(0, stream.reads);
+    }
+
+    @Test
+    public void shouldReturn416WithUnsatisfiedContentRange() throws Exception {
+        byte[] content = "0123456789".getBytes(StandardCharsets.UTF_8);
+        when(service.download("run-1", "artifact-1")).thenReturn(
+                new ArtifactContentAccessService.ArtifactDownload("report.bin", "application/octet-stream",
+                        new ByteArrayInputStream(content), content.length, "\"hash-bin\"", false));
+
+        mockMvc.perform(get("/api/v1/artifacts/runs/run-1/artifact-1/download")
+                        .header(HttpHeaders.RANGE, "bytes=20-30"))
+                .andExpect(status().isRequestedRangeNotSatisfiable())
+                .andExpect(header().string("Content-Range", "bytes */10"))
+                .andExpect(header().string("Accept-Ranges", "bytes"))
+                .andExpect(header().string("ETag", "\"hash-bin\""));
+    }
+
+    @Test
+    public void shouldAnswerHeadWithLengthWithoutReadingBody() throws Exception {
+        TrackingInputStream stream = new TrackingInputStream(new byte[100]);
+        when(service.download("run-1", "artifact-1")).thenReturn(
+                new ArtifactContentAccessService.ArtifactDownload("report.bin", "application/octet-stream", stream,
+                        100L, "\"hash-head\"", false));
+
+        mockMvc.perform(head("/api/v1/artifacts/runs/run-1/artifact-1/download"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Length", "100"))
+                .andExpect(header().string("Accept-Ranges", "bytes"))
+                .andExpect(header().string("ETag", "\"hash-head\""));
+        assertTrue(stream.closed);
+        assertEquals(0, stream.reads);
+    }
+
+    @Test
+    public void shouldKeepSvgCspAndNosniffForRangedPreview() throws Exception {
+        byte[] svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".getBytes(StandardCharsets.UTF_8);
+        byte[] first = "<svg ".getBytes(StandardCharsets.UTF_8);
+        when(service.preview("run-1", "artifact-svg")).thenReturn(
+                ArtifactContentAccessService.ArtifactPreview.binary(ArtifactPreviewDescriptor.svgV1(),
+                        "image/svg+xml", new ByteArrayInputStream(svg), svg.length, "\"hash-svg\"", false));
+        when(service.preview("run-1", "artifact-svg", 0L, 5L)).thenReturn(
+                ArtifactContentAccessService.ArtifactPreview.binary(ArtifactPreviewDescriptor.svgV1(),
+                        "image/svg+xml", new ByteArrayInputStream(first), svg.length, "\"hash-svg\"", false));
+
+        MvcResult result = mockMvc.perform(get("/api/v1/artifacts/runs/run-1/artifact-svg/preview")
+                        .header(HttpHeaders.RANGE, "bytes=0-4"))
+                .andExpect(request().asyncStarted()).andReturn();
+        mockMvc.perform(asyncDispatch(result))
+                .andExpect(status().isPartialContent())
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(header().string("Content-Security-Policy", containsString("sandbox")))
+                .andExpect(header().string("Content-Range", "bytes 0-4/" + svg.length))
+                .andExpect(content().bytes(first));
+        assertNoLocator(result);
+    }
+
+    @Test
+    public void shouldCacheHistoricalVersionAsPrivateImmutable() throws Exception {
+        String versionId = "ver-1-1111aaaa1111";
+        byte[] content = "# v1".getBytes(StandardCharsets.UTF_8);
+        when(service.previewVersion("run-1", "artifact-1", versionId)).thenReturn(
+                ArtifactContentAccessService.ArtifactPreview.text(ArtifactPreviewDescriptor.markdownV1(), "# v1",
+                        content.length, "\"hash-v1\"", true));
+
+        MvcResult result = mockMvc.perform(get(
+                        "/api/v1/artifacts/runs/run-1/artifact-1/versions/" + versionId + "/preview"))
+                .andExpect(request().asyncStarted()).andReturn();
+        mockMvc.perform(asyncDispatch(result))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "private, max-age=31536000, immutable"))
+                .andExpect(header().string("ETag", "\"hash-v1\""))
+                .andExpect(content().string("# v1"));
+        assertNoLocator(result);
+    }
+
+    private void assertNoLocator(MvcResult result) {
+        for (String name : result.getResponse().getHeaderNames()) {
+            String value = result.getResponse().getHeader(name);
+            assertFalse(value != null && (value.contains("storageKey") || value.contains("storageRef")
+                    || value.contains("private/") || value.contains("http://")), name + "=" + value);
+        }
+    }
+
+    private static final class TrackingInputStream extends ByteArrayInputStream {
+        private boolean closed;
+        private int reads;
+
+        private TrackingInputStream(byte[] content) {
+            super(content);
+        }
+
+        @Override
+        public synchronized int read() {
+            reads++;
+            return super.read();
+        }
+
+        @Override
+        public synchronized int read(byte[] buffer, int offset, int length) {
+            reads++;
+            return super.read(buffer, offset, length);
+        }
+
+        @Override
+        public void close() {
+            closed = true;
+        }
     }
 }

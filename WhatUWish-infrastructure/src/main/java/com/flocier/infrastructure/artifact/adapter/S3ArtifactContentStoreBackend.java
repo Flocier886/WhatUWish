@@ -65,6 +65,23 @@ public class S3ArtifactContentStoreBackend implements ArtifactContentStoreBacken
         }
     }
 
+    /** S3 SDK 支持原生 Range 时透传，避免整对象 GET 后再丢弃前缀。 */
+    @Override
+    public InputStream openRange(ArtifactContentLocator locator, long offset, long length) {
+        if (offset < 0 || length <= 0) {
+            throw unavailable();
+        }
+        String key = storageKey(locator);
+        long end = offset > Long.MAX_VALUE - length ? Long.MAX_VALUE : offset + length - 1;
+        try {
+            return client.getObject(GetObjectRequest.builder()
+                    .bucket(properties.getBucket()).key(key)
+                    .range("bytes=" + offset + "-" + end).build());
+        } catch (RuntimeException exception) {
+            throw unavailable();
+        }
+    }
+
     @Override
     public byte[] readPreview(ArtifactContentLocator locator, int maxBytes) {
         if (maxBytes <= 0) {
