@@ -137,6 +137,8 @@ public class ReActAgent extends AbstractThinkActAgent {
                                 : (Integer) context.getAttribute("workingMemory.compactionIndex")) + 1);
                 context.setAttribute("workingMemory.segmentId", "");
                 context.setAttribute("workingMemory.nextSeq", 0);
+                // 正文已从上下文压缩掉：清掉 workspace_read 去重状态，避免下一轮错误返回 unchanged。
+                context.clearWorkspaceReadState();
             }
         } catch (Exception e) {
             log.warn("working memory compaction failed, requestId={}, errorType={}",

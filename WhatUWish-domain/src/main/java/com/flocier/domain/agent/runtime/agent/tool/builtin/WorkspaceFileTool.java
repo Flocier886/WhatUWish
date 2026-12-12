@@ -19,7 +19,10 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -263,14 +266,40 @@ public class WorkspaceFileTool implements BaseTool {
         if (content.length() > MAX_WRITE_CHARS) throw new IllegalArgumentException("写入文本超过 200000 字符");
         byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
         if (bytes.length > MAX_INPUT_READ_BYTES) throw new IllegalArgumentException("写入文件过大");
+        boolean existed = Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS);
+        // 覆盖已有文本文件时读取旧版用于生成真实 diff；旧文件二进制/不可读时降级为无 diff。
+        String previous = existed ? readTextIfPossible(path) : null;
         if (!isSkill(path)) workspace.checkWriteBudget(context, path, bytes.length);
         Files.write(path, bytes, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
                 LinkOption.NOFOLLOW_LINKS);
         readStates.mark(context, path);
-        if (isSkill(path)) return Map.of("path", relative(context, path), "bytes", bytes.length,
-                "registered", false, "next", "已写入技能库；使用 skill_view 重新加载");
-        return Map.of("path", relative(context, path), "bytes", bytes.length,
-                "registered", false, "next", "调用 workspace_register 交付该文件");
+
+        String relativePath = relative(context, path);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("path", relativePath);
+        result.put("bytes", bytes.length);
+        result.put("registered", false);
+        result.put("next", isSkill(path)
+                ? "已写入技能库；使用 skill_view 重新加载"
+                : "调用 workspace_register 交付该文件");
+        if (existed) {
+            result.put("changeType", previous != null && previous.equals(content) ? "unchanged" : "modified");
+            result.put("newHash", sha256Hex(bytes));
+            if (previous == null) {
+                result.put("diffUnavailable", true);
+            } else {
+                result.put("oldHash", sha256Hex(previous.getBytes(StandardCharsets.UTF_8)));
+                if (!previous.equals(content)) appendDiff(result, relativePath, previous, content);
+            }
+        } else {
+            result.put("changeType", "created");
+            result.put("newHash", sha256Hex(bytes));
+            result.put("contentSummary", Map.of(
+                    "bytes", bytes.length,
+                    "chars", content.length(),
+                    "lines", UnifiedDiffBuilder.lineCount(content)));
+        }
+        return result;
     }
 
     /** 基于已读且未变更的文件做精确替换；默认要求匹配唯一，避免短字符串误改多处。 */
@@ -311,8 +340,50 @@ public class WorkspaceFileTool implements BaseTool {
             Files.write(path, bytes, StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS);
         }
         readStates.mark(context, path);
-        return Map.of("path", relative(context, path), "charsBefore", original.length(),
-                "charsAfter", updated.length(), "replacements", all ? occurrences : 1, "registered", false);
+        String relativePath = relative(context, path);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("path", relativePath);
+        result.put("charsBefore", original.length());
+        result.put("charsAfter", updated.length());
+        result.put("replacements", all ? occurrences : 1);
+        result.put("registered", false);
+        result.put("changeType", "modified");
+        result.put("oldHash", sha256Hex(original.getBytes(StandardCharsets.UTF_8)));
+        result.put("newHash", sha256Hex(updated.getBytes(StandardCharsets.UTF_8)));
+        appendDiff(result, relativePath, original, updated);
+        return result;
+    }
+
+    /** 覆盖/编辑后追加真实 unified diff 与增删行数；完整 diff 只进结构化结果。 */
+    private void appendDiff(Map<String, Object> result, String relativePath, String before, String after) {
+        UnifiedDiffBuilder.Result diff = UnifiedDiffBuilder.build(relativePath, before, after);
+        if (!diff.hasDiff()) {
+            result.put("diffUnavailable", true);
+            return;
+        }
+        result.put("diff", diff.diff());
+        result.put("addedLines", diff.addedLines());
+        result.put("removedLines", diff.removedLines());
+        result.put("diffTruncated", diff.truncated());
+    }
+
+    /** 旧文件必须是 UTF-8 文本才尝试 diff；二进制/不可读不阻断写入。 */
+    private String readTextIfPossible(Path path) {
+        try {
+            if (Files.size(path) > MAX_INPUT_READ_BYTES) return null;
+            requireUtf8Text(path);
+            return Files.readString(path, StandardCharsets.UTF_8);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private String sha256Hex(byte[] bytes) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (NoSuchAlgorithmException failure) {
+            throw new IllegalStateException("SHA-256 unavailable", failure);
+        }
     }
 
     /** T-10b：模型可见 observation 用可执行文本，不再回传完整 JSON。 */
@@ -420,12 +491,23 @@ public class WorkspaceFileTool implements BaseTool {
 
     private String writeObservation(Map<String, Object> result) {
         String next = String.valueOf(result.getOrDefault("next", ""));
-        return "已写入 " + result.get("path") + "（" + result.get("bytes") + " 字节）。" + next;
+        String change = switch (String.valueOf(result.getOrDefault("changeType", ""))) {
+            case "created" -> "，新建文件";
+            case "modified" -> "，覆盖修改";
+            case "unchanged" -> "，内容未变化";
+            default -> "";
+        };
+        return "已写入 " + result.get("path") + "（" + result.get("bytes") + " 字节"
+                + change + "）。" + next;
     }
 
     private String editObservation(Map<String, Object> result) {
+        String stats = result.get("addedLines") == null ? ""
+                : "，变更 +" + result.get("addedLines") + "/-" + result.get("removedLines");
+        String truncated = Boolean.TRUE.equals(result.get("diffTruncated")) ? "（diff 已截断）" : "";
         return "已编辑 " + result.get("path") + "：替换 " + result.get("replacements")
-                + " 处，字符 " + result.get("charsBefore") + " → " + result.get("charsAfter") + "。";
+                + " 处，字符 " + result.get("charsBefore") + " → " + result.get("charsAfter")
+                + stats + truncated + "。";
     }
 
     private String registerObservation(Map<String, Object> result) {

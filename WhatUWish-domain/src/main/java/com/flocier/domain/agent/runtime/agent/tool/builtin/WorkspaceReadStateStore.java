@@ -12,7 +12,7 @@ import java.util.HexFormat;
 
 /** 本轮读取范围和内容哈希，用于重复读取去重及安全编辑。 */
 final class WorkspaceReadStateStore {
-    private static final String PREFIX = "conversation.workspace.read:";
+    private static final String PREFIX = AgentContext.WORKSPACE_READ_STATE_PREFIX;
 
     /** 写入或编辑后刷新文件哈希；0/0 表示没有可复用的读取范围。 */
     void mark(AgentContext context, Path path) throws IOException {
@@ -29,6 +29,11 @@ final class WorkspaceReadStateStore {
         ReadState seen = context.getAttribute(PREFIX + path);
         return seen != null && seen.startLine() == startLine && seen.lineCount() == lineCount
                 && seen.hash().equals(hash(path));
+    }
+
+    /** 上下文压缩替换后清理全部读状态，避免旧正文丢失后仍返回 unchanged。 */
+    void clear(AgentContext context) {
+        context.clearWorkspaceReadState();
     }
 
     /** 编辑前校验已读且文件未变化，避免基于过期观察覆盖更新。 */

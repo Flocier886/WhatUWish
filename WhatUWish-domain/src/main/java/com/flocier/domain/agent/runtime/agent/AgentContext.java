@@ -29,6 +29,8 @@ public class AgentContext {
     private com.flocier.domain.agent.runtime.skill.review.SkillReviewState skillReviewState;
     /** 当前 ReAct 决策已落账的父 LLM invocation 标识。 */
     public static final String CURRENT_LLM_INVOCATION_ID_ATTRIBUTE = "currentLlmInvocationId";
+    /** workspace_read 去重状态属性前缀；压缩替换上下文后必须清理。 */
+    public static final String WORKSPACE_READ_STATE_PREFIX = "conversation.workspace.read:";
 
     private String requestId;
     /** 发起本次运行的认证用户；由服务端写入，不接受客户端指定。 */
@@ -128,5 +130,16 @@ public class AgentContext {
     public String getCurrentLlmInvocationId() {
         Object value = attributes.get(CURRENT_LLM_INVOCATION_ID_ATTRIBUTE);
         return value == null ? null : String.valueOf(value);
+    }
+
+    /**
+     * 清理 workspace_read 去重状态。
+     *
+     * <p>工作记忆压缩会丢弃旧消息正文；此时再返回 unchanged 会让模型误以为
+     * 文件内容仍在上下文里。只移除读状态，不影响其它运行属性。</p>
+     */
+    public void clearWorkspaceReadState() {
+        if (attributes == null) return;
+        attributes.keySet().removeIf(key -> key != null && key.startsWith(WORKSPACE_READ_STATE_PREFIX));
     }
 }
