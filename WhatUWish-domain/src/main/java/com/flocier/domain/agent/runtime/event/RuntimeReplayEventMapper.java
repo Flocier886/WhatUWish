@@ -199,9 +199,11 @@ public class RuntimeReplayEventMapper {
             return List.copyOf(events);
         }
         if (StringUtils.hasText(llm.getReasoning())) {
+            // replay 的思考耗时复用账本 latencyMs；旧账本缺失或负值时保持 null。
             events.add(event(run, llm.getMetadata(), nextSequence(sequence), RuntimeEventType.LLM_REASONING,
                     new LlmResponsePayload(invocationId, llm.getStepNo(), llm.getModel(), "llm_reasoning",
-                            RuntimeEventToolPresentation.summary(llm.getReasoning()), null), ":reasoning"));
+                            RuntimeEventToolPresentation.summary(llm.getReasoning()), null,
+                            nonNegative(llm.getLatencyMs())), ":reasoning"));
         }
         String text = llm.getText();
         Integer toolCallCount = llm.getToolCallCount();
@@ -438,4 +440,5 @@ public class RuntimeReplayEventMapper {
     }
     private String visibility(String value) { return "visible".equalsIgnoreCase(value) ? "VISIBLE" : "RESTRICTED"; }
     private String value(String value, String fallback) { return StringUtils.hasText(value) ? value : fallback; }
+    private Long nonNegative(Long value) { return value == null || value < 0L ? null : value; }
 }

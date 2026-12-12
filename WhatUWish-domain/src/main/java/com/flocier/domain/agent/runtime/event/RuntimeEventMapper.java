@@ -21,6 +21,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -92,7 +93,20 @@ public class RuntimeEventMapper {
         return new RuntimeEventDraft(RuntimeEventType.LLM_REASONING, instant(invocation.getFinishedAt()),
                 invocation.getSessionId(), invocation.getRunId(), invocation.getRequestId(),
                 agentId(invocation.getExt()), new LlmResponsePayload(invocation.getLlmInvocationId(), invocation.getStepNo(),
-                        invocation.getModel(), "llm_reasoning", RuntimeEventToolPresentation.summary(reasoning), null));
+                        invocation.getModel(), "llm_reasoning", RuntimeEventToolPresentation.summary(reasoning),
+                        null, invocationDurationMs(invocation)));
+    }
+
+    /**
+     * 思考耗时取 invocation 的 startedAt/finishedAt 实测差值；任一端缺失或时钟倒挂返回 null，
+     * 不用 0 冒充未知。LLM_RESPONSE 继续使用旧构造，不携带 durationMs。
+     */
+    private Long invocationDurationMs(LlmInvocationLedgerEntity invocation) {
+        if (invocation == null || invocation.getStartedAt() == null || invocation.getFinishedAt() == null) {
+            return null;
+        }
+        long duration = Duration.between(invocation.getStartedAt(), invocation.getFinishedAt()).toMillis();
+        return duration < 0L ? null : duration;
     }
 
     /**
