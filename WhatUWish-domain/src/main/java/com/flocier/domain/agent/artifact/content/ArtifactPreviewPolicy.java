@@ -79,6 +79,9 @@ public final class ArtifactPreviewPolicy {
         languages.put(".conf", "ini");
         languages.put(".gradle", "gradle");
         languages.put(".properties", "properties");
+        // 真实 diff/patch 产物按源码文本预览，前端按 language/文件名分派 DiffRenderer（T-20261212-149）。
+        languages.put(".diff", "diff");
+        languages.put(".patch", "patch");
         CODE_LANGUAGES = Map.copyOf(languages);
         DECLARABLE_LANGUAGES = Set.copyOf(languages.values());
     }

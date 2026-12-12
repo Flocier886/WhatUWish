@@ -56,6 +56,10 @@ public class ArtifactPreviewKindsTest {
     private static final byte[] JSON = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
     private static final byte[] PYTHON = "print('hi')\n".getBytes(StandardCharsets.UTF_8);
     private static final byte[] TYPESCRIPT = "const x: number = 1;\n".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] DIFF = ("--- a/notes.md\n+++ b/notes.md\n@@ -1,1 +1,1 @@\n"
+            + "-old\n+new\n").getBytes(StandardCharsets.UTF_8);
+    private static final byte[] PATCH = ("From 1234567890abcdef Mon Sep 17 00:00:00 2001\n"
+            + "Subject: [PATCH] fix title\n\n---\n src/Main.java | 2 +-\n").getBytes(StandardCharsets.UTF_8);
 
     @Rule
     public TemporaryFolder temporary = new TemporaryFolder();
@@ -83,6 +87,77 @@ public class ArtifactPreviewKindsTest {
         assertKind("code", "python", objectStreamCode);
         assertKind("code", "typescript",
                 ArtifactPreviewPolicy.infer("text/plain", "app.ts", TYPESCRIPT));
+    }
+
+    @Test
+    public void diffAndPatchInferAsCodeLanguageWithinUtf8AndBudget() {
+        assertKind("code", "diff", ArtifactPreviewPolicy.infer("text/plain", "changes.diff", DIFF));
+        assertKind("code", "patch", ArtifactPreviewPolicy.infer("text/plain", "fix.patch", PATCH));
+        // 大小写不敏感；octet-stream 仍按扩展名进入 code 家族（与既有 .py/.ts 一致）。
+        assertKind("code", "diff", ArtifactPreviewPolicy.infer("application/octet-stream", "CHANGES.DIFF", DIFF));
+        assertKind("code", "patch", ArtifactPreviewPolicy.infer("application/octet-stream", "FIX.PATCH", PATCH));
+        assertEquals("diff", ArtifactPreviewPolicy.languageFor("changes.diff"));
+        assertEquals("patch", ArtifactPreviewPolicy.languageFor("fix.patch"));
+        // canonicalMime 之前对 .diff/.patch 返回 null，登记路径会丢失预览；现已收敛为 text/plain。
+        assertEquals("text/plain", ArtifactPreviewPolicy.canonicalMime("changes.diff", DIFF));
+        assertEquals("text/plain", ArtifactPreviewPolicy.canonicalMime("fix.patch", PATCH));
+        assertEquals("application/octet-stream",
+                ArtifactPreviewPolicy.canonicalMime("changes.diff", new byte[]{(byte) 0xC3, 0x28}));
+
+        // 未声明回退：只按 MIME + 扩展名 + 预算。
+        assertEquals(ArtifactPreviewDescriptor.codeV1("diff"), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "text/plain", "changes.diff", 1L));
+        assertEquals(ArtifactPreviewDescriptor.codeV1("patch"), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "text/plain", "fix.patch", 1L));
+        assertEquals(ArtifactPreviewDescriptor.codeV1("diff"), ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "text/plain", "changes.diff",
+                ArtifactPreviewPolicy.CODE_PREVIEW_LIMIT_BYTES));
+        assertNull(ArtifactPreviewPolicy.describe(ArtifactAccessState.AVAILABLE,
+                "text/plain", "changes.diff", ArtifactPreviewPolicy.CODE_PREVIEW_LIMIT_BYTES + 1));
+        assertNull(ArtifactPreviewPolicy.describe(ArtifactAccessState.AVAILABLE,
+                "text/plain", "fix.patch", ArtifactPreviewPolicy.CODE_PREVIEW_LIMIT_BYTES + 1));
+    }
+
+    @Test
+    public void diffAndPatchInferRejectsOversizeNonUtf8AndEmptyContent() {
+        byte[] oversize = new byte[(int) ArtifactPreviewPolicy.CODE_PREVIEW_LIMIT_BYTES + 1];
+        java.util.Arrays.fill(oversize, (byte) 'a');
+        assertNull(ArtifactPreviewPolicy.infer("text/plain", "changes.diff", oversize));
+        assertNull(ArtifactPreviewPolicy.infer("text/plain", "fix.patch", oversize));
+
+        byte[] invalidUtf8 = new byte[]{(byte) 0xC3, 0x28};
+        assertNull(ArtifactPreviewPolicy.infer("text/plain", "changes.diff", invalidUtf8));
+        assertNull(ArtifactPreviewPolicy.infer("text/plain", "fix.patch", invalidUtf8));
+        assertNull(ArtifactPreviewPolicy.infer("text/plain", "changes.diff", new byte[0]));
+        // 既有扩展回归：不允许因新增映射而改变既有语言/kind。
+        assertKind("code", "python", ArtifactPreviewPolicy.infer("text/plain", "main.py", PYTHON));
+        assertKind("code", "typescript", ArtifactPreviewPolicy.infer("text/plain", "app.ts", TYPESCRIPT));
+        assertEquals(ArtifactPreviewDescriptor.markdownV1(),
+                ArtifactPreviewPolicy.infer("text/markdown", "notes.md", DIFF));
+    }
+
+    @Test
+    public void declaredCodeLanguageDiffAndPatchFollowsExistingWhitelistSemantics() {
+        assertKind("code", "diff", ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "text/plain", "changes.diff", 1L,
+                new ArtifactPreviewDescriptor("code", "v1", Map.of("language", "diff"))));
+        assertKind("code", "patch", ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "text/plain", "fix.patch", 1L,
+                new ArtifactPreviewDescriptor("code", "v1", Map.of("language", "patch"))));
+        // 既有声明白名单语义：白名单内语言优先于扩展名（diff/patch 现为合法声明值）。
+        assertKind("code", "diff", ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "text/plain", "main.ts", 1L,
+                new ArtifactPreviewDescriptor("code", "v1", Map.of("language", "diff"))));
+        // 非白名单声明仍回退到扩展名，不放松为任意字符串。
+        assertKind("code", "typescript", ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "text/plain", "main.ts", 1L,
+                new ArtifactPreviewDescriptor("code", "v1", Map.of("language", "evil<script>"))));
+        assertKind("code", "diff", ArtifactPreviewPolicy.describe(
+                ArtifactAccessState.AVAILABLE, "text/plain", "changes.diff", 1L,
+                new ArtifactPreviewDescriptor("code", "v1", Map.of("language", "evil<script>"))));
+        assertNull(ArtifactPreviewPolicy.describe(ArtifactAccessState.AVAILABLE,
+                "text/plain", "changes.diff", ArtifactPreviewPolicy.CODE_PREVIEW_LIMIT_BYTES + 1,
+                new ArtifactPreviewDescriptor("code", "v1", Map.of("language", "diff"))));
     }
 
     @Test
