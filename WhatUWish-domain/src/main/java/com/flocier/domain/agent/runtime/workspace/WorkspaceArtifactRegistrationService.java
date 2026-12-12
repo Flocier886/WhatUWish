@@ -78,6 +78,11 @@ public class WorkspaceArtifactRegistrationService {
         this.lifecycle = new ArtifactLifecycleService(ledger);
     }
 
+    /** 登记层实际的单文件字节上限；捕获预算用它单源收敛，避免“捕获通过但登记必然失败”。 */
+    public long getMaxFileBytes() {
+        return maxBytes;
+    }
+
     public Map<String, Object> register(AgentContext context, Path path, String toolCallId) throws Exception {
         return register(context, path, toolCallId, "workspace_register", "workspace_register");
     }

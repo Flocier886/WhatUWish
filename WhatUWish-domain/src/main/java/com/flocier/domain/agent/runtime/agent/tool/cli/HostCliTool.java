@@ -39,7 +39,6 @@ public class HostCliTool implements BaseTool {
             "comment", "login", "logout", "save", "subscribe", "upvote");
     private static final List<String> PROXY_ENVIRONMENT_VARIABLES = List.of(
             "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy");
-    private static final int MAX_ARTIFACT_SCAN_DEPTH = 4;
 
     private final List<String> availableTools;
     private final CliExecutionPort cliExecutionPort;
@@ -47,17 +46,45 @@ public class HostCliTool implements BaseTool {
     private final ReactorConfig reactorConfig;
     private final RunWorkspaceService workspace;
     private final WorkspaceArtifactRegistrationService artifactRegistration;
+    private final CliArtifactCaptureLimits captureLimits;
+    private final CliArtifactCapturePlanner capturePlanner;
+    private final CliArtifactMaterializer captureMaterializer;
 
     public HostCliTool(List<String> availableTools, CliExecutionPort cliExecutionPort,
                        HostCliProperties properties, ReactorConfig reactorConfig,
                        RunWorkspaceService workspace,
                        WorkspaceArtifactRegistrationService artifactRegistration) {
+        this(availableTools, cliExecutionPort, properties, reactorConfig, workspace,
+                artifactRegistration, CliArtifactCaptureLimits.defaults());
+    }
+
+    /** 测试/特殊部署可注入更小预算；生产默认值由 {@link CliArtifactCaptureLimits#defaults()} 提供。 */
+    public HostCliTool(List<String> availableTools, CliExecutionPort cliExecutionPort,
+                       HostCliProperties properties, ReactorConfig reactorConfig,
+                       RunWorkspaceService workspace,
+                       WorkspaceArtifactRegistrationService artifactRegistration,
+                       CliArtifactCaptureLimits captureLimits) {
         this.availableTools = availableTools == null ? List.of() : List.copyOf(availableTools);
         this.cliExecutionPort = cliExecutionPort;
         this.properties = properties;
         this.reactorConfig = reactorConfig;
         this.workspace = workspace;
         this.artifactRegistration = artifactRegistration;
+        CliArtifactCaptureLimits configured = captureLimits == null
+                ? CliArtifactCaptureLimits.defaults() : captureLimits;
+        this.captureLimits = configured.cappedBy(registrationLimit(artifactRegistration));
+        this.capturePlanner = new CliArtifactCapturePlanner(workspace);
+        this.captureMaterializer = new CliArtifactMaterializer(workspace, artifactRegistration, this.captureLimits);
+    }
+
+    /** mock/旧装配返回 0 时视为未知，不把预算钳成 0。 */
+    private static long registrationLimit(WorkspaceArtifactRegistrationService registration) {
+        if (registration == null) return 0L;
+        try {
+            return registration.getMaxFileBytes();
+        } catch (RuntimeException unavailable) {
+            return 0L;
+        }
     }
 
     @Override public String name() { return TOOL_NAME; }
@@ -112,23 +139,48 @@ public class HostCliTool implements BaseTool {
         } catch (Exception unavailable) {
             return failure("host_cli_workspace_unavailable", "当前会话工作区未就绪", Map.of("tool", tool));
         }
-        Set<String> before = snapshot(cwd);
-        String proxy = reactorConfig == null ? null : StringUtils.trimToNull(reactorConfig.getWebFetchProxy());
-        CliResult result = cliExecutionPort.exec(CliInvocation.builder()
-                .tool(tool)
-                .args(args)
-                .cwd(cwd.toAbsolutePath().toString())
-                .env(proxyEnvironment(proxy))
-                .unsetEnv(proxy == null ? PROXY_ENVIRONMENT_VARIABLES : List.of())
-                .timeoutMs(resolveTimeout(argsMap.get("timeout_ms")))
-                .capture("both")
-                .maxOutputChars(properties.getMaxOutputChars())
-                .build());
-        if (result == null) {
-            return failure("host_cli_execution_failed", "CLI 执行器未返回结果", Map.of("tool", tool));
+
+        CliArtifactCapturePlan plan;
+        try {
+            plan = capturePlanner.plan(context, tool, argsMap, args);
+        } catch (CliCaptureException rejected) {
+            return failure(rejected.code(), rejected.getMessage(), withTool(rejected.details(), tool));
         }
 
-        List<Map<String, Object>> artifacts = registerNewFiles(context, request, cwd, before);
+        CliArtifactLease lease;
+        try {
+            // lease 覆盖快照、命令执行与登记，保证同一工作区的并发调用不交叉归属。
+            lease = CliArtifactLease.acquire(cwd.toAbsolutePath().normalize(), captureLimits.leaseTimeoutMs());
+        } catch (CliCaptureException busy) {
+            return failure(busy.code(), busy.getMessage(), withTool(busy.details(), tool));
+        }
+
+        String proxy = reactorConfig == null ? null : StringUtils.trimToNull(reactorConfig.getWebFetchProxy());
+        CliResult result;
+        CliArtifactMaterializer.CaptureOutcome capture;
+        try {
+            Set<String> before = plan.declaredOutput() ? null : snapshot(cwd);
+            result = cliExecutionPort.exec(CliInvocation.builder()
+                    .tool(tool)
+                    .args(plan.args())
+                    .cwd(cwd.toAbsolutePath().toString())
+                    .env(proxyEnvironment(proxy))
+                    .unsetEnv(proxy == null ? PROXY_ENVIRONMENT_VARIABLES : List.of())
+                    .timeoutMs(resolveTimeout(argsMap.get("timeout_ms")))
+                    .capture("both")
+                    .maxOutputChars(properties.getMaxOutputChars())
+                    .build());
+            if (result == null) {
+                return failure("host_cli_execution_failed", "CLI 执行器未返回结果", Map.of("tool", tool));
+            }
+            capture = plan.declaredOutput()
+                    ? captureMaterializer.captureDeclared(context, plan.root(), request.getToolCallId())
+                    : captureMaterializer.captureWorkspaceDiff(context, cwd, before, request.getToolCallId());
+        } finally {
+            lease.close();
+        }
+
+        List<Map<String, Object>> artifacts = capture.artifacts();
         Map<String, Object> fields = new LinkedHashMap<>();
         fields.put("ok", result.isOk());
         fields.put("tool", tool);
@@ -139,6 +191,15 @@ public class HostCliTool implements BaseTool {
         fields.put("timed_out", result.isTimedOut());
         fields.put("truncated", result.isTruncated());
         if (!artifacts.isEmpty()) fields.put("artifacts", artifacts);
+        if (!capture.skipped().isEmpty()) fields.put("skipped", capture.skipped());
+        Map<String, Object> captureFields = new LinkedHashMap<>();
+        captureFields.put("mode", plan.declaredOutput() ? "generated" : "workspace-diff");
+        if (plan.declaredOutput()) captureFields.put("root", plan.rootRelative());
+        if (capture.hasError()) {
+            captureFields.put("errorCode", capture.errorCode());
+            captureFields.put("errorMessage", capture.errorMessage());
+        }
+        fields.put("capture", captureFields);
 
         String output = JSON.toJSONString(fields);
         return ToolResultPayload.builder()
@@ -156,43 +217,10 @@ public class HostCliTool implements BaseTool {
                 .build();
     }
 
-    private List<Map<String, Object>> registerNewFiles(AgentContext context, ToolInvokeRequest request,
-                                                        Path cwd, Set<String> before) {
-        List<Map<String, Object>> artifacts = new ArrayList<>();
-        for (String fileName : snapshot(cwd)) {
-            if (before.contains(fileName)) continue;
-            Path file = Path.of(fileName);
-            try {
-                workspace.writable(context, workspace.relative(context, file));
-                Map<String, Object> registered = artifactRegistration.registerHostCliOutput(
-                        context, file, request.getToolCallId());
-                Map<String, Object> artifact = new LinkedHashMap<>();
-                artifact.put("path", registered.get("path"));
-                artifact.put("artifactId", registered.get("artifactId"));
-                artifact.put("name", registered.get("name"));
-                artifact.put("bytes", registered.get("bytes"));
-                artifact.put("registered", Boolean.TRUE);
-                artifacts.add(artifact);
-            } catch (Exception ignored) {
-                Map<String, Object> artifact = new LinkedHashMap<>();
-                try {
-                    artifact.put("path", workspace.relative(context, file));
-                } catch (Exception pathFailure) {
-                    artifact.put("path", file.getFileName().toString());
-                }
-                artifact.put("name", file.getFileName().toString());
-                artifact.put("registered", Boolean.FALSE);
-                artifact.put("registration_error", "Artifact 登记失败；文件仍保留在会话工作区");
-                artifacts.add(artifact);
-            }
-        }
-        return artifacts;
-    }
-
-    private static Set<String> snapshot(Path cwd) {
+    private Set<String> snapshot(Path cwd) {
         if (cwd == null || !Files.isDirectory(cwd, LinkOption.NOFOLLOW_LINKS)) return Set.of();
         Set<String> files = new LinkedHashSet<>();
-        try (Stream<Path> walk = Files.walk(cwd, MAX_ARTIFACT_SCAN_DEPTH)) {
+        try (Stream<Path> walk = Files.walk(cwd, captureLimits.maxDepth())) {
             walk.filter(path -> Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
                     .filter(path -> !Files.isSymbolicLink(path))
                     .forEach(path -> files.add(path.toAbsolutePath().normalize().toString()));
@@ -218,6 +246,12 @@ public class HostCliTool implements BaseTool {
         if (result.isTimedOut()) return "CLI 执行超时";
         if (StringUtils.isNotBlank(result.getStderr())) return result.getStderr();
         return "CLI 退出码为 " + result.getExitCode();
+    }
+
+    private static Map<String, Object> withTool(Map<String, Object> details, String tool) {
+        Map<String, Object> merged = new LinkedHashMap<>(details);
+        merged.put("tool", tool);
+        return merged;
     }
 
     private static ToolResultPayload failure(String errorCode, String message, Map<String, Object> details) {

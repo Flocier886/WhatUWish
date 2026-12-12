@@ -5,6 +5,7 @@ import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import com.flocier.domain.agent.runtime.agent.tool.ToolObservationText;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -14,6 +15,7 @@ public final class CliObservationText {
     private static final int MAX_SUMMARY_LINES = 8;
     private static final int MAX_LINE_CHARS = 300;
     private static final int MAX_JSON_SUMMARY_CHARS = 1200;
+    private static final int MAX_CAPTURE_ITEMS = 5;
 
     private CliObservationText() {
     }
@@ -21,7 +23,8 @@ public final class CliObservationText {
     public static String hostCli(Map<String, Object> fields) {
         String tool = text(fields.get("tool"));
         String header = "CLI 执行完成" + (tool == null ? "" : "：" + tool) + meta(fields);
-        return join(header, outputSection(fields), artifactSection(fields),
+        return join(header, outputSection(fields), artifactSection(fields), factsSection(fields),
+                captureSection(fields),
                 "下一步：如需完整输出，请让命令写入 outputs/ 或缩小输出范围。");
     }
 
@@ -30,7 +33,47 @@ public final class CliObservationText {
         String next = fields.get("screenshot") instanceof Map<?, ?>
                 ? "下一步：截图已登记到产物；如需更多页面，继续调用浏览器工具。"
                 : "下一步：如需继续浏览，可再次调用浏览器工具；私有页需先连接并登录扩展。";
-        return join(header, outputSection(fields), artifactSection(fields), next);
+        return join(header, outputSection(fields), artifactSection(fields), factsSection(fields),
+                captureSection(fields), screenshotErrorSection(fields), next);
+    }
+
+    /** 捕获上限/越界/登记失败只给路径 basename 或工作区相对路径，不泄露本地绝对路径。 */
+    private static String captureSection(Map<String, Object> fields) {
+        StringBuilder text = new StringBuilder();
+        Object skipped = fields.get("skipped");
+        if (skipped instanceof List<?> list && !list.isEmpty()) {
+            text.append("产物捕获：跳过 ").append(list.size()).append(" 个文件（文件仍保留，可下载）");
+            int shown = 0;
+            for (Object raw : list) {
+                if (shown++ >= MAX_CAPTURE_ITEMS || !(raw instanceof Map<?, ?> item)) break;
+                String path = value(item.get("path"));
+                String name = value(item.get("name"));
+                String reason = value(item.get("reason"));
+                String message = value(item.get("message"));
+                text.append("\n- ").append(path.isBlank() ? name : path);
+                if (!reason.isBlank()) text.append("（").append(reason).append("）");
+                if (!message.isBlank()) text.append(" ").append(message);
+            }
+            if (list.size() > MAX_CAPTURE_ITEMS) text.append("\n- …");
+        }
+        if (fields.get("capture") instanceof Map<?, ?> capture) {
+            Object code = capture.get("errorCode");
+            if (code != null) {
+                if (text.length() > 0) text.append('\n');
+                text.append("捕获限制：").append(code);
+                String message = value(capture.get("errorMessage"));
+                if (!message.isBlank()) text.append(" ").append(message);
+            }
+        }
+        return text.toString();
+    }
+
+    /** 保留既有 screenshot_error 字段语义，并附加结构化 reason。 */
+    private static String screenshotErrorSection(Map<String, Object> fields) {
+        String error = value(fields.get("screenshot_error"));
+        if (error.isBlank()) return "";
+        Object code = fields.get("screenshot_error_code");
+        return "截图：登记失败（screenshot_error" + (code == null ? "" : "：" + code) + "）" + error;
     }
 
     private static String meta(Map<String, Object> fields) {
@@ -115,6 +158,15 @@ public final class CliObservationText {
             if (title != null) return String.valueOf(title);
             if (name != null) return String.valueOf(name);
             if (status != null) return String.valueOf(status);
+            if (map.size() <= 3) {
+                StringBuilder nested = new StringBuilder("{");
+                int count = 0;
+                for (Map.Entry<?, ?> entry : map.entrySet()) {
+                    if (count++ > 0) nested.append(", ");
+                    nested.append(entry.getKey()).append(": ").append(jsonValue(entry.getValue()));
+                }
+                return truncate(nested.append('}').toString(), MAX_LINE_CHARS);
+            }
             return "对象（" + map.size() + " 字段）";
         }
         if (value instanceof List<?> list) {
@@ -135,7 +187,7 @@ public final class CliObservationText {
         Object screenshot = fields.get("screenshot");
         if (screenshot instanceof Map<?, ?> map) {
             String name = value(map.get("name"));
-            return "产物：" + (name.isBlank() ? "浏览器截图" : name) + "（已登记）";
+            return "产物：" + artifact(name.isBlank() ? "浏览器截图" : name, map, false);
         }
         Object artifacts = fields.get("artifacts");
         if (!(artifacts instanceof List<?> list) || list.isEmpty()) {
@@ -146,10 +198,30 @@ public final class CliObservationText {
         for (Object item : list) {
             if (!(item instanceof Map<?, ?> map) || !Boolean.TRUE.equals(map.get("registered"))) continue;
             if (count++ > 0) text.append("、");
-            String name = value(map.get("name"));
-            text.append(name.isBlank() ? "文件" : name).append("（已登记）");
+            text.append(artifact(value(map.get("name")), map, true));
         }
         return count == 0 ? "" : text.toString();
+    }
+
+    private static String artifact(String name, Map<?, ?> map, boolean withPath) {
+        StringBuilder text = new StringBuilder(name.isBlank() ? "文件" : name).append("（已登记");
+        String path = withPath ? value(map.get("path")) : "";
+        if (!path.isBlank()) text.append("；").append(path);
+        String artifactId = value(map.get("artifactId"));
+        if (!artifactId.isBlank()) text.append("；产物 ").append(artifactId);
+        return text.append("）").toString();
+    }
+
+    /** 只给模型一行确定性事实，避免整段 JSON 进入 observation。 */
+    private static String factsSection(Map<String, Object> fields) {
+        Map<String, Object> facts = new LinkedHashMap<>();
+        Object exitCode = fields.get("exit_code");
+        if (exitCode != null) facts.put("exit_code", exitCode);
+        Object duration = fields.get("duration_ms");
+        if (duration != null) facts.put("duration_ms", duration);
+        if (fields.get("timed_out") != null) facts.put("timed_out", fields.get("timed_out"));
+        if (fields.get("ok") != null) facts.put("ok", fields.get("ok"));
+        return facts.isEmpty() ? "" : JSON.toJSONString(facts);
     }
 
     /** 过滤 OpenCLI/插件启动噪声，避免模型把安装提示当成工具错误。 */

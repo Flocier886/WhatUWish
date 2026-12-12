@@ -21,15 +21,18 @@ import com.flocier.types.agent.config.BrowserRelayProperties;
 import com.flocier.types.agent.config.OpenCliProperties;
 import org.apache.commons.lang3.StringUtils;
 
+import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.Arrays;
+import java.util.stream.Stream;
 
 /**
  * Agent 面向 OpenCLI 的普通工具：本机 browser 经 Relay，agent_browser 经 Kernel CDP。
@@ -47,12 +50,23 @@ public final class OpenCliBrowserTool implements BaseTool {
     private final RunWorkspaceService workspace;
     private final WorkspaceArtifactRegistrationService artifacts;
     private final String relayUrl;
+    private final CliArtifactCaptureLimits captureLimits;
 
     public OpenCliBrowserTool(boolean remote, CliExecutionPort cli, OpenCliProperties opencli,
                               BrowserRelayProperties relayProperties, BrowserRelaySocketPort relay,
                               AgentBrowserSessionPort sessions, LocalBrowserOwner owner,
                               RunWorkspaceService workspace, WorkspaceArtifactRegistrationService artifacts,
                               String relayUrl) {
+        this(remote, cli, opencli, relayProperties, relay, sessions, owner, workspace, artifacts,
+                relayUrl, CliArtifactCaptureLimits.defaults());
+    }
+
+    /** 测试/特殊部署可注入更小预算；生产默认值由 {@link CliArtifactCaptureLimits#defaults()} 提供。 */
+    public OpenCliBrowserTool(boolean remote, CliExecutionPort cli, OpenCliProperties opencli,
+                              BrowserRelayProperties relayProperties, BrowserRelaySocketPort relay,
+                              AgentBrowserSessionPort sessions, LocalBrowserOwner owner,
+                              RunWorkspaceService workspace, WorkspaceArtifactRegistrationService artifacts,
+                              String relayUrl, CliArtifactCaptureLimits captureLimits) {
         this.remote = remote;
         this.cli = cli;
         this.opencli = opencli;
@@ -63,6 +77,17 @@ public final class OpenCliBrowserTool implements BaseTool {
         this.workspace = workspace;
         this.artifacts = artifacts;
         this.relayUrl = relayUrl;
+        CliArtifactCaptureLimits configured = captureLimits == null
+                ? CliArtifactCaptureLimits.defaults() : captureLimits;
+        long registrationLimit = 0L;
+        if (artifacts != null) {
+            try {
+                registrationLimit = artifacts.getMaxFileBytes();
+            } catch (RuntimeException ignored) {
+                registrationLimit = 0L;
+            }
+        }
+        this.captureLimits = configured.cappedBy(registrationLimit);
     }
 
     @Override public String name() { return remote ? "agent_browser" : "browser"; }
@@ -113,49 +138,72 @@ public final class OpenCliBrowserTool implements BaseTool {
         String cacheRoot = StringUtils.defaultIfBlank(opencli.getCacheDir(), Path.of(System.getProperty("java.io.tmpdir"), "reactor-opencli").toString());
         env.put("OPENCLI_CACHE_DIR", Path.of(cacheRoot, userId).toString());
         List<String> rewritten = OpenCliArgv.rewrite(args, opencli.getExtraArgs());
+        Path workspaceRoot;
+        try {
+            workspaceRoot = workspace.root(context);
+        } catch (RuntimeException unavailable) {
+            return failure("browser_workspace_unavailable", "当前会话工作区未就绪");
+        }
         Path screenshotPath;
         try {
             screenshotPath = screenshotPath(context, rewritten);
+        } catch (CliCaptureException rejected) {
+            return failure(rejected.code(), rejected.getMessage(), rejected.details());
         } catch (Exception e) {
             return failure("browser_invalid_screenshot_path", "截图路径必须位于当前工作区内");
         }
-        List<String> argv = new ArrayList<>(opencli.getPrefixArgs() == null ? List.of() : opencli.getPrefixArgs());
-        argv.addAll(rewritten);
-        long timeout = timeout(request.getArguments().get("timeout_ms"));
-        CliResult result;
-        try {
-            result = cli.exec(CliInvocation.builder().tool(opencli.getCommand()).args(argv)
-                    .cwd(workspace.root(context).toString()).env(env)
-                    .unsetEnv(remote ? List.of("KERNEL_API_KEY") : List.of())
-                    .timeoutMs(timeout).capture("both").maxOutputChars(opencli.getMaxOutputChars()).build());
-        } catch (RuntimeException e) { return failure("opencli_execution_failed", "OpenCLI 执行失败"); }
-        if (result == null) return failure("opencli_execution_failed", "OpenCLI 未返回结果");
-
-        Map<String, Object> fields = new LinkedHashMap<>();
-        fields.put("ok", result.isOk()); fields.put("tool", name()); fields.put("exit_code", result.getExitCode());
-        fields.put("stdout", redact(result.getStdout(), cdp)); fields.put("stderr", redact(result.getStderr(), cdp));
-        fields.put("duration_ms", result.getDurationMs()); fields.put("timed_out", result.isTimedOut());
-        fields.put("truncated", result.isTruncated());
-        if (reconstructed) fields.put("notice", "Agent 浏览器已重建，之前的页面状态已丢失。");
-        List<String> artifactRefs = screenshotPath == null ? screenshot(context, request, fields)
-                : registerScreenshot(context, request, fields, screenshotPath, result.isOk());
-        if (OpenCliArgv.isSensitive(rewritten)) {
-            // 本站 Ledger 会同时持久化 observation；敏感命令只留下状态与长度。
-            fields.put("stdout_chars", StringUtils.length(result.getStdout()));
-            fields.put("redacted", OpenCliArgv.sensitiveKind(rewritten));
-            fields.remove("stdout"); fields.remove("stderr");
+        // 只有会产生截图的调用才持锁：命令行截图覆盖执行期；base64 截图在执行后单独取锁。
+        CliArtifactLease lease = null;
+        if (screenshotPath != null) {
+            try {
+                lease = CliArtifactLease.acquire(workspaceRoot.toAbsolutePath().normalize(),
+                        captureLimits.leaseTimeoutMs());
+            } catch (CliCaptureException busy) {
+                return failure(busy.code(), busy.getMessage(), busy.details());
+            }
         }
-        String output = JSON.toJSONString(fields);
-        return ToolResultPayload.builder().success(result.isOk())
-                .status(result.isOk() ? "success" : "failed")
-                .errorCode(result.isOk() ? null : result.isTimedOut() ? "browser_timeout" : "opencli_execution_failed")
-                .errorMessage(result.isOk() ? null : "OpenCLI 退出码为 " + result.getExitCode())
-                .toolResult(output).llmObservation(CliObservationText.browser(fields, remote))
-                .structuredOutput(fields).artifactRefs(artifactRefs).build();
+        try {
+            List<String> argv = new ArrayList<>(opencli.getPrefixArgs() == null ? List.of() : opencli.getPrefixArgs());
+            argv.addAll(rewritten);
+            long timeout = timeout(request.getArguments().get("timeout_ms"));
+            CliResult result;
+            try {
+                result = cli.exec(CliInvocation.builder().tool(opencli.getCommand()).args(argv)
+                        .cwd(workspaceRoot.toString()).env(env)
+                        .unsetEnv(remote ? List.of("KERNEL_API_KEY") : List.of())
+                        .timeoutMs(timeout).capture("both").maxOutputChars(opencli.getMaxOutputChars()).build());
+            } catch (RuntimeException e) { return failure("opencli_execution_failed", "OpenCLI 执行失败"); }
+            if (result == null) return failure("opencli_execution_failed", "OpenCLI 未返回结果");
+
+            Map<String, Object> fields = new LinkedHashMap<>();
+            fields.put("ok", result.isOk()); fields.put("tool", name()); fields.put("exit_code", result.getExitCode());
+            fields.put("stdout", redact(result.getStdout(), cdp)); fields.put("stderr", redact(result.getStderr(), cdp));
+            fields.put("duration_ms", result.getDurationMs()); fields.put("timed_out", result.isTimedOut());
+            fields.put("truncated", result.isTruncated());
+            if (reconstructed) fields.put("notice", "Agent 浏览器已重建，之前的页面状态已丢失。");
+            List<String> artifactRefs = screenshotPath == null
+                    ? screenshotWithLease(context, request, fields)
+                    : registerScreenshot(context, request, fields, screenshotPath, result.isOk());
+            if (OpenCliArgv.isSensitive(rewritten)) {
+                // 本站 Ledger 会同时持久化 observation；敏感命令只留下状态与长度。
+                fields.put("stdout_chars", StringUtils.length(result.getStdout()));
+                fields.put("redacted", OpenCliArgv.sensitiveKind(rewritten));
+                fields.remove("stdout"); fields.remove("stderr");
+            }
+            String output = JSON.toJSONString(fields);
+            return ToolResultPayload.builder().success(result.isOk())
+                    .status(result.isOk() ? "success" : "failed")
+                    .errorCode(result.isOk() ? null : result.isTimedOut() ? "browser_timeout" : "opencli_execution_failed")
+                    .errorMessage(result.isOk() ? null : "OpenCLI 退出码为 " + result.getExitCode())
+                    .toolResult(output).llmObservation(CliObservationText.browser(fields, remote))
+                    .structuredOutput(fields).artifactRefs(artifactRefs).build();
+        } finally {
+            if (lease != null) lease.close();
+        }
     }
 
     /** 通用 browser screenshot 在固定版 OpenCLI 中将 PNG 写到指定路径。 */
-    private Path screenshotPath(AgentContext context, List<String> args) throws Exception {
+    private Path screenshotPath(AgentContext context, List<String> args) throws CliCaptureException {
         if (args.size() < 3 || !"browser".equals(args.get(0)) || !"screenshot".equals(args.get(2))
                 || args.contains("--help") || args.contains("-h"))
             return null;
@@ -172,8 +220,24 @@ public final class OpenCliBrowserTool implements BaseTool {
             relative = "outputs/browser-" + UUID.randomUUID() + ".png";
             args.add(relative);
         }
-        Path path = workspace.writable(context, relative);
-        Files.createDirectories(path.getParent());
+        Path path;
+        try {
+            path = workspace.writable(context, relative);
+        } catch (RuntimeException rejected) {
+            throw new CliCaptureException(CliArtifactFailure.CAPTURE_OUTSIDE_WORKSPACE,
+                    "截图路径必须位于当前工作区内", Map.of());
+        }
+        try {
+            Files.createDirectories(path.getParent());
+            Path realParent = path.getParent().toRealPath();
+            if (!realParent.startsWith(workspace.root(context).toRealPath())) {
+                throw new CliCaptureException(CliArtifactFailure.CAPTURE_OUTSIDE_WORKSPACE,
+                        "截图路径必须位于当前工作区内", Map.of());
+            }
+        } catch (IOException unavailable) {
+            throw new CliCaptureException(CliArtifactFailure.CAPTURE_REGISTRATION_FAILED,
+                    "截图目录不可用", Map.of());
+        }
         return path;
     }
 
@@ -181,12 +245,22 @@ public final class OpenCliBrowserTool implements BaseTool {
                                             Map<String, Object> fields, Path path, boolean succeeded) {
         if (!succeeded) return List.of();
         try {
+            if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new IOException("missing screenshot");
+            long size = Files.size(path);
+            if (size > captureLimits.maxFileBytes()) {
+                screenshotFailure(context, fields, path, CliArtifactFailure.CAPTURE_FILE_TOO_LARGE, size);
+                return List.of();
+            }
+            if (outputsBytes(context, path) + size > captureLimits.totalBytes()) {
+                screenshotFailure(context, fields, path, CliArtifactFailure.CAPTURE_TOTAL_TOO_LARGE, size);
+                return List.of();
+            }
             Map<String, Object> registered = artifacts.registerBrowserScreenshot(context, path,
                     request.getToolCallId(), name());
             fields.put("screenshot", Map.of("artifactId", registered.get("artifactId"), "name", registered.get("name")));
             return List.of(String.valueOf(registered.get("artifactId")));
         } catch (Exception e) {
-            fields.put("screenshot_error", "截图产物登记失败");
+            screenshotFailure(context, fields, path, CliArtifactFailure.CAPTURE_REGISTRATION_FAILED, null);
             return List.of();
         }
     }
@@ -195,7 +269,8 @@ public final class OpenCliBrowserTool implements BaseTool {
      * OpenCLI 若返回截图 base64，则移出 observation，写入会话 outputs 并登记 Artifact。
      * 普通站点 JSON（包括 data 数组）保持原样；登记失败只标记截图失败，不伪造 artifactId。
      */
-    private List<String> screenshot(AgentContext context, ToolInvokeRequest request, Map<String, Object> fields) {
+    private List<String> screenshotWithLease(AgentContext context, ToolInvokeRequest request,
+                                             Map<String, Object> fields) {
         Object stdout = fields.get("stdout");
         if (!(stdout instanceof String text)) return List.of();
         JSONObject json;
@@ -213,20 +288,88 @@ public final class OpenCliBrowserTool implements BaseTool {
         source.remove("imageBase64");
         json.remove("imageBase64");
         fields.put("stdout", json.toJSONString());
+        // 只有确实出现 base64 截图才取锁，导航/点击等非截图动作不进入串行区。
+        CliArtifactLease lease;
+        try {
+            lease = CliArtifactLease.acquire(workspace.root(context).toAbsolutePath().normalize(),
+                    captureLimits.leaseTimeoutMs());
+        } catch (CliCaptureException busy) {
+            screenshotFailure(context, fields, null, CliArtifactFailure.CAPTURE_BUSY, null);
+            return List.of();
+        }
         try {
             byte[] bytes = Base64.getDecoder().decode(image);
-            if (bytes.length < 8 || bytes.length > 32 * 1024 * 1024 ||
+            if (bytes.length < 8 ||
                     !Arrays.equals(Arrays.copyOf(bytes, 8), new byte[] {(byte) 0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10}))
                 throw new IllegalArgumentException("截图不是有效 PNG");
+            if (bytes.length > captureLimits.maxFileBytes()) {
+                screenshotFailure(context, fields, null, CliArtifactFailure.CAPTURE_FILE_TOO_LARGE,
+                        (long) bytes.length);
+                return List.of();
+            }
+            if (outputsBytes(context, null) + bytes.length > captureLimits.totalBytes()) {
+                screenshotFailure(context, fields, null, CliArtifactFailure.CAPTURE_TOTAL_TOO_LARGE,
+                        (long) bytes.length);
+                return List.of();
+            }
             Path path = workspace.writable(context, "outputs/browser-" + UUID.randomUUID() + ".png");
             Files.write(path, bytes);
             Map<String, Object> registered = artifacts.registerBrowserScreenshot(context, path, request.getToolCallId(), name());
             fields.put("screenshot", Map.of("artifactId", registered.get("artifactId"), "name", registered.get("name")));
             return List.of(String.valueOf(registered.get("artifactId")));
         } catch (Exception e) {
-            fields.put("screenshot_error", "截图产物登记失败");
+            screenshotFailure(context, fields, null, CliArtifactFailure.CAPTURE_REGISTRATION_FAILED, null);
             return List.of();
+        } finally {
+            lease.close();
         }
+    }
+
+    /** 截图失败只展示工作区相对路径或固定名称，不泄露本地绝对路径。 */
+    private void screenshotFailure(AgentContext context, Map<String, Object> fields, Path path,
+                                   CliArtifactFailure reason, Long bytes) {
+        fields.put("screenshot_error", reason.message());
+        fields.put("screenshot_error_code", reason.code());
+        Map<String, Object> row = new LinkedHashMap<>();
+        String display = path == null ? "browser-screenshot.png" : displayPath(context, path);
+        row.put("path", display);
+        row.put("name", path == null ? display : path.getFileName().toString());
+        row.put("reason", reason.code());
+        row.put("message", reason.message());
+        if (bytes != null) row.put("bytes", bytes);
+        fields.put("skipped", List.of(row));
+    }
+
+    private String displayPath(AgentContext context, Path path) {
+        try {
+            Path root = workspace.root(context).toAbsolutePath().normalize();
+            Path absolute = path.toAbsolutePath().normalize();
+            if (absolute.startsWith(root)) {
+                return root.relativize(absolute).toString().replace('\\', '/');
+            }
+        } catch (RuntimeException ignored) {
+            // 工作区不可用时只展示 basename。
+        }
+        return path.getFileName() == null ? "browser-screenshot.png" : path.getFileName().toString();
+    }
+
+    private long outputsBytes(AgentContext context, Path exclude) {
+        long total = 0;
+        try {
+            Path outputs = workspace.root(context).resolve("outputs");
+            if (!Files.isDirectory(outputs, LinkOption.NOFOLLOW_LINKS)) return 0;
+            try (Stream<Path> walk = Files.walk(outputs, 4)) {
+                for (Path path : walk.toList()) {
+                    if (path.equals(exclude) || Files.isSymbolicLink(path)) continue;
+                    if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
+                    total += Files.size(path);
+                    if (total > captureLimits.totalBytes()) return total;
+                }
+            }
+        } catch (Exception ignored) {
+            return total;
+        }
+        return total;
     }
 
     private long timeout(Object raw) {
@@ -247,7 +390,13 @@ public final class OpenCliBrowserTool implements BaseTool {
     }
 
     private static ToolResultPayload failure(String code, String message) {
-        Map<String, Object> fields = Map.of("ok", false, "error", message);
+        return failure(code, message, Map.of());
+    }
+
+    private static ToolResultPayload failure(String code, String message, Map<String, Object> details) {
+        Map<String, Object> fields = new LinkedHashMap<>(details);
+        fields.put("ok", false);
+        fields.put("error", message);
         String output = JSON.toJSONString(fields);
         return ToolResultPayload.builder().success(false).status("failed").errorCode(code).errorMessage(message)
                 .toolResult(output).llmObservation(ToolFailureObservation.format(code, message, null)).structuredOutput(fields).build();
