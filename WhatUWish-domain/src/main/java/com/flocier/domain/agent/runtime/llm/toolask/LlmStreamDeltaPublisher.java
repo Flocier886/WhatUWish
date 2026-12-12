@@ -3,21 +3,27 @@ package com.flocier.domain.agent.runtime.llm.toolask;
 import com.flocier.domain.agent.runtime.event.LlmStreamDeltaPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEventDraft;
 import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
+import com.flocier.domain.agent.runtime.event.RuntimeEventToolPresentation;
 import com.flocier.domain.agent.runtime.event.RuntimeEventType;
+import com.flocier.domain.agent.runtime.event.ToolArgsDeltaPayload;
 import com.flocier.domain.agent.runtime.llm.LlmStreamAggregator;
 import lombok.extern.slf4j.Slf4j;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.LongSupplier;
 
 /**
- * 把 {@link LlmStreamAggregator} 的增量按帧投影为 live-only {@code LLM_STREAM_DELTA}。
+ * 把 {@link LlmStreamAggregator} 的增量按帧投影为 live-only {@code LLM_STREAM_DELTA}
+ * 与 {@code TOOL_ARGS_DELTA}。
  *
- * <p>契约（T-11 §4.1 v1.1）：同一 {@code llmInvocationId + channel} 内 {@code chunkIndex}
- * 从 1 严格递增；空白增量合法；单条 {@code text} ≤ 2000 字符且不拆代理对；节流默认
- * 80ms 或累计 32 字符发一帧。发布失败不得影响权威聚合结果。</p>
+ * <p>契约（T-11 §4.1 v1.1 / T-142a）：同一 {@code llmInvocationId + channel} 内
+ * {@code chunkIndex} 从 1 严格递增；空白增量合法；单条 {@code text} ≤ 2000 字符且不拆代理对；
+ * 正文/思考节流默认 80ms 或累计 32 字符发一帧。工具参数按 {@code toolCallId} 独立计数，
+ * 只发布聚合器给出的新增后缀，逐帧脱敏并限制在 2000 字符。发布失败不得影响权威聚合结果。</p>
  *
  * <p>本类每次 LLM 调用新建一个实例；{@code accept}/{@code flush} 可能分别来自
  * Reactor 订阅线程与调用线程，因此方法同步。</p>
@@ -43,6 +49,8 @@ public final class LlmStreamDeltaPublisher {
 
     private final Pending content = new Pending(LlmStreamDeltaPayload.CHANNEL_CONTENT);
     private final Pending reasoning = new Pending(LlmStreamDeltaPayload.CHANNEL_REASONING);
+    /** 每个 toolCallId 一个独立 chunkIndex；Map 访问都在 synchronized 方法内。 */
+    private final Map<String, ToolCallPending> toolArgs = new LinkedHashMap<>();
 
     public LlmStreamDeltaPublisher(String llmInvocationId, Integer stepNo, String sessionId, String runId,
                                    String requestId, String agentId,
@@ -75,6 +83,7 @@ public final class LlmStreamDeltaPublisher {
         long now = clockMillis.getAsLong();
         append(content, delta.content(), now);
         append(reasoning, delta.reasoning(), now);
+        publishToolCallDeltas(delta.toolCalls());
     }
 
     /**
@@ -112,6 +121,60 @@ public final class LlmStreamDeltaPublisher {
         pending.lastEmitAt = now;
     }
 
+    /**
+     * 工具参数不节流：聚合器已把累计网关去重为新增后缀，这里立即发布，保证
+     * {@code TOOL_STARTED} 之前参数草稿完整送达。无 id 的分片无法被前端合并，直接丢弃。
+     */
+    private void publishToolCallDeltas(List<LlmStreamAggregator.ToolCallDelta> deltas) {
+        if (deltas == null || deltas.isEmpty()) {
+            return;
+        }
+        for (LlmStreamAggregator.ToolCallDelta delta : deltas) {
+            if (delta == null || delta.toolCallId() == null || delta.toolCallId().isBlank()
+                    || delta.argumentsDelta() == null || delta.argumentsDelta().isEmpty()) {
+                continue;
+            }
+            String sanitized = RuntimeEventToolPresentation.sanitizeArgumentsDelta(delta.argumentsDelta());
+            if (sanitized == null || sanitized.isEmpty()) {
+                continue;
+            }
+            ToolCallPending pending = toolArgs.computeIfAbsent(
+                    delta.toolCallId(), id -> new ToolCallPending(id, delta.toolName()));
+            if (pending.toolName == null || pending.toolName.isBlank()) {
+                pending.toolName = delta.toolName();
+            }
+            for (String part : split(sanitized, ToolArgsDeltaPayload.MAX_ARGUMENTS_DELTA_LENGTH)) {
+                publishToolArgs(pending, part);
+            }
+        }
+    }
+
+    private void publishToolArgs(ToolCallPending pending, String text) {
+        RuntimeEventDraft draft = new RuntimeEventDraft(
+                RuntimeEventType.TOOL_ARGS_DELTA,
+                Instant.now(),
+                sessionId,
+                runId,
+                requestId,
+                agentId,
+                new ToolArgsDeltaPayload(llmInvocationId, stepNo, pending.toolCallId,
+                        pending.toolName, text, pending.chunkIndex + 1)
+        );
+        if (!draft.hasRequiredIdentity()) {
+            log.debug("Tool args delta skipped because identity is incomplete, runId={}, toolCallId={}",
+                    runId, pending.toolCallId);
+            return;
+        }
+        try {
+            runtimeEventPublisher.publish(draft);
+            pending.chunkIndex++;
+        } catch (RuntimeException failure) {
+            // Live 展示失败不能破坏权威聚合；未成功发布的帧不占用 chunkIndex。
+            log.warn("Tool args delta publish failed, runId={}, toolCallId={}, errorType={}",
+                    runId, pending.toolCallId, failure.getClass().getSimpleName());
+        }
+    }
+
     private void publish(Pending pending, String text) {
         RuntimeEventDraft draft = new RuntimeEventDraft(
                 RuntimeEventType.LLM_STREAM_DELTA,
@@ -140,10 +203,14 @@ public final class LlmStreamDeltaPublisher {
 
     /** 按契约上限切分；按 code point 边界避免拆开 emoji 代理对。 */
     static List<String> split(String text) {
+        return split(text, LlmStreamDeltaPayload.MAX_TEXT_LENGTH);
+    }
+
+    static List<String> split(String text, int limit) {
         if (text == null || text.isEmpty()) {
             return List.of();
         }
-        int limit = LlmStreamDeltaPayload.MAX_TEXT_LENGTH;
+        limit = Math.max(1, limit);
         if (text.length() <= limit) {
             return List.of(text);
         }
@@ -162,6 +229,17 @@ public final class LlmStreamDeltaPublisher {
             start = end;
         }
         return parts;
+    }
+
+    private static final class ToolCallPending {
+        private final String toolCallId;
+        private String toolName;
+        private int chunkIndex;
+
+        private ToolCallPending(String toolCallId, String toolName) {
+            this.toolCallId = toolCallId;
+            this.toolName = toolName;
+        }
     }
 
     private static final class Pending {

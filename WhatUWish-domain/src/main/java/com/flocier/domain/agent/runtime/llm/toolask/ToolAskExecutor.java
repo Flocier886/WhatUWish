@@ -75,7 +75,7 @@ public class ToolAskExecutor {
         List<LlmResolvedModel> candidates = LlmCallRetrier.candidates(
                 llmRuntimeDependencies.settingsRegistry(), primary, settings.getBehavior());
 
-        // Live 增量只在流式成功时发布；回退轮不伪造 delta，失败/取消不 flush。
+        // Live 增量（正文/思考/工具参数）只在流式成功时发布；回退轮不伪造 delta，失败/取消不 flush。
         LlmStreamDeltaPublisher deltaPublisher = createDeltaPublisher(effectiveRequest);
         AtomicBoolean attemptPublishedDelta = new AtomicBoolean(false);
         AtomicBoolean attempted = new AtomicBoolean(false);
@@ -99,6 +99,7 @@ public class ToolAskExecutor {
                         return streamOrFallback(chatModel, prompt, model.getConfig().getModel(),
                                 effectiveRequest.getCurrentStep(), model.getConfig().getTimeoutSeconds(),
                                 effectiveToken, delta -> {
+                                    // 任一通道（正文/思考/工具参数）出现增量即禁止重试/切模型。
                                     attemptPublishedDelta.set(true);
                                     if (deltaPublisher != null) {
                                         deltaPublisher.accept(delta);

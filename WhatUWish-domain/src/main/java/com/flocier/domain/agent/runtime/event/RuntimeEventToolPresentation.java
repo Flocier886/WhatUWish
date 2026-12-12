@@ -96,6 +96,27 @@ public final class RuntimeEventToolPresentation {
         return redactStorageReferences(value);
     }
 
+    /**
+     * T-142a：工具参数增量脱敏。
+     *
+     * <p>参数是流式 JSON 片段，不能套用整行删除或 artifact_read 整段替换；这里只替换明确的
+     * 密钥值与内部定位值，保留 JSON 结构与增量文本。逐帧调用，因此跨帧拆开的敏感值无法在此层
+     * 完整识别。</p>
+     */
+    public static String sanitizeArgumentsDelta(String value) {
+        if (!StringUtils.hasText(value)) {
+            return value;
+        }
+        String sanitized = JSON_STORAGE_VALUE.matcher(value).replaceAll("$1\"[内部定位]\"");
+        sanitized = STORAGE_VALUE.matcher(sanitized).replaceAll("[内部定位]");
+        sanitized = JSON_SECRET_PAIR.matcher(sanitized).replaceAll("$1\"[密钥]\"");
+        sanitized = SECRET_PAIR.matcher(sanitized).replaceAll("[密钥]");
+        sanitized = BEARER_TOKEN.matcher(sanitized).replaceAll("Bearer [密钥]");
+        sanitized = SK_TOKEN.matcher(sanitized).replaceAll("[密钥]");
+        sanitized = ANSI_ESCAPE.matcher(sanitized).replaceAll("");
+        return sanitized;
+    }
+
     /** T-22：live 与 ledger 共用的 canonical 结果投影。 */
     public static Object canonicalResult(ToolExecutionResult result) {
         if (result == null) {

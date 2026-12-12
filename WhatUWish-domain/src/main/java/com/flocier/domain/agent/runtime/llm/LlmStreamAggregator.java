@@ -40,8 +40,29 @@ public final class LlmStreamAggregator {
     private LlmStreamAggregator() {
     }
 
-    /** 单个流式增量；content 与 reasoning 可能只有其一。 */
-    public record Delta(String content, String reasoning) {
+    /**
+     * 单个流式增量；content / reasoning / toolCalls 可能只有其一。
+     *
+     * <p>保留旧的两参构造：已有观察者只关心正文/思考，不需要感知工具参数分片。</p>
+     */
+    public record Delta(String content, String reasoning, List<ToolCallDelta> toolCalls) {
+
+        public Delta(String content, String reasoning) {
+            this(content, reasoning, List.of());
+        }
+
+        public Delta {
+            toolCalls = toolCalls == null ? List.of() : List.copyOf(toolCalls);
+        }
+    }
+
+    /**
+     * 单个工具调用的新增参数分片。
+     *
+     * <p>{@code toolCallId} 可能为空：无 id 分片仍会按“最近一个调用”归并，但发布方必须丢弃
+     * 仍无 id 的分片。{@code argumentsDelta} 已是新增后缀（累计网关的重复全文已去重）。</p>
+     */
+    public record ToolCallDelta(String toolCallId, String toolName, String argumentsDelta) {
     }
 
     public static ChatResponse aggregate(Flux<ChatResponse> stream, Integer timeoutSeconds,
@@ -200,10 +221,11 @@ public final class LlmStreamAggregator {
             }
             String contentDelta = append(content, output.getText());
             String reasoningDelta = append(reasoning, reasoningFrom(output.getMetadata()));
-            mergeToolCalls(output.getToolCalls());
-            if (onDelta != null && (!isEmpty(contentDelta) || !isEmpty(reasoningDelta))) {
+            List<ToolCallDelta> toolCallDeltas = mergeToolCalls(output.getToolCalls());
+            if (onDelta != null && (!isEmpty(contentDelta) || !isEmpty(reasoningDelta)
+                    || !toolCallDeltas.isEmpty())) {
                 try {
-                    onDelta.accept(new Delta(contentDelta, reasoningDelta));
+                    onDelta.accept(new Delta(contentDelta, reasoningDelta, toolCallDeltas));
                 } catch (RuntimeException observerFailure) {
                     // 观察者（T-11 的 live 事件发布）失败不能破坏权威聚合结果。
                     log.warn("LLM stream delta observer failed, ignored: {}",
@@ -216,10 +238,11 @@ public final class LlmStreamAggregator {
          * 工具调用分片按 id 归并；没有 id 的分片追加到最近一个调用。
          * OpenAI 兼容网关按调用顺序流式输出参数分片，因此“最近一个”足以覆盖并行调用。
          */
-        private void mergeToolCalls(List<AssistantMessage.ToolCall> calls) {
+        private List<ToolCallDelta> mergeToolCalls(List<AssistantMessage.ToolCall> calls) {
             if (calls == null || calls.isEmpty()) {
-                return;
+                return List.of();
             }
+            List<ToolCallDelta> deltas = new ArrayList<>();
             for (AssistantMessage.ToolCall call : calls) {
                 if (call == null) {
                     continue;
@@ -245,8 +268,12 @@ public final class LlmStreamAggregator {
                         toolCalls.add(accumulator);
                     }
                 }
-                accumulator.merge(call);
+                String newSuffix = accumulator.merge(call);
+                if (!isEmpty(newSuffix)) {
+                    deltas.add(new ToolCallDelta(accumulator.id, accumulator.name, newSuffix));
+                }
             }
+            return deltas;
         }
 
         private ToolCallAccumulator last() {
@@ -331,7 +358,10 @@ public final class LlmStreamAggregator {
             this.type = type;
         }
 
-        private void merge(AssistantMessage.ToolCall call) {
+        /**
+         * @return 本次新增的原始参数后缀；重复累计全文只返回差额，无新增时返回 null。
+         */
+        private String merge(AssistantMessage.ToolCall call) {
             if (StringUtils.hasText(call.id())) {
                 id = call.id();
             }
@@ -341,16 +371,39 @@ public final class LlmStreamAggregator {
             if (StringUtils.hasText(call.name())) {
                 name = call.name();
             }
-            if (call.arguments() != null) {
-                String fragment = call.arguments();
-                // 部分网关在后续分片重复完整参数；前缀相同则替换而不是追加。
-                if (arguments.length() > 0 && fragment.startsWith(arguments.toString())) {
-                    arguments.setLength(0);
-                    arguments.append(fragment);
-                } else {
-                    arguments.append(fragment);
-                }
+            if (call.arguments() == null || call.arguments().isEmpty()) {
+                return null;
             }
+            String fragment = call.arguments();
+            String previous = arguments.toString();
+            if (fragment.equals(previous)) {
+                // 网关重复发送同一累计快照：没有新增字符。
+                return null;
+            }
+            // 部分网关发送“累计参数”。JSON 追加字段时，差异点通常只比旧文本末尾的闭括号早 1 个字符
+            // （例如 {"a":1} -> {"a":1,"b":2} 的公共前缀是 {"a":1），因此不能用严格的
+            // startsWith，而用“几乎整段相同”的公共前缀判定。
+            int commonPrefix = commonPrefixLength(previous, fragment);
+            boolean cumulative = !previous.isEmpty()
+                    && fragment.length() > previous.length()
+                    && commonPrefix >= Math.max(1, previous.length() - 1);
+            if (cumulative) {
+                String suffix = fragment.substring(commonPrefix);
+                arguments.setLength(0);
+                arguments.append(fragment);
+                return suffix;
+            }
+            arguments.append(fragment);
+            return fragment;
+        }
+
+        private static int commonPrefixLength(String left, String right) {
+            int limit = Math.min(left.length(), right.length());
+            int index = 0;
+            while (index < limit && left.charAt(index) == right.charAt(index)) {
+                index++;
+            }
+            return index;
         }
 
         private AssistantMessage.ToolCall toToolCall() {

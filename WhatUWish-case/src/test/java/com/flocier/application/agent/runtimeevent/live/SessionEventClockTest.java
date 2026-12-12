@@ -79,6 +79,7 @@ class SessionEventClockTest {
         }
         assertTrue(SessionEventClock.isDurable(RuntimeEventType.RUN_STARTED));
         assertFalse(SessionEventClock.isDurable(RuntimeEventType.LLM_STREAM_DELTA));
+        assertFalse(SessionEventClock.isDurable(RuntimeEventType.TOOL_ARGS_DELTA));
         assertFalse(SessionEventClock.isDurable(RuntimeEventType.TOOL_PROGRESS));
         assertFalse(SessionEventClock.isDurable(RuntimeEventType.RUN_STATUS));
         assertFalse(SessionEventClock.isDurable(RuntimeEventType.REPORT_CONTENT_DELTA));

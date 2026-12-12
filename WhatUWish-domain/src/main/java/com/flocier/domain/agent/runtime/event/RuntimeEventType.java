@@ -16,6 +16,8 @@ public enum RuntimeEventType {
     LLM_FAILED,
     /** 仅当前 Live Run 可见的 LLM 正文/思考增量；不落账本、不进 replay（T-11）。 */
     LLM_STREAM_DELTA,
+    /** 仅当前 Live Run 可见的工具参数增量；不落账本、不进 replay（T-142a）。 */
+    TOOL_ARGS_DELTA,
     TOOL_STARTED,
     TOOL_PROGRESS,
     /** 仅当前 Live Run 可见的 Report 正文增量；不属于可回放账本事实。 */
