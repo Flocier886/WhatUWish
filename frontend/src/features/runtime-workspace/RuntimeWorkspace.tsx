@@ -7,7 +7,7 @@ import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
 import { runtimeOperationStateLabel, runtimeStageStatusLabel, runtimeToolLabel } from '@/domain/runtime/runtime-operation-copy';
 import { toolGoalCopy, toolResultCopy } from '@/domain/runtime/run-timeline';
 import type {
-  ArtifactReference, DesktopControlPayload, RunSummary, RuntimeEvent, SessionSummary,
+  ArtifactReference, DesktopControlPayload, RunSummary, RuntimeEvent, SessionSummary, ToolArgsDraft,
 } from '@/domain/runtime/types';
 import type { ConversationFile as ConversationFileView } from '@/gateways/ConversationFileApi';
 import { DesktopPreviewPanel } from './DesktopPreviewPanel';
@@ -22,6 +22,7 @@ import {
 import type { GenUiCanvas } from '@/features/genui/projectGenUiCanvases';
 import { LazyGenUiCanvasView } from '@/features/genui/LazyGenUiCanvasView';
 import { ToolDetailPanel } from './tool-detail/ToolDetailPanel';
+import { ToolArgsDraftPanel } from './tool-detail/ToolArgsDraftPanel';
 import { ArtifactWorkspaceContent } from './inspector/ArtifactWorkspaceContent';
 import { FilesWorkspaceContent } from './inspector/FilesWorkspaceContent';
 import { InspectorTabs } from './inspector/InspectorTabs';
@@ -38,6 +39,8 @@ export interface RuntimeWorkspaceProps {
   operationsByRunId: Record<string, RuntimeOperation[]>;
   genUiCanvasesByRunId?: Record<string, GenUiCanvas[]>;
   artifactsById: Record<string, ArtifactReference>;
+  /** T-156 R1：live-only 工具参数草稿；仅供 args-draft target 渲染，不进入操作投影。 */
+  toolArgsDraftsByToolCallId?: Record<string, ToolArgsDraft>;
   desktopControls?: DesktopControlPayload[];
   onCompleteDesktopControl?: (controlId: string) => Promise<boolean>;
   width: number;
@@ -87,7 +90,8 @@ function StageDetails({ operation, stageId }: { operation: RuntimeOperation; sta
 
 function resolveOperation(props: RuntimeWorkspaceProps): RuntimeOperation | undefined {
   const { target } = props;
-  if (!target || target.kind === 'artifact' || target.kind === 'desktop' || target.kind === 'genui') return undefined;
+  // T-156 R1：args-draft 不是 RuntimeOperation，不能伪造 operationId；只解析正式工具 target。
+  if (!target || (target.kind !== 'operation' && target.kind !== 'stage')) return undefined;
   return props.operationsByRunId[target.runId]?.find((item) => item.operationId === target.operationId);
 }
 
@@ -138,6 +142,17 @@ function ProcessWorkspaceContent({ props, runId, events, operations }: {
   const overview = showOverview && run ? <RunObservabilityOverview run={run} /> : null;
   const hasLlm = events.some((event) => event.eventType === 'LLM_RESPONSE' || event.eventType === 'LLM_FAILED')
     || Boolean(retry);
+  // T-156 R1：草稿 target 直接渲染参数面板；STARTED 清除草稿后 target 由 selection 回退到工具操作。
+  if (target?.kind === 'args-draft') {
+    const draft = props.toolArgsDraftsByToolCallId?.[target.toolCallId];
+    return <div className={styles.processStack}>
+      {overview}
+      {draft
+        ? <ToolArgsDraftPanel draft={draft} />
+        : <div className={styles.empty} data-testid="tool-args-draft-ended">该参数草稿已结束，执行过程请查看正式工具操作。</div>}
+      {hasLlm && <LlmProcessList events={events} retry={retry} />}
+    </div>;
+  }
   if (target && (target.kind === 'operation' || target.kind === 'stage' || target.kind === 'genui')) {
     return <div className={styles.processStack}>
       {overview}
@@ -275,6 +290,7 @@ function titleFor(props: RuntimeWorkspaceProps, mobile = false): string {
   if (target.kind === 'artifact') return props.artifactsById[target.artifactId]?.name ?? '产物详情';
   if (target.kind === 'desktop') return '桌面预览';
   if (target.kind === 'genui') return '交互画布';
+  if (target.kind === 'args-draft') return '工具参数';
   const operation = props.operationsByRunId[target.runId]?.find((item) => item.operationId === target.operationId);
   if (target.kind === 'stage') return mobile ? operation?.stages.find((item) => item.stageId === target.stageId)?.label ?? '阶段详情' : operation?.toolName === 'deep_search_tool' ? '深度研究过程' : `${runtimeToolLabel(operation?.toolName ?? '', true)}过程`;
   return operation?.isRich ? `${runtimeToolLabel(operation.toolName, true)}详情` : runtimeToolLabel(operation?.toolName ?? '工具详情');

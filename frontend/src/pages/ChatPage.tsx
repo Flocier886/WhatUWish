@@ -8,7 +8,7 @@ import { ErrorNotice } from '@/gateways/ErrorNotice';
 import { AppError, toAppError } from '@/gateways/app-error';
 import { mapErrorPresentation, type ErrorPresentation } from '@/gateways/error-presentation';
 import { SessionRouteSync } from '@/app/SessionRouteSync';
-import { panelForView, viewForPanel } from '@/app/useInspectorRoute';
+import { panelForView } from '@/app/useInspectorRoute';
 import { useComposerContext, chatDraftKey } from '@/app/providers/ComposerProvider';
 import { useRunStreamContext } from '@/app/providers/RunStreamProvider';
 import { useWorkspaceContext } from '@/app/providers/WorkspaceProvider';
@@ -31,7 +31,7 @@ import { projectRuntimeOperations } from '@/domain/runtime/runtime-operation';
 import { selectSessionRuns } from '@/domain/runtime/selectors';
 import { isTerminalStatus, type RuntimeConsoleState, type SupersedeFailureInfo } from '@/domain/runtime/types';
 import type { UserInputAnswerItem } from '@/gateways/RuntimeDataSource';
-import type { RuntimeWorkspaceTarget } from '@/features/runtime-workspace/runtime-workspace-target';
+import { resolveWorkspaceView, type RuntimeWorkspaceTarget } from '@/features/runtime-workspace/runtime-workspace-target';
 import { useRuntimeWorkspaceSelection } from '@/features/runtime-workspace/useRuntimeWorkspaceSelection';
 import { GenUiActionBridge } from '@/features/genui/GenUiActionBridge';
 import { projectGenUiCanvases } from '@/features/genui/projectGenUiCanvases';
@@ -222,6 +222,8 @@ export function ChatPage() {
   // 逐轮导航点选：token 递增确保重复点选同一轮也会重新滚动。
   const turnJumpToken = useRef(0);
   const [turnJump, setTurnJump] = useState<TurnJumpRequest | null>(null);
+  // T-156 R1：live 参数草稿只在本地打开 process host，不写 URL（刷新后不存在草稿）。
+  const [draftInspectorOpen, setDraftInspectorOpen] = useState(false);
   const inspectorTriggerRef = useRef<HTMLButtonElement>(null);
   // 唯一 host 由工具行/入口打开时，关闭后焦点回到实际触发行。
   const hostTriggerRef = useRef<HTMLElement | null>(null);
@@ -340,6 +342,7 @@ export function ChatPage() {
   ])), [sessionRunIds, state.eventsByRunId]);
   const workspaceTargets = useMemo<RuntimeWorkspaceTarget[]>(() => {
     const targets: RuntimeWorkspaceTarget[] = [];
+    const sessionRunIdSet = new Set(sessionRunIds);
     sessionRunIds.forEach((runId) => {
       genUiCanvasesByRunId[runId]?.forEach((canvas) => targets.push({ kind: 'genui', runId, canvasId: canvas.id }));
       desktopControls.filter((control) => control.sourceRunId === runId).forEach((control) =>
@@ -350,8 +353,12 @@ export function ChatPage() {
       });
       Object.values(state.artifactsById).filter((artifact) => artifact.runId === runId).forEach((artifact) => targets.push({ kind: 'artifact', runId, artifactId: artifact.artifactId }));
     });
+    // T-156 R1：live-only 参数草稿只纳入当前会话；STARTED 清除后由 selection 自动回退正式工具操作。
+    Object.values(state.toolArgsDraftsByToolCallId).forEach((draft) => {
+      if (sessionRunIdSet.has(draft.runId)) targets.push({ kind: 'args-draft', runId: draft.runId, toolCallId: draft.toolCallId });
+    });
     return targets;
-  }, [operationsByRunId, genUiCanvasesByRunId, sessionRunIds, state.artifactsById, desktopControls]);
+  }, [operationsByRunId, genUiCanvasesByRunId, sessionRunIds, state.artifactsById, desktopControls, state.toolArgsDraftsByToolCallId]);
   const latestActivityTarget = useMemo<RuntimeWorkspaceTarget | undefined>(() => {
     for (let index = sessionRunIds.length - 1; index >= 0; index -= 1) {
       const runId = sessionRunIds[index];
@@ -397,7 +404,8 @@ export function ChatPage() {
 
   const runIdForInspector = runIdPath ?? inspector.runParam;
   const panel = inspector.panel ?? (runIdForInspector ? 'process' : undefined);
-  const inspectorOpen = Boolean(panel);
+  // 草稿 host 是本地 UI 状态：面板存在与否不依赖 URL，避免把 live-only 目标写进可刷新的地址。
+  const inspectorOpen = Boolean(panel) || draftInspectorOpen;
   const knownRun = runIdForInspector ? state.runsById[runIdForInspector] : undefined;
   const runInSession = Boolean(knownRun && knownRun.sessionId === sessionId);
   const runResolution: RunResolution | 'LOADING' = !runIdForInspector
@@ -434,6 +442,7 @@ export function ChatPage() {
   }, [activeUserInput?.requestId, dockVisible, lastAnsweredRequestId]);
 
   const closeInspector = useCallback(() => {
+    setDraftInspectorOpen(false);
     autoOpenPendingRun.current = undefined;
     manuallyClosedRun.current = workspace.target?.runId ?? runIdForInspector ?? sessionRunIds.at(-1) ?? '';
     if (!runIdPath) { inspector.closePanel(); return; }
@@ -480,6 +489,12 @@ export function ChatPage() {
     autoOpenPendingRun.current = undefined;
     hostTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     workspace.select(target);
+    if (target.kind === 'args-draft') {
+      // live-only 草稿只在本地打开 process；不写 panel/run 参数，刷新后由正式事件恢复。
+      setDraftInspectorOpen(true);
+      return;
+    }
+    setDraftInspectorOpen(false);
     if (target.kind === 'artifact') {
       // 选产物写入 URL：面板 artifacts + artifactId，刷新/后退可恢复。
       inspector.selectArtifact(target.artifactId);
@@ -499,6 +514,7 @@ export function ChatPage() {
     manuallyClosedRun.current = '';
     autoOpenPendingRun.current = undefined;
     clearedArtifactIntent.current = undefined;
+    setDraftInspectorOpen(false);
   }, [sessionId]);
 
   // 深链 Run 可能不在首屏分页内：定向取一次 replay 并校验所属会话，不无界翻页。
@@ -868,12 +884,13 @@ export function ChatPage() {
         </InspectorStateShell>}>
           <RuntimeWorkspace
       embedded
-      view={panel ? viewForPanel(panel) : workspace.view}
+      view={resolveWorkspaceView(workspace.target, panel, workspace.view)}
       target={workspace.target}
       sessionRunIds={sessionRunIds}
       operationsByRunId={operationsByRunId}
       genUiCanvasesByRunId={genUiCanvasesByRunId}
       artifactsById={state.artifactsById}
+      toolArgsDraftsByToolCallId={state.toolArgsDraftsByToolCallId}
       desktopControls={desktopControls}
       onCompleteDesktopControl={completeDesktopControl}
       width={480}

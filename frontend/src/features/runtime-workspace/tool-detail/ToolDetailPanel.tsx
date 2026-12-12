@@ -151,7 +151,8 @@ export interface ToolDetailPanelProps {
  * 失败先错误，旧 replay 不回退 observation，滚动态不伪造结果。
  */
 export function ToolDetailPanel({
-  operation, runId, artifacts = [], historical = false, id, sheet = false, embedded = false, onClose, artifactDataSource: dataSource = artifactDataSource,
+  operation, runId, artifacts = [], historical = false, id, sheet = false, embedded = false,
+  onClose, artifactDataSource: dataSource = artifactDataSource,
 }: ToolDetailPanelProps) {
   const model = useMemo(() => buildToolDetailModel(operation), [operation]);
   const closeRef = useRef<HTMLButtonElement>(null);

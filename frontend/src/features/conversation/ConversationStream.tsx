@@ -1,10 +1,10 @@
 import {
   Bot, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleX, Copy, FileText,
-  HelpCircle, Layers, LoaderCircle, Pencil, Plug, RefreshCw, RotateCcw, Search, Square, Terminal, Wrench,
+  HelpCircle, Layers, LoaderCircle, PanelRight, Pencil, Plug, RefreshCw, RotateCcw, Search, Square, Terminal, Wrench,
 } from 'lucide-react';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { formatLatencyMs } from '@/domain/runtime/observability';
-import type { ArtifactReference, DesktopControlPayload, InputFilePayload, LlmFailedPayload, LlmResponsePayload, LlmStreamDraft, RunSummary, RuntimeConsoleState, RuntimeEvent } from '@/domain/runtime/types';
+import type { ArtifactReference, DesktopControlPayload, InputFilePayload, LlmFailedPayload, LlmResponsePayload, LlmStreamDraft, RunSummary, RuntimeConsoleState, RuntimeEvent, ToolArgsDraft } from '@/domain/runtime/types';
 import {
   deriveRunTimeline, groupConsecutiveToolEntries, sanitizeAssistantText, sanitizeLiveAssistantText,
   toolActionLabels, toolChangeSummary, toolFamily, toolFamilyActionLabels, toolGoalCopy, toolGroupTitle,
@@ -24,6 +24,7 @@ import { LazyGenUiCanvasView } from '@/features/genui/LazyGenUiCanvasView';
 import { projectGenUiCanvases } from '@/features/genui/projectGenUiCanvases';
 import type { RuntimeWorkspaceTarget } from '@/features/runtime-workspace/runtime-workspace-target';
 import { LlmRetryNotice } from '@/features/runtime-workspace/inspector/LlmRetryNotice';
+import { buildToolArgsDraftModel } from '@/features/runtime-workspace/tool-detail/tool-args-draft-model';
 import { DesktopControlCard } from './DesktopControlCard';
 import { LlmLiveTurn, type LlmLiveTurnModel } from './LlmLiveTurn';
 import { PendingRunMessage, type PendingRunState } from './PendingRunMessage';
@@ -253,6 +254,54 @@ function ToolStep({ item, runId, selected, reportChars, onSelect }: {
   </li>;
 }
 
+/**
+ * T-156：工具参数草稿行。live-only，不进入事件流/replay；
+ * `TOOL_STARTED` 到达后由 reducer 移除本行，改由正式工具行展示 argumentsSummary。
+ */
+function ToolArgsDraftRow({ draft, onWorkspaceSelect }: {
+  draft: ToolArgsDraft; onWorkspaceSelect: (target: RuntimeWorkspaceTarget) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const previewId = useId();
+  const model = useMemo(() => buildToolArgsDraftModel(draft), [draft]);
+  const family = toolFamily(draft.toolName);
+  const detail = model.invalid
+    ? model.statusLabel
+    : [model.statusLabel, model.preview].filter(Boolean).join(' · ');
+  return <li className={`${styles.toolRow} ${model.invalid ? '' : styles.toolRunning}`}>
+    <div className={styles.draftRow}>
+      <button type="button" className={styles.toolCard} data-testid={`tool-args-draft-${draft.toolCallId}`}
+        data-tool-call-id={draft.toolCallId} data-state={model.invalid ? 'INVALID' : 'PREPARING'}
+        aria-expanded={expanded} aria-controls={expanded ? previewId : undefined}
+        aria-label={`${model.title}，${model.statusLabel}，${expanded ? '收起参数' : '展开参数'}`}
+        onClick={() => setExpanded((current) => !current)}>
+        <span className={styles.toolIcon} data-family={family}><FamilyIcon family={family} /></span>
+        <strong className={styles.toolAction}>{model.title}</strong>
+        <span className={styles.toolDetail} title={detail}>{detail}</span>
+        <span className={styles.toolState} data-state={model.invalid ? 'FAILED' : 'RUNNING'}>
+          {model.invalid ? <CircleAlert size={14} aria-hidden="true" /> : <LoaderCircle className={styles.spin} size={14} aria-hidden="true" />}
+        </span>
+        <span className={styles.draftToggleLabel}>{expanded ? '收起参数' : '展开参数'}</span>
+        <ChevronDown className={`${styles.chevron} ${expanded ? styles.chevronOpen : ''}`} size={14} aria-hidden="true" />
+      </button>
+      {/* R1：独立操作，不与展开按钮嵌套；平铺在行尾，键盘 Tab 可达。 */}
+      <button type="button" className={styles.draftInspect}
+        data-testid={`tool-args-inspect-${draft.toolCallId}`}
+        aria-label={`在检查器中查看 ${model.title} 的参数`}
+        title="在检查器中查看"
+        onClick={() => onWorkspaceSelect({ kind: 'args-draft', runId: draft.runId, toolCallId: draft.toolCallId })}>
+        <PanelRight size={14} aria-hidden="true" />
+        <span className={styles.draftInspectLabel}>在检查器中查看</span>
+      </button>
+    </div>
+    {expanded && <div id={previewId} className={styles.draftArgsPanel} data-testid={`tool-args-preview-${draft.toolCallId}`}>
+      {model.invalid && <p className={styles.draftArgsError} role="alert">参数不完整或格式错误，执行尚未开始。</p>}
+      <pre className={styles.draftArgsPre}>{model.displayText || (model.invalid ? '参数不完整或格式错误' : '等待参数…')}</pre>
+      {model.truncated && <small className={styles.draftArgsNotice}>参数已截断，仅显示已收到的部分。</small>}
+    </div>}
+  </li>;
+}
+
 function GroupStateIcon({ state }: { state: ToolGroupSummary['state'] }) {
   if (state === 'running') return <CircleDashed className={styles.spin} size={15} aria-hidden="true" />;
   if (state === 'failed') return <CircleX size={15} aria-hidden="true" />;
@@ -263,7 +312,8 @@ function GroupStateIcon({ state }: { state: ToolGroupSummary['state'] }) {
 type ProcessEntry =
   | { kind: 'item'; sequence: number; item: RunTimelineItem }
   | { kind: 'turn'; sequence: number; turn: LlmLiveTurnModel }
-  | { kind: 'llm-failed'; sequence: number; event: RuntimeEvent; payload: LlmFailedPayload };
+  | { kind: 'llm-failed'; sequence: number; event: RuntimeEvent; payload: LlmFailedPayload }
+  | { kind: 'args-draft'; sequence: number; draft: ToolArgsDraft };
 
 /** S2b：失败模型步骤只占一行，复用现有 FAILED 语义；模型标识留在检查器。 */
 function LlmFailedStep({ payload }: { payload: LlmFailedPayload }) {
@@ -509,6 +559,11 @@ function RunConversation({
   const failedLlmSteps = useMemo(() => events
     .filter((event) => event.eventType === 'LLM_FAILED')
     .map((event) => ({ event, payload: event.payload as LlmFailedPayload })), [events]);
+  // T-156：参数草稿 live-only；只按 runId 取当前回合，排序用首帧 sequence。
+  const toolArgsDrafts = useMemo(() => Object.values(state.toolArgsDraftsByToolCallId ?? {})
+    .filter((draft) => draft.runId === run.runId)
+    .sort((left, right) => (left.sequence ?? Number.MAX_SAFE_INTEGER) - (right.sequence ?? Number.MAX_SAFE_INTEGER)
+      || left.toolCallId.localeCompare(right.toolCallId)), [run.runId, state.toolArgsDraftsByToolCallId]);
   // 运行中同一 invocation 的正文由 live 块渲染；避免与 timeline 的 assistant 条目重复。
   const processEntries: ProcessEntry[] = [
     ...timeline.items
@@ -519,6 +574,9 @@ function RunConversation({
     ...liveTurns.map((turn) => ({ kind: 'turn' as const, sequence: turn.sequence, turn })),
     ...failedLlmSteps.map(({ event, payload }) => ({
       kind: 'llm-failed' as const, sequence: event.sequence, event, payload,
+    })),
+    ...toolArgsDrafts.map((draft) => ({
+      kind: 'args-draft' as const, sequence: draft.sequence ?? Number.MAX_SAFE_INTEGER, draft,
     })),
   ].sort((left, right) => left.sequence - right.sequence);
   // 连续工具项合组；叙述、未知降级与 live turn 都会打断分组。
@@ -744,7 +802,10 @@ function RunConversation({
             ? <LlmLiveTurn key={`llm-turn-${block.entry.turn.llmInvocationId}`} turn={block.entry.turn} />
             : block.entry.kind === 'llm-failed'
               ? <LlmFailedStep key={`llm-failed-${block.entry.event.eventId}`} payload={block.entry.payload} />
-              : <ProcessItem key={`${block.entry.item.kind}-${block.entry.sequence}`} item={block.entry.item}
+              : block.entry.kind === 'args-draft'
+                ? <ToolArgsDraftRow key={`args-draft-${block.entry.draft.toolCallId}`} draft={block.entry.draft}
+                  onWorkspaceSelect={onWorkspaceSelect} />
+                : <ProcessItem key={`${block.entry.item.kind}-${block.entry.sequence}`} item={block.entry.item}
                 runId={run.runId} selected={workspaceTarget}
                 reportCharsByOperation={reportCharsByOperation} onSelect={onWorkspaceSelect} />)}
       </ol>}

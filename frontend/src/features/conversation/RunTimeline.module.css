@@ -359,6 +359,109 @@
   color: var(--brand);
 }
 
+/* T-156 R1：草稿行末尾是独立的“在检查器中查看”操作，不与展开按钮嵌套。 */
+.draftRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+}
+
+.draftInspect {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 34px;
+  padding: 0 8px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  font-size: var(--text-xs);
+  line-height: var(--lh-ui);
+  white-space: nowrap;
+}
+
+.draftInspect:hover {
+  color: var(--ink-soft);
+  border-color: var(--line-strong);
+  background: var(--surface-muted);
+}
+
+.draftInspect:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+/* 桌面保留操作名；≤640 触控目标抬到 40px，隐藏文字避免 390 宽溢出，aria-label 仍完整。 */
+.draftInspectLabel {
+  display: inline;
+}
+
+@media (max-width: 640px) {
+  .draftInspect {
+    min-height: 40px;
+  }
+
+  .draftInspectLabel {
+    display: none;
+  }
+
+  /* 草稿行标题可能很长：窄屏允许收缩并省略，不让整行把会话列撑出横向滚动。 */
+  .draftRow .toolAction {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+/* T-156：参数草稿行沿用 36px 工具行；展开区是行下的轻量参数预览，不是新卡片。 */
+.draftToggleLabel {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: var(--lh-ui);
+  white-space: nowrap;
+}
+
+.draftArgsPanel {
+  margin: 2px 0 8px 28px;
+  padding: 8px 10px;
+  border-left: 2px solid var(--line-strong);
+  border-radius: 0 var(--radius-button) var(--radius-button) 0;
+  background: var(--surface-muted);
+}
+
+.draftArgsError {
+  margin: 0 0 6px;
+  padding: 6px 8px;
+  border-left: 2px solid var(--red);
+  background: var(--red-soft);
+  color: var(--ink-soft);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.draftArgsPre {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  color: var(--ink-soft);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.draftArgsNotice {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
 /* S2b：失败模型步骤单行可读，错误码/耗时用文字表达，不只靠红色。 */
 .failedStep {
   display: flex;

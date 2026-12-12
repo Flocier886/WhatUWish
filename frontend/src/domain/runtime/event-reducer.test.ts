@@ -850,3 +850,157 @@ describe('T-11 LLM live stream drafts', () => {
   });
 
 });
+
+describe('T-156 TOOL_ARGS_DELTA 参数草稿', () => {
+  const liveRun: RunSummary = { ...run, status: 'RUNNING' };
+  const setup = () => runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run: liveRun });
+  const delta = (
+    sequence: number,
+    chunkIndex: number,
+    argumentsDelta: string,
+    patch: Partial<{ toolCallId: string; toolName: string; llmInvocationId: string; schemaVersion: string }> = {},
+  ) => makeEvent(sequence, 'TOOL_ARGS_DELTA', {
+    llmInvocationId: 'llm-tool-1',
+    stepNo: 2,
+    toolCallId: 'call-1',
+    toolName: 'workspace_write',
+    argumentsDelta,
+    chunkIndex,
+    ...patch,
+  } as never);
+  const receive = (state: ReturnType<typeof createInitialState>, event: RuntimeEvent) =>
+    runtimeReducer(state, { type: 'EVENT_RECEIVED', event });
+
+  it('连续分片按 chunkIndex 拼接，只进草稿、不进 eventsByRunId', () => {
+    let state = setup();
+    state = receive(state, delta(1, 1, '{"path":"outputs/re'));
+    expect(state.toolArgsDraftsByToolCallId['call-1']).toMatchObject({
+      runId: liveRun.runId, llmInvocationId: 'llm-tool-1', toolName: 'workspace_write',
+      argsText: '{"path":"outputs/re', lastChunkIndex: 1, parse: 'partial', sequence: 1,
+    });
+    expect(state.eventsByRunId[liveRun.runId]).toEqual([]);
+
+    state = receive(state, delta(2, 2, 'port.md"}'));
+    expect(state.toolArgsDraftsByToolCallId['call-1'].argsText).toBe('{"path":"outputs/report.md"}');
+    expect(state.toolArgsDraftsByToolCallId['call-1'].parse).toBe('ready');
+    expect(state.eventsByRunId[liveRun.runId]).toEqual([]);
+  });
+
+  it('乱序分片缓冲后补齐；重复帧/回退帧静默丢弃', () => {
+    let state = setup();
+    state = receive(state, delta(1, 1, 'A'));
+    state = receive(state, delta(2, 3, 'C'));
+    expect(state.toolArgsDraftsByToolCallId['call-1'].argsText).toBe('A');
+    expect(state.toolArgsPendingChunksByToolCallId['call-1']).toEqual({ 3: 'C' });
+
+    state = receive(state, delta(3, 2, 'B'));
+    expect(state.toolArgsDraftsByToolCallId['call-1'].argsText).toBe('ABC');
+    expect(state.toolArgsDraftsByToolCallId['call-1'].lastChunkIndex).toBe(3);
+    expect(state.toolArgsPendingChunksByToolCallId['call-1']).toBeUndefined();
+
+    state = receive(state, delta(4, 2, '重复'));
+    state = receive(state, delta(5, 1, '回退'));
+    expect(state.toolArgsDraftsByToolCallId['call-1'].argsText).toBe('ABC');
+    expect(state.issues).toEqual([]);
+  });
+
+  it('累计重复全文静默去重，不重复字符', () => {
+    let state = setup();
+    state = receive(state, delta(1, 1, '{"a":1}'));
+    state = receive(state, delta(2, 2, '{"a":1,"b":2}'));
+    expect(state.toolArgsDraftsByToolCallId['call-1'].argsText).toBe('{"a":1,"b":2}');
+    state = receive(state, delta(3, 3, '{"a":1,"b":2}'));
+    expect(state.toolArgsDraftsByToolCallId['call-1'].argsText).toBe('{"a":1,"b":2}');
+  });
+
+  it('首帧 chunkIndex>1 建立基线，不补假前缀', () => {
+    let state = setup();
+    state = receive(state, delta(1, 3, 'C'));
+    expect(state.toolArgsDraftsByToolCallId['call-1']).toMatchObject({ argsText: 'C', lastChunkIndex: 3 });
+  });
+
+  it('JSON 结构未闭合是 partial；结构闭合但语法错误是 invalid', () => {
+    let state = setup();
+    state = receive(state, delta(1, 1, '{"path":"outputs/re'));
+    expect(state.toolArgsDraftsByToolCallId['call-1'].parse).toBe('partial');
+    state = receive(state, delta(2, 2, 'port.md"}'));
+    expect(state.toolArgsDraftsByToolCallId['call-1'].parse).toBe('ready');
+
+    let broken = setup();
+    broken = receive(broken, delta(1, 1, '{"path":}'));
+    expect(broken.toolArgsDraftsByToolCallId['call-1'].parse).toBe('invalid');
+  });
+
+  it('TOOL_STARTED 按 toolCallId 移除草稿；缺 id 时按工具名/父 invocation 兜底', () => {
+    let state = setup();
+    state = receive(state, delta(1, 1, '{"path":'));
+    state = receive(state, makeEvent(2, 'TOOL_STARTED', {
+      toolInvocationId: 'tool-1', toolCallId: 'call-1', parentLlmInvocationId: 'llm-tool-1',
+      toolName: 'workspace_write', status: 'RUNNING', argumentsSummary: 'path=report.md',
+    }));
+    expect(state.toolArgsDraftsByToolCallId).toEqual({});
+    expect(state.eventsByRunId[liveRun.runId].map((event) => event.eventType)).toEqual(['TOOL_STARTED']);
+
+    // 迟到分片不得在 STARTED 之后重建幽灵草稿。
+    state = receive(state, delta(3, 2, '"}'));
+    expect(state.toolArgsDraftsByToolCallId).toEqual({});
+
+    let fallback = setup();
+    fallback = receive(fallback, delta(1, 1, '{"path":'));
+    fallback = receive(fallback, makeEvent(2, 'TOOL_STARTED', {
+      toolInvocationId: 'tool-2', parentLlmInvocationId: 'llm-tool-1',
+      toolName: 'workspace_write', status: 'RUNNING', argumentsSummary: 'path=report.md',
+    }));
+    expect(fallback.toolArgsDraftsByToolCallId).toEqual({});
+  });
+
+  it('未知版本/非法载荷记录 issue，不建草稿、不标记 dataIncomplete', () => {
+    let state = setup();
+    state = receive(state, delta(1, 1, 'future', { schemaVersion: 'tool.args_delta.v2' }));
+    expect(state.toolArgsDraftsByToolCallId).toEqual({});
+    expect(state.issues.at(-1)?.message).toContain('未知版本的工具参数增量');
+    expect(state.runsById[liveRun.runId].dataIncomplete).toBeUndefined();
+
+    state = receive(state, delta(2, 1, '{"ok":', { toolCallId: 'call-ok' }));
+    state = receive(state, makeEvent(3, 'TOOL_ARGS_DELTA', {
+      llmInvocationId: 'llm-tool-1', toolCallId: '', toolName: 'workspace_write', argumentsDelta: 'x', chunkIndex: 1,
+    }));
+    expect(state.issues.at(-1)?.message).toContain('稳定的工具调用身份');
+    // 非法载荷只丢弃本条，不影响其他工具行。
+    expect(state.toolArgsDraftsByToolCallId['call-ok'].argsText).toBe('{"ok":');
+    expect(state.eventsByRunId[liveRun.runId]).toEqual([]);
+  });
+
+  it('重连/回放/终态清理草稿，不出现幽灵参数', () => {
+    let reconnecting = setup();
+    reconnecting = receive(reconnecting, delta(1, 1, '断线前'));
+    reconnecting = runtimeReducer(reconnecting, { type: 'STREAM_STATE_CHANGED', state: 'RECONNECTING', message: '连接中断' });
+    expect(reconnecting.toolArgsDraftsByToolCallId).toEqual({});
+    expect(reconnecting.toolArgsPendingChunksByToolCallId).toEqual({});
+
+    let replay = setup();
+    replay = receive(replay, delta(1, 1, '刷新前'));
+    replay = runtimeReducer(replay, { type: 'REPLAY_LOADED', run: liveRun, events: [] });
+    expect(replay.toolArgsDraftsByToolCallId).toEqual({});
+
+    let completed = setup();
+    completed = receive(completed, delta(1, 1, '完成前'));
+    completed = receive(completed, makeEvent(2, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '完成' }));
+    expect(completed.toolArgsDraftsByToolCallId).toEqual({});
+  });
+
+  it('多个 toolCallId 独立维护；超长参数截断并标记', () => {
+    let state = setup();
+    state = receive(state, delta(1, 1, '{"a":', { toolCallId: 'call-a' }));
+    state = receive(state, delta(2, 1, '{"b":', { toolCallId: 'call-b' }));
+    expect(state.toolArgsDraftsByToolCallId['call-a'].argsText).toBe('{"a":');
+    expect(state.toolArgsDraftsByToolCallId['call-b'].argsText).toBe('{"b":');
+
+    for (let index = 1; index <= 5; index += 1) {
+      // 每片内容不同，避免命中“重复尾段”去重。
+      state = receive(state, delta(index + 2, index, String.fromCharCode(96 + index).repeat(4000)));
+    }
+    expect(state.toolArgsDraftsByToolCallId['call-1'].argsText).toHaveLength(16000);
+    expect(state.toolArgsDraftsByToolCallId['call-1'].truncated).toBe(true);
+  });
+});

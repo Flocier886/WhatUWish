@@ -73,6 +73,27 @@
 .empty { margin: 0; color: var(--muted); font-size: var(--fs-meta); line-height: var(--lh-meta); }
 .notice { margin: 0; color: var(--muted); font-size: var(--fs-meta); line-height: var(--lh-meta); }
 
+/* T-156：参数草稿的解析失败态；执行尚未开始，不得显示成功。 */
+.argsDraftError {
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 2px solid var(--red);
+  background: var(--red-soft);
+  color: var(--ink-soft);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.spin { animation: args-draft-spin 1.15s linear infinite; }
+
+@keyframes args-draft-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin { animation: none; }
+}
+
 .emptyBlock { display: grid; gap: 4px; padding: 10px 12px; border-left: 2px solid var(--line-strong); background: var(--surface-muted); }
 .emptyBlock strong { font-size: var(--fs-meta); color: var(--ink-soft); }
 .emptyBlock p { margin: 0; color: var(--muted); font-size: var(--fs-meta); line-height: var(--lh-meta); }

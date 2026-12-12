@@ -8,6 +8,8 @@ export type RuntimeEventType =
   | 'LLM_RESPONSE'
   | 'LLM_REASONING'
   | 'LLM_STREAM_DELTA'
+  /** T-155/T-156：工具参数 live-only 增量；不落账本、不进 replay。 */
+  | 'TOOL_ARGS_DELTA'
   | 'CONTEXT_USAGE'
   | 'LLM_RETRY'
   | 'LLM_FAILED'
@@ -245,6 +247,41 @@ export interface LlmPendingChunks {
   reasoning: Record<number, string>;
   content: Record<number, string>;
 }
+
+/**
+ * T-155/T-156：工具参数 live-only 增量。
+ * `argumentsDelta` 是服务端已脱敏的新增文本；前端仍做二次脱敏/截断。
+ */
+export interface ToolArgsDeltaPayload {
+  /** 可选版本标记：缺省按 v1；未知版本记录 issue 后丢弃。 */
+  schemaVersion?: 'tool.args_delta.v1' | string;
+  llmInvocationId: string;
+  stepNo?: number;
+  toolCallId: string;
+  toolName: string;
+  argumentsDelta: string;
+  chunkIndex: number;
+}
+
+/** 按 toolCallId 维护的参数草稿；不进入 eventsByRunId/replay。 */
+export interface ToolArgsDraft {
+  runId: string;
+  llmInvocationId: string;
+  toolCallId: string;
+  toolName: string;
+  stepNo?: number;
+  argsText: string;
+  lastChunkIndex: number;
+  truncated: boolean;
+  parse: 'partial' | 'invalid' | 'ready';
+  /** 首帧事件序号，仅用于会话内稳定排序；不属于后端契约。 */
+  sequence?: number;
+  /** 首帧时间，仅用于诊断/排序兜底。 */
+  occurredAt?: string;
+}
+
+/** 每个 toolCallId 的乱序分片缓冲；补齐后按 chunkIndex 追加。 */
+export type ToolArgsPendingChunks = Record<number, string>;
 /** S2b：缓存的提供状态；NOT_SUPPORTED 时不得显示 0% 或假命中率。 */
 export type CacheStatus = 'REPORTED' | 'NOT_SUPPORTED' | 'UNKNOWN';
 /** S2b：一次实测的上下文占用；maxTokens 未配置时为 null，禁止画百分比。 */
@@ -420,6 +457,7 @@ export type RuntimePayload =
   | LlmResponsePayload
   | LlmReasoningPayload
   | LlmStreamDeltaPayload
+  | ToolArgsDeltaPayload
   | ContextUsage
   | LlmRetryPayload
   | LlmFailedPayload
@@ -514,6 +552,10 @@ export interface RuntimeConsoleState {
   llmFinalChannelsByInvocationId: Record<string, LlmFinalChannels>;
   /** T-11：乱序分片缓冲；只在草稿合并内部使用。 */
   llmPendingChunksByInvocationId: Record<string, LlmPendingChunks>;
+  /** T-156：按 toolCallId 的工具参数草稿；live-only，不进 replay。 */
+  toolArgsDraftsByToolCallId: Record<string, ToolArgsDraft>;
+  /** T-156：乱序工具参数分片；补齐后按 chunkIndex 追加。 */
+  toolArgsPendingChunksByToolCallId: Record<string, ToolArgsPendingChunks>;
   /** T-11：失败/取消时保留已收部分供展示；不参与增长。 */
   llmArchivedDraftsByRunId: Record<string, LlmStreamDraft[]>;
   /** T-18：RECONNECTING 为退避重连中，REPLAY_FALLBACK 为回退 replay + 轮询。 */

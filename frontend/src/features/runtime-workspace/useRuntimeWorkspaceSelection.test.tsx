@@ -84,6 +84,26 @@ describe('useRuntimeWorkspaceSelection', () => {
     expect(result.current.target).toEqual(second);
   });
 
+  it('T-156 R1：参数草稿被 TOOL_STARTED 清除后回退到已开始的工具操作', () => {
+    const draftTarget: RuntimeWorkspaceTarget = { kind: 'args-draft', runId: 'run-1', toolCallId: 'call-1' };
+    const started: RuntimeWorkspaceTarget = { kind: 'operation', runId: 'run-1', operationId: 'tool-1' };
+    const { result, rerender } = renderHook(
+      ({ available, latest }) => useRuntimeWorkspaceSelection('session-1', available, latest),
+      { initialProps: {
+        available: [draftTarget] as RuntimeWorkspaceTarget[],
+        latest: draftTarget as RuntimeWorkspaceTarget | undefined,
+      } },
+    );
+    act(() => result.current.select(draftTarget));
+    expect(result.current.view).toBe('process');
+    expect(result.current.target).toEqual(draftTarget);
+
+    // STARTED 后草稿从 available 移除、正式 operation 进入投影。
+    rerender({ available: [started], latest: started });
+    expect(result.current.target).toEqual(started);
+    expect(result.current.view).toBe('process');
+  });
+
   it('会话切换时重置目标并关闭移动 Sheet', () => {
     const matchMedia = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true } as MediaQueryList);
     const { result, rerender } = renderHook(

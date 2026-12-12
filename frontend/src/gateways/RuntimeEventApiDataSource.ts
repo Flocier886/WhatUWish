@@ -77,6 +77,8 @@ export interface SessionRunSummarySource {
 
 const eventTypes = new Set<RuntimeEvent['eventType']>([
   'RUN_STARTED', 'INPUT_FILE', 'RUN_STATUS', 'LLM_RESPONSE', 'LLM_REASONING', 'LLM_STREAM_DELTA',
+  // T-155/T-156：工具参数 live-only 增量必须放行 SSE；reducer 只进草稿、不进 replay。
+  'TOOL_ARGS_DELTA',
   'CONTEXT_USAGE', 'LLM_RETRY', 'LLM_FAILED',
   'TOOL_STARTED', 'TOOL_PROGRESS', 'REPORT_CONTENT_DELTA', 'TOOL_RESULT', 'ARTIFACT_CREATED', 'DESKTOP_CONTROL', 'RUN_WAITING_USER_INPUT', 'RUN_COMPLETED', 'RUN_FAILED', 'RUN_CANCELLED',
   'RUN_SUPERSEDED',

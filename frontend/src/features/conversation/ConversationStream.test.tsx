@@ -1506,3 +1506,139 @@ describe('ConversationStream T-154 逐回合水合', () => {
     expect(screen.getByTestId('turn-reconnecting')).toHaveTextContent('重连中');
   });
 });
+
+describe('ConversationStream T-156 工具参数草稿', () => {
+  const toolArgsEvent = (
+    sequence: number,
+    chunkIndex: number,
+    argumentsDelta: string,
+    patch: Partial<{ toolCallId: string; toolName: string }> = {},
+  ): RuntimeEvent => ({
+    schemaVersion: 'v1',
+    eventId: `tool-args-${sequence}`,
+    sequence,
+    eventType: 'TOOL_ARGS_DELTA',
+    occurredAt: '2026-12-12T10:15:30.000Z',
+    sessionId: t11LiveRun.sessionId,
+    runId: t11LiveRun.runId,
+    requestId: t11LiveRun.requestId,
+    agentId: t11LiveRun.agentId,
+    payload: {
+      llmInvocationId: 'llm-tool-1', stepNo: 2, toolCallId: 'call_abc', toolName: 'workspace_write',
+      argumentsDelta, chunkIndex, ...patch,
+    },
+  });
+  const withDraft = (...events: RuntimeEvent[]) => events.reduce(
+    (state, event) => runtimeReducer(state, { type: 'EVENT_RECEIVED', event }),
+    runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run: t11LiveRun }),
+  );
+
+  it('首帧出现“准备调用 {name}”/“参数中”，展开显示随帧增长的参数', async () => {
+    const user = userEvent.setup();
+    const partial = withDraft(toolArgsEvent(1, 1, '{"path":"outputs/re'));
+    const { rerender } = render(<ConversationStream state={partial} />);
+
+    const row = screen.getByTestId('tool-args-draft-call_abc');
+    expect(row).toHaveTextContent('准备调用 workspace_write');
+    expect(row).toHaveTextContent('参数中');
+    expect(row).toHaveAttribute('data-state', 'PREPARING');
+    expect(row).toHaveAttribute('aria-expanded', 'false');
+
+    await user.click(row);
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('tool-args-preview-call_abc')).toHaveTextContent('{"path":"outputs/re');
+    expect(screen.getByTestId('tool-args-preview-call_abc')).not.toHaveTextContent('参数不完整');
+
+    // 参数生成完毕但 TOOL_STARTED 未到：显示“参数已就绪”，预览随帧增长。
+    const complete = withDraft(toolArgsEvent(1, 1, '{"path":"outputs/re'), toolArgsEvent(2, 2, 'port.md"}'));
+    rerender(<ConversationStream state={complete} />);
+    expect(screen.getByTestId('tool-args-draft-call_abc')).toHaveTextContent('参数已就绪');
+    expect(screen.getByTestId('tool-args-preview-call_abc')).toHaveTextContent('{"path":"outputs/report.md"}');
+  });
+
+  it('解析失败显示错误态，不显示成功/完成', async () => {
+    const state = withDraft(toolArgsEvent(1, 1, '{"path":}'));
+    render(<ConversationStream state={state} />);
+
+    const row = screen.getByTestId('tool-args-draft-call_abc');
+    expect(row).toHaveTextContent('参数不完整或格式错误');
+    expect(row).toHaveAttribute('data-state', 'INVALID');
+    expect(screen.queryByText(/参数已就绪/)).not.toBeInTheDocument();
+    await userEvent.setup().click(row);
+    expect(screen.getByRole('alert')).toHaveTextContent('参数不完整或格式错误');
+  });
+
+  it('展开预览二次脱敏，不出现 storageKey/storageRef、Bearer、sk-', async () => {
+    const state = withDraft(toolArgsEvent(1, 1, JSON.stringify({
+      storageKey: 'private-key', storageRef: '/private/ref',
+      authorization: 'Bearer secret-token-123', apiKey: 'sk-abcdef123456',
+      path: 'outputs/report.md',
+    })));
+    render(<ConversationStream state={state} />);
+    await userEvent.setup().click(screen.getByTestId('tool-args-draft-call_abc'));
+
+    const preview = screen.getByTestId('tool-args-preview-call_abc');
+    expect(preview).toHaveTextContent('outputs/report.md');
+    expect(preview).not.toHaveTextContent('private-key');
+    expect(preview).not.toHaveTextContent('/private/ref');
+    expect(preview).not.toHaveTextContent('secret-token-123');
+    expect(preview).not.toHaveTextContent('sk-abcdef123456');
+    expect(preview).not.toHaveTextContent('storageKey');
+    expect(preview).not.toHaveTextContent('storageRef');
+  });
+
+  it('R1：展开与“在检查器中查看”是两个独立操作，键盘 Tab 可达', async () => {
+    const user = userEvent.setup();
+    const onWorkspaceSelect = vi.fn();
+    const state = withDraft(toolArgsEvent(1, 1, '{"path":"outputs/re'));
+    render(<ConversationStream state={state} onWorkspaceSelect={onWorkspaceSelect} />);
+
+    const expand = screen.getByTestId('tool-args-draft-call_abc');
+    const inspect = screen.getByTestId('tool-args-inspect-call_abc');
+    expect(inspect).toHaveAccessibleName(`在检查器中查看 准备调用 workspace_write 的参数`);
+    expect(expand).toHaveAttribute('aria-expanded', 'false');
+    // 不嵌套 button：两个操作互为兄弟，点击任一不会触发另一操作。
+    expect(expand.querySelector('button')).toBeNull();
+    expect(inspect.querySelector('button')).toBeNull();
+    expect(expand.contains(inspect)).toBe(false);
+    expect(inspect.contains(expand)).toBe(false);
+
+    await user.click(inspect);
+    expect(onWorkspaceSelect).toHaveBeenCalledWith({
+      kind: 'args-draft', runId: t11LiveRun.runId, toolCallId: 'call_abc',
+    });
+    // 打开检查器不改变行内展开状态。
+    expect(expand).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('tool-args-preview-call_abc')).not.toBeInTheDocument();
+
+    expand.focus();
+    await user.tab();
+    expect(inspect).toHaveFocus();
+  });
+
+  it('TOOL_STARTED 到达后草稿替换为正式工具行，不出现重复工具行', () => {
+    const state = runtimeReducer(withDraft(toolArgsEvent(1, 1, '{"path":"outputs/report.md"')), {
+      type: 'EVENT_RECEIVED',
+      event: {
+        schemaVersion: 'v1', eventId: 'tool-started-2', sequence: 2, eventType: 'TOOL_STARTED',
+        occurredAt: '2026-12-12T10:15:31.000Z', sessionId: t11LiveRun.sessionId, runId: t11LiveRun.runId,
+        requestId: t11LiveRun.requestId, agentId: t11LiveRun.agentId,
+        payload: {
+          toolInvocationId: 'tool-1', toolCallId: 'call_abc', parentLlmInvocationId: 'llm-tool-1',
+          toolName: 'workspace_write', status: 'RUNNING', argumentsSummary: 'path=outputs/report.md',
+        },
+      },
+    });
+    render(<ConversationStream state={state} />);
+
+    expect(screen.queryByTestId('tool-args-draft-call_abc')).not.toBeInTheDocument();
+    expect(screen.getByTestId('tool-step-tool-1')).toBeInTheDocument();
+    expect(screen.getAllByTestId(/^tool-step-/u)).toHaveLength(1);
+  });
+
+  it('草稿不进入事件列表/replay 投影', () => {
+    const state = withDraft(toolArgsEvent(1, 1, '{"path":'));
+    expect(state.eventsByRunId[t11LiveRun.runId]).toEqual([]);
+    expect(state.toolArgsDraftsByToolCallId['call_abc'].argsText).toBe('{"path":');
+  });
+});

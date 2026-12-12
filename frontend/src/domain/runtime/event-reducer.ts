@@ -3,7 +3,7 @@ import {
   type ArtifactViewV1,
 } from '@/features/artifacts/view/ArtifactView';
 import { latestContextUsage, sanitizeContextUsage, sanitizeLlmFailed, sanitizeLlmRetry } from './observability';
-import type { ArtifactCreatedPayload, ArtifactPreviewDescriptor, ArtifactReference, LlmFinalChannels, LlmPendingChunks, LlmResponsePayload, LlmRetryPayload, LlmStreamChannel, LlmStreamDeltaPayload, LlmStreamDraft, ReportContentDeltaPayload, ReportLiveDraft, RunSummary, RunSupersededPayload, RuntimeConsoleState, RuntimeEvent, RuntimeIssue, SupersedeMode, ToolProgressPayload, ToolStartedPayload } from './types';
+import type { ArtifactCreatedPayload, ArtifactPreviewDescriptor, ArtifactReference, LlmFinalChannels, LlmPendingChunks, LlmResponsePayload, LlmRetryPayload, LlmStreamChannel, LlmStreamDeltaPayload, LlmStreamDraft, ReportContentDeltaPayload, ReportLiveDraft, RunSummary, RunSupersededPayload, RuntimeConsoleState, RuntimeEvent, RuntimeIssue, SupersedeMode, ToolArgsDeltaPayload, ToolArgsDraft, ToolArgsPendingChunks, ToolProgressPayload, ToolStartedPayload } from './types';
 import { isTerminalStatus } from './types';
 
 export type RuntimeAction =
@@ -34,6 +34,8 @@ export const createInitialState = (sessionId = ''): RuntimeConsoleState => ({
   llmDraftsByInvocationId: {},
   llmFinalChannelsByInvocationId: {},
   llmPendingChunksByInvocationId: {},
+  toolArgsDraftsByToolCallId: {},
+  toolArgsPendingChunksByToolCallId: {},
   llmArchivedDraftsByRunId: {},
   streamState: 'IDLE',
   issues: [],
@@ -431,6 +433,224 @@ function applyLlmStreamDelta(
   };
 }
 
+const TOOL_ARGS_SCHEMA_VERSION = 'tool.args_delta.v1';
+const MAX_TOOL_ARGS_CHUNK_LENGTH = 4000;
+const MAX_TOOL_ARGS_TEXT_LENGTH = 16000;
+
+type ToolArgsValidation =
+  | { kind: 'accepted'; payload: ToolArgsDeltaPayload }
+  | { kind: 'unknown-version' }
+  | { kind: 'invalid'; message: string };
+
+function sanitizeToolArgsDelta(payload: Partial<ToolArgsDeltaPayload> | undefined): ToolArgsValidation {
+  if (!payload) return { kind: 'invalid', message: '工具参数增量缺少 payload。' };
+  // 后端当前不带版本；一旦带版本则只接受 v1，未知版本记录后丢弃。
+  if (payload.schemaVersion !== undefined && payload.schemaVersion !== TOOL_ARGS_SCHEMA_VERSION) {
+    return { kind: 'unknown-version' };
+  }
+  const llmInvocationId = typeof payload.llmInvocationId === 'string' ? payload.llmInvocationId.trim() : '';
+  const toolCallId = typeof payload.toolCallId === 'string' ? payload.toolCallId.trim() : '';
+  const toolName = typeof payload.toolName === 'string' ? payload.toolName.trim() : '';
+  if (!llmInvocationId || !toolCallId || !toolName) {
+    return { kind: 'invalid', message: '工具参数增量缺少稳定的工具调用身份。' };
+  }
+  if (!Number.isInteger(payload.chunkIndex) || Number(payload.chunkIndex) < 1) {
+    return { kind: 'invalid', message: '工具参数增量的 chunkIndex 无效。' };
+  }
+  if (typeof payload.argumentsDelta !== 'string' || payload.argumentsDelta.length < 1
+    || payload.argumentsDelta.length > MAX_TOOL_ARGS_CHUNK_LENGTH) {
+    return { kind: 'invalid', message: '工具参数增量的文本为空或超过单条上限。' };
+  }
+  const sanitized: ToolArgsDeltaPayload = {
+    schemaVersion: TOOL_ARGS_SCHEMA_VERSION,
+    llmInvocationId,
+    toolCallId,
+    toolName,
+    argumentsDelta: payload.argumentsDelta,
+    chunkIndex: Number(payload.chunkIndex),
+  };
+  if (typeof payload.stepNo === 'number' && Number.isInteger(payload.stepNo) && payload.stepNo >= 0) {
+    sanitized.stepNo = payload.stepNo;
+  }
+  return { kind: 'accepted', payload: sanitized };
+}
+
+/**
+ * 累计重复文本静默去重：网关可能重复发送全文或已发送的尾段。
+ * - 新文本以已有全文为前缀 → 用新全文替换（累计快照）；
+ * - 新文本是已有文本的后缀 → 丢弃（重复尾段）；
+ * - 否则按新增文本追加。
+ */
+function appendToolArgsText(existing: string, delta: string): string {
+  if (!existing) return delta;
+  if (delta === existing) return existing;
+  if (delta.startsWith(existing)) return delta;
+  // 累计全文的下一个快照会把末尾闭括号后移（`{"a":1}` → `{"a":1,"b":2}`），
+  // 去掉已有末尾闭括号后再做前缀判断，避免误拼成两份全文。
+  const withoutClosers = existing.replace(/[}\]]+$/u, '');
+  if (withoutClosers && delta.startsWith(withoutClosers)) return delta;
+  if (existing.endsWith(delta)) return existing;
+  return existing + delta;
+}
+
+/**
+ * 流式 JSON 无法用 JSON.parse 区分“尚未生成完”与“语法错误”：
+ * - 解析成功 → ready；
+ * - 字符串/括号未闭合、末尾是 `:`/`,` → partial（继续等参数）；
+ * - 结构已闭合但解析失败 → invalid（显示“参数不完整或格式错误”）。
+ */
+function parseToolArgsText(text: string): ToolArgsDraft['parse'] {
+  const trimmed = text.trim();
+  if (!trimmed) return 'partial';
+  if (/^(?:t|tr|tru|f|fa|fal|fals|n|nu|nul)$/i.test(trimmed)) return 'partial';
+  try {
+    JSON.parse(trimmed);
+    return 'ready';
+  } catch {
+    // 继续做结构完整性判断。
+  }
+  let inString = false;
+  let escaped = false;
+  let depth = 0;
+  for (const char of text) {
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') inString = true;
+    else if (char === '{' || char === '[') depth += 1;
+    else if (char === '}' || char === ']') {
+      depth -= 1;
+      if (depth < 0) return 'invalid';
+    }
+  }
+  if (inString || escaped || depth > 0) return 'partial';
+  if (/[:,]\s*$/.test(trimmed)) return 'partial';
+  return 'invalid';
+}
+
+function withToolArgsText(draft: ToolArgsDraft, text: string, lastChunkIndex: number): ToolArgsDraft {
+  const truncated = draft.truncated || text.length > MAX_TOOL_ARGS_TEXT_LENGTH;
+  const argsText = text.length > MAX_TOOL_ARGS_TEXT_LENGTH ? text.slice(0, MAX_TOOL_ARGS_TEXT_LENGTH) : text;
+  return {
+    ...draft,
+    argsText,
+    lastChunkIndex,
+    truncated,
+    parse: parseToolArgsText(argsText),
+  };
+}
+
+/** 当前 index 补齐后，把后续连续缓冲分片按序并入。 */
+function flushToolArgsPending(
+  draft: ToolArgsDraft,
+  pending: ToolArgsPendingChunks,
+): { draft: ToolArgsDraft; pending: ToolArgsPendingChunks } {
+  let next = draft;
+  let index = next.lastChunkIndex + 1;
+  while (pending[index] !== undefined) {
+    next = withToolArgsText(next, appendToolArgsText(next.argsText, pending[index]), index);
+    index += 1;
+  }
+  const remaining: ToolArgsPendingChunks = {};
+  Object.entries(pending).forEach(([key, value]) => {
+    const chunkIndex = Number(key);
+    if (chunkIndex > next.lastChunkIndex) remaining[chunkIndex] = value;
+  });
+  return { draft: next, pending: remaining };
+}
+
+function applyToolArgsDelta(
+  state: RuntimeConsoleState,
+  event: RuntimeEvent,
+  payload: ToolArgsDeltaPayload,
+): RuntimeConsoleState {
+  const toolCallId = payload.toolCallId;
+  // TOOL_STARTED/TOOL_RESULT 已收敛的调用：迟到分片不得重建幽灵草稿。
+  const started = (state.eventsByRunId[event.runId] ?? []).some((item) => {
+    if (item.eventType !== 'TOOL_STARTED' && item.eventType !== 'TOOL_RESULT') return false;
+    return (item.payload as { toolCallId?: unknown }).toolCallId === toolCallId;
+  });
+  if (started) return state;
+  const existing = state.toolArgsDraftsByToolCallId[toolCallId];
+  if (existing && existing.runId !== event.runId) {
+    return appendIssue(state, {
+      id: `tool-args-${Date.now()}-${state.issues.length}`,
+      runId: event.runId,
+      sessionId: event.sessionId,
+      message: '工具参数增量归属的 Run 与已有草稿冲突，已丢弃。',
+    });
+  }
+  const pending: ToolArgsPendingChunks = { ...(state.toolArgsPendingChunksByToolCallId[toolCallId] ?? {}) };
+  // 重复或回退：静默丢弃，不报错。
+  if (payload.chunkIndex <= (existing?.lastChunkIndex ?? 0) || pending[payload.chunkIndex] !== undefined) {
+    return state;
+  }
+
+  let draft: ToolArgsDraft = existing ?? {
+    runId: event.runId,
+    llmInvocationId: payload.llmInvocationId,
+    toolCallId,
+    toolName: payload.toolName,
+    argsText: '',
+    lastChunkIndex: 0,
+    truncated: false,
+    parse: 'partial',
+    sequence: event.sequence,
+    occurredAt: event.occurredAt,
+  };
+  if (payload.stepNo !== undefined) draft = { ...draft, stepNo: payload.stepNo };
+  // 首帧（或重连后的首帧）可能不是 chunkIndex=1：直接建立基线，不补假前缀。
+  if (!existing || payload.chunkIndex === draft.lastChunkIndex + 1) {
+    draft = withToolArgsText(draft, appendToolArgsText(draft.argsText, payload.argumentsDelta), payload.chunkIndex);
+  } else {
+    pending[payload.chunkIndex] = payload.argumentsDelta;
+  }
+  const flushed = flushToolArgsPending(draft, pending);
+
+  const pendingByTool = { ...state.toolArgsPendingChunksByToolCallId };
+  if (Object.keys(flushed.pending).length > 0) pendingByTool[toolCallId] = flushed.pending;
+  else delete pendingByTool[toolCallId];
+  return {
+    ...state,
+    toolArgsDraftsByToolCallId: { ...state.toolArgsDraftsByToolCallId, [toolCallId]: flushed.draft },
+    toolArgsPendingChunksByToolCallId: pendingByTool,
+  };
+}
+
+/** 移除某 Run（或指定 toolCallId）的工具参数草稿与缓冲；用于 STARTED/终态/重连收敛。 */
+function clearToolArgsForRun(
+  state: RuntimeConsoleState,
+  runId: string,
+  toolCallId?: string,
+): RuntimeConsoleState {
+  const draftEntries = Object.entries(state.toolArgsDraftsByToolCallId)
+    .filter(([id, draft]) => draft.runId === runId && (!toolCallId || id === toolCallId));
+  if (draftEntries.length === 0) return state;
+  const removedIds = new Set(draftEntries.map(([id]) => id));
+  const drafts = Object.fromEntries(Object.entries(state.toolArgsDraftsByToolCallId)
+    .filter(([id]) => !removedIds.has(id)));
+  const pending = Object.fromEntries(Object.entries(state.toolArgsPendingChunksByToolCallId)
+    .filter(([id]) => !removedIds.has(id)));
+  return { ...state, toolArgsDraftsByToolCallId: drafts, toolArgsPendingChunksByToolCallId: pending };
+}
+
+/** TOOL_STARTED 用 argumentsSummary 收敛草稿；缺 toolCallId 时按 Run+工具名+父 invocation 兜底匹配。 */
+function clearToolArgsForStarted(
+  state: RuntimeConsoleState,
+  event: RuntimeEvent,
+  payload: Partial<ToolStartedPayload>,
+): RuntimeConsoleState {
+  const toolCallId = typeof payload.toolCallId === 'string' ? payload.toolCallId.trim() : '';
+  if (toolCallId) return clearToolArgsForRun(state, event.runId, toolCallId);
+  const match = Object.entries(state.toolArgsDraftsByToolCallId).find(([, draft]) => draft.runId === event.runId
+    && draft.toolName === payload.toolName
+    && (!payload.parentLlmInvocationId || draft.llmInvocationId === payload.parentLlmInvocationId));
+  return match ? clearToolArgsForRun(state, event.runId, match[0]) : state;
+}
+
 /**
  * 终态事件是权威全文：对应 channel 草稿立即清空并标记 final。
  * 最终文本仍从事件投影渲染，不使用草稿二次清洗结果生成终态（D-041）。
@@ -741,6 +961,27 @@ function ingestEvent(state: RuntimeConsoleState, event: RuntimeEvent, allowLlmBa
     const payload = sanitizeLlmFailed(event.payload);
     if (payload) acceptedEvent = { ...event, payload };
   }
+  if (event.eventType === 'TOOL_ARGS_DELTA') {
+    const validation = sanitizeToolArgsDelta(event.payload as Partial<ToolArgsDeltaPayload> | undefined);
+    if (validation.kind === 'unknown-version') {
+      return appendIssue(state, {
+        id: `tool-args-version-${Date.now()}-${state.issues.length}`,
+        runId: event.runId,
+        sessionId: event.sessionId,
+        message: '收到未知版本的工具参数增量事件，已忽略。',
+      });
+    }
+    if (validation.kind === 'invalid') {
+      return appendIssue(state, {
+        id: `tool-args-invalid-${Date.now()}-${state.issues.length}`,
+        runId: event.runId,
+        sessionId: event.sessionId,
+        message: validation.message,
+      });
+    }
+    // live-only：只并入参数草稿，不进入 eventsByRunId/replay。
+    return applyToolArgsDelta(state, event, validation.payload);
+  }
   if (event.eventType === 'LLM_STREAM_DELTA') {
     const validation = sanitizeLlmStreamDelta(event.payload as Partial<LlmStreamDeltaPayload> | undefined);
     if (validation.kind === 'unknown-version') {
@@ -779,11 +1020,23 @@ function ingestEvent(state: RuntimeConsoleState, event: RuntimeEvent, allowLlmBa
   if (acceptedEvent.eventType === 'LLM_RESPONSE' || acceptedEvent.eventType === 'LLM_REASONING') {
     nextWithDraft = applyLlmFinalEvent(nextWithDraft, acceptedEvent);
   }
+  if (acceptedEvent.eventType === 'TOOL_STARTED') {
+    nextWithDraft = clearToolArgsForStarted(nextWithDraft, acceptedEvent, acceptedEvent.payload as Partial<ToolStartedPayload>);
+  }
+  if (acceptedEvent.eventType === 'TOOL_RESULT') {
+    const payload = acceptedEvent.payload as { toolCallId?: string; toolName?: string; parentLlmInvocationId?: string };
+    const toolCallId = typeof payload.toolCallId === 'string' ? payload.toolCallId.trim() : '';
+    nextWithDraft = toolCallId
+      ? clearToolArgsForRun(nextWithDraft, event.runId, toolCallId)
+      : clearToolArgsForStarted(nextWithDraft, acceptedEvent, { toolName: payload.toolName, parentLlmInvocationId: payload.parentLlmInvocationId });
+  }
   if (acceptedEvent.eventType === 'RUN_COMPLETED' || acceptedEvent.eventType === 'RUN_FAILED'
     || acceptedEvent.eventType === 'RUN_CANCELLED') {
     nextWithDraft = clearReportDraftsForRun(nextWithDraft, event.runId);
     nextWithDraft = clearLlmStreamForRun(nextWithDraft, event.runId,
       acceptedEvent.eventType === 'RUN_COMPLETED' ? 'drop' : 'archive');
+    // 参数草稿是 live-only；终态后不应残留，refresh/replay 也不重放。
+    nextWithDraft = clearToolArgsForRun(nextWithDraft, event.runId);
   }
   if (event.eventType === 'ARTIFACT_CREATED') {
     const artifact = sanitizeArtifact(event.payload as ArtifactCreatedPayload, event.runId);
@@ -849,7 +1102,8 @@ export function runtimeReducer(state: RuntimeConsoleState, action: RuntimeAction
         .map((run) => run.runId);
       // 断线/重连：清掉可能过期的 live 草稿；当前轮由最终事件补齐，不展示旧草稿拼接。
       return activeRunIds.reduce((current, runId) => {
-        const cleared = clearLlmStreamForRun(current, runId, 'keep');
+        // 参数草稿是 live-only 的临时拼接：重连/回退后不得继续展示旧草稿。
+        const cleared = clearToolArgsForRun(clearLlmStreamForRun(current, runId, 'keep'), runId);
         return action.state === 'ERROR' ? clearReportDraftsForRun(cleared, runId) : cleared;
       }, next);
     }
@@ -859,13 +1113,17 @@ export function runtimeReducer(state: RuntimeConsoleState, action: RuntimeAction
       // 本页面创建并跟踪的 Run 即使走 replay 对齐也仍是 live 结果，不能显示“回放 · 只读”。
       const liveOrigin = previous?.isHistorical === false;
       const replayingRun = { ...action.run, status: 'RUNNING' as const, finishedAt: undefined, summary: undefined, error: undefined, isHistorical: !liveOrigin };
-      let next = clearLlmStreamForRun(
-        clearReportDraftsForRun(
-          addRun({ ...state, eventsByRunId: { ...state.eventsByRunId, [action.run.runId]: [] } }, replayingRun),
+      // live-only 参数草稿不重放：replay 开始即清除，随后只由 TOOL_STARTED 收敛。
+      let next = clearToolArgsForRun(
+        clearLlmStreamForRun(
+          clearReportDraftsForRun(
+            addRun({ ...state, eventsByRunId: { ...state.eventsByRunId, [action.run.runId]: [] } }, replayingRun),
+            action.run.runId,
+          ),
           action.run.runId,
+          'drop',
         ),
         action.run.runId,
-        'drop',
       );
       [...action.events].sort((left, right) => left.sequence - right.sequence).forEach((event) => { next = ingestEvent(next, event); });
       // T-32：非终态 replay 不继承旧摘要，避免运行中误显示上一次完成结果。

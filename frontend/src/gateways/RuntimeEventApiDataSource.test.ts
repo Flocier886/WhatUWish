@@ -300,24 +300,28 @@ describe('RuntimeEventApiDataSource', () => {
     expect(listener.mock.calls.map(([event]) => event.eventType)).toEqual(['RUN_STARTED', 'RUN_CANCELLED']);
   });
 
-  it('SSE 放行 LLM_STREAM_DELTA 与 LLM_REASONING，不把 live 增量当成协议损坏', async () => {
+  it('SSE 放行 TOOL_ARGS_DELTA、LLM_STREAM_DELTA 与 LLM_REASONING，不把 live 增量当成协议损坏', async () => {
     const base = { schemaVersion: 'v1', occurredAt: '2026-12-06T00:00:00Z',
       sessionId: 'session-a', runId: 'run-stream', requestId: 'request-stream', agentId: 'react-runtime' };
     const started = { ...base, eventId: 'event-1', sequence: 1, eventType: 'RUN_STARTED', payload: { status: 'RUNNING', task: '任务' } };
-    const delta = { ...base, eventId: 'event-2', sequence: 2, eventType: 'LLM_STREAM_DELTA', payload: {
+    const toolArgs = { ...base, eventId: 'event-tool-args', sequence: 2, eventType: 'TOOL_ARGS_DELTA', payload: {
+      llmInvocationId: 'llm-1', stepNo: 2, toolCallId: 'call-1', toolName: 'workspace_write',
+      argumentsDelta: '{"path":"outputs/re', chunkIndex: 1,
+    } };
+    const delta = { ...base, eventId: 'event-2', sequence: 3, eventType: 'LLM_STREAM_DELTA', payload: {
       schemaVersion: 'llm.stream_delta.v1', llmInvocationId: 'llm-1', channel: 'content', chunkIndex: 1, text: ' ',
     } };
-    const reasoning = { ...base, eventId: 'event-3', sequence: 3, eventType: 'LLM_REASONING', payload: {
+    const reasoning = { ...base, eventId: 'event-3', sequence: 4, eventType: 'LLM_REASONING', payload: {
       llmInvocationId: 'llm-1', scene: 'llm_reasoning', text: '先确认价格页。',
     } };
-    const response = { ...base, eventId: 'event-4', sequence: 4, eventType: 'LLM_RESPONSE', payload: {
+    const response = { ...base, eventId: 'event-4', sequence: 5, eventType: 'LLM_RESPONSE', payload: {
       llmInvocationId: 'llm-1', scene: 'react_tool_ask', text: '核对公开定价。',
     } };
-    const completed = { ...base, eventId: 'event-5', sequence: 5, eventType: 'RUN_COMPLETED', payload: { status: 'COMPLETED', summary: '核对公开定价。' } };
+    const completed = { ...base, eventId: 'event-5', sequence: 6, eventType: 'RUN_COMPLETED', payload: { status: 'COMPLETED', summary: '核对公开定价。' } };
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(encoder.encode([started, delta, reasoning, response, completed]
+        controller.enqueue(encoder.encode([started, toolArgs, delta, reasoning, response, completed]
           .map((event) => `event: runtime-event\ndata: ${JSON.stringify(event)}\n\n`).join('')));
         controller.close();
       },
@@ -332,7 +336,7 @@ describe('RuntimeEventApiDataSource', () => {
     await expect(source.subscribeRunEvents(run.runId, listener, new AbortController().signal)).resolves.toBeUndefined();
 
     expect(listener.mock.calls.map(([event]) => event.eventType)).toEqual([
-      'RUN_STARTED', 'LLM_STREAM_DELTA', 'LLM_REASONING', 'LLM_RESPONSE', 'RUN_COMPLETED',
+      'RUN_STARTED', 'TOOL_ARGS_DELTA', 'LLM_STREAM_DELTA', 'LLM_REASONING', 'LLM_RESPONSE', 'RUN_COMPLETED',
     ]);
   });
 

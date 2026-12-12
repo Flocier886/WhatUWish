@@ -225,6 +225,33 @@ describe('RuntimeWorkspace', () => {
     expect(css).toMatch(/\.facts dt[^}]*font-size:\s*var\(--fs-meta\)/s);
   });
 
+  it('T-156 R1：args-draft target 直接展示参数草稿，不需要 RuntimeOperation', () => {
+    const runtimeProps = props();
+    render(<RuntimeWorkspace {...runtimeProps}
+      target={{ kind: 'args-draft', runId: 'run-1', toolCallId: 'call-1' }}
+      operationsByRunId={{ 'run-1': [] }}
+      toolArgsDraftsByToolCallId={{ 'call-1': {
+        runId: 'run-1', llmInvocationId: 'llm-1', toolCallId: 'call-1', toolName: 'workspace_write',
+        argsText: '{"path":"outputs/report.md"', lastChunkIndex: 1, truncated: false, parse: 'partial',
+      } }} />);
+
+    expect(screen.getByTestId('tool-args-draft-panel')).toHaveTextContent('参数中');
+    expect(screen.getByTestId('tool-args-draft-panel-text')).toHaveTextContent('outputs/report.md');
+    expect(screen.getByRole('complementary', { name: '运行详情工作区' }).querySelector('header')?.textContent)
+      .toContain('工具参数');
+    expect(screen.queryByText(/已不在当前会话投影中/)).not.toBeInTheDocument();
+  });
+
+  it('T-156 R1：草稿已被 STARTED 清除时 target 回退前不空白、不崩', () => {
+    const runtimeProps = props();
+    render(<RuntimeWorkspace {...runtimeProps}
+      target={{ kind: 'args-draft', runId: 'run-1', toolCallId: 'call-gone' }}
+      operationsByRunId={{ 'run-1': [] }} />);
+
+    expect(screen.getByTestId('tool-args-draft-ended')).toHaveTextContent('该参数草稿已结束');
+    expect(screen.getByRole('complementary', { name: '运行详情工作区' })).toBeInTheDocument();
+  });
+
   it('阶段摘要与详情按 Markdown 渲染，不出现字面量 ## 或表格分隔符', () => {
     const runtimeProps = props();
     const stage = {
