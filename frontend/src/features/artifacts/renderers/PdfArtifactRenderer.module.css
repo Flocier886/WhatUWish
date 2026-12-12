@@ -1,23 +1,198 @@
-.reader { position: relative; min-width: 0; display: flex; flex-direction: column; width: 100%; min-height: 350px; height: min(72vh, 850px); border: 1px solid #d7dade; background: #f3f4f5; }
-.toolbar { flex: 0 0 42px; display: flex; align-items: center; justify-content: center; gap: 4px; padding: 4px; border-bottom: 1px solid #d7dade; background: white; }
-.toolbar button { width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 4px; background: transparent; color: #454c53; }
+/* T-20261212-150：连续阅读器。.reader 高度与 PdfPreviewFallback.module.css 保持一致，
+   懒加载占位切到阅读器时 1440/390 都不跳。 */
+.reader {
+  box-sizing: border-box;
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 350px;
+  height: min(72vh, 850px);
+  border: 1px solid #d7dade;
+  background: #f3f4f5;
+}
+.toolbar {
+  flex: 0 0 auto;
+  min-height: 42px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 8px;
+  padding: 4px;
+  border-bottom: 1px solid #d7dade;
+  background: white;
+}
+.toolbarGroup { display: flex; align-items: center; gap: 4px; }
+.toolbar button {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #454c53;
+}
 .toolbar button:hover:not(:disabled) { background: #edf0f2; }
 .toolbar button:disabled { opacity: .35; }
+.toolbar button:focus-visible { outline: 2px solid var(--focus, #2f6fed); outline-offset: -1px; }
+.toolbar .fitButton {
+  width: auto;
+  min-width: 44px;
+  padding: 0 8px;
+  font-size: var(--fs-meta);
+  color: #454c53;
+}
+.toolbar .fitButton[aria-pressed="true"] { background: #e6ecf8; color: #1f4b99; }
 .pageInput { white-space: nowrap; font-size: var(--fs-meta); color: #596168; }
-.pageInput input { width: 37px; padding: 4px 2px; border: 1px solid #d1d6da; background: white; color: #252a2e; text-align: center; font: inherit; }
-.separator { width: 1px; height: 18px; margin: 0 4px; background: #d8dcdf; }
-.zoom { min-width: 40px; text-align: center; font-size: var(--fs-meta); }
-.pageScroller { min-width: 0; min-height: 0; flex: 1; overflow: auto; scrollbar-gutter: stable; padding: 16px 10px; }
-/* 滚动区可聚焦，键盘用户可直接滚动页面（axe scrollable-region-focusable）。 */
+.pageInput input {
+  width: 46px;
+  height: 30px;
+  box-sizing: border-box;
+  padding: 3px 2px;
+  border: 1px solid #d1d6da;
+  background: white;
+  color: #252a2e;
+  text-align: center;
+  font: inherit;
+}
+.pageInput input:focus-visible { outline: 2px solid var(--focus, #2f6fed); outline-offset: -1px; }
+.separator { width: 1px; height: 18px; margin: 0 2px; background: #d8dcdf; }
+.zoom { min-width: 40px; text-align: center; font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
+/* 滚动条占位由 scrollbar-gutter 预留；内边距在 .pages 内，和 pdfLayout 常量一致。 */
+.pageScroller { min-width: 0; min-height: 0; flex: 1; overflow: auto; scrollbar-gutter: stable; padding: 0; }
 .pageScroller:focus-visible { outline: 2px solid var(--focus, #2f6fed); outline-offset: -2px; }
-.textLayerAlert { position: absolute; z-index: 2; top: 52px; left: 50%; transform: translateX(-50%); width: min(calc(100% - 24px), 560px); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px; padding: 8px 12px; border: 1px solid #d9b84a; border-radius: 6px; background: #fff8e5; color: #5c4300; font-size: var(--fs-meta); box-shadow: 0 4px 14px #0002; }
-.textLayerAlert button { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border: 1px solid #c9a63a; border-radius: 5px; background: #fff; color: #4a3300; font: inherit; }
-.page { position: relative; width: max-content; margin: 0 auto; background: white; box-shadow: 0 1px 4px #0002; }
+.pages {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: fit-content;
+  min-width: 100%;
+  padding: 16px 10px 24px;
+}
+.textLayerAlert {
+  position: absolute;
+  z-index: 2;
+  top: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(calc(100% - 24px), 560px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border: 1px solid #d9b84a;
+  border-radius: 6px;
+  background: #fff8e5;
+  color: #5c4300;
+  font-size: var(--fs-meta);
+  box-shadow: 0 4px 14px #0002;
+}
+.textLayerAlert button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 5px 9px;
+  border: 1px solid #c9a63a;
+  border-radius: 5px;
+  background: #fff;
+  color: #4a3300;
+  font: inherit;
+}
+.page {
+  position: relative;
+  flex: 0 0 auto;
+  background: white;
+  box-shadow: 0 1px 4px #0002;
+  overflow: hidden;
+}
 .page canvas { display: block; }
 .textLayer { position: absolute; inset: 0; overflow: hidden; }
+.pagePlaceholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #fbfbfb;
+  color: #9aa1a7;
+  font-size: var(--fs-meta);
+  pointer-events: none;
+}
+.pageError {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px;
+  background: #fff;
+  color: #60676f;
+  text-align: center;
+  font-size: var(--fs-meta);
+}
+.pageError p { margin: 0; }
+.pageErrorActions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.pageErrorActions button {
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid #cbd1d6;
+  border-radius: 5px;
+  background: white;
+  color: #263544;
+  font: inherit;
+}
 /* 加载提示绝对定位，不占用滚动区高度（避免状态切换时滚动区尺寸变化）。 */
-.loading { position: absolute; z-index: 3; top: 50px; left: 50%; transform: translateX(-50%); margin: 0; padding: 4px 10px; border-radius: 4px; background: #ffffffee; color: #616971; text-align: center; font-size: var(--fs-meta); }
+.loading {
+  position: absolute;
+  z-index: 3;
+  top: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 4px 10px;
+  border-radius: 4px;
+  background: #ffffffee;
+  color: #616971;
+  text-align: center;
+  font-size: var(--fs-meta);
+}
 .state { min-height: 210px; display: flex; justify-content: center; align-items: center; flex-direction: column; gap: 12px; color: #60676f; }
 .state div { display: flex; gap: 10px; }
-.state button, .state a { display: inline-flex; gap: 6px; align-items: center; padding: 7px 10px; border: 1px solid #cbd1d6; border-radius: 5px; background: white; color: #263544; text-decoration: none; font-size: var(--fs-meta); }
-@media (max-width: 640px) { .reader { height: calc(100dvh - 130px); } .toolbar { gap: 0; } }
+.state button, .state a {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 7px 10px;
+  border: 1px solid #cbd1d6;
+  border-radius: 5px;
+  background: white;
+  color: #263544;
+  text-decoration: none;
+  font-size: var(--fs-meta);
+}
+@media (max-width: 640px) {
+  .reader { height: calc(100dvh - 130px); }
+  .toolbar { gap: 4px; }
+  .toolbar button { width: 40px; height: 40px; }
+  .toolbar .fitButton { min-width: 48px; }
+  .pageInput input { width: 48px; height: 40px; }
+  /* 错误/文字层提示在窄屏也满足 ≥40px 触控目标，并允许换行不横向溢出。 */
+  .state { padding: 0 8px; }
+  .state div { flex-wrap: wrap; justify-content: center; }
+  .state button,
+  .state a,
+  .pageErrorActions button,
+  .textLayerAlert button { min-height: 40px; }
+  .textLayerAlert { width: calc(100% - 16px); }
+}

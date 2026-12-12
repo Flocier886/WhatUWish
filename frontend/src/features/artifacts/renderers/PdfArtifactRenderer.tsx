@@ -1,8 +1,26 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { ChevronLeft, ChevronRight, Download, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
-import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
 import pdfViewerCssUrl from 'pdfjs-dist/web/pdf_viewer.css?url';
 import type { ArtifactRendererProps } from './MarkdownArtifactRenderer';
+import { PdfPageSlot } from './pdf/PdfPageSlot';
+import { usePdfDocument, PDF_GENERIC_ERROR } from './pdf/usePdfDocument';
+import { usePdfPageMetrics } from './pdf/usePdfPageMetrics';
+import {
+  PDF_READER_PADDING_TOP,
+  PDF_ZOOM_MAX,
+  PDF_ZOOM_MIN,
+  PDF_ZOOM_STEP,
+  PDF_ZOOM_WHEEL_SENSITIVITY,
+  buildPdfLayout,
+  clampPdfZoom,
+  pdfAnchorScrollTarget,
+  pdfCaptureAnchor,
+  pdfCurrentPage,
+  pdfPageLeft,
+  pdfRenderWidth,
+  pdfVisibleRange,
+} from './pdf/pdfLayout';
+import type { PdfPageLayoutEntry, PdfScrollAnchor, PdfTextLayerStatus, PdfZoomMode } from './pdf/pdfTypes';
 import styles from './PdfArtifactRenderer.module.css';
 
 let pdfViewerCssPromise: Promise<unknown> | undefined;
@@ -41,144 +59,435 @@ export function loadPdfViewerCss(forceReload = false): Promise<unknown> {
   return pdfViewerCssPromise;
 }
 
-/** master 的 PDF.js 页面与文字层内核；本站每次只渲染当前页。 */
+/** 跳页后页槽顶部与滚动区顶部的间距。 */
+const PAGE_JUMP_MARGIN = 8;
+
+/**
+ * T-20261212-150：PDF 连续阅读器。
+ *
+ * - 所有页槽始终存在并占位；只有可视区 ±1 页挂载 canvas/文字层。
+ * - 当前页随滚动更新；页码输入、上一页/下一页、Home/End 都走同一跳转通道。
+ * - 缩放百分比相对适宽（100%），范围 25%–400%；Ctrl/⌘+wheel 以指针为锚。
+ * - 单页失败只影响本槽；文字层 CSS 失败沿用顶部提示与重试。
+ */
 export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadPdfViewerCss }: ArtifactRendererProps & {
   /** 测试注入点；生产路径固定为动态 `import()`，保证首屏闭包不含 pdf 样式。 */
   loadViewerCss?: (forceReload?: boolean) => Promise<unknown>;
 }) {
   const objectUrl = preview.kind === 'binary' ? preview.objectUrl : undefined;
-  const [document, setDocument] = useState<PDFDocumentProxy>();
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [pageNumber, setPageNumber] = useState(1);
-  const [zoom, setZoom] = useState(1);
-  const [width, setWidth] = useState(760);
-  const [attempt, setAttempt] = useState(0);
-  const [textLayerStatus, setTextLayerStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
-  const [pageReady, setPageReady] = useState(false);
-  const [cssAttempt, setCssAttempt] = useState(0);
-  const forceCssReloadRef = useRef(false);
-  const hostRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const textRef = useRef<HTMLDivElement>(null);
+  const { document, status: documentStatus, errorMessage, retry: retryDocument } = usePdfDocument(objectUrl);
 
-  useEffect(() => {
-    const root = hostRef.current;
-    if (!root) return;
-    const observer = new ResizeObserver(() => setWidth(root.clientWidth));
-    observer.observe(root);
-    setWidth(root.clientWidth);
-    return () => observer.disconnect();
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const pageInputRef = useRef<HTMLInputElement>(null);
+  const pendingScrollRef = useRef<PdfScrollAnchor | null>(null);
+  const currentPageRef = useRef(1);
+  const zoomRef = useRef(1);
+  const zoomModeRef = useRef<PdfZoomMode>('fit');
+  const contentWidthRef = useRef(0);
+  const layoutRef = useRef<PdfPageLayoutEntry[]>([]);
+  const forceCssReloadRef = useRef(false);
+
+  const [contentWidth, setContentWidth] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [scrollRequest, setScrollRequest] = useState(0);
+  const [zoom, setZoom] = useState(1);
+  const [zoomMode, setZoomMode] = useState<PdfZoomMode>('fit');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageDraft, setPageDraft] = useState('1');
+  const [textLayerStatus, setTextLayerStatus] = useState<PdfTextLayerStatus>('idle');
+  const [cssAttempt, setCssAttempt] = useState(0);
+  const [firstPageSettled, setFirstPageSettled] = useState(false);
+
+  // 首帧适宽：在 paint 前同步测量，避免以 contentWidth=0 的 1px 页槽先上屏。
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const width = scroller.clientWidth;
+    const height = scroller.clientHeight;
+    setContentWidth((value) => value === width ? value : width);
+    if (height > 0) setViewportHeight((value) => value === height ? value : height);
   }, []);
 
-  useEffect(() => {
-    if (!objectUrl) return;
-    let cancelled = false;
-    let loaded: PDFDocumentProxy | undefined;
-    setStatus('loading');
-    setDocument(undefined);
-    setPageReady(false);
-    setTextLayerStatus('idle');
-    void (async () => {
-      try {
-        const [pdfjs, worker, response] = await Promise.all([
-          import('pdfjs-dist'), import('pdfjs-dist/build/pdf.worker.min.mjs?url'), fetch(objectUrl),
-        ]);
-        if (!response.ok) throw new Error('文件内容不可读取');
-        pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
-        loaded = await pdfjs.getDocument({ data: new Uint8Array(await response.arrayBuffer()) }).promise;
-        if (cancelled) { await loaded.cleanup(); return; }
-        setDocument(loaded);
-      } catch {
-        if (!cancelled) setStatus('error');
-      }
-    })();
-    return () => { cancelled = true; if (loaded) void loaded.cleanup(); };
-  }, [objectUrl, attempt]);
+  const numPages = document?.numPages ?? 0;
 
+  /**
+   * 重排前按“当前页 + 视口内纵向比例”保存锚点。
+   * 优先使用页码而不是滚动位置：跳页发生在尺寸预取完成前时，几何位置可能落在别的页上，
+   * 而页码才是用户刚选择的页。
+   */
+  const captureCurrentPageAnchor = useCallback(() => {
+    const scroller = scrollerRef.current;
+    const entry = layoutRef.current[currentPageRef.current - 1];
+    if (!scroller || !entry) return;
+    const contentWidth = contentWidthRef.current;
+    const ratioY = Math.min(1, Math.max(0, (scroller.scrollTop + PDF_READER_PADDING_TOP - entry.top) / entry.height));
+    const left = pdfPageLeft(entry.width, contentWidth);
+    const ratioX = entry.width > 0 ? Math.min(1, Math.max(0, (scroller.scrollLeft - left) / entry.width)) : 0;
+    pendingScrollRef.current = {
+      pageNumber: currentPageRef.current,
+      ratioY,
+      ratioX,
+      viewportX: 0,
+      viewportY: PDF_READER_PADDING_TOP,
+    };
+  }, []);
+
+  const handleMetricsWillChange = useCallback(() => {
+    captureCurrentPageAnchor();
+  }, [captureCurrentPageAnchor]);
+
+  const { pageSizes, fallbackRatio } = usePdfPageMetrics(document, handleMetricsWillChange);
+
+  const layout = useMemo(() => buildPdfLayout({
+    numPages,
+    renderWidth: pdfRenderWidth(contentWidth, zoom),
+    pageSizes,
+    fallbackRatio,
+  }), [contentWidth, fallbackRatio, numPages, pageSizes, zoom]);
+
+  useLayoutEffect(() => {
+    layoutRef.current = layout;
+    zoomRef.current = zoom;
+    zoomModeRef.current = zoomMode;
+    contentWidthRef.current = contentWidth;
+  }, [contentWidth, layout, zoom, zoomMode]);
+
+  // 缩放/重排/跳页后恢复锚点：新布局已提交，直接用布局数学换算滚动位置。
+  useLayoutEffect(() => {
+    const pending = pendingScrollRef.current;
+    const scroller = scrollerRef.current;
+    if (!pending || !scroller || layout.length === 0) return;
+    const target = pdfAnchorScrollTarget(layout, pending, contentWidth);
+    pendingScrollRef.current = null;
+    scroller.scrollTop = target.scrollTop;
+    scroller.scrollLeft = target.scrollLeft;
+    setScrollTop(scroller.scrollTop);
+  }, [contentWidth, layout, scrollRequest]);
+
+  // 切产物/重新打开时必须从第 1 页开始；页码持久化不在本卡。
   useEffect(() => {
     if (!document) return;
-    const canvas = canvasRef.current;
-    const textRoot = textRef.current;
-    if (!canvas || !textRoot) return;
+    currentPageRef.current = 1;
+    setCurrentPage(1);
+    setPageDraft('1');
+    setZoom(1);
+    setZoomMode('fit');
+    setFirstPageSettled(false);
+    pendingScrollRef.current = null;
+    const scroller = scrollerRef.current;
+    if (scroller) {
+      scroller.scrollTop = 0;
+      scroller.scrollLeft = 0;
+    }
+    setScrollTop(0);
+  }, [document]);
+
+  // 文字层样式按需装载：失败只降级文字层；重试复用同一 forceReload 语义。
+  useEffect(() => {
+    if (!document) { setTextLayerStatus('idle'); return; }
     let cancelled = false;
-    let renderTask: RenderTask | undefined;
-    setStatus('loading');
+    const force = forceCssReloadRef.current;
+    forceCssReloadRef.current = false;
     setTextLayerStatus('loading');
-    void (async () => {
-      try {
-        const pdfjs = await import('pdfjs-dist');
-        const page = await document.getPage(pageNumber);
-        if (cancelled) return;
-        const natural = page.getViewport({ scale: 1 });
-        const scale = Math.min(1.25, Math.max(0.1, (width - 24) / natural.width)) * zoom;
-        const viewport = page.getViewport({ scale });
-        const context = canvas.getContext('2d');
-        if (!context) throw new Error('Canvas 不可用');
-        canvas.width = Math.ceil(viewport.width);
-        canvas.height = Math.ceil(viewport.height);
-        canvas.style.width = `${viewport.width}px`;
-        canvas.style.height = `${viewport.height}px`;
-        textRoot.replaceChildren();
-        textRoot.style.width = `${viewport.width}px`;
-        textRoot.style.height = `${viewport.height}px`;
-        textRoot.style.setProperty('--scale-factor', String(viewport.scale));
-        // 画布尺寸确定后再显示页面，避免空画布默认 300×150 → 实际尺寸造成布局位移。
-        if (!cancelled) setPageReady(true);
-        renderTask = page.render({ canvas, canvasContext: context, viewport });
-        await renderTask.promise;
-        if (cancelled) return;
-        let cssReady = true;
-        try {
-          // 文本层位置依赖 pdf_viewer.css 的 .textLayer 规则；必须先完成按需装载。
-          await loadViewerCss(forceCssReloadRef.current);
-        } catch {
-          // 样式失败不阻塞页面图像；给出可见提示并保留重试入口。
-          cssReady = false;
-          if (!cancelled) setTextLayerStatus('error');
-        } finally {
-          forceCssReloadRef.current = false;
-        }
-        if (cssReady && !cancelled) {
-          try {
-            const layer = new pdfjs.TextLayer({ textContentSource: await page.getTextContent(), container: textRoot, viewport });
-            await layer.render();
-            if (!cancelled) setTextLayerStatus('ready');
-          } catch { /* 文本层失败不影响页面图像。 */ }
-        }
-        if (!cancelled) setStatus('ready');
-      } catch (error) {
-        if (!cancelled && !(error instanceof Error && error.name === 'RenderingCancelledException')) setStatus('error');
+    void loadViewerCss(force).then(() => {
+      if (!cancelled) setTextLayerStatus('ready');
+    }).catch(() => {
+      if (!cancelled) setTextLayerStatus('error');
+    });
+    return () => { cancelled = true; };
+  }, [cssAttempt, document, loadViewerCss]);
+
+  // 宽度变化（检查器展开/收起）在适宽模式下重排；先保存锚点再提交新宽度。
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const measure = (nextWidth: number, nextHeight: number, capture: boolean) => {
+      const roundedWidth = Math.max(0, Math.round(nextWidth));
+      if (capture && Math.abs(roundedWidth - contentWidthRef.current) > 0.5) {
+        captureCurrentPageAnchor();
       }
-    })();
-    return () => { cancelled = true; renderTask?.cancel(); textRoot.replaceChildren(); };
-  }, [cssAttempt, document, loadViewerCss, pageNumber, width, zoom]);
+      setContentWidth(roundedWidth);
+      if (nextHeight > 0) setViewportHeight((value) => value === nextHeight ? value : nextHeight);
+    };
+    // 滚动区 padding 为 0（内边距在 .pages 上），clientWidth 即适宽基准。
+    measure(scroller.clientWidth, scroller.clientHeight, true);
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      // 滚动区本身 padding 为 0，contentRect 宽度即适宽基准。
+      measure(entry.contentRect.width, scroller.clientHeight, true);
+    });
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, [captureCurrentPageAnchor]);
+
+  const syncScrollState = useCallback((scroller: HTMLDivElement) => {
+    setScrollTop(scroller.scrollTop);
+    const height = scroller.clientHeight;
+    if (height > 0) setViewportHeight((value) => value === height ? value : height);
+    const page = pdfCurrentPage(layoutRef.current, scroller.scrollTop, height);
+    if (page !== currentPageRef.current) {
+      currentPageRef.current = page;
+      setCurrentPage(page);
+    }
+  }, []);
+
+  // 滚动跟踪：rAF 节流；卸载时取消未执行帧。
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    let frame = 0;
+    const onScroll = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        syncScrollState(scroller);
+      });
+    };
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      scroller.removeEventListener('scroll', onScroll);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [syncScrollState]);
+
+  const changeZoom = useCallback((nextZoom: number, nextMode: PdfZoomMode, pointX?: number, pointY?: number) => {
+    const clamped = clampPdfZoom(nextZoom);
+    if (Math.abs(clamped - zoomRef.current) < 0.001 && nextMode === zoomModeRef.current) return;
+    const scroller = scrollerRef.current;
+    if (scroller) {
+      const rect = scroller.getBoundingClientRect();
+      const anchor = pdfCaptureAnchor(
+        layoutRef.current,
+        contentWidthRef.current,
+        scroller.scrollTop,
+        scroller.scrollLeft,
+        pointX ?? rect.width / 2,
+        pointY ?? rect.height / 2,
+      );
+      if (anchor) {
+        pendingScrollRef.current = anchor;
+        if (anchor.pageNumber !== currentPageRef.current) {
+          currentPageRef.current = anchor.pageNumber;
+          setCurrentPage(anchor.pageNumber);
+        }
+      }
+    }
+    setZoomMode(nextMode);
+    setZoom(clamped);
+    setScrollRequest((value) => value + 1);
+  }, []);
+
+  // Ctrl/⌘+wheel：只在 PDF 滚动区拦截，使用非 passive 原生监听才能 preventDefault。
+  // 触控板 pinch 也会带 ctrlKey，本卡不做双指缩放，统一按缩放处理。
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      const rect = scroller.getBoundingClientRect();
+      const factor = Math.exp(-event.deltaY * PDF_ZOOM_WHEEL_SENSITIVITY);
+      changeZoom(
+        zoomRef.current * factor,
+        'manual',
+        event.clientX - rect.left,
+        event.clientY - rect.top,
+      );
+    };
+    scroller.addEventListener('wheel', onWheel, { passive: false });
+    return () => scroller.removeEventListener('wheel', onWheel);
+  }, [changeZoom]);
+
+  const jumpToPage = useCallback((target: number, focusScroller = false) => {
+    if (numPages < 1) return;
+    const page = Math.min(numPages, Math.max(1, Math.round(target)));
+    currentPageRef.current = page;
+    setCurrentPage(page);
+    setPageDraft(String(page));
+    pendingScrollRef.current = {
+      pageNumber: page,
+      ratioX: 0,
+      ratioY: 0,
+      viewportX: 0,
+      viewportY: PAGE_JUMP_MARGIN,
+    };
+    setScrollRequest((value) => value + 1);
+    if (focusScroller) scrollerRef.current?.focus({ preventScroll: true });
+  }, [numPages]);
+
+  useEffect(() => {
+    if (window.document.activeElement !== pageInputRef.current) setPageDraft(String(currentPage));
+  }, [currentPage]);
+
+  const commitPageDraft = useCallback((focusScroller: boolean) => {
+    const parsed = Number.parseInt(pageDraft, 10);
+    if (!Number.isFinite(parsed)) {
+      setPageDraft(String(currentPageRef.current));
+      return;
+    }
+    jumpToPage(parsed, focusScroller);
+  }, [jumpToPage, pageDraft]);
+
+  const onScrollerKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'PageDown') {
+      event.preventDefault();
+      const el = event.currentTarget;
+      el.scrollTop += Math.max(1, el.clientHeight * 0.8);
+      syncScrollState(el);
+      return;
+    }
+    if (event.key === 'PageUp') {
+      event.preventDefault();
+      const el = event.currentTarget;
+      el.scrollTop = Math.max(0, el.scrollTop - Math.max(1, el.clientHeight * 0.8));
+      syncScrollState(el);
+      return;
+    }
+    if (event.key === 'Home') {
+      event.preventDefault();
+      jumpToPage(1, true);
+      return;
+    }
+    if (event.key === 'End') {
+      event.preventDefault();
+      jumpToPage(numPages, true);
+    }
+  }, [jumpToPage, numPages, syncScrollState]);
+
+  const handlePageSettled = useCallback((pageNumber: number, settledStatus: 'ready' | 'error') => {
+    // 用户可能在首屏渲染完成前就跳走；任意页先完成都足以撤掉全局 loading。
+    if (pageNumber === 1 || settledStatus) setFirstPageSettled(true);
+  }, []);
+
+  /** 可视区 ±1 页 + 当前页 ±1 页；视口未测量时退化为当前页窗口。 */
+  const mountedPages = useMemo(() => {
+    const mounted = new Set<number>();
+    if (numPages < 1) return mounted;
+    if (viewportHeight > 0) {
+      const range = pdfVisibleRange(layout, scrollTop, viewportHeight);
+      for (let page = Math.max(1, range.first - 1); page <= Math.min(numPages, range.last + 1); page += 1) {
+        mounted.add(page);
+      }
+    }
+    for (let page = Math.max(1, currentPage - 1); page <= Math.min(numPages, currentPage + 1); page += 1) {
+      mounted.add(page);
+    }
+    return mounted;
+  }, [currentPage, layout, numPages, scrollTop, viewportHeight]);
+
+  const retryTextLayer = () => {
+    forceCssReloadRef.current = true;
+    setTextLayerStatus('loading');
+    setCssAttempt((value) => value + 1);
+  };
+
+  const readerStatus: 'loading' | 'ready' | 'error' = documentStatus === 'error'
+    ? 'error'
+    : documentStatus === 'loading' || !document || !firstPageSettled ? 'loading' : 'ready';
+  const zoomPercent = Math.round(zoom * 100);
 
   if (!objectUrl) return null;
-  return <div className={styles.reader} ref={hostRef}>
+  return <div className={styles.reader}>
     <div className={styles.toolbar}>
-      <button type="button" title="上一页" aria-label="上一页" disabled={pageNumber <= 1 || !document} onClick={() => setPageNumber(pageNumber - 1)}><ChevronLeft size={17} /></button>
-      <label className={styles.pageInput}><input aria-label="页码" type="number" min={1} max={document?.numPages ?? 1} value={pageNumber} onChange={(event) => setPageNumber(Math.min(document?.numPages ?? 1, Math.max(1, Number(event.target.value) || 1)))} /> / {document?.numPages ?? '-'}</label>
-      <button type="button" title="下一页" aria-label="下一页" disabled={!document || pageNumber >= document.numPages} onClick={() => setPageNumber(pageNumber + 1)}><ChevronRight size={17} /></button>
+      <div className={styles.toolbarGroup}>
+        <button
+          type="button"
+          title="上一页"
+          aria-label="上一页"
+          disabled={!document || currentPage <= 1}
+          onClick={() => jumpToPage(currentPage - 1)}
+        ><ChevronLeft size={17} /></button>
+        <label className={styles.pageInput}>
+          <input
+            ref={pageInputRef}
+            aria-label="页码"
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={numPages || 1}
+            value={pageDraft}
+            onChange={(event) => setPageDraft(event.target.value)}
+            onBlur={() => commitPageDraft(false)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                commitPageDraft(true);
+              }
+            }}
+          />
+          {' / '}
+          {numPages || '-'}
+        </label>
+        <button
+          type="button"
+          title="下一页"
+          aria-label="下一页"
+          disabled={!document || currentPage >= numPages}
+          onClick={() => jumpToPage(currentPage + 1)}
+        ><ChevronRight size={17} /></button>
+      </div>
       <span className={styles.separator} />
-      <button type="button" title="缩小" aria-label="缩小" disabled={zoom <= 0.6} onClick={() => setZoom(Math.max(0.6, +(zoom - 0.15).toFixed(2)))}><ZoomOut size={17} /></button>
-      <span className={styles.zoom}>{Math.round(zoom * 100)}%</span>
-      <button type="button" title="放大" aria-label="放大" disabled={zoom >= 2.4} onClick={() => setZoom(Math.min(2.4, +(zoom + 0.15).toFixed(2)))}><ZoomIn size={17} /></button>
+      <div className={styles.toolbarGroup}>
+        <button
+          type="button"
+          title="适宽"
+          aria-label="适宽"
+          aria-pressed={zoomMode === 'fit'}
+          className={styles.fitButton}
+          disabled={!document}
+          onClick={() => changeZoom(1, 'fit')}
+        >适宽</button>
+        <button
+          type="button"
+          title="缩小"
+          aria-label="缩小"
+          disabled={!document || zoom <= PDF_ZOOM_MIN + 0.001}
+          onClick={() => changeZoom(zoom - PDF_ZOOM_STEP, 'manual')}
+        ><ZoomOut size={17} /></button>
+        <span className={styles.zoom} aria-live="polite">{zoomPercent}%</span>
+        <button
+          type="button"
+          title="放大"
+          aria-label="放大"
+          disabled={!document || zoom >= PDF_ZOOM_MAX - 0.001}
+          onClick={() => changeZoom(zoom + PDF_ZOOM_STEP, 'manual')}
+        ><ZoomIn size={17} /></button>
+      </div>
     </div>
-    {status === 'error' && <div className={styles.state} role="alert"><p>PDF 文件无法预览</p><div>
-      <button type="button" onClick={() => setAttempt((value) => value + 1)}><RotateCw size={15} />重试</button>
+    {readerStatus === 'error' && <div className={styles.state} role="alert"><p>{errorMessage ?? PDF_GENERIC_ERROR}</p><div>
+      <button type="button" onClick={() => { setFirstPageSettled(false); retryDocument(); }}><RotateCw size={15} />重试</button>
       {onDownload && <button type="button" onClick={onDownload}><Download size={15} />下载原件</button>}
     </div></div>}
-    {status === 'loading' && <p className={styles.loading} role="status">正在渲染 PDF 页面</p>}
-    {textLayerStatus === 'error' && status !== 'error' && <div className={styles.textLayerAlert} role="alert">
+    {readerStatus === 'loading' && <p className={styles.loading} role="status">正在渲染 PDF 页面</p>}
+    {textLayerStatus === 'error' && readerStatus !== 'error' && <div className={styles.textLayerAlert} role="alert">
       <span>PDF 文字层样式加载失败，页面图像仍可查看</span>
-      <button type="button" onClick={() => {
-        forceCssReloadRef.current = true;
-        setTextLayerStatus('loading');
-        setCssAttempt((value) => value + 1);
-      }}><RotateCw size={15} />重新加载文字层</button>
+      <button type="button" onClick={retryTextLayer}><RotateCw size={15} />重新加载文字层</button>
     </div>}
-    <div className={styles.pageScroller} role="region" aria-label="PDF 页面滚动区" tabIndex={0} hidden={status === 'error'}><div className={styles.page} hidden={!document || !pageReady}>
-      <canvas ref={canvasRef} /><div ref={textRef} className={`textLayer ${styles.textLayer}`} />
-    </div></div>
+    <div
+      ref={scrollerRef}
+      className={styles.pageScroller}
+      role="region"
+      aria-label="PDF 页面滚动区"
+      tabIndex={0}
+      hidden={readerStatus === 'error'}
+      onKeyDown={onScrollerKeyDown}
+    >
+      <div className={styles.pages}>
+        {document && layout.map((entry) => <PdfPageSlot
+          key={entry.pageNumber}
+          document={document}
+          pageNumber={entry.pageNumber}
+          top={entry.top}
+          width={entry.width}
+          height={entry.height}
+          mounted={mountedPages.has(entry.pageNumber)}
+          textLayerStatus={textLayerStatus}
+          onDownload={onDownload}
+          onSettled={handlePageSettled}
+        />)}
+      </div>
+    </div>
   </div>;
 }
