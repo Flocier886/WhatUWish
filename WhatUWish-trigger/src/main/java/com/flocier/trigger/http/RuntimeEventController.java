@@ -42,6 +42,7 @@ import com.flocier.application.agent.runtimeevent.history.dto.DeleteSessionResul
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeRunReplayDTO;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionHistoryDTO;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionPageDTO;
+import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionRunsDTO;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionSummaryDTO;
 import com.flocier.application.agent.runtimeevent.history.dto.SessionUpdateCommand;
 import com.flocier.application.agent.runtimeevent.supersede.RunRevertResult;
@@ -161,6 +162,23 @@ public class RuntimeEventController {
         return runtimeHistoryQueryService.findSession(sessionId, limit, after, true, includeSuperseded)
                 .map(detail -> ResponseEntity.ok(Response.<RuntimeSessionHistoryDTO>builder()
                         .code("0000").info("查询成功").data(detail).build()))
+                .orElseGet(() -> notFound("未找到该会话历史"));
+    }
+
+    /**
+     * 会话 Run 摘要：首屏与导航的轻量读法，只返回账本摘要，不装配任何回放事件。
+     * 归属、分页、排序与替代过滤与旧会话详情完全一致；旧详情端点保持不变。
+     */
+    @GetMapping("sessions/{sessionId}/runs")
+    public ResponseEntity<Response<RuntimeSessionRunsDTO>> sessionRunSummaries(
+            @PathVariable("sessionId") String sessionId,
+            @RequestParam(name = "limit", required = false) Integer limit,
+            @RequestParam(name = "after", required = false) String after,
+            @RequestParam(name = "includeSuperseded", required = false, defaultValue = "false")
+            boolean includeSuperseded) {
+        return runtimeHistoryQueryService.findSessionRunSummaries(sessionId, limit, after, includeSuperseded)
+                .map(page -> ResponseEntity.ok(Response.<RuntimeSessionRunsDTO>builder()
+                        .code("0000").info("查询成功").data(page).build()))
                 .orElseGet(() -> notFound("未找到该会话历史"));
     }
 

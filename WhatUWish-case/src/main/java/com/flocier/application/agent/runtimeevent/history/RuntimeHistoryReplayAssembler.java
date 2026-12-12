@@ -157,7 +157,8 @@ public class RuntimeHistoryReplayAssembler {
                 event.getOccurredAt(), event.getSessionId(), event.getRunId(), event.getRequestId(), event.getAgentId(), event.getPayload());
     }
 
-    private String normalizeRunStatus(String status) {
+    /** 摘要端点复用同一状态归一，避免新旧读取对同一 Run 给出不同状态字符串。 */
+    static String normalizeRunStatus(String status) {
         if ("FAILED".equalsIgnoreCase(status)) return "FAILED";
         if ("CANCELLED".equalsIgnoreCase(status)) return "CANCELLED";
         if ("WAITING_USER_INPUT".equalsIgnoreCase(status)) return "WAITING_USER_INPUT";
@@ -165,13 +166,13 @@ public class RuntimeHistoryReplayAssembler {
         return "RUNNING";
     }
 
-    private String text(Map<String, Object> values, String key) {
+    private static String text(Map<String, Object> values, String key) {
         Object value = values == null ? null : values.get(key);
         return value == null ? "" : String.valueOf(value);
     }
 
     /** query_text is authoritative; ext.queryText exists only for pre-upgrade rows. */
-    private String queryText(RunLedgerEntity run) {
+    static String queryText(RunLedgerEntity run) {
         if (run == null) return "";
         if (StringUtils.hasText(run.getQueryText())) return run.getQueryText();
         return text(run.getExt(), "queryText");

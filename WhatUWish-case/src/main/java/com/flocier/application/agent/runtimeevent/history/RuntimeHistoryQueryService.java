@@ -1,8 +1,10 @@
 package com.flocier.application.agent.runtimeevent.history;
 
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeRunReplayDTO;
+import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionBriefDTO;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionHistoryDTO;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionPageDTO;
+import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionRunsDTO;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionSummaryDTO;
 import com.flocier.domain.agent.ledger.model.entity.LedgerRunQueryEntity;
 import com.flocier.domain.agent.ledger.model.entity.LedgerRunView;
@@ -162,6 +164,38 @@ public class RuntimeHistoryQueryService {
         String nextCursor = hasMore ? nextRunCursor(runs) : null;
         return Optional.of(new RuntimeSessionHistoryDTO(RuntimeSessionSummaryMapper.toSummary(session.get()), replays, true, nextCursor,
                 hasMore && nextCursor != null));
+    }
+
+    /**
+     * 会话 Run 摘要分页：与 {@link #findSession} 共用归属、游标、排序与替代过滤规则，
+     * 但只读 Run 主账本，不装配事件时间线、不查 invocation 明细（避免 N+1）。
+     *
+     * <p>空会话返回空列表；不存在或跨用户返回 empty，由 controller 统一 404。</p>
+     */
+    public Optional<RuntimeSessionRunsDTO> findSessionRunSummaries(String sessionId, Integer limit, String after,
+                                                                   boolean includeSuperseded) {
+        if (!StringUtils.hasText(sessionId)) return Optional.empty();
+        AuthenticatedUser viewer = UserRequestContext.require();
+        Optional<SessionLedgerEntity> session = sessionLifecycleEnabled
+                ? ledgerQueryService.querySessionLifecycle(sessionId)
+                : ledgerQueryService.querySession(sessionId);
+        if (session.isEmpty() || !visibleTo(viewer, session.get().getUserId())) return Optional.empty();
+        if (sessionLifecycleEnabled && session.get().getDeletedAt() != null) return Optional.empty();
+        int normalized = normalizeLimit(limit);
+        RuntimeHistoryCursor.Cursor cursor = cursor(after);
+        List<RunLedgerEntity> fetched = ledgerQueryService.queryRuns(LedgerRunQueryEntity.builder()
+                .sessionId(sessionId).limit(normalized + 1)
+                .afterStartedAt(cursorAt(cursor)).afterRunId(cursorId(cursor))
+                .includeSuperseded(includeSuperseded)
+                .build());
+        boolean hasMore = fetched.size() > normalized;
+        List<RunLedgerEntity> runs = fetched.stream().limit(normalized).toList();
+        String nextCursor = hasMore ? nextRunCursor(runs) : null;
+        RuntimeSessionSummaryDTO summary = RuntimeSessionSummaryMapper.toSummary(session.get());
+        return Optional.of(new RuntimeSessionRunsDTO(
+                new RuntimeSessionBriefDTO(summary.getSessionId(), summary.getTitle(), session.get().getLastActiveAt()),
+                runs.stream().map(RuntimeRunSummaryMapper::toSummary).toList(),
+                nextCursor, hasMore && nextCursor != null));
     }
 
     public Optional<RuntimeRunReplayDTO> findRun(String runId) {
