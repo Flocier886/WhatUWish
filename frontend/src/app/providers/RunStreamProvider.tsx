@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useReducer,
 import { useQueryClient } from '@tanstack/react-query';
 import { createInitialState, runtimeReducer, type RuntimeAction } from '@/domain/runtime/event-reducer';
 import type {
-  DesktopControlPayload, RunReplay, RuntimeConsoleState, RuntimeEvent, SessionSummary, StartRunCommand, UserInputRequest,
+  DesktopControlPayload, RevertRunResult, RunReplay, RuntimeConsoleState, RuntimeEvent, SessionSummary, StartRunCommand, UserInputRequest,
 } from '@/domain/runtime/types';
 import { isTerminalStatus } from '@/domain/runtime/types';
 import type { RuntimeDataSource, UserInputAnswerCommand, UserInputAnswerItem, UserInputQuestion } from '@/gateways/RuntimeDataSource';
@@ -25,6 +25,8 @@ export interface RunStreamContextValue {
   selectRun(runId: string): void;
   startRun(command: StartRunCommand): Promise<StartRunResult>;
   cancelRun(runId: string): Promise<CancelRunOutcome>;
+  /** T-20261212-137：回退到此；成功后仅隐藏服务端确认的 Run，由调用方重拉历史回填草稿。 */
+  revertRun(runId: string, reason?: string): Promise<RevertRunResult>;
   /** T-20261210-86：运行中加入一条补充指导；不改 Run 状态机。 */
   injectRun(runId: string, text: string): Promise<InjectRunResult>;
   cancellingRunIds: ReadonlySet<string>;
@@ -762,6 +764,16 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       sessionRef.current = targetSessionId;
       const run = await dataSource.startRun({ ...command, sessionId: targetSessionId });
       dispatchIfMounted({ type: 'RUN_CREATED', run });
+      // T-20261212-137：只有服务端 2xx（已建立 SSE）后才隐藏旧轮；事件到达时再幂等收敛。
+      if (command.supersedesRunId) {
+        dispatchIfMounted({
+          type: 'RUNS_SUPERSEDED',
+          runIds: [command.supersedesRunId],
+          mode: command.supersedeMode,
+          supersededByRunId: run.runId,
+          supersededAt: new Date().toISOString(),
+        });
+      }
       // 会话列表由 onRunStarted 立即刷新；Run 列表标记失效，下次显式刷新时取新摘要。
       void queryClient.invalidateQueries({ queryKey: queryKeys.sessions.all, refetchType: 'none' });
       void queryClient.invalidateQueries({ queryKey: queryKeys.runs.bySession(targetSessionId) });
@@ -769,6 +781,16 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       subscribe(run.runId);
       return { ok: true, sessionId: targetSessionId, runId: run.runId };
     } catch (cause) {
+      // T-20261212-137：409 RUN_ALREADY_SUPERSEDED 是服务端对“旧轮已被替代”的权威确认；
+      // 默认历史重拉是合并式的，不会移除本地已有 Run，因此这里显式标记隐藏。
+      if (command.supersedesRunId && isAppError(cause) && cause.code === 'RUN_ALREADY_SUPERSEDED') {
+        dispatchIfMounted({
+          type: 'RUNS_SUPERSEDED',
+          runIds: [command.supersedesRunId],
+          mode: command.supersedeMode,
+          supersededAt: new Date().toISOString(),
+        });
+      }
       const conflict = runInProgressDetails(cause);
       dispatchIfMounted({ type: 'STREAM_STATE_CHANGED', state: 'ERROR', message: conflict
         ? RUN_IN_PROGRESS_MESSAGE
@@ -777,6 +799,7 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         ok: false,
         sessionId: targetSessionId || undefined,
         ...(conflict ? { conflict } : {}),
+        error: cause,
       };
     }
   }, [applyRunPage, dataSource, dispatchIfMounted, ensureSessionForRun, onRunStarted, queryClient, subscribe]);
@@ -1057,6 +1080,24 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
   }, [dataSource, dispatchIfMounted, loadReplay, queryClient, state.runsById]);
 
   /**
+   * T-20261212-137：REVERT 可能没有 live SSE。以 POST 响应为权威先隐藏被回退 Run，
+   * 会话历史重拉由调用方完成；失败原样抛 AppError，由页面映射文案。
+   */
+  const revertRun = useCallback(async (runId: string, reason?: string): Promise<RevertRunResult> => {
+    const targetSessionId = state.runsById[runId]?.sessionId ?? sessionRef.current;
+    const result = await dataSource.revertRun(runId, reason);
+    dispatchIfMounted({
+      type: 'RUNS_SUPERSEDED',
+      runIds: result.revertedRunIds.length > 0 ? result.revertedRunIds : [runId],
+      mode: 'REVERT',
+      supersededAt: new Date().toISOString(),
+    });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.runs.bySession(targetSessionId) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.sessions.all, refetchType: 'none' });
+    return result;
+  }, [dataSource, dispatchIfMounted, queryClient, state.runsById]);
+
+  /**
    * T-20261210-86：只代理注入口，不改 Run 状态机/停止语义。
    * 404 时沿用现有回放对账刷新当前 Run；拒绝结果（new_run 等）原样返回给输入区映射。
    */
@@ -1100,6 +1141,7 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
     selectRun: (runId) => dispatchIfMounted({ type: 'RUN_SELECTED', runId }),
     startRun,
     cancelRun,
+    revertRun,
     injectRun,
     cancellingRunIds,
     unstoppableRunIds,
@@ -1117,7 +1159,7 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
     refreshUserInputs,
     answerUserInput,
     resumeAnsweredUserInput,
-  }), [state, refreshAgents, refreshRuns, loadReplay, resolveRun, startRun, cancelRun, injectRun, cancellingRunIds,
+  }), [state, refreshAgents, refreshRuns, loadReplay, resolveRun, startRun, cancelRun, revertRun, injectRun, cancellingRunIds,
     unstoppableRunIds, cancelErrors, runPage, sessionId, loadEarlierRuns, desktopControls, completeDesktopControl,
     userInputsByRequestId, userInputQueryByRunId, answeringRequestIds, answerErrorsByRequestId, lastAnsweredRequestId,
     refreshUserInputs, answerUserInput, resumeAnsweredUserInput, dispatchIfMounted]);

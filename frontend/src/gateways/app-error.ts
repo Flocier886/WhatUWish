@@ -181,7 +181,17 @@ const LEGACY_CODE_ALIASES: Record<string, string> = {
   LOGIN_FAILED: 'AUTH_FAILED',
 };
 
+/**
+ * T-20261212-137：替代/回退的具体业务码放在 envelope 顶层 legacy code，
+ * error.code 只是 CONFLICT/VALIDATION_FAILED。前端必须保留具体码才能给
+ * “已替代/非尾部/未终态/缺内容”四种不同恢复路径。
+ */
+const SUPERSEDE_LEGACY_CODES = new Set([
+  'RUN_ALREADY_SUPERSEDED', 'SUPERSEDE_NOT_TAIL', 'SUPERSEDE_RUN_NOT_TERMINAL', 'SUPERSEDE_MESSAGE_REQUIRED',
+]);
+
 export function resolveErrorCode(rawCode: unknown, legacyCode: unknown, status: number): string {
+  if (typeof legacyCode === 'string' && SUPERSEDE_LEGACY_CODES.has(legacyCode.trim())) return legacyCode.trim();
   if (typeof rawCode === 'string' && rawCode.trim()) return rawCode.trim();
   if (typeof legacyCode === 'string' && legacyCode.trim()) {
     const code = legacyCode.trim();

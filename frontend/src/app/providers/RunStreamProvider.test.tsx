@@ -39,6 +39,7 @@ function createDataSource(overrides: Partial<RuntimeDataSource> = {}): RuntimeDa
     listAgents: async () => [],
     startRun: async () => run,
     cancelRun: async (runId) => ({ runId, status: 'CANCELLING', accepted: true }),
+    revertRun: async (runId) => ({ revertedRunIds: [runId], count: 1 }),
     subscribeRunEvents: async () => undefined,
     listRuns: async () => [run],
     getRunReplay: async () => replay([started, completed]),
@@ -58,6 +59,7 @@ function Probe() {
   const pendingRequests = Object.values(ctx.userInputsByRequestId);
   return <>
     <output data-testid="runs">{ids.join(',')}</output>
+    <output data-testid="superseded">{ids.filter((runId) => ctx.state.runsById[runId]?.isSuperseded).join(',')}</output>
     <output data-testid="events">{`${events.map((event) => event.eventId).join(',')}|${ctx.state.runsById[run.runId]?.status ?? 'MISSING'}`}</output>
     <output data-testid="cancel">{`${String(ctx.cancellingRunIds.has(run.runId))}|${ctx.runsHasMore}`}</output>
     <output data-testid="stream">{ctx.state.streamState}</output>
@@ -74,6 +76,10 @@ function Probe() {
     <button type="button" onClick={() => void ctx.cancelRun(run.runId)}>停止</button>
     <button type="button" onClick={() => void ctx.startRun({ agentId: run.agentId, sessionId: run.sessionId, task: run.task })
       .then((result) => setStartResult(JSON.stringify(result)))}>启动</button>
+    <button type="button" onClick={() => void ctx.startRun({
+      agentId: run.agentId, sessionId: run.sessionId, task: run.task,
+      supersedesRunId: 'run-0', supersedeMode: 'EDIT',
+    }).then((result) => setStartResult(JSON.stringify(result)))}>编辑启动</button>
     <button type="button" onClick={() => {
       const pending = pendingRequests.find((request) => request.status === 'PENDING');
       if (!pending) return;
@@ -155,6 +161,27 @@ describe('RunStreamProvider', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '启动' })); });
     await waitFor(() => expect(screen.getByTestId('start-result')).toHaveTextContent('"ok":false'));
     expect(screen.getByTestId('start-result')).not.toHaveTextContent('"conflict"');
+  });
+
+  it('409 RUN_ALREADY_SUPERSEDED 是权威确认：隐藏目标旧轮，不返回 conflict', async () => {
+    const oldRun: RunSummary = {
+      ...run, runId: 'run-0', requestId: 'req-0', status: 'COMPLETED', task: '旧任务', isHistorical: true,
+    };
+    const source = createDataSource({
+      listRuns: async () => [oldRun, run],
+      startRun: async () => {
+        throw new AppError({ status: 409, code: 'RUN_ALREADY_SUPERSEDED', message: '该运行已被替代，请刷新后查看' });
+      },
+    });
+    render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1"><Probe /></RunStreamProvider></QueryProvider>);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '刷新' })); });
+    await waitFor(() => expect(screen.getByTestId('runs')).toHaveTextContent('run-0,run-1'));
+    expect(screen.getByTestId('superseded')).toBeEmptyDOMElement();
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '编辑启动' })); });
+    await waitFor(() => expect(screen.getByTestId('start-result')).toHaveTextContent('"ok":false'));
+    expect(screen.getByTestId('start-result')).not.toHaveTextContent('"conflict"');
+    expect(screen.getByTestId('superseded')).toHaveTextContent('run-0');
   });
 
   afterEach(() => { vi.useRealTimers(); });

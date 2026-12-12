@@ -659,6 +659,13 @@
   gap: 6px;
 }
 
+.revertBody {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: var(--text-body);
+  line-height: var(--lh-ui);
+}
+
 .spin {
   animation: timeline-spin 1.15s linear infinite;
 }
@@ -826,6 +833,10 @@
 
   .secondaryButton,
   .ghostButton {
+    min-height: 44px;
+  }
+
+  .answerActions button {
     min-height: 44px;
   }
 

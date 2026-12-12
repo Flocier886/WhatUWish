@@ -10,6 +10,10 @@ export interface StartRunResult {
   runId?: string;
   /** 409 RUN_IN_PROGRESS：服务端给出的已有活跃 Run 身份；缺失时按普通发送失败处理。 */
   conflict?: AppErrorDetails;
+  /** 原始 AppError；替代失败需要按 code 区分 409/422，不得吞成通用错误。 */
+  error?: unknown;
+  /** 发送失败的可读文案；输入区优先展示它而不是通用兜底。 */
+  message?: string;
 }
 
 /** 输入区发送结果；兼容既有只返回 boolean 的调用方。 */

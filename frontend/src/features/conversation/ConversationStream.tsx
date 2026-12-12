@@ -1,6 +1,6 @@
 import {
   Bot, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleX, Copy, FileText,
-  HelpCircle, Layers, LoaderCircle, Pencil, Plug, Search, Square, Terminal, Wrench,
+  HelpCircle, Layers, LoaderCircle, Pencil, Plug, RefreshCw, RotateCcw, Search, Square, Terminal, Wrench,
 } from 'lucide-react';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { formatLatencyMs } from '@/domain/runtime/observability';
@@ -14,6 +14,7 @@ import {
 } from '@/domain/runtime/run-timeline';
 import { projectRuntimeOperations, type RuntimeOperation } from '@/domain/runtime/runtime-operation';
 import { selectSessionRuns } from '@/domain/runtime/selectors';
+import { Button, Dialog, InlineNotice } from '@/components/ui';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import { artifactTypePresentation } from '@/features/artifacts/artifactTypePresentation';
 import { fromReference } from '@/features/artifacts/view/ArtifactView';
@@ -29,8 +30,23 @@ import { PendingRunMessage, type PendingRunState } from './PendingRunMessage';
 import { UserInputMarker } from './UserInputMarker';
 import type { UserInputSnapshot } from './user-input';
 import { buildConversationTurns, PENDING_TURN_ID, type ConversationTurn } from './conversation-turns';
+import { TurnActionBar, type TurnAction } from './TurnActionBar';
 import { VirtualizedTurnList, type TurnJumpRequest } from './VirtualizedTurnList';
 import styles from './RunTimeline.module.css';
+
+/** T-20261212-148：回合替代操作由页面编排，组件只消费状态与回调。 */
+export interface TurnSupersedeActions {
+  sessionArchived?: boolean;
+  /** 任一替代/回退请求在途；用于防重复。 */
+  busy?: boolean;
+  /** 正在重新生成的 Run；用于按钮 loading。 */
+  regeneratingRunId?: string;
+  onEditTurn?(runId: string, task: string): void;
+  onRegenerateTurn?(runId: string): void;
+  onRevertTurn?(runId: string, queryText: string): Promise<{ ok: boolean; message?: string }>;
+}
+
+export type RevertTurnOutcome = { ok: boolean; message?: string };
 
 const welcomeSuggestions = [
   '帮我分析这次运行输出是否合理',
@@ -403,6 +419,7 @@ function buildLlmLiveTurns(
 function RunConversation({
   run, state, operations, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect,
   onOpenArtifacts, userInput, lastAnsweredRequestId, onFocusUserInput, onResumeUserInput, onContinue,
+  isLastTurn = false, supersede,
 }: {
   run: RunSummary; state: RuntimeConsoleState; operations: RuntimeOperation[]; desktopControls?: DesktopControlPayload[];
   onCompleteDesktopControl?: (controlId: string) => Promise<boolean>; workspaceTarget?: RuntimeWorkspaceTarget;
@@ -410,8 +427,13 @@ function RunConversation({
   lastAnsweredRequestId?: string; onFocusUserInput?: () => void; onResumeUserInput?: (runId: string, requestId: string) => void;
   /** P2-6：失败/步数上限后发送“继续”并聚焦输入框。 */
   onContinue?: (runId: string) => void;
+  isLastTurn?: boolean;
+  supersede?: TurnSupersedeActions;
 }) {
   const [previewFile, setPreviewFile] = useState<ConversationFile>();
+  const [revertOpen, setRevertOpen] = useState(false);
+  const [revertBusy, setRevertBusy] = useState(false);
+  const [revertError, setRevertError] = useState<string>();
   const [fileError, setFileError] = useState<string>();
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [manualProcessOpen, setManualProcessOpen] = useState<boolean>();
@@ -562,6 +584,72 @@ function RunConversation({
     } catch { setCopyState('failed'); }
   };
 
+  // T-20261212-148：最后一轮提供编辑/重生成；其余可见轮提供回退。
+  // 运行中/等待回答/归档仍显示真实按钮，但禁用并说明原因。
+  const terminal = isCompleted || isFailed || isCancelled;
+  const archived = supersede?.sessionArchived === true;
+  const busyReason = supersede?.busy ? '正在处理替代请求…' : undefined;
+  const editDisabledReason = busyReason ?? (archived
+    ? '会话已归档，无法修改这一轮'
+    : isActive ? '运行结束后可用'
+      : isWaiting ? '等待回答结束后可用'
+        : undefined);
+  const revertDisabledReason = busyReason ?? (archived
+    ? '会话已归档，无法回退'
+    : !terminal
+      ? isWaiting ? '等待回答结束后可用' : '运行结束后可用'
+      : undefined);
+  const turnActions: TurnAction[] = [];
+  // R1：任意可见轮（含尾轮）都可回退；编辑/重新生成仍只在最后一轮。
+  if (isLastTurn) {
+    if (supersede?.onEditTurn) {
+      turnActions.push({
+        key: 'edit',
+        label: '编辑并重跑',
+        icon: <Pencil size={15} aria-hidden="true" />,
+        disabled: Boolean(editDisabledReason),
+        disabledReason: editDisabledReason,
+        onClick: () => supersede.onEditTurn?.(run.runId, run.task),
+      });
+    }
+    if (supersede?.onRegenerateTurn) {
+      turnActions.push({
+        key: 'regenerate',
+        label: '重新生成',
+        icon: <RefreshCw size={15} aria-hidden="true" />,
+        disabled: Boolean(editDisabledReason) || supersede.regeneratingRunId === run.runId,
+        disabledReason: editDisabledReason,
+        loading: supersede.regeneratingRunId === run.runId,
+        onClick: () => supersede.onRegenerateTurn?.(run.runId),
+      });
+    }
+  }
+  if (supersede?.onRevertTurn) {
+    turnActions.push({
+      key: 'revert',
+      label: '回退到此',
+      icon: <RotateCcw size={15} aria-hidden="true" />,
+      disabled: Boolean(revertDisabledReason),
+      disabledReason: revertDisabledReason,
+      onClick: () => { setRevertError(undefined); setRevertOpen(true); },
+    });
+  }
+
+  const confirmRevert = async () => {
+    if (!supersede?.onRevertTurn || revertBusy) return;
+    setRevertBusy(true);
+    setRevertError(undefined);
+    try {
+      const outcome = await supersede.onRevertTurn(run.runId, run.task);
+      if (outcome.ok) setRevertOpen(false);
+      else setRevertError(outcome.message ?? '回退失败，请重试。');
+    } catch (cause) {
+      setRevertError(cause instanceof Error && cause.message ? cause.message : '回退失败，请重试。');
+    } finally {
+      setRevertBusy(false);
+    }
+  };
+
   return <article className={`conversation-run ${styles.run}`} data-run-id={run.runId}>
     {run.task && <div className="conversation-message conversation-user"><span className="conversation-avatar user-avatar">你</span><div className="message-bubble"><p>{run.task}</p>
       {inputFiles.length > 0 && <div className="conversation-input-files" aria-label="本轮输入文件">{inputFiles.map((file) =>
@@ -664,12 +752,31 @@ function RunConversation({
         </div>
         {answerText && copyState !== 'idle' && <span role="status">{copyState === 'copied' ? '已复制' : '复制失败，请检查浏览器权限'}</span>}
       </div>}
+
+      {turnActions.length > 0 && <TurnActionBar label={isLastTurn ? '最后一轮操作' : '回合操作'} actions={turnActions} />}
     </div></div>
     <ConversationFilePreviewDialog file={previewFile} onClose={() => setPreviewFile(undefined)} />
+    <Dialog open={revertOpen} onClose={() => {
+      if (revertBusy) return;
+      setRevertOpen(false);
+      setRevertError(undefined);
+    }} title="回退到此轮？" description="会隐藏此轮及之后的对话，内容不会删除。"
+      dismissible={!revertBusy}
+      footer={<>
+        <Button size="sm" variant="secondary" disabled={revertBusy}
+          onClick={() => { setRevertOpen(false); setRevertError(undefined); }}>取消</Button>
+        <Button size="sm" variant="primary" loading={revertBusy} loadingLabel="正在回退…"
+          onClick={() => { void confirmRevert(); }}>回退</Button>
+      </>}>
+      <p className={styles.revertBody}>
+        回退后，这轮及之后的对话将不再显示；这一轮的原输入会填回输入框，可修改后重新发送。
+      </p>
+      {revertError && <InlineNotice tone="error">{revertError}</InlineNotice>}
+    </Dialog>
   </article>;
 }
 
-export function ConversationStream({ state, operationsByRunId = {}, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect = () => undefined, onOpenArtifacts, onSuggestionSelect, hasEarlierRuns = false, loadingEarlierRuns = false, onLoadEarlier = () => undefined, userInputsByRunId = {}, lastAnsweredRequestId, onFocusUserInput, onResumeUserInput, onContinue, pendingRun, scrollElement, turnJump }: { state: RuntimeConsoleState; operationsByRunId?: Record<string, RuntimeOperation[]>; desktopControls?: DesktopControlPayload[]; onCompleteDesktopControl?: (controlId: string) => Promise<boolean>; workspaceTarget?: RuntimeWorkspaceTarget; onWorkspaceSelect?: (target: RuntimeWorkspaceTarget) => void; onOpenArtifacts?: () => void; onSuggestionSelect?(suggestion: string): void; hasEarlierRuns?: boolean; loadingEarlierRuns?: boolean; onLoadEarlier?(): void; userInputsByRunId?: Record<string, UserInputSnapshot>; lastAnsweredRequestId?: string; onFocusUserInput?(): void; onResumeUserInput?(runId: string, requestId: string): void; /** P2-6：失败/步数上限后发送“继续”并聚焦输入框。 */ onContinue?(runId: string): void; /** 已发送但首个 Run 尚未创建时展示的本地待启动反馈。 */ pendingRun?: PendingRunState; /** 真实滚动容器；用于长会话窗口化，空值时降级为全量渲染。 */ scrollElement?: HTMLElement | null; /** 逐轮导航点选请求。 */ turnJump?: TurnJumpRequest | null }) {
+export function ConversationStream({ state, operationsByRunId = {}, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect = () => undefined, onOpenArtifacts, onSuggestionSelect, hasEarlierRuns = false, loadingEarlierRuns = false, onLoadEarlier = () => undefined, userInputsByRunId = {}, lastAnsweredRequestId, onFocusUserInput, onResumeUserInput, onContinue, pendingRun, scrollElement, turnJump, supersede }: { state: RuntimeConsoleState; operationsByRunId?: Record<string, RuntimeOperation[]>; desktopControls?: DesktopControlPayload[]; onCompleteDesktopControl?: (controlId: string) => Promise<boolean>; workspaceTarget?: RuntimeWorkspaceTarget; onWorkspaceSelect?: (target: RuntimeWorkspaceTarget) => void; onOpenArtifacts?: () => void; onSuggestionSelect?(suggestion: string): void; hasEarlierRuns?: boolean; loadingEarlierRuns?: boolean; onLoadEarlier?(): void; userInputsByRunId?: Record<string, UserInputSnapshot>; lastAnsweredRequestId?: string; onFocusUserInput?(): void; onResumeUserInput?(runId: string, requestId: string): void; /** P2-6：失败/步数上限后发送“继续”并聚焦输入框。 */ onContinue?(runId: string): void; /** 已发送但首个 Run 尚未创建时展示的本地待启动反馈。 */ pendingRun?: PendingRunState; /** 真实滚动容器；用于长会话窗口化，空值时降级为全量渲染。 */ scrollElement?: HTMLElement | null; /** 逐轮导航点选请求。 */ turnJump?: TurnJumpRequest | null; /** T-20261212-148：编辑重跑/重新生成/回退的页面回调。 */ supersede?: TurnSupersedeActions }) {
   // 与 ChatPage 的轮模型共用同一有序选择器；渲染顺序不得由导航组件二次排序。
   const runs = useMemo(
     () => selectSessionRuns({
@@ -683,6 +790,7 @@ export function ConversationStream({ state, operationsByRunId = {}, desktopContr
   // LLM delta 只改草稿、不动 runsById，因此流式期间 turns 身份稳定。
   const turns = useMemo(() => buildConversationTurns(runs, pendingRun?.task), [runs, pendingRun?.task]);
   const liveTailKey = turns.at(-1)?.key;
+  const lastRunId = [...turns].reverse().find((turn) => turn.runId)?.runId;
   const loadIssue = [...state.issues].reverse().find((issue) => issue.sessionId === state.activeSessionId && issue.id.startsWith('conversation-'));
   if (runs.length === 0 && loadIssue) return <section className="conversation-welcome" role="alert">
     <CircleAlert size={24} /><h1>无法打开此会话</h1><p>{loadIssue.message}</p>
@@ -701,7 +809,7 @@ export function ConversationStream({ state, operationsByRunId = {}, desktopContr
     }
     const run = state.runsById[turn.key];
     if (!run) return null;
-    return <RunConversation run={run} state={state} operations={operationsByRunId[run.runId] ?? []} desktopControls={desktopControls.filter((control) => control.sourceRunId === run.runId)} onCompleteDesktopControl={onCompleteDesktopControl} workspaceTarget={workspaceTarget} onWorkspaceSelect={onWorkspaceSelect} onOpenArtifacts={onOpenArtifacts} userInput={userInputsByRunId[run.runId]} lastAnsweredRequestId={lastAnsweredRequestId} onFocusUserInput={onFocusUserInput} onResumeUserInput={onResumeUserInput} onContinue={onContinue} />;
+    return <RunConversation run={run} state={state} operations={operationsByRunId[run.runId] ?? []} desktopControls={desktopControls.filter((control) => control.sourceRunId === run.runId)} onCompleteDesktopControl={onCompleteDesktopControl} workspaceTarget={workspaceTarget} onWorkspaceSelect={onWorkspaceSelect} onOpenArtifacts={onOpenArtifacts} userInput={userInputsByRunId[run.runId]} lastAnsweredRequestId={lastAnsweredRequestId} onFocusUserInput={onFocusUserInput} onResumeUserInput={onResumeUserInput} onContinue={onContinue} isLastTurn={run.runId === lastRunId} supersede={supersede} />;
   };
 
   return <section className="conversation-stream" aria-label="当前会话消息">

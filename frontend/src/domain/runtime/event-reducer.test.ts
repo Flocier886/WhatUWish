@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createInitialState, runtimeReducer, sanitizeArtifact } from './event-reducer';
+import { selectSessionRuns } from './selectors';
 import type { RunSummary, RuntimeEvent } from './types';
 
 const run: RunSummary = { runId: 'run-test', sessionId: 'session-test', requestId: 'request-test', agentId: 'agent-test', task: '测试任务', status: 'RUNNING' };
@@ -704,6 +705,96 @@ describe('T-11 LLM live stream drafts', () => {
     expect(state.runsById[run.runId].status).toBe('RUNNING');
     expect(state.runsById[run.runId].llmRetry).toBeNull();
     expect(state.eventsByRunId[run.runId].map((event) => event.eventType)).toEqual(['LLM_RETRY', 'LLM_FAILED']);
+  });
+
+  describe('T-20261212-137 RUN_SUPERSEDED', () => {
+    const oldRun: RunSummary = {
+      ...run, runId: 'run-old', task: '旧轮问题', status: 'COMPLETED',
+      startedAt: '2026-12-12T09:00:00Z', finishedAt: '2026-12-12T09:01:00Z', summary: '旧回答',
+    };
+    const newRun: RunSummary = {
+      ...run, runId: 'run-new', task: '', status: 'RUNNING', startedAt: '2026-12-12T09:02:00Z',
+    };
+    const eventFor = (
+      envelope: RunSummary, sequence: number, eventType: RuntimeEvent['eventType'], payload: RuntimeEvent['payload'],
+    ): RuntimeEvent => ({
+      schemaVersion: 'v1', eventId: `${envelope.runId}-event-${sequence}`, sequence, eventType,
+      occurredAt: '2026-12-12T09:02:01Z', sessionId: envelope.sessionId, runId: envelope.runId,
+      requestId: envelope.requestId, agentId: envelope.agentId, payload,
+    });
+    const seed = () => {
+      let state = runtimeReducer(createInitialState(), { type: 'RUNS_LOADED', runs: [oldRun] });
+      state = runtimeReducer(state, { type: 'RUN_CREATED', run: newRun });
+      return state;
+    };
+
+    it('隐藏 payload.runId 指向的旧轮，而不是信封 runId（EDIT/REGENERATE 新 Run 流）', () => {
+      let state = seed();
+      const streamStateBefore = state.streamState;
+      state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: eventFor(newRun, 1, 'RUN_SUPERSEDED', {
+        runId: 'run-old', supersededByRunId: 'run-new', mode: 'EDIT', supersededAt: '2026-12-12T09:02:01Z',
+      }) });
+      expect(state.runsById['run-old']).toMatchObject({
+        isSuperseded: true, supersedeMode: 'EDIT', supersededByRunId: 'run-new',
+      });
+      expect(state.runsById['run-new'].isSuperseded).toBeUndefined();
+      // 信封新 Run 仍在运行；RUN_SUPERSEDED 不得被当作终态，也不得改连接状态。
+      expect(state.runsById['run-new'].status).toBe('RUNNING');
+      expect(state.streamState).toBe(streamStateBefore);
+      expect(selectSessionRuns(state, run.sessionId).map((item) => item.runId)).toEqual(['run-new']);
+    });
+
+    it('缺失 payload.runId / 未知 mode 不崩溃；未知 mode 仍只隐藏旧轮', () => {
+      let state = seed();
+      state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: eventFor(newRun, 1, 'RUN_SUPERSEDED', {
+        runId: undefined, mode: undefined,
+      } as never) });
+      expect(state.runsById['run-old'].isSuperseded).toBeUndefined();
+
+      state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: eventFor(newRun, 2, 'RUN_SUPERSEDED', {
+        runId: 'run-old', supersededByRunId: 'run-new', mode: 'FUTURE_MODE', unknownField: { nested: true },
+      } as never) });
+      expect(state.runsById['run-old'].isSuperseded).toBe(true);
+      expect(state.runsById['run-old'].supersedeMode).toBeUndefined();
+      expect(state.issues).toHaveLength(0);
+    });
+
+    it('REVERT 回放信封就是被回退 Run 自身：即使已终态也隐藏，不关闭/不改状态机', () => {
+      const state = runtimeReducer(createInitialState(), { type: 'RUNS_LOADED', runs: [oldRun] });
+      const next = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: eventFor(oldRun, 1, 'RUN_SUPERSEDED', {
+        runId: 'run-old', supersededByRunId: null, mode: 'REVERT', supersededAt: '2026-12-12T09:03:00Z',
+      }) });
+      expect(next.runsById['run-old']).toMatchObject({ isSuperseded: true, supersedeMode: 'REVERT', status: 'COMPLETED' });
+      expect(next.eventsByRunId['run-old'].map((event) => event.eventType)).toEqual(['RUN_SUPERSEDED']);
+      expect(selectSessionRuns(next, run.sessionId)).toEqual([]);
+    });
+
+    it('迟到的 replay 不复活已隐藏旧轮', () => {
+      let state = seed();
+      state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: eventFor(newRun, 1, 'RUN_SUPERSEDED', {
+        runId: 'run-old', supersededByRunId: 'run-new', mode: 'EDIT',
+      }) });
+      state = runtimeReducer(state, { type: 'REPLAY_LOADED', run: oldRun, events: [] });
+      expect(state.runsById['run-old'].isSuperseded).toBe(true);
+      expect(selectSessionRuns(state, run.sessionId).map((item) => item.runId)).toEqual(['run-new']);
+    });
+
+    it('RUNS_SUPERSEDED 只标记隐藏，随后 RUNS_LOADED 合并不清除标记', () => {
+      let state = seed();
+      state = runtimeReducer(state, { type: 'RUNS_SUPERSEDED', runIds: ['run-old'], mode: 'REVERT' });
+      state = runtimeReducer(state, { type: 'RUNS_LOADED', runs: [{ ...oldRun }] });
+      expect(state.runsById['run-old'].isSuperseded).toBe(true);
+      expect(state.runsById['run-old'].supersedeMode).toBe('REVERT');
+    });
+
+    it('REGENERATE 的空任务由 RUN_STARTED payload.task 回填，不显示空用户气泡', () => {
+      let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run: newRun });
+      expect(state.runsById['run-new'].task).toBe('');
+      state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: eventFor(newRun, 1, 'RUN_STARTED', {
+        status: 'RUNNING', task: '被重生成的旧问题',
+      }) });
+      expect(state.runsById['run-new'].task).toBe('被重生成的旧问题');
+    });
   });
 
 });

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { createInitialState, runtimeReducer } from '@/domain/runtime/event-reducer';
@@ -1264,5 +1264,190 @@ describe('T-20261210-77 主对话工具分组', () => {
     expect(screen.getByText(/UPSTREAM_TIMEOUT · 1.5 s/)).toBeInTheDocument();
     expect(screen.getByText('上游模型服务连接中断。')).toBeInTheDocument();
     expect(screen.queryByText(/model-x/)).not.toBeInTheDocument();
+  });
+
+  describe('T-20261212-148 编辑重跑 / 重新生成 / 回退', () => {
+    const SESSION = 'session-t148';
+    const turnRun = (runId: string, task: string, startedAt: string, status: 'COMPLETED' | 'RUNNING' | 'WAITING_USER_INPUT' = 'COMPLETED') => ({
+      runId, sessionId: SESSION, requestId: `request-${runId}`, agentId: 'agent-t148', task,
+      status, startedAt, finishedAt: status === 'COMPLETED' ? startedAt : undefined,
+      summary: status === 'COMPLETED' ? `回答 ${task}` : undefined, isHistorical: true,
+    });
+    const seed = (...runs: ReturnType<typeof turnRun>[]) => runtimeReducer(createInitialState(SESSION), {
+      type: 'RUNS_LOADED', runs,
+    });
+    const threeTurns = () => seed(
+      turnRun('run-a', '第一轮问题', '2026-12-12T09:00:00Z'),
+      turnRun('run-b', '第二轮问题', '2026-12-12T09:01:00Z'),
+      turnRun('run-c', '第三轮问题', '2026-12-12T09:02:00Z'),
+    );
+
+    it('最后一轮显示编辑/重新生成/回退，非最后一轮只显示回退', async () => {
+      const onEditTurn = vi.fn();
+      const onRegenerateTurn = vi.fn();
+      const onRevertTurn = vi.fn().mockResolvedValue({ ok: true });
+      const user = userEvent.setup();
+      const { container } = render(<ConversationStream state={threeTurns()} supersede={{ onEditTurn, onRegenerateTurn, onRevertTurn }} />);
+
+      const tail = container.querySelector<HTMLElement>('[data-run-id="run-c"]')!;
+      // R1：尾轮三个动作都要在，顺序为编辑并重跑 → 重新生成 → 回退到此。
+      const tailActions = within(tail).getAllByRole('button', { name: /^(编辑并重跑|重新生成|回退到此)$/ });
+      expect(tailActions.map((button) => button.textContent)).toEqual(['编辑并重跑', '重新生成', '回退到此']);
+      const first = container.querySelector<HTMLElement>('[data-run-id="run-a"]')!;
+      expect(within(first).queryByRole('button', { name: '编辑并重跑' })).not.toBeInTheDocument();
+      expect(within(first).queryByRole('button', { name: '重新生成' })).not.toBeInTheDocument();
+      expect(within(first).getByRole('button', { name: '回退到此' })).toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: '回退到此' })).toHaveLength(3);
+
+      await user.click(within(tail).getByRole('button', { name: '编辑并重跑' }));
+      expect(onEditTurn).toHaveBeenCalledWith('run-c', '第三轮问题');
+      await user.click(within(tail).getByRole('button', { name: '重新生成' }));
+      expect(onRegenerateTurn).toHaveBeenCalledWith('run-c');
+    });
+
+    it('尾轮回退沿用同一确认对话框，取消后焦点回到触发按钮', async () => {
+      const onRevertTurn = vi.fn().mockResolvedValue({ ok: true });
+      const user = userEvent.setup();
+      const { container } = render(<ConversationStream state={threeTurns()} supersede={{ onRevertTurn }} />);
+      const tail = container.querySelector<HTMLElement>('[data-run-id="run-c"]')!;
+      const trigger = within(tail).getByRole('button', { name: '回退到此' });
+
+      await user.click(trigger);
+      const dialog = screen.getByRole('dialog', { name: '回退到此轮？' });
+      expect(dialog).toHaveTextContent('会隐藏此轮及之后的对话，内容不会删除。');
+      await user.click(within(dialog).getByRole('button', { name: '取消' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(trigger).toHaveFocus();
+      expect(onRevertTurn).not.toHaveBeenCalled();
+    });
+
+    it('尾轮回退确认后调用同一 onRevertTurn 并携带该轮原输入', async () => {
+      const onRevertTurn = vi.fn().mockResolvedValue({ ok: true });
+      const user = userEvent.setup();
+      const { container } = render(<ConversationStream state={threeTurns()} supersede={{ onRevertTurn }} />);
+      const tail = container.querySelector<HTMLElement>('[data-run-id="run-c"]')!;
+
+      await user.click(within(tail).getByRole('button', { name: '回退到此' }));
+      await user.click(within(screen.getByRole('dialog', { name: '回退到此轮？' })).getByRole('button', { name: '回退' }));
+      expect(onRevertTurn).toHaveBeenCalledWith('run-c', '第三轮问题');
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it('最后一轮运行中/等待回答时禁用并说明原因，非最后一轮回退仍可用', () => {
+      const onEditTurn = vi.fn();
+      const onRegenerateTurn = vi.fn();
+      const onRevertTurn = vi.fn().mockResolvedValue({ ok: true });
+      render(<ConversationStream state={seed(
+        turnRun('run-a', '第一轮问题', '2026-12-12T09:00:00Z'),
+        turnRun('run-c', '第三轮问题', '2026-12-12T09:02:00Z', 'RUNNING'),
+      )} supersede={{ onEditTurn, onRegenerateTurn, onRevertTurn }} />);
+
+      const edit = screen.getByRole('button', { name: '编辑并重跑' });
+      const regenerate = screen.getByRole('button', { name: '重新生成' });
+      expect(edit).toBeDisabled();
+      expect(edit).toHaveAttribute('title', '运行结束后可用');
+      expect(regenerate).toBeDisabled();
+      // R1：尾轮运行中不可回退；已完成的前序轮仍可回退。
+      const revertButtons = screen.getAllByRole('button', { name: '回退到此' });
+      expect(revertButtons).toHaveLength(2);
+      expect(revertButtons[0]).toBeEnabled();
+      expect(revertButtons[1]).toBeDisabled();
+      expect(revertButtons[1]).toHaveAttribute('title', '运行结束后可用');
+    });
+
+    it('回退请求进行中所有回合的回退按钮都禁用并说明原因', () => {
+      render(<ConversationStream state={threeTurns()} supersede={{
+        busy: true, onEditTurn: vi.fn(), onRegenerateTurn: vi.fn(), onRevertTurn: vi.fn().mockResolvedValue({ ok: true }),
+      }} />);
+      const revertButtons = screen.getAllByRole('button', { name: '回退到此' });
+      expect(revertButtons).toHaveLength(3);
+      revertButtons.forEach((button) => {
+        expect(button).toBeDisabled();
+        expect(button).toHaveAttribute('title', '正在处理替代请求…');
+      });
+      expect(screen.getByRole('button', { name: '编辑并重跑' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: '重新生成' })).toBeDisabled();
+    });
+
+    it('会话归档时所有替代操作禁用且原因可见', () => {
+      render(<ConversationStream state={threeTurns()} supersede={{
+        sessionArchived: true, onEditTurn: vi.fn(), onRegenerateTurn: vi.fn(), onRevertTurn: vi.fn().mockResolvedValue({ ok: true }),
+      }} />);
+      expect(screen.getByRole('button', { name: '编辑并重跑' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: '重新生成' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: '编辑并重跑' }))
+        .toHaveAttribute('title', '会话已归档，无法修改这一轮');
+      screen.getAllByRole('button', { name: '回退到此' }).forEach((button) => {
+        expect(button).toBeDisabled();
+        expect(button).toHaveAttribute('title', '会话已归档，无法回退');
+      });
+    });
+
+    it('回退确认说明隐藏范围，成功后关闭对话框并把焦点还给触发按钮', async () => {
+      const onRevertTurn = vi.fn().mockResolvedValue({ ok: true });
+      const user = userEvent.setup();
+      render(<ConversationStream state={threeTurns()} supersede={{ onRevertTurn }} />);
+
+      const revertButtons = screen.getAllByRole('button', { name: '回退到此' });
+      await user.click(revertButtons[0]);
+      const dialog = screen.getByRole('dialog', { name: '回退到此轮？' });
+      expect(dialog).toHaveTextContent('会隐藏此轮及之后的对话，内容不会删除。');
+      expect(dialog).toHaveTextContent('原输入会填回输入框');
+      await user.click(within(dialog).getByRole('button', { name: '回退' }));
+      expect(onRevertTurn).toHaveBeenCalledWith('run-a', '第一轮问题');
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(screen.getAllByRole('button', { name: '回退到此' })[0]).toHaveFocus();
+    });
+
+    it('回退失败留在对话框内显示原因，不关闭也不丢触发点', async () => {
+      const onRevertTurn = vi.fn().mockResolvedValue({ ok: false, message: '网络不可用，回退请求未发送，当前对话未改变。' });
+      const user = userEvent.setup();
+      render(<ConversationStream state={threeTurns()} supersede={{ onRevertTurn }} />);
+
+      await user.click(screen.getAllByRole('button', { name: '回退到此' })[1]);
+      const dialog = screen.getByRole('dialog', { name: '回退到此轮？' });
+      await user.click(within(dialog).getByRole('button', { name: '回退' }));
+      expect(await within(dialog).findByText('网络不可用，回退请求未发送，当前对话未改变。')).toBeInTheDocument();
+      expect(screen.getByRole('dialog', { name: '回退到此轮？' })).toBeInTheDocument();
+      expect(onRevertTurn).toHaveBeenCalledWith('run-b', '第二轮问题');
+    });
+
+    it('窄屏把操作收进可键盘访问的 overflow 菜单，并显示禁用原因', async () => {
+      const originalMatchMedia = window.matchMedia;
+      Object.defineProperty(window, 'matchMedia', {
+        writable: true,
+        value: vi.fn().mockImplementation((query: string) => ({
+          matches: query === '(max-width: 640px)', media: query,
+          onchange: null, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+          addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
+        })),
+      });
+      const onEditTurn = vi.fn();
+      const onRegenerateTurn = vi.fn();
+      const onRevertTurn = vi.fn().mockResolvedValue({ ok: true });
+      const user = userEvent.setup();
+      try {
+        render(<ConversationStream state={threeTurns()} supersede={{ onEditTurn, onRegenerateTurn, onRevertTurn }} />);
+        expect(screen.queryByRole('button', { name: '编辑并重跑' })).not.toBeInTheDocument();
+        const trigger = screen.getByRole('button', { name: '最后一轮操作' });
+        expect(trigger).toHaveAttribute('aria-haspopup', 'menu');
+        await user.click(trigger);
+        const menu = screen.getByRole('menu', { name: '最后一轮操作' });
+        // R1：尾轮三项全部收进 overflow 菜单，且可键盘到达。
+        expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent))
+          .toEqual(['编辑并重跑', '重新生成', '回退到此']);
+        expect(within(menu).getByRole('menuitem', { name: '编辑并重跑' })).toHaveFocus();
+        await user.keyboard('{ArrowDown}');
+        expect(within(menu).getByRole('menuitem', { name: '重新生成' })).toHaveFocus();
+        await user.keyboard('{Escape}');
+        await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+        expect(trigger).toHaveFocus();
+        await user.click(trigger);
+        await user.click(within(screen.getByRole('menu', { name: '最后一轮操作' })).getByRole('menuitem', { name: '编辑并重跑' }));
+        expect(onEditTurn).toHaveBeenCalledWith('run-c', '第三轮问题');
+      } finally {
+        Object.defineProperty(window, 'matchMedia', { writable: true, value: originalMatchMedia });
+      }
+    });
   });
 });

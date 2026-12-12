@@ -685,6 +685,42 @@ describe('TaskComposer 运行中加入指导（T-20261210-86）', () => {
     expect(await screen.findByText('指导已加入，将在下一步生效。')).toBeInTheDocument();
   });
 
+  it('T-20261212-148 编辑模式条单行可关闭；Esc 取消模式且不发送', async () => {
+    const user = userEvent.setup();
+    const onDismiss = vi.fn();
+    const onSubmit = vi.fn();
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={onSubmit}
+      draft="第三轮问题" onDraftChange={vi.fn()}
+      supersedeBanner={{ text: '编辑并重跑 · 将替换最后一轮', dismissLabel: '取消编辑并重跑模式', onDismiss }} />);
+
+    expect(screen.getByRole('button', { name: '取消编辑并重跑模式' }))
+      .toHaveTextContent('编辑并重跑 · 将替换最后一轮');
+    await user.type(screen.getByLabelText('消息'), '{Escape}');
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('消息')).toHaveValue('第三轮问题');
+
+    onDismiss.mockClear();
+    await user.click(screen.getByRole('button', { name: '取消编辑并重跑模式' }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it('T-20261212-148 替代失败展示具体文案并保留草稿', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockResolvedValue({
+      ok: false, message: '这一轮已被替代，已刷新会话。',
+    });
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={onSubmit}
+      draft="被替代的输入" onDraftChange={vi.fn()}
+      supersedeBanner={{ text: '编辑并重跑 · 将替换最后一轮', dismissLabel: '取消编辑并重跑模式', onDismiss: vi.fn() }} />);
+
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('这一轮已被替代，已刷新会话。');
+    expect(screen.getByLabelText('消息')).toHaveValue('被替代的输入');
+  });
+
   it('Enter 不触发 inject，草稿保留', async () => {
     const user = userEvent.setup();
     const onInjectRun = vi.fn().mockResolvedValue(injected('queued', true));

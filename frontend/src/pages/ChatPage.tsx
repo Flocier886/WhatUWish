@@ -24,12 +24,12 @@ import { useActiveTurnKey } from '@/features/conversation/useActiveTurnKey';
 import type { TurnJumpRequest } from '@/features/conversation/VirtualizedTurnList';
 import { UserInputDock } from '@/features/conversation/UserInputDock';
 import {
-  deriveSessionUserInputs, requestUserInputDockFocus, selectActiveUserInput,
+  deriveSessionUserInputs, requestComposerFocus, requestUserInputDockFocus, selectActiveUserInput,
 } from '@/features/conversation/user-input';
 import { useFollowLatestOutput } from '@/features/conversation/useFollowLatestOutput';
 import { projectRuntimeOperations } from '@/domain/runtime/runtime-operation';
 import { selectSessionRuns } from '@/domain/runtime/selectors';
-import type { RuntimeConsoleState } from '@/domain/runtime/types';
+import { isTerminalStatus, type RuntimeConsoleState, type SupersedeFailureInfo } from '@/domain/runtime/types';
 import type { UserInputAnswerItem } from '@/gateways/RuntimeDataSource';
 import type { RuntimeWorkspaceTarget } from '@/features/runtime-workspace/runtime-workspace-target';
 import { useRuntimeWorkspaceSelection } from '@/features/runtime-workspace/useRuntimeWorkspaceSelection';
@@ -81,6 +81,39 @@ function isCancelUnrecoverable(error: unknown): boolean {
   const base = toAppError(error);
   return base.status === 409 || base.status === 404
     || base.code === 'RUN_NOT_CANCELLABLE' || base.code === 'NOT_FOUND';
+}
+
+/**
+ * T-20261212-137/148：替代/回退失败不能只弹通用错误。
+ * 409 已替代/非尾部/未终态需要刷新；422 缺内容留在编辑态；网络失败保留输入与模式。
+ */
+export function describeSupersedeFailure(error: unknown): SupersedeFailureInfo {
+  const base = toAppError(error);
+  if (base.code === 'RUN_ALREADY_SUPERSEDED') {
+    return { message: '这一轮已被替代，已刷新会话。', refetch: true, keepEditMode: false };
+  }
+  if (base.code === 'SUPERSEDE_NOT_TAIL') {
+    return { message: '只能编辑或重新生成最后一轮，已刷新会话；输入已保留。', refetch: true, keepEditMode: false };
+  }
+  if (base.code === 'SUPERSEDE_RUN_NOT_TERMINAL') {
+    return { message: '这一轮还在运行，请等待结束后再操作。', refetch: true, keepEditMode: false };
+  }
+  if (base.code === 'SUPERSEDE_MESSAGE_REQUIRED' || base.status === 422) {
+    return { message: '请补充要发送的内容后再重试。', refetch: false, keepEditMode: true };
+  }
+  if (base.status === 409) {
+    return { message: '这一轮状态已变化，已刷新会话；输入已保留。', refetch: true, keepEditMode: false };
+  }
+  if (base.status === 404) {
+    return { message: '轮次或会话不存在，已刷新会话。', refetch: true, keepEditMode: false };
+  }
+  if (base.status === 403) {
+    return { message: '当前会话只读，无法修改这一轮。', refetch: false, keepEditMode: false };
+  }
+  if (base.status === 0 || base.code === 'NETWORK_ERROR') {
+    return { message: '网络不可用，输入与模式已保留，请重试。', refetch: false, keepEditMode: true };
+  }
+  return { message: base.message || '操作失败，请稍后重试。', refetch: false, keepEditMode: true };
 }
 
 /**
@@ -158,7 +191,8 @@ export function ChatPage() {
   const inspector = useWorkspaceContext();
   const composer = useComposerContext();
   // T-20261210-86：运行中指导只走 RunStream 现有注入代理，不新增运行状态。
-  const { injectRun } = useRunStreamContext();
+  // T-20261212-148：回退也只走 RunStream 代理，成功后由本页重拉历史并回填草稿。
+  const { injectRun, revertRun } = useRunStreamContext();
   const dockedHost = useDockedHost();
   const bindComposerSession = composer.bindSession;
   // 每会话草稿键：A/B 切换互不串稿；删除/归档后由下面 effect 清理。
@@ -170,6 +204,12 @@ export function ChatPage() {
   const [runLookup, setRunLookup] = useState<RunResolution | 'LOADING' | 'IDLE'>('IDLE');
   const [runLookupAttempt, setRunLookupAttempt] = useState(0);
   const [cancelNote, setCancelNote] = useState<string>();
+  // T-20261212-148：编辑并重跑模式、重新生成 loading 与就地提示。
+  const [editSupersede, setEditSupersede] = useState<{ mode: 'EDIT'; runId: string }>();
+  const [regeneratingRunId, setRegeneratingRunId] = useState<string>();
+  // R1：回退请求在途；并入 supersede.busy，防止另一轮同时确认回退。
+  const [revertingRunId, setRevertingRunId] = useState<string>();
+  const [supersedeNotice, setSupersedeNotice] = useState<{ tone: 'info' | 'warning' | 'error'; text: string }>();
   const runLookupKey = useRef('');
   const conversationRef = useRef<HTMLDivElement>(null);
   // 长会话虚拟化需要真实滚动容器；ref 回调同时更新 ref 与 state，首帧后即可窗口化。
@@ -192,6 +232,9 @@ export function ChatPage() {
   const inspectorScrollState = useRef<{ sessionId: string; top: number } | undefined>(undefined);
   const wasInspectorOpen = useRef(false);
   const earlierScrollAnchor = useRef<{ sessionId: string; height: number; top: number } | null>(null);
+  // T-20261212-148：回退后最后可见轮会变成历史终态；跳过这一次“定位到最后结论”的自动跳转，
+  // 避免它把刚交还输入框的焦点移到轮锚点。用户主动点选逐轮导航不受影响。
+  const suppressAutoRunFocus = useRef(false);
   // T-11：delta 只更新草稿、不新增事件；把草稿文本长度纳入 changeKey 才能跟随增长。
   const liveDraftVersion = Object.values(state.llmDraftsByInvocationId ?? {})
     .reduce((sum, draft) => sum + draft.content.length + draft.reasoning.length, 0);
@@ -216,6 +259,12 @@ export function ChatPage() {
     if (pending?.runId && state.runsById[pending.runId]) setPending(undefined);
   }, [pending, state.runsById]);
   useEffect(() => { setPending(undefined); }, [sessionId]);
+  // 切会话不得把 A 会话的编辑模式/提示带到 B 会话。
+  useEffect(() => {
+    setEditSupersede(undefined);
+    setRegeneratingRunId(undefined);
+    setSupersedeNotice(undefined);
+  }, [sessionId]);
 
   // 逐轮导航与虚拟化消费同一轮模型；流式 delta 只改 Run 内部，不改变轮数组身份。
   // 顺序必须与画面一致：RUN_CREATED 前插、历史快照后插，id 数组顺序不可直接展示。
@@ -554,21 +603,116 @@ export function ChatPage() {
   // 归档会话允许只读打开：输入区禁用并给出提示。
   const submit = async (task: string, fileIds?: string[], sessionIdOverride?: string): Promise<boolean | StartRunResult> => {
     if (!composer.selectedAgentId || sessionArchived || activeRunId) return false;
+    // 只允许当前会话的编辑模式；不把 A 会话的目标带到 B 会话。
+    const edit = editSupersede && (!sessionIdOverride || sessionIdOverride === sessionId) ? editSupersede : undefined;
     // TaskComposer 已按真实阶段写入 pending；这里只补 GenUi 等直接调用入口。
     setPending((current) => current && current.task === task ? current : { task, stage: 'starting-agent', attachments: [] });
     try {
-      const result = await startRun({ agentId: composer.selectedAgentId, sessionId: sessionIdOverride ?? sessionId, task, fileIds });
+      const result = await startRun({
+        agentId: composer.selectedAgentId,
+        sessionId: sessionIdOverride ?? sessionId,
+        task,
+        fileIds,
+        ...(edit ? { supersedesRunId: edit.runId, supersedeMode: 'EDIT' as const } : {}),
+      });
       if (result.ok) {
         if (result.runId) setPending((current) => current ? { ...current, runId: result.runId } : current);
         else setPending(undefined);
+        if (edit) setEditSupersede(undefined);
+        setSupersedeNotice(undefined);
         return true;
       }
       setPending(undefined);
-      // 失败时保留完整结果，输入区才能消费 409 RUN_IN_PROGRESS 的已有任务身份。
+      if (edit) {
+        const failure = describeSupersedeFailure(result.error);
+        // 422/网络：留在编辑态并保留草稿；409/404：退出编辑态并以服务端历史刷新。
+        if (!failure.keepEditMode) setEditSupersede(undefined);
+        if (failure.refetch) void selectSession(sessionId);
+        // 失败时保留完整结果，输入区才能消费 409 RUN_IN_PROGRESS 的已有任务身份。
+        return { ...result, message: failure.message };
+      }
       return result;
-    } catch {
+    } catch (cause) {
       setPending(undefined);
+      if (edit) {
+        const failure = describeSupersedeFailure(cause);
+        if (!failure.keepEditMode) setEditSupersede(undefined);
+        if (failure.refetch) void selectSession(sessionId);
+        return { ok: false, sessionId, error: cause, message: failure.message };
+      }
       return false;
+    }
+  };
+
+  /** 编辑并重跑：只对已终态可见轮；回填输入并显示一次性模式条，不自动发送。 */
+  const handleEditTurn = (runId: string) => {
+    const run = state.runsById[runId];
+    if (!run || sessionArchived || !isTerminalStatus(run.status)) return;
+    setSupersedeNotice(undefined);
+    setEditSupersede({ mode: 'EDIT', runId });
+    composer.setDraft(draftKey, run.task);
+    window.requestAnimationFrame(() => requestComposerFocus());
+  };
+
+  /** 重新生成：空 message + REGENERATE；服务端复用旧 queryText，按钮 loading 防重复。 */
+  const handleRegenerateTurn = async (runId: string) => {
+    const run = state.runsById[runId];
+    if (!run || !composer.selectedAgentId || sessionArchived || activeRunId
+      || composer.submitting || regeneratingRunId) return;
+    setSupersedeNotice(undefined);
+    setRegeneratingRunId(runId);
+    setPending({ task: run.task, stage: 'starting-agent', attachments: [] });
+    try {
+      const result = await startRun({
+        agentId: composer.selectedAgentId,
+        sessionId,
+        task: '',
+        supersedesRunId: runId,
+        supersedeMode: 'REGENERATE',
+      });
+      if (result.ok) {
+        if (result.runId) setPending((current) => current ? { ...current, runId: result.runId } : current);
+        else setPending(undefined);
+        return;
+      }
+      setPending(undefined);
+      const failure = describeSupersedeFailure(result.error);
+      setSupersedeNotice({ tone: 'error', text: failure.message });
+      if (failure.refetch) void selectSession(sessionId);
+    } catch (cause) {
+      setPending(undefined);
+      const failure = describeSupersedeFailure(cause);
+      setSupersedeNotice({ tone: 'error', text: failure.message });
+      if (failure.refetch) void selectSession(sessionId);
+    } finally {
+      setRegeneratingRunId(undefined);
+    }
+  };
+
+  /** 回退到此：确认后以 POST 响应为准，重拉默认历史并把原输入填回草稿（不自动发送）。 */
+  const handleRevertTurn = async (runId: string, queryText: string): Promise<{ ok: boolean; message?: string }> => {
+    if (sessionArchived) return { ok: false, message: '会话已归档，无法回退。' };
+    if (revertingRunId) return { ok: false, message: '正在处理回退请求…' };
+    setRevertingRunId(runId);
+    setSupersedeNotice(undefined);
+    // 回退通过 POST 响应先隐藏 Run，最后可见轮随之变为历史终态；这次自动跳转不应抢焦点。
+    suppressAutoRunFocus.current = true;
+    try {
+      const result = await revertRun(runId);
+      // 会话重拉是权威收敛；即使当前已 READY，selectSession 也只后台刷新、不闪空。
+      await selectSession(sessionId);
+      composer.setDraft(draftKey, queryText);
+      setSupersedeNotice({ tone: 'info', text: `已回退 ${result.count} 轮，可修改后重新发送。` });
+      window.requestAnimationFrame(() => requestComposerFocus());
+      return { ok: true };
+    } catch (cause) {
+      suppressAutoRunFocus.current = false;
+      const failure = describeSupersedeFailure(cause);
+      if (failure.refetch) void selectSession(sessionId);
+      setSupersedeNotice({ tone: 'error', text: failure.message });
+      return { ok: false, message: failure.message };
+    } finally {
+      setRevertingRunId(undefined);
     }
   };
 
@@ -647,6 +791,10 @@ export function ChatPage() {
   const historicalTerminal = focusRun?.isHistorical === true
     && (focusRun.status === 'COMPLETED' || focusRun.status === 'FAILED' || focusRun.status === 'CANCELLED');
   useEffect(() => {
+    if (suppressAutoRunFocus.current) {
+      suppressAutoRunFocus.current = false;
+      return;
+    }
     if (!historicalTerminal || !focusRun) return;
     const container = conversationRef.current;
     if (!container) return;
@@ -756,7 +904,15 @@ export function ChatPage() {
                 onFocusUserInput={requestUserInputDockFocus} onResumeUserInput={handleResumeUserInput}
                 onContinue={() => handleContinueRun()}
                 pendingRun={pendingRun}
-                scrollElement={scrollElement} turnJump={turnJump} />
+                scrollElement={scrollElement} turnJump={turnJump}
+                supersede={{
+                  sessionArchived,
+                  busy: composer.submitting || Boolean(regeneratingRunId) || Boolean(revertingRunId),
+                  regeneratingRunId,
+                  onEditTurn: handleEditTurn,
+                  onRegenerateTurn: (runId) => { void handleRegenerateTurn(runId); },
+                  onRevertTurn: handleRevertTurn,
+                }} />
             </div>
             <div className="chat-composer-shell">
               {hasUnreadOutput && <Button size="sm" variant="secondary" className="return-latest-button"
@@ -786,8 +942,18 @@ export function ChatPage() {
                       cachedPromptTokens={contextUsageRun?.tokenSummary?.cachedPromptTokens ?? null}
                       onOpenRunningRun={(path) => navigate(path)}
                       draft={composer.drafts[draftKey] ?? ''}
-                      onDraftChange={(value) => composer.setDraft(draftKey, value)}
+                      onDraftChange={(value) => {
+                        composer.setDraft(draftKey, value);
+                        // 用户修改输入即清除上一次错误提示；编辑模式条保留，直到发送或 Esc。
+                        if (supersedeNotice?.tone === 'error') setSupersedeNotice(undefined);
+                      }}
                       draftPersistence={composer.draftPersistence[draftKey]}
+                      supersedeBanner={editSupersede ? {
+                        text: '编辑并重跑 · 将替换最后一轮',
+                        dismissLabel: '取消编辑并重跑模式',
+                        onDismiss: () => setEditSupersede(undefined),
+                      } : undefined}
+                      supersedeNotice={supersedeNotice}
                       uploads={composer.attachments}
                       onSendPending={(task, stage, attachments) => setPending((current) =>
                         current?.runId ? current : { task, stage, attachments })}

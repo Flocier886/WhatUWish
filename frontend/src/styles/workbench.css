@@ -753,6 +753,46 @@
   box-shadow: 0 0 0 1px var(--focus);
 }
 
+/* T-20261212-148：编辑并重跑模式条；单行、可关闭、不遮挡输入语义。 */
+.wb-supersede-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 12px;
+  color: var(--ink-soft);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 14px 14px 0 0;
+  background: var(--surface-muted);
+  font-size: var(--fs-meta);
+  text-align: left;
+}
+
+.wb-supersede-banner > svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.wb-supersede-banner > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-supersede-banner:hover {
+  color: var(--ink);
+  background: var(--surface);
+}
+
+.wb-supersede-banner:focus-visible {
+  outline: 2px solid var(--brand-blue);
+  outline-offset: -2px;
+}
+
 /* 文件拖拽投放层：覆盖 composer，不接收指针事件，避免挡住 drop 目标。 */
 .wb-composer-drop {
   position: absolute;
@@ -1471,6 +1511,10 @@
 
   .wb-composer-hint {
     display: none;
+  }
+
+  .wb-supersede-banner {
+    min-height: var(--touch-min);
   }
 
   /* T-86 390：工具行与动作行上下两行，杜绝能力菜单溢出覆盖“加入指导”。 */

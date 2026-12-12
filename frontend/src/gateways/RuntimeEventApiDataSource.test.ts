@@ -354,6 +354,66 @@ describe('RuntimeEventApiDataSource', () => {
     expect(explicitBody.maxStep).toBe(3);
   });
 
+  it('T-20261212-148 startRun 仅在显式替代时携带 supersedesRunId/supersedeMode', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(
+      new ReadableStream<Uint8Array>({ start(controller) { controller.close(); } }),
+      { status: 200, headers: { 'X-Run-Id': 'run-new', 'X-Request-Id': 'request-new' } },
+    )));
+    vi.stubGlobal('fetch', fetchMock);
+    const source = new RuntimeEventApiDataSource();
+
+    await source.startRun({ agentId: 'react-runtime', sessionId: 'session-a', task: '新任务', supersedesRunId: 'run-old', supersedeMode: 'EDIT' });
+    const editBody = JSON.parse(String(fetchMock.mock.calls[0][1].body));
+    expect(editBody).toMatchObject({ message: '新任务', supersedesRunId: 'run-old', supersedeMode: 'EDIT' });
+
+    await source.startRun({ agentId: 'react-runtime', sessionId: 'session-a', task: '', supersedesRunId: 'run-old', supersedeMode: 'REGENERATE' });
+    const regenerateBody = JSON.parse(String(fetchMock.mock.calls[1][1].body));
+    expect(regenerateBody).toMatchObject({ message: '', supersedesRunId: 'run-old', supersedeMode: 'REGENERATE' });
+    expect(regenerateBody.supersedeMode).not.toBe('REVERT');
+
+    await source.startRun({ agentId: 'react-runtime', sessionId: 'session-a', task: '普通任务' });
+    const normalBody = JSON.parse(String(fetchMock.mock.calls[2][1].body));
+    expect(normalBody).not.toHaveProperty('supersedesRunId');
+    expect(normalBody).not.toHaveProperty('supersedeMode');
+  });
+
+  it('T-20261212-148 revertRun POST /revert 并解析 revertedRunIds/count', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify({
+      code: '0000', data: { revertedRunIds: ['run-2', 'run-3'], count: 2 },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
+    vi.stubGlobal('fetch', fetchMock);
+    const source = new RuntimeEventApiDataSource();
+
+    await expect(source.revertRun('run-2', '分支回退')).resolves.toEqual({ revertedRunIds: ['run-2', 'run-3'], count: 2 });
+    expect(fetchMock.mock.calls[0][0]).toContain('/api/v1/runtime-events/runs/run-2/revert');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'POST' });
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1].body))).toEqual({ reason: '分支回退' });
+
+    await source.revertRun('run-3');
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1].body))).toEqual({});
+  });
+
+  it('T-20261212-148 revertRun 保留具体 409 业务码并映射 AppError', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      code: 'RUN_ALREADY_SUPERSEDED', info: '该运行已被替代，请刷新后查看',
+      error: { code: 'CONFLICT', message: '该运行已被替代，请刷新后查看', retryable: false, action: 'REFRESH', traceId: 'trace-409' },
+    }), { status: 409, headers: { 'Content-Type': 'application/json', 'X-Trace-Id': 'trace-409' } })));
+
+    await expect(new RuntimeEventApiDataSource().revertRun('run-old')).rejects.toMatchObject({
+      status: 409, code: 'RUN_ALREADY_SUPERSEDED', action: 'REFRESH', traceId: 'trace-409',
+    });
+  });
+
+  it('T-20261212-148 revertRun 拒绝缺少 revertedRunIds/count 的响应', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      code: '0000', data: { revertedRunIds: 'run-2', count: '2' },
+    }), { status: 200 })));
+
+    await expect(new RuntimeEventApiDataSource().revertRun('run-2')).rejects.toMatchObject({
+      code: 'UPSTREAM_UNAVAILABLE', status: 502, retryable: true,
+    });
+  });
+
   it('attachRunEvents 带 Last-Event-ID，解析 id:/多行 data/心跳并复用终态语义', async () => {
     const run = { runId: 'run-attach', sessionId: 'session-a', requestId: 'request-attach', agentId: 'react-runtime', task: '任务', status: 'RUNNING' as const };
     const base = { schemaVersion: 'v1', occurredAt: '2026-12-02T00:00:00Z', sessionId: run.sessionId, runId: run.runId,

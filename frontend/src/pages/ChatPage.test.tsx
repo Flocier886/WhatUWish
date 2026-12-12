@@ -64,6 +64,7 @@ class OrphanSource implements RuntimeDataSource {
 
   async listAgents() { return demoAgents; }
   async cancelRun(): Promise<CancelRunResult> { throw this.cancelFailure; }
+  async revertRun(runId: string) { return { revertedRunIds: [runId], count: 1 }; }
   async subscribeRunEvents(): Promise<void> { return; }
   async listRuns(): Promise<RunSummary[]> { return [orphanRun]; }
   async getRunReplay(): Promise<RunReplay> { return orphanReplay; }
@@ -212,6 +213,7 @@ class ToolDetailSource implements RuntimeDataSource {
     return { ...detailRun, sessionId: command.sessionId, task: command.task };
   }
   async cancelRun(runId: string): Promise<CancelRunResult> { return { runId, status: 'CANCELLED', accepted: true }; }
+  async revertRun(runId: string) { return { revertedRunIds: [runId], count: 1 }; }
   async subscribeRunEvents(): Promise<void> { return; }
   async listRuns(): Promise<RunSummary[]> { return [detailRun]; }
   async getRunReplay(): Promise<RunReplay> { return detailReplay; }
@@ -305,5 +307,114 @@ describe('T-33 唯一 host 过程 tab', () => {
     } finally {
       Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: original });
     }
+  });
+});
+
+describe('T-20261212-148 编辑重跑失败恢复', () => {
+  const supSession: SessionSummary = {
+    sessionId: 'session-t148-page', title: '回合替代', updatedAt: '2026-12-12T09:05:00Z', runCount: 3,
+  };
+  const supRun = (runId: string, task: string, startedAt: string): RunSummary => ({
+    runId, sessionId: supSession.sessionId, requestId: `request-${runId}`, agentId: 'research-react-agent',
+    task, status: 'COMPLETED', startedAt, finishedAt: startedAt, summary: `回答 ${task}`, isHistorical: true,
+  });
+  const supRuns = [
+    supRun('run-a', '第一轮问题', '2026-12-12T09:00:00Z'),
+    supRun('run-b', '第二轮问题', '2026-12-12T09:01:00Z'),
+    supRun('run-c', '第三轮问题', '2026-12-12T09:02:00Z'),
+  ];
+  const replayFor = (run: RunSummary): RunReplay => ({
+    run,
+    events: [
+      { schemaVersion: 'v1', eventId: `${run.runId}-started`, sequence: 1, eventType: 'RUN_STARTED',
+        occurredAt: run.startedAt!, sessionId: run.sessionId, runId: run.runId, requestId: run.requestId,
+        agentId: run.agentId, payload: { status: 'RUNNING', task: run.task } },
+      { schemaVersion: 'v1', eventId: `${run.runId}-completed`, sequence: 2, eventType: 'RUN_COMPLETED',
+        occurredAt: run.finishedAt!, sessionId: run.sessionId, runId: run.runId, requestId: run.requestId,
+        agentId: run.agentId, payload: { status: 'COMPLETED', summary: run.summary! } },
+    ],
+  });
+
+  class SupersedeSource implements RuntimeDataSource {
+    readonly startRun = vi.fn(async (): Promise<RunSummary> => { throw this.failure; });
+    conversationCalls = 0;
+    constructor(private readonly failure: unknown) {}
+    async listSessions(): Promise<SessionPage> { return { sessions: [supSession], hasMore: false }; }
+    async createSession(): Promise<SessionSummary> { return supSession; }
+    async updateSession(): Promise<SessionSummary> { return supSession; }
+    async deleteSession(sessionId: string): Promise<DeleteSessionResult> {
+      return { sessionId, deleted: true, runCount: 3, fileCount: 0, artifactCount: 0 };
+    }
+    async getConversation(): Promise<ConversationSnapshot> {
+      this.conversationCalls += 1;
+      return { session: supSession, replays: supRuns.map(replayFor), hasMore: false };
+    }
+    async listAgents() { return demoAgents; }
+    async cancelRun(runId: string): Promise<CancelRunResult> { return { runId, status: 'COMPLETED', accepted: false }; }
+    async revertRun(runId: string) { return { revertedRunIds: [runId], count: 1 }; }
+    async subscribeRunEvents(): Promise<void> { return; }
+    async listRuns(): Promise<RunSummary[]> { return supRuns; }
+    async getRunReplay(runId: string): Promise<RunReplay> {
+      return replayFor(supRuns.find((run) => run.runId === runId) ?? supRuns[0]);
+    }
+  }
+
+  function renderSupersede(source: SupersedeSource) {
+    return render(
+      <AuthContext.Provider value={authenticated}>
+        <MemoryRouter initialEntries={[`/c/${supSession.sessionId}`]}>
+          <App dataSource={source} />
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    );
+  }
+
+  beforeEach(() => {
+    // 聊天草稿按会话写入 sessionStorage；先清空，避免上一用例保留的草稿让 textarea
+    // 与消息气泡同时命中同一段文本。
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  });
+
+  it('422 缺内容：显示具体提示、保留编辑模式与草稿', async () => {
+    const source = new SupersedeSource(new AppError({
+      status: 422, code: 'SUPERSEDE_MESSAGE_REQUIRED', message: '编辑重跑必须提供新的消息',
+      retryable: false, action: 'FIX_INPUT',
+    }));
+    const user = userEvent.setup();
+    renderSupersede(source);
+    await screen.findByText('第三轮问题', {}, { timeout: 5000 });
+
+    await user.click(screen.getByRole('button', { name: '编辑并重跑' }));
+    const input = screen.getByLabelText('消息');
+    expect(input).toHaveValue('第三轮问题');
+    expect(screen.getByRole('button', { name: '取消编辑并重跑模式' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+    expect(await screen.findByText('请补充要发送的内容后再重试。')).toBeInTheDocument();
+    expect(input).toHaveValue('第三轮问题');
+    expect(screen.getByRole('button', { name: '取消编辑并重跑模式' })).toBeInTheDocument();
+    expect(source.startRun).toHaveBeenCalledWith(expect.objectContaining({
+      supersedesRunId: 'run-c', supersedeMode: 'EDIT', task: '第三轮问题',
+    }));
+  });
+
+  it('409 已替代：显示具体提示、退出编辑模式并重拉默认历史，草稿保留', async () => {
+    const source = new SupersedeSource(new AppError({
+      status: 409, code: 'RUN_ALREADY_SUPERSEDED', message: '该运行已被替代，请刷新后查看',
+      retryable: false, action: 'REFRESH',
+    }));
+    const user = userEvent.setup();
+    renderSupersede(source);
+    await screen.findByText('第三轮问题', {}, { timeout: 5000 });
+    await waitFor(() => expect(source.conversationCalls).toBeGreaterThanOrEqual(1));
+
+    await user.click(screen.getByRole('button', { name: '编辑并重跑' }));
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+
+    expect(await screen.findByText('这一轮已被替代，已刷新会话。')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '取消编辑并重跑模式' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('消息')).toHaveValue('第三轮问题');
+    await waitFor(() => expect(source.conversationCalls).toBeGreaterThanOrEqual(2));
   });
 });

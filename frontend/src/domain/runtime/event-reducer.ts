@@ -1,6 +1,6 @@
 import type { ArtifactViewV1 } from '@/features/artifacts/view/ArtifactView';
 import { latestContextUsage, sanitizeContextUsage, sanitizeLlmFailed, sanitizeLlmRetry } from './observability';
-import type { ArtifactCreatedPayload, ArtifactPreviewDescriptor, ArtifactReference, LlmFinalChannels, LlmPendingChunks, LlmResponsePayload, LlmRetryPayload, LlmStreamChannel, LlmStreamDeltaPayload, LlmStreamDraft, ReportContentDeltaPayload, ReportLiveDraft, RunSummary, RuntimeConsoleState, RuntimeEvent, RuntimeIssue, ToolProgressPayload, ToolStartedPayload } from './types';
+import type { ArtifactCreatedPayload, ArtifactPreviewDescriptor, ArtifactReference, LlmFinalChannels, LlmPendingChunks, LlmResponsePayload, LlmRetryPayload, LlmStreamChannel, LlmStreamDeltaPayload, LlmStreamDraft, ReportContentDeltaPayload, ReportLiveDraft, RunSummary, RunSupersededPayload, RuntimeConsoleState, RuntimeEvent, RuntimeIssue, SupersedeMode, ToolProgressPayload, ToolStartedPayload } from './types';
 import { isTerminalStatus } from './types';
 
 export type RuntimeAction =
@@ -9,6 +9,8 @@ export type RuntimeAction =
   | { type: 'AGENTS_FAILED'; message: string }
   | { type: 'RUN_CREATED'; run: RunSummary }
   | { type: 'RUNS_LOADED'; runs: RunSummary[]; prepend?: boolean }
+  /** T-20261212-137：服务端确认替代/回退后只标记隐藏；不物理删除 Run/事件/产物。 */
+  | { type: 'RUNS_SUPERSEDED'; runIds: string[]; mode?: SupersedeMode; supersededByRunId?: string; supersededAt?: string }
   /** T-13：allowLlmBaseline 只由续接连接携带，用于首个 chunkIndex>1 建立新基线。 */
   | { type: 'EVENT_RECEIVED'; event: RuntimeEvent; allowLlmBaseline?: boolean }
   | { type: 'REPLAY_LOADED'; run: RunSummary; events: RuntimeEvent[] }
@@ -536,14 +538,76 @@ function reportEventIssue(state: RuntimeConsoleState, event: Partial<RuntimeEven
   };
 }
 
+const supersedeModes = new Set<SupersedeMode>(['EDIT', 'REGENERATE', 'REVERT']);
+
+function readRunId(value: unknown): string | undefined {
+  const id = typeof value === 'string' ? value.trim() : '';
+  return id || undefined;
+}
+
+function readSupersedeMode(value: unknown): SupersedeMode | undefined {
+  return typeof value === 'string' && supersedeModes.has(value as SupersedeMode)
+    ? value as SupersedeMode
+    : undefined;
+}
+
+function readSupersededAt(value: unknown): string | undefined {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : undefined;
+}
+
+/**
+ * T-20261212-137：标记 Run 为已替代。只改可见性事实，不改终态、不删事件/产物。
+ * 已隐藏 Run 的旧 ID 保留在 runIdsBySession，深链/回放仍可读取。
+ */
+function applySupersededRuns(
+  state: RuntimeConsoleState,
+  runIds: readonly string[],
+  patch: { mode?: SupersedeMode; supersededByRunId?: string; supersededAt?: string },
+): RuntimeConsoleState {
+  const targets = runIds.flatMap((value): string[] => {
+    const id = readRunId(value);
+    return id && state.runsById[id] ? [id] : [];
+  });
+  if (targets.length === 0) return state;
+  const runsById = { ...state.runsById };
+  targets.forEach((runId) => {
+    const run = runsById[runId];
+    runsById[runId] = {
+      ...run,
+      isSuperseded: true,
+      ...(patch.mode ? { supersedeMode: patch.mode } : {}),
+      ...(patch.supersededByRunId ? { supersededByRunId: patch.supersededByRunId } : {}),
+      ...(patch.supersededAt ? { supersededAt: patch.supersededAt } : {}),
+    };
+  });
+  let next: RuntimeConsoleState = { ...state, runsById };
+  // 被隐藏轮次不再需要 live 草稿；归档产物/事件仍保留。
+  targets.forEach((runId) => {
+    next = clearReportDraftsForRun(next, runId);
+    next = clearLlmStreamForRun(next, runId, 'drop');
+  });
+  return next;
+}
+
 function addRun(state: RuntimeConsoleState, run: RunSummary): RuntimeConsoleState {
   const currentIds = state.runIdsBySession[run.sessionId] ?? [];
   const runIds = currentIds.includes(run.runId) ? currentIds : [run.runId, ...currentIds];
+  // 迟到的 replay/刷新不得把已确认隐藏的 Run 复活；只有服务端明确新事实才更新。
+  const previous = state.runsById[run.runId];
+  const acceptedRun = previous?.isSuperseded && run.isSuperseded !== true
+    ? {
+      ...run,
+      isSuperseded: true,
+      ...(previous.supersededByRunId ? { supersededByRunId: previous.supersededByRunId } : {}),
+      ...(previous.supersedeMode ? { supersedeMode: previous.supersedeMode } : {}),
+      ...(previous.supersededAt ? { supersededAt: previous.supersededAt } : {}),
+    }
+    : run;
   return {
     ...state,
     activeSessionId: run.sessionId,
     selectedRunId: run.runId,
-    runsById: { ...state.runsById, [run.runId]: run },
+    runsById: { ...state.runsById, [run.runId]: acceptedRun },
     runIdsBySession: { ...state.runIdsBySession, [run.sessionId]: runIds },
     eventsByRunId: state.eventsByRunId[run.runId] ? state.eventsByRunId : { ...state.eventsByRunId, [run.runId]: [] },
   };
@@ -564,8 +628,11 @@ function applyTerminalEvent(run: RunSummary, event: RuntimeEvent): RunSummary {
     return { ...run, status: 'CANCELLED', finishedAt: event.occurredAt };
   }
   if (event.eventType === 'RUN_STARTED' || event.eventType === 'RUN_STATUS') {
-    const payload = event.payload as { status: RunSummary['status'] };
-    return { ...run, status: payload.status, startedAt: run.startedAt ?? event.occurredAt };
+    const payload = event.payload as { status: RunSummary['status']; task?: unknown };
+    // REGENERATE 的前端请求 message 为空，服务端在 RUN_STARTED 回填旧 queryText；
+    // 用真实事件补齐用户气泡，不把空任务写进时间线。
+    const task = typeof payload.task === 'string' && payload.task.trim() ? payload.task.trim() : run.task;
+    return { ...run, status: payload.status, task, startedAt: run.startedAt ?? event.occurredAt };
   }
   return run;
 }
@@ -597,10 +664,39 @@ function applyObservabilityEvent(run: RunSummary, event: RuntimeEvent, events: R
   return updated;
 }
 
+/**
+ * T-20261212-137：RUN_SUPERSEDED 是 durable non-terminal 事实。
+ * - 隐藏 `payload.runId` 指向的旧 Run，而不是事件信封的 runId；
+ * - 信封 runId 在 EDIT/REGENERATE 中是**新 Run**，REVERT 回放中是旧 Run 自身；
+ * - 不改终态/streamState，不关闭 SSE；未知字段/未知 mode 只降级为“隐藏”。
+ */
+function ingestSupersededEvent(state: RuntimeConsoleState, event: RuntimeEvent): RuntimeConsoleState {
+  const payload = event.payload && typeof event.payload === 'object'
+    ? event.payload as Partial<RunSupersededPayload>
+    : undefined;
+  const targetRunId = readRunId(payload?.runId);
+  const mode = readSupersedeMode(payload?.mode);
+  const supersededByRunId = readRunId(payload?.supersededByRunId);
+  const supersededAt = readSupersededAt(payload?.supersededAt);
+  const hidden = targetRunId
+    ? applySupersededRuns(state, [targetRunId], { mode, supersededByRunId, supersededAt })
+    : state;
+  // 信封 Run 可能已经终态（REVERT 回放），此处仍只记录事件，不改状态机。
+  if (!hidden.runsById[event.runId]) return hidden;
+  const existing = hidden.eventsByRunId[event.runId] ?? [];
+  if (existing.some((item) => item.eventId === event.eventId)) return hidden;
+  if (existing.some((item) => item.sequence === event.sequence)) {
+    return reportEventIssue(hidden, event, `Run ${event.runId} 收到重复 sequence ${event.sequence} 的不同事件。`);
+  }
+  const events = [...existing, event].sort((left, right) => left.sequence - right.sequence);
+  return { ...hidden, eventsByRunId: { ...hidden.eventsByRunId, [event.runId]: events } };
+}
+
 function ingestEvent(state: RuntimeConsoleState, event: RuntimeEvent, allowLlmBaseline = false): RuntimeConsoleState {
   if (event.schemaVersion !== 'v1' || !event.eventId || !event.runId || !event.sessionId || !event.requestId || !event.agentId || event.sequence < 1) {
     return reportEventIssue(state, event, '收到缺少稳定关联字段、未知版本或无效 sequence 的运行事件。');
   }
+  if (event.eventType === 'RUN_SUPERSEDED') return ingestSupersededEvent(state, event);
   const run = state.runsById[event.runId];
   if (!run) return reportEventIssue(state, event, '收到的事件未关联到当前已知 Run。');
   if (isTerminalStatus(run.status) && event.eventType !== 'RUN_COMPLETED' && event.eventType !== 'RUN_FAILED'
@@ -723,6 +819,12 @@ export function runtimeReducer(state: RuntimeConsoleState, action: RuntimeAction
         };
       }, state);
     }
+    // 服务端 2xx 已确认替代/回退：先隐藏旧轮，随后仍以会话重拉/回放为权威收敛。
+    case 'RUNS_SUPERSEDED': return applySupersededRuns(state, action.runIds, {
+      mode: action.mode,
+      supersededByRunId: action.supersededByRunId,
+      supersededAt: action.supersededAt,
+    });
     case 'EVENT_RECEIVED': return ingestEvent(state, action.event, action.allowLlmBaseline === true);
     case 'SESSION_SELECTED': return { ...state, activeSessionId: action.sessionId, selectedRunId: undefined };
     case 'RUN_SELECTED': return state.runsById[action.runId] ? { ...state, selectedRunId: action.runId } : state;

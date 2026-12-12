@@ -67,6 +67,22 @@ describe('Dialog', () => {
     expect(buttons[2]).toHaveFocus();
   });
 
+  it('关闭前焦点已移到面板外时不抢回；面板外控件保持 activeElement', async () => {
+    const user = userEvent.setup();
+    render(<DialogExternalFocusHarness />);
+    const trigger = screen.getByRole('button', { name: '打开对话框' });
+    await user.click(trigger);
+    expect(screen.getByRole('button', { name: '关闭对话框' })).toHaveFocus();
+    const outside = screen.getByRole('textbox', { name: '对话框外的输入' });
+    outside.focus();
+    expect(outside).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    // ModalBase 的 passive cleanup 晚于调用方（composer 等）的焦点转移时，不得抢回触发点。
+    await waitFor(() => expect(outside).toHaveFocus());
+    expect(trigger).not.toHaveFocus();
+  });
+
   it('输入触发父组件重渲染后焦点保持，关闭仍还原到触发点', async () => {
     const user = userEvent.setup();
     render(<DialogInputHarness />);
@@ -82,6 +98,19 @@ describe('Dialog', () => {
     await waitFor(() => expect(trigger).toHaveFocus());
   });
 });
+
+/** 关闭对话框的同时由调用方把焦点显式交给面板外的稳定控件（如 composer）。 */
+function DialogExternalFocusHarness() {
+  const [open, setOpen] = useState(false);
+  return <>
+    <Button onClick={() => setOpen(true)}>打开对话框</Button>
+    <Input label="对话框外的输入" />
+    <Dialog open={open} onClose={() => setOpen(false)} title="删除会话？"
+      footer={<Button onClick={() => setOpen(false)}>取消</Button>}>
+      <p>会话与消息将移入回收站。</p>
+    </Dialog>
+  </>;
+}
 
 function DialogInputHarness() {
   const [open, setOpen] = useState(false);

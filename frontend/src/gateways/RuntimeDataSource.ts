@@ -1,4 +1,4 @@
-import type { AgentSummary, CancelRunResult, ConversationSnapshot, DeleteSessionResult, DesktopControlPayload, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand, UserInputOption, UserInputRequest } from '@/domain/runtime/types';
+import type { AgentSummary, CancelRunResult, ConversationSnapshot, DeleteSessionResult, DesktopControlPayload, RevertRunResult, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand, UserInputOption, UserInputRequest } from '@/domain/runtime/types';
 
 /** T-20261210-88：多题提问的规范化题目（后端 questions；旧单题响应没有该字段）。 */
 export interface UserInputQuestion {
@@ -68,6 +68,11 @@ export interface RuntimeDataSource {
   listAgents(): Promise<AgentSummary[]>;
   startRun(command: StartRunCommand): Promise<RunSummary>;
   cancelRun(runId: string): Promise<CancelRunResult>;
+  /**
+   * T-20261212-137：回退到指定轮，服务端标记该轮及其后所有轮为已替代。
+   * 返回权威的 revertedRunIds/count；实时 RUN_SUPERSEDED 可能缺失，调用方必须重拉历史。
+   */
+  revertRun(runId: string, reason?: string): Promise<RevertRunResult>;
   subscribeRunEvents(
     runId: string,
     listener: (event: RuntimeEvent) => void,

@@ -1,5 +1,5 @@
 import { sanitizeContextUsage, sanitizeTokenSummary } from '@/domain/runtime/observability';
-import type { AgentSummary, CancelRunResult, ConversationSnapshot, DeleteSessionResult, DesktopControlPayload, ReportContentDeltaPayload, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand, ToolProgressPayload, UserInputOption, UserInputRequest, UserInputStatus } from '@/domain/runtime/types';
+import type { AgentSummary, CancelRunResult, ConversationSnapshot, DeleteSessionResult, DesktopControlPayload, ReportContentDeltaPayload, RevertRunResult, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand, ToolProgressPayload, UserInputOption, UserInputRequest, UserInputStatus } from '@/domain/runtime/types';
 import type { ListSessionsOptions, RunEventAttachOptions, RunEventCursorHandler, RuntimeDataSource, SessionUpdatePatch, UserInputAnswerAck, UserInputAnswerCommand, UserInputAnswerItem, UserInputQuestion } from './RuntimeDataSource';
 import { apiFetch } from './apiFetch';
 import { readEnvelope } from './api-envelope';
@@ -31,6 +31,7 @@ type RuntimeDeleteSessionResponse = {
 };
 type RuntimeCancelRunResponse = { runId?: unknown; status?: unknown; accepted?: unknown };
 type RuntimeInjectRunResponse = { accepted?: unknown; mode?: unknown; runId?: unknown; message?: unknown };
+type RuntimeRevertRunResponse = { revertedRunIds?: unknown; count?: unknown };
 
 /** T-20261210-86 运行中指导：服务端稳定的小写 wire mode。 */
 export type RunInjectMode = 'queued' | 'new_run' | 'cancelling' | 'waiting_user_input';
@@ -60,6 +61,7 @@ const eventTypes = new Set<RuntimeEvent['eventType']>([
   'RUN_STARTED', 'INPUT_FILE', 'RUN_STATUS', 'LLM_RESPONSE', 'LLM_REASONING', 'LLM_STREAM_DELTA',
   'CONTEXT_USAGE', 'LLM_RETRY', 'LLM_FAILED',
   'TOOL_STARTED', 'TOOL_PROGRESS', 'REPORT_CONTENT_DELTA', 'TOOL_RESULT', 'ARTIFACT_CREATED', 'DESKTOP_CONTROL', 'RUN_WAITING_USER_INPUT', 'RUN_COMPLETED', 'RUN_FAILED', 'RUN_CANCELLED',
+  'RUN_SUPERSEDED',
 ]);
 
 const cancelStatuses = new Set<CancelRunResult['status']>([
@@ -360,6 +362,11 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
       fileIds: command.fileIds ?? [],
     };
     if (command.maxStep !== undefined) body.maxStep = command.maxStep;
+    // T-20261212-137：替代字段只在显式发起时写入；REVERT 不能走 /run。
+    if (command.supersedesRunId) body.supersedesRunId = command.supersedesRunId;
+    if (command.supersedeMode === 'EDIT' || command.supersedeMode === 'REGENERATE') {
+      body.supersedeMode = command.supersedeMode;
+    }
     const response = await apiFetch('/api/v1/runtime-events/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
@@ -417,6 +424,34 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
       throw malformedResponse('停止请求返回了无效数据。');
     }
     return { runId, status: data.status as CancelRunResult['status'], accepted: data.accepted };
+  }
+
+  /**
+   * T-20261212-137 回退到此：POST /runs/{runId}/revert。
+   * 响应是权威边界，REVERT 不一定有实时事件；错误统一走 readEnvelope/AppError。
+   */
+  async revertRun(runId: string, reason?: string): Promise<RevertRunResult> {
+    let response: Response;
+    try {
+      response = await apiFetch(`/api/v1/runtime-events/runs/${encodeURIComponent(runId)}/revert`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(reason ? { reason } : {}),
+      });
+    } catch (cause) {
+      if (isAppError(cause)) throw cause;
+      throw networkFailure('网络不可用，回退请求未发送，当前对话未改变。');
+    }
+    const data = await readEnvelope<RuntimeRevertRunResponse>(response);
+    if (!data || typeof data !== 'object' || !Array.isArray(data.revertedRunIds)
+      || !Number.isInteger(data.count) || Number(data.count) < 0) {
+      throw malformedResponse('回退结果缺少必要的 Run 标识或数量。');
+    }
+    const revertedRunIds = data.revertedRunIds.flatMap((value): string[] => {
+      const id = typeof value === 'string' ? value.trim() : '';
+      return id ? [id] : [];
+    });
+    return { revertedRunIds, count: Number(data.count) };
   }
 
   /**

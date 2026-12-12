@@ -75,6 +75,7 @@ class FollowupSource implements RuntimeDataSource {
     if (this.failStart) throw new Error('服务暂不可用，请稍后重试。');
     return this.started;
   }
+  async revertRun(runId: string) { return { revertedRunIds: [runId], count: 1 }; }
   async cancelRun(runId: string): Promise<CancelRunResult> {
     return { runId, status: 'CANCELLED', accepted: true };
   }

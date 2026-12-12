@@ -20,7 +20,12 @@ export type RuntimeEventType =
   | 'RUN_WAITING_USER_INPUT'
   | 'RUN_COMPLETED'
   | 'RUN_FAILED'
-  | 'RUN_CANCELLED';
+  | 'RUN_CANCELLED'
+  /** T-20261212-137：durable non-terminal 回合替代事实；不影响 SSE 终态。 */
+  | 'RUN_SUPERSEDED';
+
+/** 回合替代模式；未知值由 reducer 安全降级为“仅隐藏”。 */
+export type SupersedeMode = 'EDIT' | 'REGENERATE' | 'REVERT';
 
 export interface AgentSummary {
   agentId: string;
@@ -109,6 +114,14 @@ export interface RunSummary {
   tokenSummary?: RunTokenSummary | null;
   /** S2b：仅 live 可见的重试瞬态；刷新/回放后消失。 */
   llmRetry?: LlmRetryPayload | null;
+  /**
+   * T-20261212-137：服务端已确认该轮被替代/回退。
+   * 前端只标记隐藏，不物理删除账本或事件；默认会话历史由服务端过滤。
+   */
+  isSuperseded?: boolean;
+  supersededByRunId?: string;
+  supersedeMode?: SupersedeMode;
+  supersededAt?: string;
 }
 
 export interface ArtifactPreviewDescriptor {
@@ -295,6 +308,18 @@ export interface ReportContentDeltaPayload {
   content: string;
 }
 export type ArtifactCreatedPayload = Omit<ArtifactReference, 'runId'>;
+/**
+ * T-20261212-137：`payload.runId` 永远是被隐藏的旧 Run；事件信封 runId 在
+ * EDIT/REGENERATE 实时流中是**新 Run**，REVERT 回放中是被回退的 Run 自身。
+ * 字段按“可缺失/可未知”接收，reducer 不因未知值崩溃。
+ */
+export interface RunSupersededPayload {
+  runId?: string;
+  supersededByRunId?: string | null;
+  mode?: SupersedeMode | string | null;
+  supersededAt?: string | null;
+  reason?: string | null;
+}
 export interface RunCompletedPayload { status: 'COMPLETED'; summary: string; artifactIds?: string[]; artifactSelection?: 'explicit' | 'fallback'; primaryArtifactId?: string }
 export interface RunFailedPayload { status: 'FAILED'; errorCode?: string; errorMessage: string }
 export interface RunCancelledPayload { status: 'CANCELLED'; message: string }
@@ -370,7 +395,8 @@ export type RuntimePayload =
   | RunFailedPayload
   | RunCancelledPayload
   | DesktopControlPayload
-  | RunWaitingUserInputPayload;
+  | RunWaitingUserInputPayload
+  | RunSupersededPayload;
 
 export interface RuntimeEvent<TPayload extends RuntimePayload = RuntimePayload> {
   schemaVersion: 'v1';
@@ -403,6 +429,18 @@ export interface StartRunCommand {
   task: string;
   maxStep?: number;
   fileIds?: string[];
+  /**
+   * T-20261212-137：仅当显式发起替代时携带。
+   * EDIT 必须带非空 message；REGENERATE 服务端忽略 message 并复用旧 queryText。
+   */
+  supersedesRunId?: string;
+  supersedeMode?: 'EDIT' | 'REGENERATE';
+}
+
+/** T-20261212-137：回退到此的权威响应；前端以它和重拉历史为准，不依赖 SSE。 */
+export interface RevertRunResult {
+  revertedRunIds: string[];
+  count: number;
 }
 
 export interface RuntimeIssue {
@@ -451,6 +489,15 @@ export interface CancelRunResult {
   runId: string;
   status: RunStatus | 'CANCELLING';
   accepted: boolean;
+}
+
+/** 回合替代的失败分类，供 UI 决定是否保留草稿/编辑态与刷新。 */
+export interface SupersedeFailureInfo {
+  message: string;
+  /** 409 已替代/非尾部、404 等需要以服务端历史为准。 */
+  refetch: boolean;
+  /** true 时保留编辑并重跑模式（422 缺内容）。 */
+  keepEditMode: boolean;
 }
 
 export const isTerminalStatus = (status: RunStatus): boolean => status === 'COMPLETED' || status === 'FAILED'

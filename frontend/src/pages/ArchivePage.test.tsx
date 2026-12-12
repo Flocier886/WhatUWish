@@ -46,6 +46,7 @@ class ArchiveSource implements RuntimeDataSource {
   async listAgents() { return []; }
   async startRun(): Promise<RunSummary> { throw new Error('not used'); }
   async cancelRun(runId: string): Promise<CancelRunResult> { return { runId, status: 'CANCELLED', accepted: true }; }
+  async revertRun(runId: string) { return { revertedRunIds: [runId], count: 1 }; }
   async subscribeRunEvents(): Promise<void> { return; }
   async listRuns() { return []; }
   async getRunReplay(): Promise<RunReplay> { return { run: {} as RunSummary, events: [] }; }

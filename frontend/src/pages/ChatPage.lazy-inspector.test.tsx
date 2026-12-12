@@ -71,6 +71,7 @@ class LazyInspectorSource implements RuntimeDataSource {
     return { ...run, sessionId: command.sessionId, task: command.task };
   }
   async cancelRun(runId: string): Promise<CancelRunResult> { return { runId, status: 'CANCELLED', accepted: true }; }
+  async revertRun(runId: string) { return { revertedRunIds: [runId], count: 1 }; }
   async subscribeRunEvents(): Promise<void> { return; }
   async listRuns(): Promise<RunSummary[]> { return [run]; }
   async getRunReplay(): Promise<RunReplay> { return replay; }

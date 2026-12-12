@@ -1,4 +1,4 @@
-import { ArrowUp, Bot, Check, ChevronDown, FileText, FolderOpen, LoaderCircle, Paperclip, Plus, RefreshCw, Square, Trash2, X } from 'lucide-react';
+import { ArrowUp, Bot, Check, ChevronDown, FileText, FolderOpen, LoaderCircle, Paperclip, Pencil, Plus, RefreshCw, Square, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { Button, IconButton, InlineNotice, Textarea } from '@/components/ui';
 import { CapabilityMenu } from '@/components/layout/CapabilityMenu';
@@ -73,7 +73,7 @@ function draftPersistenceMessage(persistence: DraftPersistence): string {
   return '浏览器本地存储不可用，当前草稿只保存在内存中，刷新后会丢失。';
 }
 
-export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onInjectRun, onSelect, onCreateSession, submitting, onSubmit, onEnsureSession, onSendPending, onSendPendingCancelled, suggestedTask, onSuggestedTaskUsed, focusInputToken, draftKey, draft, onDraftChange, draftPersistence, uploads: uploadsProp, onOpenRunningRun, contextUsage, cachedPromptTokens }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; /** S2b：最近一次 Run 的实测上下文；undefined 表示无 Run，null 表示等待用量。 */ contextUsage?: ContextUsage | null; /** S2b：同一 Run 的 tokenSummary.cachedPromptTokens；0 也要如实显示。 */ cachedPromptTokens?: number | null; onCancelRun?(runId: string): void; /** T-20261210-86 运行中加入指导；结果映射与清空由本组件负责。 */ onInjectRun?(runId: string, text: string): Promise<InjectRunResult>; onSelect(agentId: string): void; onCreateSession?(): void; submitting: boolean; onSubmit(task: string, fileIds?: string[], sessionIdOverride?: string): Promise<SendRunOutcome>; /** 打开 409 RUN_IN_PROGRESS 返回的已有任务；缺省用整页跳转兜底。 */ onOpenRunningRun?(path: string): void; /** 空会话首次发送前创建会话；返回 undefined 表示创建失败。 */ onEnsureSession?(): Promise<string | undefined>; /** 发送点击即触发，随真实阶段更新待启动反馈。 */ onSendPending?(task: string, stage: PendingRunStage, attachments: PendingAttachmentInfo[]): void; onSendPendingCancelled?(): void; suggestedTask?: string; onSuggestedTaskUsed?(): void; /** T-20261210-97：首页建议填入后把焦点移到文本域；只变聚焦，不改控件结构。 */ focusInputToken?: number; draftKey?: string; /** 受控草稿：由 ComposerProvider 持有，跨会话切换不丢。 */ draft?: string; onDraftChange?(value: string): void; /** 受控草稿未能写入 sessionStorage 时给出就地提示。 */ draftPersistence?: DraftPersistence; uploads?: ReturnType<typeof useAttachmentUploads> }) {
+export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onInjectRun, onSelect, onCreateSession, submitting, onSubmit, onEnsureSession, onSendPending, onSendPendingCancelled, suggestedTask, onSuggestedTaskUsed, focusInputToken, draftKey, draft, onDraftChange, draftPersistence, uploads: uploadsProp, onOpenRunningRun, contextUsage, cachedPromptTokens, supersedeBanner, supersedeNotice }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; /** S2b：最近一次 Run 的实测上下文；undefined 表示无 Run，null 表示等待用量。 */ contextUsage?: ContextUsage | null; /** S2b：同一 Run 的 tokenSummary.cachedPromptTokens；0 也要如实显示。 */ cachedPromptTokens?: number | null; onCancelRun?(runId: string): void; /** T-20261210-86 运行中加入指导；结果映射与清空由本组件负责。 */ onInjectRun?(runId: string, text: string): Promise<InjectRunResult>; onSelect(agentId: string): void; onCreateSession?(): void; submitting: boolean; onSubmit(task: string, fileIds?: string[], sessionIdOverride?: string): Promise<SendRunOutcome>; /** 打开 409 RUN_IN_PROGRESS 返回的已有任务；缺省用整页跳转兜底。 */ onOpenRunningRun?(path: string): void; /** 空会话首次发送前创建会话；返回 undefined 表示创建失败。 */ onEnsureSession?(): Promise<string | undefined>; /** 发送点击即触发，随真实阶段更新待启动反馈。 */ onSendPending?(task: string, stage: PendingRunStage, attachments: PendingAttachmentInfo[]): void; onSendPendingCancelled?(): void; suggestedTask?: string; onSuggestedTaskUsed?(): void; /** T-20261210-97：首页建议填入后把焦点移到文本域；只变聚焦，不改控件结构。 */ focusInputToken?: number; draftKey?: string; /** 受控草稿：由 ComposerProvider 持有，跨会话切换不丢。 */ draft?: string; onDraftChange?(value: string): void; /** 受控草稿未能写入 sessionStorage 时给出就地提示。 */ draftPersistence?: DraftPersistence; uploads?: ReturnType<typeof useAttachmentUploads>; /** T-20261212-148：编辑并重跑进入后的一次性内联模式条。 */ supersedeBanner?: { text: string; dismissLabel: string; onDismiss(): void }; /** T-20261212-148：重新生成/回退等非草稿错误或状态提示。 */ supersedeNotice?: { tone: 'info' | 'warning' | 'error'; text: string } }) {
   const [internalTask, setInternalTask] = useState(() => readDraft(draftKey));
   const controlledDraft = draft !== undefined;
   const task = controlledDraft ? draft : internalTask;
@@ -242,6 +242,18 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     };
   }, []);
 
+  // T-20261212-148：Esc 取消“编辑并重跑”模式，不发送；对话框打开时由对话框自己处理 Esc。
+  useEffect(() => {
+    if (!supersedeBanner) return;
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || document.querySelector('[role="dialog"]')) return;
+      event.preventDefault();
+      supersedeBanner.onDismiss();
+    };
+    window.addEventListener('keydown', onEscape);
+    return () => window.removeEventListener('keydown', onEscape);
+  }, [supersedeBanner]);
+
   useEffect(() => {
     if (!agentMenuOpen) return;
     const closeOnOutsideClick = (event: MouseEvent) => {
@@ -407,7 +419,8 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
       if (typeof outcome === 'object' && outcome !== null && !outcome.ok) {
         onSendPendingCancelled?.();
         if (outcome.conflict) { setRunConflict(outcome.conflict); return; }
-        setError('发送失败，消息和附件已保留，请重试。');
+        // 替代失败由页面给出按 409/422 区分的可读文案；通用兜底不得吞掉具体原因。
+        setError(outcome.message ?? '发送失败，消息和附件已保留，请重试。');
         return;
       }
       if (outcome === false) { onSendPendingCancelled?.(); setError('发送失败，消息和附件已保留，请重试。'); return; }
@@ -592,6 +605,13 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
       {draggingFiles && <div className="wb-composer-drop" role="status" aria-live="polite">
         <Paperclip size={16} aria-hidden="true" /><span>松开以上传文件</span>
       </div>}
+      {supersedeBanner && <button type="button" className="wb-supersede-banner"
+        aria-label={supersedeBanner.dismissLabel} title={supersedeBanner.dismissLabel}
+        onClick={supersedeBanner.onDismiss}>
+        <Pencil size={15} aria-hidden="true" />
+        <span>{supersedeBanner.text}</span>
+        <X size={14} aria-hidden="true" />
+      </button>}
       <Textarea ref={taskInputRef} id="task-input" label="消息" hideLabel bare value={task} rows={2} maxLength={TASK_MAX_LENGTH}
         showCount={task.length >= TASK_COUNT_THRESHOLD} placeholder="输入问题或任务…"
         aria-keyshortcuts={activeRunId ? 'Control+Enter Meta+Enter' : undefined}
@@ -692,6 +712,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
           ? '运行中：点击“加入指导”，或按 Ctrl/Cmd+Enter；Enter 不会发送。'
           : '运行进行中；输入内容会保留，可随时停止。'}
     </p>}
+    {supersedeNotice && <InlineNotice tone={supersedeNotice.tone}>{supersedeNotice.text}</InlineNotice>}
     {runConflict
       ? <InlineNotice tone="error" title={RUN_IN_PROGRESS_MESSAGE} actions={
         conflictPath && <Button size="sm" variant="secondary" onClick={openRunningRun}>打开正在运行的任务</Button>

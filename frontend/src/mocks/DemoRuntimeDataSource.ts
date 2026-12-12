@@ -1,5 +1,5 @@
 import type { ListSessionsOptions, RuntimeDataSource, SessionUpdatePatch } from '@/gateways/RuntimeDataSource';
-import type { CancelRunResult, ConversationSnapshot, DeleteSessionResult, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand } from '@/domain/runtime/types';
+import type { CancelRunResult, ConversationSnapshot, DeleteSessionResult, RevertRunResult, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand } from '@/domain/runtime/types';
 import { isTerminalStatus } from '@/domain/runtime/types';
 import { DEMO_SESSION_ID, createLiveReplay, demoAgents, historyRuns, replayFixtures } from './runtime-fixtures';
 
@@ -92,6 +92,15 @@ export class DemoRuntimeDataSource implements RuntimeDataSource {
     const replay = createLiveReplay(run, /失败|fail/i.test(command.task));
     this.runs.set(runId, run);
     this.replays.set(runId, replay);
+    if (command.supersedesRunId) {
+      const previous = this.runs.get(command.supersedesRunId);
+      if (previous) {
+        this.runs.set(previous.runId, {
+          ...previous, isSuperseded: true, supersededByRunId: runId,
+          supersedeMode: command.supersedeMode ?? 'EDIT', supersededAt: now,
+        });
+      }
+    }
     const session = this.sessions.get(run.sessionId);
     if (session) this.sessions.set(run.sessionId, { ...session, title: session.runCount === 0 ? run.task.slice(0, 22) : session.title, updatedAt: now, runCount: session.runCount + 1, messageCount: (session.messageCount ?? 0) + 2 });
     return run;
@@ -115,6 +124,24 @@ export class DemoRuntimeDataSource implements RuntimeDataSource {
     return { runId, status: 'CANCELLING', accepted: true };
   }
 
+  /** Demo 契约：回退目标及其后所有 Run，仅标记隐藏，不物理删除账本/回放。 */
+  async revertRun(runId: string): Promise<RevertRunResult> {
+    await pause(40);
+    const target = this.runs.get(runId);
+    if (!target) throw new Error('未找到请求的运行。');
+    const ordered = [...this.runs.values()]
+      .filter((run) => run.sessionId === target.sessionId)
+      .sort((left, right) => (left.startedAt ?? '').localeCompare(right.startedAt ?? ''));
+    const index = ordered.findIndex((run) => run.runId === runId);
+    if (index < 0) throw new Error('未找到请求的运行。');
+    const reverted = ordered.slice(index);
+    const supersededAt = new Date().toISOString();
+    reverted.forEach((run) => this.runs.set(run.runId, {
+      ...run, isSuperseded: true, supersedeMode: 'REVERT', supersededAt,
+    }));
+    return { revertedRunIds: reverted.map((run) => run.runId), count: reverted.length };
+  }
+
   async subscribeRunEvents(runId: string, listener: (event: RuntimeEvent) => void, signal: AbortSignal): Promise<void> {
     const replay = this.replays.get(runId);
     if (!replay) throw new Error('未找到请求的 Run。');
@@ -131,7 +158,8 @@ export class DemoRuntimeDataSource implements RuntimeDataSource {
   async listRuns(sessionId: string): Promise<RunSummary[]> {
     await pause(100);
     return [...this.runs.values()]
-      .filter((run) => run.sessionId === sessionId)
+      // 默认历史排除被替代 Run；深链 getRunReplay 仍可读取旧 Run。
+      .filter((run) => run.sessionId === sessionId && run.isSuperseded !== true)
       .sort((left, right) => (right.startedAt ?? '').localeCompare(left.startedAt ?? ''))
       .slice(0, 4);
   }

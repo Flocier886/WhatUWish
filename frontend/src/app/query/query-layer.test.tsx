@@ -19,6 +19,7 @@ function createDataSource(overrides: Partial<RuntimeDataSource> = {}): RuntimeDa
     listAgents: async () => [],
     startRun: async () => { throw new Error('not used'); },
     cancelRun: async (runId) => ({ runId, status: 'CANCELLING', accepted: true }),
+    revertRun: async (runId) => ({ revertedRunIds: [runId], count: 1 }),
     subscribeRunEvents: async () => undefined,
     listRuns: async () => [],
     getRunReplay: async () => { throw new Error('not used'); },

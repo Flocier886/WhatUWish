@@ -65,6 +65,15 @@ export function ModalBase({
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = previousOverflow;
+      // T-20261212-148 R2：调用方可能在关闭动画/同一帧内把焦点显式交给面板外的
+      // 稳定控件（如 composer）。此时 passive cleanup 晚于该转移执行，若仍盲focus
+      // 触发点就会把焦点抢回（或抢到即将卸载的菜单项、body）。仅当焦点尚未离开
+      // 面板且仍落在面板内/未指定（body/null）时才归还触发点；正常 Esc/取消不变。
+      const active = document.activeElement;
+      const focusLeftPanel = active instanceof HTMLElement
+        && active !== document.body
+        && !(panel?.contains(active) ?? false);
+      if (focusLeftPanel) return;
       previousFocus.current?.focus({ preventScroll: true });
     };
   }, [dismissible, initialFocusRef, open]);
