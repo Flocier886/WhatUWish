@@ -461,3 +461,21 @@ export const USER_INPUT_DOCK_FOCUS_EVENT = 'whatuwish:focus-user-input-dock';
 export function requestUserInputDockFocus(): void {
   window.dispatchEvent(new CustomEvent(USER_INPUT_DOCK_FOCUS_EVENT));
 }
+
+export const COMPOSER_FOCUS_EVENT = 'whatuwish:focus-composer-input';
+
+// Dock 与普通输入框在提交成功时可能同帧替换：事件 + 短时 token 双保险，避免焦点落到 body。
+let composerFocusRequestedAt = 0;
+
+/** Dock 回答成功/停止后请求把焦点还给普通输入框；TaskComposer 挂载时也会消费该请求。 */
+export function requestComposerFocus(): void {
+  composerFocusRequestedAt = Date.now();
+  try { window.dispatchEvent(new CustomEvent(COMPOSER_FOCUS_EVENT)); } catch { /* 非浏览器环境忽略。 */ }
+}
+
+export function consumeComposerFocusRequest(maxAgeMs = 5_000): boolean {
+  if (!composerFocusRequestedAt) return false;
+  const fresh = Date.now() - composerFocusRequestedAt <= maxAgeMs;
+  composerFocusRequestedAt = 0;
+  return fresh;
+}

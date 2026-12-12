@@ -484,6 +484,78 @@ describe('TaskComposer 附件队列（拖拽 / 粘贴 / 校验 / 字数）', () 
   });
 });
 
+describe('TaskComposer 运行中指导键盘路径（T-20261212-136）', () => {
+  const queued = (): InjectRunResult => ({ accepted: true, mode: 'queued', runId: 'run-live' });
+
+  it('有 activeRunId 且输入非空时显示键盘提示，Ctrl+Enter 触发加入指导', async () => {
+    const user = userEvent.setup();
+    const onInjectRun = vi.fn().mockResolvedValue(queued());
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      activeRunId="run-live" onInjectRun={onInjectRun} onCancelRun={vi.fn()} onSelect={vi.fn()} onSubmit={vi.fn()} />);
+
+    expect(screen.queryByText(/运行中：点击“加入指导”/)).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText('消息'), '补充指导');
+    expect(screen.getByText(/运行中：点击“加入指导”，或按 Ctrl\/Cmd\+Enter/)).toBeInTheDocument();
+    expect(screen.getByText('Ctrl/Cmd+Enter 加入指导')).toBeInTheDocument();
+
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    await waitFor(() => expect(onInjectRun).toHaveBeenCalledWith('run-live', '补充指导'));
+    expect(screen.getByLabelText('消息')).toHaveValue('');
+    expect(screen.getByText('指导已加入，将在下一步生效。')).toBeInTheDocument();
+  });
+
+  it('运行中 Enter 不发送，给出可发现反馈并保留文字', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    const onInjectRun = vi.fn();
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      activeRunId="run-live" onInjectRun={onInjectRun} onCancelRun={vi.fn()} onSelect={vi.fn()} onSubmit={onSubmit} />);
+
+    await user.type(screen.getByLabelText('消息'), '不要误发{Enter}');
+
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(onInjectRun).not.toHaveBeenCalled();
+    expect(screen.getByText(/Enter 不会发送消息/)).toBeInTheDocument();
+    expect(screen.getByLabelText('消息')).toHaveValue('不要误发');
+  });
+
+  it('输入为空时 Backspace 移除最后一个附件；有文字时 Backspace 正常删字', async () => {
+    const user = userEvent.setup();
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={vi.fn()} />);
+    selectFiles([
+      new File(['a'], 'first.txt', { type: 'text/plain' }),
+      new File(['b'], 'second.txt', { type: 'text/plain' }),
+    ]);
+    const textarea = screen.getByLabelText('消息');
+    expect(screen.getByText('first.txt')).toBeInTheDocument();
+    expect(screen.getByText('second.txt')).toBeInTheDocument();
+
+    textarea.focus();
+    fireEvent.keyDown(textarea, { key: 'Backspace' });
+    expect(screen.queryByText('second.txt')).not.toBeInTheDocument();
+    expect(screen.getByText('first.txt')).toBeInTheDocument();
+    expect(textarea).toHaveFocus();
+
+    await user.type(textarea, 'abc');
+    await user.keyboard('{Backspace}');
+    expect(textarea).toHaveValue('ab');
+    expect(screen.getByText('first.txt')).toBeInTheDocument();
+  });
+
+  it('草稿未能持久化时就地提示刷新会丢失', () => {
+    const { rerender } = render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={vi.fn()} draft="很长草稿" onDraftChange={vi.fn()}
+      draftPersistence={{ persisted: false, reason: 'entry-limit' }} />);
+    expect(screen.getByText('草稿较长，当前只保存在本页内存中，刷新后会丢失。')).toBeInTheDocument();
+
+    rerender(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={vi.fn()} draft="很长草稿" onDraftChange={vi.fn()}
+      draftPersistence={{ persisted: true }} />);
+    expect(screen.queryByText(/刷新后会丢失/)).not.toBeInTheDocument();
+  });
+});
+
 describe('TaskComposer 运行中加入指导（T-20261210-86）', () => {
   const injected = (mode: InjectRunResult['mode'], accepted = false): InjectRunResult =>
     ({ accepted, mode, runId: 'run-live' });

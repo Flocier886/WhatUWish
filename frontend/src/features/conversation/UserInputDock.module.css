@@ -13,6 +13,7 @@
 
 .head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   flex: none;
@@ -55,9 +56,11 @@
 }
 
 .expiry {
+  min-width: 0;
   color: var(--ink-soft);
   font-size: var(--fs-meta);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .collapse {
@@ -223,12 +226,23 @@
   display: flex;
   align-items: flex-start;
   gap: 9px;
+  min-width: 0;
   min-height: 58px;
   padding: 10px 11px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
   cursor: pointer;
+}
+
+/* 长英文/URL 选项在 390 宽下换行，不把 Dock 撑出横向滚动。 */
+.option > span {
+  min-width: 0;
+}
+
+.option strong,
+.option small {
+  overflow-wrap: anywhere;
 }
 
 .option input {
@@ -361,6 +375,7 @@
   color: var(--muted);
   font-size: var(--fs-meta);
   line-height: var(--lh-meta);
+  overflow-wrap: anywhere;
 }
 
 .actions {
@@ -425,12 +440,45 @@
   .actions > * {
     flex: 1 1 auto;
     min-height: 44px;
+    min-width: 0;
   }
 
   .stop,
   .primary {
     flex: 1;
     min-height: 44px;
+  }
+}
+
+/* 390 宽：Dock 自己滚动，任何长文本都不撑出横向溢出，也不覆盖输入区。 */
+@media (max-width: 560px) {
+  .dock {
+    width: 100%;
+    max-width: 100vw;
+    max-height: calc(100dvh - 56px);
+    overflow-x: hidden;
+  }
+
+  .head,
+  .stepperHead,
+  .body,
+  .foot {
+    min-width: 0;
+  }
+
+  .question,
+  .note,
+  .questionHeader,
+  .stepLabel {
+    overflow-wrap: anywhere;
+  }
+
+  .tabs {
+    scrollbar-width: thin;
+  }
+
+  .freeText textarea {
+    min-width: 0;
   }
 }
 

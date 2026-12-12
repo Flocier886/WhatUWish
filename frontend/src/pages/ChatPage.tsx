@@ -9,7 +9,7 @@ import { AppError, toAppError } from '@/gateways/app-error';
 import { mapErrorPresentation, type ErrorPresentation } from '@/gateways/error-presentation';
 import { SessionRouteSync } from '@/app/SessionRouteSync';
 import { panelForView, viewForPanel } from '@/app/useInspectorRoute';
-import { useComposerContext, CHAT_DRAFT_KEY } from '@/app/providers/ComposerProvider';
+import { useComposerContext, chatDraftKey } from '@/app/providers/ComposerProvider';
 import { useRunStreamContext } from '@/app/providers/RunStreamProvider';
 import { useWorkspaceContext } from '@/app/providers/WorkspaceProvider';
 import { WorkbenchLayout } from '@/components/layout/WorkbenchLayout';
@@ -161,6 +161,9 @@ export function ChatPage() {
   const { injectRun } = useRunStreamContext();
   const dockedHost = useDockedHost();
   const bindComposerSession = composer.bindSession;
+  // 每会话草稿键：A/B 切换互不串稿；删除/归档后由下面 effect 清理。
+  const draftKey = chatDraftKey(sessionId);
+  const forgetComposerDraft = composer.forgetSessionDraft;
   // 点击发送到首个 RUN_CREATED 之间的本地待启动反馈；不写入 Runtime Event。
   const [pending, setPending] = useState<PendingRunState & { runId?: string }>();
   const [suggestedTask, setSuggestedTask] = useState('');
@@ -326,6 +329,12 @@ export function ChatPage() {
 
   const activeSessionSummary = sessionSummaries[sessionId] ?? sessions.find((session) => session.sessionId === sessionId);
   const sessionArchived = activeSessionSummary?.archived === true;
+
+  // 归档或会话已不存在（删除后深链/状态回传）时清掉该会话草稿，避免之后恢复出无主内容。
+  useEffect(() => {
+    if (!sessionId) return;
+    if (sessionArchived || sessionViewState === 'NOT_FOUND') forgetComposerDraft(sessionId);
+  }, [forgetComposerDraft, sessionArchived, sessionId, sessionViewState]);
 
   // T-09：会话内问题投影只读消费 Runtime Event 与查询结果，不读取后端表。
   const userInputSnapshots = useMemo(() => deriveSessionUserInputs(sessionRunIds, state.runsById, state.eventsByRunId,
@@ -776,8 +785,9 @@ export function ChatPage() {
                       contextUsage={composerContextUsage}
                       cachedPromptTokens={contextUsageRun?.tokenSummary?.cachedPromptTokens ?? null}
                       onOpenRunningRun={(path) => navigate(path)}
-                      draft={composer.drafts[CHAT_DRAFT_KEY] ?? ''}
-                      onDraftChange={(value) => composer.setDraft(CHAT_DRAFT_KEY, value)}
+                      draft={composer.drafts[draftKey] ?? ''}
+                      onDraftChange={(value) => composer.setDraft(draftKey, value)}
+                      draftPersistence={composer.draftPersistence[draftKey]}
                       uploads={composer.attachments}
                       onSendPending={(task, stage, attachments) => setPending((current) =>
                         current?.runId ? current : { task, stage, attachments })}

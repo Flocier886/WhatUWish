@@ -190,6 +190,98 @@ describe('UserInputDock', () => {
   });
 });
 
+describe('UserInputDock 键盘与焦点（T-20261212-136）', () => {
+  beforeEach(() => window.localStorage.clear());
+
+  it('新问题到达自动聚焦第一个可交互元素', async () => {
+    renderDock();
+    await waitFor(() => expect(screen.getByRole('radio', { name: /按注册时间/ })).toHaveFocus());
+  });
+
+  it('纯键盘完成多题：1-9 选择、Enter 前进/最后一题提交', async () => {
+    const user = userEvent.setup();
+    const { onAnswer } = renderDock(multiOverrides());
+
+    await waitFor(() => expect(screen.getByRole('radio', { name: /仅官方文档/ })).toHaveFocus());
+    await user.keyboard('1');
+    await waitFor(() => expect(screen.getByRole('radio', { name: /仅官方文档/ })).toBeChecked());
+    await user.keyboard('{Enter}');
+    expect(screen.getByText('第 2 / 3 题')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('radio', { name: /Markdown/ })).toHaveFocus());
+
+    await user.keyboard('2');
+    await waitFor(() => expect(screen.getByRole('radio', { name: /HTML/ })).toHaveFocus());
+    expect(screen.getByRole('radio', { name: /HTML/ })).toBeChecked();
+    await user.keyboard('{Enter}');
+    expect(screen.getByText('第 3 / 3 题')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: /博客/ })).toHaveFocus());
+
+    await user.keyboard('1');
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: /博客/ })).toBeChecked());
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: /博客/ })).toHaveFocus());
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => expect(onAnswer).toHaveBeenCalledWith(undefined, undefined, [
+      { questionId: 'q1', optionIds: ['official'] },
+      { questionId: 'q2', optionIds: ['html'] },
+      { questionId: 'q3', optionIds: ['blog'] },
+    ]));
+  });
+
+  it('文本区内不劫持数字与 Enter：输入法/换行语义保持不变', async () => {
+    const user = userEvent.setup();
+    const { onAnswer } = renderDock();
+    const textarea = screen.getByLabelText('补充说明（可选）');
+
+    await user.click(textarea);
+    await user.type(textarea, '1 第一行{Enter}第二行');
+    expect(textarea).toHaveValue('1 第一行\n第二行');
+    expect(screen.getByRole('radio', { name: /按注册时间/ })).not.toBeChecked();
+    expect(onAnswer).not.toHaveBeenCalled();
+  });
+
+  it('Escape 在桌面收起并保留草稿，焦点回到收起按钮，展开后草稿仍在', async () => {
+    const user = userEvent.setup();
+    renderDock();
+    const textarea = screen.getByLabelText('补充说明（可选）');
+    await user.click(textarea);
+    await user.type(textarea, '保留的回答');
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByLabelText('补充说明（可选）')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '展开回答面板' })).toHaveFocus();
+
+    await user.click(screen.getByRole('button', { name: '展开回答面板' }));
+    expect(screen.getByLabelText('补充说明（可选）')).toHaveValue('保留的回答');
+  });
+
+  it('tablist roving tabindex：左右方向键与 Home/End 只停在已访问题', async () => {
+    const user = userEvent.setup();
+    renderDock(multiOverrides());
+
+    await user.click(screen.getByRole('radio', { name: /仅官方文档/ }));
+    await user.click(screen.getByRole('button', { name: '下一题' }));
+    expect(screen.getByText('第 2 / 3 题')).toBeInTheDocument();
+
+    const tab1 = screen.getByRole('tab', { name: /^第 1 题/ });
+    const tab2 = screen.getByRole('tab', { name: /^第 2 题/ });
+    expect(tab1).toHaveAttribute('tabindex', '-1');
+    expect(tab2).toHaveAttribute('tabindex', '0');
+
+    await user.click(tab1);
+    await waitFor(() => expect(tab1).toHaveFocus());
+    await user.keyboard('{ArrowRight}');
+    await waitFor(() => expect(tab2).toHaveFocus());
+    expect(screen.getByText('第 2 / 3 题')).toBeInTheDocument();
+
+    await user.keyboard('{End}');
+    await waitFor(() => expect(tab2).toHaveFocus());
+    await user.keyboard('{Home}');
+    await waitFor(() => expect(tab1).toHaveFocus());
+    expect(screen.getByText('第 1 / 3 题')).toBeInTheDocument();
+  });
+});
+
 const multiQuestions: UserInputQuestion[] = [
   {
     id: 'q1', header: '研究范围', question: '这次研究覆盖哪些来源？',

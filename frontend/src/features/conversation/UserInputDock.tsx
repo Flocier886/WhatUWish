@@ -4,8 +4,8 @@ import { Badge, Button, IconButton, InlineNotice, Skeleton, Textarea, type Badge
 import { activeRunPath, runInProgressDetails } from '@/gateways/app-error';
 import type { UserInputAnswerItem, UserInputQuestion } from '@/gateways/RuntimeDataSource';
 import {
-  clearUserInputDraft, describeExpiry, presentAnswerError, readUserInputDraft, USER_INPUT_DOCK_FOCUS_EVENT,
-  writeUserInputDraft, type UserInputSnapshot,
+  clearUserInputDraft, describeExpiry, presentAnswerError, readUserInputDraft, requestComposerFocus,
+  USER_INPUT_DOCK_FOCUS_EVENT, writeUserInputDraft, type UserInputSnapshot,
 } from './user-input';
 import styles from './UserInputDock.module.css';
 
@@ -49,6 +49,25 @@ function pickQuestion(questions: UserInputQuestion[], index: number): UserInputQ
   return questions[Math.min(Math.max(index, 0), questions.length - 1)] ?? questions[0];
 }
 
+/** 文本录入控件与输入法组合期间不劫持按键；radio/checkbox 仍允许数字/Enter 快捷键。 */
+function isTypingTarget(target: EventTarget | null): boolean {
+  const element = target as HTMLElement | null;
+  if (!element) return false;
+  if (element.isContentEditable) return true;
+  const tag = element.tagName;
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (tag !== 'INPUT') return false;
+  const type = (element as HTMLInputElement).type;
+  return !['radio', 'checkbox', 'button', 'submit', 'reset', 'range', 'color', 'file'].includes(type);
+}
+
+/** 按钮/链接的 Enter 由浏览器原生激活，Dock 不再重复触发主操作。 */
+function isNativeActivationTarget(target: EventTarget | null): boolean {
+  const element = target as HTMLElement | null;
+  if (!element) return false;
+  return element.tagName === 'BUTTON' || element.tagName === 'A' || element.tagName === 'SUMMARY';
+}
+
 /** 方案 B：等待期间替代普通输入框；桌面常驻，窄屏为底部 sheet。多题按 A 逐题步进。 */
 export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryLoad, onRefreshStatus, onOpenRunningRun }: UserInputDockProps) {
   const { requestId, options, allowFreeText } = snapshot;
@@ -66,6 +85,10 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
   const rootRef = useRef<HTMLDivElement>(null);
   const alertRef = useRef<HTMLDivElement>(null);
   const collapseRef = useRef<HTMLButtonElement>(null);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  // 同一 requestId 只自动聚焦一次；载入完成/展开后的重渲染不重复抢焦点。
+  const autoFocusedRequest = useRef('');
+  const [keyboardAnnouncement, setKeyboardAnnouncement] = useState({ id: 0, text: '' });
 
   // 只有后端返回 questions 才进入多题步进；旧响应合成为单题但保持原布局。
   const multi = Boolean(snapshot.questions?.length);
@@ -147,12 +170,45 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
     const root = rootRef.current;
     if (!root) return;
     const scope = root.querySelector<HTMLElement>(`[data-question-panel="${index}"]`) ?? root;
-    (scope.querySelector<HTMLElement>(FIELD_SELECTOR) ?? collapseRef.current)?.focus({ preventScroll: true });
+    // 优先级：当前题选项/文本 → 主按钮（在 foot 中，不在题目面板内）→ 收起按钮，保证焦点不落到 body。
+    const target = scope.querySelector<HTMLElement>(FIELD_SELECTOR)
+      ?? root.querySelector<HTMLElement>('[data-hitl-primary]:not(:disabled)')
+      ?? collapseRef.current;
+    target?.focus({ preventScroll: true });
   }, []);
 
   const focusFirstField = useCallback(() => {
     focusQuestion(multi ? currentIndex : 0);
   }, [currentIndex, focusQuestion, multi]);
+
+  /** 数字键选中后把焦点移到对应选项，随后 Enter 可直接前进/提交。 */
+  const focusOption = useCallback((index: number) => {
+    const root = rootRef.current;
+    if (!root) return;
+    const scope = root.querySelector<HTMLElement>(`[data-question-panel="${multi ? currentIndex : 0}"]`) ?? root;
+    const inputs = scope.querySelectorAll<HTMLInputElement>('input[type="radio"], input[type="checkbox"]');
+    inputs[index]?.focus({ preventScroll: true });
+  }, [currentIndex, multi]);
+
+  const announce = useCallback((text: string) => {
+    setKeyboardAnnouncement((current) => ({ id: current.id + 1, text }));
+  }, []);
+
+  // 新问题（或载入完成/展开后）自动聚焦第一个可交互元素；每个 requestId 只做一次。
+  useEffect(() => {
+    if (collapsed || disabled || expired || loading || loadFailed) return;
+    if (autoFocusedRequest.current === requestId) return;
+    const frame = window.requestAnimationFrame(() => {
+      // 用户已经点进 Dock 或正在别处输入时不抢焦点；只从 body/失焦状态接管。
+      const active = document.activeElement;
+      const root = rootRef.current;
+      if (active && active !== document.body && !root?.contains(active)) return;
+      if (active && root?.contains(active) && active !== root) return;
+      focusFirstField();
+      autoFocusedRequest.current = requestId;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [collapsed, disabled, expired, focusFirstField, loadFailed, loading, requestId]);
 
   useEffect(() => {
     const focusDock = () => {
@@ -223,7 +279,7 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
   };
 
   /** 已访问题可回看；未访问题（index > maxVisited）不前进。 */
-  const goTo = (index: number, allowUnvisited = false) => {
+  const goTo = (index: number, allowUnvisited = false, focusPanel = false) => {
     const next = Math.min(Math.max(index, 0), questions.length - 1);
     if (!allowUnvisited && next > maxVisited) return;
     const nextVisited = Math.max(maxVisited, next);
@@ -231,10 +287,12 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
     setMaxVisited(nextVisited);
     setValidation(undefined);
     rememberMulti(answersByQuestion, next, nextVisited);
+    // 键盘/按钮前进后旧题目 DOM 会卸载，焦点必须落到新题第一个可交互元素。
+    if (focusPanel) window.requestAnimationFrame(() => focusQuestion(next));
   };
 
   const goPrevious = () => {
-    if (currentIndex > 0) goTo(currentIndex - 1);
+    if (currentIndex > 0) goTo(currentIndex - 1, false, true);
   };
 
   const goNext = () => {
@@ -245,7 +303,7 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
       return;
     }
     clearQuestionError(currentQuestion.id);
-    goTo(currentIndex + 1, true);
+    goTo(currentIndex + 1, true, true);
   };
 
   const isAnswered = (question: UserInputQuestion) => !validateQuestion(question, answersByQuestion[question.id]);
@@ -259,7 +317,11 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
     }
     setValidation(undefined);
     const ok = await onAnswer(selectedOptionId, allowFreeText ? text.trim() || undefined : undefined);
-    if (ok) clearUserInputDraft(requestId);
+    if (ok) {
+      clearUserInputDraft(requestId);
+      // Dock 随回答成功卸载；把焦点交还给普通输入框，而不是落到 body。
+      requestComposerFocus();
+    }
   };
 
   /** 多题整体校验：任何一题不合法都不提交，跳到第一处错误并聚焦。 */
@@ -291,7 +353,10 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
       };
     });
     const ok = await onAnswer(undefined, undefined, answers);
-    if (ok) clearUserInputDraft(requestId);
+    if (ok) {
+      clearUserInputDraft(requestId);
+      requestComposerFocus();
+    }
   };
 
   const primaryAction = () => {
@@ -307,16 +372,72 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
     });
   };
 
+  /** tablist roving tabindex：左右切题、Home/End 到首末已访题。 */
+  const handleTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const enabled = questions.map((_, itemIndex) => itemIndex)
+      .filter((itemIndex) => itemIndex <= maxVisited && !disabled);
+    if (enabled.length === 0) return;
+    let target: number;
+    if (event.key === 'Home') target = enabled[0];
+    else if (event.key === 'End') target = enabled[enabled.length - 1];
+    else {
+      const position = Math.max(enabled.indexOf(index), 0);
+      const delta = event.key === 'ArrowRight' ? 1 : -1;
+      target = enabled[Math.min(Math.max(position + delta, 0), enabled.length - 1)];
+    }
+    if (target !== currentIndex) goTo(target);
+    window.requestAnimationFrame(() => tabRefs.current[target]?.focus());
+  };
+
+  /**
+   * Dock 内键盘路径：
+   * - 1-9 选择当前题选项（文本输入/输入法组合时不劫持）；
+   * - Enter 前进/最后一题提交；按钮保留浏览器原生激活；
+   * - Escape 收起并保留草稿，桌面与移动一致；
+   * - Ctrl/Cmd+Enter 始终提交当前题/全部回答。
+   */
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing) return;
+    const target = event.target as HTMLElement | null;
+
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
       event.preventDefault();
       primaryAction();
       return;
     }
-    if (event.key === 'Escape' && window.matchMedia?.('(max-width: 980px)').matches) {
+
+    if (event.key === 'Escape' && !event.altKey) {
       event.preventDefault();
       setCollapsed(true);
-      collapseRef.current?.focus();
+      collapseRef.current?.focus({ preventScroll: true });
+      return;
+    }
+
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+
+    if (/^[1-9]$/.test(event.key) && !isTypingTarget(target)) {
+      if (disabled) return;
+      const optionIndex = Number(event.key) - 1;
+      const option = currentQuestion.options[optionIndex];
+      if (!option) return;
+      event.preventDefault();
+      if (multi) {
+        selectMultiOption(currentQuestion, option.id, !currentAnswer.optionIds.includes(option.id));
+      } else {
+        selectOption(option.id);
+      }
+      announce(`已选择：${option.label}`);
+      window.requestAnimationFrame(() => focusOption(optionIndex));
+      return;
+    }
+
+    if (event.key === 'Enter' && !event.shiftKey) {
+      if (isTypingTarget(target) || isNativeActivationTarget(target)) return;
+      if (disabled) return;
+      event.preventDefault();
+      primaryAction();
     }
   };
 
@@ -332,14 +453,17 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
     : error ? (conflictDetails ? '已有任务进行中' : '回答未提交') : loading ? '正在加载问题…' : '等待你的回答';
   const liveMessage = snapshot.submitting ? '正在继续执行。' : expired ? '问题已过期，无法回答。'
     : error ? `${conflictDetails ? '已有任务进行中。' : '回答未提交。'}${error.message}` : '';
+  const keyboardHint = currentQuestion.options.length > 0 ? '1-9 选择选项，' : '';
   const hintText = expired ? '问题已过期，无法回答。' : error?.locked ? '错误原因见上方提示。'
     : conflictDetails ? '已有任务进行中，等待结束或停止后可重试。'
       : error ? '回答没有提交成功，可重试或停止运行。'
-        : multi ? (currentIndex < questions.length - 1 ? '逐题回答，当前题完成后进入下一题。' : '检查全部回答后提交。')
-          : '回答后从原步骤继续。';
+        : multi
+          ? `${currentIndex < questions.length - 1 ? '逐题回答，当前题完成后进入下一题。' : '检查全部回答后提交。'}键盘：${keyboardHint}Enter ${currentIndex < questions.length - 1 ? '下一题' : '提交'}，Esc 收起。`
+          : `回答后从原步骤继续。键盘：${keyboardHint}Enter 提交，Esc 收起。`;
 
   return <section ref={rootRef} className={`${styles.dock} ${collapsed ? styles.collapsed : ''}`}
     id="user-input-dock" data-user-input-dock data-testid="user-input-dock" aria-label="回答 Agent 的问题"
+    aria-keyshortcuts="1 2 3 4 5 6 7 8 9 Enter Escape Control+Enter Meta+Enter"
     aria-busy={snapshot.submitting || loading} onKeyDown={onKeyDown}>
     <div className={styles.head}>
       <Badge tone={pillTone} dot>{pillLabel}</Badge>
@@ -362,14 +486,17 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
               .filter(Boolean).join('，');
             const label = [`第 ${index + 1} 题`, question.header, status].filter(Boolean).join('，');
             return <button key={question.id} type="button" role="tab"
+              ref={(node) => { tabRefs.current[index] = node; }}
               id={`user-input-tab-${requestId}-${index}`}
               aria-selected={current}
               aria-current={current ? 'step' : undefined}
               aria-controls={`user-input-panel-${requestId}`}
               aria-label={label}
               title={label}
+              tabIndex={current ? 0 : -1}
               className={`${styles.tab} ${questionErrors[question.id] ? styles.tabError : ''}`}
               disabled={disabled || index > maxVisited}
+              onKeyDown={(event) => handleTabKeyDown(event, index)}
               onClick={() => goTo(index)}>
               {index + 1}
               {answered
@@ -472,7 +599,7 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
       <div className={styles.foot}>
         <p className={styles.hint}>{hintText}</p>
         <div className={styles.actions}>
-          <Button size="sm" variant="ghost" onClick={onStop}
+          <Button size="sm" variant="ghost" onClick={() => { requestComposerFocus(); onStop(); }}
             disabled={cancelling} loading={cancelling} loadingLabel="正在停止…"
             leadingIcon={<Square size={13} fill="currentColor" aria-hidden="true" />}>
             停止运行
@@ -501,5 +628,8 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
     </>}
 
     <p className="sr-only" aria-live="polite">{liveMessage}</p>
+    <p className="sr-only" aria-live="polite" aria-atomic="true">
+      <span key={keyboardAnnouncement.id}>{keyboardAnnouncement.text}</span>
+    </p>
   </section>;
 }

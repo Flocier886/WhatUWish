@@ -1,11 +1,13 @@
 import { ArrowUp, Bot, Check, ChevronDown, FileText, FolderOpen, LoaderCircle, Paperclip, Plus, RefreshCw, Square, Trash2, X } from 'lucide-react';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { Button, IconButton, InlineNotice, Textarea } from '@/components/ui';
 import { CapabilityMenu } from '@/components/layout/CapabilityMenu';
 import type { AgentSummary, ContextUsage } from '@/domain/runtime/types';
 import { ContextRing } from '@/features/runtime-workspace/ContextRing';
 import type { SendRunOutcome } from '@/app/providers/types';
+import type { DraftPersistence } from '@/app/providers/ComposerProvider';
 import type { PendingAttachmentInfo, PendingRunStage } from '@/features/conversation/PendingRunMessage';
+import { COMPOSER_FOCUS_EVENT, consumeComposerFocusRequest } from '@/features/conversation/user-input';
 import { activeRunPath, RUN_IN_PROGRESS_MESSAGE, toAppError, type AppErrorDetails } from '@/gateways/app-error';
 import type { InjectRunResult } from '@/gateways/RuntimeEventApiDataSource';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
@@ -65,7 +67,13 @@ function writeDraft(key: string | undefined, value: string) {
   } catch { /* 本地存储不可用时静默降级 */ }
 }
 
-export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onInjectRun, onSelect, onCreateSession, submitting, onSubmit, onEnsureSession, onSendPending, onSendPendingCancelled, suggestedTask, onSuggestedTaskUsed, focusInputToken, draftKey, draft, onDraftChange, uploads: uploadsProp, onOpenRunningRun, contextUsage, cachedPromptTokens }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; /** S2b：最近一次 Run 的实测上下文；undefined 表示无 Run，null 表示等待用量。 */ contextUsage?: ContextUsage | null; /** S2b：同一 Run 的 tokenSummary.cachedPromptTokens；0 也要如实显示。 */ cachedPromptTokens?: number | null; onCancelRun?(runId: string): void; /** T-20261210-86 运行中加入指导；结果映射与清空由本组件负责。 */ onInjectRun?(runId: string, text: string): Promise<InjectRunResult>; onSelect(agentId: string): void; onCreateSession?(): void; submitting: boolean; onSubmit(task: string, fileIds?: string[], sessionIdOverride?: string): Promise<SendRunOutcome>; /** 打开 409 RUN_IN_PROGRESS 返回的已有任务；缺省用整页跳转兜底。 */ onOpenRunningRun?(path: string): void; /** 空会话首次发送前创建会话；返回 undefined 表示创建失败。 */ onEnsureSession?(): Promise<string | undefined>; /** 发送点击即触发，随真实阶段更新待启动反馈。 */ onSendPending?(task: string, stage: PendingRunStage, attachments: PendingAttachmentInfo[]): void; onSendPendingCancelled?(): void; suggestedTask?: string; onSuggestedTaskUsed?(): void; /** T-20261210-97：首页建议填入后把焦点移到文本域；只变聚焦，不改控件结构。 */ focusInputToken?: number; draftKey?: string; /** 受控草稿：由 ComposerProvider 持有，跨会话切换不丢。 */ draft?: string; onDraftChange?(value: string): void; uploads?: ReturnType<typeof useAttachmentUploads> }) {
+function draftPersistenceMessage(persistence: DraftPersistence): string {
+  if (persistence.reason === 'entry-limit') return '草稿较长，当前只保存在本页内存中，刷新后会丢失。';
+  if (persistence.reason === 'total-limit') return '本标签页保存的会话草稿已满，当前草稿只保存在内存中，刷新后会丢失。';
+  return '浏览器本地存储不可用，当前草稿只保存在内存中，刷新后会丢失。';
+}
+
+export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onInjectRun, onSelect, onCreateSession, submitting, onSubmit, onEnsureSession, onSendPending, onSendPendingCancelled, suggestedTask, onSuggestedTaskUsed, focusInputToken, draftKey, draft, onDraftChange, draftPersistence, uploads: uploadsProp, onOpenRunningRun, contextUsage, cachedPromptTokens }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; /** S2b：最近一次 Run 的实测上下文；undefined 表示无 Run，null 表示等待用量。 */ contextUsage?: ContextUsage | null; /** S2b：同一 Run 的 tokenSummary.cachedPromptTokens；0 也要如实显示。 */ cachedPromptTokens?: number | null; onCancelRun?(runId: string): void; /** T-20261210-86 运行中加入指导；结果映射与清空由本组件负责。 */ onInjectRun?(runId: string, text: string): Promise<InjectRunResult>; onSelect(agentId: string): void; onCreateSession?(): void; submitting: boolean; onSubmit(task: string, fileIds?: string[], sessionIdOverride?: string): Promise<SendRunOutcome>; /** 打开 409 RUN_IN_PROGRESS 返回的已有任务；缺省用整页跳转兜底。 */ onOpenRunningRun?(path: string): void; /** 空会话首次发送前创建会话；返回 undefined 表示创建失败。 */ onEnsureSession?(): Promise<string | undefined>; /** 发送点击即触发，随真实阶段更新待启动反馈。 */ onSendPending?(task: string, stage: PendingRunStage, attachments: PendingAttachmentInfo[]): void; onSendPendingCancelled?(): void; suggestedTask?: string; onSuggestedTaskUsed?(): void; /** T-20261210-97：首页建议填入后把焦点移到文本域；只变聚焦，不改控件结构。 */ focusInputToken?: number; draftKey?: string; /** 受控草稿：由 ComposerProvider 持有，跨会话切换不丢。 */ draft?: string; onDraftChange?(value: string): void; /** 受控草稿未能写入 sessionStorage 时给出就地提示。 */ draftPersistence?: DraftPersistence; uploads?: ReturnType<typeof useAttachmentUploads> }) {
   const [internalTask, setInternalTask] = useState(() => readDraft(draftKey));
   const controlledDraft = draft !== undefined;
   const task = controlledDraft ? draft : internalTask;
@@ -215,6 +223,24 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     }, 0);
     return () => window.clearTimeout(timer);
   }, [focusInputToken]);
+
+  // HITL Dock 回答成功/停止后把焦点交还输入框：事件覆盖已挂载场景，token 覆盖同帧替换场景。
+  useEffect(() => {
+    const focusComposer = () => {
+      const element = taskInputRef.current;
+      if (!element || element.disabled || element.readOnly) return;
+      element.focus({ preventScroll: true });
+      const end = element.value.length;
+      element.setSelectionRange(end, end);
+    };
+    const onFocusRequest = () => focusComposer();
+    window.addEventListener(COMPOSER_FOCUS_EVENT, onFocusRequest);
+    const timer = consumeComposerFocusRequest() ? window.setTimeout(focusComposer, 0) : undefined;
+    return () => {
+      window.removeEventListener(COMPOSER_FOCUS_EVENT, onFocusRequest);
+      if (timer) window.clearTimeout(timer);
+    };
+  }, []);
 
   useEffect(() => {
     if (!agentMenuOpen) return;
@@ -446,6 +472,49 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     }
   }
 
+  /**
+   * 输入区键盘工作流：
+   * - Enter：无运行中时发送；有 activeRunId 时明确不发送并提示键盘路径。
+   * - Ctrl/Cmd+Enter：仅运行中切换为“加入指导”，不改普通换行语义。
+   * - Backspace：输入为空且光标在开头时移除最后一个待发送附件，不删正常文本。
+   */
+  function handleComposerKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
+    const native = event.nativeEvent;
+    if (native.isComposing || composingRef.current) return;
+    const modified = event.ctrlKey || event.metaKey;
+
+    if (event.key === 'Enter' && modified) {
+      if (!activeRunId) return;
+      event.preventDefault();
+      if (task.trim()) void injectGuidance();
+      else announce('输入内容后，按 Ctrl/Cmd+Enter 加入指导。');
+      return;
+    }
+
+    if (event.key === 'Enter' && !event.shiftKey) {
+      if (activeRunId) {
+        event.preventDefault();
+        if (task.trim()) {
+          setInjectNotice({ tone: 'info', text: '运行中：Enter 不会发送消息；点击“加入指导”或按 Ctrl/Cmd+Enter。' });
+        }
+        return;
+      }
+      event.preventDefault();
+      event.currentTarget.form?.requestSubmit();
+      return;
+    }
+
+    if (event.key === 'Backspace' && !modified && !event.altKey && task.length === 0 && queued.length > 0) {
+      const start = event.currentTarget.selectionStart ?? 0;
+      const end = event.currentTarget.selectionEnd ?? 0;
+      if (start !== 0 || end !== 0) return;
+      event.preventDefault();
+      const last = queued[queued.length - 1];
+      uploads.remove(last.id);
+      announce(`已移除附件 ${last.file.name}`);
+    }
+  }
+
   function chooseFiles(event: ChangeEvent<HTMLInputElement>) {
     uploads.add(Array.from(event.target.files ?? []));
     event.target.value = '';
@@ -525,6 +594,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
       </div>}
       <Textarea ref={taskInputRef} id="task-input" label="消息" hideLabel bare value={task} rows={2} maxLength={TASK_MAX_LENGTH}
         showCount={task.length >= TASK_COUNT_THRESHOLD} placeholder="输入问题或任务…"
+        aria-keyshortcuts={activeRunId ? 'Control+Enter Meta+Enter' : undefined}
         onChange={(event) => { updateTask(event.target.value.slice(0, TASK_MAX_LENGTH)); setNotice(undefined); setInjectNotice(undefined); }}
         onPaste={handlePaste}
         onSelect={rememberSelection}
@@ -533,7 +603,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
         onBlur={rememberSelection}
         onCompositionStart={() => { composingRef.current = true; }}
         onCompositionEnd={() => { composingRef.current = false; rememberSelection(); }}
-        onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
+        onKeyDown={handleComposerKeyDown} />
       {queued.length > 0 && <div className="wb-uploads" aria-label="本轮附件">
         {queued.map((item) => <div className={`wb-upload ${item.status === 'error' ? 'wb-upload-error' : ''}`} key={item.id}>
           <FileText size={14} /><span>{item.file.name}</span>
@@ -543,6 +613,8 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
         </div>)}
       </div>}
       {hasStagedAttachments && <InlineNotice tone="info">附件将在发送时上传，刷新页面会丢失。</InlineNotice>}
+      {controlledDraft && draftPersistence && !draftPersistence.persisted
+        && <InlineNotice tone="info">{draftPersistenceMessage(draftPersistence)}</InlineNotice>}
       {filesOpen && <div ref={filesPanelRef} className="composer-files-panel" role="region" aria-label="会话文件">
         {!hasFileAccess ? <div className="composer-files-empty">此历史会话没有文件访问凭据。{onCreateSession && <button type="button" onClick={() => onCreateSession()}>新建对话</button>}</div> : <>
           <div className="composer-files-heading"><strong>会话文件</strong><button type="button" onClick={() => fileInputRef.current?.click()}><Paperclip size={14} />上传</button></div>
@@ -590,7 +662,9 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
           </div>
           <CapabilityMenu variant="compact" placement="up" className="wb-composer-capability" />
           {contextUsage !== undefined && <ContextRing usage={contextUsage} cachedPromptTokens={cachedPromptTokens} />}
-          <span className="wb-composer-hint">Enter 发送</span>
+          <span className="wb-composer-hint">{activeRunId
+            ? (showInjectAction ? 'Ctrl/Cmd+Enter 加入指导' : '运行中')
+            : 'Enter 发送'}</span>
         </div>
         {/* T-86 390 修复：指导/停止独立成动作行，窄屏换到第二行，避免被工具区溢出覆盖。 */}
         <div className="wb-composer-actions">
@@ -612,7 +686,11 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
       </div>
     </div>
     {activeRunId && <p className="composer-hint wb-cancel-hint" role="status">
-      {cancelling ? (slowCancel ? '正在停止当前运行… 仍在等待服务端确认停止…' : '正在停止当前运行…') : '运行进行中；输入内容会保留，可随时停止。'}
+      {cancelling
+        ? (slowCancel ? '正在停止当前运行… 仍在等待服务端确认停止…' : '正在停止当前运行…')
+        : showInjectAction
+          ? '运行中：点击“加入指导”，或按 Ctrl/Cmd+Enter；Enter 不会发送。'
+          : '运行进行中；输入内容会保留，可随时停止。'}
     </p>}
     {runConflict
       ? <InlineNotice tone="error" title={RUN_IN_PROGRESS_MESSAGE} actions={

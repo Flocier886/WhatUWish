@@ -18,13 +18,10 @@ interface UserInputMarkerProps {
 export function UserInputMarker({
   snapshot, runStatus, lastAnsweredRequestId, resumedRunStatus, onFocusDock, onResume,
 }: UserInputMarkerProps) {
-  const answeredRef = useRef<HTMLDivElement>(null);
   const markerRef = useRef<HTMLDivElement>(null);
   const answered = snapshot.status === 'ANSWERED';
-  useEffect(() => {
-    if (!answered || lastAnsweredRequestId !== snapshot.requestId) return;
-    answeredRef.current?.focus({ preventScroll: true });
-  }, [answered, lastAnsweredRequestId, snapshot.requestId]);
+  // 回答成功后不再把焦点抢到对话内“已回答”行：ChatPage 会把焦点还给输入框。
+  // 该行仍保留 role=status，由读屏播报已答摘要。
 
   // 低优先级：390 刷新恢复后，把暂停标记滚入视野；不改焦点、不阻塞。
   useEffect(() => {
@@ -66,8 +63,9 @@ export function UserInputMarker({
             : resumedRunStatus === 'CANCELLED' || resumedRunStatus === 'DISCONNECTED' ? '继续运行已停止。'
               : '回答已提交，后续运行已开始。'
         : '回答已保存，运行没有继续。';
-    return <div ref={answeredRef} tabIndex={-1} className={styles.answered} data-testid="user-input-marker"
-      data-status="answered" role="status" aria-label={`已回答：${answeredSummary(snapshot)}`}>
+    return <div className={styles.answered} data-testid="user-input-marker"
+      data-status="answered" data-last-answered={lastAnsweredRequestId === snapshot.requestId ? 'true' : undefined}
+      role="status" aria-label={`已回答：${answeredSummary(snapshot)}`}>
       <span className={styles.iconDone}><Check size={14} /></span>
       <span className={styles.copy}>
         <strong>已回答：{answeredSummary(snapshot)}</strong>
