@@ -32,6 +32,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -39,6 +40,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class RuntimeHistoryQueryServiceTest {
@@ -258,6 +261,27 @@ class RuntimeHistoryQueryServiceTest {
         assertFalse(JSON.toJSONString(detail.getEvents()).contains("private-key"));
         assertFalse(JSON.toJSONString(detail.getEvents()).contains("private page body"));
         assertTrue(detail.isDataIncomplete());
+    }
+
+    @Test
+    void sessionHistoryDefaultsToActiveAndHonorsIncludeSuperseded() {
+        LedgerQueryService ledgerQuery = mock(LedgerQueryService.class);
+        ExecutionReplayService replayService = mock(ExecutionReplayService.class);
+        var session = com.flocier.domain.agent.ledger.model.entity.SessionLedgerEntity.builder()
+                .sessionId("session-supersede").userId(VIEWER_ID)
+                .startedAt(Instant.EPOCH).lastActiveAt(Instant.EPOCH).build();
+        when(ledgerQuery.querySession("session-supersede")).thenReturn(Optional.of(session));
+        when(ledgerQuery.queryRuns(any())).thenReturn(List.of());
+        when(replayService.replayRuns(any())).thenReturn(List.of());
+        RuntimeHistoryQueryService service = service(ledgerQuery, replayService, List.of());
+
+        service.findSession("session-supersede", 10, null, false);
+        service.findSession("session-supersede", 10, null, false, true);
+
+        ArgumentCaptor<LedgerRunQueryEntity> captor = ArgumentCaptor.forClass(LedgerRunQueryEntity.class);
+        verify(ledgerQuery, times(2)).queryRuns(captor.capture());
+        assertEquals(Boolean.FALSE, captor.getAllValues().get(0).getIncludeSuperseded());
+        assertEquals(Boolean.TRUE, captor.getAllValues().get(1).getIncludeSuperseded());
     }
 
     private RuntimeHistoryQueryService service(

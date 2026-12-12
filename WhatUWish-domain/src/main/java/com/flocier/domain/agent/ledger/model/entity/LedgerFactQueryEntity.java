@@ -22,4 +22,6 @@ public class LedgerFactQueryEntity {
     private Instant occurredAfter;
     private Instant occurredBefore;
     private Integer limit;
+    /** 管理/审计视图显式包含被替代 Run；默认 false。 */
+    private Boolean includeSuperseded;
 }

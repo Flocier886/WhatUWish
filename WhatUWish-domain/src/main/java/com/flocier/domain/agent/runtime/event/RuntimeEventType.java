@@ -26,5 +26,7 @@ public enum RuntimeEventType {
     RUN_WAITING_USER_INPUT,
     RUN_COMPLETED,
     RUN_FAILED,
-    RUN_CANCELLED
+    RUN_CANCELLED,
+    /** Run 被编辑/重生成/回退替代；durable non-terminal，账本不物理删除。 */
+    RUN_SUPERSEDED
 }

@@ -5,5 +5,5 @@ public sealed interface RuntimeEventPayload permits RunStartedPayload, InputFile
         LlmResponsePayload, LlmStreamDeltaPayload, ContextUsagePayload, LlmRetryPayload, LlmFailedPayload,
         ToolStartedPayload, ToolProgressPayload, ReportContentDeltaPayload, ToolResultPayload, ArtifactCreatedPayload,
         RunCompletedPayload, RunFailedPayload, RunCancelledPayload, DesktopControlPayload,
-        RunWaitingUserInputPayload {
+        RunWaitingUserInputPayload, RunSupersededPayload {
 }

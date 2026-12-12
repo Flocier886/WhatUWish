@@ -27,4 +27,6 @@ public class LedgerRunQueryEntity {
     private Instant afterStartedAt;
     /** 键集分页：上一页最后一条 Run 的标识。 */
     private String afterRunId;
+    /** 是否包含被替代 Run；默认 false（默认历史/上下文只取 active）。 */
+    private Boolean includeSuperseded;
 }

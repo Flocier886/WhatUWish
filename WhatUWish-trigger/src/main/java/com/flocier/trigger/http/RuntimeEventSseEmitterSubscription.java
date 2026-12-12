@@ -17,6 +17,7 @@ import com.flocier.domain.agent.runtime.event.LlmStreamDeltaPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEvent;
 import com.flocier.domain.agent.runtime.event.RuntimeEventPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEventType;
+import com.flocier.domain.agent.runtime.event.RunSupersededPayload;
 import com.flocier.domain.agent.runtime.event.ToolProgressPayload;
 import com.flocier.domain.agent.runtime.event.ToolResultPayload;
 import com.flocier.domain.agent.runtime.event.ToolStartedPayload;
@@ -478,6 +479,9 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
         if (payload instanceof ArtifactCreatedPayload value) return eventType + ":artifact:" + value.getArtifactId();
         if (payload instanceof InputFilePayload value) return eventType + ":file:" + value.getFileId();
         if (payload instanceof DesktopControlPayload value) return eventType + ":desktop:" + value.getControlId();
+        if (payload instanceof RunSupersededPayload value) {
+            return eventType + ":superseded:" + value.getRunId() + ":" + value.getSupersededByRunId();
+        }
         if (payload instanceof ToolProgressPayload value) return eventType + ":progress:" + value.getRuntimeEventId();
         if (RuntimeEventType.RUN_STARTED.name().equals(eventType)
                 || RuntimeEventType.RUN_COMPLETED.name().equals(eventType)

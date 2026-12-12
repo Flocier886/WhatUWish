@@ -30,6 +30,10 @@ public class RunLedgerPO {
     private String summary;
     private String queryText;
     private String idempotencyKey;
+    private String supersedesRunId;
+    private String supersededByRunId;
+    private LocalDateTime supersededAt;
+    private String supersedeMode;
     private String extJson;
     private LocalDateTime startedAt;
     private LocalDateTime finishedAt;

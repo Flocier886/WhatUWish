@@ -59,8 +59,15 @@ public class RunLedgerRepository implements IRunLedgerRepository {
     }
 
     @Override
+    public List<RunLedgerEntity> findActiveBySessionId(String sessionId, Instant cursorStartedAt, String cursorRunId,
+                                                       Integer limit) {
+        return runLedgerDao.queryActiveBySessionId(sessionId, toLocalDateTime(cursorStartedAt), cursorRunId, limit)
+                .stream().map(this::toEntity).toList();
+    }
+
+    @Override
     public RunLedgerStats countBySessionId(String sessionId) {
-        return RunLedgerStats.fromRuns(findBySessionId(sessionId, Integer.MAX_VALUE));
+        return RunLedgerStats.fromRuns(findActiveBySessionId(sessionId, Integer.MAX_VALUE));
     }
 
     @Override
@@ -84,6 +91,10 @@ public class RunLedgerRepository implements IRunLedgerRepository {
                 .summary(entity.getSummary())
                 .queryText(entity.getQueryText())
                 .idempotencyKey(entity.getIdempotencyKey())
+                .supersedesRunId(entity.getSupersedesRunId())
+                .supersededByRunId(entity.getSupersededByRunId())
+                .supersededAt(toLocalDateTime(entity.getSupersededAt()))
+                .supersedeMode(entity.getSupersedeMode())
                 .extJson(writeExt(entity.getExt()))
                 .startedAt(toLocalDateTime(entity.getStartedAt()))
                 .finishedAt(toLocalDateTime(entity.getFinishedAt()))
@@ -108,6 +119,10 @@ public class RunLedgerRepository implements IRunLedgerRepository {
                 .summary(po.getSummary())
                 .queryText(po.getQueryText())
                 .idempotencyKey(po.getIdempotencyKey())
+                .supersedesRunId(po.getSupersedesRunId())
+                .supersededByRunId(po.getSupersededByRunId())
+                .supersededAt(toInstant(po.getSupersededAt()))
+                .supersedeMode(po.getSupersedeMode())
                 .ext(readExt(po.getExtJson()))
                 .startedAt(toInstant(po.getStartedAt()))
                 .finishedAt(toInstant(po.getFinishedAt()))

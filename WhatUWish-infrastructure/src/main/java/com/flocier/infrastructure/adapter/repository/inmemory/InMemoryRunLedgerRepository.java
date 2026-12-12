@@ -73,6 +73,18 @@ public class InMemoryRunLedgerRepository implements IRunLedgerRepository {
                 .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
     }
 
+    @Override
+    public List<RunLedgerEntity> findActiveBySessionId(String sessionId, Instant cursorStartedAt, String cursorRunId,
+                                                       Integer limit) {
+        return storage.stream()
+                .filter(item -> sessionId == null || sessionId.equals(item.getSessionId()))
+                .filter(item -> item.getSupersededAt() == null)
+                .filter(item -> afterCursor(item, cursorStartedAt, cursorRunId))
+                .sorted(RUN_ORDER)
+                .limit(normalizeLimit(limit))
+                .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
+    }
+
     /** 与 SQL 一致：开始时间倒序 + Run 标识倒序。 */
     private static final Comparator<RunLedgerEntity> RUN_ORDER =
             Comparator.comparing(RunLedgerEntity::getStartedAt, Comparator.nullsLast(Comparator.reverseOrder()))
@@ -94,7 +106,7 @@ public class InMemoryRunLedgerRepository implements IRunLedgerRepository {
 
     @Override
     public RunLedgerStats countBySessionId(String sessionId) {
-        return RunLedgerStats.fromRuns(findBySessionId(sessionId, Integer.MAX_VALUE));
+        return RunLedgerStats.fromRuns(findActiveBySessionId(sessionId, Integer.MAX_VALUE));
     }
 
     @Override

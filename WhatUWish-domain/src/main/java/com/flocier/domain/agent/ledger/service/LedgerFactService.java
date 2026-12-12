@@ -279,6 +279,7 @@ public class LedgerFactService {
                 .requestId(queryEntity.getRequestId())
                 .traceId(queryEntity.getTraceId())
                 .limit(queryEntity.getLimit())
+                .includeSuperseded(queryEntity.getIncludeSuperseded())
                 .build();
     }
 

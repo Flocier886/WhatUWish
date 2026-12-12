@@ -44,4 +44,10 @@ public class AutoAgentRequestDTO implements Serializable {
     /** 本轮选择的稳定会话文件 ID；凭据只从请求头读取。 */
     private List<String> fileIds;
 
+    /** 被替代的旧 Run；为空表示普通追加。 */
+    private String supersedesRunId;
+
+    /** EDIT / REGENERATE；与 supersedesRunId 同时出现。 */
+    private String supersedeMode;
+
 }

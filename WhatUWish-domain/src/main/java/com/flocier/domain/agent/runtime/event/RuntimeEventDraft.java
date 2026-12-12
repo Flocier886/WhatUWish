@@ -90,6 +90,9 @@ public final class RuntimeEventDraft {
         if (payload instanceof ArtifactCreatedPayload value) return eventType + ":" + value.getArtifactId();
         if (payload instanceof InputFilePayload value) return eventType + ":" + value.getFileId();
         if (payload instanceof DesktopControlPayload value) return eventType + ":" + value.getControlId();
+        if (payload instanceof RunSupersededPayload value) {
+            return eventType + ":" + value.getRunId() + ":" + value.getSupersededByRunId();
+        }
         if (payload instanceof ToolProgressPayload value) {
             return hasText(value.getRuntimeEventId()) ? eventType + ":" + value.getRuntimeEventId() : null;
         }

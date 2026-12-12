@@ -44,7 +44,8 @@ public class ExecutionLedgerReadService {
     private final IArtifactLedgerRepository artifactLedgerRepository;
 
     public ExecutionLedgerView readSession(String sessionId, Integer limit) {
-        List<RunLedgerEntity> runs = runLedgerRepository.findBySessionId(sessionId, limit).stream()
+        // 模型上下文与工作记忆默认视图：被替代 Run 不得进入上下文。
+        List<RunLedgerEntity> runs = runLedgerRepository.findActiveBySessionId(sessionId, limit).stream()
                 .sorted(runComparator())
                 .toList();
         return readRuns(sessionId, runs);

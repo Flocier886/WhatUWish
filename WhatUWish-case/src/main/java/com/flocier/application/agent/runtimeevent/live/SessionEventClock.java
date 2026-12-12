@@ -64,7 +64,7 @@ public class SessionEventClock {
         }
         return switch (eventType) {
             case RUN_STARTED, RUN_COMPLETED, RUN_FAILED, RUN_CANCELLED, RUN_WAITING_USER_INPUT,
-                    TOOL_STARTED, TOOL_RESULT, LLM_RESPONSE, LLM_REASONING,
+                    RUN_SUPERSEDED, TOOL_STARTED, TOOL_RESULT, LLM_RESPONSE, LLM_REASONING,
                     ARTIFACT_CREATED, INPUT_FILE, DESKTOP_CONTROL -> true;
             case RUN_STATUS, LLM_STREAM_DELTA, TOOL_PROGRESS, REPORT_CONTENT_DELTA,
                     CONTEXT_USAGE, LLM_RETRY, LLM_FAILED -> false;

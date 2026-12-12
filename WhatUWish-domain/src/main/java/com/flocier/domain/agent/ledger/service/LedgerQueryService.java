@@ -72,8 +72,12 @@ public class LedgerQueryService {
         } else if (queryEntity.getRequestId() != null) {
             result = runLedgerRepository.findByRequestId(queryEntity.getRequestId()).map(List::of).orElse(List.of());
         } else if (queryEntity.getSessionId() != null) {
-            result = runLedgerRepository.findBySessionId(queryEntity.getSessionId(), queryEntity.getAfterStartedAt(),
-                    queryEntity.getAfterRunId(), queryEntity.getLimit());
+            // 默认历史/上下文只取 active；管理/审计显式 includeSuperseded=true 才返回完整历史。
+            result = Boolean.TRUE.equals(queryEntity.getIncludeSuperseded())
+                    ? runLedgerRepository.findBySessionIdIncludingSuperseded(queryEntity.getSessionId(),
+                            queryEntity.getAfterStartedAt(), queryEntity.getAfterRunId(), queryEntity.getLimit())
+                    : runLedgerRepository.findActiveBySessionId(queryEntity.getSessionId(),
+                            queryEntity.getAfterStartedAt(), queryEntity.getAfterRunId(), queryEntity.getLimit());
         } else if (queryEntity.getTraceId() != null) {
             result = runLedgerRepository.findByTraceId(queryEntity.getTraceId(), queryEntity.getLimit());
         } else {

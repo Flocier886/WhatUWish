@@ -18,6 +18,11 @@ public interface IRunLedgerDao {
                                        @Param("cursorStartedAt") LocalDateTime cursorStartedAt,
                                        @Param("cursorRunId") String cursorRunId,
                                        @Param("limit") Integer limit);
+    /** 默认视图：只查询 superseded_at IS NULL 的 Run。 */
+    List<RunLedgerPO> queryActiveBySessionId(@Param("sessionId") String sessionId,
+                                             @Param("cursorStartedAt") LocalDateTime cursorStartedAt,
+                                             @Param("cursorRunId") String cursorRunId,
+                                             @Param("limit") Integer limit);
     List<RunLedgerPO> queryByTraceId(@Param("traceId") String traceId, @Param("limit") Integer limit);
 
     /** 启动对账：按 id 键集扫描早于 cutoff 的 RUNNING Run。 */

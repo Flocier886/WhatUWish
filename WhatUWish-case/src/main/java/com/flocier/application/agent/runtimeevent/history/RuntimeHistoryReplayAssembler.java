@@ -11,6 +11,7 @@ import com.flocier.domain.agent.runtime.event.InputFilePayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEvent;
 import com.flocier.domain.agent.runtime.event.RuntimeEventToolPresentation;
 import com.flocier.domain.agent.runtime.event.RuntimeEventType;
+import com.flocier.domain.agent.runtime.event.RunSupersededPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeReplayAssembler;
 import com.flocier.domain.agent.runtime.event.RuntimeReplayEventMapper;
 import com.flocier.domain.agent.runtime.event.RuntimeReplayProjection;
@@ -112,6 +113,7 @@ public class RuntimeHistoryReplayAssembler {
                     event.getRequestId(), event.getAgentId(), event.getPayload()));
             events = combined;
         }
+        events = withSupersededEvent(run, events);
         ContextUsageDTO contextUsage = RuntimeRunUsageAssembler.contextUsage(invocations);
         RunTokenSummaryDTO tokenSummary = RuntimeRunUsageAssembler.tokenSummary(invocations);
         return new RuntimeRunReplayDTO(run.getRunId(), run.getSessionId(), run.getRequestId(), run.getAgentId(),
@@ -119,6 +121,27 @@ public class RuntimeHistoryReplayAssembler {
                 RuntimeEventToolPresentation.summary(run.getSummary()), run.getErrorCode(),
                 RuntimeEventToolPresentation.errorMessage(run.getErrorMessage()), true, dataIncomplete,
                 events.stream().map(this::toEvent).toList(), contextUsage, tokenSummary);
+    }
+
+    /**
+     * 被替代/回退的 Run 在回放末尾补一条 durable non-terminal 事实。
+     * 旧 Run 的终态事件仍保留，RUN_SUPERSEDED 只表达“默认视图隐藏”，不改变账本。
+     */
+    private List<RuntimeEvent> withSupersededEvent(RunLedgerEntity run, List<RuntimeEvent> events) {
+        if (run == null || run.getSupersededAt() == null) {
+            return events;
+        }
+        long sequence = events.stream().mapToLong(RuntimeEvent::getSequence).max().orElse(0L) + 1L;
+        String mode = StringUtils.hasText(run.getSupersedeMode())
+                ? run.getSupersedeMode()
+                : (StringUtils.hasText(run.getSupersededByRunId()) ? "EDIT" : "REVERT");
+        List<RuntimeEvent> combined = new ArrayList<>(events);
+        combined.add(new RuntimeEvent(RuntimeEvent.SCHEMA_VERSION_V1,
+                "history:" + run.getRunId() + ":superseded", sequence, RuntimeEventType.RUN_SUPERSEDED,
+                run.getSupersededAt(), run.getSessionId(), run.getRunId(), run.getRequestId(), run.getAgentId(),
+                new RunSupersededPayload(run.getRunId(), run.getSupersededByRunId(), mode,
+                        run.getSupersededAt(), null)));
+        return combined;
     }
 
     private int inputOrder(ArtifactLedgerEntity artifact) {

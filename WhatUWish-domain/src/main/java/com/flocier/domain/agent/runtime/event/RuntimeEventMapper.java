@@ -177,6 +177,23 @@ public class RuntimeEventMapper {
                                 invocation.getRequestSummary())));
     }
 
+    /**
+     * 旧 Run 被替代/回退的 durable 事实。事件身份默认取被替代 Run；
+     * 实时发布到新 Run 的 SSE 时由调用方改用新 Run 身份，payload.runId 仍指向旧 Run。
+     */
+    public RuntimeEventDraft runSuperseded(RunLedgerEntity run, String supersededByRunId, String mode,
+                                           String reason) {
+        return draft(RuntimeEventType.RUN_SUPERSEDED, run, run.getSupersededAt(),
+                new RunSupersededPayload(run.getRunId(), supersededByRunId, mode, run.getSupersededAt(), reason));
+    }
+
+    /** 实时流使用新 Run 信封身份，payload 描述被隐藏的旧 Run。 */
+    public RuntimeEventDraft runSuperseded(String sessionId, String runId, String requestId, String agentId,
+                                           RunSupersededPayload payload) {
+        return new RuntimeEventDraft(RuntimeEventType.RUN_SUPERSEDED, Instant.now(), sessionId, runId,
+                requestId, agentId, payload);
+    }
+
     public RuntimeEventDraft artifactCreated(ArtifactLedgerEntity artifact, String agentId) {
         String reference = firstNonBlank(artifact.getSourceId(), artifact.getArtifactId());
         ArtifactDeliveryFile delivery = ArtifactDeliveryFileMapper.fromLedger(artifact,

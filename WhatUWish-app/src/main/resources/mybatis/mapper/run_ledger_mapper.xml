@@ -18,6 +18,10 @@
         <result column="summary" property="summary"/>
         <result column="query_text" property="queryText"/>
         <result column="idempotency_key" property="idempotencyKey"/>
+        <result column="supersedes_run_id" property="supersedesRunId"/>
+        <result column="superseded_by_run_id" property="supersededByRunId"/>
+        <result column="superseded_at" property="supersededAt"/>
+        <result column="supersede_mode" property="supersedeMode"/>
         <result column="ext_json" property="extJson"/>
         <result column="started_at" property="startedAt"/>
         <result column="finished_at" property="finishedAt"/>
@@ -29,11 +33,13 @@
         INSERT INTO run_ledger (
             run_id, session_id, request_id, trace_id, agent_id, tenant_id, user_id,
             trigger_source, status, error_code, error_message, summary, query_text,
-            idempotency_key, ext_json, started_at, finished_at, create_time, update_time
+            idempotency_key, supersedes_run_id, superseded_by_run_id, superseded_at, supersede_mode,
+            ext_json, started_at, finished_at, create_time, update_time
         ) VALUES (
             #{runId}, #{sessionId}, #{requestId}, #{traceId}, #{agentId}, #{tenantId}, #{userId},
             #{triggerSource}, #{status}, #{errorCode}, #{errorMessage}, #{summary}, #{queryText},
-            #{idempotencyKey}, #{extJson}, #{startedAt}, #{finishedAt}, #{createTime}, #{updateTime}
+            #{idempotencyKey}, #{supersedesRunId}, #{supersededByRunId}, #{supersededAt}, #{supersedeMode},
+            #{extJson}, #{startedAt}, #{finishedAt}, #{createTime}, #{updateTime}
         )
     </insert>
 
@@ -52,6 +58,10 @@
             summary = #{summary},
             query_text = #{queryText},
             idempotency_key = #{idempotencyKey},
+            supersedes_run_id = #{supersedesRunId},
+            superseded_by_run_id = #{supersededByRunId},
+            superseded_at = #{supersededAt},
+            supersede_mode = #{supersedeMode},
             ext_json = #{extJson},
             started_at = #{startedAt},
             finished_at = #{finishedAt},
@@ -85,6 +95,20 @@
             <if test="sessionId != null and sessionId != ''">
                 session_id = #{sessionId}
             </if>
+            <include refid="runCursor"/>
+        </where>
+        ORDER BY started_at DESC, run_id DESC
+        LIMIT #{limit}
+    </select>
+
+    <!-- 默认视图：被替代 Run 不进入会话历史、模型上下文与可见统计。 -->
+    <select id="queryActiveBySessionId" resultMap="RunLedgerMap">
+        SELECT * FROM run_ledger
+        <where>
+            <if test="sessionId != null and sessionId != ''">
+                session_id = #{sessionId}
+            </if>
+            AND superseded_at IS NULL
             <include refid="runCursor"/>
         </where>
         ORDER BY started_at DESC, run_id DESC

@@ -122,6 +122,15 @@ public class RuntimeHistoryQueryService {
 
     public Optional<RuntimeSessionHistoryDTO> findSession(String sessionId, Integer limit, String after,
                                                           boolean includeInputs) {
+        return findSession(sessionId, limit, after, includeInputs, false);
+    }
+
+    /**
+     * 会话历史。默认只返回未被替代的 Run；{@code includeSuperseded=true} 是显式历史/审计视图，
+     * 返回完整账本（含被替代 Run），但仍不物理删除任何事实。
+     */
+    public Optional<RuntimeSessionHistoryDTO> findSession(String sessionId, Integer limit, String after,
+                                                          boolean includeInputs, boolean includeSuperseded) {
         if (!StringUtils.hasText(sessionId)) return Optional.empty();
         AuthenticatedUser viewer = UserRequestContext.require();
         Optional<SessionLedgerEntity> session = sessionLifecycleEnabled
@@ -134,6 +143,7 @@ public class RuntimeHistoryQueryService {
         List<RunLedgerEntity> fetched = ledgerQueryService.queryRuns(LedgerRunQueryEntity.builder()
                 .sessionId(sessionId).limit(normalized + 1)
                 .afterStartedAt(cursorAt(cursor)).afterRunId(cursorId(cursor))
+                .includeSuperseded(includeSuperseded)
                 .build());
         boolean hasMore = fetched.size() > normalized;
         List<RunLedgerEntity> runs = fetched.stream().limit(normalized).toList();

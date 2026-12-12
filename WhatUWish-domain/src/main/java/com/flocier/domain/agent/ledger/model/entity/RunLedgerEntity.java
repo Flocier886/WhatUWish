@@ -54,6 +54,14 @@ public class RunLedgerEntity {
     private String queryText;
     /** 幂等键，用于避免重复写入。 */
     private String idempotencyKey;
+    /** 本 Run 替代的旧 Run；仅 EDIT/REGENERATE 产生。 */
+    private String supersedesRunId;
+    /** 替代本 Run 的新 Run；REVERT 时为 null。 */
+    private String supersededByRunId;
+    /** 本 Run 被替代/回退的时间；null 表示仍在默认视图中可见。 */
+    private Instant supersededAt;
+    /** 替代模式：EDIT / REGENERATE / REVERT。 */
+    private String supersedeMode;
     /** 创建时间。 */
     private Instant createdAt;
     /** 更新时间。 */

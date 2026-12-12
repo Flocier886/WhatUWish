@@ -35,6 +35,7 @@ public class LedgerFactAdminController {
                                                        @RequestParam(required = false) String sourceType,
                                                        @RequestParam(required = false) String factType,
                                                        @RequestParam(required = false) Integer stepNo,
+                                                       @RequestParam(required = false) Boolean includeSuperseded,
                                                        @RequestParam(required = false, defaultValue = "100") Integer limit) {
         FactType type = StringUtils.hasText(factType) ? FactType.valueOf(factType) : null;
         List<LedgerFactEntity> data = ledgerFactService.query(LedgerFactQueryEntity.builder()
@@ -45,6 +46,7 @@ public class LedgerFactAdminController {
                 .factType(type)
                 .stepNo(stepNo)
                 .limit(limit)
+                .includeSuperseded(includeSuperseded)
                 .build());
         return Response.<List<LedgerFactEntity>>builder()
                 .code(ResponseCode.SUCCESS.getCode())
@@ -57,12 +59,14 @@ public class LedgerFactAdminController {
     public Response<List<RunLedgerEntity>> queryRuns(@RequestParam(required = false) String sessionId,
                                                      @RequestParam(required = false) String traceId,
                                                      @RequestParam(required = false) String runId,
+                                                     @RequestParam(required = false) Boolean includeSuperseded,
                                                      @RequestParam(required = false, defaultValue = "100") Integer limit) {
         List<RunLedgerEntity> data = ledgerQueryService.queryRuns(LedgerRunQueryEntity.builder()
                 .sessionId(sessionId)
                 .traceId(traceId)
                 .runId(runId)
                 .limit(limit)
+                .includeSuperseded(includeSuperseded)
                 .build());
         return Response.<List<RunLedgerEntity>>builder()
                 .code(ResponseCode.SUCCESS.getCode())

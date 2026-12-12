@@ -2,6 +2,7 @@ package com.flocier.trigger.http;
 
 import com.flocier.api.dto.AutoAgentRequestDTO;
 import com.flocier.api.dto.RuntimeAgentResponseDTO;
+import com.flocier.api.dto.RuntimeRunRevertResponseDTO;
 import com.flocier.api.response.Response;
 import com.flocier.application.agent.authorization.ConversationSessionAuthorizationService;
 import com.flocier.application.agent.execute.AgentExecuteCommand;
@@ -43,6 +44,13 @@ import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionHist
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionPageDTO;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionSummaryDTO;
 import com.flocier.application.agent.runtimeevent.history.dto.SessionUpdateCommand;
+import com.flocier.application.agent.runtimeevent.supersede.RunRevertResult;
+import com.flocier.application.agent.runtimeevent.supersede.RunSessionMutex;
+import com.flocier.application.agent.runtimeevent.supersede.RunSupersessionService;
+import com.flocier.application.agent.runtimeevent.supersede.SupersedeMode;
+import com.flocier.application.agent.runtimeevent.supersede.SupersedePreparation;
+import com.flocier.application.agent.runtimeevent.supersede.SupersedeValidationException;
+import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
 import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.ResponseEntity;
@@ -62,6 +70,7 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter
 
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.locks.ReentrantLock;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.util.StringUtils;
@@ -84,6 +93,8 @@ public class RuntimeEventController {
     @Resource private ConversationSessionAuthorizationService conversationSessionAuthorizationService;
     @Resource private DesktopControlApplicationService desktopControlApplicationService;
     @Resource private UserInputApplicationService userInputApplicationService;
+    @Resource private RunSupersessionService runSupersessionService;
+    @Resource private RunSessionMutex runSessionMutex;
 
     /**
      * 返回 Runtime Event API 实际可以启动的能力，不读取旧 ai_agent 配置表。
@@ -144,8 +155,10 @@ public class RuntimeEventController {
     public ResponseEntity<Response<RuntimeSessionHistoryDTO>> sessionDetail(
             @PathVariable("sessionId") String sessionId,
             @RequestParam(name = "limit", required = false) Integer limit,
-            @RequestParam(name = "after", required = false) String after) {
-        return runtimeHistoryQueryService.findSession(sessionId, limit, after, true)
+            @RequestParam(name = "after", required = false) String after,
+            @RequestParam(name = "includeSuperseded", required = false, defaultValue = "false")
+            boolean includeSuperseded) {
+        return runtimeHistoryQueryService.findSession(sessionId, limit, after, true, includeSuperseded)
                 .map(detail -> ResponseEntity.ok(Response.<RuntimeSessionHistoryDTO>builder()
                         .code("0000").info("查询成功").data(detail).build()))
                 .orElseGet(() -> notFound("未找到该会话历史"));
@@ -255,6 +268,10 @@ public class RuntimeEventController {
         // 请求只携带 fileId；服务端在建立 SSE Run 前固定已授权、仍可用的有序文件快照。
         var selectedFiles = conversationFileService.resolveSelection(request.getSessionId(),
                 request.getFileIds());
+        SupersedeMode supersedeMode = resolveSupersedeMode(request.getSupersedesRunId(), request.getSupersedeMode());
+        if (supersedeMode == SupersedeMode.EDIT && !StringUtils.hasText(request.getMessage())) {
+            throw new SupersedeValidationException("SUPERSEDE_MESSAGE_REQUIRED", "编辑重跑必须提供新的消息");
+        }
         response.setContentType("text/event-stream");
         response.setCharacterEncoding("UTF-8");
         response.setHeader("Cache-Control", "no-cache");
@@ -275,15 +292,68 @@ public class RuntimeEventController {
                 // D-026：仅透传旧客户端字段；case 层按服务端配置解析有效预算，客户端值只用于 warn。
                 .maxStep(request.getMaxStep()).requestId(requestId).runId(runId).build();
         command.setSelectedFiles(selectedFiles);
+        SupersedePreparation prepared = null;
+        // 同会话的 run 启动 / supersede 串行化：避免两个请求同时看到同一尾部 Run。
+        ReentrantLock sessionLock = runSessionMutex.lockFor(request.getSessionId());
+        sessionLock.lock();
         try {
+            if (supersedeMode != null) {
+                prepared = runSupersessionService.prepare(command, request.getSupersedesRunId(), supersedeMode, user);
+            }
             runtimeAgentExecutionService.dispatch(command);
         } catch (RuntimeException failure) {
-            // 派发失败（含同会话并发 Run 的 409）不返回 SSE，先释放刚建立的订阅。
+            // 派发失败（含同会话并发 Run 的 409）不返回 SSE，先释放刚建立的订阅；
+            // 已准备的新 Run 走补偿，旧 Run 不被半标记。
             subscription.detach();
+            if (prepared != null) {
+                runSupersessionService.compensateFailedStart(prepared.supersededRun().getRunId(),
+                        prepared.newRun().getRunId());
+            }
             throw failure;
+        } finally {
+            sessionLock.unlock();
         }
+        // 只有派发成功后才发布 RUN_SUPERSEDED；payload.runId 指向被隐藏的旧 Run。
+        runSupersessionService.publishPrepared(prepared);
         return emitter;
     }
+
+    private SupersedeMode resolveSupersedeMode(String supersedesRunId, String rawMode) {
+        boolean hasTarget = StringUtils.hasText(supersedesRunId);
+        boolean hasMode = StringUtils.hasText(rawMode);
+        if (!hasTarget && !hasMode) {
+            return null;
+        }
+        if (!hasTarget) {
+            throw new SupersedeValidationException("SUPERSEDE_TARGET_REQUIRED",
+                    "替代模式必须同时提供 supersedesRunId");
+        }
+        if (!hasMode) {
+            throw new SupersedeValidationException("SUPERSEDE_MODE_REQUIRED", "替代模式不能为空");
+        }
+        return SupersedeMode.parseRequestMode(rawMode);
+    }
+
+    /**
+     * 回退到某轮：标记目标及其后所有仍可见 Run，不创建新 Run、不删除账本。
+     * 跨用户/不存在统一 404；已归档会话只读 403；非终态/已替代 409。
+     */
+    @PostMapping("runs/{runId}/revert")
+    public Response<RuntimeRunRevertResponseDTO> revertRun(@PathVariable("runId") String runId,
+            @RequestBody(required = false) RunRevertRequest request) {
+        AuthenticatedUser user = UserRequestContext.require();
+        RunLedgerEntity run = runSupersessionService.requireVisibleRun(runId, user);
+        conversationSessionAuthorizationService.requireRunStartAccess(run.getSessionId(), user);
+        RunRevertResult result = runSupersessionService.revert(runId,
+                request == null ? null : request.reason(), user);
+        return Response.<RuntimeRunRevertResponseDTO>builder()
+                .code("0000").info("已回退")
+                .data(RuntimeRunRevertResponseDTO.builder()
+                        .revertedRunIds(result.revertedRunIds()).count(result.count()).build())
+                .build();
+    }
+
+    public record RunRevertRequest(String reason) { }
 
     /**
      * 停止本人的运行：200 accepted=true 表示已受理，200 accepted=false 表示已是终态；

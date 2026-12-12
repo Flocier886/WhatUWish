@@ -1,6 +1,8 @@
 package com.flocier.trigger.http;
 
 import com.flocier.api.response.Response;
+import com.flocier.application.agent.runtimeevent.supersede.SupersedeConflictException;
+import com.flocier.application.agent.runtimeevent.supersede.SupersedeValidationException;
 import com.flocier.trigger.http.support.ApiErrorResponses;
 import com.flocier.trigger.http.support.FileErrorMessages;
 import com.flocier.trigger.http.support.ImageWorkbenchErrorMapper;
@@ -124,6 +126,27 @@ public class ApiExceptionHandler {
     public ResponseEntity<Response<Void>> handleConflict(ConflictException exception) {
         return ApiErrorResponses.entity(ApiErrorCode.CONFLICT, exception.getCode(), exception.getSafeMessage(),
                 concurrentRunDetails(exception));
+    }
+
+    /** 替代/回退的语义校验失败固定 422；通用 400 不吞掉更具体的业务码。 */
+    @ExceptionHandler(SupersedeValidationException.class)
+    public ResponseEntity<Response<Void>> handleSupersedeValidation(SupersedeValidationException exception) {
+        return ApiErrorResponses.entity(ApiErrorCode.VALIDATION_FAILED, exception.getCode(),
+                exception.getSafeMessage(), 422);
+    }
+
+    /** RUN_ALREADY_SUPERSEDED 额外暴露替代它的新 Run；SUPERSEDE_NOT_TAIL 暴露当前尾部。 */
+    @ExceptionHandler(SupersedeConflictException.class)
+    public ResponseEntity<Response<Void>> handleSupersedeConflict(SupersedeConflictException exception) {
+        LinkedHashMap<String, Object> details = new LinkedHashMap<>();
+        if (exception.getSupersededByRunId() != null) {
+            details.put("supersededByRunId", exception.getSupersededByRunId());
+        }
+        if (exception.getTailRunId() != null) {
+            details.put("tailRunId", exception.getTailRunId());
+        }
+        return ApiErrorResponses.entity(ApiErrorCode.CONFLICT, exception.getCode(), exception.getSafeMessage(),
+                details.isEmpty() ? null : details);
     }
 
     /** 并发 Run 冲突额外暴露已有 Run 身份；其余 409 保持原 envelope。 */

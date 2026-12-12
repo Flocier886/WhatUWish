@@ -68,10 +68,11 @@ class SessionEventClockTest {
         Set<RuntimeEventType> durable = EnumSet.of(
                 RuntimeEventType.RUN_STARTED, RuntimeEventType.RUN_COMPLETED,
                 RuntimeEventType.RUN_FAILED, RuntimeEventType.RUN_CANCELLED,
-                RuntimeEventType.RUN_WAITING_USER_INPUT, RuntimeEventType.TOOL_STARTED,
-                RuntimeEventType.TOOL_RESULT, RuntimeEventType.LLM_RESPONSE,
-                RuntimeEventType.LLM_REASONING, RuntimeEventType.ARTIFACT_CREATED,
-                RuntimeEventType.INPUT_FILE, RuntimeEventType.DESKTOP_CONTROL);
+                RuntimeEventType.RUN_WAITING_USER_INPUT, RuntimeEventType.RUN_SUPERSEDED,
+                RuntimeEventType.TOOL_STARTED, RuntimeEventType.TOOL_RESULT,
+                RuntimeEventType.LLM_RESPONSE, RuntimeEventType.LLM_REASONING,
+                RuntimeEventType.ARTIFACT_CREATED, RuntimeEventType.INPUT_FILE,
+                RuntimeEventType.DESKTOP_CONTROL);
 
         for (RuntimeEventType type : RuntimeEventType.values()) {
             assertEquals(durable.contains(type), SessionEventClock.isDurable(type), type.name());
