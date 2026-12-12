@@ -1,0 +1,54 @@
+.overview {
+  min-width: 0;
+  display: grid;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.summary {
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.summary h3 {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+}
+
+.summary dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+}
+
+.summary dl > div {
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.summary dt {
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.summary dd {
+  margin: 2px 0 0;
+  color: var(--ink-soft);
+  font-size: var(--fs-ui);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 420px) {
+  .summary dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

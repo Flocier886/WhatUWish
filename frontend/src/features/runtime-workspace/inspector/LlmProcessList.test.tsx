@@ -50,4 +50,34 @@ describe('LlmProcessList', () => {
     expect(screen.getByRole('table')).toBeInTheDocument();
     expect(screen.getByRole('cell', { name: '偏快' })).toBeInTheDocument();
   });
+
+  it('失败模型步骤显示模型、错误码、可读文案与真实 latency', () => {
+    const failed: RuntimeEvent = {
+      schemaVersion: 'v1', eventId: 'e-failed', sequence: 2, eventType: 'LLM_FAILED',
+      occurredAt: '2026-11-29T00:00:00Z', sessionId: 's', runId: 'run-1', requestId: 'r', agentId: 'agent',
+      payload: {
+        llmInvocationId: 'llm-failed-1', stepNo: 2, model: 'gpt-failed', scene: 'react_tool_ask',
+        status: 'FAILED', errorCode: 'UPSTREAM_TIMEOUT', errorMessage: '上游模型服务连接中断。', latencyMs: 1500,
+      },
+    };
+    render(<LlmProcessList events={[failed]} />);
+    expect(screen.getByTestId('llm-failed-llm-failed-1')).toBeInTheDocument();
+    expect(screen.getByText('gpt-failed')).toBeInTheDocument();
+    expect(screen.getByText('UPSTREAM_TIMEOUT')).toBeInTheDocument();
+    expect(screen.getByText('1.5 s')).toBeInTheDocument();
+    expect(screen.getByText('上游模型服务连接中断。')).toBeInTheDocument();
+    expect(screen.getByText('未完成')).toBeInTheDocument();
+  });
+
+  it('重试中显示第 N/M 次与等待时间，备用模型切换单独表达', () => {
+    const { rerender } = render(<LlmProcessList events={[]} retry={{
+      attempt: 2, maxAttempts: 3, delayMs: 1500, errorCode: 'RATE_LIMITED', model: 'm',
+    }} />);
+    expect(screen.getByTestId('llm-retry')).toHaveTextContent('第 2/3 次重试 · 等待 1.5s');
+    expect(screen.getByTestId('llm-retry')).toHaveTextContent('RATE_LIMITED');
+    rerender(<LlmProcessList events={[]} retry={{
+      attempt: 1, maxAttempts: null, delayMs: 0, errorCode: 'FALLBACK', model: 'backup',
+    }} />);
+    expect(screen.getByTestId('llm-retry')).toHaveTextContent('切换备用模型中');
+  });
 });

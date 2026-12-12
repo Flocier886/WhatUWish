@@ -322,6 +322,53 @@
   color: var(--brand);
 }
 
+/* S2b：失败模型步骤单行可读，错误码/耗时用文字表达，不只靠红色。 */
+.failedStep {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 2px 6px;
+  color: var(--ink-soft);
+  font-size: var(--text-body);
+  line-height: var(--lh-ui);
+}
+
+.failedStepIcon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 20px;
+  color: var(--danger);
+}
+
+.failedStepCopy {
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+
+.failedStepCopy strong {
+  color: var(--ink);
+  font-size: var(--text-body);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.failedStepCopy small {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.failedStepCopy span {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
 .visuallyHidden {
   position: absolute;
   width: 1px;

@@ -2,7 +2,8 @@ import { ArrowUp, Bot, Check, ChevronDown, FileText, FolderOpen, LoaderCircle, P
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { Button, IconButton, InlineNotice, Textarea } from '@/components/ui';
 import { CapabilityMenu } from '@/components/layout/CapabilityMenu';
-import type { AgentSummary } from '@/domain/runtime/types';
+import type { AgentSummary, ContextUsage } from '@/domain/runtime/types';
+import { ContextRing } from '@/features/runtime-workspace/ContextRing';
 import type { SendRunOutcome } from '@/app/providers/types';
 import type { PendingAttachmentInfo, PendingRunStage } from '@/features/conversation/PendingRunMessage';
 import { activeRunPath, RUN_IN_PROGRESS_MESSAGE, toAppError, type AppErrorDetails } from '@/gateways/app-error';
@@ -64,7 +65,7 @@ function writeDraft(key: string | undefined, value: string) {
   } catch { /* 本地存储不可用时静默降级 */ }
 }
 
-export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onInjectRun, onSelect, onCreateSession, submitting, onSubmit, onEnsureSession, onSendPending, onSendPendingCancelled, suggestedTask, onSuggestedTaskUsed, focusInputToken, draftKey, draft, onDraftChange, uploads: uploadsProp, onOpenRunningRun }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; onCancelRun?(runId: string): void; /** T-20261210-86 运行中加入指导；结果映射与清空由本组件负责。 */ onInjectRun?(runId: string, text: string): Promise<InjectRunResult>; onSelect(agentId: string): void; onCreateSession?(): void; submitting: boolean; onSubmit(task: string, fileIds?: string[], sessionIdOverride?: string): Promise<SendRunOutcome>; /** 打开 409 RUN_IN_PROGRESS 返回的已有任务；缺省用整页跳转兜底。 */ onOpenRunningRun?(path: string): void; /** 空会话首次发送前创建会话；返回 undefined 表示创建失败。 */ onEnsureSession?(): Promise<string | undefined>; /** 发送点击即触发，随真实阶段更新待启动反馈。 */ onSendPending?(task: string, stage: PendingRunStage, attachments: PendingAttachmentInfo[]): void; onSendPendingCancelled?(): void; suggestedTask?: string; onSuggestedTaskUsed?(): void; /** T-20261210-97：首页建议填入后把焦点移到文本域；只变聚焦，不改控件结构。 */ focusInputToken?: number; draftKey?: string; /** 受控草稿：由 ComposerProvider 持有，跨会话切换不丢。 */ draft?: string; onDraftChange?(value: string): void; uploads?: ReturnType<typeof useAttachmentUploads> }) {
+export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onInjectRun, onSelect, onCreateSession, submitting, onSubmit, onEnsureSession, onSendPending, onSendPendingCancelled, suggestedTask, onSuggestedTaskUsed, focusInputToken, draftKey, draft, onDraftChange, uploads: uploadsProp, onOpenRunningRun, contextUsage, cachedPromptTokens }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; /** S2b：最近一次 Run 的实测上下文；undefined 表示无 Run，null 表示等待用量。 */ contextUsage?: ContextUsage | null; /** S2b：同一 Run 的 tokenSummary.cachedPromptTokens；0 也要如实显示。 */ cachedPromptTokens?: number | null; onCancelRun?(runId: string): void; /** T-20261210-86 运行中加入指导；结果映射与清空由本组件负责。 */ onInjectRun?(runId: string, text: string): Promise<InjectRunResult>; onSelect(agentId: string): void; onCreateSession?(): void; submitting: boolean; onSubmit(task: string, fileIds?: string[], sessionIdOverride?: string): Promise<SendRunOutcome>; /** 打开 409 RUN_IN_PROGRESS 返回的已有任务；缺省用整页跳转兜底。 */ onOpenRunningRun?(path: string): void; /** 空会话首次发送前创建会话；返回 undefined 表示创建失败。 */ onEnsureSession?(): Promise<string | undefined>; /** 发送点击即触发，随真实阶段更新待启动反馈。 */ onSendPending?(task: string, stage: PendingRunStage, attachments: PendingAttachmentInfo[]): void; onSendPendingCancelled?(): void; suggestedTask?: string; onSuggestedTaskUsed?(): void; /** T-20261210-97：首页建议填入后把焦点移到文本域；只变聚焦，不改控件结构。 */ focusInputToken?: number; draftKey?: string; /** 受控草稿：由 ComposerProvider 持有，跨会话切换不丢。 */ draft?: string; onDraftChange?(value: string): void; uploads?: ReturnType<typeof useAttachmentUploads> }) {
   const [internalTask, setInternalTask] = useState(() => readDraft(draftKey));
   const controlledDraft = draft !== undefined;
   const task = controlledDraft ? draft : internalTask;
@@ -588,6 +589,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
             </div>}
           </div>
           <CapabilityMenu variant="compact" placement="up" className="wb-composer-capability" />
+          {contextUsage !== undefined && <ContextRing usage={contextUsage} cachedPromptTokens={cachedPromptTokens} />}
           <span className="wb-composer-hint">Enter 发送</span>
         </div>
         {/* T-86 390 修复：指导/停止独立成动作行，窄屏换到第二行，避免被工具区溢出覆盖。 */}

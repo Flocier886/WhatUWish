@@ -1,0 +1,84 @@
+.compact {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  background: transparent;
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.compact:hover {
+  background: var(--surface-muted);
+}
+
+.compactLabel {
+  color: inherit;
+}
+
+.ringSvg {
+  display: block;
+  flex: 0 0 auto;
+}
+
+.compact[data-tone='normal'] { color: var(--brand); }
+.compact[data-tone='warn'] { color: var(--warning); }
+.compact[data-tone='danger'] { color: var(--danger); }
+.compact[data-tone='neutral'] { color: var(--muted); }
+
+.detail {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: var(--muted);
+}
+
+.detail[data-tone='normal'] { color: var(--brand); }
+.detail[data-tone='warn'] { color: var(--warning); }
+.detail[data-tone='danger'] { color: var(--danger); }
+.detail[data-tone='neutral'] { color: var(--muted); }
+
+.detailText {
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+
+.detailText strong {
+  color: var(--ink);
+  font-size: var(--fs-ui);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.detailText span,
+.detailText small {
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  overflow-wrap: anywhere;
+}
+
+/* S2b：Composer 工具行变窄时收起可见 token 文案，只保留环；
+   aria-label/title 仍包含完整用量与缓存状态，不丢信息。 */
+@container composer-tools (max-width: 580px) {
+  .compact {
+    padding: 0 4px;
+  }
+
+  .compactLabel {
+    display: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .compact {
+    min-height: 32px;
+  }
+}

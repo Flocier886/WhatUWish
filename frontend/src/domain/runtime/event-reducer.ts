@@ -1,5 +1,6 @@
 import type { ArtifactViewV1 } from '@/features/artifacts/view/ArtifactView';
-import type { ArtifactCreatedPayload, ArtifactPreviewDescriptor, ArtifactReference, LlmFinalChannels, LlmPendingChunks, LlmResponsePayload, LlmStreamChannel, LlmStreamDeltaPayload, LlmStreamDraft, ReportContentDeltaPayload, ReportLiveDraft, RunSummary, RuntimeConsoleState, RuntimeEvent, RuntimeIssue, ToolProgressPayload, ToolStartedPayload } from './types';
+import { latestContextUsage, sanitizeContextUsage, sanitizeLlmFailed, sanitizeLlmRetry } from './observability';
+import type { ArtifactCreatedPayload, ArtifactPreviewDescriptor, ArtifactReference, LlmFinalChannels, LlmPendingChunks, LlmResponsePayload, LlmRetryPayload, LlmStreamChannel, LlmStreamDeltaPayload, LlmStreamDraft, ReportContentDeltaPayload, ReportLiveDraft, RunSummary, RuntimeConsoleState, RuntimeEvent, RuntimeIssue, ToolProgressPayload, ToolStartedPayload } from './types';
 import { isTerminalStatus } from './types';
 
 export type RuntimeAction =
@@ -567,6 +568,33 @@ function applyTerminalEvent(run: RunSummary, event: RuntimeEvent): RunSummary {
   return run;
 }
 
+/**
+ * S2b：把可观测性事件投影到 Run 快照。
+ * - CONTEXT_USAGE 取最后一次实测（按 sequence），刷新后由回放 DTO 恢复；
+ * - LLM_RETRY 只是瞬态，遇到模型结果/终态立即清除；
+ * - LLM_FAILED 本身不改 Run 终态，失败步骤由过程列表消费。
+ */
+function applyObservabilityEvent(run: RunSummary, event: RuntimeEvent, events: RuntimeEvent[]): RunSummary {
+  let updated = run;
+  if (event.eventType === 'CONTEXT_USAGE') {
+    const usage = latestContextUsage(events);
+    if (usage) updated = { ...updated, contextUsage: usage };
+  }
+  if (event.eventType === 'LLM_RETRY') {
+    // 乱序迟到：已有更晚的模型结果时不得把界面改回“重试中”。
+    const latestOutcome = events.reduce((max, item) => (
+      item.eventType === 'LLM_RESPONSE' || item.eventType === 'LLM_FAILED' ? Math.max(max, item.sequence) : max
+    ), 0);
+    if (event.sequence > latestOutcome) updated = { ...updated, llmRetry: event.payload as LlmRetryPayload };
+  }
+  if (event.eventType === 'LLM_RESPONSE' || event.eventType === 'LLM_FAILED'
+    || event.eventType === 'RUN_COMPLETED' || event.eventType === 'RUN_FAILED'
+    || event.eventType === 'RUN_CANCELLED' || event.eventType === 'RUN_WAITING_USER_INPUT') {
+    if (updated.llmRetry !== undefined && updated.llmRetry !== null) updated = { ...updated, llmRetry: null };
+  }
+  return updated;
+}
+
 function ingestEvent(state: RuntimeConsoleState, event: RuntimeEvent, allowLlmBaseline = false): RuntimeConsoleState {
   if (event.schemaVersion !== 'v1' || !event.eventId || !event.runId || !event.sessionId || !event.requestId || !event.agentId || event.sequence < 1) {
     return reportEventIssue(state, event, '收到缺少稳定关联字段、未知版本或无效 sequence 的运行事件。');
@@ -592,6 +620,19 @@ function ingestEvent(state: RuntimeConsoleState, event: RuntimeEvent, allowLlmBa
     if (!payload) return reportEventIssue(state, event, 'Report 正文增量不符合受控 Live 协议。');
     acceptedEvent = { ...event, payload };
   }
+  if (event.eventType === 'CONTEXT_USAGE') {
+    const payload = sanitizeContextUsage(event.payload);
+    // 旧/半截事件缺字段时保留事件本身但不更新占用视图，不伪造 0%。
+    if (payload) acceptedEvent = { ...event, payload };
+  }
+  if (event.eventType === 'LLM_RETRY') {
+    const payload = sanitizeLlmRetry(event.payload);
+    if (payload) acceptedEvent = { ...event, payload };
+  }
+  if (event.eventType === 'LLM_FAILED') {
+    const payload = sanitizeLlmFailed(event.payload);
+    if (payload) acceptedEvent = { ...event, payload };
+  }
   if (event.eventType === 'LLM_STREAM_DELTA') {
     const validation = sanitizeLlmStreamDelta(event.payload as Partial<LlmStreamDeltaPayload> | undefined);
     if (validation.kind === 'unknown-version') {
@@ -615,7 +656,7 @@ function ingestEvent(state: RuntimeConsoleState, event: RuntimeEvent, allowLlmBa
   }
 
   const events = [...existing, acceptedEvent].sort((left, right) => left.sequence - right.sequence);
-  const updatedRun = applyTerminalEvent(run, acceptedEvent);
+  const updatedRun = applyObservabilityEvent(applyTerminalEvent(run, acceptedEvent), acceptedEvent, events);
   const next: RuntimeConsoleState = {
     ...state,
     eventsByRunId: { ...state.eventsByRunId, [event.runId]: events },

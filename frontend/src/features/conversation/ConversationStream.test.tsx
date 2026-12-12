@@ -1241,4 +1241,28 @@ describe('T-20261210-77 主对话工具分组', () => {
     });
     expect(text).not.toMatch(/outputs[\\/]/i);
   });
+
+  it('S2b：运行中显示重试瞬态与失败模型步骤，文本表达状态', () => {
+    const liveRun = { ...baseRun, status: 'RUNNING' as const, summary: undefined, isHistorical: false };
+    let state = runtimeReducer(createInitialState(liveRun.sessionId), { type: 'RUN_CREATED', run: liveRun });
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: ev(1, 'RUN_STARTED', { status: 'RUNNING', task: liveRun.task }) });
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: ev(2, 'LLM_RETRY', {
+      attempt: 2, maxAttempts: 3, delayMs: 1500, errorCode: 'RATE_LIMITED', model: 'model-x',
+    }) });
+    const first = renderRun(state);
+    expect(screen.getByTestId('llm-retry')).toHaveTextContent('第 2/3 次重试 · 等待 1.5s');
+    expect(screen.getByTestId('llm-retry')).toHaveTextContent('RATE_LIMITED');
+    first.unmount();
+
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: ev(3, 'LLM_FAILED', {
+      llmInvocationId: 'llm-failed-1', stepNo: 2, model: 'model-x', scene: 'react_tool_ask', status: 'FAILED',
+      errorCode: 'UPSTREAM_TIMEOUT', errorMessage: '上游模型服务连接中断。', latencyMs: 1500,
+    }) });
+    renderRun(state);
+    expect(screen.queryByTestId('llm-retry')).not.toBeInTheDocument();
+    expect(screen.getByText('模型步骤 2 未完成')).toBeInTheDocument();
+    expect(screen.getByText(/UPSTREAM_TIMEOUT · 1.5 s/)).toBeInTheDocument();
+    expect(screen.getByText('上游模型服务连接中断。')).toBeInTheDocument();
+    expect(screen.queryByText(/model-x/)).not.toBeInTheDocument();
+  });
 });

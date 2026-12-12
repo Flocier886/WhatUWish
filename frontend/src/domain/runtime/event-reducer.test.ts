@@ -619,4 +619,50 @@ describe('T-11 LLM live stream drafts', () => {
     expect(state.llmPendingChunksByInvocationId['llm-stream-1'].reasoning[3]).toBe('R');
   });
 
+  it('S2b：CONTEXT_USAGE 取最后一次实测，maxTokens 未配置保持 null', () => {
+    let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: makeEvent(1, 'CONTEXT_USAGE', {
+      promptTokens: 100, completionTokens: 10, maxTokens: 1000, used: 100, source: 'measured', cacheStatus: 'REPORTED',
+    }) });
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: makeEvent(2, 'CONTEXT_USAGE', {
+      promptTokens: 6400, completionTokens: null, maxTokens: null, used: 6400, source: 'measured', cacheStatus: 'NOT_SUPPORTED',
+    }) });
+    expect(state.runsById[run.runId].contextUsage).toMatchObject({
+      used: 6400, maxTokens: null, cacheStatus: 'NOT_SUPPORTED',
+    });
+    expect(state.runsById[run.runId].status).toBe('RUNNING');
+  });
+
+  it('S2b：LLM_RETRY 是瞬态，模型结果到达后清除，迟到重试不覆盖结果', () => {
+    let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: makeEvent(1, 'LLM_RETRY', {
+      attempt: 2, maxAttempts: 3, delayMs: 1500, errorCode: 'RATE_LIMITED', model: 'm',
+    }) });
+    expect(state.runsById[run.runId].llmRetry).toMatchObject({ attempt: 2, delayMs: 1500 });
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: makeEvent(2, 'LLM_RESPONSE', { llmInvocationId: 'llm-1', text: '完成' }) });
+    expect(state.runsById[run.runId].llmRetry).toBeNull();
+
+    // 迟到重试（sequence 1）在模型结果（sequence 2）之后到达：不得把界面改回重试中。
+    let late = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
+    late = runtimeReducer(late, { type: 'EVENT_RECEIVED', event: makeEvent(2, 'LLM_RESPONSE', { llmInvocationId: 'llm-2', text: '完成' }) });
+    late = runtimeReducer(late, { type: 'EVENT_RECEIVED', event: makeEvent(1, 'LLM_RETRY', {
+      attempt: 3, maxAttempts: 3, delayMs: 500, errorCode: 'RATE_LIMITED', model: 'm',
+    }) });
+    expect(late.runsById[run.runId].llmRetry).toBeUndefined();
+  });
+
+  it('S2b：LLM_FAILED 进入事件列表，不改变 Run 终态，刷新后仍可投影', () => {
+    let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: makeEvent(1, 'LLM_RETRY', {
+      attempt: 2, maxAttempts: 3, delayMs: 500, errorCode: 'RATE_LIMITED', model: 'm',
+    }) });
+    state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: makeEvent(2, 'LLM_FAILED', {
+      llmInvocationId: 'llm-failed-1', stepNo: 2, model: 'gpt-x', scene: 'react_tool_ask', status: 'FAILED',
+      errorCode: 'UPSTREAM_TIMEOUT', errorMessage: '上游超时', latencyMs: 1200,
+    }) });
+    expect(state.runsById[run.runId].status).toBe('RUNNING');
+    expect(state.runsById[run.runId].llmRetry).toBeNull();
+    expect(state.eventsByRunId[run.runId].map((event) => event.eventType)).toEqual(['LLM_RETRY', 'LLM_FAILED']);
+  });
+
 });

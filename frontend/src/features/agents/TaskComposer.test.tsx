@@ -35,6 +35,31 @@ describe('TaskComposer', () => {
     expect(screen.getByLabelText('消息')).toHaveValue('');
   });
 
+  it('S2b：工具行显示实测上下文占用，未配置窗口时仍显示已用 token', () => {
+    const { rerender } = render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={vi.fn()} contextUsage={{
+        promptTokens: 750, completionTokens: null, maxTokens: 1000, used: 750, source: 'measured', cacheStatus: 'REPORTED',
+      }} />);
+    expect(screen.getByTestId('context-ring')).toHaveTextContent('75%');
+    rerender(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={vi.fn()} contextUsage={{
+        promptTokens: 6400, completionTokens: null, maxTokens: null, used: 6400, source: 'measured', cacheStatus: 'NOT_SUPPORTED',
+      }} />);
+    const ring = screen.getByTestId('context-ring');
+    expect(ring).toHaveTextContent('6.4k tokens');
+    expect(ring.textContent).not.toContain('%');
+  });
+
+  it('S2b：REPORTED 且 cachedPromptTokens=0 时显示 0 tokens，不退化成“已上报”', () => {
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={vi.fn()} cachedPromptTokens={0} contextUsage={{
+        promptTokens: 23918, completionTokens: 5, maxTokens: null, used: 23918, source: 'measured', cacheStatus: 'REPORTED',
+      }} />);
+    const ring = screen.getByTestId('context-ring');
+    expect(ring).toHaveTextContent('23.9k tokens');
+    expect(ring.getAttribute('aria-label')).toContain('缓存：0 tokens');
+  });
+
   it('普通用户界面不再出现“最大步数 / 运行设置”', () => {
     render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false} onSelect={vi.fn()} onSubmit={vi.fn()} />);
     expect(screen.queryByRole('button', { name: '运行设置' })).not.toBeInTheDocument();

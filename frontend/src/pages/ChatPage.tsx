@@ -228,6 +228,12 @@ export function ChatPage() {
     () => buildConversationTurns(turnRuns, pendingRun?.task),
     [turnRuns, pendingRun?.task],
   );
+  // S2b：Composer 只消费实测上下文；活跃 Run 优先，否则取会话最新 Run。
+  // 旧回放缺少字段时隐藏；仍在运行的 Run 尚无实测时显示“等待用量”。
+  const contextUsageRunId = activeRunId ?? turnRuns.at(-1)?.runId;
+  const contextUsageRun = contextUsageRunId ? state.runsById[contextUsageRunId] : undefined;
+  const composerContextUsage = contextUsageRun?.contextUsage
+    ?? (contextUsageRun && !contextUsageRun.isHistorical ? null : undefined);
   const turnKeys = useMemo(() => conversationTurns.map((turn) => turn.key), [conversationTurns]);
   const activeTurnKey = useActiveTurnKey(conversationRef, turnKeys);
 
@@ -767,6 +773,8 @@ export function ChatPage() {
                       onInjectRun={injectRun}
                       onSelect={composer.selectAgent} onCreateSession={startNewSession}
                       submitting={composer.submitting} onSubmit={submit} suggestedTask={suggestedTask}
+                      contextUsage={composerContextUsage}
+                      cachedPromptTokens={contextUsageRun?.tokenSummary?.cachedPromptTokens ?? null}
                       onOpenRunningRun={(path) => navigate(path)}
                       draft={composer.drafts[CHAT_DRAFT_KEY] ?? ''}
                       onDraftChange={(value) => composer.setDraft(CHAT_DRAFT_KEY, value)}

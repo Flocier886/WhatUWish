@@ -1,3 +1,4 @@
+import { sanitizeContextUsage, sanitizeTokenSummary } from '@/domain/runtime/observability';
 import type { AgentSummary, CancelRunResult, ConversationSnapshot, DeleteSessionResult, DesktopControlPayload, ReportContentDeltaPayload, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand, ToolProgressPayload, UserInputOption, UserInputRequest, UserInputStatus } from '@/domain/runtime/types';
 import type { ListSessionsOptions, RunEventAttachOptions, RunEventCursorHandler, RuntimeDataSource, SessionUpdatePatch, UserInputAnswerAck, UserInputAnswerCommand, UserInputAnswerItem, UserInputQuestion } from './RuntimeDataSource';
 import { apiFetch } from './apiFetch';
@@ -17,6 +18,8 @@ type RuntimeRunResponse = {
   runId?: unknown; sessionId?: unknown; requestId?: unknown; agentId?: unknown; task?: unknown; status?: unknown;
   startedAt?: unknown; finishedAt?: unknown; summary?: unknown; errorCode?: unknown; errorMessage?: unknown;
   historical?: unknown; dataIncomplete?: unknown; events?: unknown;
+  /** S2b：回放 DTO；旧后端/旧回放缺失时保持 undefined。 */
+  contextUsage?: unknown; tokenSummary?: unknown;
 };
 type RuntimeSessionHistoryResponse = { session?: RuntimeSessionResponse; replays?: RuntimeRunResponse[]; historical?: unknown; nextCursor?: unknown; hasMore?: unknown };
 type RuntimeSessionPageResponse = {
@@ -54,7 +57,9 @@ type RuntimeUserInputAnswerResponse = { requestId?: unknown; status?: unknown; r
 type IssuedFileSession = { sessionId?: unknown };
 
 const eventTypes = new Set<RuntimeEvent['eventType']>([
-  'RUN_STARTED', 'INPUT_FILE', 'RUN_STATUS', 'LLM_RESPONSE', 'LLM_REASONING', 'LLM_STREAM_DELTA', 'TOOL_STARTED', 'TOOL_PROGRESS', 'REPORT_CONTENT_DELTA', 'TOOL_RESULT', 'ARTIFACT_CREATED', 'DESKTOP_CONTROL', 'RUN_WAITING_USER_INPUT', 'RUN_COMPLETED', 'RUN_FAILED', 'RUN_CANCELLED',
+  'RUN_STARTED', 'INPUT_FILE', 'RUN_STATUS', 'LLM_RESPONSE', 'LLM_REASONING', 'LLM_STREAM_DELTA',
+  'CONTEXT_USAGE', 'LLM_RETRY', 'LLM_FAILED',
+  'TOOL_STARTED', 'TOOL_PROGRESS', 'REPORT_CONTENT_DELTA', 'TOOL_RESULT', 'ARTIFACT_CREATED', 'DESKTOP_CONTROL', 'RUN_WAITING_USER_INPUT', 'RUN_COMPLETED', 'RUN_FAILED', 'RUN_CANCELLED',
 ]);
 
 const cancelStatuses = new Set<CancelRunResult['status']>([
@@ -192,6 +197,17 @@ function mapHistoricalRun(item: RuntimeRunResponse): RunReplay {
     startedAt: dateValue(item.startedAt), finishedAt: dateValue(item.finishedAt), summary: stringValue(item.summary) || undefined,
     error: stringValue(item.errorMessage) ? { code: stringValue(item.errorCode) || undefined, message: stringValue(item.errorMessage) } : undefined,
     isHistorical: item.historical !== false, dataIncomplete: item.dataIncomplete === true };
+  // 旧回放缺字段时保持 undefined（整块隐藏）；显式 null 表示后端确实没有实测值。
+  if (item.contextUsage === null) run.contextUsage = null;
+  else {
+    const usage = sanitizeContextUsage(item.contextUsage);
+    if (usage) run.contextUsage = usage;
+  }
+  if (item.tokenSummary === null) run.tokenSummary = null;
+  else {
+    const summary = sanitizeTokenSummary(item.tokenSummary);
+    if (summary) run.tokenSummary = summary;
+  }
   const candidates = Array.isArray(item.events) ? item.events : [];
   return { run, events: candidates.map((event) => ensureRuntimeEvent(event, run)) };
 }

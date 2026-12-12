@@ -26,6 +26,7 @@ import { ArtifactWorkspaceContent } from './inspector/ArtifactWorkspaceContent';
 import { FilesWorkspaceContent } from './inspector/FilesWorkspaceContent';
 import { InspectorTabs } from './inspector/InspectorTabs';
 import { LlmProcessList } from './inspector/LlmProcessList';
+import { RunObservabilityOverview } from './inspector/RunObservabilityOverview';
 import styles from './RuntimeWorkspace.module.css';
 
 const artifactDataSource = new HttpArtifactContentDataSource();
@@ -130,17 +131,27 @@ function ProcessWorkspaceContent({ props, runId, events, operations }: {
 }) {
   const target = props.target && props.target.runId === runId ? props.target : undefined;
   if (!runId) return <div className={styles.empty}>选择一次运行查看过程</div>;
-  const hasLlm = events.some((event) => event.eventType === 'LLM_RESPONSE');
+  const run = props.runsById?.[runId];
+  const retry = run?.llmRetry ?? null;
+  // 旧回放没有新字段时整块隐藏；有数据或仍在运行/等待用量时才显示概览。
+  const showOverview = Boolean(run && (!run.isHistorical || run.contextUsage != null || run.tokenSummary != null));
+  const overview = showOverview && run ? <RunObservabilityOverview run={run} /> : null;
+  const hasLlm = events.some((event) => event.eventType === 'LLM_RESPONSE' || event.eventType === 'LLM_FAILED')
+    || Boolean(retry);
   if (target && (target.kind === 'operation' || target.kind === 'stage' || target.kind === 'genui')) {
     return <div className={styles.processStack}>
+      {overview}
       <ActivityWorkspaceContent props={props} />
-      {hasLlm && <LlmProcessList events={events} />}
+      {hasLlm && <LlmProcessList events={events} retry={retry} />}
     </div>;
   }
   if (!hasLlm && operations.length === 0) {
-    return <div className={styles.empty}>这次运行没有可展开的过程</div>;
+    return overview
+      ? <div className={styles.processStack}>{overview}<div className={styles.empty}>这次运行没有可展开的过程</div></div>
+      : <div className={styles.empty}>这次运行没有可展开的过程</div>;
   }
   return <div className={styles.processStack}>
+    {overview}
     {operations.length > 0 && <section className={styles.operationList} aria-label="工具操作">
       <h3>工具操作</h3>
       {operations.map((operation) => <button
@@ -152,7 +163,7 @@ function ProcessWorkspaceContent({ props, runId, events, operations }: {
         <span>{runtimeOperationStateLabel(operation.state)}</span>
       </button>)}
     </section>}
-    {hasLlm && <LlmProcessList events={events} />}
+    {hasLlm && <LlmProcessList events={events} retry={retry} />}
   </div>;
 }
 

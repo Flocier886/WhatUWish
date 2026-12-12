@@ -87,6 +87,42 @@ describe('RuntimeEventApiDataSource', () => {
     expect(conversation.replays[0].events[0].eventType).toBe('RUN_COMPLETED');
   });
 
+  it('S2b：映射回放 contextUsage/tokenSummary，maxTokens 与 cached 缺失保持 null；旧回放不新增字段', async () => {
+    const base = { sessionId: 'session-a', requestId: 'request-a', agentId: 'react-runtime', task: '测试任务', status: 'COMPLETED', historical: true };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: '0000', data: {
+      session: { sessionId: 'session-a', title: '历史会话', updatedAt: '2026-07-25T12:00:00.000Z', runCount: 2 },
+      replays: [
+        {
+          ...base, runId: 'run-observable',
+          contextUsage: {
+            promptTokens: 6400, completionTokens: null, maxTokens: null, used: 6400,
+            source: 'measured', cacheStatus: 'NOT_SUPPORTED',
+          },
+          tokenSummary: {
+            promptTokens: 6400, completionTokens: 200, totalTokens: 6600,
+            cachedPromptTokens: null, invocationCount: 2, failedInvocationCount: 1,
+          },
+          events: [{ schemaVersion: 'v1', eventId: 'e-1', sequence: 1, eventType: 'LLM_FAILED', occurredAt: '2026-07-25T12:00:00.000Z', sessionId: 'session-a', runId: 'run-observable', requestId: 'request-a', agentId: 'react-runtime', payload: { llmInvocationId: 'llm-1', stepNo: 1, status: 'FAILED', errorCode: 'UPSTREAM_TIMEOUT', latencyMs: 1200 } }],
+        },
+        { ...base, runId: 'run-legacy', status: 'FAILED', events: [] },
+      ],
+    } }), { status: 200 })));
+
+    const conversation = await new RuntimeEventApiDataSource().getConversation('session-a');
+    const observable = conversation.replays[0];
+    expect(observable.run.contextUsage).toEqual({
+      promptTokens: 6400, completionTokens: null, maxTokens: null, used: 6400,
+      source: 'measured', cacheStatus: 'NOT_SUPPORTED',
+    });
+    expect(observable.run.tokenSummary).toEqual({
+      promptTokens: 6400, completionTokens: 200, totalTokens: 6600,
+      cachedPromptTokens: null, invocationCount: 2, failedInvocationCount: 1,
+    });
+    expect(observable.events[0].eventType).toBe('LLM_FAILED');
+    expect(conversation.replays[1].run.contextUsage).toBeUndefined();
+    expect(conversation.replays[1].run.tokenSummary).toBeUndefined();
+  });
+
   it('从后端统一历史恢复受控会话，无需浏览器令牌', async () => {
     const fetchMock = vi.fn().mockImplementation((url: string) => {
       if (url.includes('/sessions?')) return Promise.resolve(new Response(JSON.stringify({ code: '0000', data: [

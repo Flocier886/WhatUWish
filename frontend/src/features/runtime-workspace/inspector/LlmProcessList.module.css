@@ -23,3 +23,24 @@
   font-size: var(--fs-meta);
 }
 .stepTitle { color: var(--ink-soft); font-size: var(--fs-ui); font-weight: 600; }
+.failedItem { border-left: 2px solid var(--danger); padding-left: 10px; }
+.failedBadge {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  color: var(--danger);
+  background: var(--danger-soft);
+  font-size: var(--fs-meta);
+  font-weight: 500;
+}
+.failedFacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+}
+.failedFacts div { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+.failedFacts dt { color: var(--muted); font-size: var(--fs-meta); }
+.failedFacts dd { margin: 0; color: var(--ink-soft); font-size: var(--fs-meta); overflow-wrap: anywhere; }
+.failedFacts code { font-family: var(--font-mono); font-size: var(--fs-meta); }
+.failedMessage { margin: 0; color: var(--ink-soft); font-size: var(--fs-ui); line-height: var(--lh-ui); overflow-wrap: anywhere; }

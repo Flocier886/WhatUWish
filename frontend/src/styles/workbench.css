@@ -813,6 +813,25 @@
   gap: 2px;
   flex: 1;
   min-width: 0;
+  /* S2b：输入区工具行按自身宽度降级，不赌固定视口断点。 */
+  container-name: composer-tools;
+  container-type: inline-size;
+}
+
+/* 能力入口不参与压缩：默认按钮文字被挤成竖排“能/力”。 */
+.wb-composer-capability {
+  flex: 0 0 auto;
+}
+
+.wb-composer-capability > button {
+  white-space: nowrap;
+}
+
+/* 工具行更窄时优先收起键盘提示，保留环、能力入口与发送动作；1024 隐藏 label 后仍有余量。 */
+@container composer-tools (max-width: 520px) {
+  .wb-composer-hint {
+    display: none;
+  }
 }
 
 /* T-20261211-120：B · 按需展开格式行。默认 hidden，展开后位于 textarea 与动作行之间。 */

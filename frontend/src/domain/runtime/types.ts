@@ -8,6 +8,9 @@ export type RuntimeEventType =
   | 'LLM_RESPONSE'
   | 'LLM_REASONING'
   | 'LLM_STREAM_DELTA'
+  | 'CONTEXT_USAGE'
+  | 'LLM_RETRY'
+  | 'LLM_FAILED'
   | 'TOOL_STARTED'
   | 'TOOL_PROGRESS'
   | 'REPORT_CONTENT_DELTA'
@@ -100,6 +103,12 @@ export interface RunSummary {
   error?: RunError;
   isHistorical?: boolean;
   dataIncomplete?: boolean;
+  /** S2b：最后一次有实测的上下文占用；旧回放缺失时为 undefined。 */
+  contextUsage?: ContextUsage | null;
+  /** S2b：仅回放 DTO 提供；无调用数据时为 undefined/null。 */
+  tokenSummary?: RunTokenSummary | null;
+  /** S2b：仅 live 可见的重试瞬态；刷新/回放后消失。 */
+  llmRetry?: LlmRetryPayload | null;
 }
 
 export interface ArtifactPreviewDescriptor {
@@ -185,6 +194,45 @@ export interface LlmFinalChannels {
 export interface LlmPendingChunks {
   reasoning: Record<number, string>;
   content: Record<number, string>;
+}
+/** S2b：缓存的提供状态；NOT_SUPPORTED 时不得显示 0% 或假命中率。 */
+export type CacheStatus = 'REPORTED' | 'NOT_SUPPORTED' | 'UNKNOWN';
+/** S2b：一次实测的上下文占用；maxTokens 未配置时为 null，禁止画百分比。 */
+export interface ContextUsage {
+  promptTokens: number | null;
+  completionTokens: number | null;
+  maxTokens: number | null;
+  used: number | null;
+  source: string | null;
+  cacheStatus: CacheStatus | null;
+}
+/** S2b：Run 回放 token 汇总；字段均可能为 null，null 表示后端未提供。 */
+export interface RunTokenSummary {
+  promptTokens: number | null;
+  completionTokens: number | null;
+  totalTokens: number | null;
+  cachedPromptTokens: number | null;
+  invocationCount: number | null;
+  failedInvocationCount: number | null;
+}
+/** S2b：重试中 transient 事件；刷新后由后端明确不重放。 */
+export interface LlmRetryPayload {
+  attempt: number | null;
+  maxAttempts: number | null;
+  delayMs: number | null;
+  errorCode: string | null;
+  model: string | null;
+}
+/** S2b：失败模型步骤；复用现有 FAILED 语义，不新增假入口。 */
+export interface LlmFailedPayload {
+  llmInvocationId: string | null;
+  stepNo: number | null;
+  model: string | null;
+  scene: string | null;
+  status: 'FAILED' | 'CANCELLED' | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  latencyMs: number | null;
 }
 export interface ToolStartedPayload {
   toolInvocationId: string;
@@ -310,6 +358,9 @@ export type RuntimePayload =
   | LlmResponsePayload
   | LlmReasoningPayload
   | LlmStreamDeltaPayload
+  | ContextUsage
+  | LlmRetryPayload
+  | LlmFailedPayload
   | ToolStartedPayload
   | ToolProgressPayload
   | ReportContentDeltaPayload

@@ -3,7 +3,8 @@ import {
   HelpCircle, Layers, LoaderCircle, Pencil, Plug, Search, Square, Terminal, Wrench,
 } from 'lucide-react';
 import { useEffect, useId, useMemo, useState } from 'react';
-import type { ArtifactReference, DesktopControlPayload, InputFilePayload, LlmResponsePayload, LlmStreamDraft, RunSummary, RuntimeConsoleState, RuntimeEvent } from '@/domain/runtime/types';
+import { formatLatencyMs } from '@/domain/runtime/observability';
+import type { ArtifactReference, DesktopControlPayload, InputFilePayload, LlmFailedPayload, LlmResponsePayload, LlmStreamDraft, RunSummary, RuntimeConsoleState, RuntimeEvent } from '@/domain/runtime/types';
 import {
   deriveRunTimeline, groupConsecutiveToolEntries, sanitizeAssistantText, sanitizeLiveAssistantText,
   toolActionLabels, toolChangeSummary, toolFamily, toolFamilyActionLabels, toolGoalCopy, toolGroupTitle,
@@ -21,6 +22,7 @@ import { ConversationFilePreviewDialog } from '@/features/agents/ConversationFil
 import { LazyGenUiCanvasView } from '@/features/genui/LazyGenUiCanvasView';
 import { projectGenUiCanvases } from '@/features/genui/projectGenUiCanvases';
 import type { RuntimeWorkspaceTarget } from '@/features/runtime-workspace/runtime-workspace-target';
+import { LlmRetryNotice } from '@/features/runtime-workspace/inspector/LlmRetryNotice';
 import { DesktopControlCard } from './DesktopControlCard';
 import { LlmLiveTurn, type LlmLiveTurnModel } from './LlmLiveTurn';
 import { PendingRunMessage, type PendingRunState } from './PendingRunMessage';
@@ -241,7 +243,24 @@ function GroupStateIcon({ state }: { state: ToolGroupSummary['state'] }) {
 
 type ProcessEntry =
   | { kind: 'item'; sequence: number; item: RunTimelineItem }
-  | { kind: 'turn'; sequence: number; turn: LlmLiveTurnModel };
+  | { kind: 'turn'; sequence: number; turn: LlmLiveTurnModel }
+  | { kind: 'llm-failed'; sequence: number; event: RuntimeEvent; payload: LlmFailedPayload };
+
+/** S2b：失败模型步骤只占一行，复用现有 FAILED 语义；模型标识留在检查器。 */
+function LlmFailedStep({ payload }: { payload: LlmFailedPayload }) {
+  const message = userFacingRunError(payload.errorCode ?? undefined, payload.errorMessage ?? undefined)
+    ?? '模型调用未完成。';
+  const latency = payload.latencyMs !== null ? formatLatencyMs(payload.latencyMs) : undefined;
+  const title = payload.stepNo !== null ? `模型步骤 ${payload.stepNo} 未完成` : '模型步骤未完成';
+  return <li className={styles.failedStep} data-llm-failed data-step-no={payload.stepNo ?? undefined}>
+    <span className={styles.failedStepIcon}><CircleX size={15} aria-hidden="true" /></span>
+    <span className={styles.failedStepCopy}>
+      <strong>{title}</strong>
+      <small>{payload.errorCode ?? 'LLM_FAILED'}{latency ? ` · ${latency}` : ''}</small>
+      <span>{message}</span>
+    </span>
+  </li>;
+}
 
 /**
  * T-20261210-77：两个及以上连续工具项收进可折叠组。
@@ -441,6 +460,10 @@ function RunConversation({
     [run, events, llmDrafts, archivedLlmDrafts, state.artifactsById],
   );
   const liveTurnIds = useMemo(() => new Set(liveTurns.map((turn) => turn.llmInvocationId)), [liveTurns]);
+  // S2b：失败模型步骤进入过程列表；刷新后由回放事件恢复，不靠前端临时拼凑。
+  const failedLlmSteps = useMemo(() => events
+    .filter((event) => event.eventType === 'LLM_FAILED')
+    .map((event) => ({ event, payload: event.payload as LlmFailedPayload })), [events]);
   // 运行中同一 invocation 的正文由 live 块渲染；避免与 timeline 的 assistant 条目重复。
   const processEntries: ProcessEntry[] = [
     ...timeline.items
@@ -449,6 +472,9 @@ function RunConversation({
         && liveTurnIds.has(item.llmInvocationId)))
       .map((item) => ({ kind: 'item' as const, sequence: item.sequence, item })),
     ...liveTurns.map((turn) => ({ kind: 'turn' as const, sequence: turn.sequence, turn })),
+    ...failedLlmSteps.map(({ event, payload }) => ({
+      kind: 'llm-failed' as const, sequence: event.sequence, event, payload,
+    })),
   ].sort((left, right) => left.sequence - right.sequence);
   // 连续工具项合组；叙述、未知降级与 live turn 都会打断分组。
   const processBlocks = groupConsecutiveToolEntries(processEntries,
@@ -563,6 +589,7 @@ function RunConversation({
       </div>
 
       <RunProgress run={run} events={events} operations={effectiveOperations} active={isActive} />
+      {run.llmRetry && <LlmRetryNotice retry={run.llmRetry} />}
 
       {hasProcess && processOpen && <ol className={styles.steps} aria-label="执行步骤">
         {processBlocks.map((block) => block.kind === 'group'
@@ -570,9 +597,11 @@ function RunConversation({
             selected={workspaceTarget} reportCharsByOperation={reportCharsByOperation} onSelect={onWorkspaceSelect} />
           : block.entry.kind === 'turn'
             ? <LlmLiveTurn key={`llm-turn-${block.entry.turn.llmInvocationId}`} turn={block.entry.turn} />
-            : <ProcessItem key={`${block.entry.item.kind}-${block.entry.sequence}`} item={block.entry.item}
-              runId={run.runId} selected={workspaceTarget}
-              reportCharsByOperation={reportCharsByOperation} onSelect={onWorkspaceSelect} />)}
+            : block.entry.kind === 'llm-failed'
+              ? <LlmFailedStep key={`llm-failed-${block.entry.event.eventId}`} payload={block.entry.payload} />
+              : <ProcessItem key={`${block.entry.item.kind}-${block.entry.sequence}`} item={block.entry.item}
+                runId={run.runId} selected={workspaceTarget}
+                reportCharsByOperation={reportCharsByOperation} onSelect={onWorkspaceSelect} />)}
       </ol>}
 
       {desktopControls.map((control) => <DesktopControlCard key={control.controlId} control={control}
