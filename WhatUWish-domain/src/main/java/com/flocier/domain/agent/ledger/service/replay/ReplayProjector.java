@@ -70,7 +70,8 @@ public class ReplayProjector {
                 llm.getFinishedAt() == null ? llm.getStartedAt() : llm.getFinishedAt(), llm.getRunId(), false),
                 llm.getLlmInvocationId(), llm.getStepNo(), llm.getModel(), llm.getScene(),
                 llmResponseValue(llm, "text"), llmResponseValue(llm, "reasoning"),
-                llmToolCallCount(llm));
+                llmToolCallCount(llm), llm.getStatus(), llm.getErrorCode(), llm.getErrorMessage(),
+                llm.getLatencyMs());
     }
 
     private ArtifactReplayEntry projectArtifact(ArtifactLedgerEntity artifact, ExecutionToolInvocation tool, int sequence) {

@@ -190,6 +190,14 @@ public class RuntimeReplayEventMapper {
                                          boolean[] incomplete, long[] sequence) {
         List<RuntimeEvent> events = new ArrayList<>();
         String invocationId = value(llm.getLlmInvocationId(), "unknown-llm");
+        if (llm.isFailed()) {
+            events.add(event(run, llm.getMetadata(), nextSequence(sequence), RuntimeEventType.LLM_FAILED,
+                    new LlmFailedPayload(invocationId, llm.getStepNo(), llm.getModel(), llm.getScene(),
+                            llm.getStatus(), llm.getErrorCode(),
+                            requiredText(llm.getErrorMessage(), "模型调用失败，但未记录具体错误。", incomplete),
+                            llm.getLatencyMs()), ":failed"));
+            return List.copyOf(events);
+        }
         if (StringUtils.hasText(llm.getReasoning())) {
             events.add(event(run, llm.getMetadata(), nextSequence(sequence), RuntimeEventType.LLM_REASONING,
                     new LlmResponsePayload(invocationId, llm.getStepNo(), llm.getModel(), "llm_reasoning",

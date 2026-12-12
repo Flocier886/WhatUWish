@@ -67,6 +67,7 @@ public class LlmSettingsRegistry {
                 .interfacePath(firstNonBlank(modelConfig.getInterfacePath(), providerConfig == null ? null : providerConfig.getInterfacePath()))
                 .temperature(modelConfig.getTemperature())
                 .maxTokens(modelConfig.getMaxTokens())
+                .contextWindowTokens(modelConfig.getContextWindowTokens())
                 .timeoutSeconds(modelConfig.getTimeoutSeconds())
                 .connectTimeoutSeconds(modelConfig.getConnectTimeoutSeconds())
                 .readTimeoutSeconds(modelConfig.getReadTimeoutSeconds())

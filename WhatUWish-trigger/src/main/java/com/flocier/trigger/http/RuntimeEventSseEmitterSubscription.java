@@ -11,6 +11,7 @@ import com.flocier.application.agent.runtimeevent.live.RuntimeEventSubscription;
 import com.flocier.domain.agent.runtime.event.ArtifactCreatedPayload;
 import com.flocier.domain.agent.runtime.event.DesktopControlPayload;
 import com.flocier.domain.agent.runtime.event.InputFilePayload;
+import com.flocier.domain.agent.runtime.event.LlmFailedPayload;
 import com.flocier.domain.agent.runtime.event.LlmResponsePayload;
 import com.flocier.domain.agent.runtime.event.LlmStreamDeltaPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEvent;
@@ -470,6 +471,8 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
                     + ":" + value.getChunkIndex();
         }
         if (payload instanceof LlmResponsePayload value) return eventType + ":llm:" + value.getLlmInvocationId();
+        // 失败步骤与 LLM_RESPONSE 同身份口径：续流时实时 LLM_FAILED 必须与回放副本去重。
+        if (payload instanceof LlmFailedPayload value) return eventType + ":llm:" + value.getLlmInvocationId();
         if (payload instanceof ToolStartedPayload value) return eventType + ":tool:" + value.getToolInvocationId();
         if (payload instanceof ToolResultPayload value) return eventType + ":tool:" + value.getToolInvocationId();
         if (payload instanceof ArtifactCreatedPayload value) return eventType + ":artifact:" + value.getArtifactId();

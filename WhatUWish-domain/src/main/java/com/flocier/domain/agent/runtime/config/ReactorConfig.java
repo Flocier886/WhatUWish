@@ -335,6 +335,7 @@ public class ReactorConfig {
                     .interfacePath(asString(item.get("interfacePath")))
                     .temperature(asDouble(item.get("temperature")))
                     .maxTokens(asInteger(item.get("maxTokens")))
+                    .contextWindowTokens(asInteger(item.get("contextWindowTokens")))
                     .timeoutSeconds(asInteger(item.get("timeoutSeconds")))
                     .extParams(asMap(item.get("extParams")))
                     .fallbackModels(asStringList(item.get("fallbackModels")))

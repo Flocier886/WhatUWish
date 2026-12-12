@@ -1,7 +1,10 @@
 package com.flocier.application.agent.runtimeevent.history;
 
+import com.flocier.application.agent.runtimeevent.history.dto.ContextUsageDTO;
+import com.flocier.application.agent.runtimeevent.history.dto.RunTokenSummaryDTO;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeHistoryEventDTO;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeRunReplayDTO;
+import com.flocier.domain.agent.ledger.model.entity.LlmInvocationLedgerEntity;
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRepository;
 import com.flocier.domain.agent.runtime.event.DesktopControlPayload;
 import com.flocier.domain.agent.runtime.event.InputFilePayload;
@@ -46,6 +49,15 @@ public class RuntimeHistoryReplayAssembler {
 
     /** 组装单个 Run 的回放视图；输入事件只在调用方完成文件令牌校验后请求。 */
     public RuntimeRunReplayDTO toRun(RunLedgerEntity run, RunReplayTimeline replay, boolean includeInputs) {
+        return toRun(run, replay, includeInputs, List.of());
+    }
+
+    /**
+     * 组装单个 Run 的回放视图，并用 invocation 账本重建 contextUsage/tokenSummary。
+     * 旧调用方没有 invocation 时保持 null（不伪造用量）。
+     */
+    public RuntimeRunReplayDTO toRun(RunLedgerEntity run, RunReplayTimeline replay, boolean includeInputs,
+                                     List<LlmInvocationLedgerEntity> invocations) {
         RuntimeReplayProjection projection = runtimeReplayAssembler.assemble(
                 run,
                 replayEventMapper.project(run, replay),
@@ -100,11 +112,13 @@ public class RuntimeHistoryReplayAssembler {
                     event.getRequestId(), event.getAgentId(), event.getPayload()));
             events = combined;
         }
+        ContextUsageDTO contextUsage = RuntimeRunUsageAssembler.contextUsage(invocations);
+        RunTokenSummaryDTO tokenSummary = RuntimeRunUsageAssembler.tokenSummary(invocations);
         return new RuntimeRunReplayDTO(run.getRunId(), run.getSessionId(), run.getRequestId(), run.getAgentId(),
                 task, normalizeRunStatus(run.getStatus()), run.getStartedAt(), run.getFinishedAt(),
                 RuntimeEventToolPresentation.summary(run.getSummary()), run.getErrorCode(),
                 RuntimeEventToolPresentation.errorMessage(run.getErrorMessage()), true, dataIncomplete,
-                events.stream().map(this::toEvent).toList());
+                events.stream().map(this::toEvent).toList(), contextUsage, tokenSummary);
     }
 
     private int inputOrder(ArtifactLedgerEntity artifact) {

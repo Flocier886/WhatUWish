@@ -23,6 +23,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 /** 将已确认 ledger 事实映射为前端可消费的安全事件草稿。 */
 @Slf4j
@@ -92,6 +93,48 @@ public class RuntimeEventMapper {
                 invocation.getSessionId(), invocation.getRunId(), invocation.getRequestId(),
                 agentId(invocation.getExt()), new LlmResponsePayload(invocation.getLlmInvocationId(), invocation.getStepNo(),
                         invocation.getModel(), "llm_reasoning", RuntimeEventToolPresentation.summary(reasoning), null));
+    }
+
+    /**
+     * 实测用量快照：只有 provider 返回 promptTokens 时才发布；不使用估算值冒充 measured。
+     */
+    public RuntimeEventDraft contextUsage(LlmInvocationLedgerEntity invocation) {
+        if (invocation == null || invocation.getInputTokens() == null) {
+            return null;
+        }
+        String cacheStatus = invocation.getCacheStatus() != null
+                ? invocation.getCacheStatus()
+                : (invocation.getCachedPromptTokens() != null
+                ? ContextUsagePayload.CACHE_REPORTED : ContextUsagePayload.CACHE_NOT_SUPPORTED);
+        return new RuntimeEventDraft(RuntimeEventType.CONTEXT_USAGE, instant(invocation.getFinishedAt()),
+                invocation.getSessionId(), invocation.getRunId(), invocation.getRequestId(),
+                agentId(invocation.getExt()),
+                new ContextUsagePayload(invocation.getInputTokens(), invocation.getOutputTokens(),
+                        invocation.getMaxTokens(), invocation.getInputTokens(),
+                        ContextUsagePayload.SOURCE_MEASURED, cacheStatus));
+    }
+
+    /** 重试/切换备用模型事件；身份来自调用方 attributes，缺失时由发布方丢弃。 */
+    public RuntimeEventDraft llmRetry(Map<String, Object> attributes, String modelAlias, int attempt,
+                                      int maxAttempts, long delayMs, String errorCode) {
+        Map<String, Object> values = attributes == null ? Map.of() : attributes;
+        return new RuntimeEventDraft(RuntimeEventType.LLM_RETRY, Instant.now(),
+                stringAttr(values, "sessionId"), stringAttr(values, "runId"),
+                stringAttr(values, "requestId"), stringAttr(values, "agentId"),
+                new LlmRetryPayload(attempt, maxAttempts, delayMs, errorCode, modelAlias));
+    }
+
+    /** 最终失败模型步骤；失败行已落账本，事件只带稳定错误码与真实耗时。 */
+    public RuntimeEventDraft llmFailed(LlmInvocationLedgerEntity invocation) {
+        if (invocation == null) {
+            return null;
+        }
+        return new RuntimeEventDraft(RuntimeEventType.LLM_FAILED, instant(invocation.getFinishedAt()),
+                invocation.getSessionId(), invocation.getRunId(), invocation.getRequestId(),
+                agentId(invocation.getExt()),
+                new LlmFailedPayload(invocation.getLlmInvocationId(), invocation.getStepNo(),
+                        invocation.getModel(), invocation.getScene(), invocation.getStatus(),
+                        invocation.getErrorCode(), invocation.getErrorMessage(), invocation.getLatencyMs()));
     }
 
     public RuntimeEventDraft toolResult(ToolInvocationLedgerEntity invocation, ToolExecutionResult result) {
@@ -206,6 +249,11 @@ public class RuntimeEventMapper {
 
     private String stringAttribute(AgentContext context, String key) {
         Object value = context == null ? null : context.getAttribute(key);
+        return value == null ? null : String.valueOf(value);
+    }
+
+    private String stringAttr(Map<String, Object> attributes, String key) {
+        Object value = attributes == null ? null : attributes.get(key);
         return value == null ? null : String.valueOf(value);
     }
 

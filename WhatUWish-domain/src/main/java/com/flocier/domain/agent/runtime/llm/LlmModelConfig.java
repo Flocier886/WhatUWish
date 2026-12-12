@@ -55,6 +55,12 @@ public class LlmModelConfig {
     private Integer maxTokens;
 
     /**
+     * 模型上下文窗口（输入 + 输出）；用于 ContextUsage 的分母。
+     * 未配置时由观测链使用声明的默认窗口，不从 provider 响应反推。
+     */
+    private Integer contextWindowTokens;
+
+    /**
      * 单次 LLM 调用的总超时（秒）；未配置时由 YamlLlmModelResolver 取 600。
      */
     private Integer timeoutSeconds;

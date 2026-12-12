@@ -9,6 +9,7 @@ import com.flocier.domain.agent.ledger.model.entity.LedgerSessionQueryEntity;
 import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.LedgerRunQueryEntity;
 import com.flocier.domain.agent.ledger.model.entity.LedgerRunView;
+import com.flocier.domain.agent.ledger.model.entity.LlmInvocationLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.SessionLedgerEntity;
 import lombok.RequiredArgsConstructor;
@@ -80,6 +81,14 @@ public class LedgerQueryService {
         }
         log.info("ledger query runs result, size={}", result.size());
         return result;
+    }
+
+    /** 批量读取 Run 的 LLM 调用事实，供历史回放的 contextUsage/token 汇总重建。 */
+    public List<LlmInvocationLedgerEntity> queryLlmInvocationsByRunIds(List<String> runIds) {
+        if (runIds == null || runIds.isEmpty()) {
+            return List.of();
+        }
+        return llmInvocationLedgerRepository.findByRunIds(runIds);
     }
 
     /** 按 sessionId 查询单个会话账本头信息。 */

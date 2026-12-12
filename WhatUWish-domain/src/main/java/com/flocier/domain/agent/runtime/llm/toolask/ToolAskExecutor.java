@@ -10,7 +10,11 @@ import com.flocier.domain.agent.runtime.llm.LlmSettings;
 import com.flocier.domain.agent.runtime.llm.LlmStreamAggregator;
 import com.flocier.domain.agent.runtime.llm.ToolCall;
 import com.flocier.domain.agent.runtime.llm.LlmResolvedModel;
+import com.flocier.domain.agent.runtime.event.LlmRetryPayload;
+import com.flocier.domain.agent.runtime.event.RuntimeEventDraft;
+import com.flocier.domain.agent.runtime.event.RuntimeEventType;
 import com.flocier.domain.agent.runtime.llm.retry.LlmCallRetrier;
+import com.flocier.domain.agent.runtime.llm.retry.LlmFailureClassification;
 import com.flocier.domain.agent.runtime.llm.retry.LlmRetryPolicy;
 import com.flocier.domain.agent.ledger.service.LedgerFactService;
 import com.flocier.domain.agent.ledger.model.entity.LlmInvocationLedgerEntity;
@@ -24,6 +28,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -73,30 +78,45 @@ public class ToolAskExecutor {
         // Live 增量只在流式成功时发布；回退轮不伪造 delta，失败/取消不 flush。
         LlmStreamDeltaPublisher deltaPublisher = createDeltaPublisher(effectiveRequest);
         AtomicBoolean attemptPublishedDelta = new AtomicBoolean(false);
+        AtomicBoolean attempted = new AtomicBoolean(false);
+        Instant startedAt = Instant.now();
 
-        LlmCallRetrier.Outcome<ChatResponse> outcome = LlmCallRetrier.execute(
-                "toolAsk",
-                candidates,
-                retryPolicy,
-                effectiveToken,
-                (model, attempt) -> {
-                    // 每次尝试重新判定：本 attempt 一旦产生 delta，后续失败不得重试/切模型。
-                    attemptPublishedDelta.set(false);
-                    OpenAiChatModel chatModel = llmRuntimeDependencies.modelResolver().resolve(model);
-                    Prompt prompt = new Prompt(
-                            llmRuntimeDependencies.messageConverter().toSpringMessages(effectiveRequest.getMessages()),
-                            llmRuntimeDependencies.chatOptionsFactory().buildToolCallOptions(model, effectiveRequest));
-                    return streamOrFallback(chatModel, prompt, model.getConfig().getModel(),
-                            effectiveRequest.getCurrentStep(), model.getConfig().getTimeoutSeconds(),
-                            effectiveToken, delta -> {
-                                attemptPublishedDelta.set(true);
-                                if (deltaPublisher != null) {
-                                    deltaPublisher.accept(delta);
-                                }
-                            });
-                },
-                // 流式语义：已发布 delta 的 attempt 失败即按失败收口，避免重复旁白/LLM_RESPONSE/账本。
-                () -> !attemptPublishedDelta.get());
+        LlmCallRetrier.Outcome<ChatResponse> outcome;
+        try {
+            outcome = LlmCallRetrier.execute(
+                    "toolAsk",
+                    candidates,
+                    retryPolicy,
+                    effectiveToken,
+                    (model, attempt) -> {
+                        // 每次尝试重新判定：本 attempt 一旦产生 delta，后续失败不得重试/切模型。
+                        attempted.set(true);
+                        attemptPublishedDelta.set(false);
+                        OpenAiChatModel chatModel = llmRuntimeDependencies.modelResolver().resolve(model);
+                        Prompt prompt = new Prompt(
+                                llmRuntimeDependencies.messageConverter().toSpringMessages(effectiveRequest.getMessages()),
+                                llmRuntimeDependencies.chatOptionsFactory().buildToolCallOptions(model, effectiveRequest));
+                        return streamOrFallback(chatModel, prompt, model.getConfig().getModel(),
+                                effectiveRequest.getCurrentStep(), model.getConfig().getTimeoutSeconds(),
+                                effectiveToken, delta -> {
+                                    attemptPublishedDelta.set(true);
+                                    if (deltaPublisher != null) {
+                                        deltaPublisher.accept(delta);
+                                    }
+                                });
+                    },
+                    // 流式语义：已发布 delta 的 attempt 失败即按失败收口，避免重复旁白/LLM_RESPONSE/账本。
+                    () -> !attemptPublishedDelta.get(),
+                    (label, model, attempt, maxAttempts, delayMs, classification) ->
+                            publishRetry(effectiveRequest, model, attempt, maxAttempts, delayMs, classification));
+        } catch (RuntimeException failure) {
+            if (attempted.get()) {
+                Instant failedAt = Instant.now();
+                ledgerFactService.recordToolAskFailure(
+                        withTiming(effectiveRequest, startedAt, failedAt), failure);
+            }
+            throw failure;
+        }
 
         ChatResponse response = outcome.value();
         LlmResolvedModel resolvedModel = outcome.model();
@@ -127,11 +147,61 @@ public class ToolAskExecutor {
                         toolCall.getFunction().getName());
             }
         }
-        LlmInvocationLedgerEntity invocation = ledgerFactService.recordToolAsk(effectiveRequest, mapped);
+        Instant finishedAt = Instant.now();
+        LlmInvocationLedgerEntity invocation = ledgerFactService.recordToolAsk(
+                withTiming(effectiveRequest, startedAt, finishedAt), mapped);
         if (invocation != null) {
             mapped.getMetadata().put("ledgerLlmInvocationId", invocation.getLlmInvocationId());
         }
         return mapped;
+    }
+
+    /** 真实 start/finish 通过 attributes 交给账本，计算 latency 时不再用 now=now。 */
+    private ToolAskRequest withTiming(ToolAskRequest request, Instant startedAt, Instant finishedAt) {
+        Map<String, Object> attributes = request.getAttributes() == null
+                ? new LinkedHashMap<>() : new LinkedHashMap<>(request.getAttributes());
+        attributes.put(com.flocier.domain.agent.ledger.service.LedgerRecordingService.ATTR_LEDGER_STARTED_AT,
+                startedAt.toString());
+        attributes.put(com.flocier.domain.agent.ledger.service.LedgerRecordingService.ATTR_LEDGER_FINISHED_AT,
+                finishedAt.toString());
+        return ToolAskRequest.builder()
+                .model(request.getModel())
+                .messages(request.getMessages())
+                .temperature(request.getTemperature())
+                .maxTokens(request.getMaxTokens())
+                .toolDescriptionText(request.getToolDescriptionText())
+                .toolDefinitions(request.getToolDefinitions())
+                .currentStep(request.getCurrentStep())
+                .maxStep(request.getMaxStep())
+                .cancellationToken(request.getCancellationToken())
+                .attributes(attributes)
+                .build();
+    }
+
+    /** LLM_RETRY 只做展示，失败不得改变重试语义。 */
+    private void publishRetry(ToolAskRequest request, LlmResolvedModel model, int attempt, int maxAttempts,
+                              long delayMs, LlmFailureClassification classification) {
+        Map<String, Object> attributes = request.getAttributes() == null ? Map.of() : request.getAttributes();
+        RuntimeEventDraft draft = new RuntimeEventDraft(
+                RuntimeEventType.LLM_RETRY,
+                Instant.now(),
+                stringValue(attributes.get("sessionId")),
+                stringValue(attributes.get("runId")),
+                stringValue(attributes.get("requestId")),
+                stringValue(attributes.get("agentId")),
+                new LlmRetryPayload(attempt, maxAttempts, delayMs,
+                        classification == null || classification.code() == null
+                                ? null : classification.code().code(),
+                        model == null ? null : model.getAlias()));
+        if (!draft.hasRequiredIdentity()) {
+            return;
+        }
+        try {
+            runtimeEventPublisher.publish(draft);
+        } catch (RuntimeException publishFailure) {
+            log.warn("LLM retry event publish failed, runId={}, errorType={}",
+                    stringValue(attributes.get("runId")), publishFailure.getClass().getSimpleName());
+        }
     }
 
     /**
@@ -229,6 +299,12 @@ public class ToolAskExecutor {
             metadata.put("id", response.getMetadata().getId());
             metadata.put("model", response.getMetadata().getModel());
             metadata.put("rateLimit", response.getMetadata().getRateLimit());
+            if (response.getMetadata().containsKey("system-fingerprint")) {
+                Object fingerprint = response.getMetadata().get("system-fingerprint");
+                if (fingerprint != null && StringUtils.hasText(String.valueOf(fingerprint))) {
+                    metadata.put("systemFingerprint", String.valueOf(fingerprint));
+                }
+            }
         }
 
         List<ToolCall> toolCalls = new ArrayList<>();
@@ -263,9 +339,9 @@ public class ToolAskExecutor {
                         ? response.getMetadata().getModel()
                         : resolvedModel.getConfig().getModel())
                 .provider(resolvedModel.getConfig().getProvider())
-                .usage(llmRuntimeDependencies.responseMapper().mapUsage(response == null || response.getMetadata() == null
-                        ? null
-                        : response.getMetadata().getUsage()))
+                .usage(llmRuntimeDependencies.responseMapper().mapUsage(
+                        response == null || response.getMetadata() == null ? null : response.getMetadata().getUsage(),
+                        resolvedModel))
                 .metadata(metadata)
                 .build();
     }

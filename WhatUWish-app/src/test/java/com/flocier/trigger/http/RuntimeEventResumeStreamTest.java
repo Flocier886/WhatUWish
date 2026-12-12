@@ -9,6 +9,7 @@ import com.flocier.application.agent.runtimeevent.live.RuntimeEventScope;
 import com.flocier.application.agent.runtimeevent.live.RuntimeEventSessionRegistry;
 import com.flocier.domain.agent.artifact.content.ArtifactPreviewDescriptor;
 import com.flocier.domain.agent.runtime.event.ArtifactCreatedPayload;
+import com.flocier.domain.agent.runtime.event.LlmFailedPayload;
 import com.flocier.domain.agent.runtime.event.LlmResponsePayload;
 import com.flocier.domain.agent.runtime.event.LlmStreamDeltaPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEvent;
@@ -110,6 +111,25 @@ public class RuntimeEventResumeStreamTest {
         List<JSONObject> afterLive = emitter.events();
         assertEquals(3, afterLive.size());
         assertEquals(3, afterLive.get(2).getIntValue("sequence"));
+        stream.close();
+    }
+
+    @Test
+    public void bufferedLiveLlmFailedDedupesAgainstPersistedFailedStep() {
+        CapturingEmitter emitter = new CapturingEmitter();
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        LlmFailedPayload failed = new LlmFailedPayload("llm-fail-1", 1, "demo-model", "react_tool_ask",
+                "FAILED", "LLM_SERVER_ERROR", "大模型服务暂时不可用", 250L);
+        RuntimeRunReplayDTO run = run("FAILED", List.of(
+                historyEvent("event-1", 1, RuntimeEventType.LLM_FAILED, failed)));
+
+        RuntimeEventSseEmitterSubscription.Resume stream = RuntimeEventSseEmitterSubscription.Resume.open(
+                emitter, registry, run, true);
+        // 订阅后、读取 replay 前：同一条失败事实的实时副本。
+        publish(registry, RuntimeEventType.LLM_FAILED, failed);
+        stream.begin(run, "event-1", true);
+
+        assertTrue("已持久化的 LLM_FAILED 不得重复发送", emitter.events().isEmpty());
         stream.close();
     }
 

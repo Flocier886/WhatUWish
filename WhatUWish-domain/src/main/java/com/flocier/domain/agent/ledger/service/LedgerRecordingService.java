@@ -38,6 +38,7 @@ import org.springframework.stereotype.Service;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
@@ -59,6 +60,12 @@ public class LedgerRecordingService {
     private static final String STORAGE_TYPE_INLINE_SUMMARY = "inline_summary";
     private static final int PAYLOAD_SCHEMA_VERSION = 1;
     private static final int TOOL_PAYLOAD_SCHEMA_VERSION = 2;
+    /** 调用方在 attributes 中携带真实开始/结束时间，账本据此计算 latency。 */
+    public static final String ATTR_LEDGER_STARTED_AT = "ledger.startedAt";
+    public static final String ATTR_LEDGER_FINISHED_AT = "ledger.finishedAt";
+    public static final String CACHE_STATUS_REPORTED = "REPORTED";
+    public static final String CACHE_STATUS_NOT_SUPPORTED = "NOT_SUPPORTED";
+    public static final String CACHE_STATUS_UNKNOWN = "UNKNOWN";
     /**
      * 辅助 LLM 场景（工作记忆压缩摘要）：没有显式 runId 时不得用 requestId 冒充 Run，
      * 否则会话历史会把辅助行当成幽灵 Run。正常 ReAct/工具调用不受影响。
@@ -221,8 +228,24 @@ public class LedgerRecordingService {
         entity.setExt(ext);
     }
 
-    /** 记录一次 LLM 调用事实。 */
+    /** 记录一次成功的 LLM 调用事实。 */
     public LlmInvocationLedgerEntity recordLlmCall(LlmRequest request, LlmResponse response) {
+        return recordLlmCall(request, response, "RECORDED", null, null);
+    }
+
+    /**
+     * 记录一次最终失败的 LLM 调用事实。
+     *
+     * <p>失败行不伪造响应正文；只落请求、稳定错误码/文案、真实 start/finish 与 latency。</p>
+     */
+    public LlmInvocationLedgerEntity recordLlmCallFailure(LlmRequest request, String status,
+                                                          String errorCode, String errorMessage) {
+        return recordLlmCall(request, null,
+                StringUtils.defaultIfBlank(status, "FAILED"), errorCode, errorMessage);
+    }
+
+    private LlmInvocationLedgerEntity recordLlmCall(LlmRequest request, LlmResponse response, String status,
+                                                    String errorCode, String errorMessage) {
         Map<String, Object> attributes = request == null || request.getAttributes() == null ? Map.of() : request.getAttributes();
         String requestId = stringAttr(attributes, "requestId");
         String sessionId = stringAttr(attributes, "sessionId");
@@ -244,7 +267,12 @@ public class LedgerRecordingService {
         ensureRunExists(runId, sessionId, requestId, traceId, stringAttr(attributes, "agentId"), "llm");
         Map<String, Object> requestPayload = buildLlmRequestPayload(request);
         String requestPayloadJson = toPayloadJson(requestPayload);
-        String responsePayloadJson = toPayloadJson(buildLlmResponsePayload(response));
+        Map<String, Object> responsePayload = buildLlmResponsePayload(response);
+        if (StringUtils.isNotBlank(errorCode) || StringUtils.isNotBlank(errorMessage)) {
+            responsePayload.put("errorCode", errorCode);
+            responsePayload.put("errorMessage", errorMessage);
+        }
+        String responsePayloadJson = toPayloadJson(responsePayload);
         String idempotencyKey = buildLlmIdempotencyKey(
                 canonicalJson(requestPayload),
                 runId,
@@ -262,8 +290,16 @@ public class LedgerRecordingService {
         }
 
         Instant now = Instant.now();
+        Instant startedAt = instantAttr(attributes, ATTR_LEDGER_STARTED_AT, now);
+        Instant finishedAt = instantAttr(attributes, ATTR_LEDGER_FINISHED_AT, now);
+        if (finishedAt.isBefore(startedAt)) {
+            finishedAt = startedAt;
+        }
+        long latencyMs = Math.max(0L, Duration.between(startedAt, finishedAt).toMillis());
         LlmUsage usage = response == null ? null : response.getUsage();
-        log.info("ledger llm record, sessionId={}, runId={}, requestId={}, traceId={}, scene={}, model={}, provider={}, step={}, totalTokens={}",
+        String cacheStatus = resolveCacheStatus(usage);
+        String systemFingerprint = systemFingerprint(response);
+        log.info("ledger llm record, sessionId={}, runId={}, requestId={}, traceId={}, scene={}, model={}, provider={}, step={}, totalTokens={}, status={}, latencyMs={}, cacheStatus={}",
                 sessionId,
                 runId,
                 requestId,
@@ -272,7 +308,10 @@ public class LedgerRecordingService {
                 response == null ? null : response.getModel(),
                 response == null ? null : response.getProvider(),
                 intAttr(attributes, "step"),
-                usage == null ? null : usage.getTotalTokens());
+                usage == null ? null : usage.getTotalTokens(),
+                status,
+                latencyMs,
+                cacheStatus);
         LlmInvocationLedgerEntity entity = LlmInvocationLedgerEntity.builder()
                 // T-11：允许调用方在流式开始前预分配 ID，使 live delta 与最终事件同身份；
                 // 未预分配时保持原有随机 UUID，行数/表结构/幂等语义不变。
@@ -284,7 +323,10 @@ public class LedgerRecordingService {
                 .traceId(traceId)
                 .stepNo(intAttr(attributes, "step"))
                 .provider(response == null ? null : response.getProvider())
-                .model(response == null ? null : response.getModel())
+                // 失败行没有 response，仍保留请求模型，避免 LLM_FAILED/检查器显示 null。
+                .model(response == null
+                        ? (request == null ? null : StringUtils.trimToNull(request.getModel()))
+                        : response.getModel())
                 .scene(scene)
                 .requestSummary(buildMessageSummary(request))
                 .responseSummary(shorten(response == null ? null : response.getText()))
@@ -293,9 +335,22 @@ public class LedgerRecordingService {
                 .inputTokens(usage == null ? null : usage.getPromptTokens())
                 .outputTokens(usage == null ? null : usage.getCompletionTokens())
                 .totalTokens(usage == null ? null : usage.getTotalTokens())
-                .status("RECORDED")
-                .startedAt(now)
-                .finishedAt(now)
+                .cachedPromptTokens(usage == null ? null : usage.getCachedPromptTokens())
+                .promptTextTokens(usage == null ? null : usage.getPromptTextTokens())
+                .promptAudioTokens(usage == null ? null : usage.getPromptAudioTokens())
+                .promptImageTokens(usage == null ? null : usage.getPromptImageTokens())
+                .completionTextTokens(usage == null ? null : usage.getCompletionTextTokens())
+                .completionAudioTokens(usage == null ? null : usage.getCompletionAudioTokens())
+                .reasoningTokens(usage == null ? null : usage.getReasoningTokens())
+                .cacheStatus(cacheStatus)
+                .systemFingerprint(systemFingerprint)
+                .maxTokens(usage == null ? null : usage.getContextWindowTokens())
+                .latencyMs(latencyMs)
+                .status(status)
+                .errorCode(errorCode)
+                .errorMessage(errorMessage)
+                .startedAt(startedAt)
+                .finishedAt(finishedAt)
                 .idempotencyKey(idempotencyKey)
                 .createdAt(now)
                 .updatedAt(now)
@@ -303,6 +358,41 @@ public class LedgerRecordingService {
                 .build();
         llmInvocationLedgerRepository.save(entity);
         return entity;
+    }
+
+    /** 有 cached 明细才标 REPORTED；usage 存在但没有 cached 字段即网关未提供。 */
+    private String resolveCacheStatus(LlmUsage usage) {
+        if (usage == null) {
+            return CACHE_STATUS_UNKNOWN;
+        }
+        return usage.getCachedPromptTokens() != null ? CACHE_STATUS_REPORTED : CACHE_STATUS_NOT_SUPPORTED;
+    }
+
+    private String systemFingerprint(LlmResponse response) {
+        if (response == null || response.getMetadata() == null) {
+            return null;
+        }
+        Object value = response.getMetadata().get("systemFingerprint");
+        if (value == null) {
+            return null;
+        }
+        String text = String.valueOf(value);
+        return StringUtils.isBlank(text) ? null : text;
+    }
+
+    private Instant instantAttr(Map<String, Object> attributes, String key, Instant fallback) {
+        Object value = attributes == null ? null : attributes.get(key);
+        if (value instanceof Instant instant) {
+            return instant;
+        }
+        if (value == null) {
+            return fallback;
+        }
+        try {
+            return Instant.parse(String.valueOf(value));
+        } catch (RuntimeException ignored) {
+            return fallback;
+        }
     }
 
     /** 记录一次 Tool 调用事实。 */
@@ -607,9 +697,19 @@ public class LedgerRecordingService {
         payload.put("toolCallCount", toolCallCount(response));
         payload.put("finishReason", response == null ? null : response.getFinishReason());
         Map<String, Object> usage = new LinkedHashMap<>();
-        usage.put("promptTokens", response == null || response.getUsage() == null ? null : response.getUsage().getPromptTokens());
-        usage.put("completionTokens", response == null || response.getUsage() == null ? null : response.getUsage().getCompletionTokens());
-        usage.put("totalTokens", response == null || response.getUsage() == null ? null : response.getUsage().getTotalTokens());
+        LlmUsage responseUsage = response == null ? null : response.getUsage();
+        usage.put("promptTokens", responseUsage == null ? null : responseUsage.getPromptTokens());
+        usage.put("completionTokens", responseUsage == null ? null : responseUsage.getCompletionTokens());
+        usage.put("totalTokens", responseUsage == null ? null : responseUsage.getTotalTokens());
+        usage.put("cachedPromptTokens", responseUsage == null ? null : responseUsage.getCachedPromptTokens());
+        usage.put("promptTextTokens", responseUsage == null ? null : responseUsage.getPromptTextTokens());
+        usage.put("promptAudioTokens", responseUsage == null ? null : responseUsage.getPromptAudioTokens());
+        usage.put("promptImageTokens", responseUsage == null ? null : responseUsage.getPromptImageTokens());
+        usage.put("completionTextTokens", responseUsage == null ? null : responseUsage.getCompletionTextTokens());
+        usage.put("completionAudioTokens", responseUsage == null ? null : responseUsage.getCompletionAudioTokens());
+        usage.put("reasoningTokens", responseUsage == null ? null : responseUsage.getReasoningTokens());
+        usage.put("maxTokens", responseUsage == null ? null : responseUsage.getContextWindowTokens());
+        usage.put("cacheStatus", resolveCacheStatus(responseUsage));
         payload.put("usage", usage);
         payload.put("metadata", response == null ? Map.of() : sanitizeForLedger(response.getMetadata()));
         return payload;

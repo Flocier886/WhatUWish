@@ -8,6 +8,12 @@ public enum RuntimeEventType {
     /** 模型原生 CoT / {@code <think>} 抽取；没有 reasoning 时不发。 */
     LLM_REASONING,
     LLM_RESPONSE,
+    /** 上下文占用快照；non-terminal，不结束 Run。 */
+    CONTEXT_USAGE,
+    /** 瞬态失败后的重试/备用模型切换；non-terminal，不结束 Run。 */
+    LLM_RETRY,
+    /** 最终失败的模型步骤（已落账本）；non-terminal，Run 终态仍由 RUN_FAILED 表达。 */
+    LLM_FAILED,
     /** 仅当前 Live Run 可见的 LLM 正文/思考增量；不落账本、不进 replay（T-11）。 */
     LLM_STREAM_DELTA,
     TOOL_STARTED,

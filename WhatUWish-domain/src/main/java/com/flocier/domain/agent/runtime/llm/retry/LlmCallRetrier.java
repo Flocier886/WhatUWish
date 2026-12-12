@@ -46,6 +46,16 @@ public final class LlmCallRetrier {
         T call(LlmResolvedModel model, int attemptNumber);
     }
 
+    /**
+     * 重试/切换备用模型前的观测回调。实现方只做展示事件发布；
+     * 回调异常由本类吞掉，不能改变重试语义。
+     */
+    @FunctionalInterface
+    public interface RetryObserver {
+        void onRetry(String label, LlmResolvedModel model, int attemptNumber, int maxAttempts,
+                     long delayMs, LlmFailureClassification classification);
+    }
+
     /** 成功结果及实际使用的模型。 */
     public record Outcome<T>(T value, LlmResolvedModel model, int attemptsOnModel) {
     }
@@ -100,6 +110,21 @@ public final class LlmCallRetrier {
                                          RunCancellationToken token,
                                          Attempt<T> attempt,
                                          BooleanSupplier retryAllowed) {
+        return execute(label, candidates, policy, token, attempt, retryAllowed, null);
+    }
+
+    /**
+     * 有界重试 + 顺序备用模型，并在每次等待/切换前通知观测回调。
+     *
+     * @param observer 可为 null；回调失败不影响重试与最终结果
+     */
+    public static <T> Outcome<T> execute(String label,
+                                         List<LlmResolvedModel> candidates,
+                                         LlmRetryPolicy policy,
+                                         RunCancellationToken token,
+                                         Attempt<T> attempt,
+                                         BooleanSupplier retryAllowed,
+                                         RetryObserver observer) {
         if (candidates == null || candidates.isEmpty()) {
             throw new IllegalArgumentException("LLM candidates must not be empty");
         }
@@ -147,6 +172,9 @@ public final class LlmCallRetrier {
                             classification.code(),
                             classification.statusCode(),
                             delayMs);
+                    // attempt 与 master 同口径：即将进行的 1-based 尝试序号。
+                    notifyRetry(observer, label, candidate, attemptNumber + 1, effectivePolicy.maxAttempts(),
+                            delayMs, classification);
                     sleepBeforeRetry(token, delayMs);
                 }
             }
@@ -165,8 +193,27 @@ public final class LlmCallRetrier {
                     lastClassification.statusCode(),
                     index + 1,
                     candidates.size());
+            notifyRetry(observer, label, next, 1, effectivePolicy.maxAttempts(), 0L, lastClassification);
         }
         throw toStableFailure(lastClassification, lastFailure);
+    }
+
+    private static void notifyRetry(RetryObserver observer, String label, LlmResolvedModel model,
+                                    int attemptNumber, int maxAttempts, long delayMs,
+                                    LlmFailureClassification classification) {
+        if (observer == null) {
+            return;
+        }
+        try {
+            observer.onRetry(label, model, attemptNumber, maxAttempts, delayMs, classification);
+        } catch (RuntimeException observerFailure) {
+            log.warn("{} retry observer failed, alias={}, attempt={}/{}, errorType={}",
+                    label,
+                    model == null ? null : model.getAlias(),
+                    attemptNumber,
+                    maxAttempts,
+                    observerFailure.getClass().getSimpleName());
+        }
     }
 
     private static RuntimeException toStableFailure(LlmFailureClassification classification,

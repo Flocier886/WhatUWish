@@ -51,10 +51,38 @@ public class LlmInvocationLedgerEntity {
     private Integer outputTokens;
     /** 总 token 数。 */
     private Integer totalTokens;
+    /** 命中 prompt cache 的 token；网关未返回时为 null。 */
+    private Integer cachedPromptTokens;
+    /** prompt 文本 token；网关/框架未暴露时为 null。 */
+    private Integer promptTextTokens;
+    /** prompt 音频 token；网关/框架未暴露时为 null。 */
+    private Integer promptAudioTokens;
+    /** prompt 图片 token；网关/框架未暴露时为 null。 */
+    private Integer promptImageTokens;
+    /** completion 文本 token；网关/框架未暴露时为 null。 */
+    private Integer completionTextTokens;
+    /** completion 音频 token；网关/框架未暴露时为 null。 */
+    private Integer completionAudioTokens;
+    /** 推理 token；网关未返回时为 null。 */
+    private Integer reasoningTokens;
+    /** 缓存观测状态：REPORTED / NOT_SUPPORTED / UNKNOWN。 */
+    private String cacheStatus;
+    /** 网关 system fingerprint；框架未暴露时为 null。 */
+    private String systemFingerprint;
+    /** 估算 prompt token；本期不生成估算值，保持 null。 */
+    private Integer estPromptTokens;
+    /** 估算总 token；本期不生成估算值，保持 null。 */
+    private Integer estTotalTokens;
+    /** 模型上下文窗口。 */
+    private Integer maxTokens;
     /** 调用耗时，单位毫秒。 */
     private Long latencyMs;
     /** 当前调用状态。 */
     private String status;
+    /** 失败稳定错误码；仅失败/取消行有值。 */
+    private String errorCode;
+    /** 失败面向用户的错误文案；仅失败/取消行有值。 */
+    private String errorMessage;
     /** 调用开始时间。 */
     private Instant startedAt;
     /** 调用结束时间。 */

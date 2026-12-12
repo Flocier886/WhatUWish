@@ -3,8 +3,11 @@ package com.flocier.domain.agent.ledger.service;
 import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.AgentRunMode;
+import com.flocier.domain.agent.runtime.agent.RunCancelledException;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
+import com.flocier.domain.agent.runtime.llm.LlmCallException;
+import com.flocier.domain.agent.runtime.llm.LlmTimeoutException;
 import com.flocier.domain.agent.runtime.event.RuntimeEventDraft;
 import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
 import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
@@ -138,6 +141,23 @@ public class LedgerFactService {
         LlmInvocationLedgerEntity entity = ledgerRecordingService.recordLlmCall(request, response);
         if (entity != null) {
             publishSafely(runtimeEventMapper.llmResponse(entity, response));
+            // 实测用量快照：仅在 provider 返回 promptTokens 时发布。
+            publishSafely(runtimeEventMapper.contextUsage(entity));
+        }
+        return entity;
+    }
+
+    /**
+     * 记录一次最终失败的 LLM 调用，并发布失败模型步骤事件。
+     * 失败行仍保留真实 start/finish/latency；错误码使用稳定枚举，不落 provider 原文。
+     */
+    public LlmInvocationLedgerEntity recordLlmFailure(LlmRequest request, RuntimeException failure) {
+        if (request == null || AgentRunMode.isReview(request.getAttributes())) return null;
+        FailureView view = failureView(failure);
+        LlmInvocationLedgerEntity entity = ledgerRecordingService.recordLlmCallFailure(
+                request, view.status(), view.errorCode(), view.errorMessage());
+        if (entity != null) {
+            publishSafely(runtimeEventMapper.llmFailed(entity));
         }
         return entity;
     }
@@ -155,8 +175,48 @@ public class LedgerFactService {
                 int toolCallCount = response.getToolCalls() == null ? 0 : response.getToolCalls().size();
                 publishSafely(runtimeEventMapper.llmResponse(entity, response.getThought(), toolCallCount));
             }
+            publishSafely(runtimeEventMapper.contextUsage(entity));
         }
         return entity;
+    }
+
+    /** ReAct 主路径的最终失败调用：落失败行并发布 LLM_FAILED。 */
+    public LlmInvocationLedgerEntity recordToolAskFailure(ToolAskRequest request, RuntimeException failure) {
+        if (request == null || AgentRunMode.isReview(request.getAttributes())) return null;
+        FailureView view = failureView(failure);
+        LlmInvocationLedgerEntity entity = ledgerRecordingService.recordLlmCallFailure(
+                syntheticRequest(request), view.status(), view.errorCode(), view.errorMessage());
+        if (entity != null) {
+            publishSafely(runtimeEventMapper.llmFailed(entity));
+        }
+        return entity;
+    }
+
+    private LlmRequest syntheticRequest(ToolAskRequest request) {
+        return LlmRequest.builder()
+                .model(request.getModel())
+                .messages(request.getMessages())
+                .temperature(request.getTemperature())
+                .maxTokens(request.getMaxTokens())
+                .attributes(request.getAttributes() == null ? Map.of() : request.getAttributes())
+                .build();
+    }
+
+    /** 失败语义：取消优先；稳定异常读错误码；未知异常不向账本透出 provider 原文。 */
+    private FailureView failureView(RuntimeException failure) {
+        if (failure instanceof RunCancelledException) {
+            return new FailureView("CANCELLED", "LLM_CANCELLED", "运行已由用户停止");
+        }
+        if (failure instanceof LlmCallException callFailure) {
+            return new FailureView("FAILED", callFailure.getErrorCode(), callFailure.getUserMessage());
+        }
+        if (failure instanceof LlmTimeoutException timeoutFailure) {
+            return new FailureView("FAILED", timeoutFailure.getErrorCode(), timeoutFailure.getMessage());
+        }
+        return new FailureView("FAILED", "LLM_REQUEST_FAILED", "大模型请求失败");
+    }
+
+    private record FailureView(String status, String errorCode, String errorMessage) {
     }
 
     private void publishSafely(RuntimeEventDraft draft) {

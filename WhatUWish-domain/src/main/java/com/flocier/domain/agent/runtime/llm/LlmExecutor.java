@@ -2,23 +2,29 @@ package com.flocier.domain.agent.runtime.llm;
 
 import com.flocier.domain.agent.runtime.LlmRuntimeDependencies;
 import com.flocier.domain.agent.runtime.agent.RunCancellationToken;
+import com.flocier.domain.agent.runtime.event.LlmRetryPayload;
+import com.flocier.domain.agent.runtime.event.RuntimeEventDraft;
+import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
+import com.flocier.domain.agent.runtime.event.RuntimeEventType;
 import com.flocier.domain.agent.runtime.llm.retry.LlmCallRetrier;
+import com.flocier.domain.agent.runtime.llm.retry.LlmFailureClassification;
 import com.flocier.domain.agent.runtime.llm.retry.LlmRetryPolicy;
 import com.flocier.domain.agent.ledger.service.LedgerFactService;
 import com.flocier.domain.agent.ledger.model.entity.LlmInvocationLedgerEntity;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.stereotype.Component;
 
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 新 LLM 运行时的执行入口。
@@ -30,11 +36,25 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class LlmExecutor {
 
     private final LlmRuntimeDependencies llmRuntimeDependencies;
     private final LedgerFactService ledgerFactService;
+    private final RuntimeEventPublisher runtimeEventPublisher;
+
+    /** 保留直接构造测试与旧调用；无 live 发布器时退化为 noop。 */
+    public LlmExecutor(LlmRuntimeDependencies llmRuntimeDependencies, LedgerFactService ledgerFactService) {
+        this(llmRuntimeDependencies, ledgerFactService, RuntimeEventPublisher.noop());
+    }
+
+    @Autowired
+    public LlmExecutor(LlmRuntimeDependencies llmRuntimeDependencies, LedgerFactService ledgerFactService,
+                       RuntimeEventPublisher runtimeEventPublisher) {
+        this.llmRuntimeDependencies = llmRuntimeDependencies;
+        this.ledgerFactService = ledgerFactService;
+        this.runtimeEventPublisher = runtimeEventPublisher == null
+                ? RuntimeEventPublisher.noop() : runtimeEventPublisher;
+    }
 
     public LlmResponse call(LlmRequest request) {
         return call(request, null);
@@ -50,21 +70,84 @@ public class LlmExecutor {
         List<LlmResolvedModel> candidates = LlmCallRetrier.candidates(
                 llmRuntimeDependencies.settingsRegistry(), primary, settings.getBehavior());
 
-        AtomicReference<LlmRequest> successfulRequest = new AtomicReference<>();
-        LlmCallRetrier.Outcome<LlmResponse> outcome = LlmCallRetrier.execute(
-                "llm",
-                candidates,
-                retryPolicy,
-                effectiveToken,
-                (model, attempt) -> {
-                    LlmRequest attemptRequest = enrichLlmCallId(validated);
-                    successfulRequest.set(attemptRequest);
-                    return executeOnce(attemptRequest, model, effectiveToken);
-                },
-                // 非流式入口不发布 delta，任何失败都可以安全重试。
-                () -> true);
-        // 账本只在成功后写一次，不随重试重复。
-        return recordInvocation(successfulRequest.get(), outcome.value());
+        // 一次逻辑调用使用稳定 llmCallId；每次真实尝试仍由 retrier 记录 attempt 序号。
+        LlmRequest effectiveRequest = enrichLlmCallId(validated);
+        Instant startedAt = Instant.now();
+        AtomicBoolean attempted = new AtomicBoolean(false);
+        LlmCallRetrier.Outcome<LlmResponse> outcome;
+        try {
+            outcome = LlmCallRetrier.execute(
+                    "llm",
+                    candidates,
+                    retryPolicy,
+                    effectiveToken,
+                    (model, attempt) -> {
+                        attempted.set(true);
+                        return executeOnce(effectiveRequest, model, effectiveToken);
+                    },
+                    // 非流式入口不发布 delta，任何失败都可以安全重试。
+                    () -> true,
+                    (label, model, attempt, maxAttempts, delayMs, classification) ->
+                            publishRetry(effectiveRequest, model, attempt, maxAttempts, delayMs, classification));
+        } catch (RuntimeException failure) {
+            if (attempted.get()) {
+                ledgerFactService.recordLlmFailure(
+                        withTiming(effectiveRequest, startedAt, Instant.now()), failure);
+            }
+            throw failure;
+        }
+        // 账本只在失败/成功后写一次，不随重试重复。
+        return recordInvocation(withTiming(effectiveRequest, startedAt, Instant.now()), outcome.value());
+    }
+
+    /** 真实 start/finish 通过 attributes 交给账本，计算 latency 时不再用 now=now。 */
+    private LlmRequest withTiming(LlmRequest request, Instant startedAt, Instant finishedAt) {
+        Map<String, Object> attributes = request.getAttributes() == null
+                ? new LinkedHashMap<>() : new LinkedHashMap<>(request.getAttributes());
+        attributes.put(com.flocier.domain.agent.ledger.service.LedgerRecordingService.ATTR_LEDGER_STARTED_AT,
+                startedAt.toString());
+        attributes.put(com.flocier.domain.agent.ledger.service.LedgerRecordingService.ATTR_LEDGER_FINISHED_AT,
+                finishedAt.toString());
+        return LlmRequest.builder()
+                .model(request.getModel())
+                .messages(request.getMessages())
+                .temperature(request.getTemperature())
+                .maxTokens(request.getMaxTokens())
+                .stream(request.getStream())
+                .cancellationToken(request.getCancellationToken())
+                .attributes(attributes)
+                .build();
+    }
+
+    /** LLM_RETRY 只做展示，失败不得改变重试语义。 */
+    private void publishRetry(LlmRequest request, LlmResolvedModel model, int attempt, int maxAttempts,
+                              long delayMs, LlmFailureClassification classification) {
+        Map<String, Object> attributes = request.getAttributes() == null ? Map.of() : request.getAttributes();
+        RuntimeEventDraft draft = new RuntimeEventDraft(
+                RuntimeEventType.LLM_RETRY,
+                Instant.now(),
+                stringAttribute(attributes, "sessionId"),
+                stringAttribute(attributes, "runId"),
+                stringAttribute(attributes, "requestId"),
+                stringAttribute(attributes, "agentId"),
+                new LlmRetryPayload(attempt, maxAttempts, delayMs,
+                        classification == null || classification.code() == null
+                                ? null : classification.code().code(),
+                        model == null ? null : model.getAlias()));
+        if (!draft.hasRequiredIdentity()) {
+            return;
+        }
+        try {
+            runtimeEventPublisher.publish(draft);
+        } catch (RuntimeException publishFailure) {
+            log.warn("LLM retry event publish failed, runId={}, errorType={}",
+                    stringAttribute(attributes, "runId"), publishFailure.getClass().getSimpleName());
+        }
+    }
+
+    private String stringAttribute(Map<String, Object> attributes, String key) {
+        Object value = attributes == null ? null : attributes.get(key);
+        return value == null ? null : String.valueOf(value);
     }
 
     private LlmResponse executeOnce(LlmRequest request,

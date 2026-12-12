@@ -6,6 +6,7 @@ import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionPage
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionSummaryDTO;
 import com.flocier.domain.agent.ledger.model.entity.LedgerRunQueryEntity;
 import com.flocier.domain.agent.ledger.model.entity.LedgerRunView;
+import com.flocier.domain.agent.ledger.model.entity.LlmInvocationLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.SessionLedgerEntity;
 import com.flocier.types.auth.AuthenticatedUser;
@@ -138,8 +139,15 @@ public class RuntimeHistoryQueryService {
         List<RunLedgerEntity> runs = fetched.stream().limit(normalized).toList();
         Map<String, RunReplayTimeline> replayByRunId = executionReplayService.replayRuns(runs).stream()
                 .collect(Collectors.toMap(RunReplayTimeline::getRunId, Function.identity(), (left, right) -> left));
+        List<String> runIds = runs.stream().map(RunLedgerEntity::getRunId).toList();
+        List<LlmInvocationLedgerEntity> invocations =
+                ledgerQueryService.queryLlmInvocationsByRunIds(runIds);
+        Map<String, List<LlmInvocationLedgerEntity>> invocationsByRun =
+                invocations == null ? Map.of() : invocations.stream()
+                        .collect(Collectors.groupingBy(LlmInvocationLedgerEntity::getRunId));
         List<RuntimeRunReplayDTO> replays = runs.stream()
-                .map(run -> replayAssembler.toRun(run, replayByRunId.get(run.getRunId()), includeInputs))
+                .map(run -> replayAssembler.toRun(run, replayByRunId.get(run.getRunId()), includeInputs,
+                        invocationsByRun.getOrDefault(run.getRunId(), List.of())))
                 .toList();
         String nextCursor = hasMore ? nextRunCursor(runs) : null;
         return Optional.of(new RuntimeSessionHistoryDTO(RuntimeSessionSummaryMapper.toSummary(session.get()), replays, true, nextCursor,
@@ -156,7 +164,9 @@ public class RuntimeHistoryQueryService {
         return ledgerQueryService.queryRunView(runId)
                 .filter(view -> visibleTo(viewer, ownerOf(view)))
                 .filter(view -> !sessionLifecycleEnabled || !sessionDeleted(view))
-                .map(view -> replayAssembler.toRun(view.getRun(), executionReplayService.replayRun(runId), includeInputs));
+                .map(view -> replayAssembler.toRun(view.getRun(), executionReplayService.replayRun(runId),
+                        includeInputs,
+                        view.getLlmInvocations() == null ? List.of() : view.getLlmInvocations()));
     }
 
     /** Run 自身没有归属时回退到会话；两者都空表示升级前的历史数据。 */

@@ -153,6 +153,7 @@ public final class LlmStreamAggregator {
         private String finishReason;
         private String id;
         private String model;
+        private String systemFingerprint;
         private Usage usage;
         private RateLimit rateLimit;
 
@@ -171,6 +172,12 @@ public final class LlmStreamAggregator {
                 }
                 if (StringUtils.hasText(metadata.getModel())) {
                     model = metadata.getModel();
+                }
+                if (metadata.containsKey("system-fingerprint")) {
+                    Object fingerprint = metadata.get("system-fingerprint");
+                    if (fingerprint != null && StringUtils.hasText(String.valueOf(fingerprint))) {
+                        systemFingerprint = String.valueOf(fingerprint);
+                    }
                 }
                 if (metadata.getUsage() != null) {
                     usage = metadata.getUsage();
@@ -267,6 +274,9 @@ public final class LlmStreamAggregator {
             }
             if (model != null) {
                 responseMetadata.model(model);
+            }
+            if (systemFingerprint != null) {
+                responseMetadata.keyValue("system-fingerprint", systemFingerprint);
             }
             if (usage != null) {
                 responseMetadata.usage(usage);

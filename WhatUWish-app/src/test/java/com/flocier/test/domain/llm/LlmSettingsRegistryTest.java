@@ -31,6 +31,7 @@ public class LlmSettingsRegistryTest {
                 .model("gpt-4o-mini")
                 .temperature(0.6)
                 .maxTokens(1024)
+                .contextWindowTokens(128_000)
                 .timeoutSeconds(90)
                 .connectTimeoutSeconds(5)
                 .readTimeoutSeconds(80)
@@ -54,6 +55,8 @@ public class LlmSettingsRegistryTest {
         assertEquals("/v1/chat/completions", resolvedModel.getConfig().getInterfacePath());
         assertEquals(Double.valueOf(0.9), resolvedModel.getConfig().getExtParams().get("top_p"));
         assertEquals(Integer.valueOf(7), resolvedModel.getConfig().getExtParams().get("seed"));
+        // S2a：contextWindowTokens 必须在 mergeWithProvider 后保留，供 CONTEXT_USAGE 分母使用。
+        assertEquals(Integer.valueOf(128_000), resolvedModel.getConfig().getContextWindowTokens());
         assertEquals(Integer.valueOf(90), resolvedModel.getConfig().getTimeoutSeconds());
         assertEquals(Integer.valueOf(5), resolvedModel.getConfig().getConnectTimeoutSeconds());
         assertEquals(Integer.valueOf(80), resolvedModel.getConfig().getReadTimeoutSeconds());
