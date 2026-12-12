@@ -31,6 +31,8 @@ describe('SafeMarkdown', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     render(<SafeMarkdown variant="document" content={'| A | B |\n|---|---|\n| 1 | 2 |\n\n```ts\nconst answer = 42;\n```'} />);
     expect(screen.getByRole('region', { name: '可横向滚动的表格' })).toBeInTheDocument();
+    expect(screen.getByText('ts')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '自动换行' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '复制代码' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('const answer = 42;'));
     expect(screen.getByRole('button', { name: '代码已复制' })).toBeInTheDocument();

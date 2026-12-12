@@ -1,9 +1,9 @@
 import { LoaderCircle, RefreshCw } from 'lucide-react';
-import { useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import type { ArtifactReference } from '@/domain/runtime/types';
 import type { ArtifactContentDataSource } from './gateway/ArtifactContentDataSource';
 import { ArtifactRendererErrorBoundary } from './renderers/ArtifactRendererErrorBoundary';
-import { artifactRendererRegistry } from './renderers/artifactRenderers';
+import { artifactRendererRegistry, resolveArtifactPreviewDescriptor } from './renderers/artifactRenderers';
 import { useArtifactDownload } from './useArtifactDownload';
 import { useArtifactPreview, type ArtifactPreviewStatus } from './useArtifactPreview';
 import styles from './ArtifactPreview.module.css';
@@ -26,7 +26,11 @@ export function ArtifactPreviewContent({ artifact, dataSource, open = true, clas
   viewMode?: ArtifactContentViewMode;
 }) {
   const scrollRootRef = useRef<HTMLDivElement>(null);
-  const rendererEntry = artifactRendererRegistry.resolveEntry(artifact?.preview);
+  const descriptor = useMemo(
+    () => resolveArtifactPreviewDescriptor(artifact?.preview, artifact?.name),
+    [artifact?.name, artifact?.preview],
+  );
+  const rendererEntry = artifactRendererRegistry.resolveEntry(descriptor);
   const Renderer = rendererEntry?.component;
   const viewportChrome = rendererEntry?.chrome === 'viewport';
   const canLoad = Boolean(Renderer && artifact?.previewSupported && artifact.accessState !== 'FORBIDDEN' && artifact.accessState !== 'NOT_FOUND' && artifact.accessState !== 'UNAVAILABLE');
@@ -55,8 +59,9 @@ export function ArtifactPreviewContent({ artifact, dataSource, open = true, clas
         <Renderer
           preview={preview.value}
           scrollRootRef={scrollRootRef}
-          descriptor={artifact?.preview}
+          descriptor={descriptor}
           fileName={artifact?.name}
+          size={artifact?.size}
           onDownload={canDownload ? () => { void download(); } : undefined}
           onRetry={preview.retry}
         />

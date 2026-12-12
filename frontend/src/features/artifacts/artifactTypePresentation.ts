@@ -1,5 +1,5 @@
 import {
-  AlignLeft, Box, Braces, FileCode2, FileSpreadsheet, FileText, FileVideo,
+  AlignLeft, Box, Braces, FileCode2, FileDiff, FileSpreadsheet, FileText, FileVideo,
   Image as ImageIcon, Music,
   type LucideIcon,
 } from 'lucide-react';
@@ -10,7 +10,7 @@ import {
  * 只用于图标/语义色/源码能力；renderer 仍由 artifactRendererRegistry 按 preview 解析。
  */
 export type ArtifactVisualKind = 'markdown' | 'html' | 'image' | 'pdf' | 'docx' | 'spreadsheet' | 'text'
-  | 'svg' | 'video' | 'audio' | 'json' | 'code' | 'model3d';
+  | 'svg' | 'video' | 'audio' | 'json' | 'code' | 'diff' | 'model3d';
 export type ArtifactTone = 'neutral' | 'brand' | 'danger' | 'success';
 
 export interface ArtifactTypePresentation {
@@ -35,6 +35,7 @@ const presentations: Record<ArtifactVisualKind, ArtifactTypePresentation> = {
   audio: { kind: 'audio', label: '音频', icon: Music, tone: 'brand', sourceCapable: false },
   json: { kind: 'json', label: 'JSON', icon: Braces, tone: 'neutral', sourceCapable: true },
   code: { kind: 'code', label: '代码', icon: FileCode2, tone: 'neutral', sourceCapable: true },
+  diff: { kind: 'diff', label: 'Diff', icon: FileDiff, tone: 'neutral', sourceCapable: true },
   model3d: { kind: 'model3d', label: '3D 模型', icon: Box, tone: 'success', sourceCapable: false },
 };
 
@@ -54,6 +55,7 @@ const kindByPreview: Record<string, ArtifactVisualKind> = {
   audio: 'audio',
   json: 'json',
   code: 'code',
+  diff: 'diff',
   model3d: 'model3d',
 };
 
@@ -82,6 +84,7 @@ export function artifactVisualKind(input: ArtifactTypeInput): ArtifactVisualKind
     || mime === 'text/csv' || mime === 'text/tab-separated-values') return 'spreadsheet';
   if (mime === 'text/html') return 'html';
   if (mime === 'text/markdown' || mime === 'text/x-markdown') return 'markdown';
+  if (mime === 'text/x-diff' || mime === 'text/x-patch' || mime === 'application/x-patch') return 'diff';
   return 'text';
 }
 

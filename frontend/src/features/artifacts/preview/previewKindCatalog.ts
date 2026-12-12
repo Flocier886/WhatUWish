@@ -20,6 +20,7 @@ export type PreviewFamily =
   | 'audio'
   | 'json'
   | 'code'
+  | 'diff'
   | 'model3d'
   | 'table'
   | 'binary'
@@ -53,6 +54,7 @@ const metaByKind: Record<string, PreviewKindMeta> = {
   audio: { kind: 'audio', family: 'audio', label: '音频', maxBytes: 32 * 1024 * 1024, sourceCapable: false, zoomable: false },
   json: { kind: 'json', family: 'json', label: 'JSON', maxBytes: 2 * 1024 * 1024, sourceCapable: true, zoomable: false },
   code: { kind: 'code', family: 'code', label: '代码', maxBytes: 512 * 1024, sourceCapable: true, zoomable: false },
+  diff: { kind: 'diff', family: 'diff', label: 'Diff', maxBytes: 1024 * 1024, sourceCapable: true, zoomable: false },
   model3d: { kind: 'model3d', family: 'model3d', label: '3D 模型', maxBytes: 32 * 1024 * 1024, sourceCapable: false, zoomable: false },
 };
 
@@ -91,6 +93,23 @@ export function previewCodeLanguage(descriptor?: ArtifactPreviewDescriptorWithPa
   return typeof language === 'string' ? language.trim().toLowerCase() : '';
 }
 
+/**
+ * T-20261212-140：`.diff/.patch`、受控 `language=diff|patch` 或显式 diff kind
+ * 交给 diff renderer；只在读取端做展示分派，不改后端默认派生。
+ */
+export function previewUsesDiffRenderer(
+  descriptor?: ArtifactPreviewDescriptorWithParams | null,
+  fileName?: string | null,
+): boolean {
+  if (!descriptor) return false;
+  if (descriptor.kind === 'diff') return true;
+  if (descriptor.kind !== 'code' && descriptor.kind !== 'text') return false;
+  const language = previewCodeLanguage(descriptor);
+  if (language === 'diff' || language === 'patch') return true;
+  const name = (fileName ?? '').trim().toLowerCase();
+  return name.endsWith('.diff') || name.endsWith('.patch');
+}
+
 /** 受控 facet：只看 preview.kind，不看扩展名。 */
 export type ArtifactFacet = 'image' | 'document' | 'table' | 'web' | 'code' | 'media' | 'model3d' | 'other';
 
@@ -106,6 +125,7 @@ const facetByKind: Record<string, ArtifactFacet> = {
   html: 'web',
   'html-slides': 'web',
   code: 'code',
+  diff: 'code',
   video: 'media',
   audio: 'media',
   model3d: 'model3d',

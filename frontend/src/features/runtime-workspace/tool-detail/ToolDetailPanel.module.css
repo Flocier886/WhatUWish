@@ -147,27 +147,6 @@
 .fileHead strong { min-width: 0; overflow: hidden; font-size: var(--fs-ui); line-height: var(--lh-meta); text-overflow: ellipsis; white-space: nowrap; }
 .fileHead small { flex: none; color: var(--muted); font-size: var(--fs-meta); }
 
-.diffBlock { min-width: 0; display: grid; gap: 6px; }
-.diff {
-  box-sizing: border-box;
-  max-width: 100%;
-  max-height: 420px;
-  margin: 0;
-  padding: 8px 0;
-  overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-muted);
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: var(--fs-meta);
-  line-height: 18px;
-}
-.diff span { display: block; padding: 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.diffAdd { color: var(--green); background: var(--green-soft); }
-.diffRemove { color: var(--red); background: var(--red-soft); }
-.diffHunk { color: var(--brand); }
-.diffContext { color: var(--ink-soft); }
-
 .hitList { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
 .hitList li { min-width: 0; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .hitList li:last-child { border-bottom: 0; }
@@ -214,7 +193,6 @@
   .body { padding: 10px 14px 20px; }
   .facts > div { grid-template-columns: 68px minmax(0, 1fr); }
   .pre { max-height: 45vh; }
-  .diff { max-height: 45vh; }
 }
 
 .stateCancelled { color: var(--muted); background: var(--surface-muted); }

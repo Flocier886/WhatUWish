@@ -1,7 +1,8 @@
 .layout { min-width: 0; display: grid; gap: 8px; }
 .bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.meta { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--fs-meta); }
 .language { color: var(--muted); font-family: var(--font-mono); font-size: var(--fs-meta); text-transform: lowercase; }
-.actions { display: flex; gap: 5px; }
+.actions { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
 .actions button {
   min-height: 30px;
   display: inline-flex;
@@ -17,30 +18,18 @@
 .actions button:hover { border-color: var(--line-strong); }
 .actions button[aria-pressed='true'] { border-color: var(--line-strong); color: var(--brand); background: var(--brand-soft); }
 .actions button:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
-.scroll { min-width: 0; overflow: auto; max-height: 68vh; }
-.lines { margin: 0; padding: 6px 0; list-style: none; counter-reset: none; }
-.line { display: flex; align-items: flex-start; min-height: 20px; }
-.line:hover { background: var(--surface-soft); }
-.lineNo {
-  flex: 0 0 auto;
-  width: 44px;
-  padding-right: 10px;
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 1.65;
-  text-align: right;
-  user-select: none;
+.notice {
+  margin: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  color: var(--warning);
+  background: var(--warning-soft);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
 }
-.code { min-width: 0; flex: 1; font-family: var(--font-mono); font-size: 12px; line-height: 1.65; white-space: pre; }
-.layout[data-wrap='true'] .code { white-space: pre-wrap; overflow-wrap: anywhere; }
-.plain { color: var(--ink); }
-.comment { color: var(--muted-soft); font-style: italic; }
-.string { color: var(--warning); }
-.number { color: var(--brand); }
-.keyword { color: var(--teal); font-weight: 600; }
-.literal { color: var(--teal); }
-.type { color: var(--success); }
-.property { color: var(--ink-soft); }
-.punctuation { color: var(--ink-soft); }
 .state { min-height: 180px; display: grid; place-content: center; color: var(--muted); font-size: var(--fs-meta); }
+
+@media (max-width: 640px) {
+  .actions { width: 100%; justify-content: flex-start; }
+}

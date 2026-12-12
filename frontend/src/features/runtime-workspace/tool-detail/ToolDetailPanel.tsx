@@ -7,6 +7,7 @@ import type { ArtifactReference } from '@/domain/runtime/types';
 import { ArtifactViewerShell } from '@/features/artifacts/ArtifactViewerShell';
 import { HttpArtifactContentDataSource } from '@/features/artifacts/gateway/HttpArtifactContentDataSource';
 import type { ArtifactContentDataSource } from '@/features/artifacts/gateway/ArtifactContentDataSource';
+import { DiffView } from '@/features/artifacts/renderers/DiffView';
 import { isJsonObjectText, JsonResultBlock } from './JsonResultBlock';
 import { buildToolDetailModel, displayFileName, type ToolDetailHit } from './tool-detail-model';
 import styles from './ToolDetailPanel.module.css';
@@ -67,25 +68,6 @@ function useOutputExpansion(operationId: string): [boolean, (value: boolean) => 
     setExpandedState(value);
   };
   return [expanded, setExpanded];
-}
-
-function diffLineClass(line: string): string {
-  if (line.startsWith('+') && !line.startsWith('+++')) return styles.diffAdd;
-  if (line.startsWith('-') && !line.startsWith('---')) return styles.diffRemove;
-  if (line.startsWith('@@')) return styles.diffHunk;
-  return styles.diffContext;
-}
-
-function DiffBlock({ operationId, diff }: { operationId: string; diff: string }) {
-  const lines = diff.split(/\r?\n/u);
-  const [expanded, setExpanded] = useOutputExpansion(`${operationId}:diff`);
-  const collapsible = lines.length > COLLAPSED_LINES;
-  const visible = collapsible && !expanded ? lines.slice(0, COLLAPSED_LINES) : lines;
-  return <div className={styles.diffBlock}>
-    <pre className={styles.diff}>{visible.map((line, index) => <span key={index} className={diffLineClass(line)}>{line || ' '}{'\n'}</span>)}</pre>
-    {collapsible && <button type="button" className={styles.textButton}
-      onClick={() => setExpanded(!expanded)}>{expanded ? '收起 diff' : `展开剩余 ${lines.length - COLLAPSED_LINES} 行`}</button>}
-  </div>;
 }
 
 function hostnameFromUrl(url?: string): string | undefined {
@@ -264,7 +246,8 @@ export function ToolDetailPanel({
         </dl>
         {model.edit.files.filter((file) => Boolean(file.diff)).map((file, index) => <div className={styles.fileGroup} key={`${file.path ?? 'file'}-${index}`}>
           <div className={styles.fileHead}><strong>{file.path ? displayFileName(file.path) : `文件 ${index + 1}`}</strong>{file.status && <small>{file.status}</small>}</div>
-          <DiffBlock operationId={`${operation.operationId}:${index}`} diff={file.diff!} />
+          <DiffView content={file.diff!} fileName={file.path} truncated={model.edit?.diffTruncated}
+            compact showFileHeader={false} />
         </div>)}
         {hasRaw && <RawResultBlock operationId={`${operation.operationId}:raw`} text={model.rawResult!} label="原始结果" />}
       </section>}

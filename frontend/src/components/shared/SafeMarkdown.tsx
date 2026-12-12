@@ -1,9 +1,11 @@
-import { Check, Copy, ImageOff } from 'lucide-react';
+import { Check, Copy, ImageOff, WrapText } from 'lucide-react';
 import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import rehypeSlug from 'rehype-slug';
 import remarkGfm from 'remark-gfm';
+import { copyText } from '@/features/artifacts/clipboard';
+import { CodeContent } from '@/features/artifacts/renderers/CodeContent';
 import styles from './SafeMarkdown.module.css';
 
 export type SafeMarkdownVariant = 'compact' | 'answer' | 'answerFinal' | 'document';
@@ -21,22 +23,52 @@ function textContent(node: ReactNode): string {
   return '';
 }
 
-function CopyablePre({ children }: { children?: ReactNode }) {
-  const [copied, setCopied] = useState(false);
+function classNameOf(node: ReactNode): string | undefined {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = classNameOf(child);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (node && typeof node === 'object' && 'props' in node) {
+    return (node as { props: { className?: string } }).props.className;
+  }
+  return undefined;
+}
+
+function markdownCodeLanguage(children: ReactNode): string {
+  const match = /(?:^|\s)language-([\w-]+)/u.exec(classNameOf(children) ?? '');
+  return match?.[1]?.toLowerCase() ?? '';
+}
+
+/** fenced code 与 CodeRenderer 共用行模型、懒加载高亮、复制与换行。 */
+function MarkdownCodeBlock({ children }: { children?: ReactNode }) {
+  const content = textContent(children).replace(/\n$/, '');
+  const language = markdownCodeLanguage(children);
+  const [wrap, setWrap] = useState(false);
+  const [copied, setCopied] = useState<'IDLE' | 'OK' | 'FAIL'>('IDLE');
   useEffect(() => {
-    if (!copied) return;
-    const timeout = window.setTimeout(() => setCopied(false), 1600);
+    if (copied === 'IDLE') return;
+    const timeout = window.setTimeout(() => setCopied('IDLE'), 1600);
     return () => window.clearTimeout(timeout);
   }, [copied]);
   const copy = async () => {
-    await navigator.clipboard.writeText(textContent(children).replace(/\n$/, ''));
-    setCopied(true);
+    setCopied(await copyText(content) ? 'OK' : 'FAIL');
   };
   return <div className={styles.codeBlock}>
-    <button type="button" className={styles.copyButton} aria-label={copied ? '代码已复制' : '复制代码'} title={copied ? '代码已复制' : '复制代码'} onClick={() => { void copy(); }}>
-      {copied ? <Check size={16} /> : <Copy size={16} />}
-    </button>
-    <pre>{children}</pre>
+    <div className={styles.codeToolbar}>
+      <span className={styles.codeLanguage}>{language || 'code'}</span>
+      <div className={styles.codeActions}>
+        <button type="button" aria-pressed={wrap} aria-label={wrap ? '取消自动换行' : '自动换行'}
+          onClick={() => setWrap((value) => !value)}><WrapText size={14} aria-hidden="true" /></button>
+        <button type="button" aria-label={copied === 'OK' ? '代码已复制' : '复制代码'}
+          title={copied === 'OK' ? '代码已复制' : '复制代码'} onClick={() => { void copy(); }}>
+          {copied === 'OK' ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+        </button>
+      </div>
+    </div>
+    <CodeContent content={content} language={language} wrap={wrap} showLineNumbers={false} ariaLabel="代码块" />
   </div>;
 }
 
@@ -66,7 +98,7 @@ function markdownComponents(variant: SafeMarkdownVariant, onFragmentNavigate?: (
       return <input type="checkbox" checked={done} disabled readOnly aria-label={done ? '已完成任务' : '未完成任务'} />;
     },
     ...(fullTypography ? {
-      pre: CopyablePre,
+      pre: MarkdownCodeBlock,
       table: ({ children, ...props }) => <div className={styles.tableScroll} role="region" aria-label="可横向滚动的表格" tabIndex={0}><table {...props}>{children}</table></div>,
     } satisfies Components : {}),
   };

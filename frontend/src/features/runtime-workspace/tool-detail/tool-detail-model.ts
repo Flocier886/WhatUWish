@@ -141,6 +141,8 @@ export interface ToolDetailModel {
   edit?: {
     path?: string; files: ToolDetailFileDiff[]; diff?: string;
     replacements?: number; charsBefore?: number; charsAfter?: number; registered?: boolean;
+    /** T-144：服务端已截断 diff 文本，不能当完整 patch 展示。 */
+    diffTruncated?: boolean;
   };
   search?: {
     count?: number; hits: ToolDetailHit[]; globFiles?: string[]; pattern?: string;
@@ -341,6 +343,7 @@ function buildEdit(source: Record<string, unknown>): ToolDetailModel['edit'] {
     charsBefore: firstNumber(source, ['charsBefore', 'charactersBefore']),
     charsAfter: firstNumber(source, ['charsAfter', 'charactersAfter']),
     registered: firstBoolean(source, ['registered']),
+    diffTruncated: firstBoolean(source, ['diffTruncated']),
   };
 }
 

@@ -1,4 +1,6 @@
 import { createElement, lazy, Suspense, type ComponentType, type ReactNode } from 'react';
+import type { ArtifactPreviewDescriptor } from '@/domain/runtime/types';
+import { previewUsesDiffRenderer, type ArtifactPreviewDescriptorWithParams } from '../preview/previewKindCatalog';
 import { ArtifactRendererRegistry } from './ArtifactRendererRegistry';
 import { MarkdownArtifactRenderer, type ArtifactRendererProps } from './MarkdownArtifactRenderer';
 import { SandboxedHtmlArtifactRenderer } from './SandboxedHtmlArtifactRenderer';
@@ -22,6 +24,8 @@ const JsonArtifactRenderer = lazy(() => import('./JsonArtifactRenderer')
   .then((module) => ({ default: module.JsonArtifactRenderer })));
 const CodeArtifactRenderer = lazy(() => import('./CodeArtifactRenderer')
   .then((module) => ({ default: module.CodeArtifactRenderer })));
+const DiffArtifactRenderer = lazy(() => import('./DiffArtifactRenderer')
+  .then((module) => ({ default: module.DiffArtifactRenderer })));
 const Model3dArtifactRenderer = lazy(() => import('./Model3dArtifactRenderer')
   .then((module) => ({ default: module.Model3dArtifactRenderer })));
 
@@ -56,6 +60,20 @@ function LazyPdfArtifactRenderer(props: ArtifactRendererProps): ReactNode {
 
 export type ArtifactRendererComponent = ComponentType<ArtifactRendererProps>;
 
+/**
+ * 展示分派：`.diff/.patch` 或 `language=diff|patch` 复用 diff renderer。
+ * 只改前端读取面，不改变后端默认 preview 派生。
+ */
+export function resolveArtifactPreviewDescriptor(
+  descriptor?: ArtifactPreviewDescriptorWithParams | ArtifactPreviewDescriptor | null,
+  fileName?: string | null,
+): ArtifactPreviewDescriptorWithParams | undefined {
+  if (!descriptor) return undefined;
+  const withParams = descriptor as ArtifactPreviewDescriptorWithParams;
+  if (withParams.kind === 'diff' || !previewUsesDiffRenderer(withParams, fileName)) return withParams;
+  return { ...withParams, kind: 'diff' };
+}
+
 export const artifactRendererRegistry = new ArtifactRendererRegistry<ArtifactRendererComponent>()
   .register({ kind: 'markdown', schemaVersion: 'v1' }, MarkdownArtifactRenderer)
   .register({ kind: 'html', schemaVersion: 'v1' }, SandboxedHtmlArtifactRenderer)
@@ -72,4 +90,5 @@ export const artifactRendererRegistry = new ArtifactRendererRegistry<ArtifactRen
   .register({ kind: 'audio', schemaVersion: 'v1' }, withSuspense(MediaArtifactRenderer, '正在加载音频预览…'))
   .register({ kind: 'json', schemaVersion: 'v1' }, withSuspense(JsonArtifactRenderer, '正在加载 JSON 预览…'))
   .register({ kind: 'code', schemaVersion: 'v1' }, withSuspense(CodeArtifactRenderer, '正在加载代码预览…'))
+  .register({ kind: 'diff', schemaVersion: 'v1' }, withSuspense(DiffArtifactRenderer, '正在加载 diff 预览…'))
   .register({ kind: 'model3d', schemaVersion: 'v1' }, withSuspense(Model3dArtifactRenderer, '正在加载 3D 预览…'));

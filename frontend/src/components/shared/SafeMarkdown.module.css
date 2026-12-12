@@ -60,7 +60,8 @@
 :is(.answer, .answerFinal) hr { margin: 1.4em 0; border: 0; border-top: 1px solid var(--line); }
 :is(.answer, .answerFinal) a { color: var(--brand); text-decoration-thickness: 1px; text-underline-offset: 3px; overflow-wrap: anywhere; }
 :is(.answer, .answerFinal) code { padding: 2px 5px; border-radius: 6px; background: var(--surface-muted); font-family: var(--font-mono); font-size: .9em; }
-:is(.answer, .answerFinal) .codeBlock pre code { padding: 0; background: transparent; font-size: inherit; white-space: pre; }
+:is(.answer, .answerFinal) .codeBlock code,
+.document .codeBlock code { padding: 0; background: transparent; }
 :is(.answer, .answerFinal) .tableScroll { margin: 12px 0; }
 :is(.answer, .answerFinal) .tableScroll table { min-width: 480px; }
 
@@ -105,42 +106,44 @@
 .document code { padding: 2px 5px; border-radius: 6px; background: var(--surface-muted); font-family: var(--font-mono); font-size: .9em; }
 
 .codeBlock {
-  position: relative;
   max-width: 100%;
   margin: 20px 0;
   border: 1px solid var(--line);
   border-radius: var(--radius-button);
   background: var(--surface-soft);
+  overflow: hidden;
 }
 
-.codeBlock pre {
-  max-width: 100%;
-  margin: 0;
-  padding: 42px 16px 16px;
-  overflow-x: auto;
-  color: var(--ink-soft);
-  font-family: var(--font-mono);
-  font-size: var(--fs-ui);
-  line-height: var(--lh-ui);
+.codeToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
 }
 
-.codeBlock pre code { padding: 0; background: transparent; font-size: inherit; white-space: pre; }
+.codeLanguage { color: var(--muted); font-family: var(--font-mono); font-size: var(--fs-meta); text-transform: lowercase; }
 
-.copyButton {
-  position: absolute;
-  z-index: 1;
-  top: 7px;
-  right: 7px;
+.codeActions { display: flex; gap: 4px; }
+
+.codeActions button {
   width: 30px;
   height: 30px;
   display: grid;
   place-items: center;
   padding: 0;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line);
   border-radius: var(--radius-xs);
   background: var(--surface);
   color: var(--muted);
 }
+
+.codeActions button:hover { border-color: var(--line-strong); }
+.codeActions button[aria-pressed='true'] { color: var(--brand); background: var(--brand-soft); border-color: var(--line-strong); }
+.codeActions button:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+
 
 .tableScroll {
   box-sizing: border-box;

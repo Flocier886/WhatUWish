@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  artifactFacet, formatByteSize, previewCodeLanguage, previewKindMeta, previewKindSupportsSource, previewOversize,
+  artifactFacet, formatByteSize, previewCodeLanguage, previewKindMeta, previewKindSupportsSource,
+  previewOversize, previewUsesDiffRenderer,
 } from './previewKindCatalog';
 
 describe('previewKindCatalog', () => {
@@ -37,6 +38,14 @@ describe('previewKindCatalog', () => {
     expect(previewCodeLanguage({ kind: 'code', schemaVersion: 'v1', params: { language: ' TS ' } })).toBe('ts');
     expect(previewCodeLanguage({ kind: 'code', schemaVersion: 'v1', params: { language: 3 } })).toBe('');
     expect(previewCodeLanguage(undefined)).toBe('');
+  });
+
+  it('diff kind 与扩展名/language 分派', () => {
+    expect(previewKindMeta('diff')).toMatchObject({ label: 'Diff', sourceCapable: true });
+    expect(artifactFacet('diff')).toBe('code');
+    expect(previewUsesDiffRenderer({ kind: 'code', schemaVersion: 'v1' }, 'changes.diff')).toBe(true);
+    expect(previewUsesDiffRenderer({ kind: 'text', schemaVersion: 'v1', params: { language: 'patch' } }, 'a.txt')).toBe(true);
+    expect(previewUsesDiffRenderer({ kind: 'code', schemaVersion: 'v1', params: { language: 'ts' } }, 'main.ts')).toBe(false);
   });
 
   it('字节格式化', () => {

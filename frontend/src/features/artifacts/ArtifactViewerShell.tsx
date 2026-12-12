@@ -7,7 +7,7 @@ import { ArtifactPreviewContent } from './ArtifactPreviewContent';
 import { artifactTypePresentation } from './artifactTypePresentation';
 import { artifactProvenanceSourceLabel, artifactProvenanceSourceTypeLabel } from './library/artifactDisplay';
 import type { ArtifactContentDataSource } from './gateway/ArtifactContentDataSource';
-import { artifactRendererRegistry } from './renderers/artifactRenderers';
+import { artifactRendererRegistry, resolveArtifactPreviewDescriptor } from './renderers/artifactRenderers';
 import { useArtifactDownload } from './useArtifactDownload';
 import { accessPresentation, fromReference, hasVersionHistory, isPreviewAvailable } from './view/ArtifactView';
 import { ArtifactHistoryPreview } from './versions/ArtifactHistoryPreview';
@@ -69,10 +69,14 @@ export function ArtifactViewerShell(props: ArtifactViewerShellProps) {
   const versionEntryVisible = view.access.state === 'AVAILABLE' && versionHistory.canUseVersions
     && (hasVersionHistory(view) || versionHistory.versionCount >= 2);
   const access = accessPresentation(view);
-  const Renderer = view.preview ? artifactRendererRegistry.resolve(view.preview) : undefined;
+  const descriptor = useMemo(
+    () => resolveArtifactPreviewDescriptor(view.preview, view.name),
+    [view.name, view.preview],
+  );
+  const Renderer = descriptor ? artifactRendererRegistry.resolve(descriptor) : undefined;
   const previewReady = isPreviewAvailable(view) && view.capabilities.preview && Boolean(Renderer);
   const sizeLabel = formatSize(view.size);
-  const typePresentation = artifactTypePresentation({ preview: view.preview, mimeType: view.mimeType });
+  const typePresentation = artifactTypePresentation({ preview: descriptor, mimeType: view.mimeType });
   const sourceLabel = artifactProvenanceSourceLabel(view.provenance.sourceName);
   const sourceTypeLabel = artifactProvenanceSourceTypeLabel(view.provenance.sourceType);
   const TypeIcon = typePresentation.icon;

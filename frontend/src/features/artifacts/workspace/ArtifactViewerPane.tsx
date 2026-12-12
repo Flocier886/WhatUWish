@@ -12,7 +12,7 @@ import {
   formatByteSize, previewCodeLanguage, previewKindMeta, previewKindSupportsSource, previewOversize,
 } from '../preview/previewKindCatalog';
 import { ArtifactRendererErrorBoundary } from '../renderers/ArtifactRendererErrorBoundary';
-import { artifactRendererRegistry } from '../renderers/artifactRenderers';
+import { artifactRendererRegistry, resolveArtifactPreviewDescriptor } from '../renderers/artifactRenderers';
 import { useArtifactDownload } from '../useArtifactDownload';
 import { accessPresentation, fromReference, hasVersionHistory, isPreviewAvailable } from '../view/ArtifactView';
 import { ArtifactHistoryPreview } from '../versions/ArtifactHistoryPreview';
@@ -86,9 +86,9 @@ export function ArtifactViewerPane({
   const versionEntryVisible = view.access.state === 'AVAILABLE' && versionHistory.canUseVersions
     && (hasVersionHistory(view) || versionHistory.versionCount >= 2);
   const access = accessPresentation(view);
-  const presentation = artifactTypePresentation({ preview: view.preview, mimeType: view.mimeType });
+  const descriptor = resolveArtifactPreviewDescriptor(view.preview, view.name);
+  const presentation = artifactTypePresentation({ preview: descriptor, mimeType: view.mimeType });
   const TypeIcon = presentation.icon;
-  const descriptor = view.preview;
   const kindMeta = previewKindMeta(descriptor?.kind);
   const Renderer = descriptor ? artifactRendererRegistry.resolve(descriptor) : undefined;
   const oversize = previewOversize(descriptor?.kind, view.size);
@@ -263,6 +263,7 @@ export function ArtifactViewerPane({
             scrollRootRef={scrollRootRef}
             descriptor={descriptor ?? undefined}
             fileName={view.name}
+            size={view.size}
             zoom={viewState.zoom}
             fitWidth={viewState.fitWidth}
             expandedPaths={viewState.expandedPaths}
