@@ -18,12 +18,17 @@ import { Button, EmptyState, ErrorState, IconButton, InlineNotice, Skeleton } fr
 import { TaskComposer } from '@/features/agents/TaskComposer';
 import { ConversationStream } from '@/features/conversation/ConversationStream';
 import type { PendingRunState } from '@/features/conversation/PendingRunMessage';
+import { buildConversationTurns } from '@/features/conversation/conversation-turns';
+import { ConversationTurnNavigator } from '@/features/conversation/ConversationTurnNavigator';
+import { useActiveTurnKey } from '@/features/conversation/useActiveTurnKey';
+import type { TurnJumpRequest } from '@/features/conversation/VirtualizedTurnList';
 import { UserInputDock } from '@/features/conversation/UserInputDock';
 import {
   deriveSessionUserInputs, requestUserInputDockFocus, selectActiveUserInput,
 } from '@/features/conversation/user-input';
 import { useFollowLatestOutput } from '@/features/conversation/useFollowLatestOutput';
 import { projectRuntimeOperations } from '@/domain/runtime/runtime-operation';
+import { selectSessionRuns } from '@/domain/runtime/selectors';
 import type { RuntimeConsoleState } from '@/domain/runtime/types';
 import type { UserInputAnswerItem } from '@/gateways/RuntimeDataSource';
 import type { RuntimeWorkspaceTarget } from '@/features/runtime-workspace/runtime-workspace-target';
@@ -164,6 +169,19 @@ export function ChatPage() {
   const [cancelNote, setCancelNote] = useState<string>();
   const runLookupKey = useRef('');
   const conversationRef = useRef<HTMLDivElement>(null);
+  // 长会话虚拟化需要真实滚动容器；ref 回调同时更新 ref 与 state，首帧后即可窗口化。
+  const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);
+  const bindConversationNode = useCallback((node: HTMLDivElement | null) => {
+    conversationRef.current = node;
+    setScrollElement(node);
+  }, []);
+  // 逐轮导航点选：token 递增确保重复点选同一轮也会重新滚动。
+  const turnJumpToken = useRef(0);
+  const [turnJump, setTurnJump] = useState<TurnJumpRequest | null>(null);
+  const jumpToTurn = useCallback((key: string) => {
+    turnJumpToken.current += 1;
+    setTurnJump({ key, token: turnJumpToken.current });
+  }, []);
   const inspectorTriggerRef = useRef<HTMLButtonElement>(null);
   // 唯一 host 由工具行/入口打开时，关闭后焦点回到实际触发行。
   const hostTriggerRef = useRef<HTMLElement | null>(null);
@@ -195,6 +213,23 @@ export function ChatPage() {
     if (pending?.runId && state.runsById[pending.runId]) setPending(undefined);
   }, [pending, state.runsById]);
   useEffect(() => { setPending(undefined); }, [sessionId]);
+
+  // 逐轮导航与虚拟化消费同一轮模型；流式 delta 只改 Run 内部，不改变轮数组身份。
+  // 顺序必须与画面一致：RUN_CREATED 前插、历史快照后插，id 数组顺序不可直接展示。
+  const turnRuns = useMemo(
+    () => selectSessionRuns({
+      activeSessionId: state.activeSessionId,
+      runIdsBySession: state.runIdsBySession,
+      runsById: state.runsById,
+    }),
+    [state.activeSessionId, state.runIdsBySession, state.runsById],
+  );
+  const conversationTurns = useMemo(
+    () => buildConversationTurns(turnRuns, pendingRun?.task),
+    [turnRuns, pendingRun?.task],
+  );
+  const turnKeys = useMemo(() => conversationTurns.map((turn) => turn.key), [conversationTurns]);
+  const activeTurnKey = useActiveTurnKey(conversationRef, turnKeys);
 
   const cancellingActiveRun = Boolean(activeRunId && cancellingRunIds.has(activeRunId));
   // 错误来源独立于停止入口：409/404 后入口消失，错误仍需可见，并保留对应 runId 供重试/刷新。
@@ -366,6 +401,7 @@ export function ChatPage() {
 
   useEffect(() => {
     setCancelNote(undefined);
+    setTurnJump(null);
     autoOpenedProcessRuns.current = new Set();
     manuallyClosedRun.current = '';
     autoOpenPendingRun.current = undefined;
@@ -601,7 +637,8 @@ export function ChatPage() {
     if (!container) return;
     const frame = window.requestAnimationFrame(() => {
       const node = container.querySelector(`[data-run-id="${focusRun.runId}"] [data-run-summary]`);
-      if (!(node instanceof HTMLElement)) return;
+      // 长会话虚拟化后，深链/选中的旧 Run 可能尚未挂载；交给逐轮跳转先把它纳入窗口。
+      if (!(node instanceof HTMLElement)) { jumpToTurn(focusRun.runId); return; }
       const top = node.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop - 12;
       container.scrollTop = Math.max(0, top);
     });
@@ -693,7 +730,8 @@ export function ChatPage() {
               <Button variant="secondary" onClick={() => navigate('/')}>回工作台</Button></>} /></div>
           : <div className={`wb-chat${dockedHost && inspectorOpen ? ' wb-chat-host-docked' : ''}`}>
             <ConnectionStatusNotice streamState={state.streamState} />
-            <div className="conversation-scroll" ref={conversationRef} onScroll={onScroll} data-testid="conversation-scroll">
+            <ConversationTurnNavigator turns={conversationTurns} activeKey={activeTurnKey} onJump={jumpToTurn} />
+            <div className="conversation-scroll" ref={bindConversationNode} onScroll={onScroll} data-testid="conversation-scroll">
               <ConversationStream state={state} operationsByRunId={operationsByRunId} desktopControls={desktopControls}
                 onCompleteDesktopControl={completeDesktopControl} workspaceTarget={workspace.target}
                 onWorkspaceSelect={selectWorkspaceTarget} onOpenArtifacts={openArtifactsList}
@@ -702,7 +740,8 @@ export function ChatPage() {
                 userInputsByRunId={userInputSnapshots} lastAnsweredRequestId={lastAnsweredRequestId}
                 onFocusUserInput={requestUserInputDockFocus} onResumeUserInput={handleResumeUserInput}
                 onContinue={() => handleContinueRun()}
-                pendingRun={pendingRun} />
+                pendingRun={pendingRun}
+                scrollElement={scrollElement} turnJump={turnJump} />
             </div>
             <div className="chat-composer-shell">
               {hasUnreadOutput && <Button size="sm" variant="secondary" className="return-latest-button"

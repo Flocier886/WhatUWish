@@ -446,6 +446,25 @@
   text-align: center;
 }
 
+/* T-20261210-48 S8：轮容器统一承接段间距。
+   虚拟行是绝对定位的，子 article 的 margin 不再参与父高度计算，
+   所以间距放到容器 padding-bottom，测高才准确。 */
+.conversation-turn {
+  display: flow-root;
+  padding-bottom: 32px;
+}
+
+.conversation-turn > .conversation-run {
+  margin-bottom: 0;
+}
+
+/* 点选导航后焦点落到目标轮；用可见轮廓标出当前落点。 */
+.conversation-turn:focus {
+  outline: 2px solid var(--brand);
+  outline-offset: 6px;
+  border-radius: 2px;
+}
+
 /* T-39 / T-61：桌面 host 停靠时边距收到 20px，1440 三栏仍保证正文 prose ≥620px。 */
 .wb-chat-host-docked .conversation-stream,
 .wb-chat-host-docked .conversation-welcome,

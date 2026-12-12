@@ -12,6 +12,7 @@ import {
   type RunTimelineToolItem, type ToolFamily, type ToolGroupSummary,
 } from '@/domain/runtime/run-timeline';
 import { projectRuntimeOperations, type RuntimeOperation } from '@/domain/runtime/runtime-operation';
+import { selectSessionRuns } from '@/domain/runtime/selectors';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import { artifactTypePresentation } from '@/features/artifacts/artifactTypePresentation';
 import { fromReference } from '@/features/artifacts/view/ArtifactView';
@@ -25,6 +26,8 @@ import { LlmLiveTurn, type LlmLiveTurnModel } from './LlmLiveTurn';
 import { PendingRunMessage, type PendingRunState } from './PendingRunMessage';
 import { UserInputMarker } from './UserInputMarker';
 import type { UserInputSnapshot } from './user-input';
+import { buildConversationTurns, PENDING_TURN_ID, type ConversationTurn } from './conversation-turns';
+import { VirtualizedTurnList, type TurnJumpRequest } from './VirtualizedTurnList';
 import styles from './RunTimeline.module.css';
 
 const welcomeSuggestions = [
@@ -637,8 +640,20 @@ function RunConversation({
   </article>;
 }
 
-export function ConversationStream({ state, operationsByRunId = {}, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect = () => undefined, onOpenArtifacts, onSuggestionSelect, hasEarlierRuns = false, loadingEarlierRuns = false, onLoadEarlier = () => undefined, userInputsByRunId = {}, lastAnsweredRequestId, onFocusUserInput, onResumeUserInput, onContinue, pendingRun }: { state: RuntimeConsoleState; operationsByRunId?: Record<string, RuntimeOperation[]>; desktopControls?: DesktopControlPayload[]; onCompleteDesktopControl?: (controlId: string) => Promise<boolean>; workspaceTarget?: RuntimeWorkspaceTarget; onWorkspaceSelect?: (target: RuntimeWorkspaceTarget) => void; onOpenArtifacts?: () => void; onSuggestionSelect?(suggestion: string): void; hasEarlierRuns?: boolean; loadingEarlierRuns?: boolean; onLoadEarlier?(): void; userInputsByRunId?: Record<string, UserInputSnapshot>; lastAnsweredRequestId?: string; onFocusUserInput?(): void; onResumeUserInput?(runId: string, requestId: string): void; /** P2-6：失败/步数上限后发送“继续”并聚焦输入框。 */ onContinue?(runId: string): void; /** 已发送但首个 Run 尚未创建时展示的本地待启动反馈。 */ pendingRun?: PendingRunState }) {
-  const runs = useMemo(() => (state.runIdsBySession[state.activeSessionId] ?? []).map((runId) => state.runsById[runId]).filter((run): run is RunSummary => Boolean(run)).sort((left, right) => (left.startedAt ?? '').localeCompare(right.startedAt ?? '')), [state]);
+export function ConversationStream({ state, operationsByRunId = {}, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect = () => undefined, onOpenArtifacts, onSuggestionSelect, hasEarlierRuns = false, loadingEarlierRuns = false, onLoadEarlier = () => undefined, userInputsByRunId = {}, lastAnsweredRequestId, onFocusUserInput, onResumeUserInput, onContinue, pendingRun, scrollElement, turnJump }: { state: RuntimeConsoleState; operationsByRunId?: Record<string, RuntimeOperation[]>; desktopControls?: DesktopControlPayload[]; onCompleteDesktopControl?: (controlId: string) => Promise<boolean>; workspaceTarget?: RuntimeWorkspaceTarget; onWorkspaceSelect?: (target: RuntimeWorkspaceTarget) => void; onOpenArtifacts?: () => void; onSuggestionSelect?(suggestion: string): void; hasEarlierRuns?: boolean; loadingEarlierRuns?: boolean; onLoadEarlier?(): void; userInputsByRunId?: Record<string, UserInputSnapshot>; lastAnsweredRequestId?: string; onFocusUserInput?(): void; onResumeUserInput?(runId: string, requestId: string): void; /** P2-6：失败/步数上限后发送“继续”并聚焦输入框。 */ onContinue?(runId: string): void; /** 已发送但首个 Run 尚未创建时展示的本地待启动反馈。 */ pendingRun?: PendingRunState; /** 真实滚动容器；用于长会话窗口化，空值时降级为全量渲染。 */ scrollElement?: HTMLElement | null; /** 逐轮导航点选请求。 */ turnJump?: TurnJumpRequest | null }) {
+  // 与 ChatPage 的轮模型共用同一有序选择器；渲染顺序不得由导航组件二次排序。
+  const runs = useMemo(
+    () => selectSessionRuns({
+      activeSessionId: state.activeSessionId,
+      runIdsBySession: state.runIdsBySession,
+      runsById: state.runsById,
+    }),
+    [state.activeSessionId, state.runIdsBySession, state.runsById],
+  );
+  // 轮模型只按 Run 快照派生：一个 Run 即一轮“用户输入 + 过程/回答”。
+  // LLM delta 只改草稿、不动 runsById，因此流式期间 turns 身份稳定。
+  const turns = useMemo(() => buildConversationTurns(runs, pendingRun?.task), [runs, pendingRun?.task]);
+  const liveTailKey = turns.at(-1)?.key;
   const loadIssue = [...state.issues].reverse().find((issue) => issue.sessionId === state.activeSessionId && issue.id.startsWith('conversation-'));
   if (runs.length === 0 && loadIssue) return <section className="conversation-welcome" role="alert">
     <CircleAlert size={24} /><h1>无法打开此会话</h1><p>{loadIssue.message}</p>
@@ -651,13 +666,22 @@ export function ConversationStream({ state, operationsByRunId = {}, desktopContr
       {welcomeSuggestions.map((suggestion) => <button key={suggestion} type="button" onClick={() => onSuggestionSelect?.(suggestion)}>{suggestion}</button>)}
     </div>
   </section>;
+  const renderTurn = (turn: ConversationTurn) => {
+    if (turn.key === PENDING_TURN_ID) {
+      return pendingRun ? <PendingRunMessage {...pendingRun} /> : null;
+    }
+    const run = state.runsById[turn.key];
+    if (!run) return null;
+    return <RunConversation run={run} state={state} operations={operationsByRunId[run.runId] ?? []} desktopControls={desktopControls.filter((control) => control.sourceRunId === run.runId)} onCompleteDesktopControl={onCompleteDesktopControl} workspaceTarget={workspaceTarget} onWorkspaceSelect={onWorkspaceSelect} onOpenArtifacts={onOpenArtifacts} userInput={userInputsByRunId[run.runId]} lastAnsweredRequestId={lastAnsweredRequestId} onFocusUserInput={onFocusUserInput} onResumeUserInput={onResumeUserInput} onContinue={onContinue} />;
+  };
+
   return <section className="conversation-stream" aria-label="当前会话消息">
     {(hasEarlierRuns || loadingEarlierRuns) && <div className="conversation-earlier">
       <button type="button" disabled={loadingEarlierRuns} onClick={onLoadEarlier}>
         {loadingEarlierRuns ? '正在加载更早记录…' : '加载更早记录'}
       </button>
     </div>}
-    {runs.map((run) => <RunConversation key={run.runId} run={run} state={state} operations={operationsByRunId[run.runId] ?? []} desktopControls={desktopControls.filter((control) => control.sourceRunId === run.runId)} onCompleteDesktopControl={onCompleteDesktopControl} workspaceTarget={workspaceTarget} onWorkspaceSelect={onWorkspaceSelect} onOpenArtifacts={onOpenArtifacts} userInput={userInputsByRunId[run.runId]} lastAnsweredRequestId={lastAnsweredRequestId} onFocusUserInput={onFocusUserInput} onResumeUserInput={onResumeUserInput} onContinue={onContinue} />)}
-    {pendingRun && <PendingRunMessage {...pendingRun} />}
+    <VirtualizedTurnList turns={turns} liveTailKey={liveTailKey} sessionKey={state.activeSessionId}
+      scrollElement={scrollElement} jump={turnJump} renderTurn={renderTurn} />
   </section>;
 }

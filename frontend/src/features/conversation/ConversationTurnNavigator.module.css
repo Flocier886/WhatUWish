@@ -1,0 +1,219 @@
+.nav {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  z-index: 18;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.toggle {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+  box-shadow: var(--shadow-soft);
+  cursor: pointer;
+  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+}
+
+.toggle:hover {
+  color: var(--ink);
+  background: var(--surface-soft);
+}
+
+.toggle:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.count {
+  letter-spacing: .01em;
+}
+
+.panel {
+  pointer-events: auto;
+  position: absolute;
+  top: 50%;
+  right: 52px;
+  display: flex;
+  flex-direction: column;
+  width: min(340px, calc(100vw - 88px));
+  max-height: min(70vh, 560px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-soft);
+  transform: translateY(-50%);
+  overflow: hidden;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 12px 8px 14px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-soft);
+  font-size: var(--fs-sm);
+}
+
+.close {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.close:hover { background: var(--surface-muted); color: var(--ink); }
+.close:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+
+.list {
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.item:hover { background: var(--surface-soft); }
+
+.item:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -1px;
+}
+
+.item[aria-current="true"] {
+  border-color: var(--line);
+  background: var(--brand-soft);
+}
+
+.index {
+  flex: none;
+  min-width: 20px;
+  padding-top: 1px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.item[aria-current="true"] .index { color: var(--brand); }
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.preview {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  color: var(--ink-soft);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.status[data-status="RUNNING"] .dot,
+.status[data-status="CONNECTING"] .dot,
+.status[data-status="PENDING"] .dot { background: var(--brand); }
+.status[data-status="WAITING_USER_INPUT"] .dot { background: var(--warning); }
+.status[data-status="FAILED"] .dot { background: var(--danger); }
+.status[data-status="CANCELLED"] .dot { background: var(--muted-soft); }
+.status[data-status="COMPLETED"] .dot { background: var(--success); }
+
+@media (max-width: 900px) {
+  .nav {
+    top: 10px;
+    right: 10px;
+    transform: none;
+  }
+
+  .panel {
+    top: 50px;
+    right: 0;
+    left: auto;
+    width: min(340px, calc(100vw - 20px));
+    max-height: min(58vh, 420px);
+    transform: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .nav {
+    top: 10px;
+    right: 10px;
+  }
+
+  .panel {
+    position: fixed;
+    /* 入口在 wb-chat 顶部 10px（页头下方），面板从入口下沿开始，避免盖住入口。 */
+    top: 104px;
+    right: 10px;
+    left: 10px;
+    /* 底部固定让出 composer 与“回到最新”按钮，面板不盖住输入区。 */
+    bottom: 244px;
+    width: auto;
+    max-height: none;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toggle { transition: none; }
+}
