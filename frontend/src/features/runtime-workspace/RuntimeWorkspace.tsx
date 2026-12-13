@@ -379,7 +379,9 @@ export function RuntimeWorkspace(props: RuntimeWorkspaceProps) {
       <Header props={props} mobile />
       <WorkspaceTabs props={props} />
       {desktopDegraded && <p className={styles.degradeNotice} role="status">该桌面接管已结束</p>}
-      <div className={styles.scroll}><WorkspaceContent props={props} /></div>
+      <div className={styles.scroll} role="region" aria-label="运行详情内容" tabIndex={0}>
+        <WorkspaceContent props={props} />
+      </div>
     </div>;
   }
 
@@ -391,11 +393,13 @@ export function RuntimeWorkspace(props: RuntimeWorkspaceProps) {
         <Header props={props} />
         <WorkspaceTabs props={props} />
         {desktopDegraded && <p className={styles.degradeNotice} role="status">该桌面接管已结束</p>}
-        <div className={styles.scroll}><WorkspaceContent props={props} /></div>
+        <div className={styles.scroll} role="region" aria-label="运行详情内容" tabIndex={0}>
+          <WorkspaceContent props={props} />
+        </div>
       </>}
     </aside>
     <Dialog.Root open={props.mobileOpen} onOpenChange={props.onMobileOpenChange}>
-      <Dialog.Portal><Dialog.Overlay className={styles.overlay} /><Dialog.Content className={styles.mobile} aria-describedby={undefined} onCloseAutoFocus={(event) => { event.preventDefault(); props.onMobileCloseAutoFocus(); }}><Header props={props} mobile titleAsDialog /><WorkspaceTabs props={props} /><div className={styles.scroll}><WorkspaceContent props={props} /></div></Dialog.Content></Dialog.Portal>
+      <Dialog.Portal><Dialog.Overlay className={styles.overlay} /><Dialog.Content className={styles.mobile} aria-describedby={undefined} onCloseAutoFocus={(event) => { event.preventDefault(); props.onMobileCloseAutoFocus(); }}><Header props={props} mobile titleAsDialog /><WorkspaceTabs props={props} /><div className={styles.scroll} role="region" aria-label="运行详情内容" tabIndex={0}><WorkspaceContent props={props} /></div></Dialog.Content></Dialog.Portal>
     </Dialog.Root>
   </>;
 }

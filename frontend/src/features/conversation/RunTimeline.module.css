@@ -877,6 +877,12 @@
   overflow-wrap: anywhere;
 }
 
+/* T-20261213-164：滚动区可 Tab 聚焦并可用方向键/PageDown 阅读；焦点环沿用全局 focus token。 */
+.reasoningBody:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
 .reasoningBody :is(p, ul, ol, pre) { margin: 0 0 6px; }
 .reasoningBody :is(ul, ol) { padding-left: 20px; }
 .reasoningBody > :last-child { margin-bottom: 0; }

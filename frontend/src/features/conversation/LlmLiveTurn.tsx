@@ -88,7 +88,8 @@ export function LlmLiveTurn({ turn }: { turn: LlmLiveTurnModel }) {
           data-testid="reasoning-summary" title={summary}>{summary}</span>}
         <ChevronDown className={reasoningOpen ? styles.chevronOpen : undefined} size={14} aria-hidden="true" />
       </button>
-      {reasoningOpen && <div id={reasoningPanelId} className={styles.reasoningBody}>
+      {reasoningOpen && <div id={reasoningPanelId} className={styles.reasoningBody}
+        role="region" aria-label="深度思考内容" tabIndex={0}>
         <SafeMarkdown content={turn.reasoning} variant="compact" />
       </div>}
     </section>}

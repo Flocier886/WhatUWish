@@ -121,6 +121,21 @@ describe('T-158 思考时长、步骤与收起摘要', () => {
     expect(summary).not.toContain('\n');
   });
 
+  it('T-20261213-164：展开的思考体是命名滚动区，Tab 可进入', async () => {
+    const user = userEvent.setup();
+    render(<LlmLiveTurn turn={turn({ reasoning: '先确认', reasoningStreaming: true })} />);
+    const body = document.getElementById('llm-reasoning-llm-live-turn');
+    expect(body).not.toBeNull();
+    expect(body).toHaveAttribute('role', 'region');
+    expect(body).toHaveAttribute('tabindex', '0');
+    expect(body).toHaveAccessibleName('深度思考内容');
+
+    await user.tab();
+    expect(screen.getByRole('button', { name: /深度思考/ })).toHaveFocus();
+    await user.tab();
+    expect(body).toHaveFocus();
+  });
+
   it('replay/终态无打字动画与光标', () => {
     render(<LlmLiveTurn turn={turn({
       reasoning: '回放里的思考', content: '回放正文', status: 'final', durationMs: 2_000, stepNo: 1,

@@ -19,6 +19,8 @@
 .desktopPreview footer { padding: 9px 12px; background: var(--surface); }
 .desktopPreview footer button { min-height: 34px; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border: 0; border-radius: var(--radius-button); color: var(--surface); background: var(--ink); }
 .scroll { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 18px; }
+/* T-20261213-164：滚动区可 Tab 聚焦并可用方向键/PageDown 阅读；焦点环沿用全局 focus token。 */
+.scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .detailBody { display: grid; gap: 18px; color: var(--ink-soft); font-size: var(--fs-ui); line-height: var(--lh-ui); }.detailBody section h3 { margin-bottom: 7px; color: var(--ink); font-size: var(--fs-ui); text-transform: none; }.detailBody section p { overflow-wrap: anywhere; }
 .facts, .detailList { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0; }.facts div, .detailList div { min-width: 0; padding: 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }.facts dt, .detailList dt { color: var(--muted); font-size: var(--fs-meta); }.facts dd, .detailList dd { margin: 3px 0 0; color: var(--ink-soft); overflow-wrap: anywhere; }
 .notice { padding: 10px 11px; border-radius: 8px; color: var(--muted); background: var(--surface-muted); }.error { padding: 10px 11px; border-radius: 8px; color: var(--red); background: var(--red-soft); }

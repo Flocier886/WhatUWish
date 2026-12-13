@@ -151,10 +151,19 @@ describe('RuntimeWorkspace', () => {
     expect(screen.queryByText('正在跟随最新')).not.toBeInTheDocument();
   });
 
+  it('T-20261213-164：详情滚动区可键盘聚焦且有可访问名称', () => {
+    render(<RuntimeWorkspace {...props()} />);
+    const regions = screen.getAllByRole('region', { name: '运行详情内容' });
+    expect(regions).toHaveLength(1);
+    expect(regions[0]).toHaveAttribute('tabindex', '0');
+  });
+
   it('移动 Sheet 关闭动作交给受控 Dialog 并保留同一详情内容', async () => {
     const runtimeProps = props();
     render(<RuntimeWorkspace {...runtimeProps} mobileOpen />);
-    expect(screen.getByRole('dialog')).toHaveTextContent('深度研究详情');
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('深度研究详情');
+    expect(within(dialog).getByRole('region', { name: '运行详情内容' })).toHaveAttribute('tabindex', '0');
     await userEvent.setup().click(screen.getByRole('button', { name: '关闭运行详情' }));
     expect(runtimeProps.onMobileOpenChange).toHaveBeenCalledWith(false);
   });
