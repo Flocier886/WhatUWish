@@ -104,7 +104,9 @@ export function usePdfDocument(source: PdfDocumentSource | undefined): PdfDocume
             inFlight.forEach((requestController) => requestController.abort());
             inFlight.clear();
           };
-          task = pdfjs.getDocument({ range: transport });
+          // T-20261213-169：range 模式禁用 pdf.js 预取，只有解析/渲染需要的
+          // 区间才向网关请求字节；url/整包路径保持原样。
+          task = pdfjs.getDocument({ range: transport, disableAutoFetch: true });
         }
         loadingTask = task;
 

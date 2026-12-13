@@ -35,6 +35,7 @@ const mockState = vi.hoisted(() => ({
   documentGate: null as null | { promise: Promise<void>; release: () => void },
   rangeRequests: [] as Array<{ begin: number; end: number }>,
   receivedRanges: [] as Array<{ begin?: number; chunk?: Uint8Array }>,
+  documentParams: [] as Array<Record<string, unknown>>,
   cleanupCount: 0,
   destroyCount: 0,
 }));
@@ -108,7 +109,8 @@ vi.mock('pdfjs-dist', () => {
     GlobalWorkerOptions: {},
     TextLayer,
     PDFDataRangeTransport,
-    getDocument: (params?: { range?: PDFDataRangeTransport }) => {
+    getDocument: (params?: { range?: PDFDataRangeTransport; data?: Uint8Array; disableAutoFetch?: boolean }) => {
+      mockState.documentParams.push({ ...(params ?? {}) });
       // 模拟 pdf.js：transportReady 后按 64 KiB 分块请求首个区间（end 为开区间）。
       if (params?.range) {
         params.range.transportReady(() => undefined);
@@ -183,6 +185,7 @@ beforeEach(() => {
   mockState.documentGate = null;
   mockState.rangeRequests.length = 0;
   mockState.receivedRanges.length = 0;
+  mockState.documentParams.length = 0;
   mockState.cleanupCount = 0;
   mockState.destroyCount = 0;
   mockState.pageSizesByPage.clear();
@@ -203,6 +206,17 @@ beforeEach(() => {
     ok: true,
     arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)),
   })));
+  // jsdom 未实现 blob URL；range 打印的整包原件依赖它。每个用例重新给出干净 stub。
+  Object.defineProperty(URL, 'createObjectURL', {
+    configurable: true,
+    writable: true,
+    value: vi.fn(() => 'blob:stub-original'),
+  });
+  Object.defineProperty(URL, 'revokeObjectURL', {
+    configurable: true,
+    writable: true,
+    value: vi.fn(),
+  });
 });
 
 afterEach(() => {
@@ -720,6 +734,9 @@ describe('T-20261213-139d PDF Range 装载', () => {
     await waitFor(() => expect(loadRange).toHaveBeenCalled());
     expect(loadRange.mock.calls[0].slice(0, 2)).toEqual([0, 64 * 1024 - 1]);
     expect(fetch).not.toHaveBeenCalled();
+    // T-20261213-169：range 装载禁用 pdf.js 预取；url/整包路径不得带此参数。
+    const rangeParams = mockState.documentParams.find((params) => params.range);
+    expect(rangeParams?.disableAutoFetch).toBe(true);
     expect(screen.getByRole('region', { name: 'PDF 页面滚动区' })).toBeInTheDocument();
     expect(capturedSignal?.aborted).toBe(false);
 
@@ -745,6 +762,144 @@ describe('T-20261213-139d PDF Range 装载', () => {
     unmount();
     await waitFor(() => expect(mockState.cleanupCount).toBeGreaterThanOrEqual(1));
     expect(mockState.destroyCount).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('T-20261213-169 PDF Range 按需字节与打印', () => {
+  const renderRange = (
+    numPages: number,
+    loadRange = vi.fn(async () => ({ bytes: new Uint8Array(8), totalSize: 1000 })),
+  ) => {
+    mockState.numPages = numPages;
+    mockState.pageWidth = 600;
+    mockState.pageHeight = 800;
+    return render(<PdfArtifactRenderer
+      preview={{ kind: 'pdf-range', totalSize: 1000, loadRange }}
+      scrollRootRef={createRef<HTMLDivElement>()}
+      loadViewerCss={() => Promise.resolve()}
+    />);
+  };
+
+  const createFakePopup = (initialReadyState: string) => {
+    const order: string[] = [];
+    const listeners: EventListener[] = [];
+    let href = 'about:blank';
+    let readyState = initialReadyState;
+    const print = vi.fn();
+    const focus = vi.fn();
+    const close = vi.fn();
+    const popup: Record<string, unknown> = {
+      opener: {} as Window | null,
+      focus,
+      print,
+      close,
+      addEventListener: vi.fn((type: string, listener: EventListenerOrEventListenerObject) => {
+        if (type !== 'load') return;
+        order.push('listen');
+        listeners.push(typeof listener === 'function'
+          ? listener
+          : (event) => listener.handleEvent(event));
+      }),
+    };
+    Object.defineProperty(popup, 'document', {
+      configurable: true,
+      get: () => ({ get readyState() { return readyState; } }),
+    });
+    Object.defineProperty(popup, 'location', {
+      configurable: true,
+      get: () => ({
+        get href() { return href; },
+        set href(value: string) { href = value; order.push('navigate'); },
+      }),
+    });
+    return {
+      popup: popup as unknown as Window,
+      order,
+      print,
+      focus,
+      close,
+      href: () => href,
+      setReadyState: (value: string) => { readyState = value; },
+      fireLoad: () => {
+        act(() => {
+          listeners.forEach((listener) => listener(new Event('load')));
+          listeners.forEach((listener) => listener(new Event('load')));
+        });
+      },
+    };
+  };
+
+  it('url 整包路径不传 disableAutoFetch', async () => {
+    render(<PdfArtifactRenderer
+      preview={{ kind: 'binary', objectUrl: 'blob:pdf-url' }}
+      scrollRootRef={createRef<HTMLDivElement>()}
+      loadViewerCss={() => Promise.resolve()}
+    />);
+
+    await waitFor(() => expect(mockState.documentParams.length).toBeGreaterThan(0));
+    expect(fetch).toHaveBeenCalledWith('blob:pdf-url');
+    expect(mockState.documentParams[0].disableAutoFetch).toBeUndefined();
+  });
+
+  it('range 打印在导航前注册 load 监听，load 只触发一次 print()', async () => {
+    const user = userEvent.setup();
+    const fake = createFakePopup('loading');
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(fake.popup);
+
+    renderRange(1);
+    const printButton = screen.getByRole('button', { name: '打印' });
+    await waitFor(() => expect(printButton).toBeEnabled());
+    await user.click(printButton);
+
+    await waitFor(() => expect(fake.href()).toBe('blob:stub-original'));
+    expect(openSpy).toHaveBeenCalledWith('about:blank', '_blank');
+    // 旧实现先导航后挂监听；这里必须是监听先于导航，才接得到 blob 的 load。
+    expect(fake.order).toEqual(['listen', 'navigate']);
+    expect(fake.print).not.toHaveBeenCalled();
+
+    fake.fireLoad();
+    expect(fake.print).toHaveBeenCalledTimes(1);
+    expect(fake.focus).toHaveBeenCalled();
+  });
+
+  it('range 打印漏掉 load 时由 readyState 短轮询兜底，同样只 print() 一次', async () => {
+    const user = userEvent.setup();
+    const fake = createFakePopup('loading');
+    vi.spyOn(window, 'open').mockReturnValue(fake.popup);
+
+    renderRange(1);
+    const printButton = screen.getByRole('button', { name: '打印' });
+    await waitFor(() => expect(printButton).toBeEnabled());
+    await user.click(printButton);
+    await waitFor(() => expect(fake.href()).toBe('blob:stub-original'));
+
+    // 模拟 load 事件丢失，只把弹窗文档置为 complete。
+    fake.setReadyState('complete');
+    await waitFor(() => expect(fake.print).toHaveBeenCalledTimes(1));
+
+    fake.fireLoad();
+    expect(fake.print).toHaveBeenCalledTimes(1);
+  });
+
+  it('range 首屏不为可视区外缓冲页预渲染，跳末页才挂载并渲染该页', async () => {
+    const user = userEvent.setup();
+    renderRange(3);
+    await waitFor(() => expect(document.querySelectorAll('[data-pdf-page]')).toHaveLength(3));
+    resizeScrollerTo(400, 700);
+
+    await waitFor(() => expect(pageSlot(1)).toHaveAttribute('data-mounted', 'true'));
+    // 视口 700 / 页高 ≈533：第 1–2 页可见，第 3 页是离屏缓冲页，range 模式不得预渲染，
+    // 否则会为了末页大图像提前发整段 Range，跳页时自然看不到“新请求”。
+    await waitFor(() => expect(pageSlot(2)).toHaveAttribute('data-mounted', 'true'));
+    expect(pageSlot(3)).toHaveAttribute('data-mounted', 'false');
+    expect(mockState.renderedPages).not.toContain(3);
+
+    const pageInput = screen.getByLabelText('页码');
+    await user.clear(pageInput);
+    await user.type(pageInput, '3{Enter}');
+
+    await waitFor(() => expect(pageSlot(3)).toHaveAttribute('data-mounted', 'true'));
+    await waitFor(() => expect(mockState.renderedPages).toContain(3));
   });
 });
 

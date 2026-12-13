@@ -454,16 +454,34 @@ export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadP
    * `readyState` 在 `window.open()` 返回时通常已是 `complete`，用它触发
    * print() 会打印空白页。这里只注册目标窗口的 `load` 后打印，且用
    * `printed` 防重入；拿不到窗口引用按弹窗拦截处理。
+   *
+   * T-20261213-169：range 模式必须**在导航前**注册监听。blob 原件可能在
+   * `location.href = url` 后立刻完成 load，旧实现导航后才挂监听会漏掉事件
+   * （W5 `printCalls=0`）。另加短轮询兜底，但必须已离开 about:blank 且
+   * `readyState === 'complete'` 才打印，避免把空白中转页打出；两条通道共用
+   * `printed`，保证恰好一次。
    */
   const printOriginal = useCallback(() => {
     if (!objectUrl && !rangePreview) return;
     setPopupNotice(undefined);
 
-    const attachPrint = (opened: Window) => {
+    interface PrintAttachment {
+      markNavigated: () => void;
+      cancel: () => void;
+    }
+
+    const attachPrint = (opened: Window, pollReady: boolean): PrintAttachment => {
       let printed = false;
+      let navigated = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+
       const triggerPrint = () => {
         if (printed) return;
         printed = true;
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
         try {
           opened.focus?.();
           opened.print?.();
@@ -471,15 +489,52 @@ export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadP
           setPopupNotice(PDF_POPUP_BLOCKED_MESSAGE);
         }
       };
+
       if (typeof opened.addEventListener === 'function') {
         opened.addEventListener('load', triggerPrint, { once: true });
       } else {
         opened.onload = triggerPrint;
       }
+
+      if (pollReady) {
+        let attempts = 0;
+        const poll = () => {
+          if (printed) return;
+          if (navigated) {
+            let complete = false;
+            try {
+              complete = opened.document?.readyState === 'complete'
+                && opened.location?.href !== 'about:blank';
+            } catch {
+              complete = false;
+            }
+            if (complete) {
+              triggerPrint();
+              return;
+            }
+          }
+          attempts += 1;
+          // 约 3s：原件已整包加载到内存，blob 导航通常很快；超时后不再轮询。
+          if (attempts >= 60) return;
+          timer = setTimeout(poll, 50);
+        };
+        timer = setTimeout(poll, 50);
+      }
+
+      return {
+        markNavigated: () => { navigated = true; },
+        cancel: () => {
+          if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+          printed = true;
+        },
+      };
     };
 
     if (!objectUrl) {
-      // range 模式：先同步打开窗口避免拦截，整包就绪后再导航并打印。
+      // range 模式：先同步打开窗口避免拦截；监听先于整包就绪/导航挂载。
       const opened = window.open('about:blank', '_blank');
       if (!opened) {
         setPopupNotice(PDF_POPUP_BLOCKED_MESSAGE);
@@ -490,20 +545,24 @@ export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadP
       } catch {
         // 跨源/受限窗口由浏览器自行隔离。
       }
+      const attachment = attachPrint(opened, true);
       void ensureOriginalUrl().then((url) => {
         if (!url) {
+          attachment.cancel();
           setPopupNotice(PDF_POPUP_BLOCKED_MESSAGE);
           try { opened.close(); } catch { /* 已关闭 */ }
           return;
         }
         try {
           opened.location.href = url;
+          attachment.markNavigated();
         } catch {
+          attachment.cancel();
           setPopupNotice(PDF_POPUP_BLOCKED_MESSAGE);
           return;
         }
-        attachPrint(opened);
       }).catch(() => {
+        attachment.cancel();
         setPopupNotice(PDF_POPUP_BLOCKED_MESSAGE);
         try { opened.close(); } catch { /* 已关闭 */ }
       });
@@ -520,7 +579,7 @@ export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadP
     } catch {
       // 跨源/受限窗口由浏览器自行隔离；这里只保证同源窗口同步断开。
     }
-    attachPrint(opened);
+    attachPrint(opened, false);
   }, [ensureOriginalUrl, objectUrl, rangePreview]);
 
   /** 缩略图与正文页槽使用同一套页宽高比，尺寸未知时回到 A4 占位。 */
@@ -573,13 +632,22 @@ export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadP
     if (pageNumber === 1 || settledStatus) setFirstPageSettled(true);
   }, []);
 
-  /** 可视区 ±1 页 + 当前页 ±1 页；视口未测量时退化为当前页窗口。 */
+  /**
+   * 可视区 ±1 页 + 当前页 ±1 页；视口未测量时退化为当前页窗口。
+   *
+   * T-20261213-169：range 模式不加可视区外缓冲页。整包 (`url`) 已在本机，
+   * 预渲染下一页只影响绘制；range 模式的缓冲页会为了离屏页提前拉取大对象
+   * （例如末页图像），让“按需 Range”失效。range 只挂载真正进入视口的页与
+   * 当前页 ±1，离屏页在用户滚动/跳页后才请求并渲染。
+   */
+  const isRangeSource = documentSource?.kind === 'range';
   const mountedPages = useMemo(() => {
     const mounted = new Set<number>();
     if (numPages < 1) return mounted;
     if (viewportHeight > 0) {
       const range = pdfVisibleRange(layout, scrollTop, viewportHeight);
-      for (let page = Math.max(1, range.first - 1); page <= Math.min(numPages, range.last + 1); page += 1) {
+      const buffer = isRangeSource ? 0 : 1;
+      for (let page = Math.max(1, range.first - buffer); page <= Math.min(numPages, range.last + buffer); page += 1) {
         mounted.add(page);
       }
     }
@@ -587,7 +655,7 @@ export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadP
       mounted.add(page);
     }
     return mounted;
-  }, [currentPage, layout, numPages, scrollTop, viewportHeight]);
+  }, [currentPage, isRangeSource, layout, numPages, scrollTop, viewportHeight]);
 
   const retryTextLayer = () => {
     forceCssReloadRef.current = true;
