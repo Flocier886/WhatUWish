@@ -108,7 +108,13 @@ public class ArtifactContentAccessService {
         }
     }
 
-    /** 文本预览的 Range 在已读取的预览字节上切片；长度始终报告完整预览正文长度。 */
+    /**
+     * 文本预览的 Range 在已读取的预览字节上切片；长度始终报告完整预览正文长度。
+     *
+     * <p>HTTP 正文直接携带原始字节（{@link ArtifactPreview#getBody()}），不得先按 UTF-8 解码成
+     * String 再由 trigger 重编码：区间端点可以落在多字节字符中间，解码会产生 U+FFFD 并改变字节。
+     * text 仅保留给既有预览展示调用方，不是 HTTP 正文来源。</p>
+     */
     private ArtifactPreview textPreview(ArtifactPreviewDescriptor descriptor, byte[] bytes,
                                         ArtifactLedgerEntity artifact, String fileHash, boolean immutable,
                                         long offset, long length) {
@@ -118,7 +124,7 @@ public class ArtifactContentAccessService {
             int end = (int) Math.min((long) start + length, bytes.length);
             body = java.util.Arrays.copyOfRange(bytes, start, end);
         }
-        return ArtifactPreview.text(descriptor, new String(body, java.nio.charset.StandardCharsets.UTF_8),
+        return ArtifactPreview.text(descriptor, new String(body, java.nio.charset.StandardCharsets.UTF_8), body,
                 bytes.length, ArtifactContentEtag.strong(fileHash, bytes.length, artifact.getFileName()), immutable);
     }
 
@@ -422,6 +428,12 @@ public class ArtifactContentAccessService {
         ArtifactPreviewDescriptor descriptor;
         String mimeType;
         String text;
+        /**
+         * HTTP 正文的原始字节。Range 场景下就是存储预览字节的 {@code bytes[start, end]}，
+         * 不得由 {@link #getText()} 重编码得到；完整 GET 亦直接使用该数组，避免截断在
+         * 多字节字符中间时 Content-Length 与正文不一致。
+         */
+        byte[] body;
         InputStream stream;
         long size;
         String etag;
@@ -429,12 +441,24 @@ public class ArtifactContentAccessService {
 
         public static ArtifactPreview text(ArtifactPreviewDescriptor descriptor, String text) {
             byte[] bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-            return text(descriptor, text, bytes.length, null, false);
+            return text(descriptor, bytes.length, null, false, text, bytes);
         }
 
         public static ArtifactPreview text(ArtifactPreviewDescriptor descriptor, String text, long size,
                                            String etag, boolean immutable) {
-            return new ArtifactPreview(descriptor, "text/plain", text, null, size, etag, immutable);
+            return text(descriptor, size, etag, immutable, text,
+                    text == null ? new byte[0] : text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+
+        /** 字节保真入口：body 是存储字节（或其一维区间），随响应原样写出。 */
+        public static ArtifactPreview text(ArtifactPreviewDescriptor descriptor, String text, byte[] body,
+                                           long size, String etag, boolean immutable) {
+            return new ArtifactPreview(descriptor, "text/plain", text, body, null, size, etag, immutable);
+        }
+
+        private static ArtifactPreview text(ArtifactPreviewDescriptor descriptor, long size, String etag,
+                                            boolean immutable, String text, byte[] body) {
+            return new ArtifactPreview(descriptor, "text/plain", text, body, null, size, etag, immutable);
         }
 
         public static ArtifactPreview binary(ArtifactPreviewDescriptor descriptor, String mimeType, InputStream stream) {
@@ -443,7 +467,7 @@ public class ArtifactContentAccessService {
 
         public static ArtifactPreview binary(ArtifactPreviewDescriptor descriptor, String mimeType, InputStream stream,
                                              long size, String etag, boolean immutable) {
-            return new ArtifactPreview(descriptor, mimeType, null, stream, size, etag, immutable);
+            return new ArtifactPreview(descriptor, mimeType, null, null, stream, size, etag, immutable);
         }
 
         public boolean isBinary() { return stream != null; }

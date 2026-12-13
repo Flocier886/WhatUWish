@@ -201,7 +201,8 @@ public class ArtifactContentController {
         MediaType contentType = preview.isBinary()
                 ? parseMediaType(preview.getMimeType())
                 : new MediaType("text", "plain", StandardCharsets.UTF_8);
-        byte[] text = preview.isBinary() ? null : preview.getText().getBytes(StandardCharsets.UTF_8);
+        // 文本预览直接写存储字节；不得 getText() 再编码，否则 Range 切断在多字节字符中间时会丢原始字节。
+        byte[] text = preview.isBinary() ? null : preview.getBody();
         long size = preview.getSize();
         if (text != null && size < 0) {
             size = text.length;

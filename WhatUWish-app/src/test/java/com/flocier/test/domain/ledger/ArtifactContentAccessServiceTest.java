@@ -17,7 +17,9 @@ import org.junit.rules.TemporaryFolder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -49,6 +51,95 @@ public class ArtifactContentAccessServiceTest {
         }
         assertState(ArtifactAccessState.NOT_FOUND,
                 () -> service.metadata("run-b", "artifact-a", trusted()));
+    }
+
+    /**
+     * T-20261213-162：文本 Range 必须直接输出存储字节区间，起点可以落在多字节 UTF-8 字符中间。
+     * 断言 hex/字节，而不是 equals(String)，因为 String 解码会掩盖 U+FFFD。
+     */
+    @Test
+    public void shouldServeTextRangeAsRawStoredBytes() throws Exception {
+        // W5 的 659B 样例：docs/evidence/T-20261213-w5-content/11-content-http.json
+        byte[] source = sample();
+        assertEquals(659, source.length);
+        assertEquals("93aa9792a58dd87c19955c89c0e03112f2497dcb7fa2369f44d6c11ea177c61d",
+                java.util.HexFormat.of().formatHex(sha256(source)));
+        assertEquals("2320e58685e5aeb9e4baa4e4bb98e9aa",
+                java.util.HexFormat.of().formatHex(Arrays.copyOfRange(source, 0, 16)));
+
+        InMemoryArtifactLedgerRepository repository = new InMemoryArtifactLedgerRepository();
+        writeBytes("session-a/run-a/unicode.md", source);
+        repository.save(artifact("run-a", "unicode", "session-a/run-a/unicode.md"));
+        ArtifactContentAccessService service = service(repository);
+
+        ArtifactContentAccessService.ArtifactPreview full = service.preview("run-a", "unicode", trusted());
+        assertArrayEquals(source, full.getBody());
+        assertEquals(659, full.getSize());
+        assertEquals(659, full.getBody().length);
+        assertEquals("93aa9792a58dd87c19955c89c0e03112f2497dcb7fa2369f44d6c11ea177c61d",
+                java.util.HexFormat.of().formatHex(sha256(full.getBody())));
+
+        // 0-15：非 ASCII 区间，旧实现 getText().getBytes 会截出 efbfbd。
+        ArtifactContentAccessService.ArtifactPreview head = service.preview("run-a", "unicode", trusted(), 0L, 16L);
+        byte[] headRange = Arrays.copyOfRange(source, 0, 16);
+        assertArrayEquals(headRange, head.getBody());
+        assertEquals("2320e58685e5aeb9e4baa4e4bb98e9aa",
+                java.util.HexFormat.of().formatHex(head.getBody()));
+        assertEquals(659, head.getSize(), "Content-Range 总长仍是完整预览字节长度");
+        assertNoReplacementSequence(head.getBody());
+
+        // 末尾 651-658：正文必须等于源文件末段。
+        long tailOffset = 651L;
+        ArtifactContentAccessService.ArtifactPreview tail = service.preview("run-a", "unicode", trusted(),
+                tailOffset, 8L);
+        assertArrayEquals(Arrays.copyOfRange(source, 651, source.length), tail.getBody());
+        assertNoReplacementSequence(tail.getBody());
+
+        // 起点 3 落在“内容”的 E5 续字节中间（文件头 23 20 e5 86 85），依旧原样输出。
+        ArtifactContentAccessService.ArtifactPreview middle = service.preview("run-a", "unicode", trusted(), 3L, 6L);
+        assertArrayEquals(Arrays.copyOfRange(source, 3, 9), middle.getBody());
+        assertEquals(6, middle.getBody().length);
+        assertNoReplacementSequence(middle.getBody());
+    }
+
+    private byte[] sample() throws Exception {
+        try (var input = getClass().getResourceAsStream("/artifacts/t138-content.md")) {
+            if (input == null) {
+                throw new AssertionError("missing fixture /artifacts/t138-content.md");
+            }
+            return input.readAllBytes();
+        }
+    }
+
+    @Test
+    public void shouldKeepAsciiTextRangeControlUnchanged() throws Exception {
+        byte[] source = "0123456789".getBytes(StandardCharsets.UTF_8);
+        InMemoryArtifactLedgerRepository repository = new InMemoryArtifactLedgerRepository();
+        writeBytes("session-a/run-a/ascii.md", source);
+        repository.save(artifact("run-a", "ascii", "session-a/run-a/ascii.md"));
+        ArtifactContentAccessService service = service(repository);
+
+        assertArrayEquals("3456".getBytes(StandardCharsets.UTF_8),
+                service.preview("run-a", "ascii", trusted(), 3L, 4L).getBody());
+        assertEquals("0123456789", new String(
+                service.preview("run-a", "ascii", trusted()).getBody(), StandardCharsets.UTF_8));
+    }
+
+    private static void assertNoReplacementSequence(byte[] body) {
+        for (int index = 0; index + 2 < body.length; index++) {
+            if ((body[index] & 0xFF) == 0xEF && (body[index + 1] & 0xFF) == 0xBF
+                    && (body[index + 2] & 0xFF) == 0xBD) {
+                throw new AssertionError("U+FFFD replacement bytes found at offset " + index);
+            }
+        }
+    }
+
+    private static byte[] sha256(byte[] content) {
+        try {
+            return java.security.MessageDigest.getInstance("SHA-256").digest(content);
+        } catch (java.security.NoSuchAlgorithmException exception) {
+            throw new IllegalStateException(exception);
+        }
     }
 
     @Test

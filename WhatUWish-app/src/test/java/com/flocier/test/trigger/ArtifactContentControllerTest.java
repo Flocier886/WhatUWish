@@ -240,6 +240,38 @@ public class ArtifactContentControllerTest {
         assertNoLocator(result);
     }
 
+    /**
+     * T-20261213-162：文本 Range 正文来自原始字节 body，而不是 lossy getText() 重编码。
+     * 16 字节区间恰好切在 UTF-8 多字节字符中间，旧实现会写出 ef bf bd 且长度漂移。
+     */
+    @Test
+    public void shouldServeTextRangeAsRawBytesInsteadOfReencodedString() throws Exception {
+        String content = "0123456789ab报告：Cute report 42\n";
+        byte[] source = content.getBytes(StandardCharsets.UTF_8);
+        byte[] slice = java.util.Arrays.copyOfRange(source, 0, 16);
+        String lossy = new String(slice, StandardCharsets.UTF_8);
+        assertTrue(lossy.contains("�"), "夹具必须切断在多字节字符中间，旧路径才会产生替换字符");
+
+        when(service.preview("run-1", "artifact-text")).thenReturn(
+                ArtifactContentAccessService.ArtifactPreview.text(ArtifactPreviewDescriptor.markdownV1(), content,
+                        source, source.length, "\"hash-text\"", false));
+        when(service.preview("run-1", "artifact-text", 0L, 16L)).thenReturn(
+                ArtifactContentAccessService.ArtifactPreview.text(ArtifactPreviewDescriptor.markdownV1(), lossy,
+                        slice, source.length, "\"hash-text\"", false));
+
+        MvcResult result = mockMvc.perform(get("/api/v1/artifacts/runs/run-1/artifact-text/preview")
+                        .header(HttpHeaders.RANGE, "bytes=0-15"))
+                .andExpect(request().asyncStarted()).andReturn();
+        mockMvc.perform(asyncDispatch(result))
+                .andExpect(status().isPartialContent())
+                .andExpect(header().string("Content-Range", "bytes 0-15/" + source.length))
+                .andExpect(header().string("Content-Length", "16"))
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(content().contentType("text/plain;charset=UTF-8"))
+                .andExpect(content().bytes(slice));
+        assertNoLocator(result);
+    }
+
     @Test
     public void shouldReturn304WithoutBodyAndCloseStream() throws Exception {
         byte[] content = "# report".getBytes(StandardCharsets.UTF_8);
