@@ -33,6 +33,10 @@ const mockState = vi.hoisted(() => ({
   renderedPages: [] as number[],
   renderedThumbnailPages: [] as number[],
   documentGate: null as null | { promise: Promise<void>; release: () => void },
+  rangeRequests: [] as Array<{ begin: number; end: number }>,
+  receivedRanges: [] as Array<{ begin?: number; chunk?: Uint8Array }>,
+  cleanupCount: 0,
+  destroyCount: 0,
 }));
 
 vi.mock('pdfjs-dist', () => {
@@ -74,17 +78,53 @@ vi.mock('pdfjs-dist', () => {
   };
   const makeDocument = () => ({
     numPages: mockState.numPages,
-    cleanup: () => Promise.resolve(),
+    cleanup: () => {
+      mockState.cleanupCount += 1;
+      return Promise.resolve();
+    },
     getPage: loadPage,
   });
+  class PDFDataRangeTransport {
+    length: number;
+    initialData: Uint8Array | null;
+    #listener: ((args: { type: string; begin?: number; chunk?: Uint8Array }) => void) | undefined;
+    constructor(length: number, initialData: Uint8Array | null) {
+      this.length = length;
+      this.initialData = initialData;
+    }
+    transportReady(listener: (args: { type: string; begin?: number; chunk?: Uint8Array }) => void): void {
+      this.#listener = listener;
+    }
+    onDataRange(begin: number, chunk: Uint8Array): void {
+      mockState.receivedRanges.push({ begin, chunk });
+      this.#listener?.({ type: 'range', begin, chunk });
+    }
+    onDataProgressiveRead(): void { /* noop */ }
+    onDataProgressiveDone(): void { /* noop */ }
+    requestDataRange(begin: number, end: number): void { void begin; void end; /* 由被测代码覆写 */ }
+    abort(): void { /* 由被测代码按真实 API 覆写 */ }
+  }
   return {
     GlobalWorkerOptions: {},
     TextLayer,
-    getDocument: () => ({
-      promise: mockState.documentGate
-        ? mockState.documentGate.promise.then(() => makeDocument())
-        : Promise.resolve(makeDocument()),
-    }),
+    PDFDataRangeTransport,
+    getDocument: (params?: { range?: PDFDataRangeTransport }) => {
+      // 模拟 pdf.js：transportReady 后按 64 KiB 分块请求首个区间（end 为开区间）。
+      if (params?.range) {
+        params.range.transportReady(() => undefined);
+        params.range.requestDataRange(0, 64 * 1024);
+      }
+      return {
+        promise: mockState.documentGate
+          ? mockState.documentGate.promise.then(() => makeDocument())
+          : Promise.resolve(makeDocument()),
+        destroyed: false,
+        destroy: () => {
+          mockState.destroyCount += 1;
+          return Promise.resolve();
+        },
+      };
+    },
   };
 });
 
@@ -141,6 +181,10 @@ beforeEach(() => {
   mockState.renderedPages.length = 0;
   mockState.renderedThumbnailPages.length = 0;
   mockState.documentGate = null;
+  mockState.rangeRequests.length = 0;
+  mockState.receivedRanges.length = 0;
+  mockState.cleanupCount = 0;
+  mockState.destroyCount = 0;
   mockState.pageSizesByPage.clear();
   mockState.gates.clear();
   cleanPdfCssLinks();
@@ -656,6 +700,51 @@ describe('PDF 缩略图布局/缓存/并发', () => {
     // 第 3 个任务已取消，空出的并发位不会启动它。
     expect(started).toEqual(['a', 'b']);
     releases.forEach((release) => release());
+  });
+});
+
+describe('T-20261213-139d PDF Range 装载', () => {
+  it('range 值不 fetch 整包；pdf.js 开区间转换为闭区间并在卸载时 abort', async () => {
+    let capturedSignal: AbortSignal | undefined;
+    const loadRange = vi.fn((_start: number, _endInclusive: number, signal: AbortSignal): Promise<never> => {
+      capturedSignal = signal;
+      return new Promise<never>(() => undefined);
+    });
+
+    const { unmount } = render(<PdfArtifactRenderer
+      preview={{ kind: 'pdf-range', totalSize: 5 * 1024 * 1024, loadRange }}
+      scrollRootRef={createRef<HTMLDivElement>()}
+      loadViewerCss={() => Promise.resolve()}
+    />);
+
+    await waitFor(() => expect(loadRange).toHaveBeenCalled());
+    expect(loadRange.mock.calls[0].slice(0, 2)).toEqual([0, 64 * 1024 - 1]);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(screen.getByRole('region', { name: 'PDF 页面滚动区' })).toBeInTheDocument();
+    expect(capturedSignal?.aborted).toBe(false);
+
+    unmount();
+    expect(capturedSignal?.aborted).toBe(true);
+  });
+
+  it('range 请求成功后卸载会 cleanup document 并 destroy loading task', async () => {
+    const loadRange = vi.fn().mockResolvedValue({
+      bytes: new Uint8Array(64 * 1024),
+      totalSize: 5 * 1024 * 1024,
+    });
+    const { unmount } = render(<PdfArtifactRenderer
+      preview={{ kind: 'pdf-range', totalSize: 5 * 1024 * 1024, loadRange }}
+      scrollRootRef={createRef<HTMLDivElement>()}
+      loadViewerCss={() => Promise.resolve()}
+    />);
+
+    await waitFor(() => expect(mockState.receivedRanges.length).toBeGreaterThan(0));
+    expect(mockState.receivedRanges[0].begin).toBe(0);
+    expect(mockState.receivedRanges[0].chunk).toBeInstanceOf(Uint8Array);
+
+    unmount();
+    await waitFor(() => expect(mockState.cleanupCount).toBeGreaterThanOrEqual(1));
+    expect(mockState.destroyCount).toBeGreaterThanOrEqual(1);
   });
 });
 

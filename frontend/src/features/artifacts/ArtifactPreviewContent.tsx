@@ -48,9 +48,9 @@ export function ArtifactPreviewContent({ artifact, dataSource, open = true, clas
   return <div ref={scrollRootRef} className={rootClassName} data-testid="artifact-reader-scroll-root" data-chrome={viewportChrome ? 'viewport' : 'document'}>
     {status === 'LOADING' && <div className={styles.state} role="status"><LoaderCircle className={styles.spinner} size={22} />正在加载产物…</div>}
     {status === 'READY' && sourceMode && preview.value?.kind === 'text' && <pre className={styles.sourceText} data-testid="artifact-source">{preview.value.content}</pre>}
-    {status === 'READY' && sourceMode && preview.value?.kind === 'binary' && <div className={styles.state} role="status">这个文件是二进制内容，没有可显示的源码；请使用预览或下载。</div>}
+    {status === 'READY' && sourceMode && preview.value && preview.value.kind !== 'text' && <div className={styles.state} role="status">这个文件是二进制内容，没有可显示的源码；请使用预览或下载。</div>}
     {status === 'READY' && !sourceMode && preview.value?.kind === 'text' && preview.value.content.trim() === '' && <div className={styles.state} role="status">这个文件没有可显示的内容。</div>}
-    {status === 'READY' && !sourceMode && preview.value && (preview.value.kind === 'binary' || preview.value.content.trim() !== '') && Renderer &&
+    {status === 'READY' && !sourceMode && preview.value && (preview.value.kind !== 'text' || preview.value.content.trim() !== '') && Renderer &&
       <ArtifactRendererErrorBoundary
         resetKey={`${artifact?.artifactId ?? 'none'}:${artifact?.size ?? 0}`}
         onRetry={preview.retry}

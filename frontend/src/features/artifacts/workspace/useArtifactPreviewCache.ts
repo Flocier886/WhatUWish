@@ -7,6 +7,12 @@ import {
 import { previewKindMeta, previewOversize } from '../preview/previewKindCatalog';
 import type { ArtifactPreviewValue } from '../useArtifactPreview';
 
+/**
+ * T-20261213-139d：PDF Range 阈值（冻结）。
+ * ≥ 该值且数据源支持 loadPreviewRange 时走按需区间；否则保持整包 blob。
+ */
+export const PDF_RANGE_MIN_BYTES = 4 * 1024 * 1024;
+
 export type CachedPreviewStatus = 'IDLE' | 'LOADING' | 'READY' | ArtifactContentErrorCode | 'OVERSIZE' | 'UNSUPPORTED';
 
 export interface CachedPreviewEntry {
@@ -136,6 +142,8 @@ export function useArtifactPreviewCacheEntry({
     const cached = cache.entries.get(cacheKey);
     if (cached?.status === 'READY') {
       setState(cached);
+      // T-139d：range 值没有整包缓存，显式刷新保持按需读取，不降级为整包下载。
+      if (cached.value?.kind === 'pdf-range') return;
       if (!explicitRefresh || typeof dataSource.loadPreviewConditional !== 'function') return;
 
       // 显式刷新：保持 READY，不重建 object URL，不闪加载态。
@@ -176,6 +184,7 @@ export function useArtifactPreviewCacheEntry({
     const loadInitial = async (): Promise<CachedPreviewEntry | undefined> => {
       const kind = artifact.preview?.kind;
       let knownSize = validSize(artifact.size);
+      let knownEtag: string | undefined;
       const inspect = dataSource.inspectPreview?.bind(dataSource);
       if (inspect && knownSize === undefined && binaryPreviewKind(kind)) {
         let metadata;
@@ -190,6 +199,7 @@ export function useArtifactPreviewCacheEntry({
         }
         if (controller.signal.aborted || attemptRef.current !== attempt) return undefined;
         if (metadata?.size !== undefined) knownSize = metadata.size;
+        if (metadata?.etag !== undefined) knownEtag = metadata.etag;
         if (previewOversize(kind, knownSize).oversize) {
           // 下载前判定超限：不发正文 GET；把 HEAD 发现的大小回传给超限文案。
           return {
@@ -197,6 +207,49 @@ export function useArtifactPreviewCacheEntry({
             ...(knownSize !== undefined ? { size: knownSize } : {}),
           };
         }
+      }
+
+      // T-139d：大 PDF 走 Range；条件不满足（小文件/大小未知/数据源无能力）继续整包。
+      const rangeLoader = dataSource.loadPreviewRange?.bind(dataSource);
+      if (kind === 'pdf' && rangeLoader && knownSize !== undefined && knownSize >= PDF_RANGE_MIN_BYTES) {
+        let fallbackStarted = false;
+        /** Range 首次失败（非 abort）回退整包一次；成功后条目变为 binary，不再重试 Range。 */
+        const fallbackToWholeFile = async (): Promise<void> => {
+          if (fallbackStarted) return;
+          fallbackStarted = true;
+          if (controller.signal.aborted || attemptRef.current !== attempt) return;
+          try {
+            const content = await dataSource.loadPreview(runId, artifact.artifactId, controller.signal);
+            if (controller.signal.aborted || attemptRef.current !== attempt) return;
+            const ready: CachedPreviewEntry = { status: 'READY', value: toPreviewValue(content) };
+            cache.entries.set(cacheKey, ready);
+            setState(ready);
+          } catch (error) {
+            if (controller.signal.aborted || attemptRef.current !== attempt) return;
+            const failed: CachedPreviewEntry = { status: errorCode(error) };
+            cache.entries.set(cacheKey, failed);
+            setState(failed);
+          }
+        };
+        const value: ArtifactPreviewValue = {
+          kind: 'pdf-range',
+          totalSize: knownSize,
+          ...(knownEtag !== undefined ? { etag: knownEtag } : {}),
+          loadRange: async (start, endInclusive, signal) => {
+            try {
+              return await rangeLoader(runId, artifact.artifactId, signal, { start, endInclusive });
+            } catch (error) {
+              if (signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) throw error;
+              void fallbackToWholeFile();
+              throw error;
+            }
+          },
+        };
+        return {
+          status: 'READY',
+          value,
+          ...(knownEtag !== undefined ? { etag: knownEtag } : {}),
+        };
       }
 
       let content: ArtifactPreviewContent;

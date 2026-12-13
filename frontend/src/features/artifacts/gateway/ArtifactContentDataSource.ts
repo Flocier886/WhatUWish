@@ -130,6 +130,17 @@ export type ArtifactPreviewLoadResult =
   | { status: 'ok'; content: ArtifactPreviewContent; etag?: string }
   | { status: 'not-modified' };
 
+/**
+ * T-20261213-139d：PDF Range 读取结果。
+ * `bytes` 必须恰好是请求区间（服务端返回 200 时由数据源本地切片），
+ * `totalSize` 优先取 Content-Range 的 total，缺失时保持 undefined。
+ */
+export interface ArtifactRangeResult {
+  bytes: Uint8Array;
+  totalSize?: number;
+  etag?: string;
+}
+
 /** 版本 API：单独声明为可选能力，旧 mock/测试数据源无需实现。 */
 export interface ArtifactVersionDataSource {
   listVersions(runId: string, artifactId: string): Promise<ArtifactVersionList>;
@@ -159,6 +170,17 @@ export interface ArtifactContentDataSource extends Partial<ArtifactVersionDataSo
     signal: AbortSignal,
     options?: { ifNoneMatch?: string },
   ): Promise<ArtifactPreviewLoadResult>;
+  /**
+   * T-20261213-139d 可选能力：按字节区间读取 PDF 预览。
+   * `endInclusive` 为闭区间；服务端忽略 Range 返回 200 时必须由实现本地切片。
+   * 未实现时，调用方必须回退到整包 loadPreview 行为。
+   */
+  loadPreviewRange?(
+    runId: string,
+    artifactId: string,
+    signal: AbortSignal,
+    range: { start: number; endInclusive: number },
+  ): Promise<ArtifactRangeResult>;
 }
 
 /** 查看器只在四个版本方法都可用时显示版本入口。 */

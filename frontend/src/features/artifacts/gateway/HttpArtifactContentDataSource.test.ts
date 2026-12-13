@@ -355,6 +355,151 @@ describe('HttpArtifactContentDataSource preview metadata', () => {
   });
 });
 
+/**
+ * jsdom 的 Headers 在 append/set 后会无条件删除 `range`（`_removePrivilegedNoCORSHeaders`），
+ * 导致无法断言 Range 请求头。这里只在单个用例内用最小 Headers 替身验证请求构造；
+ * 生产浏览器 Headers 不受影响。
+ */
+class RangeFriendlyHeaders {
+  private readonly values = new Map<string, string>();
+
+  constructor(init?: HeadersInit | RangeFriendlyHeaders) {
+    if (init instanceof RangeFriendlyHeaders) {
+      init.values.forEach((value, key) => this.values.set(key, value));
+      return;
+    }
+    if (Array.isArray(init)) {
+      init.forEach(([key, value]) => this.values.set(String(key).toLowerCase(), String(value)));
+      return;
+    }
+    if (init) {
+      Object.entries(init as Record<string, string>).forEach(([key, value]) => this.values.set(key.toLowerCase(), value));
+    }
+  }
+
+  has(name: string): boolean { return this.values.has(name.toLowerCase()); }
+  set(name: string, value: string): void { this.values.set(name.toLowerCase(), value); }
+  get(name: string): string | null { return this.values.get(name.toLowerCase()) ?? null; }
+  append(name: string, value: string): void {
+    const key = name.toLowerCase();
+    const previous = this.values.get(key);
+    this.values.set(key, previous ? `${previous}, ${value}` : value);
+  }
+}
+
+describe('HttpArtifactContentDataSource PDF range (T-139d)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const bodyBuffer = (bytes: Uint8Array): ArrayBuffer =>
+    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+
+  it('206 读取 Content-Range 起止与长度，并发送闭区间 Range 头', async () => {
+    vi.stubGlobal('Headers', RangeFriendlyHeaders);
+    const bytes = new Uint8Array(Array.from({ length: 16 }, (_, index) => index + 10));
+    const fetchMock = vi.fn().mockResolvedValue(new Response(bodyBuffer(bytes), {
+      status: 206,
+      headers: {
+        'Content-Range': 'bytes 10-25/100',
+        ETag: '"v1"',
+      },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await new HttpArtifactContentDataSource()
+      .loadPreviewRange('run / 1', 'artifact?#1', new AbortController().signal, { start: 10, endInclusive: 25 });
+
+    expect(result.totalSize).toBe(100);
+    expect(result.etag).toBe('"v1"');
+    expect(Array.from(result.bytes)).toEqual(Array.from(bytes));
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:8091/api/v1/artifacts/runs/run%20%2F%201/artifact%3F%231/preview',
+      expect.objectContaining({ cache: 'no-store', credentials: 'include' }),
+    );
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    const headers = new Headers(init.headers);
+    expect(headers.get('Range')).toBe('bytes=10-25');
+    expect(headers.get('Accept')).toContain('application/pdf');
+  });
+
+  it('文件尾允许服务端截断到 total-1', async () => {
+    const bytes = new Uint8Array(Array.from({ length: 10 }, (_, index) => index + 90));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(bodyBuffer(bytes), {
+      status: 206,
+      headers: { 'Content-Range': 'bytes 90-99/100' },
+    })));
+
+    const result = await new HttpArtifactContentDataSource()
+      .loadPreviewRange('run-1', 'artifact-1', new AbortController().signal, { start: 90, endInclusive: 199 });
+
+    expect(result.totalSize).toBe(100);
+    expect(result.bytes.byteLength).toBe(10);
+  });
+
+  it.each([
+    ['起点错位', 'bytes 0-15/100'],
+    ['末字节不足', 'bytes 10-20/100'],
+    ['格式非法', 'not-a-range'],
+    ['total 不大于末字节', 'bytes 10-25/20'],
+  ])('206 Content-Range %s → NETWORK_ERROR，不交付错位内容', async (_label, contentRange) => {
+    const bytes = new Uint8Array(16);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(bodyBuffer(bytes), {
+      status: 206,
+      headers: { 'Content-Range': contentRange },
+    })));
+
+    await expect(new HttpArtifactContentDataSource()
+      .loadPreviewRange('run-1', 'artifact-1', new AbortController().signal, { start: 10, endInclusive: 25 }))
+      .rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+  });
+
+  it('服务端忽略 Range 返回 200 时本地切片，不把整包当区间', async () => {
+    const full = new Uint8Array(Array.from({ length: 100 }, (_, index) => index));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(bodyBuffer(full), { status: 200 })));
+
+    const result = await new HttpArtifactContentDataSource()
+      .loadPreviewRange('run-1', 'artifact-1', new AbortController().signal, { start: 10, endInclusive: 25 });
+
+    expect(result.totalSize).toBe(100);
+    expect(Array.from(result.bytes)).toEqual(Array.from(full.slice(10, 26)));
+  });
+
+  it.each([
+    [416, 'UNAVAILABLE'],
+    [403, 'FORBIDDEN'],
+    [404, 'NOT_FOUND'],
+    [409, 'UNAVAILABLE'],
+  ] as const)('%s 映射为受控四态且只请求一次', async (status, code) => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(new HttpArtifactContentDataSource()
+      .loadPreviewRange('run-1', 'artifact-1', new AbortController().signal, { start: 0, endInclusive: 9 }))
+      .rejects.toMatchObject({ code, status });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('非法区间不发起请求', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(new HttpArtifactContentDataSource()
+      .loadPreviewRange('run-1', 'artifact-1', new AbortController().signal, { start: 10, endInclusive: 9 }))
+      .rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('abort 保留取消语义', async () => {
+    const controller = new AbortController();
+    const abortError = new DOMException('aborted', 'AbortError');
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(abortError));
+    controller.abort();
+
+    await expect(new HttpArtifactContentDataSource()
+      .loadPreviewRange('run-1', 'artifact-1', controller.signal, { start: 0, endInclusive: 9 }))
+      .rejects.toBe(abortError);
+  });
+});
+
 describe('HttpArtifactContentDataSource version history', () => {
   afterEach(() => vi.unstubAllGlobals());
 

@@ -133,6 +133,33 @@ describe('Model3D renderer', () => {
   });
 });
 
+describe('T-20261213-139d 非 PDF renderer 收到 pdf-range', () => {
+  const rangePreview = {
+    kind: 'pdf-range' as const,
+    totalSize: 5 * 1024 * 1024,
+    loadRange: vi.fn(),
+  };
+
+  it('图片 renderer 视为不可渲染，不崩溃也不暴露地址', () => {
+    const { container } = render(<ImageArtifactRenderer
+      preview={rangePreview}
+      scrollRootRef={scrollRootRef}
+      fileName="big.pdf"
+    />);
+    expect(container).toBeEmptyDOMElement();
+    expect(container.innerHTML).not.toContain('blob:');
+  });
+
+  it('媒体 renderer 显示未就绪状态而不是白屏', () => {
+    render(<MediaArtifactRenderer
+      preview={rangePreview}
+      scrollRootRef={scrollRootRef}
+      descriptor={{ kind: 'video', schemaVersion: 'v1' }}
+    />);
+    expect(screen.getByRole('status')).toHaveTextContent('媒体内容尚未就绪');
+  });
+});
+
 describe('ArtifactRendererErrorBoundary', () => {
   function Broken(): ReactElement {
     throw new Error('render failed');

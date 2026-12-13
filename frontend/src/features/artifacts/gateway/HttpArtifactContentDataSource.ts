@@ -5,7 +5,7 @@ import { safeArtifactVersions, safeVersionCount, safeVersionId } from '../view/A
 import {
   ArtifactContentError, ArtifactVersionError,
   type ArtifactContentDataSource, type ArtifactContentErrorCode, type ArtifactPreviewContent,
-  type ArtifactPreviewLoadResult, type ArtifactPreviewMetadata,
+  type ArtifactPreviewLoadResult, type ArtifactPreviewMetadata, type ArtifactRangeResult,
   type ArtifactVersionErrorCode, type ArtifactVersionList, type ArtifactVersionRestoreResult,
 } from './ArtifactContentDataSource';
 
@@ -75,6 +75,38 @@ function responseContentLength(response: Response): number | undefined {
 /** 304 必须先于 `!response.ok` 判断：Fetch 语义下 304 的 ok 为 false。 */
 function isNotModified(response: Response): boolean {
   return response.status === 304;
+}
+
+interface ParsedContentRange {
+  start: number;
+  end: number;
+  total?: number;
+}
+
+/**
+ * 解析 `Content-Range: bytes s-e/total`；total 允许为 `*`。
+ * 非法/倒置区间/总长不大于末字节都视为不可用，避免把错位内容交给 pdf.js。
+ */
+function parseContentRange(value: string | null): ParsedContentRange | undefined {
+  if (!value) return undefined;
+  const match = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i.exec(value.trim());
+  if (!match) return undefined;
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return undefined;
+  const total = match[3] === '*' ? undefined : Number(match[3]);
+  if (total !== undefined && (!Number.isFinite(total) || total <= end)) return undefined;
+  return { start, end, ...(total !== undefined ? { total } : {}) };
+}
+
+function isAbort(error: unknown, signal: AbortSignal): boolean {
+  return signal.aborted || (error instanceof DOMException && error.name === 'AbortError');
+}
+
+function assertRange(start: number, endInclusive: number): void {
+  if (!Number.isInteger(start) || !Number.isInteger(endInclusive) || start < 0 || endInclusive < start) {
+    throw new ArtifactContentError('NETWORK_ERROR');
+  }
 }
 
 type ResponseFailure = (response: Response) => Promise<ArtifactContentError>;
@@ -265,6 +297,96 @@ export class HttpArtifactContentDataSource implements ArtifactContentDataSource 
       throw error;
     }
     return { status: 'ok', content, ...(etag !== undefined ? { etag } : {}) };
+  }
+
+  /**
+   * T-20261213-139d：按闭区间读取 PDF 预览。
+   *
+   * - 206：校验 Content-Range 起点与长度；文件尾允许服务端在 EOF 截断。
+   * - 200：服务端忽略 Range，本地按区间切片，绝不把整包当区间返回。
+   * - 416/403/404/409：映射现有四态，4xx 不在网关层重试。
+   * - abort：原样抛 AbortError，由上层静默。
+   */
+  async loadPreviewRange(
+    runId: string,
+    artifactId: string,
+    signal: AbortSignal,
+    range: { start: number; endInclusive: number },
+  ): Promise<ArtifactRangeResult> {
+    assertRange(range.start, range.endInclusive);
+    let response: Response;
+    try {
+      response = await apiFetch(`${artifactPath(runId, artifactId)}/preview`, {
+        headers: {
+          Accept: PREVIEW_ACCEPT,
+          Range: `bytes=${range.start}-${range.endInclusive}`,
+        },
+        cache: 'no-store',
+        signal,
+      });
+    } catch (error) {
+      if (isAbort(error, signal)) throw error;
+      throw new ArtifactContentError('NETWORK_ERROR');
+    }
+
+    if (response.status === 206) {
+      const contentRange = parseContentRange(response.headers.get('content-range'));
+      if (!contentRange || contentRange.start !== range.start) {
+        throw new ArtifactContentError('NETWORK_ERROR', { status: 206 });
+      }
+      const total = contentRange.total;
+      // 文件尾截断：请求越过 EOF 时，服务端允许只返回到 total-1。
+      const expectedEnd = total !== undefined && range.endInclusive >= total - 1
+        ? total - 1
+        : range.endInclusive;
+      if (contentRange.end < expectedEnd) {
+        throw new ArtifactContentError('NETWORK_ERROR', { status: 206 });
+      }
+      let raw: Uint8Array;
+      try {
+        raw = new Uint8Array(await response.arrayBuffer());
+      } catch (error) {
+        if (isAbort(error, signal)) throw error;
+        throw new ArtifactContentError('NETWORK_ERROR', { status: 206 });
+      }
+      const expectedLength = expectedEnd - range.start + 1;
+      if (raw.byteLength < expectedLength) {
+        throw new ArtifactContentError('NETWORK_ERROR', { status: 206 });
+      }
+      // 服务端返回超出请求末字节时只交付请求区间。
+      const bytes = raw.byteLength > expectedLength ? raw.slice(0, expectedLength) : raw;
+      const etag = responseEtag(response);
+      return {
+        bytes,
+        ...(total !== undefined ? { totalSize: total } : {}),
+        ...(etag !== undefined ? { etag } : {}),
+      };
+    }
+
+    if (response.status === 200) {
+      let buffer: ArrayBuffer;
+      try {
+        buffer = await response.arrayBuffer();
+      } catch (error) {
+        if (isAbort(error, signal)) throw error;
+        throw new ArtifactContentError('NETWORK_ERROR');
+      }
+      if (buffer.byteLength === 0) throw new ArtifactContentError('NETWORK_ERROR');
+      const actualEnd = Math.min(range.endInclusive, buffer.byteLength - 1);
+      if (range.start > actualEnd) throw new ArtifactContentError('NETWORK_ERROR');
+      const bytes = new Uint8Array(buffer, range.start, actualEnd - range.start + 1).slice();
+      const etag = responseEtag(response);
+      return {
+        bytes,
+        totalSize: buffer.byteLength,
+        ...(etag !== undefined ? { etag } : {}),
+      };
+    }
+
+    if (response.status === 416) {
+      throw new ArtifactContentError('UNAVAILABLE', { status: 416 });
+    }
+    throw await artifactFailure(response);
   }
 
   async download(runId: string, artifactId: string): Promise<Blob> {

@@ -14,7 +14,7 @@ import pdfViewerCssUrl from 'pdfjs-dist/web/pdf_viewer.css?url';
 import type { ArtifactRendererProps } from './MarkdownArtifactRenderer';
 import { PdfPageSlot } from './pdf/PdfPageSlot';
 import { PdfThumbnailRail } from './pdf/PdfThumbnailRail';
-import { usePdfDocument, PDF_GENERIC_ERROR } from './pdf/usePdfDocument';
+import { usePdfDocument, PDF_GENERIC_ERROR, type PdfDocumentSource } from './pdf/usePdfDocument';
 import { usePdfPageMetrics } from './pdf/usePdfPageMetrics';
 import {
   PDF_READER_PADDING_TOP,
@@ -89,7 +89,16 @@ export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadP
   loadViewerCss?: (forceReload?: boolean) => Promise<unknown>;
 }) {
   const objectUrl = preview.kind === 'binary' ? preview.objectUrl : undefined;
-  const { document, status: documentStatus, errorMessage, retry: retryDocument } = usePdfDocument(objectUrl);
+  const rangePreview = preview.kind === 'pdf-range' ? preview : undefined;
+  // source 必须稳定：usePdfDocument 以 source 身份作为装载/清理边界。
+  const documentSource = useMemo<PdfDocumentSource | undefined>(() => {
+    if (objectUrl) return { kind: 'url', objectUrl };
+    if (rangePreview) {
+      return { kind: 'range', totalSize: rangePreview.totalSize, loadRange: rangePreview.loadRange };
+    }
+    return undefined;
+  }, [objectUrl, rangePreview]);
+  const { document, status: documentStatus, errorMessage, retry: retryDocument } = usePdfDocument(documentSource);
 
   const scrollerRef = useRef<HTMLDivElement>(null);
   const pageInputRef = useRef<HTMLInputElement>(null);
@@ -115,6 +124,17 @@ export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadP
   const [firstPageSettled, setFirstPageSettled] = useState(false);
   const [thumbnailsOpen, setThumbnailsOpen] = useState(false);
   const [popupNotice, setPopupNotice] = useState<string>();
+  const originalBlobUrlRef = useRef<string | undefined>(undefined);
+  const originalLoadRef = useRef<AbortController | undefined>(undefined);
+
+  // range 模式打印/新窗口需要整包；只在用户触发时获取，并在卸载时释放。
+  useEffect(() => () => {
+    originalLoadRef.current?.abort();
+    if (originalBlobUrlRef.current) {
+      URL.revokeObjectURL(originalBlobUrlRef.current);
+      originalBlobUrlRef.current = undefined;
+    }
+  }, []);
 
   // 首帧适宽：在 paint 前同步测量，避免以 contentWidth=0 的 1px 页槽先上屏。
   useLayoutEffect(() => {
@@ -351,6 +371,30 @@ export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadP
   }, []);
 
   /**
+   * T-139d：range 模式没有整包 object URL。仅当用户打印/新窗口时按需取整包，
+   * 生成只在会话内存在的 blob URL，并在卸载时释放；不暴露 storageKey。
+   */
+  const ensureOriginalUrl = useCallback(async (): Promise<string | undefined> => {
+    if (objectUrl) return objectUrl;
+    if (!rangePreview) return undefined;
+    if (originalBlobUrlRef.current) return originalBlobUrlRef.current;
+    originalLoadRef.current?.abort();
+    const controller = new AbortController();
+    originalLoadRef.current = controller;
+    try {
+      const result = await rangePreview.loadRange(0, Math.max(0, rangePreview.totalSize - 1), controller.signal);
+      if (controller.signal.aborted) return undefined;
+      const { bytes } = result;
+      const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+      const url = URL.createObjectURL(new Blob([buffer], { type: 'application/pdf' }));
+      originalBlobUrlRef.current = url;
+      return url;
+    } finally {
+      if (originalLoadRef.current === controller) originalLoadRef.current = undefined;
+    }
+  }, [objectUrl, rangePreview]);
+
+  /**
    * 新窗口/打印统一通道：先打开 about:blank 取得可检测的 Window 引用，
    * 同步断开 opener 后再导航到原件 blob URL。
    *
@@ -358,7 +402,7 @@ export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadP
    * 导致“实际已打开”被误判为拦截，且拿不到引用无法 print()。
    */
   const openOriginalWindow = useCallback((): Window | null => {
-    if (!objectUrl) return null;
+    if (!objectUrl && !rangePreview) return null;
     setPopupNotice(undefined);
     const opened = window.open('about:blank', '_blank');
     if (!opened) {
@@ -370,14 +414,33 @@ export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadP
     } catch {
       // 跨源/受限窗口由浏览器自行隔离；这里只保证同源窗口同步断开。
     }
-    try {
-      opened.location.href = objectUrl;
-    } catch {
-      setPopupNotice(PDF_POPUP_BLOCKED_MESSAGE);
-      return null;
+    if (objectUrl) {
+      try {
+        opened.location.href = objectUrl;
+      } catch {
+        setPopupNotice(PDF_POPUP_BLOCKED_MESSAGE);
+        return null;
+      }
+      return opened;
     }
+    // range 模式：先保住弹窗引用，再异步取整包导航。
+    void ensureOriginalUrl().then((url) => {
+      if (!url) {
+        setPopupNotice(PDF_POPUP_BLOCKED_MESSAGE);
+        try { opened.close(); } catch { /* 已关闭 */ }
+        return;
+      }
+      try {
+        opened.location.href = url;
+      } catch {
+        setPopupNotice(PDF_POPUP_BLOCKED_MESSAGE);
+      }
+    }).catch(() => {
+      setPopupNotice(PDF_POPUP_BLOCKED_MESSAGE);
+      try { opened.close(); } catch { /* 已关闭 */ }
+    });
     return opened;
-  }, [objectUrl]);
+  }, [ensureOriginalUrl, objectUrl, rangePreview]);
 
   /** 新窗口打开同一 blob 原件；不暴露 opener/storageKey。 */
   const openOriginalInNewWindow = useCallback(() => {
@@ -393,8 +456,60 @@ export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadP
    * `printed` 防重入；拿不到窗口引用按弹窗拦截处理。
    */
   const printOriginal = useCallback(() => {
-    if (!objectUrl) return;
+    if (!objectUrl && !rangePreview) return;
     setPopupNotice(undefined);
+
+    const attachPrint = (opened: Window) => {
+      let printed = false;
+      const triggerPrint = () => {
+        if (printed) return;
+        printed = true;
+        try {
+          opened.focus?.();
+          opened.print?.();
+        } catch {
+          setPopupNotice(PDF_POPUP_BLOCKED_MESSAGE);
+        }
+      };
+      if (typeof opened.addEventListener === 'function') {
+        opened.addEventListener('load', triggerPrint, { once: true });
+      } else {
+        opened.onload = triggerPrint;
+      }
+    };
+
+    if (!objectUrl) {
+      // range 模式：先同步打开窗口避免拦截，整包就绪后再导航并打印。
+      const opened = window.open('about:blank', '_blank');
+      if (!opened) {
+        setPopupNotice(PDF_POPUP_BLOCKED_MESSAGE);
+        return;
+      }
+      try {
+        opened.opener = null;
+      } catch {
+        // 跨源/受限窗口由浏览器自行隔离。
+      }
+      void ensureOriginalUrl().then((url) => {
+        if (!url) {
+          setPopupNotice(PDF_POPUP_BLOCKED_MESSAGE);
+          try { opened.close(); } catch { /* 已关闭 */ }
+          return;
+        }
+        try {
+          opened.location.href = url;
+        } catch {
+          setPopupNotice(PDF_POPUP_BLOCKED_MESSAGE);
+          return;
+        }
+        attachPrint(opened);
+      }).catch(() => {
+        setPopupNotice(PDF_POPUP_BLOCKED_MESSAGE);
+        try { opened.close(); } catch { /* 已关闭 */ }
+      });
+      return;
+    }
+
     const opened = window.open(objectUrl, '_blank');
     if (!opened) {
       setPopupNotice(PDF_POPUP_BLOCKED_MESSAGE);
@@ -405,23 +520,8 @@ export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadP
     } catch {
       // 跨源/受限窗口由浏览器自行隔离；这里只保证同源窗口同步断开。
     }
-    let printed = false;
-    const triggerPrint = () => {
-      if (printed) return;
-      printed = true;
-      try {
-        opened.focus?.();
-        opened.print?.();
-      } catch {
-        setPopupNotice(PDF_POPUP_BLOCKED_MESSAGE);
-      }
-    };
-    if (typeof opened.addEventListener === 'function') {
-      opened.addEventListener('load', triggerPrint, { once: true });
-    } else {
-      opened.onload = triggerPrint;
-    }
-  }, [objectUrl]);
+    attachPrint(opened);
+  }, [ensureOriginalUrl, objectUrl, rangePreview]);
 
   /** 缩略图与正文页槽使用同一套页宽高比，尺寸未知时回到 A4 占位。 */
   const thumbnailRatios = useMemo(
@@ -500,7 +600,7 @@ export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadP
     : documentStatus === 'loading' || !document || !firstPageSettled ? 'loading' : 'ready';
   const zoomPercent = Math.round(zoom * 100);
 
-  if (!objectUrl) return null;
+  if (!documentSource) return null;
   return <div className={styles.reader}>
     <div className={styles.toolbar}>
       <div className={styles.toolbarGroup}>

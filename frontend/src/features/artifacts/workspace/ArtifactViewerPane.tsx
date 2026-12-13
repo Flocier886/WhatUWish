@@ -129,7 +129,9 @@ export function ArtifactViewerPane({
   };
 
   const readyText = preview.status === 'READY' && preview.value?.kind === 'text' ? preview.value.content : undefined;
-  const readyBinary = preview.status === 'READY' && preview.value?.kind === 'binary' ? preview.value : undefined;
+  // T-139d：pdf-range 也是可渲染的 READY 值；只有空文本不进入 renderer。
+  const readyRenderable = preview.status === 'READY' && preview.value !== undefined
+    && (preview.value.kind !== 'text' || preview.value.content.trim() !== '');
   const sizeLabel = formatByteSize(view.size);
   // HEAD 在 size 缺失时发现超限：preview.status=OVERSIZE，但 oversize.oversize 仍为 false。
   const discoveredOversize = preview.status === 'OVERSIZE';
@@ -257,11 +259,10 @@ export function ArtifactViewerPane({
 
       {previewOpen && preview.status === 'READY' && sourceMode && readyText !== undefined &&
         <pre className={styles.source} data-testid="artifact-source">{readyText}</pre>}
-      {previewOpen && preview.status === 'READY' && sourceMode && !readyText &&
+      {previewOpen && preview.status === 'READY' && sourceMode && preview.value?.kind !== 'text' &&
         <div className={styles.state} role="status">这个文件是二进制内容，没有可显示的源码；请使用预览或下载。</div>}
 
-      {previewOpen && preview.status === 'READY' && !sourceMode && Renderer &&
-        (readyBinary || (readyText !== undefined && readyText.trim() !== '')) &&
+      {previewOpen && preview.status === 'READY' && !sourceMode && Renderer && readyRenderable &&
         <ArtifactRendererErrorBoundary
           resetKey={`${view.artifactId}:${view.size ?? 0}`}
           onRetry={onRefresh}

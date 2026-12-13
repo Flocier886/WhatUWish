@@ -1,12 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ArtifactReference } from '@/domain/runtime/types';
-import { ArtifactContentError, type ArtifactContentDataSource, type ArtifactContentErrorCode, type ArtifactPreviewContent } from './gateway/ArtifactContentDataSource';
+import {
+  ArtifactContentError, type ArtifactContentDataSource, type ArtifactContentErrorCode,
+  type ArtifactPreviewContent, type ArtifactRangeResult,
+} from './gateway/ArtifactContentDataSource';
 
 export type ArtifactPreviewStatus = 'IDLE' | 'LOADING' | 'READY' | ArtifactContentErrorCode;
 
+/**
+ * T-20261213-139d：PDF 大文件按需区间值。
+ * `loadRange` 只闭包持有 runId/artifactId/dataSource，不暴露 storageKey/对象地址。
+ */
 export type ArtifactPreviewValue =
   | { kind: 'text'; content: string }
-  | { kind: 'binary'; objectUrl: string };
+  | { kind: 'binary'; objectUrl: string }
+  | {
+      kind: 'pdf-range';
+      totalSize: number;
+      etag?: string;
+      loadRange: (start: number, endInclusive: number, signal: AbortSignal) => Promise<ArtifactRangeResult>;
+    };
 
 export interface ArtifactPreviewState {
   status: ArtifactPreviewStatus;

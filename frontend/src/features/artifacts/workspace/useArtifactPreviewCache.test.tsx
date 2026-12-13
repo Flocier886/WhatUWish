@@ -5,7 +5,8 @@ import {
   ArtifactContentError, type ArtifactContentDataSource,
 } from '../gateway/ArtifactContentDataSource';
 import {
-  createArtifactPreviewCache, releaseAllCachedPreviews, releaseCachedPreview, useArtifactPreviewCacheEntry,
+  createArtifactPreviewCache, PDF_RANGE_MIN_BYTES, releaseAllCachedPreviews, releaseCachedPreview,
+  useArtifactPreviewCacheEntry,
 } from './useArtifactPreviewCache';
 
 const artifact: ArtifactReference = {
@@ -245,6 +246,7 @@ describe('artifact preview cache', () => {
   });
 
   it('刷新竞态：被新 token 取代的旧响应不覆盖当前内容', async () => {
+
     const cache = createArtifactPreviewCache();
     interface Deferred { resolve(value: unknown): void; reject(error: unknown): void }
     const deferreds: Deferred[] = [];
@@ -277,5 +279,185 @@ describe('artifact preview cache', () => {
 
     expect(result.current).toMatchObject({ status: 'READY', value: { content: '# v1' } });
     expect(conditional).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('T-20261213-139d PDF range 分流与回退', () => {
+  const pdfArtifact = (size?: number): ArtifactReference => ({
+    ...artifact,
+    name: 'big.pdf',
+    preview: { kind: 'pdf', schemaVersion: 'v1' },
+    ...(size !== undefined ? { size } : {}),
+  });
+
+  function rangeValue(value: unknown) {
+    const candidate = value as { kind?: string; totalSize?: number; etag?: string; loadRange?: unknown } | undefined;
+    if (candidate?.kind !== 'pdf-range') throw new Error(`expected pdf-range, got ${candidate?.kind}`);
+    return candidate as {
+      kind: 'pdf-range'; totalSize: number; etag?: string;
+      loadRange: (start: number, endInclusive: number, signal: AbortSignal) => Promise<{ bytes: Uint8Array }>;
+    };
+  }
+
+  it('≥4 MiB 且数据源支持时生成 pdf-range，不整包 GET/HEAD', async () => {
+    const cache = createArtifactPreviewCache();
+    const loadPreviewRange = vi.fn().mockResolvedValue({ bytes: new Uint8Array([1, 2]), totalSize: 5 * 1024 * 1024 });
+    const loadPreview = vi.fn();
+    const inspectPreview = vi.fn();
+    const dataSource = source({ loadPreviewRange, loadPreview, inspectPreview });
+
+    const { result } = renderHook(() => useArtifactPreviewCacheEntry({
+      ...options(cache, dataSource), artifact: pdfArtifact(5 * 1024 * 1024),
+    }));
+
+    await waitFor(() => expect(result.current.status).toBe('READY'));
+    const value = rangeValue(result.current.value);
+    expect(value.totalSize).toBe(5 * 1024 * 1024);
+    expect(loadPreview).not.toHaveBeenCalled();
+    expect(inspectPreview).not.toHaveBeenCalled();
+
+    const signal = new AbortController().signal;
+    await value.loadRange(0, 1023, signal);
+    expect(loadPreviewRange).toHaveBeenCalledWith(
+      'run-a', 'artifact-a', signal, { start: 0, endInclusive: 1023 },
+    );
+  });
+
+  it('小 PDF 保持整包 blob，不请求 Range', async () => {
+    const cache = createArtifactPreviewCache();
+    const smallRange = vi.fn();
+    const smallLoad = vi.fn().mockResolvedValue({ kind: 'binary', blob: new Blob(['pdf']) });
+    const dataSource = source({ loadPreviewRange: smallRange, loadPreview: smallLoad });
+    const createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:pdf');
+
+    const { result } = renderHook(() => useArtifactPreviewCacheEntry({
+      ...options(cache, dataSource),
+      artifact: pdfArtifact(PDF_RANGE_MIN_BYTES - 1),
+    }));
+
+    await waitFor(() => expect(result.current.status).toBe('READY'));
+    expect(result.current.value?.kind).toBe('binary');
+    expect(smallRange).not.toHaveBeenCalled();
+    createObjectUrl.mockRestore();
+  });
+
+  it('大 PDF 但数据源无 Range 能力时保持整包 blob', async () => {
+    const cache = createArtifactPreviewCache();
+    const loadPreview = vi.fn().mockResolvedValue({ kind: 'binary', blob: new Blob(['pdf']) });
+    const dataSource = source({ loadPreview });
+    const createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:pdf');
+
+    const { result } = renderHook(() => useArtifactPreviewCacheEntry({
+      ...options(cache, dataSource),
+      artifact: pdfArtifact(5 * 1024 * 1024),
+    }));
+
+    await waitFor(() => expect(result.current.status).toBe('READY'));
+    expect(result.current.value?.kind).toBe('binary');
+    expect(loadPreview).toHaveBeenCalledTimes(1);
+    createObjectUrl.mockRestore();
+  });
+
+  it('size 未知且 HEAD 未发现大小时保持整包 blob', async () => {
+    const cache = createArtifactPreviewCache();
+    const loadPreview = vi.fn().mockResolvedValue({ kind: 'binary', blob: new Blob(['pdf']) });
+    const inspect = vi.fn().mockResolvedValue({});
+    const dataSource = source({ loadPreview, inspectPreview: inspect });
+    const createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:pdf');
+
+    const { result } = renderHook(() => useArtifactPreviewCacheEntry({
+      ...options(cache, dataSource),
+      artifact: pdfArtifact(),
+    }));
+
+    await waitFor(() => expect(result.current.status).toBe('READY'));
+    expect(result.current.value?.kind).toBe('binary');
+    expect(inspect).toHaveBeenCalledTimes(1);
+    createObjectUrl.mockRestore();
+  });
+
+  it('size 未知时 HEAD 发现 ≥4 MiB 且带 ETag 则走 range', async () => {
+    const cache = createArtifactPreviewCache();
+    const inspectPreview = vi.fn().mockResolvedValue({ size: 5 * 1024 * 1024, etag: '"v1"' });
+    const loadPreviewRange = vi.fn();
+    const dataSource = source({ inspectPreview, loadPreviewRange });
+
+    const { result } = renderHook(() => useArtifactPreviewCacheEntry({
+      ...options(cache, dataSource), artifact: pdfArtifact(),
+    }));
+
+    await waitFor(() => expect(result.current.status).toBe('READY'));
+    const value = rangeValue(result.current.value);
+    expect(value.totalSize).toBe(5 * 1024 * 1024);
+    expect(value.etag).toBe('"v1"');
+    expect(cache.entries.get('run-a::artifact-a')?.etag).toBe('"v1"');
+  });
+
+  it('Range 首次失败回退整包一次，后续失败不重复下载', async () => {
+    const cache = createArtifactPreviewCache();
+    const rangeError = new ArtifactContentError('NETWORK_ERROR');
+    const loadPreviewRange = vi.fn().mockRejectedValue(rangeError);
+    const loadPreview = vi.fn().mockResolvedValue({ kind: 'binary', blob: new Blob(['pdf']) });
+    const createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:pdf-fallback');
+    const dataSource = source({ loadPreviewRange, loadPreview });
+
+    const { result } = renderHook(() => useArtifactPreviewCacheEntry({
+      ...options(cache, dataSource), artifact: pdfArtifact(5 * 1024 * 1024),
+    }));
+    await waitFor(() => expect(result.current.status).toBe('READY'));
+    const value = rangeValue(result.current.value);
+
+    await act(async () => {
+      await expect(value.loadRange(0, 1023, new AbortController().signal)).rejects.toBe(rangeError);
+    });
+    await waitFor(() => expect(result.current).toMatchObject({
+      status: 'READY', value: { kind: 'binary', objectUrl: 'blob:pdf-fallback' },
+    }));
+    expect(loadPreview).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await expect(value.loadRange(0, 1023, new AbortController().signal)).rejects.toBe(rangeError);
+    });
+    expect(loadPreview).toHaveBeenCalledTimes(1);
+
+    createObjectUrl.mockRestore();
+  });
+
+  it('回退整包也失败时进入 NETWORK_ERROR，可重新按 range 装载', async () => {
+    const cache = createArtifactPreviewCache();
+    const loadPreviewRange = vi.fn().mockRejectedValue(new ArtifactContentError('NETWORK_ERROR'));
+    const loadPreview = vi.fn().mockRejectedValue(new ArtifactContentError('NETWORK_ERROR'));
+    const dataSource = source({ loadPreviewRange, loadPreview });
+
+    const { result } = renderHook(() => useArtifactPreviewCacheEntry({
+      ...options(cache, dataSource), artifact: pdfArtifact(5 * 1024 * 1024),
+    }));
+    await waitFor(() => expect(result.current.status).toBe('READY'));
+    const value = rangeValue(result.current.value);
+
+    await act(async () => {
+      await expect(value.loadRange(0, 1023, new AbortController().signal)).rejects.toBeInstanceOf(ArtifactContentError);
+    });
+    await waitFor(() => expect(result.current.status).toBe('NETWORK_ERROR'));
+    expect(loadPreview).toHaveBeenCalledTimes(1);
+  });
+
+  it('abort 不触发整包回退', async () => {
+    const cache = createArtifactPreviewCache();
+    const abortError = new DOMException('aborted', 'AbortError');
+    const loadPreviewRange = vi.fn().mockRejectedValue(abortError);
+    const loadPreview = vi.fn();
+    const dataSource = source({ loadPreviewRange, loadPreview });
+
+    const { result } = renderHook(() => useArtifactPreviewCacheEntry({
+      ...options(cache, dataSource), artifact: pdfArtifact(5 * 1024 * 1024),
+    }));
+    await waitFor(() => expect(result.current.status).toBe('READY'));
+    const value = rangeValue(result.current.value);
+
+    await expect(value.loadRange(0, 1023, new AbortController().signal)).rejects.toBe(abortError);
+    await act(async () => { await Promise.resolve(); });
+    expect(loadPreview).not.toHaveBeenCalled();
+    expect(result.current.status).toBe('READY');
   });
 });
