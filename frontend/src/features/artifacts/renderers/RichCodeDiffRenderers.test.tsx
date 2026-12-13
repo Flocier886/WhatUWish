@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { createRef } from 'react';
 import { describe, expect, it } from 'vitest';
 import { CodeArtifactRenderer } from './CodeArtifactRenderer';
@@ -30,6 +30,17 @@ describe('DiffArtifactRenderer', () => {
     expect(screen.getAllByText('src/main.ts').length).toBeGreaterThan(0);
     expect(screen.getByText('const b = 3;')).toBeInTheDocument();
     expect(screen.getByText('new line')).toBeInTheDocument();
+  });
+
+  it('无受控回调时换行开关本地生效，并给长文件名 title', () => {
+    render(<DiffArtifactRenderer preview={{ kind: 'text', content: MULTI_FILE }} scrollRootRef={scrollRootRef}
+      descriptor={{ kind: 'diff', schemaVersion: 'v1' }} fileName="changes.diff" />);
+    const before = screen.getByRole('button', { name: '自动换行' });
+    fireEvent.click(before);
+    expect(screen.getByRole('button', { name: '取消换行' })).toHaveAttribute('aria-pressed', 'true');
+    expect(document.querySelectorAll('[data-wrap="true"]').length).toBeGreaterThan(0);
+    // 文件导航与文件头都带全名 title；视觉省略号不能丢可达名称。
+    expect(screen.getAllByTitle('src/main.ts').length).toBeGreaterThanOrEqual(2);
   });
 
   it('解析失败降级为文本并提示，不白屏', () => {

@@ -71,10 +71,12 @@ export function DiffView({
   showFileHeader = true,
 }: DiffViewProps) {
   const parsed = useMemo(() => parseUnifiedDiff(content), [content]);
-  const [internalWrap, setInternalWrap] = useState(true);
+  // 库页/对话框不传 onWrapChange（也不传 wrap）时由本地的开关负责；查看器 pane 传回调时受控。
+  const controlledWrap = typeof onWrapChange === 'function';
+  const [internalWrap, setInternalWrap] = useState(false);
   const [copied, setCopied] = useState<'IDLE' | 'OK' | 'FAIL'>('IDLE');
   const sectionRefs = useRef<Array<HTMLElement | null>>([]);
-  const wrapValue = wrap ?? internalWrap;
+  const wrapValue = controlledWrap ? wrap === true : internalWrap;
   const toggleWrap = () => {
     if (onWrapChange) onWrapChange(!wrapValue);
     else setInternalWrap((value) => !value);
@@ -142,7 +144,7 @@ export function DiffView({
     {showFileHeader && parsed.files.length > 1 && <nav className={styles.fileNav} aria-label="diff 文件导航">
       {parsed.files.map((file, index) => <button type="button" key={`${file.path}-${index}`}
         onClick={() => sectionRefs.current[index]?.scrollIntoView({ block: 'start' })}>
-        <span>{file.path}</span>
+        <span title={file.path}>{file.path}</span>
         <small><span className={styles.added}>+{file.added}</span> <span className={styles.removed}>−{file.removed}</span></small>
       </button>)}
     </nav>}
@@ -152,7 +154,7 @@ export function DiffView({
         ref={(element) => { sectionRefs.current[fileIndex] = element; }}
         aria-label={`diff 文件 ${file.path}`}>
         {showFileHeader && <header className={styles.fileHead}>
-          <strong>{file.path}</strong>
+          <strong title={file.path}>{file.path}</strong>
           <span><span className={styles.added}>+{file.added}</span> <span className={styles.removed}>−{file.removed}</span></span>
         </header>}
         {!file.binary && file.headerLines.length > 0 && <div className={styles.fileMeta}>
