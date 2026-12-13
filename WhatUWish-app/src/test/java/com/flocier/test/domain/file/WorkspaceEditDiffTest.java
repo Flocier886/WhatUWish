@@ -177,6 +177,89 @@ public class WorkspaceEditDiffTest {
     }
 
     @Test
+    public void compactionInvalidatesReadDedupButSameRangeReadReturnsContent() throws Exception {
+        Fixture fixture = fixture("read-state-compaction");
+        try {
+            Files.writeString(fixture.path("outputs/state.txt"), "alpha\nbravo\n", StandardCharsets.UTF_8);
+            assertFalse(Boolean.TRUE.equals(structured(
+                    fixture.call("workspace_read", Map.of("path", "outputs/state.txt"))).get("unchanged")));
+
+            // 压缩替换上下文：旧正文可能已不在模型上下文中。
+            fixture.context.invalidateWorkspaceReadStateContent();
+
+            Map<String, Object> afterCompaction = structured(
+                    fixture.call("workspace_read", Map.of("path", "outputs/state.txt")));
+            assertFalse("压缩后同范围读取不得返回 unchanged",
+                    Boolean.TRUE.equals(afterCompaction.get("unchanged")));
+            assertTrue(String.valueOf(afterCompaction.get("content")).contains("alpha"));
+
+            // 新一次读取重新建立去重状态，未压缩时行为不变。
+            assertTrue("重新读取后同范围仍应去重", Boolean.TRUE.equals(structured(
+                    fixture.call("workspace_read", Map.of("path", "outputs/state.txt"))).get("unchanged")));
+        } finally {
+            fixture.close();
+        }
+    }
+
+    @Test
+    public void compactionKeepsHashValidationForUnchangedFileEdit() throws Exception {
+        Fixture fixture = fixture("read-state-edit");
+        try {
+            Files.writeString(fixture.path("outputs/state.txt"), "alpha\nbravo\n", StandardCharsets.UTF_8);
+            assertTrue(fixture.call("workspace_read", Map.of("path", "outputs/state.txt")).isSuccess());
+
+            // 压缩后不重新读取：文件未变化，hash 校验仍应允许安全编辑。
+            fixture.context.invalidateWorkspaceReadStateContent();
+
+            ToolResultPayload edit = fixture.call("workspace_edit", Map.of(
+                    "path", "outputs/state.txt", "old_string", "bravo", "new_string", "BRAVO"));
+            assertTrue(edit.getErrorMessage(), edit.isSuccess());
+            assertEquals("alpha\nBRAVO\n",
+                    Files.readString(fixture.path("outputs/state.txt"), StandardCharsets.UTF_8));
+        } finally {
+            fixture.close();
+        }
+    }
+
+    @Test
+    public void compactionStillRejectsEditWhenFileChangedAfterRead() throws Exception {
+        Fixture fixture = fixture("read-state-changed");
+        try {
+            Files.writeString(fixture.path("outputs/state.txt"), "alpha\nbravo\n", StandardCharsets.UTF_8);
+            assertTrue(fixture.call("workspace_read", Map.of("path", "outputs/state.txt")).isSuccess());
+            Files.writeString(fixture.path("outputs/state.txt"), "alpha\nBRAVO\nexternal\n", StandardCharsets.UTF_8);
+
+            fixture.context.invalidateWorkspaceReadStateContent();
+
+            ToolResultPayload edit = fixture.call("workspace_edit", Map.of(
+                    "path", "outputs/state.txt", "old_string", "bravo", "new_string", "CHARLIE"));
+            assertFalse("文件在读取后已变化，压缩不得绕过 hash 校验", edit.isSuccess());
+            assertTrue(String.valueOf(edit.getErrorMessage()).contains("已变化"));
+        } finally {
+            fixture.close();
+        }
+    }
+
+    @Test
+    public void uncompressedUnchangedAndUnreadEditKeepExistingBehavior() throws Exception {
+        Fixture fixture = fixture("read-state-regression");
+        try {
+            Files.writeString(fixture.path("outputs/state.txt"), "alpha\nbravo\n", StandardCharsets.UTF_8);
+            assertTrue(fixture.call("workspace_read", Map.of("path", "outputs/state.txt")).isSuccess());
+            assertTrue("无压缩时同范围未变化仍返回 unchanged", Boolean.TRUE.equals(structured(
+                    fixture.call("workspace_read", Map.of("path", "outputs/state.txt"))).get("unchanged")));
+
+            Files.writeString(fixture.path("outputs/unread.txt"), "never read\n", StandardCharsets.UTF_8);
+            ToolResultPayload unreadEdit = fixture.call("workspace_edit", Map.of(
+                    "path", "outputs/unread.txt", "old_string", "never", "new_string", "NEVER"));
+            assertFalse("未读取的文件仍拒绝编辑", unreadEdit.isSuccess());
+            assertTrue(String.valueOf(unreadEdit.getErrorMessage()).contains("workspace_read"));
+        } finally {
+            fixture.close();
+        }
+    }
+
+    @Test
     public void writeOnExistingBinaryFileStillSucceedsWithoutFakeDiff() throws Exception {
         Fixture fixture = fixture("write-binary");
         try {

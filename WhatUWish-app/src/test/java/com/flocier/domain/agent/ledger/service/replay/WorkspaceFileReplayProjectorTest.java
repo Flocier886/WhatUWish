@@ -4,6 +4,7 @@ import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
 import com.flocier.domain.agent.ledger.model.entity.ToolInvocationLedgerEntity;
 import com.flocier.domain.agent.ledger.model.replay.ToolReplayEntry;
+import com.flocier.domain.agent.runtime.event.RuntimeEventToolPresentation;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -38,6 +39,29 @@ public class WorkspaceFileReplayProjectorTest {
         assertEquals(1, json.getIntValue("removedLines"));
         assertEquals(1, json.getIntValue("replacements"));
         assertFalse(json.getBooleanValue("diffTruncated"));
+    }
+
+    @Test
+    public void liveAndReplayKeepTheSameFileHashes() {
+        String oldHash = "0123456789abcdef".repeat(4);
+        String newHash = "fedcba9876543210".repeat(4);
+        String result = "{\"path\":\"outputs/report.md\",\"changeType\":\"modified\","
+                + "\"oldHash\":\"" + oldHash + "\",\"newHash\":\"" + newHash + "\","
+                + "\"addedLines\":1,\"removedLines\":1,\"diff\":\"@@ -1 +1 @@\\n-a\\n+b\"}";
+        ToolInvocationLedgerEntity tool = ReplayProjectorTestSupport.tool("tool-1", "run-1", "call-1",
+                "workspace_edit", "SUCCESS", ReplayProjectorTestSupport.request("workspace_edit", "{}"),
+                ReplayProjectorTestSupport.response(result, "完成"));
+
+        String live = RuntimeEventToolPresentation
+                .toolResultFromLedger(tool.getResponsePayloadJson()).text();
+        ToolReplayEntry replay = projector.project(ReplayProjectorTestSupport.view(tool), 1);
+
+        JSONObject liveJson = JSON.parseObject(live);
+        JSONObject replayJson = JSON.parseObject(replay.getToolResult());
+        assertEquals(oldHash, liveJson.getString("oldHash"));
+        assertEquals(newHash, liveJson.getString("newHash"));
+        assertEquals(oldHash, replayJson.getString("oldHash"));
+        assertEquals(newHash, replayJson.getString("newHash"));
     }
 
     @Test

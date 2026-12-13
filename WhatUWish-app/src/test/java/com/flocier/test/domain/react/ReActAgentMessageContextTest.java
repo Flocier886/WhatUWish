@@ -35,6 +35,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -167,6 +168,36 @@ public class ReActAgentMessageContextTest {
         Assert.assertFalse(messages.get(0).getContent().contains("帮我分析这份资料"));
     }
 
+    @Test
+    public void compactionInvalidatesReadContentEpochButKeepsReadStateAttributes() throws Exception {
+        LLM llm = Mockito.mock(LLM.class);
+        Mockito.when(llm.toolAsk(Mockito.any())).thenReturn(
+                ToolAskResponse.builder().completed(true).thought("已完成").build());
+        ReActAgent agent = agent(llm, new ReactorConfig());
+        // 模拟一次真正改变上下文的压缩：旧正文不再完整可用。
+        SessionContextCompactionService compaction = Mockito.mock(SessionContextCompactionService.class);
+        Mockito.when(compaction.applyIfNeeded(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                        Mockito.any(), Mockito.any(), Mockito.anyList()))
+                .thenAnswer(invocation -> {
+                    @SuppressWarnings("unchecked")
+                    List<LlmMessage> messages = new ArrayList<>((List<LlmMessage>) invocation.getArgument(6));
+                    messages.add(LlmMessage.builder().role(LlmMessageRole.SYSTEM).content("compacted").build());
+                    return messages;
+                });
+        ReflectionTestUtils.setField(agent, "contextCompactionService", compaction);
+
+        AgentContext context = context("", "继续编辑文件");
+        String readStateKey = AgentContext.WORKSPACE_READ_STATE_PREFIX + "outputs/a.txt";
+        context.setAttribute(readStateKey, "read-state-marker");
+
+        Assert.assertEquals("已完成", agent.run(context));
+
+        Assert.assertEquals("压缩后正文代际应递增，使 unchanged 失效",
+                1, context.workspaceReadContentEpoch());
+        Assert.assertEquals("hash 校验状态不得被清理",
+                "read-state-marker", context.getAttribute(readStateKey));
+    }
+
     private ReActAgent agent(LLM llm, ReactorConfig config) {
         ReflectionTestUtils.setField(config, "reactModelName", "test-model");
         RuntimeDependencies dependencies = Mockito.mock(RuntimeDependencies.class);
@@ -177,8 +208,9 @@ public class ReActAgentMessageContextTest {
         ReflectionTestUtils.setField(agent, "promptTemplateRenderer", new ReactPromptTemplateRenderer());
         ReflectionTestUtils.setField(agent, "toolRunner", new ObservationToolRunner());
         SessionContextCompactionService compaction = Mockito.mock(SessionContextCompactionService.class);
-        Mockito.when(compaction.applyIfNeeded(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyList()))
-                .thenAnswer(invocation -> invocation.getArgument(4));
+        Mockito.when(compaction.applyIfNeeded(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                        Mockito.any(), Mockito.any(), Mockito.anyList()))
+                .thenAnswer(invocation -> invocation.getArgument(6));
         ReflectionTestUtils.setField(agent, "contextCompactionService", compaction);
         return agent;
     }

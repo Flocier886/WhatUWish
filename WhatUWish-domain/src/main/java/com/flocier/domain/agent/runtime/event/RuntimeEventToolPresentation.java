@@ -5,8 +5,10 @@ import com.alibaba.fastjson.JSONObject;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
 import org.springframework.util.StringUtils;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -53,8 +55,17 @@ public final class RuntimeEventToolPresentation {
     private static final Pattern POSIX_PATH = Pattern.compile(
             "(?<![A-Za-z0-9])/(?:tmp|home|usr|var|opt|root|etc|app|workspace|private|Users|mnt|srv|data)"
                     + "/[^\\s\"'<>:]*");
+    /**
+     * artifact ID 只匹配 UUID 与 24–63 位 legacy 十六进制 ID。
+     *
+     * <p>64 位十六进制是 SHA-256 内容 hash（{@code oldHash/newHash/fileHash} 等），属于工具结果事实，
+     * 不能被当作内部产物定位替换。这里用长度上界精确排除，而不是放开所有长十六进制串。</p>
+     */
     private static final Pattern ARTIFACT_ID = Pattern.compile(
-            "(?i)\\b(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{24,})\\b");
+            "(?i)\\b(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{24,63})\\b");
+    /** 字段名明确表达内容 hash 时，字段值即使是 24–63 位也不按 artifact ID 脱敏。 */
+    private static final Pattern HASH_FIELD_VALUE = Pattern.compile(
+            "(?i)(\"(?:oldHash|newHash|fileHash|hash)\"\\s*:\\s*\")([0-9a-f]+)(\")");
 
     private RuntimeEventToolPresentation() {
     }
@@ -202,6 +213,10 @@ public final class RuntimeEventToolPresentation {
         if (sanitized.indexOf('\n') >= 0 || sanitized.indexOf('\r') >= 0) {
             sanitized = redactStorageReferences(sanitized);
         }
+        // 先保护 hash 字段值（任意长度的十六进制），避免 24–63 位 hash 被误判为 legacy artifact ID；
+        // 其余脱敏规则保持原有顺序。占位符本身不含十六进制/路径/密钥特征。
+        Map<String, String> protectedHashes = new LinkedHashMap<>();
+        sanitized = protectHashFieldValues(sanitized, protectedHashes);
         sanitized = JSON_STORAGE_VALUE.matcher(sanitized).replaceAll("$1\"[内部定位]\"");
         sanitized = STORAGE_VALUE.matcher(sanitized).replaceAll("[内部定位]");
         sanitized = JSON_SECRET_PAIR.matcher(sanitized).replaceAll("$1\"[密钥]\"");
@@ -212,7 +227,29 @@ public final class RuntimeEventToolPresentation {
         sanitized = WINDOWS_PATH.matcher(sanitized).replaceAll("[内部路径]");
         sanitized = POSIX_PATH.matcher(sanitized).replaceAll("[内部路径]");
         sanitized = ARTIFACT_ID.matcher(sanitized).replaceAll("[产物]");
+        sanitized = restoreHashFieldValues(sanitized, protectedHashes);
         return sanitized.trim();
+    }
+
+    private static String protectHashFieldValues(String value, Map<String, String> protectedHashes) {
+        Matcher matcher = HASH_FIELD_VALUE.matcher(value);
+        StringBuilder protectedText = new StringBuilder();
+        while (matcher.find()) {
+            String placeholder = "__WU_HASH_" + protectedHashes.size() + "_QZ__";
+            protectedHashes.put(placeholder, matcher.group(2));
+            matcher.appendReplacement(protectedText,
+                    Matcher.quoteReplacement(matcher.group(1) + placeholder + matcher.group(3)));
+        }
+        matcher.appendTail(protectedText);
+        return protectedText.toString();
+    }
+
+    private static String restoreHashFieldValues(String value, Map<String, String> protectedHashes) {
+        String restored = value;
+        for (Map.Entry<String, String> entry : protectedHashes.entrySet()) {
+            restored = restored.replace(entry.getKey(), entry.getValue());
+        }
+        return restored;
     }
 
     /** T-22：展开体完整结果及截断标记。 */

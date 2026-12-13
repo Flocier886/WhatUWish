@@ -29,8 +29,14 @@ public class AgentContext {
     private com.flocier.domain.agent.runtime.skill.review.SkillReviewState skillReviewState;
     /** 当前 ReAct 决策已落账的父 LLM invocation 标识。 */
     public static final String CURRENT_LLM_INVOCATION_ID_ATTRIBUTE = "currentLlmInvocationId";
-    /** workspace_read 去重状态属性前缀；压缩替换上下文后必须清理。 */
+    /**
+     * workspace_read 去重状态属性前缀。
+     *
+     * <p>压缩替换上下文后只失效“正文去重”，hash 校验状态仍需保留。</p>
+     */
     public static final String WORKSPACE_READ_STATE_PREFIX = "conversation.workspace.read:";
+    /** 正文代际：压缩替换上下文后递增，使旧读取范围的正文去重失效。 */
+    public static final String WORKSPACE_READ_CONTENT_EPOCH_ATTRIBUTE = "conversation.workspace.read.epoch";
 
     private String requestId;
     /** 发起本次运行的认证用户；由服务端写入，不接受客户端指定。 */
@@ -133,13 +139,31 @@ public class AgentContext {
     }
 
     /**
-     * 清理 workspace_read 去重状态。
+     * 清理 workspace_read 全部状态（正文去重与 hash 校验）。
      *
-     * <p>工作记忆压缩会丢弃旧消息正文；此时再返回 unchanged 会让模型误以为
-     * 文件内容仍在上下文里。只移除读状态，不影响其它运行属性。</p>
+     * <p>仅在确实丢弃读取记录时使用；工作记忆压缩不应调用它，否则会连带
+     * 丢失安全编辑所需的 hash 校验。</p>
      */
     public void clearWorkspaceReadState() {
         if (attributes == null) return;
         attributes.keySet().removeIf(key -> key != null && key.startsWith(WORKSPACE_READ_STATE_PREFIX));
+    }
+
+    /**
+     * 压缩替换上下文后失效“正文去重有效”，保留 hash 校验状态。
+     *
+     * <p>旧读取正文可能已不在当前上下文，同范围再读必须返回正文；但文件未变化时
+     * {@code workspace_edit} 仍可基于读取时 hash 安全执行。</p>
+     */
+    public void invalidateWorkspaceReadStateContent() {
+        if (attributes == null) return;
+        attributes.merge(WORKSPACE_READ_CONTENT_EPOCH_ATTRIBUTE, 1,
+                (current, ignored) -> current instanceof Number number ? number.intValue() + 1 : 1);
+    }
+
+    /** 当前正文代际；读取状态只有属于当前代际时才可以返回 unchanged。 */
+    public int workspaceReadContentEpoch() {
+        Object value = attributes == null ? null : attributes.get(WORKSPACE_READ_CONTENT_EPOCH_ATTRIBUTE);
+        return value instanceof Number number ? number.intValue() : 0;
     }
 }

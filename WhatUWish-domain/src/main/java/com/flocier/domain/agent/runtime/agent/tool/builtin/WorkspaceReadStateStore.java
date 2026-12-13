@@ -19,19 +19,25 @@ final class WorkspaceReadStateStore {
         mark(context, path, 0, 0);
     }
 
-    /** 保存本轮 workspace_read 的文件版本与读取范围。 */
+    /** 保存本轮 workspace_read 的文件版本、读取范围与正文代际。 */
     void mark(AgentContext context, Path path, int startLine, int lineCount) throws IOException {
-        context.setAttribute(PREFIX + path, new ReadState(hash(path), startLine, lineCount));
+        context.setAttribute(PREFIX + path,
+                new ReadState(hash(path), startLine, lineCount, context.workspaceReadContentEpoch()));
     }
 
-    /** 同一范围且字节未变时可让 Agent 复用上次观察，减少重复正文。 */
+    /**
+     * 同一范围且字节未变、正文仍属于当前代际时，可让 Agent 复用上次观察。
+     *
+     * <p>压缩替换上下文会递增正文代际，使旧范围的 unchanged 失效；同一代际内仍照常去重。</p>
+     */
     boolean unchanged(AgentContext context, Path path, int startLine, int lineCount) throws IOException {
         ReadState seen = context.getAttribute(PREFIX + path);
         return seen != null && seen.startLine() == startLine && seen.lineCount() == lineCount
+                && seen.contentEpoch() == context.workspaceReadContentEpoch()
                 && seen.hash().equals(hash(path));
     }
 
-    /** 上下文压缩替换后清理全部读状态，避免旧正文丢失后仍返回 unchanged。 */
+    /** 上下文压缩替换后清理全部读状态（含 hash 校验）；常规压缩请改用失效正文去重。 */
     void clear(AgentContext context) {
         context.clearWorkspaceReadState();
     }
@@ -55,5 +61,5 @@ final class WorkspaceReadStateStore {
         }
     }
 
-    private record ReadState(String hash, int startLine, int lineCount) { }
+    private record ReadState(String hash, int startLine, int lineCount, int contentEpoch) { }
 }

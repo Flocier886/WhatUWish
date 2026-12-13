@@ -137,8 +137,9 @@ public class ReActAgent extends AbstractThinkActAgent {
                                 : (Integer) context.getAttribute("workingMemory.compactionIndex")) + 1);
                 context.setAttribute("workingMemory.segmentId", "");
                 context.setAttribute("workingMemory.nextSeq", 0);
-                // 正文已从上下文压缩掉：清掉 workspace_read 去重状态，避免下一轮错误返回 unchanged。
-                context.clearWorkspaceReadState();
+                // 正文已从上下文压缩掉：只失效 workspace_read 的正文去重（避免错误返回 unchanged），
+                // 保留读取时 hash，使文件未变化时 workspace_edit 仍可通过安全校验。
+                context.invalidateWorkspaceReadStateContent();
             }
         } catch (Exception e) {
             log.warn("working memory compaction failed, requestId={}, errorType={}",
