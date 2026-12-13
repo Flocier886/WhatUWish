@@ -225,20 +225,44 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
   }, [focusInputToken]);
 
   // HITL Dock 回答成功/停止后把焦点交还输入框：事件覆盖已挂载场景，token 覆盖同帧替换场景。
+  // 短重试等待 Dock/自动打开的检查器完成同一批提交；一旦用户已把焦点移到别的控件就停止，不抢焦点。
   useEffect(() => {
-    const focusComposer = () => {
+    let frame: number | undefined;
+    let cancelled = false;
+    let attempts = 0;
+
+    const attempt = () => {
+      if (cancelled) return;
       const element = taskInputRef.current;
-      if (!element || element.disabled || element.readOnly) return;
-      element.focus({ preventScroll: true });
-      const end = element.value.length;
-      element.setSelectionRange(end, end);
+      const active = document.activeElement;
+      const userMovedAway = active instanceof HTMLElement
+        && active !== document.body && active !== element;
+      if (userMovedAway) return;
+      if (element && element.isConnected && !element.disabled && !element.readOnly) {
+        element.focus({ preventScroll: true });
+        if (document.activeElement === element) {
+          const end = element.value.length;
+          element.setSelectionRange(end, end);
+          return;
+        }
+      }
+      attempts += 1;
+      if (attempts <= 30) frame = window.requestAnimationFrame(attempt);
     };
-    const onFocusRequest = () => focusComposer();
-    window.addEventListener(COMPOSER_FOCUS_EVENT, onFocusRequest);
+
+    const focusComposer = () => {
+      if (cancelled) return;
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+      attempts = 0;
+      frame = window.requestAnimationFrame(attempt);
+    };
+    window.addEventListener(COMPOSER_FOCUS_EVENT, focusComposer);
     const timer = consumeComposerFocusRequest() ? window.setTimeout(focusComposer, 0) : undefined;
     return () => {
-      window.removeEventListener(COMPOSER_FOCUS_EVENT, onFocusRequest);
+      cancelled = true;
+      window.removeEventListener(COMPOSER_FOCUS_EVENT, focusComposer);
       if (timer) window.clearTimeout(timer);
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
     };
   }, []);
 

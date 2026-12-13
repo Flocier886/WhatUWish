@@ -88,6 +88,11 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   // 同一 requestId 只自动聚焦一次；载入完成/展开后的重渲染不重复抢焦点。
   const autoFocusedRequest = useRef('');
+  // 用户在 Dock 内主动操作后，本 requestId 不再抢占焦点（HITL 打断语义只对“新问题未交互”生效）。
+  const userInteracted = useRef(false);
+  // 自动聚焦状态可观察：IDLE → PENDING（字段未就绪，有界重试）→ FOCUSED / MISSED。
+  // 不把“已尝试”伪称“已聚焦”：只有允许目标真正拿到焦点才记 FOCUSED。
+  const [autoFocusState, setAutoFocusState] = useState<'IDLE' | 'PENDING' | 'FOCUSED' | 'MISSED'>('IDLE');
   const [keyboardAnnouncement, setKeyboardAnnouncement] = useState({ id: 0, text: '' });
 
   // 只有后端返回 questions 才进入多题步进；旧响应合成为单题但保持原布局。
@@ -122,6 +127,12 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
   const locked = Boolean(error?.locked);
   const disabled = expired || loading || loadFailed || locked || snapshot.submitting;
   const canSubmit = !disabled && (Boolean(selectedOptionId) || (allowFreeText && Boolean(text.trim())));
+
+  // 每个新 requestId 重置交互/聚焦状态；同一请求内的载入重渲染不清除“用户已操作”。
+  useEffect(() => {
+    userInteracted.current = false;
+    setAutoFocusState('IDLE');
+  }, [requestId]);
 
   // 新问题：恢复本地草稿（含多题当前步与逐题回答）；过期数据不再回填。
   useEffect(() => {
@@ -166,20 +177,26 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
     if (snapshot.answerError) alertRef.current?.focus({ preventScroll: true });
   }, [snapshot.answerError]);
 
-  const focusQuestion = useCallback((index: number) => {
+  /** 允许的自动聚焦目标：启用的选项/文本 → 主按钮。收起按钮永远不是兜底目标。 */
+  const findFocusTarget = useCallback((index: number): HTMLElement | null => {
     const root = rootRef.current;
-    if (!root) return;
+    if (!root) return null;
     const scope = root.querySelector<HTMLElement>(`[data-question-panel="${index}"]`) ?? root;
-    // 优先级：当前题选项/文本 → 主按钮（在 foot 中，不在题目面板内）→ 收起按钮，保证焦点不落到 body。
-    const target = scope.querySelector<HTMLElement>(FIELD_SELECTOR)
-      ?? root.querySelector<HTMLElement>('[data-hitl-primary]:not(:disabled)')
-      ?? collapseRef.current;
-    target?.focus({ preventScroll: true });
+    // 当前题面板内：选项/文本（foot 的主按钮不在面板内，需回退到 root 查找）。
+    return scope.querySelector<HTMLElement>(FIELD_SELECTOR)
+      ?? root.querySelector<HTMLElement>('[data-hitl-primary]:not(:disabled)');
   }, []);
 
-  const focusFirstField = useCallback(() => {
-    focusQuestion(multi ? currentIndex : 0);
-  }, [currentIndex, focusQuestion, multi]);
+  /** 聚焦并确认落点；没有允许目标时返回 false，由调用方决定重试/放弃，不得伪称成功。 */
+  const focusQuestion = useCallback((index: number): boolean => {
+    const target = findFocusTarget(index);
+    if (!target) return false;
+    target.focus({ preventScroll: true });
+    return document.activeElement === target;
+  }, [findFocusTarget]);
+
+  const focusFirstField = useCallback(() => focusQuestion(multi ? currentIndex : 0),
+    [currentIndex, focusQuestion, multi]);
 
   /** 数字键选中后把焦点移到对应选项，随后 Enter 可直接前进/提交。 */
   const focusOption = useCallback((index: number) => {
@@ -194,21 +211,44 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
     setKeyboardAnnouncement((current) => ({ id: current.id + 1, text }));
   }, []);
 
-  // 新问题（或载入完成/展开后）自动聚焦第一个可交互元素；每个 requestId 只做一次。
+  /**
+   * 新问题自动聚焦：字段可能晚一帧或多帧渲染，用 ≤60 帧的有界 rAF 重试直到允许目标出现。
+   * - 即使当前焦点在 composer 也接管（HITL 是打断语义）；
+   * - 用户已在 Dock 内操作过则不再抢；每个 requestId 成功聚焦一次；
+   * - 只在允许目标真正获得焦点后置 autoFocusedRequest，不用收起按钮兜底。
+   */
   useEffect(() => {
-    if (collapsed || disabled || expired || loading || loadFailed) return;
     if (autoFocusedRequest.current === requestId) return;
-    const frame = window.requestAnimationFrame(() => {
-      // 用户已经点进 Dock 或正在别处输入时不抢焦点；只从 body/失焦状态接管。
+    if (userInteracted.current) return;
+    if (collapsed || disabled || expired || loading || loadFailed) return;
+    let cancelled = false;
+    let frame: number | undefined;
+    let attempts = 0;
+    setAutoFocusState((current) => (current === 'PENDING' ? current : 'PENDING'));
+    const attempt = () => {
+      if (cancelled) return;
       const active = document.activeElement;
-      const root = rootRef.current;
-      if (active && active !== document.body && !root?.contains(active)) return;
-      if (active && root?.contains(active) && active !== root) return;
-      focusFirstField();
-      autoFocusedRequest.current = requestId;
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [collapsed, disabled, expired, focusFirstField, loadFailed, loading, requestId]);
+      // 用户已经把焦点放进 Dock（含键盘/脚本聚焦）：视为已操作，本请求不再抢。
+      if (active instanceof HTMLElement && active !== rootRef.current && rootRef.current?.contains(active)) {
+        userInteracted.current = true;
+        setAutoFocusState((current) => (current === 'PENDING' ? 'IDLE' : current));
+        return;
+      }
+      if (focusFirstField()) {
+        autoFocusedRequest.current = requestId;
+        setAutoFocusState('FOCUSED');
+        return;
+      }
+      attempts += 1;
+      if (attempts < 60) frame = window.requestAnimationFrame(attempt);
+      else setAutoFocusState('MISSED');
+    };
+    frame = window.requestAnimationFrame(attempt);
+    return () => {
+      cancelled = true;
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+    };
+  }, [collapsed, disabled, expired, focusFirstField, loadFailed, loading, questions, requestId]);
 
   useEffect(() => {
     const focusDock = () => {
@@ -463,8 +503,12 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
 
   return <section ref={rootRef} className={`${styles.dock} ${collapsed ? styles.collapsed : ''}`}
     id="user-input-dock" data-user-input-dock data-testid="user-input-dock" aria-label="回答 Agent 的问题"
+    data-hitl-autofocus={autoFocusState}
     aria-keyshortcuts="1 2 3 4 5 6 7 8 9 Enter Escape Control+Enter Meta+Enter"
-    aria-busy={snapshot.submitting || loading} onKeyDown={onKeyDown}>
+    aria-busy={snapshot.submitting || loading}
+    onPointerDownCapture={() => { userInteracted.current = true; }}
+    onKeyDownCapture={() => { userInteracted.current = true; }}
+    onKeyDown={onKeyDown}>
     <div className={styles.head}>
       <Badge tone={pillTone} dot>{pillLabel}</Badge>
       {expiryLabel && <span className={styles.expiry}>{expiryLabel}</span>}

@@ -1,10 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { demoAgents } from '@/mocks/runtime-fixtures';
 import { AppError } from '@/gateways/app-error';
 import type { InjectRunResult } from '@/gateways/RuntimeEventApiDataSource';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
+import { consumeComposerFocusRequest, requestComposerFocus } from '@/features/conversation/user-input';
 import { TaskComposer } from './TaskComposer';
 
 vi.mock('@/gateways/ConversationFileApi', () => ({
@@ -733,5 +734,51 @@ describe('TaskComposer 运行中加入指导（T-20261210-86）', () => {
     expect(onInjectRun).not.toHaveBeenCalled();
     expect(onSubmit).not.toHaveBeenCalled();
     expect(screen.getByLabelText('消息')).toHaveValue('运行中按回车');
+  });
+});
+
+describe('TaskComposer HITL 焦点返回（T-20261213-173）', () => {
+  afterEach(() => {
+    // 清理模块级 token，避免跨用例把焦点带进下一个渲染。
+    consumeComposerFocusRequest();
+  });
+
+  function renderComposer() {
+    return render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={vi.fn()} />);
+  }
+
+  it('composer 聚焦事件把焦点移到 #task-input 并保持', async () => {
+    renderComposer();
+    const textarea = screen.getByLabelText('消息');
+    expect(textarea).not.toHaveFocus();
+
+    act(() => requestComposerFocus());
+
+    await waitFor(() => expect(textarea).toHaveFocus());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
+    expect(textarea).toHaveFocus();
+  });
+
+  it('用户已把焦点移到其它控件时不抢回 composer', async () => {
+    render(<>
+      <button type="button">其它控件</button>
+      <TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+        onSelect={vi.fn()} onSubmit={vi.fn()} />
+    </>);
+    const other = screen.getByRole('button', { name: '其它控件' });
+    other.focus();
+
+    act(() => requestComposerFocus());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
+
+    expect(other).toHaveFocus();
+    expect(screen.getByLabelText('消息')).not.toHaveFocus();
+  });
+
+  it('Dock 卸载后才挂载时用 token 补聚焦', async () => {
+    act(() => requestComposerFocus());
+    renderComposer();
+    await waitFor(() => expect(screen.getByLabelText('消息')).toHaveFocus());
   });
 });

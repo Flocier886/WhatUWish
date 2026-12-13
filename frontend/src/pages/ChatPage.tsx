@@ -227,6 +227,10 @@ export function ChatPage() {
   const inspectorTriggerRef = useRef<HTMLButtonElement>(null);
   // 唯一 host 由工具行/入口打开时，关闭后焦点回到实际触发行。
   const hostTriggerRef = useRef<HTMLElement | null>(null);
+  // 回答成功后会拉起运行详情；仅这次自动打开抑制 Dialog 的初始 auto-focus，避免抢占输入框。
+  const suppressInspectorAutoFocusUntil = useRef(0);
+  // 自动打开的检查器关闭时焦点回到 composer（用户主动打开仍回到原触发处）。
+  const inspectorAutoOpened = useRef(false);
   // 浮层打开时记录主对话滚动位置；关闭后原样恢复，不跳回顶部。
   const inspectorScrollState = useRef<{ sessionId: string; top: number } | undefined>(undefined);
   const wasInspectorOpen = useRef(false);
@@ -448,6 +452,7 @@ export function ChatPage() {
 
   const closeInspector = useCallback(() => {
     setDraftInspectorOpen(false);
+    suppressInspectorAutoFocusUntil.current = 0;
     autoOpenPendingRun.current = undefined;
     manuallyClosedRun.current = workspace.target?.runId ?? runIdForInspector ?? sessionRunIds.at(-1) ?? '';
     if (!runIdPath) { inspector.closePanel(); return; }
@@ -467,19 +472,42 @@ export function ChatPage() {
     wasInspectorOpen.current = inspectorOpen;
   }, [inspectorOpen, sessionId]);
 
-  /** 关闭浮层：恢复主对话滚动位置，并把焦点还给顶栏触发按钮。 */
+  /** 关闭浮层：恢复主对话滚动位置，并把焦点还给触发处；自动打开时回 composer，绝不回落 body。 */
   const restoreInspectorContext = useCallback(() => {
     const saved = inspectorScrollState.current;
     if (saved && saved.sessionId === state.activeSessionId && conversationRef.current) {
       conversationRef.current.scrollTop = saved.top;
     }
-    const trigger = hostTriggerRef.current;
-    if (trigger && trigger.isConnected) trigger.focus({ preventScroll: true });
-    else inspectorTriggerRef.current?.focus({ preventScroll: true });
+    const triggeredByUser = hostTriggerRef.current;
+    if (triggeredByUser && triggeredByUser.isConnected) {
+      triggeredByUser.focus({ preventScroll: true });
+      return;
+    }
+    const composerInput = document.getElementById('task-input') as HTMLElement | null;
+    if (inspectorAutoOpened.current && composerInput) {
+      composerInput.focus({ preventScroll: true });
+      return;
+    }
+    if (inspectorTriggerRef.current?.isConnected) {
+      inspectorTriggerRef.current.focus({ preventScroll: true });
+      return;
+    }
+    composerInput?.focus({ preventScroll: true });
   }, [state.activeSessionId]);
+
+  /** Radix 默认会把焦点放到 Dialog 第一个可聚焦控件；仅“回答后自动打开”的一次性抑制。 */
+  const handleInspectorOpenAutoFocus = useCallback((event: Event) => {
+    if (Date.now() > suppressInspectorAutoFocusUntil.current) return;
+    suppressInspectorAutoFocusUntil.current = 0;
+    event.preventDefault();
+    requestComposerFocus();
+  }, []);
 
   // T-34：产物列表优先；终答“查看产物”与预览“全部产物”都回到同一列表。
   const openArtifactsList = useCallback(() => {
+    // 用户主动打开：不继承“回答后自动打开”的焦点抑制。
+    suppressInspectorAutoFocusUntil.current = 0;
+    inspectorAutoOpened.current = false;
     // 记录用户清空的 artifactId；URL→target effect 在路由更新前跳过同一 id 的重选。
     clearedArtifactIntent.current = workspace.target?.kind === 'artifact'
       ? workspace.target.artifactId
@@ -490,6 +518,8 @@ export function ChatPage() {
   }, [inspector, workspace]);
 
   const selectWorkspaceTarget = (target: RuntimeWorkspaceTarget) => {
+    suppressInspectorAutoFocusUntil.current = 0;
+    inspectorAutoOpened.current = false;
     clearedArtifactIntent.current = undefined;
     autoOpenPendingRun.current = undefined;
     hostTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -519,6 +549,8 @@ export function ChatPage() {
     manuallyClosedRun.current = '';
     autoOpenPendingRun.current = undefined;
     clearedArtifactIntent.current = undefined;
+    inspectorAutoOpened.current = false;
+    suppressInspectorAutoFocusUntil.current = 0;
     setDraftInspectorOpen(false);
   }, [sessionId]);
 
@@ -599,6 +631,7 @@ export function ChatPage() {
     const key = `${state.activeSessionId}:${pending.controlId}`;
     if (lastAutoOpenedDesktop.current === key) return;
     lastAutoOpenedDesktop.current = key;
+    inspectorAutoOpened.current = true;
     inspector.openPanel('desktop');
     workspace.select({ kind: 'desktop', runId: pending.sourceRunId, controlId: pending.controlId });
   }, [desktopControls, state.activeSessionId, workspace, inspector]);
@@ -616,6 +649,7 @@ export function ChatPage() {
       if (lastAutoOpenedCanvas.current === key) break;
       lastAutoOpenedCanvas.current = key;
       autoOpenPendingRun.current = undefined;
+      inspectorAutoOpened.current = true;
       inspector.openPanel('artifacts');
       workspace.select({ kind: 'artifact', runId, artifactId });
       break;
@@ -628,6 +662,7 @@ export function ChatPage() {
     if (manuallyClosedRun.current === activeRunId) return;
     if (autoOpenedProcessRuns.current.has(activeRunId)) return;
     autoOpenedProcessRuns.current.add(activeRunId);
+    inspectorAutoOpened.current = true;
     inspector.openPanel('process');
     if (activeRunOperationTarget) {
       workspace.select(activeRunOperationTarget);
@@ -770,11 +805,16 @@ export function ChatPage() {
     optionId: string | undefined, text: string | undefined, answers?: UserInputAnswerItem[],
   ): Promise<boolean> => {
     if (!activeUserInput) return false;
+    // 回答提交即武装抑制：ANSWERED 状态会先于 resume 让 Dock 卸载，自动打开随后发生；
+    // 只有这次自动打开的初始 auto-focus 被抑制，用户主动打开会清除。
+    suppressInspectorAutoFocusUntil.current = Date.now() + 15_000;
     const outcome = await answerUserInput({
       sessionId: activeUserInput.sessionId || sessionId,
       runId: activeUserInput.runId,
       requestId: activeUserInput.requestId,
     }, { optionId, text, answers });
+    // 回答内容都没保存时不会有续跑/自动打开，解除抑制。
+    if (!outcome.ok && !outcome.answerSaved) suppressInspectorAutoFocusUntil.current = 0;
     return outcome.ok;
   };
 
@@ -862,7 +902,13 @@ export function ChatPage() {
   const actions = <>
     {displaySessionViewState === 'READY' && <IconButton ref={inspectorTriggerRef} size="sm" label={inspectorOpen ? '关闭检查器' : '打开检查器'}
       title={inspectorOpen ? '关闭检查器' : '打开检查器'} aria-pressed={inspectorOpen}
-      onClick={() => { if (inspectorOpen) closeInspector(); else { hostTriggerRef.current = null; inspector.openPanel('process'); } }}><PanelRight size={17} aria-hidden="true" /></IconButton>}
+      onClick={() => {
+        if (inspectorOpen) { closeInspector(); return; }
+        suppressInspectorAutoFocusUntil.current = 0;
+        inspectorAutoOpened.current = false;
+        hostTriggerRef.current = null;
+        inspector.openPanel('process');
+      }}><PanelRight size={17} aria-hidden="true" /></IconButton>}
   </>;
 
   const renderInspectorBody = () => <>
@@ -1020,6 +1066,7 @@ export function ChatPage() {
     {inspectorOpen && (dockedHost
       ? <Dialog.Root open modal={false} onOpenChange={(open) => { if (!open) closeInspector(); }}>
         <Dialog.Content className="wb-inspector-panel wb-inspector-panel-docked" aria-describedby={undefined}
+          onOpenAutoFocus={handleInspectorOpenAutoFocus}
           onInteractOutside={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => { event.preventDefault(); restoreInspectorContext(); }}>
           {renderInspectorBody()}
@@ -1030,6 +1077,7 @@ export function ChatPage() {
           <Dialog.Overlay className="wb-inspector-scrim" data-testid="inspector-scrim"
             onMouseDown={(event) => { if (event.target === event.currentTarget) closeInspector(); }} />
           <Dialog.Content className="wb-inspector-panel" aria-describedby={undefined} aria-modal="true"
+            onOpenAutoFocus={handleInspectorOpenAutoFocus}
             onCloseAutoFocus={(event) => { event.preventDefault(); restoreInspectorContext(); }}>
             {renderInspectorBody()}
           </Dialog.Content>

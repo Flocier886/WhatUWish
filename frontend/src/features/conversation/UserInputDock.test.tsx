@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from '@/gateways/app-error';
 import type { UserInputAnswerItem, UserInputQuestion } from '@/gateways/RuntimeDataSource';
 import {
-  readUserInputDraft, requestUserInputDockFocus, writeUserInputDraft, type UserInputSnapshot,
+  COMPOSER_FOCUS_EVENT, readUserInputDraft, requestUserInputDockFocus, writeUserInputDraft,
+  type UserInputSnapshot,
 } from './user-input';
 import { UserInputDock } from './UserInputDock';
 
@@ -196,6 +197,77 @@ describe('UserInputDock 键盘与焦点（T-20261212-136）', () => {
   it('新问题到达自动聚焦第一个可交互元素', async () => {
     renderDock();
     await waitFor(() => expect(screen.getByRole('radio', { name: /按注册时间/ })).toHaveFocus());
+    expect(screen.getByTestId('user-input-dock')).toHaveAttribute('data-hitl-autofocus', 'FOCUSED');
+  });
+
+  it('问题字段晚一帧渲染时重试并聚焦允许目标，不用收起按钮兜底', async () => {
+    const onAnswer = vi.fn().mockResolvedValue(true);
+    const renderProps = {
+      cancelling: false, onAnswer, onStop: vi.fn(), onRetryLoad: vi.fn(), onRefreshStatus: vi.fn(),
+    };
+    const { rerender } = render(
+      <UserInputDock snapshot={snapshot({ loadState: 'LOADING' })} {...renderProps} />,
+    );
+    const dock = screen.getByTestId('user-input-dock');
+    const collapse = screen.getByRole('button', { name: '收起回答面板' });
+    // 字段未就绪时不伪称已聚焦。
+    expect(dock).toHaveAttribute('data-hitl-autofocus', 'IDLE');
+    expect(collapse).not.toHaveFocus();
+
+    rerender(<UserInputDock snapshot={snapshot()} {...renderProps} />);
+
+    await waitFor(() => expect(screen.getByRole('radio', { name: /按注册时间/ })).toHaveFocus());
+    expect(collapse).not.toHaveFocus();
+    expect(dock).toHaveAttribute('data-hitl-autofocus', 'FOCUSED');
+  });
+
+  it('焦点在 composer 时新问题仍接管焦点（HITL 打断语义）', async () => {
+    const onAnswer = vi.fn().mockResolvedValue(true);
+    render(<>
+      <textarea aria-label="composer" />
+      <UserInputDock snapshot={snapshot()} cancelling={false} onAnswer={onAnswer} onStop={vi.fn()}
+        onRetryLoad={vi.fn()} onRefreshStatus={vi.fn()} />
+    </>);
+    const composer = screen.getByLabelText('composer');
+    composer.focus();
+    expect(composer).toHaveFocus();
+
+    await waitFor(() => expect(screen.getByRole('radio', { name: /按注册时间/ })).toHaveFocus());
+    expect(composer).not.toHaveFocus();
+  });
+
+  it('用户在字段出现前已操作 Dock 后，不再抢焦点', async () => {
+    const user = userEvent.setup();
+    const onAnswer = vi.fn().mockResolvedValue(true);
+    const renderProps = {
+      cancelling: false, onAnswer, onStop: vi.fn(), onRetryLoad: vi.fn(), onRefreshStatus: vi.fn(),
+    };
+    const { rerender } = render(
+      <UserInputDock snapshot={snapshot({ loadState: 'LOADING' })} {...renderProps} />,
+    );
+    await user.click(screen.getByRole('button', { name: '停止运行' }));
+
+    rerender(<UserInputDock snapshot={snapshot()} {...renderProps} />);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+
+    expect(screen.getByRole('radio', { name: /按注册时间/ })).not.toHaveFocus();
+    expect(screen.getByTestId('user-input-dock')).toHaveAttribute('data-hitl-autofocus', 'IDLE');
+  });
+
+  it('没有选项与自由文本时聚焦主按钮而不是收起按钮', async () => {
+    renderDock({ options: [], allowFreeText: false });
+    await waitFor(() => expect(screen.getByRole('button', { name: '提交回答' })).toHaveFocus());
+    expect(screen.getByRole('button', { name: '收起回答面板' })).not.toHaveFocus();
+  });
+
+  it('停止运行会请求 composer 聚焦事件', async () => {
+    const user = userEvent.setup();
+    const listener = vi.fn();
+    window.addEventListener(COMPOSER_FOCUS_EVENT, listener);
+    renderDock();
+    await user.click(screen.getByRole('button', { name: '停止运行' }));
+    expect(listener).toHaveBeenCalled();
+    window.removeEventListener(COMPOSER_FOCUS_EVENT, listener);
   });
 
   it('纯键盘完成多题：1-9 选择、Enter 前进/最后一题提交', async () => {
