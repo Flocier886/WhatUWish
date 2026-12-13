@@ -16,6 +16,16 @@ export interface ArtifactViewPreviewV1 {
   params?: Record<string, unknown> | null;
 }
 
+/**
+ * T-166：后端在“访问可用、格式已识别、但文件超过该类型预览上限”时给出的原因。
+ * 目前只有 OVERSIZE；旧数据/旧事件没有该字段。
+ */
+export interface ArtifactPreviewUnavailable {
+  reason: 'OVERSIZE';
+  size: number;
+  limit: number;
+}
+
 export interface ArtifactViewProvenanceV1 {
   sourceType?: string | null;
   sourceName?: string | null;
@@ -69,6 +79,8 @@ export interface ArtifactViewV1 {
   relativePath?: string | null;
   access: ArtifactViewAccessV1;
   preview?: ArtifactViewPreviewV1 | null;
+  /** T-166 additive：仅超限且格式已识别时出现；旧数据缺失。 */
+  previewUnavailable?: ArtifactPreviewUnavailable | null;
   capabilities?: { preview?: boolean; download?: boolean };
   provenance?: ArtifactViewProvenanceV1;
   /** T-20261212-145 additive：含当前版本；旧产物缺失时按无历史处理。 */
@@ -96,6 +108,8 @@ export interface ArtifactView {
   createdAt?: string;
   access: ArtifactViewAccessV1;
   preview?: ArtifactViewPreviewV1;
+  /** T-166：超限原因；只有通过受控校验的值才会进入查看器。 */
+  previewUnavailable?: ArtifactPreviewUnavailable;
   capabilities: { preview: boolean; download: boolean };
   provenance: ArtifactViewProvenanceV1;
   /** T-20261212-145：versionCount >= 2 时才显示版本入口。 */
@@ -132,6 +146,24 @@ function safeText(value: unknown): string | undefined {
 
 function safeNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function safePositiveNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+/**
+ * T-166：只接受 reason='OVERSIZE' 且 size/limit 为有限正数。
+ * 非法值整体忽略（保持旧“格式不支持”语义），不猜测、不补默认上限。
+ */
+export function safePreviewUnavailable(value: unknown): ArtifactPreviewUnavailable | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const candidate = value as Record<string, unknown>;
+  if (candidate.reason !== 'OVERSIZE') return undefined;
+  const size = safePositiveNumber(candidate.size);
+  const limit = safePositiveNumber(candidate.limit);
+  if (size === undefined || limit === undefined) return undefined;
+  return { reason: 'OVERSIZE', size, limit };
 }
 
 /** 版本句柄只接受服务端 `ver-…` 形态；任何含路径/存储语义的值一律丢弃。 */
@@ -241,6 +273,8 @@ export function fromReference(artifact: ArtifactReference, options: ArtifactView
   const access = normalizeAccess(view?.access, artifact.accessState);
   // view 存在时以 view 为准：即使 view.preview 为 null，也不回退到扁平字段。
   const preview = view ? normalizePreview(view.preview) : normalizePreview(artifact.preview);
+  // T-166：旧数据/旧事件没有该字段；非法值忽略，不伪造超限原因。
+  const previewUnavailable = view ? safePreviewUnavailable(view.previewUnavailable) : undefined;
   const capabilities = {
     preview: Boolean(view ? view.capabilities?.preview ?? false : artifact.previewSupported ?? preview),
     download: Boolean(view ? view.capabilities?.download ?? false : artifact.downloadSupported ?? true),
@@ -266,6 +300,7 @@ export function fromReference(artifact: ArtifactReference, options: ArtifactView
     createdAt: safeText(view?.createdAt),
     access,
     preview,
+    ...(previewUnavailable ? { previewUnavailable } : {}),
     capabilities,
     provenance: normalizeProvenance(view?.provenance, artifact),
     ...(versionCount !== undefined ? { versionCount } : {}),
@@ -326,5 +361,5 @@ export function accessPresentation(view: ArtifactView): ArtifactAccessPresentati
 }
 
 export function isPreviewAvailable(view: ArtifactView): boolean {
-  return view.access.state === 'AVAILABLE' && Boolean(view.preview);
+  return view.access.state === 'AVAILABLE' && Boolean(view.preview) && !view.previewUnavailable;
 }

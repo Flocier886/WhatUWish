@@ -91,8 +91,10 @@ export function ArtifactViewerPane({
   const TypeIcon = presentation.icon;
   const kindMeta = previewKindMeta(descriptor?.kind);
   const Renderer = descriptor ? artifactRendererRegistry.resolve(descriptor) : undefined;
+  const declaredOversize = view.previewUnavailable;
   const oversize = previewOversize(descriptor?.kind, view.size);
-  const previewOpen = isPreviewAvailable(view) && view.capabilities.preview && Boolean(Renderer) && !oversize.oversize;
+  const previewOpen = isPreviewAvailable(view) && view.capabilities.preview && Boolean(Renderer)
+    && !oversize.oversize && !declaredOversize;
   const preview = useArtifactPreviewCacheEntry({
     cacheKey: artifactPreviewCacheKey(runId, view.artifactId),
     artifact: boundArtifact,
@@ -104,7 +106,7 @@ export function ArtifactViewerPane({
     refreshToken,
   });
   const sourceCapable = previewKindSupportsSource(descriptor?.kind) && view.access.state === 'AVAILABLE'
-    && view.capabilities.preview && Boolean(Renderer) && !historySelected;
+    && view.capabilities.preview && Boolean(Renderer) && !historySelected && !declaredOversize;
   const sourceMode = viewState.mode === 'source';
   const [feedback, setFeedback] = useState('');
   const feedbackTimer = useRef<number | undefined>(undefined);
@@ -131,8 +133,11 @@ export function ArtifactViewerPane({
   const sizeLabel = formatByteSize(view.size);
   // HEAD 在 size 缺失时发现超限：preview.status=OVERSIZE，但 oversize.oversize 仍为 false。
   const discoveredOversize = preview.status === 'OVERSIZE';
-  const oversizeLimit = oversize.limit ?? previewOversize(descriptor?.kind, preview.size).limit;
-  const oversizeSizeLabel = formatByteSize(preview.size ?? view.size);
+  const oversizeLimit = declaredOversize?.limit ?? oversize.limit
+    ?? previewOversize(descriptor?.kind, preview.size).limit;
+  const oversizeSizeLabel = formatByteSize(declaredOversize?.size ?? preview.size ?? view.size);
+  const showOversize = view.access.state === 'AVAILABLE'
+    && (Boolean(declaredOversize) || oversize.oversize || discoveredOversize);
   const sourceLabel = artifactProvenanceSourceLabel(view.provenance.sourceName);
   const sourceTypeLabel = artifactProvenanceSourceTypeLabel(view.provenance.sourceType);
   const scrollRootRef: RefObject<HTMLDivElement | null> = useRef<HTMLDivElement>(null);
@@ -283,7 +288,7 @@ export function ArtifactViewerPane({
           />
         </ArtifactRendererErrorBoundary>}
 
-      {view.access.state === 'AVAILABLE' && (oversize.oversize || discoveredOversize) && <div className={styles.state} role="status">
+      {showOversize && <div className={styles.state} role="status" data-testid="artifact-oversize">
         <Info size={20} />
         <strong>文件过大，未加载预览</strong>
         <p>{oversizeLimit !== undefined ? `该类型预览上限为 ${formatByteSize(oversizeLimit)}，` : ''}当前文件 {oversizeSizeLabel ?? '大小未知'}。下载后可本地查看。</p>
@@ -292,14 +297,14 @@ export function ArtifactViewerPane({
           <button type="button" onClick={onBackToList}>返回列表</button>
         </div>
       </div>}
-      {!previewOpen && view.access.state === 'AVAILABLE' && !oversize.oversize && !descriptor &&
+      {!previewOpen && view.access.state === 'AVAILABLE' && !declaredOversize && !oversize.oversize && !descriptor &&
         <div className={styles.state} role="status"><Info size={18} /><p>此格式暂不支持预览{access.canDownload ? '，可下载后查看。' : '。'}</p>
           <div className={styles.stateActions}>
             {access.canDownload && <button type="button" onClick={() => { void startDownload(); }}><Download size={15} />下载文件</button>}
             <button type="button" onClick={onBackToList}>返回列表</button>
           </div>
         </div>}
-      {!previewOpen && view.access.state === 'AVAILABLE' && !oversize.oversize && descriptor && !Renderer &&
+      {!previewOpen && view.access.state === 'AVAILABLE' && !declaredOversize && !oversize.oversize && descriptor && !Renderer &&
         <div className={styles.state} role="status"><Info size={18} /><p>当前客户端不支持在线预览此格式{access.canDownload ? '，可下载后查看。' : '。'}</p>
           <div className={styles.stateActions}>
             {access.canDownload && <button type="button" onClick={() => { void startDownload(); }}><Download size={15} />下载文件</button>}

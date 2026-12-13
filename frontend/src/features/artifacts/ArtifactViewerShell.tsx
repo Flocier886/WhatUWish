@@ -26,6 +26,8 @@ export interface ArtifactViewerShellProps {
   primaryArtifactId?: string;
   /** 嵌在 host/工具详情里时由外层 header 提供唯一标题，viewer 不再重复 h2。 */
   embedded?: boolean;
+  /** 有列表上下文时提供返回入口；独立/嵌入式查看器可不传。 */
+  onBackToList?(): void;
 }
 
 function formatSize(size?: number): string | undefined {
@@ -37,7 +39,7 @@ function formatSize(size?: number): string | undefined {
 
 /** 唯一产物查看器：只在 host 产物 tab / 工具过程内联，不再自带放大模态。 */
 export function ArtifactViewerShell(props: ArtifactViewerShellProps) {
-  const { artifact, runId, dataSource, onDownloaded, primaryArtifactId, embedded = false } = props;
+  const { artifact, runId, dataSource, onDownloaded, primaryArtifactId, embedded = false, onBackToList } = props;
   const view = useMemo(() => fromReference(artifact, { runId, primaryArtifactId }), [artifact, primaryArtifactId, runId]);
   const [retryToken, setRetryToken] = useState(0);
   const boundArtifact = useMemo<ArtifactReference>(() => ({
@@ -74,8 +76,12 @@ export function ArtifactViewerShell(props: ArtifactViewerShellProps) {
     [view.name, view.preview],
   );
   const Renderer = descriptor ? artifactRendererRegistry.resolve(descriptor) : undefined;
-  const previewReady = isPreviewAvailable(view) && view.capabilities.preview && Boolean(Renderer);
+  const declaredOversize = view.previewUnavailable;
+  const previewReady = isPreviewAvailable(view) && view.capabilities.preview && Boolean(Renderer)
+    && !declaredOversize;
   const sizeLabel = formatSize(view.size);
+  const oversizeSizeLabel = formatSize(declaredOversize?.size);
+  const oversizeLimitLabel = formatSize(declaredOversize?.limit);
   const typePresentation = artifactTypePresentation({ preview: descriptor, mimeType: view.mimeType });
   const sourceLabel = artifactProvenanceSourceLabel(view.provenance.sourceName);
   const sourceTypeLabel = artifactProvenanceSourceTypeLabel(view.provenance.sourceType);
@@ -83,7 +89,7 @@ export function ArtifactViewerShell(props: ArtifactViewerShellProps) {
   const [viewMode, setViewMode] = useState<'preview' | 'source'>('preview');
   useEffect(() => { setViewMode('preview'); }, [view.artifactId]);
   const sourceCapable = typePresentation.sourceCapable && view.access.state === 'AVAILABLE'
-    && view.capabilities.preview && Boolean(view.preview) && Boolean(Renderer);
+    && view.capabilities.preview && Boolean(view.preview) && Boolean(Renderer) && !declaredOversize;
 
   const startDownload = async () => {
     if (await download()) onDownloaded?.();
@@ -148,11 +154,23 @@ export function ArtifactViewerShell(props: ArtifactViewerShellProps) {
           />
         : <>
             {previewReady && <ArtifactPreviewContent key={`${view.artifactId}:${retryToken}`} artifact={boundArtifact} dataSource={dataSource} className={styles.preview} viewMode={viewMode} />}
-            {view.access.state === 'AVAILABLE' && !view.preview && <div className={styles.note} role="status">
+            {view.access.state === 'AVAILABLE' && declaredOversize && <div className={styles.note} role="status" data-testid="artifact-oversize">
+              <Info size={18} />
+              <strong>文件过大，未加载预览</strong>
+              <p>
+                当前文件 {oversizeSizeLabel ?? '大小未知'}
+                {oversizeLimitLabel ? `，该类型预览上限为 ${oversizeLimitLabel}` : ''}。下载后可本地查看。
+              </p>
+              <div className={styles.oversizeActions}>
+                {access.canDownload && <button type="button" onClick={() => { void startDownload(); }}><Download size={15} />下载文件</button>}
+                {onBackToList && <button type="button" onClick={onBackToList}>返回列表</button>}
+              </div>
+            </div>}
+            {view.access.state === 'AVAILABLE' && !declaredOversize && !view.preview && <div className={styles.note} role="status">
               <Info size={18} />
               <p>此格式暂不支持预览{access.canDownload ? '，可下载后查看。' : '。'}</p>
             </div>}
-            {view.access.state === 'AVAILABLE' && view.preview && !Renderer && <div className={styles.note} role="status">
+            {view.access.state === 'AVAILABLE' && !declaredOversize && view.preview && !Renderer && <div className={styles.note} role="status">
               <Info size={18} />
               <p>当前客户端不支持在线预览此格式{access.canDownload ? '，可下载后查看。' : '。'}</p>
             </div>}

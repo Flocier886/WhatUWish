@@ -154,6 +154,36 @@ describe('runtimeReducer', () => {
     });
   });
 
+  it('T-166：只转发受控的 previewUnavailable，非法值不进入视图', () => {
+    const baseView = {
+      artifactId: 'artifact-oversize', name: 'oversize.mp3', artifactType: 'file',
+      visibility: 'VISIBLE', access: { state: 'AVAILABLE' },
+      preview: null, capabilities: { preview: false, download: true },
+    };
+    const valid = sanitizeArtifact({
+      artifactId: 'artifact-oversize', name: 'oversize.mp3', visibility: 'VISIBLE',
+      view: { ...baseView, previewUnavailable: { reason: 'OVERSIZE', size: 34603018, limit: 33554432 } },
+    } as never, 'run-1');
+    expect(valid.view).toMatchObject({
+      previewUnavailable: { reason: 'OVERSIZE', size: 34603018, limit: 33554432 },
+    });
+
+    const invalid: unknown[] = [
+      { reason: 'OTHER', size: 100, limit: 50 },
+      { reason: 'OVERSIZE', size: 0, limit: 50 },
+      { reason: 'OVERSIZE', size: 100, limit: -1 },
+      { reason: 'OVERSIZE', size: Number.POSITIVE_INFINITY, limit: 50 },
+      { reason: 'OVERSIZE', size: 100, limit: '50' },
+    ];
+    invalid.forEach((previewUnavailable) => {
+      const artifact = sanitizeArtifact({
+        artifactId: 'artifact-oversize', name: 'oversize.mp3', visibility: 'VISIBLE',
+        view: { ...baseView, previewUnavailable },
+      } as never, 'run-1');
+      expect(artifact.view).not.toHaveProperty('previewUnavailable');
+    });
+  });
+
   it('按持久化 runtimeEventId 对同一 Rich Progress 去重', () => {
     let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
     const progress = makeEvent(1, 'TOOL_PROGRESS', {

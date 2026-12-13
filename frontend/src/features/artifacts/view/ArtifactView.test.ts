@@ -142,4 +142,41 @@ describe('ArtifactView', () => {
     expect(hasVersionHistory(fromReference(withView(view({ versionCount: 1 }))))).toBe(false);
     expect(hasVersionHistory(fromReference(base))).toBe(false);
   });
+
+  it('T-166：解析受控 OVERSIZE 原因，size/limit 原样保留', () => {
+    const normalized = fromReference(withView(view({
+      preview: null,
+      capabilities: { preview: false, download: true },
+      previewUnavailable: { reason: 'OVERSIZE', size: 34603018, limit: 33554432 },
+    })));
+    expect(normalized.previewUnavailable).toEqual({ reason: 'OVERSIZE', size: 34603018, limit: 33554432 });
+    expect(normalized.preview).toBeUndefined();
+    expect(normalized.capabilities).toEqual({ preview: false, download: true });
+  });
+
+  it('T-166：old 数据无 previewUnavailable 时保持缺省', () => {
+    expect(fromReference(withView(view())).previewUnavailable).toBeUndefined();
+    expect(fromReference(base).previewUnavailable).toBeUndefined();
+  });
+
+  it('T-166：非法 reason/size/limit 整体忽略，不伪造超限', () => {
+    const invalid: unknown[] = [
+      { reason: 'UNKNOWN', size: 100, limit: 50 },
+      { reason: 'OVERSIZE', size: 0, limit: 50 },
+      { reason: 'OVERSIZE', size: -1, limit: 50 },
+      { reason: 'OVERSIZE', size: Number.NaN, limit: 50 },
+      { reason: 'OVERSIZE', size: Number.POSITIVE_INFINITY, limit: 50 },
+      { reason: 'OVERSIZE', size: '100', limit: 50 },
+      { reason: 'OVERSIZE', size: 100, limit: 0 },
+      { reason: 'OVERSIZE', size: 100, limit: Number.NaN },
+      { reason: 'OVERSIZE', size: 100 },
+      { reason: 'OVERSIZE', size: 100, limit: '50' },
+      'OVERSIZE',
+      ['OVERSIZE', 100, 50],
+    ];
+    invalid.forEach((previewUnavailable) => {
+      expect(fromReference(withView(view({ previewUnavailable } as never))).previewUnavailable)
+        .toBeUndefined();
+    });
+  });
 });

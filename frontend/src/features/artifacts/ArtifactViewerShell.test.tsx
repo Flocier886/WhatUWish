@@ -85,6 +85,45 @@ describe('ArtifactViewerShell', () => {
     expect(screen.getByRole('button', { name: '下载文件 report.md' })).toBeInTheDocument();
   });
 
+  it('T-166：previewUnavailable=OVERSIZE 显示大小/上限/下载，且不发预览请求', async () => {
+    const loadPreview = vi.fn();
+    const dataSource = source({ loadPreview });
+    render(<ArtifactViewerShell
+      artifact={artifactWith(view({
+        size: 34603018,
+        preview: null,
+        capabilities: { preview: false, download: true },
+        previewUnavailable: { reason: 'OVERSIZE', size: 34603018, limit: 33554432 },
+      }))}
+      runId="run-1"
+      dataSource={dataSource}
+      onBackToList={() => undefined}
+    />);
+
+    expect(screen.getByTestId('artifact-oversize')).toHaveTextContent('文件过大，未加载预览');
+    expect(screen.getByTestId('artifact-oversize')).toHaveTextContent('33.0 MB');
+    expect(screen.getByTestId('artifact-oversize')).toHaveTextContent('32.0 MB');
+    expect(screen.getByRole('button', { name: '下载文件 report.md' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '返回列表' })).toBeInTheDocument();
+    expect(screen.queryByText(/此格式暂不支持预览/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/预览服务暂时不可用/)).not.toBeInTheDocument();
+    expect(loadPreview).not.toHaveBeenCalled();
+  });
+
+  it('T-166：非法 previewUnavailable 回退到既有“格式不支持”文案', () => {
+    render(<ArtifactViewerShell
+      artifact={artifactWith(view({
+        preview: null,
+        capabilities: { preview: false, download: true },
+        previewUnavailable: { reason: 'OVERSIZE', size: 0, limit: 33554432 } as never,
+      }))}
+      runId="run-1"
+      dataSource={source()}
+    />);
+    expect(screen.getByText(/此格式暂不支持预览/)).toBeInTheDocument();
+    expect(screen.queryByTestId('artifact-oversize')).not.toBeInTheDocument();
+  });
+
   it('UNAVAILABLE 显示原因、重试与允许的下载', () => {
     render(<ArtifactViewerShell artifact={artifactWith(view({
       access: { state: 'UNAVAILABLE', missingReason: 'STORAGE_UNAVAILABLE', missingMessage: '产物暂时无法读取，请稍后重试' },

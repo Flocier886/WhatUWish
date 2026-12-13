@@ -1,5 +1,5 @@
 import {
-  safeArtifactVersions, safeVersionCount, safeVersionId,
+  safeArtifactVersions, safePreviewUnavailable, safeVersionCount, safeVersionId,
   type ArtifactViewV1,
 } from '@/features/artifacts/view/ArtifactView';
 import { latestContextUsage, sanitizeContextUsage, sanitizeLlmFailed, sanitizeLlmRetry } from './observability';
@@ -127,6 +127,9 @@ function sanitizeArtifactView(value: unknown): ArtifactViewV1 | undefined {
       view.preview = { kind, schemaVersion: previewSchema, params: sanitizeViewParams(preview.params) };
     }
   }
+  // T-166 additive：只转发受控的 OVERSIZE 原因；旧事件无该字段时保持缺省。
+  const previewUnavailable = safePreviewUnavailable(candidate.previewUnavailable);
+  if (previewUnavailable) view.previewUnavailable = previewUnavailable;
   if (candidate.capabilities && typeof candidate.capabilities === 'object' && !Array.isArray(candidate.capabilities)) {
     const capabilities = candidate.capabilities as Record<string, unknown>;
     const sanitized: { preview?: boolean; download?: boolean } = {};
