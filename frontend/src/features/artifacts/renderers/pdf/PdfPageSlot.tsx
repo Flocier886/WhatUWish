@@ -2,8 +2,9 @@
  * T-20261212-150：单个 PDF 页面槽。
  *
  * 所有页槽始终存在于 DOM 中并占好精确高度；只有 `mounted`（可视区 ±1 页）
- * 才申请 canvas 与文字层。离开窗口时释放 canvas 宽高、取消 render task，
- * 单页失败只在本槽显示错误与重试，不阻塞其他页。
+ * 才渲染 canvas 与文字层。未 mounted 的页槽不保留 `<canvas>` 元素，
+ * 离开窗口时释放 canvas 宽高、取消 render task；单页失败只在本槽显示错误与重试，
+ * 不阻塞其他页。
  */
 import { memo, useEffect, useRef, useState } from 'react';
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask, TextLayer } from 'pdfjs-dist';
@@ -155,12 +156,13 @@ export const PdfPageSlot = memo(function PdfPageSlot({
     data-page-height={height}
     style={{ width: `${width}px`, height: `${height}px` }}
   >
-    <canvas
+    {/* 未 mounted 的页槽不渲染 canvas：120 页时首屏 DOM 只保留可视区少量 canvas。 */}
+    {mounted && <canvas
       ref={canvasRef}
       className={styles.pageCanvas}
-      hidden={!mounted || status === 'error'}
+      hidden={status === 'error'}
       aria-hidden="true"
-    />
+    />}
     <div ref={textRef} className={`textLayer ${styles.textLayer}`} />
     {status !== 'ready' && status !== 'error' && <div className={styles.pagePlaceholder} aria-hidden="true">
       第 {pageNumber} 页

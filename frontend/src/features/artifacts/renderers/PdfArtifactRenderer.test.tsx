@@ -243,6 +243,13 @@ describe('T-20261212-150 PDF 连续阅读器', () => {
     expect(mountedBefore.length).toBeLessThanOrEqual(5);
     expect(mockState.renderedPages).not.toContain(60);
 
+    // 只有 mounted 页槽持有 canvas；首屏 DOM canvas 数远小于 120（验收阈值 ≤6）。
+    await waitFor(() => expect(document.querySelector('[data-pdf-page="1"] canvas')).not.toBeNull());
+    expect(document.querySelector('[data-pdf-page="60"] canvas')).toBeNull();
+    expect(document.querySelectorAll('[data-pdf-page] canvas').length).toBeLessThanOrEqual(6);
+    const page1Canvas = document.querySelector('[data-pdf-page="1"] canvas') as HTMLCanvasElement;
+    await waitFor(() => expect(page1Canvas.width).toBeGreaterThan(0));
+
     const pageInput = screen.getByLabelText('页码') as HTMLInputElement;
     await user.clear(pageInput);
     await user.type(pageInput, '80{Enter}');
@@ -251,12 +258,18 @@ describe('T-20261212-150 PDF 连续阅读器', () => {
     await waitFor(() => expect(document.querySelector('[data-pdf-page="1"]')).toHaveAttribute('data-mounted', 'false'));
     expect(document.querySelector('[data-pdf-page="60"]')).toHaveAttribute('data-mounted', 'false');
     expect(document.querySelectorAll('[data-mounted="true"]').length).toBeLessThanOrEqual(3);
-    expect((document.querySelector('[data-pdf-page="1"] canvas') as HTMLCanvasElement).width).toBe(0);
+    // 未 mounted 页槽不再保留 canvas 元素；被移除的 canvas 仍执行了 releaseCanvas。
+    expect(document.querySelector('[data-pdf-page="1"] canvas')).toBeNull();
+    expect(document.querySelector('[data-pdf-page="60"] canvas')).toBeNull();
+    expect(document.querySelectorAll('[data-pdf-page] canvas').length).toBeLessThanOrEqual(6);
+    expect(page1Canvas.width).toBe(0);
 
-    // 回到第 1 页：槽仍存在，canvas/文字层可重新挂载。
+    // 回到第 1 页：槽仍存在，canvas/文字层可重新挂载并重新绘制。
     await user.clear(pageInput);
     await user.type(pageInput, '1{Enter}');
     await waitFor(() => expect(document.querySelector('[data-pdf-page="1"]')).toHaveAttribute('data-mounted', 'true'));
+    await waitFor(() => expect(document.querySelector('[data-pdf-page="1"] canvas')).not.toBeNull());
+    await waitFor(() => expect((document.querySelector('[data-pdf-page="1"] canvas') as HTMLCanvasElement).width).toBeGreaterThan(0));
     expect(scroller).toHaveAttribute('tabindex', '0');
   });
 
