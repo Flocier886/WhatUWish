@@ -11,6 +11,22 @@ function event(sequence: number, text: string, model = 'gpt-test'): RuntimeEvent
   } as RuntimeEvent;
 }
 
+function reasoning(sequence: number, text: string, patch: {
+  stepNo?: number; durationMs?: number | null; llmInvocationId?: string;
+} = {}): RuntimeEvent {
+  return {
+    schemaVersion: 'v1', eventId: `reasoning-${sequence}`, sequence, eventType: 'LLM_REASONING',
+    occurredAt: '2026-11-29T00:00:00Z', sessionId: 's', runId: 'run-1', requestId: 'r', agentId: 'agent',
+    payload: {
+      llmInvocationId: patch.llmInvocationId ?? `reasoning-llm-${sequence}`,
+      stepNo: patch.stepNo ?? sequence,
+      scene: 'llm_reasoning',
+      text,
+      ...(patch.durationMs !== undefined ? { durationMs: patch.durationMs } : {}),
+    },
+  } as RuntimeEvent;
+}
+
 describe('LlmProcessList', () => {
   it('没有可展示事件时给出空态文案', () => {
     render(<LlmProcessList events={[]} />);
@@ -67,6 +83,33 @@ describe('LlmProcessList', () => {
     expect(screen.getByText('1.5 s')).toBeInTheDocument();
     expect(screen.getByText('上游模型服务连接中断。')).toBeInTheDocument();
     expect(screen.getByText('未完成')).toBeInTheDocument();
+  });
+
+  it('T-158：纳入 LLM_REASONING，显示步骤、真实耗时与 Markdown 文本', () => {
+    render(<LlmProcessList events={[
+      reasoning(2, '## 判断\n\n**可退**', { stepNo: 3, durationMs: 12_000 }),
+    ]} />);
+
+    const row = screen.getByTestId('llm-reasoning-reasoning-llm-2');
+    expect(row).toHaveTextContent('深度思考');
+    expect(row).toHaveTextContent('3');
+    expect(row).toHaveTextContent('思考 12 s');
+    expect(screen.getByRole('heading', { name: '判断' })).toBeInTheDocument();
+    expect(screen.getByText('可退').tagName).toBe('STRONG');
+  });
+
+  it('T-158：reasoning 与 response 按 sequence 排序，缺失/负时长不显示 0 或 —', () => {
+    render(<LlmProcessList events={[
+      reasoning(3, '后到的思考', { durationMs: null }),
+      event(1, '先到的正文'),
+      reasoning(2, '负时长思考', { durationMs: -5 }),
+    ]} />);
+
+    const text = document.body.textContent ?? '';
+    expect(text.indexOf('先到的正文')).toBeLessThan(text.indexOf('负时长思考'));
+    expect(text.indexOf('负时长思考')).toBeLessThan(text.indexOf('后到的思考'));
+    expect(screen.queryByText(/思考 0 ms|思考 —/)).not.toBeInTheDocument();
+    expect(screen.getByTestId('llm-reasoning-reasoning-llm-3')).not.toHaveTextContent('—');
   });
 
   it('重试中显示第 N/M 次与等待时间，备用模型切换单独表达', () => {

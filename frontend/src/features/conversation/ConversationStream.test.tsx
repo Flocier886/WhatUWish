@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { createInitialState, runtimeReducer } from '@/domain/runtime/event-reducer';
-import type { RuntimeEvent } from '@/domain/runtime/types';
+import type { LlmResponsePayload, RuntimeEvent } from '@/domain/runtime/types';
 import { projectRuntimeOperations } from '@/domain/runtime/runtime-operation';
 import { KNOWN_TOOL_NAMES } from '@/domain/runtime/run-timeline';
 import { historyFailureReplay, historySuccessReplay } from '@/mocks/runtime-fixtures';
@@ -702,15 +702,16 @@ describe('ConversationStream', () => {
       const events = [t11Delta(1, 1, '先确认', 'reasoning'), t11Delta(2, 2, ' 价格页。', 'reasoning')];
       const { container, rerender } = render(<ConversationStream state={liveState(events)} />);
 
-      expect(screen.getByText('深度思考 · 正在思考…')).toBeInTheDocument();
+      expect(screen.getByText(/第 2 步 · 深度思考 · 正在思考…/)).toBeInTheDocument();
       expect(liveTurn(container)).toHaveTextContent('先确认 价格页。');
       expect(container.querySelector('[data-llm-invocation-id] [data-testid="stream-cursor"]')).toBeNull();
 
       const before = liveTurn(container);
       rerender(<ConversationStream state={liveState([...events, t11LlmReasoning(3, '最终思考。')])} />);
       expect(liveTurn(container)).toBe(before);
-      expect(screen.getByText('深度思考 · 已完成')).toBeInTheDocument();
-      expect(liveTurn(container)).not.toHaveTextContent('最终思考。');
+      expect(screen.getByText(/第 2 步 · 深度思考 · 已完成/)).toBeInTheDocument();
+      expect(screen.getByTestId('reasoning-summary')).toHaveTextContent('最终思考。');
+      expect(document.getElementById(`llm-reasoning-${T11_STREAM_INVOCATION}`)).toBeNull();
       await userEvent.setup().click(screen.getByRole('button', { name: /深度思考 · 已完成/ }));
       expect(liveTurn(container)).toHaveTextContent('最终思考。');
     });
@@ -789,6 +790,76 @@ describe('ConversationStream', () => {
       expect(liveTurn(container)).toHaveAttribute('data-llm-stream-state', 'failed');
       expect(liveTurn(container)).toHaveTextContent('失败前部分');
       expect(screen.queryByTestId('stream-cursor')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('T-158 思考深度与阅读节奏', () => {
+    const liveState = (events: RuntimeEvent[]) => events.reduce(
+      (state, event) => runtimeReducer(state, { type: 'EVENT_RECEIVED', event }),
+      runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run: t11LiveRun }),
+    );
+    const reasoningEvent = (
+      sequence: number,
+      text: string,
+      patch: { durationMs?: number | null; stepNo?: number; llmInvocationId?: string } = {},
+    ): RuntimeEvent => {
+      const base = t11LlmReasoning(sequence, text, patch.llmInvocationId);
+      return {
+        ...base,
+        payload: {
+          ...(base.payload as LlmResponsePayload),
+          ...(patch.durationMs !== undefined ? { durationMs: patch.durationMs } : {}),
+          ...(patch.stepNo !== undefined ? { stepNo: patch.stepNo } : {}),
+        },
+      };
+    };
+
+    it('最终 LLM_REASONING 带 durationMs 时显示真实时长与步骤', () => {
+      render(<ConversationStream state={liveState([
+        reasoningEvent(1, '先核对价格页\n\n**结论：可退**', { durationMs: 12_300, stepNo: 4 }),
+      ])} />);
+
+      const toggle = screen.getByRole('button', { name: /第 4 步 · 深度思考/ });
+      expect(toggle).toHaveTextContent('思考 12.3 s');
+      expect(screen.getByTestId('reasoning-summary')).toHaveTextContent('结论：可退');
+      expect(toggle).not.toHaveTextContent(/0 ms|—/);
+    });
+
+    it('缺失 duration 时回退“已完成”，不显示 0/假时长', () => {
+      render(<ConversationStream state={liveState([
+        reasoningEvent(1, '旧回放思考行', { stepNo: 2 }),
+      ])} />);
+
+      const toggle = screen.getByRole('button', { name: /第 2 步 · 深度思考/ });
+      expect(toggle).toHaveTextContent('深度思考 · 已完成');
+      expect(toggle).not.toHaveTextContent(/思考 0 ms|思考 —|NaN/);
+    });
+
+    it('同一 Run 的多段思考按 llmInvocationId 分块，stepNo 各自可见', () => {
+      render(<ConversationStream state={liveState([
+        reasoningEvent(1, '第一段思考', { stepNo: 2, llmInvocationId: 'llm-a' }),
+        reasoningEvent(2, '第二段思考', { stepNo: 5, llmInvocationId: 'llm-b' }),
+      ])} />);
+
+      const blocks = screen.getAllByRole('button', { name: /深度思考/ });
+      expect(blocks).toHaveLength(2);
+      expect(blocks[0]).toHaveTextContent('第 2 步 · 深度思考');
+      expect(blocks[1]).toHaveTextContent('第 5 步 · 深度思考');
+      expect(document.querySelectorAll('[data-llm-invocation-id]')).toHaveLength(2);
+    });
+
+    it('replay 使用事件时长且无光标/打字动画', async () => {
+      const replayRun = { ...t11LiveRun, status: 'COMPLETED' as const, isHistorical: true, finishedAt: '2026-12-06T10:15:40+08:00' };
+      const state = runtimeReducer(createInitialState(), {
+        type: 'REPLAY_LOADED', run: replayRun,
+        events: [reasoningEvent(1, '回放思考。', { durationMs: 2_000, stepNo: 1 })],
+      });
+      const { container } = render(<ConversationStream state={state} />);
+      await userEvent.setup().click(screen.getByRole('button', { name: /展开运行过程/ }));
+
+      expect(screen.getByRole('button', { name: /第 1 步 · 深度思考/ })).toHaveTextContent('思考 2 s');
+      expect(screen.queryByTestId('stream-cursor')).not.toBeInTheDocument();
+      expect(container.querySelector('[data-motion="animated"]')).toBeNull();
     });
   });
 

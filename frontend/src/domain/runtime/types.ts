@@ -210,6 +210,8 @@ export interface LlmResponsePayload {
   text: string;
   /** T-07：该轮工具调用数；0 表示终答轮，主对话不得再把它当过程段落展示。 */
   toolCallCount?: number;
+  /** T-157：仅 LLM_REASONING 提供；live=实测、replay=latencyMs，缺失/负值为 null。 */
+  durationMs?: number | null;
 }
 /** T-07：reasoning 是独立终态事件，payload 与 LLM_RESPONSE 同形，scene=llm_reasoning。 */
 export type LlmReasoningPayload = LlmResponsePayload;

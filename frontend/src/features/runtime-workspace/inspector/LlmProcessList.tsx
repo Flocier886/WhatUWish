@@ -15,7 +15,12 @@ export interface LlmProcessListProps {
 
 type LlmStep =
   | { kind: 'response'; event: RuntimeEvent; payload: LlmResponsePayload }
+  | { kind: 'reasoning'; event: RuntimeEvent; payload: LlmResponsePayload }
   | { kind: 'failed'; event: RuntimeEvent; payload: LlmFailedPayload };
+
+function reasoningDuration(value: number | null | undefined): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
 
 /**
  * 过程 tab 的“模型步骤”段：正文使用完整 Markdown（真实表格 + 横向滚动），
@@ -27,6 +32,9 @@ export function LlmProcessList({ events, emptyText = '这次运行没有可展�
     .flatMap((event): LlmStep[] => {
       if (event.eventType === 'LLM_RESPONSE') {
         return [{ kind: 'response', event, payload: event.payload as LlmResponsePayload }];
+      }
+      if (event.eventType === 'LLM_REASONING') {
+        return [{ kind: 'reasoning', event, payload: event.payload as LlmResponsePayload }];
       }
       if (event.eventType === 'LLM_FAILED') {
         return [{ kind: 'failed', event, payload: event.payload as LlmFailedPayload }];
@@ -64,6 +72,20 @@ export function LlmProcessList({ events, emptyText = '这次运行没有可展�
       }
       const { event, payload } = step;
       const text = sanitizeAssistantText(typeof payload.text === 'string' ? payload.text : '');
+      if (step.kind === 'reasoning') {
+        const durationMs = reasoningDuration(payload.durationMs);
+        return <article key={event.eventId} className={`${styles.item} ${styles.reasoningItem}`}
+          data-testid={`llm-reasoning-${payload.llmInvocationId ?? event.eventId}`}>
+          <header className={styles.stepHead}>
+            <span className={styles.stepNo}>{payload.stepNo ?? index + 1}</span>
+            <span className={styles.stepTitle}>深度思考</span>
+            {durationMs !== undefined && <span className={styles.reasoningDuration}>思考 {formatLatencyMs(durationMs)}</span>}
+          </header>
+          {text
+            ? <SafeMarkdown content={text} variant="answer" />
+            : <p className={styles.empty}>这一步没有思考文本。</p>}
+        </article>;
+      }
       return <article key={event.eventId} className={styles.item}>
         <header className={styles.stepHead}>
           <span className={styles.stepNo}>{payload.stepNo ?? index + 1}</span>

@@ -400,8 +400,10 @@ function buildLlmLiveTurns(
   archivedDrafts.forEach((draft) => {
     if (!draftById.has(draft.llmInvocationId)) draftById.set(draft.llmInvocationId, draft);
   });
-  const responses = new Map<string, { event: RuntimeEvent; text: string }>();
-  const reasonings = new Map<string, { event: RuntimeEvent; text: string }>();
+  const responses = new Map<string, { event: RuntimeEvent; text: string; stepNo?: number }>();
+  const reasonings = new Map<string, {
+    event: RuntimeEvent; text: string; durationMs?: number; stepNo?: number;
+  }>();
   const closedByTool = new Set<string>();
   events.forEach((event) => {
     // 工具出现即收口：去掉光标，避免同 invocation 的文本在工具执行期间继续“增长”。
@@ -415,11 +417,26 @@ function buildLlmLiveTurns(
       const responsePayload = event.payload as LlmResponsePayload;
       // toolCallCount=0 是终答轮：交给下方普通 assistant 消息，不再作为过程 live 块。
       if (responsePayload.toolCallCount !== 0) {
-        responses.set(invocationId, { event, text: responsePayload.text ?? '' });
+        responses.set(invocationId, {
+          event,
+          text: responsePayload.text ?? '',
+          ...(typeof responsePayload.stepNo === 'number' ? { stepNo: responsePayload.stepNo } : {}),
+        });
       }
     }
     if (event.eventType === 'LLM_REASONING') {
-      reasonings.set(invocationId, { event, text: (event.payload as LlmResponsePayload).text ?? '' });
+      const reasoningPayload = event.payload as LlmResponsePayload;
+      // T-158：只消费事件 durationMs；缺失/负值不传递，避免 UI 显示 0 或假时长。
+      const durationMs = typeof reasoningPayload.durationMs === 'number'
+        && Number.isFinite(reasoningPayload.durationMs) && reasoningPayload.durationMs >= 0
+        ? reasoningPayload.durationMs
+        : undefined;
+      reasonings.set(invocationId, {
+        event,
+        text: reasoningPayload.text ?? '',
+        ...(durationMs !== undefined ? { durationMs } : {}),
+        ...(typeof reasoningPayload.stepNo === 'number' ? { stepNo: reasoningPayload.stepNo } : {}),
+      });
     }
   });
 
@@ -454,6 +471,8 @@ function buildLlmLiveTurns(
     );
     const sequence = Number.isFinite(eventSequence) ? eventSequence : lastSequence + 0.5 + syntheticOffset * 0.001;
     syntheticOffset += 1;
+    // T-158：stepNo 只做展示；时长只来自 LLM_REASONING.durationMs。
+    const stepNo = reasoningFinal?.stepNo ?? draft?.stepNo ?? response?.stepNo;
     turns.push({
       llmInvocationId: invocationId,
       sequence,
@@ -464,6 +483,8 @@ function buildLlmLiveTurns(
       status: run.status === 'FAILED' ? 'failed'
         : run.status === 'CANCELLED' ? 'stopped'
           : contentStreaming || reasoningStreaming ? 'streaming' : 'final',
+      ...(typeof stepNo === 'number' ? { stepNo } : {}),
+      ...(reasoningFinal?.durationMs !== undefined ? { durationMs: reasoningFinal.durationMs } : {}),
     });
   });
   return turns.sort((left, right) => left.sequence - right.sequence);

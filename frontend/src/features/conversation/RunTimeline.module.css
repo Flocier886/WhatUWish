@@ -843,6 +843,26 @@
   color: var(--ink-soft);
 }
 
+/* T-158：标题是身份/状态，摘要只在收起态占剩余宽度并单行省略。 */
+.reasoningTitle {
+  flex: none;
+  white-space: nowrap;
+}
+
+.reasoningSummary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted-soft);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reasoningToggle > svg {
+  flex: none;
+}
+
 .chevronOpen {
   transform: rotate(180deg);
 }

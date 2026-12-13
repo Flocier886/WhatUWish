@@ -24,6 +24,15 @@
 }
 .stepTitle { color: var(--ink-soft); font-size: var(--fs-ui); font-weight: 600; }
 .failedItem { border-left: 2px solid var(--danger); padding-left: 10px; }
+/* T-158：思考行沿用步骤头；时长只在事件提供时出现，不占位显示 0/—。 */
+.reasoningItem { border-left: 2px solid var(--line-strong); padding-left: 10px; }
+.reasoningDuration {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .failedBadge {
   margin-left: auto;
   padding: 1px 6px;
