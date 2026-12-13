@@ -61,6 +61,8 @@
 .pageInput input:focus-visible { outline: 2px solid var(--focus, #2f6fed); outline-offset: -1px; }
 .separator { width: 1px; height: 18px; margin: 0 2px; background: #d8dcdf; }
 .zoom { min-width: 40px; text-align: center; font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
+/* T-20261212-139b：工具栏之下为“缩略图轨 + 正文滚动区”的横向布局。 */
+.body { display: flex; flex: 1 1 auto; min-width: 0; min-height: 0; position: relative; }
 /* 滚动条占位由 scrollbar-gutter 预留；内边距在 .pages 内，和 pdfLayout 常量一致。 */
 .pageScroller { min-width: 0; min-height: 0; flex: 1; overflow: auto; scrollbar-gutter: stable; padding: 0; }
 .pageScroller:focus-visible { outline: 2px solid var(--focus, #2f6fed); outline-offset: -2px; }
@@ -93,6 +95,122 @@
   color: #5c4300;
   font-size: var(--fs-meta);
   box-shadow: 0 4px 14px #0002;
+}
+/* 缩略图轨：桌面为左侧窄轨；≤640 改为覆盖在正文上的抽屉，不挤压正文宽度。 */
+.thumbnailRail {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 164px;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid #d7dade;
+  background: #e9ecee;
+}
+.thumbnailRailHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-bottom: 1px solid #d7dade;
+  color: #596168;
+  font-size: var(--fs-meta);
+}
+.thumbnailClose {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #454c53;
+}
+.thumbnailClose:hover { background: #dfe3e6; }
+.thumbnailClose:focus-visible { outline: 2px solid var(--focus, #2f6fed); outline-offset: -1px; }
+.thumbnailScroller { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; }
+.thumbnailList { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px; }
+.thumbnailItem { position: relative; flex: 0 0 auto; }
+.thumbnailJump {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: #fbfbfb;
+  overflow: hidden;
+  cursor: pointer;
+}
+.thumbnailItem[data-thumbnail-current="true"] .thumbnailJump {
+  outline: 2px solid #2f6fed;
+  outline-offset: 2px;
+}
+.thumbnailJump:focus-visible { outline: 2px solid var(--focus, #2f6fed); outline-offset: 2px; }
+.thumbnailCanvas { display: block; width: 100%; height: 100%; background: white; }
+.thumbnailPlaceholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #fbfbfb;
+  color: #9aa1a7;
+  font-size: var(--fs-meta);
+  pointer-events: none;
+}
+.thumbnailRetry {
+  position: absolute;
+  z-index: 1;
+  right: 4px;
+  bottom: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 26px;
+  padding: 2px 6px;
+  border: 1px solid #cbd1d6;
+  border-radius: 4px;
+  background: #fff;
+  color: #263544;
+  font-size: 11px;
+}
+/* 弹窗拦截提示：可读文案 + 下载原件回退，覆盖在阅读器顶部。 */
+.popupNotice {
+  position: absolute;
+  z-index: 3;
+  top: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(calc(100% - 24px), 560px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border: 1px solid #d9b84a;
+  border-radius: 6px;
+  background: #fff8e5;
+  color: #5c4300;
+  font-size: var(--fs-meta);
+  box-shadow: 0 4px 14px #0002;
+}
+.popupNotice button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 5px 9px;
+  border: 1px solid #c9a63a;
+  border-radius: 5px;
+  background: #fff;
+  color: #4a3300;
+  font: inherit;
 }
 .textLayerAlert button {
   display: inline-flex;
@@ -193,6 +311,21 @@
   .state button,
   .state a,
   .pageErrorActions button,
-  .textLayerAlert button { min-height: 40px; }
+  .textLayerAlert button,
+  .popupNotice button,
+  .thumbnailClose,
+  .thumbnailRetry { min-height: 40px; }
   .textLayerAlert { width: calc(100% - 16px); }
+  .popupNotice { width: calc(100% - 16px); }
+  /* 缩略图轨在窄屏是覆盖抽屉：正文宽度不被长期挤压。 */
+  .thumbnailRail {
+    position: absolute;
+    z-index: 4;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(72vw, 190px);
+    box-shadow: 0 0 0 1px #0002, 10px 0 24px #0003;
+  }
+  .thumbnailClose { width: 40px; }
 }

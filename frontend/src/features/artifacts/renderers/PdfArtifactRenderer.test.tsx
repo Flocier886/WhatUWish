@@ -2,7 +2,7 @@ import { createRef } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PdfArtifactRenderer } from './PdfArtifactRenderer';
+import { PdfArtifactRenderer, PDF_POPUP_BLOCKED_MESSAGE } from './PdfArtifactRenderer';
 import {
   buildPdfLayout,
   clampPdfZoom,
@@ -11,6 +11,12 @@ import {
   PDF_ZOOM_MAX,
   PDF_ZOOM_MIN,
 } from './pdf/pdfLayout';
+import {
+  buildPdfThumbnailLayout,
+  createPdfThumbnailQueue,
+  nextPdfThumbnailCache,
+  pdfThumbnailVisibleRange,
+} from './pdf/pdfThumbnails';
 import type { PdfScrollAnchor } from './pdf/pdfTypes';
 
 const events: string[] = [];
@@ -23,7 +29,10 @@ const mockState = vi.hoisted(() => ({
   pageSizesByPage: new Map<number, { width: number; height: number }>(),
   gates: new Map<number, { promise: Promise<void>; release: () => void }>(),
   failingPages: new Set<number>(),
+  failingThumbnailPages: new Set<number>(),
   renderedPages: [] as number[],
+  renderedThumbnailPages: [] as number[],
+  documentGate: null as null | { promise: Promise<void>; release: () => void },
 }));
 
 vi.mock('pdfjs-dist', () => {
@@ -42,7 +51,15 @@ vi.mock('pdfjs-dist', () => {
         scale,
       }),
       getTextContent: () => Promise.resolve({ items: [] }),
-      render: () => {
+      render: (params?: { canvas?: HTMLCanvasElement }) => {
+        const isThumbnail = params?.canvas?.dataset.pdfThumbnailCanvas === 'true';
+        if (isThumbnail) {
+          mockState.renderedThumbnailPages.push(pageNumber);
+          if (mockState.failingThumbnailPages.has(pageNumber)) {
+            return { promise: Promise.reject(new Error('thumbnail render failed')), cancel: () => undefined };
+          }
+          return { promise: Promise.resolve(), cancel: () => undefined };
+        }
         mockState.renderedPages.push(pageNumber);
         if (mockState.failingPages.has(pageNumber)) {
           return { promise: Promise.reject(new Error('render failed')), cancel: () => undefined };
@@ -55,15 +72,18 @@ vi.mock('pdfjs-dist', () => {
     const gate = mockState.gates.get(pageNumber);
     return gate ? gate.promise.then(() => makePage(pageNumber)) : Promise.resolve(makePage(pageNumber));
   };
+  const makeDocument = () => ({
+    numPages: mockState.numPages,
+    cleanup: () => Promise.resolve(),
+    getPage: loadPage,
+  });
   return {
     GlobalWorkerOptions: {},
     TextLayer,
     getDocument: () => ({
-      promise: Promise.resolve({
-        numPages: mockState.numPages,
-        cleanup: () => Promise.resolve(),
-        getPage: loadPage,
-      }),
+      promise: mockState.documentGate
+        ? mockState.documentGate.promise.then(() => makeDocument())
+        : Promise.resolve(makeDocument()),
     }),
   };
 });
@@ -117,7 +137,10 @@ beforeEach(() => {
   mockState.pageWidth = 100;
   mockState.pageHeight = 100;
   mockState.failingPages.clear();
+  mockState.failingThumbnailPages.clear();
   mockState.renderedPages.length = 0;
+  mockState.renderedThumbnailPages.length = 0;
+  mockState.documentGate = null;
   mockState.pageSizesByPage.clear();
   mockState.gates.clear();
   cleanPdfCssLinks();
@@ -138,7 +161,10 @@ beforeEach(() => {
   })));
 });
 
-afterEach(() => { cleanPdfCssLinks(); });
+afterEach(() => {
+  cleanPdfCssLinks();
+  vi.restoreAllMocks();
+});
 
 describe('PdfArtifactRenderer 按需装载 viewer 样式', () => {
   it('先等待 CSS 装载完成，再创建文本层', async () => {
@@ -359,6 +385,264 @@ describe('T-20261212-150 PDF 连续阅读器', () => {
 
     await user.click(screen.getByRole('button', { name: '下载原件' }));
     expect(onDownload).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('T-20261212-139b 缩略图轨、打印与新窗口打开', () => {
+  const renderPdf = (numPages: number, onDownload?: () => void) => {
+    mockState.numPages = numPages;
+    mockState.pageWidth = 600;
+    mockState.pageHeight = 800;
+    return render(<PdfArtifactRenderer
+      preview={{ kind: 'binary', objectUrl: 'blob:pdf-139b' }}
+      scrollRootRef={createRef<HTMLDivElement>()}
+      loadViewerCss={() => Promise.resolve()}
+      onDownload={onDownload}
+    />);
+  };
+
+  const openThumbnails = async (user: ReturnType<typeof userEvent.setup>) => {
+    const toggle = screen.getByRole('button', { name: '缩略图' });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    await user.click(toggle);
+    return screen.findByRole('navigation', { name: '页面缩略图' });
+  };
+
+  it('120 页只为可视区与缓冲创建 canvas，不一次渲染全部缩略图', async () => {
+    const user = userEvent.setup();
+    renderPdf(120);
+    const rail = await openThumbnails(user);
+    expect(rail).toBeInTheDocument();
+
+    await waitFor(() => expect(document.querySelectorAll('[data-pdf-thumbnail]')).toHaveLength(120));
+    await waitFor(() => expect(document.querySelector('[data-pdf-thumbnail="1"]'))
+      .toHaveAttribute('data-thumbnail-mounted', 'true'));
+
+    // 轨滚动区未测量时退化为当前页 ±2（1–3），绝不请求 120 页。
+    expect(document.querySelectorAll('[data-thumbnail-mounted="true"]').length).toBeLessThanOrEqual(5);
+    expect(document.querySelectorAll('canvas[data-pdf-thumbnail-canvas]').length).toBeLessThanOrEqual(5);
+    expect(mockState.renderedThumbnailPages.length).toBeLessThanOrEqual(5);
+    expect(mockState.renderedThumbnailPages).not.toContain(80);
+    expect(mockState.renderedThumbnailPages).not.toContain(120);
+  });
+
+  it('点击缩略图跳页、当前页高亮且焦点回到正文滚动区；键盘 Enter 同样可跳页', async () => {
+    const user = userEvent.setup();
+    renderPdf(120);
+    await openThumbnails(user);
+    const scroller = screen.getByRole('region', { name: 'PDF 页面滚动区' });
+
+    await user.click(screen.getByRole('button', { name: '第 80 页' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '第 80 页' }))
+      .toHaveAttribute('aria-current', 'page'));
+    expect(document.querySelector('[data-pdf-thumbnail="80"]'))
+      .toHaveAttribute('data-thumbnail-current', 'true');
+    expect(scroller).toHaveFocus();
+    await waitFor(() => expect(document.querySelector('[data-pdf-page="80"]'))
+      .toHaveAttribute('data-mounted', 'true'));
+
+    const page60 = screen.getByRole('button', { name: '第 60 页' });
+    page60.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.getByLabelText('页码')).toHaveValue(60));
+    expect(document.querySelector('[data-pdf-thumbnail="60"]'))
+      .toHaveAttribute('data-thumbnail-current', 'true');
+    expect(scroller).toHaveFocus();
+  });
+
+  it('Esc 关闭缩略图轨并把焦点交还切换按钮', async () => {
+    const user = userEvent.setup();
+    renderPdf(12);
+    const rail = await openThumbnails(user);
+    const toggle = screen.getByRole('button', { name: '缩略图' });
+
+    fireEvent.keyDown(rail, { key: 'Escape' });
+
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: '页面缩略图' })).toBeNull());
+    expect(toggle).toHaveFocus();
+  });
+
+  it('单个缩略图失败只影响该项并可重试，正文同页不受影响', async () => {
+    const user = userEvent.setup();
+    mockState.failingThumbnailPages.add(5);
+    renderPdf(120);
+    await openThumbnails(user);
+
+    await user.click(screen.getByRole('button', { name: '第 5 页' }));
+    const retry = await screen.findByRole('button', { name: '缩略图加载失败，重试' });
+    expect(screen.getByRole('button', { name: '第 5 页' })).toBeInTheDocument();
+    expect(document.querySelector('[data-pdf-thumbnail="5"]'))
+      .toHaveAttribute('data-thumbnail-mounted', 'true');
+    // 正文第 5 页使用独立 render 通道，仍正常 ready。
+    await waitFor(() => expect(document.querySelector('[data-pdf-page="5"]'))
+      .toHaveAttribute('data-status', 'ready'));
+
+    mockState.failingThumbnailPages.delete(5);
+    await user.click(retry);
+    await waitFor(() => expect(screen.queryByRole('button', { name: '缩略图加载失败，重试' })).toBeNull());
+    expect(mockState.renderedThumbnailPages.filter((page) => page === 5).length).toBeGreaterThanOrEqual(2);
+  });
+
+  const captureLoadListener = (opened: Record<string, unknown>) => {
+    const listeners: EventListener[] = [];
+    opened.addEventListener = vi.fn((type: string, listener: EventListenerOrEventListenerObject) => {
+      if (type !== 'load') return;
+      listeners.push(typeof listener === 'function' ? listener : (event) => listener.handleEvent(event));
+    });
+    return () => {
+      act(() => {
+        // 模拟浏览器 load 事件；重复触发用于验证 once/防重入。
+        listeners.forEach((listener) => listener(new Event('load')));
+        listeners.forEach((listener) => listener(new Event('load')));
+      });
+    };
+  };
+
+  it('打印打开原件窗口，只有 load 后才 print()，且不重复触发', async () => {
+    const user = userEvent.setup();
+    const print = vi.fn();
+    const focus = vi.fn();
+    const opened: Record<string, unknown> = {
+      opener: {} as Window | null,
+      document: { readyState: 'loading' },
+      focus,
+      print,
+    };
+    const fireLoad = captureLoadListener(opened);
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(opened as unknown as Window);
+
+    renderPdf(1);
+    const printButton = screen.getByRole('button', { name: '打印' });
+    await waitFor(() => expect(printButton).toBeEnabled());
+    await user.click(printButton);
+
+    expect(openSpy).toHaveBeenCalledWith('blob:pdf-139b', '_blank');
+    expect(opened.opener).toBeNull();
+    expect(print).not.toHaveBeenCalled();
+    expect(screen.queryByText(PDF_POPUP_BLOCKED_MESSAGE)).toBeNull();
+
+    fireLoad();
+    expect(print).toHaveBeenCalledTimes(1);
+  });
+
+  it('目标窗口 readyState=complete 但未收到 load 时同样不立即打印', async () => {
+    const user = userEvent.setup();
+    const print = vi.fn();
+    const opened: Record<string, unknown> = {
+      opener: {} as Window | null,
+      document: { readyState: 'complete' },
+      focus: vi.fn(),
+      print,
+    };
+    const fireLoad = captureLoadListener(opened);
+    vi.spyOn(window, 'open').mockReturnValue(opened as unknown as Window);
+
+    renderPdf(1);
+    const printButton = screen.getByRole('button', { name: '打印' });
+    await waitFor(() => expect(printButton).toBeEnabled());
+    await user.click(printButton);
+
+    expect(print).not.toHaveBeenCalled();
+    fireLoad();
+    expect(print).toHaveBeenCalledTimes(1);
+  });
+
+  it('打印弹窗被拦截时显示内联提示与下载原件回退', async () => {
+    const user = userEvent.setup();
+    const onDownload = vi.fn();
+    vi.spyOn(window, 'open').mockReturnValue(null);
+
+    renderPdf(1, onDownload);
+    const printButton = screen.getByRole('button', { name: '打印' });
+    await waitFor(() => expect(printButton).toBeEnabled());
+    await user.click(printButton);
+
+    expect(await screen.findByText(PDF_POPUP_BLOCKED_MESSAGE)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '下载原件' }));
+    expect(onDownload).toHaveBeenCalledTimes(1);
+  });
+
+  it('新窗口打开经 about:blank 取得引用并导航到原件，opener 断开；拦截时提示', async () => {
+    const user = userEvent.setup();
+    const opened = {
+      opener: {} as Window | null,
+      location: { href: 'about:blank' },
+    } as unknown as Window;
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(opened);
+    renderPdf(1);
+    const openButton = screen.getByRole('button', { name: '新窗口打开' });
+    await waitFor(() => expect(openButton).toBeEnabled());
+
+    await user.click(openButton);
+    expect(openSpy).toHaveBeenCalledWith('about:blank', '_blank');
+    expect((opened as unknown as { opener: unknown }).opener).toBeNull();
+    expect((opened as unknown as { location: { href: string } }).location.href)
+      .toBe('blob:pdf-139b');
+    expect(screen.queryByText(PDF_POPUP_BLOCKED_MESSAGE)).toBeNull();
+
+    openSpy.mockReturnValue(null);
+    await user.click(openButton);
+    expect(await screen.findByText(PDF_POPUP_BLOCKED_MESSAGE)).toBeInTheDocument();
+  });
+
+  it('文档加载中时缩略图、打印、新窗口打开按钮禁用，加载完成后可用', async () => {
+    let release!: () => void;
+    mockState.documentGate = {
+      promise: new Promise<void>((resolve) => { release = resolve; }),
+      release: () => release(),
+    };
+    renderPdf(12);
+
+    expect(screen.getByRole('button', { name: '缩略图' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '打印' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '新窗口打开' })).toBeDisabled();
+
+    act(() => { mockState.documentGate?.release(); });
+    await waitFor(() => expect(screen.getByRole('button', { name: '打印' })).toBeEnabled());
+    expect(screen.getByRole('button', { name: '缩略图' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '新窗口打开' })).toBeEnabled();
+  });
+});
+
+describe('PDF 缩略图布局/缓存/并发', () => {
+  it('可视区 ± 缓冲只覆盖少量页，未达 120 页', () => {
+    const ratios = Array.from({ length: 120 }, () => 800 / 600);
+    const layout = buildPdfThumbnailLayout(120, ratios);
+    const range = pdfThumbnailVisibleRange(layout, 0, 600, 2, 1);
+    expect(range.first).toBe(1);
+    expect(range.last).toBeLessThan(10);
+    expect(range.last - range.first + 1).toBeLessThan(10);
+  });
+
+  it('可视区外缓存最多保留 30 页，可视区始终保留', () => {
+    const previous = Array.from({ length: 120 }, (_, index) => index + 1);
+    const mounted = nextPdfThumbnailCache(previous, 50, 55, 120);
+    const extra = mounted.filter((page) => page < 50 || page > 55);
+    expect(extra.length).toBeLessThanOrEqual(30);
+    for (let page = 50; page <= 55; page += 1) expect(mounted).toContain(page);
+  });
+
+  it('缩略图 render 队列并发 ≤2，取消排队任务后不再启动', async () => {
+    const queue = createPdfThumbnailQueue(2);
+    const started: string[] = [];
+    const releases: Array<() => void> = [];
+    const makeTask = (id: string) => () => new Promise<void>((resolve) => {
+      started.push(id);
+      releases.push(resolve);
+    });
+
+    queue.enqueue(makeTask('a'));
+    queue.enqueue(makeTask('b'));
+    const cancelThird = queue.enqueue(makeTask('c'));
+    cancelThird();
+
+    expect(started).toEqual(['a', 'b']);
+    releases.shift()?.();
+    await Promise.resolve();
+    await Promise.resolve();
+    // 第 3 个任务已取消，空出的并发位不会启动它。
+    expect(started).toEqual(['a', 'b']);
+    releases.forEach((release) => release());
   });
 });
 

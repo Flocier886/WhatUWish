@@ -1,8 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { ChevronLeft, ChevronRight, Download, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  ExternalLink,
+  PanelLeft,
+  Printer,
+  RotateCw,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import pdfViewerCssUrl from 'pdfjs-dist/web/pdf_viewer.css?url';
 import type { ArtifactRendererProps } from './MarkdownArtifactRenderer';
 import { PdfPageSlot } from './pdf/PdfPageSlot';
+import { PdfThumbnailRail } from './pdf/PdfThumbnailRail';
 import { usePdfDocument, PDF_GENERIC_ERROR } from './pdf/usePdfDocument';
 import { usePdfPageMetrics } from './pdf/usePdfPageMetrics';
 import {
@@ -62,6 +73,9 @@ export function loadPdfViewerCss(forceReload = false): Promise<unknown> {
 /** 跳页后页槽顶部与滚动区顶部的间距。 */
 const PAGE_JUMP_MARGIN = 8;
 
+/** 弹窗被拦截时的统一提示；打印/新窗口共用。 */
+export const PDF_POPUP_BLOCKED_MESSAGE = '浏览器拦截了新窗口，请允许弹窗或下载原件。';
+
 /**
  * T-20261212-150：PDF 连续阅读器。
  *
@@ -79,6 +93,7 @@ export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadP
 
   const scrollerRef = useRef<HTMLDivElement>(null);
   const pageInputRef = useRef<HTMLInputElement>(null);
+  const thumbnailsButtonRef = useRef<HTMLButtonElement>(null);
   const pendingScrollRef = useRef<PdfScrollAnchor | null>(null);
   const currentPageRef = useRef(1);
   const zoomRef = useRef(1);
@@ -98,6 +113,8 @@ export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadP
   const [textLayerStatus, setTextLayerStatus] = useState<PdfTextLayerStatus>('idle');
   const [cssAttempt, setCssAttempt] = useState(0);
   const [firstPageSettled, setFirstPageSettled] = useState(false);
+  const [thumbnailsOpen, setThumbnailsOpen] = useState(false);
+  const [popupNotice, setPopupNotice] = useState<string>();
 
   // 首帧适宽：在 paint 前同步测量，避免以 contentWidth=0 的 1px 页槽先上屏。
   useLayoutEffect(() => {
@@ -174,6 +191,8 @@ export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadP
     setZoom(1);
     setZoomMode('fit');
     setFirstPageSettled(false);
+    setThumbnailsOpen(false);
+    setPopupNotice(undefined);
     pendingScrollRef.current = null;
     const scroller = scrollerRef.current;
     if (scroller) {
@@ -317,6 +336,99 @@ export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadP
     if (focusScroller) scrollerRef.current?.focus({ preventScroll: true });
   }, [numPages]);
 
+  const jumpToThumbnailPage = useCallback((page: number) => {
+    // 与页码输入/Home-End 共用 jumpToPage；焦点回到正文滚动区。
+    jumpToPage(page, true);
+  }, [jumpToPage]);
+
+  const closeThumbnails = useCallback(() => {
+    setThumbnailsOpen(false);
+    thumbnailsButtonRef.current?.focus();
+  }, []);
+
+  const toggleThumbnails = useCallback(() => {
+    setThumbnailsOpen((value) => !value);
+  }, []);
+
+  /**
+   * 新窗口/打印统一通道：先打开 about:blank 取得可检测的 Window 引用，
+   * 同步断开 opener 后再导航到原件 blob URL。
+   *
+   * 不能使用 `noopener` feature：Chromium 按规范会直接返回 null，
+   * 导致“实际已打开”被误判为拦截，且拿不到引用无法 print()。
+   */
+  const openOriginalWindow = useCallback((): Window | null => {
+    if (!objectUrl) return null;
+    setPopupNotice(undefined);
+    const opened = window.open('about:blank', '_blank');
+    if (!opened) {
+      setPopupNotice(PDF_POPUP_BLOCKED_MESSAGE);
+      return null;
+    }
+    try {
+      opened.opener = null;
+    } catch {
+      // 跨源/受限窗口由浏览器自行隔离；这里只保证同源窗口同步断开。
+    }
+    try {
+      opened.location.href = objectUrl;
+    } catch {
+      setPopupNotice(PDF_POPUP_BLOCKED_MESSAGE);
+      return null;
+    }
+    return opened;
+  }, [objectUrl]);
+
+  /** 新窗口打开同一 blob 原件；不暴露 opener/storageKey。 */
+  const openOriginalInNewWindow = useCallback(() => {
+    openOriginalWindow();
+  }, [openOriginalWindow]);
+
+  /**
+   * 打印走原件窗口，绝不打印正文已挂载的少量页面。
+   *
+   * 直接打开 objectUrl（不使用 about:blank 中转）：about:blank 的
+   * `readyState` 在 `window.open()` 返回时通常已是 `complete`，用它触发
+   * print() 会打印空白页。这里只注册目标窗口的 `load` 后打印，且用
+   * `printed` 防重入；拿不到窗口引用按弹窗拦截处理。
+   */
+  const printOriginal = useCallback(() => {
+    if (!objectUrl) return;
+    setPopupNotice(undefined);
+    const opened = window.open(objectUrl, '_blank');
+    if (!opened) {
+      setPopupNotice(PDF_POPUP_BLOCKED_MESSAGE);
+      return;
+    }
+    try {
+      opened.opener = null;
+    } catch {
+      // 跨源/受限窗口由浏览器自行隔离；这里只保证同源窗口同步断开。
+    }
+    let printed = false;
+    const triggerPrint = () => {
+      if (printed) return;
+      printed = true;
+      try {
+        opened.focus?.();
+        opened.print?.();
+      } catch {
+        setPopupNotice(PDF_POPUP_BLOCKED_MESSAGE);
+      }
+    };
+    if (typeof opened.addEventListener === 'function') {
+      opened.addEventListener('load', triggerPrint, { once: true });
+    } else {
+      opened.onload = triggerPrint;
+    }
+  }, [objectUrl]);
+
+  /** 缩略图与正文页槽使用同一套页宽高比，尺寸未知时回到 A4 占位。 */
+  const thumbnailRatios = useMemo(
+    () => layout.map((entry) => entry.width > 0 ? entry.height / entry.width : undefined),
+    [layout],
+  );
+
   useEffect(() => {
     if (window.document.activeElement !== pageInputRef.current) setPageDraft(String(currentPage));
   }, [currentPage]);
@@ -455,6 +567,32 @@ export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadP
           onClick={() => changeZoom(zoom + PDF_ZOOM_STEP, 'manual')}
         ><ZoomIn size={17} /></button>
       </div>
+      <span className={styles.separator} />
+      <div className={styles.toolbarGroup}>
+        <button
+          ref={thumbnailsButtonRef}
+          type="button"
+          title="缩略图"
+          aria-label="缩略图"
+          aria-pressed={thumbnailsOpen}
+          disabled={!document}
+          onClick={toggleThumbnails}
+        ><PanelLeft size={17} /></button>
+        <button
+          type="button"
+          title="打印"
+          aria-label="打印"
+          disabled={!document}
+          onClick={printOriginal}
+        ><Printer size={17} /></button>
+        <button
+          type="button"
+          title="新窗口打开"
+          aria-label="新窗口打开"
+          disabled={!document}
+          onClick={openOriginalInNewWindow}
+        ><ExternalLink size={17} /></button>
+      </div>
     </div>
     {readerStatus === 'error' && <div className={styles.state} role="alert"><p>{errorMessage ?? PDF_GENERIC_ERROR}</p><div>
       <button type="button" onClick={() => { setFirstPageSettled(false); retryDocument(); }}><RotateCw size={15} />重试</button>
@@ -465,28 +603,42 @@ export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadP
       <span>PDF 文字层样式加载失败，页面图像仍可查看</span>
       <button type="button" onClick={retryTextLayer}><RotateCw size={15} />重新加载文字层</button>
     </div>}
-    <div
-      ref={scrollerRef}
-      className={styles.pageScroller}
-      role="region"
-      aria-label="PDF 页面滚动区"
-      tabIndex={0}
-      hidden={readerStatus === 'error'}
-      onKeyDown={onScrollerKeyDown}
-    >
-      <div className={styles.pages}>
-        {document && layout.map((entry) => <PdfPageSlot
-          key={entry.pageNumber}
-          document={document}
-          pageNumber={entry.pageNumber}
-          top={entry.top}
-          width={entry.width}
-          height={entry.height}
-          mounted={mountedPages.has(entry.pageNumber)}
-          textLayerStatus={textLayerStatus}
-          onDownload={onDownload}
-          onSettled={handlePageSettled}
-        />)}
+    {popupNotice && <div className={styles.popupNotice} role="alert">
+      <span>{popupNotice}</span>
+      {onDownload && <button type="button" onClick={onDownload}><Download size={15} />下载原件</button>}
+    </div>}
+    <div className={styles.body}>
+      {document && thumbnailsOpen && readerStatus !== 'error' && <PdfThumbnailRail
+        document={document}
+        numPages={numPages}
+        currentPage={currentPage}
+        pageRatios={thumbnailRatios}
+        onJumpPage={jumpToThumbnailPage}
+        onClose={closeThumbnails}
+      />}
+      <div
+        ref={scrollerRef}
+        className={styles.pageScroller}
+        role="region"
+        aria-label="PDF 页面滚动区"
+        tabIndex={0}
+        hidden={readerStatus === 'error'}
+        onKeyDown={onScrollerKeyDown}
+      >
+        <div className={styles.pages}>
+          {document && layout.map((entry) => <PdfPageSlot
+            key={entry.pageNumber}
+            document={document}
+            pageNumber={entry.pageNumber}
+            top={entry.top}
+            width={entry.width}
+            height={entry.height}
+            mounted={mountedPages.has(entry.pageNumber)}
+            textLayerStatus={textLayerStatus}
+            onDownload={onDownload}
+            onSettled={handlePageSettled}
+          />)}
+        </div>
       </div>
     </div>
   </div>;
