@@ -129,6 +129,10 @@ export function ArtifactViewerPane({
   const readyText = preview.status === 'READY' && preview.value?.kind === 'text' ? preview.value.content : undefined;
   const readyBinary = preview.status === 'READY' && preview.value?.kind === 'binary' ? preview.value : undefined;
   const sizeLabel = formatByteSize(view.size);
+  // HEAD 在 size 缺失时发现超限：preview.status=OVERSIZE，但 oversize.oversize 仍为 false。
+  const discoveredOversize = preview.status === 'OVERSIZE';
+  const oversizeLimit = oversize.limit ?? previewOversize(descriptor?.kind, preview.size).limit;
+  const oversizeSizeLabel = formatByteSize(preview.size ?? view.size);
   const sourceLabel = artifactProvenanceSourceLabel(view.provenance.sourceName);
   const sourceTypeLabel = artifactProvenanceSourceTypeLabel(view.provenance.sourceType);
   const scrollRootRef: RefObject<HTMLDivElement | null> = useRef<HTMLDivElement>(null);
@@ -279,10 +283,10 @@ export function ArtifactViewerPane({
           />
         </ArtifactRendererErrorBoundary>}
 
-      {!previewOpen && view.access.state === 'AVAILABLE' && oversize.oversize && <div className={styles.state} role="status">
+      {view.access.state === 'AVAILABLE' && (oversize.oversize || discoveredOversize) && <div className={styles.state} role="status">
         <Info size={20} />
         <strong>文件过大，未加载预览</strong>
-        <p>该类型预览上限为 {formatByteSize(oversize.limit)}，当前文件 {sizeLabel ?? '大小未知'}。下载后可本地查看。</p>
+        <p>{oversizeLimit !== undefined ? `该类型预览上限为 ${formatByteSize(oversizeLimit)}，` : ''}当前文件 {oversizeSizeLabel ?? '大小未知'}。下载后可本地查看。</p>
         <div className={styles.stateActions}>
           {access.canDownload && <button type="button" onClick={() => { void startDownload(); }}><Download size={15} />下载文件</button>}
           <button type="button" onClick={onBackToList}>返回列表</button>

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentProps } from 'react';
@@ -171,5 +171,81 @@ describe('ArtifactWorkspaceContent', () => {
     expect(screen.getByText('网络或文件服务暂时不可用。')).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('button', { name: /重试/ }));
     expect(onRetry).toHaveBeenCalledOnce();
+  });
+});
+
+describe('ArtifactWorkspaceContent conditional refresh', () => {
+  const previewArtifact = artifact('a', 'a.md', {
+    preview: { kind: 'markdown', schemaVersion: 'v1' }, previewSupported: true, mimeType: 'text/markdown',
+  });
+
+  it('有条件 GET 能力时刷新保持内容、不闪 loading，304 不重建内容', async () => {
+    let resolveRefresh: (value: unknown) => void = () => undefined;
+    const refreshPromise = new Promise((resolve) => { resolveRefresh = resolve; });
+    const loadPreviewConditional = vi.fn()
+      .mockResolvedValueOnce({ status: 'ok', content: { kind: 'text', content: '# v1' }, etag: '"v1"' })
+      .mockImplementationOnce(() => refreshPromise);
+    const loadPreview = vi.fn();
+    const dataSource = {
+      loadPreview, download: vi.fn(), loadPreviewConditional,
+    } as unknown as ArtifactContentDataSource;
+
+    renderPanel({ selectedArtifactId: 'a', artifacts: [previewArtifact], dataSource });
+    expect(await screen.findByRole('heading', { name: 'v1' })).toBeInTheDocument();
+
+    await userEvent.setup().click(screen.getByRole('button', { name: '刷新预览' }));
+    await waitFor(() => expect(loadPreviewConditional).toHaveBeenCalledTimes(2));
+
+    expect(screen.queryByText('正在加载产物…')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'v1' })).toBeInTheDocument();
+    expect(loadPreviewConditional).toHaveBeenLastCalledWith(
+      'run-1', 'a', expect.any(AbortSignal), { ifNoneMatch: '"v1"' },
+    );
+
+    await act(async () => {
+      resolveRefresh({ status: 'not-modified' });
+      await refreshPromise;
+    });
+    expect(screen.getByRole('heading', { name: 'v1' })).toBeInTheDocument();
+    expect(loadPreview).not.toHaveBeenCalled();
+  });
+
+  it('刷新拿到 200 时替换内容且不出现加载态', async () => {
+    const loadPreviewConditional = vi.fn()
+      .mockResolvedValueOnce({ status: 'ok', content: { kind: 'text', content: '# v1' }, etag: '"v1"' })
+      .mockResolvedValueOnce({ status: 'ok', content: { kind: 'text', content: '# v2' }, etag: '"v2"' });
+    const dataSource = { loadPreview: vi.fn(), download: vi.fn(), loadPreviewConditional } as unknown as ArtifactContentDataSource;
+
+    renderPanel({ selectedArtifactId: 'a', artifacts: [previewArtifact], dataSource });
+    expect(await screen.findByRole('heading', { name: 'v1' })).toBeInTheDocument();
+
+    await userEvent.setup().click(screen.getByRole('button', { name: '刷新预览' }));
+
+    expect(await screen.findByRole('heading', { name: 'v2' })).toBeInTheDocument();
+    expect(screen.queryByText('正在加载产物…')).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('"v1"');
+    expect(document.body.textContent).not.toContain('"v2"');
+  });
+
+  it('旧数据源刷新仍先释放缓存并走整包重载', async () => {
+    let resolveSecond: (value: unknown) => void = () => undefined;
+    const secondPromise = new Promise((resolve) => { resolveSecond = resolve; });
+    const loadPreview = vi.fn()
+      .mockResolvedValueOnce({ kind: 'text', content: '# v1' })
+      .mockImplementationOnce(() => secondPromise);
+    const dataSource: ArtifactContentDataSource = { loadPreview, download: vi.fn() };
+
+    renderPanel({ selectedArtifactId: 'a', artifacts: [previewArtifact], dataSource });
+    expect(await screen.findByRole('heading', { name: 'v1' })).toBeInTheDocument();
+
+    await userEvent.setup().click(screen.getByRole('button', { name: '刷新预览' }));
+    await waitFor(() => expect(loadPreview).toHaveBeenCalledTimes(2));
+    expect(screen.getByText('正在加载产物…')).toBeInTheDocument();
+
+    await act(async () => {
+      resolveSecond({ kind: 'text', content: '# v2' });
+      await secondPromise;
+    });
+    expect(await screen.findByRole('heading', { name: 'v2' })).toBeInTheDocument();
   });
 });

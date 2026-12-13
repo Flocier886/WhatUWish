@@ -5,6 +5,7 @@ import { safeArtifactVersions, safeVersionCount, safeVersionId } from '../view/A
 import {
   ArtifactContentError, ArtifactVersionError,
   type ArtifactContentDataSource, type ArtifactContentErrorCode, type ArtifactPreviewContent,
+  type ArtifactPreviewLoadResult, type ArtifactPreviewMetadata,
   type ArtifactVersionErrorCode, type ArtifactVersionList, type ArtifactVersionRestoreResult,
 } from './ArtifactContentDataSource';
 
@@ -50,6 +51,33 @@ function artifactPath(runId: string, artifactId: string): string {
 function versionPath(runId: string, artifactId: string, versionId: string): string {
   return `${artifactPath(runId, artifactId)}/versions/${encodeURIComponent(versionId)}`;
 }
+
+/** Content-Type 只按去参数、小写形态参与预览分派；缺失返回 undefined。 */
+function normalizedContentType(response: Response): string | undefined {
+  const value = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
+  return value || undefined;
+}
+
+/** ETag 原样保留（含引号），只用于条件请求；缺失/空值为 undefined。 */
+function responseEtag(response: Response): string | undefined {
+  const value = response.headers.get('etag');
+  return value ? value : undefined;
+}
+
+/** HEAD Content-Length：缺失、负数或非数字都视为未知，避免用非法大小做超限判断。 */
+function responseContentLength(response: Response): number | undefined {
+  const raw = response.headers.get('content-length');
+  if (raw === null || raw.trim() === '') return undefined;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+/** 304 必须先于 `!response.ok` 判断：Fetch 语义下 304 的 ok 为 false。 */
+function isNotModified(response: Response): boolean {
+  return response.status === 304;
+}
+
+type ResponseFailure = (response: Response) => Promise<ArtifactContentError>;
 
 /** 成功响应是二进制，不能走 readEnvelope；失败分支才解析 JSON envelope 并保留 traceId。 */
 async function artifactFailure(response: Response): Promise<ArtifactContentError> {
@@ -116,7 +144,21 @@ function versionListFrom(data: unknown): ArtifactVersionList | undefined {
 }
 
 export class HttpArtifactContentDataSource implements ArtifactContentDataSource {
-  private async previewAt(url: string, signal: AbortSignal, failure: (response: Response) => Promise<ArtifactContentError>): Promise<ArtifactPreviewContent> {
+  /** 成功响应按 Content-Type 分派文本/二进制；读取失败统一收敛为版本/内容网络错误。 */
+  private async readPreviewContent(response: Response, signal: AbortSignal): Promise<ArtifactPreviewContent> {
+    try {
+      const mimeType = normalizedContentType(response);
+      if (mimeType && BINARY_PREVIEW_MIME_TYPES.has(mimeType)) {
+        return { kind: 'binary', blob: await response.blob() };
+      }
+      return { kind: 'text', content: await response.text() };
+    } catch (error) {
+      if (signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) throw error;
+      throw new ArtifactVersionError('NETWORK_ERROR');
+    }
+  }
+
+  private async previewAt(url: string, signal: AbortSignal, failure: ResponseFailure): Promise<ArtifactPreviewContent> {
     let response: Response;
     try {
       response = await apiFetch(url, {
@@ -129,16 +171,7 @@ export class HttpArtifactContentDataSource implements ArtifactContentDataSource 
       throw new ArtifactVersionError('NETWORK_ERROR');
     }
     if (!response.ok) throw await failure(response);
-    try {
-      const mimeType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
-      if (mimeType && BINARY_PREVIEW_MIME_TYPES.has(mimeType)) {
-        return { kind: 'binary', blob: await response.blob() };
-      }
-      return { kind: 'text', content: await response.text() };
-    } catch (error) {
-      if (signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) throw error;
-      throw new ArtifactVersionError('NETWORK_ERROR');
-    }
+    return this.readPreviewContent(response, signal);
   }
 
   private async blobAt(url: string, failure: (response: Response) => Promise<ArtifactContentError>): Promise<Blob> {
@@ -164,6 +197,74 @@ export class HttpArtifactContentDataSource implements ArtifactContentDataSource 
       if (error instanceof ArtifactVersionError) throw new ArtifactContentError('NETWORK_ERROR');
       throw error;
     }
+  }
+
+  /**
+   * T-20261213-139c：HEAD 元数据预检。
+   * 403/404/409 是硬拒绝，直接交给调用方映射错误态；
+   * 405/501/5xx/网络/401 等视为“HEAD 不可用”，抛 NETWORK_ERROR 让调用方回退正文 GET。
+   */
+  async inspectPreview(runId: string, artifactId: string, signal: AbortSignal): Promise<ArtifactPreviewMetadata> {
+    let response: Response;
+    try {
+      response = await apiFetch(`${artifactPath(runId, artifactId)}/preview`, {
+        method: 'HEAD',
+        headers: { Accept: PREVIEW_ACCEPT },
+        cache: 'no-store',
+        signal,
+      });
+    } catch (error) {
+      if (signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) throw error;
+      throw new ArtifactContentError('NETWORK_ERROR');
+    }
+    if (!response.ok) {
+      const code = errorByStatus[response.status];
+      throw new ArtifactContentError(code ?? 'NETWORK_ERROR', { status: response.status });
+    }
+    const etag = responseEtag(response);
+    const size = responseContentLength(response);
+    const contentType = normalizedContentType(response);
+    return {
+      ...(etag !== undefined ? { etag } : {}),
+      ...(size !== undefined ? { size } : {}),
+      ...(contentType !== undefined ? { contentType } : {}),
+    };
+  }
+
+  /**
+   * T-20261213-139c：条件 GET。
+   * `If-None-Match` 通过 apiFetch 的 init.headers 透传，401 单飞刷新后的重放仍保留该头。
+   */
+  async loadPreviewConditional(
+    runId: string,
+    artifactId: string,
+    signal: AbortSignal,
+    options: { ifNoneMatch?: string } = {},
+  ): Promise<ArtifactPreviewLoadResult> {
+    const headers: Record<string, string> = { Accept: PREVIEW_ACCEPT };
+    if (options.ifNoneMatch !== undefined) headers['If-None-Match'] = options.ifNoneMatch;
+    let response: Response;
+    try {
+      response = await apiFetch(`${artifactPath(runId, artifactId)}/preview`, {
+        headers,
+        cache: 'no-store',
+        signal,
+      });
+    } catch (error) {
+      if (signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) throw error;
+      throw new ArtifactContentError('NETWORK_ERROR');
+    }
+    if (isNotModified(response)) return { status: 'not-modified' };
+    if (!response.ok) throw await artifactFailure(response);
+    const etag = responseEtag(response);
+    let content: ArtifactPreviewContent;
+    try {
+      content = await this.readPreviewContent(response, signal);
+    } catch (error) {
+      if (error instanceof ArtifactVersionError) throw new ArtifactContentError('NETWORK_ERROR');
+      throw error;
+    }
+    return { status: 'ok', content, ...(etag !== undefined ? { etag } : {}) };
   }
 
   async download(runId: string, artifactId: string): Promise<Blob> {

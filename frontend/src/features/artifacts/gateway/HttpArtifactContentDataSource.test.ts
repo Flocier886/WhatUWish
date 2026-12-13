@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from '@/gateways/app-error';
+import { setAccessToken } from '@/gateways/authTokenStore';
 import { ArtifactContentError, ArtifactVersionError } from './ArtifactContentDataSource';
 import { HttpArtifactContentDataSource } from './HttpArtifactContentDataSource';
 
@@ -176,6 +177,181 @@ describe('HttpArtifactContentDataSource', () => {
     })));
     await expect(source.loadPreview('run', 'csv', new AbortController().signal))
       .resolves.toEqual({ kind: 'text', content: '名称,金额\n华东,42' });
+  });
+});
+
+describe('HttpArtifactContentDataSource preview metadata', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    setAccessToken(null);
+  });
+
+  function unauthorized(): Response {
+    return new Response(JSON.stringify({ code: 'UNAUTHENTICATED', info: '未登录' }), {
+      status: 401, headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  function refreshSuccess(): Response {
+    return new Response(JSON.stringify({
+      code: '0000',
+      info: '成功',
+      data: {
+        accessToken: 'access-2', expiresIn: 900,
+        account: { userId: 'u-1', loginName: 'alice', nickname: 'Alice', role: 'USER' },
+      },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
+
+  it('HEAD 预检只发无正文请求并解析 ETag/长度/类型', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, {
+      status: 200,
+      headers: {
+        ETag: '"sha-abc"',
+        'Content-Length': '2048',
+        'Content-Type': 'application/pdf; charset=binary',
+      },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const metadata = await new HttpArtifactContentDataSource()
+      .inspectPreview('run / 1', 'artifact?#1', new AbortController().signal);
+
+    expect(metadata).toEqual({ etag: '"sha-abc"', size: 2048, contentType: 'application/pdf' });
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:8091/api/v1/artifacts/runs/run%20%2F%201/artifact%3F%231/preview',
+      expect.objectContaining({ method: 'HEAD', cache: 'no-store', credentials: 'include' }),
+    );
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(new Headers(init.headers).get('Accept')).toContain('application/pdf');
+    expect(init.body).toBeUndefined();
+  });
+
+  it('HEAD 的非法 Content-Length 不产生 size', async () => {
+    for (const value of ['abc', '-1', '']) {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, {
+        status: 200,
+        headers: { 'Content-Length': value, ETag: '"v"' },
+      })));
+      const metadata = await new HttpArtifactContentDataSource()
+        .inspectPreview('run-1', 'artifact-1', new AbortController().signal);
+      expect(metadata.size).toBeUndefined();
+      expect(metadata.etag).toBe('"v"');
+    }
+  });
+
+  it.each([
+    [403, 'FORBIDDEN'],
+    [404, 'NOT_FOUND'],
+    [409, 'UNAVAILABLE'],
+  ] as const)('HEAD %s 直接映射为 %s，不再发正文请求', async (status, code) => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const failure = await new HttpArtifactContentDataSource()
+      .inspectPreview('run-1', 'artifact-1', new AbortController().signal)
+      .catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(ArtifactContentError);
+    expect((failure as ArtifactContentError).code).toBe(code);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(init.method).toBe('HEAD');
+  });
+
+  it.each([405, 501, 500, 503])('HEAD %s 视为不可用并抛 NETWORK_ERROR 供调用方回退', async (status) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status })));
+
+    await expect(new HttpArtifactContentDataSource()
+      .inspectPreview('run-1', 'artifact-1', new AbortController().signal))
+      .rejects.toMatchObject({ code: 'NETWORK_ERROR', status });
+  });
+
+  it('HEAD 网络失败与 abort 语义收敛', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('socket leaked private host')));
+    await expect(new HttpArtifactContentDataSource()
+      .inspectPreview('run-1', 'artifact-1', new AbortController().signal))
+      .rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+
+    const controller = new AbortController();
+    const abortError = new DOMException('aborted', 'AbortError');
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(abortError));
+    controller.abort();
+    await expect(new HttpArtifactContentDataSource()
+      .inspectPreview('run-1', 'artifact-1', controller.signal)).rejects.toBe(abortError);
+  });
+
+  it('条件 GET 透传 If-None-Match，304 先于 !ok 返回 not-modified', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 304 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await new HttpArtifactContentDataSource()
+      .loadPreviewConditional('run / 1', 'artifact?#1', new AbortController().signal, { ifNoneMatch: '"v1"' });
+
+    expect(result).toEqual({ status: 'not-modified' });
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:8091/api/v1/artifacts/runs/run%20%2F%201/artifact%3F%231/preview',
+      expect.objectContaining({ cache: 'no-store', credentials: 'include' }),
+    );
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect((init as { method?: string }).method).toBeUndefined();
+    expect(new Headers(init.headers).get('If-None-Match')).toBe('"v1"');
+  });
+
+  it('条件 GET 200 返回内容与新 ETag', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('# report', {
+      status: 200,
+      headers: { 'Content-Type': 'text/markdown; charset=UTF-8', ETag: '"v2"' },
+    })));
+
+    await expect(new HttpArtifactContentDataSource()
+      .loadPreviewConditional('run-1', 'artifact-1', new AbortController().signal, { ifNoneMatch: '"v1"' }))
+      .resolves.toEqual({
+        status: 'ok',
+        content: { kind: 'text', content: '# report' },
+        etag: '"v2"',
+      });
+  });
+
+  it('条件 GET 失败按受控错误映射，不读取错误正文', async () => {
+    const text = vi.fn().mockResolvedValue('private path');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 409, text }));
+
+    await expect(new HttpArtifactContentDataSource()
+      .loadPreviewConditional('run-1', 'artifact-1', new AbortController().signal))
+      .rejects.toMatchObject({ code: 'UNAVAILABLE', status: 409 });
+    expect(text).not.toHaveBeenCalled();
+  });
+
+  it('401 单飞刷新后的重放保留 If-None-Match', async () => {
+    setAccessToken('access-1');
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(unauthorized())
+      .mockResolvedValueOnce(refreshSuccess())
+      .mockResolvedValueOnce(new Response(null, { status: 304 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await new HttpArtifactContentDataSource()
+      .loadPreviewConditional('run-1', 'artifact-1', new AbortController().signal, { ifNoneMatch: '"v1"' });
+
+    expect(result).toEqual({ status: 'not-modified' });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const first = fetchMock.mock.calls[0][1] as RequestInit;
+    const replay = fetchMock.mock.calls[2][1] as RequestInit;
+    expect(new Headers(first.headers).get('If-None-Match')).toBe('"v1"');
+    expect(new Headers(replay.headers).get('If-None-Match')).toBe('"v1"');
+    expect(new Headers(replay.headers).get('Authorization')).toBe('Bearer access-2');
+  });
+
+  it('条件 GET abort 保留取消语义', async () => {
+    const controller = new AbortController();
+    const abortError = new DOMException('aborted', 'AbortError');
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(abortError));
+    controller.abort();
+
+    await expect(new HttpArtifactContentDataSource()
+      .loadPreviewConditional('run-1', 'artifact-1', controller.signal))
+      .rejects.toBe(abortError);
   });
 });
 

@@ -208,7 +208,11 @@ export function ArtifactWorkspaceContent({
   };
 
   const refresh = (key: string) => {
-    releaseCachedPreview(cacheRef.current, key);
+    // 有条件 GET 能力时保留缓存条目：hook 后台校验，304 不闪 loading、不重建 object URL。
+    // 旧数据源没有该能力，继续按原行为先释放缓存再整包重载。
+    if (typeof dataSource.loadPreviewConditional !== 'function') {
+      releaseCachedPreview(cacheRef.current, key);
+    }
     setRefreshTokens((current) => ({ ...current, [key]: (current[key] ?? 0) + 1 }));
   };
 

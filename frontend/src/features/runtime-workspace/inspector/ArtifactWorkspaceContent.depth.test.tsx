@@ -156,7 +156,30 @@ describe('产物会话内浏览', () => {
     render(<Harness artifacts={[huge]} dataSource={dataSource} />);
     await user.click(screen.getByRole('button', { name: /huge\.mp4/ }));
     expect(await screen.findByText('文件过大，未加载预览')).toBeInTheDocument();
+    expect(screen.getByText(/当前文件 65\.0 MB/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '下载文件 huge.mp4' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '返回列表' })).toBeInTheDocument();
     expect(dataSource.loadPreview).not.toHaveBeenCalled();
+  });
+
+  it('size 缺失时 HEAD 发现超限：显示发现的大小与下载/返回，且不发正文 GET', async () => {
+    const user = userEvent.setup();
+    const loadPreview = vi.fn().mockResolvedValue({ kind: 'binary', blob: new Blob(['x']) });
+    const inspectPreview = vi.fn().mockResolvedValue({ size: 65 * 1024 * 1024 });
+    const dataSource: ArtifactContentDataSource = { loadPreview, download: vi.fn(), inspectPreview };
+    const missingSize = artifact('mystery-big', 'mystery-big.mp4', {
+      previewKind: 'video', mimeType: 'video/mp4',
+    });
+    render(<Harness artifacts={[missingSize]} dataSource={dataSource} />);
+    await user.click(screen.getByRole('button', { name: /mystery-big\.mp4/ }));
+
+    expect(await screen.findByText('文件过大，未加载预览')).toBeInTheDocument();
+    expect(screen.getByText(/预览上限为 64\.0 MB/)).toBeInTheDocument();
+    expect(screen.getByText(/当前文件 65\.0 MB/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '下载文件 mystery-big.mp4' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '返回列表' })).toBeInTheDocument();
+    expect(inspectPreview).toHaveBeenCalledTimes(1);
+    expect(loadPreview).not.toHaveBeenCalled();
   });
 
   it('未知 kind 降级为下载说明，不崩溃', async () => {

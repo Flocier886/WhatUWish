@@ -112,6 +112,24 @@ export type ArtifactPreviewContent =
   | { kind: 'text'; content: string }
   | { kind: 'binary'; blob: Blob };
 
+/**
+ * T-20261213-139c：HEAD 元数据预检结果（可选能力）。
+ * ETag 只按响应原样保留供下一跳条件 GET 使用，不进入 URL/DOM/日志。
+ */
+export interface ArtifactPreviewMetadata {
+  /** 强 ETag 原样返回（含引号）；缺失为 undefined。 */
+  etag?: string;
+  /** HEAD Content-Length；缺失或非法（<0 / NaN）为 undefined。 */
+  size?: number;
+  /** 去参数、小写的 Content-Type；缺失为 undefined。 */
+  contentType?: string;
+}
+
+/** 条件 GET 结果：304 与 200 分开表达，避免把“未变化”误判成失败。 */
+export type ArtifactPreviewLoadResult =
+  | { status: 'ok'; content: ArtifactPreviewContent; etag?: string }
+  | { status: 'not-modified' };
+
 /** 版本 API：单独声明为可选能力，旧 mock/测试数据源无需实现。 */
 export interface ArtifactVersionDataSource {
   listVersions(runId: string, artifactId: string): Promise<ArtifactVersionList>;
@@ -126,6 +144,21 @@ export interface ArtifactContentDataSource extends Partial<ArtifactVersionDataSo
   loadPreview(runId: string, artifactId: string, signal: AbortSignal): Promise<ArtifactPreviewContent>;
   /** 下载同样受认证保护，只能以 Blob 方式读取，不能把令牌放进 URL。 */
   download(runId: string, artifactId: string): Promise<Blob>;
+  /**
+   * T-20261213-139c 可选能力：HEAD 预检元数据。
+   * 数据源未实现时，调用方必须完全回退到现有 loadPreview 行为。
+   */
+  inspectPreview?(runId: string, artifactId: string, signal: AbortSignal): Promise<ArtifactPreviewMetadata>;
+  /**
+   * T-20261213-139c 可选能力：带 `If-None-Match` 的条件 GET。
+   * 未实现时，调用方必须完全回退到现有 loadPreview 行为。
+   */
+  loadPreviewConditional?(
+    runId: string,
+    artifactId: string,
+    signal: AbortSignal,
+    options?: { ifNoneMatch?: string },
+  ): Promise<ArtifactPreviewLoadResult>;
 }
 
 /** 查看器只在四个版本方法都可用时显示版本入口。 */
