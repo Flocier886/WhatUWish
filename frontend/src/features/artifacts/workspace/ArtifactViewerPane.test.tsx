@@ -61,6 +61,25 @@ function renderPane(artifact: ArtifactReference, source = dataSource()) {
   />);
 }
 
+describe('ArtifactViewerPane 类型展示（T-171）', () => {
+  it.each([
+    ['pptx', 'PPTX'],
+    ['legacy-doc', 'Word'],
+    ['docx', 'DOCX'],
+  ] as const)('检查器“文件类型”对 %s 显示 %s，不折叠为 DOCX', (kind, label) => {
+    renderPane(artifactWith(view({
+      name: `fixture.${kind}`,
+      preview: { kind, schemaVersion: 'v1' },
+      // 关闭预览加载，只断言详情区的展示身份；renderer 解析不受影响。
+      capabilities: { preview: false, download: true },
+    })));
+
+    const typeRow = screen.getByText('文件类型').closest('div');
+    expect(typeRow).toHaveTextContent(label);
+    if (kind !== 'docx') expect(typeRow).not.toHaveTextContent('DOCX');
+  });
+});
+
 describe('ArtifactViewerPane oversize', () => {
   it('T-166：previewUnavailable=OVERSIZE 显示大小/上限/下载与返回，且不发预览 GET/HEAD', async () => {
     const source = dataSource();

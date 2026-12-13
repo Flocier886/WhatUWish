@@ -35,9 +35,25 @@ describe('artifactTypePresentation', () => {
     expect(new Set(kinds.map((kind) => artifactVisualKind({ preview: { kind } }))).size).toBe(7);
   });
 
-  it('T-134 新 kind 有独立展示身份；PPTX/旧 Word 不再落文本', () => {
-    expect(artifactVisualKind({ preview: { kind: 'pptx' } })).toBe('docx');
-    expect(artifactVisualKind({ preview: { kind: 'legacy-doc' } })).toBe('docx');
+  it.each([
+    ['pptx', 'pptx', 'PPTX'],
+    ['legacy-doc', 'legacy-doc', 'Word'],
+    ['docx', 'docx', 'DOCX'],
+  ] as const)('T-171 preview kind %s -> %s（独立展示身份，label %s）', (kind, expectedKind, label) => {
+    const presentation = artifactTypePresentation({ preview: { kind } });
+    expect(presentation).toMatchObject({ kind: expectedKind, label, tone: 'neutral', sourceCapable: false });
+    if (kind !== 'docx') expect(presentation.label).not.toBe('DOCX');
+  });
+
+  it('T-171 无 preview 时按 MIME 兜底区分 PPTX / 旧 Word / DOCX', () => {
+    expect(artifactVisualKind({ mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' })).toBe('pptx');
+    expect(artifactVisualKind({ mimeType: 'application/msword' })).toBe('legacy-doc');
+    expect(artifactVisualKind({ mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' })).toBe('docx');
+    expect(artifactTypePresentation({ mimeType: 'application/vnd.ms-powerpoint' }).label).toBe('PPTX');
+    expect(artifactTypePresentation({ mimeType: 'application/msword' }).label).toBe('Word');
+  });
+
+  it('六类新 kind 展示身份回归不变', () => {
     expect(artifactTypePresentation({ preview: { kind: 'svg' } })).toMatchObject({ kind: 'svg', sourceCapable: true });
     expect(artifactTypePresentation({ preview: { kind: 'video' } })).toMatchObject({ kind: 'video', sourceCapable: false });
     expect(artifactTypePresentation({ preview: { kind: 'audio' } })).toMatchObject({ kind: 'audio' });
