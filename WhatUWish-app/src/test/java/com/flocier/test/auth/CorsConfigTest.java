@@ -14,6 +14,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.junit4.SpringRunner;
 import org.springframework.test.web.servlet.MockMvc;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -51,11 +52,22 @@ public class CorsConfigTest {
     }
 
     @Test
+    public void shouldAllowHeadPreflightForCrossOriginPreviewRequests() throws Exception {
+        mockMvc.perform(options("/api/v1/ping")
+                        .header("Origin", "http://localhost:5173")
+                        .header("Access-Control-Request-Method", "HEAD"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:5173"))
+                .andExpect(header().string("Access-Control-Allow-Methods", containsString("HEAD")));
+    }
+
+    @Test
     public void shouldExposeConfiguredHeadersOnActualRequest() throws Exception {
         mockMvc.perform(get("/api/v1/ping").header("Origin", "http://127.0.0.1:5173"))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Access-Control-Allow-Origin", "http://127.0.0.1:5173"))
-                .andExpect(header().string("Access-Control-Expose-Headers", "X-Run-Id, X-Request-Id"));
+                .andExpect(header().string("Access-Control-Expose-Headers",
+                        "X-Run-Id, X-Request-Id, ETag, Content-Range, Accept-Ranges"));
     }
 
     @Configuration

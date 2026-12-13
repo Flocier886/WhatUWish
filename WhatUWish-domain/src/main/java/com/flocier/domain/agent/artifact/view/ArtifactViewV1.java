@@ -40,6 +40,12 @@ public final class ArtifactViewV1 {
     private final String relativePath;
     private final ArtifactViewAccess access;
     private final ArtifactPreviewDescriptor preview;
+    /**
+     * T-20261213-165：预览不可用的受控原因。仅在 access 为 AVAILABLE、preview 为 null、
+     * 格式已识别且内容超过该 kind 预览上限时出现；旧事件/旧 DTO 缺省为 null。
+     * 不含 storageKey/路径/size 之外的内部定位信息。
+     */
+    private final PreviewUnavailable previewUnavailable;
     private final ArtifactViewCapabilities capabilities;
     private final ArtifactViewProvenance provenance;
     /**
@@ -51,4 +57,26 @@ public final class ArtifactViewV1 {
     private final String currentVersionId;
     /** 最旧→最新、当前最后；不可用时为 null，前端据此隐藏版本入口。 */
     private final List<ArtifactVersionView> versions;
+
+    /**
+     * 预览不可用的受控原因；目前唯一取值 {@link #OVERSIZE}。
+     * 只携带用户可判断的字节数与上限，不暴露存储定位。
+     */
+    @Getter
+    @Builder(toBuilder = true)
+    public static final class PreviewUnavailable {
+        public static final String OVERSIZE = "OVERSIZE";
+
+        private final String reason;
+        private final Long size;
+        private final Long limit;
+
+        public static PreviewUnavailable oversize(long size, long limit) {
+            return PreviewUnavailable.builder()
+                    .reason(OVERSIZE)
+                    .size(size)
+                    .limit(limit)
+                    .build();
+        }
+    }
 }

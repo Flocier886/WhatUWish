@@ -134,6 +134,36 @@ public final class ArtifactPreviewPolicy {
     }
 
     /**
+     * T-20261213-165：格式已识别时返回该 kind 的预览字节上限，否则返回 null。
+     *
+     * <p>这是“超限导致 preview=null”与“未知格式导致 preview=null”的唯一区分依据，
+     * 上限值只来自本类的 {@code *_PREVIEW_LIMIT_BYTES} 常量；调用方负责结合 access/size
+     * 判断是否真的超限。判定顺序与 {@link #describe(ArtifactAccessState, String, String, Long)}
+     * 保持一致，避免同一文件在两处的 kind 判定漂移。</p>
+     */
+    public static Long previewLimitBytes(String mimeType, String fileName) {
+        if (isMarkdown(mimeType, fileName)) return PREVIEW_LIMIT_BYTES;
+        if (isPptx(mimeType, fileName)) return OFFICE_PREVIEW_LIMIT_BYTES;
+        if (isLegacyDoc(mimeType, fileName)) return OFFICE_PREVIEW_LIMIT_BYTES;
+        if (isSvg(mimeType, fileName)) return SVG_PREVIEW_LIMIT_BYTES;
+        if (isVideo(mimeType, fileName)) return VIDEO_PREVIEW_LIMIT_BYTES;
+        if (isAudio(mimeType, fileName)) return AUDIO_PREVIEW_LIMIT_BYTES;
+        if (isJson(mimeType, fileName)) return JSON_PREVIEW_LIMIT_BYTES;
+        if (isModel3d(mimeType, fileName)) return MODEL3D_PREVIEW_LIMIT_BYTES;
+        if (isCode(mimeType, fileName)) return CODE_PREVIEW_LIMIT_BYTES;
+        // HTML slides 由声明 profile 决定且没有大小预算；不走普通 HTML 上限。
+        if (isHtmlSlides(mimeType, fileName)) return null;
+        if (isPreviewableRasterImage(mimeType)) return IMAGE_PREVIEW_LIMIT_BYTES;
+        if (isPdf(mimeType, fileName)) return PDF_PREVIEW_LIMIT_BYTES;
+        if (isDocx(mimeType, fileName)) return OFFICE_PREVIEW_LIMIT_BYTES;
+        if (isXlsx(mimeType, fileName)) return OFFICE_PREVIEW_LIMIT_BYTES;
+        if (isCsv(mimeType, fileName)) return CSV_PREVIEW_LIMIT_BYTES;
+        if (isHtml(mimeType, fileName)) return HTML_PREVIEW_LIMIT_BYTES;
+        if (isPlainText(mimeType)) return PREVIEW_LIMIT_BYTES;
+        return null;
+    }
+
+    /**
      * 正式 Artifact 可显式声明 preview profile；未知、版本不匹配或与内容类型冲突时一律拒绝。
      * 未声明 profile 的历史 Markdown Artifact 仍按既有兼容规则处理。
      */

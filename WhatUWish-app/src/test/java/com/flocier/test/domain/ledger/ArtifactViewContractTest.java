@@ -213,14 +213,98 @@ public class ArtifactViewContractTest {
         Assert.assertNull(view.getRelativePath());
     }
 
+    @Test
+    public void shouldReportOversizeAudioForLiveViewWithW5SizeAndLimit() {
+        ArtifactLedgerEntity ledger = ledger("art_audio", "oversize.mp3", "file", "audio/mpeg", 34_603_018L);
+        ArtifactViewV1 view = ArtifactViewFactory.fromLive(ledger,
+                ArtifactDeliveryFileMapper.fromLedger(ledger, ArtifactAccessState.AVAILABLE, true), "art_audio");
+
+        Assert.assertEquals("AVAILABLE", view.getAccess().getState());
+        Assert.assertNull(view.getPreview());
+        Assert.assertNotNull(view.getPreviewUnavailable());
+        Assert.assertEquals("OVERSIZE", view.getPreviewUnavailable().getReason());
+        Assert.assertEquals(Long.valueOf(34_603_018L), view.getPreviewUnavailable().getSize());
+        Assert.assertEquals(Long.valueOf(com.flocier.domain.agent.artifact.content.ArtifactPreviewPolicy
+                .AUDIO_PREVIEW_LIMIT_BYTES), view.getPreviewUnavailable().getLimit());
+    }
+
+    @Test
+    public void shouldReportOversizeAudioForReplayView() {
+        ArtifactReplayEntry entry = replayEntry("art_audio", "oversize.mp3", "file", "audio/mpeg",
+                ArtifactAccessState.AVAILABLE, true, null, 34_603_018L, null);
+
+        ArtifactViewV1 view = ArtifactViewFactory.fromReplay(entry,
+                ArtifactDeliveryFileMapper.fromReplay(entry), "art_audio", null);
+
+        Assert.assertNull(view.getPreview());
+        Assert.assertNotNull(view.getPreviewUnavailable());
+        Assert.assertEquals("OVERSIZE", view.getPreviewUnavailable().getReason());
+        Assert.assertEquals(Long.valueOf(34_603_018L), view.getPreviewUnavailable().getSize());
+    }
+
+    @Test
+    public void shouldNotReportOversizeForUnknownFormat() {
+        ArtifactLedgerEntity ledger = ledger("art_bin", "archive.bin", "file",
+                "application/octet-stream", 100_000_000L);
+        ArtifactViewV1 view = ArtifactViewFactory.fromLive(ledger,
+                ArtifactDeliveryFileMapper.fromLedger(ledger, ArtifactAccessState.AVAILABLE, true), "art_bin");
+
+        Assert.assertNull(view.getPreview());
+        Assert.assertNull("未知格式不得伪造超限原因", view.getPreviewUnavailable());
+    }
+
+    @Test
+    public void shouldNotReportOversizeWhenSizeIsUnknown() {
+        ArtifactLedgerEntity ledger = ledger("art_audio", "oversize.mp3", "file", "audio/mpeg", null);
+        ArtifactViewV1 view = ArtifactViewFactory.fromLive(ledger,
+                ArtifactDeliveryFileMapper.fromLedger(ledger, ArtifactAccessState.AVAILABLE, true), "art_audio");
+
+        Assert.assertNull(view.getPreview());
+        Assert.assertNull("大小未知时无法判断超限", view.getPreviewUnavailable());
+    }
+
+    @Test
+    public void shouldNotReportOversizeWhenAccessIsNotAvailable() {
+        ArtifactLedgerEntity ledger = ledger("art_audio", "oversize.mp3", "file", "audio/mpeg", 34_603_018L);
+        ArtifactViewV1 view = ArtifactViewFactory.fromLive(ledger,
+                ArtifactDeliveryFileMapper.fromLedger(ledger, ArtifactAccessState.NOT_FOUND, true), "art_audio");
+
+        Assert.assertEquals("NOT_FOUND", view.getAccess().getState());
+        Assert.assertNull(view.getPreview());
+        Assert.assertNull("不可访问时只表达访问原因，不叠加超限", view.getPreviewUnavailable());
+    }
+
+    @Test
+    public void shouldSerializePreviewUnavailableWithOnlyReasonSizeAndLimit() {
+        ArtifactLedgerEntity ledger = ledger("art_audio", "oversize.mp3", "file", "audio/mpeg", 34_603_018L);
+        ArtifactViewV1 view = ArtifactViewFactory.fromLive(ledger,
+                ArtifactDeliveryFileMapper.fromLedger(ledger, ArtifactAccessState.AVAILABLE, true), "art_audio");
+
+        String json = JSON.toJSONString(view);
+        Assert.assertFalse(json.contains("storageKey"));
+        Assert.assertFalse(json.contains("storageRef"));
+        Assert.assertFalse(json.contains("private/artifacts"));
+        com.alibaba.fastjson.JSONObject unavailable = JSON.parseObject(json).getJSONObject("previewUnavailable");
+        Assert.assertNotNull(unavailable);
+        Assert.assertEquals("OVERSIZE", unavailable.getString("reason"));
+        Assert.assertEquals(34_603_018L, unavailable.getLongValue("size"));
+        Assert.assertEquals(com.flocier.domain.agent.artifact.content.ArtifactPreviewPolicy
+                .AUDIO_PREVIEW_LIMIT_BYTES, unavailable.getLongValue("limit"));
+        Assert.assertEquals(java.util.Set.of("reason", "size", "limit"), unavailable.keySet());
+    }
+
     private ArtifactLedgerEntity ledger(String id, String name, String type, String mime) {
+        return ledger(id, name, type, mime, 128L);
+    }
+
+    private ArtifactLedgerEntity ledger(String id, String name, String type, String mime, Long size) {
         return ArtifactLedgerEntity.builder().artifactId(id).runId("run-1").sessionId("session-1")
                 .requestId("request-1").toolInvocationId("tool-1").toolCallId("call-1")
                 .artifactRole("output").visibility("visible").sourceType("report").sourceId(id)
                 .sourceName("deep_search_tool").artifactType(type).artifactName(name).fileName(name)
                 .storageType("file_ref").storageKey("private/artifacts/" + name)
                 .storageRef("private/artifacts/" + name).contentSummary("safe summary")
-                .mimeType(mime).fileSize(128L).deleted(0).createdAt(Instant.EPOCH).build();
+                .mimeType(mime).fileSize(size).deleted(0).createdAt(Instant.EPOCH).build();
     }
 
     private ArtifactReplayEntry replayEntry(String id, String name, String type, String mime,
@@ -231,8 +315,15 @@ public class ArtifactViewContractTest {
             case "image/png" -> com.flocier.domain.agent.artifact.content.ArtifactPreviewDescriptor.imageV1();
             default -> null;
         };
+        return replayEntry(id, name, type, mime, accessState, downloadSupported, relativePath, 128L, declared);
+    }
+
+    private ArtifactReplayEntry replayEntry(String id, String name, String type, String mime,
+                                            ArtifactAccessState accessState, boolean downloadSupported,
+                                            String relativePath, Long size,
+                                            com.flocier.domain.agent.artifact.content.ArtifactPreviewDescriptor declared) {
         return new ArtifactReplayEntry(new ReplayEntryMetadata("artifact:" + id, 1, Instant.EPOCH, "run-1", false),
-                "llm-1", "tool-1", id, name, type, mime, 128L, "safe summary", "visible", "tool-1",
+                "llm-1", "tool-1", id, name, type, mime, size, "safe summary", "visible", "tool-1",
                 "deep_search_tool", accessState.name(), declared != null, downloadSupported, declared,
                 "report", "deep_search_tool", "call-1", relativePath);
     }

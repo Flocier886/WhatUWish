@@ -3,6 +3,7 @@ package com.flocier.domain.agent.artifact.view;
 import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFile;
 import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFileMapper;
 import com.flocier.domain.agent.artifact.content.ArtifactPreviewDescriptor;
+import com.flocier.domain.agent.artifact.content.ArtifactPreviewPolicy;
 import com.flocier.domain.agent.artifact.version.ArtifactVersionHistory;
 import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.agent.ledger.model.replay.ArtifactReplayEntry;
@@ -51,7 +52,8 @@ public final class ArtifactViewFactory {
                 artifact == null ? null : artifact.getRunId(),
                 artifact == null ? null : artifact.getSessionId(),
                 artifact == null ? null : originFileName(artifact.getFileName()),
-                artifact == null ? null : iso(artifact.getCreatedAt()));
+                artifact == null ? null : iso(artifact.getCreatedAt()),
+                artifact == null ? null : artifact.getFileName());
     }
 
     /**
@@ -83,7 +85,9 @@ public final class ArtifactViewFactory {
                 // 回放条目没有原始文件名字段；name 已是展示名，不能冒充 originFileName。
                 null,
                 artifact == null || artifact.getMetadata() == null ? null
-                        : iso(artifact.getMetadata().getOccurredAt()));
+                        : iso(artifact.getMetadata().getOccurredAt()),
+                // 回放条目没有原始文件名字段；展示名含扩展名，用于识别预览格式。
+                artifact == null ? null : artifact.getName());
     }
 
     /**
@@ -96,6 +100,7 @@ public final class ArtifactViewFactory {
         ArtifactAccessState state = parseAccessState(accessState);
         ArtifactPreviewDescriptor effectivePreview = state == ArtifactAccessState.AVAILABLE ? preview : null;
         return ArtifactViewV1.builder()
+                .previewUnavailable(previewUnavailable(state, effectivePreview, mimeType, name, size))
                 .artifactId(blankToNull(artifactId))
                 .reference(blankToNull(reference))
                 .runId(null)
@@ -157,12 +162,16 @@ public final class ArtifactViewFactory {
     private static ArtifactViewV1 build(ArtifactDeliveryFile delivery, String reference, String visibility,
                                         String relativePath, ArtifactViewProvenance provenance, Boolean primary,
                                         ArtifactMissingReason reasonOverride, String runId, String sessionId,
-                                        String originFileName, String createdAt) {
+                                        String originFileName, String createdAt, String fileName) {
         ArtifactAccessState state = delivery == null || delivery.getAccessState() == null
                 ? ArtifactAccessState.UNAVAILABLE : delivery.getAccessState();
         ArtifactPreviewDescriptor preview = delivery == null || state != ArtifactAccessState.AVAILABLE
                 ? null : delivery.getPreview();
         return ArtifactViewV1.builder()
+                .previewUnavailable(previewUnavailable(state, preview,
+                        delivery == null ? null : delivery.getMimeType(),
+                        StringUtils.defaultIfBlank(fileName, delivery == null ? null : delivery.getName()),
+                        delivery == null ? null : delivery.getSize()))
                 .artifactId(delivery == null ? null : blankToNull(delivery.getArtifactId()))
                 .reference(blankToNull(reference))
                 .runId(blankToNull(runId))
@@ -217,6 +226,23 @@ public final class ArtifactViewFactory {
             case STORAGE_UNAVAILABLE -> "产物暂时无法读取，请稍后重试";
             case UNKNOWN -> "产物不存在或已不可用";
         };
+    }
+
+    /**
+     * 仅“可访问 + 无 preview + 格式已识别 + 超过该 kind 上限”才给出 OVERSIZE；
+     * 未知格式、大小未知/非法、access 非 AVAILABLE 一律返回 null，保持旧显示路径。
+     */
+    private static ArtifactViewV1.PreviewUnavailable previewUnavailable(ArtifactAccessState state,
+                                                                        ArtifactPreviewDescriptor preview,
+                                                                        String mimeType, String fileName, Long size) {
+        if (state != ArtifactAccessState.AVAILABLE || preview != null || size == null || size < 0) {
+            return null;
+        }
+        Long limit = ArtifactPreviewPolicy.previewLimitBytes(mimeType, fileName);
+        if (limit == null || size <= limit) {
+            return null;
+        }
+        return ArtifactViewV1.PreviewUnavailable.oversize(size, limit);
     }
 
     private static ArtifactViewCapabilities capabilities(ArtifactPreviewDescriptor preview, boolean downloadSupported) {

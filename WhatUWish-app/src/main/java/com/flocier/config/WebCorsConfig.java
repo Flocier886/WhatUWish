@@ -20,9 +20,10 @@ public class WebCorsConfig implements WebMvcConfigurer {
     public void addCorsMappings(CorsRegistry registry) {
         registry.addMapping("/**")
                 .allowedOrigins(corsProperties.getAllowedOrigins().toArray(String[]::new))
-                .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+                .allowedMethods("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
                 .allowedHeaders("*")
-                .exposedHeaders("X-Run-Id", "X-Request-Id")
+                // ETag/Content-Range/Accept-Ranges 供跨源预览读取缓存与 Range 元数据。
+                .exposedHeaders("X-Run-Id", "X-Request-Id", "ETag", "Content-Range", "Accept-Ranges")
                 .allowCredentials(true)
                 .maxAge(3600);
     }

@@ -264,6 +264,24 @@ public class ArtifactPreviewPolicyTest {
     }
 
     @Test
+    public void previewLimitBytesIsTheSingleSourceForOversizeReason() {
+        Assert.assertEquals(Long.valueOf(ArtifactPreviewPolicy.PREVIEW_LIMIT_BYTES),
+                ArtifactPreviewPolicy.previewLimitBytes("text/markdown", "report.md"));
+        Assert.assertEquals(Long.valueOf(ArtifactPreviewPolicy.AUDIO_PREVIEW_LIMIT_BYTES),
+                ArtifactPreviewPolicy.previewLimitBytes("audio/mpeg", "oversize.mp3"));
+        Assert.assertEquals(Long.valueOf(ArtifactPreviewPolicy.IMAGE_PREVIEW_LIMIT_BYTES),
+                ArtifactPreviewPolicy.previewLimitBytes("image/png", "generated.png"));
+        Assert.assertEquals(Long.valueOf(ArtifactPreviewPolicy.OFFICE_PREVIEW_LIMIT_BYTES),
+                ArtifactPreviewPolicy.previewLimitBytes(ArtifactPreviewPolicy.PPTX_MIME, "slides.pptx"));
+        Assert.assertEquals(Long.valueOf(ArtifactPreviewPolicy.CSV_PREVIEW_LIMIT_BYTES),
+                ArtifactPreviewPolicy.previewLimitBytes("text/csv", "sales.csv"));
+        Assert.assertNull("未知格式没有超限上限",
+                ArtifactPreviewPolicy.previewLimitBytes("application/octet-stream", "archive.bin"));
+        Assert.assertNull("HTML slides 由声明 profile 决定且无大小预算",
+                ArtifactPreviewPolicy.previewLimitBytes("text/html+slides", "slides.html"));
+    }
+
+    @Test
     public void markdownStillUsesTextPreviewBudgetAtBoundary() {
         Assert.assertEquals(ArtifactPreviewDescriptor.markdownV1(), ArtifactPreviewPolicy.describe(
                 ArtifactAccessState.AVAILABLE, "text/markdown", "report.md",
