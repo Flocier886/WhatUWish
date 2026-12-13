@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { createInitialState, runtimeReducer } from '@/domain/runtime/event-reducer';
@@ -9,7 +9,7 @@ import { historyFailureReplay, historySuccessReplay } from '@/mocks/runtime-fixt
 import {
   t11Delta, t11LiveRun, t11LlmReasoning, t11LlmResponse, T11_STREAM_INVOCATION,
 } from '@/domain/runtime/__fixtures__/t11-llm-stream-events';
-import { ConversationStream } from './ConversationStream';
+import { ConversationStream, DRAFT_INTERACTIVE_DELAY_MS } from './ConversationStream';
 import type { UserInputSnapshot } from './user-input';
 
 function operationsFor(state: ReturnType<typeof createInitialState>) {
@@ -1603,6 +1603,15 @@ describe('ConversationStream T-156 工具参数草稿', () => {
     (state, event) => runtimeReducer(state, { type: 'EVENT_RECEIVED', event }),
     runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run: t11LiveRun }),
   );
+  const toolStartedEvent = (sequence: number): RuntimeEvent => ({
+    schemaVersion: 'v1', eventId: `tool-started-${sequence}`, sequence, eventType: 'TOOL_STARTED',
+    occurredAt: '2026-12-12T10:15:31.000Z', sessionId: t11LiveRun.sessionId, runId: t11LiveRun.runId,
+    requestId: t11LiveRun.requestId, agentId: t11LiveRun.agentId,
+    payload: {
+      toolInvocationId: 'tool-1', toolCallId: 'call_abc', parentLlmInvocationId: 'llm-tool-1',
+      toolName: 'workspace_write', status: 'RUNNING', argumentsSummary: 'path=outputs/report.md',
+    },
+  });
 
   it('首帧出现“准备调用 {name}”/“参数中”，展开显示随帧增长的参数', async () => {
     const user = userEvent.setup();
@@ -1640,11 +1649,12 @@ describe('ConversationStream T-156 工具参数草稿', () => {
   });
 
   it('展开预览二次脱敏，不出现 storageKey/storageRef、Bearer、sk-', async () => {
+    // R2：单帧 ready 会先等 250ms；这里用未闭合 JSON（真实流式中的 partial 帧）保持即时可见。
     const state = withDraft(toolArgsEvent(1, 1, JSON.stringify({
       storageKey: 'private-key', storageRef: '/private/ref',
       authorization: 'Bearer secret-token-123', apiKey: 'sk-abcdef123456',
       path: 'outputs/report.md',
-    })));
+    }).slice(0, -1)));
     render(<ConversationStream state={state} />);
     await userEvent.setup().click(screen.getByTestId('tool-args-draft-call_abc'));
 
@@ -1690,15 +1700,7 @@ describe('ConversationStream T-156 工具参数草稿', () => {
   it('TOOL_STARTED 到达后草稿替换为正式工具行，不出现重复工具行', () => {
     const state = runtimeReducer(withDraft(toolArgsEvent(1, 1, '{"path":"outputs/report.md"')), {
       type: 'EVENT_RECEIVED',
-      event: {
-        schemaVersion: 'v1', eventId: 'tool-started-2', sequence: 2, eventType: 'TOOL_STARTED',
-        occurredAt: '2026-12-12T10:15:31.000Z', sessionId: t11LiveRun.sessionId, runId: t11LiveRun.runId,
-        requestId: t11LiveRun.requestId, agentId: t11LiveRun.agentId,
-        payload: {
-          toolInvocationId: 'tool-1', toolCallId: 'call_abc', parentLlmInvocationId: 'llm-tool-1',
-          toolName: 'workspace_write', status: 'RUNNING', argumentsSummary: 'path=outputs/report.md',
-        },
-      },
+      event: toolStartedEvent(2),
     });
     render(<ConversationStream state={state} />);
 
@@ -1711,5 +1713,86 @@ describe('ConversationStream T-156 工具参数草稿', () => {
     const state = withDraft(toolArgsEvent(1, 1, '{"path":'));
     expect(state.eventsByRunId[t11LiveRun.runId]).toEqual([]);
     expect(state.toolArgsDraftsByToolCallId['call_abc'].argsText).toBe('{"path":');
+  });
+
+  it('R2-2：单帧完整参数在 250ms 内被 STARTED 收敛时不渲染草稿，正式行不延迟', () => {
+    vi.useFakeTimers();
+    try {
+      const ready = withDraft(toolArgsEvent(1, 1, '{"path":"outputs/report.md"}'));
+      const { rerender } = render(<ConversationStream state={ready} />);
+      // 单帧 ready 先观察阈值：不立即绘制不可点击的假入口。
+      expect(screen.queryByTestId('tool-args-draft-call_abc')).not.toBeInTheDocument();
+      act(() => { vi.advanceTimersByTime(DRAFT_INTERACTIVE_DELAY_MS - 1); });
+      expect(screen.queryByTestId('tool-args-draft-call_abc')).not.toBeInTheDocument();
+
+      // STARTED 在阈值内到达：草稿从未出现，正式工具行立即渲染且只有一条。
+      const started = runtimeReducer(ready, { type: 'EVENT_RECEIVED', event: toolStartedEvent(2) });
+      rerender(<ConversationStream state={started} />);
+      expect(screen.getByTestId('tool-step-tool-1')).toBeInTheDocument();
+      expect(screen.queryByTestId('tool-args-draft-call_abc')).not.toBeInTheDocument();
+
+      // 阈值过后也不得出现幽灵草稿。
+      act(() => { vi.advanceTimersByTime(DRAFT_INTERACTIVE_DELAY_MS * 4); });
+      expect(screen.queryByTestId('tool-args-draft-call_abc')).not.toBeInTheDocument();
+      expect(screen.getAllByTestId(/^tool-step-/u)).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('R2-2：单帧慢启动在阈值前不渲染、阈值后渲染且检查器入口可用', () => {
+    vi.useFakeTimers();
+    try {
+      const onWorkspaceSelect = vi.fn();
+      const ready = withDraft(toolArgsEvent(1, 1, '{"path":"outputs/report.md"}'));
+      render(<ConversationStream state={ready} onWorkspaceSelect={onWorkspaceSelect} />);
+      expect(screen.queryByTestId('tool-args-draft-call_abc')).not.toBeInTheDocument();
+
+      act(() => { vi.advanceTimersByTime(DRAFT_INTERACTIVE_DELAY_MS); });
+      const row = screen.getByTestId('tool-args-draft-call_abc');
+      expect(row).toHaveTextContent('准备调用 workspace_write');
+      expect(row).toHaveTextContent('参数已就绪');
+
+      fireEvent.click(screen.getByTestId('tool-args-inspect-call_abc'));
+      expect(onWorkspaceSelect).toHaveBeenCalledWith({
+        kind: 'args-draft', runId: t11LiveRun.runId, toolCallId: 'call_abc',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('R2-2：第二帧立即显示“参数中”，不等待阈值', () => {
+    vi.useFakeTimers();
+    try {
+      const first = withDraft(toolArgsEvent(1, 1, '{"path":"outputs/report.md"}'));
+      const { rerender } = render(<ConversationStream state={first} />);
+      expect(screen.queryByTestId('tool-args-draft-call_abc')).not.toBeInTheDocument();
+
+      const second = runtimeReducer(first, {
+        type: 'EVENT_RECEIVED',
+        event: toolArgsEvent(2, 2, '{"path":"outputs/report.md","note":"streaming'),
+      });
+      rerender(<ConversationStream state={second} />);
+      // 不推进计时器：第二帧本身就是可增长的证据。
+      const row = screen.getByTestId('tool-args-draft-call_abc');
+      expect(row).toHaveTextContent('参数中');
+      expect(row).toHaveTextContent('streaming');
+      expect(row).not.toHaveTextContent('参数已就绪');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('R2-1：展开按钮的可访问名称包含可见文本，不再用冲突 aria-label 覆盖', () => {
+    const state = withDraft(toolArgsEvent(1, 1, '{"path":"outputs/re'));
+    render(<ConversationStream state={state} />);
+    const row = screen.getByTestId('tool-args-draft-call_abc');
+    expect(row).not.toHaveAttribute('aria-label');
+    // 可见文本：标题 / 状态·参数预览 / 展开参数；axe label-in-name 要求名称含可见文本。
+    expect(row).toHaveAccessibleName(/准备调用 workspace_write/);
+    expect(row).toHaveAccessibleName(/参数中/);
+    expect(row).toHaveAccessibleName(/outputs\/re/);
+    expect(row).toHaveAccessibleName(/展开参数/);
   });
 });

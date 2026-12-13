@@ -2,7 +2,7 @@ import {
   Bot, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleX, Copy, FileText,
   HelpCircle, Layers, LoaderCircle, PanelRight, Pencil, Plug, RefreshCw, RotateCcw, Search, Square, Terminal, Wrench,
 } from 'lucide-react';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatLatencyMs } from '@/domain/runtime/observability';
 import type { ArtifactReference, DesktopControlPayload, InputFilePayload, LlmFailedPayload, LlmResponsePayload, LlmStreamDraft, RunSummary, RuntimeConsoleState, RuntimeEvent, ToolArgsDraft } from '@/domain/runtime/types';
 import {
@@ -273,8 +273,9 @@ function ToolArgsDraftRow({ draft, onWorkspaceSelect }: {
       <button type="button" className={styles.toolCard} data-testid={`tool-args-draft-${draft.toolCallId}`}
         data-tool-call-id={draft.toolCallId} data-state={model.invalid ? 'INVALID' : 'PREPARING'}
         aria-expanded={expanded} aria-controls={expanded ? previewId : undefined}
-        aria-label={`${model.title}，${model.statusLabel}，${expanded ? '收起参数' : '展开参数'}`}
         onClick={() => setExpanded((current) => !current)}>
+        {/* T-20261213-161：不再用 aria-label 覆盖可见文本；可访问名称直接来自
+            “准备调用 … / 状态 · 参数预览 / 展开参数”，满足 label-in-name（WCAG 2.5.3）。 */}
         <span className={styles.toolIcon} data-family={family}><FamilyIcon family={family} /></span>
         <strong className={styles.toolAction}>{model.title}</strong>
         <span className={styles.toolDetail} title={detail}>{detail}</span>
@@ -375,6 +376,76 @@ function ProcessItem({ item, runId, selected, reportCharsByOperation, onSelect }
 }
 
 const EMPTY_LLM_DRAFTS: LlmStreamDraft[] = [];
+
+/**
+ * T-20261213-161（R2-2，冻结）：单帧完整参数的可交互阈值。
+ * 真实链路常把完整参数放在一帧里；若 TOOL_STARTED 在该阈值内到达，草稿只存在几十毫秒，
+ * 渲染出来只会造成 70–121ms 闪现与不可点击的假入口。低于该阈值时不渲染草稿，直接等正式工具行。
+ */
+export const DRAFT_INTERACTIVE_DELAY_MS = 250;
+
+/**
+ * 草稿可见性派生（不改事件契约与 reducer 语义）：
+ * - `parse !== 'ready'`（参数中）或 `parse === 'invalid'`：立即显示；
+ * - 已收到第二帧（`lastChunkIndex > 1`，即使累计内容已 ready）：立即显示，保证随帧增长；
+ * - 单帧 ready：等待 {@link DRAFT_INTERACTIVE_DELAY_MS}；期间被 TOOL_STARTED 收敛则不显示。
+ */
+function useInteractiveToolArgsDrafts(drafts: ToolArgsDraft[]): ToolArgsDraft[] {
+  const [visibleIds, setVisibleIds] = useState<ReadonlySet<string>>(() => new Set());
+  const timersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+
+  useEffect(() => {
+    const alive = new Set(drafts.map((draft) => draft.toolCallId));
+    // 草稿被 STARTED/终态移除：清掉待定计时器，并同步移除可见标记。
+    timersRef.current.forEach((timer, toolCallId) => {
+      if (alive.has(toolCallId)) return;
+      clearTimeout(timer);
+      timersRef.current.delete(toolCallId);
+    });
+    setVisibleIds((current) => {
+      let next: Set<string> | undefined;
+      current.forEach((toolCallId) => {
+        if (alive.has(toolCallId)) return;
+        next ??= new Set(current);
+        next.delete(toolCallId);
+      });
+      return next ?? current;
+    });
+
+    drafts.forEach((draft) => {
+      const toolCallId = draft.toolCallId;
+      const immediatelyVisible = draft.parse !== 'ready' || draft.lastChunkIndex > 1;
+      if (immediatelyVisible) {
+        const pending = timersRef.current.get(toolCallId);
+        if (pending !== undefined) {
+          clearTimeout(pending);
+          timersRef.current.delete(toolCallId);
+        }
+        setVisibleIds((current) => (current.has(toolCallId) ? current : new Set(current).add(toolCallId)));
+        return;
+      }
+      if (visibleIds.has(toolCallId) || timersRef.current.has(toolCallId)) return;
+      const timer = setTimeout(() => {
+        timersRef.current.delete(toolCallId);
+        setVisibleIds((current) => (current.has(toolCallId) ? current : new Set(current).add(toolCallId)));
+      }, DRAFT_INTERACTIVE_DELAY_MS);
+      timersRef.current.set(toolCallId, timer);
+    });
+  }, [drafts, visibleIds]);
+
+  // 组件卸载（含虚拟化回收）时清理计时器，避免卸载后 setState。
+  useEffect(() => () => {
+    timersRef.current.forEach((timer) => clearTimeout(timer));
+    timersRef.current.clear();
+  }, []);
+
+  // partial/invalid/第二帧同步可见，不依赖 effect 的一次提交；单帧 ready 才由计时器解锁。
+  return useMemo(
+    () => drafts.filter((draft) => draft.parse !== 'ready' || draft.lastChunkIndex > 1
+      || visibleIds.has(draft.toolCallId)),
+    [drafts, visibleIds],
+  );
+}
 
 function llmInvocationIdOf(event: RuntimeEvent): string | undefined {
   const value = (event.payload as { llmInvocationId?: unknown }).llmInvocationId;
@@ -585,6 +656,8 @@ function RunConversation({
     .filter((draft) => draft.runId === run.runId)
     .sort((left, right) => (left.sequence ?? Number.MAX_SAFE_INTEGER) - (right.sequence ?? Number.MAX_SAFE_INTEGER)
       || left.toolCallId.localeCompare(right.toolCallId)), [run.runId, state.toolArgsDraftsByToolCallId]);
+  // T-20261213-161：单帧 ready 先观察 250ms；partial/第二帧立即显示，STARTED 不延迟。
+  const visibleToolArgsDrafts = useInteractiveToolArgsDrafts(toolArgsDrafts);
   // 运行中同一 invocation 的正文由 live 块渲染；避免与 timeline 的 assistant 条目重复。
   const processEntries: ProcessEntry[] = [
     ...timeline.items
@@ -596,7 +669,7 @@ function RunConversation({
     ...failedLlmSteps.map(({ event, payload }) => ({
       kind: 'llm-failed' as const, sequence: event.sequence, event, payload,
     })),
-    ...toolArgsDrafts.map((draft) => ({
+    ...visibleToolArgsDrafts.map((draft) => ({
       kind: 'args-draft' as const, sequence: draft.sequence ?? Number.MAX_SAFE_INTEGER, draft,
     })),
   ].sort((left, right) => left.sequence - right.sequence);

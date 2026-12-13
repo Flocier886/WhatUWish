@@ -242,6 +242,31 @@ describe('RuntimeWorkspace', () => {
     expect(screen.queryByText(/已不在当前会话投影中/)).not.toBeInTheDocument();
   });
 
+  it('T-20261213-161：流中选中草稿后下一帧只增长，不重置面板或回落空态', () => {
+    const runtimeProps = props();
+    const draftBase = {
+      runId: 'run-1', llmInvocationId: 'llm-1', toolCallId: 'call-1', toolName: 'workspace_write',
+      truncated: false, parse: 'partial' as const,
+    };
+    const { rerender } = render(<RuntimeWorkspace {...runtimeProps}
+      target={{ kind: 'args-draft', runId: 'run-1', toolCallId: 'call-1' }}
+      operationsByRunId={{ 'run-1': [] }}
+      toolArgsDraftsByToolCallId={{ 'call-1': { ...draftBase, argsText: '{"path":"outputs/re', lastChunkIndex: 1 } }} />);
+
+    expect(screen.getByTestId('tool-args-draft-panel')).toHaveTextContent('参数中');
+    expect(screen.getByTestId('tool-args-draft-panel-text')).toHaveTextContent('outputs/re');
+
+    rerender(<RuntimeWorkspace {...runtimeProps}
+      target={{ kind: 'args-draft', runId: 'run-1', toolCallId: 'call-1' }}
+      operationsByRunId={{ 'run-1': [] }}
+      toolArgsDraftsByToolCallId={{ 'call-1': { ...draftBase, argsText: '{"path":"outputs/report.md', lastChunkIndex: 2 } }} />);
+
+    // 同一 target/面板保持，内容随帧增长；不得切到“草稿已结束”。
+    expect(screen.getByTestId('tool-args-draft-panel')).toHaveTextContent('参数中');
+    expect(screen.getByTestId('tool-args-draft-panel-text')).toHaveTextContent('outputs/report.md');
+    expect(screen.queryByTestId('tool-args-draft-ended')).not.toBeInTheDocument();
+  });
+
   it('T-156 R1：草稿已被 STARTED 清除时 target 回退前不空白、不崩', () => {
     const runtimeProps = props();
     render(<RuntimeWorkspace {...runtimeProps}
