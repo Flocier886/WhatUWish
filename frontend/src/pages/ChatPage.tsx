@@ -406,6 +406,11 @@ export function ChatPage() {
   const panel = inspector.panel ?? (runIdForInspector ? 'process' : undefined);
   // 草稿 host 是本地 UI 状态：面板存在与否不依赖 URL，避免把 live-only 目标写进可刷新的地址。
   const inspectorOpen = Boolean(panel) || draftInspectorOpen;
+  // T-20261213-167：工具行 aria-controls 只在检查器 host 挂载且停在过程面板时输出，
+  // 避免 390 关闭移动检查器后仍指向已卸载的 tool-detail-*。
+  const workspaceDetailMounted = inspectorOpen
+    && (workspace.target?.kind === 'operation' || workspace.target?.kind === 'stage')
+    && resolveWorkspaceView(workspace.target, panel, workspace.view) === 'process';
   const knownRun = runIdForInspector ? state.runsById[runIdForInspector] : undefined;
   const runInSession = Boolean(knownRun && knownRun.sessionId === sessionId);
   const runResolution: RunResolution | 'LOADING' = !runIdForInspector
@@ -944,6 +949,7 @@ export function ChatPage() {
             <div className="conversation-scroll" ref={bindConversationNode} onScroll={onScroll} data-testid="conversation-scroll">
               <ConversationStream state={state} operationsByRunId={operationsByRunId} desktopControls={desktopControls}
                 onCompleteDesktopControl={completeDesktopControl} workspaceTarget={workspace.target}
+                workspaceHostOpen={workspaceDetailMounted}
                 onWorkspaceSelect={selectWorkspaceTarget} onOpenArtifacts={openArtifactsList}
                 onSuggestionSelect={setSuggestedTask}
                 hasEarlierRuns={runsHasMore} loadingEarlierRuns={runsLoadingEarlier} onLoadEarlier={loadEarlier}

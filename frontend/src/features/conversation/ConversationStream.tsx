@@ -213,9 +213,11 @@ function FamilyIcon({ family }: { family: ToolFamily }) {
  * T-08b §12.1.1/§12.1.2：整卡可点，键盘可聚焦，Enter/Space 由原生 button 触发；
  * 主对话只显示家族/动作/关键对象/结果/状态/耗时，参数与 observation 仍只在右侧技术详情。
  */
-function ToolStep({ item, runId, selected, reportChars, onSelect }: {
+function ToolStep({ item, runId, selected, reportChars, onSelect, hostOpen = true }: {
   item: RunTimelineToolItem; runId: string; selected?: RuntimeWorkspaceTarget;
   reportChars?: number; onSelect: (target: RuntimeWorkspaceTarget) => void;
+  /** T-20261213-167：检查器 host 未挂载时不输出悬空 aria-controls（例如 390 关闭移动检查器后）。 */
+  hostOpen?: boolean;
 }) {
   const duration = formatStepDuration(item.durationMs);
   const state = item.operation.state;
@@ -240,7 +242,7 @@ function ToolStep({ item, runId, selected, reportChars, onSelect }: {
     <button type="button" className={`${styles.toolCard} ${expanded ? styles.toolSelected : ''}`}
       data-testid={`tool-step-${item.operation.operationId}`} data-tool-operation-id={item.operation.operationId}
       data-tool-family={family}
-      aria-expanded={expanded} aria-controls={expanded ? `tool-detail-${item.operation.operationId}` : undefined}
+      aria-expanded={expanded} aria-controls={expanded && hostOpen ? `tool-detail-${item.operation.operationId}` : undefined}
       onClick={() => onSelect({ kind: 'operation', runId, operationId: item.operation.operationId })}>
       <span className={styles.toolIcon} data-family={family}><FamilyIcon family={family} /></span>
       <strong className={styles.toolAction}>{actionLabel}</strong>
@@ -297,7 +299,8 @@ function ToolArgsDraftRow({ draft, onWorkspaceSelect }: {
     </div>
     {expanded && <div id={previewId} className={styles.draftArgsPanel} data-testid={`tool-args-preview-${draft.toolCallId}`}>
       {model.invalid && <p className={styles.draftArgsError} role="alert">参数不完整或格式错误，执行尚未开始。</p>}
-      <pre className={styles.draftArgsPre}>{model.displayText || (model.invalid ? '参数不完整或格式错误' : '等待参数…')}</pre>
+      {/* T-20261213-167：可滚动参数区必须可 Tab 聚焦并有可访问名称（axe scrollable-region-focusable）。 */}
+      <pre className={styles.draftArgsPre} tabIndex={0} role="region" aria-label="工具参数预览">{model.displayText || (model.invalid ? '参数不完整或格式错误' : '等待参数…')}</pre>
       {model.truncated && <small className={styles.draftArgsNotice}>参数已截断，仅显示已收到的部分。</small>}
     </div>}
   </li>;
@@ -337,9 +340,10 @@ function LlmFailedStep({ payload }: { payload: LlmFailedPayload }) {
  * 运行中默认展开；全部终态默认折叠。开合状态挂在组件实例上，后续事件不重置。
  * 组内复用 W7 工具行，不另起一套；失败计数保留在组头，折叠也可见。
  */
-function ToolGroup({ block, runId, selected, reportCharsByOperation, onSelect }: {
+function ToolGroup({ block, runId, selected, reportCharsByOperation, onSelect, hostOpen = true }: {
   block: RunProcessToolGroupBlock<ProcessEntry>; runId: string; selected?: RuntimeWorkspaceTarget;
   reportCharsByOperation: Map<string, number>; onSelect: (target: RuntimeWorkspaceTarget) => void;
+  hostOpen?: boolean;
 }) {
   // 用户手动开合优先；未手动操作时按当前聚合状态取默认：运行中展开，终态折叠。
   const [manualOpen, setManualOpen] = useState<boolean>();
@@ -358,20 +362,21 @@ function ToolGroup({ block, runId, selected, reportCharsByOperation, onSelect }:
     <ol id={bodyId} className={styles.toolGroupBody} hidden={!open} aria-label={`${summary.count} 个操作`}>
       {block.items.map((item) => <ToolStep key={item.operation.operationId} item={item} runId={runId}
         selected={selected} reportChars={reportCharsByOperation.get(item.operation.operationId)}
-        onSelect={onSelect} />)}
+        onSelect={onSelect} hostOpen={hostOpen} />)}
     </ol>
   </li>;
 }
 
-function ProcessItem({ item, runId, selected, reportCharsByOperation, onSelect }: {
+function ProcessItem({ item, runId, selected, reportCharsByOperation, onSelect, hostOpen = true }: {
   item: RunTimelineItem; runId: string; selected?: RuntimeWorkspaceTarget;
   reportCharsByOperation: Map<string, number>; onSelect: (target: RuntimeWorkspaceTarget) => void;
+  hostOpen?: boolean;
 }) {
   if (item.kind === 'assistant') {
     return <li className={styles.narrative}><SafeMarkdown content={item.text} /></li>;
   }
   if (item.kind === 'tool') return <ToolStep item={item} runId={runId} selected={selected}
-    reportChars={reportCharsByOperation.get(item.operation.operationId)} onSelect={onSelect} />;
+    reportChars={reportCharsByOperation.get(item.operation.operationId)} onSelect={onSelect} hostOpen={hostOpen} />;
   return <li className={styles.unknownPresentation}>这部分内容暂不可展示。</li>;
 }
 
@@ -578,11 +583,13 @@ function TurnDisclosureMeta({ status, reconnecting, duration, eventCount }: {
 function RunConversation({
   run, state, operations, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect,
   onOpenArtifacts, userInput, lastAnsweredRequestId, onFocusUserInput, onResumeUserInput, onContinue,
-  isLastTurn = false, supersede, hydration = 'ready', reconnecting = false, onHydrate,
+  isLastTurn = false, supersede, hydration = 'ready', reconnecting = false, onHydrate, workspaceHostOpen = true,
 }: {
   run: RunSummary; state: RuntimeConsoleState; operations: RuntimeOperation[]; desktopControls?: DesktopControlPayload[];
   onCompleteDesktopControl?: (controlId: string) => Promise<boolean>; workspaceTarget?: RuntimeWorkspaceTarget;
   onWorkspaceSelect: (target: RuntimeWorkspaceTarget) => void; onOpenArtifacts?: () => void; userInput?: UserInputSnapshot;
+  /** T-20261213-167：检查器 host 是否挂载；默认 true，仅控制 aria-controls 输出。 */
+  workspaceHostOpen?: boolean;
   lastAnsweredRequestId?: string; onFocusUserInput?: () => void; onResumeUserInput?: (runId: string, requestId: string) => void;
   /** P2-6：失败/步数上限后发送“继续”并聚焦输入框。 */
   onContinue?: (runId: string) => void;
@@ -891,7 +898,8 @@ function RunConversation({
       {hasProcess && processOpen && <ol className={styles.steps} aria-label="执行步骤">
         {processBlocks.map((block) => block.kind === 'group'
           ? <ToolGroup key={`tool-group-${block.groupKey}`} block={block} runId={run.runId}
-            selected={workspaceTarget} reportCharsByOperation={reportCharsByOperation} onSelect={onWorkspaceSelect} />
+            selected={workspaceTarget} reportCharsByOperation={reportCharsByOperation} onSelect={onWorkspaceSelect}
+            hostOpen={workspaceHostOpen} />
           : block.entry.kind === 'turn'
             ? <LlmLiveTurn key={`llm-turn-${block.entry.turn.llmInvocationId}`} turn={block.entry.turn} />
             : block.entry.kind === 'llm-failed'
@@ -901,7 +909,8 @@ function RunConversation({
                   onWorkspaceSelect={onWorkspaceSelect} />
                 : <ProcessItem key={`${block.entry.item.kind}-${block.entry.sequence}`} item={block.entry.item}
                 runId={run.runId} selected={workspaceTarget}
-                reportCharsByOperation={reportCharsByOperation} onSelect={onWorkspaceSelect} />)}
+                reportCharsByOperation={reportCharsByOperation} onSelect={onWorkspaceSelect}
+                hostOpen={workspaceHostOpen} />)}
       </ol>}
 
       {desktopControls.map((control) => <DesktopControlCard key={control.controlId} control={control}
@@ -988,7 +997,7 @@ function RunConversation({
   </article>;
 }
 
-export function ConversationStream({ state, operationsByRunId = {}, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect = () => undefined, onOpenArtifacts, onSuggestionSelect, hasEarlierRuns = false, loadingEarlierRuns = false, onLoadEarlier = () => undefined, userInputsByRunId = {}, lastAnsweredRequestId, onFocusUserInput, onResumeUserInput, onContinue, pendingRun, scrollElement, turnJump, supersede, turnHydration = {}, reconnectingRunIds, onHydrateTurn, onTurnVisible }: { state: RuntimeConsoleState; operationsByRunId?: Record<string, RuntimeOperation[]>; desktopControls?: DesktopControlPayload[]; onCompleteDesktopControl?: (controlId: string) => Promise<boolean>; workspaceTarget?: RuntimeWorkspaceTarget; onWorkspaceSelect?: (target: RuntimeWorkspaceTarget) => void; onOpenArtifacts?: () => void; onSuggestionSelect?(suggestion: string): void; hasEarlierRuns?: boolean; loadingEarlierRuns?: boolean; onLoadEarlier?(): void; userInputsByRunId?: Record<string, UserInputSnapshot>; lastAnsweredRequestId?: string; onFocusUserInput?(): void; onResumeUserInput?(runId: string, requestId: string): void; /** P2-6：失败/步数上限后发送“继续”并聚焦输入框。 */ onContinue?(runId: string): void; /** 已发送但首个 Run 尚未创建时展示的本地待启动反馈。 */ pendingRun?: PendingRunState; /** 真实滚动容器；用于长会话窗口化，空值时降级为全量渲染。 */ scrollElement?: HTMLElement | null; /** 逐轮导航点选请求。 */ turnJump?: TurnJumpRequest | null; /** T-20261212-148：编辑重跑/重新生成/回退的页面回调。 */ supersede?: TurnSupersedeActions; /** T-154：逐 Run 正文装配状态；缺省视为已装配。 */ turnHydration?: Readonly<Record<string, TurnHydration>>; /** T-154：逐 Run 重连标记。 */ reconnectingRunIds?: ReadonlySet<string>; /** T-154：按需水合入口。 */ onHydrateTurn?(runId: string): void; /** T-154：回合进入窗口时按需水合。 */ onTurnVisible?(key: string): void }) {
+export function ConversationStream({ state, operationsByRunId = {}, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect = () => undefined, onOpenArtifacts, onSuggestionSelect, hasEarlierRuns = false, loadingEarlierRuns = false, onLoadEarlier = () => undefined, userInputsByRunId = {}, lastAnsweredRequestId, onFocusUserInput, onResumeUserInput, onContinue, pendingRun, scrollElement, turnJump, supersede, turnHydration = {}, reconnectingRunIds, onHydrateTurn, onTurnVisible, workspaceHostOpen = true }: { state: RuntimeConsoleState; operationsByRunId?: Record<string, RuntimeOperation[]>; desktopControls?: DesktopControlPayload[]; onCompleteDesktopControl?: (controlId: string) => Promise<boolean>; workspaceTarget?: RuntimeWorkspaceTarget; onWorkspaceSelect?: (target: RuntimeWorkspaceTarget) => void; onOpenArtifacts?: () => void; onSuggestionSelect?(suggestion: string): void; hasEarlierRuns?: boolean; loadingEarlierRuns?: boolean; onLoadEarlier?(): void; userInputsByRunId?: Record<string, UserInputSnapshot>; lastAnsweredRequestId?: string; onFocusUserInput?(): void; onResumeUserInput?(runId: string, requestId: string): void; /** P2-6：失败/步数上限后发送“继续”并聚焦输入框。 */ onContinue?(runId: string): void; /** 已发送但首个 Run 尚未创建时展示的本地待启动反馈。 */ pendingRun?: PendingRunState; /** 真实滚动容器；用于长会话窗口化，空值时降级为全量渲染。 */ scrollElement?: HTMLElement | null; /** 逐轮导航点选请求。 */ turnJump?: TurnJumpRequest | null; /** T-20261212-148：编辑重跑/重新生成/回退的页面回调。 */ supersede?: TurnSupersedeActions; /** T-154：逐 Run 正文装配状态；缺省视为已装配。 */ turnHydration?: Readonly<Record<string, TurnHydration>>; /** T-154：逐 Run 重连标记。 */ reconnectingRunIds?: ReadonlySet<string>; /** T-154：按需水合入口。 */ onHydrateTurn?(runId: string): void; /** T-154：回合进入窗口时按需水合。 */ onTurnVisible?(key: string): void; /** T-20261213-167：检查器 host 是否挂载；缺省 true，只影响工具行 aria-controls。 */ workspaceHostOpen?: boolean }) {
   // 与 ChatPage 的轮模型共用同一有序选择器；渲染顺序不得由导航组件二次排序。
   const runs = useMemo(
     () => selectSessionRuns({
@@ -1032,7 +1041,7 @@ export function ConversationStream({ state, operationsByRunId = {}, desktopContr
     }
     const run = state.runsById[turn.key];
     if (!run) return null;
-    return <RunConversation run={run} state={state} operations={operationsByRunId[run.runId] ?? []} desktopControls={desktopControls.filter((control) => control.sourceRunId === run.runId)} onCompleteDesktopControl={onCompleteDesktopControl} workspaceTarget={workspaceTarget} onWorkspaceSelect={onWorkspaceSelect} onOpenArtifacts={onOpenArtifacts} userInput={userInputsByRunId[run.runId]} lastAnsweredRequestId={lastAnsweredRequestId} onFocusUserInput={onFocusUserInput} onResumeUserInput={onResumeUserInput} onContinue={onContinue} isLastTurn={run.runId === lastRunId} supersede={supersede} hydration={turn.hydration ?? 'ready'} reconnecting={turn.reconnecting === true} onHydrate={onHydrateTurn} />;
+    return <RunConversation run={run} state={state} operations={operationsByRunId[run.runId] ?? []} desktopControls={desktopControls.filter((control) => control.sourceRunId === run.runId)} onCompleteDesktopControl={onCompleteDesktopControl} workspaceTarget={workspaceTarget} onWorkspaceSelect={onWorkspaceSelect} onOpenArtifacts={onOpenArtifacts} workspaceHostOpen={workspaceHostOpen} userInput={userInputsByRunId[run.runId]} lastAnsweredRequestId={lastAnsweredRequestId} onFocusUserInput={onFocusUserInput} onResumeUserInput={onResumeUserInput} onContinue={onContinue} isLastTurn={run.runId === lastRunId} supersede={supersede} hydration={turn.hydration ?? 'ready'} reconnecting={turn.reconnecting === true} onHydrate={onHydrateTurn} />;
   };
 
   return <section className="conversation-stream" aria-label="当前会话消息">

@@ -454,6 +454,12 @@
   overflow-wrap: anywhere;
 }
 
+/* T-20261213-167：草稿参数滚动区可 Tab 聚焦，焦点环沿用全局 focus token。 */
+.draftArgsPre:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
 .draftArgsNotice {
   display: block;
   margin-top: 6px;

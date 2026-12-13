@@ -57,6 +57,19 @@ describe('ConversationStream', () => {
     expect(row).toHaveAttribute('data-tool-operation-id', 'tool-history-1');
   });
 
+  it('T-20261213-167：检查器 host 关闭时不输出悬空 aria-controls，保留 aria-expanded 语义', async () => {
+    const state = runtimeReducer(createInitialState(), { type: 'REPLAY_LOADED', run: historySuccessReplay.run, events: historySuccessReplay.events });
+    render(<ConversationStream state={state} operationsByRunId={operationsFor(state)}
+      workspaceTarget={{ kind: 'operation', runId: historySuccessReplay.run.runId, operationId: 'tool-history-1' }}
+      workspaceHostOpen={false} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: /展开运行过程/ }));
+    const row = screen.getByTestId('tool-step-tool-history-1');
+    // 选择仍在：aria-expanded 保持真实；但 host 已卸载，不能再引用不存在的 id。
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    expect(row).not.toHaveAttribute('aria-controls');
+    expect(document.getElementById('tool-detail-tool-history-1')).toBeNull();
+  });
+
   it('only renders messages belonging to the active session', () => {
     let state = runtimeReducer(createInitialState('session-empty'), { type: 'REPLAY_LOADED', run: historySuccessReplay.run, events: historySuccessReplay.events });
     state = runtimeReducer(state, { type: 'SESSION_SELECTED', sessionId: 'session-empty' });
@@ -1634,6 +1647,23 @@ describe('ConversationStream T-156 工具参数草稿', () => {
     rerender(<ConversationStream state={complete} />);
     expect(screen.getByTestId('tool-args-draft-call_abc')).toHaveTextContent('参数已就绪');
     expect(screen.getByTestId('tool-args-preview-call_abc')).toHaveTextContent('{"path":"outputs/report.md"}');
+  });
+
+  it('T-20261213-167：展开参数区可 Tab 聚焦、有可访问名称', async () => {
+    const user = userEvent.setup();
+    const state = withDraft(toolArgsEvent(1, 1, '{"path":"outputs/re'));
+    render(<ConversationStream state={state} />);
+    await user.click(screen.getByTestId('tool-args-draft-call_abc'));
+
+    const pre = screen.getByRole('region', { name: '工具参数预览' });
+    expect(pre.tagName).toBe('PRE');
+    expect(pre).toHaveAttribute('tabindex', '0');
+    expect(pre).toHaveTextContent('{"path":"outputs/re');
+
+    // 参数区在行内“在检查器中查看”之后进入 Tab 顺序。
+    screen.getByTestId('tool-args-inspect-call_abc').focus();
+    await user.tab();
+    expect(pre).toHaveFocus();
   });
 
   it('解析失败显示错误态，不显示成功/完成', async () => {
