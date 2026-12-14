@@ -111,6 +111,9 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
   const toolsRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const taskInputRef = useRef<HTMLTextAreaElement>(null);
+  // T-20261214-176：停止按钮会原地变成发送按钮并保留焦点；它是 composer 自身动作，
+  // 收到“停止已确认”的聚焦请求时应把焦点让给输入框，而不是被当成用户已移开焦点。
+  const actionButtonRef = useRef<HTMLButtonElement>(null);
   const filesPanelRef = useRef<HTMLDivElement>(null);
   const filesButtonRef = useRef<HTMLButtonElement>(null);
   const [filesOpen, setFilesOpen] = useState(false);
@@ -236,7 +239,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
       const element = taskInputRef.current;
       const active = document.activeElement;
       const userMovedAway = active instanceof HTMLElement
-        && active !== document.body && active !== element;
+        && active !== document.body && active !== element && active !== actionButtonRef.current;
       if (userMovedAway) return;
       if (element && element.isConnected && !element.disabled && !element.readOnly) {
         element.focus({ preventScroll: true });
@@ -705,7 +708,6 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
             </div>}
           </div>
           <CapabilityMenu variant="compact" placement="up" className="wb-composer-capability" />
-          {contextUsage !== undefined && <ContextRing usage={contextUsage} cachedPromptTokens={cachedPromptTokens} />}
           <span className="wb-composer-hint">{activeRunId
             ? (showInjectAction ? 'Ctrl/Cmd+Enter 加入指导' : '运行中')
             : 'Enter 发送'}</span>
@@ -717,12 +719,14 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
             disabled={submitting}>
             加入指导
           </Button>}
-          {activeRunId ? <IconButton variant="primary" size="sm" label={cancelling ? (slowCancel ? '重试停止运行' : '正在停止运行') : '停止运行'}
+          {/* T-20261214-178：上下文/缓存紧邻发送/停止按钮，位于动作行内。 */}
+          {contextUsage !== undefined && <ContextRing usage={contextUsage} cachedPromptTokens={cachedPromptTokens} />}
+          {activeRunId ? <IconButton ref={actionButtonRef} variant="primary" size="sm" label={cancelling ? (slowCancel ? '重试停止运行' : '正在停止运行') : '停止运行'}
             disabled={cancelling && !slowCancel}
             title={cancelling ? (slowCancel ? '仍在等待服务端确认停止，可再次点击' : '正在停止…') : '停止运行'}
             onClick={() => onCancelRun?.(activeRunId)}>
             {cancelling ? <LoaderCircle className="spin" size={17} aria-hidden="true" /> : <Square size={15} fill="currentColor" aria-hidden="true" />}
-          </IconButton> : <IconButton variant="primary" size="sm" label={submitting ? '正在发送' : '发送消息'} type="submit"
+          </IconButton> : <IconButton ref={actionButtonRef} variant="primary" size="sm" label={submitting ? '正在发送' : '发送消息'} type="submit"
             disabled={submitting || blockedByUpload || selectableAgents.length === 0}>
             {submitting ? <LoaderCircle className="spin" size={17} aria-hidden="true" /> : <ArrowUp size={17} aria-hidden="true" />}
           </IconButton>}

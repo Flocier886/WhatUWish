@@ -228,8 +228,14 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
     const attempt = () => {
       if (cancelled) return;
       const active = document.activeElement;
-      // 用户已经把焦点放进 Dock（含键盘/脚本聚焦）：视为已操作，本请求不再抢。
+      // 焦点已经在允许目标上（例如检查器关闭后由页面把焦点交还 Dock）：视为自动聚焦成功。
       if (active instanceof HTMLElement && active !== rootRef.current && rootRef.current?.contains(active)) {
+        if (active.matches(FIELD_SELECTOR)) {
+          autoFocusedRequest.current = requestId;
+          setAutoFocusState('FOCUSED');
+          return;
+        }
+        // 用户把焦点放在收起按钮等非回答目标：视为已操作，本请求不再抢。
         userInteracted.current = true;
         setAutoFocusState((current) => (current === 'PENDING' ? 'IDLE' : current));
         return;
@@ -253,11 +259,16 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
   useEffect(() => {
     const focusDock = () => {
       setCollapsed(false);
-      window.requestAnimationFrame(focusFirstField);
+      window.requestAnimationFrame(() => {
+        if (!focusFirstField()) return;
+        // 显式聚焦请求成功时同步可观察状态，避免检查器关闭后仍显示 MISSED。
+        autoFocusedRequest.current = requestId;
+        setAutoFocusState('FOCUSED');
+      });
     };
     window.addEventListener(USER_INPUT_DOCK_FOCUS_EVENT, focusDock);
     return () => window.removeEventListener(USER_INPUT_DOCK_FOCUS_EVENT, focusDock);
-  }, [focusFirstField]);
+  }, [focusFirstField, requestId]);
 
   const rememberDraft = (next: { optionId?: string; text?: string }) => {
     writeUserInputDraft(requestId, next);

@@ -1,8 +1,11 @@
 import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
+import {
+  askUserRowSummary, askUserSnapshot, type AskUserSnapshotView,
+} from '@/domain/runtime/run-timeline';
 
 export type ToolDetailFamily =
   | 'read' | 'edit' | 'search' | 'code' | 'artifact' | 'browser'
-  | 'report' | 'image' | 'mcp' | 'generic';
+  | 'report' | 'image' | 'mcp' | 'ask-user' | 'generic';
 
 export interface ToolDetailHit {
   path?: string;
@@ -160,9 +163,12 @@ export interface ToolDetailModel {
     ok?: boolean; stdout?: string; stderr?: string; truncated?: boolean; notice?: string;
     durationMs?: number; stdoutParsed?: boolean;
   };
+  /** T-177：ask_user 的结构化题目/选项/状态/回答；原始 JSON 仍只走折叠区。 */
+  askUser?: AskUserSnapshotView;
 }
 
 function detailTitle(toolName: string, family: ToolDetailFamily): string {
+  if (toolName === 'ask_user') return '问题与回答';
   if (toolName === 'deep_search_tool') return '深度研究';
   if (toolName === 'artifact_read') return '读取产物';
   if (toolName === 'artifact_list') return '查看产物';
@@ -182,6 +188,7 @@ const FAMILY_TITLE: Record<ToolDetailFamily, string> = {
   report: '生成报告',
   image: '生成图片',
   mcp: '调用工具',
+  'ask-user': '问题与回答',
   generic: '调用工具',
 };
 
@@ -193,8 +200,10 @@ const ARTIFACT_TOOLS = new Set(['artifact_save', 'artifact_read', 'artifact_list
 const BROWSER_TOOLS = new Set(['browser', 'agent_browser']);
 const REPORT_TOOLS = new Set(['report_tool', 'document_generation_tool', 'docgen', 'docgen_tool']);
 const IMAGE_TOOLS = new Set(['image_generation_tool', 'image_tool']);
+const ASK_USER_TOOLS = new Set(['ask_user', 'ask_question', 'request_user_input', 'user_input', 'elicitation']);
 
 export function toolDetailFamily(toolName: string): ToolDetailFamily {
+  if (ASK_USER_TOOLS.has(toolName)) return 'ask-user';
   if (READ_TOOLS.has(toolName)) return 'read';
   if (EDIT_TOOLS.has(toolName)) return 'edit';
   if (SEARCH_TOOLS.has(toolName)) return 'search';
@@ -444,7 +453,8 @@ function cacheKey(operation: RuntimeOperation): string {
   const presentation = operation.presentation
     ? `${operation.presentation.kind}\u0001${operation.presentation.schemaVersion ?? ''}\u0001${JSON.stringify(operation.presentation.data ?? null)}`
     : '';
-  return `${operation.operationId}\u0000${operation.toolResultTruncated ? '1' : '0'}\u0000${operation.toolResult ?? ''}\u0000${presentation}`;
+  // argumentsSummary 也参与缓存键：ask_user 的问题结构通常只来自参数摘要。
+  return `${operation.operationId}\u0000${operation.toolResultTruncated ? '1' : '0'}\u0000${operation.toolResult ?? ''}\u0000${operation.argumentsSummary ?? ''}\u0000${presentation}`;
 }
 
 function remember(key: string, model: ToolDetailModel): ToolDetailModel {
@@ -467,7 +477,9 @@ export function buildToolDetailModel(operation: RuntimeOperation): ToolDetailMod
   const source = record(parsed.value);
   const presentationKind = operation.presentation?.kind;
   const unknownPresentation = Boolean(presentationKind && !['canvas.publish.v1', 'genui.tree.v1', 'genui.patch.v1'].includes(presentationKind));
-  const goal = humanPathText(operation.argumentsSummary?.trim());
+  // ask_user 的参数可能是数组或被截断的 `questions=[...]`；goal 必须走同一人话口径。
+  const askUser = family === 'ask-user' ? askUserSnapshot(operation) : undefined;
+  const goal = askUser ? askUserRowSummary(operation) ?? '' : humanPathText(operation.argumentsSummary?.trim());
   const resultSummary = humanPathText(operation.resultSummary?.trim());
   const model: ToolDetailModel = {
     family,
@@ -483,6 +495,7 @@ export function buildToolDetailModel(operation: RuntimeOperation): ToolDetailMod
     presentationKind,
     unknownPresentation,
     hasVisibleStructured: false,
+    ...(askUser ? { askUser } : {}),
   };
 
   if (parsed.kind === 'json' && source) {
@@ -499,6 +512,8 @@ export function buildToolDetailModel(operation: RuntimeOperation): ToolDetailMod
 
 function hasVisibleStructured(model: ToolDetailModel): boolean {
   // 纯文本、{text} 壳、坏 JSON 都不属于结构化展示，必须走原始结果回退。
+  if (model.askUser) return model.askUser.questions.length > 0
+    || Boolean(model.askUser.requestStatus) || model.askUser.answers.length > 0;
   if (model.jsonShell || model.parseKind === 'text' || model.parseKind === 'invalid-json' || model.parseKind === 'none') return false;
   const read = model.read;
   if (read) return Boolean(read.path || read.content || read.message || read.unchanged || read.lineCount !== undefined || read.startLine !== undefined);

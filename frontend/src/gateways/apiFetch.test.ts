@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { apiFetch, subscribeSessionExpired } from './apiFetch';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { apiFetch, refreshSession, subscribeSessionExpired } from './apiFetch';
 import { getAccessToken, setAccessToken } from './authTokenStore';
 
 const ACCOUNT = { userId: 'u-1', loginName: 'alice', nickname: 'Alice', role: 'USER' as const };
@@ -34,7 +34,12 @@ function authHeaderOf(call: unknown[]): string | undefined {
 describe('apiFetch', () => {
   beforeEach(() => {
     setAccessToken(null);
+    Reflect.deleteProperty(navigator, 'locks');
     vi.unstubAllGlobals();
+  });
+
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, 'locks');
   });
 
   it('注入 Bearer，401 后刷新成功并只重放一次', async () => {
@@ -157,6 +162,126 @@ describe('apiFetch', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(onExpired).not.toHaveBeenCalled();
     expect(getAccessToken()).toBe('access-1');
+    unsubscribe();
+  });
+
+  it('T-172：同标签页并发 refreshSession 只发一次刷新（无 Web Locks fallback）', async () => {
+    // jsdom 默认没有 Web Locks；显式确认走现有单飞路径，不伪造跨标签能力。
+    expect((navigator as Navigator & { locks?: unknown }).locks).toBeUndefined();
+    let refreshCalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('/api/auth/refresh')) {
+        refreshCalls += 1;
+        // 两个调用都进入等待后再返回，确保验证的是单飞而不是先后时序。
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return refreshSuccess('access-single');
+      }
+      return success();
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const [first, second] = await Promise.all([refreshSession(), refreshSession()]);
+
+    expect(first?.accessToken).toBe('access-single');
+    expect(second).toBe(first);
+    expect(refreshCalls).toBe(1);
+  });
+
+  it('T-172：支持 Web Locks 时在 whatuwish-auth-refresh 锁内刷新', async () => {
+    let insideLock = false;
+    let refreshInsideLock: boolean | undefined;
+    const lockNames: string[] = [];
+    const request = vi.fn(async (name: string, callback: () => Promise<unknown>) => {
+      lockNames.push(name);
+      insideLock = true;
+      try {
+        return await callback();
+      } finally {
+        insideLock = false;
+      }
+    });
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('/api/auth/refresh')) {
+        refreshInsideLock = insideLock;
+        return refreshSuccess('access-lock');
+      }
+      return success();
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const session = await refreshSession();
+
+    expect(session?.accessToken).toBe('access-lock');
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(lockNames).toEqual(['whatuwish-auth-refresh']);
+    expect(refreshInsideLock).toBe(true);
+  });
+
+  it('T-172：刷新失败只请求一次，仍触发 session-expired 且不重试', async () => {
+    setAccessToken('access-1');
+    const onExpired = vi.fn();
+    const unsubscribe = subscribeSessionExpired(onExpired);
+    let refreshCalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('/api/auth/refresh')) refreshCalls += 1;
+      return unauthorized();
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const response = await apiFetch('/api/v1/runtime-events/sessions');
+
+    expect(response.status).toBe(401);
+    expect(refreshCalls).toBe(1);
+    expect(onExpired).toHaveBeenCalledTimes(1);
+    expect(getAccessToken()).toBeNull();
+    unsubscribe();
+  });
+
+  it('T-172 R1：Web Locks 请求 reject 时回退单飞，成功后仍只发一次刷新', async () => {
+    const request = vi.fn(() => Promise.reject(new DOMException('lock aborted', 'AbortError')));
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
+    let refreshCalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('/api/auth/refresh')) {
+        refreshCalls += 1;
+        return refreshSuccess('access-fallback');
+      }
+      return success();
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const session = await refreshSession();
+
+    expect(session?.accessToken).toBe('access-fallback');
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(refreshCalls).toBe(1);
+    expect(getAccessToken()).toBe('access-fallback');
+  });
+
+  it('T-172 R1：Web Locks 请求 reject 且刷新失败时返回 null 并触发 session-expired，不重试', async () => {
+    setAccessToken('access-1');
+    const request = vi.fn(() => Promise.reject(new DOMException('lock blocked', 'SecurityError')));
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
+    const onExpired = vi.fn();
+    const unsubscribe = subscribeSessionExpired(onExpired);
+    let refreshCalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('/api/auth/refresh')) {
+        refreshCalls += 1;
+        return unauthorized();
+      }
+      return unauthorized();
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const response = await apiFetch('/api/v1/runtime-events/sessions');
+
+    expect(response.status).toBe(401);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(refreshCalls).toBe(1);
+    expect(onExpired).toHaveBeenCalledTimes(1);
+    expect(getAccessToken()).toBeNull();
     unsubscribe();
   });
 });

@@ -5,6 +5,19 @@ import { apiUrl } from './api-base';
 let refreshPromise: Promise<AuthSession | null> | null = null;
 const expiredListeners = new Set<() => void>();
 
+/** 跨标签页刷新锁名（T-172 / D-077）；必须与证据中的 Web Locks 名称一致。 */
+const REFRESH_LOCK_NAME = 'whatuwish-auth-refresh';
+
+interface WebLocksLike {
+  request<T>(name: string, callback: () => Promise<T>): Promise<T>;
+}
+
+function webLocks(): WebLocksLike | undefined {
+  if (typeof navigator === 'undefined') return undefined;
+  const locks = (navigator as Navigator & { locks?: WebLocksLike }).locks;
+  return locks && typeof locks.request === 'function' ? locks : undefined;
+}
+
 /** 刷新失败时通知登录态失效；AuthProvider 据此退回未登录界面。 */
 export function subscribeSessionExpired(listener: () => void): () => void {
   expiredListeners.add(listener);
@@ -17,24 +30,48 @@ function notifySessionExpired(): void {
   expiredListeners.forEach((listener) => listener());
 }
 
+/** 实际刷新：锁内只发一次请求；成功后更新内存令牌，失败返回 null 交给调用方提示失效。 */
+function refreshOnce(): Promise<AuthSession | null> {
+  return AuthApi.refresh()
+    .then((session) => {
+      setAccessToken(session.accessToken);
+      return session;
+    })
+    .catch(() => {
+      setAccessToken(null);
+      return null;
+    });
+}
+
 /**
- * 单飞刷新：并发 401 共享同一个刷新请求，成功后更新内存令牌。
+ * 跨标签页单飞（T-172 / D-077）：支持 Web Locks 时在固定锁内刷新，
+ * 其他标签页排队；锁释放后再请求时，浏览器自动携带已被轮换的新刷新 Cookie。
+ * 不支持 Web Locks、或锁请求本身失败（AbortError/SecurityError 等）时，
+ * 回退到同标签页原有单飞行为，不把锁 API 异常抛给调用方，也不重试刷新。
+ */
+function refreshAcrossTabs(): Promise<AuthSession | null> {
+  const locks = webLocks();
+  if (!locks) return refreshOnce();
+  let started: Promise<AuthSession | null> | undefined;
+  return locks.request(REFRESH_LOCK_NAME, () => {
+    started = refreshOnce();
+    return started;
+  }).catch(() => {
+    // 锁 API 在回调执行前失败：等价于无 Web Locks fallback，只发一次刷新；
+    // 若回调已开始（非标准实现），复用同一请求，避免二次刷新。
+    return started ?? refreshOnce();
+  });
+}
+
+/**
+ * 单飞刷新：同标签页并发 401 共享同一个刷新请求，成功后更新内存令牌。
  * 返回 null 表示刷新失败，调用方不得继续重放。
  */
 export function refreshSession(): Promise<AuthSession | null> {
   if (!refreshPromise) {
-    refreshPromise = AuthApi.refresh()
-      .then((session) => {
-        setAccessToken(session.accessToken);
-        return session;
-      })
-      .catch(() => {
-        setAccessToken(null);
-        return null;
-      })
-      .finally(() => {
-        refreshPromise = null;
-      });
+    refreshPromise = refreshAcrossTabs().finally(() => {
+      refreshPromise = null;
+    });
   }
   return refreshPromise;
 }

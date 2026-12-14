@@ -290,7 +290,8 @@ function argumentBasename(value: unknown): string | undefined {
 }
 
 function parseArgumentsObject(value?: string): Record<string, unknown> | undefined {
-  const source = value?.trim();
+  // 后端 argumentsSummary 可能是 `questions=[...]` 这类单行投影；只对对象型参数去掉键名前缀。
+  const source = value?.trim().replace(/^[A-Za-z_][\w.-]*\s*=\s*(?=[{])/, '');
   if (!source || !source.startsWith('{') || !source.endsWith('}')) return undefined;
   try {
     const parsed = JSON.parse(source) as unknown;
@@ -332,10 +333,16 @@ function summarizeKnownArguments(toolName: string, args: Record<string, unknown>
 }
 
 function humanizeArgumentsSummary(operation: RuntimeOperation): string | undefined {
+  // ask_user 参数可能是数组或被截断的 `questions=[...]` 单行投影；只输出人话题目/选项。
+  if (toolFamily(operation.toolName) === 'ask-user') {
+    return askUserRowSummary(operation) ?? '等待你回答';
+  }
   const parsed = parseArgumentsObject(operation.argumentsSummary);
   if (parsed) return summarizeKnownArguments(operation.toolName, parsed);
   const summary = sanitizeAssistantText(operation.argumentsSummary);
-  if (!summary || summary.startsWith('{')) return undefined;
+  // 结构化 JSON/数组（含 `questions=[...]`）不是人话摘要；不从原始串里猜内容。
+  if (!summary || summary.startsWith('{') || summary.startsWith('[')
+    || /^[A-Za-z_][\w.-]*\s*=\s*[{[]/.test(summary)) return undefined;
   // 实时事件的 argumentsSummary 是后端单行投影（如“执行 Python 代码”），不是 JSON；
   // 对代码执行类工具换成可读目的，避免首屏“执行 Python：执行 Python 代码”式重复。
   if (operation.toolName === 'code_execution' || operation.toolName === 'code_interpreter') {
@@ -489,6 +496,257 @@ function parseMcpIdentity(toolName: string): { server?: string; tool?: string } 
   return { tool: single || undefined };
 }
 
+/** T-177：ask_user 的结构化只读视图；主对话与检查器共用同一解析口径。 */
+export interface AskUserQuestionOptionView {
+  id?: string;
+  label: string;
+  description?: string;
+}
+
+export interface AskUserQuestionView {
+  id?: string;
+  header?: string;
+  question: string;
+  options: AskUserQuestionOptionView[];
+  /** 参数被截断时只知数量，不伪造选项 label。 */
+  optionCount?: number;
+  multiSelect: boolean;
+  allowOther: boolean;
+}
+
+export interface AskUserAnswerView {
+  questionId?: string;
+  optionIds: string[];
+  text?: string;
+}
+
+export interface AskUserSnapshotView {
+  questions: AskUserQuestionView[];
+  answers: AskUserAnswerView[];
+  requestStatus?: string;
+}
+
+/** 解析 `{...}` / `[...]`，并兼容后端 `questions=[...]` 单行投影前缀。 */
+function parseJsonArgumentValue(value?: string | null): unknown {
+  const source = value?.trim();
+  if (!source) return undefined;
+  const stripped = source.replace(/^[A-Za-z_][\w.-]*\s*=\s*(?=[{[])/, '').trim();
+  if (!stripped.startsWith('{') && !stripped.startsWith('[')) return undefined;
+  try {
+    return JSON.parse(stripped) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+function booleanValue(value: unknown): boolean | undefined {
+  if (typeof value === 'boolean') return value;
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  return undefined;
+}
+
+function stringValue(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+/** 解析被截断的 JSON 字符串字段时会失败；此时保留原文，不编造。 */
+function decodeJsonString(raw: string): string | undefined {
+  try {
+    const decoded = JSON.parse(`"${raw}"`) as unknown;
+    return typeof decoded === 'string' ? decoded : raw;
+  } catch {
+    return raw;
+  }
+}
+
+function regexStringField(source: string, field: string): string | undefined {
+  const quoted = source.match(new RegExp(`"${field}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`));
+  if (quoted) return decodeJsonString(quoted[1]);
+  const compact = source.match(new RegExp(`(?:^|[,;\\s])${field}\\s*=\\s*([^,;]+)`));
+  return compact ? compact[1].trim() : undefined;
+}
+
+function normalizeAskUserOptions(value: unknown): AskUserQuestionOptionView[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    const raw = recordValue(item);
+    if (!raw) {
+      const label = stringValue(item);
+      return label ? [{ label }] : [];
+    }
+    const label = firstString(raw, ['label', 'title', 'text', 'name']);
+    if (!label) return [];
+    const id = firstString(raw, ['id']);
+    const description = firstString(raw, ['description', 'detail', 'hint']);
+    return [{
+      ...(id ? { id } : {}),
+      label,
+      ...(description ? { description } : {}),
+    }];
+  }).slice(0, 6);
+}
+
+function normalizeAskUserQuestion(value: unknown, index: number): AskUserQuestionView | undefined {
+  const raw = recordValue(value);
+  if (!raw) {
+    const question = stringValue(value);
+    return question
+      ? { question, options: [], optionCount: 0, multiSelect: false, allowOther: true }
+      : undefined;
+  }
+  const question = firstString(raw, ['question', 'prompt', 'message', 'text', 'header']);
+  if (!question) return undefined;
+  const header = firstString(raw, ['header']);
+  const id = firstString(raw, ['id']) ?? `q${index + 1}`;
+  const options = normalizeAskUserOptions(raw.options);
+  return {
+    ...(id ? { id } : {}),
+    ...(header ? { header } : {}),
+    question,
+    options,
+    optionCount: options.length,
+    multiSelect: booleanValue(raw.multiSelect) === true,
+    allowOther: booleanValue(raw.allowOther) !== false,
+  };
+}
+
+function normalizeAskUserAnswers(value: unknown): AskUserAnswerView[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    const raw = recordValue(item);
+    if (!raw) return [];
+    const questionId = firstString(raw, ['questionId', 'id']);
+    const optionIds = Array.isArray(raw.optionIds)
+      ? raw.optionIds.flatMap((optionId) => {
+        const text = stringValue(optionId);
+        return text ? [text] : [];
+      })
+      : [];
+    const text = firstString(raw, ['text', 'answer', 'value']);
+    if (!questionId && optionIds.length === 0 && !text) return [];
+    return [{
+      ...(questionId ? { questionId } : {}),
+      optionIds,
+      ...(text ? { text } : {}),
+    }];
+  }).slice(0, 4);
+}
+
+function askUserSnapshotFromValue(value: unknown): AskUserSnapshotView | undefined {
+  if (Array.isArray(value)) {
+    const questions = value.flatMap((item, index) => {
+      const question = normalizeAskUserQuestion(item, index);
+      return question ? [question] : [];
+    }).slice(0, 4);
+    return questions.length > 0 ? { questions, answers: [] } : undefined;
+  }
+  const raw = recordValue(value);
+  if (!raw) return undefined;
+  const requestStatus = stringValue(raw.requestStatus) ?? stringValue(raw.status);
+  const answers = normalizeAskUserAnswers(raw.answers);
+  if (Array.isArray(raw.questions)) {
+    const questions = raw.questions.flatMap((item, index) => {
+      const question = normalizeAskUserQuestion(item, index);
+      return question ? [question] : [];
+    }).slice(0, 4);
+    if (questions.length > 0 || requestStatus || answers.length > 0) {
+      return { questions, answers, ...(requestStatus ? { requestStatus } : {}) };
+    }
+  }
+  // 旧单题 payload：顶层 question/options/allowFreeText。
+  if (firstString(raw, ['question', 'prompt', 'message', 'text'])) {
+    const question = normalizeAskUserQuestion(raw, 0);
+    if (question) return { questions: [question], answers, ...(requestStatus ? { requestStatus } : {}) };
+  }
+  return requestStatus || answers.length > 0
+    ? { questions: [], answers, ...(requestStatus ? { requestStatus } : {}) }
+    : undefined;
+}
+
+/**
+ * argumentsSummary 被后端截到 80 字符时不再是合法 JSON；
+ * 只提取能确定的题目/标题与选项数量，不假装还原完整结构。
+ */
+function askUserSnapshotFromTruncatedSummary(value?: string): AskUserSnapshotView | undefined {
+  const source = value?.trim();
+  if (!source) return undefined;
+  const question = regexStringField(source, 'question');
+  if (!question) return undefined;
+  const header = regexStringField(source, 'header');
+  const optionCount = (source.match(/"label"\s*:/g) ?? []).length;
+  const multiSelect = /"multiSelect"\s*:\s*true/.test(source);
+  const allowOther = /"allowOther"\s*:\s*false/.test(source) ? false : true;
+  return {
+    questions: [{
+      ...(header ? { header } : {}),
+      question,
+      options: [],
+      optionCount,
+      multiSelect,
+      allowOther,
+    }],
+    answers: [],
+  };
+}
+
+/** toolResult 优先（含完整 questions/answers/requestStatus），参数摘要只作问题快照兜底。 */
+export function askUserSnapshot(operation: RuntimeOperation): AskUserSnapshotView | undefined {
+  const fromResult = askUserSnapshotFromValue(parseJsonArgumentValue(operation.toolResult));
+  if (fromResult && fromResult.questions.length > 0) return fromResult;
+  const fromArguments = askUserSnapshotFromValue(parseJsonArgumentValue(operation.argumentsSummary))
+    ?? askUserSnapshotFromTruncatedSummary(operation.argumentsSummary);
+  if (fromArguments && fromArguments.questions.length > 0) {
+    return fromResult
+      ? { ...fromArguments, requestStatus: fromResult.requestStatus, answers: fromResult.answers }
+      : fromArguments;
+  }
+  return fromResult;
+}
+
+/** PENDING/ANSWERED/EXPIRED/CANCELLED 的人话；未知状态不猜。 */
+export function askUserStatusLabel(status?: string): string | undefined {
+  const normalized = status?.trim().toUpperCase();
+  if (normalized === 'ANSWERED') return '已回答';
+  if (normalized === 'EXPIRED') return '已过期';
+  if (normalized === 'CANCELLED') return '已停止';
+  if (normalized === 'PENDING') return '等待回答';
+  return undefined;
+}
+
+/**
+ * 主对话 ask_user 工具行：题目（截断）+ 选项数量 + 已选项。
+ * 永远不返回原始 JSON；解析不到题目时由调用方只显示动作名。
+ */
+export function askUserRowSummary(operation: RuntimeOperation): string | undefined {
+  const snapshot = askUserSnapshot(operation);
+  if (!snapshot || snapshot.questions.length === 0) return undefined;
+  const first = snapshot.questions[0];
+  const question = clipText(first.question, 60);
+  const optionCount = first.optionCount ?? first.options.length;
+  const answer = snapshot.answers.find((item) => first.id && item.questionId === first.id)
+    ?? snapshot.answers[0];
+  const labels = (answer?.optionIds ?? []).flatMap((optionId) => {
+    const label = first.options.find((option) => option.id === optionId)?.label;
+    return label ? [label] : [];
+  });
+  const text = answer?.text?.trim();
+  const answered = labels.length > 0 || Boolean(text) || snapshot.requestStatus?.toUpperCase() === 'ANSWERED';
+  const answerCopy = answered
+    ? (() => {
+      const value = [...labels, text].filter(Boolean).join('、');
+      if (!value) return '已回答';
+      return labels.length > 0 ? `已选：${value}` : `已答：${value}`;
+    })()
+    : undefined;
+  const subject = snapshot.questions.length > 1
+    ? `共 ${snapshot.questions.length} 题：${question}`
+    : question;
+  return [subject, optionCount > 0 ? `${optionCount} 个选项` : undefined, answerCopy]
+    .filter((part): part is string => Boolean(part))
+    .join(' · ');
+}
+
 /**
  * 行内关键对象：只从 argumentsSummary/toolResult/presentation 的已知字段提取。
  * 文件取 basename 口径（沿用 toolGoalCopy），命令取规模，MCP 取 server/tool，
@@ -508,8 +766,8 @@ export function toolKeyObject(operation: RuntimeOperation): string | undefined {
     return value ? clipText(value) : toolGoalCopy(operation);
   }
   if (family === 'ask-user') {
-    const question = args ? firstString(args, ['question', 'prompt', 'message', 'text']) : undefined;
-    return question ? clipText(question) : toolGoalCopy(operation);
+    // 参数可能是数组或截断的 `questions=[...]`；不再回退到可能泄漏原始 JSON 的目标摘要。
+    return askUserRowSummary(operation);
   }
   if (family === 'command' || family === 'web-search') {
     return toolInputCopy(operation) ?? toolGoalCopy(operation);

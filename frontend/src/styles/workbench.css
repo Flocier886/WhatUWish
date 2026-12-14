@@ -1548,6 +1548,12 @@
   .wb-composer-actions {
     flex: 1 1 100%;
     justify-content: flex-end;
+    min-width: 0;
+  }
+
+  /* T-178：上下文 chip 可压缩，主动作按钮保持 48px 正方形，不被挤小。 */
+  .wb-composer-actions > button {
+    flex: 0 0 auto;
   }
 
   /* T-105：动作行被 --touch-min 拉高时，发送/停止图标按钮保持正方形并与行高一致。 */

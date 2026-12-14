@@ -326,6 +326,62 @@ describe('ToolDetailPanel（B 按需检查器）', () => {
     expect(dialog).toHaveTextContent('{"ok":true}');
   });
 
+  it('T-177 ask_user：结构化题目/选项/多选/状态/回答，原始 JSON 只进折叠区', () => {
+    draw(op({
+      toolName: 'ask_user',
+      argumentsSummary: 'questions=[{"allowOther":true,"question":"统计范围取哪一种？","options":[{"description":…',
+      toolResult: JSON.stringify({
+        kind: 'QUESTION',
+        questions: [{
+          id: 'scope', header: '统计范围', question: '统计范围取哪一种？', multiSelect: false, allowOther: true,
+          options: [{ id: 'all', label: '全部', description: '覆盖全量样本' }, { id: 'core', label: '仅核心' }],
+        }],
+        answers: [{ questionId: 'scope', optionIds: ['all'] }],
+        requestStatus: 'ANSWERED',
+      }),
+    }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('问题与回答');
+    expect(dialog).toHaveTextContent('统计范围取哪一种？');
+    expect(dialog).toHaveTextContent('全部');
+    expect(dialog).toHaveTextContent('仅核心');
+    expect(dialog).toHaveTextContent('单选');
+    expect(dialog).toHaveTextContent('可自由填写');
+    expect(dialog).toHaveTextContent('已回答');
+    expect(dialog).toHaveTextContent('你的回答：全部');
+    expect(screen.getByText('原始 JSON')).toBeInTheDocument();
+    const section = screen.getAllByRole('heading', { name: '问题与回答' }).at(-1)!.closest('section')!;
+    expect(section).not.toHaveTextContent('allowOther');
+    expect(section).not.toHaveTextContent('[{');
+    expect(section).not.toHaveTextContent('"question"');
+  });
+
+  it('T-177 ask_user：ANSWERED 且 answers 为空时仍显示已回答，不显示“等待回答”', () => {
+    draw(op({
+      toolName: 'ask_user',
+      toolResult: JSON.stringify({
+        questions: [{ id: 'q1', question: '继续吗？', options: [{ id: 'yes', label: '继续' }], multiSelect: false, allowOther: false }],
+        answers: [], requestStatus: 'ANSWERED',
+      }),
+    }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('已回答');
+    expect(dialog).toHaveTextContent('已提交（未记录具体选项）');
+    expect(dialog).not.toHaveTextContent('等待回答');
+  });
+
+  it('material_transport_error：说明工具服务不可用，不断言检查输入/权限', () => {
+    draw(op({
+      state: 'FAILED', errorCode: 'material_transport_error', errorMessage: '材料服务不可用或处理超时',
+      toolResult: null,
+    }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('工具服务不可用或处理超时');
+    expect(dialog).toHaveTextContent('Python 工具服务');
+    expect(dialog).not.toHaveTextContent('检查输入、权限');
+    expect(dialog).not.toHaveTextContent('材料服务不可用');
+  });
+
   it('generic/MCP：参数 → 结果 → 原始 JSON', () => {
     draw(op({ toolName: 'mcp__filesystem__read', argumentsSummary: '{"path":"a.md"}', toolResult: '{"content":"hello"}' }));
     const dialog = screen.getByRole('dialog');

@@ -56,6 +56,35 @@ const events: RuntimeEvent[] = [
 ];
 const replay: RunReplay = { run, events };
 
+// T-20261214-183：进行中的普通 Run，用于验证 ≤900 不自动打开检查器、≥901 保持自动打开。
+const liveRun: RunSummary = {
+  ...run, status: 'RUNNING', finishedAt: undefined, summary: undefined, isHistorical: false,
+};
+const liveReplay: RunReplay = { run: liveRun, events: [events[0]] };
+
+/** 用 min-width/max-width 查询模拟 390/1440；其它查询按不匹配处理。 */
+function setViewportWidth(width: number) {
+  const original = window.matchMedia;
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: (query: string) => {
+      const min = query.match(/min-width:\s*(\d+)px/);
+      const max = query.match(/max-width:\s*(\d+)px/);
+      const matches = min ? width >= Number(min[1]) : max ? width <= Number(max[1]) : false;
+      return {
+        matches, media: query, onchange: null,
+        addEventListener: () => undefined, removeEventListener: () => undefined,
+        addListener: () => undefined, removeListener: () => undefined,
+        dispatchEvent: () => false,
+      };
+    },
+  });
+  return () => Object.defineProperty(window, 'matchMedia', {
+    configurable: true, writable: true, value: original,
+  });
+}
+
 class LazyInspectorSource implements RuntimeDataSource {
   async listSessions(): Promise<SessionPage> {
     return { sessions: [session], hasMore: false, capabilities: { sessionLifecycle: true } };
@@ -75,6 +104,15 @@ class LazyInspectorSource implements RuntimeDataSource {
   async subscribeRunEvents(): Promise<void> { return; }
   async listRuns(): Promise<RunSummary[]> { return [run]; }
   async getRunReplay(): Promise<RunReplay> { return replay; }
+}
+
+/** T-20261214-183：会话里有一个仍在运行的普通 Run。 */
+class LiveInspectorSource extends LazyInspectorSource {
+  override async getConversation(): Promise<ConversationSnapshot> {
+    return { session, replays: [liveReplay], hasMore: false };
+  }
+  override async listRuns(): Promise<RunSummary[]> { return [liveRun]; }
+  override async getRunReplay(): Promise<RunReplay> { return liveReplay; }
 }
 
 describe('ChatPage 检查器懒装载', () => {
@@ -103,5 +141,55 @@ describe('ChatPage 检查器懒装载', () => {
 
     expect(await screen.findByTestId('lazy-workspace')).toBeInTheDocument();
     await waitFor(() => expect(loads.count).toBe(1));
+  }, 15_000);
+
+  it('390 普通 Run 运行中不自动打开全屏检查器，composer 可聚焦；显式打开/关闭仍工作', async () => {
+    const restoreViewport = setViewportWidth(390);
+    try {
+      const user = userEvent.setup();
+      render(
+        <AuthContext.Provider value={authenticated}>
+          <MemoryRouter initialEntries={[`/c/${session.sessionId}`]}>
+            <App dataSource={new LiveInspectorSource()} />
+          </MemoryRouter>
+        </AuthContext.Provider>,
+      );
+
+      // 运行中：composer 与“停止运行”可直接操作，检查器没有自动打开。
+      expect(await screen.findByRole('button', { name: '停止运行' }, { timeout: 5_000 })).toBeInTheDocument();
+      const input = screen.getByLabelText('消息');
+      input.focus();
+      expect(input).toHaveFocus();
+      expect(screen.queryByTestId('lazy-workspace')).not.toBeInTheDocument();
+
+      // 用户显式打开：允许全屏 sheet。
+      await user.click(screen.getByRole('button', { name: '打开检查器' }));
+      expect(await screen.findByTestId('lazy-workspace')).toBeInTheDocument();
+      expect(screen.getByRole('dialog')).toHaveAttribute('aria-modal', 'true');
+
+      // 显式关闭（Escape，与全屏 sheet 的关闭语义一致）后检查器卸载。
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByTestId('lazy-workspace')).not.toBeInTheDocument());
+    } finally {
+      restoreViewport();
+    }
+  }, 15_000);
+
+  it('1440 普通 Run 运行中仍自动打开右侧检查器（桌面行为不变）', async () => {
+    const restoreViewport = setViewportWidth(1440);
+    try {
+      render(
+        <AuthContext.Provider value={authenticated}>
+          <MemoryRouter initialEntries={[`/c/${session.sessionId}`]}>
+            <App dataSource={new LiveInspectorSource()} />
+          </MemoryRouter>
+        </AuthContext.Provider>,
+      );
+
+      expect(await screen.findByTestId('lazy-workspace', {}, { timeout: 5_000 })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '关闭检查器' })).toBeInTheDocument();
+    } finally {
+      restoreViewport();
+    }
   }, 15_000);
 });

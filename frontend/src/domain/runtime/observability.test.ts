@@ -63,6 +63,15 @@ describe('S2b observability sanitizers', () => {
     expect(latestContextUsage(events)).toMatchObject({ used: 300, maxTokens: 1000 });
   });
 
+  it('T-178 R1：REPORTED 有计数（含 0）显示 tokens；无计数显示等待汇总', () => {
+    const reported = { promptTokens: 100, completionTokens: null, maxTokens: 1000, used: 100, source: 'measured', cacheStatus: 'REPORTED' } as const;
+    expect(cacheStatusCopy(reported, 0)).toBe('缓存：0 tokens');
+    expect(cacheStatusCopy(reported, 1280)).toBe('缓存：1,280 tokens');
+    expect(cacheStatusCopy(reported, null)).toBe('缓存：等待汇总');
+    expect(cacheStatusCopy(reported)).toBe('缓存：等待汇总');
+    expect(cacheStatusCopy(reported, null)).not.toBe('缓存：已上报');
+  });
+
   it('NOT_SUPPORTED 明确写网关未提供；备用模型重试写切换中', () => {
     expect(cacheStatusCopy({ promptTokens: 1, completionTokens: null, maxTokens: 100, used: 1, source: 'measured', cacheStatus: 'NOT_SUPPORTED' }))
       .toBe('缓存：网关未提供');

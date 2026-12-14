@@ -8,7 +8,7 @@ import type {
   CancelRunResult, ConversationSnapshot, DeleteSessionResult, RunReplay, RunSummary,
   RuntimeEvent, SessionPage, SessionSummary, StartRunCommand, UserInputRequest,
 } from '@/domain/runtime/types';
-import type { RuntimeDataSource } from '@/gateways/RuntimeDataSource';
+import type { RuntimeDataSource, UserInputQuestion } from '@/gateways/RuntimeDataSource';
 import { demoAgents } from '@/mocks/runtime-fixtures';
 
 vi.mock('@/features/runtime-workspace/RuntimeWorkspace', () => ({
@@ -72,6 +72,22 @@ const replay: RunReplay = {
   ],
 };
 
+// T-175：进行中的 Run 会先把全屏检查器自动打开；HITL 随后到达时它不应再盖住回答区。
+const liveRun: RunSummary = {
+  runId: 'run-hitl-live', sessionId: session.sessionId, requestId: 'request-hitl-live',
+  agentId: 'research-react-agent', task: '先执行一个长任务', status: 'RUNNING',
+  startedAt: '2026-12-13T00:00:00Z', isHistorical: false,
+};
+const liveReplay: RunReplay = {
+  run: liveRun,
+  events: [{
+    schemaVersion: 'v1', eventId: 'hitl-live-started', sequence: 1, eventType: 'RUN_STARTED',
+    occurredAt: '2026-12-13T00:00:00Z', sessionId: session.sessionId, runId: liveRun.runId,
+    requestId: liveRun.requestId, agentId: liveRun.agentId,
+    payload: { status: 'RUNNING', task: liveRun.task },
+  }],
+};
+
 const pendingRequest: UserInputRequest = {
   requestId: 'ui_focus_1', runId: waitingRun.runId, sessionId: session.sessionId, kind: 'QUESTION',
   question: '要用哪个口径统计本月新增用户？', options: [{ id: 'opt_1', label: '按注册时间' }],
@@ -128,6 +144,64 @@ function renderPage(source: RuntimeDataSource) {
   );
 }
 
+/** 用 min-width/max-width 查询模拟 390/1440；其它查询按不匹配处理。 */
+function setViewportWidth(width: number) {
+  const original = window.matchMedia;
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: (query: string) => {
+      const min = query.match(/min-width:\s*(\d+)px/);
+      const max = query.match(/max-width:\s*(\d+)px/);
+      const matches = min ? width >= Number(min[1]) : max ? width <= Number(max[1]) : false;
+      return {
+        matches, media: query, onchange: null,
+        addEventListener: () => undefined, removeEventListener: () => undefined,
+        addListener: () => undefined, removeListener: () => undefined,
+        dispatchEvent: () => false,
+      };
+    },
+  });
+  return () => Object.defineProperty(window, 'matchMedia', {
+    configurable: true, writable: true, value: original,
+  });
+}
+
+/** T-175：先有进行中 Run（会触发自动打开检查器），随后同一会话出现待答问题。 */
+class LiveThenHitlSource extends HitlFocusSource {
+  override async getConversation(): Promise<ConversationSnapshot> {
+    return { session: { ...session, runCount: 2 }, replays: [liveReplay, replay], hasMore: false };
+  }
+  override async listRuns(): Promise<RunSummary[]> { return [liveRun, waitingRun]; }
+  override async getRunReplay(runId: string): Promise<RunReplay> {
+    return runId === liveRun.runId ? liveReplay : replay;
+  }
+}
+
+const multiQuestions: UserInputQuestion[] = [
+  {
+    id: 'q1', header: '研究范围', question: '统计范围按哪种口径？',
+    options: [{ id: 'all', label: '全部' }, { id: 'core', label: '仅核心' }],
+    multiSelect: false, allowOther: true,
+  },
+  {
+    id: 'q2', header: '输出格式', question: '交付物用哪种格式？',
+    options: [{ id: 'pdf', label: 'PDF' }, { id: 'markdown', label: 'Markdown' }],
+    multiSelect: false, allowOther: false,
+  },
+];
+const multiPendingRequest = {
+  ...pendingRequest,
+  questions: multiQuestions,
+} as UserInputRequest & { questions: UserInputQuestion[] };
+
+class MobileMultiHitlSource extends HitlFocusSource {
+  override async listUserInputs(): Promise<UserInputRequest[]> { return [multiPendingRequest]; }
+  override async answerUserInput() {
+    return { requestId: 'ui_focus_1', status: 'ANSWERED' as const, resumeRequestId: 'resume_focus' };
+  }
+}
+
 describe('ChatPage HITL 回答后焦点（T-20261213-173 B7）', () => {
   beforeEach(() => {
     window.localStorage.clear();
@@ -135,23 +209,108 @@ describe('ChatPage HITL 回答后焦点（T-20261213-173 B7）', () => {
   });
 
   it('提交成功后自动打开运行详情不抢 composer，焦点保持在 #task-input', async () => {
-    const user = userEvent.setup();
-    renderPage(new HitlFocusSource());
+    // T-20261214-183（D-079）：自动打开只在 ≥901 桌面停靠列保留；该焦点用例按桌面语义验证。
+    const restoreViewport = setViewportWidth(1440);
+    try {
+      const user = userEvent.setup();
+      renderPage(new HitlFocusSource());
 
-    const dock = await screen.findByTestId('user-input-dock', {}, { timeout: 5_000 });
-    expect(dock).toBeInTheDocument();
-    await user.click(screen.getByRole('radio', { name: /按注册时间/ }));
-    await user.click(screen.getByRole('button', { name: '提交回答' }));
+      const dock = await screen.findByTestId('user-input-dock', {}, { timeout: 5_000 });
+      expect(dock).toBeInTheDocument();
+      await user.click(screen.getByRole('radio', { name: /按注册时间/ }));
+      await user.click(screen.getByRole('button', { name: '提交回答' }));
 
-    // Dock 消失、运行详情自动打开，composer 挂载。
-    await waitFor(() => expect(screen.queryByTestId('user-input-dock')).not.toBeInTheDocument());
-    expect(await screen.findByText('运行详情')).toBeInTheDocument();
-    const textarea = await screen.findByLabelText('消息');
+      // Dock 消失、运行详情自动打开，composer 挂载。
+      await waitFor(() => expect(screen.queryByTestId('user-input-dock')).not.toBeInTheDocument());
+      expect(await screen.findByText('运行详情')).toBeInTheDocument();
+      const textarea = await screen.findByLabelText('消息');
 
-    await waitFor(() => expect(textarea).toHaveFocus(), { timeout: 3_000 });
-    // 观察窗内保持：自动打开的详情不再把焦点带回其关闭控件/body。
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 150)); });
-    expect(textarea).toHaveFocus();
-    expect(document.activeElement).not.toBe(document.body);
+      await waitFor(() => expect(textarea).toHaveFocus(), { timeout: 3_000 });
+      // 观察窗内保持：自动打开的详情不再把焦点带回其关闭控件/body。
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 150)); });
+      expect(textarea).toHaveFocus();
+      expect(document.activeElement).not.toBe(document.body);
+    } finally {
+      restoreViewport();
+    }
+  }, 15_000);
+});
+
+describe('ChatPage HITL 390 检查器遮挡与 Escape 焦点（T-20261214-175）', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    // jsdom 未实现 scrollIntoView；UserInputMarker 在窄屏下会调用它。
+    if (typeof Element.prototype.scrollIntoView !== 'function') {
+      Element.prototype.scrollIntoView = () => undefined;
+    }
+  });
+
+  it('390 HITL 到达时检查器不自动遮挡，焦点落允许目标且 data-hitl-autofocus=FOCUSED', async () => {
+    const restoreViewport = setViewportWidth(390);
+    try {
+      renderPage(new LiveThenHitlSource());
+
+      // T-20261214-183（D-079）：普通 Run 不再自动打开全屏检查器；HITL 到达时回答区直接可见。
+      // T-175 的“自动打开的检查器在 HITL 到达时收起”逻辑保持不变；这里断言新的前置行为。
+      const dock = await screen.findByTestId('user-input-dock', {}, { timeout: 5_000 });
+      expect(screen.queryByTestId('mock-workspace')).not.toBeInTheDocument();
+
+      const radio = screen.getByRole('radio', { name: /按注册时间/ });
+      await waitFor(() => expect(radio).toHaveFocus(), { timeout: 5_000 });
+      expect(dock).toHaveAttribute('data-hitl-autofocus', 'FOCUSED');
+    } finally {
+      restoreViewport();
+    }
+  }, 15_000);
+
+  it('390 关闭检查器后焦点回 dock，数字键与 Enter 作用于 dock 而不是重新打开检查器', async () => {
+    const restoreViewport = setViewportWidth(390);
+    try {
+      const user = userEvent.setup();
+      renderPage(new MobileMultiHitlSource());
+
+      const firstRadio = await screen.findByRole('radio', { name: /全部/ }, { timeout: 5_000 });
+      await waitFor(() => expect(firstRadio).toHaveFocus());
+
+      await user.click(screen.getByRole('button', { name: '打开检查器' }));
+      expect(await screen.findByTestId('mock-workspace')).toBeInTheDocument();
+
+      // 焦点在检查器内时 Escape 关闭检查器，焦点应回到 dock 的第一个允许目标。
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByTestId('mock-workspace')).not.toBeInTheDocument());
+      await waitFor(() => expect(screen.getByRole('radio', { name: /全部/ })).toHaveFocus());
+
+      await user.keyboard('1');
+      expect(screen.getByRole('radio', { name: /全部/ })).toBeChecked();
+      await user.keyboard('{Enter}');
+      expect(await screen.findByText('第 2 / 2 题')).toBeInTheDocument();
+      // Enter 进入下一题，而不是激活“打开检查器”。
+      expect(screen.queryByTestId('mock-workspace')).not.toBeInTheDocument();
+    } finally {
+      restoreViewport();
+    }
+  }, 15_000);
+
+  it('1440 检查器打开时 Escape 只收起 dock，焦点回“展开回答面板”，检查器保持打开', async () => {
+    const restoreViewport = setViewportWidth(1440);
+    try {
+      const user = userEvent.setup();
+      renderPage(new HitlFocusSource());
+
+      const radio = await screen.findByRole('radio', { name: /按注册时间/ }, { timeout: 5_000 });
+      await waitFor(() => expect(radio).toHaveFocus());
+      await user.click(screen.getByRole('button', { name: '打开检查器' }));
+      expect(await screen.findByTestId('mock-workspace')).toBeInTheDocument();
+
+      radio.focus();
+      await user.keyboard('{Escape}');
+
+      expect(screen.getByRole('button', { name: '展开回答面板' })).toHaveFocus();
+      expect(screen.getByTestId('mock-workspace')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '关闭检查器' })).toBeInTheDocument();
+    } finally {
+      restoreViewport();
+    }
   }, 15_000);
 });

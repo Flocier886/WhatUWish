@@ -5,6 +5,8 @@ import type { ConversationSnapshot, RunReplay, RunSummary, RuntimeEvent, UserInp
 import { AppError } from '@/gateways/app-error';
 import type { RunEventAttachOptions, RuntimeDataSource } from '@/gateways/RuntimeDataSource';
 import { QueryProvider } from '@/app/query/QueryProvider';
+import { projectRuntimeOperations } from '@/domain/runtime/runtime-operation';
+import { buildToolDetailModel } from '@/features/runtime-workspace/tool-detail/tool-detail-model';
 import { deriveSessionUserInputs, selectActiveUserInput } from '@/features/conversation/user-input';
 import type { SessionBridge } from './SessionProvider';
 import { RunStreamProvider, useRunStreamContext } from './RunStreamProvider';
@@ -57,6 +59,12 @@ function Probe() {
     ctx.userInputsByRequestId, {}, {}, new Set(), ctx.state.activeSessionId);
   const dock = selectActiveUserInput(ids, ctx.state.runsById, snapshots, ctx.state.activeSessionId);
   const pendingRequests = Object.values(ctx.userInputsByRequestId);
+  const askOperation = ids.flatMap((runId) => projectRuntimeOperations(ctx.state.eventsByRunId[runId] ?? []))
+    .find((operation) => operation.toolName === 'ask_user');
+  const askModel = askOperation ? buildToolDetailModel(askOperation) : undefined;
+  const askUserStatus = askModel?.askUser
+    ? `${askModel.askUser.requestStatus ?? ''}:${askModel.askUser.answers.flatMap((item) => item.optionIds).join('+')}`
+    : '';
   return <>
     <output data-testid="runs">{ids.join(',')}</output>
     <output data-testid="superseded">{ids.filter((runId) => ctx.state.runsById[runId]?.isSuperseded).join(',')}</output>
@@ -71,6 +79,7 @@ function Probe() {
     <output data-testid="dock">{dock?.requestId ?? ''}</output>
     <output data-testid="pending-states">{pendingRequests.map((request) => `${request.requestId}:${request.status}`).join(',')}</output>
     <output data-testid="pending-ids">{pendingRequests.map((request) => request.requestId).join(',')}</output>
+    <output data-testid="ask-user-status">{askUserStatus}</output>
     <button type="button" onClick={() => void ctx.refreshRuns()}>刷新</button>
     <button type="button" onClick={() => void ctx.loadReplay(run.runId)}>回放</button>
     <button type="button" onClick={() => void ctx.cancelRun(run.runId)}>停止</button>
@@ -589,6 +598,95 @@ describe('RunStreamProvider', () => {
       await waitFor(() => expect(listPendingUserInputs).toHaveBeenCalledTimes(2));
       expect(screen.getByTestId('pending-states')).toHaveTextContent('ui_orphan:ANSWERED');
       expect(screen.getByTestId('pending-states')).not.toHaveTextContent('ui_orphan:PENDING');
+    });
+
+    it('T-179 回答成功后重新水合源 Run，检查器读到 ANSWERED 与实际答案', async () => {
+      const askRun: RunSummary = { ...run, runId: 'run-ask', status: 'WAITING_USER_INPUT', isHistorical: true };
+      const pendingRequest: UserInputRequest = {
+        requestId: 'ui_ask', runId: askRun.runId, sessionId: 's-1', kind: 'QUESTION',
+        question: '继续吗？', options: [{ id: 'opt_1', label: '继续' }],
+        allowFreeText: true, status: 'PENDING',
+      };
+      const askResult = (requestStatus: 'PENDING' | 'ANSWERED') => JSON.stringify({
+        kind: 'QUESTION',
+        questions: [{ id: 'q1', question: '继续吗？', options: [{ id: 'opt_1', label: '继续' }], multiSelect: false, allowOther: true }],
+        answers: requestStatus === 'ANSWERED' ? [{ questionId: 'q1', optionIds: ['opt_1'] }] : [],
+        requestStatus,
+      });
+      const replayFor = (requestStatus: 'PENDING' | 'ANSWERED'): RunReplay => ({
+        run: askRun,
+        events: [
+          { ...started, runId: askRun.runId, eventId: `ask-${requestStatus}`, sequence: 2, eventType: 'TOOL_RESULT',
+            payload: { toolInvocationId: 'tool-ask', toolName: 'ask_user', status: 'SUCCEEDED', stepNo: 1,
+              argumentsSummary: 'questions=[{"question":"继续吗？"}]', resultSummary: '提问：继续 · 等待回答',
+              observation: '', toolResult: askResult(requestStatus) } },
+          { ...started, runId: askRun.runId, eventId: `waiting-${requestStatus}`, sequence: 3,
+            eventType: 'RUN_WAITING_USER_INPUT', payload: { status: 'WAITING_USER_INPUT', message: '等待用户回答',
+              requestId: 'ui_ask', kind: 'QUESTION', question: '继续吗？', options: [{ id: 'opt_1', label: '继续' }],
+              allowFreeText: true } },
+        ],
+      });
+      let answered = false;
+      const getRunReplay = vi.fn(async (runId: string) => {
+        if (runId !== askRun.runId) return replay([started, completed]);
+        return replayFor(answered ? 'ANSWERED' : 'PENDING');
+      });
+      const resumed: RunSummary = {
+        runId: 'run-resumed', sessionId: 's-1', requestId: 'resume_1', agentId: 'agent-1', task: '', status: 'CONNECTING',
+      };
+      const source = createDataSource({
+        getRunReplay,
+        listPendingUserInputs: async () => [pendingRequest],
+        answerUserInput: async (_sessionId, requestId) => {
+          answered = true;
+          return { requestId, status: 'ANSWERED', resumeRequestId: 'resume_1' };
+        },
+        resumeUserInput: async () => resumed,
+      });
+      const bridge = { current: {} as SessionBridge };
+      render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1" bridge={bridge}><Probe /></RunStreamProvider></QueryProvider>);
+      await waitFor(() => expect(bridge.current.onConversationLoaded).toBeTypeOf('function'));
+      act(() => bridge.current.onConversationLoaded?.(snapshotOf(replayFor('PENDING'))));
+      await waitFor(() => expect(screen.getByTestId('ask-user-status')).toHaveTextContent('PENDING:'));
+
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '作答' })); });
+
+      await waitFor(() => expect(screen.getByTestId('ask-user-status')).toHaveTextContent('ANSWERED:opt_1'));
+      expect(getRunReplay).toHaveBeenCalledWith(askRun.runId);
+    });
+
+    it('T-179 回答失败时不伪造已回答，检查器保持真实 PENDING', async () => {
+      const askRun: RunSummary = { ...run, runId: 'run-ask', status: 'WAITING_USER_INPUT', isHistorical: true };
+      const pendingRequest: UserInputRequest = {
+        requestId: 'ui_ask', runId: askRun.runId, sessionId: 's-1', kind: 'QUESTION',
+        question: '继续吗？', options: [{ id: 'opt_1', label: '继续' }],
+        allowFreeText: true, status: 'PENDING',
+      };
+      const pendingReplay: RunReplay = {
+        run: askRun,
+        events: [{ ...started, runId: askRun.runId, eventId: 'ask-pending', sequence: 2, eventType: 'TOOL_RESULT',
+          payload: { toolInvocationId: 'tool-ask', toolName: 'ask_user', status: 'SUCCEEDED', stepNo: 1,
+            argumentsSummary: 'questions=[{"question":"继续吗？"}]', resultSummary: '提问：继续 · 等待回答',
+            observation: '', toolResult: JSON.stringify({ questions: [{ id: 'q1', question: '继续吗？',
+              options: [{ id: 'opt_1', label: '继续' }], multiSelect: false, allowOther: true }], answers: [], requestStatus: 'PENDING' }) } }],
+      };
+      const getRunReplay = vi.fn(async (runId: string) => (runId === askRun.runId ? pendingReplay : replay([started, completed])));
+      const source = createDataSource({
+        getRunReplay,
+        listPendingUserInputs: async () => [pendingRequest],
+        answerUserInput: async () => { throw new AppError({ status: 0, code: 'NETWORK_ERROR', message: '网络连接中断', retryable: true }); },
+      });
+      const bridge = { current: {} as SessionBridge };
+      render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1" bridge={bridge}><Probe /></RunStreamProvider></QueryProvider>);
+      await waitFor(() => expect(bridge.current.onConversationLoaded).toBeTypeOf('function'));
+      act(() => bridge.current.onConversationLoaded?.(snapshotOf(pendingReplay)));
+      await waitFor(() => expect(screen.getByTestId('ask-user-status')).toHaveTextContent('PENDING:'));
+
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '作答' })); });
+
+      await waitFor(() => expect(screen.getByTestId('pending-states')).toHaveTextContent('ui_ask:PENDING'));
+      expect(screen.getByTestId('ask-user-status')).toHaveTextContent('PENDING:');
+      expect(getRunReplay).not.toHaveBeenCalledWith(askRun.runId);
     });
 
     it('切换会话后丢弃旧会话的待答响应', async () => {

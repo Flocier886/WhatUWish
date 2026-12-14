@@ -10,50 +10,56 @@ export interface ContextRingProps {
   cachedPromptTokens?: number | null;
 }
 
-const RADIUS = 9;
-const STROKE = 3;
-const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
-
 function resolveView(usage: ContextUsage | null | undefined) {
   const used = contextUsedTokens(usage);
   const max = usage?.maxTokens ?? null;
-  const ratio = used !== null && max !== null ? Math.min(1, used / max) : null;
+  const ratio = used !== null && max !== null && max > 0 ? Math.min(1, used / max) : null;
   const pct = ratio === null ? null : Math.round(ratio * 100);
   const tone = ratio === null ? 'neutral' : ratio >= 0.9 ? 'danger' : ratio >= 0.7 ? 'warn' : 'normal';
   return { used, max, ratio, pct, tone };
 }
 
-/** 环形有文本替代；无实测/maxTokens 未配置时绝不画 0% 或假百分比。 */
+/**
+ * T-20261214-178：用水平进度条 + 数字替代圆环。
+ * - 有窗口上限：显示“已用 / 上限 · 百分比”+ 进度条；
+ * - 无窗口上限：只显示已用 token 文本，不画任何占位圈/虚线圈；
+ * - 无实测：显示“等待用量”，不显示 0%。
+ * 缓存只在 REPORTED/NOT_SUPPORTED 时展示，且不计算命中率。
+ */
 export function ContextRing({ usage, variant = 'compact', cachedPromptTokens }: ContextRingProps) {
   const { used, max, ratio, pct, tone } = resolveView(usage);
-  const cache = cacheStatusCopy(usage, cachedPromptTokens);
+  const showCache = usage?.cacheStatus === 'REPORTED' || usage?.cacheStatus === 'NOT_SUPPORTED';
+  // 只在有明确缓存状态时展示；未知状态不冒充“已上报”或命中率。
+  const cache = showCache ? cacheStatusCopy(usage, cachedPromptTokens) : null;
   const measuredLabel = used !== null
     ? ratio !== null && max !== null
       ? `上下文已用 ${formatExactTokenCount(used)} / ${formatExactTokenCount(max)} tokens，${pct}%`
       : `上下文已用 ${formatExactTokenCount(used)} tokens，窗口未配置`
     : '上下文等待实测用量';
   const label = cache ? `${measuredLabel}；${cache}` : measuredLabel;
-  const visible = ratio !== null ? `${pct}%` : used !== null ? `${formatTokenCount(used)} tokens` : '等待用量';
+  const visible = ratio !== null && max !== null
+    ? `${formatTokenCount(used)} / ${formatTokenCount(max)} · ${pct}%`
+    : used !== null ? `${formatTokenCount(used)} tokens` : '等待用量';
+  const detailPrimary = ratio !== null && max !== null
+    ? `${pct}%`
+    : used !== null ? `${formatTokenCount(used)} tokens` : '等待用量';
   const detailSecondary = ratio !== null && max !== null
     ? `已用 ${formatTokenCount(used)} / ${formatTokenCount(max)} tokens`
     : used !== null
       ? `已用 ${formatTokenCount(used)} tokens · 窗口未配置`
       : '等待模型返回实测用量';
-  const dash = ratio === null ? 0 : CIRCUMFERENCE * ratio;
 
-  const ring = <svg className={styles.ringSvg} width={variant === 'detail' ? 40 : 18} height={variant === 'detail' ? 40 : 18}
-    viewBox="0 0 22 22" aria-hidden="true" focusable="false">
-    <circle cx="11" cy="11" r={RADIUS} fill="none" stroke="currentColor" strokeOpacity=".18" strokeWidth={STROKE}
-      strokeDasharray={ratio === null ? '2 3' : undefined} />
-    {ratio !== null && <circle cx="11" cy="11" r={RADIUS} fill="none" stroke="currentColor" strokeWidth={STROKE}
-      strokeLinecap="round" strokeDasharray={`${dash} ${CIRCUMFERENCE - dash}`} transform="rotate(-90 11 11)" />}
-  </svg>;
+  const bar = ratio !== null && pct !== null
+    ? <span className={styles.bar} data-testid="context-bar" aria-hidden="true">
+      <span className={styles.barFill} data-testid="context-bar-fill" style={{ width: `${pct}%` }} />
+    </span>
+    : null;
 
   if (variant === 'detail') {
     return <div className={styles.detail} data-tone={tone} data-testid="context-ring" role="img" aria-label={label} title={label}>
-      {ring}
       <div className={styles.detailText}>
-        <strong>{visible}</strong>
+        <strong>{detailPrimary}</strong>
+        {bar}
         <span>{detailSecondary}</span>
         {cache && <small>{cache}</small>}
       </div>
@@ -61,7 +67,10 @@ export function ContextRing({ usage, variant = 'compact', cachedPromptTokens }: 
   }
 
   return <span className={styles.compact} data-tone={tone} data-testid="context-ring" role="img" aria-label={label} title={label}>
-    {ring}
-    <span className={styles.compactLabel}>{visible}</span>
+    <span className={styles.compactTop}>
+      {bar}
+      <span className={styles.compactLabel}>{visible}</span>
+    </span>
+    {cache && <span className={styles.compactCache}>{cache}</span>}
   </span>;
 }

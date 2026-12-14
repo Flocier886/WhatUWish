@@ -16,6 +16,7 @@ import {
   deriveRunTimeline, groupConsecutiveToolEntries, KNOWN_TOOL_NAMES, sanitizeAssistantText,
   sanitizeLiveAssistantText, summarizeToolGroup, toolActionLabels, toolChangeSummary, toolFamily, toolGoalCopy,
   toolGroupTitle, toolInputCopy, toolKeyObject, toolResultCopy,
+  askUserRowSummary, askUserSnapshot,
   type RunProcessBlock, type RunTimelineToolItem,
 } from './run-timeline';
 import { projectRuntimeOperations, type RuntimeOperation, type RuntimeOperationState } from './runtime-operation';
@@ -1056,6 +1057,42 @@ describe('T-20261210-57 工具家族、关键对象与行数变化', () => {
     expect(toolKeyObject(operationFor('mcp__filesystem__read', '{"path":"a.md"}'))).toBe('filesystem · read');
     expect(toolKeyObject(operationFor('task', '{"agent":"reviewer","prompt":"检查计划"}'))).toBe('reviewer');
     expect(toolKeyObject(operationFor('ask_user', '{"question":"用哪个口径统计？"}'))).toBe('用哪个口径统计？');
+  });
+
+  it('T-177：ask_user 数组型参数只出人话题目与选项数量，不泄漏原始 JSON', () => {
+    const args = '[{"allowOther":true,"question":"统计范围取哪一种？","options":['
+      + '{"id":"all","label":"全部"},{"id":"core","label":"仅核心"}],"multiSelect":false}]';
+    const operation = operationFor('ask_user', args);
+    const row = askUserRowSummary(operation);
+    expect(row).toContain('统计范围取哪一种？');
+    expect(row).toContain('2 个选项');
+    expect(row).not.toMatch(/allowOther|questions|\[|\{/);
+    expect(toolGoalCopy(operation)).toContain('统计范围取哪一种？');
+    expect(toolGoalCopy(operation)).not.toMatch(/allowOther|questions|\[|\{/);
+    expect(toolKeyObject(operation)).toContain('统计范围取哪一种？');
+  });
+
+  it('T-177：ask_user 截断的 questions= 单行参数仍能取出题目且不回显 JSON', () => {
+    const args = 'questions=[{"allowOther":true,"question":"统计范围取哪一种？","options":[{"description":…';
+    const operation = operationFor('ask_user', args);
+    expect(askUserRowSummary(operation)).toContain('统计范围取哪一种？');
+    expect(toolGoalCopy(operation)).toContain('统计范围取哪一种？');
+    expect(toolGoalCopy(operation)).not.toMatch(/allowOther|\[\{|questions=/);
+  });
+
+  it('T-177：ask_user 已回答快照按选项 label 展示，不把空 answers 当未回答', () => {
+    const toolResult = JSON.stringify({
+      kind: 'QUESTION',
+      questions: [{ id: 'scope', header: '统计范围', question: '统计范围取哪一种？',
+        options: [{ id: 'all', label: '全部' }, { id: 'core', label: '仅核心' }], multiSelect: false, allowOther: true }],
+      answers: [{ questionId: 'scope', optionIds: ['all'] }],
+      requestStatus: 'ANSWERED',
+    });
+    const operation = operationFor('ask_user', 'questions=[{"question":"统计范围取哪一种？"}]', toolResult);
+    const snapshot = askUserSnapshot(operation);
+    expect(snapshot?.requestStatus).toBe('ANSWERED');
+    expect(snapshot?.questions[0].options.map((option) => option.label)).toEqual(['全部', '仅核心']);
+    expect(askUserRowSummary(operation)).toContain('已选：全部');
   });
 
   it('编辑/写入行只从 toolResult/presentation 解析行数变化，缺失时不伪造', () => {

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
 import { runtimeOperationStateLabel } from '@/domain/runtime/runtime-operation-copy';
+import { askUserStatusLabel, type AskUserQuestionView, type AskUserSnapshotView } from '@/domain/runtime/run-timeline';
 import type { ArtifactReference } from '@/domain/runtime/types';
 import { ArtifactViewerShell } from '@/features/artifacts/ArtifactViewerShell';
 import { HttpArtifactContentDataSource } from '@/features/artifacts/gateway/HttpArtifactContentDataSource';
@@ -107,13 +108,39 @@ function HitList({ hits, empty }: { hits: ToolDetailHit[]; empty: string }) {
   </ul>;
 }
 
+/**
+ * T-177 / P2-1：失败原因与下一步必须指向真实可操作的原因。
+ * 传输/服务不可用类错误不得断言“输入、权限”有问题；无法区分时只说工具服务不可用。
+ */
+function failureCopy(operation: RuntimeOperation): { message: string; nextStep: string } {
+  const code = operation.errorCode ?? '';
+  const isTransport = /material_transport_error|transport|unavailable|timeout/i.test(code);
+  if (/material_transport_error/i.test(code)) {
+    return {
+      message: '工具服务不可用或处理超时。',
+      nextStep: '下一步：确认 Python 工具服务已启动、网络可达后重试；也可关闭详情继续处理未完成部分。',
+    };
+  }
+  if (isTransport) {
+    return {
+      message: operation.errorMessage ?? '工具服务暂时不可用。',
+      nextStep: '下一步：工具服务不可用或请求超时，请稍后重试；也可关闭详情继续处理未完成部分。',
+    };
+  }
+  return {
+    message: operation.errorMessage ?? operation.errorCode ?? '工具没有完成。',
+    nextStep: '下一步：根据上面的原因修正后重试；也可关闭详情继续处理未完成部分。',
+  };
+}
+
 function ErrorFirst({ operation }: { operation: RuntimeOperation }) {
+  const copy = failureCopy(operation);
   return <section className={styles.errorBlock} role="alert">
     <CircleAlert size={18} aria-hidden="true" />
     <div>
       <strong>为什么失败</strong>
-      <p>{operation.errorMessage ?? operation.errorCode ?? '工具没有完成。'}</p>
-      <p className={styles.nextStep}>下一步：检查输入、权限或文件是否存在后重试；也可关闭详情继续处理未完成部分。</p>
+      <p>{copy.message}</p>
+      <p className={styles.nextStep}>{copy.nextStep}</p>
     </div>
   </section>;
 }
@@ -130,6 +157,65 @@ function ArtifactPreview({ artifacts, runId, dataSource }: { artifacts: Artifact
       <ArtifactViewerShell artifact={artifact} runId={runId} dataSource={dataSource} embedded />
     </div>)}
   </section>;
+}
+
+/**
+ * T-177：ask_user 结构化展示。题目、选项 label、单选/多选、状态与用户答案走人话；
+ * 原始 JSON 只由调用方放在明确的折叠区。
+ */
+function AskUserSection({ snapshot }: { snapshot: AskUserSnapshotView }) {
+  const labeled = askUserStatusLabel(snapshot.requestStatus);
+  const answered = snapshot.answers.length > 0 || snapshot.requestStatus?.toUpperCase() === 'ANSWERED';
+  const status = labeled ?? (answered ? '已回答' : undefined);
+  return <section className={styles.section}>
+    <h3>问题与回答</h3>
+    {status && <dl className={styles.facts}>
+      <div><dt>状态</dt><dd>{status}</dd></div>
+    </dl>}
+    {snapshot.questions.length === 0
+      ? <p className={styles.empty}>没有可展示的问题结构。</p>
+      : snapshot.questions.map((question, index) => <AskUserQuestionBlock key={question.id ?? `q-${index}`}
+        question={question} index={index} answer={snapshot.answers.find((item) =>
+          Boolean(question.id && item.questionId === question.id))} answered={answered} />)}
+  </section>;
+}
+
+function AskUserQuestionBlock({ question, index, answer, answered }: {
+  question: AskUserQuestionView; index: number;
+  answer?: AskUserSnapshotView['answers'][number]; answered: boolean;
+}) {
+  const optionIds = answer?.optionIds ?? [];
+  const labels = optionIds.flatMap((optionId) => {
+    const label = question.options.find((option) => option.id === optionId)?.label;
+    return label ? [label] : [];
+  });
+  const text = answer?.text?.trim();
+  const answerValue = [...labels, text].filter(Boolean).join('、');
+  return <div className={styles.fileGroup}>
+    <div className={styles.fileHead}>
+      <strong>{question.header ?? `第 ${index + 1} 题`}</strong>
+      <small>{[question.multiSelect ? '多选' : '单选', question.allowOther ? '可自由填写' : undefined]
+        .filter(Boolean).join(' · ')}</small>
+    </div>
+    <p className={styles.askQuestion}>{question.question}</p>
+    {question.options.length > 0
+      ? <div className={styles.generated}>
+        <strong>选项</strong>
+        <ul aria-label={`第 ${index + 1} 题选项`}>{question.options.map((option, optionIndex) => {
+          const selected = Boolean(option.id && optionIds.includes(option.id));
+          return <li key={option.id ?? `${option.label}-${optionIndex}`} className={styles.askOption}>
+            <strong>{option.label}</strong>
+            {option.description && <small>{option.description}</small>}
+            {selected && <span className={styles.askSelected}>已选</span>}
+          </li>;
+        })}</ul>
+      </div>
+      : question.optionCount ? <p className={styles.notice}>共 {question.optionCount} 个选项（参数已截断，未记录具体文案）。</p> : null}
+    <p className={styles.askAnswer}>
+      <span>你的回答：</span>
+      {answerValue || (answered ? '已提交（未记录具体选项）' : '未记录')}
+    </p>
+  </div>;
 }
 
 export interface ToolDetailPanelProps {
@@ -176,7 +262,8 @@ export function ToolDetailPanel({
   const artifactList = artifacts;
   const renderArtifactPreview = artifactList.length > 0 && (model.family === 'artifact' || model.family === 'report' || model.family === 'image');
   const showRawFallback = !model.hasVisibleStructured && hasRaw && !failed && !running
-    && model.family !== 'generic' && model.family !== 'mcp' && !(model.family === 'edit' && model.edit && model.hasVisibleStructured);
+    && model.family !== 'generic' && model.family !== 'mcp' && model.family !== 'ask-user'
+    && !(model.family === 'edit' && model.edit && model.hasVisibleStructured);
 
   return <div className={`${styles.panel} ${embedded ? styles.embedded : ''}`} id={id} role={!embedded && !sheet ? 'dialog' : undefined} aria-label={!embedded && !sheet ? `${model.title}详情` : undefined}>
     <header className={styles.header}>
@@ -334,6 +421,11 @@ export function ToolDetailPanel({
         {model.browser.truncated && <p className={styles.truncated}>输出已截断，已显示已收到的部分。</p>}
       </section>}
 
+      {!failed && !running && model.family === 'ask-user' && (model.askUser
+        ? <AskUserSection snapshot={model.askUser} />
+        : <section className={styles.section}><h3>问题与回答</h3>
+          <p className={styles.empty}>没有可展示的问题结构。</p></section>)}
+
       {!failed && !running && (renderArtifactPreview || (artifactList.length > 0 && (model.family === 'artifact' || model.family === 'report' || model.family === 'image'))) && <section className={styles.section}>
         <h3>预览与下载</h3>
         <ArtifactPreview artifacts={artifactList} runId={runId} dataSource={dataSource} />
@@ -356,9 +448,11 @@ export function ToolDetailPanel({
 
       {!failed && !running && model.truncated && <p className={styles.truncated}>{TRUNCATED_COPY}</p>}
 
-      {!failed && !running && model.parseKind === 'json' && (model.family === 'generic' || model.family === 'mcp' || model.unknownPresentation) && hasRaw &&
+      {!failed && !running && hasRaw && (model.family === 'ask-user'
+        || (model.parseKind === 'json'
+          && (model.family === 'generic' || model.family === 'mcp' || model.unknownPresentation))) &&
         <details className={styles.rawDetails}>
-          <summary>原始 JSON</summary>
+          <summary>{model.parseKind === 'json' ? '原始 JSON' : '原始数据'}</summary>
           <pre className={styles.pre}>{model.rawResult}</pre>
         </details>}
     </div>

@@ -1,12 +1,12 @@
 import {
   Bot, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleX, Copy, FileText,
-  HelpCircle, Layers, LoaderCircle, PanelRight, Pencil, Plug, RefreshCw, RotateCcw, Search, Square, Terminal, Wrench,
+  HelpCircle, LoaderCircle, PanelRight, Pencil, Plug, RefreshCw, RotateCcw, Search, Square, Terminal, Wrench,
 } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatLatencyMs } from '@/domain/runtime/observability';
 import type { ArtifactReference, DesktopControlPayload, InputFilePayload, LlmFailedPayload, LlmResponsePayload, LlmStreamDraft, RunSummary, RuntimeConsoleState, RuntimeEvent, ToolArgsDraft } from '@/domain/runtime/types';
 import {
-  deriveRunTimeline, groupConsecutiveToolEntries, sanitizeAssistantText, sanitizeLiveAssistantText,
+  askUserRowSummary, deriveRunTimeline, groupConsecutiveToolEntries, sanitizeAssistantText, sanitizeLiveAssistantText,
   toolActionLabels, toolChangeSummary, toolFamily, toolFamilyActionLabels, toolGoalCopy, toolGroupTitle,
   toolKeyObject, toolResultCopy,
   userFacingRunError, type RunProcessToolGroupBlock, type RunTimelineAssistantItem, type RunTimelineItem,
@@ -16,8 +16,6 @@ import { projectRuntimeOperations, type RuntimeOperation } from '@/domain/runtim
 import { selectSessionRuns } from '@/domain/runtime/selectors';
 import { Button, Dialog, InlineNotice } from '@/components/ui';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
-import { artifactTypePresentation } from '@/features/artifacts/artifactTypePresentation';
-import { fromReference } from '@/features/artifacts/view/ArtifactView';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
 import { ConversationFilePreviewDialog } from '@/features/agents/ConversationFilePreviewDialog';
 import { LazyGenUiCanvasView } from '@/features/genui/LazyGenUiCanvasView';
@@ -28,6 +26,7 @@ import { buildToolArgsDraftModel } from '@/features/runtime-workspace/tool-detai
 import { DesktopControlCard } from './DesktopControlCard';
 import { LlmLiveTurn, type LlmLiveTurnModel } from './LlmLiveTurn';
 import { PendingRunMessage, type PendingRunState } from './PendingRunMessage';
+import { TerminalAttachments } from './TerminalAttachments';
 import { UserInputMarker } from './UserInputMarker';
 import type { UserInputSnapshot } from './user-input';
 import {
@@ -90,6 +89,21 @@ function formatStepDuration(durationMs: number | null): string | undefined {
   return durationMs < 1000 ? `${Math.round(durationMs)} ms` : `${(durationMs / 1000).toFixed(1)} s`;
 }
 
+/**
+ * T-177 / P3-2：已回答/已停止的“查看问题与回答”只读到 snapshot.question（旧单题字段）。
+ * 这里把多题题干投影成同一段只读文本，不改 UserInputMarker 的组件契约。
+ */
+function userInputMarkerSnapshot(snapshot: UserInputSnapshot): UserInputSnapshot {
+  if (!snapshot.questions || snapshot.questions.length <= 1) return snapshot;
+  if (snapshot.status !== 'ANSWERED' && snapshot.status !== 'CANCELLED') return snapshot;
+  return {
+    ...snapshot,
+    question: snapshot.questions
+      .map((question, index) => `${index + 1}. ${question.question}`)
+      .join('；'),
+  };
+}
+
 function operationStateLabel(state: RuntimeOperation['state']): string {
   if (state === 'RUNNING') return '进行中';
   if (state === 'FAILED') return '未完成';
@@ -111,51 +125,14 @@ function formatElapsed(milliseconds: number): string {
   return `${minutes}m ${String(seconds % 60).padStart(2, '0')}s`;
 }
 
-function artifactSizeLabel(size?: number): string | undefined {
-  if (size === undefined) return undefined;
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-  return `${(size / 1024 / 1024).toFixed(1)} MB`;
-}
-
-/** A/T-34：终答后最多一行 44px 类型化文件入口，不写“主产物/交付物”。 */
-function TerminalArtifactRow({ artifact, onOpen }: {
-  artifact: ArtifactReference; onOpen: (target: RuntimeWorkspaceTarget) => void;
-}) {
-  const view = fromReference(artifact);
-  const typePresentation = artifactTypePresentation({ preview: view.preview, mimeType: view.mimeType });
-  const Icon = typePresentation.icon;
-  const meta = [typePresentation.label, artifactSizeLabel(view.size)].filter(Boolean).join(' · ');
-  return <button type="button" className={styles.artifactEntry}
-    onClick={() => onOpen({ kind: 'artifact', runId: artifact.runId ?? '', artifactId: artifact.artifactId })}>
-    <Icon size={16} className={styles.artifactEntryIcon} data-tone={typePresentation.tone} aria-hidden="true" />
-    <span className={styles.artifactEntryCopy}>
-      <strong title={view.name}>{view.name}</strong>
-      {meta && <small>{meta}</small>}
-    </span>
-    <span className={styles.artifactEntryAction}>在右侧打开<ChevronRight size={14} aria-hidden="true" /></span>
-  </button>;
-}
-
-/** 多产物且无 primary：不替用户挑第一个，只给列表入口。 */
-function TerminalArtifactsRow({ count, onOpen }: { count: number; onOpen?: () => void }) {
-  return <button type="button" className={styles.artifactEntry}
-    onClick={onOpen}>
-    <Layers size={16} className={styles.artifactEntryIcon} data-tone="neutral" aria-hidden="true" />
-    <span className={styles.artifactEntryCopy}>
-      <strong>查看产物 · {count} 个文件</strong>
-      <small>在右侧产物列表查看全部文件</small>
-    </span>
-    <span className={styles.artifactEntryAction}>打开产物<ChevronRight size={14} aria-hidden="true" /></span>
-  </button>;
-}
-
 /**
  * T-08b §12.1.3：运行中必须能判断还在推进。
  * 只使用已有 operation/事件事实；没有 stepNo 时显示“个操作”，不伪造步数或百分比。
  */
-function RunProgress({ run, events, operations, active }: {
+function RunProgress({ run, events, operations, active, currentStep }: {
   run: RunSummary; events: RuntimeEvent[]; operations: RuntimeOperation[]; active: boolean;
+  /** T-177：与回合摘要共用同一个“当前步”口径，避免同屏出现互相矛盾的步数。 */
+  currentStep?: number;
 }) {
   const startMs = useMemo(() => {
     const runStarted = run.startedAt ? Date.parse(run.startedAt) : Number.NaN;
@@ -176,18 +153,18 @@ function RunProgress({ run, events, operations, active }: {
   const completed = operations.filter((operation) => operation.state === 'SUCCEEDED' || operation.state === 'PARTIAL_SUCCESS').length;
   const failed = operations.filter((operation) => operation.state === 'FAILED').length;
   const stepNumbers = operations.map((operation) => operation.stepNo).filter((value): value is number => typeof value === 'number');
-  const unit = stepNumbers.length > 0 ? '步' : '个操作';
-  const currentStep = running.find((operation) => typeof operation.stepNo === 'number')?.stepNo
+  const activeStep = currentStep ?? running.find((operation) => typeof operation.stepNo === 'number')?.stepNo
     ?? (stepNumbers.length > 0 ? Math.max(...stepNumbers) : undefined);
   const currentAction = running.at(-1) ? toolActionLabels[running.at(-1)!.toolName] ?? '调用工具' : '等待模型输出';
-  const position = currentStep !== undefined
-    ? `正在第 ${currentStep} 步`
+  // 步数只用于“正在第 N 步”；完成计数固定用“个操作”，两种口径不互相冒充。
+  const position = activeStep !== undefined
+    ? `正在第 ${activeStep} 步`
     : operations.length > 0 ? `正在执行第 ${operations.length} 个操作` : '正在等待模型输出';
 
   return <p className={styles.progress} data-testid="run-progress">
     <span>{position}</span>
-    <span>已完成 {completed} {unit}</span>
-    {failed > 0 && <span className={styles.progressFailed}>失败 {failed} {unit}</span>}
+    <span>已完成 {completed} 个操作</span>
+    {failed > 0 && <span className={styles.progressFailed}>失败 {failed} 个操作</span>}
     <span>已运行 {formatElapsed(now - startMs)}</span>
     <span>当前：{currentAction}</span>
   </p>;
@@ -234,9 +211,12 @@ function ToolStep({ item, runId, selected, reportChars, onSelect, hostOpen = tru
   const result = toolResultCopy(item.operation);
   const detailParts = [keyObject, changeSummary, result].filter((part): part is string => Boolean(part));
   // 报告生成中只保留一行“生成中 · N 字”，不铺草稿正文。
-  const detail = state === 'RUNNING' && reportChars !== undefined
-    ? `生成中 · ${reportChars.toLocaleString()} 字`
-    : detailParts.join(' · ') || toolGoalCopy(item.operation);
+  // T-177：ask_user 只显示人话题目/选项数量/已选项；解析不到时宁可不显示，也不回显原始 JSON。
+  const detail = family === 'ask-user'
+    ? askUserRowSummary(item.operation)
+    : state === 'RUNNING' && reportChars !== undefined
+      ? `生成中 · ${reportChars.toLocaleString()} 字`
+      : detailParts.join(' · ') || toolGoalCopy(item.operation);
   const expanded = selected?.kind === 'operation' && selected.operationId === item.operation.operationId;
   return <li className={`${styles.toolRow} ${state === 'RUNNING' ? styles.toolRunning : ''}`}>
     <button type="button" className={`${styles.toolCard} ${expanded ? styles.toolSelected : ''}`}
@@ -582,7 +562,7 @@ function TurnDisclosureMeta({ status, reconnecting, duration, eventCount }: {
 
 function RunConversation({
   run, state, operations, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect,
-  onOpenArtifacts, userInput, lastAnsweredRequestId, onFocusUserInput, onResumeUserInput, onContinue,
+  userInput, lastAnsweredRequestId, onFocusUserInput, onResumeUserInput, onContinue,
   isLastTurn = false, supersede, hydration = 'ready', reconnecting = false, onHydrate, workspaceHostOpen = true,
 }: {
   run: RunSummary; state: RuntimeConsoleState; operations: RuntimeOperation[]; desktopControls?: DesktopControlPayload[];
@@ -654,6 +634,17 @@ function RunConversation({
     [run, events, llmDrafts, archivedLlmDrafts, state.artifactsById],
   );
   const liveTurnIds = useMemo(() => new Set(liveTurns.map((turn) => turn.llmInvocationId)), [liveTurns]);
+  // T-177：当前步取“事件 stepNo / live 草稿 stepNo / 工具操作 stepNo”的最大值；
+  // 摘要与进度条共用它，避免同屏出现“已完成 N 步 / 正在第 M 步”的冲突。
+  const displayStepNo = useMemo(() => {
+    const liveMax = liveTurns.reduce((max, turn) => (
+      typeof turn.stepNo === 'number' ? Math.max(max, turn.stepNo) : max
+    ), 0);
+    const operationMax = effectiveOperations.reduce((max, operation) => (
+      typeof operation.stepNo === 'number' ? Math.max(max, operation.stepNo) : max
+    ), 0);
+    return Math.max(timeline.stepCount, liveMax, operationMax);
+  }, [effectiveOperations, liveTurns, timeline.stepCount]);
   // S2b：失败模型步骤进入过程列表；刷新后由回放事件恢复，不靠前端临时拼凑。
   const failedLlmSteps = useMemo(() => events
     .filter((event) => event.eventType === 'LLM_FAILED')
@@ -703,8 +694,9 @@ function RunConversation({
       : hydration === 'error' ? '该回合加载失败'
         : '尚未加载'
     : (() => {
-      if (isActive) return progress ? `正在运行 · 已完成 ${progress}` : '正在运行';
-      if (isWaiting) return progress ? `等待你的回答 · 已完成 ${progress}` : '等待你的回答';
+      // 运行/等待时只说“第 N 步”，不提前宣称“已完成 N 步”；完成计数只在终态使用。
+      if (isActive) return displayStepNo > 0 ? `正在运行 · 第 ${displayStepNo} 步` : '正在运行';
+      if (isWaiting) return displayStepNo > 0 ? `等待你的回答 · 第 ${displayStepNo} 步` : '等待你的回答';
       if (isFailed) return completedActions ? `${completedActions} · 运行失败` : '运行失败';
       if (isCancelled) return completedActions ? `${completedActions} · 已停止` : '已停止';
       if (!hasToolCalls) return `直接回答${stepDuration ? ` · ${stepDuration}` : ''}`;
@@ -765,12 +757,7 @@ function RunConversation({
     (timeline.terminal?.artifactIds ?? []).forEach((artifactId) => add(state.artifactsById[artifactId]));
     return [...byId.values()];
   }, [run.runId, state.artifactsById, timeline.items, timeline.terminal?.artifactIds]);
-  const primaryArtifact = timeline.terminal?.primaryArtifactId
-    ? deliverables.find((artifact) => artifact.artifactId === timeline.terminal?.primaryArtifactId)
-    : undefined;
-  // T-34：有 primary 显示 primary；单产物显示它；多产物无 primary 只给“查看产物”列表入口。
-  const terminalArtifact = primaryArtifact ?? (deliverables.length === 1 ? deliverables[0] : undefined);
-  const showArtifactListEntry = !primaryArtifact && deliverables.length > 1;
+  // T-20261214-180：终答后列出本轮全部文件，不替用户挑“主产物/交付物”。
 
   const copyText = async (text: string) => {
     try {
@@ -892,7 +879,8 @@ function RunConversation({
         <button type="button" className={styles.continueButton} onClick={() => onHydrate?.(run.runId)}>重试</button>
       </div>}
 
-      <RunProgress run={run} events={events} operations={effectiveOperations} active={isActive} />
+      <RunProgress run={run} events={events} operations={effectiveOperations} active={isActive}
+        currentStep={displayStepNo > 0 ? displayStepNo : undefined} />
       {run.llmRetry && <LlmRetryNotice retry={run.llmRetry} />}
 
       {hasProcess && processOpen && <ol className={styles.steps} aria-label="执行步骤">
@@ -920,7 +908,7 @@ function RunConversation({
       {genUiCanvases.map((canvas) => <LazyGenUiCanvasView key={canvas.id} canvas={canvas} compactEntry
         onOpenWorkspace={() => onWorkspaceSelect({ kind: 'genui', runId: run.runId, canvasId: canvas.id })} />)}
 
-      {userInput && <UserInputMarker snapshot={userInput} runStatus={run.status}
+      {userInput && <UserInputMarker snapshot={userInputMarkerSnapshot(userInput)} runStatus={run.status}
         lastAnsweredRequestId={lastAnsweredRequestId}
         resumedRunStatus={userInput.resumeRunId ? state.runsById[userInput.resumeRunId]?.status : undefined}
         onFocusDock={onFocusUserInput ?? (() => undefined)}
@@ -954,11 +942,8 @@ function RunConversation({
         </div>}
       </section>}
 
-      {!notReady && (isCompleted || isFailed || isCancelled) && terminalArtifact && <div className={styles.terminalArtifact}>
-        <TerminalArtifactRow artifact={terminalArtifact} onOpen={onWorkspaceSelect} />
-      </div>}
-      {!notReady && (isCompleted || isFailed || isCancelled) && showArtifactListEntry && <div className={styles.terminalArtifact}>
-        <TerminalArtifactsRow count={deliverables.length} onOpen={onOpenArtifacts} />
+      {!notReady && (isCompleted || isFailed || isCancelled) && deliverables.length > 0 && <div className={styles.terminalArtifact}>
+        <TerminalAttachments artifacts={deliverables} runId={run.runId} onOpen={onWorkspaceSelect} />
       </div>}
 
       {isCancelled && <div className={styles.terminalActions}>

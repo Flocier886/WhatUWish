@@ -307,6 +307,24 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
     setRunHydration(replay.run.runId, 'ready');
   }, [dispatchIfMounted, setRunHydration]);
 
+  /**
+   * T-179：回答成功后重新拉取源 Run 的 replay。
+   * `answer` 200 后 AskUserReplayProjector 会从当前记录投影 ANSWERED/answers；
+   * 不重新水合时，检查器仍消费回答前的 PENDING toolResult。
+   * 失败只记录为“未刷新”，不能回退已回答事实，也不影响 answer/resume 结果。
+   */
+  const rehydrateAnsweredRun = useCallback(async (runId: string): Promise<boolean> => {
+    try {
+      const replay = await dataSource.getRunReplay(runId);
+      if (!mounted.current) return false;
+      if (replay.run.runId !== runId || replay.run.sessionId !== sessionRef.current) return false;
+      applyReplay(replay);
+      return true;
+    } catch {
+      return false;
+    }
+  }, [applyReplay, dataSource]);
+
   /** 旧详情全量回退：仅在摘要端点缺失/失败时使用，行为与改造前一致。 */
   const applyFullConversationSnapshot = useCallback((snapshot: ConversationSnapshot) => {
     const sorted = [...snapshot.replays].sort((left, right) => replayOrder(left).localeCompare(replayOrder(right)));
@@ -959,6 +977,8 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
     try {
       const ack = await dataSource.answerUserInput(targetSessionId, requestId, answer);
       // answer 已落账：先保存回答事实，后续 resume 失败也不会回退成“未提交”。
+      // T-179：并发重新水合源 Run；不 await，避免 replay 慢拖住回答/续跑反馈。
+      void rehydrateAnsweredRun(runId);
       const answeredAt = new Date().toISOString();
       if (mounted.current) {
         setUserInputsByRequestId((current) => {
@@ -1039,8 +1059,8 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         });
       }
     }
-  }, [dataSource, dispatchIfMounted, onRunStarted, queryClient, refreshRuns, refreshUserInputs, setRunHydration,
-    state.runsById, subscribe, userInputsByRequestId]);
+  }, [dataSource, dispatchIfMounted, onRunStarted, queryClient, refreshRuns, refreshUserInputs, rehydrateAnsweredRun,
+    setRunHydration, state.runsById, subscribe, userInputsByRequestId]);
 
   /** answer 已成功但 resume 未完成：只重试续跑，绝不再发 answer。 */
   const resumeAnsweredUserInput = useCallback(async (target: UserInputAnswerTarget): Promise<AnswerUserInputOutcome> => {
@@ -1087,6 +1107,8 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         subscribe(run.runId);
         onRunStarted?.();
       }
+      // T-179：回答早已落账；续跑成功后再补一次源 Run 水合，覆盖首次 rehydrate 失败的情况。
+      void rehydrateAnsweredRun(runId);
       return { ok: true, answerSaved: true, resumeRequestId: existing.resumeRequestId };
     } catch (error) {
       if (mounted.current) {
@@ -1107,8 +1129,8 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         });
       }
     }
-  }, [dataSource, dispatchIfMounted, onRunStarted, queryClient, refreshRuns, refreshUserInputs, setRunHydration,
-    state.runsById, subscribe, userInputsByRequestId]);
+  }, [dataSource, dispatchIfMounted, onRunStarted, queryClient, refreshRuns, refreshUserInputs, rehydrateAnsweredRun,
+    setRunHydration, state.runsById, subscribe, userInputsByRequestId]);
 
   const loadReplay = useCallback(async (runId: string) => {
     try {

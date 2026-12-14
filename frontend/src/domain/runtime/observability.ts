@@ -178,9 +178,10 @@ export function cacheStatusCopy(usage: ContextUsage | null | undefined, cachedPr
   if (!usage || !usage.cacheStatus) return null;
   if (usage.cacheStatus === 'NOT_SUPPORTED') return '缓存：网关未提供';
   if (usage.cacheStatus === 'REPORTED') {
+    // R1：已上报但计数尚未汇总时不写“已上报”冒充有数字；0 是有效计数。
     return cachedPromptTokens !== null && cachedPromptTokens !== undefined
       ? `缓存：${formatExactTokenCount(cachedPromptTokens)} tokens`
-      : '缓存：已上报';
+      : '缓存：等待汇总';
   }
   return '缓存：状态未知';
 }

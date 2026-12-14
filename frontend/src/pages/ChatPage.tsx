@@ -231,6 +231,9 @@ export function ChatPage() {
   const suppressInspectorAutoFocusUntil = useRef(0);
   // 自动打开的检查器关闭时焦点回到 composer（用户主动打开仍回到原触发处）。
   const inspectorAutoOpened = useRef(false);
+  // T-20261214-176：用户显式停止后，等 Run 进入终态再把焦点还给输入框，停止中不抢。
+  const pendingStopFocusRunId = useRef('');
+  const cancelNoticeRef = useRef<HTMLDivElement>(null);
   // 浮层打开时记录主对话滚动位置；关闭后原样恢复，不跳回顶部。
   const inspectorScrollState = useRef<{ sessionId: string; top: number } | undefined>(undefined);
   const wasInspectorOpen = useRef(false);
@@ -337,6 +340,30 @@ export function ChatPage() {
   const cancelErrorPresentation = cancelFailure
     ? presentCancelError(cancelFailure.error, state.runsById[cancelFailure.runId]?.status)
     : undefined;
+
+  /**
+   * T-20261214-176：停止被服务端确认、Run 进入终态后才把焦点还给输入框。
+   * 停止请求在途时保持用户当前焦点（通常是停止按钮），不提前抢焦。
+   */
+  useEffect(() => {
+    const runId = pendingStopFocusRunId.current;
+    if (!runId) return;
+    const status = state.runsById[runId]?.status;
+    if (!status || !isTerminalStatus(status)) return;
+    pendingStopFocusRunId.current = '';
+    window.requestAnimationFrame(() => requestComposerFocus());
+  }, [state.runsById]);
+
+  /** 停止失败时把焦点送到可操作错误（重试/刷新按钮），避免按钮卸载后落到 BODY。 */
+  useEffect(() => {
+    if (!cancelFailure) return;
+    const frame = window.requestAnimationFrame(() => {
+      const target = cancelNoticeRef.current?.querySelector<HTMLElement>('button, a')
+        ?? cancelNoticeRef.current;
+      target?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [cancelFailure]);
   const operationsByRunId = useMemo(() => Object.fromEntries(sessionRunIds.map((runId) => [
     runId,
     projectRuntimeOperations(state.eventsByRunId[runId] ?? [], state.artifactsById),
@@ -483,6 +510,18 @@ export function ChatPage() {
       triggeredByUser.focus({ preventScroll: true });
       return;
     }
+    // T-20261214-175：等待回答时关闭检查器，焦点必须回到 Dock 的允许目标；
+    // 否则 390 会落到顶栏“打开检查器”，数字键/Enter 就会误开检查器而不是答题。
+    const dockRoot = document.querySelector<HTMLElement>('[data-user-input-dock]');
+    if (dockRoot) {
+      const expandButton = dockRoot.querySelector<HTMLElement>('button[aria-label="展开回答面板"]');
+      if (expandButton) {
+        expandButton.focus({ preventScroll: true });
+        return;
+      }
+      requestUserInputDockFocus();
+      return;
+    }
     const composerInput = document.getElementById('task-input') as HTMLElement | null;
     if (inspectorAutoOpened.current && composerInput) {
       composerInput.focus({ preventScroll: true });
@@ -494,6 +533,20 @@ export function ChatPage() {
     }
     composerInput?.focus({ preventScroll: true });
   }, [state.activeSessionId]);
+
+  /**
+   * T-20261214-175：检查器打开且焦点在 HITL Dock 内时，Escape 只交给 Dock 收起，
+   * 不让 Radix Dialog 一并关闭（否则焦点会被 Dialog 的关闭流程带到“打开检查器”）。
+   * 焦点在检查器内部时保持原有 Escape 关闭语义。
+   */
+  const handleInspectorEscapeKeyDown = useCallback((event: KeyboardEvent) => {
+    const active = document.activeElement;
+    const dockRoot = document.querySelector<HTMLElement>('[data-user-input-dock]');
+    if (!dockRoot || !(active instanceof HTMLElement) || !dockRoot.contains(active)) return;
+    // 收起状态没有 body：Escape 仍按原语义关闭检查器。
+    if (!dockRoot.querySelector('#user-input-dock-body')) return;
+    event.preventDefault();
+  }, []);
 
   /** Radix 默认会把焦点放到 Dialog 第一个可聚焦控件；仅“回答后自动打开”的一次性抑制。 */
   const handleInspectorOpenAutoFocus = useCallback((event: Event) => {
@@ -551,6 +604,7 @@ export function ChatPage() {
     clearedArtifactIntent.current = undefined;
     inspectorAutoOpened.current = false;
     suppressInspectorAutoFocusUntil.current = 0;
+    pendingStopFocusRunId.current = '';
     setDraftInspectorOpen(false);
   }, [sessionId]);
 
@@ -657,6 +711,9 @@ export function ChatPage() {
   }, [operationsByRunId, sessionRunIds, state.activeSessionId, state.artifactsById, state.runsById, workspace, inspector]);
 
   useEffect(() => {
+    // T-20261214-183（D-079）：≤900 的检查器是全屏 sheet，普通 Run 自动打开会遮挡
+    // composer 与“停止运行”；只在 ≥901 的右侧停靠列保持自动打开。用户仍可显式打开。
+    if (!dockedHost) return;
     if (!activeRunId || inspectorOpen) return;
     if (state.runsById[activeRunId]?.isHistorical) return;
     if (manuallyClosedRun.current === activeRunId) return;
@@ -670,7 +727,18 @@ export function ChatPage() {
       // 新 Run 还没有操作；等它的首个操作进入投影后再绑定，而不是沿用上一 Run 的 latestOperationTarget。
       autoOpenPendingRun.current = activeRunId;
     }
-  }, [activeRunId, activeRunOperationTarget, inspectorOpen, state.runsById, workspace, inspector]);
+  }, [activeRunId, activeRunOperationTarget, dockedHost, inspectorOpen, state.runsById, workspace, inspector]);
+
+  /**
+   * T-20261214-175：≤900 的检查器是全屏 sheet，会整块盖住 HITL Dock。
+   * 若它是本 Run 自动打开的，问题到达时收起，让用户第一眼看到题目；
+   * 用户手动打开的检查器不强制关闭。
+   */
+  useEffect(() => {
+    if (dockedHost || !dockVisible || !inspectorOpen) return;
+    if (!inspectorAutoOpened.current) return;
+    closeInspector();
+  }, [closeInspector, dockVisible, dockedHost, inspectorOpen]);
 
   useEffect(() => {
     const pendingRunId = autoOpenPendingRun.current;
@@ -838,9 +906,25 @@ export function ChatPage() {
 
   const handleCancelRun = (runId: string) => {
     setCancelNote(undefined);
+    // 只在服务端确认终态后聚焦：先登记，由终态事件/回放驱动焦点返回。
+    pendingStopFocusRunId.current = runId;
     void cancelRun(runId).then((outcome) => {
-      // accepted=false 表示服务端已有终态；提示即可，本地状态由权威回放更新。
-      if (outcome.ok && !outcome.accepted) setCancelNote('该运行已结束。');
+      if (!outcome.ok) {
+        pendingStopFocusRunId.current = '';
+        return;
+      }
+      // accepted=false 表示服务端已有终态；不必等后续事件。
+      if (!outcome.accepted) {
+        pendingStopFocusRunId.current = '';
+        setCancelNote('该运行已结束。');
+        window.requestAnimationFrame(() => requestComposerFocus());
+        return;
+      }
+      // 同步返回终态时立即交还焦点；CANCELLING 则等 RUN_CANCELLED/回放。
+      if (outcome.status === 'CANCELLED' || outcome.status === 'COMPLETED' || outcome.status === 'FAILED') {
+        pendingStopFocusRunId.current = '';
+        window.requestAnimationFrame(() => requestComposerFocus());
+      }
     });
   };
 
@@ -1020,11 +1104,13 @@ export function ChatPage() {
                 leadingIcon={<ArrowDown size={15} aria-hidden="true" />} onClick={returnToLatest}>回到最新</Button>}
               {sessionArchived && <div id="archived-session-notice"><InlineNotice tone="info">此会话已归档，取消归档后可继续。</InlineNotice></div>}
               {cancelNote && <InlineNotice tone="info">{cancelNote}</InlineNotice>}
-              {cancelErrorPresentation && <ErrorNotice presentation={cancelErrorPresentation} onAction={() => {
-                if (!cancelFailure) return;
-                if (isCancelUnrecoverable(cancelFailure.error)) void loadReplay(cancelFailure.runId);
-                else handleCancelRun(cancelFailure.runId);
-              }} />}
+              {cancelErrorPresentation && <div ref={cancelNoticeRef} tabIndex={-1} data-testid="cancel-error-focus">
+                <ErrorNotice presentation={cancelErrorPresentation} onAction={() => {
+                  if (!cancelFailure) return;
+                  if (isCancelUnrecoverable(cancelFailure.error)) void loadReplay(cancelFailure.runId);
+                  else handleCancelRun(cancelFailure.runId);
+                }} />
+              </div>}
               {!runIdPath && (dockVisible && activeUserInput
                 ? <UserInputDock snapshot={activeUserInput} cancelling={cancellingUserInput}
                     onAnswer={handleUserInputAnswer}
@@ -1067,6 +1153,7 @@ export function ChatPage() {
       ? <Dialog.Root open modal={false} onOpenChange={(open) => { if (!open) closeInspector(); }}>
         <Dialog.Content className="wb-inspector-panel wb-inspector-panel-docked" aria-describedby={undefined}
           onOpenAutoFocus={handleInspectorOpenAutoFocus}
+          onEscapeKeyDown={handleInspectorEscapeKeyDown}
           onInteractOutside={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => { event.preventDefault(); restoreInspectorContext(); }}>
           {renderInspectorBody()}
@@ -1078,6 +1165,7 @@ export function ChatPage() {
             onMouseDown={(event) => { if (event.target === event.currentTarget) closeInspector(); }} />
           <Dialog.Content className="wb-inspector-panel" aria-describedby={undefined} aria-modal="true"
             onOpenAutoFocus={handleInspectorOpenAutoFocus}
+            onEscapeKeyDown={handleInspectorEscapeKeyDown}
             onCloseAutoFocus={(event) => { event.preventDefault(); restoreInspectorContext(); }}>
             {renderInspectorBody()}
           </Dialog.Content>

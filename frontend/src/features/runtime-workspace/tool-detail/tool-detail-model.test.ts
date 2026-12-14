@@ -275,4 +275,61 @@ describe('tool-detail-model', () => {
     expect(toolDetailFamily('agent_browser')).toBe('browser');
     expect(toolDetailFamily('custom.emit')).toBe('generic');
   });
+
+  it('T-177 ask_user：数组型/截断参数仍解析出题目与选项，不把原始 JSON 当摘要', () => {
+    const argsModel = buildToolDetailModel(op({
+      toolName: 'ask_user',
+      argumentsSummary: '[{"allowOther":true,"question":"统计范围取哪一种？","options":['
+        + '{"id":"all","label":"全部"},{"id":"core","label":"仅核心"}],"multiSelect":false}]',
+    }));
+    expect(argsModel.family).toBe('ask-user');
+    expect(argsModel.askUser?.questions[0]).toMatchObject({
+      question: '统计范围取哪一种？', multiSelect: false, allowOther: true,
+    });
+    expect(argsModel.askUser?.questions[0].options.map((option) => option.label)).toEqual(['全部', '仅核心']);
+    expect(argsModel.goal).toBe('统计范围取哪一种？ · 2 个选项');
+    expect(argsModel.goal).not.toMatch(/allowOther|\[|\{/);
+
+    const truncated = buildToolDetailModel(op({
+      toolName: 'ask_user',
+      argumentsSummary: 'questions=[{"allowOther":true,"question":"输出格式？","options":[{"description":…',
+    }));
+    expect(truncated.askUser?.questions[0].question).toBe('输出格式？');
+    expect(truncated.goal).not.toMatch(/allowOther|questions=|\[\{/);
+  });
+
+  it('T-177 ask_user：结构化状态/多选/答案；ANSWERED 空 answers 不算未回答', () => {
+    const answered = buildToolDetailModel(op({
+      toolName: 'ask_user',
+      toolResult: JSON.stringify({
+        kind: 'QUESTION',
+        questions: [
+          { id: 'scope', header: '统计范围', question: '统计范围取哪一种？', multiSelect: false, allowOther: true,
+            options: [{ id: 'all', label: '全部' }, { id: 'core', label: '仅核心' }] },
+          { id: 'format', header: '输出格式', question: '交付格式？', multiSelect: true, allowOther: false,
+            options: [{ id: 'pdf', label: 'PDF' }, { id: 'md', label: 'Markdown' }] },
+        ],
+        answers: [{ questionId: 'scope', optionIds: ['all'] }, { questionId: 'format', optionIds: ['pdf', 'md'] }],
+        requestStatus: 'ANSWERED',
+      }),
+    }));
+    expect(answered.family).toBe('ask-user');
+    expect(answered.hasVisibleStructured).toBe(true);
+    expect(answered.askUser?.requestStatus).toBe('ANSWERED');
+    expect(answered.askUser?.questions[1]).toMatchObject({ header: '输出格式', multiSelect: true, allowOther: false });
+    expect(answered.askUser?.answers).toEqual([
+      { questionId: 'scope', optionIds: ['all'] },
+      { questionId: 'format', optionIds: ['pdf', 'md'] },
+    ]);
+
+    const emptyAnswers = buildToolDetailModel(op({
+      toolName: 'ask_user',
+      toolResult: JSON.stringify({
+        questions: [{ id: 'q1', question: '继续吗？', options: [{ id: 'yes', label: '继续' }], multiSelect: false, allowOther: false }],
+        answers: [], requestStatus: 'ANSWERED',
+      }),
+    }));
+    expect(emptyAnswers.askUser?.requestStatus).toBe('ANSWERED');
+    expect(emptyAnswers.askUser?.answers).toEqual([]);
+  });
 });

@@ -122,7 +122,9 @@ describe('LegacyDocArtifactRenderer', () => {
     expect(loadMock).toHaveBeenCalledTimes(1);
 
     const badLink = screen.getByTestId('bad-link');
-    expect(badLink).not.toHaveAttribute('href');
+    // React 会先把 javascript: URL 写成 blocked 占位 href；等净化 effect 移除后再断言，
+    // 避免全量运行时的提交/effect 时序 flake。安全语义不变：恶意链接最终不可点。
+    await waitFor(() => expect(badLink).not.toHaveAttribute('href'));
     expect(badLink).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByTestId('good-link')).toHaveAttribute('href', 'https://example.com/doc');
   });

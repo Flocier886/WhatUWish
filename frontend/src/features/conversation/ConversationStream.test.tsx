@@ -254,7 +254,7 @@ describe('ConversationStream', () => {
     const toggle = screen.getByRole('button', { name: /收起运行过程/ });
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByTestId('tool-step-tool-history-1')).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('正在运行 · 已完成 2 步');
+    expect(screen.getByRole('status')).toHaveTextContent('正在运行 · 第 2 步');
     expect(screen.queryByText(/第\s*\d+\s*\/\s*\d+\s*步/)).not.toBeInTheDocument();
   });
 
@@ -504,7 +504,7 @@ describe('ConversationStream', () => {
       expect(screen.getByText('进行深度研究')).toBeInTheDocument();
     });
 
-    it('终态只保留一个文件入口，并优先显式 primaryArtifactId', () => {
+    it('终态列出本轮全部文件，不区分主产物', async () => {
       const run = { ...baseRun, summary: '', status: 'COMPLETED' as const };
       let state = runtimeReducer(createInitialState(run.sessionId), { type: 'RUN_CREATED', run });
       state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: runtimeEvent(1, 'RUN_COMPLETED', {
@@ -514,12 +514,17 @@ describe('ConversationStream', () => {
         'artifact-a': { artifactId: 'artifact-a', reference: 'ref-a', name: '汇总报告.md', artifactType: 'report', visibility: 'VISIBLE' as const },
         'artifact-b': { artifactId: 'artifact-b', reference: 'ref-b', name: '明细表.csv', artifactType: 'dataset', visibility: 'VISIBLE' as const },
       } };
-      render(<ConversationStream state={withArtifacts} />);
-      expect(screen.getAllByRole('button', { name: /在右侧打开/ })).toHaveLength(1);
+      const onWorkspaceSelect = vi.fn();
+      render(<ConversationStream state={withArtifacts} onWorkspaceSelect={onWorkspaceSelect} />);
+      expect(screen.getAllByRole('button', { name: /在右侧打开/ })).toHaveLength(2);
       const reportEntry = screen.getByRole('button', { name: /汇总报告\.md[\s\S]*在右侧打开/ });
+      const datasetEntry = screen.getByRole('button', { name: /明细表\.csv[\s\S]*在右侧打开/ });
       expect(reportEntry).toHaveAccessibleName(/汇总报告\.md[\s\S]*在右侧打开/);
+      expect(datasetEntry).toHaveAccessibleName(/明细表\.csv[\s\S]*在右侧打开/);
       expect(screen.queryByText(/主产物|交付物/)).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /明细表/ })).not.toBeInTheDocument();
+      const user = userEvent.setup();
+      await user.click(datasetEntry);
+      expect(onWorkspaceSelect).toHaveBeenCalledWith({ kind: 'artifact', runId: baseRun.runId, artifactId: 'artifact-b' });
     });
 
     it('无工具但有 stepNo=1 时显示“直接回答”，不显示“已完成 1 步”', () => {
@@ -621,6 +626,27 @@ describe('ConversationStream', () => {
       expect(screen.queryByText(/正在继续/)).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: '在下方回答' })).not.toBeInTheDocument();
       expect(screen.getByText('查看问题与回答')).toBeInTheDocument();
+    });
+
+    it('T-177：已回答的“查看问题与回答”展示全部题目，不只第一题', () => {
+      render(<ConversationStream state={waitingState()} userInputsByRunId={{
+        [hitlRun.runId]: {
+          ...snapshot, status: 'ANSWERED', resumeRequestId: 'resume_1', resumeRunId: 'run-resumed',
+          questions: [
+            { id: 'scope', header: '统计范围', question: '统计范围取哪一种？',
+              options: [{ id: 'all', label: '全部' }], multiSelect: false, allowOther: true },
+            { id: 'format', header: '输出格式', question: '最终交付用什么格式？',
+              options: [{ id: 'md', label: 'Markdown' }], multiSelect: false, allowOther: true },
+          ],
+          answers: [
+            { questionId: 'scope', optionIds: ['all'] },
+            { questionId: 'format', optionIds: ['md'] },
+          ],
+        },
+      }} />);
+
+      expect(screen.getByText(/1\. 统计范围取哪一种？/)).toBeInTheDocument();
+      expect(screen.getByText(/2\. 最终交付用什么格式？/)).toBeInTheDocument();
     });
 
     it('answer 已保存但 resume 未完成时提供“继续运行”，不重复回答', async () => {
@@ -950,7 +976,7 @@ describe('ConversationStream', () => {
       render(<ConversationStream state={state} operationsByRunId={{ [baseRun.runId]: projectRuntimeOperations(state.eventsByRunId[baseRun.runId] ?? []) }} />);
       const progress = screen.getByTestId('run-progress');
       expect(progress).toHaveTextContent('正在第 2 步');
-      expect(progress).toHaveTextContent('已完成 2 步');
+      expect(progress).toHaveTextContent('已完成 2 个操作');
       expect(progress).toHaveTextContent(/已运行/);
       expect(progress).toHaveTextContent('当前：');
       const cards = screen.getAllByTestId(/^tool-step-/);
@@ -961,6 +987,34 @@ describe('ConversationStream', () => {
       expect(cards[1]).not.toHaveTextContent('结果');
       expect(cards[1]).not.toHaveTextContent('该步骤无摘要');
       expect(screen.queryByText('原始观察不应出现')).not.toBeInTheDocument();
+    });
+
+    it('T-177：ask_user 工具行只显示人话题目与选项数量，不出现原始 JSON/英文键名', () => {
+      const args = 'questions=[{"allowOther":true,"question":"统计范围取哪一种？","options":['
+        + '{"id":"all","label":"全部"},{"id":"core","label":"仅核心"}],"multiSelect":false}]';
+      const events = [
+        ev(1, 'RUN_STARTED', { status: 'RUNNING', task: baseRun.task }),
+        ev(2, 'TOOL_STARTED', { toolInvocationId: 'tool-ask', toolName: 'ask_user', status: 'RUNNING', stepNo: 1, argumentsSummary: args }),
+        ev(3, 'TOOL_RESULT', {
+          toolInvocationId: 'tool-ask', toolName: 'ask_user', status: 'SUCCEEDED', stepNo: 1,
+          argumentsSummary: args, resultSummary: '提问：统计范围 · 等待回答', observation: '',
+          toolResult: JSON.stringify({
+            kind: 'QUESTION',
+            questions: [{ id: 'scope', header: '统计范围', question: '统计范围取哪一种？', multiSelect: false, allowOther: true,
+              options: [{ id: 'all', label: '全部' }, { id: 'core', label: '仅核心' }] }],
+            answers: [], requestStatus: 'PENDING',
+          }),
+        }),
+      ];
+      const state = liveState(events);
+      render(<ConversationStream state={state} operationsByRunId={{ [baseRun.runId]: projectRuntimeOperations(state.eventsByRunId[baseRun.runId] ?? []) }} />);
+      const card = screen.getByTestId('tool-step-tool-ask');
+      expect(card).toHaveTextContent('统计范围取哪一种？');
+      expect(card).toHaveTextContent('2 个选项');
+      expect(card).not.toHaveTextContent('allowOther');
+      expect(card).not.toHaveTextContent('[{');
+      expect(card).not.toHaveTextContent('questions=');
+      expect(card).not.toHaveTextContent('"question"');
     });
 
     it('运行中工具无结果时不显示“结果”或“该步骤无摘要”', () => {
@@ -1033,7 +1087,7 @@ describe('ConversationStream', () => {
       expect(finalText.length).toBeGreaterThan(0);
     });
 
-    it('多产物无 primary 只给“查看产物”列表入口，不任选第一个', async () => {
+    it('多产物无 primary 时每个文件同级可打开，不任选第一个', async () => {
       const completedRun = { ...baseRun, status: 'RUNNING' as const, summary: undefined, isHistorical: false };
       const state = liveState([
         ev(1, 'RUN_STARTED', { status: 'RUNNING', task: baseRun.task }),
@@ -1041,15 +1095,57 @@ describe('ConversationStream', () => {
         ev(3, 'ARTIFACT_CREATED', { artifactId: 'artifact-same-2', reference: 'artifact:same-2', name: '同名.md', artifactType: 'report', visibility: 'VISIBLE' }),
         ev(4, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '完成。' }),
       ], completedRun);
-      const onOpenArtifacts = vi.fn();
-      render(<ConversationStream state={state} onOpenArtifacts={onOpenArtifacts} />);
-      expect(screen.queryByRole('button', { name: /在右侧打开/ })).not.toBeInTheDocument();
-      const entry = screen.getByRole('button', { name: /查看产物 · 2 个文件[\s\S]*打开产物/ });
-      expect(entry).toHaveAccessibleName(/查看产物 · 2 个文件[\s\S]*打开产物/);
-      expect(entry).toHaveTextContent('查看产物 · 2 个文件');
+      const onWorkspaceSelect = vi.fn();
+      render(<ConversationStream state={state} onWorkspaceSelect={onWorkspaceSelect} />);
+      const entries = screen.getAllByRole('button', { name: /同名\.md[\s\S]*在右侧打开/ });
+      expect(entries).toHaveLength(2);
       expect(screen.queryByText('主产物')).not.toBeInTheDocument();
-      await userEvent.setup().click(entry);
-      expect(onOpenArtifacts).toHaveBeenCalledOnce();
+      await userEvent.setup().click(entries[1]);
+      expect(onWorkspaceSelect).toHaveBeenCalledWith({ kind: 'artifact', runId: baseRun.runId, artifactId: 'artifact-same-2' });
+    });
+
+    it('四个文件默认展示 3 个，可展开全部并收起', async () => {
+      const completedRun = { ...baseRun, status: 'RUNNING' as const, summary: undefined, isHistorical: false };
+      const state = liveState([
+        ev(1, 'RUN_STARTED', { status: 'RUNNING', task: baseRun.task }),
+        ...['a', 'b', 'c', 'd'].map((suffix, index) => ev(index + 2, 'ARTIFACT_CREATED', {
+          artifactId: `artifact-many-${suffix}`, reference: `artifact:many-${suffix}`,
+          name: `文件-${suffix}.md`, artifactType: 'report', visibility: 'VISIBLE',
+        })),
+        ev(6, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '完成。' }),
+      ], completedRun);
+      render(<ConversationStream state={state} />);
+
+      expect(screen.getAllByRole('button', { name: /在右侧打开/ })).toHaveLength(3);
+      const expand = screen.getByRole('button', { name: '查看全部 4 个文件' });
+      const user = userEvent.setup();
+      await user.click(expand);
+      expect(screen.getAllByRole('button', { name: /在右侧打开/ })).toHaveLength(4);
+      expect(screen.getByRole('button', { name: /文件-d\.md[\s\S]*在右侧打开/ })).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: '收起' }));
+      expect(screen.getAllByRole('button', { name: /在右侧打开/ })).toHaveLength(3);
+      expect(screen.queryByRole('button', { name: /文件-d\.md/ })).not.toBeInTheDocument();
+    });
+
+    it('文件元数据缺失或不可访问时显示“文件信息不可用”，不崩也不伪造', () => {
+      const completedRun = { ...baseRun, status: 'COMPLETED' as const, summary: '完成。' };
+      let state = runtimeReducer(createInitialState(completedRun.sessionId), { type: 'RUN_CREATED', run: completedRun });
+      state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: ev(1, 'RUN_COMPLETED', {
+        status: 'COMPLETED', summary: '完成。', artifactIds: ['artifact-broken', 'artifact-missing'],
+      }) });
+      // ARTIFACT_CREATED 会在 reducer 拒绝空名称；这里直接构造“已有但元数据缺失/不可访问”的终态快照。
+      state = { ...state, artifactsById: {
+        ...state.artifactsById,
+        'artifact-broken': { artifactId: 'artifact-broken', reference: 'artifact:broken', name: '', artifactType: 'report', visibility: 'VISIBLE' as const },
+        'artifact-missing': {
+          artifactId: 'artifact-missing', reference: 'artifact:missing', name: '不可访问.md', artifactType: 'report',
+          visibility: 'VISIBLE' as const, accessState: 'UNAVAILABLE' as const,
+        },
+      } };
+      render(<ConversationStream state={state} />);
+      expect(screen.getAllByText('文件信息不可用')).toHaveLength(2);
+      expect(screen.queryByRole('button', { name: /在右侧打开/ })).not.toBeInTheDocument();
+      expect(screen.queryByText(/不可访问\.md/)).not.toBeInTheDocument();
     });
 
     it('半截工具名不闪出：分片累计到完整工具名后才转人话', () => {

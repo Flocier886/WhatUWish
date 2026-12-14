@@ -58,7 +58,41 @@ describe('TaskComposer', () => {
       }} />);
     const ring = screen.getByTestId('context-ring');
     expect(ring).toHaveTextContent('23.9k tokens');
+    expect(ring).toHaveTextContent('缓存：0 tokens');
     expect(ring.getAttribute('aria-label')).toContain('缓存：0 tokens');
+  });
+
+  it('T-178：上下文用量在动作行、发送按钮左侧，不在左侧工具行', () => {
+    const { container } = render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={vi.fn()} contextUsage={{
+        promptTokens: 750, completionTokens: null, maxTokens: 1000, used: 750, source: 'measured', cacheStatus: 'REPORTED',
+      }} />);
+    const ring = screen.getByTestId('context-ring');
+    const actions = container.querySelector<HTMLElement>('.wb-composer-actions');
+    const tools = container.querySelector<HTMLElement>('.wb-composer-tools');
+    const send = screen.getByRole('button', { name: '发送消息' });
+    expect(actions).not.toBeNull();
+    expect(tools).not.toBeNull();
+    expect(actions!.contains(ring)).toBe(true);
+    expect(tools!.contains(ring)).toBe(false);
+    // chip 位于发送按钮之前，紧邻主动作。
+    expect(ring.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('T-178：停止态上下文 chip 仍在动作行、停止按钮左侧，停止回调不变', async () => {
+    const user = userEvent.setup();
+    const onCancelRun = vi.fn();
+    const { container } = render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      activeRunId="run-context" onCancelRun={onCancelRun} onSelect={vi.fn()} onSubmit={vi.fn()} contextUsage={{
+        promptTokens: 6400, completionTokens: null, maxTokens: null, used: 6400, source: 'measured', cacheStatus: 'NOT_SUPPORTED',
+      }} />);
+    const ring = screen.getByTestId('context-ring');
+    const actions = container.querySelector<HTMLElement>('.wb-composer-actions');
+    const stop = screen.getByRole('button', { name: '停止运行' });
+    expect(actions!.contains(ring)).toBe(true);
+    expect(ring.compareDocumentPosition(stop) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(stop);
+    expect(onCancelRun).toHaveBeenCalledWith('run-context');
   });
 
   it('普通用户界面不再出现“最大步数 / 运行设置”', () => {
