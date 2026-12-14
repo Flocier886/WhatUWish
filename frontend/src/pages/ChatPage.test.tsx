@@ -10,6 +10,7 @@ import type { RuntimeDataSource } from '@/gateways/RuntimeDataSource';
 import { AppError } from '@/gateways/app-error';
 import { demoAgents } from '@/mocks/runtime-fixtures';
 import { buildPromptWithConversationSelections } from '@/features/prompt-contexts/conversationSelectionContext';
+import { serializePromptContexts } from '@/features/prompt-contexts/codeCommentContext';
 
 const noop = async () => undefined;
 const authenticated: AuthContextValue = {
@@ -575,5 +576,71 @@ describe('T-20261214-181 对话选段引用纵向切片', () => {
       resolveStart({ ...detailRun, runId: 'run-empty-submit-r1', requestId: 'request-empty-submit-r1',
         task: '', status: 'RUNNING', finishedAt: undefined, summary: undefined, isHistorical: false });
     });
+  });
+});
+
+describe('T-20261214-185 代码评论上下文纵向切片', () => {
+  const codeComment = {
+    id: 'c-1', sourcePath: 'src/demo.ts', sourceTitle: 'demo.ts',
+    startLine: 21, endLine: 24, selectedText: 'export function run() {}',
+    comment: '这里要处理空数组', inComposer: true,
+  };
+  const selection = { id: 's-1', text: '报告已读取。', sourceLabel: '第 1 轮 · 助手回答' };
+
+  class CodeCommentSource extends ToolDetailSource {
+    readonly startRun = vi.fn(async (command: StartRunCommand): Promise<RunSummary> => ({
+      ...detailRun, runId: 'run-code-comment-r1', requestId: 'request-code-comment-r1',
+      sessionId: command.sessionId, task: command.task, status: 'COMPLETED', isHistorical: false,
+    }));
+
+    constructor(private readonly task: string) { super(); }
+
+    override async getConversation(): Promise<ConversationSnapshot> {
+      const run = { ...detailRun, task: this.task };
+      const events = detailEvents.map((event) => event.eventType === 'RUN_STARTED'
+        ? { ...event, payload: { ...event.payload, task: this.task } }
+        : event);
+      return { session: detailSession, replays: [{ run, events }], hasMore: false };
+    }
+  }
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    window.getSelection()?.removeAllRanges();
+  });
+
+  it('气泡显示正文 + 引用计数 + 代码评论计数；编辑重跑把两类上下文解析回 chips 并按序重发', async () => {
+    const task = serializePromptContexts('按这两处修改', [selection], [codeComment]);
+    const source = new CodeCommentSource(task);
+    const user = userEvent.setup();
+    render(
+      <AuthContext.Provider value={authenticated}>
+        <MemoryRouter initialEntries={[`/c/${detailSession.sessionId}`]}>
+          <App dataSource={source} />
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    );
+
+    await screen.findByText('按这两处修改', {}, { timeout: 5000 });
+    expect(screen.getByTestId('quoted-conversation-count')).toHaveTextContent('引用 1 段对话');
+    expect(screen.getByTestId('code-comment-count')).toHaveTextContent('1 条代码评论');
+    expect(document.body.textContent).not.toContain('# Code comments');
+    expect(document.body.textContent).not.toContain('Selected text');
+
+    await user.click(screen.getByRole('button', { name: '编辑并重跑' }));
+    expect(screen.getByLabelText('消息')).toHaveValue('按这两处修改');
+    expect(screen.getByLabelText('输入框上下文')).toBeInTheDocument();
+    expect(screen.getByText('demo.ts · 第 21–24 行')).toBeInTheDocument();
+    expect(screen.getByText('第 1 轮 · 助手回答')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+    await waitFor(() => expect(source.startRun).toHaveBeenCalledOnce());
+    const sent = source.startRun.mock.calls[0][0].task;
+    expect(sent.startsWith('按这两处修改\n\n# userselect:\n```userselect\n')).toBe(true);
+    expect(sent.indexOf('# userselect:')).toBeLessThan(sent.indexOf('# Code comments:'));
+    expect(sent).toContain('## Comment 1\nFile: src/demo.ts\nSide: R\nLines: 21-24\n');
+    expect(sent).toContain('Comment:\n这里要处理空数组');
+    expect(source.startRun.mock.calls[0][0]).not.toHaveProperty('promptContexts');
   });
 });

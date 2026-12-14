@@ -2,7 +2,7 @@
 .bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 .meta { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--fs-meta); }
 .language { color: var(--muted); font-family: var(--font-mono); font-size: var(--fs-meta); text-transform: lowercase; }
-.actions { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
+.actions { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; align-items: center; }
 .actions button {
   min-height: 30px;
   display: inline-flex;
@@ -28,8 +28,160 @@
   font-size: var(--fs-meta);
   line-height: var(--lh-meta);
 }
-.state { min-height: 180px; display: grid; place-content: center; color: var(--muted); font-size: var(--fs-meta); }
+.state { min-height: 180px; display: grid; place-content: center; gap: 4px; color: var(--muted); font-size: var(--fs-meta); text-align: center; }
+.state p { margin: 0; }
+
+/* T-20261214-185：行内动作条 / 草稿 / 已提交注释（A 方案，见 D-080）。 */
+.inlineAction,
+.inlineCard { margin: 6px 12px 10px 68px; min-width: 0; max-width: calc(100% - 80px); }
+
+.primaryButton,
+.secondaryButton,
+.dangerButton {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  background: var(--surface);
+  color: var(--ink-soft);
+  font-size: var(--fs-meta);
+  cursor: pointer;
+}
+.primaryButton { border-color: var(--brand); background: var(--brand); color: var(--surface); }
+.primaryButton:hover { background: var(--brand); filter: brightness(1.05); }
+.primaryButton:disabled { border-color: var(--line); background: var(--disabled-bg); color: var(--disabled-ink); cursor: not-allowed; filter: none; }
+.secondaryButton:hover { border-color: var(--line-strong); }
+.dangerButton { border-color: var(--danger); background: var(--danger); color: var(--surface); }
+.dangerButton:hover { background: var(--danger-strong); }
+.primaryButton:focus-visible,
+.secondaryButton:focus-visible,
+.dangerButton:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.draft,
+.annotation {
+  min-width: 0;
+  padding: 10px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  color: var(--ink);
+}
+.annotation { border-color: var(--line); padding: 9px 10px; }
+.annotation:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.cardHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.cardTitle { font-size: var(--fs-meta); font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.range { font-size: var(--fs-meta); color: var(--muted); }
+.iconButton {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.iconButton:hover { background: var(--surface-muted); color: var(--ink); }
+.iconButton:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.quoteBlock {
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-left: 2px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface-soft);
+  min-width: 0;
+}
+.quote {
+  margin: 0;
+  max-height: 88px;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  line-height: 1.55;
+  white-space: pre;
+  color: var(--ink-soft);
+}
+.moreLines { margin: 4px 0 0; color: var(--muted); font-size: var(--fs-meta); }
+.draftInput {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-height: 76px;
+  margin-top: 8px;
+  padding: 8px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-button);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  resize: vertical;
+}
+.draftInput:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.draftInput::placeholder { color: var(--muted); }
+.hint { margin: 4px 0 0; color: var(--muted); font-size: var(--fs-meta); }
+.draftError { margin: 6px 0 0; color: var(--danger); font-size: var(--fs-meta); }
+.cardActions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.cardHeader .cardActions { margin-top: 0; }
+.textButton {
+  min-height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--brand);
+  font-size: var(--fs-meta);
+  cursor: pointer;
+}
+.textButton:hover { background: var(--brand-soft); }
+.textButton:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.commentBody {
+  margin: 6px 0 0;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.commentCollapsed {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow: hidden;
+}
+.confirm {
+  margin-top: 8px;
+  padding: 8px 9px;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-button);
+  background: var(--danger-soft);
+}
+.confirm p { margin: 0; color: var(--danger-strong); font-size: var(--fs-meta); }
+.confirm .cardActions { margin-top: 6px; }
+.confirm .secondaryButton,
+.confirm .dangerButton { min-height: 30px; }
 
 @media (max-width: 640px) {
   .actions { width: 100%; justify-content: flex-start; }
+  .inlineAction,
+  .inlineCard { margin: 8px 10px 10px 58px; max-width: calc(100% - 68px); }
+  .primaryButton,
+  .secondaryButton,
+  .dangerButton { min-height: 44px; }
+  .draft { padding: 11px; }
+  .draftInput { min-height: 96px; }
+  .textButton { min-height: 40px; min-width: 40px; }
+  .iconButton { width: 40px; height: 40px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .primaryButton:hover { filter: none; }
 }

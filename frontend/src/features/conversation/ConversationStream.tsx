@@ -18,9 +18,8 @@ import { Button, Dialog, InlineNotice } from '@/components/ui';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
 import { ConversationFilePreviewDialog } from '@/features/agents/ConversationFilePreviewDialog';
-import {
-  parsePromptConversationSelections, type ConversationSelectionAddResult, type ConversationSelectionInput,
-} from '@/features/prompt-contexts/conversationSelectionContext';
+import type { ConversationSelectionAddResult, ConversationSelectionInput } from '@/features/prompt-contexts/conversationSelectionContext';
+import { parsePromptContexts } from '@/features/prompt-contexts/codeCommentContext';
 import { LazyGenUiCanvasView } from '@/features/genui/LazyGenUiCanvasView';
 import { projectGenUiCanvases } from '@/features/genui/projectGenUiCanvases';
 import type { RuntimeWorkspaceTarget } from '@/features/runtime-workspace/runtime-workspace-target';
@@ -600,8 +599,8 @@ function RunConversation({
   const [autoProcessOpen, setAutoProcessOpen] = useState<boolean>(() => run.status === 'CONNECTING'
     || run.status === 'RUNNING' || run.status === 'WAITING_USER_INPUT');
   const events = useMemo(() => state.eventsByRunId[run.runId] ?? [], [run.runId, state.eventsByRunId]);
-  // T-20261214-181：回显只展示用户正文与引用数量，不把序列化尾块的英文键名/原始标记带进气泡。
-  const userPrompt = useMemo(() => parsePromptConversationSelections(run.task), [run.task]);
+  // T-20261214-181/185：回显只展示用户正文与上下文数量，不把两类序列化尾块带进气泡。
+  const userPrompt = useMemo(() => parsePromptContexts(run.task), [run.task]);
   const inputFiles = useMemo(() => events.filter((event) => event.eventType === 'INPUT_FILE')
     .map((event) => event.payload as InputFilePayload).sort((a, b) => a.order - b.order), [events]);
   const genUiCanvases = useMemo(() => projectGenUiCanvases(events), [events]);
@@ -844,8 +843,11 @@ function RunConversation({
   return <article className={`conversation-run ${styles.run}`} data-run-id={run.runId}>
     {run.task && <div className="conversation-message conversation-user"><span className="conversation-avatar user-avatar">你</span><div className="message-bubble">
       {userPrompt.visibleContent && <p>{userPrompt.visibleContent}</p>}
-      {userPrompt.references.length > 0 && <p className={styles.promptContextMarker} data-testid="quoted-conversation-count">
-        引用 {userPrompt.references.length} 段对话
+      {userPrompt.conversationSelections.length > 0 && <p className={styles.promptContextMarker} data-testid="quoted-conversation-count">
+        引用 {userPrompt.conversationSelections.length} 段对话
+      </p>}
+      {userPrompt.codeCommentAttachments.length > 0 && <p className={styles.promptContextMarker} data-testid="code-comment-count">
+        {userPrompt.codeCommentAttachments.length} 条代码评论
       </p>}
       {inputFiles.length > 0 && <div className="conversation-input-files" aria-label="本轮输入文件">{inputFiles.map((file) =>
         <button type="button" key={file.fileId} disabled={file.status !== 'AVAILABLE'}

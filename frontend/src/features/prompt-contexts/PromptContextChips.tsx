@@ -1,5 +1,7 @@
-import { Quote, X } from 'lucide-react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { MessageSquare, Quote, X } from 'lucide-react';
 import type { ConversationSelectionAttachment } from './conversationSelectionContext';
+import { formatCodeLineRange, sourceTitleFromPath, type CodeCommentAttachment } from './codeCommentContext';
 import styles from './PromptContextChips.module.css';
 
 function excerpt(text: string, max = 80): string {
@@ -8,14 +10,57 @@ function excerpt(text: string, max = 80): string {
 }
 
 /**
- * 输入框上方的对话引用 chips。完整引文在 title 中；删除是独立原生按钮，键盘可达。
+ * 输入框上下文 chips：对话选段 + 代码评论共用同一容器与视觉语言。
+ * 完整引文在 title 中；删除是独立原生按钮，键盘可达并归还焦点。
  */
-export function PromptContextChips({ selections, onRemove }: {
-  selections: readonly ConversationSelectionAttachment[];
+export function PromptContextChips({
+  selections = [],
+  codeComments = [],
+  onRemove,
+  onRemoveCodeComment,
+}: {
+  selections?: readonly ConversationSelectionAttachment[];
+  codeComments?: readonly CodeCommentAttachment[];
   onRemove?: (id: string) => void;
+  onRemoveCodeComment?: (id: string) => void;
 }) {
-  if (selections.length === 0) return null;
-  return <div className={styles.chips} role="group" aria-label="引用的对话片段">
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [pendingFocusIndex, setPendingFocusIndex] = useState<number | null>(null);
+  const [live, setLive] = useState({ id: 0, text: '' });
+
+  // W5-P2-2：等父层状态提交、DOM 更新后再归还焦点，避免读到已移除的按钮或落到 body。
+  useLayoutEffect(() => {
+    if (pendingFocusIndex === null) return;
+    setPendingFocusIndex(null);
+    const buttons = containerRef.current
+      ? Array.from(containerRef.current.querySelectorAll<HTMLButtonElement>('[data-context-remove]'))
+      : [];
+    const next = buttons[pendingFocusIndex];
+    if (next) next.focus();
+    else document.getElementById('task-input')?.focus();
+  }, [pendingFocusIndex, selections, codeComments]);
+
+  const hasChips = selections.length > 0 || codeComments.length > 0;
+  if (!hasChips && !live.text) return null;
+  const mixed = codeComments.length > 0;
+  const label = mixed ? '输入框上下文' : '引用的对话片段';
+
+  const removeCodeComment = (id: string, button: HTMLButtonElement) => {
+    const container = containerRef.current;
+    const buttons = container
+      ? Array.from(container.querySelectorAll<HTMLButtonElement>('[data-context-remove]'))
+      : [];
+    const index = Math.max(0, buttons.indexOf(button));
+    onRemoveCodeComment?.(id);
+    setLive((current) => ({
+      id: current.id + 1,
+      text: '已从输入框移除代码评论，评论仍保留在代码中。',
+    }));
+    setPendingFocusIndex(index);
+  };
+
+  return <>
+    {hasChips && <div ref={containerRef} className={styles.chips} role="group" aria-label={label}>
     {selections.map((selection) => {
       const source = selection.sourceLabel ?? '对话引用';
       return <div className={styles.chip} key={selection.id} title={`${source}\n${selection.text}`}>
@@ -24,12 +69,34 @@ export function PromptContextChips({ selections, onRemove }: {
           <strong className={styles.source}>{source}</strong>
           <small className={styles.excerpt}>{excerpt(selection.text)}</small>
         </span>
-        {onRemove && <button type="button" className={styles.remove}
+        {onRemove && <button type="button" className={styles.remove} data-context-remove
           aria-label={`移除引用：${excerpt(selection.text, 24)}`} title="移除引用"
           onClick={() => onRemove(selection.id)}>
           <X size={13} aria-hidden="true" />
         </button>}
       </div>;
     })}
-  </div>;
+    {codeComments.map((comment) => {
+      const title = comment.sourceTitle?.trim() || sourceTitleFromPath(comment.sourcePath);
+      const range = formatCodeLineRange(comment);
+      return <div className={styles.chip} key={comment.id}
+        title={`${comment.comment}\n\n选中的代码：\n${comment.selectedText}`}>
+        <MessageSquare className={styles.quote} size={13} aria-hidden="true" />
+        <span className={styles.copy}>
+          <strong className={styles.source}>{title} · 第 {range} 行</strong>
+          <small className={styles.excerpt}>{excerpt(comment.comment)}</small>
+        </span>
+        {onRemoveCodeComment && <button type="button" className={styles.remove} data-context-remove
+          aria-label={`移除代码评论：${title} 第 ${range} 行`} title="移除代码评论"
+          onClick={(event) => removeCodeComment(comment.id, event.currentTarget)}>
+          <X size={13} aria-hidden="true" />
+        </button>}
+      </div>;
+    })}
+    </div>}
+    {/* 常驻 live region：从有 chip 的渲染开始就存在，移除时才改变文本，确保可播报。 */}
+    <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+      <span key={live.id}>{live.text}</span>
+    </p>
+  </>;
 }

@@ -192,6 +192,28 @@ describe('ArtifactLibraryScreen', () => {
     expect(screen.getByText('列表内.md')).toBeInTheDocument();
   });
 
+  it('P1-3 /artifacts 无输入框宿主：代码产物预览说明评论需在会话产物查看器使用，不出现假入口', async () => {
+    const user = userEvent.setup();
+    const codeItem: ArtifactViewV1 = {
+      ...item('a-code', 'demo.py'),
+      artifactType: 'text',
+      mimeType: 'text/plain',
+      relativePath: 'outputs/demo.py',
+      preview: { kind: 'code', schemaVersion: 'v1' },
+    };
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({ items: [codeItem], nextCursor: null });
+    const source = {
+      loadPreview: vi.fn(async () => ({ kind: 'text' as const, content: 'const a = 1;\nconst b = 2;' })),
+      download: vi.fn(async () => new Blob(['download'])),
+    } as unknown as ArtifactContentDataSource;
+    renderScreen(source);
+
+    await user.click(await screen.findByRole('button', { name: /demo\.py/ }));
+    expect(await screen.findByTestId('code-comment-workspace-notice'))
+      .toHaveTextContent('代码行评论需在带输入框的会话产物查看器中打开；请从对应会话打开此产物。');
+    expect(screen.queryByRole('button', { name: /添加评论/ })).not.toBeInTheDocument();
+  });
+
   it('列表先完成时详情请求仍会完成，预览不会卡在加载态', async () => {
     const detail = deferred<ArtifactViewV1>();
     vi.mocked(artifactLibraryApi.list).mockResolvedValue({ items: [item('a-1', '列表内.md')], nextCursor: null });

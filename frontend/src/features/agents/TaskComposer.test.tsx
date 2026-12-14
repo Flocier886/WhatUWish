@@ -885,3 +885,102 @@ describe('T-20261214-181 对话引用 chips 与发送序列化', () => {
     expect(screen.getByText('助手回答里的关键一段')).toBeInTheDocument();
   });
 });
+
+describe('T-20261214-185 代码评论 chips 与发送序列化', () => {
+  const selections = [{
+    id: 'selection-1', text: '助手回答里的关键一段', sourceLabel: '第 1 轮 · 助手回答',
+  }];
+  const codeComments = [{
+    id: 'code-comment-1', sourcePath: 'src/demo.ts', sourceTitle: 'demo.ts',
+    startLine: 21, endLine: 24, selectedText: 'export function run() {}', comment: '这里要处理空数组', inComposer: true,
+  }];
+
+  it('发送顺序：正文（截到 8000）→ 对话选段 → 代码评论；成功后清空两类 chips', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const onClearSelections = vi.fn();
+    const onClearCodeComments = vi.fn();
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={onSubmit} conversationSelections={selections}
+      codeComments={codeComments}
+      onClearConversationSelections={onClearSelections} onClearCodeComments={onClearCodeComments} />);
+
+    const body = 'x'.repeat(8000);
+    fireEvent.change(screen.getByLabelText('消息'), { target: { value: body } });
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+
+    const sent = onSubmit.mock.calls[0][0] as string;
+    expect(sent.startsWith(`${body}\n\n# userselect:\n\`\`\`userselect\n`)).toBe(true);
+    const selectionIndex = sent.indexOf('# userselect:');
+    const commentIndex = sent.indexOf('# Code comments:');
+    expect(commentIndex).toBeGreaterThan(selectionIndex);
+    expect(sent).toContain('## Comment 1\nFile: src/demo.ts\nSide: R\nLines: 21-24\n');
+    expect(sent).toContain('Selected text:\n```\nexport function run() {}\n```\nComment:\n这里要处理空数组');
+    expect(sent).not.toContain('inComposer');
+    expect(onClearSelections).toHaveBeenCalledOnce();
+    expect(onClearCodeComments).toHaveBeenCalledOnce();
+  });
+
+  it('正文为空但只有代码评论也能发送，内容只有代码评论尾块', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const onClear = vi.fn();
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={onSubmit} codeComments={codeComments}
+      onClearCodeComments={onClear} />);
+
+    expect(screen.getByRole('group', { name: '输入框上下文' })).toBeInTheDocument();
+    expect(screen.getByText('demo.ts · 第 21–24 行')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+
+    const sent = onSubmit.mock.calls[0][0] as string;
+    expect(sent.startsWith('# Code comments:\n\n## Comment 1\n')).toBe(true);
+    expect(sent).not.toContain('# userselect:');
+    expect(onClear).toHaveBeenCalledOnce();
+    expect(screen.queryByText(/请输入消息或引用一段对话/)).not.toBeInTheDocument();
+  });
+
+  it('发送失败时保留代码评论 chips，不清空', async () => {
+    const user = userEvent.setup();
+    const onClear = vi.fn();
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={vi.fn().mockResolvedValue(false)} codeComments={codeComments}
+      onClearCodeComments={onClear} />);
+
+    await user.type(screen.getByLabelText('消息'), '会失败');
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+    expect(onClear).not.toHaveBeenCalled();
+    expect(screen.getByText('demo.ts · 第 21–24 行')).toBeInTheDocument();
+  });
+
+  it('chip 删除回调交给页面，移除后由页面保留注释并显示“加入输入框”', async () => {
+    const onRemoveCodeComment = vi.fn();
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={vi.fn()} codeComments={codeComments}
+      onRemoveCodeComment={onRemoveCodeComment} />);
+
+    await userEvent.setup().click(screen.getByRole('button', { name: '移除代码评论：demo.ts 第 21–24 行' }));
+    expect(onRemoveCodeComment).toHaveBeenCalledWith('code-comment-1');
+  });
+
+  it('聚合超限原因显示在输入框下方', () => {
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={vi.fn()} contextBudgetNotice="代码评论和对话引用合计最多 24 条，请先移除一条引用。" />);
+    expect(screen.getByText('代码评论和对话引用合计最多 24 条，请先移除一条引用。')).toBeInTheDocument();
+  });
+
+  it('P2-2 空正文+仅上下文发送：pending 显示两类计数占位，不空白也不含协议', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const onSendPending = vi.fn();
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={onSubmit} conversationSelections={selections}
+      codeComments={codeComments} onSendPending={onSendPending} />);
+
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+    expect(onSendPending).toHaveBeenCalled();
+    expect(onSendPending.mock.calls[0][0]).toBe('引用 1 段对话 · 1 条代码评论');
+    expect(onSendPending.mock.calls[0][0]).not.toContain('#');
+    expect(onSendPending.mock.calls[0][0]).not.toContain('File:');
+  });
+});

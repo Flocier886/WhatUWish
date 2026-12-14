@@ -12,7 +12,7 @@ import {
   formatByteSize, previewCodeLanguage, previewKindMeta, previewKindSupportsSource, previewOversize,
 } from '../preview/previewKindCatalog';
 import { ArtifactRendererErrorBoundary } from '../renderers/ArtifactRendererErrorBoundary';
-import { artifactRendererRegistry, resolveArtifactPreviewDescriptor } from '../renderers/artifactRenderers';
+import { artifactRendererRegistry, previewKindSupportsLineComments, resolveArtifactPreviewDescriptor } from '../renderers/artifactRenderers';
 import { useArtifactDownload } from '../useArtifactDownload';
 import { accessPresentation, fromReference, hasVersionHistory, isPreviewAvailable } from '../view/ArtifactView';
 import { ArtifactHistoryPreview } from '../versions/ArtifactHistoryPreview';
@@ -108,6 +108,7 @@ export function ArtifactViewerPane({
   const sourceCapable = previewKindSupportsSource(descriptor?.kind) && view.access.state === 'AVAILABLE'
     && view.capabilities.preview && Boolean(Renderer) && !historySelected && !declaredOversize;
   const sourceMode = viewState.mode === 'source';
+  const sourceCommentable = previewKindSupportsLineComments(descriptor?.kind);
   const [feedback, setFeedback] = useState('');
   const feedbackTimer = useRef<number | undefined>(undefined);
   const recentRef = useRef<HTMLDetailsElement>(null);
@@ -254,15 +255,20 @@ export function ArtifactViewerPane({
         <RefreshCw className={styles.spinner} size={20} />正在加载产物…
       </div>}
 
-      {previewOpen && preview.status === 'READY' && !sourceMode && readyText !== undefined && readyText.trim() === '' &&
+      {previewOpen && preview.status === 'READY' && readyText !== undefined && readyText.trim() === '' &&
         <div className={styles.state} role="status">这个文件没有可显示的内容。</div>}
 
-      {previewOpen && preview.status === 'READY' && sourceMode && readyText !== undefined &&
-        <pre className={styles.source} data-testid="artifact-source">{readyText}</pre>}
+      {previewOpen && preview.status === 'READY' && sourceMode && readyText !== undefined
+        && readyText.trim() !== '' && !sourceCommentable && <>
+        <pre className={styles.source} data-testid="artifact-source">{readyText}</pre>
+        <p className={styles.sourceNotice} role="status">
+          当前格式的源码模式暂不支持代码行评论；请切回“预览”，或在会话产物查看器中打开代码或文本产物添加评论。
+        </p>
+      </>}
       {previewOpen && preview.status === 'READY' && sourceMode && preview.value?.kind !== 'text' &&
         <div className={styles.state} role="status">这个文件是二进制内容，没有可显示的源码；请使用预览或下载。</div>}
 
-      {previewOpen && preview.status === 'READY' && !sourceMode && Renderer && readyRenderable &&
+      {previewOpen && preview.status === 'READY' && (!sourceMode || sourceCommentable) && Renderer && readyRenderable &&
         <ArtifactRendererErrorBoundary
           resetKey={`${view.artifactId}:${view.size ?? 0}`}
           onRetry={onRefresh}
@@ -273,6 +279,7 @@ export function ArtifactViewerPane({
             scrollRootRef={scrollRootRef}
             descriptor={descriptor ?? undefined}
             fileName={view.name}
+            relativePath={view.relativePath}
             size={view.size}
             zoom={viewState.zoom}
             fitWidth={viewState.fitWidth}

@@ -1,9 +1,15 @@
 .scroll { min-width: 0; overflow: auto; }
+.scroll:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .lines { margin: 0; padding: 6px 0; list-style: none; }
-.line { display: flex; align-items: flex-start; min-height: 20px; }
+.lineItem { display: block; min-width: 0; }
+.line { display: flex; align-items: flex-start; min-height: 20px; min-width: 0; }
 .line:hover { background: var(--surface-soft); }
 .lineNo {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 2px;
   width: 44px;
   padding-right: 10px;
   color: var(--muted);
@@ -13,10 +19,38 @@
   text-align: right;
   user-select: none;
 }
+.lineNoText { min-width: 0; }
 .code { min-width: 0; flex: 1; font-family: var(--font-mono); font-size: 12px; line-height: 1.65; white-space: pre; }
 .scroll[data-wrap='true'] .code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .noNumbers .lineNo { display: none; }
 .noNumbers .code { padding-left: 10px; }
+
+/* T-20261214-185：代码行评论的行选择层（仅 interactive 代码查看器启用）。 */
+.interactive .line { min-height: 22px; }
+.interactive .lineNo { cursor: pointer; touch-action: none; }
+.interactive .lineNo:hover { color: var(--ink-soft); }
+.interactive .line.commented { background: color-mix(in srgb, var(--brand) 5%, transparent); }
+.interactive .line.selected { background: var(--brand-soft); box-shadow: inset 2px 0 0 var(--brand); }
+.interactive .line.selected .lineNo { color: var(--brand); font-weight: 600; }
+.scroll.interactive:focus-visible .line.activeLine { outline: 2px solid var(--brand); outline-offset: -2px; }
+.gutterMarker {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 20px;
+  margin-left: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--brand);
+  cursor: pointer;
+}
+.gutterMarker:hover { background: var(--brand-soft); }
+.gutterMarker:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.afterLine { min-width: 0; }
 
 .plain { color: var(--ink); }
 .comment { color: var(--muted-soft); font-style: italic; }
@@ -27,3 +61,10 @@
 .type { color: var(--success); }
 .property { color: var(--ink-soft); }
 .punctuation { color: var(--ink-soft); }
+
+@media (max-width: 560px) {
+  .interactive .line { min-height: 40px; align-items: center; }
+  .interactive .lineNo { width: 48px; min-height: 40px; align-items: center; }
+  .interactive .code { line-height: 40px; }
+  .gutterMarker { width: 32px; height: 40px; margin-left: -8px; }
+}

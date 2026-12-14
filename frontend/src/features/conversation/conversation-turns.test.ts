@@ -4,6 +4,7 @@ import {
   buildConversationTurns, formatTurnTime, PENDING_TURN_ID, RECENT_TURN_HYDRATION_COUNT, TURN_NAVIGATOR_MIN_TURNS,
   turnAssistantPreview, turnDurationMs, turnStatusLabel, turnUserPreview,
 } from './conversation-turns';
+import { serializePromptContexts, type CodeCommentAttachment } from '@/features/prompt-contexts/codeCommentContext';
 
 const run = (overrides: Partial<RunSummary> = {}): RunSummary => ({
   runId: 'run-1',
@@ -46,6 +47,53 @@ describe('conversation-turns', () => {
     ]);
     expect(tailOnly.userPreview).toBe('引用 1 段对话');
     expect(tailOnly.userPreview).not.toContain('# userselect');
+  });
+
+  it('T-185 尾块遮蔽四类：仅 userselect、仅 code comments、两者同时、空正文两者同时', () => {
+    const codeComment: CodeCommentAttachment = {
+      id: 'c-1', sourcePath: 'src/demo.ts', sourceTitle: 'demo.ts',
+      startLine: 12, endLine: 12, selectedText: 'const a = 1;', comment: '改成 let',
+    };
+    const selection = { id: 's-1', text: '选段' };
+    const cases: Array<{ name: string; task: string; expected: string }> = [
+      {
+        name: '仅 userselect',
+        task: [
+          '正文一',
+          '',
+          '# userselect:',
+          '```userselect',
+          JSON.stringify([{ text: selection.text }]),
+          '```',
+        ].join('\n'),
+        expected: '正文一',
+      },
+      {
+        name: '仅 code comments',
+        task: serializePromptContexts('', [], [codeComment]),
+        expected: '1 条代码评论',
+      },
+      {
+        name: '两者同时（有正文）',
+        task: serializePromptContexts('两者同时', [selection], [codeComment]),
+        expected: '两者同时',
+      },
+      {
+        name: '空正文两者同时',
+        task: serializePromptContexts('', [selection], [codeComment]),
+        expected: '引用 1 段对话 · 1 条代码评论',
+      },
+    ];
+    for (const item of cases) {
+      const [turn] = buildConversationTurns([run({ task: item.task })]);
+      expect(turn.userPreview, item.name).toBe(item.expected);
+      expect(turn.userPreview, item.name).not.toContain('# userselect');
+      expect(turn.userPreview, item.name).not.toContain('# Code comments');
+      expect(turn.userPreview, item.name).not.toContain('File:');
+      expect(turn.userPreview, item.name).not.toContain('```');
+    }
+    const [emptyOnly] = buildConversationTurns([run({ task: serializePromptContexts('', [], []) })]);
+    expect(emptyOnly.userPreview).toBe('（空消息）');
   });
 
   it('时间当天的显示 HH:mm，跨天补 MM-DD；非法值不伪造时间', () => {

@@ -5,7 +5,6 @@ import { ArtifactRendererRegistry } from './ArtifactRendererRegistry';
 import { MarkdownArtifactRenderer, type ArtifactRendererProps } from './MarkdownArtifactRenderer';
 import { SandboxedHtmlArtifactRenderer } from './SandboxedHtmlArtifactRenderer';
 import { ImageArtifactRenderer } from './ImageArtifactRenderer';
-import { TextArtifactRenderer } from './TextArtifactRenderer';
 import { DocxArtifactRenderer } from './DocxArtifactRenderer';
 import { SpreadsheetArtifactRenderer } from './SpreadsheetArtifactRenderer';
 import { PptxArtifactRenderer } from './pptx/PptxArtifactRenderer';
@@ -60,6 +59,11 @@ function LazyPdfArtifactRenderer(props: ArtifactRendererProps): ReactNode {
 
 export type ArtifactRendererComponent = ComponentType<ArtifactRendererProps>;
 
+/** T-20261214-185：源码模式也只有代码/文本产物复用可评论代码查看器；其余格式给出可读原因。 */
+export function previewKindSupportsLineComments(kind?: string | null): boolean {
+  return kind === 'code' || kind === 'text';
+}
+
 /**
  * 展示分派：`.diff/.patch` 或 `language=diff|patch` 复用 diff renderer。
  * 只改前端读取面，不改变后端默认 preview 派生。
@@ -82,7 +86,7 @@ export const artifactRendererRegistry = new ArtifactRendererRegistry<ArtifactRen
   .register({ kind: 'pdf', schemaVersion: 'v1' }, LazyPdfArtifactRenderer)
   .register({ kind: 'docx', schemaVersion: 'v1' }, DocxArtifactRenderer)
   .register({ kind: 'spreadsheet', schemaVersion: 'v1' }, SpreadsheetArtifactRenderer)
-  .register({ kind: 'text', schemaVersion: 'v1' }, TextArtifactRenderer)
+  .register({ kind: 'text', schemaVersion: 'v1' }, withSuspense(CodeArtifactRenderer, '正在加载文本预览…'))
   .register({ kind: 'pptx', schemaVersion: 'v1' }, PptxArtifactRenderer, { chrome: 'viewport' })
   .register({ kind: 'legacy-doc', schemaVersion: 'v1' }, LegacyDocArtifactRenderer)
   .register({ kind: 'svg', schemaVersion: 'v1' }, withSuspense(SvgArtifactRenderer, '正在加载 SVG 预览…'))

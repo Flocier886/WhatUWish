@@ -36,11 +36,18 @@ import { useRuntimeWorkspaceSelection } from '@/features/runtime-workspace/useRu
 import { GenUiActionBridge } from '@/features/genui/GenUiActionBridge';
 import { projectGenUiCanvases } from '@/features/genui/projectGenUiCanvases';
 import {
-  addConversationSelection, parsePromptConversationSelections, removeConversationSelection,
+  addConversationSelection, removeConversationSelection,
   type ConversationSelectionAddResult, type ConversationSelectionAttachment, type ConversationSelectionInput,
 } from '@/features/prompt-contexts/conversationSelectionContext';
+import {
+  addCodeComment, clearCodeCommentsFromComposer, codeCommentKey, mergeRestoredCodeComments, parsePromptContexts,
+  removeCodeComment, serializePromptContexts, setCodeCommentInComposer, updateCodeComment,
+  type CodeCommentAttachment, type CodeCommentDraftInput, type CodeCommentMutationResult,
+} from '@/features/prompt-contexts/codeCommentContext';
+import { CodeCommentWorkspaceContext } from '@/features/prompt-contexts/codeCommentBridge';
 
 const EMPTY_CONVERSATION_SELECTIONS: ConversationSelectionAttachment[] = [];
+const EMPTY_CODE_COMMENTS: CodeCommentAttachment[] = [];
 
 /**
  * T-20261211-109：检查器不是首屏阅读消息的必需内容，打开时才开始下载；
@@ -60,14 +67,18 @@ function runStatusLabel(status?: string): string {
 }
 
 /**
- * T-20261214-181 R1：待启动气泡只展示用户可见正文。
- * `run.task` / 提交的 task 可能带 `# userselect:` 协议尾块；解析后正文为空但仍有引用时，
- * 用引用数量占位，既不让气泡空白数秒，也不把协议原文渲染到主对话。
+ * T-20261214-181/185 R1：待启动气泡只展示用户可见正文与上下文数量。
+ * `run.task` 可能带 `# userselect:` / `# Code comments:` 协议尾块；解析后正文为空但仍有上下文时，
+ * 用数量占位，既不让气泡空白数秒，也不把协议原文渲染到主对话。
  */
 function pendingRunDisplayTask(task: string): string {
-  const { visibleContent, references } = parsePromptConversationSelections(task);
+  const { visibleContent, conversationSelections, codeCommentAttachments } = parsePromptContexts(task);
   const visible = visibleContent.trim();
-  return visible || (references.length > 0 ? `引用 ${references.length} 段对话` : '');
+  if (visible) return visible;
+  const counts: string[] = [];
+  if (conversationSelections.length > 0) counts.push(`引用 ${conversationSelections.length} 段对话`);
+  if (codeCommentAttachments.length > 0) counts.push(`${codeCommentAttachments.length} 条代码评论`);
+  return counts.join(' · ');
 }
 
 /** 桌面 ≥901 停靠列；≤900 继续全屏 sheet。 */
@@ -224,21 +235,110 @@ export function ChatPage() {
     selectionsBySessionRef.current = { ...selectionsBySessionRef.current, [targetSessionId]: next };
     setSelectionsBySession(selectionsBySessionRef.current);
   }, []);
+  // T-20261214-185：代码评论/注释按会话隔离；发送成功后 chips 清空（inComposer=false），注释保留。
+  const [codeCommentsBySession, setCodeCommentsBySession] = useState<Record<string, CodeCommentAttachment[]>>({});
+  const codeCommentsBySessionRef = useRef(codeCommentsBySession);
+  const codeComments = codeCommentsBySession[sessionId] ?? EMPTY_CODE_COMMENTS;
+  const composerCodeComments = useMemo(
+    () => codeComments.filter((comment) => comment.inComposer !== false),
+    [codeComments],
+  );
+  const [contextBudgetNotice, setContextBudgetNotice] = useState<string>();
+  const restoredCodeCommentTasksRef = useRef<Map<string, { task: string; attachments: CodeCommentAttachment[] }>>(new Map());
+  const setSessionCodeComments = useCallback((targetSessionId: string, next: CodeCommentAttachment[]) => {
+    codeCommentsBySessionRef.current = { ...codeCommentsBySessionRef.current, [targetSessionId]: next };
+    setCodeCommentsBySession(codeCommentsBySessionRef.current);
+  }, []);
+  useEffect(() => { setContextBudgetNotice(undefined); }, [sessionId]);
   const handleQuoteConversationSelection = useCallback((input: ConversationSelectionInput): ConversationSelectionAddResult => {
     const current = selectionsBySessionRef.current[sessionId] ?? EMPTY_CONVERSATION_SELECTIONS;
-    const result = addConversationSelection(current, input);
+    const currentComments = codeCommentsBySessionRef.current[sessionId] ?? EMPTY_CODE_COMMENTS;
+    const inComposer = currentComments.filter((comment) => comment.inComposer !== false);
+    const result = addConversationSelection(current, input, {
+      otherContextCount: inComposer.length,
+      measureSerializedLength: (next) => serializePromptContexts('', next, inComposer).length,
+    });
     if (result.ok && !result.duplicate && result.attachment) {
       setSessionConversationSelections(sessionId, [...current, result.attachment]);
+      setContextBudgetNotice(undefined);
+    } else if (!result.ok && result.message?.startsWith('代码评论和对话引用')) {
+      setContextBudgetNotice(result.message);
     }
     return result;
   }, [sessionId, setSessionConversationSelections]);
   const handleRemoveConversationSelection = useCallback((id: string) => {
     const current = selectionsBySessionRef.current[sessionId] ?? EMPTY_CONVERSATION_SELECTIONS;
     setSessionConversationSelections(sessionId, removeConversationSelection(current, id));
+    setContextBudgetNotice(undefined);
   }, [sessionId, setSessionConversationSelections]);
   const handleClearConversationSelections = useCallback(() => {
     setSessionConversationSelections(sessionId, EMPTY_CONVERSATION_SELECTIONS);
   }, [sessionId, setSessionConversationSelections]);
+  const handleAddCodeComment = useCallback((input: CodeCommentDraftInput): CodeCommentMutationResult => {
+    const currentComments = codeCommentsBySessionRef.current[sessionId] ?? EMPTY_CODE_COMMENTS;
+    const selections = selectionsBySessionRef.current[sessionId] ?? EMPTY_CONVERSATION_SELECTIONS;
+    const result = addCodeComment(currentComments, selections, input);
+    if (result.ok && result.attachment) {
+      setSessionCodeComments(sessionId, [...currentComments, result.attachment]);
+      setContextBudgetNotice(result.message);
+    } else if (result.message) {
+      setContextBudgetNotice(result.message);
+    }
+    return result;
+  }, [sessionId, setSessionCodeComments]);
+  const handleUpdateCodeComment = useCallback((id: string, comment: string): CodeCommentMutationResult => {
+    const currentComments = codeCommentsBySessionRef.current[sessionId] ?? EMPTY_CODE_COMMENTS;
+    const selections = selectionsBySessionRef.current[sessionId] ?? EMPTY_CONVERSATION_SELECTIONS;
+    const result = updateCodeComment(currentComments, selections, id, comment);
+    if (result.ok && result.attachment) {
+      setSessionCodeComments(sessionId, currentComments.map((item) => item.id === id ? result.attachment! : item));
+      setContextBudgetNotice(undefined);
+    } else if (result.message?.startsWith('代码评论和对话引用')) {
+      setContextBudgetNotice(result.message);
+    }
+    return result;
+  }, [sessionId, setSessionCodeComments]);
+  const handleRemoveCodeComment = useCallback((id: string) => {
+    const currentComments = codeCommentsBySessionRef.current[sessionId] ?? EMPTY_CODE_COMMENTS;
+    setSessionCodeComments(sessionId, removeCodeComment(currentComments, id));
+    setContextBudgetNotice(undefined);
+  }, [sessionId, setSessionCodeComments]);
+  const handleSetCodeCommentInComposer = useCallback((id: string, inComposer: boolean): CodeCommentMutationResult => {
+    const currentComments = codeCommentsBySessionRef.current[sessionId] ?? EMPTY_CODE_COMMENTS;
+    const selections = selectionsBySessionRef.current[sessionId] ?? EMPTY_CONVERSATION_SELECTIONS;
+    const result = setCodeCommentInComposer(currentComments, selections, id, inComposer);
+    if (result.ok && result.attachment) {
+      setSessionCodeComments(sessionId, currentComments.map((item) => item.id === id ? result.attachment! : item));
+      setContextBudgetNotice(undefined);
+    } else if (result.message) {
+      setContextBudgetNotice(result.message);
+    }
+    return result;
+  }, [sessionId, setSessionCodeComments]);
+  /** 输入框 chip 移除：注释保留在代码区，inComposer 置 false（显示“加入输入框”）。 */
+  const handleRemoveCodeCommentFromComposer = useCallback((id: string) => {
+    handleSetCodeCommentInComposer(id, false);
+  }, [handleSetCodeCommentInComposer]);
+  const handleClearCodeCommentsFromComposer = useCallback(() => {
+    const currentComments = codeCommentsBySessionRef.current[sessionId] ?? EMPTY_CODE_COMMENTS;
+    setSessionCodeComments(sessionId, clearCodeCommentsFromComposer(currentComments));
+    setContextBudgetNotice(undefined);
+  }, [sessionId, setSessionCodeComments]);
+  const restoreCodeCommentsForComposer = useCallback((targetSessionId: string, parsed: readonly CodeCommentAttachment[]) => {
+    if (parsed.length === 0) return;
+    const currentComments = codeCommentsBySessionRef.current[targetSessionId] ?? EMPTY_CODE_COMMENTS;
+    const next = [...currentComments];
+    for (const [index, attachment] of parsed.entries()) {
+      const key = codeCommentKey(attachment);
+      const existingIndex = next.findIndex((item) => codeCommentKey(item) === key);
+      if (existingIndex >= 0) {
+        next[existingIndex] = { ...next[existingIndex], inComposer: true };
+      } else {
+        next.push({ ...attachment, id: `restored-composer-${attachment.id}-${index}`, inComposer: true });
+      }
+    }
+    setSessionCodeComments(targetSessionId, next);
+  }, [setSessionCodeComments]);
   // 点击发送到首个 RUN_CREATED 之间的本地待启动反馈；不写入 Runtime Event。
   const [pending, setPending] = useState<PendingRunState & { runId?: string }>();
   const [suggestedTask, setSuggestedTask] = useState('');
@@ -322,6 +422,38 @@ export function ChatPage() {
     }),
     [state.activeSessionId, state.runIdsBySession, state.runsById],
   );
+  /**
+   * T-20261214-185 P2-1：刷新/回放/切会话后从会话内 run.task 恢复代码区注释。
+   * 必须与画面同源：turnRuns 由 selectSessionRuns 生成（startedAt 升序、跳过
+   * isSuperseded），保证 mergeRestoredCodeComments 的“后者最新”契约成立，
+   * 也避免被 EDIT/回退替代的旧 Run 把已删除评论复活。
+   */
+  useEffect(() => {
+    const currentComments = codeCommentsBySessionRef.current[sessionId] ?? EMPTY_CODE_COMMENTS;
+    const runTasks: { runId: string; attachments: readonly CodeCommentAttachment[]; changed: boolean }[] = [];
+    let hasChangedTask = false;
+    for (const run of turnRuns) {
+      const task = run.task;
+      if (!task) continue;
+      let entry = restoredCodeCommentTasksRef.current.get(run.runId);
+      let changed = false;
+      if (!entry || entry.task !== task) {
+        entry = { task, attachments: parsePromptContexts(task).codeCommentAttachments };
+        restoredCodeCommentTasksRef.current.set(run.runId, entry);
+        changed = true;
+        hasChangedTask = true;
+      }
+      runTasks.push({ runId: run.runId, attachments: entry.attachments, changed });
+    }
+    if (runTasks.length === 0 || !hasChangedTask) return;
+    const next = mergeRestoredCodeComments(currentComments, runTasks);
+    const changed = next.length !== currentComments.length || next.some((comment, index) => {
+      const previous = currentComments[index];
+      return !previous || previous.id !== comment.id || previous.comment !== comment.comment
+        || previous.inComposer !== comment.inComposer;
+    });
+    if (changed) setSessionCodeComments(sessionId, next);
+  }, [sessionId, setSessionCodeComments, turnRuns]);
   // T-154：导航/回合共享同一份水合状态；事件数只在 ready 时交给轮模型。
   const turnEventCountByRunId = useMemo(() => Object.fromEntries(turnRuns.map((run) => [
     run.runId, (state.eventsByRunId[run.runId] ?? []).length,
@@ -849,12 +981,14 @@ export function ChatPage() {
     if (!run || sessionArchived || !isTerminalStatus(run.status)) return;
     setSupersedeNotice(undefined);
     setEditSupersede({ mode: 'EDIT', runId });
-    // 编辑只回填可见正文；原引用恢复为 chips，避免把尾块当正文再拼一次。
-    const parsed = parsePromptConversationSelections(run.task);
+    // 编辑只回填可见正文；原引用与代码评论恢复为 chips，避免把尾块当正文再拼一次。
+    const parsed = parsePromptContexts(run.task);
     const turnNumber = turnRuns.findIndex((item) => item.runId === runId) + 1;
     const sourceLabel = turnNumber > 0 ? `第 ${turnNumber} 轮 · 助手回答` : '助手回答';
     composer.setDraft(draftKey, parsed.visibleContent);
-    setSessionConversationSelections(sessionId, parsed.references.map((reference) => ({ ...reference, sourceLabel })));
+    setSessionConversationSelections(sessionId, parsed.conversationSelections.map((reference) => ({ ...reference, sourceLabel })));
+    restoreCodeCommentsForComposer(sessionId, parsed.codeCommentAttachments);
+    setContextBudgetNotice(undefined);
     window.requestAnimationFrame(() => requestComposerFocus());
   };
 
@@ -906,11 +1040,13 @@ export function ChatPage() {
       const result = await revertRun(runId);
       // 会话重拉是权威收敛；即使当前已 READY，selectSession 也只后台刷新、不闪空。
       await selectSession(sessionId);
-      const parsed = parsePromptConversationSelections(queryText);
+      const parsed = parsePromptContexts(queryText);
       const turnNumber = turnRuns.findIndex((item) => item.runId === runId) + 1;
       const sourceLabel = turnNumber > 0 ? `第 ${turnNumber} 轮 · 助手回答` : '助手回答';
       composer.setDraft(draftKey, parsed.visibleContent);
-      setSessionConversationSelections(sessionId, parsed.references.map((reference) => ({ ...reference, sourceLabel })));
+      setSessionConversationSelections(sessionId, parsed.conversationSelections.map((reference) => ({ ...reference, sourceLabel })));
+      restoreCodeCommentsForComposer(sessionId, parsed.codeCommentAttachments);
+      setContextBudgetNotice(undefined);
       setSupersedeNotice({ tone: 'info', text: `已回退 ${result.count} 轮，可修改后重新发送。` });
       window.requestAnimationFrame(() => requestComposerFocus());
       return { ok: true };
@@ -1111,7 +1247,16 @@ export function ChatPage() {
         </Suspense>}
   </>;
 
-  return <WorkbenchLayout title={activeSessionTitle}
+  const codeCommentWorkspace = useMemo(() => ({
+    comments: codeComments,
+    addComment: handleAddCodeComment,
+    updateComment: handleUpdateCodeComment,
+    removeComment: handleRemoveCodeComment,
+    setInComposer: handleSetCodeCommentInComposer,
+  }), [codeComments, handleAddCodeComment, handleUpdateCodeComment, handleRemoveCodeComment, handleSetCodeCommentInComposer]);
+
+  return <CodeCommentWorkspaceContext.Provider value={codeCommentWorkspace}>
+  <WorkbenchLayout title={activeSessionTitle}
     subtitle={displaySessionViewState === 'READY' ? (waitingSubtitle ?? undefined) : '会话'} actions={actions}>
     <SessionRouteSync sessionId={sessionId} />
     <GenUiActionBridge busy={composer.submitting || state.streamState === 'STREAMING'} sendMessage={(message) => { void submit(message); }} />
@@ -1195,6 +1340,10 @@ export function ChatPage() {
                       conversationSelections={conversationSelections}
                       onRemoveConversationSelection={handleRemoveConversationSelection}
                       onClearConversationSelections={handleClearConversationSelections}
+                      codeComments={composerCodeComments}
+                      onRemoveCodeComment={handleRemoveCodeCommentFromComposer}
+                      onClearCodeComments={handleClearCodeCommentsFromComposer}
+                      contextBudgetNotice={contextBudgetNotice}
                       supersedeBanner={editSupersede ? {
                         text: '编辑并重跑 · 将替换最后一轮',
                         dismissLabel: '取消编辑并重跑模式',
@@ -1231,5 +1380,6 @@ export function ChatPage() {
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>)}
-  </WorkbenchLayout>;
+  </WorkbenchLayout>
+  </CodeCommentWorkspaceContext.Provider>;
 }

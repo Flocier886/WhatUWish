@@ -1,11 +1,13 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ArtifactReference } from '@/domain/runtime/types';
+import { CodeCommentWorkspaceContext, type CodeCommentWorkspaceValue } from '@/features/prompt-contexts/codeCommentBridge';
 import type { ArtifactContentDataSource } from '../gateway/ArtifactContentDataSource';
 import type { ArtifactViewV1 } from '../view/ArtifactView';
 import { ArtifactViewerPane } from './ArtifactViewerPane';
 import { createArtifactPreviewCache } from './useArtifactPreviewCache';
-import { DEFAULT_VIEWER_STATE } from './viewState';
+import { DEFAULT_VIEWER_STATE, type ArtifactViewerState } from './viewState';
 
 const base: ArtifactReference = {
   artifactId: 'art-oversize',
@@ -45,20 +47,26 @@ function dataSource(): ArtifactContentDataSource {
   } as unknown as ArtifactContentDataSource;
 }
 
-function renderPane(artifact: ArtifactReference, source = dataSource()) {
-  return render(<ArtifactViewerPane
+function renderPane(
+  artifact: ArtifactReference,
+  source = dataSource(),
+  viewState: ArtifactViewerState = DEFAULT_VIEWER_STATE,
+  wrap?: (children: ReactNode) => ReactNode,
+) {
+  const content = <ArtifactViewerPane
     artifact={artifact}
     runId="run-1"
     dataSource={source}
     cache={createArtifactPreviewCache()}
     refreshToken={0}
-    viewState={DEFAULT_VIEWER_STATE}
+    viewState={viewState}
     onViewStateChange={vi.fn()}
     onRefresh={vi.fn()}
     onBackToList={vi.fn()}
     recentGroups={[]}
     onSelectArtifact={vi.fn()}
-  />);
+  />;
+  return render(wrap ? wrap(content) : content);
 }
 
 describe('ArtifactViewerPane 类型展示（T-171）', () => {
@@ -116,5 +124,58 @@ describe('ArtifactViewerPane oversize', () => {
     expect(screen.getByText(/此格式暂不支持预览/)).toBeInTheDocument();
     expect(screen.queryByTestId('artifact-oversize')).not.toBeInTheDocument();
     expect(source.loadPreview).not.toHaveBeenCalled();
+  });
+});
+
+describe('T-185 源码模式可评论 / 不可评论说明（P1-2）', () => {
+  function previewSource(content: string): ArtifactContentDataSource {
+    return {
+      loadPreview: vi.fn().mockResolvedValue({ kind: 'text', content }),
+      download: vi.fn().mockResolvedValue(new Blob(['x'])),
+      inspectPreview: vi.fn(),
+    } as unknown as ArtifactContentDataSource;
+  }
+
+  it('code 产物源码模式复用可评论代码查看器，可直接选行打开草稿', async () => {
+    const workspace: CodeCommentWorkspaceValue = {
+      comments: [],
+      addComment: vi.fn(),
+      updateComment: vi.fn(),
+      removeComment: vi.fn(),
+      setInComposer: vi.fn(),
+    };
+    const { container } = renderPane(
+      artifactWith(view({
+        name: 'demo.ts', mimeType: 'text/typescript', relativePath: 'outputs/demo.ts', size: 32,
+        preview: { kind: 'code', schemaVersion: 'v1' },
+        capabilities: { preview: true, download: true },
+      })),
+      previewSource('const a = 1;\nconst b = 2;'),
+      { ...DEFAULT_VIEWER_STATE, mode: 'source' },
+      (children) => <CodeCommentWorkspaceContext.Provider value={workspace}>{children}</CodeCommentWorkspaceContext.Provider>,
+    );
+    expect(await screen.findByTestId('code-renderer')).toBeInTheDocument();
+    expect(screen.queryByTestId('artifact-source')).not.toBeInTheDocument();
+    await waitFor(() => expect(container.querySelector('[data-line-handle="1"]')).not.toBeNull());
+    fireEvent.mouseDown(container.querySelector('[data-line-handle="1"]')!);
+    fireEvent.mouseUp(window);
+    fireEvent.click(await screen.findByRole('button', { name: '添加评论，第 1 行' }));
+    expect(await screen.findByPlaceholderText('写下这里要怎么改')).toHaveFocus();
+  });
+
+  it('markdown 源码模式保留源码并明确说明暂不支持行评论及下一步', async () => {
+    renderPane(
+      artifactWith(view({
+        name: 'report.md', mimeType: 'text/markdown', relativePath: 'outputs/report.md', size: 16,
+        preview: { kind: 'markdown', schemaVersion: 'v1' },
+        capabilities: { preview: true, download: true },
+      })),
+      previewSource('# 标题\n正文'),
+      { ...DEFAULT_VIEWER_STATE, mode: 'source' },
+    );
+    expect(await screen.findByTestId('artifact-source')).toHaveTextContent('# 标题');
+    expect(screen.getByText(/当前格式的源码模式暂不支持代码行评论/)).toBeInTheDocument();
+    expect(screen.getByText(/在会话产物查看器中打开代码或文本产物添加评论/)).toBeInTheDocument();
+    expect(screen.queryByTestId('code-renderer')).not.toBeInTheDocument();
   });
 });

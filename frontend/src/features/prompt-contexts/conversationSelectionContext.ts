@@ -12,8 +12,12 @@
  * ```
  */
 
+import { parsePromptCodeComments } from './codeCommentTail';
+
 export const MAX_PROMPT_CONTEXT_COUNT = 24;
 export const MAX_PROMPT_CONTEXT_TOTAL_CHARS = 24_000;
+export const PROMPT_CONTEXT_COUNT_LIMIT_MESSAGE = `代码评论和对话引用合计最多 ${MAX_PROMPT_CONTEXT_COUNT} 条，请先移除一条引用。`;
+export const PROMPT_CONTEXT_CHARS_LIMIT_MESSAGE = `代码评论和对话引用合计不能超过 ${MAX_PROMPT_CONTEXT_TOTAL_CHARS.toLocaleString('en-US')} 字符，请缩短评论后再试。`;
 
 const BLOCK_TITLE = '# userselect:';
 const BLOCK_FENCE = 'userselect';
@@ -104,14 +108,48 @@ export function parsePromptConversationSelections(text: string): ParsedConversat
 }
 
 /**
- * T-20261214-184：展示层统一读取 `run.task` 的可见正文。
+ * T-20261214-184/185：展示层统一读取 `run.task` 的可见正文。
  *
- * `# userselect:` 尾块只用于发送给模型，不进入轮次导航、检查器分组等可见面；
- * 解析失败时回退原文（与 `parsePromptConversationSelections` 一致）。
+ * 同时剥除 `# userselect:` 与 `# Code comments:` 两类尾块（只发给模型，不进入
+ * 轮次导航、检查器分组等可见面）。解析失败时回退原文（与各 parser 一致）。
+ *
+ * 兼容现有调用方（只读 `text`/`referenceCount`）：当正文为空且存在代码评论尾块时，
+ * 把可读计数占位放进 `text`（如 `引用 2 段对话 · 1 条代码评论` / `1 条代码评论`）；
+ * 仅对话选段时保留 `text=''`，由调用方按 `referenceCount` 显示“引用 N 段对话”。
  */
 export function visibleRunTask(task: string): { text: string; referenceCount: number } {
-  const { visibleContent, references } = parsePromptConversationSelections(task);
-  return { text: visibleContent.trim(), referenceCount: references.length };
+  const code = parsePromptCodeComments(task);
+  const { visibleContent, references } = parsePromptConversationSelections(code.visibleContent);
+  const text = visibleContent.trim();
+  const referenceCount = references.length;
+  const codeCommentCount = code.codeCommentAttachments.length;
+  if (text) return { text, referenceCount };
+  if (codeCommentCount > 0) {
+    const counts: string[] = [];
+    if (referenceCount > 0) counts.push(`引用 ${referenceCount} 段对话`);
+    counts.push(`${codeCommentCount} 条代码评论`);
+    return { text: counts.join(' · '), referenceCount };
+  }
+  return { text: '', referenceCount };
+}
+
+/**
+ * T-20261214-185：聚合预算口径与 master `types.ts` 对齐。
+ *
+ * 条数：对话选段 + 代码评论合计 ≤24；
+ * 字符：按**序列化尾块（空正文）长度**计算，不是原始文本长度求和。
+ */
+export interface PromptContextBudgetOptions {
+  /** 其他类型上下文（代码评论）当前在输入框中的条数。 */
+  otherContextCount?: number;
+  /** 用完整上下文序列化长度重算预算；缺省只按对话选段尾块计算。 */
+  measureSerializedLength?: (selections: readonly ConversationSelectionAttachment[]) => number;
+}
+
+export function serializedConversationSelectionLength(
+  selections: readonly ConversationSelectionAttachment[],
+): number {
+  return buildPromptWithConversationSelections('', selections).length;
 }
 
 /**
@@ -121,6 +159,7 @@ export function visibleRunTask(task: string): { text: string; referenceCount: nu
 export function addConversationSelection(
   current: readonly ConversationSelectionAttachment[],
   input: ConversationSelectionInput,
+  budget: PromptContextBudgetOptions = {},
 ): ConversationSelectionAddResult {
   const text = input.text.trim();
   if (!text) return { ok: false, message: '选中的内容为空，无法引用。' };
@@ -130,27 +169,26 @@ export function addConversationSelection(
     && item.sourceLabel === sourceLabel);
   if (duplicate) return { ok: true, duplicate: true };
 
-  if (current.length >= MAX_PROMPT_CONTEXT_COUNT) {
-    return { ok: false, message: `最多引用 ${MAX_PROMPT_CONTEXT_COUNT} 段对话，请先删除已引用的内容。` };
-  }
-  const totalChars = current.reduce((sum, item) => sum + item.text.length, 0);
-  if (totalChars + text.length > MAX_PROMPT_CONTEXT_TOTAL_CHARS) {
-    return {
-      ok: false,
-      message: `引用的对话内容合计不能超过 ${MAX_PROMPT_CONTEXT_TOTAL_CHARS.toLocaleString()} 字符，请减少后再试。`,
-    };
+  if (current.length + (budget.otherContextCount ?? 0) >= MAX_PROMPT_CONTEXT_COUNT) {
+    return { ok: false, message: PROMPT_CONTEXT_COUNT_LIMIT_MESSAGE };
   }
 
   const path = input.path?.trim();
-  return {
-    ok: true,
-    attachment: {
-      id: createSelectionId(),
-      text,
-      ...(path ? { path } : {}),
-      ...(sourceLabel ? { sourceLabel } : {}),
-    },
+  const candidate: ConversationSelectionAttachment = {
+    id: createSelectionId(),
+    text,
+    ...(path ? { path } : {}),
+    ...(sourceLabel ? { sourceLabel } : {}),
   };
+  const next = [...current, candidate];
+  const serializedLength = budget.measureSerializedLength
+    ? budget.measureSerializedLength(next)
+    : serializedConversationSelectionLength(next);
+  if (serializedLength > MAX_PROMPT_CONTEXT_TOTAL_CHARS) {
+    return { ok: false, message: PROMPT_CONTEXT_CHARS_LIMIT_MESSAGE };
+  }
+
+  return { ok: true, attachment: candidate };
 }
 
 export function removeConversationSelection(

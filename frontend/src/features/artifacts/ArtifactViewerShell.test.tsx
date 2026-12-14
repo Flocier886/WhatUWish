@@ -1,7 +1,8 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { ArtifactReference } from '@/domain/runtime/types';
+import { CodeCommentWorkspaceContext, type CodeCommentWorkspaceValue } from '@/features/prompt-contexts/codeCommentBridge';
 import { ArtifactViewerShell } from './ArtifactViewerShell';
 import type { ArtifactContentDataSource } from './gateway/ArtifactContentDataSource';
 import type { ArtifactViewV1 } from './view/ArtifactView';
@@ -65,10 +66,44 @@ describe('ArtifactViewerShell', () => {
     expect(await screen.findByRole('heading', { name: '正文标题' })).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('button', { name: '源码' }));
     expect(screen.getByTestId('artifact-source')).toHaveTextContent('# 正文标题');
+    expect(screen.getByText(/当前格式的源码模式暂不支持代码行评论/)).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: '正文标题' })).not.toBeInTheDocument();
     expect(dataSource.loadPreview).toHaveBeenCalledTimes(1);
     await userEvent.setup().click(screen.getByRole('button', { name: '预览' }));
     expect(await screen.findByRole('heading', { name: '正文标题' })).toBeInTheDocument();
+  });
+
+  it('P1-2 code 产物源码模式通过 ArtifactPreviewContent 复用可评论代码查看器（带 relativePath）', async () => {
+    const workspace: CodeCommentWorkspaceValue = {
+      comments: [],
+      addComment: vi.fn(),
+      updateComment: vi.fn(),
+      removeComment: vi.fn(),
+      setInComposer: vi.fn(),
+    };
+    const dataSource = source({
+      loadPreview: vi.fn().mockResolvedValue({ kind: 'text', content: 'const a = 1;\nconst b = 2;' }),
+    });
+    const { container } = render(<CodeCommentWorkspaceContext.Provider value={workspace}>
+      <ArtifactViewerShell
+        artifact={artifactWith(view({
+          name: 'demo.ts', mimeType: 'text/typescript', relativePath: 'outputs/demo.ts',
+          preview: { kind: 'code', schemaVersion: 'v1' },
+        }))}
+        runId="run-1"
+        dataSource={dataSource}
+      />
+    </CodeCommentWorkspaceContext.Provider>);
+    expect(await screen.findByTestId('code-renderer', {}, { timeout: 5000 })).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: '源码' }));
+    expect(screen.queryByTestId('artifact-source')).not.toBeInTheDocument();
+    expect(await screen.findByTestId('code-renderer')).toBeInTheDocument();
+    const handle = container.querySelector('[data-line-handle="1"]');
+    expect(handle).not.toBeNull();
+    fireEvent.mouseDown(handle!);
+    fireEvent.mouseUp(window);
+    fireEvent.click(await screen.findByRole('button', { name: '添加评论，第 1 行' }));
+    expect(await screen.findByPlaceholderText('写下这里要怎么改')).toHaveFocus();
   });
 
   it('图片/PDF/DOCX 二进制不显示源码按钮', () => {

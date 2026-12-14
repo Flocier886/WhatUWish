@@ -16,7 +16,7 @@ describe('CodeArtifactRenderer 大文件降级', () => {
   it('≥256KB 关闭高亮、显示截断与下载出口', () => {
     render(<CodeArtifactRenderer preview={{ kind: 'text', content: 'const answer = 42;' }}
       scrollRootRef={scrollRootRef} size={300 * 1024} descriptor={{ kind: 'code', schemaVersion: 'v1', params: { language: 'ts' } }} />);
-    expect(screen.getByText(/已关闭语法高亮/)).toBeInTheDocument();
+    expect(screen.getByText(/已关闭行评论与语法高亮/)).toBeInTheDocument();
     expect(screen.getByText(/预览已截断/)).toBeInTheDocument();
   });
 });

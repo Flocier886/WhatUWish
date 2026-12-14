@@ -3,9 +3,10 @@ import { useMemo, useRef } from 'react';
 import type { ArtifactReference } from '@/domain/runtime/types';
 import type { ArtifactContentDataSource } from './gateway/ArtifactContentDataSource';
 import { ArtifactRendererErrorBoundary } from './renderers/ArtifactRendererErrorBoundary';
-import { artifactRendererRegistry, resolveArtifactPreviewDescriptor } from './renderers/artifactRenderers';
+import { artifactRendererRegistry, previewKindSupportsLineComments, resolveArtifactPreviewDescriptor } from './renderers/artifactRenderers';
 import { useArtifactDownload } from './useArtifactDownload';
 import { useArtifactPreview, type ArtifactPreviewStatus } from './useArtifactPreview';
+import { fromReference } from './view/ArtifactView';
 import styles from './ArtifactPreview.module.css';
 
 const statusMessage: Record<Exclude<ArtifactPreviewStatus, 'IDLE' | 'LOADING' | 'READY'>, string> = {
@@ -30,6 +31,10 @@ export function ArtifactPreviewContent({ artifact, dataSource, open = true, clas
     () => resolveArtifactPreviewDescriptor(artifact?.preview, artifact?.name),
     [artifact?.name, artifact?.preview],
   );
+  const relativePath = useMemo(
+    () => (artifact ? fromReference(artifact).relativePath : undefined),
+    [artifact],
+  );
   const rendererEntry = artifactRendererRegistry.resolveEntry(descriptor);
   const Renderer = rendererEntry?.component;
   const viewportChrome = rendererEntry?.chrome === 'viewport';
@@ -41,16 +46,23 @@ export function ArtifactPreviewContent({ artifact, dataSource, open = true, clas
     : artifact?.accessState === 'NOT_FOUND' ? 'NOT_FOUND'
       : preview.status;
   const sourceMode = viewMode === 'source';
+  const sourceCommentable = previewKindSupportsLineComments(descriptor?.kind);
   const rootClassName = [className ?? styles.scrollRoot, viewportChrome ? styles.viewportRoot : '']
     .filter(Boolean)
     .join(' ');
 
   return <div ref={scrollRootRef} className={rootClassName} data-testid="artifact-reader-scroll-root" data-chrome={viewportChrome ? 'viewport' : 'document'}>
     {status === 'LOADING' && <div className={styles.state} role="status"><LoaderCircle className={styles.spinner} size={22} />正在加载产物…</div>}
-    {status === 'READY' && sourceMode && preview.value?.kind === 'text' && <pre className={styles.sourceText} data-testid="artifact-source">{preview.value.content}</pre>}
+    {status === 'READY' && sourceMode && preview.value?.kind === 'text' && preview.value.content.trim() !== ''
+      && !sourceCommentable && <>
+      <pre className={styles.sourceText} data-testid="artifact-source">{preview.value.content}</pre>
+      <p className={styles.sourceNotice} role="status">
+        当前格式的源码模式暂不支持代码行评论；请在会话产物查看器中打开代码或文本产物添加评论。
+      </p>
+    </>}
     {status === 'READY' && sourceMode && preview.value && preview.value.kind !== 'text' && <div className={styles.state} role="status">这个文件是二进制内容，没有可显示的源码；请使用预览或下载。</div>}
-    {status === 'READY' && !sourceMode && preview.value?.kind === 'text' && preview.value.content.trim() === '' && <div className={styles.state} role="status">这个文件没有可显示的内容。</div>}
-    {status === 'READY' && !sourceMode && preview.value && (preview.value.kind !== 'text' || preview.value.content.trim() !== '') && Renderer &&
+    {status === 'READY' && preview.value?.kind === 'text' && preview.value.content.trim() === '' && <div className={styles.state} role="status">这个文件没有可显示的内容。</div>}
+    {status === 'READY' && (!sourceMode || sourceCommentable) && preview.value && (preview.value.kind !== 'text' || preview.value.content.trim() !== '') && Renderer &&
       <ArtifactRendererErrorBoundary
         resetKey={`${artifact?.artifactId ?? 'none'}:${artifact?.size ?? 0}`}
         onRetry={preview.retry}
@@ -61,6 +73,7 @@ export function ArtifactPreviewContent({ artifact, dataSource, open = true, clas
           scrollRootRef={scrollRootRef}
           descriptor={descriptor}
           fileName={artifact?.name}
+          relativePath={relativePath}
           size={artifact?.size}
           onDownload={canDownload ? () => { void download(); } : undefined}
           onRetry={preview.retry}

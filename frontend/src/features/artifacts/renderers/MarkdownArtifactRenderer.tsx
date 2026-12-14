@@ -24,6 +24,8 @@ export interface ArtifactRendererProps {
   onRetry?: () => void;
   /** 可访问名称/alt 使用真实文件名，不用固定文案。 */
   fileName?: string;
+  /** T-20261214-185：产物相对路径；代码查看器用作评论协议 File: 与注释锚定。 */
+  relativePath?: string;
   /** 账本文件大小；用于大文件阈值与截断提示，不参与正文读取。 */
   size?: number;
 }

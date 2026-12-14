@@ -131,3 +131,13 @@
   line-height: var(--lh-meta);
   white-space: pre-wrap;
 }
+.sourceNotice {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  color: var(--warning);
+  background: var(--warning-soft);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}

@@ -11,6 +11,7 @@ import {
 } from '@/domain/runtime/__fixtures__/t11-llm-stream-events';
 import { ConversationStream, DRAFT_INTERACTIVE_DELAY_MS } from './ConversationStream';
 import { buildPromptWithConversationSelections } from '@/features/prompt-contexts/conversationSelectionContext';
+import { serializePromptContexts } from '@/features/prompt-contexts/codeCommentContext';
 import type { UserInputSnapshot } from './user-input';
 
 function operationsFor(state: ReturnType<typeof createInitialState>) {
@@ -521,6 +522,36 @@ describe('ConversationStream', () => {
       expect(screen.getByTestId('quoted-conversation-count')).toHaveTextContent('引用 1 段对话');
       expect(document.body.textContent).not.toContain('# userselect');
       expect(document.body.textContent).not.toContain('sourceLabel');
+    });
+
+    it('用户消息回显正文 + 引用计数 + 代码评论计数，不显示代码评论协议原文', () => {
+      const task = serializePromptContexts(
+        '按评论修改代码',
+        [{ id: 'selection-1', text: '被引用的回答', sourceLabel: '第 1 轮 · 助手回答' }],
+        [{
+          id: 'c-1', sourcePath: 'src/demo.ts', sourceTitle: 'demo.ts',
+          startLine: 21, endLine: 24, selectedText: 'export function run() {}',
+          comment: '这里要处理空数组', inComposer: true,
+        }],
+      );
+      const run = { ...baseRun, task };
+      const events = historySuccessReplay.events.map((event) => event.eventType === 'RUN_STARTED'
+        ? { ...event, payload: { ...event.payload, task } }
+        : event);
+      const state = runtimeReducer(createInitialState(), { type: 'REPLAY_LOADED', run, events });
+      render(<ConversationStream state={state} />);
+
+      expect(screen.getByText('按评论修改代码')).toBeInTheDocument();
+      expect(screen.getByTestId('quoted-conversation-count')).toHaveTextContent('引用 1 段对话');
+      expect(screen.getByTestId('code-comment-count')).toHaveTextContent('1 条代码评论');
+      const text = document.body.textContent ?? '';
+      expect(text).not.toContain('# Code comments');
+      expect(text).not.toContain('File:');
+      expect(text).not.toContain('Side:');
+      expect(text).not.toContain('Lines:');
+      expect(text).not.toContain('Selected text');
+      expect(text).not.toContain('```');
+      expect(text).not.toContain('src/demo.ts');
     });
 
     it('终态列出本轮全部文件，不区分主产物', async () => {
