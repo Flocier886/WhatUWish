@@ -47,6 +47,12 @@ function artifact(id: string, name: string, extra: {
   };
 }
 
+function visiblePane(): HTMLElement {
+  const node = document.querySelector<HTMLElement>('[data-artifact-tab-key]:not([hidden])');
+  if (!node) throw new Error('没有可见的产物文档');
+  return node;
+}
+
 function source(content = '正文'): ArtifactContentDataSource {
   return {
     loadPreview: vi.fn().mockResolvedValue({ kind: 'text', content }),
@@ -115,7 +121,7 @@ describe('产物会话内浏览', () => {
     expect(within(tree).queryByRole('button', { name: /b-report\.md/ })).not.toBeInTheDocument();
   });
 
-  it('最近产物下拉可在不返回列表时切换', async () => {
+  it('打开列表切换器可在不返回列表时切换已打开产物', async () => {
     const user = userEvent.setup();
     const dataSource = source();
     render(<Harness artifacts={mixed} dataSource={dataSource} />);
@@ -123,13 +129,13 @@ describe('产物会话内浏览', () => {
     expect(await screen.findByText('正文')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '全部产物' }));
     await user.click(screen.getByRole('button', { name: /clip\.mp4/ }));
-    expect(screen.getByTestId('artifact-viewer-shell')).toHaveTextContent('clip.mp4');
+    expect(visiblePane()).toHaveTextContent('clip.mp4');
 
-    await user.click(screen.getByTitle('最近产物'));
-    const recent = screen.getByRole('group', { name: '最近产物' });
-    await user.click(within(recent).getByRole('button', { name: /b-report\.md/ }));
+    await user.click(screen.getByRole('button', { name: /已打开 2 个产物/ }));
+    const switcher = await screen.findByRole('dialog', { name: '已打开的产物' });
+    await user.click(within(switcher).getByRole('button', { name: /b-report\.md.*Markdown/ }));
     expect(await screen.findByText('正文')).toBeInTheDocument();
-    expect(screen.getByTestId('artifact-viewer-shell')).toHaveTextContent('b-report.md');
+    expect(visiblePane()).toHaveTextContent('b-report.md');
   });
 
   it('切换产物不重复下载已加载内容', async () => {

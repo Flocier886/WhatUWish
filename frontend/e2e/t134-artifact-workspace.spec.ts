@@ -7,7 +7,7 @@ import { ART, SESSION_ID, installT134Contract } from './t134-fixture';
 /**
  * T-20261212-134 W1：产物工作区深度（会话内浏览器 + 单查看器 + 预览家族）。
  *
- * 契约夹具拦截后端 HTTP；断言搜索/facet/树/最近产物、SVG/视频/音频/JSON/代码/3D、
+ * 契约夹具拦截后端 HTTP；断言搜索/facet/树/打开列表切换器、SVG/视频/音频/JSON/代码/3D、
  * 超限不请求、切回不重复下载、统一错误出口、390 无横向溢出与 axe serious/critical=0。
  */
 test.describe.configure({ timeout: 180_000 });
@@ -22,7 +22,8 @@ test.use({
 
 const require = createRequire(import.meta.url);
 const axePath = require.resolve('axe-core/axe.min.js');
-const evidenceDir = fileURLToPath(new URL('../../docs/evidence/T-20261212-134', import.meta.url));
+const evidenceDir = process.env.E2E_T134_EVIDENCE_DIR
+  ?? fileURLToPath(new URL('../../docs/evidence/T-20261212-134', import.meta.url));
 
 interface AxeViolation {
   id: string;
@@ -170,22 +171,25 @@ test('会话内产物浏览器、六类预览与统一查看器（1440）', asyn
   await viewer.getByRole('button', { name: '复制产物名称 架构图.svg' }).click();
   await expect(viewer.getByRole('status').filter({ hasText: '已复制产物名称' })).toBeVisible();
 
-  // 最近产物下拉：不回列表即可切换；切回不重复请求
-  const recentSummary = viewer.locator('summary', { hasText: '最近产物' });
-  await recentSummary.focus();
-  await page.keyboard.press('Enter');
-  const recentMarkdown = viewer.locator(`[data-recent-artifact="${ART.markdown}"]`);
-  await recentMarkdown.focus();
-  await page.keyboard.press('Enter');
+  // B 单文档 + 打开列表：打开第二个产物后，通过 header「已打开 N」切换器不回列表即可切换；切回不重复请求
+  await backToList(host);
+  viewer = await openRow(host, ART.markdown);
   await expect(viewer).toContainText('研究报告.md');
   await expect(viewer).toContainText('本会话产物已按类型归档');
   const markdownRequestsOnFirstOpen = state.previewRequests[ART.markdown];
-  await viewer.getByText('最近产物', { exact: true }).click();
-  await viewer.locator(`[data-recent-artifact="${ART.svg}"]`).click();
+  expect(markdownRequestsOnFirstOpen).toBeGreaterThan(0);
+  const openSwitcher = async () => {
+    await viewer.getByRole('button', { name: '已打开 2 个产物，打开切换器' }).click();
+    const dialog = page.getByRole('dialog', { name: '已打开的产物' });
+    await expect(dialog).toBeVisible();
+    return dialog;
+  };
+  let switcher = await openSwitcher();
+  await switcher.getByRole('button', { name: /^架构图\.svg/ }).click();
   await expect(viewer).toContainText('架构图.svg');
   expect(state.previewRequests[ART.svg]).toBe(svgRequestsOnFirstOpen);
-  await viewer.getByText('最近产物', { exact: true }).click();
-  await viewer.locator(`[data-recent-artifact="${ART.markdown}"]`).click();
+  switcher = await openSwitcher();
+  await switcher.getByRole('button', { name: /^研究报告\.md/ }).click();
   await expect(viewer).toContainText('研究报告.md');
   expect(state.previewRequests[ART.markdown]).toBe(markdownRequestsOnFirstOpen);
 

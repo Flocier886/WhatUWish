@@ -212,6 +212,20 @@ function hasPendingDesktop(props: RuntimeWorkspaceProps): boolean {
   return Boolean(props.desktopControls?.some((item) => item.status === 'PENDING'));
 }
 
+/**
+ * T-20261214-201：深链契约（spec §5.3）里的 `?artifactId=` 是活动产物唯一真源。
+ * 父层只在产物仍存在时把 URL 转成 target；缺失时 target 为 undefined，这里把 URL 值传给
+ * 产物工作区，仅用于「链接的产物不存在或已删除」说明与回列表，不创建标签、不写回 URL。
+ */
+function deepLinkArtifactIdFromUrl(): string | undefined {
+  if (typeof window === 'undefined') return undefined;
+  try {
+    return new URLSearchParams(window.location.search).get('artifactId') ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function WorkspaceContent({ props }: { props: RuntimeWorkspaceProps }) {
   const requestedPanel = normalizeWorkspaceView(props.view);
   // URL 指向 desktop 但没有待处理接管时降级过程；W1 负责把 URL 一并改写。
@@ -250,6 +264,9 @@ function WorkspaceContent({ props }: { props: RuntimeWorkspaceProps }) {
       runOrder={props.sessionRunIds}
       runsById={props.runsById}
       selectedArtifactId={selectedArtifactId}
+      selectedRunId={props.target?.kind === 'artifact' ? props.target.runId : undefined}
+      deepLinkArtifactId={deepLinkArtifactIdFromUrl()}
+      sessionId={props.session?.sessionId ?? events[0]?.sessionId ?? ''}
       primaryArtifactIdByRun={primaryByRun}
       replayState={replayState}
       dataSource={dataSource}

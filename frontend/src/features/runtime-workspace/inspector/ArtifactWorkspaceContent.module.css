@@ -1,5 +1,57 @@
 .workspace { min-width: 0; display: grid; gap: 10px; }
 
+.listHeader { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.listHeader h2 { margin: 0; color: var(--ink); font-size: var(--fs-ui); font-weight: 600; }
+.listHeader h2:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-xs); }
+.openTabsTrigger {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  color: var(--ink-soft);
+  background: var(--surface);
+  font-size: var(--fs-meta);
+  white-space: nowrap;
+}
+.openTabsTrigger:hover { border-color: var(--line-strong); color: var(--brand); }
+.openTabsTrigger[aria-expanded='true'] { border-color: var(--line-strong); color: var(--brand); background: var(--brand-soft); }
+.openTabsTrigger:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+.noticeBanner {
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  color: var(--ink-soft);
+  background: var(--surface-soft);
+  font-size: var(--fs-meta);
+  line-height: 1.55;
+}
+.noticeBanner > span { min-width: 0; overflow-wrap: anywhere; }
+.noticeBanner button {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-button);
+  color: var(--muted);
+  background: transparent;
+}
+.noticeBanner button:hover { border-color: var(--line-strong); color: var(--ink); }
+.noticeBanner button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+.documentPane { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.documentPane[hidden] { display: none; }
+
 .browseTools { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .searchLabel {
   min-width: 150px;
@@ -207,6 +259,8 @@
 .retry { justify-self: start; min-height: 40px; display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--radius-button); color: var(--brand); background: var(--surface); font-size: var(--fs-meta); }
 
 @media (max-width: 640px) {
+  .openTabsTrigger { min-height: 40px; }
+  .noticeBanner button { width: 32px; height: 32px; flex-basis: 32px; }
   .rows > button, .treeFile > button { min-height: 48px; }
   .toolbarRight { margin-left: 0; width: 100%; }
   .facets { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }

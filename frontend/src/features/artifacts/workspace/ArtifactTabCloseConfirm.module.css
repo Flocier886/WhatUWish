@@ -1,0 +1,49 @@
+/* T-20261214-211：高于宿主检查器 scrim=69 / panel=70（移动 71）与 compact sheet=75。 */
+.root { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; }
+.scrim { position: absolute; inset: 0; background: var(--overlay); }
+.dialog {
+  position: relative;
+  width: min(360px, calc(100vw - 32px));
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-soft);
+}
+.copy { display: flex; align-items: flex-start; gap: 9px; }
+.icon {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-button);
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+.copy > div { min-width: 0; }
+.copy strong { display: block; color: var(--ink); font-size: var(--fs-ui); }
+.copy p { margin-top: 3px; color: var(--muted); font-size: var(--fs-meta); line-height: 1.55; }
+.actions { display: flex; justify-content: flex-end; gap: 7px; }
+.actions button {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  font-size: var(--fs-meta);
+}
+.secondary { color: var(--ink-soft); background: var(--surface); }
+.secondary:hover { border-color: var(--line-strong); }
+.primary { color: var(--surface); background: var(--red); border-color: var(--red); }
+.primary:hover { background: var(--danger-strong); }
+.actions button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+@media (max-width: 640px) {
+  .root { align-items: end; }
+  .dialog { width: 100%; border-radius: var(--radius-sheet-top) var(--radius-sheet-top) 0 0; padding: 16px 14px calc(14px + env(safe-area-inset-bottom)); }
+  .actions button { min-height: 44px; flex: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) { .dialog { animation: none; } }

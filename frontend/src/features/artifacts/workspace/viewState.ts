@@ -1,4 +1,4 @@
-/** 单查看器的显示状态；切换产物时按 artifactId 保留，避免重复调整。 */
+/** 单查看器的显示状态；切换产物时按文档标签保留，避免重复调整。 */
 export interface ArtifactViewerState {
   mode: 'preview' | 'source';
   zoom: number;
@@ -7,6 +7,14 @@ export interface ArtifactViewerState {
   expandedPaths: string[];
   /** 代码自动换行。 */
   wrap: boolean;
+  /** T-20261214-192：滚动位置（切走时快照，切回在内容 READY 后恢复）。 */
+  scrollTop?: number;
+  /** T-20261214-192：PDF 页码/缩放；keep-alive 下保留，刷新后 best-effort。 */
+  pdfPage?: number;
+  pdfZoom?: number;
+  /** T-20261214-192：媒体播放位置；切走暂停、切回不自动播放。 */
+  mediaTime?: number;
+  mediaPaused?: boolean;
 }
 
 export const DEFAULT_VIEWER_STATE: ArtifactViewerState = {

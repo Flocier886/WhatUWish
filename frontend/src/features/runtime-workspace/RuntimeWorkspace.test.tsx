@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { StrictMode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
 import type { ArtifactReference } from '@/domain/runtime/types';
+import { storageKeyForSession } from '@/features/artifacts/workspace/artifactTabs';
 import { RuntimeWorkspace } from './RuntimeWorkspace';
 
 const operation: RuntimeOperation = {
@@ -300,5 +302,73 @@ describe('RuntimeWorkspace', () => {
     expect(screen.getByText('2 条来源')).toBeInTheDocument();
     expect(screen.queryByText('## 搜索结论')).not.toBeInTheDocument();
     expect(screen.queryByText('## 来源页')).not.toBeInTheDocument();
+  });
+
+  it('T-20261214-201：深链 artifactId 不存在时回列表并展示说明，不创建空标签', async () => {
+    window.history.replaceState({}, '', '/c/s-1?panel=artifacts&run=run-1&artifactId=deleted-artifact');
+    const onClearArtifactSelection = vi.fn();
+    try {
+      render(<RuntimeWorkspace {...props()} view="artifacts" target={undefined}
+        session={{ sessionId: 's-1', title: '会话', updatedAt: '', runCount: 1 }}
+        replayStateByRunId={{ 'run-1': 'READY' }}
+        onClearArtifactSelection={onClearArtifactSelection} />);
+      expect(await screen.findByText('链接的产物不存在或已删除，已返回全部产物。')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: '全部产物' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /研究报告\.md/ })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /已打开/ })).not.toBeInTheDocument();
+      expect(onClearArtifactSelection).toHaveBeenCalledOnce();
+      expect(window.sessionStorage.getItem(storageKeyForSession('s-1')) ?? '').not.toContain('deleted-artifact');
+    } finally {
+      window.history.replaceState({}, '', '/');
+      window.sessionStorage.clear();
+    }
+  });
+
+  it('T-20261214-201：host 产物→过程→产物切换保留打开集合与持久化', async () => {
+    window.history.replaceState({}, '', '/');
+    const artifact2: ArtifactReference = { ...artifact, artifactId: 'artifact-2', name: '附录.md' };
+    window.sessionStorage.setItem(storageKeyForSession('s-1'), JSON.stringify({
+      version: 1,
+      tabs: [
+        { runId: 'run-1', artifactId: 'artifact-1', openedAt: 1 },
+        { runId: 'run-1', artifactId: 'artifact-2', openedAt: 2 },
+      ],
+    }));
+    const runtimeProps = {
+      ...props(),
+      session: { sessionId: 's-1', title: '会话', updatedAt: '', runCount: 1 },
+      artifactsById: { 'artifact-1': artifact, 'artifact-2': artifact2 },
+      replayStateByRunId: { 'run-1': 'READY' as const },
+    };
+    const storedTabIds = () => {
+      const raw = window.sessionStorage.getItem(storageKeyForSession('s-1')) ?? '{}';
+      return (JSON.parse(raw) as { tabs?: Array<{ artifactId: string }> }).tabs?.map((tab) => tab.artifactId) ?? [];
+    };
+    try {
+      const { rerender } = render(<StrictMode>
+        <RuntimeWorkspace {...runtimeProps} view="process"
+          target={{ kind: 'operation', runId: 'run-1', operationId: 'tool-1' }} />
+      </StrictMode>);
+      rerender(<StrictMode>
+        <RuntimeWorkspace {...runtimeProps} view="artifacts" target={undefined} />
+      </StrictMode>);
+      expect(await screen.findByRole('button', { name: /已打开 2 个产物/ })).toBeInTheDocument();
+
+      // 切到过程：产物工作区卸载，持久化不得被清空。
+      rerender(<StrictMode>
+        <RuntimeWorkspace {...runtimeProps} view="process"
+          target={{ kind: 'operation', runId: 'run-1', operationId: 'tool-1' }} />
+      </StrictMode>);
+      expect(storedTabIds()).toEqual(['artifact-1', 'artifact-2']);
+
+      // 切回产物：从 sessionStorage 恢复打开集合。
+      rerender(<StrictMode>
+        <RuntimeWorkspace {...runtimeProps} view="artifacts" target={undefined} />
+      </StrictMode>);
+      expect(await screen.findByRole('button', { name: /已打开 2 个产物/ })).toBeInTheDocument();
+      await waitFor(() => expect(storedTabIds()).toEqual(['artifact-1', 'artifact-2']));
+    } finally {
+      window.sessionStorage.clear();
+    }
   });
 });

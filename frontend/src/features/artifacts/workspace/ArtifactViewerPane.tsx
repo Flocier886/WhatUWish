@@ -1,8 +1,8 @@
 import {
-  AlertCircle, ArrowLeft, ChevronDown, Copy, Download, Info, Lock, Maximize2, Minus,
-  Plus, RefreshCw,
+  AlertCircle, ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Copy, Download, Info, Lock,
+  Maximize2, Minus, Plus, RefreshCw, X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { ArtifactReference } from '@/domain/runtime/types';
 import { artifactTypePresentation } from '../artifactTypePresentation';
 import { copyText } from '../clipboard';
@@ -21,6 +21,8 @@ import {
 } from '../versions/ArtifactVersionHistoryPanel';
 import { useArtifactVersionHistory } from '../versions/useArtifactVersionHistory';
 import type { ArtifactBrowserItem, RecentArtifactGroup } from './artifactBrowserModel';
+import { browserItemTabKey } from './artifactTabs';
+import { OpenArtifactSwitcher } from './OpenArtifactSwitcher';
 import type { ArtifactViewerState } from './viewState';
 import { zoomIn, zoomLabel, zoomOut } from './viewState';
 import { artifactPreviewCacheKey, useArtifactPreviewCacheEntry, type ArtifactPreviewCache } from './useArtifactPreviewCache';
@@ -40,6 +42,27 @@ export interface ArtifactViewerPaneProps {
   listButtonRef?: RefObject<HTMLButtonElement | null>;
   recentGroups: RecentArtifactGroup[];
   onSelectArtifact(artifact: ArtifactBrowserItem): void;
+  /** T-20261214-192：B 单文档 header 的已打开集合（非空即启用 B header）。 */
+  documentTabs?: ArtifactBrowserItem[];
+  activeDocumentKey?: string;
+  onActivateDocument?(item: ArtifactBrowserItem): void;
+  onCloseDocument?(item: ArtifactBrowserItem): void;
+  onCloseCurrentDocument?(): void;
+  onCloseOtherDocuments?(): void;
+  onCloseAllDocuments?(): void;
+  onPreviousDocument?(): void;
+  onNextDocument?(): void;
+  canPreviousDocument?: boolean;
+  canNextDocument?: boolean;
+  draftDocumentKeys?: ReadonlySet<string>;
+  /** keep-alive 文档标签在后台时 false：暂停媒体、快照滚动，不抢焦点。 */
+  active?: boolean;
+  /**
+   * T-20261214-213：切换器打开状态由工作区提升（关闭当前行后活动文档切换会卸载旧 Pane，
+   * 局部 state 会丢 sheet/焦点）。缺省时 Pane 自己管理。
+   */
+  viewerSwitcherOpen?: boolean;
+  onViewerSwitcherOpenChange?(open: boolean): void;
 }
 
 const statusCopy: Record<string, string> = {
@@ -55,6 +78,10 @@ const statusCopy: Record<string, string> = {
 export function ArtifactViewerPane({
   artifact, runId, primaryArtifactId, dataSource, cache, refreshToken, viewState,
   onViewStateChange, onRefresh, onBackToList, listButtonRef, recentGroups, onSelectArtifact,
+  documentTabs, activeDocumentKey, onActivateDocument, onCloseDocument, onCloseCurrentDocument,
+  onCloseOtherDocuments, onCloseAllDocuments,
+  onPreviousDocument, onNextDocument, canPreviousDocument = false, canNextDocument = false,
+  draftDocumentKeys, active = true, viewerSwitcherOpen, onViewerSwitcherOpenChange,
 }: ArtifactViewerPaneProps) {
   const view = useMemo(() => fromReference(artifact, { runId, primaryArtifactId }), [artifact, primaryArtifactId, runId]);
   const boundArtifact = useMemo<ArtifactReference>(() => ({
@@ -144,11 +171,161 @@ export function ArtifactViewerPane({
   const sourceLabel = artifactProvenanceSourceLabel(view.provenance.sourceName);
   const sourceTypeLabel = artifactProvenanceSourceTypeLabel(view.provenance.sourceType);
   const scrollRootRef: RefObject<HTMLDivElement | null> = useRef<HTMLDivElement>(null);
+  const switcherTriggerRef = useRef<HTMLButtonElement>(null);
+  const [localSwitcherOpen, setLocalSwitcherOpen] = useState(false);
+  const switcherOpen = viewerSwitcherOpen ?? localSwitcherOpen;
+  const onViewerSwitcherOpenChangeRef = useRef(onViewerSwitcherOpenChange);
+  onViewerSwitcherOpenChangeRef.current = onViewerSwitcherOpenChange;
+  const setSwitcherOpen = useCallback((next: boolean) => {
+    if (onViewerSwitcherOpenChangeRef.current) onViewerSwitcherOpenChangeRef.current(next);
+    else setLocalSwitcherOpen(next);
+  }, []);
+  const viewStateRef = useRef(viewState);
+  viewStateRef.current = viewState;
+  const onViewStateChangeRef = useRef(onViewStateChange);
+  onViewStateChangeRef.current = onViewStateChange;
+  const pendingRestoreRef = useRef(
+    Boolean(viewState.scrollTop || viewState.mediaTime !== undefined || viewState.pdfPage !== undefined),
+  );
+  const previousActiveRef = useRef(active);
+  const lastScrollRef = useRef<number | undefined>(viewState.scrollTop);
+
+  const hasDocumentTabs = documentTabs !== undefined;
+  const documentTabCount = documentTabs?.length ?? 0;
+  const activeIndex = documentTabs
+    ? documentTabs.findIndex((item) => browserItemTabKey(item) === activeDocumentKey)
+    : -1;
+  const previousDocument = activeIndex > 0 ? documentTabs?.[activeIndex - 1] : undefined;
+  const nextDocument = activeIndex >= 0 && documentTabs && activeIndex < documentTabs.length - 1
+    ? documentTabs[activeIndex + 1] : undefined;
+
+  const pdfScroller = useCallback((): HTMLElement | null => (
+    scrollRootRef.current?.querySelector<HTMLElement>('[aria-label="PDF 页面滚动区"]') ?? null
+  ), []);
+  const mediaElements = useCallback((): HTMLMediaElement[] => {
+    if (!scrollRootRef.current) return [];
+    return [...scrollRootRef.current.querySelectorAll<HTMLMediaElement>('video, audio')];
+  }, []);
+
+  /** 切走/关闭标签前快照滚动、PDF 页码与媒体位置；媒体立即暂停。 */
+  const snapshotEphemeralState = useCallback(() => {
+    const root = scrollRootRef.current;
+    if (!root) return;
+    const pdf = pdfScroller();
+    const scroller = pdf ?? root;
+    const patch: Partial<ArtifactViewerState> = {};
+    const scrollTop = lastScrollRef.current ?? scroller.scrollTop;
+    if (scrollTop > 0) patch.scrollTop = scrollTop;
+    const pageInput = root.querySelector<HTMLInputElement>('input[aria-label="页码"]');
+    if (pageInput) {
+      const page = Number.parseInt(pageInput.value, 10);
+      if (Number.isFinite(page) && page >= 1) patch.pdfPage = page;
+    }
+    // pdfjs 的缩放百分比是工具栏里唯一以 % 结尾的 aria-live 文本；不读正文。
+    for (const node of root.querySelectorAll<HTMLElement>('[aria-live="polite"]')) {
+      const match = /^\s*(\d{2,3})%\s*$/.exec(node.textContent ?? '');
+      if (match) { patch.pdfZoom = Number(match[1]) / 100; break; }
+    }
+    const [media] = mediaElements();
+    if (media) {
+      patch.mediaTime = Number.isFinite(media.currentTime) ? media.currentTime : 0;
+      patch.mediaPaused = true;
+    }
+    if (Object.keys(patch).length > 0) onViewStateChangeRef.current(patch);
+  }, [mediaElements, pdfScroller]);
+
+  /** 内容 READY 后恢复滚动/媒体位置；媒体恢复后保持暂停，不自动播放。 */
+  const restoreEphemeralState = useCallback(() => {
+    const root = scrollRootRef.current;
+    if (!root) return false;
+    const state = viewStateRef.current;
+    const pdf = pdfScroller();
+    if (descriptor?.kind === 'pdf' && !pdf) return false;
+    const scroller = pdf ?? root;
+    if (state.scrollTop !== undefined && state.scrollTop > 0) {
+      scroller.scrollTop = state.scrollTop;
+      lastScrollRef.current = state.scrollTop;
+    }
+    for (const media of mediaElements()) {
+      media.pause();
+      if (state.mediaTime !== undefined) {
+        if (media.readyState === 0) {
+          media.addEventListener('loadedmetadata', () => {
+            try { media.currentTime = state.mediaTime!; } catch { /* 元数据未就绪 */ }
+            media.pause();
+          }, { once: true });
+        } else {
+          try { media.currentTime = state.mediaTime; } catch { /* 浏览器拒绝 seek */ }
+        }
+      }
+    }
+    return true;
+  }, [descriptor?.kind, mediaElements, pdfScroller]);
+
+  // 活动文档滚动时同步记录位置（ref 立即更新，父状态按帧节流），隐藏前不丢位置。
+  useEffect(() => {
+    if (!active) return;
+    const root = scrollRootRef.current;
+    if (!root) return;
+    let frame = 0;
+    const read = () => (pdfScroller() ?? root).scrollTop;
+    const onScroll = () => {
+      lastScrollRef.current = read();
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        onViewStateChangeRef.current({ scrollTop: lastScrollRef.current ?? 0 });
+      });
+    };
+    root.addEventListener('scroll', onScroll, true);
+    return () => {
+      const top = read();
+      lastScrollRef.current = top > 0 ? top : lastScrollRef.current;
+      root.removeEventListener('scroll', onScroll, true);
+      if (frame) window.cancelAnimationFrame(frame);
+    };
+  }, [active, pdfScroller, preview.status]);
+
+  // 切走：暂停媒体并快照；切回：等 READY（PDF 等滚动区出现）后恢复。
+  useEffect(() => {
+    const wasActive = previousActiveRef.current;
+    previousActiveRef.current = active;
+    if (active) {
+      if (!wasActive) pendingRestoreRef.current = true;
+      return;
+    }
+    setSwitcherOpen(false);
+    snapshotEphemeralState();
+    for (const media of mediaElements()) media.pause();
+  }, [active, mediaElements, setSwitcherOpen, snapshotEphemeralState]);
+
+  useEffect(() => {
+    if (!active || preview.status !== 'READY') return;
+    if (!pendingRestoreRef.current) return;
+    let attempts = 0;
+    let frame = 0;
+    const tick = () => {
+      if (restoreEphemeralState()) {
+        pendingRestoreRef.current = false;
+        return;
+      }
+      attempts += 1;
+      if (attempts < 30) frame = window.requestAnimationFrame(tick);
+    };
+    frame = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frame);
+  }, [active, preview.status, restoreEphemeralState]);
+
+  // 单标签降级或后台时不保留切换器浮层。
+  useEffect(() => {
+    if (documentTabCount <= 1) setSwitcherOpen(false);
+  }, [documentTabCount, setSwitcherOpen]);
+
   const showZoom = kindMeta.zoomable && previewOpen && !historySelected;
   const errorStatus = preview.status !== 'IDLE' && preview.status !== 'LOADING' && preview.status !== 'READY'
     && preview.status !== 'OVERSIZE' && preview.status !== 'UNSUPPORTED';
 
-  return <div className={styles.shell} data-testid="artifact-viewer-shell">
+  return <div className={styles.shell} data-testid={active ? 'artifact-viewer-shell' : undefined}>
     <header className={styles.header}>
       <button ref={listButtonRef} type="button" className={styles.backButton} onClick={onBackToList}>
         <ArrowLeft size={15} aria-hidden="true" /><span>全部产物</span>
@@ -156,13 +333,33 @@ export function ArtifactViewerPane({
       <span className={styles.icon} data-tone={presentation.tone} aria-hidden="true"><TypeIcon size={16} /></span>
       <div className={styles.identity}>
         <div className={styles.titleRow}>
-          <strong className={styles.name}>{view.name}</strong>
+          <strong className={styles.name} tabIndex={-1} data-artifact-document-title>{view.name}</strong>
           {view.primary && <span className={styles.primaryBadge}>主产物</span>}
         </div>
         <p>{[kindMeta.label, sizeLabel].filter(Boolean).join(' · ') || '类型未知'}</p>
       </div>
       <div className={styles.actions}>
-        {recentGroups.length > 0 && <details ref={recentRef} className={styles.recent}>
+        {hasDocumentTabs && documentTabCount > 1 && <>
+          <button type="button" className={styles.navButton}
+            aria-label={previousDocument ? `上一个产物：${previousDocument.view.name}` : '上一个产物'}
+            title={previousDocument ? `上一个产物：${previousDocument.view.name}` : '上一个产物'}
+            disabled={!canPreviousDocument}
+            onClick={onPreviousDocument}><ChevronLeft size={16} /></button>
+          <button type="button" className={styles.navButton}
+            aria-label={nextDocument ? `下一个产物：${nextDocument.view.name}` : '下一个产物'}
+            title={nextDocument ? `下一个产物：${nextDocument.view.name}` : '下一个产物'}
+            disabled={!canNextDocument}
+            onClick={onNextDocument}><ChevronRight size={16} /></button>
+          <button ref={switcherTriggerRef} type="button" className={styles.switcherTrigger}
+            aria-expanded={switcherOpen} aria-controls="open-artifact-switcher" aria-haspopup="dialog"
+            aria-label={`已打开 ${documentTabCount} 个产物，打开切换器`}
+            title="已打开的产物"
+            onClick={() => setSwitcherOpen(!switcherOpen)}>已打开 {documentTabCount}</button>
+        </>}
+        {hasDocumentTabs && <button type="button" className={styles.closeCurrent}
+          aria-label="关闭当前产物" title="关闭当前产物"
+          onClick={onCloseCurrentDocument}><X size={16} /></button>}
+        {!hasDocumentTabs && recentGroups.length > 0 && <details ref={recentRef} className={styles.recent}>
           <summary aria-label="最近产物" title="最近产物">
             <span>最近产物</span><ChevronDown size={13} aria-hidden="true" />
           </summary>
@@ -240,7 +437,8 @@ export function ArtifactViewerPane({
     </div>}
     {view.access.state === 'FORBIDDEN' && <p className={styles.forbiddenHint}>当前账号无权查看这个文件；返回列表可查看其他产物。</p>}
 
-    <div ref={scrollRootRef} className={styles.previewArea} data-testid="artifact-reader-scroll-root">
+    <div ref={scrollRootRef} className={styles.previewArea}
+      data-testid={active ? 'artifact-reader-scroll-root' : undefined}>
       {versionHistory.selectedVersion
         ? <ArtifactHistoryPreview
             history={versionHistory}
@@ -260,7 +458,7 @@ export function ArtifactViewerPane({
 
       {previewOpen && preview.status === 'READY' && sourceMode && readyText !== undefined
         && readyText.trim() !== '' && !sourceCommentable && <>
-        <pre className={styles.source} data-testid="artifact-source">{readyText}</pre>
+        <pre className={styles.source} data-testid={active ? 'artifact-source' : undefined}>{readyText}</pre>
         <p className={styles.sourceNotice} role="status">
           当前格式的源码模式暂不支持代码行评论；请切回“预览”，或在会话产物查看器中打开代码或文本产物添加评论。
         </p>
@@ -343,5 +541,18 @@ export function ArtifactViewerPane({
         {descriptor?.kind === 'code' && previewCodeLanguage(descriptor) && <div><dt>语言</dt><dd>{previewCodeLanguage(descriptor)}</dd></div>}
       </dl>
     </details>
+
+    {hasDocumentTabs && documentTabCount > 1 && <OpenArtifactSwitcher
+      open={switcherOpen}
+      triggerRef={switcherTriggerRef}
+      tabs={documentTabs ?? []}
+      activeKey={activeDocumentKey}
+      draftKeys={draftDocumentKeys}
+      onClose={() => setSwitcherOpen(false)}
+      onActivate={(item) => { setSwitcherOpen(false); onActivateDocument?.(item); }}
+      onCloseTab={(item) => onCloseDocument?.(item)}
+      onCloseOthers={() => onCloseOtherDocuments?.()}
+      onCloseAll={() => onCloseAllDocuments?.()}
+    />}
   </div>;
 }

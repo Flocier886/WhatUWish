@@ -156,16 +156,19 @@ describe('ArtifactWorkspaceContent', () => {
     }
     render(<Harness />);
     expect(await screen.findByRole('heading', { name: '报告正文' })).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector('[data-artifact-document-title]')).toHaveFocus());
     const back = screen.getByRole('button', { name: /全部产物/ });
-    expect(back).toHaveFocus();
     await userEvent.setup().click(back);
     await waitFor(() => expect(screen.getByRole('button', { name: /a\.md/ })).toHaveFocus());
   });
 
-  it('选中的 artifactId 不存在时显示明确提示，不自动跳到别的产物', () => {
-    renderPanel({ selectedArtifactId: 'missing', onClearSelection: vi.fn() });
-    expect(screen.getByRole('alert')).toHaveTextContent('产物不存在或已删除');
-    expect(screen.getByRole('button', { name: /全部产物/ })).toBeInTheDocument();
+  it('选中的 artifactId 不存在时回列表并说明，不自动跳到别的产物', () => {
+    const onClearSelection = vi.fn();
+    renderPanel({ selectedArtifactId: 'missing', onClearSelection });
+    expect(screen.getByText('链接的产物不存在或已删除，已返回全部产物。')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '全部产物' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /a\.md/ })).toBeInTheDocument();
+    expect(onClearSelection).toHaveBeenCalledOnce();
   });
 
   it('无权限行标“无权限”，预览给锁与说明', async () => {
