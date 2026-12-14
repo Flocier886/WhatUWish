@@ -278,6 +278,8 @@ export function CodeArtifactRenderer({
     }
     if (selection) {
       setSelection(null);
+      // T-20261214-186 P3：清选择后覆盖上一条“已选择第 N 行…”播报，避免 live region 残留旧状态。
+      announce('已清除行选择。');
     }
   };
   handleEscapeRef.current = handleEscape;

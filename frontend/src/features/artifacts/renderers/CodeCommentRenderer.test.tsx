@@ -230,6 +230,20 @@ describe('CodeArtifactRenderer 行评论（T-20261214-185）', () => {
       expect(screen.queryByRole('button', { name: '添加评论，第 2–3 行' })).not.toBeInTheDocument());
   });
 
+  it('T-20261214-186 P3：仅选区按 Esc 清除后 live region 不残留旧行选择播报', async () => {
+    const user = userEvent.setup();
+    renderCode();
+    const region = screen.getByRole('region', { name: '代码内容' });
+    region.focus();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByText('已选择第 2 行，共 1 行。按 Enter 添加评论。')).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('button', { name: '添加评论，第 2 行' })).not.toBeInTheDocument());
+    expect(screen.queryByText(/已选择第 2 行/)).not.toBeInTheDocument();
+    expect(screen.getByText('已清除行选择。')).toBeInTheDocument();
+  });
+
   it('W5-r2 已有选区时 Shift+单击冻结动作条锚点，拖动中不扩到 13/14', async () => {
     const { container } = renderCode();
     // 先单击第 10 行并释放，动作条已可见；这是会触发旧缺陷的前置状态。

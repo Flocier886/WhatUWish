@@ -250,11 +250,14 @@ describe('SafeMarkdown', () => {
       expect(origin).toHaveFocus();
     });
 
-    it('菜单“引用到输入框”按钮可用 Enter 激活', async () => {
+    it('菜单“引用到输入框”按钮可用 Enter 激活，焦点回到 #task-input', async () => {
       const onQuote = vi.fn().mockReturnValue({ ok: true });
       const user = userEvent.setup();
       stubStableSelection();
-      render(<SafeMarkdown content="键盘引用。" onQuoteSelection={onQuote} />);
+      render(<>
+        <textarea id="task-input" aria-label="消息" />
+        <SafeMarkdown content="键盘引用。" onQuoteSelection={onQuote} />
+      </>);
       selectElement(screen.getByText('键盘引用。'));
 
       fireEvent.keyDown(document, { key: 'Tab' });
@@ -265,6 +268,9 @@ describe('SafeMarkdown', () => {
       await user.keyboard('{Enter}');
       expect(onQuote).toHaveBeenCalledWith('键盘引用。');
       await waitFor(() => expect(screen.queryByRole('toolbar')).not.toBeInTheDocument());
+      // T-20261214-186 O1：菜单卸载后焦点不得落到 BODY。
+      expect(document.getElementById('task-input')).toHaveFocus();
+      expect(document.activeElement).not.toBe(document.body);
     });
 
     it('焦点移出菜单时关闭', async () => {

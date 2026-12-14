@@ -83,6 +83,27 @@ describe('TerminalAttachments', () => {
     expect(onOpen).toHaveBeenCalledWith({ kind: 'artifact', runId: 'run-4', artifactId: 'artifact-keyboard' });
   });
 
+  it('≤900 文件卡文案为“打开/查看”，桌面保留“在右侧打开”', () => {
+    const original = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true, writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query === '(max-width: 900px)', media: query, onchange: null,
+        addEventListener: vi.fn(), removeEventListener: vi.fn(),
+        addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
+      })),
+    });
+    try {
+      render(<TerminalAttachments runId="run-mobile" onOpen={vi.fn()} artifacts={[
+        artifact({ artifactId: 'artifact-mobile', name: '移动报告.md' }),
+      ]} />);
+      const row = screen.getByRole('button', { name: /移动报告\.md[\s\S]*打开\/查看/ });
+      expect(row).not.toHaveTextContent('在右侧打开');
+    } finally {
+      Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: original });
+    }
+  });
+
   it('390 窄屏不依赖固定宽度：使用省略/换行友好样式，触控目标至少 44px', () => {
     expect(css).toContain('min-height: 44px');
     expect(css).toContain('text-overflow: ellipsis');

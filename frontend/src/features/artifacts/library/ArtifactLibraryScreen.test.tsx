@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from '@/gateways/app-error';
 import { ArtifactLibraryScreen } from './ArtifactLibraryScreen';
 import { artifactLibraryApi } from './ArtifactLibraryApi';
+import css from './artifactLibrary.module.css?raw';
 import type { ArtifactContentDataSource } from '../gateway/ArtifactContentDataSource';
 import type { ArtifactViewV1 } from '../view/ArtifactView';
 
@@ -445,5 +446,14 @@ describe('ArtifactLibraryScreen', () => {
     expect(screen.getByText('服务暂时不可用')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '重试' }));
     expect(await screen.findByText('恢复报告.md')).toBeInTheDocument();
+  });
+
+  it('W5-P3：390 工具栏按钮触控目标 ≥44px，桌面规则不变', () => {
+    const mobileBlock = css.slice(css.indexOf('@media (max-width: 900px)'));
+    const rule = /\.toolbar \.filters button \{([^}]*)\}/.exec(mobileBlock)?.[1] ?? '';
+    expect(rule).toContain('min-width: 44px');
+    expect(rule).toContain('min-height: 44px');
+    // 桌面基础样式不新增该规则，避免抬高桌面工具栏。
+    expect(css.slice(0, css.indexOf('@media (max-width: 900px)'))).not.toMatch(/\.toolbar \.filters button/);
   });
 });

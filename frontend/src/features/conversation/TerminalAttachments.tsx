@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, CircleAlert } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { ArtifactReference } from '@/domain/runtime/types';
 import { artifactTypePresentation } from '@/features/artifacts/artifactTypePresentation';
 import { fromReference, type ArtifactView } from '@/features/artifacts/view/ArtifactView';
@@ -8,6 +8,23 @@ import styles from './TerminalAttachments.module.css';
 
 /** 折叠时最多展示 3 个文件卡；其余通过“查看全部”展开。 */
 export const COLLAPSED_ATTACHMENT_COUNT = 3;
+
+/** T-20261214-186 P3：≤900 检查器是全屏面板，“在右侧打开”不再成立。 */
+const MOBILE_PANEL_QUERY = '(max-width: 900px)';
+
+function useMobilePanelLabel(): boolean {
+  const [mobile, setMobile] = useState(() => typeof window !== 'undefined'
+    && Boolean(window.matchMedia?.(MOBILE_PANEL_QUERY).matches));
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia(MOBILE_PANEL_QUERY);
+    const update = () => setMobile(media.matches);
+    update();
+    media.addEventListener?.('change', update);
+    return () => media.removeEventListener?.('change', update);
+  }, []);
+  return mobile;
+}
 
 /** 与查看器共用的字节展示口径；缺失/非法大小不伪造。 */
 export function attachmentSizeLabel(size?: number): string | undefined {
@@ -35,10 +52,11 @@ function usableView(artifact: ArtifactReference): ArtifactView | undefined {
   return view;
 }
 
-function AttachmentItem({ artifact, runId, onOpen }: {
+function AttachmentItem({ artifact, runId, onOpen, mobilePanel }: {
   artifact: ArtifactReference;
   runId: string;
   onOpen: (target: RuntimeWorkspaceTarget) => void;
+  mobilePanel: boolean;
 }) {
   const view = usableView(artifact);
   if (!view) {
@@ -63,7 +81,7 @@ function AttachmentItem({ artifact, runId, onOpen }: {
         <strong className={styles.name} title={view.name}>{view.name}</strong>
         {meta && <small className={styles.meta}>{meta}</small>}
       </span>
-      <span className={styles.action}>在右侧打开<ChevronRight size={14} aria-hidden="true" /></span>
+      <span className={styles.action}>{mobilePanel ? '打开/查看' : '在右侧打开'}<ChevronRight size={14} aria-hidden="true" /></span>
     </button>
   </li>;
 }
@@ -81,6 +99,7 @@ export function TerminalAttachments({ artifacts, runId, onOpen }: {
   onOpen: (target: RuntimeWorkspaceTarget) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const mobilePanel = useMobilePanelLabel();
   const listId = useId();
   if (artifacts.length === 0) return null;
   const collapsible = artifacts.length > COLLAPSED_ATTACHMENT_COUNT;
@@ -89,7 +108,7 @@ export function TerminalAttachments({ artifacts, runId, onOpen }: {
     <ul id={listId} className={styles.list} aria-label="本轮文件">
       {visible.map((artifact, index) => <AttachmentItem
         key={artifact.artifactId || `${artifact.runId ?? runId}-${index}`}
-        artifact={artifact} runId={runId} onOpen={onOpen} />)}
+        artifact={artifact} runId={runId} onOpen={onOpen} mobilePanel={mobilePanel} />)}
     </ul>
     {collapsible && <button type="button" className={styles.toggle}
       aria-expanded={expanded} aria-controls={listId}

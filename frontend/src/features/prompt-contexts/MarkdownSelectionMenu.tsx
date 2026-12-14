@@ -117,7 +117,12 @@ export function MarkdownSelectionMenu({ rootRef, onQuote }: MarkdownSelectionMen
         setNotice(undefined);
         setCopied(false);
         const previous = previousFocusRef.current;
-        if (focusInsideMenu && previous?.isConnected) previous.focus();
+        if (focusInsideMenu) {
+          // T-20261214-186 O1：打开前焦点仍是真实元素时归还；若它已卸载/仍是 BODY，
+          // 退回 composer，避免焦点落在已卸载按钮后掉到文档起点。
+          if (previous?.isConnected && previous !== document.body) previous.focus();
+          else document.getElementById('task-input')?.focus({ preventScroll: true });
+        }
         return;
       }
       if (event.key !== 'Tab') return;
@@ -182,6 +187,16 @@ export function MarkdownSelectionMenu({ rootRef, onQuote }: MarkdownSelectionMen
     setNotice(ok ? undefined : '复制失败，请检查浏览器权限。');
   };
 
+  // T-20261214-186 O1：菜单卸载前把焦点交还 composer；打开前焦点可用时作为兜底。
+  // 先清空文档选区，避免聚焦触发的 selectionchange 让菜单按旧选区重新打开。
+  const focusAfterClose = () => {
+    window.getSelection?.()?.removeAllRanges();
+    const composer = document.getElementById('task-input');
+    const previous = previousFocusRef.current;
+    const fallback = previous?.isConnected && previous !== document.body ? previous : undefined;
+    (composer ?? fallback)?.focus({ preventScroll: true });
+  };
+
   const quote = () => {
     const result = onQuote(selection.text);
     if (result && !result.ok) {
@@ -193,6 +208,7 @@ export function MarkdownSelectionMenu({ rootRef, onQuote }: MarkdownSelectionMen
       return;
     }
     close();
+    focusAfterClose();
   };
 
   return createPortal(<div ref={menuRef} className={styles.menu} role="toolbar" aria-label="选中文本操作"

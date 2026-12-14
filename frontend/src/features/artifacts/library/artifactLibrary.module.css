@@ -442,6 +442,13 @@
   .rowTool {
     display: none;
   }
+
+  /* T-20261214-186 P3：工具栏内按钮（搜索清除、类型/会话下拉、清除筛选）至少 44px 触控目标；
+     选择器权重高于 ui.module.css 的 [data-size='sm'] 32px，桌面规则不变。 */
+  .toolbar .filters button {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 
 @media (max-width: 560px) {
