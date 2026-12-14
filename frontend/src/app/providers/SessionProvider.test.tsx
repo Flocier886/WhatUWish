@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RuntimeDataSource } from '@/gateways/RuntimeDataSource';
+import { AppError } from '@/gateways/app-error';
 import { QueryProvider } from '@/app/query/QueryProvider';
 import { SessionProvider, useSessionContext } from './SessionProvider';
 
@@ -36,10 +37,11 @@ function renderProvider(source: RuntimeDataSource, initialSessionId = '') {
 function Probe() {
   const {
     sessionId, sessionViewState, sessions, sessionList, sessionListActive, sessionsHasMore,
-    selectSession, loadMoreSessions, searchSessions,
+    sessionsError, sessionsErrorKind, selectSession, loadMoreSessions, searchSessions,
   } = useSessionContext();
   return <>
     <output data-testid="session-state">{`${sessionId}|${sessionViewState}`}</output>
+    <output data-testid="sessions-error">{`${String(sessionsError)}|${sessionsErrorKind ?? 'NONE'}`}</output>
     <output data-testid="sessions">{sessions.map((session) => session.sessionId).join(',')}</output>
     <output data-testid="list">{`${sessionList.map((session) => session.sessionId).join(',')}|${String(sessionListActive)}|${String(sessionsHasMore)}`}</output>
     <button type="button" onClick={() => void selectSession('s-b')}>选择 B</button>
@@ -129,6 +131,30 @@ describe('SessionProvider', () => {
 
     await waitFor(() => expect(screen.getByTestId('list')).toHaveTextContent('s-b,s-a|false|false'));
     expect(listSessions).toHaveBeenNthCalledWith(2, { archived: false, after: 'cursor-1', limit: 20 });
+  });
+
+  it('列表 401/403 暴露 AUTH，首页可据此要求重新登录', async () => {
+    const listSessions = vi.fn().mockRejectedValue(new AppError({
+      status: 403, code: 'FORBIDDEN', message: '没有权限', retryable: false,
+    }));
+    renderProvider(createDataSource({ listSessions }));
+
+    await waitFor(() => expect(screen.getByTestId('sessions-error')).toHaveTextContent('true|AUTH'));
+  });
+
+  it('网络错误暴露 OFFLINE，5xx 暴露 SERVER', async () => {
+    const network = vi.fn().mockRejectedValue(new AppError({
+      status: 0, code: 'NETWORK_ERROR', message: '网络中断', retryable: true,
+    }));
+    const first = renderProvider(createDataSource({ listSessions: network }));
+    await waitFor(() => expect(screen.getByTestId('sessions-error')).toHaveTextContent('true|OFFLINE'));
+    first.unmount();
+
+    const server = vi.fn().mockRejectedValue(new AppError({
+      status: 500, code: 'INTERNAL', message: '服务异常', retryable: true,
+    }));
+    renderProvider(createDataSource({ listSessions: server }));
+    await waitFor(() => expect(screen.getByTestId('sessions-error')).toHaveTextContent('true|SERVER'));
   });
 
   it('搜索视图独立于默认列表', async () => {

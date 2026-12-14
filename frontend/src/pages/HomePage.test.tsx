@@ -1,15 +1,17 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { App } from '@/app/App';
 import { AuthContext, type AuthContextValue } from '@/app/auth-context';
+import { AppError } from '@/gateways/app-error';
 import type {
   AgentSummary, CancelRunResult, ConversationSnapshot, DeleteSessionResult, RunReplay, RunSummary, RuntimeEvent,
   SessionPage, SessionSummary, StartRunCommand,
 } from '@/domain/runtime/types';
 import type { RuntimeDataSource } from '@/gateways/RuntimeDataSource';
 import { demoAgents } from '@/mocks/runtime-fixtures';
+import workbenchCss from '@/styles/workbench.css?raw';
 
 const noop = async () => undefined;
 const authenticated: AuthContextValue = {
@@ -315,5 +317,281 @@ describe('已有会话的待启动反馈（KI-UX-002）', () => {
 
     await waitFor(() => expect(screen.queryByTestId('pending-run')).not.toBeInTheDocument());
     expect(screen.queryByTestId('pending-run-status')).not.toBeInTheDocument();
+  });
+});
+
+/* ---------------------------------------------------------------------------
+ * T-20261214-191：首页续接上次会话（A · 续接行）
+ * ------------------------------------------------------------------------- */
+
+const latestSession: SessionSummary = {
+  sessionId: 's-latest', title: '季度增长复盘与下季度行动项',
+  updatedAt: '2026-12-13T06:20:00Z', runCount: 2,
+};
+const olderSession: SessionSummary = {
+  sessionId: 's-older', title: '更早的会话', updatedAt: '2026-12-10T06:20:00Z', runCount: 1,
+};
+
+class ContinuationSource extends FollowupSource {
+  constructor(readonly items: SessionSummary[]) { super(); }
+
+  async listSessions(): Promise<SessionPage> {
+    return { sessions: this.items, hasMore: false, capabilities: { sessionLifecycle: true } };
+  }
+
+  async getConversation(sessionId: string): Promise<ConversationSnapshot> {
+    const found = this.items.find((item) => item.sessionId === sessionId);
+    return { session: found ?? { ...createdSession, sessionId }, replays: [], hasMore: false };
+  }
+}
+
+class FailingListSource extends FollowupSource {
+  constructor(private readonly failure: unknown) { super(); }
+  async listSessions(): Promise<SessionPage> { throw this.failure; }
+}
+
+class RetryListSource extends ContinuationSource {
+  fail = true;
+  async listSessions(): Promise<SessionPage> {
+    if (this.fail) throw new AppError({ status: 400, code: 'BAD_REQUEST', message: '列表失败', retryable: false });
+    return super.listSessions();
+  }
+}
+
+class PendingListSource extends FollowupSource {
+  async listSessions(): Promise<SessionPage> { return new Promise<SessionPage>(() => undefined); }
+}
+
+function BackButton() {
+  const navigate = useNavigate();
+  return <button type="button" onClick={() => navigate(-1)}>测试返回</button>;
+}
+
+function renderWithBack(source: RuntimeDataSource) {
+  return render(
+    <AuthContext.Provider value={authenticated}>
+      <MemoryRouter initialEntries={['/']}>
+        <BackButton />
+        <App dataSource={source} />
+      </MemoryRouter>
+    </AuthContext.Provider>,
+  );
+}
+
+function mockCompactViewport() {
+  const original = window.matchMedia;
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: (query: string) => ({
+      matches: query.includes('max-width: 760px'), media: query, onchange: null,
+      addEventListener: () => undefined, removeEventListener: () => undefined,
+      addListener: () => undefined, removeListener: () => undefined,
+      dispatchEvent: () => false,
+    }),
+  });
+  return () => Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: original });
+}
+
+describe('首页续接上次会话（T-20261214-191）', () => {
+  it('按 updatedAt 选最新合格会话，不取 sessions[0]；status RUNNING 不伪造运行中', async () => {
+    const pinnedOld = {
+      sessionId: 's-pinned-old', title: '置顶旧会话', updatedAt: '2026-12-01T00:00:00Z',
+      runCount: 5, pinned: true, status: 'RUNNING',
+    };
+    renderAt('/', new ContinuationSource([pinnedOld, latestSession]));
+
+    const entry = await screen.findByTestId('home-session-continuation');
+    expect(entry).toHaveTextContent('季度增长复盘与下季度行动项');
+    expect(entry).not.toHaveTextContent('置顶旧会话');
+    expect(entry).toHaveTextContent('继续对话');
+    // 后端会话状态枚举没有 RUNNING；没有内存活跃 Run 时不能显示“查看进度”。
+    expect(entry).not.toHaveTextContent('查看进度');
+  });
+
+  it('归档、localOnly 与空会话全部排除；无合格会话不渲染入口', async () => {
+    const source = new ContinuationSource([
+      { sessionId: 's-archived', title: '归档会话', updatedAt: '2026-12-13T00:00:00Z', runCount: 4, archived: true },
+      { sessionId: 's-local', title: '本地壳', updatedAt: '2026-12-12T00:00:00Z', runCount: 4, localOnly: true },
+      { sessionId: 's-empty', title: '空会话', updatedAt: '2026-12-11T00:00:00Z', runCount: 0, messageCount: 0 },
+    ]);
+    renderAt('/', source);
+    await screen.findByRole('heading', { name: '把目标交给会持续执行的 Agent' });
+    await waitFor(() => expect(screen.queryByTestId('home-session-continuation-loading')).not.toBeInTheDocument());
+    expect(screen.queryByTestId('home-session-continuation')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /继续对话/ })).not.toBeInTheDocument();
+  });
+
+  it('列表 401/403：显示无权限提示与重新登录，不显示入口，输入框仍可用', async () => {
+    renderAt('/', new FailingListSource(new AppError({
+      status: 403, code: 'FORBIDDEN', message: '没有权限', retryable: false,
+    })));
+
+    const forbidden = await screen.findByTestId('home-session-continuation-forbidden');
+    expect(forbidden).toHaveAttribute('role', 'alert');
+    expect(forbidden).toHaveTextContent('当前账号无法读取上次会话');
+    expect(within(forbidden).getByRole('button', { name: '重新登录' })).toBeInTheDocument();
+    expect(screen.queryByTestId('home-session-continuation')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('消息')).toBeInTheDocument();
+  });
+
+  it('列表失败：行内提示 + 重试，重试后出现入口且输入框始终可用', async () => {
+    const user = userEvent.setup();
+    const source = new RetryListSource([latestSession]);
+    renderAt('/', source);
+
+    const failure = await screen.findByTestId('home-session-continuation-error');
+    expect(failure).toHaveAttribute('role', 'alert');
+    expect(failure).toHaveTextContent('上次会话暂时没读出来');
+    expect(screen.getByLabelText('消息')).toBeInTheDocument();
+
+    source.fail = false;
+    await user.click(within(failure).getByRole('button', { name: '重试' }));
+    expect(await screen.findByTestId('home-session-continuation')).toBeInTheDocument();
+  });
+
+  it('列表首屏载入：显示 skeleton + role=status，不显示旧入口', async () => {
+    renderAt('/', new PendingListSource());
+    const loading = await screen.findByTestId('home-session-continuation-loading');
+    expect(loading).toHaveAttribute('role', 'status');
+    expect(loading).toHaveTextContent('正在读取上次会话…');
+    expect(screen.queryByTestId('home-session-continuation')).not.toBeInTheDocument();
+  });
+
+  it('离线有缓存：入口保留并显示“离线”，全局横幅仍由现有外壳负责', async () => {
+    const original = Object.getOwnPropertyDescriptor(window.navigator, 'onLine');
+    Object.defineProperty(window.navigator, 'onLine', { configurable: true, get: () => false });
+    try {
+      renderAt('/', new ContinuationSource([latestSession]));
+      const entry = await screen.findByTestId('home-session-continuation');
+      expect(entry).toHaveTextContent('离线 · 2 次运行');
+      expect(screen.getByText('网络已断开')).toBeInTheDocument();
+    } finally {
+      if (original) Object.defineProperty(window.navigator, 'onLine', original);
+      else Object.defineProperty(window.navigator, 'onLine', { configurable: true, get: () => true });
+    }
+  });
+
+  it('≤760 最近列表排除续接会话；仅剩该会话时隐藏最近区块', async () => {
+    const restore = mockCompactViewport();
+    try {
+      const first = renderAt('/', new ContinuationSource([latestSession, olderSession]));
+      await screen.findByTestId('home-session-continuation');
+      const recent = await screen.findByRole('navigation', { name: '最近会话' });
+      expect(within(recent).queryByText(latestSession.title)).not.toBeInTheDocument();
+      expect(within(recent).getByText(olderSession.title)).toBeInTheDocument();
+      first.unmount();
+
+      renderAt('/', new ContinuationSource([latestSession]));
+      await screen.findByTestId('home-session-continuation');
+      expect(screen.queryByRole('navigation', { name: '最近会话' })).not.toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
+  it('有未发送附件：先确认；取消保留附件，继续才进入会话', async () => {
+    const user = userEvent.setup();
+    renderAt('/', new ContinuationSource([latestSession]));
+
+    const entry = await screen.findByTestId('home-session-continuation');
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(fileInput, {
+      target: { files: [new File(['abc'], 'notes.txt', { type: 'text/plain' })] },
+    });
+    expect(await screen.findByText('附件将在发送时上传，刷新页面会丢失。')).toBeInTheDocument();
+
+    await user.click(entry);
+    const confirm = screen.getByTestId('home-session-continuation-confirm');
+    expect(confirm).toHaveAttribute('role', 'alert');
+    const cancel = within(confirm).getByRole('button', { name: '取消' });
+    await waitFor(() => expect(cancel).toHaveFocus());
+
+    fireEvent.click(cancel);
+    expect(screen.queryByTestId('home-session-continuation-confirm')).not.toBeInTheDocument();
+    // 取消：附件仍在上传队列里，入口恢复。
+    expect(screen.getByText('附件将在发送时上传，刷新页面会丢失。')).toBeInTheDocument();
+    expect(screen.getByTestId('home-session-continuation')).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('home-session-continuation'));
+    const reconfirm = screen.getByTestId('home-session-continuation-confirm');
+    await user.click(within(reconfirm).getByRole('button', { name: '继续' }));
+    await waitFor(() => expect(document.querySelector('.wb-home-scroll')).not.toBeInTheDocument());
+  });
+
+  it('返回首页恢复滚动，并把焦点还给续接入口（终态进入先聚焦输入框）', async () => {
+    const user = userEvent.setup();
+    renderWithBack(new ContinuationSource([latestSession]));
+
+    const entry = await screen.findByTestId('home-session-continuation');
+    const scroll = document.querySelector('.wb-home-scroll') as HTMLElement;
+    scroll.scrollTop = 140;
+
+    await user.click(entry);
+    // 终态会话进入：READY 后焦点到输入框。
+    await waitFor(() => expect(document.getElementById('task-input')).toHaveFocus());
+
+    await user.click(screen.getByRole('button', { name: '测试返回' }));
+    const returned = await screen.findByTestId('home-session-continuation');
+    await waitFor(() => expect(returned).toHaveFocus());
+    expect((document.querySelector('.wb-home-scroll') as HTMLElement).scrollTop).toBe(140);
+  });
+});
+
+describe('T-20261214-208 首页 390 composer 底部锚定布局', () => {
+  it('样式中 ≤760 会话流内部滚动、composer 固定底部，桌面 wrapper 保持原布局', () => {
+    expect(workbenchCss).toMatch(/\.wb-home-stream\s*\{\s*display:\s*contents;/);
+    expect(workbenchCss).toMatch(/@media \(max-width: 760px\)\s*\{[\s\S]*?\.wb-chat > \.conversation-scroll\.wb-home-scroll\s*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column[^}]*overflow-y:\s*hidden/);
+    expect(workbenchCss).toMatch(/\.wb-home-scroll \.wb-home-page\s*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column[^}]*min-height:\s*0/);
+    expect(workbenchCss).toMatch(/\.wb-home-scroll \.wb-home-stream\s*\{[^}]*display:\s*block[^}]*flex:\s*1 1 auto[^}]*min-height:\s*0[^}]*overflow-y:\s*auto/);
+    expect(workbenchCss).toMatch(/\.wb-home-scroll \.wb-home-composer\s*\{[^}]*flex:\s*0 0 auto/);
+  });
+
+  it('≤760 首页 DOM 分区：发现/续接/最近在会话流，composer（含输入框与发送按钮）独立在后', async () => {
+    const restore = mockCompactViewport();
+    try {
+      renderAt('/', new ContinuationSource([latestSession, olderSession]));
+      await screen.findByRole('heading', { name: '把目标交给会持续执行的 Agent' });
+      const page = document.querySelector('.wb-home-page');
+      const stream = document.querySelector('.wb-home-stream');
+      const composer = document.querySelector('.wb-home-composer');
+      expect(page).not.toBeNull();
+      expect(stream).not.toBeNull();
+      expect(composer).not.toBeNull();
+      expect(stream!.parentElement).toBe(page);
+      expect(composer!.parentElement).toBe(page);
+      expect(stream!.compareDocumentPosition(composer!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(stream!.contains(screen.getByLabelText('建议提示'))).toBe(true);
+      expect(stream!.contains(await screen.findByTestId('home-session-continuation'))).toBe(true);
+      expect(stream!.contains(screen.getByRole('navigation', { name: '最近会话' }))).toBe(true);
+      expect(composer!.contains(document.querySelector('.wb-composer'))).toBe(true);
+      expect(composer!.contains(screen.getByLabelText('消息'))).toBe(true);
+      expect(composer!.contains(screen.getByRole('button', { name: '发送消息' }))).toBe(true);
+      expect(stream!.contains(screen.getByLabelText('消息'))).toBe(false);
+    } finally {
+      restore();
+    }
+  });
+
+  it('≤760 返回首页恢复内部会话流的滚动位置', async () => {
+    const restore = mockCompactViewport();
+    try {
+      const user = userEvent.setup();
+      renderWithBack(new ContinuationSource([latestSession]));
+
+      const entry = await screen.findByTestId('home-session-continuation');
+      const stream = document.querySelector('.wb-home-stream') as HTMLElement;
+      stream.scrollTop = 140;
+
+      await user.click(entry);
+      await waitFor(() => expect(document.getElementById('task-input')).toHaveFocus());
+
+      await user.click(screen.getByRole('button', { name: '测试返回' }));
+      const returned = await screen.findByTestId('home-session-continuation');
+      await waitFor(() => expect(returned).toHaveFocus());
+      expect((document.querySelector('.wb-home-stream') as HTMLElement).scrollTop).toBe(140);
+    } finally {
+      restore();
+    }
   });
 });

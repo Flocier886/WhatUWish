@@ -419,6 +419,40 @@
   padding: 0;
 }
 
+/* T-20261214-208：桌面保持原布局（wrapper 不参与盒模型）；≤760 把会话流与 composer 分区，
+   会话流内部滚动、composer 固定底部，语音状态条/提示增长时只压缩会话流。 */
+.wb-home-stream {
+  display: contents;
+}
+
+@media (max-width: 760px) {
+  .wb-chat > .conversation-scroll.wb-home-scroll {
+    display: flex;
+    flex-direction: column;
+    overflow-y: hidden;
+  }
+
+  .wb-home-scroll .wb-home-page {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .wb-home-scroll .wb-home-stream {
+    display: block;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .wb-home-scroll .wb-home-composer {
+    flex: 0 0 auto;
+  }
+}
+
 /* T-18 §4.4：重连/回退状态条；不覆盖对话滚动，终态/HITL/IDLE 由组件移除。 */
 .wb-connection-notice {
   box-sizing: border-box;

@@ -467,6 +467,15 @@ export const COMPOSER_FOCUS_EVENT = 'whatuwish:focus-composer-input';
 // Dock 与普通输入框在提交成功时可能同帧替换：事件 + 短时 token 双保险，避免焦点落到 body。
 let composerFocusRequestedAt = 0;
 
+/**
+ * T-20261214-203：只派发焦点事件，不写一次性 token。
+ * 跨路由进入时 TaskComposer 尚未挂载，token 会在 StrictMode 双挂载中被提前消费；
+ * ChatPage 在 READY 后调用本函数，由已挂载的 TaskComposer 监听并稳定交付焦点。
+ */
+export function dispatchComposerFocusEvent(): void {
+  try { window.dispatchEvent(new CustomEvent(COMPOSER_FOCUS_EVENT)); } catch { /* 非浏览器环境忽略。 */ }
+}
+
 /** Dock 回答成功/停止后请求把焦点还给普通输入框；TaskComposer 挂载时也会消费该请求。 */
 export function requestComposerFocus(): void {
   composerFocusRequestedAt = Date.now();

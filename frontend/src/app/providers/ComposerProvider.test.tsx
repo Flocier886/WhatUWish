@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentSummary } from '@/domain/runtime/types';
-import { chatDraftKey, ComposerProvider, useComposerContext } from './ComposerProvider';
+import { chatDraftKey, ComposerProvider, HOME_DRAFT_KEY, useComposerContext } from './ComposerProvider';
 
 const agents: AgentSummary[] = [{ agentId: 'agent-1', name: '研究 Agent', availability: 'AVAILABLE' }];
 
@@ -23,12 +23,15 @@ function Probe() {
     <output data-testid="persist-a">{persistence(keyA)}</output>
     <output data-testid="submitting">{String(ctx.submitting)}</output>
     <output data-testid="attachments">{queued}</output>
+    <output data-testid="home-draft">{ctx.drafts[HOME_DRAFT_KEY] ?? ''}</output>
     <input aria-label="草稿" value={ctx.drafts.chat ?? ''} onChange={(event) => ctx.setDraft('chat', event.target.value)} />
     <input aria-label="草稿 A" value={ctx.drafts[keyA] ?? ''} onChange={(event) => ctx.setDraft(keyA, event.target.value)} />
     <input aria-label="草稿 B" value={ctx.drafts[keyB] ?? ''} onChange={(event) => ctx.setDraft(keyB, event.target.value)} />
     <button type="button" onClick={() => ctx.forgetSessionDraft('s-a')}>清理 A</button>
     <button type="button" onClick={() => { void ctx.startRun({ agentId: 'agent-1', sessionId: 's-1', task: '任务' }); }}>发送</button>
     <button type="button" onClick={() => ctx.attachments.add([new File(['abc'], 'notes.txt', { type: 'text/plain' })])}>附件</button>
+    <button type="button" onClick={() => ctx.clearHomeAttachments()}>清空首页附件</button>
+    <button type="button" onClick={() => ctx.setDraft(HOME_DRAFT_KEY, '首页草稿')}>写首页草稿</button>
   </>;
 }
 
@@ -131,5 +134,18 @@ describe('ComposerProvider', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '附件' })); });
 
     await waitFor(() => expect(screen.getByTestId('attachments')).toHaveTextContent('staged'));
+  });
+
+  it('清空首页附件只清队列，不碰首页输入框草稿', async () => {
+    renderProvider();
+    fireEvent.click(screen.getByRole('button', { name: '写首页草稿' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '附件' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '附件' })); });
+    expect(screen.getByTestId('attachments')).toHaveTextContent('staged,staged');
+
+    fireEvent.click(screen.getByRole('button', { name: '清空首页附件' }));
+
+    expect(screen.getByTestId('attachments')).toHaveTextContent('');
+    expect(screen.getByTestId('home-draft')).toHaveTextContent('首页草稿');
   });
 });

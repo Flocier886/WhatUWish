@@ -4,6 +4,7 @@ import type { ConversationSnapshot, RuntimeIssue, SessionRunSummaryPage, Session
 import type { RuntimeDataSource, SessionUpdatePatch } from '@/gateways/RuntimeDataSource';
 import type { SessionRunSummarySource } from '@/gateways/RuntimeEventApiDataSource';
 import { conversationFileApi } from '@/gateways/ConversationFileApi';
+import { isAppError } from '@/gateways/app-error';
 import { queryKeys } from '@/app/query/queryKeys';
 import { flattenSessionPages, sessionPageCapabilities, SESSION_PAGE_SIZE, useSessionListQuery } from '@/app/query/useSessionListQuery';
 import type {
@@ -25,6 +26,9 @@ export interface EnsureSessionForRunResult {
   error?: unknown;
 }
 
+/** 列表失败的最小分类：首页只区分“重新登录”与“重试”。 */
+export type SessionListErrorKind = 'OFFLINE' | 'AUTH' | 'SERVER';
+
 export interface SessionContextValue {
   sessionId: string;
   sessionViewState: SessionViewState;
@@ -37,6 +41,8 @@ export interface SessionContextValue {
   sessionsLoading: boolean;
   /** 当前列表查询失败；`refreshSessions` 即统一重试入口。 */
   sessionsError: boolean;
+  /** 仅当 `sessionsError` 为 true 时存在；401/403 → AUTH，网络/5xx → OFFLINE/SERVER。 */
+  sessionsErrorKind?: SessionListErrorKind;
   sessionArchivedView: boolean;
   sessionLifecycleEnabled: boolean;
   sessionsHasMore: boolean;
@@ -85,6 +91,20 @@ function patchSessionSummary(session: SessionSummary, patch: SessionUpdatePatch)
 function readStoredSessionId(): string {
   try { return window.localStorage.getItem(activeSessionKey) || window.sessionStorage.getItem(activeSessionKey) || ''; }
   catch { return ''; }
+}
+
+/** 首页只按“要不要重新登录”分流；不改后端 DTO，也不把 AppError 原文透出到界面。 */
+function classifySessionListError(cause: unknown): SessionListErrorKind {
+  const candidate = cause as { status?: unknown; code?: unknown } | undefined;
+  const status = isAppError(cause)
+    ? cause.status
+    : typeof candidate?.status === 'number' ? candidate.status : undefined;
+  const code = isAppError(cause)
+    ? cause.code
+    : typeof candidate?.code === 'string' ? candidate.code : undefined;
+  if (status === 401 || status === 403) return 'AUTH';
+  if (status === 0 || code === 'NETWORK_ERROR') return 'OFFLINE';
+  return 'SERVER';
 }
 
 function isSessionNotFound(cause: unknown): boolean {
@@ -462,6 +482,9 @@ export function SessionProvider({ children, dataSource, bridge, initialSessionId
   const sessionsError = browseActive
     ? browseQuery.isError && !browseQuery.isFetching
     : defaultQuery.isError && !defaultQuery.isFetching;
+  const sessionsErrorKind = sessionsError
+    ? classifySessionListError(browseActive ? browseQuery.error : defaultQuery.error)
+    : undefined;
 
   const value = useMemo<SessionContextValue>(() => ({
     sessionId: activeSessionId,
@@ -473,6 +496,7 @@ export function SessionProvider({ children, dataSource, bridge, initialSessionId
     sessionsSearching,
     sessionsLoading,
     sessionsError,
+    sessionsErrorKind,
     sessionArchivedView,
     sessionLifecycleEnabled,
     sessionsHasMore,
@@ -489,7 +513,8 @@ export function SessionProvider({ children, dataSource, bridge, initialSessionId
     ensureSessionForRun,
     refreshSessions,
   }), [activeSessionId, sessionViewState, sessions, sessionSummaries, sessionList, sessionListActive,
-    sessionsSearching, sessionsLoading, sessionsError, sessionArchivedView, sessionLifecycleEnabled, sessionsHasMore, sessionsLoadingMore,
+    sessionsSearching, sessionsLoading, sessionsError, sessionsErrorKind, sessionArchivedView,
+    sessionLifecycleEnabled, sessionsHasMore, sessionsLoadingMore,
     searchSessions, setSessionArchivedView, updateSession, deleteSession, loadSessionDeletionImpact,
     loadMoreSessions, selectSession, createSession, createSessionResult, ensureSessionForRun, refreshSessions]);
 

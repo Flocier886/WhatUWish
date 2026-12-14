@@ -1,9 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { WorkbenchLayout } from '@/components/layout/WorkbenchLayout';
+import { useSessionContext } from '@/app/providers/SessionProvider';
+import { useAuth } from '@/app/useAuth';
 import { TaskComposer } from '@/features/agents/TaskComposer';
+import { requestComposerFocus } from '@/features/conversation/user-input';
 import { PendingRunMessage, type PendingRunState } from '@/features/conversation/PendingRunMessage';
 import { HomeDiscovery } from '@/features/home/HomeDiscovery';
+import { HomeSessionContinuation, type HomeContinuationView } from '@/features/home/HomeSessionContinuation';
+import {
+  selectContinuationActivity, selectContinuationSession, type ContinuationActivityInfo,
+} from '@/features/home/homeContinuation';
+import {
+  clearHomeReturn, peekHomeReturn, rememberHomeReturn, requestContinuationFocus,
+} from '@/features/home/resumeFocus';
+import { useOnlineStatus } from '@/features/home/useOnlineStatus';
 import styles from '@/features/home/HomeDiscovery.module.css';
 import { formatSessionMeta } from '@/features/sessions/SessionRow';
 import { useRuntimeConsole } from '@/app/useRuntimeConsole';
@@ -28,19 +39,61 @@ function useCompactViewport(): boolean {
   return compact;
 }
 
-/** 工作台首页：欢迎、建议与输入框；最近会话只在侧栏，不重复展示。 */
+/** 工作台首页：欢迎、建议、续接行与输入框；最近会话只在侧栏，≤760 主区列表与续接入口去重。 */
 export function HomePage() {
-  const { state, sessions, startRun, createSessionResult, refreshAgents } = useRuntimeConsole();
+  const { state, startRun, createSessionResult, refreshAgents, unstoppableRunIds } = useRuntimeConsole();
+  const session = useSessionContext();
+  const { logout } = useAuth();
   const navigate = useNavigate();
   const composer = useComposerContext();
   const bindComposerSession = composer.bindSession;
+  const clearHomeAttachments = composer.clearHomeAttachments;
   const [suggestedTask, setSuggestedTask] = useState('');
   const [focusInputToken, setFocusInputToken] = useState(0);
   const [pending, setPending] = useState<PendingRunState>();
   const compact = useCompactViewport();
-  const recentSessions = sessions.filter((item) => item.archived !== true).slice(0, 3);
+  const online = useOnlineStatus();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const continuationEntryRef = useRef<HTMLButtonElement>(null);
+  // T-20261214-208：≤760 时首页会话流在 .wb-home-stream 内部滚动，桌面仍用外层 .wb-home-scroll。
+  const compactRef = useRef(compact);
+  compactRef.current = compact;
+  const getScrollContainer = () => {
+    const outer = scrollRef.current;
+    if (!outer) return null;
+    if (!compactRef.current) return outer;
+    return outer.querySelector<HTMLElement>('.wb-home-stream') ?? outer;
+  };
+  // 只在“从续接入口进入会话后返回首页”时恢复滚动并回焦；普通打开首页不受影响。
+  const homeReturnRef = useRef(peekHomeReturn());
   // 只有 Agent 列表已加载且确实没有可用项时才显示说明；加载中/失败不伪造“无 Agent”。
   const noAgent = state.agentsLoadState === 'READY' && !state.agents.some((agent) => agent.availability === 'AVAILABLE');
+
+  const continuation = useMemo(() => selectContinuationSession(session.sessions), [session.sessions]);
+  const continuationActivity = useMemo(() => continuation
+    ? selectContinuationActivity(continuation.sessionId, state.runIdsBySession, state.runsById, unstoppableRunIds)
+    : undefined, [continuation, state.runIdsBySession, state.runsById, unstoppableRunIds]);
+
+  // 六态：无历史/隐藏、载入、失败、无权限、离线、正常。发送 pending 时不显示旧入口。
+  const continuationView = useMemo<HomeContinuationView>(() => {
+    if (pending || composer.submitting) return { status: 'hidden' };
+    if (session.sessionsErrorKind === 'AUTH') return { status: 'forbidden' };
+    if (session.sessionsErrorKind && session.sessions.length === 0) {
+      // 离线无缓存只显示既有全局横幅，不再叠加第二个提示。
+      return online ? { status: 'error' } : { status: 'hidden' };
+    }
+    if (session.sessionsLoading && session.sessions.length === 0 && !session.sessionListActive) {
+      return { status: 'loading' };
+    }
+    if (!continuation) return { status: 'hidden' };
+    return { status: 'ready', session: continuation, activity: continuationActivity, offline: !online };
+  }, [pending, composer.submitting, session.sessionsErrorKind, session.sessions, session.sessionsLoading,
+    session.sessionListActive, online, continuation, continuationActivity]);
+
+  // ≤760 最近列表排除续接会话；仅剩该会话时隐藏整段，避免同一会话出现两次。
+  const recentSessions = session.sessions
+    .filter((item) => item.archived !== true && item.sessionId !== continuation?.sessionId)
+    .slice(0, 3);
 
   /** 建议点击只填入 Composer，不发送；用递增 token 请求最小聚焦通道。 */
   const pickSuggestion = (task: string) => {
@@ -54,6 +107,36 @@ export function HomePage() {
 
   // 首页输入区没有会话凭据：附件保持 staged，直到首次发送时随新会话上传。
   useEffect(() => { bindComposerSession(''); }, [bindComposerSession]);
+
+  // 返回首页：先恢复滚动（用 layout effect 避免闪到顶部），再在有界等待列表后决定焦点。
+  useLayoutEffect(() => {
+    const pendingReturn = homeReturnRef.current;
+    const container = getScrollContainer();
+    if (pendingReturn && container) container.scrollTop = pendingReturn.scrollTop;
+  }, []);
+
+  useEffect(() => {
+    const pendingReturn = homeReturnRef.current;
+    if (!pendingReturn) return;
+    if (continuationView.status === 'loading') return;
+    homeReturnRef.current = null;
+    clearHomeReturn();
+    const container = getScrollContainer();
+    if (container) container.scrollTop = pendingReturn.scrollTop;
+    if (continuationEntryRef.current) {
+      continuationEntryRef.current.focus({ preventScroll: true });
+      return;
+    }
+    // 入口已不存在（会话被删/归档/列表变化）：按规格把焦点还给输入框。
+    requestComposerFocus();
+  }, [continuationView.status]);
+
+  /** 进入会话前记录首页滚动；焦点意图只在内存中传递，不写 URL/存储。 */
+  const activateContinuation = (sessionId: string, activity?: ContinuationActivityInfo) => {
+    rememberHomeReturn(getScrollContainer()?.scrollTop ?? 0);
+    requestContinuationFocus(activity?.kind ?? 'terminal', activity?.runId);
+    navigate(`/c/${sessionId}`);
+  };
 
   const submit = async (task: string, fileIds?: string[], sessionIdOverride?: string): Promise<boolean | StartRunResult> => {
     if (!composer.selectedAgentId) return false;
@@ -102,24 +185,35 @@ export function HomePage() {
 
   return <WorkbenchLayout title="新对话" subtitle="从一句话开始" titleAs="div">
     <div className="wb-chat">
-      <div className="conversation-scroll wb-home-scroll">
-        <div className={styles.homePage}>
-          {pendingRun ? <section className="conversation-stream" aria-label="当前会话消息">
-            <PendingRunMessage {...pendingRun} />
-          </section> : <HomeDiscovery
-            noAgent={noAgent}
-            onPickSuggestion={pickSuggestion}
-            onRetryAgents={() => { void refreshAgents(); }} />}
-          <div className={styles.composerHost}>{composerNode}</div>
-          {!pendingRun && compact && recentSessions.length > 0 && <nav className={`wb-home-recent ${styles.recent}`} aria-label="最近会话">
-            <span className="wb-home-recent-title">最近</span>
-            {recentSessions.map((item) => <button
-              key={item.sessionId} type="button" className="wb-home-recent-row"
-              onClick={() => navigate(`/c/${item.sessionId}`)}>
-              <strong>{item.title || '新对话'}</strong>
-              <small>{formatSessionMeta(item)}</small>
-            </button>)}
-          </nav>}
+      <div ref={scrollRef} className="conversation-scroll wb-home-scroll">
+        <div className={`${styles.homePage} wb-home-page`}>
+          <div className="wb-home-stream">
+            {pendingRun ? <section className="conversation-stream" aria-label="当前会话消息">
+              <PendingRunMessage {...pendingRun} />
+            </section> : <HomeDiscovery
+              noAgent={noAgent}
+              onPickSuggestion={pickSuggestion}
+              onRetryAgents={() => { void refreshAgents(); }} />}
+            <HomeSessionContinuation
+              view={continuationView}
+              attachmentCount={composer.attachments.order.length}
+              onClearAttachments={clearHomeAttachments}
+              onActivate={activateContinuation}
+              onRetry={() => { void session.refreshSessions(); }}
+              onRelogin={() => { void logout(); }}
+              entryRef={continuationEntryRef}
+            />
+            {!pendingRun && compact && recentSessions.length > 0 && <nav className={`wb-home-recent ${styles.recent}`} aria-label="最近会话">
+              <span className="wb-home-recent-title">最近</span>
+              {recentSessions.map((item) => <button
+                key={item.sessionId} type="button" className="wb-home-recent-row"
+                onClick={() => navigate(`/c/${item.sessionId}`)}>
+                <strong>{item.title || '新对话'}</strong>
+                <small>{formatSessionMeta(item)}</small>
+              </button>)}
+            </nav>}
+          </div>
+          <div className={`${styles.composerHost} wb-home-composer`}>{composerNode}</div>
         </div>
       </div>
     </div>

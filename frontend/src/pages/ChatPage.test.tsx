@@ -1,16 +1,20 @@
+import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { App } from '@/app/App';
 import { alignedSessionViewState } from './ChatPage';
 import { AuthContext, type AuthContextValue } from '@/app/auth-context';
 import type { CancelRunResult, ConversationSnapshot, DeleteSessionResult, RunReplay, RunSummary, RuntimeEvent, SessionPage, SessionSummary, StartRunCommand } from '@/domain/runtime/types';
 import type { RuntimeDataSource } from '@/gateways/RuntimeDataSource';
 import { AppError } from '@/gateways/app-error';
+import { DemoRuntimeDataSource } from '@/mocks/DemoRuntimeDataSource';
 import { demoAgents } from '@/mocks/runtime-fixtures';
 import { buildPromptWithConversationSelections } from '@/features/prompt-contexts/conversationSelectionContext';
 import { serializePromptContexts } from '@/features/prompt-contexts/codeCommentContext';
+import { requestContinuationFocus } from '@/features/home/resumeFocus';
+import { COMPOSER_FOCUS_EVENT } from '@/features/conversation/user-input';
 
 const noop = async () => undefined;
 const authenticated: AuthContextValue = {
@@ -642,5 +646,263 @@ describe('T-20261214-185 代码评论上下文纵向切片', () => {
     expect(sent).toContain('## Comment 1\nFile: src/demo.ts\nSide: R\nLines: 21-24\n');
     expect(sent).toContain('Comment:\n这里要处理空数组');
     expect(source.startRun.mock.calls[0][0]).not.toHaveProperty('promptContexts');
+  });
+});
+
+function LocationProbe() {
+  const location = useLocation();
+  return <output data-testid="location">{location.pathname + location.search}</output>;
+}
+
+function mockDockedViewport() {
+  const original = window.matchMedia;
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: (query: string) => ({
+      matches: query.includes('min-width: 901px'),
+      media: query,
+      onchange: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      dispatchEvent: () => false,
+    }),
+  });
+  return () => {
+    Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: original });
+  };
+}
+
+function overrideElementBox(height: number, width: number) {
+  const heightDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+  const widthDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+  const originalScrollTo = HTMLElement.prototype.scrollTo;
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => height });
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => width });
+  HTMLElement.prototype.scrollTo = vi.fn() as unknown as typeof HTMLElement.prototype.scrollTo;
+  return () => {
+    if (heightDescriptor) Object.defineProperty(HTMLElement.prototype, 'clientHeight', heightDescriptor);
+    else Reflect.deleteProperty(HTMLElement.prototype, 'clientHeight');
+    if (widthDescriptor) Object.defineProperty(HTMLElement.prototype, 'clientWidth', widthDescriptor);
+    else Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
+    if (originalScrollTo) HTMLElement.prototype.scrollTo = originalScrollTo;
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollTo');
+  };
+}
+
+const strictModeSession: SessionSummary = {
+  sessionId: 'session-strictmode', title: '严格模式续接', updatedAt: '2026-12-13T00:00:00Z',
+  runCount: 1, messageCount: 2,
+};
+const strictModeRun: RunSummary = {
+  runId: 'run-strictmode', sessionId: strictModeSession.sessionId, requestId: 'request-strictmode',
+  agentId: 'research-react-agent', task: '已完成的一轮', status: 'COMPLETED',
+  startedAt: '2026-12-13T00:00:00Z', finishedAt: '2026-12-13T00:00:10Z', isHistorical: true,
+};
+const strictModeEvents: RuntimeEvent[] = [
+  { schemaVersion: 'v1', eventId: 'strict-evt-1', sequence: 1, eventType: 'RUN_STARTED',
+    occurredAt: '2026-12-13T00:00:00Z', sessionId: strictModeSession.sessionId, runId: strictModeRun.runId,
+    requestId: strictModeRun.requestId, agentId: strictModeRun.agentId,
+    payload: { status: 'RUNNING', task: strictModeRun.task } },
+  { schemaVersion: 'v1', eventId: 'strict-evt-2', sequence: 2, eventType: 'LLM_RESPONSE',
+    occurredAt: '2026-12-13T00:00:05Z', sessionId: strictModeSession.sessionId, runId: strictModeRun.runId,
+    requestId: strictModeRun.requestId, agentId: strictModeRun.agentId,
+    payload: { llmInvocationId: 'llm-strict-1', text: '已经完成。' } },
+];
+const strictModeReplay: RunReplay = { run: strictModeRun, events: strictModeEvents };
+
+/**
+ * 复现 dev 时序：首页加载期间 SessionProvider 已在后台把当前会话水合到 READY，
+ * 点击续接进入后 ChatPage 首帧即为 READY，StrictMode 首次挂载就会执行并清理终态焦点 effect。
+ */
+class StrictModeContinuationSource implements RuntimeDataSource {
+  conversationCalls = 0;
+  async listSessions(): Promise<SessionPage> {
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 60));
+    return { sessions: [strictModeSession], hasMore: false, capabilities: { sessionLifecycle: true } };
+  }
+  async createSession(): Promise<SessionSummary> { return strictModeSession; }
+  async updateSession(): Promise<SessionSummary> { return strictModeSession; }
+  async deleteSession(sessionId: string): Promise<DeleteSessionResult> {
+    return { sessionId, deleted: true, runCount: 1, fileCount: 0, artifactCount: 0 };
+  }
+  async getConversation(): Promise<ConversationSnapshot> {
+    this.conversationCalls += 1;
+    return { session: strictModeSession, replays: [strictModeReplay], hasMore: false };
+  }
+  async listAgents() { return demoAgents; }
+  async startRun(): Promise<RunSummary> { throw new Error('unused'); }
+  async cancelRun(runId: string): Promise<CancelRunResult> {
+    return { runId, status: 'COMPLETED', accepted: false };
+  }
+  async revertRun(runId: string) { return { revertedRunIds: [runId], count: 1 }; }
+  async subscribeRunEvents(): Promise<void> { return; }
+  async listRuns(): Promise<RunSummary[]> { return [strictModeRun]; }
+  async getRunReplay(): Promise<RunReplay> { return strictModeReplay; }
+}
+
+describe('T-20261214-203 首页续接终态焦点与检查器 URL', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('StrictMode 双挂载进入含历史 COMPLETED run 的会话：焦点稳定在 #task-input，不被 conversation-turn 抢走', async () => {
+    const restoreViewport = mockDockedViewport();
+    try {
+      requestContinuationFocus('terminal');
+      render(
+        <StrictMode>
+          <AuthContext.Provider value={authenticated}>
+            <MemoryRouter initialEntries={['/c/session-demo-001']}>
+              <App dataSource={new DemoRuntimeDataSource()} />
+              <LocationProbe />
+            </MemoryRouter>
+          </AuthContext.Provider>
+        </StrictMode>,
+      );
+      const input = await screen.findByLabelText('消息', {}, { timeout: 5000 });
+      expect(input).toHaveAttribute('id', 'task-input');
+      await waitFor(() => expect(document.getElementById('task-input')).toHaveFocus(), { timeout: 3000 });
+      // 等历史自动定位/滚动与 StrictMode 二次 effect 都跑完，焦点仍不被轮锚点拿走。
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)); });
+      expect(document.activeElement).toBe(document.getElementById('task-input'));
+      expect(document.body).not.toHaveFocus();
+      expect(screen.getByTestId('location')).toHaveTextContent(/^\/c\/session-demo-001$/);
+    } finally {
+      restoreViewport();
+    }
+  });
+
+  it('StrictMode 首帧 READY 双挂载：cleanup 取消 rAF 后二次 setup 仍派发焦点事件并聚焦 #task-input', async () => {
+    const restoreViewport = mockDockedViewport();
+    const source = new StrictModeContinuationSource();
+    const originalRaf = window.requestAnimationFrame;
+    const originalCancel = window.cancelAnimationFrame;
+    let nextFrameId = 1;
+    const cancelledFrames: number[] = [];
+    const pendingFrames = new Map<number, FrameRequestCallback>();
+    const installControlledRaf = () => {
+      window.requestAnimationFrame = ((callback: FrameRequestCallback) => {
+        const id = nextFrameId;
+        nextFrameId += 1;
+        pendingFrames.set(id, callback);
+        return id;
+      }) as typeof window.requestAnimationFrame;
+      window.cancelAnimationFrame = ((id: number) => {
+        cancelledFrames.push(id);
+        pendingFrames.delete(id);
+      }) as typeof window.cancelAnimationFrame;
+    };
+    const flushFrames = async () => {
+      await act(async () => {
+        for (let round = 0; round < 12 && pendingFrames.size > 0; round += 1) {
+          const batch = [...pendingFrames.entries()];
+          pendingFrames.clear();
+          batch.forEach(([, callback]) => callback(16 * (round + 1)));
+        }
+      });
+    };
+    const focusEvents: Event[] = [];
+    const onFocusEvent = (event: Event) => { focusEvents.push(event); };
+    window.localStorage.setItem('runtime-active-session-id', strictModeSession.sessionId);
+    window.addEventListener(COMPOSER_FOCUS_EVENT, onFocusEvent);
+    try {
+      render(
+        <StrictMode>
+          <AuthContext.Provider value={authenticated}>
+            <MemoryRouter initialEntries={['/']}>
+              <App dataSource={source} />
+              <LocationProbe />
+            </MemoryRouter>
+          </AuthContext.Provider>
+        </StrictMode>,
+      );
+      const entry = await screen.findByTestId('home-session-continuation', {}, { timeout: 5000 });
+      expect(entry).toHaveTextContent('严格模式续接');
+      // 等首页后台水合完成：ChatPage 首帧挂载时 sessionViewState 已经 READY。
+      await waitFor(() => expect(source.conversationCalls).toBeGreaterThan(0));
+      await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 0)); });
+
+      installControlledRaf();
+      fireEvent.click(entry);
+      const input = await screen.findByLabelText('消息', {}, { timeout: 5000 });
+      expect(screen.getByTestId('location')).toHaveTextContent(/^\/c\/session-strictmode$/);
+      // 第一个事件来自首页 requestContinuationFocus（落在已卸载的首页输入框）。
+      expect(focusEvents).toHaveLength(1);
+      // StrictMode cleanup 实际取消过 frame，第二次 effect setup 仍留下待执行调度。
+      expect(cancelledFrames.length).toBeGreaterThan(0);
+      expect(pendingFrames.size).toBeGreaterThan(0);
+
+      await flushFrames();
+
+      // 被 cleanup 取消的 rAF 不会派发；二次 setup 重新调度后必须真正派发事件并聚焦输入框。
+      expect(focusEvents).toHaveLength(2);
+      expect(focusEvents[1]?.type).toBe(COMPOSER_FOCUS_EVENT);
+      expect(input).toHaveAttribute('id', 'task-input');
+      expect(document.activeElement).toBe(input);
+      expect(document.body).not.toHaveFocus();
+    } finally {
+      window.removeEventListener(COMPOSER_FOCUS_EVENT, onFocusEvent);
+      window.requestAnimationFrame = originalRaf;
+      window.cancelAnimationFrame = originalCancel;
+      window.localStorage.removeItem('runtime-active-session-id');
+      restoreViewport();
+    }
+  });
+
+  it('历史 run 自动定位走虚拟列表跳转时不抢输入框焦点', async () => {
+    const restoreViewport = mockDockedViewport();
+    const restoreBox = overrideElementBox(600, 900);
+    try {
+      requestContinuationFocus('terminal');
+      render(
+        <AuthContext.Provider value={authenticated}>
+          <MemoryRouter initialEntries={['/c/session-demo-001']}>
+            <App dataSource={new DemoRuntimeDataSource()} />
+            <LocationProbe />
+          </MemoryRouter>
+        </AuthContext.Provider>,
+      );
+      await screen.findByLabelText('消息', {}, { timeout: 5000 });
+      await waitFor(() => expect(document.getElementById('task-input')).toHaveFocus(), { timeout: 3000 });
+      await waitFor(() => expect(screen.getByTestId('conversation-turn-virtual')).toBeInTheDocument());
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+      expect(document.activeElement).toBe(document.getElementById('task-input'));
+      const focusedTurn = document.querySelector('[data-turn-key]:focus');
+      expect(focusedTurn).toBeNull();
+    } finally {
+      restoreBox();
+      restoreViewport();
+    }
+  });
+
+  it('运行中续接进入：不自动写 panel=process、不打开检查器，焦点落在该 Run 内', async () => {
+    const restoreViewport = mockDockedViewport();
+    try {
+      requestContinuationFocus('running', orphanRun.runId);
+      render(
+        <AuthContext.Provider value={authenticated}>
+          <MemoryRouter initialEntries={[`/c/${session.sessionId}`]}>
+            <App dataSource={new OrphanSource(new Error('unused'))} />
+            <LocationProbe />
+          </MemoryRouter>
+        </AuthContext.Provider>,
+      );
+      await screen.findByRole('button', { name: '停止运行' }, { timeout: 4000 });
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 150)); });
+      expect(screen.getByTestId('location')).toHaveTextContent(/^\/c\/session-orphan$/);
+      expect(screen.queryByRole('dialog', { name: '运行详情' })).not.toBeInTheDocument();
+      const active = document.activeElement as HTMLElement | null;
+      expect(active?.closest('[data-run-id]')).not.toBeNull();
+    } finally {
+      restoreViewport();
+    }
   });
 });

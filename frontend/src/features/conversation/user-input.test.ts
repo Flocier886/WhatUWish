@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunSummary, RuntimeEvent, UserInputRequest } from '@/domain/runtime/types';
 import { AppError } from '@/gateways/app-error';
 import {
-  answeredSummary, clearUserInputDraft, deriveRunUserInput, deriveSessionUserInputs, describeExpiry,
+  answeredSummary, clearUserInputDraft, COMPOSER_FOCUS_EVENT, consumeComposerFocusRequest,
+  deriveRunUserInput, deriveSessionUserInputs, describeExpiry, dispatchComposerFocusEvent,
   presentAnswerError, presentResumeError, readUserInputDraft, readWaitingUserInputEvent,
   selectActiveUserInput, writeUserInputDraft,
 } from './user-input';
@@ -259,5 +260,21 @@ describe('HITL user input projection', () => {
     });
     clearUserInputDraft('ui_multi');
     expect(readUserInputDraft('ui_multi')).toEqual({});
+  });
+});
+
+describe('T-20261214-203 跨页输入框焦点事件', () => {
+  it('dispatchComposerFocusEvent 只派发已挂载监听可消费的事件，不留下易丢的一次性 token', () => {
+    consumeComposerFocusRequest();
+    const listener = vi.fn();
+    window.addEventListener(COMPOSER_FOCUS_EVENT, listener);
+    try {
+      dispatchComposerFocusEvent();
+      expect(listener).toHaveBeenCalledTimes(1);
+      // 不写 token：StrictMode 下 TaskComposer 二次挂载不会因为“已消费”而丢焦点。
+      expect(consumeComposerFocusRequest()).toBe(false);
+    } finally {
+      window.removeEventListener(COMPOSER_FOCUS_EVENT, listener);
+    }
   });
 });

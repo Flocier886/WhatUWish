@@ -24,8 +24,10 @@ import { useActiveTurnKey } from '@/features/conversation/useActiveTurnKey';
 import type { TurnJumpRequest } from '@/features/conversation/VirtualizedTurnList';
 import { UserInputDock } from '@/features/conversation/UserInputDock';
 import {
-  deriveSessionUserInputs, requestComposerFocus, requestUserInputDockFocus, selectActiveUserInput,
+  deriveSessionUserInputs, dispatchComposerFocusEvent, requestComposerFocus, requestUserInputDockFocus,
+  selectActiveUserInput,
 } from '@/features/conversation/user-input';
+import { clearContinuationEntry, peekContinuationEntry } from '@/features/home/resumeFocus';
 import { useFollowLatestOutput } from '@/features/conversation/useFollowLatestOutput';
 import { projectRuntimeOperations } from '@/domain/runtime/runtime-operation';
 import { selectSessionRuns } from '@/domain/runtime/selectors';
@@ -223,6 +225,21 @@ export function ChatPage() {
   const { injectRun, revertRun, reconnectingRunIds, turnHydration, sessionTurnSummaryState, sessionSummaryTitle,
     hydrateTurn } = useRunStreamContext();
   const dockedHost = useDockedHost();
+  // T-20261214-203：首页续接进入的一次性意图。用 ref 保留到 READY 再消费，
+  // StrictMode 的挂载→清理→再挂载不会让意图丢失；module 标志在首次挂载后清除。
+  const continuationEntry = useRef(peekContinuationEntry());
+  const continuationFocusApplied = useRef(false);
+  const continuationSessionRef = useRef(sessionId);
+  useEffect(() => {
+    clearContinuationEntry();
+  }, []);
+  // 同一 ChatPage 实例切到其它会话时，上一会话的续接进入意图不再生效。
+  useEffect(() => {
+    if (continuationSessionRef.current === sessionId) return;
+    continuationSessionRef.current = sessionId;
+    continuationEntry.current = null;
+    continuationFocusApplied.current = true;
+  }, [sessionId]);
   const bindComposerSession = composer.bindSession;
   // 每会话草稿键：A/B 切换互不串稿；删除/归档后由下面 effect 清理。
   const draftKey = chatDraftKey(sessionId);
@@ -498,6 +515,34 @@ export function ChatPage() {
   const summarySkeletonReady = sessionTurnSummaryState === 'READY' && conversationTurns.length > 0
     && (sessionViewState === 'IDLE' || sessionViewState === 'LOADING');
   const displaySessionViewState = summarySkeletonReady ? 'READY' : sessionViewState;
+
+  /**
+   * T-20261214-203 P1-1 / T-20261214-207：首页终态续接进入后，焦点必须稳定回到 `#task-input`。
+   * 不使用一次性 token（StrictMode 双挂载会消费后清理定时器），而是在 READY 且输入区
+   * 已挂载后直接派发焦点事件；用户已主动移到其它控件时不抢。两帧 rAF 只等待提交与
+   * 历史定位的同一批 effect，不是固定延时。
+   * 只有回调真正执行（交付或确认用户已移焦）后才锁定 applied：StrictMode 清理或
+   * `displaySessionViewState` 骨架就绪翻转取消 rAF 时，二次 setup 必须能重新调度并派发。
+   */
+  useEffect(() => {
+    if (continuationEntry.current?.intent !== 'terminal') return;
+    if (displaySessionViewState !== 'READY' || continuationFocusApplied.current) return;
+    let frame = window.requestAnimationFrame(() => {
+      frame = window.requestAnimationFrame(() => {
+        if (continuationFocusApplied.current) return;
+        if (continuationEntry.current?.intent !== 'terminal') return;
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && active !== document.body
+          && active.id !== 'task-input' && !active.closest('[data-user-input-dock]')) {
+          continuationFocusApplied.current = true;
+          return;
+        }
+        dispatchComposerFocusEvent();
+        continuationFocusApplied.current = true;
+      });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [displaySessionViewState]);
 
   const cancellingActiveRun = Boolean(activeRunId && cancellingRunIds.has(activeRunId));
   // 错误来源独立于停止入口：409/404 后入口消失，错误仍需可见，并保留对应 runId 供重试/刷新。
@@ -887,6 +932,10 @@ export function ChatPage() {
     // composer 与“停止运行”；只在 ≥901 的右侧停靠列保持自动打开。用户仍可显式打开。
     if (!dockedHost) return;
     if (!activeRunId || inspectorOpen) return;
+    // T-20261214-203 P2：从首页“查看进度”进入的运行中会话保持检查器关闭，
+    // 不在进入时自动写 `?panel=process`；会话内新启动的 Run 仍沿用既有自动打开。
+    if (continuationEntry.current?.intent === 'running'
+      && continuationEntry.current.runId === activeRunId) return;
     if (state.runsById[activeRunId]?.isHistorical) return;
     if (manuallyClosedRun.current === activeRunId) return;
     if (autoOpenedProcessRuns.current.has(activeRunId)) return;
@@ -1167,8 +1216,16 @@ export function ChatPage() {
     if (!container) return;
     const frame = window.requestAnimationFrame(() => {
       const node = container.querySelector(`[data-run-id="${focusRun.runId}"] [data-run-summary]`);
+      // T-20261214-203 P1-1：从首页续接进入时，历史自动定位不得把焦点从输入框/空焦点
+      // 抢到轮锚点（conversation-turn[tabindex=-1]）。仍然滚动，只是这次跳转不交焦点。
+      const keepComposerFocus = continuationEntry.current !== null
+        && (document.activeElement === document.body
+          || (document.activeElement as HTMLElement | null)?.id === 'task-input');
       // 长会话虚拟化后，深链/选中的旧 Run 可能尚未挂载；交给逐轮跳转先把它纳入窗口。
-      if (!(node instanceof HTMLElement)) { jumpToTurn(focusRun.runId); return; }
+      if (!(node instanceof HTMLElement)) {
+        if (!keepComposerFocus) jumpToTurn(focusRun.runId);
+        return;
+      }
       const top = node.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop - 12;
       container.scrollTop = Math.max(0, top);
     });

@@ -124,6 +124,8 @@ export interface ComposerContextValue {
   submitting: boolean;
   /** 附件待发送/上传队列；空会话为 staged，已有会话立即上传。 */
   attachments: ReturnType<typeof useAttachmentUploads>;
+  /** 续接确认“继续”后清空首页待发送附件；只清队列，不碰输入框草稿。 */
+  clearHomeAttachments(): void;
   /** 由页面声明当前输入区绑定的会话；切会话时重置附件队列。 */
   bindSession(sessionId: string): void;
   startRun(command: StartRunCommand): Promise<StartRunResult>;
@@ -146,6 +148,9 @@ export function ComposerProvider({ children, agents, sendRun }: PropsWithChildre
   // 会话由页面通过 bindSession 声明；首页发送前保持空字符串，避免建会话时清空待发送附件。
   const [uploadSessionId, setUploadSessionId] = useState('');
   const attachments = useAttachmentUploads(uploadSessionId);
+  // 续接确认可能在附件队列更新后的同一帧触发；用 ref 读取最新 order/remove。
+  const attachmentsRef = useRef(attachments);
+  useEffect(() => { attachmentsRef.current = attachments; }, [attachments]);
 
   useEffect(() => {
     if (selectedAgentId) return;
@@ -198,6 +203,11 @@ export function ComposerProvider({ children, agents, sendRun }: PropsWithChildre
 
   const selectAgent = useCallback((agentId: string) => { setSelectedAgentId(agentId); }, []);
 
+  const clearHomeAttachments = useCallback(() => {
+    const current = attachmentsRef.current;
+    current.order.forEach((id) => current.remove(id));
+  }, []);
+
   const bindSession = useCallback((sessionId: string) => { setUploadSessionId(sessionId); }, []);
 
   const resolveChatDraftKey = useCallback((sessionId: string) => chatDraftKey(sessionId), []);
@@ -226,10 +236,11 @@ export function ComposerProvider({ children, agents, sendRun }: PropsWithChildre
     selectAgent,
     submitting,
     attachments,
+    clearHomeAttachments,
     bindSession,
     startRun,
   }), [draftState.drafts, draftState.persistence, setDraft, clearDraft, forgetSessionDraft, selectedAgentId,
-    selectAgent, submitting, attachments, bindSession, startRun, resolveChatDraftKey]);
+    selectAgent, submitting, attachments, clearHomeAttachments, bindSession, startRun, resolveChatDraftKey]);
 
   return <ComposerContext.Provider value={value}>{children}</ComposerContext.Provider>;
 }
