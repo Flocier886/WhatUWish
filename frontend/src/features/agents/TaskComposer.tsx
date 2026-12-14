@@ -16,6 +16,7 @@ import type { ConversationSelectionAttachment } from '@/features/prompt-contexts
 import {
   parsePromptContexts, serializePromptContexts, type CodeCommentAttachment,
 } from '@/features/prompt-contexts/codeCommentContext';
+import type { WebElementAttachment } from '@/features/prompt-contexts/webElementContext';
 import { isAttachmentValidationError, useAttachmentUploads } from './useAttachmentUploads';
 import { ConversationFilePreviewDialog } from './ConversationFilePreviewDialog';
 import { AgentBrowserControl, BrowserRelayControl } from './BrowserControls';
@@ -24,6 +25,8 @@ import {
   type MarkdownEdit, type MarkdownFormatKind,
 } from './markdownFormat';
 import { MarkdownFormatToolbar, MarkdownFormatTrigger, type MarkdownFormatToolbarHandle } from './MarkdownFormatToolbar';
+import { useSpeechRecognition } from '@/features/voice-input/useSpeechRecognition';
+import { VoiceEntry, VoiceMoreHint, VoiceNotice, VoiceStrip } from '@/features/voice-input/VoiceInputControl';
 
 /** 输入上限；接近上限才显示计数，避免常驻噪音。 */
 const TASK_MAX_LENGTH = 8000;
@@ -78,7 +81,7 @@ function draftPersistenceMessage(persistence: DraftPersistence): string {
   return '浏览器本地存储不可用，当前草稿只保存在内存中，刷新后会丢失。';
 }
 
-export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onInjectRun, onSelect, onCreateSession, submitting, onSubmit, onEnsureSession, onSendPending, onSendPendingCancelled, suggestedTask, onSuggestedTaskUsed, focusInputToken, draftKey, draft, onDraftChange, draftPersistence, uploads: uploadsProp, onOpenRunningRun, contextUsage, cachedPromptTokens, supersedeBanner, supersedeNotice, conversationSelections = [], onRemoveConversationSelection, onClearConversationSelections, codeComments = [], onRemoveCodeComment, onClearCodeComments, contextBudgetNotice }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; /** S2b：最近一次 Run 的实测上下文；undefined 表示无 Run，null 表示等待用量。 */ contextUsage?: ContextUsage | null; /** S2b：同一 Run 的 tokenSummary.cachedPromptTokens；0 也要如实显示。 */ cachedPromptTokens?: number | null; onCancelRun?(runId: string): void; /** T-20261210-86 运行中加入指导；结果映射与清空由本组件负责。 */ onInjectRun?(runId: string, text: string): Promise<InjectRunResult>; onSelect(agentId: string): void; onCreateSession?(): void; submitting: boolean; onSubmit(task: string, fileIds?: string[], sessionIdOverride?: string): Promise<SendRunOutcome>; /** 打开 409 RUN_IN_PROGRESS 返回的已有任务；缺省用整页跳转兜底。 */ onOpenRunningRun?(path: string): void; /** 空会话首次发送前创建会话；返回 undefined 表示创建失败。 */ onEnsureSession?(): Promise<string | undefined>; /** 发送点击即触发，随真实阶段更新待启动反馈。 */ onSendPending?(task: string, stage: PendingRunStage, attachments: PendingAttachmentInfo[]): void; onSendPendingCancelled?(): void; suggestedTask?: string; onSuggestedTaskUsed?(): void; /** T-20261210-97：首页建议填入后把焦点移到文本域；只变聚焦，不改控件结构。 */ focusInputToken?: number; draftKey?: string; /** 受控草稿：由 ComposerProvider 持有，跨会话切换不丢。 */ draft?: string; onDraftChange?(value: string): void; /** 受控草稿未能写入 sessionStorage 时给出就地提示。 */ draftPersistence?: DraftPersistence; uploads?: ReturnType<typeof useAttachmentUploads>; /** T-20261212-148：编辑并重跑进入后的一次性内联模式条。 */ supersedeBanner?: { text: string; dismissLabel: string; onDismiss(): void }; /** T-20261212-148：重新生成/回退等非草稿错误或状态提示。 */ supersedeNotice?: { tone: 'info' | 'warning' | 'error'; text: string }; /** T-20261214-181：当前会话已引用的对话片段；只序列化进 prompt，不新增请求字段。 */ conversationSelections?: readonly ConversationSelectionAttachment[]; onRemoveConversationSelection?(id: string): void; onClearConversationSelections?(): void; codeComments?: readonly CodeCommentAttachment[]; onRemoveCodeComment?(id: string): void; onClearCodeComments?(): void; /** 对话选段 + 代码评论合计超 24 条/24k 序列化长度的原因。 */ contextBudgetNotice?: string }) {
+export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onInjectRun, onSelect, onCreateSession, submitting, onSubmit, onEnsureSession, onSendPending, onSendPendingCancelled, suggestedTask, onSuggestedTaskUsed, focusInputToken, draftKey, draft, onDraftChange, draftPersistence, uploads: uploadsProp, onOpenRunningRun, contextUsage, cachedPromptTokens, supersedeBanner, supersedeNotice, conversationSelections = [], onRemoveConversationSelection, onClearConversationSelections, codeComments = [], onRemoveCodeComment, onClearCodeComments, webElements = [], onRemoveWebElement, onClearWebElements, contextBudgetNotice }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; /** S2b：最近一次 Run 的实测上下文；undefined 表示无 Run，null 表示等待用量。 */ contextUsage?: ContextUsage | null; /** S2b：同一 Run 的 tokenSummary.cachedPromptTokens；0 也要如实显示。 */ cachedPromptTokens?: number | null; onCancelRun?(runId: string): void; /** T-20261210-86 运行中加入指导；结果映射与清空由本组件负责。 */ onInjectRun?(runId: string, text: string): Promise<InjectRunResult>; onSelect(agentId: string): void; onCreateSession?(): void; submitting: boolean; onSubmit(task: string, fileIds?: string[], sessionIdOverride?: string): Promise<SendRunOutcome>; /** 打开 409 RUN_IN_PROGRESS 返回的已有任务；缺省用整页跳转兜底。 */ onOpenRunningRun?(path: string): void; /** 空会话首次发送前创建会话；返回 undefined 表示创建失败。 */ onEnsureSession?(): Promise<string | undefined>; /** 发送点击即触发，随真实阶段更新待启动反馈。 */ onSendPending?(task: string, stage: PendingRunStage, attachments: PendingAttachmentInfo[]): void; onSendPendingCancelled?(): void; suggestedTask?: string; onSuggestedTaskUsed?(): void; /** T-20261210-97：首页建议填入后把焦点移到文本域；只变聚焦，不改控件结构。 */ focusInputToken?: number; draftKey?: string; /** 受控草稿：由 ComposerProvider 持有，跨会话切换不丢。 */ draft?: string; onDraftChange?(value: string): void; /** 受控草稿未能写入 sessionStorage 时给出就地提示。 */ draftPersistence?: DraftPersistence; uploads?: ReturnType<typeof useAttachmentUploads>; /** T-20261212-148：编辑并重跑进入后的一次性内联模式条。 */ supersedeBanner?: { text: string; dismissLabel: string; onDismiss(): void }; /** T-20261212-148：重新生成/回退等非草稿错误或状态提示。 */ supersedeNotice?: { tone: 'info' | 'warning' | 'error'; text: string }; /** T-20261214-181：当前会话已引用的对话片段；只序列化进 prompt，不新增请求字段。 */ conversationSelections?: readonly ConversationSelectionAttachment[]; onRemoveConversationSelection?(id: string): void; onClearConversationSelections?(): void; codeComments?: readonly CodeCommentAttachment[]; onRemoveCodeComment?(id: string): void; onClearCodeComments?(): void; /** T-20261214-193：网页元素只在 prompt 尾块序列化，不新增请求字段。 */ webElements?: readonly WebElementAttachment[]; onRemoveWebElement?(id: string): void; onClearWebElements?(): void; /** 三类上下文合计超 24 条/24k 序列化长度的原因。 */ contextBudgetNotice?: string }) {
   const [internalTask, setInternalTask] = useState(() => readDraft(draftKey));
   const controlledDraft = draft !== undefined;
   const task = controlledDraft ? draft : internalTask;
@@ -109,7 +112,9 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
   const focusFormatOnOpenRef = useRef(false);
   const composingRef = useRef(false);
   const savedSelectionRef = useRef({ start: 0, end: 0 });
-  const pendingSelectionRef = useRef<{ start: number; end: number; scrollTop: number } | null>(null);
+  /** T-20261214-197：区分“从未聚焦过”与“光标在 0”，无记录时语音插末尾。 */
+  const selectionKnownRef = useRef(false);
+  const pendingSelectionRef = useRef<{ start: number; end: number; scrollTop: number; focus?: boolean } | null>(null);
   const [selectionRestoreTick, setSelectionRestoreTick] = useState(0);
   const [live, setLive] = useState<{ id: number; text: string }>({ id: 0, text: '' });
   const agentPickerRef = useRef<HTMLDivElement>(null);
@@ -160,13 +165,14 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
   /** 待启动气泡基于完整序列化任务解析可见正文/两类上下文数量，不把协议尾块带进主对话。 */
   const pendingDisplayTask = (): string => {
     const parsed = parsePromptContexts(serializePromptContexts(
-      task.slice(0, TASK_MAX_LENGTH), conversationSelections, codeComments,
+      task.slice(0, TASK_MAX_LENGTH), conversationSelections, codeComments, webElements,
     ));
     const visible = parsed.visibleContent.trim();
     if (visible) return visible;
     const counts: string[] = [];
     if (parsed.conversationSelections.length > 0) counts.push(`引用 ${parsed.conversationSelections.length} 段对话`);
     if (parsed.codeCommentAttachments.length > 0) counts.push(`${parsed.codeCommentAttachments.length} 条代码评论`);
+    if (parsed.webElementAttachments.length > 0) counts.push(`${parsed.webElementAttachments.length} 个网页元素`);
     return counts.join(' · ');
   };
   const notifyPending = (stage: PendingRunStage) => onSendPending?.(pendingDisplayTask(), stage, pendingAttachments(stage));
@@ -352,7 +358,8 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     pendingSelectionRef.current = null;
     const element = taskInputRef.current;
     if (!element) return;
-    element.focus();
+    // 语音 final 插入不抢焦点；格式/撤销/取消仍显式归还焦点。
+    if (pending.focus !== false) element.focus();
     element.setSelectionRange(pending.start, pending.end);
     element.scrollTop = pending.scrollTop;
     savedSelectionRef.current = { start: pending.start, end: pending.end };
@@ -363,12 +370,36 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     const element = taskInputRef.current;
     if (!element) return;
     savedSelectionRef.current = { start: element.selectionStart ?? 0, end: element.selectionEnd ?? 0 };
+    selectionKnownRef.current = true;
   }
 
   /** aria-live 播报一次；用自增 id 让相同文案重复动作也能重新播报。 */
   function announce(text: string) {
     setLive((current) => ({ id: current.id + 1, text }));
   }
+
+  /** T-20261214-197 语音输入：只产生纯文本草稿，不自动发送、不新增请求字段。 */
+  const voice = useSpeechRecognition({
+    value: task,
+    inputRef: taskInputRef,
+    sessionKey: sessionId,
+    maxLength: TASK_MAX_LENGTH,
+    getSavedSelection: () => (selectionKnownRef.current ? savedSelectionRef.current : null),
+    isComposing: () => composingRef.current,
+    announce,
+    onDraftChange: (next, caret, focus) => {
+      updateTask(next);
+      savedSelectionRef.current = { start: caret, end: caret };
+      selectionKnownRef.current = true;
+      pendingSelectionRef.current = {
+        start: caret,
+        end: caret,
+        scrollTop: taskInputRef.current?.scrollTop ?? 0,
+        focus,
+      };
+      setSelectionRestoreTick((tick) => tick + 1);
+    },
+  });
 
   function applyFormat(kind: MarkdownFormatKind) {
     const element = taskInputRef.current;
@@ -425,7 +456,8 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     if (!selectedAgentId) { setError('请选择一个可用 Agent 后再发送消息。'); return; }
     const hasSelections = conversationSelections.length > 0;
     const hasCodeComments = codeComments.length > 0;
-    if (!task.trim() && !hasSelections && !hasCodeComments) { setError('请输入消息或引用一段对话。'); return; }
+    const hasWebElements = webElements.length > 0;
+    if (!task.trim() && !hasSelections && !hasCodeComments && !hasWebElements) { setError('请输入消息或引用一段对话。'); return; }
     setError(undefined);
     setNotice(undefined);
     setRunConflict(undefined);
@@ -455,9 +487,10 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
         targetSessionId = ensured;
         fileIds = pending.fileIds;
       }
-      // T-20261214-181/185：正文截到现有上限 → 对话选段 → 代码评论；上下文尾块不参与正文配额。
+      // T-20261214-181/185/193：正文截到现有上限 → 对话选段 → 代码评论 → 网页元素；
+      // 上下文尾块不参与正文配额，仍不新增请求字段。
       const outboundTask = serializePromptContexts(
-        task.slice(0, TASK_MAX_LENGTH), conversationSelections, codeComments,
+        task.slice(0, TASK_MAX_LENGTH), conversationSelections, codeComments, webElements,
       );
       // 步数预算由服务端决定，前端不传 maxStep；沿用当前会话时不传 sessionIdOverride。
       const outcome = targetSessionId
@@ -475,8 +508,10 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
       }
       if (outcome === false) { onSendPendingCancelled?.(); setError('发送失败，消息和附件已保留，请重试。'); return; }
       updateTask('');
+      voice.reset();
       onClearConversationSelections?.();
       onClearCodeComments?.();
+      onClearWebElements?.();
       setSelectedExisting([]);
       uploads.clearSucceeded();
     } catch (cause) {
@@ -499,7 +534,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     try {
       // 指导沿用原有 trim 语义；引用只作为尾块附加，不把用户正文两端的空白带进指导。
       const result = await onInjectRun(activeRunId, serializePromptContexts(
-        text.slice(0, TASK_MAX_LENGTH), conversationSelections, codeComments,
+        text.slice(0, TASK_MAX_LENGTH), conversationSelections, codeComments, webElements,
       ));
       if (result.mode === 'queued') {
         if (!result.accepted) {
@@ -507,8 +542,10 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
           return;
         }
         updateTask('');
+        voice.reset();
         onClearConversationSelections?.();
         onClearCodeComments?.();
+        onClearWebElements?.();
         setInjectNotice({ tone: 'info', text: '指导已加入，将在下一步生效。' });
         return;
       }
@@ -670,19 +707,22 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
         <X size={14} aria-hidden="true" />
       </button>}
       <PromptContextChips selections={conversationSelections} codeComments={codeComments}
-        onRemove={onRemoveConversationSelection} onRemoveCodeComment={onRemoveCodeComment} />
+        webElements={webElements} onRemove={onRemoveConversationSelection}
+        onRemoveCodeComment={onRemoveCodeComment} onRemoveWebElement={onRemoveWebElement} />
       <Textarea ref={taskInputRef} id="task-input" label="消息" hideLabel bare value={task} rows={2} maxLength={TASK_MAX_LENGTH}
         showCount={task.length >= TASK_COUNT_THRESHOLD} placeholder="输入问题或任务…"
         aria-keyshortcuts={activeRunId ? 'Control+Enter Meta+Enter' : undefined}
         onChange={(event) => { updateTask(event.target.value.slice(0, TASK_MAX_LENGTH)); setNotice(undefined); setInjectNotice(undefined); }}
         onPaste={handlePaste}
+        onFocus={rememberSelection}
         onSelect={rememberSelection}
         onKeyUp={rememberSelection}
         onMouseUp={rememberSelection}
         onBlur={rememberSelection}
         onCompositionStart={() => { composingRef.current = true; }}
-        onCompositionEnd={() => { composingRef.current = false; rememberSelection(); }}
+        onCompositionEnd={() => { composingRef.current = false; rememberSelection(); voice.handleCompositionEnd(); }}
         onKeyDown={handleComposerKeyDown} />
+      <VoiceStrip voice={voice} />
       {queued.length > 0 && <div className="wb-uploads" aria-label="本轮附件">
         {queued.map((item) => <div className={`wb-upload ${item.status === 'error' ? 'wb-upload-error' : ''}`} key={item.id}>
           <FileText size={14} /><span>{item.file.name}</span>
@@ -719,7 +759,9 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
             <div className="wb-menu-sep" />
             <BrowserRelayControl />
             <AgentBrowserControl />
+            <VoiceMoreHint voice={voice} />
           </div>}
+          <VoiceEntry voice={voice} />
           <div className="agent-picker" ref={agentPickerRef}>
             <Button className="agent-picker-trigger" size="sm" variant="ghost" aria-haspopup="listbox" aria-expanded={agentMenuOpen} onClick={() => setAgentMenuOpen((open) => !open)} disabled={selectableAgents.length === 0}>
               <Bot size={15} aria-hidden="true" />
@@ -765,6 +807,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
         </div>
       </div>
     </div>
+    <VoiceNotice voice={voice} />
     {contextBudgetNotice && <InlineNotice tone="warning" title={contextBudgetNotice} />}
     {activeRunId && <p className="composer-hint wb-cancel-hint" role="status">
       {cancelling

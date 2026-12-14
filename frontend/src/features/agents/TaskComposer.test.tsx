@@ -886,6 +886,107 @@ describe('T-20261214-181 对话引用 chips 与发送序列化', () => {
   });
 });
 
+describe('T-20261214-193 网页元素 chips 与发送序列化', () => {
+  const selections = [{
+    id: 'selection-1', text: '助手回答里的关键一段', sourceLabel: '第 1 轮 · 助手回答',
+  }];
+  const codeComments = [{
+    id: 'code-comment-1', sourcePath: 'src/demo.ts', sourceTitle: 'demo.ts',
+    startLine: 21, endLine: 24, selectedText: 'export function run() {}', comment: '这里要处理空数组', inComposer: true,
+  }];
+  const webElements = [{
+    id: 'web-element-1', pageUrl: 'https://shop.example.com/autumn', pageTitle: '纸白咖啡',
+    tagName: 'button', accessibleName: '加入购物车', selector: '#buy-button',
+    text: '加入购物车', inComposer: true, capturedAt: 1,
+  }];
+
+  it('正文为空但只有网页元素也能发送，内容只有 web 尾块，成功后清空', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const onClear = vi.fn();
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={onSubmit} webElements={webElements}
+      onClearWebElements={onClear} />);
+
+    expect(screen.getByRole('group', { name: '引用的网页元素' })).toBeInTheDocument();
+    expect(screen.getByText('button · 加入购物车')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+
+    const sent = onSubmit.mock.calls[0][0] as string;
+    expect(sent.startsWith('# Web page elements:\n\n## Element 1\n')).toBe(true);
+    expect(sent).toContain('URL: https://shop.example.com/autumn');
+    expect(sent).not.toContain('# userselect:');
+    expect(sent).not.toContain('# Code comments:');
+    expect(onClear).toHaveBeenCalledOnce();
+    expect(screen.getByLabelText('消息')).toHaveValue('');
+  });
+
+  it('三类顺序：正文 → 选段 → 代码评论 → 网页元素，成功后清空三类 chips', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const onClearSelections = vi.fn();
+    const onClearCodeComments = vi.fn();
+    const onClearWebElements = vi.fn();
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={onSubmit} conversationSelections={selections}
+      codeComments={codeComments} webElements={webElements}
+      onClearConversationSelections={onClearSelections}
+      onClearCodeComments={onClearCodeComments} onClearWebElements={onClearWebElements} />);
+
+    await user.type(screen.getByLabelText('消息'), '按这些调整');
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+
+    const sent = onSubmit.mock.calls[0][0] as string;
+    const body = sent.indexOf('按这些调整');
+    const selection = sent.indexOf('# userselect:');
+    const code = sent.indexOf('# Code comments:');
+    const web = sent.indexOf('# Web page elements:');
+    expect(body).toBe(0);
+    expect(selection).toBeGreaterThan(body);
+    expect(code).toBeGreaterThan(selection);
+    expect(web).toBeGreaterThan(code);
+    expect(onClearSelections).toHaveBeenCalledOnce();
+    expect(onClearCodeComments).toHaveBeenCalledOnce();
+    expect(onClearWebElements).toHaveBeenCalledOnce();
+  });
+
+  it('发送失败时保留网页元素 chip，不清空', async () => {
+    const user = userEvent.setup();
+    const onClear = vi.fn();
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={vi.fn().mockResolvedValue(false)} webElements={webElements}
+      onClearWebElements={onClear} />);
+
+    await user.type(screen.getByLabelText('消息'), '会失败');
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+    expect(onClear).not.toHaveBeenCalled();
+    expect(screen.getByText('button · 加入购物车')).toBeInTheDocument();
+  });
+
+  it('空正文+仅网页元素的 pending 显示计数占位，不暴露协议', async () => {
+    const user = userEvent.setup();
+    const onSendPending = vi.fn();
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={vi.fn().mockResolvedValue(undefined)}
+      webElements={webElements} onSendPending={onSendPending} />);
+
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+    expect(onSendPending.mock.calls[0][0]).toBe('1 个网页元素');
+    expect(onSendPending.mock.calls[0][0]).not.toContain('#');
+    expect(onSendPending.mock.calls[0][0]).not.toContain('URL:');
+  });
+
+  it('网页元素 chip 删除回调交给页面', async () => {
+    const onRemove = vi.fn();
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={vi.fn()} webElements={webElements}
+      onRemoveWebElement={onRemove} />);
+
+    await userEvent.setup().click(screen.getByRole('button', { name: '移除网页元素：button · 加入购物车' }));
+    expect(onRemove).toHaveBeenCalledWith('web-element-1');
+  });
+});
+
 describe('T-20261214-185 代码评论 chips 与发送序列化', () => {
   const selections = [{
     id: 'selection-1', text: '助手回答里的关键一段', sourceLabel: '第 1 轮 · 助手回答',
