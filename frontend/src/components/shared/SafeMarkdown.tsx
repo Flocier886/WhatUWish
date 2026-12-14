@@ -1,19 +1,28 @@
 import { Check, Copy, ImageOff, WrapText } from 'lucide-react';
-import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import rehypeSlug from 'rehype-slug';
 import remarkGfm from 'remark-gfm';
 import { copyText } from '@/features/artifacts/clipboard';
 import { CodeContent } from '@/features/artifacts/renderers/CodeContent';
+import { MarkdownSelectionMenu } from '@/features/prompt-contexts/MarkdownSelectionMenu';
 import styles from './SafeMarkdown.module.css';
 
 export type SafeMarkdownVariant = 'compact' | 'answer' | 'answerFinal' | 'document';
+
+export interface SafeMarkdownSelectionResult {
+  ok: boolean;
+  message?: string;
+  duplicate?: boolean;
+}
 
 interface SafeMarkdownProps {
   content: string;
   variant?: SafeMarkdownVariant;
   onFragmentNavigate?: (fragment: string) => void;
+  /** T-20261214-181：助手回答内选段菜单的“引用到输入框”；不传则不挂菜单。 */
+  onQuoteSelection?: (text: string) => SafeMarkdownSelectionResult | void;
 }
 
 function textContent(node: ReactNode): string {
@@ -104,8 +113,9 @@ function markdownComponents(variant: SafeMarkdownVariant, onFragmentNavigate?: (
   };
 }
 
-export function SafeMarkdown({ content, variant = 'answer', onFragmentNavigate }: SafeMarkdownProps) {
-  return <div className={`${styles.root} ${styles[variant]}`}>
+export function SafeMarkdown({ content, variant = 'answer', onFragmentNavigate, onQuoteSelection }: SafeMarkdownProps) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  return <div ref={rootRef} className={`${styles.root} ${styles[variant]}`}>
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
       rehypePlugins={[rehypeSanitize, rehypeSlug]}
@@ -114,5 +124,6 @@ export function SafeMarkdown({ content, variant = 'answer', onFragmentNavigate }
     >
       {content}
     </ReactMarkdown>
+    {onQuoteSelection && <MarkdownSelectionMenu rootRef={rootRef} onQuote={onQuoteSelection} />}
   </div>;
 }

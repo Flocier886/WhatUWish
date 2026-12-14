@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
@@ -9,6 +9,7 @@ import type { CancelRunResult, ConversationSnapshot, DeleteSessionResult, RunRep
 import type { RuntimeDataSource } from '@/gateways/RuntimeDataSource';
 import { AppError } from '@/gateways/app-error';
 import { demoAgents } from '@/mocks/runtime-fixtures';
+import { buildPromptWithConversationSelections } from '@/features/prompt-contexts/conversationSelectionContext';
 
 const noop = async () => undefined;
 const authenticated: AuthContextValue = {
@@ -416,5 +417,163 @@ describe('T-20261212-148 编辑重跑失败恢复', () => {
     expect(screen.queryByRole('button', { name: '取消编辑并重跑模式' })).not.toBeInTheDocument();
     expect(screen.getByLabelText('消息')).toHaveValue('第三轮问题');
     await waitFor(() => expect(source.conversationCalls).toBeGreaterThanOrEqual(2));
+  });
+});
+
+describe('T-20261214-181 对话选段引用纵向切片', () => {
+  function selectionRect(): DOMRect {
+    return {
+      x: 120, y: 120, width: 160, height: 20, top: 120, bottom: 140, left: 120, right: 280,
+      toJSON: () => ({}),
+    } as DOMRect;
+  }
+
+  function selectElement(element: HTMLElement) {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    Object.defineProperty(range, 'getBoundingClientRect', { configurable: true, value: selectionRect });
+    const selection = window.getSelection();
+    if (!selection) throw new Error('Selection API 不可用');
+    selection.removeAllRanges();
+    selection.addRange(range);
+    act(() => { document.dispatchEvent(new Event('selectionchange')); });
+  }
+
+  class SelectionSource extends ToolDetailSource {
+    readonly startRun = vi.fn(async (command: StartRunCommand): Promise<RunSummary> => ({
+      ...detailRun, runId: 'run-selection-new', requestId: 'request-selection-new',
+      task: command.task, isHistorical: false,
+    }));
+  }
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    window.getSelection()?.removeAllRanges();
+  });
+
+  it('划词→引用→chip→发送尾块→成功后清空，回显只含正文与引用数量', async () => {
+    const source = new SelectionSource();
+    const user = userEvent.setup();
+    render(
+      <AuthContext.Provider value={authenticated}>
+        <MemoryRouter initialEntries={[`/c/${detailSession.sessionId}`]}>
+          <App dataSource={source} />
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    );
+
+    const answer = await screen.findByTestId('final-answer', {}, { timeout: 5000 });
+    // 等会话装载后的自动聚焦/滚动收敛，避免焦点变化把选区清空。
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+    selectElement(within(answer).getByText('报告已读取。'));
+    fireEvent.click(await screen.findByRole('button', { name: '引用到输入框' }));
+
+    expect(await screen.findByText('第 1 轮 · 助手回答')).toBeInTheDocument();
+    expect(screen.getByLabelText('引用的对话片段')).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('消息'), '结合这段继续');
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+
+    await waitFor(() => expect(source.startRun).toHaveBeenCalledOnce());
+    const command = source.startRun.mock.calls[0][0];
+    expect(command.task).toContain('结合这段继续\n\n# userselect:\n```userselect\n');
+    expect(command.task).toContain('"text":"报告已读取。"');
+    expect(command.task).not.toContain('sourceLabel');
+    expect(command).not.toHaveProperty('promptContexts');
+
+    await waitFor(() => expect(screen.queryByLabelText('引用的对话片段')).not.toBeInTheDocument());
+    // 新 Run 回显：用户正文 + 引用数量，不露序列化尾块。
+    expect(await screen.findByTestId('quoted-conversation-count')).toHaveTextContent('引用 1 段对话');
+    expect(document.body.textContent).not.toContain('# userselect');
+  });
+
+  /** 旧 Run 的 task 只含引用尾块（无可见正文），startRun 挂起以观察待启动气泡。 */
+  function deferredSelectionSource() {
+    const tail = buildPromptWithConversationSelections('', [
+      { id: 'selection-r1', text: '报告已读取。', sourceLabel: '第 1 轮 · 助手回答' },
+    ]);
+    let settle: (run: RunSummary) => void = () => undefined;
+    class DeferredSelectionSource extends SelectionSource {
+      readonly startRun = vi.fn<(command: StartRunCommand) => Promise<RunSummary>>(
+        () => new Promise<RunSummary>((resolve) => { settle = resolve; }),
+      );
+      override async getConversation(): Promise<ConversationSnapshot> {
+        // REPLAY_LOADED 会从 RUN_STARTED.payload.task 恢复任务文本，事件里同步为序列化任务。
+        const events = detailEvents.map((event) => event.eventType === 'RUN_STARTED'
+          ? { ...event, payload: { ...event.payload, task: tail } }
+          : event);
+        return { session: detailSession, replays: [{ run: { ...detailRun, task: tail }, events }], hasMore: false };
+      }
+    }
+    return {
+      source: new DeferredSelectionSource(),
+      resolveStart: (run: RunSummary) => settle(run),
+    };
+  }
+
+  function expectNoSerializedPrompt(pending: HTMLElement) {
+    expect(within(pending).getByText('引用 1 段对话')).toBeInTheDocument();
+    expect(pending.textContent).not.toContain('# userselect');
+    expect(pending.textContent).not.toContain('userselect');
+    expect(pending.textContent).not.toContain('"text"');
+    expect(pending.textContent).not.toContain('sourceLabel');
+  }
+
+  it('重新生成含引用尾块的 Run：待启动气泡显示引用数量，不渲染协议原文', async () => {
+    const { source, resolveStart } = deferredSelectionSource();
+    const user = userEvent.setup();
+    render(
+      <AuthContext.Provider value={authenticated}>
+        <MemoryRouter initialEntries={[`/c/${detailSession.sessionId}`]}>
+          <App dataSource={source} />
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    );
+
+    await screen.findByTestId('final-answer', {}, { timeout: 5000 });
+    await user.click(await screen.findByRole('button', { name: '重新生成' }));
+
+    const pending = await screen.findByTestId('pending-run');
+    expectNoSerializedPrompt(pending);
+
+    await act(async () => {
+      resolveStart({ ...detailRun, runId: 'run-regenerated-r1', requestId: 'request-regenerated-r1',
+        task: '', status: 'RUNNING', finishedAt: undefined, summary: undefined, isHistorical: false });
+    });
+  });
+
+  it('空正文+引用提交：待启动气泡不再空白，显示引用数量且不露协议原文', async () => {
+    const { source, resolveStart } = deferredSelectionSource();
+    const user = userEvent.setup();
+    render(
+      <AuthContext.Provider value={authenticated}>
+        <MemoryRouter initialEntries={[`/c/${detailSession.sessionId}`]}>
+          <App dataSource={source} />
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    );
+
+    const answer = await screen.findByTestId('final-answer', {}, { timeout: 5000 });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+    selectElement(within(answer).getByText('报告已读取。'));
+    fireEvent.click(await screen.findByRole('button', { name: '引用到输入框' }));
+    expect(await screen.findByLabelText('引用的对话片段')).toBeInTheDocument();
+
+    // 不输入正文，只发送引用。
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+
+    const pending = await screen.findByTestId('pending-run');
+    await waitFor(() => expectNoSerializedPrompt(pending));
+    // startRun 仍收到完整序列化任务，展示层裁剪不影响请求。
+    await waitFor(() => expect(source.startRun).toHaveBeenCalledOnce());
+    expect(source.startRun.mock.calls[0][0].task).toBe(buildPromptWithConversationSelections('', [
+      { id: 'selection-r1', text: '报告已读取。' },
+    ]));
+
+    await act(async () => {
+      resolveStart({ ...detailRun, runId: 'run-empty-submit-r1', requestId: 'request-empty-submit-r1',
+        task: '', status: 'RUNNING', finishedAt: undefined, summary: undefined, isHistorical: false });
+    });
   });
 });

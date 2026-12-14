@@ -1,10 +1,56 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SafeMarkdown } from './SafeMarkdown';
 import { complexMarkdown } from '@/test/fixtures/complexMarkdown';
 
+function rect(): DOMRect {
+  return {
+    x: 120, y: 120, width: 160, height: 20, top: 120, bottom: 140, left: 120, right: 280,
+    toJSON: () => ({}),
+  } as DOMRect;
+}
+
+/** jsdom 无布局；给真实 Range 补一个可见矩形，模拟浏览器选区。 */
+function selectElement(element: HTMLElement) {
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  Object.defineProperty(range, 'getBoundingClientRect', { configurable: true, value: rect });
+  const selection = window.getSelection();
+  if (!selection) throw new Error('Selection API 不可用');
+  selection.removeAllRanges();
+  selection.addRange(range);
+  act(() => { document.dispatchEvent(new Event('selectionchange')); });
+}
+
+function clearSelection() {
+  window.getSelection()?.removeAllRanges();
+  act(() => { document.dispatchEvent(new Event('selectionchange')); });
+}
+
+/**
+ * jsdom 的 focus() 会清空真实选区并异步派发 selectionchange，真实浏览器不会。
+ * 需要 await 的键盘用例（Enter）用稳定选区规避该环境差异，避免焦点移动误关菜单。
+ */
+function stubStableSelection() {
+  let range: Range | null = null;
+  const fake = {
+    rangeCount: 0,
+    isCollapsed: true,
+    addRange(next: Range) { range = next; fake.rangeCount = 1; fake.isCollapsed = false; },
+    removeAllRanges() { range = null; fake.rangeCount = 0; fake.isCollapsed = true; },
+    getRangeAt() { return range as Range; },
+    toString() { return range?.toString() ?? ''; },
+  };
+  vi.spyOn(window, 'getSelection').mockReturnValue(fake as unknown as Selection);
+  return fake;
+}
+
 describe('SafeMarkdown', () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    window.getSelection()?.removeAllRanges();
+  });
 
   it('移除任意 HTML 与危险协议', () => {
     const { container } = render(<SafeMarkdown content={'<script>alert(1)</script>\n\n<iframe src="https://bad.example"></iframe>\n\n[danger](javascript:alert(1))'} />);
@@ -83,5 +129,159 @@ describe('SafeMarkdown', () => {
     expect(screen.getByRole('button', { name: '复制代码' })).toBeInTheDocument();
     expect(screen.getByRole('note')).toHaveTextContent('远程图片未自动加载');
     expect(container.querySelector('img')).toBeNull();
+  });
+
+  describe('T-20261214-181 选段菜单', () => {
+    it('选中正文后出现“复制 / 引用到输入框”，引用回调后关闭', async () => {
+      const onQuote = vi.fn().mockReturnValue({ ok: true });
+      render(<SafeMarkdown content="这是一段可以引用的回答。" onQuoteSelection={onQuote} />);
+
+      selectElement(screen.getByText('这是一段可以引用的回答。'));
+      expect(screen.getByRole('toolbar', { name: '选中文本操作' })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: '引用到输入框' }));
+
+      expect(onQuote).toHaveBeenCalledWith('这是一段可以引用的回答。');
+      await waitFor(() => expect(screen.queryByRole('toolbar')).not.toBeInTheDocument());
+    });
+
+    it('复制按钮使用选区文本并给出已复制反馈', async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+      render(<SafeMarkdown content="复制这一段。" onQuoteSelection={vi.fn()} />);
+
+      selectElement(screen.getByText('复制这一段。'));
+      fireEvent.click(screen.getByRole('button', { name: '复制' }));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith('复制这一段。'));
+      expect(await screen.findByRole('button', { name: '已复制' })).toBeInTheDocument();
+    });
+
+    it('外部点击、Esc、选区清空都关闭菜单', async () => {
+      render(<SafeMarkdown content="关闭菜单的文本。" onQuoteSelection={vi.fn()} />);
+      selectElement(screen.getByText('关闭菜单的文本。'));
+      expect(screen.getByRole('toolbar')).toBeInTheDocument();
+      fireEvent.mouseDown(document.body);
+      await waitFor(() => expect(screen.queryByRole('toolbar')).not.toBeInTheDocument());
+
+      selectElement(screen.getByText('关闭菜单的文本。'));
+      expect(screen.getByRole('toolbar')).toBeInTheDocument();
+      fireEvent.keyDown(document, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('toolbar')).not.toBeInTheDocument());
+
+      selectElement(screen.getByText('关闭菜单的文本。'));
+      expect(screen.getByRole('toolbar')).toBeInTheDocument();
+      clearSelection();
+      await waitFor(() => expect(screen.queryByRole('toolbar')).not.toBeInTheDocument());
+    });
+
+    it('引用被拒绝时就地说明原因且不关闭菜单', () => {
+      const onQuote = vi.fn().mockReturnValue({ ok: false, message: '最多引用 24 段对话，请先删除已引用的内容。' });
+      render(<SafeMarkdown content="超限文本。" onQuoteSelection={onQuote} />);
+
+      selectElement(screen.getByText('超限文本。'));
+      fireEvent.click(screen.getByRole('button', { name: '引用到输入框' }));
+      expect(screen.getByRole('status')).toHaveTextContent('最多引用 24 段对话');
+      expect(screen.getByRole('toolbar')).toBeInTheDocument();
+    });
+
+    it('引用重复时就地说明且不重复关闭菜单', () => {
+      render(<SafeMarkdown content="重复引用。" onQuoteSelection={vi.fn().mockReturnValue({ ok: true, duplicate: true })} />);
+      selectElement(screen.getByText('重复引用。'));
+      fireEvent.click(screen.getByRole('button', { name: '引用到输入框' }));
+      expect(screen.getByRole('status')).toHaveTextContent('已引用过这段内容');
+      expect(screen.getByRole('toolbar')).toBeInTheDocument();
+    });
+
+    it('菜单按钮是原生 button、可键盘聚焦并触发引用', () => {
+      const onQuote = vi.fn().mockReturnValue({ ok: true });
+      render(<SafeMarkdown content="键盘引用。" onQuoteSelection={onQuote} />);
+      selectElement(screen.getByText('键盘引用。'));
+
+      const quote = screen.getByRole('button', { name: '引用到输入框' });
+      expect(quote.tagName).toBe('BUTTON');
+      quote.focus();
+      expect(quote).toHaveFocus();
+      fireEvent.click(quote);
+      expect(onQuote).toHaveBeenCalledWith('键盘引用。');
+    });
+
+    it('Tab 进入菜单并在按钮间循环，不关闭菜单', () => {
+      const onQuote = vi.fn().mockReturnValue({ ok: true });
+      render(<SafeMarkdown content="键盘导航文本。" onQuoteSelection={onQuote} />);
+      selectElement(screen.getByText('键盘导航文本。'));
+
+      const menu = screen.getByRole('toolbar', { name: '选中文本操作' });
+      const copy = screen.getByRole('button', { name: '复制' });
+      const quote = screen.getByRole('button', { name: '引用到输入框' });
+
+      fireEvent.keyDown(document, { key: 'Tab' });
+      expect(copy).toHaveFocus();
+      expect(menu).toBeInTheDocument();
+      expect(onQuote).not.toHaveBeenCalled();
+
+      fireEvent.keyDown(document, { key: 'Tab' });
+      expect(quote).toHaveFocus();
+
+      fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+      expect(copy).toHaveFocus();
+      fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+      expect(quote).toHaveFocus();
+      expect(menu).toBeInTheDocument();
+    });
+
+    it('首次 Shift+Tab 聚焦菜单最后一个按钮', () => {
+      render(<SafeMarkdown content="反向导航。" onQuoteSelection={vi.fn()} />);
+      selectElement(screen.getByText('反向导航。'));
+      fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+      expect(screen.getByRole('button', { name: '引用到输入框' })).toHaveFocus();
+    });
+
+    it('菜单内按 Escape 关闭并把焦点归还打开前元素', async () => {
+      render(<SafeMarkdown content={'```ts\nconst answer = 42;\n```\n\n需要引用的正文。'} onQuoteSelection={vi.fn()} />);
+      const origin = screen.getByRole('button', { name: '复制代码' });
+      origin.focus();
+      expect(origin).toHaveFocus();
+
+      selectElement(screen.getByText('需要引用的正文。'));
+      fireEvent.keyDown(document, { key: 'Tab' });
+      expect(screen.getByRole('button', { name: '复制' })).toHaveFocus();
+
+      fireEvent.keyDown(document, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('toolbar')).not.toBeInTheDocument());
+      expect(origin).toHaveFocus();
+    });
+
+    it('菜单“引用到输入框”按钮可用 Enter 激活', async () => {
+      const onQuote = vi.fn().mockReturnValue({ ok: true });
+      const user = userEvent.setup();
+      stubStableSelection();
+      render(<SafeMarkdown content="键盘引用。" onQuoteSelection={onQuote} />);
+      selectElement(screen.getByText('键盘引用。'));
+
+      fireEvent.keyDown(document, { key: 'Tab' });
+      fireEvent.keyDown(document, { key: 'Tab' });
+      expect(screen.getByRole('button', { name: '引用到输入框' })).toHaveFocus();
+      expect(screen.getByRole('toolbar')).toBeInTheDocument();
+
+      await user.keyboard('{Enter}');
+      expect(onQuote).toHaveBeenCalledWith('键盘引用。');
+      await waitFor(() => expect(screen.queryByRole('toolbar')).not.toBeInTheDocument());
+    });
+
+    it('焦点移出菜单时关闭', async () => {
+      render(<SafeMarkdown content={'```ts\nconst answer = 42;\n```\n\n焦点移出。'} onQuoteSelection={vi.fn()} />);
+      const outside = screen.getByRole('button', { name: '复制代码' });
+      selectElement(screen.getByText('焦点移出。'));
+      const menu = screen.getByRole('toolbar');
+
+      fireEvent.focusOut(menu, { relatedTarget: outside });
+      await waitFor(() => expect(screen.queryByRole('toolbar')).not.toBeInTheDocument());
+    });
+
+    it('Selection API 不可用时隐藏菜单且不报错', () => {
+      vi.spyOn(window, 'getSelection').mockReturnValue(null);
+      render(<SafeMarkdown content="无法选择。" onQuoteSelection={vi.fn()} />);
+      act(() => { document.dispatchEvent(new Event('selectionchange')); });
+      expect(screen.queryByRole('toolbar')).not.toBeInTheDocument();
+    });
   });
 });

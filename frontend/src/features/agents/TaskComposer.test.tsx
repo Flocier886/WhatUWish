@@ -816,3 +816,72 @@ describe('TaskComposer HITL 焦点返回（T-20261213-173）', () => {
     await waitFor(() => expect(screen.getByLabelText('消息')).toHaveFocus());
   });
 });
+
+describe('T-20261214-181 对话引用 chips 与发送序列化', () => {
+  const selections = [{
+    id: 'selection-1', text: '助手回答里的关键一段', sourceLabel: '第 1 轮 · 助手回答',
+  }];
+
+  it('输入框上方显示引用 chip，可删除；不渲染下载/尾块原文', async () => {
+    const onRemove = vi.fn().mockReturnValue({ ok: true });
+    const { container } = render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={vi.fn()} conversationSelections={selections}
+      onRemoveConversationSelection={onRemove} />);
+
+    expect(screen.getByLabelText('引用的对话片段')).toBeInTheDocument();
+    expect(screen.getByText('第 1 轮 · 助手回答')).toBeInTheDocument();
+    expect(screen.getByText('助手回答里的关键一段')).toBeInTheDocument();
+    expect(container.textContent).not.toContain('userselect');
+    // chip 在 textarea 之前（输入框上方）。
+    const chips = screen.getByLabelText('引用的对话片段');
+    const textarea = screen.getByLabelText('消息');
+    expect(chips.compareDocumentPosition(textarea) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await userEvent.setup().click(screen.getByRole('button', { name: /移除引用/ }));
+    expect(onRemove).toHaveBeenCalledWith('selection-1');
+  });
+
+  it('发送时先保留正文再拼尾块，成功后清空输入与引用', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const onClear = vi.fn();
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={onSubmit} conversationSelections={selections}
+      onClearConversationSelections={onClear} />);
+
+    await user.type(screen.getByLabelText('消息'), '结合这段继续');
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+
+    const sent = onSubmit.mock.calls[0][0] as string;
+    expect(sent.startsWith('结合这段继续\n\n# userselect:\n```userselect\n')).toBe(true);
+    expect(sent).toContain('"text":"助手回答里的关键一段"');
+    expect(sent).not.toContain('sourceLabel');
+    expect(screen.getByLabelText('消息')).toHaveValue('');
+    expect(onClear).toHaveBeenCalledOnce();
+  });
+
+  it('正文为空但有引用也能发送，发送内容只有尾块', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={onSubmit} conversationSelections={selections} />);
+
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+    const sent = onSubmit.mock.calls[0][0] as string;
+    expect(sent.startsWith('# userselect:\n```userselect\n')).toBe(true);
+    expect(screen.queryByText('请输入消息或引用一段对话。')).not.toBeInTheDocument();
+  });
+
+  it('发送失败时保留引用，不清空', async () => {
+    const user = userEvent.setup();
+    const onClear = vi.fn();
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={vi.fn().mockResolvedValue(false)} conversationSelections={selections}
+      onClearConversationSelections={onClear} />);
+
+    await user.type(screen.getByLabelText('消息'), '会失败');
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+    expect(onClear).not.toHaveBeenCalled();
+    expect(screen.getByText('助手回答里的关键一段')).toBeInTheDocument();
+  });
+});

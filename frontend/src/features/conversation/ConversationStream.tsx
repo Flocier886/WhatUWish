@@ -18,6 +18,9 @@ import { Button, Dialog, InlineNotice } from '@/components/ui';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
 import { ConversationFilePreviewDialog } from '@/features/agents/ConversationFilePreviewDialog';
+import {
+  parsePromptConversationSelections, type ConversationSelectionAddResult, type ConversationSelectionInput,
+} from '@/features/prompt-contexts/conversationSelectionContext';
 import { LazyGenUiCanvasView } from '@/features/genui/LazyGenUiCanvasView';
 import { projectGenUiCanvases } from '@/features/genui/projectGenUiCanvases';
 import type { RuntimeWorkspaceTarget } from '@/features/runtime-workspace/runtime-workspace-target';
@@ -564,10 +567,14 @@ function RunConversation({
   run, state, operations, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect,
   userInput, lastAnsweredRequestId, onFocusUserInput, onResumeUserInput, onContinue,
   isLastTurn = false, supersede, hydration = 'ready', reconnecting = false, onHydrate, workspaceHostOpen = true,
+  turnNumber, onQuoteConversationSelection,
 }: {
   run: RunSummary; state: RuntimeConsoleState; operations: RuntimeOperation[]; desktopControls?: DesktopControlPayload[];
   onCompleteDesktopControl?: (controlId: string) => Promise<boolean>; workspaceTarget?: RuntimeWorkspaceTarget;
   onWorkspaceSelect: (target: RuntimeWorkspaceTarget) => void; onOpenArtifacts?: () => void; userInput?: UserInputSnapshot;
+  /** T-20261214-181：当前回合序号，用于引用来源“第 N 轮 · 助手回答”。 */
+  turnNumber?: number;
+  onQuoteConversationSelection?: (input: ConversationSelectionInput) => ConversationSelectionAddResult;
   /** T-20261213-167：检查器 host 是否挂载；默认 true，仅控制 aria-controls 输出。 */
   workspaceHostOpen?: boolean;
   lastAnsweredRequestId?: string; onFocusUserInput?: () => void; onResumeUserInput?: (runId: string, requestId: string) => void;
@@ -593,6 +600,8 @@ function RunConversation({
   const [autoProcessOpen, setAutoProcessOpen] = useState<boolean>(() => run.status === 'CONNECTING'
     || run.status === 'RUNNING' || run.status === 'WAITING_USER_INPUT');
   const events = useMemo(() => state.eventsByRunId[run.runId] ?? [], [run.runId, state.eventsByRunId]);
+  // T-20261214-181：回显只展示用户正文与引用数量，不把序列化尾块的英文键名/原始标记带进气泡。
+  const userPrompt = useMemo(() => parsePromptConversationSelections(run.task), [run.task]);
   const inputFiles = useMemo(() => events.filter((event) => event.eventType === 'INPUT_FILE')
     .map((event) => event.payload as InputFilePayload).sort((a, b) => a.order - b.order), [events]);
   const genUiCanvases = useMemo(() => projectGenUiCanvases(events), [events]);
@@ -833,7 +842,11 @@ function RunConversation({
   };
 
   return <article className={`conversation-run ${styles.run}`} data-run-id={run.runId}>
-    {run.task && <div className="conversation-message conversation-user"><span className="conversation-avatar user-avatar">你</span><div className="message-bubble"><p>{run.task}</p>
+    {run.task && <div className="conversation-message conversation-user"><span className="conversation-avatar user-avatar">你</span><div className="message-bubble">
+      {userPrompt.visibleContent && <p>{userPrompt.visibleContent}</p>}
+      {userPrompt.references.length > 0 && <p className={styles.promptContextMarker} data-testid="quoted-conversation-count">
+        引用 {userPrompt.references.length} 段对话
+      </p>}
       {inputFiles.length > 0 && <div className="conversation-input-files" aria-label="本轮输入文件">{inputFiles.map((file) =>
         <button type="button" key={file.fileId} disabled={file.status !== 'AVAILABLE'}
           title={file.status === 'AVAILABLE' ? `查看 ${file.name}` : '文件已移除或不可用'}
@@ -930,7 +943,12 @@ function RunConversation({
 
       {showAnswer && !notReady && <section className={styles.finalAnswer} data-testid={isCompleted ? 'final-answer' : 'partial-result'} aria-label={answerLabel}>
         {answerText
-          ? <div className={styles.answerBody}><SafeMarkdown content={answerText} variant="answerFinal" /></div>
+          ? <div className={styles.answerBody}><SafeMarkdown content={answerText} variant="answerFinal"
+            onQuoteSelection={onQuoteConversationSelection
+              ? (text) => onQuoteConversationSelection({
+                text, sourceLabel: turnNumber ? `第 ${turnNumber} 轮 · 助手回答` : '助手回答',
+              })
+              : undefined} /></div>
           : isCompleted
             ? <p className={styles.answerEmpty}>运行已完成，但没有可展示的结论。</p>
             : <p className={styles.answerPending}>正在生成回答</p>}
@@ -982,7 +1000,7 @@ function RunConversation({
   </article>;
 }
 
-export function ConversationStream({ state, operationsByRunId = {}, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect = () => undefined, onOpenArtifacts, onSuggestionSelect, hasEarlierRuns = false, loadingEarlierRuns = false, onLoadEarlier = () => undefined, userInputsByRunId = {}, lastAnsweredRequestId, onFocusUserInput, onResumeUserInput, onContinue, pendingRun, scrollElement, turnJump, supersede, turnHydration = {}, reconnectingRunIds, onHydrateTurn, onTurnVisible, workspaceHostOpen = true }: { state: RuntimeConsoleState; operationsByRunId?: Record<string, RuntimeOperation[]>; desktopControls?: DesktopControlPayload[]; onCompleteDesktopControl?: (controlId: string) => Promise<boolean>; workspaceTarget?: RuntimeWorkspaceTarget; onWorkspaceSelect?: (target: RuntimeWorkspaceTarget) => void; onOpenArtifacts?: () => void; onSuggestionSelect?(suggestion: string): void; hasEarlierRuns?: boolean; loadingEarlierRuns?: boolean; onLoadEarlier?(): void; userInputsByRunId?: Record<string, UserInputSnapshot>; lastAnsweredRequestId?: string; onFocusUserInput?(): void; onResumeUserInput?(runId: string, requestId: string): void; /** P2-6：失败/步数上限后发送“继续”并聚焦输入框。 */ onContinue?(runId: string): void; /** 已发送但首个 Run 尚未创建时展示的本地待启动反馈。 */ pendingRun?: PendingRunState; /** 真实滚动容器；用于长会话窗口化，空值时降级为全量渲染。 */ scrollElement?: HTMLElement | null; /** 逐轮导航点选请求。 */ turnJump?: TurnJumpRequest | null; /** T-20261212-148：编辑重跑/重新生成/回退的页面回调。 */ supersede?: TurnSupersedeActions; /** T-154：逐 Run 正文装配状态；缺省视为已装配。 */ turnHydration?: Readonly<Record<string, TurnHydration>>; /** T-154：逐 Run 重连标记。 */ reconnectingRunIds?: ReadonlySet<string>; /** T-154：按需水合入口。 */ onHydrateTurn?(runId: string): void; /** T-154：回合进入窗口时按需水合。 */ onTurnVisible?(key: string): void; /** T-20261213-167：检查器 host 是否挂载；缺省 true，只影响工具行 aria-controls。 */ workspaceHostOpen?: boolean }) {
+export function ConversationStream({ state, operationsByRunId = {}, desktopControls = [], onCompleteDesktopControl, workspaceTarget, onWorkspaceSelect = () => undefined, onOpenArtifacts, onSuggestionSelect, hasEarlierRuns = false, loadingEarlierRuns = false, onLoadEarlier = () => undefined, userInputsByRunId = {}, lastAnsweredRequestId, onFocusUserInput, onResumeUserInput, onContinue, pendingRun, scrollElement, turnJump, supersede, turnHydration = {}, reconnectingRunIds, onHydrateTurn, onTurnVisible, workspaceHostOpen = true, onQuoteConversationSelection }: { state: RuntimeConsoleState; operationsByRunId?: Record<string, RuntimeOperation[]>; desktopControls?: DesktopControlPayload[]; onCompleteDesktopControl?: (controlId: string) => Promise<boolean>; workspaceTarget?: RuntimeWorkspaceTarget; onWorkspaceSelect?: (target: RuntimeWorkspaceTarget) => void; onOpenArtifacts?: () => void; onSuggestionSelect?(suggestion: string): void; hasEarlierRuns?: boolean; loadingEarlierRuns?: boolean; onLoadEarlier?(): void; userInputsByRunId?: Record<string, UserInputSnapshot>; lastAnsweredRequestId?: string; onFocusUserInput?(): void; onResumeUserInput?(runId: string, requestId: string): void; /** P2-6：失败/步数上限后发送“继续”并聚焦输入框。 */ onContinue?(runId: string): void; /** 已发送但首个 Run 尚未创建时展示的本地待启动反馈。 */ pendingRun?: PendingRunState; /** 真实滚动容器；用于长会话窗口化，空值时降级为全量渲染。 */ scrollElement?: HTMLElement | null; /** 逐轮导航点选请求。 */ turnJump?: TurnJumpRequest | null; /** T-20261212-148：编辑重跑/重新生成/回退的页面回调。 */ supersede?: TurnSupersedeActions; /** T-154：逐 Run 正文装配状态；缺省视为已装配。 */ turnHydration?: Readonly<Record<string, TurnHydration>>; /** T-154：逐 Run 重连标记。 */ reconnectingRunIds?: ReadonlySet<string>; /** T-154：按需水合入口。 */ onHydrateTurn?(runId: string): void; /** T-154：回合进入窗口时按需水合。 */ onTurnVisible?(key: string): void; /** T-20261213-167：检查器 host 是否挂载；缺省 true，只影响工具行 aria-controls。 */ workspaceHostOpen?: boolean; /** T-20261214-181：助手回答选段引用回调。 */ onQuoteConversationSelection?(input: ConversationSelectionInput): ConversationSelectionAddResult }) {
   // 与 ChatPage 的轮模型共用同一有序选择器；渲染顺序不得由导航组件二次排序。
   const runs = useMemo(
     () => selectSessionRuns({
@@ -1026,7 +1044,8 @@ export function ConversationStream({ state, operationsByRunId = {}, desktopContr
     }
     const run = state.runsById[turn.key];
     if (!run) return null;
-    return <RunConversation run={run} state={state} operations={operationsByRunId[run.runId] ?? []} desktopControls={desktopControls.filter((control) => control.sourceRunId === run.runId)} onCompleteDesktopControl={onCompleteDesktopControl} workspaceTarget={workspaceTarget} onWorkspaceSelect={onWorkspaceSelect} onOpenArtifacts={onOpenArtifacts} workspaceHostOpen={workspaceHostOpen} userInput={userInputsByRunId[run.runId]} lastAnsweredRequestId={lastAnsweredRequestId} onFocusUserInput={onFocusUserInput} onResumeUserInput={onResumeUserInput} onContinue={onContinue} isLastTurn={run.runId === lastRunId} supersede={supersede} hydration={turn.hydration ?? 'ready'} reconnecting={turn.reconnecting === true} onHydrate={onHydrateTurn} />;
+    const turnNumber = runs.findIndex((item) => item.runId === run.runId) + 1;
+    return <RunConversation run={run} state={state} operations={operationsByRunId[run.runId] ?? []} desktopControls={desktopControls.filter((control) => control.sourceRunId === run.runId)} onCompleteDesktopControl={onCompleteDesktopControl} workspaceTarget={workspaceTarget} onWorkspaceSelect={onWorkspaceSelect} onOpenArtifacts={onOpenArtifacts} workspaceHostOpen={workspaceHostOpen} userInput={userInputsByRunId[run.runId]} lastAnsweredRequestId={lastAnsweredRequestId} onFocusUserInput={onFocusUserInput} onResumeUserInput={onResumeUserInput} onContinue={onContinue} isLastTurn={run.runId === lastRunId} supersede={supersede} hydration={turn.hydration ?? 'ready'} reconnecting={turn.reconnecting === true} onHydrate={onHydrateTurn} turnNumber={turnNumber > 0 ? turnNumber : undefined} onQuoteConversationSelection={onQuoteConversationSelection} />;
   };
 
   return <section className="conversation-stream" aria-label="当前会话消息">

@@ -11,6 +11,10 @@ import { COMPOSER_FOCUS_EVENT, consumeComposerFocusRequest } from '@/features/co
 import { activeRunPath, RUN_IN_PROGRESS_MESSAGE, toAppError, type AppErrorDetails } from '@/gateways/app-error';
 import type { InjectRunResult } from '@/gateways/RuntimeEventApiDataSource';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
+import { PromptContextChips } from '@/features/prompt-contexts/PromptContextChips';
+import {
+  buildPromptWithConversationSelections, type ConversationSelectionAttachment,
+} from '@/features/prompt-contexts/conversationSelectionContext';
 import { isAttachmentValidationError, useAttachmentUploads } from './useAttachmentUploads';
 import { ConversationFilePreviewDialog } from './ConversationFilePreviewDialog';
 import { AgentBrowserControl, BrowserRelayControl } from './BrowserControls';
@@ -73,7 +77,7 @@ function draftPersistenceMessage(persistence: DraftPersistence): string {
   return '浏览器本地存储不可用，当前草稿只保存在内存中，刷新后会丢失。';
 }
 
-export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onInjectRun, onSelect, onCreateSession, submitting, onSubmit, onEnsureSession, onSendPending, onSendPendingCancelled, suggestedTask, onSuggestedTaskUsed, focusInputToken, draftKey, draft, onDraftChange, draftPersistence, uploads: uploadsProp, onOpenRunningRun, contextUsage, cachedPromptTokens, supersedeBanner, supersedeNotice }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; /** S2b：最近一次 Run 的实测上下文；undefined 表示无 Run，null 表示等待用量。 */ contextUsage?: ContextUsage | null; /** S2b：同一 Run 的 tokenSummary.cachedPromptTokens；0 也要如实显示。 */ cachedPromptTokens?: number | null; onCancelRun?(runId: string): void; /** T-20261210-86 运行中加入指导；结果映射与清空由本组件负责。 */ onInjectRun?(runId: string, text: string): Promise<InjectRunResult>; onSelect(agentId: string): void; onCreateSession?(): void; submitting: boolean; onSubmit(task: string, fileIds?: string[], sessionIdOverride?: string): Promise<SendRunOutcome>; /** 打开 409 RUN_IN_PROGRESS 返回的已有任务；缺省用整页跳转兜底。 */ onOpenRunningRun?(path: string): void; /** 空会话首次发送前创建会话；返回 undefined 表示创建失败。 */ onEnsureSession?(): Promise<string | undefined>; /** 发送点击即触发，随真实阶段更新待启动反馈。 */ onSendPending?(task: string, stage: PendingRunStage, attachments: PendingAttachmentInfo[]): void; onSendPendingCancelled?(): void; suggestedTask?: string; onSuggestedTaskUsed?(): void; /** T-20261210-97：首页建议填入后把焦点移到文本域；只变聚焦，不改控件结构。 */ focusInputToken?: number; draftKey?: string; /** 受控草稿：由 ComposerProvider 持有，跨会话切换不丢。 */ draft?: string; onDraftChange?(value: string): void; /** 受控草稿未能写入 sessionStorage 时给出就地提示。 */ draftPersistence?: DraftPersistence; uploads?: ReturnType<typeof useAttachmentUploads>; /** T-20261212-148：编辑并重跑进入后的一次性内联模式条。 */ supersedeBanner?: { text: string; dismissLabel: string; onDismiss(): void }; /** T-20261212-148：重新生成/回退等非草稿错误或状态提示。 */ supersedeNotice?: { tone: 'info' | 'warning' | 'error'; text: string } }) {
+export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onInjectRun, onSelect, onCreateSession, submitting, onSubmit, onEnsureSession, onSendPending, onSendPendingCancelled, suggestedTask, onSuggestedTaskUsed, focusInputToken, draftKey, draft, onDraftChange, draftPersistence, uploads: uploadsProp, onOpenRunningRun, contextUsage, cachedPromptTokens, supersedeBanner, supersedeNotice, conversationSelections = [], onRemoveConversationSelection, onClearConversationSelections }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; /** S2b：最近一次 Run 的实测上下文；undefined 表示无 Run，null 表示等待用量。 */ contextUsage?: ContextUsage | null; /** S2b：同一 Run 的 tokenSummary.cachedPromptTokens；0 也要如实显示。 */ cachedPromptTokens?: number | null; onCancelRun?(runId: string): void; /** T-20261210-86 运行中加入指导；结果映射与清空由本组件负责。 */ onInjectRun?(runId: string, text: string): Promise<InjectRunResult>; onSelect(agentId: string): void; onCreateSession?(): void; submitting: boolean; onSubmit(task: string, fileIds?: string[], sessionIdOverride?: string): Promise<SendRunOutcome>; /** 打开 409 RUN_IN_PROGRESS 返回的已有任务；缺省用整页跳转兜底。 */ onOpenRunningRun?(path: string): void; /** 空会话首次发送前创建会话；返回 undefined 表示创建失败。 */ onEnsureSession?(): Promise<string | undefined>; /** 发送点击即触发，随真实阶段更新待启动反馈。 */ onSendPending?(task: string, stage: PendingRunStage, attachments: PendingAttachmentInfo[]): void; onSendPendingCancelled?(): void; suggestedTask?: string; onSuggestedTaskUsed?(): void; /** T-20261210-97：首页建议填入后把焦点移到文本域；只变聚焦，不改控件结构。 */ focusInputToken?: number; draftKey?: string; /** 受控草稿：由 ComposerProvider 持有，跨会话切换不丢。 */ draft?: string; onDraftChange?(value: string): void; /** 受控草稿未能写入 sessionStorage 时给出就地提示。 */ draftPersistence?: DraftPersistence; uploads?: ReturnType<typeof useAttachmentUploads>; /** T-20261212-148：编辑并重跑进入后的一次性内联模式条。 */ supersedeBanner?: { text: string; dismissLabel: string; onDismiss(): void }; /** T-20261212-148：重新生成/回退等非草稿错误或状态提示。 */ supersedeNotice?: { tone: 'info' | 'warning' | 'error'; text: string }; /** T-20261214-181：当前会话已引用的对话片段；只序列化进 prompt，不新增请求字段。 */ conversationSelections?: readonly ConversationSelectionAttachment[]; onRemoveConversationSelection?(id: string): void; onClearConversationSelections?(): void }) {
   const [internalTask, setInternalTask] = useState(() => readDraft(draftKey));
   const controlledDraft = draft !== undefined;
   const task = controlledDraft ? draft : internalTask;
@@ -406,7 +410,8 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     event.preventDefault();
     if (submitting || activeRunId) return;
     if (!selectedAgentId) { setError('请选择一个可用 Agent 后再发送消息。'); return; }
-    if (!task.trim()) { setError('请输入消息。'); return; }
+    const hasSelections = conversationSelections.length > 0;
+    if (!task.trim() && !hasSelections) { setError('请输入消息或引用一段对话。'); return; }
     setError(undefined);
     setNotice(undefined);
     setRunConflict(undefined);
@@ -436,12 +441,16 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
         targetSessionId = ensured;
         fileIds = pending.fileIds;
       }
+      // T-20261214-181：先把正文截到现有上限，再拼上下文尾块；尾块不参与正文配额。
+      const outboundTask = buildPromptWithConversationSelections(
+        task.slice(0, TASK_MAX_LENGTH), conversationSelections,
+      );
       // 步数预算由服务端决定，前端不传 maxStep；沿用当前会话时不传 sessionIdOverride。
       const outcome = targetSessionId
-        ? await onSubmit(task, fileIds.length ? fileIds : undefined, targetSessionId)
+        ? await onSubmit(outboundTask, fileIds.length ? fileIds : undefined, targetSessionId)
         : fileIds.length
-          ? await onSubmit(task, fileIds)
-          : await onSubmit(task);
+          ? await onSubmit(outboundTask, fileIds)
+          : await onSubmit(outboundTask);
       // 409 RUN_IN_PROGRESS：保留草稿，展示已有任务身份而不是通用“发送失败”。
       if (typeof outcome === 'object' && outcome !== null && !outcome.ok) {
         onSendPendingCancelled?.();
@@ -452,6 +461,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
       }
       if (outcome === false) { onSendPendingCancelled?.(); setError('发送失败，消息和附件已保留，请重试。'); return; }
       updateTask('');
+      onClearConversationSelections?.();
       setSelectedExisting([]);
       uploads.clearSucceeded();
     } catch (cause) {
@@ -472,13 +482,17 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     setInjecting(true);
     setInjectNotice(undefined);
     try {
-      const result = await onInjectRun(activeRunId, text);
+      // 指导沿用原有 trim 语义；引用只作为尾块附加，不把用户正文两端的空白带进指导。
+      const result = await onInjectRun(activeRunId, buildPromptWithConversationSelections(
+        text.slice(0, TASK_MAX_LENGTH), conversationSelections,
+      ));
       if (result.mode === 'queued') {
         if (!result.accepted) {
           setInjectNotice({ tone: 'warning', text: result.message || '指导未加入，请稍后重试。' });
           return;
         }
         updateTask('');
+        onClearConversationSelections?.();
         setInjectNotice({ tone: 'info', text: '指导已加入，将在下一步生效。' });
         return;
       }
@@ -639,6 +653,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
         <span>{supersedeBanner.text}</span>
         <X size={14} aria-hidden="true" />
       </button>}
+      <PromptContextChips selections={conversationSelections} onRemove={onRemoveConversationSelection} />
       <Textarea ref={taskInputRef} id="task-input" label="消息" hideLabel bare value={task} rows={2} maxLength={TASK_MAX_LENGTH}
         showCount={task.length >= TASK_COUNT_THRESHOLD} placeholder="输入问题或任务…"
         aria-keyshortcuts={activeRunId ? 'Control+Enter Meta+Enter' : undefined}

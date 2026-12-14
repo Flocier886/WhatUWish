@@ -10,6 +10,7 @@ import {
   t11Delta, t11LiveRun, t11LlmReasoning, t11LlmResponse, T11_STREAM_INVOCATION,
 } from '@/domain/runtime/__fixtures__/t11-llm-stream-events';
 import { ConversationStream, DRAFT_INTERACTIVE_DELAY_MS } from './ConversationStream';
+import { buildPromptWithConversationSelections } from '@/features/prompt-contexts/conversationSelectionContext';
 import type { UserInputSnapshot } from './user-input';
 
 function operationsFor(state: ReturnType<typeof createInitialState>) {
@@ -502,6 +503,24 @@ describe('ConversationStream', () => {
       expect(screen.queryByText('执行中')).not.toBeInTheDocument();
       expect(screen.getAllByText('进行中').length).toBeGreaterThan(0);
       expect(screen.getByText('进行深度研究')).toBeInTheDocument();
+    });
+
+    it('用户消息回显正文与“引用 N 段对话”，不显示序列化尾块', () => {
+      const task = buildPromptWithConversationSelections('结合这段回答继续', [
+        { id: 'selection-1', text: '被引用的回答', sourceLabel: '第 1 轮 · 助手回答' },
+      ]);
+      const run = { ...baseRun, task };
+      // REPLAY_LOADED 会从 RUN_STARTED.payload.task 恢复任务文本，这里同步为序列化后的任务。
+      const events = historySuccessReplay.events.map((event) => event.eventType === 'RUN_STARTED'
+        ? { ...event, payload: { ...event.payload, task } }
+        : event);
+      const state = runtimeReducer(createInitialState(), { type: 'REPLAY_LOADED', run, events });
+      render(<ConversationStream state={state} />);
+
+      expect(screen.getByText('结合这段回答继续')).toBeInTheDocument();
+      expect(screen.getByTestId('quoted-conversation-count')).toHaveTextContent('引用 1 段对话');
+      expect(document.body.textContent).not.toContain('# userselect');
+      expect(document.body.textContent).not.toContain('sourceLabel');
     });
 
     it('终态列出本轮全部文件，不区分主产物', async () => {

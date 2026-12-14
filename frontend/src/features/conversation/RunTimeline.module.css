@@ -684,6 +684,13 @@
   margin-top: 6px;
 }
 
+/* T-20261214-181：用户气泡只回显正文与引用数量，不展示序列化尾块。 */
+.promptContextMarker {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
 .artifactEntry {
   box-sizing: border-box;
   width: 100%;

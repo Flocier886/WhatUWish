@@ -35,6 +35,12 @@ import { resolveWorkspaceView, type RuntimeWorkspaceTarget } from '@/features/ru
 import { useRuntimeWorkspaceSelection } from '@/features/runtime-workspace/useRuntimeWorkspaceSelection';
 import { GenUiActionBridge } from '@/features/genui/GenUiActionBridge';
 import { projectGenUiCanvases } from '@/features/genui/projectGenUiCanvases';
+import {
+  addConversationSelection, parsePromptConversationSelections, removeConversationSelection,
+  type ConversationSelectionAddResult, type ConversationSelectionAttachment, type ConversationSelectionInput,
+} from '@/features/prompt-contexts/conversationSelectionContext';
+
+const EMPTY_CONVERSATION_SELECTIONS: ConversationSelectionAttachment[] = [];
 
 /**
  * T-20261211-109：检查器不是首屏阅读消息的必需内容，打开时才开始下载；
@@ -51,6 +57,17 @@ function runStatusLabel(status?: string): string {
   if (status === 'CANCELLED') return '已取消';
   if (status === 'WAITING_USER_INPUT') return '等待你回答';
   return '状态未知';
+}
+
+/**
+ * T-20261214-181 R1：待启动气泡只展示用户可见正文。
+ * `run.task` / 提交的 task 可能带 `# userselect:` 协议尾块；解析后正文为空但仍有引用时，
+ * 用引用数量占位，既不让气泡空白数秒，也不把协议原文渲染到主对话。
+ */
+function pendingRunDisplayTask(task: string): string {
+  const { visibleContent, references } = parsePromptConversationSelections(task);
+  const visible = visibleContent.trim();
+  return visible || (references.length > 0 ? `引用 ${references.length} 段对话` : '');
 }
 
 /** 桌面 ≥901 停靠列；≤900 继续全屏 sheet。 */
@@ -199,6 +216,29 @@ export function ChatPage() {
   // 每会话草稿键：A/B 切换互不串稿；删除/归档后由下面 effect 清理。
   const draftKey = chatDraftKey(sessionId);
   const forgetComposerDraft = composer.forgetSessionDraft;
+  // T-20261214-181：对话引用按会话隔离；发送成功后清空，切会话不串。
+  const [selectionsBySession, setSelectionsBySession] = useState<Record<string, ConversationSelectionAttachment[]>>({});
+  const selectionsBySessionRef = useRef(selectionsBySession);
+  const conversationSelections = selectionsBySession[sessionId] ?? EMPTY_CONVERSATION_SELECTIONS;
+  const setSessionConversationSelections = useCallback((targetSessionId: string, next: ConversationSelectionAttachment[]) => {
+    selectionsBySessionRef.current = { ...selectionsBySessionRef.current, [targetSessionId]: next };
+    setSelectionsBySession(selectionsBySessionRef.current);
+  }, []);
+  const handleQuoteConversationSelection = useCallback((input: ConversationSelectionInput): ConversationSelectionAddResult => {
+    const current = selectionsBySessionRef.current[sessionId] ?? EMPTY_CONVERSATION_SELECTIONS;
+    const result = addConversationSelection(current, input);
+    if (result.ok && !result.duplicate && result.attachment) {
+      setSessionConversationSelections(sessionId, [...current, result.attachment]);
+    }
+    return result;
+  }, [sessionId, setSessionConversationSelections]);
+  const handleRemoveConversationSelection = useCallback((id: string) => {
+    const current = selectionsBySessionRef.current[sessionId] ?? EMPTY_CONVERSATION_SELECTIONS;
+    setSessionConversationSelections(sessionId, removeConversationSelection(current, id));
+  }, [sessionId, setSessionConversationSelections]);
+  const handleClearConversationSelections = useCallback(() => {
+    setSessionConversationSelections(sessionId, EMPTY_CONVERSATION_SELECTIONS);
+  }, [sessionId, setSessionConversationSelections]);
   // 点击发送到首个 RUN_CREATED 之间的本地待启动反馈；不写入 Runtime Event。
   const [pending, setPending] = useState<PendingRunState & { runId?: string }>();
   const [suggestedTask, setSuggestedTask] = useState('');
@@ -758,8 +798,14 @@ export function ChatPage() {
     if (!composer.selectedAgentId || sessionArchived || activeRunId) return false;
     // 只允许当前会话的编辑模式；不把 A 会话的目标带到 B 会话。
     const edit = editSupersede && (!sessionIdOverride || sessionIdOverride === sessionId) ? editSupersede : undefined;
-    // TaskComposer 已按真实阶段写入 pending；这里只补 GenUi 等直接调用入口。
-    setPending((current) => current && current.task === task ? current : { task, stage: 'starting-agent', attachments: [] });
+    // T-20261214-181：run.task/待启动气泡展示用户正文，不显示序列化尾块；startRun 仍收完整 prompt。
+    const pendingTask = pendingRunDisplayTask(task);
+    // TaskComposer 已按真实阶段写入 pending；这里只补 GenUi 等直接调用入口，并保留附件与真实阶段。
+    setPending((current) => current && current.task === pendingTask ? current : {
+      task: pendingTask,
+      stage: current?.stage ?? 'starting-agent',
+      attachments: current?.attachments ?? [],
+    });
     try {
       const result = await startRun({
         agentId: composer.selectedAgentId,
@@ -803,7 +849,12 @@ export function ChatPage() {
     if (!run || sessionArchived || !isTerminalStatus(run.status)) return;
     setSupersedeNotice(undefined);
     setEditSupersede({ mode: 'EDIT', runId });
-    composer.setDraft(draftKey, run.task);
+    // 编辑只回填可见正文；原引用恢复为 chips，避免把尾块当正文再拼一次。
+    const parsed = parsePromptConversationSelections(run.task);
+    const turnNumber = turnRuns.findIndex((item) => item.runId === runId) + 1;
+    const sourceLabel = turnNumber > 0 ? `第 ${turnNumber} 轮 · 助手回答` : '助手回答';
+    composer.setDraft(draftKey, parsed.visibleContent);
+    setSessionConversationSelections(sessionId, parsed.references.map((reference) => ({ ...reference, sourceLabel })));
     window.requestAnimationFrame(() => requestComposerFocus());
   };
 
@@ -814,7 +865,8 @@ export function ChatPage() {
       || composer.submitting || regeneratingRunId) return;
     setSupersedeNotice(undefined);
     setRegeneratingRunId(runId);
-    setPending({ task: run.task, stage: 'starting-agent', attachments: [] });
+    // T-20261214-181 R1：旧 Run 的 task 含引用尾块时只展示可见正文/引用数量。
+    setPending({ task: pendingRunDisplayTask(run.task), stage: 'starting-agent', attachments: [] });
     try {
       const result = await startRun({
         agentId: composer.selectedAgentId,
@@ -854,7 +906,11 @@ export function ChatPage() {
       const result = await revertRun(runId);
       // 会话重拉是权威收敛；即使当前已 READY，selectSession 也只后台刷新、不闪空。
       await selectSession(sessionId);
-      composer.setDraft(draftKey, queryText);
+      const parsed = parsePromptConversationSelections(queryText);
+      const turnNumber = turnRuns.findIndex((item) => item.runId === runId) + 1;
+      const sourceLabel = turnNumber > 0 ? `第 ${turnNumber} 轮 · 助手回答` : '助手回答';
+      composer.setDraft(draftKey, parsed.visibleContent);
+      setSessionConversationSelections(sessionId, parsed.references.map((reference) => ({ ...reference, sourceLabel })));
       setSupersedeNotice({ tone: 'info', text: `已回退 ${result.count} 轮，可修改后重新发送。` });
       window.requestAnimationFrame(() => requestComposerFocus());
       return { ok: true };
@@ -1090,6 +1146,7 @@ export function ChatPage() {
                 scrollElement={scrollElement} turnJump={turnJump}
                 turnHydration={turnHydration} reconnectingRunIds={reconnectingRunIds}
                 onHydrateTurn={(runId) => { void hydrateTurn(runId); }} onTurnVisible={handleTurnVisible}
+                onQuoteConversationSelection={handleQuoteConversationSelection}
                 supersede={{
                   sessionArchived,
                   busy: composer.submitting || Boolean(regeneratingRunId) || Boolean(revertingRunId),
@@ -1135,6 +1192,9 @@ export function ChatPage() {
                         if (supersedeNotice?.tone === 'error') setSupersedeNotice(undefined);
                       }}
                       draftPersistence={composer.draftPersistence[draftKey]}
+                      conversationSelections={conversationSelections}
+                      onRemoveConversationSelection={handleRemoveConversationSelection}
+                      onClearConversationSelections={handleClearConversationSelections}
                       supersedeBanner={editSupersede ? {
                         text: '编辑并重跑 · 将替换最后一轮',
                         dismissLabel: '取消编辑并重跑模式',
