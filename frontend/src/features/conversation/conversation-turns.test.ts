@@ -35,6 +35,19 @@ describe('conversation-turns', () => {
     expect(turnUserPreview('a'.repeat(80)).endsWith('…')).toBe(true);
   });
 
+  it('引用过 Run 的 userPreview 只显示可见正文，不暴露 # userselect 尾块', () => {
+    const taskWithSelections = '请基于引用继续\n\n# userselect:\n```userselect\n[{"text":"选段"}]\n```';
+    const [turn] = buildConversationTurns([run({ task: taskWithSelections })]);
+    expect(turn.userPreview).toBe('请基于引用继续');
+    expect(turn.userPreview).not.toContain('# userselect');
+
+    const [tailOnly] = buildConversationTurns([
+      run({ task: '# userselect:\n```userselect\n[{"text":"选段"}]\n```' }),
+    ]);
+    expect(tailOnly.userPreview).toBe('引用 1 段对话');
+    expect(tailOnly.userPreview).not.toContain('# userselect');
+  });
+
   it('时间当天的显示 HH:mm，跨天补 MM-DD；非法值不伪造时间', () => {
     const now = new Date(2026, 6, 23, 12, 0, 0);
     expect(formatTurnTime(new Date(2026, 6, 23, 9, 5).toISOString(), now)).toBe('09:05');

@@ -1,5 +1,6 @@
 import { sanitizeAssistantText } from '@/domain/runtime/run-timeline';
 import type { RunHydrationState, RunSummary } from '@/domain/runtime/types';
+import { visibleRunTask } from '@/features/prompt-contexts/conversationSelectionContext';
 
 /**
  * T-20261210-48 S8：把“用户输入 + 其后的过程/回答”投影成一等轮模型。
@@ -60,6 +61,16 @@ export function turnUserPreview(task: string | undefined, maxChars = PREVIEW_MAX
   const sentence = (firstSentence || normalized).trim();
   const limit = Math.max(8, maxChars);
   return sentence.length > limit ? `${sentence.slice(0, limit - 1).trimEnd()}…` : sentence;
+}
+
+/**
+ * T-20261214-184：轮次导航只看 `run.task` 的可见正文，避免把 `# userselect:`
+ * 尾块带进导航；空正文+引用时用可读占位，而不是“（空消息）”。
+ */
+function turnUserPreviewFromTask(task: string | undefined): string {
+  const { text, referenceCount } = visibleRunTask(task ?? '');
+  if (!text && referenceCount > 0) return `引用 ${referenceCount} 段对话`;
+  return turnUserPreview(text);
 }
 
 /** 本地时间：当天只显示 HH:mm，跨天补 MM-DD。测试可注入 now 保持确定性。 */
@@ -143,7 +154,7 @@ export function buildConversationTurns(
     return {
       key: run.runId,
       runId: run.runId,
-      userPreview: turnUserPreview(run.task),
+      userPreview: turnUserPreviewFromTask(run.task),
       assistantPreview: turnAssistantPreview(run.summary),
       startedAt: run.startedAt,
       timeLabel: formatTurnTime(run.startedAt, now),
@@ -159,7 +170,7 @@ export function buildConversationTurns(
   if (pendingTask !== undefined) {
     turns.push({
       key: PENDING_TURN_KEY,
-      userPreview: turnUserPreview(pendingTask),
+      userPreview: turnUserPreviewFromTask(pendingTask),
       status: 'PENDING',
       statusLabel: turnStatusLabel('PENDING'),
       isLive: true,

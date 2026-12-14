@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   addConversationSelection, buildPromptWithConversationSelections, parsePromptConversationSelections,
-  removeConversationSelection, MAX_PROMPT_CONTEXT_COUNT, MAX_PROMPT_CONTEXT_TOTAL_CHARS,
+  removeConversationSelection, visibleRunTask, MAX_PROMPT_CONTEXT_COUNT, MAX_PROMPT_CONTEXT_TOTAL_CHARS,
   type ConversationSelectionAttachment,
 } from './conversationSelectionContext';
 
@@ -78,6 +78,31 @@ describe('conversationSelectionContext', () => {
     expect(parsePromptConversationSelections(brokenJson)).toEqual({ visibleContent: brokenJson, references: [] });
     const wrongShape = '正文\n\n# userselect:\n```userselect\n[{"text":1}]\n```';
     expect(parsePromptConversationSelections(wrongShape)).toEqual({ visibleContent: wrongShape, references: [] });
+  });
+
+  describe('visibleRunTask', () => {
+    it('正文+尾块：只返回 trim 后的可见正文与引用条数', () => {
+      const serialized = buildPromptWithConversationSelections(
+        '  基于引用继续  ',
+        [selection('s-1', '第一段'), { id: 's-2', text: '第二段' }],
+      );
+      expect(visibleRunTask(serialized)).toEqual({ text: '基于引用继续', referenceCount: 2 });
+    });
+
+    it('仅尾块：正文为空但引用条数大于 0', () => {
+      const tailOnly = buildPromptWithConversationSelections('', [selection('s-1', '仅引用')]);
+      expect(visibleRunTask(tailOnly)).toEqual({ text: '', referenceCount: 1 });
+    });
+
+    it('坏 JSON 回退原文，不误报引用条数', () => {
+      const brokenJson = '正文\n\n# userselect:\n```userselect\n{not-json}\n```';
+      expect(visibleRunTask(brokenJson)).toEqual({ text: brokenJson, referenceCount: 0 });
+    });
+
+    it('无尾块：原文 trim 后返回，引用条数为 0', () => {
+      expect(visibleRunTask('  普通任务  ')).toEqual({ text: '普通任务', referenceCount: 0 });
+      expect(visibleRunTask('')).toEqual({ text: '', referenceCount: 0 });
+    });
   });
 
   it('删除按 id 移除，不命中时保持原数组', () => {

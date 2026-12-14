@@ -104,6 +104,17 @@ export function parsePromptConversationSelections(text: string): ParsedConversat
 }
 
 /**
+ * T-20261214-184：展示层统一读取 `run.task` 的可见正文。
+ *
+ * `# userselect:` 尾块只用于发送给模型，不进入轮次导航、检查器分组等可见面；
+ * 解析失败时回退原文（与 `parsePromptConversationSelections` 一致）。
+ */
+export function visibleRunTask(task: string): { text: string; referenceCount: number } {
+  const { visibleContent, references } = parsePromptConversationSelections(task);
+  return { text: visibleContent.trim(), referenceCount: references.length };
+}
+
+/**
  * 追加一段引用：去重、24 条/24k 字符上限拒绝（不截断、不静默丢）。
  * 来源标签同一化后参与去重，保证“同一回答同一段文本”只出现一次。
  */

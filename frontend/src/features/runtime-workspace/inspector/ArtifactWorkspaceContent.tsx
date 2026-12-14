@@ -17,6 +17,7 @@ import {
 } from '@/features/artifacts/workspace/useArtifactPreviewCache';
 import { DEFAULT_VIEWER_STATE, viewerStateFor, type ArtifactViewerState } from '@/features/artifacts/workspace/viewState';
 import type { ArtifactFacet } from '@/features/artifacts/preview/previewKindCatalog';
+import { visibleRunTask } from '@/features/prompt-contexts/conversationSelectionContext';
 import type { ReplayLoadState } from '../runtime-workspace-target';
 import styles from './ArtifactWorkspaceContent.module.css';
 
@@ -32,6 +33,16 @@ export interface ArtifactWorkspaceContentProps {
   /** 预览页“全部产物”返回列表；清空 URL artifactId。 */
   onClearSelection?(): void;
   onRetry?(): void;
+}
+
+/**
+ * T-20261214-184：产物分组标题只显示 task 可见正文；
+ * 空正文+引用显示条数，都为空回退“本次运行”，不暴露 `# userselect:` 尾块。
+ */
+function runTaskLabel(task?: string): string {
+  const { text, referenceCount } = visibleRunTask(task ?? '');
+  if (text) return text;
+  return referenceCount > 0 ? `引用 ${referenceCount} 段对话` : '本次运行';
 }
 
 function runTimeLabel(value?: string | null): string {
@@ -331,7 +342,7 @@ export function ArtifactWorkspaceContent({
         : <div className={styles.groups} aria-label="产物列表">
             {groups.map((group) => <section key={group.runId || 'unknown'} className={styles.group}>
               <header>
-                <strong>{group.run?.task?.trim() || '本次运行'}</strong>
+                <strong>{runTaskLabel(group.run?.task)}</strong>
                 <small>{runTimeLabel(group.run?.startedAt)}</small>
               </header>
               <div className={styles.rows}>

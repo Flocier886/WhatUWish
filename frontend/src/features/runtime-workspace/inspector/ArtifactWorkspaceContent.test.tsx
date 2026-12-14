@@ -69,6 +69,25 @@ describe('ArtifactWorkspaceContent', () => {
     expect(document.body.textContent).not.toContain('not-a-date');
   });
 
+  it('引用过 Run 的分组标题只显示可见正文，不暴露序列化尾块', () => {
+    renderPanel({
+      runsById: {
+        'run-1': { ...run, task: '分析市场\n\n# userselect:\n```userselect\n[{"text":"选段"}]\n```' },
+      },
+    });
+    expect(screen.getByText('分析市场')).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('# userselect');
+    expect(document.body.textContent).not.toContain('userselect');
+  });
+
+  it('空正文+引用的分组标题显示引用条数', () => {
+    renderPanel({
+      runsById: { 'run-1': { ...run, task: '# userselect:\n```userselect\n[{"text":"选段"}]\n```' } },
+    });
+    expect(screen.getByText('引用 1 段对话')).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('# userselect');
+  });
+
   it('Run 任务存在时只显示任务文本与合法时间', () => {
     renderPanel();
     expect(screen.getByText('分析市场')).toBeInTheDocument();
