@@ -20,6 +20,11 @@ import {
   type CodeCommentRange,
   type ParsedCodeCommentPrompt,
 } from './codeCommentTail';
+import {
+  buildPromptWithWebElementContexts,
+  parsePromptWebElementContexts,
+  type WebElementAttachment,
+} from './webElementContext';
 
 export {
   CODE_COMMENT_BLOCK_TITLE,
@@ -64,7 +69,7 @@ export type {
  * <comment, trim>
  * ```
  *
- * 序列化顺序：正文 → 对话选段 → 代码评论；解析顺序相反。
+ * 序列化顺序：正文 → 对话选段 → 代码评论 → 网页元素；解析顺序相反。
  * `Lines:` 单行写 `12`，多行写 `12-15`；块之间空行分隔。
  */
 
@@ -72,6 +77,8 @@ export interface ParsedPromptContexts {
   visibleContent: string;
   conversationSelections: ConversationSelectionAttachment[];
   codeCommentAttachments: CodeCommentAttachment[];
+  /** T-193：网页元素尾块解析结果（无 web 块时为空数组）。 */
+  webElementAttachments: WebElementAttachment[];
 }
 
 export interface CodeCommentDraftInput {
@@ -130,34 +137,44 @@ export function buildPromptWithCodeComments(
   return `${content}${content ? '\n\n' : ''}${commentsBlock}`.trim();
 }
 
-/** 完整上下文序列化：正文 → 对话选段 → 代码评论（master `serialize.ts` 顺序）。 */
+/**
+ * 完整上下文序列化：正文 → 对话选段 → 代码评论 → 网页元素
+ * （master `serialize.ts` 顺序；web 块必须最外层）。
+ */
 export function serializePromptContexts(
   visibleContent: string,
   selections: readonly ConversationSelectionAttachment[],
   codeComments: readonly CodeCommentAttachment[],
+  webElements: readonly WebElementAttachment[] = [],
 ): string {
   const withSelections = buildPromptWithConversationSelections(visibleContent, selections);
-  return buildPromptWithCodeComments(withSelections, codeComments);
+  const withCodeComments = buildPromptWithCodeComments(withSelections, codeComments);
+  return buildPromptWithWebElementContexts(withCodeComments, webElements);
 }
 
-/** 解析顺序与序列化相反：代码评论 → 对话选段 → 正文。 */
+/** 解析顺序与序列化相反：网页元素 → 代码评论 → 对话选段 → 正文。 */
 export function parsePromptContexts(content: string): ParsedPromptContexts {
-  const code = parsePromptCodeComments(content);
+  const web = parsePromptWebElementContexts(content);
+  const code = parsePromptCodeComments(web.visibleContent);
   const selections = parsePromptConversationSelections(code.visibleContent);
   return {
     visibleContent: selections.visibleContent,
     conversationSelections: selections.references,
     codeCommentAttachments: code.codeCommentAttachments,
+    webElementAttachments: web.webElementContexts,
   };
 }
 
-/** 空正文序列化尾块长度（master `types.ts` 的字符预算口径）。 */
+/** 空正文序列化尾块长度（master `types.ts` 的字符预算口径，三类合计）。 */
 export function serializedPromptContextsLength(
   selections: readonly ConversationSelectionAttachment[],
   codeComments: readonly CodeCommentAttachment[],
+  webElements: readonly WebElementAttachment[] = [],
 ): number {
-  if (codeComments.length === 0) return serializedConversationSelectionLength(selections);
-  return serializePromptContexts('', selections, codeComments).length;
+  if (codeComments.length === 0 && webElements.length === 0) {
+    return serializedConversationSelectionLength(selections);
+  }
+  return serializePromptContexts('', selections, codeComments, webElements).length;
 }
 
 function composerComments(comments: readonly CodeCommentAttachment[]): CodeCommentAttachment[] {

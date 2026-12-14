@@ -13,9 +13,10 @@
  */
 
 import { parsePromptCodeComments } from './codeCommentTail';
+import { parsePromptWebElementContexts } from './webElementContext';
+import { MAX_PROMPT_CONTEXT_COUNT, MAX_PROMPT_CONTEXT_TOTAL_CHARS } from './promptContextLimits';
 
-export const MAX_PROMPT_CONTEXT_COUNT = 24;
-export const MAX_PROMPT_CONTEXT_TOTAL_CHARS = 24_000;
+export { MAX_PROMPT_CONTEXT_COUNT, MAX_PROMPT_CONTEXT_TOTAL_CHARS } from './promptContextLimits';
 export const PROMPT_CONTEXT_COUNT_LIMIT_MESSAGE = `代码评论和对话引用合计最多 ${MAX_PROMPT_CONTEXT_COUNT} 条，请先移除一条引用。`;
 export const PROMPT_CONTEXT_CHARS_LIMIT_MESSAGE = `代码评论和对话引用合计不能超过 ${MAX_PROMPT_CONTEXT_TOTAL_CHARS.toLocaleString('en-US')} 字符，请缩短评论后再试。`;
 
@@ -108,29 +109,33 @@ export function parsePromptConversationSelections(text: string): ParsedConversat
 }
 
 /**
- * T-20261214-184/185：展示层统一读取 `run.task` 的可见正文。
+ * T-20261214-184/185/193：展示层统一读取 `run.task` 的可见正文。
  *
- * 同时剥除 `# userselect:` 与 `# Code comments:` 两类尾块（只发给模型，不进入
- * 轮次导航、检查器分组等可见面）。解析失败时回退原文（与各 parser 一致）。
+ * 剥除 `# Web page elements:`、`# Code comments:` 与 `# userselect:` 三类尾块
+ * （只发给模型，不进入轮次导航、检查器分组等可见面）。解析失败时回退原文。
  *
- * 兼容现有调用方（只读 `text`/`referenceCount`）：当正文为空且存在代码评论尾块时，
- * 把可读计数占位放进 `text`（如 `引用 2 段对话 · 1 条代码评论` / `1 条代码评论`）；
+ * 兼容现有调用方（只读 `text`/`referenceCount`）：当正文为空且存在上下文尾块时，
+ * 把可读计数占位放进 `text`（如 `引用 2 段对话 · 1 条代码评论 · 1 个网页元素`）；
  * 仅对话选段时保留 `text=''`，由调用方按 `referenceCount` 显示“引用 N 段对话”。
+ * `webElementCount` 为新增只读字段，供后续气泡计数接线使用。
  */
-export function visibleRunTask(task: string): { text: string; referenceCount: number } {
-  const code = parsePromptCodeComments(task);
+export function visibleRunTask(task: string): { text: string; referenceCount: number; webElementCount: number } {
+  const web = parsePromptWebElementContexts(task);
+  const code = parsePromptCodeComments(web.visibleContent);
   const { visibleContent, references } = parsePromptConversationSelections(code.visibleContent);
   const text = visibleContent.trim();
   const referenceCount = references.length;
   const codeCommentCount = code.codeCommentAttachments.length;
-  if (text) return { text, referenceCount };
-  if (codeCommentCount > 0) {
+  const webElementCount = web.webElementContexts.length;
+  if (text) return { text, referenceCount, webElementCount };
+  if (codeCommentCount > 0 || webElementCount > 0) {
     const counts: string[] = [];
     if (referenceCount > 0) counts.push(`引用 ${referenceCount} 段对话`);
-    counts.push(`${codeCommentCount} 条代码评论`);
-    return { text: counts.join(' · '), referenceCount };
+    if (codeCommentCount > 0) counts.push(`${codeCommentCount} 条代码评论`);
+    if (webElementCount > 0) counts.push(`${webElementCount} 个网页元素`);
+    return { text: counts.join(' · '), referenceCount, webElementCount };
   }
-  return { text: '', referenceCount };
+  return { text: '', referenceCount, webElementCount };
 }
 
 /**

@@ -9,8 +9,12 @@ import {
 } from './codeCommentContext';
 import {
   addConversationSelection, MAX_PROMPT_CONTEXT_COUNT,
-  MAX_PROMPT_CONTEXT_TOTAL_CHARS, type ConversationSelectionAttachment,
+  MAX_PROMPT_CONTEXT_TOTAL_CHARS, visibleRunTask, type ConversationSelectionAttachment,
 } from './conversationSelectionContext';
+import {
+  addWebElementContext, createWebElementAttachment, type WebElementAttachment,
+  type WebElementPayload,
+} from './webElementContext';
 
 const comment = (
   id: string,
@@ -166,7 +170,85 @@ describe('serializePromptContexts 顺序与解析', () => {
       visibleContent: broken,
       conversationSelections: [],
       codeCommentAttachments: [],
+      webElementAttachments: [],
     });
+  });
+});
+
+function webElement(selector = '#buy-button'): WebElementAttachment {
+  const payload: WebElementPayload = {
+    pageUrl: 'https://shop.example.com/autumn',
+    pageTitle: '纸白咖啡',
+    tagName: 'button',
+    selector,
+    text: '加入购物车',
+    capturedAt: 1,
+  };
+  return createWebElementAttachment(payload);
+}
+
+describe('T-193 web elements 顺序与解析', () => {
+  it('序列化：正文 → 选段 → 代码评论 → 网页元素；解析顺序相反', () => {
+    const serialized = serializePromptContexts(
+      '正文',
+      [selection('s-1', '选段')],
+      [comment('c-1', '评论')],
+      [webElement()],
+    );
+    const bodyIndex = serialized.indexOf('正文');
+    const selectionIndex = serialized.indexOf('# userselect:');
+    const codeIndex = serialized.indexOf('# Code comments:');
+    const webIndex = serialized.indexOf('# Web page elements:');
+    expect(bodyIndex).toBe(0);
+    expect(selectionIndex).toBeGreaterThan(bodyIndex);
+    expect(codeIndex).toBeGreaterThan(selectionIndex);
+    expect(webIndex).toBeGreaterThan(codeIndex);
+
+    const parsed = parsePromptContexts(serialized);
+    expect(parsed.visibleContent).toBe('正文');
+    expect(parsed.conversationSelections).toHaveLength(1);
+    expect(parsed.codeCommentAttachments).toHaveLength(1);
+    expect(parsed.webElementAttachments).toHaveLength(1);
+    expect(parsed.visibleContent).not.toContain('# Web page elements');
+  });
+
+  it('只有网页元素时也能解析；解析失败整体回退原文', () => {
+    const serialized = serializePromptContexts('', [], [], [webElement()]);
+    const parsed = parsePromptContexts(serialized);
+    expect(parsed.visibleContent).toBe('');
+    expect(parsed.webElementAttachments).toHaveLength(1);
+
+    const broken = '正文\n\n# Web page elements:\n\n## Element 1\nTitle: 缺 URL 和 Tag\n';
+    const fallback = parsePromptContexts(broken);
+    expect(fallback.visibleContent).toBe(broken);
+    expect(fallback.webElementAttachments).toHaveLength(0);
+  });
+
+  it('visibleRunTask 剥除 web 尾块，空正文时给出网页元素计数占位', () => {
+    const serialized = serializePromptContexts('', [], [], [webElement(), webElement('#two')]);
+    expect(visibleRunTask(serialized)).toEqual({
+      text: '2 个网页元素', referenceCount: 0, webElementCount: 2,
+    });
+    const withBody = serializePromptContexts('按元素调整', [], [], [webElement()]);
+    expect(visibleRunTask(withBody)).toEqual({
+      text: '按元素调整', referenceCount: 0, webElementCount: 1,
+    });
+  });
+
+  it('序列化长度预算把网页元素算入三类合计', () => {
+    const base = serializePromptContexts('', [], [], [webElement()]).length;
+    expect(serializedPromptContextsLength([], [], [webElement()])).toBe(base);
+    expect(base).toBeGreaterThan(serializedPromptContextsLength([], [], []));
+  });
+
+  it('addWebElementContext 可用完整三类序列化重算字符预算', () => {
+    const budget = {
+      otherContextCount: 2,
+      measureSerializedLength: (next: readonly WebElementAttachment[]) =>
+        serializePromptContexts('', [selection('s-1', '选段')], [comment('c-1', '评论')], next).length,
+    };
+    const accepted = addWebElementContext([], webElement('#accepted'), budget);
+    expect(accepted.ok).toBe(true);
   });
 });
 

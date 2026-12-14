@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { PromptContextChips } from './PromptContextChips';
 import type { CodeCommentAttachment } from './codeCommentContext';
+import type { WebElementAttachment } from './webElementContext';
 
 function codeComment(id: string, startLine: number): CodeCommentAttachment {
   return {
@@ -18,6 +19,30 @@ function ChipsHarness({ initial }: { initial: CodeCommentAttachment[] }) {
   return <>
     <PromptContextChips codeComments={comments}
       onRemoveCodeComment={(id) => setComments((current) => current.filter((item) => item.id !== id))} />
+    <textarea id="task-input" aria-label="消息" />
+  </>;
+}
+
+function webElement(id: string): WebElementAttachment {
+  return {
+    id,
+    pageUrl: 'https://shop.example.com/autumn',
+    pageTitle: '纸白咖啡',
+    tagName: 'button',
+    accessibleName: '加入购物车',
+    selector: `#buy-${id}`,
+    text: '加入购物车',
+    sourceFrameLabel: '主页面',
+    inComposer: true,
+    capturedAt: 1,
+  };
+}
+
+function WebChipsHarness({ initial }: { initial: WebElementAttachment[] }) {
+  const [elements, setElements] = useState(initial);
+  return <>
+    <PromptContextChips selections={[{ id: 's-1', text: '对话选段' }]} webElements={elements}
+      onRemoveWebElement={(id) => setElements((current) => current.filter((item) => item.id !== id))} />
     <textarea id="task-input" aria-label="消息" />
   </>;
 }
@@ -86,6 +111,34 @@ describe('PromptContextChips', () => {
     expect(remove).toHaveFocus();
     await userEvent.setup().keyboard('{Enter}');
     expect(onRemove).toHaveBeenCalledWith('c-1');
+  });
+
+  it('T-193 仅网页元素：组名“引用的网页元素”，chip 显示 tag·名称/框架·selector 与完整 title', () => {
+    render(<PromptContextChips webElements={[webElement('w-1')]} onRemoveWebElement={vi.fn()} />);
+
+    expect(screen.getByRole('group', { name: '引用的网页元素' })).toBeInTheDocument();
+    expect(screen.getByText('button · 加入购物车')).toBeInTheDocument();
+    expect(screen.getByText('主页面 · #buy-w-1')).toBeInTheDocument();
+    const chip = screen.getByText('button · 加入购物车').closest('[title]');
+    expect(chip?.getAttribute('title')).toBe('纸白咖啡\n#buy-w-1\n加入购物车');
+    expect(screen.getByRole('button', { name: '移除网页元素：button · 加入购物车' })).toBeInTheDocument();
+  });
+
+  it('T-193 混合上下文：组名为“输入框上下文”，网页元素 chip 删除后焦点归还下一 chip/输入框', async () => {
+    const user = userEvent.setup();
+    render(<WebChipsHarness initial={[webElement('w-1'), webElement('w-2')]} />);
+
+    expect(screen.getByRole('group', { name: '输入框上下文' })).toBeInTheDocument();
+    const first = screen.getAllByRole('button', { name: '移除网页元素：button · 加入购物车' })[0]!;
+    first.focus();
+    await user.keyboard('{Enter}');
+
+    expect(screen.getByRole('status')).toHaveTextContent('已从输入框移除网页元素。');
+    expect(screen.queryByText('主页面 · #buy-w-1')).not.toBeInTheDocument();
+
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('button', { name: /移除网页元素/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: '消息' })).toHaveFocus();
   });
 
   it('W5-P2-2 键盘移除代码评论：播报保留说明，焦点到下一 chip，最后回输入框', async () => {

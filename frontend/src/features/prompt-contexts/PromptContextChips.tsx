@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { MessageSquare, Quote, X } from 'lucide-react';
+import { Crosshair, MessageSquare, Quote, X } from 'lucide-react';
 import type { ConversationSelectionAttachment } from './conversationSelectionContext';
 import { formatCodeLineRange, sourceTitleFromPath, type CodeCommentAttachment } from './codeCommentContext';
+import type { WebElementAttachment } from './webElementContext';
 import styles from './PromptContextChips.module.css';
 
 function excerpt(text: string, max = 80): string {
@@ -9,20 +10,34 @@ function excerpt(text: string, max = 80): string {
   return normalized.length > max ? `${normalized.slice(0, max)}…` : normalized;
 }
 
+function webElementTitle(element: WebElementAttachment): string {
+  const name = element.accessibleName?.trim() || element.selector?.trim() || element.tagName;
+  return `${element.tagName} · ${name}`;
+}
+
+function webElementMeta(element: WebElementAttachment): string {
+  const frame = element.sourceFrameLabel?.trim() || '主页面';
+  return `${frame} · ${element.selector?.trim() || element.tagName}`;
+}
+
 /**
- * 输入框上下文 chips：对话选段 + 代码评论共用同一容器与视觉语言。
+ * 输入框上下文 chips：对话选段 + 代码评论 + 网页元素共用同一容器与视觉语言。
  * 完整引文在 title 中；删除是独立原生按钮，键盘可达并归还焦点。
  */
 export function PromptContextChips({
   selections = [],
   codeComments = [],
+  webElements = [],
   onRemove,
   onRemoveCodeComment,
+  onRemoveWebElement,
 }: {
   selections?: readonly ConversationSelectionAttachment[];
   codeComments?: readonly CodeCommentAttachment[];
+  webElements?: readonly WebElementAttachment[];
   onRemove?: (id: string) => void;
   onRemoveCodeComment?: (id: string) => void;
+  onRemoveWebElement?: (id: string) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [pendingFocusIndex, setPendingFocusIndex] = useState<number | null>(null);
@@ -38,12 +53,16 @@ export function PromptContextChips({
     const next = buttons[pendingFocusIndex];
     if (next) next.focus();
     else document.getElementById('task-input')?.focus();
-  }, [pendingFocusIndex, selections, codeComments]);
+  }, [pendingFocusIndex, selections, codeComments, webElements]);
 
-  const hasChips = selections.length > 0 || codeComments.length > 0;
+  const hasChips = selections.length > 0 || codeComments.length > 0 || webElements.length > 0;
   if (!hasChips && !live.text) return null;
-  const mixed = codeComments.length > 0;
-  const label = mixed ? '输入框上下文' : '引用的对话片段';
+  const contextTypeCount = Number(selections.length > 0)
+    + Number(codeComments.length > 0)
+    + Number(webElements.length > 0);
+  const label = codeComments.length > 0 || contextTypeCount > 1
+    ? '输入框上下文'
+    : webElements.length > 0 ? '引用的网页元素' : '引用的对话片段';
 
   const removeCodeComment = (id: string, button: HTMLButtonElement) => {
     const container = containerRef.current;
@@ -55,6 +74,20 @@ export function PromptContextChips({
     setLive((current) => ({
       id: current.id + 1,
       text: '已从输入框移除代码评论，评论仍保留在代码中。',
+    }));
+    setPendingFocusIndex(index);
+  };
+
+  const removeWebElement = (id: string, button: HTMLButtonElement) => {
+    const container = containerRef.current;
+    const buttons = container
+      ? Array.from(container.querySelectorAll<HTMLButtonElement>('[data-context-remove]'))
+      : [];
+    const index = Math.max(0, buttons.indexOf(button));
+    onRemoveWebElement?.(id);
+    setLive((current) => ({
+      id: current.id + 1,
+      text: '已从输入框移除网页元素。',
     }));
     setPendingFocusIndex(index);
   };
@@ -89,6 +122,22 @@ export function PromptContextChips({
         {onRemoveCodeComment && <button type="button" className={styles.remove} data-context-remove
           aria-label={`移除代码评论：${title} 第 ${range} 行`} title="移除代码评论"
           onClick={(event) => removeCodeComment(comment.id, event.currentTarget)}>
+          <X size={13} aria-hidden="true" />
+        </button>}
+      </div>;
+    })}
+    {webElements.map((element) => {
+      const primary = webElementTitle(element);
+      return <div className={styles.chip} key={element.id}
+        title={`${element.pageTitle || element.pageUrl}\n${element.selector ?? element.tagName}\n${element.text ?? ''}`}>
+        <Crosshair className={styles.quote} size={13} aria-hidden="true" />
+        <span className={styles.copy}>
+          <strong className={styles.source}>{primary}</strong>
+          <small className={styles.excerpt}>{webElementMeta(element)}</small>
+        </span>
+        {onRemoveWebElement && <button type="button" className={styles.remove} data-context-remove
+          aria-label={`移除网页元素：${primary}`} title="移除网页元素"
+          onClick={(event) => removeWebElement(element.id, event.currentTarget)}>
           <X size={13} aria-hidden="true" />
         </button>}
       </div>;

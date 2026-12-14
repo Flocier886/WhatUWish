@@ -103,22 +103,22 @@ describe('conversationSelectionContext', () => {
         '  基于引用继续  ',
         [selection('s-1', '第一段'), { id: 's-2', text: '第二段' }],
       );
-      expect(visibleRunTask(serialized)).toEqual({ text: '基于引用继续', referenceCount: 2 });
+      expect(visibleRunTask(serialized)).toEqual({ text: '基于引用继续', referenceCount: 2, webElementCount: 0 });
     });
 
     it('仅尾块：正文为空但引用条数大于 0', () => {
       const tailOnly = buildPromptWithConversationSelections('', [selection('s-1', '仅引用')]);
-      expect(visibleRunTask(tailOnly)).toEqual({ text: '', referenceCount: 1 });
+      expect(visibleRunTask(tailOnly)).toEqual({ text: '', referenceCount: 1, webElementCount: 0 });
     });
 
     it('坏 JSON 回退原文，不误报引用条数', () => {
       const brokenJson = '正文\n\n# userselect:\n```userselect\n{not-json}\n```';
-      expect(visibleRunTask(brokenJson)).toEqual({ text: brokenJson, referenceCount: 0 });
+      expect(visibleRunTask(brokenJson)).toEqual({ text: brokenJson, referenceCount: 0, webElementCount: 0 });
     });
 
     it('无尾块：原文 trim 后返回，引用条数为 0', () => {
-      expect(visibleRunTask('  普通任务  ')).toEqual({ text: '普通任务', referenceCount: 0 });
-      expect(visibleRunTask('')).toEqual({ text: '', referenceCount: 0 });
+      expect(visibleRunTask('  普通任务  ')).toEqual({ text: '普通任务', referenceCount: 0, webElementCount: 0 });
+      expect(visibleRunTask('')).toEqual({ text: '', referenceCount: 0, webElementCount: 0 });
     });
 
     it('仅代码评论尾块：空正文返回代码评论计数占位，不暴露协议', () => {
@@ -128,7 +128,7 @@ describe('conversationSelectionContext', () => {
       };
       const task = serializePromptContexts('', [], [codeComment]);
       const visible = visibleRunTask(task);
-      expect(visible).toEqual({ text: '1 条代码评论', referenceCount: 0 });
+      expect(visible).toEqual({ text: '1 条代码评论', referenceCount: 0, webElementCount: 0 });
       expect(visible.text).not.toContain('# Code comments');
       expect(visible.text).not.toContain('File:');
       expect(visible.text).not.toContain('```');
@@ -141,7 +141,7 @@ describe('conversationSelectionContext', () => {
       };
       const task = serializePromptContexts('按这两处修改', [selection('s-1', '选段')], [codeComment]);
       const visible = visibleRunTask(task);
-      expect(visible).toEqual({ text: '按这两处修改', referenceCount: 1 });
+      expect(visible).toEqual({ text: '按这两处修改', referenceCount: 1, webElementCount: 0 });
       expect(visible.text).not.toContain('# userselect');
       expect(visible.text).not.toContain('# Code comments');
     });
@@ -157,7 +157,7 @@ describe('conversationSelectionContext', () => {
         [codeComment],
       );
       const visible = visibleRunTask(task);
-      expect(visible).toEqual({ text: '引用 2 段对话 · 1 条代码评论', referenceCount: 2 });
+      expect(visible).toEqual({ text: '引用 2 段对话 · 1 条代码评论', referenceCount: 2, webElementCount: 0 });
       expect(visible.text).not.toContain('# userselect');
       expect(visible.text).not.toContain('# Code comments');
       expect(visible.text).not.toContain('```');
