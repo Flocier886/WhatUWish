@@ -32,6 +32,12 @@ public class UserAuthSessionRepository implements IUserAuthSessionRepository {
     }
 
     @Override
+    public Optional<UserAuthSession> findByPreviousRefreshTokenHash(String previousRefreshTokenHash) {
+        return Optional.ofNullable(dao.selectByPreviousRefreshTokenHash(previousRefreshTokenHash))
+                .map(this::toDomain);
+    }
+
+    @Override
     public Optional<UserAuthSession> findBySessionId(String sessionId) {
         return Optional.ofNullable(dao.selectBySessionId(sessionId)).map(this::toDomain);
     }
@@ -68,6 +74,7 @@ public class UserAuthSessionRepository implements IUserAuthSessionRepository {
                 .sessionId(po.getSessionId())
                 .userId(po.getUserId())
                 .refreshTokenHash(po.getRefreshTokenHash())
+                .previousRefreshTokenHash(po.getPreviousRefreshTokenHash())
                 .deviceName(po.getDeviceName())
                 .ip(po.getIp())
                 .userAgent(po.getUserAgent())
@@ -84,6 +91,7 @@ public class UserAuthSessionRepository implements IUserAuthSessionRepository {
         po.setSessionId(session.getSessionId());
         po.setUserId(session.getUserId());
         po.setRefreshTokenHash(session.getRefreshTokenHash());
+        po.setPreviousRefreshTokenHash(session.getPreviousRefreshTokenHash());
         po.setDeviceName(session.getDeviceName());
         po.setIp(session.getIp());
         po.setUserAgent(session.getUserAgent());

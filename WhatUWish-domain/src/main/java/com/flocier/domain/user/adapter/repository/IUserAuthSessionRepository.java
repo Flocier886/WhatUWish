@@ -12,6 +12,12 @@ public interface IUserAuthSessionRepository {
 
     Optional<UserAuthSession> findByRefreshTokenHash(String refreshTokenHash);
 
+    /**
+     * 按上一代刷新令牌摘要查询会话，用于检测旧令牌被顺序重放。
+     * 未轮换或已轮换多代的历史令牌不会命中。
+     */
+    Optional<UserAuthSession> findByPreviousRefreshTokenHash(String previousRefreshTokenHash);
+
     Optional<UserAuthSession> findBySessionId(String sessionId);
 
     void update(UserAuthSession session);

@@ -26,6 +26,13 @@ public class InMemoryUserAuthSessionRepository implements IUserAuthSessionReposi
     }
 
     @Override
+    public Optional<UserAuthSession> findByPreviousRefreshTokenHash(String previousRefreshTokenHash) {
+        return sessions.values().stream()
+                .filter(session -> previousRefreshTokenHash.equals(session.getPreviousRefreshTokenHash()))
+                .findFirst();
+    }
+
+    @Override
     public Optional<UserAuthSession> findBySessionId(String sessionId) {
         return Optional.ofNullable(sessions.get(sessionId));
     }
@@ -43,6 +50,7 @@ public class InMemoryUserAuthSessionRepository implements IUserAuthSessionReposi
                 || session.isRevoked() || session.isExpired(lastSeenAt)) {
             return false;
         }
+        session.setPreviousRefreshTokenHash(session.getRefreshTokenHash());
         session.setRefreshTokenHash(newRefreshTokenHash);
         session.setLastSeenAt(lastSeenAt);
         session.setExpiresAt(expiresAt);

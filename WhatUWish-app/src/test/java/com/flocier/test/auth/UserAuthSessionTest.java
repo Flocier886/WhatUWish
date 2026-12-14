@@ -21,6 +21,7 @@ public class UserAuthSessionTest {
 
         Assert.assertEquals(rotatedAt.plus(SLIDING), expiresAt);
         Assert.assertEquals("new-hash", session.getRefreshTokenHash());
+        Assert.assertEquals("上一代摘要用于顺序重放检测", "hash", session.getPreviousRefreshTokenHash());
         Assert.assertEquals(rotatedAt, session.getLastSeenAt());
         Assert.assertTrue(session.isActive(rotatedAt));
     }

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.flocier.application.agent.auth.AuthApplicationService;
 import com.flocier.application.agent.auth.JwtTokenService;
 import com.flocier.application.agent.auth.PasswordPolicy;
+import com.flocier.application.agent.auth.RefreshTokenRevocationService;
 import com.flocier.application.agent.auth.RefreshTokenService;
 import com.flocier.domain.user.model.entity.UserAccount;
 import com.flocier.domain.user.model.entity.UserAuthSession;
@@ -36,7 +37,8 @@ public class AuthenticationFilterTest {
     private final InMemoryUserAccountRepository accountRepository = new InMemoryUserAccountRepository();
     private final InMemoryUserAuthSessionRepository sessionRepository = new InMemoryUserAuthSessionRepository();
     private final AuthApplicationService authService = new AuthApplicationService(accountRepository,
-            sessionRepository, new RefreshTokenService(sessionRepository, properties), jwt,
+            sessionRepository, new RefreshTokenService(sessionRepository, properties,
+                    new RefreshTokenRevocationService(sessionRepository)), jwt,
             new PasswordPolicy(), properties);
     private final AuthenticationFilter filter = new AuthenticationFilter(authService, new ObjectMapper());
 

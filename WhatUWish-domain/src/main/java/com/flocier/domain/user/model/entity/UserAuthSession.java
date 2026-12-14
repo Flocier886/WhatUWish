@@ -22,6 +22,8 @@ public class UserAuthSession {
     private String userId;
     /** 刷新令牌 SHA-256 摘要。 */
     private String refreshTokenHash;
+    /** 上一代刷新令牌 SHA-256 摘要，仅用于检测顺序重放；未轮换时为 null。 */
+    private String previousRefreshTokenHash;
     private String deviceName;
     private String ip;
     private String userAgent;
@@ -53,6 +55,8 @@ public class UserAuthSession {
      * @return 轮换后的滑动过期时间
      */
     public Instant rotate(String newRefreshTokenHash, Instant now, Duration slidingLifetime) {
+        // 只保留上一代摘要：多代历史重放仍无法映射，作为已知残余风险登记。
+        this.previousRefreshTokenHash = this.refreshTokenHash;
         this.refreshTokenHash = newRefreshTokenHash;
         this.lastSeenAt = now;
         Instant candidate = now.plus(slidingLifetime);

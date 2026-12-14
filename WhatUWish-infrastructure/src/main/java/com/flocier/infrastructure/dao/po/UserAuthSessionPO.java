@@ -10,6 +10,7 @@ public class UserAuthSessionPO {
     private String sessionId;
     private String userId;
     private String refreshTokenHash;
+    private String previousRefreshTokenHash;
     private String deviceName;
     private String ip;
     private String userAgent;

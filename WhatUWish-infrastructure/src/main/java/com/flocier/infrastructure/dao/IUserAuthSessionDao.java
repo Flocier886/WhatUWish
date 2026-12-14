@@ -14,6 +14,8 @@ public interface IUserAuthSessionDao {
 
     UserAuthSessionPO selectByRefreshTokenHash(String refreshTokenHash);
 
+    UserAuthSessionPO selectByPreviousRefreshTokenHash(String previousRefreshTokenHash);
+
     UserAuthSessionPO selectBySessionId(String sessionId);
 
     int update(UserAuthSessionPO session);

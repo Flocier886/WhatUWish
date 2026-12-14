@@ -3,6 +3,7 @@ package com.flocier.test.auth;
 import com.flocier.application.agent.auth.AuthApplicationService;
 import com.flocier.application.agent.auth.JwtTokenService;
 import com.flocier.application.agent.auth.PasswordPolicy;
+import com.flocier.application.agent.auth.RefreshTokenRevocationService;
 import com.flocier.application.agent.auth.RefreshTokenService;
 import com.flocier.domain.user.model.entity.UserAccount;
 import com.flocier.test.auth.support.InMemoryUserAccountRepository;
@@ -39,7 +40,8 @@ public class AuthApplicationServiceTest {
         passwordPolicy = new PasswordPolicy();
         jwtTokenService = new JwtTokenService(authProperties);
         service = new AuthApplicationService(accountRepository, sessionRepository,
-                new RefreshTokenService(sessionRepository, authProperties),
+                new RefreshTokenService(sessionRepository, authProperties,
+                        new RefreshTokenRevocationService(sessionRepository)),
                 jwtTokenService, passwordPolicy, authProperties);
     }
 
@@ -132,7 +134,10 @@ public class AuthApplicationServiceTest {
                 jwtTokenService.verify(refreshed.accessToken()).getUserId());
         AuthenticationException replay = Assert.assertThrows(AuthenticationException.class,
                 () -> service.refresh(registered.refreshToken(), client(), refreshAt.plusSeconds(1)));
-        Assert.assertEquals("REFRESH_TOKEN_INVALID", replay.getCode());
+        // 方案 A：上一代令牌被顺序重放时返回 REUSED 并吊销会话链，而不是静默 INVALID。
+        Assert.assertEquals("REFRESH_TOKEN_REUSED", replay.getCode());
+        Assert.assertTrue(sessionRepository.findBySessionId(
+                jwtTokenService.verify(refreshed.accessToken()).getSessionId()).orElseThrow().isRevoked());
     }
 
     @Test
@@ -144,6 +149,10 @@ public class AuthApplicationServiceTest {
                 () -> service.refresh(registered.refreshToken(), client(), NOW.plusSeconds(20)));
         Assert.assertEquals("SESSION_REVOKED", error.getCode());
         Assert.assertEquals(0, sessionRepository.countActive(registered.account().userId()));
+        // 吊销按 sessionId 落在该会话上；账号不可用分支不能只抛异常。
+        String sessionId = jwtTokenService.verify(registered.accessToken()).getSessionId();
+        Assert.assertTrue(sessionRepository.findBySessionId(sessionId).orElseThrow().isRevoked());
+        Assert.assertNotNull(sessionRepository.findBySessionId(sessionId).orElseThrow().getRevokedAt());
     }
 
     @Test

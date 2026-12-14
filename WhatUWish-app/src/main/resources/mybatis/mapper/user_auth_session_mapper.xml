@@ -6,6 +6,7 @@
         <id column="session_id" property="sessionId"/>
         <result column="user_id" property="userId"/>
         <result column="refresh_token_hash" property="refreshTokenHash"/>
+        <result column="previous_refresh_token_hash" property="previousRefreshTokenHash"/>
         <result column="device_name" property="deviceName"/>
         <result column="ip" property="ip"/>
         <result column="user_agent" property="userAgent"/>
@@ -16,19 +17,25 @@
         <result column="revoked_at" property="revokedAt"/>
     </resultMap>
 
-    <sql id="columns">session_id, user_id, refresh_token_hash, device_name, ip, user_agent,
-        expires_at, absolute_expires_at, created_at, last_seen_at, revoked_at</sql>
+    <sql id="columns">session_id, user_id, refresh_token_hash, previous_refresh_token_hash,
+        device_name, ip, user_agent, expires_at, absolute_expires_at, created_at, last_seen_at, revoked_at</sql>
 
     <insert id="insert" parameterType="com.flocier.infrastructure.dao.po.UserAuthSessionPO">
-        INSERT INTO user_auth_session (session_id, user_id, refresh_token_hash, device_name, ip,
-            user_agent, expires_at, absolute_expires_at, created_at, last_seen_at, revoked_at)
-        VALUES (#{sessionId}, #{userId}, #{refreshTokenHash}, #{deviceName}, #{ip},
-            #{userAgent}, #{expiresAt}, #{absoluteExpiresAt}, #{createdAt}, #{lastSeenAt}, #{revokedAt})
+        INSERT INTO user_auth_session (session_id, user_id, refresh_token_hash, previous_refresh_token_hash,
+            device_name, ip, user_agent, expires_at, absolute_expires_at, created_at, last_seen_at, revoked_at)
+        VALUES (#{sessionId}, #{userId}, #{refreshTokenHash}, #{previousRefreshTokenHash},
+            #{deviceName}, #{ip}, #{userAgent}, #{expiresAt}, #{absoluteExpiresAt}, #{createdAt},
+            #{lastSeenAt}, #{revokedAt})
     </insert>
 
     <select id="selectByRefreshTokenHash" resultMap="UserAuthSessionMap">
         SELECT <include refid="columns"/> FROM user_auth_session
         WHERE refresh_token_hash = #{refreshTokenHash}
+    </select>
+
+    <select id="selectByPreviousRefreshTokenHash" resultMap="UserAuthSessionMap">
+        SELECT <include refid="columns"/> FROM user_auth_session
+        WHERE previous_refresh_token_hash = #{previousRefreshTokenHash}
     </select>
 
     <select id="selectBySessionId" resultMap="UserAuthSessionMap">
@@ -38,6 +45,7 @@
     <update id="update" parameterType="com.flocier.infrastructure.dao.po.UserAuthSessionPO">
         UPDATE user_auth_session
         SET refresh_token_hash = #{refreshTokenHash},
+            previous_refresh_token_hash = #{previousRefreshTokenHash},
             expires_at = #{expiresAt},
             absolute_expires_at = #{absoluteExpiresAt},
             last_seen_at = #{lastSeenAt},
@@ -45,10 +53,12 @@
         WHERE session_id = #{sessionId}
     </update>
 
-    <!-- 条件轮换：只有旧摘要仍匹配且未吊销时成功，重放与并发刷新都返回 0。 -->
+    <!-- 条件轮换：只有旧摘要仍匹配且未吊销时成功，重放与并发刷新都返回 0。
+         MySQL 单表 UPDATE 的 SET 从左到右求值，因此上一代摘要在当前摘要被覆盖前写入。 -->
     <update id="rotate">
         UPDATE user_auth_session
-        SET refresh_token_hash = #{newRefreshTokenHash},
+        SET previous_refresh_token_hash = refresh_token_hash,
+            refresh_token_hash = #{newRefreshTokenHash},
             expires_at = #{expiresAt},
             last_seen_at = #{lastSeenAt}
         WHERE session_id = #{sessionId}

@@ -92,13 +92,22 @@ public class AuthApplicationService {
         return issueTokens(account, client, now);
     }
 
-    @Transactional
+    /**
+     * 刷新令牌轮换与账号校验。
+     *
+     * <p>这里<b>不</b>使用外层 {@code @Transactional}：失败路径需要在独立事务
+     * （{@code RefreshTokenRevocationService} 的 {@code REQUIRES_NEW}）中吊销会话。
+     * 若外层事务已经更新了同一 {@code user_auth_session} 行并持有行锁，独立事务会
+     * 等待该行锁直到超时。轮换本身是单条条件 UPDATE，天然原子；账号校验是只读操作，
+     * 因此逐步独立提交不会破坏并发安全。</p>
+     */
     public AuthTokenResult refresh(String rawRefreshToken, ClientInfo client, Instant now) {
         RefreshTokenService.IssuedRefreshToken rotated = refreshTokenService.rotate(rawRefreshToken, now);
         String userId = rotated.session().getUserId();
         UserAccount account = accountRepository.findByUserId(userId).orElse(null);
         if (account == null || !account.canLogin()) {
-            refreshTokenService.revokeSession(rotated.session().getSessionId(), now);
+            // 独立事务吊销，随后抛出的 401 不会把吊销回滚。
+            refreshTokenService.revokeSessionInNewTransaction(rotated.session().getSessionId(), now);
             throw new AuthenticationException("SESSION_REVOKED", "账号不可用，请重新登录");
         }
         String accessToken = jwtTokenService.issueAccessToken(
