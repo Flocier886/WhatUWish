@@ -1,5 +1,7 @@
 package com.flocier.domain.agent.runtime.llm.retry;
 
+import com.flocier.domain.agent.runtime.llm.LlmCallException;
+
 /**
  * 模型请求失败分类器。
  *
@@ -36,6 +38,16 @@ public final class LlmFailureClassifier {
 
         if (aborted || LlmFailureInspector.isCancellation(unwrapped)) {
             return LlmFailureClassification.cancelled();
+        }
+
+        // 已稳定的领域失败（例如流适配器把 provider finish_reason=error 映射为
+        // LLM_SERVER_ERROR）保留其既有错误码与可重试判定，不被二次分类成 UNKNOWN。
+        // 沿因果链查找：Reactor/SDK 可能用通用异常包裹本域稳定失败。
+        for (Throwable current : LlmFailureInspector.causeChain(unwrapped)) {
+            if (current instanceof LlmCallException stableFailure
+                    && stableFailure.getClassification() != null) {
+                return stableFailure.getClassification();
+            }
         }
 
         if (LlmFailureInspector.isTimeout(unwrapped, statusCode)) {

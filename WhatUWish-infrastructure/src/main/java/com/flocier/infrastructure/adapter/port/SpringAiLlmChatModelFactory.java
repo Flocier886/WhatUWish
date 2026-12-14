@@ -1,16 +1,27 @@
 package com.flocier.infrastructure.adapter.port;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.exc.InvalidFormatException;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.flocier.domain.agent.runtime.llm.LlmCallException;
 import com.flocier.domain.agent.runtime.llm.LlmChatModelFactory;
 import com.flocier.domain.agent.runtime.llm.LlmModelConfig;
 import com.flocier.domain.agent.runtime.llm.LlmResolvedModel;
 import com.flocier.domain.agent.runtime.llm.LlmTimeouts;
+import com.flocier.domain.agent.runtime.llm.LlmUserFacingError;
+import com.flocier.domain.agent.runtime.llm.retry.LlmErrorCode;
+import com.flocier.domain.agent.runtime.llm.retry.LlmFailureClassification;
+import com.flocier.domain.agent.runtime.llm.retry.LlmFailureReason;
 import org.apache.commons.lang3.StringUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.model.ApiKey;
 import org.springframework.ai.model.ModelOptionsUtils;
 import org.springframework.ai.model.SimpleApiKey;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.api.OpenAiApi;
+import org.springframework.ai.openai.api.OpenAiApi.ChatCompletionChunk;
 import org.springframework.ai.retry.RetryUtils;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -25,6 +36,7 @@ import reactor.core.publisher.Flux;
 
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.util.Set;
 import java.util.function.Predicate;
 
 /**
@@ -36,6 +48,12 @@ import java.util.function.Predicate;
  */
 @Component
 public class SpringAiLlmChatModelFactory implements LlmChatModelFactory {
+
+    private static final Logger log = LoggerFactory.getLogger(SpringAiLlmChatModelFactory.class);
+
+    /** Spring AI 枚举声明的小写 finish_reason；UNKNOWN 只用于内部映射，不是合法线上值。 */
+    private static final Set<String> KNOWN_FINISH_REASONS =
+            Set.of("stop", "length", "content_filter", "tool_calls", "tool_call");
 
     @Override
     public OpenAiChatModel create(LlmResolvedModel resolvedModel, LlmTimeouts timeouts) {
@@ -68,6 +86,104 @@ public class SpringAiLlmChatModelFactory implements LlmChatModelFactory {
                         .model(config.getModel())
                         .build())
                 .build();
+    }
+
+    /**
+     * 解析单条 SSE data。
+     *
+     * <p>Spring AI 的 {@code ChatCompletionFinishReason} 是封闭枚举，provider 返回扩展值
+     * （例如 {@code "error"}）时直接反序列化会抛 {@link InvalidFormatException}，整条流中断。
+     * 这里只对该枚举做有界兼容：未知 finish_reason 置为 null 以保留正文/tool_calls/usage；
+     * {@code "error"} 在 chunk 发出后以稳定错误码 {@code LLM_SERVER_ERROR} 结束本轮。
+     * 其他 JSON 损坏仍抛原始异常，保持可诊断。</p>
+     */
+    static Flux<ChatCompletionChunk> parseStreamChunk(String data) {
+        try {
+            return Flux.just(ModelOptionsUtils.jsonToObject(data, ChatCompletionChunk.class));
+        } catch (RuntimeException failure) {
+            if (!isFinishReasonEnumFailure(failure)) {
+                throw failure;
+            }
+            return parseWithLenientFinishReason(data, failure);
+        }
+    }
+
+    private static Flux<ChatCompletionChunk> parseWithLenientFinishReason(String data, RuntimeException failure) {
+        try {
+            JsonNode root = ModelOptionsUtils.OBJECT_MAPPER.readTree(data);
+            boolean providerError = false;
+            String extendedReason = null;
+            JsonNode choices = root.get("choices");
+            if (choices != null && choices.isArray()) {
+                for (JsonNode choice : choices) {
+                    if (!(choice instanceof ObjectNode objectChoice)) {
+                        continue;
+                    }
+                    JsonNode finishReason = objectChoice.get("finish_reason");
+                    if (finishReason == null || !finishReason.isTextual()) {
+                        continue;
+                    }
+                    String value = finishReason.asText();
+                    if (isKnownFinishReason(value)) {
+                        continue;
+                    }
+                    if (extendedReason == null) {
+                        extendedReason = value;
+                    }
+                    providerError = providerError || "error".equalsIgnoreCase(value.trim());
+                    // 置空而不是猜测成 STOP：既让 Jackson 接受，也不伪造成功完成。
+                    objectChoice.putNull("finish_reason");
+                }
+            }
+            ChatCompletionChunk chunk = ModelOptionsUtils.OBJECT_MAPPER
+                    .treeToValue(root, ChatCompletionChunk.class);
+            if (!providerError) {
+                log.warn("LLM stream chunk has provider-extended finish_reason={}, tolerated",
+                        safeFinishReason(extendedReason));
+                return Flux.just(chunk);
+            }
+            log.warn("LLM stream ended by provider finish_reason=error, mapped to {}", LlmErrorCode.LLM_SERVER_ERROR);
+            // 先发出该 chunk（正文/tool_calls/usage 仍进入聚合与 live delta），
+            // 再以既有失败语义结束，避免丢失该帧载荷或伪装成成功完成。
+            return Flux.just(chunk).concatWith(Flux.error(providerStreamFailure()));
+        } catch (Exception lenientFailure) {
+            failure.addSuppressed(lenientFailure);
+            throw failure;
+        }
+    }
+
+    /** 只接受 Spring AI 枚举声明的小写 JSON 值；大小写变体按 provider 扩展值兼容。 */
+    private static boolean isKnownFinishReason(String value) {
+        return value != null && KNOWN_FINISH_REASONS.contains(value.trim());
+    }
+
+    /** 只兼容 finish_reason 枚举的 InvalidFormatException，其他 JSON 损坏不吞。 */
+    private static boolean isFinishReasonEnumFailure(Throwable failure) {
+        Throwable current = failure;
+        int guard = 0;
+        while (current != null && guard++ < 16) {
+            if (current instanceof InvalidFormatException invalidFormat
+                    && invalidFormat.getTargetType() == OpenAiApi.ChatCompletionFinishReason.class) {
+                return true;
+            }
+            current = current.getCause() == current ? null : current.getCause();
+        }
+        return false;
+    }
+
+    private static LlmCallException providerStreamFailure() {
+        LlmFailureClassification classification = LlmFailureClassification.of(
+                LlmErrorCode.LLM_SERVER_ERROR,
+                "Provider ended the streaming response with finish_reason=error.",
+                LlmFailureReason.SERVER_ERROR,
+                false);
+        return new LlmCallException(classification, LlmUserFacingError.messageFor(classification), null);
+    }
+
+    /** 只记录有限长度的枚举样式值，避免把任意上游文本写入日志。 */
+    private static String safeFinishReason(String value) {
+        return value != null && value.length() <= 32 && value.matches("[A-Za-z0-9_-]+")
+                ? value : "<unrecognized>";
     }
 
     /**
@@ -130,7 +246,7 @@ public class SpringAiLlmChatModelFactory implements LlmChatModelFactory {
                     .bodyToFlux(String.class)
                     .takeUntil(SSE_DONE_PREDICATE)
                     .filter(SSE_DONE_PREDICATE.negate())
-                    .map(data -> ModelOptionsUtils.jsonToObject(data, ChatCompletionChunk.class));
+                    .concatMap(SpringAiLlmChatModelFactory::parseStreamChunk);
         }
     }
 }
