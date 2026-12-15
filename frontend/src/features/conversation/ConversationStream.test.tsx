@@ -12,6 +12,7 @@ import {
 import { ConversationStream, DRAFT_INTERACTIVE_DELAY_MS } from './ConversationStream';
 import { buildPromptWithConversationSelections } from '@/features/prompt-contexts/conversationSelectionContext';
 import { serializePromptContexts } from '@/features/prompt-contexts/codeCommentContext';
+import { createWebElementAttachment } from '@/features/prompt-contexts/webElementContext';
 import type { UserInputSnapshot } from './user-input';
 
 function operationsFor(state: ReturnType<typeof createInitialState>) {
@@ -522,6 +523,56 @@ describe('ConversationStream', () => {
       expect(screen.getByTestId('quoted-conversation-count')).toHaveTextContent('引用 1 段对话');
       expect(document.body.textContent).not.toContain('# userselect');
       expect(document.body.textContent).not.toContain('sourceLabel');
+    });
+
+    it('T-198 用户消息回显“N 个网页元素”，不显示协议原文/HTML/选择器尾块；回放恢复计数', () => {
+      const web = createWebElementAttachment({
+        pageUrl: 'https://shop.example.com/autumn',
+        pageTitle: '纸白咖啡',
+        tagName: 'button',
+        role: 'button',
+        accessibleName: '加入购物车',
+        selector: '#buy-button',
+        text: '加入购物车',
+        htmlExcerpt: '<button id="buy-button">加入购物车</button>',
+        capturedAt: 1,
+      });
+      const task = serializePromptContexts('按元素调整', [], [], [web]);
+      const run = { ...baseRun, task };
+      const events = historySuccessReplay.events.map((event) => event.eventType === 'RUN_STARTED'
+        ? { ...event, payload: { ...event.payload, task } }
+        : event);
+      const state = runtimeReducer(createInitialState(), { type: 'REPLAY_LOADED', run, events });
+      render(<ConversationStream state={state} />);
+
+      expect(screen.getByText('按元素调整')).toBeInTheDocument();
+      expect(screen.getByTestId('web-element-count')).toHaveTextContent('1 个网页元素');
+      const text = document.body.textContent ?? '';
+      expect(text).not.toContain('# Web page elements');
+      expect(text).not.toContain('HTML excerpt');
+      expect(text).not.toContain('Selector:');
+      expect(text).not.toContain('URL:');
+      expect(text).not.toContain('```');
+      expect(text).not.toContain('<button');
+    });
+
+    it('T-198 空正文 + 仅网页元素：气泡只显示数量占位，不显示协议原文', () => {
+      const web = createWebElementAttachment({
+        pageUrl: 'https://shop.example.com/autumn', pageTitle: '纸白咖啡', tagName: 'a',
+        selector: '#detail', text: '查看详情', capturedAt: 1,
+      });
+      const task = serializePromptContexts('', [], [], [web]);
+      const run = { ...baseRun, task };
+      const events = historySuccessReplay.events.map((event) => event.eventType === 'RUN_STARTED'
+        ? { ...event, payload: { ...event.payload, task } }
+        : event);
+      const state = runtimeReducer(createInitialState(), { type: 'REPLAY_LOADED', run, events });
+      render(<ConversationStream state={state} />);
+
+      expect(screen.getByTestId('web-element-count')).toHaveTextContent('1 个网页元素');
+      const text = document.body.textContent ?? '';
+      expect(text).not.toContain('# Web page elements');
+      expect(text).not.toContain('Selector:');
     });
 
     it('用户消息回显正文 + 引用计数 + 代码评论计数，不显示代码评论协议原文', () => {

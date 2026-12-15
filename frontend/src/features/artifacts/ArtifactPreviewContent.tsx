@@ -1,12 +1,14 @@
 import { LoaderCircle, RefreshCw } from 'lucide-react';
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import type { ArtifactReference } from '@/domain/runtime/types';
 import type { ArtifactContentDataSource } from './gateway/ArtifactContentDataSource';
 import { ArtifactRendererErrorBoundary } from './renderers/ArtifactRendererErrorBoundary';
 import { artifactRendererRegistry, previewKindSupportsLineComments, resolveArtifactPreviewDescriptor } from './renderers/artifactRenderers';
+import type { HtmlPickerMountOptions } from './renderers/SandboxedHtmlArtifactRenderer';
 import { useArtifactDownload } from './useArtifactDownload';
 import { useArtifactPreview, type ArtifactPreviewStatus } from './useArtifactPreview';
 import { fromReference } from './view/ArtifactView';
+import { textByteLength } from '@/features/web-element-picker/pickerAvailability';
 import styles from './ArtifactPreview.module.css';
 
 const statusMessage: Record<Exclude<ArtifactPreviewStatus, 'IDLE' | 'LOADING' | 'READY'>, string> = {
@@ -18,13 +20,24 @@ const statusMessage: Record<Exclude<ArtifactPreviewStatus, 'IDLE' | 'LOADING' | 
 
 export type ArtifactContentViewMode = 'preview' | 'source';
 
-export function ArtifactPreviewContent({ artifact, dataSource, open = true, className, viewMode = 'preview' }: {
+/** T-20261214-198：向查看器外层汇报预览装载结果，供入口可用性守门。 */
+export interface ArtifactPreviewSnapshot {
+  status: ArtifactPreviewStatus;
+  contentKind?: 'text' | 'binary' | 'pdf-range';
+  empty: boolean;
+  contentBytes: number;
+}
+
+export function ArtifactPreviewContent({ artifact, dataSource, open = true, className, viewMode = 'preview', picker, onPreviewStateChange }: {
   artifact?: ArtifactReference;
   dataSource: ArtifactContentDataSource;
   open?: boolean;
   className?: string;
   /** 源码模式复用同一内容 API；仅文本结果可显示，二进制不伪造源码。 */
   viewMode?: ArtifactContentViewMode;
+  /** T-20261214-198：HTML 预览的 picker 注入/iframe 回调。 */
+  picker?: HtmlPickerMountOptions;
+  onPreviewStateChange?(snapshot: ArtifactPreviewSnapshot): void;
 }) {
   const scrollRootRef = useRef<HTMLDivElement>(null);
   const descriptor = useMemo(
@@ -50,6 +63,23 @@ export function ArtifactPreviewContent({ artifact, dataSource, open = true, clas
   const rootClassName = [className ?? styles.scrollRoot, viewportChrome ? styles.viewportRoot : '']
     .filter(Boolean)
     .join(' ');
+  const contentKind = preview.value?.kind;
+  const textContent = contentKind === 'text' ? preview.value?.content : undefined;
+  const contentEmpty = textContent !== undefined && textContent.trim() === '';
+  const contentBytes = useMemo(
+    () => (textContent === undefined ? 0 : textByteLength(textContent)),
+    [textContent],
+  );
+  const onPreviewStateChangeRef = useRef(onPreviewStateChange);
+  onPreviewStateChangeRef.current = onPreviewStateChange;
+  useEffect(() => {
+    onPreviewStateChangeRef.current?.({
+      status,
+      contentKind,
+      empty: contentEmpty,
+      contentBytes,
+    });
+  }, [contentBytes, contentEmpty, contentKind, status]);
 
   return <div ref={scrollRootRef} className={rootClassName} data-testid="artifact-reader-scroll-root" data-chrome={viewportChrome ? 'viewport' : 'document'}>
     {status === 'LOADING' && <div className={styles.state} role="status"><LoaderCircle className={styles.spinner} size={22} />正在加载产物…</div>}
@@ -77,6 +107,7 @@ export function ArtifactPreviewContent({ artifact, dataSource, open = true, clas
           size={artifact?.size}
           onDownload={canDownload ? () => { void download(); } : undefined}
           onRetry={preview.retry}
+          picker={picker}
         />
       </ArtifactRendererErrorBoundary>}
     {status !== 'IDLE' && status !== 'LOADING' && status !== 'READY' && <div className={styles.state} role="alert">

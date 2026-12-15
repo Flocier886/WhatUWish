@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Crosshair, MessageSquare, Quote, X } from 'lucide-react';
 import type { ConversationSelectionAttachment } from './conversationSelectionContext';
 import { formatCodeLineRange, sourceTitleFromPath, type CodeCommentAttachment } from './codeCommentContext';
@@ -13,6 +13,17 @@ function excerpt(text: string, max = 80): string {
 function webElementTitle(element: WebElementAttachment): string {
   const name = element.accessibleName?.trim() || element.selector?.trim() || element.tagName;
   return `${element.tagName} · ${name}`;
+}
+
+/** T-20261215-221 D5：优先显示可读 pageTitle；缺失时不展示 about:srcdoc 等技术值。 */
+function webElementPageLabel(element: WebElementAttachment): string {
+  const title = element.pageTitle?.trim();
+  if (title) return title;
+  const url = element.pageUrl?.trim() || '';
+  if (url && !/^about:/iu.test(url)) {
+    return url.length > 80 ? `${url.slice(0, 80)}…` : url;
+  }
+  return '当前页面';
 }
 
 function webElementMeta(element: WebElementAttachment): string {
@@ -40,8 +51,11 @@ export function PromptContextChips({
   onRemoveWebElement?: (id: string) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
   const [pendingFocusIndex, setPendingFocusIndex] = useState<number | null>(null);
   const [live, setLive] = useState({ id: 0, text: '' });
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const detailTarget = detailId ? webElements.find((element) => element.id === detailId) : undefined;
 
   // W5-P2-2：等父层状态提交、DOM 更新后再归还焦点，避免读到已移除的按钮或落到 body。
   useLayoutEffect(() => {
@@ -54,6 +68,52 @@ export function PromptContextChips({
     if (next) next.focus();
     else document.getElementById('task-input')?.focus();
   }, [pendingFocusIndex, selections, codeComments, webElements]);
+
+  // T-20261214-198：chip 详情打开时同步聚焦面板；元素被移除后自动收起。
+  useLayoutEffect(() => {
+    if (!detailId) return;
+    if (detailTarget) detailRef.current?.focus();
+  }, [detailId, detailTarget]);
+  useEffect(() => {
+    if (detailId && !webElements.some((element) => element.id === detailId)) setDetailId(null);
+  }, [detailId, webElements]);
+
+  const closeDetail = () => {
+    setDetailId(null);
+    document.getElementById('task-input')?.focus();
+  };
+
+  /**
+   * T-20261215-221 D1：Radix Dialog 在 document capture（window capture 之后）监听 Escape。
+   * 详情打开且焦点/事件在面板内时，必须在 window capture 接管，只关闭详情、不关闭检查器/URL，
+   * 并把焦点归还输入框；详情关闭后不拦截，390/无检查器行为保持不变。
+   */
+  useEffect(() => {
+    if (!detailTarget) return;
+    const handleEscapeCapture = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return;
+      const panel = detailRef.current;
+      const active = document.activeElement;
+      const targetInside = panel !== null && event.target instanceof Node && panel.contains(event.target);
+      const focusInside = panel !== null && active instanceof Node && panel.contains(active);
+      if (!targetInside && !focusInside) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      setDetailId(null);
+      document.getElementById('task-input')?.focus();
+    };
+    window.addEventListener('keydown', handleEscapeCapture, { capture: true });
+    return () => window.removeEventListener('keydown', handleEscapeCapture, { capture: true });
+  }, [detailTarget]);
+
+  const removeDetailElement = (element: WebElementAttachment) => {
+    const primary = webElementTitle(element);
+    onRemoveWebElement?.(element.id);
+    setDetailId(null);
+    setLive((current) => ({ id: current.id + 1, text: `已移除网页元素：${primary}。` }));
+    document.getElementById('task-input')?.focus();
+  };
 
   const hasChips = selections.length > 0 || codeComments.length > 0 || webElements.length > 0;
   if (!hasChips && !live.text) return null;
@@ -84,6 +144,7 @@ export function PromptContextChips({
       ? Array.from(container.querySelectorAll<HTMLButtonElement>('[data-context-remove]'))
       : [];
     const index = Math.max(0, buttons.indexOf(button));
+    if (detailId === id) setDetailId(null);
     onRemoveWebElement?.(id);
     setLive((current) => ({
       id: current.id + 1,
@@ -128,13 +189,16 @@ export function PromptContextChips({
     })}
     {webElements.map((element) => {
       const primary = webElementTitle(element);
-      return <div className={styles.chip} key={element.id}
-        title={`${element.pageTitle || element.pageUrl}\n${element.selector ?? element.tagName}\n${element.text ?? ''}`}>
-        <Crosshair className={styles.quote} size={13} aria-hidden="true" />
-        <span className={styles.copy}>
-          <strong className={styles.source}>{primary}</strong>
-          <small className={styles.excerpt}>{webElementMeta(element)}</small>
-        </span>
+      return <div className={styles.chip} key={element.id}>
+        <button type="button" className={styles.chipBody}
+          title={`${webElementPageLabel(element)}\n${element.selector ?? element.tagName}\n${element.text ?? ''}`}
+          onClick={() => setDetailId(element.id)}>
+          <Crosshair className={styles.quote} size={13} aria-hidden="true" />
+          <span className={styles.copy}>
+            <strong className={styles.source}>{primary}</strong>
+            <small className={styles.excerpt}>{webElementMeta(element)}</small>
+          </span>
+        </button>
         {onRemoveWebElement && <button type="button" className={styles.remove} data-context-remove
           aria-label={`移除网页元素：${primary}`} title="移除网页元素"
           onClick={(event) => removeWebElement(element.id, event.currentTarget)}>
@@ -147,5 +211,44 @@ export function PromptContextChips({
     <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
       <span key={live.id}>{live.text}</span>
     </p>
+    {detailTarget && <div
+      ref={detailRef}
+      className={styles.detailPanel}
+      role="region"
+      aria-label="网页元素详情"
+      tabIndex={-1}
+      data-testid="web-element-chip-detail"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        closeDetail();
+      }}
+    >
+      <header className={styles.detailHeader}>
+        <strong className={styles.detailTitle}>{webElementTitle(detailTarget)}</strong>
+        <button type="button" className={styles.detailClose} aria-label="关闭网页元素详情" title="关闭网页元素详情"
+          onClick={closeDetail}>
+          <X size={14} aria-hidden="true" />
+        </button>
+      </header>
+      <p className={styles.detailMeta}>
+        {`${detailTarget.sourceFrameLabel?.trim() || '主页面'} · ${webElementPageLabel(detailTarget)}`}
+      </p>
+      <dl className={styles.detailFields}>
+        <div><dt>标签</dt><dd>{detailTarget.tagName}</dd></div>
+        <div><dt>角色</dt><dd>{detailTarget.role?.trim() || '（无显式角色）'}</dd></div>
+        <div><dt>选择器</dt><dd className={styles.detailMono}>{detailTarget.selector?.trim() || '（无选择器）'}</dd></div>
+        <div><dt>页面</dt><dd>{webElementPageLabel(detailTarget)}</dd></div>
+        <div><dt>框架</dt><dd>{detailTarget.sourceFrameLabel?.trim() || '主页面'}</dd></div>
+      </dl>
+      <div className={styles.detailText}>
+        <span className={styles.detailTextLabel}>文本摘要：</span>
+        {excerpt(detailTarget.text || '（无文本内容）', 220)}
+      </div>
+      {onRemoveWebElement && <div className={styles.detailActions}>
+        <button type="button" className={styles.detailRemove} onClick={() => removeDetailElement(detailTarget)}>移除元素</button>
+      </div>}
+    </div>}
   </>;
 }

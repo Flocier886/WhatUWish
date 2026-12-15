@@ -2,12 +2,17 @@ import { describe, expect, it } from 'vitest';
 import {
   createPickerNonce,
   isPickerCancelMessage,
+  isPickerNoticeMessage,
   isPickerResultMessage,
   isPickerStartMessage,
+  isPickerValidationMessage,
   parsePickerResultElement,
   PICKER_MESSAGE_CANCEL,
+  PICKER_MESSAGE_NOTICE,
   PICKER_MESSAGE_RESULT,
   PICKER_MESSAGE_START,
+  PICKER_MESSAGE_VALIDATE,
+  PICKER_MESSAGE_VALIDATION,
   pickerErrorMessage,
 } from './protocol';
 
@@ -58,5 +63,29 @@ describe('web element picker protocol', () => {
     expect(pickerErrorMessage('  页面失败  ', 'fallback')).toBe('页面失败');
     expect(pickerErrorMessage(undefined, 'fallback')).toBe('fallback');
     expect(pickerErrorMessage('   ', 'fallback')).toBe('fallback');
+  });
+
+  it('T-198：只接受结构正确的 validation/notice 消息', () => {
+    expect(PICKER_MESSAGE_VALIDATE).toBe('cute-picker:validate');
+    expect(PICKER_MESSAGE_VALIDATION).toBe('cute-picker:validation');
+    expect(PICKER_MESSAGE_NOTICE).toBe('cute-picker:notice');
+    expect(isPickerValidationMessage({
+      type: PICKER_MESSAGE_VALIDATION, nonce: 'n-1', status: 'valid',
+    })).toBe(true);
+    expect(isPickerValidationMessage({
+      type: PICKER_MESSAGE_VALIDATION, nonce: 'n-1', status: 'missing', message: '元素消失',
+    })).toBe(true);
+    expect(isPickerValidationMessage({
+      type: PICKER_MESSAGE_VALIDATION, nonce: 'n-1', status: 'other',
+    })).toBe(false);
+    expect(isPickerValidationMessage({ type: PICKER_MESSAGE_VALIDATION, nonce: '' , status: 'valid' })).toBe(false);
+    expect(isPickerValidationMessage(null)).toBe(false);
+
+    expect(isPickerNoticeMessage({
+      type: PICKER_MESSAGE_NOTICE, nonce: 'n-1', message: '跨源区域不可选',
+    })).toBe(true);
+    expect(isPickerNoticeMessage({ type: PICKER_MESSAGE_NOTICE, nonce: 'n-1', message: '' })).toBe(false);
+    expect(isPickerNoticeMessage({ type: PICKER_MESSAGE_NOTICE, message: '缺 nonce' })).toBe(false);
+    expect(isPickerNoticeMessage('notice')).toBe(false);
   });
 });

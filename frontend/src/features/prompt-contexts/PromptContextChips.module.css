@@ -25,6 +25,27 @@
   color: var(--brand);
 }
 
+.chipBody {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chipBody:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+
 .copy {
   display: grid;
   gap: 1px;
@@ -73,6 +94,91 @@
 .remove:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: -2px;
+}
+
+.detailPanel {
+  position: absolute;
+  left: 12px;
+  bottom: calc(100% + 8px);
+  z-index: 30;
+  box-sizing: border-box;
+  width: min(420px, calc(100% - 32px));
+  max-height: min(360px, 52vh);
+  overflow: auto;
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: var(--shadow-soft);
+}
+.detailPanel:focus { outline: none; }
+.detailPanel:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.detailHeader { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.detailTitle { min-width: 0; font-size: var(--text-sm); font-weight: 600; overflow-wrap: anywhere; }
+.detailClose {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  color: var(--ink-soft);
+  background: var(--surface);
+  cursor: pointer;
+}
+.detailClose:hover { border-color: var(--line-strong); color: var(--brand); }
+.detailClose:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.detailMeta { margin: 0; color: var(--muted); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.detailFields { display: grid; gap: 5px; margin: 0; }
+.detailFields > div { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 8px; min-width: 0; }
+.detailFields dt { color: var(--muted); font-size: var(--text-xs); }
+.detailFields dd { min-width: 0; margin: 0; color: var(--ink-soft); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.detailMono { font-family: var(--font-mono); font-size: 11px; }
+.detailText {
+  max-height: 64px;
+  overflow: auto;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  color: var(--ink-soft);
+  background: var(--surface-soft);
+  font-size: var(--text-xs);
+  line-height: var(--lh-meta);
+  overflow-wrap: anywhere;
+}
+.detailTextLabel { color: var(--muted); }
+.detailActions { display: flex; justify-content: flex-end; }
+.detailRemove {
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--red);
+  border-radius: var(--radius-button);
+  color: var(--red);
+  background: var(--red-soft);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+.detailRemove:hover { filter: brightness(.97); }
+.detailRemove:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+@media (max-width: 560px) {
+  .detailPanel {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 60;
+    width: auto;
+    max-height: 62vh;
+    border-radius: 16px 16px 0 0;
+  }
+  .detailClose { width: 40px; height: 40px; }
+  .detailRemove { min-height: 44px; }
 }
 
 @media (max-width: 560px) {

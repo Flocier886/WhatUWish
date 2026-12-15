@@ -75,6 +75,17 @@
 }
 .actions button:hover { border-color: var(--line-strong); color: var(--brand-blue); }
 .actions button:disabled { opacity: .55; cursor: progress; }
+.actions [data-picker-entry] {
+  width: auto;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  font-size: var(--fs-meta);
+  white-space: nowrap;
+}
+.actions [data-picker-entry]:disabled { opacity: .72; cursor: not-allowed; }
 
 .downloadError {
   margin: 0;
@@ -177,6 +188,7 @@
   .preview { padding: 12px 12px 24px; }
   .actions button { width: 40px; height: 40px; }
   .actions button[data-version-trigger='true'] { width: 44px; height: 44px; }
+  .actions [data-picker-entry] { width: auto; height: 40px; padding: 0 10px; font-size: var(--fs-sm); }
   .modeBar button { min-height: 40px; }
 }
 

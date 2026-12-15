@@ -3,7 +3,7 @@ import type { ArtifactPreviewDescriptor } from '@/domain/runtime/types';
 import { previewUsesDiffRenderer, type ArtifactPreviewDescriptorWithParams } from '../preview/previewKindCatalog';
 import { ArtifactRendererRegistry } from './ArtifactRendererRegistry';
 import { MarkdownArtifactRenderer, type ArtifactRendererProps } from './MarkdownArtifactRenderer';
-import { SandboxedHtmlArtifactRenderer } from './SandboxedHtmlArtifactRenderer';
+import { SandboxedHtmlArtifactRenderer, type HtmlPickerMountOptions } from './SandboxedHtmlArtifactRenderer';
 import { ImageArtifactRenderer } from './ImageArtifactRenderer';
 import { DocxArtifactRenderer } from './DocxArtifactRenderer';
 import { SpreadsheetArtifactRenderer } from './SpreadsheetArtifactRenderer';
@@ -57,7 +57,8 @@ function LazyPdfArtifactRenderer(props: ArtifactRendererProps): ReactNode {
   }, createElement(PdfArtifactRenderer, props));
 }
 
-export type ArtifactRendererComponent = ComponentType<ArtifactRendererProps>;
+/** T-20261214-198：renderer 透传可选 HTML picker 挂载点；其它 renderer 忽略该字段。 */
+export type ArtifactRendererComponent = ComponentType<ArtifactRendererProps & { picker?: HtmlPickerMountOptions }>;
 
 /** T-20261214-185：源码模式也只有代码/文本产物复用可评论代码查看器；其余格式给出可读原因。 */
 export function previewKindSupportsLineComments(kind?: string | null): boolean {

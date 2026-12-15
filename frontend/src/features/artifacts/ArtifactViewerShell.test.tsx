@@ -1,8 +1,11 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { ArtifactReference } from '@/domain/runtime/types';
 import { CodeCommentWorkspaceContext, type CodeCommentWorkspaceValue } from '@/features/prompt-contexts/codeCommentBridge';
+import { WebElementPickerBridgeContext, type WebElementPickerBridgeValue } from '@/features/web-element-picker/pickerComposerBridge';
+import { PICKER_REASON_SOURCE } from '@/features/web-element-picker/pickerAvailability';
+import { WEB_ELEMENT_PICKER_BOOTSTRAP_MARKER } from '@/features/web-element-picker/bootstrapScript';
 import { ArtifactViewerShell } from './ArtifactViewerShell';
 import type { ArtifactContentDataSource } from './gateway/ArtifactContentDataSource';
 import type { ArtifactViewV1 } from './view/ArtifactView';
@@ -260,6 +263,84 @@ describe('ArtifactViewerShell', () => {
     expect(screen.queryByText('tool-1')).not.toBeInTheDocument();
     expect(screen.queryByText('call-1')).not.toBeInTheDocument();
     expect(screen.queryByText(/private\/key|private\/file/)).not.toBeInTheDocument();
+  });
+
+  it('T-198 HTML 预览 header action slot 显示唯一“选择元素”，iframe 仍无同源权限并注入 bootstrap', async () => {
+    const bridge: WebElementPickerBridgeValue = {
+      sessionId: 's-1',
+      webElements: [],
+      evaluateWebElement: () => ({ ok: true }),
+      addWebElement: () => ({ ok: true }),
+    };
+    const htmlView = view({
+      name: 'index.html',
+      mimeType: 'text/html',
+      preview: { kind: 'html', schemaVersion: 'v1' },
+      capabilities: { preview: true, download: true },
+    });
+    const htmlSource = source({
+      loadPreview: vi.fn().mockResolvedValue({
+        kind: 'text',
+        content: '<!doctype html><html><body><button id="buy">加入购物车</button></body></html>',
+      }),
+    });
+    const { container } = render(<WebElementPickerBridgeContext.Provider value={bridge}>
+      <ArtifactViewerShell artifact={artifactWith(htmlView)} runId="run-1" dataSource={htmlSource} />
+    </WebElementPickerBridgeContext.Provider>);
+
+    const entry = await screen.findByRole('button', { name: '选择元素' });
+    await waitFor(() => expect(entry).toBeEnabled());
+    expect(screen.getAllByRole('button', { name: '选择元素' })).toHaveLength(1);
+    const iframe = container.querySelector('iframe');
+    expect(iframe).not.toBeNull();
+    expect(iframe).toHaveAttribute('sandbox', 'allow-scripts');
+    expect(iframe?.getAttribute('srcdoc')).toContain(WEB_ELEMENT_PICKER_BOOTSTRAP_MARKER);
+    expect(iframe?.getAttribute('srcdoc')).toContain('cute-picker:start');
+    // 入口位于 header actions，而非叠在 iframe/preview 上的第二个按钮。
+    expect(entry.closest('header')).not.toBeNull();
+  });
+
+  it('T-198 切到源码后隐藏“选择元素”并显示源码模式原因', async () => {
+    const bridge: WebElementPickerBridgeValue = {
+      sessionId: 's-1',
+      webElements: [],
+      evaluateWebElement: () => ({ ok: true }),
+      addWebElement: () => ({ ok: true }),
+    };
+    const htmlView = view({
+      name: 'index.html',
+      mimeType: 'text/html',
+      preview: { kind: 'html', schemaVersion: 'v1' },
+      capabilities: { preview: true, download: true },
+    });
+    const htmlSource = source({
+      loadPreview: vi.fn().mockResolvedValue({ kind: 'text', content: '<html><body><p>hi</p></body></html>' }),
+    });
+    render(<WebElementPickerBridgeContext.Provider value={bridge}>
+      <ArtifactViewerShell artifact={artifactWith(htmlView)} runId="run-1" dataSource={htmlSource} />
+    </WebElementPickerBridgeContext.Provider>);
+    const entry = await screen.findByRole('button', { name: '选择元素' });
+    await waitFor(() => expect(entry).toBeEnabled());
+
+    await userEvent.setup().click(screen.getByRole('button', { name: '源码' }));
+    expect(screen.queryByRole('button', { name: '选择元素' })).not.toBeInTheDocument();
+    expect(screen.getByTestId('web-element-picker-reason')).toHaveTextContent(PICKER_REASON_SOURCE);
+    expect(screen.getByTestId('artifact-source')).toBeInTheDocument();
+  });
+
+  it('T-198 非 HTML（Markdown）预览不显示“选择元素”入口', async () => {
+    const bridge: WebElementPickerBridgeValue = {
+      sessionId: 's-1',
+      webElements: [],
+      evaluateWebElement: () => ({ ok: true }),
+      addWebElement: () => ({ ok: true }),
+    };
+    render(<WebElementPickerBridgeContext.Provider value={bridge}>
+      <ArtifactViewerShell artifact={artifactWith(view())} runId="run-1" dataSource={source()} />
+    </WebElementPickerBridgeContext.Provider>);
+    expect(await screen.findByRole('heading', { name: '正文标题' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '选择元素' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('web-element-picker-reason')).not.toBeInTheDocument();
   });
 
 });

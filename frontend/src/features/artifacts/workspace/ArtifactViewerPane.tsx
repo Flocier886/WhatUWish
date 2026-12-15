@@ -26,6 +26,8 @@ import { OpenArtifactSwitcher } from './OpenArtifactSwitcher';
 import type { ArtifactViewerState } from './viewState';
 import { zoomIn, zoomLabel, zoomOut } from './viewState';
 import { artifactPreviewCacheKey, useArtifactPreviewCacheEntry, type ArtifactPreviewCache } from './useArtifactPreviewCache';
+import { textByteLength } from '@/features/web-element-picker/pickerAvailability';
+import { useHtmlElementPicker } from '../viewer/useHtmlElementPicker';
 import styles from './ArtifactViewerPane.module.css';
 
 export interface ArtifactViewerPaneProps {
@@ -324,9 +326,27 @@ export function ArtifactViewerPane({
   const showZoom = kindMeta.zoomable && previewOpen && !historySelected;
   const errorStatus = preview.status !== 'IDLE' && preview.status !== 'LOADING' && preview.status !== 'READY'
     && preview.status !== 'OVERSIZE' && preview.status !== 'UNSUPPORTED';
+  const pickerPreviewReady = preview.status === 'READY' && preview.value?.kind === 'text'
+    && preview.value.content.trim() !== '';
+  const pickerContentBytes = useMemo(
+    () => (preview.value?.kind === 'text' ? textByteLength(preview.value.content) : 0),
+    [preview.value],
+  );
+  const picker = useHtmlElementPicker({
+    artifactId: view.artifactId,
+    previewKind: descriptor?.kind,
+    accessAvailable: view.access.state === 'AVAILABLE',
+    historySelected,
+    viewMode: sourceMode ? 'source' : 'preview',
+    previewReady: pickerPreviewReady,
+    contentBytes: pickerContentBytes,
+    refreshToken,
+    // T-20261215-224 D4：工作区预览可能很高，确认 dock 固定在可见壳层底部，不把宿主滚动到下方。
+    dockOverlay: true,
+  });
 
   return <div className={styles.shell} data-testid={active ? 'artifact-viewer-shell' : undefined}>
-    <header className={styles.header}>
+    <header className={styles.header} data-multi-tab={documentTabCount > 1 ? 'true' : undefined}>
       <button ref={listButtonRef} type="button" className={styles.backButton} onClick={onBackToList}>
         <ArrowLeft size={15} aria-hidden="true" /><span>全部产物</span>
       </button>
@@ -388,6 +408,7 @@ export function ArtifactViewerPane({
         <button type="button" aria-label={`复制产物名称 ${view.name}`} title="复制产物名称" onClick={() => { void copyName(); }}>
           <Copy size={16} />
         </button>
+        {picker.entry}
         {access.canDownload && !historySelected && <button type="button" aria-label={`下载文件 ${view.name}`}
           title={downloadState === 'ERROR' ? '下载失败，点击重试' : '下载文件'}
           disabled={downloadState === 'LOADING'} onClick={() => { void startDownload(); }}><Download size={16} /></button>}
@@ -437,8 +458,12 @@ export function ArtifactViewerPane({
     </div>}
     {view.access.state === 'FORBIDDEN' && <p className={styles.forbiddenHint}>当前账号无权查看这个文件；返回列表可查看其他产物。</p>}
 
+    {picker.banner}
+    {picker.notice}
+
     <div ref={scrollRootRef} className={styles.previewArea}
       data-testid={active ? 'artifact-reader-scroll-root' : undefined}>
+      {picker.reasonBar}
       {versionHistory.selectedVersion
         ? <ArtifactHistoryPreview
             history={versionHistory}
@@ -491,6 +516,7 @@ export function ArtifactViewerPane({
             onWrapChange={(wrap) => onViewStateChange({ wrap })}
             onDownload={access.canDownload ? () => { void startDownload(); } : undefined}
             onRetry={onRefresh}
+            picker={picker.mount}
           />
         </ArtifactRendererErrorBoundary>}
 
@@ -531,6 +557,8 @@ export function ArtifactViewerPane({
         </>}
     </div>
 
+    {picker.dock}
+
     <details className={styles.details}>
       <summary><ChevronDown size={14} />详情</summary>
       <dl>
@@ -554,5 +582,6 @@ export function ArtifactViewerPane({
       onCloseOthers={() => onCloseOtherDocuments?.()}
       onCloseAll={() => onCloseAllDocuments?.()}
     />}
+    {picker.live}
   </div>;
 }

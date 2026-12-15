@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { PromptContextChips } from './PromptContextChips';
@@ -157,5 +157,136 @@ describe('PromptContextChips', () => {
     expect(screen.queryByRole('button', { name: /移除代码评论/ })).not.toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '消息' })).toHaveFocus();
     expect(screen.getByRole('status')).toHaveTextContent('已从输入框移除代码评论，评论仍保留在代码中。');
+  });
+});
+
+describe('T-198 网页元素 chip 详情', () => {
+  it('点击 chip 打开详情面板并同步聚焦；Esc 关闭并归还输入框焦点', async () => {
+    const user = userEvent.setup();
+    render(<WebChipsHarness initial={[webElement('w-1')]} />);
+
+    await user.click(screen.getByRole('button', { name: /^button · 加入购物车/u }));
+    const detail = screen.getByTestId('web-element-chip-detail');
+    expect(detail).toHaveAttribute('role', 'region');
+    expect(detail).toHaveAccessibleName('网页元素详情');
+    expect(detail).toHaveFocus();
+    expect(detail).toHaveTextContent('标签');
+    expect(detail).toHaveTextContent('角色');
+    expect(detail).toHaveTextContent('#buy-w-1');
+    expect(detail).toHaveTextContent('主页面');
+    expect(detail).toHaveTextContent('加入购物车');
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByTestId('web-element-chip-detail')).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: '消息' })).toHaveFocus();
+  });
+
+  it('详情内移除元素：回调删除、播报 live、关闭面板并归还输入框焦点', async () => {
+    const user = userEvent.setup();
+    render(<WebChipsHarness initial={[webElement('w-1'), webElement('w-2')]} />);
+
+    await user.click(screen.getAllByRole('button', { name: /^button · 加入购物车/u })[0]!);
+    await user.click(screen.getByRole('button', { name: '移除元素' }));
+
+    expect(screen.getByRole('status')).toHaveTextContent('已移除网页元素：button · 加入购物车。');
+    expect(screen.queryByTestId('web-element-chip-detail')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /^button · 加入购物车/u })).toHaveLength(1);
+    expect(screen.getByRole('textbox', { name: '消息' })).toHaveFocus();
+  });
+
+  it('关闭按钮关闭详情并归还输入框焦点；元素被外部移除时详情自动收起', async () => {
+    const user = userEvent.setup();
+    render(<WebChipsHarness initial={[webElement('w-1')]} />);
+
+    await user.click(screen.getByRole('button', { name: /^button · 加入购物车/u }));
+    await user.click(screen.getByRole('button', { name: '关闭网页元素详情' }));
+    expect(screen.queryByTestId('web-element-chip-detail')).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: '消息' })).toHaveFocus();
+
+    await user.click(screen.getByRole('button', { name: /^button · 加入购物车/u }));
+    expect(screen.getByTestId('web-element-chip-detail')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '移除网页元素：button · 加入购物车' }));
+    expect(screen.queryByTestId('web-element-chip-detail')).not.toBeInTheDocument();
+  });
+});
+
+describe('T-20261215-221 D1/D5 详情面板修正', () => {
+  it('D1：详情打开时 Esc 在 window capture 拦截，只关详情并回输入框；不触发 document capture 的检查器关闭监听（反例：详情关闭后才触发）', async () => {
+    const user = userEvent.setup();
+    const inspectorEscape = vi.fn();
+    document.addEventListener('keydown', inspectorEscape, true);
+    try {
+      render(<WebChipsHarness initial={[webElement('w-1')]} />);
+      await user.click(screen.getByRole('button', { name: /^button · 加入购物车/u }));
+      const detail = screen.getByTestId('web-element-chip-detail');
+      expect(detail).toHaveFocus();
+
+      await user.keyboard('{Escape}');
+      expect(screen.queryByTestId('web-element-chip-detail')).not.toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: '消息' })).toHaveFocus();
+      // 正例：详情打开时 document capture（Radix Dialog）不得收到 Esc，检查器/URL 不会被关闭。
+      expect(inspectorEscape).not.toHaveBeenCalled();
+
+      // 反例对照：详情已关闭后 Esc 正常落到 document capture 监听，不被详情守卫吞掉。
+      await user.keyboard('{Escape}');
+      expect(inspectorEscape).toHaveBeenCalledTimes(1);
+    } finally {
+      document.removeEventListener('keydown', inspectorEscape, true);
+    }
+  });
+
+  it('D1：关闭按钮路径不触发检查器监听并归还焦点；IME 组合中的 Esc 不关闭详情', async () => {
+    const user = userEvent.setup();
+    const inspectorEscape = vi.fn();
+    document.addEventListener('keydown', inspectorEscape, true);
+    try {
+      render(<WebChipsHarness initial={[webElement('w-1')]} />);
+      await user.click(screen.getByRole('button', { name: /^button · 加入购物车/u }));
+      fireEvent.keyDown(screen.getByTestId('web-element-chip-detail'), { key: 'Escape', isComposing: true });
+      expect(screen.getByTestId('web-element-chip-detail')).toBeInTheDocument();
+      inspectorEscape.mockClear();
+
+      await user.click(screen.getByRole('button', { name: '关闭网页元素详情' }));
+      expect(screen.queryByTestId('web-element-chip-detail')).not.toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: '消息' })).toHaveFocus();
+      expect(inspectorEscape).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener('keydown', inspectorEscape, true);
+    }
+  });
+
+  it('D5：详情“页面”显示可读 pageTitle，而不是 about:srcdoc；无标题时回退可读值', async () => {
+    const user = userEvent.setup();
+    const titled: WebElementAttachment = {
+      ...webElement('w-title'),
+      pageTitle: '纸白咖啡 · 秋日上新',
+      pageUrl: 'about:srcdoc',
+    };
+    render(<WebChipsHarness initial={[titled]} />);
+    await user.click(screen.getByRole('button', { name: /^button · 加入购物车/u }));
+    const detail = screen.getByTestId('web-element-chip-detail');
+    expect(detail).toHaveTextContent('页面');
+    expect(detail).toHaveTextContent('纸白咖啡 · 秋日上新');
+    const pageField = screen.getByText('页面').closest('div');
+    expect(pageField).toHaveTextContent('纸白咖啡 · 秋日上新');
+    expect(pageField).not.toHaveTextContent('about:srcdoc');
+    expect(detail.textContent).not.toContain('about:srcdoc');
+  });
+
+  it('D5：无标题且 pageUrl=about:srcdoc 时页面字段回退“当前页面”，不展示技术值', async () => {
+    const user = userEvent.setup();
+    const untitled: WebElementAttachment = {
+      ...webElement('w-untitled'),
+      pageTitle: '',
+      pageUrl: 'about:srcdoc',
+    };
+    render(<WebChipsHarness initial={[untitled]} />);
+    await user.click(screen.getByRole('button', { name: /^button · 加入购物车/u }));
+    const pageField = screen.getByText('页面').closest('div');
+    expect(pageField).toHaveTextContent('当前页面');
+    expect(screen.getByTestId('web-element-chip-detail').textContent).not.toContain('about:srcdoc');
+    const chip = screen.getByRole('button', { name: /^button · 加入购物车/u });
+    expect(chip).toHaveAttribute('title', '当前页面\n#buy-w-untitled\n加入购物车');
+    expect(chip.getAttribute('title')).not.toContain('about:srcdoc');
   });
 });

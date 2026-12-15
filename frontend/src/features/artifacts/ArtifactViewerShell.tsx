@@ -3,13 +3,14 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { ArtifactReference } from '@/domain/runtime/types';
-import { ArtifactPreviewContent } from './ArtifactPreviewContent';
+import { ArtifactPreviewContent, type ArtifactPreviewSnapshot } from './ArtifactPreviewContent';
 import { artifactTypePresentation } from './artifactTypePresentation';
 import { artifactProvenanceSourceLabel, artifactProvenanceSourceTypeLabel } from './library/artifactDisplay';
 import type { ArtifactContentDataSource } from './gateway/ArtifactContentDataSource';
 import { artifactRendererRegistry, resolveArtifactPreviewDescriptor } from './renderers/artifactRenderers';
 import { useArtifactDownload } from './useArtifactDownload';
 import { accessPresentation, fromReference, hasVersionHistory, isPreviewAvailable } from './view/ArtifactView';
+import { useHtmlElementPicker } from './viewer/useHtmlElementPicker';
 import { ArtifactHistoryPreview } from './versions/ArtifactHistoryPreview';
 import {
   ArtifactVersionHistoryPanel, ArtifactVersionHistoryTrigger, ArtifactVersionNoticeLine,
@@ -90,6 +91,20 @@ export function ArtifactViewerShell(props: ArtifactViewerShellProps) {
   useEffect(() => { setViewMode('preview'); }, [view.artifactId]);
   const sourceCapable = typePresentation.sourceCapable && view.access.state === 'AVAILABLE'
     && view.capabilities.preview && Boolean(view.preview) && Boolean(Renderer) && !declaredOversize;
+  const previewKey = `${view.artifactId}:${retryToken}`;
+  const [previewSnapshotState, setPreviewSnapshotState] = useState<{ key: string; snapshot: ArtifactPreviewSnapshot }>();
+  const previewSnapshot = previewSnapshotState?.key === previewKey ? previewSnapshotState.snapshot : undefined;
+  const picker = useHtmlElementPicker({
+    artifactId: view.artifactId,
+    previewKind: descriptor?.kind,
+    accessAvailable: view.access.state === 'AVAILABLE',
+    historySelected,
+    viewMode,
+    previewReady: previewSnapshot?.status === 'READY'
+      && previewSnapshot.contentKind === 'text' && !previewSnapshot.empty,
+    contentBytes: previewSnapshot?.contentBytes ?? 0,
+    refreshToken: retryToken,
+  });
 
   const startDownload = async () => {
     if (await download()) onDownloaded?.();
@@ -103,6 +118,7 @@ export function ArtifactViewerShell(props: ArtifactViewerShellProps) {
         <p>{[typePresentation.label, sizeLabel].filter(Boolean).join(' · ') || '类型未知'}</p>
       </div>
       <div className={styles.actions}>
+        {picker.entry}
         {versionEntryVisible && <ArtifactVersionHistoryTrigger
           count={Math.max(view.versionCount ?? 0, versionHistory.versionCount)}
           open={versionHistory.panelOpen}
@@ -142,7 +158,11 @@ export function ArtifactViewerShell(props: ArtifactViewerShellProps) {
       </div>
     </div>}
 
+    {picker.banner}
+    {picker.notice}
+
     <div className={styles.previewArea}>
+      {picker.reasonBar}
       {versionHistory.selectedVersion
         ? <ArtifactHistoryPreview
             history={versionHistory}
@@ -153,7 +173,7 @@ export function ArtifactViewerShell(props: ArtifactViewerShellProps) {
             dataSource={dataSource}
           />
         : <>
-            {previewReady && <ArtifactPreviewContent key={`${view.artifactId}:${retryToken}`} artifact={boundArtifact} dataSource={dataSource} className={styles.preview} viewMode={viewMode} />}
+            {previewReady && <ArtifactPreviewContent key={previewKey} artifact={boundArtifact} dataSource={dataSource} className={styles.preview} viewMode={viewMode} picker={picker.mount} onPreviewStateChange={(snapshot) => setPreviewSnapshotState({ key: previewKey, snapshot })} />}
             {view.access.state === 'AVAILABLE' && declaredOversize && <div className={styles.note} role="status" data-testid="artifact-oversize">
               <Info size={18} />
               <strong>文件过大，未加载预览</strong>
@@ -177,6 +197,8 @@ export function ArtifactViewerShell(props: ArtifactViewerShellProps) {
           </>}
     </div>
 
+    {picker.dock}
+
     <details className={styles.details}>
       <summary><ChevronDown size={14} />详情</summary>
       <dl>
@@ -186,5 +208,6 @@ export function ArtifactViewerShell(props: ArtifactViewerShellProps) {
         <div><dt>访问状态</dt><dd>{access.title}</dd></div>
       </dl>
     </details>
+    {picker.live}
   </div>;
 }

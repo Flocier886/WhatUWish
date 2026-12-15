@@ -50,6 +50,9 @@ function webElementPickerBootstrap(options: ResolvedWebElementPickerBootstrapOpt
   const START = 'cute-picker:start';
   const CANCEL = 'cute-picker:cancel';
   const RESULT = 'cute-picker:result';
+  const VALIDATE = 'cute-picker:validate';
+  const VALIDATION = 'cute-picker:validation';
+  const NOTICE = 'cute-picker:notice';
   const stateKey = '__whatuwishWebElementPicker';
   const stateHost = window as unknown as Record<string, unknown>;
   const previous = stateHost[stateKey] as { cancel?: () => void } | undefined;
@@ -60,15 +63,23 @@ function webElementPickerBootstrap(options: ResolvedWebElementPickerBootstrapOpt
     | { status: 'cancelled' }
     | { status: 'error'; message: string };
 
-  let active: { nonce: string; cancel: () => void } | null = null;
+  let active: {
+    nonce: string;
+    cancel: () => void;
+    validate?: () => { status: 'valid' | 'missing'; message?: string };
+  } | null = null;
 
-  const postResult = (nonce: string, payload: FinishPayload) => {
+  const postRaw = (payload: Record<string, unknown>) => {
     try {
       // sandbox 下 origin 为 null；父窗口只校验 source + nonce。
-      window.parent.postMessage({ type: RESULT, nonce, ...payload }, '*');
+      window.parent.postMessage(payload, '*');
     } catch {
       // 页面已关闭/无父窗口时静默，父窗口会按超时处理。
     }
+  };
+
+  const postResult = (nonce: string, payload: FinishPayload) => {
+    postRaw({ type: RESULT, nonce, ...payload });
   };
 
   function startSession(nonce: string, incoming: unknown) {
@@ -89,6 +100,7 @@ function webElementPickerBootstrap(options: ResolvedWebElementPickerBootstrapOpt
       maxTextChars: readNumber(incomingOptions.maxTextChars, options.maxTextChars),
       maxHtmlChars: readNumber(incomingOptions.maxHtmlChars, options.maxHtmlChars),
       maxAttributeChars: readNumber(incomingOptions.maxAttributeChars, options.maxAttributeChars),
+      keepSelectionOutline: incomingOptions.keepSelectionOutline === true,
       labels: {
         background: typeof incomingLabels.background === 'string'
           ? incomingLabels.background : options.labels.background,
@@ -371,18 +383,58 @@ function webElementPickerBootstrap(options: ResolvedWebElementPickerBootstrapOpt
       zIndex: '2147483647',
     });
 
-    document.documentElement.append(overlay, label);
+    const liveRegion = document.createElement('div');
+    liveRegion.setAttribute('role', 'status');
+    liveRegion.setAttribute('aria-live', 'polite');
+    Object.assign(liveRegion.style, {
+      border: '0',
+      clip: 'rect(0 0 0 0)',
+      height: '1px',
+      margin: '-1px',
+      overflow: 'hidden',
+      padding: '0',
+      position: 'fixed',
+      whiteSpace: 'nowrap',
+      width: '1px',
+    });
+
+    document.documentElement.append(overlay, label, liveRegion);
 
     let hoveredElement: Element | null = null;
+    let retainedElement: Element | null = null;
+    let detachRetainedListeners: (() => void) | null = null;
+    let noticeShown = false;
     let settled = false;
 
-    const cleanup = () => {
+    const noticeCrossOrigin = () => {
+      if (noticeShown) return;
+      noticeShown = true;
+      postRaw({
+        type: NOTICE,
+        nonce,
+        message: '这个页面区域来自其他站点，无法选择；可以继续选择当前页面。',
+      });
+    };
+
+    const isFrameElement = (target: EventTarget | null) =>
+      target instanceof Element && (target.tagName.toLowerCase() === 'iframe'
+        || target.tagName.toLowerCase() === 'frame');
+
+    const removePickerListeners = () => {
       document.removeEventListener('mousemove', handleMouseMove, true);
       document.removeEventListener('click', handleClick, true);
       document.removeEventListener('keydown', handleKeyDown, true);
+    };
+
+    const cleanup = () => {
+      removePickerListeners();
       overlay.remove();
       label.remove();
+      liveRegion.remove();
       document.documentElement.style.cursor = '';
+      detachRetainedListeners?.();
+      detachRetainedListeners = null;
+      retainedElement = null;
       if (stateHost[stateKey] === active) delete stateHost[stateKey];
       active = null;
     };
@@ -463,6 +515,19 @@ function webElementPickerBootstrap(options: ResolvedWebElementPickerBootstrapOpt
       appendRow(config.labels.color, style.color);
       if (hasVisibleBackground(style)) appendRow(config.labels.background, style.backgroundColor);
       appendRow(config.labels.font, formatFont(style));
+      const nameNode = document.createElement('div');
+      nameNode.textContent = getAccessibleName(target) || getSelector(target) || target.tagName.toLowerCase();
+      Object.assign(nameNode.style, {
+        borderTop: '1px solid rgba(255, 255, 255, 0.14)',
+        color: '#ffffff',
+        fontSize: '11px',
+        marginTop: '6px',
+        overflow: 'hidden',
+        paddingTop: '6px',
+        textOverflow: 'ellipsis',
+        whiteSpace: 'nowrap',
+      });
+      label.append(nameNode);
     };
 
     const clampPosition = (value: number, min: number, max: number) =>
@@ -542,6 +607,12 @@ function webElementPickerBootstrap(options: ResolvedWebElementPickerBootstrapOpt
     function handleMouseMove(event: MouseEvent) {
       const target = event.target;
       if (!(target instanceof Element)) return;
+      if (isFrameElement(target)) {
+        hoveredElement = null;
+        updateOverlay(null);
+        noticeCrossOrigin();
+        return;
+      }
       hoveredElement = target;
       updateOverlay(target);
     }
@@ -567,31 +638,147 @@ function webElementPickerBootstrap(options: ResolvedWebElementPickerBootstrapOpt
       };
     }
 
+    const retainSelection = (element: Element) => {
+      settled = true;
+      retainedElement = element;
+      removePickerListeners();
+      label.style.display = 'none';
+      document.documentElement.style.cursor = '';
+      overlay.style.background = 'rgba(47, 93, 138, 0.08)';
+      overlay.style.boxShadow = '0 0 0 1px rgba(47, 93, 138, 0.28)';
+      const positionRetained = () => {
+        if (!retainedElement || !retainedElement.isConnected) {
+          overlay.style.display = 'none';
+          return;
+        }
+        const rect = retainedElement.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) {
+          overlay.style.display = 'none';
+          return;
+        }
+        overlay.style.display = 'block';
+        overlay.style.left = `${Math.max(0, rect.left)}px`;
+        overlay.style.top = `${Math.max(0, rect.top)}px`;
+        overlay.style.width = `${rect.width}px`;
+        overlay.style.height = `${rect.height}px`;
+      };
+      positionRetained();
+      const onScrollOrResize = () => positionRetained();
+      window.addEventListener('scroll', onScrollOrResize, true);
+      window.addEventListener('resize', onScrollOrResize);
+      detachRetainedListeners = () => {
+        window.removeEventListener('scroll', onScrollOrResize, true);
+        window.removeEventListener('resize', onScrollOrResize);
+      };
+      active = {
+        nonce,
+        cancel: () => cleanup(),
+        validate: () => {
+          if (retainedElement && retainedElement.isConnected) return { status: 'valid' as const };
+          return {
+            status: 'missing' as const,
+            message: '这个元素已从页面中消失，请重新选择。',
+          };
+        },
+      };
+      stateHost[stateKey] = active;
+    };
+
+    const commitSelection = (target: Element) => {
+      const payload = collectElement(target);
+      if (config.keepSelectionOutline) {
+        retainSelection(target);
+        postResult(nonce, { status: 'selected', element: payload });
+        return;
+      }
+      finish({ status: 'selected', element: payload });
+    };
+
     function handleClick(event: MouseEvent) {
       event.preventDefault();
       event.stopPropagation();
       event.stopImmediatePropagation();
+      if (isFrameElement(event.target)) {
+        noticeCrossOrigin();
+        return;
+      }
       // 无悬停目标不产生选择，也不退出拾取（与 A 的确认语义一致）。
       if (!hoveredElement) return;
-      finish({ status: 'selected', element: collectElement(hoveredElement) });
+      commitSelection(hoveredElement);
     }
 
+    const selectableElements = () => Array.from(document.querySelectorAll('body *')).filter((element) => {
+      if (element === overlay || element === label || element === liveRegion) return false;
+      const tagName = element.tagName.toLowerCase();
+      if (tagName === 'script' || tagName === 'style' || tagName === 'noscript'
+        || tagName === 'template' || tagName === 'iframe' || tagName === 'frame'
+        || tagName === 'meta' || tagName === 'link' || tagName === 'title') return false;
+      const rect = element.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    });
+
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key !== 'Escape') return;
+      if (event.isComposing) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        finish({ status: 'cancelled' });
+        return;
+      }
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable
+        || ['input', 'textarea', 'select'].includes(target.tagName.toLowerCase()))) return;
+      if (event.key === 'Enter') {
+        if (!hoveredElement) return;
+        event.preventDefault();
+        event.stopPropagation();
+        commitSelection(hoveredElement);
+        return;
+      }
+      const delta = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1
+        : event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 0;
+      if (delta === 0) return;
+      const elements = selectableElements();
+      if (elements.length === 0) return;
       event.preventDefault();
       event.stopPropagation();
-      finish({ status: 'cancelled' });
+      const currentIndex = hoveredElement ? elements.indexOf(hoveredElement) : -1;
+      const nextIndex = (currentIndex + delta + elements.length) % elements.length;
+      const next = elements[nextIndex];
+      if (!next) return;
+      hoveredElement = next;
+      updateOverlay(next);
+      const tagName = next.tagName.toLowerCase();
+      const labelName = getAccessibleName(next) || getSelector(next) || tagName;
+      liveRegion.textContent = `已定位 ${tagName} ${labelName}，按 Enter 选择。`;
     }
+
+    const detectCrossOriginFrames = () => {
+      const frames = Array.from(document.querySelectorAll('iframe, frame'));
+      for (const frame of frames) {
+        try {
+          const frameDocument = (frame as HTMLIFrameElement).contentDocument;
+          if (!frameDocument) noticeCrossOrigin();
+        } catch {
+          noticeCrossOrigin();
+        }
+      }
+    };
 
     active = {
       nonce,
       cancel: () => finish({ status: 'cancelled' }),
+      validate: () => ({
+        status: 'missing' as const,
+        message: '这个元素已从页面中消失，请重新选择。',
+      }),
     };
     stateHost[stateKey] = active;
     document.documentElement.style.cursor = 'crosshair';
     document.addEventListener('mousemove', handleMouseMove, true);
     document.addEventListener('click', handleClick, true);
     document.addEventListener('keydown', handleKeyDown, true);
+    detectCrossOriginFrames();
   }
 
   const handleMessage = (event: MessageEvent) => {
@@ -602,6 +789,14 @@ function webElementPickerBootstrap(options: ResolvedWebElementPickerBootstrapOpt
     const message = data as Record<string, unknown>;
     if (message.type === CANCEL) {
       if (active && message.nonce === active.nonce) active.cancel();
+      return;
+    }
+    if (message.type === VALIDATE) {
+      if (!active || message.nonce !== active.nonce) return;
+      const validation = active.validate
+        ? active.validate()
+        : { status: 'missing' as const, message: '这个元素已从页面中消失，请重新选择。' };
+      postRaw({ type: VALIDATION, nonce: message.nonce, ...validation });
       return;
     }
     if (message.type === START && typeof message.nonce === 'string' && message.nonce) {

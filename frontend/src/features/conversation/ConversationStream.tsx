@@ -849,6 +849,9 @@ function RunConversation({
       {userPrompt.codeCommentAttachments.length > 0 && <p className={styles.promptContextMarker} data-testid="code-comment-count">
         {userPrompt.codeCommentAttachments.length} 条代码评论
       </p>}
+      {userPrompt.webElementAttachments.length > 0 && <p className={styles.promptContextMarker} data-testid="web-element-count">
+        {userPrompt.webElementAttachments.length} 个网页元素
+      </p>}
       {inputFiles.length > 0 && <div className="conversation-input-files" aria-label="本轮输入文件">{inputFiles.map((file) =>
         <button type="button" key={file.fileId} disabled={file.status !== 'AVAILABLE'}
           title={file.status === 'AVAILABLE' ? `查看 ${file.name}` : '文件已移除或不可用'}

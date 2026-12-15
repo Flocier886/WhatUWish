@@ -17,6 +17,11 @@ import {
 export const PICKER_MESSAGE_START = 'cute-picker:start';
 export const PICKER_MESSAGE_CANCEL = 'cute-picker:cancel';
 export const PICKER_MESSAGE_RESULT = 'cute-picker:result';
+/** T-20261214-198 A 模式：选中后确认前校验元素是否仍在页面中。 */
+export const PICKER_MESSAGE_VALIDATE = 'cute-picker:validate';
+export const PICKER_MESSAGE_VALIDATION = 'cute-picker:validation';
+/** T-20261214-198：非阻塞提示（如跨源区域不可选），不结束选择会话。 */
+export const PICKER_MESSAGE_NOTICE = 'cute-picker:notice';
 export const PICKER_DEFAULT_TIMEOUT_MS = 120_000;
 
 export interface WebElementPickerScriptLabels {
@@ -29,6 +34,8 @@ export interface WebElementPickerScriptOptions {
   maxTextChars?: number;
   maxHtmlChars?: number;
   maxAttributeChars?: number;
+  /** T-20261214-198 A 模式：选中后保留描边，等待确认 dock 的加入/重选/取消。 */
+  keepSelectionOutline?: boolean;
   labels?: Partial<WebElementPickerScriptLabels>;
 }
 
@@ -52,6 +59,24 @@ export interface PickerResultMessage {
 }
 
 export type PickerStatus = PickerResultMessage['status'];
+
+export interface PickerValidateMessage {
+  type: typeof PICKER_MESSAGE_VALIDATE;
+  nonce: string;
+}
+
+export interface PickerValidationMessage {
+  type: typeof PICKER_MESSAGE_VALIDATION;
+  nonce: string;
+  status: 'valid' | 'missing';
+  message?: string;
+}
+
+export interface PickerNoticeMessage {
+  type: typeof PICKER_MESSAGE_NOTICE;
+  nonce: string;
+  message: string;
+}
 
 /** 一次性 nonce：优先 crypto.randomUUID，回退时间戳 + 随机数。 */
 export function createPickerNonce(): string {
@@ -97,4 +122,18 @@ export function parsePickerResultElement(value: unknown): WebElementPayload | nu
 
 export function pickerErrorMessage(value: unknown, fallback: string): string {
   return typeof value === 'string' && value.trim() ? value.trim() : fallback;
+}
+
+export function isPickerValidationMessage(value: unknown): value is PickerValidationMessage {
+  if (!isRecord(value) || value.type !== PICKER_MESSAGE_VALIDATION) return false;
+  if (typeof value.nonce !== 'string' || value.nonce.length === 0) return false;
+  if (value.status !== 'valid' && value.status !== 'missing') return false;
+  return value.message === undefined || typeof value.message === 'string';
+}
+
+export function isPickerNoticeMessage(value: unknown): value is PickerNoticeMessage {
+  return isRecord(value)
+    && value.type === PICKER_MESSAGE_NOTICE
+    && typeof value.nonce === 'string' && value.nonce.length > 0
+    && typeof value.message === 'string' && value.message.trim().length > 0;
 }

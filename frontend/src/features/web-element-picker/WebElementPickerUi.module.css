@@ -1,0 +1,284 @@
+.entry {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  color: var(--ink-soft);
+  background: var(--surface);
+  font-size: var(--fs-meta);
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.entry svg { flex: none; }
+.entry:hover:not(:disabled) { border-color: var(--line-strong); color: var(--brand); }
+.entry[aria-pressed='true'] {
+  border-color: var(--brand);
+  color: var(--brand);
+  background: var(--brand-soft);
+}
+.entry:disabled {
+  color: var(--muted);
+  background: var(--surface-soft);
+  cursor: not-allowed;
+  opacity: .72;
+}
+.entry:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.banner {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--brand);
+  color: var(--brand);
+  background: var(--brand-soft);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+.banner > span { min-width: 0; overflow-wrap: anywhere; }
+.bannerAction {
+  flex: 0 0 auto;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-button);
+  color: var(--brand);
+  background: var(--surface);
+  font-size: var(--fs-meta);
+  cursor: pointer;
+}
+.bannerAction:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+.notice {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  overflow-wrap: anywhere;
+}
+.noticeWarning { color: var(--warning); background: var(--warning-soft); }
+.noticeError { color: var(--red); background: var(--red-soft); }
+
+.reasonBar {
+  margin: 0 0 10px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  color: var(--warning);
+  background: var(--warning-soft);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.dock {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 52vh;
+  overflow: auto;
+  padding: 10px 12px 0;
+  border-top: 1px solid var(--line-strong);
+  color: var(--ink);
+  background: var(--surface);
+}
+.dockOverlay { /* T-20261215-224 D4：桌面覆盖层样式见下方 min-width 媒体查询。 */ }
+.dock:focus, .dock:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+.dockHeader {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dockTitle { margin: 0; font-size: var(--fs-ui); font-weight: 600; }
+.dockSubtitle { margin: 2px 0 0; color: var(--muted); font-size: var(--fs-meta); }
+.dockClose {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  color: var(--ink-soft);
+  background: var(--surface);
+  cursor: pointer;
+}
+.dockClose:hover { border-color: var(--line-strong); color: var(--brand); }
+.dockClose:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+.fields {
+  flex: 0 0 auto;
+  display: grid;
+  gap: 5px;
+  margin: 0;
+}
+.fields > div {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+.fields dt { color: var(--muted); font-size: var(--fs-meta); }
+.fields dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: var(--fs-meta);
+  overflow-wrap: anywhere;
+}
+.mono { font-family: var(--font-mono); font-size: 11px; }
+.clampedValue {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.textSummary {
+  flex: 0 0 auto;
+  max-height: 64px;
+  overflow: auto;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  color: var(--ink-soft);
+  background: var(--surface-soft);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  overflow-wrap: anywhere;
+}
+.textSummary:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.summaryLabel { color: var(--muted); }
+
+.htmlDetails {
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  font-size: var(--fs-meta);
+}
+.htmlDetails summary { cursor: pointer; color: var(--ink-soft); }
+.htmlDetails summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.htmlContent {
+  max-height: 64px;
+  overflow: auto;
+  margin: 4px 0 0;
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.htmlContent:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+.warning {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-button);
+  color: var(--warning);
+  background: var(--warning-soft);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.dockActions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 -12px;
+  padding: 8px 12px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+.dockActionsLeft, .dockActionsRight { display: flex; flex-wrap: wrap; gap: 8px; }
+.secondary, .primary {
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-button);
+  font-size: var(--fs-meta);
+  cursor: pointer;
+}
+.secondary {
+  border: 1px solid var(--line);
+  color: var(--ink-soft);
+  background: var(--surface);
+}
+.secondary:hover { border-color: var(--line-strong); color: var(--brand); }
+.primary {
+  border: 1px solid var(--brand);
+  color: #ffffff;
+  background: var(--brand);
+}
+.primary:hover:not(:disabled) { border-color: var(--brand); filter: brightness(1.05); }
+.primary:disabled { opacity: .55; cursor: not-allowed; }
+.secondary:focus-visible, .primary:focus-visible,
+.secondary:focus, .primary:focus {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* T-20261215-224 D4：桌面工作区内确认 dock 作为视口底部覆盖层，不随高预览/宿主滚动移出视口。
+   宽度对齐运行详情面板内容（容器 480px - 内边距/边框 38px = 441px）；≤640 仍走下方 fixed sheet。 */
+@media (min-width: 641px) {
+  .dockOverlay {
+    position: fixed;
+    right: 19px;
+    bottom: 18px;
+    z-index: 30;
+    width: 441px;
+    width: calc(100cqi - 38px);
+    max-width: calc(100vw - 38px);
+    max-height: min(44vh, 360px);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-card);
+    box-shadow: 0 12px 32px rgba(18, 22, 27, .18);
+  }
+}
+
+@media (max-width: 640px) {
+  .entry { min-height: 40px; padding: 0 10px; font-size: var(--fs-sm); }
+  .banner { padding: 9px 10px; font-size: var(--fs-sm); }
+  .bannerAction { min-height: 40px; padding: 0 10px; }
+  .notice, .reasonBar { font-size: var(--fs-sm); }
+  .dock {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    max-height: 56vh;
+    border-top: 1px solid var(--line-strong);
+    border-radius: 16px 16px 0 0;
+  }
+  .dockClose { width: 40px; height: 40px; }
+  .secondary, .primary { min-height: 44px; padding: 0 12px; font-size: var(--fs-sm); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .entry, .bannerAction, .dockClose, .secondary, .primary { transition: none; }
+}

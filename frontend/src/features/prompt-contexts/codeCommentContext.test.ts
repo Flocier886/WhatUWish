@@ -478,3 +478,91 @@ describe('P2-1 从会话历史 Run 恢复注释', () => {
     expect(restored).toEqual([]);
   });
 });
+
+describe('T-198 三类统一预算：两个方向都不可绕过', () => {
+  const bigWebElement = (selector: string): WebElementAttachment => createWebElementAttachment({
+    pageUrl: 'https://shop.example.com/autumn',
+    pageTitle: '纸白咖啡',
+    tagName: 'section',
+    selector,
+    text: 'x'.repeat(4_000),
+    htmlExcerpt: `<section>${'y'.repeat(5_900)}</section>`,
+    capturedAt: 1,
+  });
+
+  it('先有网页元素再加代码评论：条数合计 24 与字符合计 24k 都拒绝并给统一文案', () => {
+    const commentsAtLimit = Array.from({ length: MAX_PROMPT_CONTEXT_COUNT - 1 }, (_, index) =>
+      comment(`c-${index}`, `第 ${index} 条`));
+    const countRejected = addCodeComment(commentsAtLimit, [], {
+      sourcePath: 'src/demo.ts', startLine: 1, endLine: 1, selectedText: 'x', comment: '第 25 条',
+    }, { webElements: [webElement('#one')] });
+    expect(countRejected.ok).toBe(true);
+    expect(countRejected.inComposer).toBe(false);
+    expect(countRejected.message).toContain('对话引用、代码评论和网页元素合计最多 24 条');
+
+    const webElements = [bigWebElement('#a'), bigWebElement('#b'), bigWebElement('#c')];
+    expect(serializedPromptContextsLength([], [comment('c-1', '小改')], webElements))
+      .toBeGreaterThan(MAX_PROMPT_CONTEXT_TOTAL_CHARS);
+    const charRejected = addCodeComment([], [], {
+      sourcePath: 'src/demo.ts', startLine: 1, endLine: 1, selectedText: 'x', comment: '小改',
+    }, { webElements });
+    expect(charRejected.ok).toBe(true);
+    expect(charRejected.inComposer).toBe(false);
+    expect(charRejected.message).toContain('对话引用、代码评论和网页元素合计不能超过 24,000 字符');
+  });
+
+  it('先有网页元素再更新/重新加入代码评论：update 与 setInComposer 都计入网页元素', () => {
+    const webElements = [bigWebElement('#a'), bigWebElement('#b'), bigWebElement('#c')];
+    const existing = [comment('c-1', '小改')];
+    const updated = updateCodeComment(existing, [], 'c-1', '再改一版', { webElements });
+    expect(updated.ok).toBe(false);
+    expect(updated.message).toContain('对话引用、代码评论和网页元素合计不能超过 24,000 字符');
+
+    const hidden = Array.from({ length: MAX_PROMPT_CONTEXT_COUNT - 1 }, (_, index) =>
+      comment(`c-${index}`, `第 ${index} 条`, { inComposer: true }));
+    hidden.push(comment('c-hidden', '第 25 条', { inComposer: false }));
+    const reAdded = setCodeCommentInComposer(hidden, [], 'c-hidden', true, { webElements: [webElement('#one')] });
+    expect(reAdded.ok).toBe(false);
+    expect(reAdded.message).toContain('对话引用、代码评论和网页元素合计最多 24 条');
+  });
+
+  it('先有网页元素再加对话选段：addConversationSelection 计入网页元素条数与完整序列化长度', () => {
+    const selections = Array.from({ length: MAX_PROMPT_CONTEXT_COUNT - 1 }, (_, index) =>
+      selection(`s-${index}`, `选段 ${index}`));
+    const countRejected = addConversationSelection(selections, { text: '第 25 条' }, {
+      webElements: [webElement('#one')],
+    });
+    expect(countRejected.ok).toBe(false);
+    expect(countRejected.message).toContain('对话引用、代码评论和网页元素合计最多 24 条');
+
+    const webElements = [bigWebElement('#a'), bigWebElement('#b'), bigWebElement('#c')];
+    const charRejected = addConversationSelection([], { text: '再引用一段' }, {
+      webElements,
+      measureSerializedLength: (next) => serializePromptContexts('', next, [], webElements).length,
+    });
+    expect(charRejected.ok).toBe(false);
+    expect(charRejected.message).toContain('对话引用、代码评论和网页元素合计不能超过 24,000 字符');
+  });
+
+  it('先有代码评论/对话选段再加网页元素：addWebElementContext 计入 otherContextCount 与完整序列化长度', () => {
+    const countRejected = addWebElementContext([], {
+      pageUrl: 'https://shop.example.com/autumn', pageTitle: '纸白咖啡', tagName: 'button',
+      selector: '#new', text: '新按钮', capturedAt: 1,
+    }, { otherContextCount: MAX_PROMPT_CONTEXT_COUNT });
+    expect(countRejected.ok).toBe(false);
+    expect(countRejected.message).toContain('对话引用、代码评论和网页元素合计最多 24 条');
+
+    const existingWeb = [bigWebElement('#a'), bigWebElement('#b'), bigWebElement('#c')];
+    const charRejected = addWebElementContext(existingWeb, {
+      pageUrl: 'https://shop.example.com/autumn', pageTitle: '纸白咖啡', tagName: 'button',
+      selector: '#new', text: '新按钮', capturedAt: 1,
+    }, {
+      otherContextCount: 1,
+      measureSerializedLength: (next) => serializePromptContexts(
+        '', [selection('s-1', '选段')], [comment('c-1', '评论')], next,
+      ).length,
+    });
+    expect(charRejected.ok).toBe(false);
+    expect(charRejected.message).toContain('对话引用、代码评论和网页元素合计不能超过 24,000 字符');
+  });
+});

@@ -47,9 +47,21 @@ import {
   type CodeCommentAttachment, type CodeCommentDraftInput, type CodeCommentMutationResult,
 } from '@/features/prompt-contexts/codeCommentContext';
 import { CodeCommentWorkspaceContext } from '@/features/prompt-contexts/codeCommentBridge';
+import {
+  addWebElementContext, removeWebElementContext, webElementKey, type WebElementAttachment,
+} from '@/features/prompt-contexts/webElementContext';
+import {
+  WebElementPickerBridgeContext, type WebElementPickerBridgeValue,
+} from '@/features/web-element-picker/pickerComposerBridge';
 
 const EMPTY_CONVERSATION_SELECTIONS: ConversationSelectionAttachment[] = [];
 const EMPTY_CODE_COMMENTS: CodeCommentAttachment[] = [];
+const EMPTY_WEB_ELEMENTS: WebElementAttachment[] = [];
+
+function isPromptContextBudgetMessage(message?: string): boolean {
+  return Boolean(message && (message.startsWith('代码评论和对话引用')
+    || message.startsWith('对话引用、代码评论和网页元素')));
+}
 
 /**
  * T-20261211-109：检查器不是首屏阅读消息的必需内容，打开时才开始下载；
@@ -74,13 +86,27 @@ function runStatusLabel(status?: string): string {
  * 用数量占位，既不让气泡空白数秒，也不把协议原文渲染到主对话。
  */
 function pendingRunDisplayTask(task: string): string {
-  const { visibleContent, conversationSelections, codeCommentAttachments } = parsePromptContexts(task);
+  const { visibleContent, conversationSelections, codeCommentAttachments, webElementAttachments } = parsePromptContexts(task);
   const visible = visibleContent.trim();
   if (visible) return visible;
   const counts: string[] = [];
   if (conversationSelections.length > 0) counts.push(`引用 ${conversationSelections.length} 段对话`);
   if (codeCommentAttachments.length > 0) counts.push(`${codeCommentAttachments.length} 条代码评论`);
+  if (webElementAttachments.length > 0) counts.push(`${webElementAttachments.length} 个网页元素`);
   return counts.join(' · ');
+}
+
+/**
+ * T-20261215-221 D6：编辑恢复由“编辑并重跑”按钮触发，TaskComposer 的 composer focus
+ * 守卫会把仍聚焦的触发按钮视为用户已移焦而拒绝抢焦点；恢复后明确把焦点放回 #task-input。
+ */
+function focusComposerAfterRestore(): void {
+  const input = document.getElementById('task-input');
+  if (input instanceof HTMLTextAreaElement && !input.disabled) {
+    input.focus({ preventScroll: true });
+    return;
+  }
+  requestComposerFocus();
 }
 
 /** 桌面 ≥901 停靠列；≤900 继续全屏 sheet。 */
@@ -261,24 +287,86 @@ export function ChatPage() {
     [codeComments],
   );
   const [contextBudgetNotice, setContextBudgetNotice] = useState<string>();
+  // T-20261214-198：网页元素 chips 与发送前上下文；只在内存，按会话隔离，不写 storage。
+  const [webElementsBySession, setWebElementsBySession] = useState<Record<string, WebElementAttachment[]>>({});
+  const webElementsBySessionRef = useRef(webElementsBySession);
+  const webElements = webElementsBySession[sessionId] ?? EMPTY_WEB_ELEMENTS;
   const restoredCodeCommentTasksRef = useRef<Map<string, { task: string; attachments: CodeCommentAttachment[] }>>(new Map());
   const setSessionCodeComments = useCallback((targetSessionId: string, next: CodeCommentAttachment[]) => {
     codeCommentsBySessionRef.current = { ...codeCommentsBySessionRef.current, [targetSessionId]: next };
     setCodeCommentsBySession(codeCommentsBySessionRef.current);
   }, []);
+  const setSessionWebElements = useCallback((targetSessionId: string, next: WebElementAttachment[]) => {
+    webElementsBySessionRef.current = { ...webElementsBySessionRef.current, [targetSessionId]: next };
+    setWebElementsBySession(webElementsBySessionRef.current);
+  }, []);
+  const webElementBudgetForSession = useCallback((targetSessionId: string) => {
+    const currentSelections = selectionsBySessionRef.current[targetSessionId] ?? EMPTY_CONVERSATION_SELECTIONS;
+    const currentComments = (codeCommentsBySessionRef.current[targetSessionId] ?? EMPTY_CODE_COMMENTS)
+      .filter((comment) => comment.inComposer !== false);
+    return {
+      currentSelections,
+      currentComments,
+      budget: {
+        otherContextCount: currentSelections.length + currentComments.length,
+        measureSerializedLength: (next: readonly WebElementAttachment[]) =>
+          serializePromptContexts('', currentSelections, currentComments, next).length,
+      },
+    };
+  }, []);
+  const handleEvaluateWebElement = useCallback((payload: unknown) => {
+    const current = webElementsBySessionRef.current[sessionId] ?? EMPTY_WEB_ELEMENTS;
+    return addWebElementContext(current, payload, webElementBudgetForSession(sessionId).budget);
+  }, [sessionId, webElementBudgetForSession]);
+  const handleAddWebElement = useCallback((payload: unknown) => {
+    const current = webElementsBySessionRef.current[sessionId] ?? EMPTY_WEB_ELEMENTS;
+    const result = addWebElementContext(current, payload, webElementBudgetForSession(sessionId).budget);
+    if (result.ok && !result.duplicate && result.attachment) {
+      setSessionWebElements(sessionId, [...current, result.attachment]);
+      setContextBudgetNotice(undefined);
+    }
+    return result;
+  }, [sessionId, setSessionWebElements, webElementBudgetForSession]);
+  const handleRemoveWebElement = useCallback((id: string) => {
+    const current = webElementsBySessionRef.current[sessionId] ?? EMPTY_WEB_ELEMENTS;
+    setSessionWebElements(sessionId, removeWebElementContext(current, id));
+    setContextBudgetNotice(undefined);
+  }, [sessionId, setSessionWebElements]);
+  const handleClearWebElements = useCallback(() => {
+    setSessionWebElements(sessionId, EMPTY_WEB_ELEMENTS);
+    setContextBudgetNotice(undefined);
+  }, [sessionId, setSessionWebElements]);
+  const restoreWebElementsForComposer = useCallback((targetSessionId: string, parsed: readonly WebElementAttachment[]) => {
+    if (parsed.length === 0) return;
+    const current = webElementsBySessionRef.current[targetSessionId] ?? EMPTY_WEB_ELEMENTS;
+    const next = [...current];
+    for (const attachment of parsed) {
+      const key = webElementKey(attachment);
+      if (next.some((item) => webElementKey(item) === key)) continue;
+      next.push({
+        ...attachment,
+        id: `restored-web-${attachment.id}`,
+        inComposer: true,
+        sourceFrameLabel: attachment.sourceFrameLabel ?? '主页面',
+      });
+    }
+    setSessionWebElements(targetSessionId, next);
+  }, [setSessionWebElements]);
   useEffect(() => { setContextBudgetNotice(undefined); }, [sessionId]);
   const handleQuoteConversationSelection = useCallback((input: ConversationSelectionInput): ConversationSelectionAddResult => {
     const current = selectionsBySessionRef.current[sessionId] ?? EMPTY_CONVERSATION_SELECTIONS;
     const currentComments = codeCommentsBySessionRef.current[sessionId] ?? EMPTY_CODE_COMMENTS;
+    const currentWebElements = webElementsBySessionRef.current[sessionId] ?? EMPTY_WEB_ELEMENTS;
     const inComposer = currentComments.filter((comment) => comment.inComposer !== false);
     const result = addConversationSelection(current, input, {
       otherContextCount: inComposer.length,
-      measureSerializedLength: (next) => serializePromptContexts('', next, inComposer).length,
+      webElements: currentWebElements,
+      measureSerializedLength: (next) => serializePromptContexts('', next, inComposer, currentWebElements).length,
     });
     if (result.ok && !result.duplicate && result.attachment) {
       setSessionConversationSelections(sessionId, [...current, result.attachment]);
       setContextBudgetNotice(undefined);
-    } else if (!result.ok && result.message?.startsWith('代码评论和对话引用')) {
+    } else if (!result.ok && isPromptContextBudgetMessage(result.message)) {
       setContextBudgetNotice(result.message);
     }
     return result;
@@ -294,7 +382,8 @@ export function ChatPage() {
   const handleAddCodeComment = useCallback((input: CodeCommentDraftInput): CodeCommentMutationResult => {
     const currentComments = codeCommentsBySessionRef.current[sessionId] ?? EMPTY_CODE_COMMENTS;
     const selections = selectionsBySessionRef.current[sessionId] ?? EMPTY_CONVERSATION_SELECTIONS;
-    const result = addCodeComment(currentComments, selections, input);
+    const currentWebElements = webElementsBySessionRef.current[sessionId] ?? EMPTY_WEB_ELEMENTS;
+    const result = addCodeComment(currentComments, selections, input, { webElements: currentWebElements });
     if (result.ok && result.attachment) {
       setSessionCodeComments(sessionId, [...currentComments, result.attachment]);
       setContextBudgetNotice(result.message);
@@ -306,11 +395,12 @@ export function ChatPage() {
   const handleUpdateCodeComment = useCallback((id: string, comment: string): CodeCommentMutationResult => {
     const currentComments = codeCommentsBySessionRef.current[sessionId] ?? EMPTY_CODE_COMMENTS;
     const selections = selectionsBySessionRef.current[sessionId] ?? EMPTY_CONVERSATION_SELECTIONS;
-    const result = updateCodeComment(currentComments, selections, id, comment);
+    const currentWebElements = webElementsBySessionRef.current[sessionId] ?? EMPTY_WEB_ELEMENTS;
+    const result = updateCodeComment(currentComments, selections, id, comment, { webElements: currentWebElements });
     if (result.ok && result.attachment) {
       setSessionCodeComments(sessionId, currentComments.map((item) => item.id === id ? result.attachment! : item));
       setContextBudgetNotice(undefined);
-    } else if (result.message?.startsWith('代码评论和对话引用')) {
+    } else if (isPromptContextBudgetMessage(result.message)) {
       setContextBudgetNotice(result.message);
     }
     return result;
@@ -323,7 +413,10 @@ export function ChatPage() {
   const handleSetCodeCommentInComposer = useCallback((id: string, inComposer: boolean): CodeCommentMutationResult => {
     const currentComments = codeCommentsBySessionRef.current[sessionId] ?? EMPTY_CODE_COMMENTS;
     const selections = selectionsBySessionRef.current[sessionId] ?? EMPTY_CONVERSATION_SELECTIONS;
-    const result = setCodeCommentInComposer(currentComments, selections, id, inComposer);
+    const currentWebElements = webElementsBySessionRef.current[sessionId] ?? EMPTY_WEB_ELEMENTS;
+    const result = setCodeCommentInComposer(currentComments, selections, id, inComposer, {
+      webElements: currentWebElements,
+    });
     if (result.ok && result.attachment) {
       setSessionCodeComments(sessionId, currentComments.map((item) => item.id === id ? result.attachment! : item));
       setContextBudgetNotice(undefined);
@@ -1037,8 +1130,9 @@ export function ChatPage() {
     composer.setDraft(draftKey, parsed.visibleContent);
     setSessionConversationSelections(sessionId, parsed.conversationSelections.map((reference) => ({ ...reference, sourceLabel })));
     restoreCodeCommentsForComposer(sessionId, parsed.codeCommentAttachments);
+    restoreWebElementsForComposer(sessionId, parsed.webElementAttachments);
     setContextBudgetNotice(undefined);
-    window.requestAnimationFrame(() => requestComposerFocus());
+    window.requestAnimationFrame(() => focusComposerAfterRestore());
   };
 
   /** 重新生成：空 message + REGENERATE；服务端复用旧 queryText，按钮 loading 防重复。 */
@@ -1095,9 +1189,10 @@ export function ChatPage() {
       composer.setDraft(draftKey, parsed.visibleContent);
       setSessionConversationSelections(sessionId, parsed.conversationSelections.map((reference) => ({ ...reference, sourceLabel })));
       restoreCodeCommentsForComposer(sessionId, parsed.codeCommentAttachments);
+      restoreWebElementsForComposer(sessionId, parsed.webElementAttachments);
       setContextBudgetNotice(undefined);
       setSupersedeNotice({ tone: 'info', text: `已回退 ${result.count} 轮，可修改后重新发送。` });
-      window.requestAnimationFrame(() => requestComposerFocus());
+      window.requestAnimationFrame(() => focusComposerAfterRestore());
       return { ok: true };
     } catch (cause) {
       suppressAutoRunFocus.current = false;
@@ -1312,7 +1407,19 @@ export function ChatPage() {
     setInComposer: handleSetCodeCommentInComposer,
   }), [codeComments, handleAddCodeComment, handleUpdateCodeComment, handleRemoveCodeComment, handleSetCodeCommentInComposer]);
 
-  return <CodeCommentWorkspaceContext.Provider value={codeCommentWorkspace}>
+  const webElementBudgetRevision = `${conversationSelections.length}:${composerCodeComments.length}:${serializePromptContexts('', conversationSelections, composerCodeComments, []).length}`;
+  const webElementPickerBridge = useMemo<WebElementPickerBridgeValue>(() => ({
+    sessionId,
+    webElements,
+    contextRevision: webElementBudgetRevision,
+    evaluateWebElement: handleEvaluateWebElement,
+    addWebElement: handleAddWebElement,
+  }), [
+    sessionId, webElements, webElementBudgetRevision, handleEvaluateWebElement, handleAddWebElement,
+  ]);
+
+  return <WebElementPickerBridgeContext.Provider value={webElementPickerBridge}>
+  <CodeCommentWorkspaceContext.Provider value={codeCommentWorkspace}>
   <WorkbenchLayout title={activeSessionTitle}
     subtitle={displaySessionViewState === 'READY' ? (waitingSubtitle ?? undefined) : '会话'} actions={actions}>
     <SessionRouteSync sessionId={sessionId} />
@@ -1400,6 +1507,9 @@ export function ChatPage() {
                       codeComments={composerCodeComments}
                       onRemoveCodeComment={handleRemoveCodeCommentFromComposer}
                       onClearCodeComments={handleClearCodeCommentsFromComposer}
+                      webElements={webElements}
+                      onRemoveWebElement={handleRemoveWebElement}
+                      onClearWebElements={handleClearWebElements}
                       contextBudgetNotice={contextBudgetNotice}
                       supersedeBanner={editSupersede ? {
                         text: '编辑并重跑 · 将替换最后一轮',
@@ -1438,5 +1548,6 @@ export function ChatPage() {
         </Dialog.Portal>
       </Dialog.Root>)}
   </WorkbenchLayout>
-  </CodeCommentWorkspaceContext.Provider>;
+  </CodeCommentWorkspaceContext.Provider>
+  </WebElementPickerBridgeContext.Provider>;
 }

@@ -23,6 +23,8 @@ import {
 import {
   buildPromptWithWebElementContexts,
   parsePromptWebElementContexts,
+  WEB_ELEMENT_CHARS_LIMIT_MESSAGE,
+  WEB_ELEMENT_COUNT_LIMIT_MESSAGE,
   type WebElementAttachment,
 } from './webElementContext';
 
@@ -95,6 +97,11 @@ export interface CodeCommentMutationResult {
   message?: string;
   attachment?: CodeCommentAttachment;
   inComposer?: boolean;
+}
+
+/** T-20261214-198：三类上下文统一预算时把网页元素一并计入。 */
+export interface CodeCommentBudgetOptions {
+  webElements?: readonly WebElementAttachment[];
 }
 
 let codeCommentSequence = 0;
@@ -200,12 +207,14 @@ function normalizeInput(input: CodeCommentDraftInput): CodeCommentDraftInput | n
 function budgetMessage(
   selections: readonly ConversationSelectionAttachment[],
   nextComments: readonly CodeCommentAttachment[],
+  webElements: readonly WebElementAttachment[] = [],
 ): string | undefined {
-  if (selections.length + nextComments.length > MAX_PROMPT_CONTEXT_COUNT) {
-    return PROMPT_CONTEXT_COUNT_LIMIT_MESSAGE;
+  const hasWebElements = webElements.length > 0;
+  if (selections.length + nextComments.length + webElements.length > MAX_PROMPT_CONTEXT_COUNT) {
+    return hasWebElements ? WEB_ELEMENT_COUNT_LIMIT_MESSAGE : PROMPT_CONTEXT_COUNT_LIMIT_MESSAGE;
   }
-  if (serializedPromptContextsLength(selections, nextComments) > MAX_PROMPT_CONTEXT_TOTAL_CHARS) {
-    return PROMPT_CONTEXT_CHARS_LIMIT_MESSAGE;
+  if (serializedPromptContextsLength(selections, nextComments, webElements) > MAX_PROMPT_CONTEXT_TOTAL_CHARS) {
+    return hasWebElements ? WEB_ELEMENT_CHARS_LIMIT_MESSAGE : PROMPT_CONTEXT_CHARS_LIMIT_MESSAGE;
   }
   return undefined;
 }
@@ -218,6 +227,7 @@ export function addCodeComment(
   current: readonly CodeCommentAttachment[],
   selections: readonly ConversationSelectionAttachment[],
   input: CodeCommentDraftInput,
+  budget: CodeCommentBudgetOptions = {},
 ): CodeCommentMutationResult {
   const normalized = normalizeInput(input);
   if (!normalized) {
@@ -236,7 +246,7 @@ export function addCodeComment(
   };
 
   const inComposer = composerComments(current);
-  const message = budgetMessage(selections, [...inComposer, base]);
+  const message = budgetMessage(selections, [...inComposer, base], budget.webElements);
   if (message) {
     return { ok: true, attachment: base, inComposer: false, message };
   }
@@ -249,6 +259,7 @@ export function updateCodeComment(
   selections: readonly ConversationSelectionAttachment[],
   id: string,
   comment: string,
+  budget: CodeCommentBudgetOptions = {},
 ): CodeCommentMutationResult {
   const trimmed = comment.trim();
   if (!trimmed) return { ok: false, message: '请先写下评论。' };
@@ -257,7 +268,7 @@ export function updateCodeComment(
   const updated: CodeCommentAttachment = { ...target, comment: trimmed };
   if (target.inComposer !== false) {
     const nextComposer = composerComments(current).map((item) => item.id === id ? updated : item);
-    const message = budgetMessage(selections, nextComposer);
+    const message = budgetMessage(selections, nextComposer, budget.webElements);
     if (message) return { ok: false, message };
   }
   return { ok: true, attachment: updated, inComposer: updated.inComposer !== false };
@@ -275,6 +286,7 @@ export function setCodeCommentInComposer(
   selections: readonly ConversationSelectionAttachment[],
   id: string,
   inComposer: boolean,
+  budget: CodeCommentBudgetOptions = {},
 ): CodeCommentMutationResult {
   const target = current.find((item) => item.id === id);
   if (!target) return { ok: false, message: '这条评论已不存在。' };
@@ -286,7 +298,7 @@ export function setCodeCommentInComposer(
     return { ok: true, attachment: target, inComposer: true };
   }
   const nextComposer = [...composerComments(current), { ...target, inComposer: true }];
-  const message = budgetMessage(selections, nextComposer);
+  const message = budgetMessage(selections, nextComposer, budget.webElements);
   if (message) return { ok: false, message };
   return { ok: true, attachment: { ...target, inComposer: true }, inComposer: true };
 }

@@ -13,7 +13,12 @@
  */
 
 import { parsePromptCodeComments } from './codeCommentTail';
-import { parsePromptWebElementContexts } from './webElementContext';
+import {
+  parsePromptWebElementContexts,
+  WEB_ELEMENT_CHARS_LIMIT_MESSAGE,
+  WEB_ELEMENT_COUNT_LIMIT_MESSAGE,
+  type WebElementAttachment,
+} from './webElementContext';
 import { MAX_PROMPT_CONTEXT_COUNT, MAX_PROMPT_CONTEXT_TOTAL_CHARS } from './promptContextLimits';
 
 export { MAX_PROMPT_CONTEXT_COUNT, MAX_PROMPT_CONTEXT_TOTAL_CHARS } from './promptContextLimits';
@@ -147,6 +152,8 @@ export function visibleRunTask(task: string): { text: string; referenceCount: nu
 export interface PromptContextBudgetOptions {
   /** 其他类型上下文（代码评论）当前在输入框中的条数。 */
   otherContextCount?: number;
+  /** T-20261214-198：当前输入框中的网页元素；计入三类合计条数与序列化预算。 */
+  webElements?: readonly WebElementAttachment[];
   /** 用完整上下文序列化长度重算预算；缺省只按对话选段尾块计算。 */
   measureSerializedLength?: (selections: readonly ConversationSelectionAttachment[]) => number;
 }
@@ -174,8 +181,13 @@ export function addConversationSelection(
     && item.sourceLabel === sourceLabel);
   if (duplicate) return { ok: true, duplicate: true };
 
-  if (current.length + (budget.otherContextCount ?? 0) >= MAX_PROMPT_CONTEXT_COUNT) {
-    return { ok: false, message: PROMPT_CONTEXT_COUNT_LIMIT_MESSAGE };
+  const webElements = budget.webElements ?? [];
+  const hasWebElements = webElements.length > 0;
+  if (current.length + (budget.otherContextCount ?? 0) + webElements.length >= MAX_PROMPT_CONTEXT_COUNT) {
+    return {
+      ok: false,
+      message: hasWebElements ? WEB_ELEMENT_COUNT_LIMIT_MESSAGE : PROMPT_CONTEXT_COUNT_LIMIT_MESSAGE,
+    };
   }
 
   const path = input.path?.trim();
@@ -190,7 +202,10 @@ export function addConversationSelection(
     ? budget.measureSerializedLength(next)
     : serializedConversationSelectionLength(next);
   if (serializedLength > MAX_PROMPT_CONTEXT_TOTAL_CHARS) {
-    return { ok: false, message: PROMPT_CONTEXT_CHARS_LIMIT_MESSAGE };
+    return {
+      ok: false,
+      message: hasWebElements ? WEB_ELEMENT_CHARS_LIMIT_MESSAGE : PROMPT_CONTEXT_CHARS_LIMIT_MESSAGE,
+    };
   }
 
   return { ok: true, attachment: candidate };

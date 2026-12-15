@@ -13,6 +13,7 @@ import { DemoRuntimeDataSource } from '@/mocks/DemoRuntimeDataSource';
 import { demoAgents } from '@/mocks/runtime-fixtures';
 import { buildPromptWithConversationSelections } from '@/features/prompt-contexts/conversationSelectionContext';
 import { serializePromptContexts } from '@/features/prompt-contexts/codeCommentContext';
+import { createWebElementAttachment } from '@/features/prompt-contexts/webElementContext';
 import { requestContinuationFocus } from '@/features/home/resumeFocus';
 import { COMPOSER_FOCUS_EVENT } from '@/features/conversation/user-input';
 
@@ -646,6 +647,145 @@ describe('T-20261214-185 代码评论上下文纵向切片', () => {
     expect(sent).toContain('## Comment 1\nFile: src/demo.ts\nSide: R\nLines: 21-24\n');
     expect(sent).toContain('Comment:\n这里要处理空数组');
     expect(source.startRun.mock.calls[0][0]).not.toHaveProperty('promptContexts');
+  });
+});
+
+describe('T-20261214-198 网页元素上下文纵向切片', () => {
+  const web = createWebElementAttachment({
+    pageUrl: 'https://shop.example.com/autumn?token=secret#frag',
+    pageTitle: '纸白咖啡',
+    tagName: 'button',
+    role: 'button',
+    accessibleName: '加入购物车',
+    selector: '#buy-button',
+    text: '加入购物车',
+    htmlExcerpt: '<button id="buy-button">加入购物车</button>',
+    capturedAt: 1,
+  });
+
+  class WebElementSource extends ToolDetailSource {
+    readonly startRun = vi.fn<(command: StartRunCommand) => Promise<RunSummary>>(
+      () => new Promise<RunSummary>(() => {}),
+    );
+
+    constructor(private readonly task: string) { super(); }
+
+    override async getConversation(): Promise<ConversationSnapshot> {
+      const run = { ...detailRun, task: this.task };
+      const events = detailEvents.map((event) => event.eventType === 'RUN_STARTED'
+        ? { ...event, payload: { ...event.payload, task: this.task } }
+        : event);
+      return { session: detailSession, replays: [{ run, events }], hasMore: false };
+    }
+  }
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  });
+
+  it('空正文 + 仅网页元素：回放恢复计数不露协议；编辑恢复 chip/详情；可不写正文直接发送', async () => {
+    const task = serializePromptContexts('', [], [], [web]);
+    const source = new WebElementSource(task);
+    const user = userEvent.setup();
+    render(
+      <AuthContext.Provider value={authenticated}>
+        <MemoryRouter initialEntries={[`/c/${detailSession.sessionId}`]}>
+          <App dataSource={source} />
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    );
+
+    await screen.findByTestId('web-element-count', {}, { timeout: 5000 });
+    expect(screen.getByTestId('web-element-count')).toHaveTextContent('1 个网页元素');
+    const replayText = document.body.textContent ?? '';
+    expect(replayText).not.toContain('# Web page elements');
+    expect(replayText).not.toContain('Selector:');
+    expect(replayText).not.toContain('HTML excerpt');
+    expect(replayText).not.toContain('<button');
+    // 刷新/回放恢复自 run.task 尾块，不读本地存储。
+    expect(JSON.stringify({ ...window.localStorage })).not.toContain('buy-button');
+
+    await user.click(screen.getByRole('button', { name: '编辑并重跑' }));
+    expect(screen.getByLabelText('消息')).toHaveValue('');
+    // T-20261215-221 D6：恢复后焦点不留在触发按钮，回到 #task-input。
+    await waitFor(() => expect(screen.getByLabelText('消息')).toHaveFocus());
+    expect(screen.getByLabelText('引用的网页元素')).toBeInTheDocument();
+    expect(screen.getByText('button · 加入购物车')).toBeInTheDocument();
+    expect(screen.getByText('主页面 · #buy-button')).toBeInTheDocument();
+    // 未发送的 chip 不写入浏览器存储，也不存正文/选择器/token。
+    const storageDump = JSON.stringify({
+      ...window.localStorage,
+      ...window.sessionStorage,
+    });
+    expect(storageDump).not.toContain('# Web page elements');
+    expect(storageDump).not.toContain('buy-button');
+    expect(storageDump).not.toContain('加入购物车');
+    expect(storageDump).not.toContain('token=secret');
+
+    // chip 详情可打开查看，关闭归还输入框焦点。
+    const chipBody = screen.getByText('button · 加入购物车').closest('button');
+    expect(chipBody).not.toBeNull();
+    await user.click(chipBody!);
+    expect(screen.getByTestId('web-element-chip-detail')).toHaveTextContent('#buy-button');
+    await user.keyboard('{Escape}');
+    expect(screen.queryByTestId('web-element-chip-detail')).not.toBeInTheDocument();
+
+    // 不输入正文，仅网页元素也可发送；尾块仍是唯一内容，不额外伪造正文。
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+    await waitFor(() => expect(source.startRun).toHaveBeenCalledOnce());
+    const sent = source.startRun.mock.calls[0][0];
+    expect(sent.task.startsWith('# Web page elements:')).toBe(true);
+    expect(sent.task).toContain('Selector: #buy-button');
+    expect(sent.task).toContain('URL: https://shop.example.com/autumn?token=secret#frag');
+    expect(sent).not.toHaveProperty('promptContexts');
+
+    const pending = await screen.findByTestId('pending-run');
+    await waitFor(() => expect(within(pending).getByText('1 个网页元素')).toBeInTheDocument());
+    expect(pending.textContent).not.toContain('# Web page elements');
+    expect(pending.textContent).not.toContain('Selector:');
+    expect(pending.textContent).not.toContain('```');
+  });
+
+  it('T-221 D1：1440 检查器打开时详情按 Esc 只关详情，保留检查器与 URL 参数，焦点回 #task-input', async () => {
+    const restoreViewport = mockDockedViewport();
+    try {
+      const task = serializePromptContexts('', [], [], [web]);
+      const source = new WebElementSource(task);
+      const user = userEvent.setup();
+      render(
+        <AuthContext.Provider value={authenticated}>
+          <MemoryRouter initialEntries={[
+            `/c/${detailSession.sessionId}?panel=process&run=${detailRun.runId}&artifactId=artifact-keep`,
+          ]}>
+            <App dataSource={source} />
+            <LocationProbe />
+          </MemoryRouter>
+        </AuthContext.Provider>,
+      );
+
+      await screen.findByTestId('web-element-count', {}, { timeout: 5000 });
+      await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument());
+      const initialLocation = screen.getByTestId('location').textContent;
+      expect(initialLocation).toContain('panel=process');
+      expect(initialLocation).toContain('artifactId=artifact-keep');
+
+      await user.click(screen.getByRole('button', { name: '编辑并重跑' }));
+      const chipBody = screen.getByText('button · 加入购物车').closest('button');
+      expect(chipBody).not.toBeNull();
+      await user.click(chipBody!);
+      const detail = screen.getByTestId('web-element-chip-detail');
+      expect(detail).toHaveFocus();
+
+      await user.keyboard('{Escape}');
+      expect(screen.queryByTestId('web-element-chip-detail')).not.toBeInTheDocument();
+      // 检查器与 URL 参数保留，焦点回输入框；详情关闭后 Esc 才轮到检查器层。
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      expect(screen.getByTestId('location')).toHaveTextContent(initialLocation ?? '');
+      expect(screen.getByLabelText('消息')).toHaveFocus();
+    } finally {
+      restoreViewport();
+    }
   });
 });
 
