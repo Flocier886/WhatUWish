@@ -28,7 +28,7 @@ export interface ArtifactPreviewSnapshot {
   contentBytes: number;
 }
 
-export function ArtifactPreviewContent({ artifact, dataSource, open = true, className, viewMode = 'preview', picker, onPreviewStateChange }: {
+export function ArtifactPreviewContent({ artifact, dataSource, open = true, className, viewMode = 'preview', picker, onPreviewStateChange, scrollRegionLabel }: {
   artifact?: ArtifactReference;
   dataSource: ArtifactContentDataSource;
   open?: boolean;
@@ -38,6 +38,11 @@ export function ArtifactPreviewContent({ artifact, dataSource, open = true, clas
   /** T-20261214-198：HTML 预览的 picker 注入/iframe 回调。 */
   picker?: HtmlPickerMountOptions;
   onPreviewStateChange?(snapshot: ArtifactPreviewSnapshot): void;
+  /**
+   * T-20261215-231：独立宿主（/artifacts 内联预览）传可访问名称时，让这个滚动容器
+   * 成为可键盘聚焦的 region；会话产物查看器/历史预览不传，保持既有焦点与 picker 行为。
+   */
+  scrollRegionLabel?: string;
 }) {
   const scrollRootRef = useRef<HTMLDivElement>(null);
   const descriptor = useMemo(
@@ -81,7 +86,8 @@ export function ArtifactPreviewContent({ artifact, dataSource, open = true, clas
     });
   }, [contentBytes, contentEmpty, contentKind, status]);
 
-  return <div ref={scrollRootRef} className={rootClassName} data-testid="artifact-reader-scroll-root" data-chrome={viewportChrome ? 'viewport' : 'document'}>
+  return <div ref={scrollRootRef} className={rootClassName} data-testid="artifact-reader-scroll-root" data-chrome={viewportChrome ? 'viewport' : 'document'}
+    {...(scrollRegionLabel ? { tabIndex: 0, role: 'region', 'aria-label': scrollRegionLabel } : {})}>
     {status === 'LOADING' && <div className={styles.state} role="status"><LoaderCircle className={styles.spinner} size={22} />正在加载产物…</div>}
     {status === 'READY' && sourceMode && preview.value?.kind === 'text' && preview.value.content.trim() !== ''
       && !sourceCommentable && <>

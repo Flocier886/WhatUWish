@@ -480,6 +480,14 @@
   .freeText textarea {
     min-width: 0;
   }
+
+  /* T-20261215-231：390 下收起/展开回答面板按钮保持 48×48 触控目标（覆盖 sm 图标按钮 32px）。 */
+  .head .collapse[data-size='sm'] {
+    width: var(--touch-min);
+    height: var(--touch-min);
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

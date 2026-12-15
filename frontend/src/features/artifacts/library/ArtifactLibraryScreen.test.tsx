@@ -473,4 +473,24 @@ describe('ArtifactLibraryScreen', () => {
     // 桌面基础样式不新增该规则，避免抬高桌面工具栏。
     expect(css.slice(0, css.indexOf('@media (max-width: 900px)'))).not.toMatch(/\.toolbar \.filters button/);
   });
+
+  it('T-20261215-231：内联预览滚动区可键盘聚焦、有可访问名称且保留滚动与 focus-visible', async () => {
+    const user = userEvent.setup();
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({ items: [item('a-1', '长报告.md')], nextCursor: null });
+    renderScreen();
+
+    await user.click(await screen.findByRole('button', { name: /长报告\.md/ }));
+    const scrollRegion = await screen.findByRole('region', { name: '产物预览内容' });
+    expect(scrollRegion).toHaveAttribute('data-testid', 'artifact-reader-scroll-root');
+    expect(scrollRegion).toHaveAttribute('tabindex', '0');
+    scrollRegion.focus();
+    expect(scrollRegion).toHaveFocus();
+
+    const previewContentRule = /\.previewContent \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(previewContentRule).toContain('overflow: auto');
+    expect(previewContentRule).toContain('max-height: 460px');
+    const focusRule = /\.previewContent:focus-visible \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(focusRule).toContain('outline: 2px solid var(--focus)');
+    expect(focusRule).toContain('outline-offset: -2px');
+  });
 });

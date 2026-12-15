@@ -8,6 +8,7 @@ import {
   type UserInputSnapshot,
 } from './user-input';
 import { UserInputDock } from './UserInputDock';
+import css from './UserInputDock.module.css?raw';
 
 function snapshot(overrides: Partial<UserInputSnapshot> = {}): UserInputSnapshot {
   return {
@@ -188,6 +189,33 @@ describe('UserInputDock', () => {
     await user.click(screen.getByRole('button', { name: '停止运行' }));
     expect(onStop).toHaveBeenCalled();
     expect(onAnswer).not.toHaveBeenCalled();
+  });
+
+  it('T-20261215-231：收起/展开按钮保留 aria-label/title/aria-expanded/焦点，390 提升到 48×48', async () => {
+    const user = userEvent.setup();
+    renderDock();
+    const collapse = screen.getByRole('button', { name: '收起回答面板' });
+    expect(collapse).toHaveAttribute('title', '收起回答面板');
+    expect(collapse).toHaveAttribute('aria-expanded', 'true');
+    expect(collapse).toHaveAttribute('aria-controls', 'user-input-dock-body');
+    expect(collapse).toHaveAttribute('data-size', 'sm');
+    await user.click(collapse);
+    const expand = screen.getByRole('button', { name: '展开回答面板' });
+    expect(expand).toHaveAttribute('title', '展开回答面板');
+    expect(expand).toHaveAttribute('aria-expanded', 'false');
+    expect(expand).toHaveAttribute('aria-controls', 'user-input-dock-body');
+    expect(expand).toHaveFocus();
+
+    const mobileStart = css.indexOf('@media (max-width: 560px)');
+    expect(mobileStart).toBeGreaterThanOrEqual(0);
+    const mobileBlock = css.slice(mobileStart);
+    const touchRule = /\.head \.collapse\[data-size='sm'\] \{([^}]*)\}/.exec(mobileBlock)?.[1] ?? '';
+    expect(touchRule).toContain('width: var(--touch-min)');
+    expect(touchRule).toContain('height: var(--touch-min)');
+    expect(touchRule).toContain('min-width: var(--touch-min)');
+    expect(touchRule).toContain('min-height: var(--touch-min)');
+    // 桌面规则不放大收起按钮，避免改变 1440 dock 头部布局。
+    expect(css.slice(0, mobileStart)).not.toMatch(/\.head \.collapse\[data-size='sm'\]/);
   });
 });
 

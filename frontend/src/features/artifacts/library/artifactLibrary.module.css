@@ -287,6 +287,12 @@
   padding: 18px 20px 24px;
 }
 
+/* T-20261215-231：滚动区可键盘聚焦，内描边避免被 .preview 的 overflow:hidden 裁掉。 */
+.previewContent:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
 .previewFallback {
   min-height: 150px;
   display: flex;

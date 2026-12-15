@@ -159,7 +159,7 @@ function ArtifactPreviewPanel({ item, sessionTitles, dataSource, online, onClose
         </div>
       </div>}
 
-      {!workbench && previewReady && online && <ArtifactPreviewContent artifact={reference} dataSource={dataSource} className={styles.previewContent} />}
+      {!workbench && previewReady && online && <ArtifactPreviewContent artifact={reference} dataSource={dataSource} className={styles.previewContent} scrollRegionLabel="产物预览内容" />}
 
       {!workbench && previewReady && !online && <div className={styles.previewFallback} role="status">
         <Lock size={24} aria-hidden="true" />
