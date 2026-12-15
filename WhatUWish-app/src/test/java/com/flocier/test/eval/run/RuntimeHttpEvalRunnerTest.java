@@ -24,6 +24,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -40,15 +41,26 @@ public class RuntimeHttpEvalRunnerTest {
     private HttpServer server;
     private int port;
     private AtomicInteger sessionCounter;
+    private AtomicReference<String> agentsAuthorization;
+    private AtomicReference<String> sessionAuthorization;
+    private AtomicReference<String> runAuthorization;
+    private AtomicReference<String> replayAuthorization;
 
     @Before
     public void startServer() throws IOException {
         sessionCounter = new AtomicInteger();
+        agentsAuthorization = new AtomicReference<>();
+        sessionAuthorization = new AtomicReference<>();
+        runAuthorization = new AtomicReference<>();
+        replayAuthorization = new AtomicReference<>();
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         port = server.getAddress().getPort();
-        server.createContext("/api/v1/runtime-events/agents", exchange ->
-                json(exchange, 200, "{\"code\":\"0000\",\"data\":[{\"agentId\":\"test-agent\",\"available\":true}]}"));
+        server.createContext("/api/v1/runtime-events/agents", exchange -> {
+                agentsAuthorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+                json(exchange, 200, "{\"code\":\"0000\",\"data\":[{\"agentId\":\"test-agent\",\"available\":true}]}");
+        });
         server.createContext("/api/v1/conversation-files/sessions", exchange -> {
+            sessionAuthorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
             if ("POST".equals(exchange.getRequestMethod())) {
                 int sequence = sessionCounter.incrementAndGet();
                 String sessionId = sequence == 1 ? "session-test" : "session-test-" + sequence;
@@ -59,9 +71,14 @@ public class RuntimeHttpEvalRunnerTest {
         });
         server.createContext("/api/v1/conversation-files/sessions/session-test/files", exchange ->
                 json(exchange, 200, "{\"code\":\"0000\",\"data\":{\"fileId\":\"file-1\"}}"));
-        server.createContext("/api/v1/runtime-events/run", this::sse);
-        server.createContext("/api/v1/runtime-events/runs/run-test", exchange ->
-                json(exchange, 200, replayJson()));
+        server.createContext("/api/v1/runtime-events/run", exchange -> {
+            runAuthorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            sse(exchange);
+        });
+        server.createContext("/api/v1/runtime-events/runs/run-test", exchange -> {
+            replayAuthorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            json(exchange, 200, replayJson());
+        });
         server.createContext("/api/v1/artifacts/runs/run-test/art-1/download", exchange ->
                 bytes(exchange, "md".getBytes(StandardCharsets.UTF_8)));
         server.setExecutor(Executors.newCachedThreadPool());
@@ -126,6 +143,52 @@ public class RuntimeHttpEvalRunnerTest {
         assertEquals("markdown/v1", result.trace().artifacts().get(0).previewKind());
         assertNotNull(result.trace().artifacts().get(0).sha256());
         assertFalse(result.trace().replayEvents().isEmpty());
+    }
+
+    @Test
+    public void runnerAddsBearerTokenForAuthenticatedRuntimeApis() throws Exception {
+        Path caseFile = temporaryFolder.newFile("runtime-auth.case.json").toPath();
+        Files.writeString(caseFile, """
+                {
+                  "schemaVersion": 1,
+                  "caseId": "runtime.auth-required",
+                  "suite": "smoke",
+                  "capability": "runtime",
+                  "priority": "P0",
+                  "status": "active",
+                  "input": { "messages": ["test"] },
+                  "assertions": [
+                    { "type": "answer_contains_all", "items": ["结论见 [1]"] }
+                  ]
+                }
+                """);
+        EvalCase evalCase = new EvalCaseLoader(EVALUATION_ROOT, mapper).load(caseFile);
+        RuntimeEvalConfig config = new RuntimeEvalConfig(
+                URI.create("http://127.0.0.1:" + port),
+                "test-agent",
+                "test-model",
+                "v1",
+                "git-test",
+                Duration.ofSeconds(5),
+                Duration.ofSeconds(30)
+        );
+        String previous = System.getProperty(EvalAuth.TOKEN_PROPERTY);
+        System.setProperty(EvalAuth.TOKEN_PROPERTY, "test-token");
+        try {
+            EvalRunResult result = new RuntimeHttpEvalRunner(config, EVALUATION_ROOT, mapper).runOne(evalCase);
+            assertEquals(result.failureReason(), EvalRunResult.Outcome.PASSED, result.outcome());
+            assertNotNull(agentsAuthorization.get());
+            assertEquals("Bearer test-token", agentsAuthorization.get());
+            assertEquals("Bearer test-token", sessionAuthorization.get());
+            assertEquals("Bearer test-token", runAuthorization.get());
+            assertEquals("Bearer test-token", replayAuthorization.get());
+        } finally {
+            if (previous == null) {
+                System.clearProperty(EvalAuth.TOKEN_PROPERTY);
+            } else {
+                System.setProperty(EvalAuth.TOKEN_PROPERTY, previous);
+            }
+        }
     }
 
     @Test

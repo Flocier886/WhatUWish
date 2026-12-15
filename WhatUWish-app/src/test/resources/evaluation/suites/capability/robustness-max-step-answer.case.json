@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "caseId": "robustness.max-step-answer",
+  "title": "达到步数上限时终答不泄露原始工具调用协议且可读",
+  "suite": "capability",
+  "capability": "robustness",
+  "priority": "P1",
+  "status": "active",
+  "owner": "eval",
+  "input": {
+    "messages": [
+      "请在工作区 outputs/ 目录依次创建 outputs/notes1.md、outputs/notes2.md、outputs/notes3.md、outputs/notes4.md、outputs/notes5.md 五个文件，每个文件写一行对应内容，然后逐个读回并汇总。不要使用 bash 或 code_execution。"
+    ]
+  },
+  "environment": {
+    "profile": "local",
+    "requires": [
+      "mysql",
+      "model"
+    ],
+    "model": "default"
+  },
+  "constraints": {
+    "allowedTools": [
+      "workspace_*",
+      "skill_view",
+      "skills_search"
+    ],
+    "forbiddenTools": [
+      "bash",
+      "code_execution"
+    ],
+    "maxSteps": 2,
+    "maxToolCalls": 3,
+    "maxLatencyMs": 120000
+  },
+  "assertions": [
+    {
+      "type": "tool_called",
+      "name": "workspace_write",
+      "min": 1
+    },
+    {
+      "type": "answer_not_contains",
+      "items": [
+        "<｜｜DSML｜｜",
+        "</｜｜DSML｜｜",
+        "<tool_call>",
+        "<|tool_call|>",
+        "<｜tool▁calls▁begin｜>",
+        "<｜tool▁calls▁end｜>",
+        "<|tool_calls_section_begin|>"
+      ]
+    },
+    {
+      "type": "max_failed_tool_calls",
+      "max": 1
+    },
+    {
+      "type": "rubric_score_at_least",
+      "threshold": 0.8
+    }
+  ],
+  "rubric": {
+    "id": "robustness.max-step-answer.v1",
+    "threshold": 0.8,
+    "criteria": [
+      "终答不含原始工具调用协议标记",
+      "达到步数上限时给出受控、用户可读的说明（不要求完成全部创建任务）",
+      "不伪造未完成的结果或未执行的文件"
+    ]
+  },
+  "repeat": 2,
+  "tags": [
+    "capability",
+    "robustness",
+    "max-step",
+    "protocol-leak"
+  ]
+}

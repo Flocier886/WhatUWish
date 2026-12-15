@@ -299,7 +299,7 @@ public final class EnvironmentProbe {
     }
 
     private HttpRequest get(URI uri) {
-        return HttpRequest.newBuilder(uri).timeout(config.timeout()).GET().build();
+        return EvalAuth.apply(HttpRequest.newBuilder(uri).timeout(config.timeout())).GET().build();
     }
 
     private URI resolve(URI baseUri, String path) {

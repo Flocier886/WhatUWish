@@ -182,7 +182,7 @@ public final class RuntimeHttpEvalRunner {
     }
 
     private String createSession() throws IOException, InterruptedException {
-        HttpRequest request = HttpRequest.newBuilder(uri("/api/v1/conversation-files/sessions"))
+        HttpRequest request = EvalAuth.apply(HttpRequest.newBuilder(uri("/api/v1/conversation-files/sessions")))
                 .POST(HttpRequest.BodyPublishers.noBody())
                 .build();
         HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
@@ -206,8 +206,8 @@ public final class RuntimeHttpEvalRunner {
             }
             String boundary = "----EvalBoundary" + UUID.randomUUID();
             byte[] multipart = multipartBody(boundary, file);
-            HttpRequest request = HttpRequest.newBuilder(
-                            uri("/api/v1/conversation-files/sessions/" + sessionId + "/files"))
+            HttpRequest request = EvalAuth.apply(HttpRequest.newBuilder(
+                            uri("/api/v1/conversation-files/sessions/" + sessionId + "/files")))
                     .header("Content-Type", "multipart/form-data; boundary=" + boundary)
                     .POST(HttpRequest.BodyPublishers.ofByteArray(multipart))
                     .build();
@@ -240,7 +240,7 @@ public final class RuntimeHttpEvalRunner {
             body.put("fileIds", fileIds);
         }
 
-        HttpRequest request = HttpRequest.newBuilder(uri("/api/v1/runtime-events/run"))
+        HttpRequest request = EvalAuth.apply(HttpRequest.newBuilder(uri("/api/v1/runtime-events/run")))
                 .header("Content-Type", "application/json")
                 .header("Accept", "text/event-stream")
                 .timeout(config.runTimeout())
@@ -557,7 +557,7 @@ public final class RuntimeHttpEvalRunner {
     }
 
     private HttpRequest get(String path) {
-        return HttpRequest.newBuilder(uri(path)).GET().build();
+        return EvalAuth.apply(HttpRequest.newBuilder(uri(path))).GET().build();
     }
 
     private URI uri(String path) {
