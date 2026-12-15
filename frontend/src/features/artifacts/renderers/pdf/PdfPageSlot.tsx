@@ -149,6 +149,8 @@ export const PdfPageSlot = memo(function PdfPageSlot({
 
   return <div
     className={styles.page}
+    role="group"
+    aria-label={`第 ${pageNumber} 页`}
     data-pdf-page={pageNumber}
     data-mounted={mounted ? 'true' : 'false'}
     data-status={status}

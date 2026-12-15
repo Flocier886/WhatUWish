@@ -390,6 +390,9 @@ describe('T-20261212-150 PDF 连续阅读器', () => {
     await waitFor(() => expect(events).toContain('text-layer'));
 
     expect(screen.getByText('100%')).toBeInTheDocument();
+    // 缩放百分比只有一个 polite 播报源，避免重复打断读屏。
+    expect(document.querySelectorAll('[aria-live="polite"]')).toHaveLength(1);
+    expect(screen.getByText('100%')).toHaveAttribute('aria-live', 'polite');
     await user.click(screen.getByRole('button', { name: '放大' }));
     expect(screen.getByText('110%')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '适宽' }));
@@ -423,6 +426,39 @@ describe('T-20261212-150 PDF 连续阅读器', () => {
 
     fireEvent.keyDown(scroller, { key: 'Home' });
     await waitFor(() => expect(screen.getByLabelText('页码')).toHaveValue(1));
+  });
+
+  it('每页页槽以“第 N 页”作为可访问名称，未挂载与文字层失败时仍可识别', async () => {
+    renderPdf(3);
+    await waitFor(() => expect(document.querySelectorAll('[data-pdf-page]')).toHaveLength(3));
+    const scroller = resizeScrollerTo(820, 600);
+    await waitFor(() => expect(pageSlot(1)).toHaveAttribute('data-status', 'ready'));
+
+    expect(screen.getByRole('group', { name: '第 1 页' })).toBe(pageSlot(1));
+    expect(screen.getByRole('group', { name: '第 2 页' })).toBe(pageSlot(2));
+    expect(screen.getByRole('group', { name: '第 3 页' })).toBe(pageSlot(3));
+    expect(pageSlot(3)).toHaveAttribute('data-mounted', 'false');
+    expect(pageSlot(1).querySelector('canvas')).toHaveAttribute('aria-hidden', 'true');
+    expect(scroller).toHaveAttribute('tabindex', '0');
+  });
+
+  it('文字层样式加载失败时页槽仍以“第 N 页”提供可访问名称', async () => {
+    mockState.numPages = 1;
+    mockState.pageWidth = 600;
+    mockState.pageHeight = 800;
+    render(<PdfArtifactRenderer
+      preview={{ kind: 'binary', objectUrl: 'blob:pdf-no-text-layer' }}
+      scrollRootRef={createRef<HTMLDivElement>()}
+      loadViewerCss={() => Promise.reject(new Error('css aborted'))}
+    />);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('PDF 文字层样式加载失败，页面图像仍可查看');
+    await waitFor(() => expect(pageSlot(1)).toHaveAttribute('data-mounted', 'true'));
+    const slot = screen.getByRole('group', { name: '第 1 页' });
+    expect(slot).toBe(pageSlot(1));
+    expect(slot.querySelector('canvas')).toHaveAttribute('aria-hidden', 'true');
+    expect(events).not.toContain('text-layer');
   });
 
   it('单页渲染失败不影响其他页；重试 2 次后给下载出口', async () => {

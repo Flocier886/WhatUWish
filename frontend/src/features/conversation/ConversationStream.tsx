@@ -742,7 +742,8 @@ function RunConversation({
     ?? userFacingRunError(run.error?.code, run.error?.message);
   const isMaxStepsFailure = isFailed && failureErrorCode === 'MAX_STEPS_REACHED';
   // §12.1.7：终答是最后一条普通 assistant 消息，不再有“最终回答”卡片/标签/对勾。
-  const answerLabel = '回答';
+  // 每轮答案需有唯一可访问名称，避免多轮 final-answer 触发 landmark-unique。
+  const answerLabel = turnNumber ? `第 ${turnNumber} 轮回答` : '回答';
   // 运行中已有 live 正文块时不再显示“正在生成回答”占位，避免同一轮出现两块。
   const hasLiveContent = liveTurns.some((turn) => Boolean(turn.content) || turn.contentStreaming);
   const showAnswer = isActive && hasLiveContent && !activeFinalText

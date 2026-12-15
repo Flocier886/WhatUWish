@@ -5,7 +5,7 @@ import { createInitialState, runtimeReducer } from '@/domain/runtime/event-reduc
 import type { LlmResponsePayload, RuntimeEvent } from '@/domain/runtime/types';
 import { projectRuntimeOperations } from '@/domain/runtime/runtime-operation';
 import { KNOWN_TOOL_NAMES } from '@/domain/runtime/run-timeline';
-import { historyFailureReplay, historySuccessReplay } from '@/mocks/runtime-fixtures';
+import { createLiveReplay, historyFailureReplay, historyRuns, historySuccessReplay } from '@/mocks/runtime-fixtures';
 import {
   t11Delta, t11LiveRun, t11LlmReasoning, t11LlmResponse, T11_STREAM_INVOCATION,
 } from '@/domain/runtime/__fixtures__/t11-llm-stream-events';
@@ -87,6 +87,24 @@ describe('ConversationStream', () => {
     expect(screen.getAllByTestId('final-answer')).toHaveLength(1);
     expect(screen.queryByText(/我会先读取反馈目录/)).not.toBeInTheDocument();
     expect(screen.queryByText(/反馈集中在节奏/)).not.toBeInTheDocument();
+  });
+
+  it('多轮终答各有唯一可访问名称，保留 data-testid 与正文', () => {
+    const first = historyRuns[0];
+    const second = historyRuns[1];
+    let state = runtimeReducer(createInitialState(first.sessionId), { type: 'REPLAY_LOADED', run: first, events: historySuccessReplay.events });
+    state = runtimeReducer(state, { type: 'REPLAY_LOADED', run: second, events: createLiveReplay(second, false).events });
+    render(<ConversationStream state={state} />);
+    const answers = screen.getAllByTestId('final-answer');
+    expect(answers).toHaveLength(2);
+    const labels = answers.map((answer) => answer.getAttribute('aria-label'));
+    expect(labels).toHaveLength(2);
+    expect(new Set(labels)).toEqual(new Set(['第 1 轮回答', '第 2 轮回答']));
+    expect(screen.getByRole('region', { name: '第 1 轮回答' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '第 2 轮回答' })).toBeInTheDocument();
+    const texts = answers.map((answer) => answer.textContent ?? '');
+    expect(texts.some((text) => text.includes('已完成反馈汇总'))).toBe(true);
+    expect(texts.some((text) => text.includes('我已经基于可用证据形成结论'))).toBe(true);
   });
 
   it('终答可直接复制原文并显示结果', async () => {
@@ -221,7 +239,7 @@ describe('ConversationStream', () => {
     expect(screen.getByRole('status')).toHaveTextContent('正在运行');
     expect(screen.getByTestId('partial-result')).toHaveTextContent('正在生成回答');
     expect(screen.getByTestId('partial-result')).not.toHaveTextContent('已保留');
-    expect(screen.getByTestId('partial-result')).toHaveAttribute('aria-label', '回答');
+    expect(screen.getByTestId('partial-result')).toHaveAttribute('aria-label', '第 1 轮回答');
   });
 
   it('历史加载但仍在运行时不显示“回放 · 只读”', () => {

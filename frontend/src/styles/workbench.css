@@ -2106,6 +2106,12 @@
   font-size: var(--fs-meta);
 }
 
+/* 认证恢复/全屏过渡只渲染 .auth-loading：跨两列并自身居中，不改变登录/注册页布局。 */
+.auth-screen > .auth-loading {
+  grid-column: 1 / -1;
+  place-self: center;
+}
+
 @media (max-width: 900px) {
   .auth-screen {
     grid-template-columns: minmax(0, 1fr);
