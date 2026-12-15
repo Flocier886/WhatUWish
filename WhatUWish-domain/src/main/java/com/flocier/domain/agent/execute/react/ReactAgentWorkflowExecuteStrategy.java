@@ -6,6 +6,7 @@ import com.flocier.domain.agent.execute.model.ExecuteCommandEntity;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.RunCancellationGuard;
 import com.flocier.domain.agent.runtime.agent.RunCancelledException;
+import com.flocier.domain.agent.runtime.agent.react.RawToolCallMarkerSanitizer;
 import com.flocier.domain.agent.runtime.agent.react.ReactFinalAnswerResolver;
 import com.flocier.domain.agent.runtime.artifact.selection.ArtifactSelectionResult;
 import com.flocier.domain.agent.runtime.memory.MemoryFacade;
@@ -175,6 +176,10 @@ public class ReactAgentWorkflowExecuteStrategy {
                             .agentContext(agentContext)
                             .build()
             );
+            // 终答/部分结果进入 summary、SSE 与 ledger 前统一清洗原始工具调用协议标记；
+            // live 与 replay 都读取这里落账本的同一份摘要。
+            result = RawToolCallMarkerSanitizer.sanitize(result);
+            agentContext.setResult(result);
             // 停止信号可能在最后一轮工具后到达；终态必须收敛为 CANCELLED，不能发送成功完成。
             RunCancellationGuard.throwIfCancelled(agentContext);
             if ("max_step_reached".equals(agentContext.getFinishReason())) {
@@ -293,10 +298,12 @@ public class ReactAgentWorkflowExecuteStrategy {
                 ? commandEntity.getMaxStep()
                 : context.getMaxStep();
         int maxStep = configuredMaxStep == null ? 0 : configuredMaxStep;
-        String summary = StringUtils.hasText(partialResult)
-                ? partialResult
+        String cleanedPartialResult = RawToolCallMarkerSanitizer.sanitize(partialResult);
+        String summary = StringUtils.hasText(cleanedPartialResult)
+                ? cleanedPartialResult
                 : "运行在完成前达到步数上限；已完成 "
                 + completedToolCount(context) + " 个工具调用，已产生的文件与产物保留。";
+        context.setResult(summary);
         String message = maxStep > 0
                 ? "已达到本次运行步数上限（" + maxStep + " 步），任务尚未完成。已完成的结果已保留；发送“继续”可接着做。"
                 : "已达到本次运行步数上限，任务尚未完成。已完成的结果已保留；发送“继续”可接着做。";

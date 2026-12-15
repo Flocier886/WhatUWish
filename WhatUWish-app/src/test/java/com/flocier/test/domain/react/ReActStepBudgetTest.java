@@ -115,6 +115,75 @@ public class ReActStepBudgetTest {
         verify(writer).write(any());
     }
 
+    /** KI-AGENT-001：max-step 部分结果含 DSML 块时只保留正常文本。 */
+    @Test
+    public void shouldStripRawToolMarkerFromMaxStepsPartialResult() {
+        ReactAgentWorkflowExecuteStrategy strategy = new ReactAgentWorkflowExecuteStrategy();
+        LedgerFactService ledger = mock(LedgerFactService.class);
+        ReflectionTestUtils.setField(strategy, "ledgerFactService", ledger);
+        Printer printer = mock(Printer.class);
+        AgentResultWriter writer = mock(AgentResultWriter.class);
+        AgentContext context = AgentContext.builder()
+                .requestId("request-max-marker")
+                .sessionId("session-max-marker")
+                .maxStep(5)
+                .printer(printer)
+                .resultWriter(writer)
+                .build();
+        context.setFinishReason("max_step_reached");
+        context.setMemory(new ArrayList<>(List.of(
+                LlmMessage.builder().role(LlmMessageRole.TOOL).content("tool done").build())));
+        ExecuteCommandEntity command = ExecuteCommandEntity.builder()
+                .sessionId("session-max-marker")
+                .maxStep(5)
+                .build();
+        String partial = "已完成第一阶段。\n<｜｜DSML｜｜ calls>\n"
+                + "<｜｜DSML｜｜ invoke name=\"workspace_list\"></｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>";
+
+        ReflectionTestUtils.invokeMethod(strategy, "recordMaxStepsFailure", context, partial, command);
+
+        verify(ledger).recordRunFinished(eq(context), eq("FAILED"), eq("已完成第一阶段。"),
+                eq(ReactAgentWorkflowExecuteStrategy.MAX_STEPS_REACHED),
+                argThat(message -> message.contains("任务尚未完成")));
+        verify(printer).send("result", "已完成第一阶段。");
+        verify(writer).write(argThat(entity -> entity != null && entity.toString().contains("已完成第一阶段。")));
+    }
+
+    /** KI-AGENT-001：max-step 部分结果只剩 DSML 标记时回退既有受控步数上限摘要。 */
+    @Test
+    public void shouldFallbackToControlledMaxStepSummaryWhenPartialResultOnlyContainsMarker() {
+        ReactAgentWorkflowExecuteStrategy strategy = new ReactAgentWorkflowExecuteStrategy();
+        LedgerFactService ledger = mock(LedgerFactService.class);
+        ReflectionTestUtils.setField(strategy, "ledgerFactService", ledger);
+        Printer printer = mock(Printer.class);
+        AgentResultWriter writer = mock(AgentResultWriter.class);
+        AgentContext context = AgentContext.builder()
+                .requestId("request-max-only-marker")
+                .sessionId("session-max-only-marker")
+                .maxStep(5)
+                .printer(printer)
+                .resultWriter(writer)
+                .build();
+        context.setFinishReason("max_step_reached");
+        context.setMemory(new ArrayList<>(List.of(
+                LlmMessage.builder().role(LlmMessageRole.TOOL).content("tool done").build())));
+        ExecuteCommandEntity command = ExecuteCommandEntity.builder()
+                .sessionId("session-max-only-marker")
+                .maxStep(5)
+                .build();
+
+        ReflectionTestUtils.invokeMethod(strategy, "recordMaxStepsFailure", context,
+                "<｜｜DSML｜｜ calls> <｜｜DSML｜｜ invoke name=\"file_read\">", command);
+
+        String expected = "运行在完成前达到步数上限；已完成 1 个工具调用，已产生的文件与产物保留。";
+        verify(ledger).recordRunFinished(eq(context), eq("FAILED"), eq(expected),
+                eq(ReactAgentWorkflowExecuteStrategy.MAX_STEPS_REACHED),
+                argThat(message -> message.contains("任务尚未完成")));
+        verify(printer).send("result", expected);
+        assertFalse(expected.contains("DSML"));
+        verify(writer).write(any());
+    }
+
     private static final class ProbeAgent extends AbstractThinkActAgent {
         private final int completeAt;
         private int thinkCalls;

@@ -85,6 +85,46 @@ public class ReactWorkflowRunAgentsNodeTest {
         Assert.assertFalse(fixture.context.getResult().contains("$$$"));
     }
 
+    /** KI-AGENT-001：终答含 DSML 原始工具调用块时只保留正常正文。 */
+    @Test
+    public void shouldStripRawToolMarkerAndKeepNormalText() throws Exception {
+        Fixture fixture = fixture("raw", context -> context.getMemory().add(assistant(
+                "已整理 2 个文件。\n<｜｜DSML｜｜ calls>\n"
+                        + "<｜｜DSML｜｜ invoke name=\"workspace_list\">"
+                        + "<｜｜DSML｜｜ parameter name=\"path\">inputs</｜｜DSML｜｜ parameter>"
+                        + "</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>", null)));
+
+        fixture.node.apply(command(), fixture.dynamicContext());
+
+        Assert.assertEquals("已整理 2 个文件。", fixture.context.getResult());
+        Assert.assertFalse(fixture.context.getResult().contains("DSML"));
+    }
+
+    /** KI-AGENT-001：正常完成但终答只有协议标记时给出受控摘要，不泄露标记也不伪造结论。 */
+    @Test
+    public void shouldFallbackToControlledSummaryWhenAnswerOnlyContainsRawMarker() throws Exception {
+        String rawMarkerOnly = "<｜｜DSML｜｜ calls> <｜｜DSML｜｜ invoke name=\"file_read\">";
+        Fixture fixture = fixture(rawMarkerOnly, context -> context.getMemory().add(assistant(
+                rawMarkerOnly, null)));
+
+        fixture.node.apply(command(), fixture.dynamicContext());
+
+        Assert.assertFalse(fixture.context.getResult().contains("DSML"));
+        Assert.assertTrue(fixture.context.getResult().contains("未返回可读的结论"));
+        Assert.assertTrue(fixture.context.getResult().contains("保留"));
+    }
+
+    /** KI-AGENT-001 反例：普通 HTML/代码尖括号与中文正文不受影响。 */
+    @Test
+    public void shouldPreserveNormalHtmlAndCodeAngles() throws Exception {
+        String normal = "说明：<div>内容</div>\n```java\nMap<String, List<Integer>> map;\n```\n中文正文保持。";
+        Fixture fixture = fixture("raw", context -> context.getMemory().add(assistant(normal, null)));
+
+        fixture.node.apply(command(), fixture.dynamicContext());
+
+        Assert.assertEquals(normal, fixture.context.getResult());
+    }
+
     private Fixture fixture(String reactResult, java.util.function.Consumer<AgentContext> memoryWriter) throws Exception {
         ReactWorkflowRunAgentsNode node = new ReactWorkflowRunAgentsNode();
         ReActAgent agent = Mockito.mock(ReActAgent.class);

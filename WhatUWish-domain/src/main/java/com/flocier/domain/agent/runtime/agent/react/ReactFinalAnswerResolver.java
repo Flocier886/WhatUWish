@@ -49,7 +49,9 @@ public class ReactFinalAnswerResolver {
             if (message.getToolCalls() != null && !message.getToolCalls().isEmpty()) {
                 continue;
             }
-            return message.getContent();
+            String sanitized = RawToolCallMarkerSanitizer.sanitize(message.getContent());
+            // 只有原始协议标记的消息不是可读终答，返回 null 交由调用方走受控回退。
+            return StringUtils.hasText(sanitized) ? sanitized : null;
         }
         return null;
     }

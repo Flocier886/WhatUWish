@@ -58,6 +58,30 @@ public class ReactFinalAnswerResolverTest {
         Assert.assertEquals("冻结终答", resolver.resolve(context));
     }
 
+    @Test
+    public void shouldSanitizeRawToolMarkerFromFinalAnswer() {
+        AgentContext context = AgentContext.builder().build();
+        context.setReactMemorySnapshot(List.of(
+                assistant("先调用工具。", toolCall("call-1")),
+                assistant("正常结论。\n<｜｜DSML｜｜ calls>\n"
+                        + "<｜｜DSML｜｜ invoke name=\"workspace_list\"></｜｜DSML｜｜ invoke>\n"
+                        + "</｜｜DSML｜｜ calls>", null)));
+
+        String resolved = resolver.resolve(context);
+
+        Assert.assertEquals("正常结论。", resolved);
+        Assert.assertFalse(resolved.contains("DSML"));
+    }
+
+    @Test
+    public void shouldReturnNullWhenFinalAnswerOnlyContainsRawMarker() {
+        AgentContext context = AgentContext.builder().build();
+        context.setReactMemorySnapshot(List.of(
+                assistant("<｜｜DSML｜｜ calls> <｜｜DSML｜｜ invoke name=\"file_read\">", null)));
+
+        Assert.assertNull(resolver.resolve(context));
+    }
+
     private static LlmMessage user(String content) {
         return LlmMessage.builder().role(LlmMessageRole.USER).content(content).build();
     }
