@@ -8,6 +8,7 @@ export function AccountMenu() {
   const { account, logout, logoutAll } = useAuth();
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -15,13 +16,19 @@ export function AccountMenu() {
       if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
+      if (event.key !== 'Escape') return;
+      // T-229：账号菜单是当前最上层；Esc 只关菜单并归还焦点，不能冒泡到抽屉的 Esc。
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      setOpen(false);
+      triggerRef.current?.focus({ preventScroll: true });
     };
     window.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
     return () => {
       window.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
     };
   }, [open]);
 
@@ -31,7 +38,7 @@ export function AccountMenu() {
   const accountLabel = ['账号菜单', account.nickname, account.loginName].filter(Boolean).join(' ');
 
   return <div className="wb-account-wrap" ref={wrapRef}>
-    <Button variant="ghost" block className="wb-account" aria-haspopup="menu" aria-expanded={open} aria-label={accountLabel} onClick={() => setOpen((value) => !value)}>
+    <Button ref={triggerRef} variant="ghost" block className="wb-account" aria-haspopup="menu" aria-expanded={open} aria-label={accountLabel} onClick={() => setOpen((value) => !value)}>
       {/* 首字母是装饰；用伪元素渲染，避免被 axe 计入可见文本导致名称不匹配。 */}
       <span className="wb-avatar" aria-hidden="true" data-initial={initial} />
       <span className="wb-account-copy"><strong>{account.nickname}</strong>{' '}<small>{account.loginName}</small></span>

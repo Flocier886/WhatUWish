@@ -1,0 +1,328 @@
+/* T-48 S4：会话消息、待启动、输入附件与状态条的唯一视觉来源。
+   不依赖应用根选择器提升特异性；主对话、回放、检查器宿主、HITL 共用。 */
+
+.run {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  margin-bottom: 40px;
+}
+
+.message {
+  min-width: 0;
+  max-width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.messageUser {
+  justify-content: flex-end;
+}
+
+.messageUser .avatar {
+  order: 2;
+}
+
+.avatar {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-button);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+}
+
+.userAvatar {
+  display: none;
+  color: var(--surface);
+  background: var(--brand);
+}
+
+.agentAvatar {
+  color: var(--brand-blue);
+  background: var(--brand-blue-soft);
+  border: 1px solid var(--line);
+}
+
+.bubble {
+  min-width: 0;
+  max-width: 100%;
+  padding: 10px 14px;
+  border-radius: var(--radius-card);
+  border-top-right-radius: var(--radius-card);
+  color: var(--ink);
+  background: var(--surface-muted);
+  box-shadow: none;
+  font-size: var(--fs-ui);
+  line-height: var(--lh-ui);
+  overflow-wrap: anywhere;
+}
+
+.bubble p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.agentContent {
+  min-width: 0;
+  flex: 1;
+  max-width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.inputFiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.inputFiles button {
+  max-width: 100%;
+  min-height: 34px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 9px;
+  border: 1px solid #d7dfe1;
+  border-radius: 5px;
+  background: #f8faf9;
+  color: #34424a;
+  font-size: var(--fs-meta);
+  cursor: pointer;
+}
+
+.inputFiles button span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inputFiles button small {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.inputFiles button:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
+.inputImage {
+  display: block;
+  max-width: min(100%, 360px);
+  max-height: 240px;
+  margin-top: 8px;
+  object-fit: contain;
+  background: #fff;
+}
+
+.earlier {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0 16px;
+}
+
+.earlier button {
+  min-height: 30px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  cursor: pointer;
+}
+
+.earlier button:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.earlier button:disabled {
+  cursor: progress;
+  opacity: .7;
+}
+
+.welcomeMark {
+  width: 44px;
+  height: 44px;
+  margin: 0 auto 18px;
+  border-radius: var(--radius-button);
+  box-shadow: none;
+}
+
+.suggestionGrid {
+  max-width: 760px;
+  margin: 22px auto 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.suggestionGrid button {
+  min-height: 38px;
+  padding: 0 15px;
+  border: 1px solid rgba(226, 221, 212, .86);
+  border-radius: 999px;
+  color: var(--ink-soft);
+  background: var(--surface);
+  box-shadow: none;
+  font-size: var(--fs-ui);
+  font-weight: 600;
+}
+
+.suggestionGrid button:hover {
+  border-color: rgba(63, 109, 246, .26);
+  color: var(--brand-blue);
+  background: #fff;
+  transform: translateY(-1px);
+}
+
+@media (max-width: 760px) {
+  .message,
+  .messageUser {
+    justify-content: flex-start;
+  }
+
+  .messageUser .avatar {
+    order: 0;
+  }
+
+  .agentContent {
+    max-width: calc(100% - 46px);
+  }
+
+  .suggestionGrid {
+    justify-content: flex-start;
+    gap: 10px;
+  }
+
+  .suggestionGrid button {
+    width: 100%;
+    min-height: var(--touch-min);
+    justify-content: flex-start;
+    text-align: left;
+  }
+}
+
+/* 待启动状态：只保留位移入场，去掉 opacity 淡入，第一帧即最终对比度（KI-UX-004）。 */
+.liveStatus {
+  width: fit-content;
+  max-width: 100%;
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px 4px 5px;
+  color: var(--brand-blue);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  background: var(--brand-blue-soft);
+  font-size: var(--fs-meta);
+  font-weight: 500;
+  animation: runtimeStatusEnterOffset .24s ease-out both;
+}
+
+.liveStatusIcon {
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  color: var(--brand-blue);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+}
+
+.liveStatusIcon svg {
+  animation: runtimeSpin 1.15s linear infinite;
+}
+
+.liveStatusDots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 1px;
+}
+
+.liveStatusDots i {
+  width: 3px;
+  height: 3px;
+  display: block;
+  border-radius: 50%;
+  background: var(--brand-blue);
+  animation: runtimeDot 1.2s ease-in-out infinite;
+}
+
+.liveStatusDots i:nth-child(2) { animation-delay: .16s; }
+.liveStatusDots i:nth-child(3) { animation-delay: .32s; }
+
+@keyframes runtimeStatusEnterOffset {
+  from { transform: translateY(-3px); }
+  to { transform: translateY(0); }
+}
+
+@keyframes runtimeSpin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes runtimeDot {
+  0%, 100% { opacity: .25; transform: translateY(0); }
+  50% { opacity: 1; transform: translateY(-2px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .liveStatus,
+  .liveStatusIcon svg,
+  .liveStatusDots i {
+    animation: none;
+  }
+
+  .suggestionGrid button:hover {
+    transform: none;
+  }
+}
+
+/* pending 用户气泡里的本轮附件：只读文件名 + 本地状态，不显示 fileId。 */
+.pendingAttachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.pendingAttachment {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--ink-soft);
+  font-size: var(--fs-meta);
+}
+
+.pendingAttachment > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pendingAttachment small {
+  flex: 0 0 auto;
+  /* 10.5px 小字按 AA 正文对比度处理：--ink-soft on --surface-soft ≈ 9.52:1。 */
+  color: var(--ink-soft);
+  font-size: var(--fs-meta);
+}

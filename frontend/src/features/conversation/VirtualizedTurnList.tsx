@@ -13,6 +13,9 @@ export interface TurnListItem {
   key: string;
 }
 
+/** 外部显式定位（如深链历史 Run 摘要）在写 scrollTop 前广播，虚拟列表据此让出首次贴底。 */
+export const CONVERSATION_SCROLL_INTENT_EVENT = 'conversation-scroll-intent';
+
 export interface TurnJumpRequest {
   /** 目标轮 key（runId 或 `pending`）。 */
   key: string;
@@ -144,65 +147,87 @@ function VirtualTurnRows<T extends TurnListItem>({
    */
   const stickToBottom = useRef(true);
   /**
-   * 首屏会经历“全量渲染 → 窗口化 → 实测高度”多次高度变化。在用户第一次
-   * 主动滚动之前，任何实测漂移都应当继续贴底；用户一旦上翻（滚轮/触摸/指针
-   * 或大幅位移）就立即停止，避免测量修正把用户拉回底部。
+   * T-229：首屏/切会话会经历“全量渲染 → 窗口化 → 实测高度”多次高度变化。
+   * 只有真实用户滚动意图（滚轮、触摸、滚动条拖拽、键盘翻页、逐轮跳转）才能
+   * 关闭首次贴底；程序化定位或测高造成的中间 gap 不得让首屏停在中段。
+   * 每次切会话同步重置，避免沿用上一会话的滚动状态。
    */
   const initialPin = useRef(true);
-  // 首帧窗口化发生在 follow 的“贴底”effect 之前；在真正到过底部之前的大 gap
-  // 不是用户上翻，不得据此关闭首次贴底。
-  const wasEverAtBottom = useRef(false);
+  const userScrollIntent = useRef(false);
+  const activeSessionKey = useRef(sessionKey);
   useEffect(() => {
-    stickToBottom.current = true;
-    initialPin.current = true;
-    wasEverAtBottom.current = false;
-  }, [sessionKey]);
-  useEffect(() => {
-    const stopInitialPin = () => { initialPin.current = false; };
-    const markUserScrolled = () => { initialPin.current = false; setUserScrolled(true); };
+    const markUserScrolled = () => {
+      userScrollIntent.current = true;
+      initialPin.current = false;
+      setUserScrolled(true);
+    };
+    const markPointerIntent = (event: PointerEvent) => {
+      // 点击消息内容不算滚动；只有滚动条拖拽（target 为滚动容器本身）才让位。
+      if (event.target !== scrollElement) return;
+      userScrollIntent.current = true;
+      initialPin.current = false;
+    };
+    const markKeyIntent = (event: KeyboardEvent) => {
+      if (!['ArrowUp', 'PageUp', 'Home', ' '].includes(event.key)) return;
+      userScrollIntent.current = true;
+      initialPin.current = false;
+    };
+    const markExplicitIntent = () => {
+      userScrollIntent.current = true;
+      initialPin.current = false;
+    };
     scrollElement.addEventListener('wheel', markUserScrolled, { passive: true });
     scrollElement.addEventListener('touchstart', markUserScrolled, { passive: true });
-    scrollElement.addEventListener('pointerdown', stopInitialPin);
+    scrollElement.addEventListener('pointerdown', markPointerIntent);
+    scrollElement.addEventListener('keydown', markKeyIntent);
+    scrollElement.addEventListener(CONVERSATION_SCROLL_INTENT_EVENT, markExplicitIntent);
     return () => {
       scrollElement.removeEventListener('wheel', markUserScrolled);
       scrollElement.removeEventListener('touchstart', markUserScrolled);
-      scrollElement.removeEventListener('pointerdown', stopInitialPin);
+      scrollElement.removeEventListener('pointerdown', markPointerIntent);
+      scrollElement.removeEventListener('keydown', markKeyIntent);
+      scrollElement.removeEventListener(CONVERSATION_SCROLL_INTENT_EVENT, markExplicitIntent);
     };
   }, [scrollElement]);
   useEffect(() => {
     const onScroll = () => {
       const gap = scrollElement.scrollHeight - scrollElement.scrollTop - scrollElement.clientHeight;
+      if (initialPin.current && !userScrollIntent.current) return;
       stickToBottom.current = gap < 96;
-      if (gap < 96) wasEverAtBottom.current = true;
-      if (gap > 400) {
+      if (!stickToBottom.current) {
         initialPin.current = false;
-        setUserScrolled(true);
+        if (userScrollIntent.current) setUserScrolled(true);
       }
     };
     scrollElement.addEventListener('scroll', onScroll, { passive: true });
     return () => scrollElement.removeEventListener('scroll', onScroll);
   }, [scrollElement]);
   useLayoutEffect(() => {
+    // 切会话（含空会话 → 长会话）：先同步重置贴底状态，再执行首屏贴底。
+    if (activeSessionKey.current !== sessionKey) {
+      activeSessionKey.current = sessionKey;
+      stickToBottom.current = true;
+      initialPin.current = true;
+      userScrollIntent.current = false;
+      setFocusKey(undefined);
+      setUserScrolled(false);
+    }
     if (focusKey) return;
-    const bottom = scrollElement.scrollHeight - scrollElement.clientHeight;
+    const bottom = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight);
     const gap = bottom - scrollElement.scrollTop;
-    // 有意图的上翻（gap 明显变大）必须先于 scroll 事件也能被这里识别，避免
-    // 流式 delta 触发的 layout effect 把用户拉回底部。
-    if (!initialPin.current && (!stickToBottom.current || gap >= 96)) {
-      stickToBottom.current = false;
+    if (initialPin.current && !userScrollIntent.current) {
+      if (Math.abs(gap) > 1) scrollElement.scrollTop = bottom;
       return;
     }
-    if (initialPin.current && gap >= 600) {
-      // 还没到过底部：这是首帧（follow 贴底 effect 尚未执行），继续等待。
-      if (!wasEverAtBottom.current) return;
-      initialPin.current = false;
+    // 有意图的上翻（gap 明显变大）必须先于 scroll 事件也能被这里识别，避免
+    // 流式 delta 触发的 layout effect 把用户拉回底部。
+    if (!stickToBottom.current || gap >= 96) {
       stickToBottom.current = false;
       return;
     }
     if (Math.abs(gap) <= 1) return;
     scrollElement.scrollTop = bottom;
-    if (gap < 96) wasEverAtBottom.current = true;
-  }, [focusKey, scrollElement, totalSize, virtualItems.length]);
+  }, [focusKey, scrollElement, sessionKey, totalSize, virtualItems.length]);
 
   // 点选导航：目标行可能没有 DOM，必须让 virtualizer 先把它纳入窗口再滚。
   useEffect(() => {
@@ -210,6 +235,7 @@ function VirtualTurnRows<T extends TurnListItem>({
     appliedJump.current = jump.token;
     // 点选导航是明确的“离开底部”意图，后续测高不得再把视口拉回去。
     initialPin.current = false;
+    userScrollIntent.current = true;
     stickToBottom.current = false;
     if (jump.key === liveTailKey) {
       scrollElement.scrollTo({ top: scrollElement.scrollHeight, behavior: reducedMotion ? 'auto' : 'smooth' });

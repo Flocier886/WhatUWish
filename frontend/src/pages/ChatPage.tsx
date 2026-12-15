@@ -21,7 +21,7 @@ import type { PendingRunState } from '@/features/conversation/PendingRunMessage'
 import { buildConversationTurns } from '@/features/conversation/conversation-turns';
 import { ConversationTurnNavigator } from '@/features/conversation/ConversationTurnNavigator';
 import { useActiveTurnKey } from '@/features/conversation/useActiveTurnKey';
-import type { TurnJumpRequest } from '@/features/conversation/VirtualizedTurnList';
+import { CONVERSATION_SCROLL_INTENT_EVENT, type TurnJumpRequest } from '@/features/conversation/VirtualizedTurnList';
 import { UserInputDock } from '@/features/conversation/UserInputDock';
 import {
   deriveSessionUserInputs, dispatchComposerFocusEvent, requestComposerFocus, requestUserInputDockFocus,
@@ -494,7 +494,11 @@ export function ChatPage() {
   // T-11：delta 只更新草稿、不新增事件；把草稿文本长度纳入 changeKey 才能跟随增长。
   const liveDraftVersion = Object.values(state.llmDraftsByInvocationId ?? {})
     .reduce((sum, draft) => sum + draft.content.length + draft.reasoning.length, 0);
-  const { onScroll, hasUnreadOutput, returnToLatest } = useFollowLatestOutput(conversationRef, `${state.selectedRunId ?? ''}:${activeEvents.length}:${liveDraftVersion}:${state.streamState}`);
+  const { onScroll, hasUnreadOutput, returnToLatest } = useFollowLatestOutput(
+    conversationRef,
+    `${state.activeSessionId}:${state.selectedRunId ?? ''}:${activeEvents.length}:${liveDraftVersion}:${state.streamState}`,
+    state.activeSessionId,
+  );
   const sessionRunIds = useMemo(() => state.runIdsBySession[state.activeSessionId] ?? [], [state.activeSessionId, state.runIdsBySession]);
   /** 当前会话最近一条仍在执行（CONNECTING/RUNNING）的 Run，用于停止入口。 */
   const activeRunId = useMemo(() => {
@@ -1295,13 +1299,20 @@ export function ChatPage() {
     element.scrollTop = anchor.top + (element.scrollHeight - anchor.height);
   }, [state.activeSessionId, state.runIdsBySession]);
 
-  // 打开已完成/失败/取消的历史 Run 时，首屏定位到过程摘要，保证结论与“展开 N 步”可见；
-  // 实时流式运行仍跟随最新输出，不改变用户正在观看的滚动位置。
-  const focusRunId = state.selectedRunId ?? sessionRunIds.at(-1);
-  const focusRun = focusRunId ? state.runsById[focusRunId] : undefined;
+  // T-229：只在显式打开某个历史 Run（深链 / 检查器 ?run=）时定位其过程摘要。
+  // 默认会话首屏由 VirtualizedTurnList + useFollowLatestOutput 负责贴底/最新摘要：
+  // 1) sessionRunIds 来自 started_at DESC 的摘要页，末尾是最旧 Run，不能作为默认焦点；
+  // 2) 后台逐轮水合的 REPLAY_LOADED 会通过 addRun 改写 selectedRunId，若依赖它做
+  //    rAF 定位，多个水合响应会与首屏贴底竞争，把长会话拉到中段。
+  const explicitFocusRunId = runIdForInspector && runInSession ? runIdForInspector : undefined;
+  const focusRun = explicitFocusRunId ? state.runsById[explicitFocusRunId] : undefined;
   const historicalTerminal = focusRun?.isHistorical === true
     && (focusRun.status === 'COMPLETED' || focusRun.status === 'FAILED' || focusRun.status === 'CANCELLED');
   useEffect(() => {
+    if (!explicitFocusRunId) suppressAutoRunFocus.current = false;
+  }, [explicitFocusRunId, state.runIdsBySession]);
+  useEffect(() => {
+    if (!explicitFocusRunId) return;
     if (suppressAutoRunFocus.current) {
       suppressAutoRunFocus.current = false;
       return;
@@ -1322,10 +1333,12 @@ export function ChatPage() {
         return;
       }
       const top = node.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop - 12;
+      // 显式定位到历史 Run 摘要时先广播滚动意图，避免虚拟列表首屏贴底把视图拉回底部。
+      container.dispatchEvent(new Event(CONVERSATION_SCROLL_INTENT_EVENT));
       container.scrollTop = Math.max(0, top);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [focusRun?.runId, focusRun?.status, historicalTerminal]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [explicitFocusRunId, focusRun?.runId, focusRun?.status, historicalTerminal]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const actions = <>
     {displaySessionViewState === 'READY' && <IconButton ref={inspectorTriggerRef} size="sm" label={inspectorOpen ? '关闭检查器' : '打开检查器'}

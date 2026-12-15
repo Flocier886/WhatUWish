@@ -57,6 +57,8 @@ export function WorkbenchLayout({ title, subtitle, actions, children, titleAs = 
       layer?.querySelector<HTMLElement>(FOCUSABLE)?.focus({ preventScroll: true });
     }
     const onKeyDown = (event: KeyboardEvent) => {
+      // 上层菜单（账号菜单/对话框）处理过 Esc 后不得再关闭抽屉。
+      if (event.defaultPrevented) return;
       if (event.key === 'Escape') { setMobileNavOpen(false); return; }
       if (event.key !== 'Tab' || !layer) return;
       const focusable = Array.from(layer.querySelectorAll<HTMLElement>(FOCUSABLE));
@@ -156,9 +158,9 @@ export function WorkbenchLayout({ title, subtitle, actions, children, titleAs = 
       <main className="wb-stage">{children}</main>
     </div>
     {mobileNavOpen && <>
-      <button type="button" className="mobile-session-backdrop" aria-label="点击遮罩关闭会话导航" onClick={() => setMobileNavOpen(false)} />
-      <div ref={mobileLayerRef} className="mobile-session-layer" role="dialog" aria-modal="true" aria-label="会话导航" tabIndex={-1}>
-        <IconButton className="sheet-dismiss" label="关闭会话导航" size="sm" onClick={() => setMobileNavOpen(false)}><X size={18} aria-hidden="true" /></IconButton>
+      <button type="button" className="wb-mobile-session-backdrop" aria-label="点击遮罩关闭会话导航" onClick={() => setMobileNavOpen(false)} />
+      <div ref={mobileLayerRef} className="wb-mobile-session-layer" role="dialog" aria-modal="true" aria-label="会话导航" tabIndex={-1}>
+        <IconButton className="wb-sheet-dismiss" label="关闭会话导航" size="sm" onClick={() => setMobileNavOpen(false)}><X size={18} aria-hidden="true" /></IconButton>
         {navigation(mobileSearchRef, true)}
       </div>
     </>}

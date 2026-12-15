@@ -125,4 +125,25 @@ describe('AccountMenu', () => {
     expect(logoutAll).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
+
+  it('T-229：Esc 只关闭账号菜单、归还触发按钮焦点，不触发外层 Esc', () => {
+    renderRoleMenu('USER');
+    const trigger = screen.getByRole('button', { name: /账号菜单/ });
+    const outer = vi.fn();
+    document.addEventListener('keydown', outer);
+    try {
+      trigger.focus();
+      fireEvent.click(trigger);
+      expect(screen.getByRole('menu', { name: '账号菜单' })).toBeInTheDocument();
+      expect(trigger).toHaveAttribute('aria-expanded', 'true');
+
+      fireEvent.keyDown(trigger, { key: 'Escape' });
+      expect(screen.queryByRole('menu', { name: '账号菜单' })).not.toBeInTheDocument();
+      expect(trigger).toHaveAttribute('aria-expanded', 'false');
+      expect(trigger).toHaveFocus();
+      expect(outer).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener('keydown', outer);
+    }
+  });
 });

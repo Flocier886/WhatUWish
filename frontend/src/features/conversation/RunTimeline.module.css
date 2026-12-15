@@ -1,8 +1,4 @@
 /* 阅读流：过程折叠为一行，展开后按 sequence 呈现叙述与工具活动。 */
-.run {
-  display: grid;
-  gap: 18px;
-}
 
 /* A 无卡时间线：Run header 单行 38px，只用底部 1px 线，不再套运行大卡。 */
 .runHead {

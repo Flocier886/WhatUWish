@@ -242,6 +242,55 @@ describe('TaskComposer', () => {
     await user.click(within(menu).getByRole('option', { name: /课程运营 Agent/ }));
     expect(onSelect).toHaveBeenCalledWith('course-ops-agent');
   });
+
+  it('T-229：Agent picker Esc 关闭并归还焦点，键盘选中后焦点回 trigger', async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false} onSelect={onSelect} onSubmit={vi.fn()} />);
+    const trigger = screen.getByRole('button', { name: '研究分析 Agent' });
+    trigger.focus();
+
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('listbox', { name: '选择可用 Agent' })).toBeInTheDocument();
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('listbox', { name: '选择可用 Agent' })).not.toBeInTheDocument();
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(trigger).toHaveFocus();
+
+    await user.keyboard('{Enter}');
+    await user.keyboard('{Tab}');
+    const firstOption = screen.getAllByRole('option')[0];
+    expect(firstOption).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(onSelect).toHaveBeenCalledWith('research-react-agent');
+    expect(screen.queryByRole('listbox', { name: '选择可用 Agent' })).not.toBeInTheDocument();
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(trigger).toHaveFocus();
+  });
+
+  it('T-229：更多操作面板 Esc 关闭并把焦点归还触发按钮', async () => {
+    const user = userEvent.setup();
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false} onSelect={vi.fn()} onSubmit={vi.fn()} />);
+    const more = screen.getByRole('button', { name: '更多操作' });
+    await user.click(more);
+    const panel = screen.getByRole('group', { name: '更多操作' });
+    expect(panel).toBeInTheDocument();
+    expect(more).toHaveAttribute('aria-expanded', 'true');
+
+    within(panel).getByRole('button', { name: '会话文件' }).focus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('group', { name: '更多操作' })).not.toBeInTheDocument();
+    expect(more).toHaveAttribute('aria-expanded', 'false');
+    expect(more).toHaveFocus();
+
+    // 外部点击关闭保持不变
+    await user.click(more);
+    expect(screen.getByRole('group', { name: '更多操作' })).toBeInTheDocument();
+    await user.click(screen.getByLabelText('消息'));
+    expect(screen.queryByRole('group', { name: '更多操作' })).not.toBeInTheDocument();
+  });
 });
 
 function fileView(fileId: string, name: string, sessionId: string): ConversationFile {

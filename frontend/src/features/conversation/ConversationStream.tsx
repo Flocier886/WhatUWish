@@ -38,6 +38,7 @@ import {
 import { TurnActionBar, type TurnAction } from './TurnActionBar';
 import { VirtualizedTurnList, type TurnJumpRequest } from './VirtualizedTurnList';
 import styles from './RunTimeline.module.css';
+import surface from './ConversationSurface.module.css';
 
 /** T-20261212-148：回合替代操作由页面编排，组件只消费状态与回调。 */
 export interface TurnSupersedeActions {
@@ -77,7 +78,7 @@ function InputFileImage({ sessionId, file }: { sessionId: string; file: InputFil
     }).catch(() => { if (active) setImageUrl(undefined); });
     return () => { active = false; if (url) URL.revokeObjectURL(url); };
   }, [file.fileId, file.status, sessionId]);
-  return imageUrl ? <img className="conversation-input-image" src={imageUrl} alt={file.name} /> : null;
+  return imageUrl ? <img className={surface.inputImage} src={imageUrl} alt={file.name} /> : null;
 }
 
 function formatDuration(durationMs: number | null): string | undefined {
@@ -840,8 +841,8 @@ function RunConversation({
     }
   };
 
-  return <article className={`conversation-run ${styles.run}`} data-run-id={run.runId}>
-    {run.task && <div className="conversation-message conversation-user"><span className="conversation-avatar user-avatar">你</span><div className="message-bubble">
+  return <article className={`${surface.run} conversation-run`} data-run-id={run.runId}>
+    {run.task && <div className={`${surface.message} ${surface.messageUser}`}><span className={`${surface.avatar} ${surface.userAvatar}`}>你</span><div className={surface.bubble}>
       {userPrompt.visibleContent && <p>{userPrompt.visibleContent}</p>}
       {userPrompt.conversationSelections.length > 0 && <p className={styles.promptContextMarker} data-testid="quoted-conversation-count">
         引用 {userPrompt.conversationSelections.length} 段对话
@@ -852,14 +853,14 @@ function RunConversation({
       {userPrompt.webElementAttachments.length > 0 && <p className={styles.promptContextMarker} data-testid="web-element-count">
         {userPrompt.webElementAttachments.length} 个网页元素
       </p>}
-      {inputFiles.length > 0 && <div className="conversation-input-files" aria-label="本轮输入文件">{inputFiles.map((file) =>
+      {inputFiles.length > 0 && <div className={surface.inputFiles} aria-label="本轮输入文件">{inputFiles.map((file) =>
         <button type="button" key={file.fileId} disabled={file.status !== 'AVAILABLE'}
           title={file.status === 'AVAILABLE' ? `查看 ${file.name}` : '文件已移除或不可用'}
           onClick={() => { void openInput(file); }}><FileText size={15} /><span>{file.name}</span><small>{file.size.toLocaleString()} B</small></button>)}</div>}
       {inputFiles.map((file) => <InputFileImage key={file.fileId} sessionId={run.sessionId} file={file} />)}
       {fileError && <small role="alert">{fileError}</small>}
     </div></div>}
-    <div className="conversation-message conversation-agent"><span className="conversation-avatar agent-avatar"><Bot size={15} /></span><div className="agent-message-content">
+    <div className={surface.message}><span className={`${surface.avatar} ${surface.agentAvatar}`}><Bot size={15} /></span><div className={`${surface.agentContent} agent-message-content`}>
       <div className={styles.runHead}>
         {hasProcess && !notReady ? <button type="button" className={styles.runSummary} data-run-summary
           aria-expanded={processOpen}
@@ -1032,14 +1033,14 @@ export function ConversationStream({ state, operationsByRunId = {}, desktopContr
   const liveTailKey = turns.at(-1)?.key;
   const lastRunId = [...turns].reverse().find((turn) => turn.runId)?.runId;
   const loadIssue = [...state.issues].reverse().find((issue) => issue.sessionId === state.activeSessionId && issue.id.startsWith('conversation-'));
-  if (runs.length === 0 && loadIssue) return <section className="conversation-welcome" role="alert">
+  if (runs.length === 0 && loadIssue) return <section className="wb-conversation-welcome" role="alert">
     <CircleAlert size={24} /><h1>无法打开此会话</h1><p>{loadIssue.message}</p>
   </section>;
-  if (runs.length === 0 && !pendingRun) return <section className="conversation-welcome">
-    <img className="welcome-mark" src="/whatuwish-logo.png" alt="" />
+  if (runs.length === 0 && !pendingRun) return <section className="wb-conversation-welcome">
+    <img className={surface.welcomeMark} src="/whatuwish-logo.png" alt="" />
     <h1>有什么可以一起推进的吗？</h1>
     <p>把需求、问题或要测试的 Agent 任务交给我。过程、工具调用和最终结果都会留在当前会话里。</p>
-    <div className="suggestion-grid" aria-label="建议提示">
+    <div className={surface.suggestionGrid} aria-label="建议提示">
       {welcomeSuggestions.map((suggestion) => <button key={suggestion} type="button" onClick={() => onSuggestionSelect?.(suggestion)}>{suggestion}</button>)}
     </div>
   </section>;
@@ -1054,7 +1055,7 @@ export function ConversationStream({ state, operationsByRunId = {}, desktopContr
   };
 
   return <section className="conversation-stream" aria-label="当前会话消息">
-    {(hasEarlierRuns || loadingEarlierRuns) && <div className="conversation-earlier">
+    {(hasEarlierRuns || loadingEarlierRuns) && <div className={surface.earlier}>
       <button type="button" disabled={loadingEarlierRuns} onClick={onLoadEarlier}>
         {loadingEarlierRuns ? '正在加载更早记录…' : '加载更早记录'}
       </button>

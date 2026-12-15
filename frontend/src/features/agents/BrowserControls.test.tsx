@@ -19,6 +19,7 @@ describe('BrowserRelayControl', () => {
       relayUrl: 'ws://localhost/api/v1/browser/relay',
     }, window.location.origin));
     expect(screen.getByText('码 123456')).toBeInTheDocument();
+    expect(screen.getByText('码 123456')).not.toHaveClass('field-error');
     vi.unstubAllGlobals();
   });
 
@@ -31,7 +32,9 @@ describe('BrowserRelayControl', () => {
       source: window,
       data: { source: 'whatuwish-extension', type: 'browser-pair-result', ok: false, error: 'relay offline' },
     })));
-    expect(await screen.findByTitle('relay offline')).toHaveTextContent('连接失败');
+    const error = await screen.findByTitle('relay offline');
+    expect(error).toHaveTextContent('连接失败');
+    expect(error).toHaveClass('field-error');
     vi.unstubAllGlobals();
   });
 
@@ -100,7 +103,9 @@ describe('BrowserRelayControl', () => {
     vi.spyOn(window, 'open').mockReturnValue(null);
     render(<AgentBrowserControl />);
     fireEvent.click(await screen.findByRole('button', { name: '启动 Agent 浏览器' }));
-    expect(await screen.findByTitle('请允许弹出窗口')).toHaveTextContent('不可用');
+    const error = await screen.findByTitle('请允许弹出窗口');
+    expect(error).toHaveTextContent('不可用');
+    expect(error).toHaveClass('field-error');
     expect(screen.getByRole('button', { name: '启动 Agent 浏览器' })).toBeInTheDocument();
     vi.unstubAllGlobals();
   });
