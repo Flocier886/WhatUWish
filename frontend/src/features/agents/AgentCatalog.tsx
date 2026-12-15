@@ -1,6 +1,6 @@
 import { Bot, RefreshCw } from 'lucide-react';
 import type { AgentSummary } from '@/domain/runtime/types';
-import { EmptyState } from '@/components/shared/EmptyState';
+import { EmptyState } from '@/components/ui';
 import { AgentOption } from './AgentOption';
 
 export function AgentCatalog({ agents, selectedAgentId, onSelect, loading, onRefresh }: { agents: AgentSummary[]; selectedAgentId?: string; onSelect(agentId: string): void; loading: boolean; onRefresh(): void }) {

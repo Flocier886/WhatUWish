@@ -335,6 +335,9 @@
 .errorStateTitle { margin: 0; color: var(--ink); font-size: var(--text-lg); font-weight: 600; }
 .errorStateDescription { margin: 0; max-width: 60ch; color: var(--ink-soft); font-size: var(--text-body); }
 .errorStateMeta { color: var(--muted); font-family: var(--font-mono); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.errorStateDetails { margin: 0; color: var(--muted); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.errorStateDetails summary { cursor: pointer; }
+.errorStateDetails code { font-family: var(--font-mono); }
 .errorStateActions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
 
 .segmented {

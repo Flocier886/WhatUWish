@@ -1,6 +1,7 @@
 import { lazy } from 'react';
 import { Route, Routes } from 'react-router-dom';
 import type { RuntimeDataSource } from '@/gateways/RuntimeDataSource';
+import { ToastProvider } from '@/components/ui';
 import { ProtectedWorkspace } from './ProtectedWorkspace';
 import { LazyRoute } from './RouteFallback';
 
@@ -27,19 +28,21 @@ const NotFoundPage = lazy(loadNotFoundPage);
 
 /** 路由表：登录页公开；工作台、会话、产物、图片与内部新建会话都受守卫保护。 */
 export function App({ dataSource }: { dataSource?: RuntimeDataSource } = {}) {
-  return <Routes>
-    <Route path="/login" element={<LazyRoute key="login" page={LoginPage} loader={loadLoginPage} />} />
-    <Route element={<ProtectedWorkspace dataSource={dataSource} />}>
-      <Route path="/" element={<LazyRoute key="home" page={HomePage} loader={loadHomePage} />} />
-      {/* 会话与 Run 深链共用 ChatPage 实例，保持原有 URL 内切换语义。 */}
-      <Route path="/c/:sessionId" element={<LazyRoute key="chat" page={ChatPage} loader={loadChatPage} />} />
-      <Route path="/c/:sessionId/runs/:runId" element={<LazyRoute key="chat" page={ChatPage} loader={loadChatPage} />} />
-      <Route path="/artifacts" element={<LazyRoute key="artifacts" page={ArtifactsPage} loader={loadArtifactsPage} />} />
-      <Route path="/files" element={<LazyRoute key="files" page={FilesPage} loader={loadFilesPage} />} />
-      <Route path="/images" element={<LazyRoute key="images" page={ImagesPage} loader={loadImagesPage} />} />
-      <Route path="/archive" element={<LazyRoute key="archive" page={ArchivePage} loader={loadArchivePage} componentProps={{ dataSource }} />} />
-      <Route path="/new" element={<LazyRoute key="new-session" page={NewSessionPage} loader={loadNewSessionPage} />} />
-    </Route>
-    <Route path="*" element={<LazyRoute key="not-found" page={NotFoundPage} loader={loadNotFoundPage} />} />
-  </Routes>;
+  return <ToastProvider>
+    <Routes>
+      <Route path="/login" element={<LazyRoute key="login" page={LoginPage} loader={loadLoginPage} />} />
+      <Route element={<ProtectedWorkspace dataSource={dataSource} />}>
+        <Route path="/" element={<LazyRoute key="home" page={HomePage} loader={loadHomePage} />} />
+        {/* 会话与 Run 深链共用 ChatPage 实例，保持原有 URL 内切换语义。 */}
+        <Route path="/c/:sessionId" element={<LazyRoute key="chat" page={ChatPage} loader={loadChatPage} />} />
+        <Route path="/c/:sessionId/runs/:runId" element={<LazyRoute key="chat" page={ChatPage} loader={loadChatPage} />} />
+        <Route path="/artifacts" element={<LazyRoute key="artifacts" page={ArtifactsPage} loader={loadArtifactsPage} />} />
+        <Route path="/files" element={<LazyRoute key="files" page={FilesPage} loader={loadFilesPage} />} />
+        <Route path="/images" element={<LazyRoute key="images" page={ImagesPage} loader={loadImagesPage} />} />
+        <Route path="/archive" element={<LazyRoute key="archive" page={ArchivePage} loader={loadArchivePage} componentProps={{ dataSource }} />} />
+        <Route path="/new" element={<LazyRoute key="new-session" page={NewSessionPage} loader={loadNewSessionPage} />} />
+      </Route>
+      <Route path="*" element={<LazyRoute key="not-found" page={NotFoundPage} loader={loadNotFoundPage} />} />
+    </Routes>
+  </ToastProvider>;
 }

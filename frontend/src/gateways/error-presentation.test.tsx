@@ -74,7 +74,9 @@ describe('ErrorNotice', () => {
     }));
     const { container } = render(<ErrorNotice presentation={presentation} />);
 
-    expect(screen.getByRole('alert')).toHaveTextContent('服务出现异常，请联系支持');
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveAttribute('data-variant', 'page');
+    expect(alert).toHaveTextContent('服务出现异常，请联系支持');
     const details = container.querySelector('details');
     expect(details).not.toBeNull();
     expect(details).not.toHaveAttribute('open');
@@ -89,6 +91,7 @@ describe('ErrorNotice', () => {
       onAction={onAction}
     />);
 
+    expect(screen.getByRole('alert')).toHaveAttribute('data-variant', 'inline');
     fireEvent.click(screen.getByRole('button', { name: '重试' }));
     expect(onAction).toHaveBeenCalledTimes(1);
   });

@@ -3,10 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { Button } from './Button';
-import { FormField } from './FormField';
 import { IconButton } from './IconButton';
 import { Input } from './Input';
-import { SegmentedControl } from './SegmentedControl';
 import { Select } from './Select';
 import { Textarea } from './Textarea';
 
@@ -122,58 +120,6 @@ describe('Textarea', () => {
     render(<Textarea label="备注" value="abc" maxLength={10} showCount disabled onChange={() => {}} />);
     expect(screen.getByText('3 / 10')).toBeInTheDocument();
     expect(screen.getByLabelText('备注')).toBeDisabled();
-  });
-});
-
-describe('FormField', () => {
-  it('渲染 label 与控件', () => {
-    render(<FormField label="成员" htmlFor="member"><input id="member" /></FormField>);
-    expect(screen.getByLabelText('成员')).toBeInTheDocument();
-  });
-
-  it('错误优先展示并保留帮助文本', () => {
-    render(<FormField label="成员" help="请输入登录名。" error="成员不存在。"><input /></FormField>);
-    expect(screen.getByRole('alert')).toHaveTextContent('成员不存在。');
-    expect(screen.getByText('请输入登录名。')).toBeInTheDocument();
-  });
-
-  it('必填标记为装饰且不进入可访问名称', () => {
-    render(<FormField label="邮箱" htmlFor="email" required><input id="email" /></FormField>);
-    expect(screen.getByText('*')).toHaveAttribute('aria-hidden', 'true');
-    expect(screen.getByLabelText(/邮箱/)).toBeInTheDocument();
-  });
-});
-
-describe('SegmentedControl', () => {
-  const options = [
-    { value: 'all', label: '全部' },
-    { value: 'running', label: '运行中' },
-    { value: 'archived', label: '已归档' },
-  ];
-
-  it('渲染 radiogroup 并标出选中项', () => {
-    render(<SegmentedControl ariaLabel="运行筛选" options={options} value="running" onChange={() => {}} />);
-    expect(screen.getByRole('radiogroup', { name: '运行筛选' })).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: '运行中' })).toHaveAttribute('aria-checked', 'true');
-  });
-
-  it('方向键移动并选择，焦点跟随', async () => {
-    const user = userEvent.setup();
-    const onChange = vi.fn();
-    render(<SegmentedControl ariaLabel="运行筛选" options={options} value="all" onChange={onChange} />);
-    await user.tab();
-    expect(screen.getByRole('radio', { name: '全部' })).toHaveFocus();
-    await user.keyboard('{ArrowRight}');
-    expect(onChange).toHaveBeenCalledWith('running');
-  });
-
-  it('禁用分段不被点击选择', async () => {
-    const user = userEvent.setup();
-    const onChange = vi.fn();
-    render(<SegmentedControl ariaLabel="筛选" options={[{ value: 'a', label: 'A' }, { value: 'b', label: 'B', disabled: true }]}
-      value="a" onChange={onChange} />);
-    await user.click(screen.getByRole('radio', { name: 'B' }));
-    expect(onChange).not.toHaveBeenCalled();
   });
 });
 

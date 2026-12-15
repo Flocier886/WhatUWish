@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { Badge } from './Badge';
@@ -7,7 +7,7 @@ import { EmptyState } from './EmptyState';
 import { ErrorState } from './ErrorState';
 import { InlineNotice } from './InlineNotice';
 import { Skeleton } from './Skeleton';
-import { Toast, ToastRegion } from './Toast';
+import { Toast, ToastProvider, ToastRegion, useToast } from './Toast';
 
 describe('InlineNotice', () => {
   it('信息提示使用 status 并显示标题与正文', () => {
@@ -57,6 +57,109 @@ describe('Toast', () => {
     render(<Toast title="已保存" onDismiss={onDismiss} />);
     await user.click(screen.getByRole('button', { name: '关闭通知' }));
     expect(onDismiss).toHaveBeenCalledOnce();
+  });
+});
+
+function ToastHarness() {
+  const { notify, dismiss } = useToast();
+  return <>
+    <Button onClick={() => notify({ tone: 'success', title: '成功通知' })}>触发成功</Button>
+    <Button onClick={() => notify({ tone: 'error', title: '错误通知' })}>触发错误</Button>
+    <Button onClick={() => notify({ tone: 'warning', title: '警告通知' })}>触发警告</Button>
+    <Button onClick={() => notify({ tone: 'info', title: '信息通知' })}>触发信息</Button>
+    <Button onClick={() => notify({ tone: 'info', title: '手动关闭通知', duration: 0 })}>触发手动</Button>
+    <Button onClick={() => notify({ tone: 'success', title: '自定义时长通知', duration: 1000 })}>触发自定义时长</Button>
+    <Button onClick={dismiss}>清空通知</Button>
+  </>;
+}
+
+describe('ToastProvider', () => {
+  it('4 tone 共用一个 region，同一时刻只显示一条，role 按 tone 切换', async () => {
+    const user = userEvent.setup();
+    render(<ToastProvider><ToastHarness /></ToastProvider>);
+
+    await user.click(screen.getByRole('button', { name: '触发信息' }));
+    expect(document.querySelectorAll('[aria-live]')).toHaveLength(1);
+    expect(screen.getByRole('status')).toHaveTextContent('信息通知');
+
+    await user.click(screen.getByRole('button', { name: '触发成功' }));
+    expect(screen.getByRole('status')).toHaveTextContent('成功通知');
+    expect(screen.queryByText('信息通知')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '触发警告' }));
+    expect(screen.getByRole('status')).toHaveTextContent('警告通知');
+    expect(screen.queryByText('成功通知')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '触发错误' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('错误通知');
+    expect(screen.queryByText('警告通知')).not.toBeInTheDocument();
+    expect(document.querySelectorAll('[aria-live]')).toHaveLength(1);
+  });
+
+  it('默认自动消失；duration 可配，duration<=0 保留到手动关闭', () => {
+    vi.useFakeTimers();
+    try {
+      render(<ToastProvider defaultDuration={1000}><ToastHarness /></ToastProvider>);
+
+      fireEvent.click(screen.getByRole('button', { name: '触发成功' }));
+      expect(screen.getByRole('status')).toHaveTextContent('成功通知');
+      act(() => { vi.advanceTimersByTime(999); });
+      expect(screen.getByText('成功通知')).toBeInTheDocument();
+      act(() => { vi.advanceTimersByTime(2); });
+      expect(screen.queryByText('成功通知')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: '触发自定义时长' }));
+      expect(screen.getByRole('status')).toHaveTextContent('自定义时长通知');
+      act(() => { vi.advanceTimersByTime(1001); });
+      expect(screen.queryByText('自定义时长通知')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: '触发手动' }));
+      act(() => { vi.advanceTimersByTime(100000); });
+      expect(screen.getByRole('status')).toHaveTextContent('手动关闭通知');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('出现与消失不抢焦点，dismiss 可点击并保持键盘语义', async () => {
+    const user = userEvent.setup();
+    render(<ToastProvider>
+      <button type="button">背景控件</button>
+      <ToastHarness />
+    </ToastProvider>);
+    const background = screen.getByRole('button', { name: '背景控件' });
+    background.focus();
+    expect(background).toHaveFocus();
+
+    fireEvent.click(screen.getByRole('button', { name: '触发成功' }));
+    expect(background).toHaveFocus();
+    expect(screen.getByRole('status')).toHaveTextContent('成功通知');
+
+    await user.click(screen.getByRole('button', { name: '关闭通知' }));
+    expect(screen.queryByText('成功通知')).not.toBeInTheDocument();
+  });
+
+  it('不铺 inert 阻断背景，键盘可操作背景与关闭按钮', async () => {
+    const user = userEvent.setup();
+    const onBackground = vi.fn();
+    render(<ToastProvider>
+      <button type="button" onClick={onBackground}>背景按钮</button>
+      <ToastHarness />
+    </ToastProvider>);
+    await user.click(screen.getByRole('button', { name: '触发成功' }));
+    expect(screen.getByRole('status')).toHaveTextContent('成功通知');
+    expect(document.querySelector('[inert]')).toBeNull();
+
+    const background = screen.getByRole('button', { name: '背景按钮' });
+    background.focus();
+    await user.keyboard('{Enter}');
+    expect(onBackground).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('status')).toHaveTextContent('成功通知');
+
+    const dismiss = screen.getByRole('button', { name: '关闭通知' });
+    dismiss.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.queryByText('成功通知')).not.toBeInTheDocument();
   });
 });
 
@@ -136,5 +239,13 @@ describe('ErrorState', () => {
   it('offline 变体使用 data 属性区分网络错误', () => {
     render(<ErrorState title="连接已断开" description="恢复网络后重试。" variant="offline" />);
     expect(screen.getByRole('alert')).toHaveAttribute('data-variant', 'offline');
+  });
+
+  it('details 默认折叠渲染 traceId', () => {
+    render(<ErrorState title="加载失败" details={{ label: '详情', traceId: 'trace-details' }} />);
+    const details = screen.getByText('详情').closest('details');
+    expect(details).not.toBeNull();
+    expect(details).not.toHaveAttribute('open');
+    expect(details).toHaveTextContent('trace-details');
   });
 });

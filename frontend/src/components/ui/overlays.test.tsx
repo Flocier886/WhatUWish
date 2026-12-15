@@ -7,7 +7,6 @@ import { Dialog } from './Dialog';
 import { IconButton } from './IconButton';
 import { Input } from './Input';
 import { Sheet } from './Sheet';
-import { Tooltip } from './Tooltip';
 
 function DialogHarness({ dismissible = true }: { dismissible?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -191,19 +190,43 @@ describe('Sheet', () => {
   });
 });
 
-describe('Tooltip', () => {
-  it('focus 立即显示并在 blur 后隐藏', async () => {
+describe('IconButton tooltip', () => {
+  it('focus 立即显示并用 aria-describedby 关联，blur 后隐藏', async () => {
     const user = userEvent.setup();
-    render(<Tooltip content="删除会话"><IconButton label="删除会话"><span aria-hidden="true">x</span></IconButton></Tooltip>);
+    render(<IconButton label="删除会话" tooltip="删除会话"><span aria-hidden="true">x</span></IconButton>);
     await user.tab();
-    expect(screen.getByRole('tooltip')).toHaveTextContent('删除会话');
+    const button = screen.getByRole('button', { name: '删除会话' });
+    const tooltip = screen.getByRole('tooltip');
+    expect(tooltip).toHaveTextContent('删除会话');
+    expect(button).toHaveAccessibleName('删除会话');
+    expect(button).toHaveAttribute('aria-describedby', tooltip.id);
+    // 自定义 tooltip 已接管提示，不再输出原生 title 避免双重提示。
+    expect(button).not.toHaveAttribute('title');
     await user.tab();
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
   });
 
+  it('390 窄屏右侧按钮的 tooltip 不溢出视口', async () => {
+    const user = userEvent.setup();
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    try {
+      render(<IconButton label="右侧操作" tooltip="右侧操作"><span aria-hidden="true">+</span></IconButton>);
+      const button = screen.getByRole('button', { name: '右侧操作' });
+      vi.spyOn(button, 'getBoundingClientRect').mockReturnValue({
+        top: 20, left: 360, right: 400, bottom: 60, width: 40, height: 40, x: 360, y: 20, toJSON: () => ({}),
+      });
+      await user.tab();
+      const tooltip = screen.getByRole('tooltip');
+      expect(parseFloat(tooltip.style.left)).toBeLessThanOrEqual(390 - 240 - 8);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+    }
+  });
+
   it('Esc 关闭且焦点留在目标上', async () => {
     const user = userEvent.setup();
-    render(<Tooltip content="查看详情"><IconButton label="查看详情"><span aria-hidden="true">i</span></IconButton></Tooltip>);
+    render(<IconButton label="查看详情" tooltip="查看详情"><span aria-hidden="true">i</span></IconButton>);
     await user.tab();
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
@@ -213,7 +236,7 @@ describe('Tooltip', () => {
   it('hover 在延迟后显示', async () => {
     vi.useFakeTimers();
     try {
-      render(<Tooltip content="更多操作" delay={400}><IconButton label="更多操作"><span aria-hidden="true">+</span></IconButton></Tooltip>);
+      render(<IconButton label="更多操作" tooltip="更多操作" tooltipDelay={400}><span aria-hidden="true">+</span></IconButton>);
       fireEvent.mouseEnter(screen.getByRole('button', { name: '更多操作' }));
       expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
       act(() => { vi.advanceTimersByTime(450); });

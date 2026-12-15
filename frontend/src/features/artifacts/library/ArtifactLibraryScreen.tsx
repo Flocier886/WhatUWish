@@ -3,7 +3,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Badge, Button, Dialog, EmptyState, ErrorState, IconButton, InlineNotice, Input, Select, Skeleton, Toast, ToastRegion } from '@/components/ui';
+import { Badge, Button, Dialog, EmptyState, ErrorState, IconButton, InlineNotice, Input, Select, Skeleton, useToast, type ToastInput } from '@/components/ui';
 import { LibraryHeader } from '@/components/layout/LibraryHeader';
 import { isAppError } from '@/gateways/app-error';
 import type { ArtifactViewV1 } from '../view/ArtifactView';
@@ -38,11 +38,6 @@ export interface ArtifactLibraryScreenProps {
   sessionOptions: { value: string; label: string }[];
   /** 测试可注入受控内容源；生产沿用受认证的 run 作用域接口。 */
   dataSource?: ArtifactContentDataSource;
-}
-
-interface ToastState {
-  tone: 'success' | 'error';
-  title: string;
 }
 
 type DeepLinkState =
@@ -86,7 +81,7 @@ interface PreviewPanelProps {
   online: boolean;
   onClose(): void;
   onDelete(item: ArtifactViewV1): void;
-  onNotify(state: ToastState): void;
+  onNotify(state: ToastInput): void;
   panelRef?: Ref<HTMLElement>;
 }
 
@@ -200,10 +195,10 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
   const [deleteTarget, setDeleteTarget] = useState<ArtifactViewV1>();
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
-  const [toast, setToast] = useState<ToastState>();
   const [deepLink, setDeepLink] = useState<DeepLinkState>();
   const [detailToken, setDetailToken] = useState(0);
   const online = useOnlineStatus();
+  const { notify } = useToast();
   const searchRef = useRef<HTMLInputElement>(null);
   const keepButtonRef = useRef<HTMLButtonElement>(null);
   const listPaneRef = useRef<HTMLElement>(null);
@@ -317,12 +312,6 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
     setSelectedId('');
   }, [artifactParam, library.items]);
 
-  useEffect(() => {
-    if (!toast) return;
-    const timer = window.setTimeout(() => setToast(undefined), 4200);
-    return () => window.clearTimeout(timer);
-  }, [toast]);
-
   const applyFilter = (key: 'type' | 'session', value: string) => {
     const next = new URLSearchParams(searchParams);
     if (value) next.set(key, value);
@@ -388,7 +377,7 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
         setSearchParams(next, { replace: true });
       }
       setDeleteTarget(undefined);
-      setToast({ tone: 'success', title: '已删除 1 个产物。历史回放会显示为已删除。' });
+      notify({ tone: 'success', title: '已删除 1 个产物。历史回放会显示为已删除。' });
       window.setTimeout(() => {
         if (focusTarget) rowRefs.current.get(focusTarget.artifactId)?.focus();
         else listPaneRef.current?.focus();
@@ -460,7 +449,7 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
 
         {!selectedInList && artifactParam && deepLink && deepLink.artifactId === artifactParam && <div className={styles.deepLinkWrap}>
           {deepLink.status === 'READY' && <ArtifactPreviewPanel item={deepLink.item} sessionTitles={sessionTitles}
-            dataSource={contentSource} online={online} onClose={clearArtifactParam} onDelete={setDeleteTarget} onNotify={setToast}
+            dataSource={contentSource} online={online} onClose={clearArtifactParam} onDelete={setDeleteTarget} onNotify={notify}
             panelRef={previewPanelRef} />}
           {deepLink.status === 'LOADING' && <div className={styles.loading}>
             <Skeleton variant="list" lines={4} label="正在加载产物…" />
@@ -508,7 +497,7 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
                 <ChevronRight className={styles.rowChevron} size={16} aria-hidden="true" />
               </button>
               {selectedRow && selected && <ArtifactPreviewPanel item={selected} sessionTitles={sessionTitles}
-                dataSource={contentSource} online={online} onClose={clearArtifactParam} onDelete={setDeleteTarget} onNotify={setToast}
+                dataSource={contentSource} online={online} onClose={clearArtifactParam} onDelete={setDeleteTarget} onNotify={notify}
                 panelRef={previewPanelRef} />}
             </li>;
           })}
@@ -535,9 +524,5 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
         {deleteError && <p className={styles.pageError} role="alert">{deleteError}</p>}
       </div>}
     </Dialog>
-
-    <ToastRegion>
-      {toast && <Toast tone={toast.tone} title={toast.title} onDismiss={() => setToast(undefined)} />}
-    </ToastRegion>
   </div>;
 }

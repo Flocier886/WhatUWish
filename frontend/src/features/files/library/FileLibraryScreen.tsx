@@ -1,9 +1,9 @@
 import {
   Download, Eye, File as FileIcon, MoreHorizontal, RefreshCw, Trash2, UploadCloud, X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Badge, Button, Dialog, EmptyState, ErrorState, IconButton, InlineNotice, Input, Select, Skeleton, Toast, ToastRegion } from '@/components/ui';
+import { Badge, Button, Dialog, EmptyState, ErrorState, IconButton, InlineNotice, Input, Select, Skeleton, useToast } from '@/components/ui';
 import { LibraryHeader } from '@/components/layout/LibraryHeader';
 import { FileKindIcon } from '@/domain/files/filePresentation';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
@@ -23,11 +23,6 @@ export interface FileLibraryScreenProps {
   sessionTitles: Record<string, string>;
   sessionOptions: { value: string; label: string }[];
   activeSessionId: string;
-}
-
-interface ToastState {
-  tone: 'success' | 'error' | 'info';
-  title: string;
 }
 
 /** V-05：390 只保留拖拽区一个选择入口；窄屏不渲染工具栏重复上传按钮。 */
@@ -225,7 +220,7 @@ export function FileLibraryScreen({ sessionTitles, sessionOptions, activeSession
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
   const [archiving, setArchiving] = useState(false);
-  const [toast, setToast] = useState<ToastState>();
+  const { notify: showToast } = useToast();
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const keepButtonRef = useRef<HTMLButtonElement>(null);
@@ -251,7 +246,9 @@ export function FileLibraryScreen({ sessionTitles, sessionOptions, activeSession
 
   useEffect(() => { filtersRef.current = filters; }, [filters]);
 
-  const notify = (tone: ToastState['tone'], title: string) => setToast({ tone, title });
+  const notify = useCallback((tone: 'success' | 'error' | 'info', title: string) => {
+    showToast({ tone, title });
+  }, [showToast]);
   const uploads = useFileLibraryUploads({
     targetSessionId: activeSessionId,
     quota: quota.quota,
@@ -280,12 +277,6 @@ export function FileLibraryScreen({ sessionTitles, sessionOptions, activeSession
     }, 180);
     return () => window.clearTimeout(timer);
   }, [q, searchDraft, searchParams, setSearchParams]);
-
-  useEffect(() => {
-    if (!toast) return;
-    const timer = window.setTimeout(() => setToast(undefined), 4200);
-    return () => window.clearTimeout(timer);
-  }, [toast]);
 
   const applySession = (value: string) => {
     const next = new URLSearchParams(searchParams);
@@ -554,9 +545,5 @@ export function FileLibraryScreen({ sessionTitles, sessionOptions, activeSession
         {deleteError && <p className={styles.pageError} role="alert">{deleteError}</p>}
       </div>}
     </Dialog>
-
-    <ToastRegion>
-      {toast && <Toast tone={toast.tone} title={toast.title} onDismiss={() => setToast(undefined)} />}
-    </ToastRegion>
   </div>;
 }

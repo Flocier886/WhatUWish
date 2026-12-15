@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from '@/gateways/app-error';
+import { ToastProvider } from '@/components/ui';
 import { ArtifactLibraryScreen } from './ArtifactLibraryScreen';
 import { artifactLibraryApi } from './ArtifactLibraryApi';
 import css from './artifactLibrary.module.css?raw';
@@ -54,11 +55,13 @@ function LocationProbe() {
 }
 
 function screenElement(source = contentSource(), entry = '/artifacts') {
-  return <MemoryRouter initialEntries={[entry]}>
-    <ArtifactLibraryScreen sessionTitles={{ 'session-1': '市场研究' }} sessionOptions={[{ value: 'session-1', label: '市场研究' }]}
-      dataSource={source} />
-    <LocationProbe />
-  </MemoryRouter>;
+  return <ToastProvider>
+    <MemoryRouter initialEntries={[entry]}>
+      <ArtifactLibraryScreen sessionTitles={{ 'session-1': '市场研究' }} sessionOptions={[{ value: 'session-1', label: '市场研究' }]}
+        dataSource={source} />
+      <LocationProbe />
+    </MemoryRouter>
+  </ToastProvider>;
 }
 
 function renderScreen(source = contentSource(), entry = '/artifacts') {
@@ -181,6 +184,20 @@ describe('ArtifactLibraryScreen', () => {
 
     await waitFor(() => expect(artifactLibraryApi.remove).toHaveBeenCalledWith('a-1'));
     await waitFor(() => expect(screen.getByRole('button', { name: /第二份\.md/ })).toHaveFocus());
+  });
+
+  it('删除成功提示由统一 ToastProvider 展示并可关闭', async () => {
+    const user = userEvent.setup();
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({ items: [item('a-1', '季度报告.md')], nextCursor: null });
+    renderScreen();
+
+    await user.click(await screen.findByRole('button', { name: /季度报告\.md/ }));
+    await user.click(screen.getByRole('button', { name: '删除产物 季度报告.md' }));
+    await user.click(await screen.findByRole('button', { name: '删除产物' }));
+
+    expect(await screen.findByText('已删除 1 个产物。历史回放会显示为已删除。')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '关闭通知' }));
+    expect(screen.queryByText('已删除 1 个产物。历史回放会显示为已删除。')).not.toBeInTheDocument();
   });
 
   it('深链产物不在当前列表时用详情接口补齐预览', async () => {

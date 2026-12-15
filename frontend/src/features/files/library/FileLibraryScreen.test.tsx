@@ -4,6 +4,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from '@/gateways/app-error';
 import { conversationFileApi, type ConversationFile, type ConversationFilePage } from '@/gateways/ConversationFileApi';
+import { ToastProvider } from '@/components/ui';
 import { FileLibraryScreen } from './FileLibraryScreen';
 
 vi.mock('@/gateways/ConversationFileApi', () => ({
@@ -43,11 +44,13 @@ function LocationProbe() {
 }
 
 function screenElement(activeSessionId = 'session-1', entry = '/files') {
-  return <MemoryRouter initialEntries={[entry]}>
-    <FileLibraryScreen sessionTitles={{ 'session-1': '市场研究' }}
-      sessionOptions={[{ value: 'session-1', label: '市场研究' }]} activeSessionId={activeSessionId} />
-    <LocationProbe />
-  </MemoryRouter>;
+  return <ToastProvider>
+    <MemoryRouter initialEntries={[entry]}>
+      <FileLibraryScreen sessionTitles={{ 'session-1': '市场研究' }}
+        sessionOptions={[{ value: 'session-1', label: '市场研究' }]} activeSessionId={activeSessionId} />
+      <LocationProbe />
+    </MemoryRouter>
+  </ToastProvider>;
 }
 
 function renderScreen(activeSessionId = 'session-1', entry = '/files') {
@@ -298,6 +301,19 @@ describe('FileLibraryScreen', () => {
 
     await waitFor(() => expect(conversationFileApi.remove).toHaveBeenCalledWith('session-1', 'f-1'));
     await waitFor(() => expect(screen.getByRole('button', { name: /打开文件 第二份\.txt/ })).toHaveFocus());
+  });
+
+  it('删除成功提示由统一 ToastProvider 展示并可关闭', async () => {
+    const user = userEvent.setup();
+    renderScreen();
+
+    await screen.findByText('报告.txt');
+    await user.click(screen.getByRole('button', { name: '删除文件 报告.txt' }));
+    await user.click(await screen.findByRole('button', { name: '删除文件' }));
+
+    expect(await screen.findByText('已删除 1 个文件。来源会话中不再显示。')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '关闭通知' }));
+    expect(screen.queryByText('已删除 1 个文件。来源会话中不再显示。')).not.toBeInTheDocument();
   });
 
   describe('T-118 全部下载', () => {

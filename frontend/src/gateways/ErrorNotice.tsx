@@ -1,3 +1,5 @@
+import { Button, ErrorState } from '@/components/ui';
+import uiStyles from '@/components/ui/ui.module.css';
 import type { ErrorPresentation } from './error-presentation';
 
 export interface ErrorNoticeProps {
@@ -5,24 +7,14 @@ export interface ErrorNoticeProps {
   onAction?: () => void;
 }
 
-/** 统一的 inline/page 错误呈现；traceId 收在“详情”折叠区，可复制。 */
+/** ErrorPresentation → ErrorState 适配层；traceId 收在默认折叠的详情区，保持现有 props 签名。 */
 export function ErrorNotice({ presentation, onAction }: ErrorNoticeProps) {
-  const Title = presentation.kind === 'page' ? 'h1' : 'p';
-  return (
-    <section className={`error-notice error-notice-${presentation.kind}`} role="alert">
-      <Title className="error-notice-title">{presentation.title}</Title>
-      <p className="error-notice-message">{presentation.message}</p>
-      {presentation.actionLabel && (
-        presentation.actionHref
-          ? <a className="error-notice-action" href={presentation.actionHref}>{presentation.actionLabel}</a>
-          : <button type="button" className="error-notice-action" onClick={onAction}>{presentation.actionLabel}</button>
-      )}
-      {presentation.details?.traceId && (
-        <details className="error-notice-details">
-          <summary>{presentation.details.label}</summary>
-          <code>{presentation.details.traceId}</code>
-        </details>
-      )}
-    </section>
-  );
+  const variant = presentation.kind === 'page' ? 'page' : 'inline';
+  const action = presentation.actionLabel
+    ? presentation.actionHref
+      ? <a className={uiStyles.button} data-variant="secondary" data-size="sm" href={presentation.actionHref}>{presentation.actionLabel}</a>
+      : <Button variant="secondary" size="sm" onClick={onAction}>{presentation.actionLabel}</Button>
+    : undefined;
+  return <ErrorState variant={variant} title={presentation.title} description={presentation.message}
+    actions={action} details={presentation.details} />;
 }
