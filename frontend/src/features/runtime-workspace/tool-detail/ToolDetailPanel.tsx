@@ -3,14 +3,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
 import { runtimeOperationStateLabel } from '@/domain/runtime/runtime-operation-copy';
-import { askUserStatusLabel, type AskUserQuestionView, type AskUserSnapshotView } from '@/domain/runtime/run-timeline';
+import { askUserStatusLabel, mcpParameterSummary, parseMcpIdentity, type AskUserQuestionView, type AskUserSnapshotView } from '@/domain/runtime/run-timeline';
 import type { ArtifactReference } from '@/domain/runtime/types';
 import { ArtifactViewerShell } from '@/features/artifacts/ArtifactViewerShell';
 import { HttpArtifactContentDataSource } from '@/features/artifacts/gateway/HttpArtifactContentDataSource';
 import type { ArtifactContentDataSource } from '@/features/artifacts/gateway/ArtifactContentDataSource';
 import { DiffView } from '@/features/artifacts/renderers/DiffView';
 import { isJsonObjectText, JsonResultBlock } from './JsonResultBlock';
-import { buildToolDetailModel, displayFileName, type ToolDetailHit } from './tool-detail-model';
+import { buildToolDetailModel, buildToolFailureCopy, displayFileName, type ToolDetailHit } from './tool-detail-model';
 import styles from './ToolDetailPanel.module.css';
 
 const artifactDataSource = new HttpArtifactContentDataSource();
@@ -19,6 +19,8 @@ const TRUNCATED_COPY = '结果较长，已显示前 16K 字符；完整内容见
 const LEGACY_COPY = '这条记录来自旧版回放，只有摘要；不会用模型观察内容补全。';
 const EMPTY_COPY = '这次没有返回内容。';
 const UNKNOWN_PRESENTATION_COPY = '未识别的展示协议，已显示原始结果。';
+const NO_DIFF_COPY = '这次没有生成逐行 diff，仅显示变更摘要。';
+const DIFF_TRUNCATED_COPY = 'diff 可能被截断，仅显示已收到部分；完整文件请下载或在文件库查看。';
 const COLLAPSED_LINES = 20;
 const outputExpandedByOperation = new Map<string, boolean>();
 
@@ -108,33 +110,9 @@ function HitList({ hits, empty }: { hits: ToolDetailHit[]; empty: string }) {
   </ul>;
 }
 
-/**
- * T-177 / P2-1：失败原因与下一步必须指向真实可操作的原因。
- * 传输/服务不可用类错误不得断言“输入、权限”有问题；无法区分时只说工具服务不可用。
- */
-function failureCopy(operation: RuntimeOperation): { message: string; nextStep: string } {
-  const code = operation.errorCode ?? '';
-  const isTransport = /material_transport_error|transport|unavailable|timeout/i.test(code);
-  if (/material_transport_error/i.test(code)) {
-    return {
-      message: '工具服务不可用或处理超时。',
-      nextStep: '下一步：确认 Python 工具服务已启动、网络可达后重试；也可关闭详情继续处理未完成部分。',
-    };
-  }
-  if (isTransport) {
-    return {
-      message: operation.errorMessage ?? '工具服务暂时不可用。',
-      nextStep: '下一步：工具服务不可用或请求超时，请稍后重试；也可关闭详情继续处理未完成部分。',
-    };
-  }
-  return {
-    message: operation.errorMessage ?? operation.errorCode ?? '工具没有完成。',
-    nextStep: '下一步：根据上面的原因修正后重试；也可关闭详情继续处理未完成部分。',
-  };
-}
-
+/** T-177 / P2-1 / T-20261215-236：失败原因与下一步口径由 tool-detail-model 统一清洗，内联与检查器共用。 */
 function ErrorFirst({ operation }: { operation: RuntimeOperation }) {
-  const copy = failureCopy(operation);
+  const copy = buildToolFailureCopy(operation);
   return <section className={styles.errorBlock} role="alert">
     <CircleAlert size={18} aria-hidden="true" />
     <div>
@@ -317,16 +295,20 @@ export function ToolDetailPanel({
         {model.read.unchanged
           ? <p className={styles.notice}>{model.read.message ?? '文件与上次同范围读取时相同。'}</p>
           : model.read.content
-            ? <OutputBlock operationId={operation.operationId} text={model.read.content} label="预览" />
+            ? <pre className={styles.readPre} role="region" aria-label="读取内容" tabIndex={0}>{model.read.content}</pre>
             : <p className={styles.empty}>正文预览不可用；可打开文件库查看。</p>}
         {model.read.truncated && model.read.nextLine !== undefined && model.read.nextLine > 0
           && <p className={styles.truncated}>结果已截断；续读从第 {model.read.nextLine} 行开始。</p>}
       </section>}
 
       {!failed && !running && model.hasVisibleStructured && model.edit && <section className={styles.section}>
-        <h3>编辑结果</h3>
+        <h3>{operation.toolName === 'workspace_write' ? '写入结果' : '编辑结果'}</h3>
         <dl className={styles.facts}>
           <div><dt>路径</dt><dd>{displayFileName(model.edit.path)}</dd></div>
+          {model.edit.changeType && <div><dt>变更类型</dt><dd>{model.edit.changeType === 'created' ? '新建文件' : model.edit.changeType === 'unchanged' ? '内容未变化' : '已修改'}</dd></div>}
+          {(model.edit.addedLines !== undefined || model.edit.removedLines !== undefined) && <div><dt>行变化</dt><dd>+{model.edit.addedLines ?? 0} −{model.edit.removedLines ?? 0}</dd></div>}
+          {model.edit.contentSummary?.lines !== undefined && <div><dt>写入行数</dt><dd>{model.edit.contentSummary.lines} 行</dd></div>}
+          {model.edit.bytes !== undefined && <div><dt>大小</dt><dd>{sizeLabel(model.edit.bytes)}</dd></div>}
           {model.edit.replacements !== undefined && <div><dt>替换次数</dt><dd>{model.edit.replacements} 次</dd></div>}
           {(model.edit.charsBefore !== undefined || model.edit.charsAfter !== undefined)
             && <div><dt>字符变化</dt><dd>{model.edit.charsBefore ?? '?'} → {model.edit.charsAfter ?? '?'}</dd></div>}
@@ -337,6 +319,18 @@ export function ToolDetailPanel({
           <DiffView content={file.diff!} fileName={file.path} truncated={model.edit?.diffTruncated}
             compact showFileHeader={false} />
         </div>)}
+        {model.edit.files.every((file) => !file.diff) && model.edit.changeType === 'unchanged'
+          && <div className={styles.emptyBlock}><strong>内容未变化</strong><p>这次写入与已有文件相同，没有生成 diff。</p></div>}
+        {model.edit.files.every((file) => !file.diff) && model.edit.changeType !== 'unchanged'
+          && <div className={styles.emptyBlock}><strong>{NO_DIFF_COPY}</strong><p>{[
+            model.edit.changeType === 'created' ? '新建文件' : undefined,
+            model.edit.contentSummary?.lines !== undefined ? `${model.edit.contentSummary.lines} 行` : undefined,
+            model.edit.bytes !== undefined ? `${model.edit.bytes} 字节` : undefined,
+            model.edit.replacements !== undefined ? `替换 ${model.edit.replacements} 处` : undefined,
+            model.edit.charsBefore !== undefined || model.edit.charsAfter !== undefined
+              ? `字符 ${model.edit.charsBefore ?? '?'} → ${model.edit.charsAfter ?? '?'}` : undefined,
+          ].filter(Boolean).join(' · ') || '工具结果没有包含 diff 字段。'}</p></div>}
+        {model.edit.diffTruncated && <p className={styles.truncated}>{DIFF_TRUNCATED_COPY}</p>}
         {hasRaw && <RawResultBlock operationId={`${operation.operationId}:raw`} text={model.rawResult!} label="原始结果" />}
       </section>}
 
@@ -364,7 +358,7 @@ export function ToolDetailPanel({
           {model.search.truncated && <p className={styles.truncated}>仅显示前 {model.search.globFiles.length} 个文件。</p>}
         </> : <>
           <h3>命中 {model.search.count ?? model.search.hits.length} 处</h3>
-          <HitList hits={model.search.hits} empty={EMPTY_COPY} />
+          <HitList hits={model.search.hits} empty="未找到匹配" />
           {model.search.skippedFiles !== undefined && model.search.skippedFiles > 0
             && <p className={styles.notice}>跳过 {model.search.skippedFiles} 个二进制/超限文件。</p>}
           {model.search.truncated && <p className={styles.truncated}>结果已截断，命中可能不完整。</p>}
@@ -433,10 +427,20 @@ export function ToolDetailPanel({
 
       {!failed && !running && (model.family === 'generic' || model.family === 'mcp') && <section className={styles.section}>
         <h3>参数与结果</h3>
-        <dl className={styles.facts}>
-          {model.goal && <div><dt>参数</dt><dd>{model.goal}</dd></div>}
+        {model.family === 'mcp' && (() => {
+          const identity = parseMcpIdentity(operation.toolName);
+          const param = mcpParameterSummary(operation);
+          return <dl className={styles.facts}>
+            <div><dt>服务</dt><dd>{identity.server ?? '未记录'}</dd></div>
+            <div><dt>工具</dt><dd>{identity.tool ?? '未记录'}</dd></div>
+            {param && <div><dt>参数摘要</dt><dd>{param}</dd></div>}
+            {model.resultSummary && <div><dt>结果摘要</dt><dd>{model.resultSummary}</dd></div>}
+          </dl>;
+        })()}
+        {model.family !== 'mcp' && <dl className={styles.facts}>
+          {model.goal && <div><dt>参数摘要</dt><dd>{model.goal}</dd></div>}
           {model.resultSummary && <div><dt>结果摘要</dt><dd>{model.resultSummary}</dd></div>}
-        </dl>
+        </dl>}
         {hasRaw && <RawResultBlock operationId={`${operation.operationId}:raw`} text={model.rawResult!} label="结果" />}
         {!hasRaw && <p className={styles.empty}>{EMPTY_COPY}</p>}
       </section>}

@@ -260,8 +260,39 @@
   inset: -2px 0;
 }
 
+.toolRowWrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
 .toolSelected {
   background: var(--surface-muted);
+}
+
+/* T-20261215-236 方向 A：行尾独立次级按钮（兄弟 button，不嵌套）打开唯一检查器。 */
+.toolSideButton {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--muted);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+}
+
+.toolSideButton:hover {
+  color: var(--brand);
+  background: var(--surface-muted);
+}
+
+.toolSideButton:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 .toolCard:hover {
@@ -352,6 +383,11 @@
 
 .toolCard:hover .toolOpen,
 .toolCard:focus-visible .toolOpen {
+  color: var(--brand);
+}
+
+.toolChevronOpen {
+  transform: rotate(90deg);
   color: var(--brand);
 }
 
@@ -878,11 +914,11 @@
 
 .reasoningBody {
   max-height: 240px;
-  margin-top: 4px;
+  margin-top: var(--space-1);
   overflow: auto;
-  color: var(--muted);
-  font-size: var(--text-sm);
-  line-height: var(--lh-meta);
+  color: var(--ink-soft);
+  font-size: var(--text-body);
+  line-height: var(--lh-ui);
   overflow-wrap: anywhere;
 }
 
@@ -895,6 +931,24 @@
 .reasoningBody :is(p, ul, ol, pre) { margin: 0 0 6px; }
 .reasoningBody :is(ul, ol) { padding-left: 20px; }
 .reasoningBody > :last-child { margin-bottom: 0; }
+.reasoningBody > div { min-width: 0; }
+/* 思考块内标题不抢终答层级；代码/表格沿用 SafeMarkdown answer 的内部滚动容器。 */
+.reasoningBody > div :is(h1, h2) { margin: 8px 0 4px; font-size: var(--text-lg); line-height: 1.4; }
+.reasoningBody > div :is(h3, h4) { margin: 8px 0 4px; font-size: var(--text-body); line-height: 1.4; }
+.reasoningBody > div :is(p, ul, ol) { margin: 0 0 6px; }
+.reasoningBody > div blockquote { margin: 8px 0; }
+
+/* T-20261215-236：流式思考正文末尾光标；放在最后一个块级子块之后，不进入代码/表格内部。 */
+.reasoningBodyStreaming > :last-child > :last-child::after {
+  content: "";
+  display: inline-block;
+  width: 2px;
+  height: 1.1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: var(--brand);
+  animation: live-cursor 1.2s ease-in-out infinite;
+}
 
 .liveContent {
   min-width: 0;
@@ -963,7 +1017,8 @@
     animation: none;
   }
 
-  .liveContentStreaming > :last-child::after {
+  .liveContentStreaming > :last-child::after,
+  .reasoningBodyStreaming > :last-child > :last-child::after {
     animation: none;
     opacity: .8;
   }
@@ -987,6 +1042,11 @@
     grid-template-columns: 18px auto minmax(0, 1fr) 16px auto 14px;
     gap: 7px;
     min-height: 40px;
+  }
+
+  .toolSideButton {
+    width: 40px;
+    height: 40px;
   }
 
   .toolGroupHead {

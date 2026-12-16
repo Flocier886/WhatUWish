@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createInitialState, runtimeReducer } from '@/domain/runtime/event-reducer';
 import type { LlmResponsePayload, RuntimeEvent } from '@/domain/runtime/types';
 import { projectRuntimeOperations } from '@/domain/runtime/runtime-operation';
@@ -14,6 +14,16 @@ import { buildPromptWithConversationSelections } from '@/features/prompt-context
 import { serializePromptContexts } from '@/features/prompt-contexts/codeCommentContext';
 import { createWebElementAttachment } from '@/features/prompt-contexts/webElementContext';
 import type { UserInputSnapshot } from './user-input';
+import { resetToolInlineStoreForTests } from './toolInlineStore';
+import { resetReasoningFoldStoreForTests } from './reasoningFoldStore';
+import { resetConversationExpansionStoreForTests } from './conversationExpansionStore';
+
+beforeEach(() => {
+  window.localStorage.clear();
+  resetToolInlineStoreForTests();
+  resetReasoningFoldStoreForTests();
+  resetConversationExpansionStoreForTests();
+});
 
 function operationsFor(state: ReturnType<typeof createInitialState>) {
   const runId = historySuccessReplay.run.runId;
@@ -30,7 +40,7 @@ describe('ConversationStream', () => {
     expect(screen.queryByText('有什么可以一起推进的吗？')).not.toBeInTheDocument();
   });
 
-  it('展开已完成过程后显示人话步骤，并通过整卡打开工作区详情', async () => {
+  it('展开已完成过程后显示人话步骤；行点击展开内联，行尾按钮按需打开检查器', async () => {
     const state = runtimeReducer(createInitialState(), { type: 'REPLAY_LOADED', run: historySuccessReplay.run, events: historySuccessReplay.events });
     const onWorkspaceSelect = vi.fn();
     render(<ConversationStream state={state} operationsByRunId={operationsFor(state)} onWorkspaceSelect={onWorkspaceSelect} />);
@@ -43,33 +53,47 @@ describe('ConversationStream', () => {
     expect(screen.getByText(/我会先读取反馈目录/)).toBeInTheDocument();
     expect(screen.queryByText(/pattern=满意度/)).not.toBeInTheDocument();
     expect(screen.queryByText(/48 条反馈中发现 19 条/)).not.toBeInTheDocument();
+    expect(onWorkspaceSelect).not.toHaveBeenCalled();
+    // 方向 A：行按钮只展开内联详情，不打开检查器。
     await userEvent.setup().click(screen.getByTestId('tool-step-tool-history-1'));
+    expect(onWorkspaceSelect).not.toHaveBeenCalled();
+    expect(screen.getByTestId('tool-inline-detail-tool-history-1')).toBeInTheDocument();
+    // 行尾独立兄弟按钮按需打开唯一检查器 host。
+    await userEvent.setup().click(screen.getByTestId('tool-inspect-tool-history-1'));
     expect(onWorkspaceSelect).toHaveBeenCalledWith({ kind: 'operation', runId: 'run-history-success', operationId: 'tool-history-1' });
     expect(screen.queryByText(/artifact:feedback-summary-july/)).not.toBeInTheDocument();
   });
 
-  it('工具行是按钮，带 aria-expanded/aria-controls 指向按需详情', async () => {
+  it('工具行是按钮，aria-expanded/aria-controls 指向行内详情且仅在展开时输出', async () => {
     const state = runtimeReducer(createInitialState(), { type: 'REPLAY_LOADED', run: historySuccessReplay.run, events: historySuccessReplay.events });
-    render(<ConversationStream state={state} operationsByRunId={operationsFor(state)}
-      workspaceTarget={{ kind: 'operation', runId: historySuccessReplay.run.runId, operationId: 'tool-history-1' }} />);
+    render(<ConversationStream state={state} operationsByRunId={operationsFor(state)} />);
     await userEvent.setup().click(screen.getByRole('button', { name: /展开运行过程/ }));
     const row = screen.getByTestId('tool-step-tool-history-1');
     expect(row.tagName).toBe('BUTTON');
-    expect(row).toHaveAttribute('aria-expanded', 'true');
-    expect(row).toHaveAttribute('aria-controls', 'tool-detail-tool-history-1');
+    expect(row).toHaveAttribute('aria-expanded', 'false');
+    expect(row).not.toHaveAttribute('aria-controls');
     expect(row).toHaveAttribute('data-tool-operation-id', 'tool-history-1');
+
+    await userEvent.setup().click(row);
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    expect(row).toHaveAttribute('aria-controls', 'tool-inline-detail-tool-history-1');
+    expect(document.getElementById('tool-inline-detail-tool-history-1')).not.toBeNull();
   });
 
-  it('T-20261213-167：检查器 host 关闭时不输出悬空 aria-controls，保留 aria-expanded 语义', async () => {
+  it('T-20261213-167：检查器 host 关闭时不输出悬空 aria-controls，行内详情仍指向真实节点', async () => {
     const state = runtimeReducer(createInitialState(), { type: 'REPLAY_LOADED', run: historySuccessReplay.run, events: historySuccessReplay.events });
     render(<ConversationStream state={state} operationsByRunId={operationsFor(state)}
       workspaceTarget={{ kind: 'operation', runId: historySuccessReplay.run.runId, operationId: 'tool-history-1' }}
       workspaceHostOpen={false} />);
     await userEvent.setup().click(screen.getByRole('button', { name: /展开运行过程/ }));
     const row = screen.getByTestId('tool-step-tool-history-1');
-    // 选择仍在：aria-expanded 保持真实；但 host 已卸载，不能再引用不存在的 id。
-    expect(row).toHaveAttribute('aria-expanded', 'true');
+    // 方向 A：aria-controls 只指向主对话内联节点；检查器 host 关闭时不存在指向 host 的断言。
+    expect(row).toHaveAttribute('aria-expanded', 'false');
     expect(row).not.toHaveAttribute('aria-controls');
+    await userEvent.setup().click(row);
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    expect(row).toHaveAttribute('aria-controls', 'tool-inline-detail-tool-history-1');
+    expect(document.getElementById('tool-inline-detail-tool-history-1')).not.toBeNull();
     expect(document.getElementById('tool-detail-tool-history-1')).toBeNull();
   });
 
@@ -242,7 +266,7 @@ describe('ConversationStream', () => {
     expect(screen.getByTestId('partial-result')).toHaveAttribute('aria-label', '第 1 轮回答');
   });
 
-  it('历史加载但仍在运行时不显示“回放 · 只读”', () => {
+  it('历史加载但仍在运行时不显示“此运行回放 · 只读”', () => {
     const run = { ...historySuccessReplay.run, status: 'RUNNING' as const, summary: undefined, isHistorical: true };
     let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
     historySuccessReplay.events
@@ -250,10 +274,10 @@ describe('ConversationStream', () => {
       .forEach((event) => { state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event }); });
     render(<ConversationStream state={state} operationsByRunId={operationsFor(state)} />);
     expect(screen.getByText(/^正在运行/)).toBeInTheDocument();
-    expect(screen.queryByText('回放 · 只读')).not.toBeInTheDocument();
+    expect(screen.queryByText('此运行回放 · 只读')).not.toBeInTheDocument();
   });
 
-  it('本页面创建的 Run 在完成后 replay 对齐，不显示“回放 · 只读”', () => {
+  it('本页面创建的 Run 在完成后 replay 对齐，不显示“此运行回放 · 只读”', () => {
     const liveRun = { ...historySuccessReplay.run, status: 'RUNNING' as const, summary: undefined, isHistorical: false };
     let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run: liveRun });
     historySuccessReplay.events.forEach((event) => { state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event }); });
@@ -262,7 +286,7 @@ describe('ConversationStream', () => {
     });
     render(<ConversationStream state={state} operationsByRunId={operationsFor(state)} />);
     expect(screen.getByRole('button', { name: /已完成 2 步/ })).toBeInTheDocument();
-    expect(screen.queryByText('回放 · 只读')).not.toBeInTheDocument();
+    expect(screen.queryByText('此运行回放 · 只读')).not.toBeInTheDocument();
   });
 
   it('运行中默认展开过程，进度只在摘要行表达', () => {
@@ -1067,7 +1091,7 @@ describe('ConversationStream', () => {
       return state;
     };
 
-    it('整卡可点击、可聚焦，Enter 打开右侧详情，不再有“明细”按钮', async () => {
+    it('整卡可点击、可聚焦，Enter/Space 展开行内详情；行尾独立按钮打开右侧详情', async () => {
       const state = runtimeReducer(createInitialState(), { type: 'REPLAY_LOADED', run: baseRun, events: historySuccessReplay.events });
       const onWorkspaceSelect = vi.fn();
       render(<ConversationStream state={state} operationsByRunId={operationsFor(state)} onWorkspaceSelect={onWorkspaceSelect} />);
@@ -1077,11 +1101,20 @@ describe('ConversationStream', () => {
       card.focus();
       expect(card).toHaveFocus();
       await userEvent.setup().keyboard('{Enter}');
-      expect(onWorkspaceSelect).toHaveBeenCalledWith({ kind: 'operation', runId: 'run-history-success', operationId: 'tool-history-1' });
-      onWorkspaceSelect.mockClear();
+      expect(onWorkspaceSelect).not.toHaveBeenCalled();
+      expect(card).toHaveAttribute('aria-expanded', 'true');
+      await userEvent.setup().keyboard('{Escape}');
+      expect(card).toHaveAttribute('aria-expanded', 'false');
       card.focus();
       await userEvent.setup().keyboard(' ');
-      expect(onWorkspaceSelect).toHaveBeenCalledTimes(1);
+      expect(card).toHaveAttribute('aria-expanded', 'true');
+      expect(onWorkspaceSelect).not.toHaveBeenCalled();
+
+      const inspect = screen.getByTestId('tool-inspect-tool-history-1');
+      expect(inspect.tagName).toBe('BUTTON');
+      inspect.focus();
+      await userEvent.setup().keyboard('{Enter}');
+      expect(onWorkspaceSelect).toHaveBeenCalledWith({ kind: 'operation', runId: 'run-history-success', operationId: 'tool-history-1' });
     });
 
     it('每步显示目标、结果与耗时；缺失结果不显示死文字', () => {
@@ -1102,7 +1135,8 @@ describe('ConversationStream', () => {
       expect(cards[0]).toHaveTextContent('搜索网页');
       expect(cards[0]).toHaveTextContent('找到 3 个来源');
       expect(cards[0]).not.toHaveTextContent('目标');
-      expect(cards[1]).toHaveTextContent('读取：notes.md');
+      expect(cards[1]).toHaveTextContent('读取文件');
+      expect(cards[1]).toHaveTextContent('notes.md');
       expect(cards[1]).not.toHaveTextContent('结果');
       expect(cards[1]).not.toHaveTextContent('该步骤无摘要');
       expect(screen.queryByText('原始观察不应出现')).not.toBeInTheDocument();
@@ -1514,6 +1548,8 @@ describe('T-20261210-77 主对话工具分组', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: /展开运行过程/ }));
     expect(screen.getByRole('button', { name: /2 个操作 · 部分失败 · 1 个失败/ })).toBeInTheDocument();
     unmount();
+    // 第二段是新的独立回放场景（复用同一 Run fixture），清掉上一段显式展开的内存记录。
+    resetConversationExpansionStoreForTests();
 
     renderRun(replay([
       ev(1, 'RUN_STARTED', { status: 'RUNNING', task: completedRun.task }),
@@ -1531,7 +1567,10 @@ describe('T-20261210-77 主对话工具分组', () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: /展开运行过程/ }));
     await user.click(screen.getByRole('button', { name: /3 个操作 · 已完成/ }));
+    // 行点击展开内联详情（不打开检查器）；行尾兄弟按钮按需打开唯一检查器。
     await user.click(screen.getByTestId('tool-step-op-b'));
+    expect(onWorkspaceSelect).not.toHaveBeenCalled();
+    await user.click(screen.getByTestId('tool-inspect-op-b'));
     expect(onWorkspaceSelect).toHaveBeenCalledWith({ kind: 'operation', runId: baseRun.runId, operationId: 'op-b' });
 
     const text = document.body.textContent ?? '';
@@ -1567,10 +1606,10 @@ describe('T-20261210-77 主对话工具分组', () => {
 
   describe('T-20261212-148 编辑重跑 / 重新生成 / 回退', () => {
     const SESSION = 'session-t148';
-    const turnRun = (runId: string, task: string, startedAt: string, status: 'COMPLETED' | 'RUNNING' | 'WAITING_USER_INPUT' = 'COMPLETED') => ({
+    const turnRun = (runId: string, task: string, startedAt: string, status: 'COMPLETED' | 'RUNNING' | 'WAITING_USER_INPUT' = 'COMPLETED', isHistorical = false) => ({
       runId, sessionId: SESSION, requestId: `request-${runId}`, agentId: 'agent-t148', task,
       status, startedAt, finishedAt: status === 'COMPLETED' ? startedAt : undefined,
-      summary: status === 'COMPLETED' ? `回答 ${task}` : undefined, isHistorical: true,
+      summary: status === 'COMPLETED' ? `回答 ${task}` : undefined, isHistorical,
     });
     const seed = (...runs: ReturnType<typeof turnRun>[]) => runtimeReducer(createInitialState(SESSION), {
       type: 'RUNS_LOADED', runs,

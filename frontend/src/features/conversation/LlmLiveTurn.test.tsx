@@ -1,6 +1,7 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { REASONING_FOLD_STORAGE_KEY, resetReasoningFoldStoreForTests } from './reasoningFoldStore';
 import { LlmLiveTurn, type LlmLiveTurnModel } from './LlmLiveTurn';
 
 function turn(patch: Partial<LlmLiveTurnModel> = {}): LlmLiveTurnModel {
@@ -9,6 +10,11 @@ function turn(patch: Partial<LlmLiveTurnModel> = {}): LlmLiveTurnModel {
     reasoningStreaming: false, contentStreaming: false, status: 'final', ...patch,
   };
 }
+
+beforeEach(() => {
+  window.localStorage.clear();
+  resetReasoningFoldStoreForTests();
+});
 
 describe('LlmLiveTurn 思考块', () => {
   it('reasoning 按安全 Markdown 渲染，且不混入正文', () => {
@@ -142,5 +148,150 @@ describe('T-158 思考时长、步骤与收起摘要', () => {
     })} />);
     expect(screen.queryByTestId('stream-cursor')).not.toBeInTheDocument();
     expect(document.querySelector('[data-motion="animated"]')).toBeNull();
+  });
+});
+
+describe('T-20261215-236 思考块完整 Markdown、流式光标与折叠持久化', () => {
+  it('流式默认展开：aria-controls 指向正文区，aria-busy 与末尾光标可见', () => {
+    render(<LlmLiveTurn turn={turn({
+      llmInvocationId: 'llm-stream', reasoning: '正在核对价格页', reasoningStreaming: true, status: 'streaming',
+    })} />);
+    const toggle = screen.getByRole('button', { name: /深度思考/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle).toHaveAttribute('aria-controls', 'llm-reasoning-llm-stream');
+    const body = document.getElementById('llm-reasoning-llm-stream');
+    expect(body).not.toBeNull();
+    expect(body).toHaveAttribute('role', 'region');
+    expect(body).toHaveAttribute('tabindex', '0');
+    expect(body).toHaveAccessibleName('深度思考内容');
+    expect(body).toHaveAttribute('data-streaming', 'true');
+    expect(body).toHaveAttribute('aria-busy', 'true');
+    expect(document.querySelector('[data-llm-invocation-id="llm-stream"]')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByTestId('reasoning-stream-cursor')).toHaveAttribute('data-motion', 'animated');
+  });
+
+  it('展开的思考正文渲染完整 GFM：宽表格可滚动、代码块可复制、标题不抢层级', async () => {
+    const user = userEvent.setup();
+    render(<LlmLiveTurn turn={turn({
+      llmInvocationId: 'llm-md',
+      reasoning: [
+        '## 结论',
+        '',
+        '| 项目 | 价格 |',
+        '| --- | --- |',
+        '| 基础版 | 99 |',
+        '',
+        '```ts',
+        'const answer = 42;',
+        '```',
+      ].join('\n'),
+      status: 'final',
+    })} />);
+    await user.click(screen.getByRole('button', { name: /深度思考/ }));
+    const body = document.getElementById('llm-reasoning-llm-md');
+    expect(body).not.toBeNull();
+    expect(within(body!).getByRole('heading', { name: '结论' })).toBeInTheDocument();
+    const tableRegion = within(body!).getByRole('region', { name: '可横向滚动的表格' });
+    expect(tableRegion).toHaveAttribute('tabindex', '0');
+    expect(within(tableRegion).getByRole('table')).toHaveTextContent('基础版');
+    expect(within(body!).getByRole('button', { name: '复制代码' })).toBeInTheDocument();
+    expect(body).toHaveTextContent('const answer = 42;');
+    expect(body).not.toHaveAttribute('data-streaming');
+    expect(screen.queryByTestId('reasoning-stream-cursor')).not.toBeInTheDocument();
+  });
+
+  it('prefers-reduced-motion 下流式思考光标静止（仍保留光标标记）', () => {
+    const original = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true, writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes('reduce'), media: query, onchange: null,
+        addEventListener: vi.fn(), removeEventListener: vi.fn(),
+        addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
+      })),
+    });
+    try {
+      render(<LlmLiveTurn turn={turn({
+        llmInvocationId: 'llm-reduced', reasoning: '静止光标', reasoningStreaming: true, status: 'streaming',
+      })} />);
+      expect(screen.getByTestId('reasoning-stream-cursor')).toHaveAttribute('data-motion', 'reduced');
+    } finally {
+      Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: original });
+    }
+  });
+
+  it('显式折叠写入 localStorage 并在重挂/reload/回放保留；只存 open|closed，不存正文', async () => {
+    const user = userEvent.setup();
+    const secretReasoning = 'SECRET_REASONING_TEXT 先核对价格页';
+    const first = render(<LlmLiveTurn turn={turn({
+      llmInvocationId: 'llm-persist', reasoning: secretReasoning, reasoningStreaming: true, status: 'streaming',
+    })} />);
+    const toggle = () => screen.getByRole('button', { name: /深度思考/ });
+
+    await user.click(toggle());
+    expect(toggle()).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle()).not.toHaveAttribute('aria-controls');
+    expect(document.getElementById('llm-reasoning-llm-persist')).toBeNull();
+    expect(screen.queryByTestId('reasoning-stream-cursor')).not.toBeInTheDocument();
+    const raw = window.localStorage.getItem(REASONING_FOLD_STORAGE_KEY) ?? '';
+    expect(JSON.parse(raw)).toEqual({ 'llm-persist': 'closed' });
+    expect(raw).not.toContain('SECRET_REASONING_TEXT');
+
+    // 虚拟化卸载重挂 + 模拟 reload（清空内存回退但仍保留 localStorage）：流式默认展开被显式 closed 覆盖。
+    first.unmount();
+    resetReasoningFoldStoreForTests();
+    const second = render(<LlmLiveTurn turn={turn({
+      llmInvocationId: 'llm-persist', reasoning: secretReasoning, reasoningStreaming: true, status: 'streaming',
+    })} />);
+    expect(toggle()).toHaveAttribute('aria-expanded', 'false');
+
+    // 手动再展开后，最终/回放默认收起也被显式 open 覆盖。
+    await user.click(toggle());
+    expect(toggle()).toHaveAttribute('aria-expanded', 'true');
+    expect(JSON.parse(window.localStorage.getItem(REASONING_FOLD_STORAGE_KEY) ?? '{}')).toEqual({ 'llm-persist': 'open' });
+    second.unmount();
+    resetReasoningFoldStoreForTests();
+    render(<LlmLiveTurn turn={turn({
+      llmInvocationId: 'llm-persist', reasoning: '回放里的思考', status: 'final', durationMs: 1_200, stepNo: 1,
+    })} />);
+    expect(toggle()).toHaveAttribute('aria-expanded', 'true');
+    expect(document.getElementById('llm-reasoning-llm-persist')).toHaveTextContent('回放里的思考');
+    expect(JSON.parse(window.localStorage.getItem(REASONING_FOLD_STORAGE_KEY) ?? '{}')).toEqual({ 'llm-persist': 'open' });
+  });
+
+  it('同一实例切换到另一个 llmInvocationId 时读取该 id 自己的显式选择', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<LlmLiveTurn turn={turn({
+      llmInvocationId: 'llm-switch-a', reasoning: 'A 思考', reasoningStreaming: true, status: 'streaming',
+    })} />);
+    await user.click(screen.getByRole('button', { name: /深度思考/ }));
+    expect(screen.getByRole('button', { name: /深度思考/ })).toHaveAttribute('aria-expanded', 'false');
+
+    rerender(<LlmLiveTurn turn={turn({
+      llmInvocationId: 'llm-switch-b', reasoning: 'B 思考', reasoningStreaming: true, status: 'streaming',
+    })} />);
+    expect(screen.getByRole('button', { name: /深度思考/ })).toHaveAttribute('aria-expanded', 'true');
+    expect(document.getElementById('llm-reasoning-llm-switch-b')).toBeInTheDocument();
+  });
+
+  it('localStorage 写入失败（quota）不抛错，本次会话内仍按用户显式选择保持', async () => {
+    const user = userEvent.setup();
+    const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+    try {
+      const first = render(<LlmLiveTurn turn={turn({
+        llmInvocationId: 'llm-quota', reasoning: '配额不足时的思考', reasoningStreaming: true, status: 'streaming',
+      })} />);
+      await user.click(screen.getByRole('button', { name: /深度思考/ }));
+      expect(screen.getByRole('button', { name: /深度思考/ })).toHaveAttribute('aria-expanded', 'false');
+      first.unmount();
+      render(<LlmLiveTurn turn={turn({
+        llmInvocationId: 'llm-quota', reasoning: '配额不足时的思考', reasoningStreaming: true, status: 'streaming',
+      })} />);
+      expect(screen.getByRole('button', { name: /深度思考/ })).toHaveAttribute('aria-expanded', 'false');
+    } finally {
+      setSpy.mockRestore();
+    }
   });
 });

@@ -486,7 +486,7 @@ function firstString(source: Record<string, unknown>, names: string[]): string |
   return undefined;
 }
 
-function parseMcpIdentity(toolName: string): { server?: string; tool?: string } {
+export function parseMcpIdentity(toolName: string): { server?: string; tool?: string } {
   const rest = toolName.replace(/^mcp(?:__|[_.:/-])/i, '');
   const parts = rest.split(/__|[./:]/).filter(Boolean);
   if (parts.length >= 2) return { server: parts[0], tool: parts.slice(1).join('__') };
@@ -868,6 +868,352 @@ export function toolChangeSummary(operation: RuntimeOperation): string | undefin
     }
   }
   return undefined;
+}
+
+/** T-20261215-236：主对话工具行摘要的纯投影结果（只读 toolResult/presentation/argumentsSummary/resultSummary）。 */
+export interface ToolRowSummary {
+  actionLabel: string;
+  family: ToolFamily;
+  detail?: string;
+  /** 失败/部分成功时的清洗后原因；成功/运行中为 undefined。 */
+  failureReason?: string;
+}
+
+const ROW_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const ROW_INTERNAL_DIRS = new Set(['outputs', 'inputs', '.whatuwish', 'observations']);
+
+function displayBasename(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  const tail = value.trim().split(/[\\/]/).filter(Boolean).at(-1);
+  if (!tail || /^[A-Za-z]:$/.test(tail) || ROW_UUID.test(tail) || ROW_INTERNAL_DIRS.has(tail.toLowerCase())) return undefined;
+  return tail;
+}
+
+function basenameFromSummary(summary?: string): string | undefined {
+  if (!summary) return undefined;
+  const tokens = summary.split(/\s+/);
+  const candidate = tokens.find((token) => /[\\/]/u.test(token) || /\.[A-Za-z0-9]{1,8}$/u.test(token));
+  return displayBasename(candidate?.replace(/^[("'`]+|[)"'`,，。；;]+$/gu, ''));
+}
+
+/** 依优先级展开 toolResult / presentation 的已知结构（含 file/result/artifact 包装），不读取 observation。 */
+function operationSources(operation: RuntimeOperation): Record<string, unknown>[] {
+  const sources: Record<string, unknown>[] = [];
+  const seen = new Set<Record<string, unknown>>();
+  const add = (source: Record<string, unknown> | undefined) => {
+    if (!source || seen.has(source)) return;
+    seen.add(source);
+    sources.push(source);
+    ['file', 'result', 'artifact'].forEach((key) => add(recordValue(source[key])));
+    ['files', 'changes'].forEach((key) => {
+      const items = Array.isArray(source[key]) ? source[key] as unknown[] : [];
+      items.forEach((item) => add(recordValue(item)));
+    });
+  };
+  add(parseArgumentsObject(operation.toolResult ?? undefined));
+  add(recordValue(operation.presentation?.data));
+  return sources;
+}
+
+function firstSourceString(sources: Record<string, unknown>[], names: string[]): string | undefined {
+  for (const source of sources) {
+    const value = firstString(source, names);
+    if (value) return value;
+  }
+  return undefined;
+}
+
+function firstSourceNumber(sources: Record<string, unknown>[], names: string[]): number | undefined {
+  for (const source of sources) {
+    const value = numberField(source, names);
+    if (value !== undefined) return value;
+  }
+  return undefined;
+}
+
+function firstSourceArray(sources: Record<string, unknown>[], names: string[]): unknown[] | undefined {
+  for (const source of sources) {
+    for (const name of names) {
+      if (Array.isArray(source[name])) return source[name] as unknown[];
+    }
+  }
+  return undefined;
+}
+
+const FAILED_REASON_STACK = /(?:^|\n)\s*(?:Traceback\b|File\s+".*",\s+line\s+\d+|at\s+[\w$.<>]+\(|Caused by:)|(?:java|javax|org|com)\.[\w.]*(?:Exception|Error)\b/i;
+const FAILED_REASON_URL = /https?:\/\/\S+/giu;
+const FAILED_REASON_WIN_PATH = /(^|[\s("'=：])([A-Za-z]:[\\/][^\s，。；;、"'）)】\]]*)/gu;
+const FAILED_REASON_POSIX_PATH = /(^|[\s("'=：])(\/[^\s，。；;、"'）)】\]/]+(?:\/[^\s，。；;、"'）)】\]/]+)*)/gu;
+
+function pathBasename(raw: string): string {
+  return raw.split(/[\\/]/).filter(Boolean).at(-1) ?? '';
+}
+
+/** 失败原因只保留单行人话，去掉 URL、栈与目录，避免主对话泄漏内部路径。 */
+function sanitizeFailureReason(raw?: string): string | undefined {
+  const source = raw?.trim();
+  if (!source || FAILED_REASON_STACK.test(source)) return undefined;
+  const firstLine = source.split(/\r?\n/u).map((line) => line.trim()).find(Boolean);
+  if (!firstLine || FAILED_REASON_STACK.test(firstLine)) return undefined;
+  const withoutUrl = firstLine.replace(FAILED_REASON_URL, ' ').replace(/\s+/gu, ' ').trim();
+  const withBasenames = withoutUrl
+    .replace(FAILED_REASON_WIN_PATH, (_m, lead: string, path: string) => `${lead}${pathBasename(path)}`)
+    .replace(FAILED_REASON_POSIX_PATH, (_m, lead: string, path: string) => `${lead}${pathBasename(path)}`)
+    .trim();
+  if (!withBasenames) return undefined;
+  return clipText(withBasenames, 48);
+}
+
+/**
+ * 失败/部分成功行摘要使用的清洗后原因。
+ * 只读 errorMessage/errorCode；成功/运行中返回 undefined，不编造。
+ */
+export function toolFailureReason(operation: RuntimeOperation): string | undefined {
+  if (operation.state !== 'FAILED' && operation.state !== 'PARTIAL_SUCCESS') return undefined;
+  if (operation.state === 'FAILED'
+    && (/RUN_CANCELLED/i.test(operation.errorCode ?? '') || /RUN_CANCELLED|cancelled|canceled|已停止|取消/iu.test(operation.errorMessage ?? ''))) {
+    return '已停止';
+  }
+  const fromMessage = sanitizeFailureReason(operation.errorMessage);
+  if (fromMessage) return fromMessage;
+  if (operation.state === 'PARTIAL_SUCCESS') return '部分完成';
+  return sanitizeFailureReason(operation.errorCode);
+}
+
+const MCP_SENSITIVE_PARAM_KEY = /^(?:auth|bearer|token|access[_-]?token|refresh[_-]?token|id[_-]?token|secret|client[_-]?secret|password|passwd|passphrase|authorization|cookie|cookies|api[_-]?key|apikey|credential|credentials|private[_-]?key|session[_-]?id|sessionid)$/iu;
+const MCP_PARAM_FIELDS: Array<{ names: string[]; label: string; basename?: boolean }> = [
+  { names: ['query', 'q', 'search', 'keyword', 'keywords', 'term'], label: '查询' },
+  { names: ['pattern', 'glob'], label: '模式' },
+  { names: ['scope'], label: '范围' },
+  { names: ['repo', 'repository'], label: '仓库' },
+  { names: ['owner'], label: '归属' },
+  { names: ['path', 'file', 'filename', 'relativePath'], label: '文件', basename: true },
+];
+
+function mcpParamScalar(value: unknown): string | undefined {
+  if (typeof value === 'string' && value.trim()) return value.trim();
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return undefined;
+}
+
+function mcpParamPart(name: string, value: unknown, label: string, basename = false): string | undefined {
+  if (MCP_SENSITIVE_PARAM_KEY.test(name)) return undefined;
+  const scalar = mcpParamScalar(value);
+  if (!scalar) return undefined;
+  const cleaned = basename ? displayBasename(scalar) : scalar;
+  if (!cleaned) return undefined;
+  const safe = sanitizeFailureReason(cleaned);
+  if (!safe) return undefined;
+  return `${label}：${clipText(safe, 36)}`;
+}
+
+/**
+ * MCP/未知工具的“安全参数摘要”：仅从已知安全字段（query/pattern/scope/path 等）取单行值，
+ * 跳过 token/secret/password 等敏感键；无法安全解析时返回 undefined，不回显原始 JSON。
+ */
+export function mcpParameterSummary(operation: RuntimeOperation): string | undefined {
+  const raw = operation.argumentsSummary?.trim();
+  if (!raw) return undefined;
+  const parsed = parseArgumentsObject(raw);
+  if (parsed) {
+    const parts: string[] = [];
+    MCP_PARAM_FIELDS.forEach((field) => {
+      const name = field.names.find((candidate) => candidate in parsed);
+      if (!name) return;
+      const part = mcpParamPart(name, parsed[name], field.label, field.basename);
+      if (part) parts.push(part);
+    });
+    if (parts.length > 0) return clipText(parts.join(' · '), 60);
+    return undefined;
+  }
+  // 后端已受控的非 JSON 单行摘要（如“查询：登录失败”）可以保留；原始 JSON/数组片段一律拒绝。
+  const sanitized = sanitizeAssistantText(raw);
+  if (!sanitized || sanitized.startsWith('{') || sanitized.startsWith('[')
+    || /^[A-Za-z_][\w.-]*\s*=\s*[{[]/u.test(sanitized)) return undefined;
+  const pairs = sanitized.split(/[,;]\s*/u).map((segment) => /^([A-Za-z_][\w.-]*)\s*=\s*(.+)$/u.exec(segment.trim()));
+  if (pairs.length > 0 && pairs.every((pair) => pair !== null)) {
+    const parts: string[] = [];
+    for (const pair of pairs) {
+      if (!pair) continue;
+      const name = pair[1];
+      if (MCP_SENSITIVE_PARAM_KEY.test(name)) continue;
+      const field = MCP_PARAM_FIELDS.find((item) => item.names.some((candidate) => candidate.toLowerCase() === name.toLowerCase()));
+      if (!field) continue;
+      const part = mcpParamPart(name, pair[2], field.label, field.basename);
+      if (part) parts.push(part);
+    }
+    return parts.length > 0 ? clipText(parts.join(' · '), 60) : undefined;
+  }
+  const cleaned = sanitizeFailureReason(sanitized);
+  if (!cleaned) return undefined;
+  return clipText(cleaned, 60);
+}
+
+function searchQueryCopy(operation: RuntimeOperation, sources: Record<string, unknown>[]): string | undefined {
+  const fromResult = firstSourceString(sources, ['pattern', 'query', 'q']);
+  if (fromResult) return clipText(fromResult, 36);
+  const args = parseArgumentsObject(operation.argumentsSummary);
+  const fromArgs = args ? firstString(args, ['pattern', 'query', 'q', 'keyword']) : undefined;
+  if (fromArgs) return clipText(fromArgs, 36);
+  const input = toolInputCopy(operation);
+  if (input) return clipText(input, 36);
+  return undefined;
+}
+
+function filePathFrom(operation: RuntimeOperation, sources: Record<string, unknown>[]): string | undefined {
+  const fromResult = firstSourceString(sources, ['path', 'file', 'fileName', 'filename', 'relativePath', 'name']);
+  const direct = displayBasename(fromResult);
+  if (direct) return direct;
+  const args = parseArgumentsObject(operation.argumentsSummary);
+  const fromArgs = args ? firstString(args, ['path', 'file', 'filename', 'target', 'relativePath']) : undefined;
+  const argsBase = displayBasename(fromArgs);
+  if (argsBase) return argsBase;
+  return basenameFromSummary(toolInputCopy(operation) ?? toolGoalCopy(operation));
+}
+
+function joinSummaryParts(parts: Array<string | undefined>): string | undefined {
+  const filtered = parts.filter((part): part is string => Boolean(part && part.trim()));
+  return filtered.length > 0 ? filtered.join(' · ') : undefined;
+}
+
+function fileWriteDetail(operation: RuntimeOperation, sources: Record<string, unknown>[], path?: string): string | undefined {
+  const toolName = operation.toolName;
+  const changeType = firstSourceString(sources, ['changeType', 'change_type', 'status']);
+  const isWrite = toolName === 'workspace_write';
+  let stats: string | undefined;
+  const added = firstSourceNumber(sources, ADDED_FIELDS);
+  const removed = firstSourceNumber(sources, REMOVED_FIELDS);
+  if (added !== undefined || removed !== undefined) stats = `+${added ?? 0} −${removed ?? 0}`;
+  if (!stats) {
+    for (const source of sources) {
+      const diff = firstString(source, ['diff', 'patch']);
+      const diffStats = diff ? unifiedDiffStats(diff) : undefined;
+      if (diffStats) { stats = `+${diffStats.added} −${diffStats.removed}`; break; }
+    }
+  }
+  if (stats) return joinSummaryParts([path, stats]);
+  if (changeType === 'unchanged') return joinSummaryParts([path, '内容未变化']);
+  const contentSummary = sources.map((source) => recordValue(source.contentSummary)).find((value) => value !== undefined);
+  const lines = contentSummary
+    ? numberField(contentSummary, ['lines', 'lineCount'])
+    : firstSourceNumber(sources, ['lineCount', 'lines', 'totalLines']);
+  if (changeType === 'created') {
+    return joinSummaryParts([path, lines !== undefined ? `新建 ${lines} 行` : '新建文件']);
+  }
+  if (isWrite && lines !== undefined) return joinSummaryParts([path, `已写入 ${lines} 行`]);
+  const result = toolResultCopy(operation);
+  return joinSummaryParts([path, result && result !== path ? result : undefined]) ?? path;
+}
+
+function readDetail(operation: RuntimeOperation, sources: Record<string, unknown>[], path?: string): string | undefined {
+  if (operation.toolName === 'workspace_list') {
+    const entries = firstSourceArray(sources, ['entries', 'files', 'items']);
+    const count = firstSourceNumber(sources, ['count', 'total']) ?? entries?.length;
+    return joinSummaryParts([path, count !== undefined ? `${count} 项` : toolResultCopy(operation)]) ?? path ?? toolResultCopy(operation);
+  }
+  const startLine = firstSourceNumber(sources, ['startLine', 'start_line']);
+  let lineCount = firstSourceNumber(sources, ['lineCount', 'lines', 'totalLines']);
+  if (lineCount === undefined) {
+    const content = firstSourceString(sources, ['content', 'text', 'preview', 'body']);
+    if (content) {
+      const lines = content.split(/\r?\n/u);
+      if (lines.at(-1) === '') lines.pop();
+      lineCount = lines.length;
+    }
+  }
+  const parts = [path];
+  if (startLine !== undefined && startLine > 1) parts.push(`从第 ${startLine} 行`);
+  if (lineCount !== undefined) parts.push(`${lineCount} 行`);
+  const summary = joinSummaryParts(parts);
+  if (summary) return summary;
+  const result = toolResultCopy(operation);
+  return joinSummaryParts([path, result && result !== path ? result : undefined]) ?? result;
+}
+
+function searchDetail(operation: RuntimeOperation, sources: Record<string, unknown>[], query?: string): string | undefined {
+  const toolName = operation.toolName;
+  const result = toolResultCopy(operation);
+  if (toolName === 'workspace_glob') {
+    const files = firstSourceArray(sources, ['files', 'matches', 'items']);
+    const explicitCount = firstSourceNumber(sources, ['count', 'total']);
+    const count = explicitCount ?? files?.length;
+    if (count !== undefined) {
+      return joinSummaryParts([query, count === 0 ? '未找到匹配' : `${count} 个`]);
+    }
+    return joinSummaryParts([query, result]);
+  }
+  if (toolName === 'deep_search_tool') {
+    const arraySources = firstSourceArray(sources, ['sources']);
+    const explicitSourceCount = firstSourceNumber(sources, ['sourceCount', 'totalSources']);
+    const sourceCount = explicitSourceCount ?? arraySources?.length;
+    if (sourceCount !== undefined) return joinSummaryParts([query, `${sourceCount} 个来源`]);
+    return joinSummaryParts([query, result]);
+  }
+  const isWeb = toolName === 'web_search';
+  const hits = firstSourceArray(sources, ['matches', 'hits', 'results', 'items']);
+  const explicitCount = firstSourceNumber(sources, ['count', 'total', 'matchCount', 'resultCount']);
+  const count = explicitCount ?? hits?.length;
+  if (isWeb) {
+    if (count !== undefined) return joinSummaryParts([query, count === 0 ? '未找到匹配' : `${count} 个来源`]);
+    return joinSummaryParts([query, result]);
+  }
+  if (count !== undefined) {
+    return joinSummaryParts([query, count === 0 ? '未找到匹配' : `${count} 处`]);
+  }
+  return joinSummaryParts([query, result]);
+}
+
+/** 失败/部分成功时的行关键对象（只保留对象本身，不夹带成功统计）。 */
+function rowKeyObject(operation: RuntimeOperation, family: ToolFamily, sources: Record<string, unknown>[]): string | undefined {
+  if (family === 'file-write' || family === 'file-read') return filePathFrom(operation, sources);
+  if (family === 'web-search') {
+    const query = searchQueryCopy(operation, sources);
+    if (operation.toolName === 'web_search' || operation.toolName === 'deep_search_tool') return query;
+    return query ?? toolInputCopy(operation);
+  }
+  if (family === 'mcp') {
+    const identity = parseMcpIdentity(operation.toolName);
+    const tag = [identity.server, identity.tool].filter(Boolean).join(' · ');
+    return joinSummaryParts([tag || undefined, mcpParameterSummary(operation)]);
+  }
+  return toolKeyObject(operation);
+}
+
+/**
+ * T-20261215-236 主对话工具行摘要：动作 + 关键对象 + 真实结果量/安全参数/清洗原因。
+ * 只读 toolResult / presentation / argumentsSummary 人话投影 / resultSummary / errorMessage；
+ * 不读 observation、不猜字段、无数据时只显示对象，不伪造 0/+−。
+ */
+export function toolRowSummary(operation: RuntimeOperation): ToolRowSummary {
+  const family = toolFamily(operation.toolName);
+  const actionLabel = toolActionLabels[operation.toolName] ?? toolFamilyActionLabels[family];
+  const sources = operationSources(operation);
+  if (operation.state === 'FAILED' || operation.state === 'PARTIAL_SUCCESS') {
+    const failureReason = toolFailureReason(operation);
+    const detailRaw = joinSummaryParts([rowKeyObject(operation, family, sources), failureReason]);
+    return { actionLabel, family, detail: detailRaw ? clipText(detailRaw, 60) : undefined, failureReason };
+  }
+  let detail: string | undefined;
+  if (family === 'ask-user') {
+    detail = askUserRowSummary(operation);
+  } else if (family === 'file-write') {
+    detail = fileWriteDetail(operation, sources, filePathFrom(operation, sources));
+  } else if (family === 'file-read') {
+    detail = readDetail(operation, sources, filePathFrom(operation, sources));
+  } else if (family === 'web-search') {
+    detail = searchDetail(operation, sources, searchQueryCopy(operation, sources));
+  } else if (family === 'mcp') {
+    const identity = parseMcpIdentity(operation.toolName);
+    const tag = [identity.server, identity.tool].filter(Boolean).join(' · ');
+    const result = toolResultCopy(operation);
+    detail = joinSummaryParts([tag || undefined, mcpParameterSummary(operation), result]);
+  } else {
+    // 命令 / 子 Agent / 其他：沿用受控关键对象 + resultSummary，缺失时回退人话目标。
+    const key = toolKeyObject(operation);
+    const result = toolResultCopy(operation);
+    detail = joinSummaryParts([key, result]) ?? toolGoalCopy(operation);
+  }
+  return { actionLabel, family, detail: detail ? clipText(detail, 60) : undefined };
 }
 
 const knownToolNameSet = new Set(KNOWN_TOOL_NAMES.map((name) => name.toLowerCase()));

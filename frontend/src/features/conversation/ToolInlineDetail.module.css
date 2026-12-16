@@ -1,0 +1,564 @@
+/* T-20261215-236 方向 A：工具行下方内联详情（token 全部来自 theme.css）。 */
+.inlineDetail {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: var(--space-1) 0 var(--space-3) var(--space-6);
+  padding: var(--space-2) var(--space-3);
+  border-left: 2px solid var(--line-strong);
+  border-radius: 0 var(--radius-button) var(--radius-button) 0;
+  background: var(--surface-muted);
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  line-height: var(--lh-meta);
+  overflow-wrap: anywhere;
+}
+
+.body {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.detailMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: var(--lh-meta);
+}
+
+.filePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.filePill > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.statAdd {
+  color: var(--success);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.statDel {
+  color: var(--danger);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.notice,
+.mutedLine {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  overflow-wrap: anywhere;
+}
+
+/* diff 内联预览：最多前 2 个 hunk + 240px 内部滚动；长行只在容器内横向滚动。 */
+.diffBox {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+}
+
+.diffToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  padding: 5px var(--space-2);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.diffSummary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.toolbarButton {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 30px;
+  padding: 0 var(--space-2);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.toolbarButton:hover {
+  border-color: var(--line-strong);
+  color: var(--ink-soft);
+}
+
+.toolbarButton:focus-visible,
+.hunkToggle:focus-visible,
+.diffScroll:focus-visible,
+.codeView:focus-visible,
+.hitScroll:focus-visible,
+.searchScroll:focus-visible,
+.inspectorButton:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.diffScroll {
+  max-height: 240px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  line-height: 1.55;
+}
+
+.diffHunk + .diffHunk {
+  border-top: 1px solid var(--line);
+}
+
+.hunkToggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: 100%;
+  min-height: 32px;
+  padding: 2px var(--space-2);
+  color: var(--muted);
+  border: 0;
+  background: var(--surface-soft);
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  text-align: left;
+}
+
+.hunkToggle:hover {
+  background: var(--surface-muted);
+  color: var(--ink-soft);
+}
+
+.hunkChevron {
+  flex: none;
+}
+
+.hunkFile {
+  flex: none;
+  color: var(--muted);
+  font-family: var(--font-sans);
+}
+
+.hunkToggle code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: inherit;
+}
+
+.diffLine,
+.codeLine {
+  display: grid;
+  grid-template-columns: 3ch 3ch 1ch minmax(max-content, 1fr);
+  min-width: max-content;
+  padding: 0 var(--space-2);
+}
+
+.codeLine {
+  grid-template-columns: max(3ch, 4ch) minmax(max-content, 1fr);
+}
+
+.lineNo {
+  color: var(--muted-soft);
+  text-align: right;
+  padding-right: var(--space-1);
+  user-select: none;
+}
+
+.marker {
+  color: var(--muted);
+  font-weight: 600;
+  user-select: none;
+}
+
+.diffText {
+  white-space: pre;
+  font-family: inherit;
+  font-size: inherit;
+}
+
+.add {
+  background: var(--success-soft);
+}
+
+.del {
+  background: var(--danger-soft);
+}
+
+.add .marker {
+  color: var(--success);
+}
+
+.del .marker {
+  color: var(--danger);
+}
+
+/* Read 预览：前 8 行 + 220px 内部滚动。 */
+.codeView {
+  max-height: 220px;
+  min-width: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  line-height: 1.55;
+}
+
+/* Search 预览：前 3 条；容器内部滚动，长命中不撑宽页面。 */
+.hitScroll {
+  max-height: 240px;
+  min-width: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  padding: 0 var(--space-2);
+}
+
+.hitList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.hitItem {
+  min-width: 0;
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.hitItem:last-child {
+  border-bottom: 0;
+}
+
+.hitHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.hitHead strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hitLine {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.hitSnippet {
+  margin-top: 3px;
+  color: var(--ink-soft);
+  font-size: var(--fs-meta);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.hitSnippet > div {
+  max-height: 3.1em;
+  overflow: hidden;
+}
+
+.hitItem small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.hitLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+  color: var(--brand);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
+.fileList {
+  margin: 0;
+  padding-left: var(--space-4);
+  color: var(--ink-soft);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  overflow-wrap: anywhere;
+}
+
+.generated {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.generated strong {
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.generated ul {
+  margin: 0;
+  padding-left: var(--space-4);
+  color: var(--ink-soft);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  overflow-wrap: anywhere;
+}
+
+.searchScroll {
+  max-height: 240px;
+  min-width: 0;
+  overflow: auto;
+  color: var(--ink-soft);
+  font-size: var(--fs-ui);
+  line-height: var(--lh-ui);
+}
+
+.facts {
+  margin: 0;
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.facts > div {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: start;
+}
+
+.facts dt {
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.facts dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  line-height: var(--lh-meta);
+  overflow-wrap: anywhere;
+}
+
+.facts code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+}
+
+.emptyBlock,
+.errorBlock,
+.warningBlock,
+.runningBlock,
+.cancelledBlock {
+  display: flex;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 2px solid var(--line-strong);
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+  background: var(--surface-soft);
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  line-height: var(--lh-meta);
+}
+
+.emptyBlock {
+  display: grid;
+  gap: 2px;
+}
+
+.emptyBlock strong {
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.emptyBlock p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  overflow-wrap: anywhere;
+}
+
+.errorBlock {
+  border-left-color: var(--danger);
+}
+
+.errorBlock > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--danger);
+}
+
+.errorBlock strong {
+  display: block;
+  color: var(--danger);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.errorBlock p {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.nextStep {
+  color: var(--muted);
+}
+
+.warningBlock {
+  border-left-color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.warningBlock > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--warning);
+}
+
+.warningBlock p {
+  margin: 0;
+}
+
+.runningBlock {
+  border-left-color: var(--brand);
+  background: var(--brand-soft);
+  display: grid;
+  gap: 2px;
+}
+
+.runningBlock p {
+  margin: 0;
+}
+
+.runningSub {
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.cancelledBlock {
+  border-left-color: var(--line-strong);
+  background: var(--surface-muted);
+}
+
+.cancelledBlock > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--muted);
+}
+
+.cancelledBlock strong {
+  display: block;
+  color: var(--ink-soft);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.cancelledBlock p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+
+.inspectorButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 0 var(--space-2);
+  color: var(--brand);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-button);
+  background: var(--surface);
+  font-size: var(--text-sm);
+  line-height: var(--lh-meta);
+}
+
+.inspectorButton:hover {
+  border-color: var(--brand);
+}
+
+@media (max-width: 760px) {
+  .inlineDetail {
+    margin-left: var(--space-1);
+    padding: var(--space-2);
+  }
+
+  .toolbarButton,
+  .hunkToggle,
+  .inspectorButton {
+    min-height: 40px;
+  }
+
+  .facts > div {
+    grid-template-columns: 68px minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toolbarButton,
+  .hunkToggle,
+  .inspectorButton {
+    transition: none;
+  }
+}

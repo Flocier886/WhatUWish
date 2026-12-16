@@ -1,8 +1,9 @@
 import { ChevronDown } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import { formatLatencyMs } from '@/domain/runtime/observability';
 import { usePrefersReducedMotion } from './usePrefersReducedMotion';
+import { readReasoningFold, writeReasoningFold } from './reasoningFoldStore';
 import styles from './RunTimeline.module.css';
 
 export type LlmLiveTurnStatus = 'streaming' | 'final' | 'stopped' | 'failed';
@@ -70,28 +71,53 @@ function reasoningTitle(turn: LlmLiveTurnModel): string {
   return `${stepPrefix}深度思考 · ${reasoningStateLabel(turn)}`;
 }
 
+function persistedManualOpen(llmInvocationId: string): boolean | undefined {
+  const stored = readReasoningFold(llmInvocationId);
+  if (stored === 'open') return true;
+  if (stored === 'closed') return false;
+  return undefined;
+}
+
 export function LlmLiveTurn({ turn }: { turn: LlmLiveTurnModel }) {
   const reducedMotion = usePrefersReducedMotion();
-  const [manualReasoningOpen, setManualReasoningOpen] = useState<boolean>();
-  // 流式中默认展开；最终事件到达后自动收起；用户手动切换后尊重用户选择。
+  // 用户显式折叠优先；无持久化记录时为 undefined，由流式/终态默认策略决定。
+  const [manualReasoningOpen, setManualReasoningOpen] = useState<boolean | undefined>(
+    () => persistedManualOpen(turn.llmInvocationId),
+  );
+  useEffect(() => {
+    // 极端情况下同一实例切换到另一个 llmInvocationId 时重新读取该 id 的显式选择。
+    setManualReasoningOpen(persistedManualOpen(turn.llmInvocationId));
+  }, [turn.llmInvocationId]);
+  // 流式中默认展开；最终/回放默认收起；用户手动切换后尊重用户选择并持久化。
   const reasoningOpen = manualReasoningOpen ?? turn.reasoningStreaming;
   const reasoningPanelId = `llm-reasoning-${turn.llmInvocationId}`;
   const summary = useMemo(() => reasoningSummaryLine(turn.reasoning), [turn.reasoning]);
   const busy = turn.reasoningStreaming || turn.contentStreaming;
+  const toggleReasoning = () => {
+    const next = !reasoningOpen;
+    setManualReasoningOpen(next);
+    writeReasoningFold(turn.llmInvocationId, next ? 'open' : 'closed');
+  };
   return <li className={styles.liveTurn} data-llm-invocation-id={turn.llmInvocationId}
     data-llm-stream-state={turn.status} aria-busy={busy || undefined}>
-    {turn.reasoning && <section className={styles.liveReasoning} aria-label="深度思考">
+    {turn.reasoning && <section className={styles.liveReasoning} aria-label="深度思考"
+      aria-busy={busy || undefined}>
       <button type="button" className={styles.reasoningToggle} aria-expanded={reasoningOpen}
-        aria-controls={reasoningPanelId} onClick={() => setManualReasoningOpen(!reasoningOpen)}>
+        aria-controls={reasoningOpen ? reasoningPanelId : undefined} onClick={toggleReasoning}>
         <span className={styles.reasoningTitle}>{reasoningTitle(turn)}</span>
         {!reasoningOpen && summary && <span className={styles.reasoningSummary}
           data-testid="reasoning-summary" title={summary}>{summary}</span>}
         <ChevronDown className={reasoningOpen ? styles.chevronOpen : undefined} size={14} aria-hidden="true" />
       </button>
-      {reasoningOpen && <div id={reasoningPanelId} className={styles.reasoningBody}
-        role="region" aria-label="深度思考内容" tabIndex={0}>
-        <SafeMarkdown content={turn.reasoning} variant="compact" />
+      {reasoningOpen && <div id={reasoningPanelId}
+        className={`${styles.reasoningBody} ${turn.reasoningStreaming ? styles.reasoningBodyStreaming : ''}`}
+        role="region" aria-label="深度思考内容" tabIndex={0} aria-busy={busy || undefined}
+        data-streaming={turn.reasoningStreaming ? 'true' : undefined}>
+        <SafeMarkdown content={turn.reasoning} variant="answer" />
       </div>}
+      {reasoningOpen && turn.reasoningStreaming
+        && <span className={`${styles.streamCursor} ${reducedMotion ? styles.streamCursorStatic : ''}`}
+          data-testid="reasoning-stream-cursor" data-motion={reducedMotion ? 'reduced' : 'animated'} aria-hidden="true" />}
     </section>}
     {(turn.content || turn.contentStreaming) && <>
       <div className={`${styles.liveContent} ${turn.contentStreaming ? styles.liveContentStreaming : ''}`}>

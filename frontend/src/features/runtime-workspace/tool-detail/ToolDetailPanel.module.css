@@ -216,6 +216,13 @@
   .pre { max-height: 45vh; }
 }
 
+/* T-20261216-249：390 全屏检查器内 DiffView 次级工具条（复制 diff/自动换行/hunk 开关等）触控高度 ≥40px；桌面密度不变。 */
+@media (max-width: 760px) {
+  .body .fileGroup :global(button) {
+    min-height: 40px;
+  }
+}
+
 .stateCancelled { color: var(--muted); background: var(--surface-muted); }
 
 .cancelledBlock {
@@ -260,3 +267,22 @@
 .askOption { display: flex; gap: 6px; align-items: baseline; }
 .askOption small { color: var(--muted); }
 .askSelected { flex: none; color: var(--green); font-size: var(--fs-meta); }
+
+.readPre {
+  box-sizing: border-box;
+  max-width: 100%;
+  max-height: 360px;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface-muted);
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.readPre:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }

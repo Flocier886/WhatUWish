@@ -1,6 +1,6 @@
 import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
 import {
-  askUserRowSummary, askUserSnapshot, type AskUserSnapshotView,
+  askUserRowSummary, askUserSnapshot, mcpParameterSummary, toolGoalCopy, type AskUserSnapshotView,
 } from '@/domain/runtime/run-timeline';
 
 export type ToolDetailFamily =
@@ -146,6 +146,9 @@ export interface ToolDetailModel {
     replacements?: number; charsBefore?: number; charsAfter?: number; registered?: boolean;
     /** T-144：服务端已截断 diff 文本，不能当完整 patch 展示。 */
     diffTruncated?: boolean;
+    /** T-20261215-236：Write/Edit 真实结果字段，用于诚实摘要与无 diff 说明。 */
+    changeType?: string; diffUnavailable?: boolean; addedLines?: number; removedLines?: number;
+    bytes?: number; contentSummary?: { lines?: number; bytes?: number; chars?: number };
   };
   search?: {
     count?: number; hits: ToolDetailHit[]; globFiles?: string[]; pattern?: string;
@@ -193,10 +196,10 @@ const FAMILY_TITLE: Record<ToolDetailFamily, string> = {
 };
 
 const READ_TOOLS = new Set(['workspace_read', 'skill_read_tool']);
-const EDIT_TOOLS = new Set(['workspace_edit']);
+const EDIT_TOOLS = new Set(['workspace_edit', 'workspace_write']);
 const SEARCH_TOOLS = new Set(['workspace_grep', 'workspace_search', 'workspace_glob', 'skill_grep_tool', 'web_search', 'deep_search_tool']);
 const CODE_TOOLS = new Set(['code_execution', 'code_interpreter', 'bash', 'host_cli', 'skill_script_runner_tool']);
-const ARTIFACT_TOOLS = new Set(['artifact_save', 'artifact_read', 'artifact_list', 'workspace_write', 'workspace_register']);
+const ARTIFACT_TOOLS = new Set(['artifact_save', 'artifact_read', 'artifact_list', 'workspace_register']);
 const BROWSER_TOOLS = new Set(['browser', 'agent_browser']);
 const REPORT_TOOLS = new Set(['report_tool', 'document_generation_tool', 'docgen', 'docgen_tool']);
 const IMAGE_TOOLS = new Set(['image_generation_tool', 'image_tool']);
@@ -320,7 +323,14 @@ function buildRead(source: Record<string, unknown>): ToolDetailModel['read'] {
   const endLine = firstNumber(source, ['endLine', 'end', 'to']);
   const explicitCount = firstNumber(source, ['lineCount', 'lines', 'totalLines']);
   const nextLine = firstNumber(source, ['nextLine', 'next_line']);
-  const lineCount = explicitCount ?? (startLine !== undefined && endLine !== undefined ? Math.max(0, endLine - startLine + 1) : content ? content.split(/\r?\n/u).length : undefined);
+  const contentLines = content
+    ? (() => {
+      const lines = content.split(/\r?\n/u);
+      if (lines.at(-1) === '') lines.pop();
+      return lines.length;
+    })()
+    : undefined;
+  const lineCount = explicitCount ?? (startLine !== undefined && endLine !== undefined ? Math.max(0, endLine - startLine + 1) : contentLines);
   const message = firstText(source, ['message']);
   return {
     path: firstText(source, ['path', 'file', 'fileName', 'name']),
@@ -345,14 +355,24 @@ function buildEdit(source: Record<string, unknown>): ToolDetailModel['edit'] {
   });
   const diff = firstText(source, ['diff', 'patch']);
   if (files.length === 0 && diff) files.push({ path: firstText(source, ['path', 'file', 'fileName']), diff, status: undefined });
+  const summary = record(source.contentSummary);
+  const summaryLines = summary ? firstNumber(summary, ['lines', 'lineCount']) : undefined;
+  const summaryBytes = summary ? firstNumber(summary, ['bytes']) : undefined;
+  const summaryChars = summary ? firstNumber(summary, ['chars']) : undefined;
   return {
-    path: firstText(source, ['path', 'file', 'fileName']),
+    path: firstText(source, ['path', 'file', 'fileName', 'relativePath']),
     files, diff,
     replacements: firstNumber(source, ['replacements', 'replacementCount']),
     charsBefore: firstNumber(source, ['charsBefore', 'charactersBefore']),
     charsAfter: firstNumber(source, ['charsAfter', 'charactersAfter']),
     registered: firstBoolean(source, ['registered']),
     diffTruncated: firstBoolean(source, ['diffTruncated']),
+    changeType: firstText(source, ['changeType', 'change_type', 'status']),
+    diffUnavailable: firstBoolean(source, ['diffUnavailable', 'diff_unavailable']),
+    addedLines: firstNumber(source, ['addedLines', 'added']),
+    removedLines: firstNumber(source, ['removedLines', 'removed']),
+    bytes: firstNumber(source, ['bytes', 'size']) ?? summaryBytes,
+    ...(summary ? { contentSummary: { lines: summaryLines, bytes: summaryBytes, chars: summaryChars } } : {}),
   };
 }
 
@@ -475,11 +495,20 @@ export function buildToolDetailModel(operation: RuntimeOperation): ToolDetailMod
   const family = toolDetailFamily(operation.toolName);
   const parsed = parseToolResult(operation.toolResult ?? undefined);
   const source = record(parsed.value);
+  const presentationData = record(operation.presentation?.data);
   const presentationKind = operation.presentation?.kind;
   const unknownPresentation = Boolean(presentationKind && !['canvas.publish.v1', 'genui.tree.v1', 'genui.patch.v1'].includes(presentationKind));
   // ask_user 的参数可能是数组或被截断的 `questions=[...]`；goal 必须走同一人话口径。
   const askUser = family === 'ask-user' ? askUserSnapshot(operation) : undefined;
-  const goal = askUser ? askUserRowSummary(operation) ?? '' : humanPathText(operation.argumentsSummary?.trim());
+  const rawGoal = operation.argumentsSummary?.trim();
+  const rawJsonGoal = Boolean(rawGoal && (rawGoal.startsWith('{') || rawGoal.startsWith('[')));
+  const goal = askUser
+    ? askUserRowSummary(operation) ?? ''
+    : family === 'mcp'
+      ? mcpParameterSummary(operation) ?? ''
+      : rawJsonGoal
+        ? mcpParameterSummary(operation) ?? toolGoalCopy(operation) ?? ''
+        : humanPathText(rawGoal);
   const resultSummary = humanPathText(operation.resultSummary?.trim());
   const model: ToolDetailModel = {
     family,
@@ -498,13 +527,18 @@ export function buildToolDetailModel(operation: RuntimeOperation): ToolDetailMod
     ...(askUser ? { askUser } : {}),
   };
 
-  if (parsed.kind === 'json' && source) {
-    if (family === 'read') model.read = buildRead(source);
-    if (family === 'edit') model.edit = buildEdit(source);
-    if (family === 'search') model.search = buildSearch(source, operation.toolName);
-    if (family === 'code') model.code = buildCode(source, goal || undefined);
-    if (family === 'artifact' || family === 'report' || family === 'image') model.artifact = buildArtifact(source);
-    if (family === 'browser') model.browser = buildBrowser(source, goal || undefined);
+  if ((parsed.kind === 'json' && source) || (parsed.kind === 'none' && presentationData)) {
+    const structured = source && presentationData
+      ? { ...presentationData, ...source }
+      : source ?? presentationData;
+    if (structured) {
+      if (family === 'read') model.read = buildRead(structured);
+      if (family === 'edit') model.edit = buildEdit(structured);
+      if (family === 'search') model.search = buildSearch(structured, operation.toolName);
+      if (family === 'code') model.code = buildCode(structured, goal || undefined);
+      if (family === 'artifact' || family === 'report' || family === 'image') model.artifact = buildArtifact(structured);
+      if (family === 'browser') model.browser = buildBrowser(structured, goal || undefined);
+    }
   }
   model.hasVisibleStructured = hasVisibleStructured(model);
   return remember(key, model);
@@ -514,12 +548,14 @@ function hasVisibleStructured(model: ToolDetailModel): boolean {
   // 纯文本、{text} 壳、坏 JSON 都不属于结构化展示，必须走原始结果回退。
   if (model.askUser) return model.askUser.questions.length > 0
     || Boolean(model.askUser.requestStatus) || model.askUser.answers.length > 0;
-  if (model.jsonShell || model.parseKind === 'text' || model.parseKind === 'invalid-json' || model.parseKind === 'none') return false;
+  if (model.jsonShell || model.parseKind === 'text' || model.parseKind === 'invalid-json') return false;
   const read = model.read;
   if (read) return Boolean(read.path || read.content || read.message || read.unchanged || read.lineCount !== undefined || read.startLine !== undefined);
   const edit = model.edit;
   if (edit) return Boolean(edit.path || edit.replacements !== undefined || edit.charsBefore !== undefined
-    || edit.charsAfter !== undefined || edit.registered !== undefined || edit.files.some((file) => Boolean(file.diff)));
+    || edit.charsAfter !== undefined || edit.registered !== undefined || edit.files.some((file) => Boolean(file.diff))
+    || edit.changeType || edit.diffUnavailable || edit.addedLines !== undefined || edit.removedLines !== undefined
+    || edit.bytes !== undefined || edit.contentSummary?.lines !== undefined);
   const search = model.search;
   if (search) return search.globFiles !== undefined || search.count !== undefined || search.hits.length > 0
     || Boolean(search.pattern || search.searchPath || search.skippedFiles !== undefined || search.truncated)
@@ -542,4 +578,61 @@ function hasVisibleStructured(model: ToolDetailModel): boolean {
 /** 测试用：确认缓存不把不同内容合并。 */
 export function clearToolDetailCacheForTests(): void {
   parseCache.clear();
+}
+
+/** T-20261215-236：失败原因清洗（去掉 URL/栈/内部路径），供检查器与内联详情共用。 */
+export function sanitizeFailureMessage(raw?: string | null): string | undefined {
+  const source = raw?.trim();
+  if (!source) return undefined;
+  if (/(?:^|\n)\s*(?:Traceback\b|File\s+".*",\s+line\s+\d+|at\s+[\w$.<>]+\(|Caused by:)|(?:java|javax|org|com)\.[\w.]*(?:Exception|Error)\b/i.test(source)) {
+    return undefined;
+  }
+  const firstLine = source.split(/\r?\n/u).map((line) => line.trim()).find(Boolean);
+  if (!firstLine) return undefined;
+  const cleaned = humanPathText(firstLine.replace(/https?:\/\/\S+/giu, ' ').replace(/\s+/gu, ' ').trim());
+  const trimmed = cleaned.trim();
+  if (!trimmed) return undefined;
+  return trimmed.length > 160 ? `${trimmed.slice(0, 159).trimEnd()}…` : trimmed;
+}
+
+export interface ToolFailureCopy {
+  message: string;
+  nextStep: string;
+}
+
+/**
+ * 失败块口径（检查器与 A 内联详情共用）：原因 + 下一步。
+ * 传输/服务不可用类不断言输入/权限；权限类给出授权/更换文件指引。
+ */
+export function buildToolFailureCopy(operation: RuntimeOperation): ToolFailureCopy {
+  const code = operation.errorCode ?? '';
+  const messageRaw = operation.errorMessage ?? '';
+  const isTransport = /material_transport_error|transport|unavailable|timeout/i.test(code);
+  if (/material_transport_error/i.test(code)) {
+    return {
+      message: '工具服务不可用或处理超时。',
+      nextStep: '下一步：确认 Python 工具服务已启动、网络可达后重试；也可关闭详情继续处理未完成部分。',
+    };
+  }
+  if (isTransport) {
+    return {
+      message: sanitizeFailureMessage(messageRaw) ?? '工具服务暂时不可用。',
+      nextStep: '下一步：工具服务不可用或请求超时，请稍后重试；也可关闭详情继续处理未完成部分。',
+    };
+  }
+  const permission = /permission|forbidden|access[_\s-]?denied|unauthorized|无权限|没有权限|禁止访问|不可访问/i
+    .test(`${code} ${messageRaw}`);
+  const message = sanitizeFailureMessage(messageRaw)
+    ?? (operation.errorCode ? humanPathText(operation.errorCode) : undefined)
+    ?? '工具没有完成。';
+  if (permission) {
+    return {
+      message,
+      nextStep: '下一步：确认当前工作区授权，或换一个可访问的文件后重试。',
+    };
+  }
+  return {
+    message,
+    nextStep: '下一步：根据上面的原因修正后重试；也可关闭详情继续处理未完成部分。',
+  };
 }
