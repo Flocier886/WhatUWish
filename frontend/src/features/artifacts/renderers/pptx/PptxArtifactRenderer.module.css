@@ -202,8 +202,8 @@
   cursor: pointer;
   pointer-events: auto;
 }
-.selectionTarget:hover { border-color: var(--brand); background: rgba(47, 93, 138, .12); }
-.selectionTarget[aria-pressed='true'] { border-color: var(--brand); background: rgba(47, 93, 138, .18); }
+.selectionTarget:hover { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 12%, transparent); }
+.selectionTarget[aria-pressed='true'] { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 18%, transparent); }
 .selectionTarget:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 
 .popover {
@@ -268,15 +268,7 @@
 }
 .actionButton:hover { border-color: var(--brand); color: var(--brand); }
 
-.spinner { animation: spin .9s linear infinite; }
-
-@keyframes spin { to { transform: rotate(360deg); } }
-
 @media (max-width: 899px) {
   .thumbnails { display: none; }
   .canvas { padding: 10px; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .spinner { animation: none; }
 }

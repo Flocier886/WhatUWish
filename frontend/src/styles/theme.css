@@ -20,6 +20,7 @@
   /* 文字 */
   --ink: #171717;
   --ink-soft: #3f3f3d;
+  --ink-strong: #000000;
   --muted: #5f5e5a;
   --muted-soft: #6d6c67;
   /* 深色预览底上的说明文字；浅底 token 在深底会低于 4.5:1 */
@@ -60,6 +61,18 @@
   --red-soft: #fbf0ee;
   --amber: #7f5c1f;
   --amber-soft: #f8f3e8;
+
+  /* 媒体工作台识别色（T-20261216-243 S5a）：仅图片生成工作台与媒体预览使用 */
+  --media-accent: #24575d;
+  --media-accent-strong: #163b40;
+  --media-accent-soft: #eef4f3;
+  --media-preview-bg: #0f172a;
+
+  /* 文档查看器内容色（T-20261216-243 S5a）：纸张保持白；chrome/工具栏仍走 --line/--surface-* */
+  --doc-paper: #ffffff;
+  --doc-border: #d7dade;
+  --doc-muted: #596168;
+  --doc-highlight: #fff0b8;
 
   /* 字体：Instrument Sans 本地打包，CJK 回退保持系统字形 */
   --font-sans: "Instrument Sans Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;

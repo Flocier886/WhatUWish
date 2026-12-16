@@ -1,4 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationFile } from '@/gateways/ConversationFileApi';
 import { conversationFileApi } from '@/gateways/ConversationFileApi';
@@ -140,4 +142,51 @@ describe('ConversationFilePreviewDialog', () => {
 
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
+
+  it('T-237：预览弹层背景 inert/aria-hidden，关闭按钮关闭后焦点回触发点', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<PreviewHarness target={file('pptx')} />);
+    const root = container.querySelector<HTMLElement>('#root')!;
+    const trigger = screen.getByRole('button', { name: '打开文件预览' });
+    await user.click(trigger);
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(root).toHaveAttribute('inert');
+    expect(root).toHaveAttribute('aria-hidden', 'true');
+
+    await user.click(screen.getByRole('button', { name: '关闭文件预览' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(root).not.toHaveAttribute('inert');
+    expect(root).not.toHaveAttribute('aria-hidden');
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it('T-237：触发点卸载时使用稳定 fallbackFocusRef 归还焦点', async () => {
+    const user = userEvent.setup();
+    render(<PreviewFallbackHarness target={file('pptx')} />);
+    const fallback = screen.getByRole('button', { name: '稳定回退' });
+    await user.click(screen.getByRole('button', { name: '打开预览并卸载触发点' }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(fallback).toHaveFocus();
+  });
 });
+
+function PreviewHarness({ target }: { target: ConversationFile }) {
+  const [open, setOpen] = useState(false);
+  return <div id="root">
+    <button type="button" onClick={() => setOpen(true)}>打开文件预览</button>
+    <ConversationFilePreviewDialog file={open ? target : undefined} onClose={() => setOpen(false)} />
+  </div>;
+}
+
+function PreviewFallbackHarness({ target }: { target: ConversationFile }) {
+  const [open, setOpen] = useState(false);
+  const fallbackRef = useRef<HTMLButtonElement>(null);
+  return <>
+    {!open && <button type="button" onClick={() => setOpen(true)}>打开预览并卸载触发点</button>}
+    <button ref={fallbackRef} type="button">稳定回退</button>
+    <ConversationFilePreviewDialog file={open ? target : undefined} onClose={() => setOpen(false)}
+      fallbackFocusRef={fallbackRef} />
+  </>;
+}

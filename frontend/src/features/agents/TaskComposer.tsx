@@ -1,6 +1,6 @@
 import { ArrowUp, Bot, Check, ChevronDown, FileText, FolderOpen, LoaderCircle, Paperclip, Pencil, Plus, RefreshCw, Square, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
-import { Button, IconButton, InlineNotice, Textarea } from '@/components/ui';
+import { Button, DropdownMenu, DropdownMenuItem, IconButton, InlineNotice, Textarea } from '@/components/ui';
 import { CapabilityMenu } from '@/components/layout/CapabilityMenu';
 import type { AgentSummary, ContextUsage } from '@/domain/runtime/types';
 import { ContextRing } from '@/features/runtime-workspace/ContextRing';
@@ -117,10 +117,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
   const pendingSelectionRef = useRef<{ start: number; end: number; scrollTop: number; focus?: boolean } | null>(null);
   const [selectionRestoreTick, setSelectionRestoreTick] = useState(0);
   const [live, setLive] = useState<{ id: number; text: string }>({ id: 0, text: '' });
-  const agentPickerRef = useRef<HTMLDivElement>(null);
   const agentTriggerRef = useRef<HTMLButtonElement>(null);
-  const toolsRef = useRef<HTMLDivElement>(null);
-  const toolsTriggerRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const taskInputRef = useRef<HTMLTextAreaElement>(null);
   // T-20261214-176：停止按钮会原地变成发送按钮并保留焦点；它是 composer 自身动作，
@@ -213,10 +210,15 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
 
   useEffect(() => {
     if (!filesOpen) return;
+    const hasOpenModal = () => Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'));
     const close = (event: MouseEvent) => {
+      if (event.defaultPrevented || hasOpenModal()) return;
       if (!filesPanelRef.current?.contains(event.target as Node) && !filesButtonRef.current?.contains(event.target as Node)) setFilesOpen(false);
     };
-    const onEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setFilesOpen(false); };
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || hasOpenModal()) return;
+      setFilesOpen(false);
+    };
     window.addEventListener('mousedown', close);
     window.addEventListener('keydown', onEscape);
     return () => { window.removeEventListener('mousedown', close); window.removeEventListener('keydown', onEscape); };
@@ -298,67 +300,14 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
   useEffect(() => {
     if (!supersedeBanner) return;
     const onEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || document.querySelector('[role="dialog"]')) return;
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing
+        || document.querySelector('[role="dialog"]')) return;
       event.preventDefault();
       supersedeBanner.onDismiss();
     };
     window.addEventListener('keydown', onEscape);
     return () => window.removeEventListener('keydown', onEscape);
   }, [supersedeBanner]);
-
-  useEffect(() => {
-    if (!agentMenuOpen) return;
-    const closeOnOutsideClick = (event: MouseEvent) => {
-      if (!agentPickerRef.current?.contains(event.target as Node)) setAgentMenuOpen(false);
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      const root = agentPickerRef.current;
-      const active = document.activeElement;
-      const ownsFocus = Boolean(root && (root.contains(active)
-        || (event.target instanceof Node && root.contains(event.target))));
-      // 其他顶层浮层（对话框/账号菜单/tools panel）拥有焦点时交给它们。
-      if (!ownsFocus && document.querySelector('[role="dialog"], .wb-menu[role="menu"], .wb-tools-panel')) return;
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
-      setAgentMenuOpen(false);
-      agentTriggerRef.current?.focus({ preventScroll: true });
-    };
-    window.addEventListener('mousedown', closeOnOutsideClick);
-    window.addEventListener('keydown', closeOnEscape, true);
-    return () => {
-      window.removeEventListener('mousedown', closeOnOutsideClick);
-      window.removeEventListener('keydown', closeOnEscape, true);
-    };
-  }, [agentMenuOpen]);
-
-  useEffect(() => {
-    if (!toolsOpen) return;
-    const closeOnOutsideClick = (event: MouseEvent) => {
-      if (!toolsRef.current?.contains(event.target as Node)) setToolsOpen(false);
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      const root = toolsRef.current;
-      const active = document.activeElement;
-      const ownsFocus = Boolean(root && (root.contains(active)
-        || (event.target instanceof Node && root.contains(event.target))));
-      // 对话框/账号菜单/Agent picker 在上层时不抢 Esc。
-      if (!ownsFocus && document.querySelector('[role="dialog"], .wb-menu[role="menu"], [role="listbox"]')) return;
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
-      setToolsOpen(false);
-      toolsTriggerRef.current?.focus({ preventScroll: true });
-    };
-    window.addEventListener('mousedown', closeOnOutsideClick);
-    window.addEventListener('keydown', closeOnEscape, true);
-    return () => {
-      window.removeEventListener('mousedown', closeOnOutsideClick);
-      window.removeEventListener('keydown', closeOnEscape, true);
-    };
-  }, [toolsOpen]);
 
   // 键盘展开后把焦点送进格式行；鼠标展开保持 textarea 焦点。
   useEffect(() => {
@@ -371,7 +320,8 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
   useEffect(() => {
     if (!formatOpen) return;
     const onEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing
+        || document.querySelector('[role="dialog"]')) return;
       const active = document.activeElement;
       const row = document.getElementById(formatRowId);
       const focusWasInside = active === formatTriggerRef.current || Boolean(row?.contains(active));
@@ -783,44 +733,56 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
       <MarkdownFormatToolbar ref={formatToolbarRef} id={formatRowId} open={formatOpen} onFormat={applyFormat} />
       <div className="wb-composer-bar">
         <input ref={fileInputRef} type="file" multiple hidden onChange={chooseFiles} aria-label="选择附件" />
-        <div className="wb-composer-tools" ref={toolsRef}>
+        <div className="wb-composer-tools">
           <MarkdownFormatTrigger ref={formatTriggerRef} open={formatOpen} controls={formatRowId} onClick={toggleFormat} />
-          <IconButton ref={toolsTriggerRef} size="sm" label="更多操作" aria-expanded={toolsOpen} aria-haspopup="true" onClick={() => {
-            const next = !toolsOpen;
-            setToolsOpen(next);
-            if (next) setAgentMenuOpen(false);
-          }}><Plus size={16} aria-hidden="true" /></IconButton>
-          {toolsOpen && <div className="wb-tools-panel" role="group" aria-label="更多操作">
-            <button className="composer-tool-chip" type="button" aria-label="附件" title="上传附件" onClick={() => { setToolsOpen(false); fileInputRef.current?.click(); }}><Paperclip size={15} /><span>附件</span>{queued.length > 0 && <small>{queued.length}</small>}</button>
-            <button ref={filesButtonRef} className="composer-tool-chip" type="button" aria-expanded={filesOpen} aria-label="会话文件" title="选择已有会话文件" onClick={() => { setFilesOpen((open) => !open); setToolsOpen(false); }}><FolderOpen size={15} /><span>会话文件</span>{selectedExisting.length > 0 && <small>{selectedExisting.length}</small>}</button>
-            <div className="wb-menu-sep" />
-            <BrowserRelayControl />
-            <AgentBrowserControl />
-            <VoiceMoreHint voice={voice} />
-          </div>}
+          <DropdownMenu open={toolsOpen} label="更多操作" panelClassName="wb-tools-panel" portal={false}
+            autoFocus={false} itemTabIndex={0}
+            itemSelector={'[role="menuitem"]:not([disabled]):not([aria-disabled="true"]), .browser-control > button:not([disabled])'}
+            panelExtras={<>
+              <BrowserRelayControl />
+              <AgentBrowserControl />
+              <VoiceMoreHint voice={voice} />
+            </>}
+            onOpenChange={(next) => { setToolsOpen(next); if (next) setAgentMenuOpen(false); }}
+            trigger={(triggerProps) => <IconButton {...triggerProps} size="sm" label="更多操作">
+              <Plus size={16} aria-hidden="true" />
+            </IconButton>}>
+            <DropdownMenuItem className="composer-tool-chip" aria-label="附件" title="上传附件"
+              onSelect={() => fileInputRef.current?.click()}>
+              <Paperclip size={15} /><span>附件</span>{queued.length > 0 && <small>{queued.length}</small>}
+            </DropdownMenuItem>
+            <DropdownMenuItem ref={filesButtonRef} className="composer-tool-chip" aria-expanded={filesOpen}
+              aria-label="会话文件" title="选择已有会话文件"
+              onSelect={() => setFilesOpen((open) => !open)}>
+              <FolderOpen size={15} /><span>会话文件</span>{selectedExisting.length > 0 && <small>{selectedExisting.length}</small>}
+            </DropdownMenuItem>
+            <div className="wb-menu-sep" role="separator" />
+          </DropdownMenu>
           <VoiceEntry voice={voice} />
-          <div className="wb-agent-picker" ref={agentPickerRef}>
-            <Button ref={agentTriggerRef} className="wb-agent-picker-trigger" size="sm" variant="ghost" aria-haspopup="listbox" aria-expanded={agentMenuOpen} onClick={() => {
-              const next = !agentMenuOpen;
-              setAgentMenuOpen(next);
-              if (next) setToolsOpen(false);
-            }} disabled={selectableAgents.length === 0}>
-              <Bot size={15} aria-hidden="true" />
-              <span>{selectedAgent ? selectedAgent.name : '选择可用 Agent'}</span>
-              <ChevronDown size={14} aria-hidden="true" />
-            </Button>
-            {agentMenuOpen && <div className="wb-agent-picker-menu" role="listbox" aria-label="选择可用 Agent">
+          <div className="wb-agent-picker">
+            <DropdownMenu open={agentMenuOpen} label="选择可用 Agent" className="wb-agent-picker-menu" portal={false}
+              autoFocus={false} triggerRef={agentTriggerRef} itemTabIndex={0}
+              onOpenChange={(next) => { setAgentMenuOpen(next); if (next) setToolsOpen(false); }}
+              trigger={(triggerProps) => <Button {...triggerProps} className="wb-agent-picker-trigger" size="sm" variant="ghost"
+                disabled={selectableAgents.length === 0}>
+                <Bot size={15} aria-hidden="true" />
+                <span>{selectedAgent ? selectedAgent.name : '选择可用 Agent'}</span>
+                <ChevronDown size={14} aria-hidden="true" />
+              </Button>}>
               <div className="wb-agent-picker-menu-title">选择可用 Agent</div>
               {selectableAgents.length === 0 && <div className="wb-agent-picker-empty">当前没有可用 Agent</div>}
               {selectableAgents.map((agent) => {
                 const selected = agent.agentId === selectedAgentId;
-                return <button className={`wb-agent-picker-option ${selected ? 'wb-agent-picker-option-selected' : ''}`} type="button" role="option" aria-selected={selected} key={agent.agentId} onClick={() => selectAgent(agent.agentId)}>
+                return <DropdownMenuItem
+                  className={`wb-agent-picker-option ${selected ? 'wb-agent-picker-option-selected' : ''}`}
+                  selected={selected} key={agent.agentId}
+                  onSelect={() => selectAgent(agent.agentId)}>
                   <span className="wb-agent-option-mark"><Bot size={17} /></span>
                   <span className="wb-agent-option-copy"><strong>{agent.name}</strong><small>{agentStrategyLabel(agent)}</small></span>
                   {selected && <Check className="wb-agent-option-check" size={18} />}
-                </button>;
+                </DropdownMenuItem>;
               })}
-            </div>}
+            </DropdownMenu>
           </div>
           <CapabilityMenu variant="compact" placement="up" className="wb-composer-capability" />
           <span className="wb-composer-hint">{activeRunId
@@ -868,6 +830,6 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
     {injectNotice && <InlineNotice tone={injectNotice.tone}>{injectNotice.text}</InlineNotice>}
     {/* 格式动作播报：不使用 role=status，避免与现有运行状态提示争抢同一 role。 */}
     <p className="sr-only" aria-live="polite" aria-atomic="true"><span key={live.id}>{live.text}</span></p>
-    <ConversationFilePreviewDialog file={previewFile} onClose={() => setPreviewFile(undefined)} />
+    <ConversationFilePreviewDialog file={previewFile} onClose={() => setPreviewFile(undefined)} fallbackFocusRef={taskInputRef} />
   </form>;
 }

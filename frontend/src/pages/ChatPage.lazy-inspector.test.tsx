@@ -137,7 +137,13 @@ describe('ChatPage 检查器懒装载', () => {
     expect(loads.count).toBe(0);
 
     await user.click(await screen.findByRole('button', { name: /展开运行过程/ }));
-    await user.click(screen.getByTestId('tool-step-tool-lazy-1'));
+    const row = screen.getByTestId('tool-step-tool-lazy-1');
+    await user.click(row);
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.queryByTestId('lazy-workspace')).not.toBeInTheDocument();
+    expect(loads.count).toBe(0);
+
+    await user.click(screen.getByTestId('tool-inspect-tool-lazy-1'));
 
     expect(await screen.findByTestId('lazy-workspace')).toBeInTheDocument();
     await waitFor(() => expect(loads.count).toBe(1));

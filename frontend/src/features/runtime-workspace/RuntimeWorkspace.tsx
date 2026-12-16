@@ -1,7 +1,7 @@
-import * as Dialog from '@radix-ui/react-dialog';
 import { ArrowLeft, Focus, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { useEffect, useState } from 'react';
+import { Sheet } from '@/components/ui';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
 import { runtimeOperationStateLabel, runtimeStageStatusLabel, runtimeToolLabel } from '@/domain/runtime/runtime-operation-copy';
@@ -49,6 +49,8 @@ export interface RuntimeWorkspaceProps {
   mobileOpen: boolean;
   /** T-27：嵌入外层 Dialog（桌面 680px 浮层 / 窄屏全屏），不再渲染内联列。 */
   embedded?: boolean;
+  /** 嵌入外层 Dialog/停靠检查器时由宿主提供的关闭动作。 */
+  onEmbeddedClose?: () => void;
   onMobileOpenChange: (open: boolean) => void;
   onMobileCloseAutoFocus: () => void;
   onSelect: (target: RuntimeWorkspaceTarget) => void;
@@ -322,8 +324,8 @@ function headerContext(props: RuntimeWorkspaceProps): string {
   return props.target ? '工具过程' : '运行';
 }
 
-function Header({ props, mobile = false, titleAsDialog = false }: {
-  props: RuntimeWorkspaceProps; mobile?: boolean; titleAsDialog?: boolean;
+function Header({ props, mobile = false, onClose }: {
+  props: RuntimeWorkspaceProps; mobile?: boolean; onClose?: () => void;
 }) {
   const stageTarget = props.target?.kind === 'stage' ? props.target : undefined;
   const parentOperation = stageTarget
@@ -340,14 +342,12 @@ function Header({ props, mobile = false, titleAsDialog = false }: {
             onClick={() => props.onSelect({ kind: 'operation', runId: stageTarget.runId, operationId: stageTarget.operationId })}
           ><ArrowLeft size={13} /><span>返回{parentOperation?.toolName === 'deep_search_tool' ? '研究概览' : '工具概览'}</span></button>
         : context !== title && <span>{context}</span>}
-      {titleAsDialog
-        ? <Dialog.Title asChild><h2>{title}</h2></Dialog.Title>
-        : <h2>{title}</h2>}
+      <h2>{title}</h2>
       {mobile && stageTarget && <small>{runtimeToolLabel(parentOperation?.toolName ?? '', parentOperation?.isRich)} / 过程阶段</small>}
     </div>
     <div className={styles.headerActions}>
       {!mobile && <button type="button" onClick={() => props.onFocusedChange(!props.focused)} aria-label={props.focused ? '退出详情专注模式' : '进入详情专注模式'} title={props.focused ? '退出详情专注模式' : '进入详情专注模式'}><Focus size={16} /></button>}
-      {mobile && <Dialog.Close aria-label="关闭运行详情" title="关闭运行详情"><X size={18} /></Dialog.Close>}
+      {mobile && onClose && <button type="button" aria-label="关闭运行详情" title="关闭运行详情" onClick={onClose}><X size={18} /></button>}
     </div>
   </header>;
 }
@@ -393,7 +393,7 @@ export function RuntimeWorkspace(props: RuntimeWorkspaceProps) {
 
   if (props.embedded) {
     return <div className={styles.embedded}>
-      <Header props={props} mobile />
+      <Header props={props} mobile onClose={props.onEmbeddedClose} />
       <WorkspaceTabs props={props} />
       {desktopDegraded && <p className={styles.degradeNotice} role="status">该桌面接管已结束</p>}
       <div className={styles.scroll} role="region" aria-label="运行详情内容" tabIndex={0}>
@@ -415,8 +415,13 @@ export function RuntimeWorkspace(props: RuntimeWorkspaceProps) {
         </div>
       </>}
     </aside>
-    <Dialog.Root open={props.mobileOpen} onOpenChange={props.onMobileOpenChange}>
-      <Dialog.Portal><Dialog.Overlay className={styles.overlay} /><Dialog.Content className={styles.mobile} aria-describedby={undefined} onCloseAutoFocus={(event) => { event.preventDefault(); props.onMobileCloseAutoFocus(); }}><Header props={props} mobile titleAsDialog /><WorkspaceTabs props={props} /><div className={styles.scroll} role="region" aria-label="运行详情内容" tabIndex={0}><WorkspaceContent props={props} /></div></Dialog.Content></Dialog.Portal>
-    </Dialog.Root>
+    <Sheet open={props.mobileOpen} onClose={() => props.onMobileOpenChange(false)}
+      chrome="none" className={styles.mobile} overlayClassName={styles.overlay}
+      ariaLabel={titleFor(props, true)} title={titleFor(props, true)}
+      onCloseAutoFocus={(event) => { event.preventDefault(); props.onMobileCloseAutoFocus(); }}>
+      <Header props={props} mobile onClose={() => props.onMobileOpenChange(false)} />
+      <WorkspaceTabs props={props} />
+      <div className={styles.scroll} role="region" aria-label="运行详情内容" tabIndex={0}><WorkspaceContent props={props} /></div>
+    </Sheet>
   </>;
 }

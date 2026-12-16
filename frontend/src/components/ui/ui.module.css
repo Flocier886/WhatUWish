@@ -362,6 +362,8 @@
   color: var(--brand); border-bottom: 2px solid var(--brand); margin-bottom: -1px;
 }
 
+.menuReason { display: block; margin-top: 2px; color: var(--muted); font-size: var(--text-xs); line-height: 1.35; }
+
 .visuallyHidden {
   position: absolute !important;
   width: 1px; height: 1px; padding: 0; margin: -1px;

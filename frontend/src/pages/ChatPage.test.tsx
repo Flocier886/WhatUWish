@@ -182,7 +182,8 @@ const detailSession: SessionSummary = {
 const detailRun: RunSummary = {
   runId: 'run-tool-detail', sessionId: detailSession.sessionId, requestId: 'request-tool-detail',
   agentId: 'research-react-agent', task: '读取并汇总报告', status: 'COMPLETED',
-  startedAt: '2026-12-08T00:00:00Z', finishedAt: '2026-12-08T00:00:10Z', summary: '报告已读取。', isHistorical: true,
+  // T-20261216-253：这些纵向切片驱动当前 live 会话的 supersede 操作；历史回放 Run 已隐藏三项操作，另行由 ConversationStream 测试覆盖。
+  startedAt: '2026-12-08T00:00:00Z', finishedAt: '2026-12-08T00:00:10Z', summary: '报告已读取。', isHistorical: false,
 };
 const detailEvents: RuntimeEvent[] = [
   { schemaVersion: 'v1', eventId: 'detail-evt-1', sequence: 1, eventType: 'RUN_STARTED', occurredAt: '2026-12-08T00:00:00Z',
@@ -263,13 +264,19 @@ describe('ChatPage 运行中加入指导（T-20261210-86）', () => {
 });
 
 describe('T-33 唯一 host 过程 tab', () => {
-  it('点击工具行打开唯一 host 过程 tab，关闭后移除并把焦点还给触发行', async () => {
+  it('点击行只展开内联；点击行尾检查按钮打开唯一 host 过程 tab，关闭后移除并把焦点还给触发按钮', async () => {
     const user = userEvent.setup();
     renderDetailApp();
     await screen.findByText('读取并汇总报告');
     await user.click(await screen.findByRole('button', { name: /展开运行过程/ }));
     const row = screen.getByTestId('tool-step-tool-detail-1');
+    const expandedBefore = row.getAttribute('aria-expanded');
     await user.click(row);
+    expect(row).toHaveAttribute('aria-expanded', expandedBefore === 'true' ? 'false' : 'true');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    const inspect = screen.getByTestId('tool-inspect-tool-detail-1');
+    await user.click(inspect);
     const dialog = await screen.findByRole('dialog');
     // 检查器是 T-109 的懒边界：等 RuntimeWorkspace chunk 到达后再断言内容。
     await waitFor(() => expect(dialog).toHaveTextContent('report.md'));
@@ -281,7 +288,7 @@ describe('T-33 唯一 host 过程 tab', () => {
     expect(screen.queryByTestId('tool-detail-dock')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '关闭运行详情' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    await waitFor(() => expect(row).toHaveFocus());
+    await waitFor(() => expect(inspect).toHaveFocus());
   });
 
   it('host 在窄屏使用全屏 sheet 语义，带 aria-modal 与三项固定 tab', async () => {
@@ -301,7 +308,13 @@ describe('T-33 唯一 host 过程 tab', () => {
       renderDetailApp();
       await screen.findByText('读取并汇总报告');
       await user.click(await screen.findByRole('button', { name: /展开运行过程/ }));
-      await user.click(screen.getByTestId('tool-step-tool-detail-1'));
+      const row = screen.getByTestId('tool-step-tool-detail-1');
+      const expandedBefore = row.getAttribute('aria-expanded');
+      await user.click(row);
+      expect(row).toHaveAttribute('aria-expanded', expandedBefore === 'true' ? 'false' : 'true');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      const inspect = screen.getByTestId('tool-inspect-tool-detail-1');
+      await user.click(inspect);
       const dialog = await screen.findByRole('dialog');
       expect(dialog).toHaveAttribute('aria-modal', 'true');
       await waitFor(() => expect(dialog).toHaveTextContent('# 标题'));
@@ -311,6 +324,7 @@ describe('T-33 唯一 host 过程 tab', () => {
       expect(screen.queryByRole('tab', { name: /概览/ })).not.toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: '关闭运行详情' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      await waitFor(() => expect(inspect).toHaveFocus());
     } finally {
       Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: original });
     }
@@ -323,7 +337,8 @@ describe('T-20261212-148 编辑重跑失败恢复', () => {
   };
   const supRun = (runId: string, task: string, startedAt: string): RunSummary => ({
     runId, sessionId: supSession.sessionId, requestId: `request-${runId}`, agentId: 'research-react-agent',
-    task, status: 'COMPLETED', startedAt, finishedAt: startedAt, summary: `回答 ${task}`, isHistorical: true,
+    // T-20261216-253：本用例覆盖当前 live 会话的编辑重跑恢复；历史回放 Run 为只读（另见 ConversationStream 测试）。
+    task, status: 'COMPLETED', startedAt, finishedAt: startedAt, summary: `回答 ${task}`, isHistorical: false,
   });
   const supRuns = [
     supRun('run-a', '第一轮问题', '2026-12-12T09:00:00Z'),
@@ -1044,5 +1059,40 @@ describe('T-20261214-203 首页续接终态焦点与检查器 URL', () => {
     } finally {
       restoreViewport();
     }
+  });
+});
+
+describe('T-20261216-253 回放只读保留 composer 发起新 Run', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('历史回放完成 Run 隐藏 supersede 操作，但 composer 仍可发送新消息发起新 Run', async () => {
+    const source = new DemoRuntimeDataSource();
+    const startRun = vi.spyOn(source, 'startRun');
+    const user = userEvent.setup();
+    render(
+      <AuthContext.Provider value={authenticated}>
+        <MemoryRouter initialEntries={['/c/session-demo-001']}>
+          <App dataSource={source} />
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    );
+
+    expect((await screen.findAllByText('此运行回放 · 只读', {}, { timeout: 5000 })).length).toBeGreaterThan(0);
+    for (const name of ['编辑并重跑', '重新生成', '回退到此']) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+    }
+
+    await user.type(screen.getByLabelText('消息'), '回放后继续追问');
+    await user.click(screen.getByRole('button', { name: '发送消息' }));
+    await waitFor(() => expect(startRun).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: 'session-demo-001', task: '回放后继续追问',
+    })));
   });
 });

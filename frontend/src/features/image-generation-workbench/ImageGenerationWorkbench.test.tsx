@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ImageGenerationWorkbench } from './ImageGenerationWorkbench';
 import type { ImageGenerationWorkbenchDataSource } from './ImageGenerationWorkbenchDataSource';
@@ -169,6 +170,58 @@ describe('ImageGenerationWorkbench', () => {
 
     view.unmount();
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:workbench-image');
+  });
+
+  it('T-228：生成设置是标准 Dialog，Esc 关闭并把焦点归还设置触发点', async () => {
+    const user = userEvent.setup();
+    render(<ImageGenerationWorkbench sessionId="session-image" dataSource={source()} />);
+    const trigger = screen.getByRole('button', { name: '生成设置' });
+    await user.click(trigger);
+    expect(await screen.findByRole('dialog', { name: '生成设置' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '生成设置' })).not.toBeInTheDocument());
+    expect(trigger).toHaveFocus();
+  });
+
+  it('T-237：设置弹层背景 inert/aria-hidden，遮罩点击关闭后焦点回设置按钮', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<div id="root"><ImageGenerationWorkbench sessionId="session-image" dataSource={source()} /></div>);
+    const root = container.querySelector<HTMLElement>('#root')!;
+    const trigger = screen.getByRole('button', { name: '生成设置' });
+    await user.click(trigger);
+    const dialog = await screen.findByRole('dialog', { name: '生成设置' });
+    expect(root).toHaveAttribute('inert');
+    expect(root).toHaveAttribute('aria-hidden', 'true');
+
+    fireEvent.mouseDown(dialog.parentElement!);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '生成设置' })).not.toBeInTheDocument());
+    expect(root).not.toHaveAttribute('inert');
+    expect(root).not.toHaveAttribute('aria-hidden');
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it('T-237：历史大写 COMPLETED/FAILED/GENERATING 归一化标签与 data-status', async () => {
+    const history = vi.fn().mockResolvedValue({
+      sessionId: 'session-image', pageNo: 1, pageSize: 12, total: 3, hasMore: false,
+      items: [
+        { executionId: 'h-completed', status: 'COMPLETED', summary: '大写完成', artifacts: [], startedAt: '2026-08-31T08:00:00Z' },
+        { executionId: 'h-failed', status: 'FAILED', summary: '大写失败', artifacts: [], startedAt: '2026-08-31T08:00:00Z' },
+        { executionId: 'h-generating', status: 'GENERATING', summary: '大写生成中', artifacts: [], startedAt: '2026-08-31T08:00:00Z' },
+      ],
+    });
+    const { container } = render(<ImageGenerationWorkbench sessionId="session-image" dataSource={source({ history })} />);
+    expect(await screen.findByText('大写完成')).toBeInTheDocument();
+    // DOM 状态属性统一小写，才能命中 CSS module 的小写 data-status 选择器。
+    const statusSpan = (label: string) => Array.from(container.querySelectorAll<HTMLElement>('span[data-status]'))
+      .find((span) => span.textContent?.includes(label)) ?? null;
+    expect(statusSpan('已完成')).toHaveAttribute('data-status', 'completed');
+    expect(statusSpan('失败')).toHaveAttribute('data-status', 'failed');
+    expect(statusSpan('生成中')).toHaveAttribute('data-status', 'generating');
+    // 状态标签统一使用 Badge 语义 tone，不只靠颜色区分。
+    expect(statusSpan('已完成')?.querySelector('[data-tone="success"]')).not.toBeNull();
+    expect(statusSpan('失败')?.querySelector('[data-tone="danger"]')).not.toBeNull();
+    expect(statusSpan('生成中')?.querySelector('[data-tone="info"]')).not.toBeNull();
+    expect(container.querySelector('span[data-status="COMPLETED"]')).toBeNull();
   });
 
   it('上游返回图片少于请求数量时显示真实数量', async () => {

@@ -13,12 +13,12 @@ import {
   ChevronRight,
   Copy,
   Download,
-  LoaderCircle,
   MousePointer2,
   RefreshCw,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { Spinner } from '@/components/ui';
 import type { ArtifactRendererProps } from '../MarkdownArtifactRenderer';
 import {
   PPTX_MAX_ZOOM_PERCENT,
@@ -583,7 +583,7 @@ export function PptxArtifactRenderer({ preview, onDownload }: ArtifactRendererPr
 
   if (status === 'loading') {
     return <div className={styles.state} role="status" data-testid="pptx-loading">
-      <LoaderCircle className={styles.spinner} size={22} aria-hidden="true" />
+      <Spinner size={22} />
       <p>正在解析演示文稿…</p>
     </div>;
   }

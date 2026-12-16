@@ -9,9 +9,9 @@
   align-items: center;
   justify-content: center;
   padding: 16px;
-  border: 1px solid #d7dade;
-  background: #f3f4f5;
-  color: #616971;
+  border: 1px solid var(--line);
+  background: var(--surface-muted);
+  color: var(--muted);
   font-size: var(--fs-meta);
   text-align: center;
 }

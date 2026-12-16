@@ -1,4 +1,3 @@
-import * as Dialog from '@radix-ui/react-dialog';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ArrowDown, PanelRight, X } from 'lucide-react';
@@ -14,7 +13,7 @@ import { useRunStreamContext } from '@/app/providers/RunStreamProvider';
 import { useWorkspaceContext } from '@/app/providers/WorkspaceProvider';
 import { WorkbenchLayout } from '@/components/layout/WorkbenchLayout';
 import { RouteLoading, RouteMessage } from '@/components/layout/RouteState';
-import { Button, EmptyState, ErrorState, IconButton, InlineNotice, Skeleton } from '@/components/ui';
+import { Button, Dialog, EmptyState, ErrorState, IconButton, InlineNotice, Skeleton } from '@/components/ui';
 import { TaskComposer } from '@/features/agents/TaskComposer';
 import { ConversationStream } from '@/features/conversation/ConversationStream';
 import type { PendingRunState } from '@/features/conversation/PendingRunMessage';
@@ -223,12 +222,42 @@ export function ConnectionStatusNotice({ streamState }: { streamState: RuntimeCo
 }
 
 /** 非正常 Run 的浮层状态：共用关闭按钮，避免空白页或假控件。 */
-function InspectorStateShell({ children }: { children: ReactNode }) {  return <div className="wb-inspector-state">
-    <Dialog.Close asChild>
-      <IconButton className="wb-inspector-close" size="sm" label="关闭运行详情"><X size={18} aria-hidden="true" /></IconButton>
-    </Dialog.Close>
+function InspectorStateShell({ children, onClose }: { children: ReactNode; onClose(): void }) {
+  return <div className="wb-inspector-state">
+    <IconButton className="wb-inspector-close" size="sm" label="关闭运行详情" onClick={onClose}><X size={18} aria-hidden="true" /></IconButton>
     {children}
   </div>;
+}
+
+/**
+ * T-20261216-250：检查器冷加载时先渲染 Suspense fallback（关闭按钮获焦），
+ * 懒加载 RuntimeWorkspace 解析后 fallback 被替换卸载，浏览器会把焦点落回 body。
+ * RuntimeWorkspace 挂载提交后若焦点已丢失（body/null/已断开节点），在检查器面板内
+ * 接管到关闭按钮（无则首个可聚焦控件/面板）；不抢 composer、HITL dock 或已聚焦目标。
+ */
+function InspectorColdFocusHandoff({ panelRef, autoFocusSuppressedRef }: {
+  panelRef: { current: HTMLElement | null };
+  autoFocusSuppressedRef: { current: boolean };
+}) {
+  useLayoutEffect(() => {
+    if (autoFocusSuppressedRef.current) return;
+    const active = document.activeElement;
+    const focusLost = !(active instanceof HTMLElement)
+      || active === document.body
+      || active === document.documentElement
+      || !active.isConnected;
+    if (!focusLost) return;
+    const panel = panelRef.current;
+    if (!panel || !panel.isConnected) return;
+    const target = panel.querySelector<HTMLElement>('button[aria-label="关闭运行详情"]')
+      ?? panel.querySelector<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), '
+        + 'textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      )
+      ?? panel;
+    target.focus({ preventScroll: true });
+  }, [autoFocusSuppressedRef, panelRef]);
+  return null;
 }
 
 /** 会话页：对话、输入框与按需检查器；URL 决定会话、Run 与面板。 */
@@ -479,6 +508,10 @@ export function ChatPage() {
   const hostTriggerRef = useRef<HTMLElement | null>(null);
   // 回答成功后会拉起运行详情；仅这次自动打开抑制 Dialog 的初始 auto-focus，避免抢占输入框。
   const suppressInspectorAutoFocusUntil = useRef(0);
+  // 本次检查器打开是否走了“自动打开、焦点留在 composer”的抑制路径；冷加载焦点移交据此让路。
+  const inspectorAutoFocusSuppressed = useRef(false);
+  // 检查器面板节点，供懒加载完成后的焦点移交在面板内查找目标。
+  const inspectorPanelRef = useRef<HTMLDivElement>(null);
   // 自动打开的检查器关闭时焦点回到 composer（用户主动打开仍回到原触发处）。
   const inspectorAutoOpened = useRef(false);
   // T-20261214-176：用户显式停止后，等 Run 进入终态再把焦点还给输入框，停止中不抢。
@@ -794,6 +827,7 @@ export function ChatPage() {
   const closeInspector = useCallback(() => {
     setDraftInspectorOpen(false);
     suppressInspectorAutoFocusUntil.current = 0;
+    inspectorAutoFocusSuppressed.current = false;
     autoOpenPendingRun.current = undefined;
     manuallyClosedRun.current = workspace.target?.runId ?? runIdForInspector ?? sessionRunIds.at(-1) ?? '';
     if (!runIdPath) { inspector.closePanel(); return; }
@@ -850,7 +884,7 @@ export function ChatPage() {
 
   /**
    * T-20261214-175：检查器打开且焦点在 HITL Dock 内时，Escape 只交给 Dock 收起，
-   * 不让 Radix Dialog 一并关闭（否则焦点会被 Dialog 的关闭流程带到“打开检查器”）。
+   * 不让外层 Dialog 一并关闭（否则焦点会被 Dialog 的关闭流程带到“打开检查器”）。
    * 焦点在检查器内部时保持原有 Escape 关闭语义。
    */
   const handleInspectorEscapeKeyDown = useCallback((event: KeyboardEvent) => {
@@ -862,10 +896,15 @@ export function ChatPage() {
     event.preventDefault();
   }, []);
 
-  /** Radix 默认会把焦点放到 Dialog 第一个可聚焦控件；仅“回答后自动打开”的一次性抑制。 */
-  const handleInspectorOpenAutoFocus = useCallback((event: Event) => {
-    if (Date.now() > suppressInspectorAutoFocusUntil.current) return;
+  /** Dialog 默认会把焦点放到第一个可聚焦控件；仅“回答后自动打开”的一次性抑制。 */
+  const handleInspectorOpenAutoFocus = useCallback((event: { preventDefault(): void }) => {
+    if (Date.now() > suppressInspectorAutoFocusUntil.current) {
+      inspectorAutoFocusSuppressed.current = false;
+      return;
+    }
+    // 抑制标记保留到本次检查器关闭/用户显式重开：冷加载完成后的焦点移交也必须让路给 composer。
     suppressInspectorAutoFocusUntil.current = 0;
+    inspectorAutoFocusSuppressed.current = true;
     event.preventDefault();
     requestComposerFocus();
   }, []);
@@ -874,6 +913,7 @@ export function ChatPage() {
   const openArtifactsList = useCallback(() => {
     // 用户主动打开：不继承“回答后自动打开”的焦点抑制。
     suppressInspectorAutoFocusUntil.current = 0;
+    inspectorAutoFocusSuppressed.current = false;
     inspectorAutoOpened.current = false;
     // 记录用户清空的 artifactId；URL→target effect 在路由更新前跳过同一 id 的重选。
     clearedArtifactIntent.current = workspace.target?.kind === 'artifact'
@@ -886,6 +926,7 @@ export function ChatPage() {
 
   const selectWorkspaceTarget = (target: RuntimeWorkspaceTarget) => {
     suppressInspectorAutoFocusUntil.current = 0;
+    inspectorAutoFocusSuppressed.current = false;
     inspectorAutoOpened.current = false;
     clearedArtifactIntent.current = undefined;
     autoOpenPendingRun.current = undefined;
@@ -918,6 +959,7 @@ export function ChatPage() {
     clearedArtifactIntent.current = undefined;
     inspectorAutoOpened.current = false;
     suppressInspectorAutoFocusUntil.current = 0;
+    inspectorAutoFocusSuppressed.current = false;
     pendingStopFocusRunId.current = '';
     setDraftInspectorOpen(false);
   }, [sessionId]);
@@ -1346,6 +1388,7 @@ export function ChatPage() {
       onClick={() => {
         if (inspectorOpen) { closeInspector(); return; }
         suppressInspectorAutoFocusUntil.current = 0;
+        inspectorAutoFocusSuppressed.current = false;
         inspectorAutoOpened.current = false;
         hostTriggerRef.current = null;
         inspector.openPanel('process');
@@ -1353,29 +1396,31 @@ export function ChatPage() {
   </>;
 
   const renderInspectorBody = () => <>
-<Dialog.Title className="wb-inspector-sr-title">运行详情</Dialog.Title>
+  <h2 className="wb-inspector-sr-title">运行详情</h2>
   {runIdPath && <div className="wb-replay-notice" role="status">正在回放历史运行 · 不会重新执行任务</div>}
   {runResolution === 'LOADING'
-    ? <InspectorStateShell>
+    ? <InspectorStateShell onClose={closeInspector}>
       <Skeleton lines={2} label="正在加载运行记录…" />
       <p>该运行可能位于更早的分页中。</p>
     </InspectorStateShell>
     : runResolution === 'MISSING'
-      ? <InspectorStateShell><EmptyState title="运行不存在或已删除"
+      ? <InspectorStateShell onClose={closeInspector}><EmptyState title="运行不存在或已删除"
         description="它可能属于其他会话，或已经被清理。"
         action={<Button variant="secondary" onClick={closeInspector}>关闭检查器</Button>} /></InspectorStateShell>
       : runResolution === 'ERROR'
-        ? <InspectorStateShell><ErrorState title="无法加载该运行" description="网络或服务暂时不可用，请重试。"
+        ? <InspectorStateShell onClose={closeInspector}><ErrorState title="无法加载该运行" description="网络或服务暂时不可用，请重试。"
           actions={<>
             <Button variant="primary" onClick={() => setRunLookupAttempt((value) => value + 1)}>重试</Button>
             <Button variant="secondary" onClick={closeInspector}>关闭检查器</Button>
           </>} /></InspectorStateShell>
-        : <Suspense fallback={<InspectorStateShell>
+        : <Suspense fallback={<InspectorStateShell onClose={closeInspector}>
           <Skeleton lines={2} label="正在加载运行详情…" />
           <p>正在准备检查器。</p>
         </InspectorStateShell>}>
+          <>
           <RuntimeWorkspace
       embedded
+      onEmbeddedClose={closeInspector}
       view={resolveWorkspaceView(workspace.target, panel, workspace.view)}
       target={workspace.target}
       sessionRunIds={sessionRunIds}
@@ -1409,6 +1454,11 @@ export function ChatPage() {
       hasFileAccess={Boolean(sessionId)}
       onRetryReplay={(runId) => { void loadReplay(runId); }}
           />
+          <InspectorColdFocusHandoff
+            panelRef={inspectorPanelRef}
+            autoFocusSuppressedRef={inspectorAutoFocusSuppressed}
+          />
+          </>
         </Suspense>}
   </>;
 
@@ -1539,27 +1589,25 @@ export function ChatPage() {
             </div>
           </div>}
     {inspectorOpen && (dockedHost
-      ? <Dialog.Root open modal={false} onOpenChange={(open) => { if (!open) closeInspector(); }}>
-        <Dialog.Content className="wb-inspector-panel wb-inspector-panel-docked" aria-describedby={undefined}
+      ? <Dialog open modal={false} portal={false} overlay={false} chrome="none"
+          className="wb-inspector-panel wb-inspector-panel-docked" ariaLabel="运行详情" title="运行详情"
+          contentRef={inspectorPanelRef}
+          onClose={closeInspector}
           onOpenAutoFocus={handleInspectorOpenAutoFocus}
           onEscapeKeyDown={handleInspectorEscapeKeyDown}
-          onInteractOutside={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => { event.preventDefault(); restoreInspectorContext(); }}>
           {renderInspectorBody()}
-        </Dialog.Content>
-      </Dialog.Root>
-      : <Dialog.Root open onOpenChange={(open) => { if (!open) closeInspector(); }}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="wb-inspector-scrim" data-testid="inspector-scrim"
-            onMouseDown={(event) => { if (event.target === event.currentTarget) closeInspector(); }} />
-          <Dialog.Content className="wb-inspector-panel" aria-describedby={undefined} aria-modal="true"
-            onOpenAutoFocus={handleInspectorOpenAutoFocus}
-            onEscapeKeyDown={handleInspectorEscapeKeyDown}
-            onCloseAutoFocus={(event) => { event.preventDefault(); restoreInspectorContext(); }}>
-            {renderInspectorBody()}
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>)}
+        </Dialog>
+      : <Dialog open chrome="none" className="wb-inspector-panel"
+          overlayClassName="wb-inspector-scrim" overlayTestId="inspector-scrim"
+          ariaLabel="运行详情" title="运行详情"
+          contentRef={inspectorPanelRef}
+          onClose={closeInspector}
+          onOpenAutoFocus={handleInspectorOpenAutoFocus}
+          onEscapeKeyDown={handleInspectorEscapeKeyDown}
+          onCloseAutoFocus={(event) => { event.preventDefault(); restoreInspectorContext(); }}>
+          {renderInspectorBody()}
+        </Dialog>)}
   </WorkbenchLayout>
   </CodeCommentWorkspaceContext.Provider>
   </WebElementPickerBridgeContext.Provider>;

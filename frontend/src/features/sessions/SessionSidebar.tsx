@@ -47,6 +47,7 @@ export function SessionSidebar({ sessions, activeSessionId, collapsed, collapsib
   const urlFilters = useMemo(() => parseSessionFilters(searchParams), [searchParams]);
   // lastAppliedUrl 同时标记“已写回 URL 的筛选”，避免写回后被同步 effect 再请求一次。
   const lastAppliedUrl = useRef<{ q: string; archived: boolean } | null>(null);
+  const newSessionRef = useRef<HTMLButtonElement>(null);
   const lastInputQuery = useRef<string | null>(null);
   // URL 已发起、但受控输入还未同步到的值；用于避免输入 effect 把“迟到的 URL 值”当成用户清空。
   const pendingUrlQuery = useRef<string | null>(null);
@@ -137,7 +138,7 @@ export function SessionSidebar({ sessions, activeSessionId, collapsed, collapsib
       </div>
       {!mobile && collapsible && <IconButton label="收起会话导航" size="sm" onClick={onToggle}><PanelLeftClose size={17} aria-hidden="true" /></IconButton>}
     </div>
-    <Button variant="secondary" block className={styles.newSession} leadingIcon={<MessageSquarePlus size={16} aria-hidden="true" />} onClick={onCreate}>新建对话</Button>
+    <Button ref={newSessionRef} variant="secondary" block className={styles.newSession} leadingIcon={<MessageSquarePlus size={16} aria-hidden="true" />} onClick={onCreate}>新建对话</Button>
     <nav className="wb-primary-nav" aria-label="主要能力">
       <Link className="wb-nav-item" to="/" aria-current={location.pathname === '/' || location.pathname.startsWith('/c/') ? 'page' : undefined}>
         <MessageSquare size={17} aria-hidden="true" /><span>对话</span>
@@ -188,6 +189,7 @@ export function SessionSidebar({ sessions, activeSessionId, collapsed, collapsib
     </nav>
     {footer && <div className="wb-rail-foot">{footer}</div>}
     {deleteTarget && <DeleteSessionDialog session={deleteTarget} impact={deleteImpact} deleting={deleting} error={deleteError}
+      fallbackFocusRef={newSessionRef}
       onConfirm={() => { void confirmDelete(); }} onCancel={() => { if (!deleting) { setDeleteTarget(undefined); setDeleteImpact(undefined); setDeleteError(undefined); } }} />}
   </aside>;
 }

@@ -2,7 +2,7 @@
   position: fixed;
   z-index: 80;
   inset: 0;
-  background: rgba(15, 18, 22, .68);
+  background: color-mix(in srgb, var(--ink) 68%, transparent);
   backdrop-filter: blur(2px);
   animation: fadeIn .16s ease-out;
 }
@@ -20,7 +20,7 @@
   border: 1px solid var(--line-strong);
   border-radius: 14px;
   background: var(--surface);
-  box-shadow: 0 24px 70px rgba(15, 18, 22, .25);
+  box-shadow: 0 24px 70px color-mix(in srgb, var(--ink) 25%, transparent);
   transform: translateX(-50%);
   animation: enter .18s ease-out;
 }

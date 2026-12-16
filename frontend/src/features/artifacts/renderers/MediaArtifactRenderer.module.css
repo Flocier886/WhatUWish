@@ -1,5 +1,5 @@
 .wrap { min-height: 100%; display: grid; align-content: center; gap: 12px; padding: 8px; }
-.video { display: block; width: 100%; max-height: 62vh; border-radius: var(--radius-button); background: #0f172a; }
+.video { display: block; width: 100%; max-height: 62vh; border-radius: var(--radius-button); background: var(--media-preview-bg); }
 .audioCard { display: grid; gap: 10px; padding: 18px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface-soft); }
 .audio { width: 100%; }
 .state { min-height: 180px; display: grid; place-content: center; color: var(--muted); font-size: var(--fs-meta); }

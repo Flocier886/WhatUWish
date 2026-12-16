@@ -20,7 +20,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: #8b8b93;
+  color: var(--muted-soft);
   font-size: var(--fs-meta);
   font-weight: 700;
   line-height: 1;
@@ -167,7 +167,7 @@
 }
 
 .wb-session:hover {
-  background: rgba(28, 26, 23, .045);
+  background: color-mix(in srgb, var(--ink) 4.5%, transparent);
 }
 
 .wb-session-active {
@@ -230,7 +230,7 @@
   place-items: center;
   border-radius: 50%;
   background: var(--ink);
-  color: #fff;
+  color: var(--surface);
   font-size: var(--fs-meta);
   font-weight: 600;
 }
@@ -681,17 +681,17 @@
   align-items: center;
   gap: 7px;
   padding: 0 10px;
-  border: 1px solid rgba(226, 221, 212, .9);
+  border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
   border-radius: 999px;
   color: var(--ink-soft);
-  background: rgba(247, 247, 245, .85);
+  background: color-mix(in srgb, var(--surface-soft) 85%, transparent);
   font-size: var(--fs-meta);
   font-weight: 600;
 }
 
 .composer-tool-chip:hover {
-  border-color: rgba(63, 109, 246, .24);
-  background: #fff;
+  border-color: color-mix(in srgb, var(--brand) 24%, transparent);
+  background: var(--surface);
 }
 
 .browser-control {
@@ -722,7 +722,7 @@
 }
 
 .browser-reset:hover {
-  background: #ececec;
+  background: var(--surface-muted);
 }
 
 .wb-agent-picker {
@@ -738,10 +738,10 @@
   align-items: center;
   gap: 7px;
   padding: 0 10px;
-  border: 1px solid rgba(226, 221, 212, .9);
+  border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
   border-radius: 999px;
   color: var(--ink-soft);
-  background: rgba(247, 247, 245, .86);
+  background: color-mix(in srgb, var(--surface-soft) 86%, transparent);
   font-size: var(--fs-meta);
   font-weight: 700;
   white-space: nowrap;
@@ -749,8 +749,8 @@
 
 .wb-agent-picker-trigger:hover,
 .wb-agent-picker-trigger[aria-expanded="true"] {
-  border-color: rgba(63, 109, 246, .24);
-  background: #fff;
+  border-color: color-mix(in srgb, var(--brand) 24%, transparent);
+  background: var(--surface);
 }
 
 .wb-agent-picker-trigger span {
@@ -777,10 +777,10 @@
   max-height: min(320px, calc(100vh - 210px));
   overflow-y: auto;
   padding: 7px;
-  border: 1px solid rgba(226, 221, 212, .9);
+  border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
   border-radius: 18px;
-  background: rgba(255, 255, 255, .96);
-  box-shadow: 0 24px 70px rgba(35, 31, 27, .18);
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  box-shadow: 0 24px 70px color-mix(in srgb, var(--ink) 18%, transparent);
   backdrop-filter: blur(18px);
 }
 
@@ -868,8 +868,8 @@
   padding: 10px 14px;
   border: 1px solid var(--chat-border);
   border-radius: 8px;
-  background: #fff;
-  box-shadow: 0 16px 40px rgba(20, 33, 35, .18);
+  background: var(--surface);
+  box-shadow: 0 16px 40px color-mix(in srgb, var(--ink) 18%, transparent);
 }
 
 .wb-composer-existing-file {
@@ -877,17 +877,17 @@
   align-items: center;
   gap: 8px;
   min-height: 34px;
-  color: #3d4146;
+  color: var(--ink-soft);
   font-size: var(--fs-meta);
 }
 
 .wb-composer-existing-file + .wb-composer-existing-file {
-  border-top: 1px solid #f0efee;
+  border-top: 1px solid var(--line);
 }
 
 .wb-composer-existing-file small {
   flex: 0 0 auto;
-  color: #777d83;
+  color: var(--muted);
 }
 
 .wb-composer-file-name {
@@ -906,7 +906,7 @@
   gap: 5px;
   border: 0;
   background: transparent;
-  color: #4b555e;
+  color: var(--ink-soft);
   cursor: pointer;
 }
 
@@ -925,7 +925,7 @@
 }
 
 .wb-composer-existing-file input {
-  accent-color: #268075;
+  accent-color: var(--brand);
 }
 
 .wb-composer-files-heading {
@@ -944,13 +944,13 @@
 
 .wb-composer-files-empty {
   padding: 10px 0;
-  color: #74787d;
+  color: var(--muted-soft);
   font-size: var(--fs-meta);
 }
 
 .wb-composer-files-empty button {
   margin-left: 8px;
-  color: #176f68;
+  color: var(--brand);
   border: 0;
   background: transparent;
   cursor: pointer;
@@ -999,7 +999,7 @@
   }
 
   .wb-mobile-session-layer {
-    box-shadow: 18px 0 46px rgba(35, 31, 27, .18);
+    box-shadow: 18px 0 46px color-mix(in srgb, var(--ink) 18%, transparent);
   }
 
   .wb-sheet-dismiss {
@@ -1011,9 +1011,9 @@
     height: 30px;
     display: grid;
     place-items: center;
-    border: 1px solid #e1e1e4;
+    border: 1px solid var(--line);
     border-radius: 6px;
-    background: #fff;
+    background: var(--surface);
   }
 }
 
@@ -2005,7 +2005,7 @@
 .auth-tab-active:hover {
   color: var(--ink);
   background: var(--surface);
-  box-shadow: 0 1px 2px rgba(28, 26, 23, .06);
+  box-shadow: var(--shadow-card);
 }
 
 .auth-form {
@@ -2043,8 +2043,8 @@
 
 .auth-field input:focus {
   outline: 0;
-  border-color: rgba(47, 93, 138, .55);
-  box-shadow: 0 0 0 3px rgba(47, 93, 138, .10);
+  border-color: color-mix(in srgb, var(--focus) 55%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 10%, transparent);
 }
 
 .auth-field input:focus-visible {
@@ -2077,14 +2077,14 @@
   gap: 7px;
   border: 0;
   border-radius: 7px;
-  color: #fff;
+  color: var(--surface);
   background: var(--ink);
   font-size: var(--fs-ui);
   font-weight: 500;
 }
 
 .auth-submit:hover {
-  background: #000;
+  background: var(--ink-strong);
 }
 
 .auth-submit:disabled {
@@ -2204,12 +2204,12 @@
 .wb-route-button-primary {
   border-color: var(--ink);
   background: var(--ink);
-  color: #fff;
+  color: var(--surface);
 }
 
 .wb-route-button-primary:hover {
   background: var(--ink);
-  color: #fff;
+  color: var(--surface);
   opacity: .9;
 }
 

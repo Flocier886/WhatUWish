@@ -78,7 +78,7 @@
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--surface);
-  box-shadow: 0 12px 28px rgba(20, 20, 22, .16);
+  box-shadow: var(--shadow-soft);
 }
 
 .menu button {
@@ -102,7 +102,12 @@
 }
 
 .menu .dangerItem {
-  color: #b33a2f;
+  color: var(--danger);
+}
+
+.menu .dangerItem:hover,
+.menu .dangerItem:focus-visible {
+  background: var(--danger-soft);
 }
 
 .renameWrap {
@@ -125,65 +130,9 @@
   font-size: var(--fs-ui);
 }
 
-.rowError {
-  margin: 0;
-  color: #b33a2f;
-  font-size: var(--fs-meta);
-}
-
 .archiveToggle {
   width: 100%;
   margin-top: 8px;
-}
-
-.actionError {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 6px;
-  margin: 8px 4px 0;
-  padding: 7px 9px;
-  border-radius: 6px;
-  background: #fdf1ef;
-  color: #9a352b;
-  font-size: var(--fs-meta);
-}
-
-.actionError button {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-}
-
-.dialogBackdrop {
-  position: fixed;
-  z-index: 100;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background: rgba(20, 20, 22, .38);
-}
-
-.dialog {
-  width: min(420px, 100%);
-  padding: 22px;
-  border-radius: 14px;
-  background: var(--surface);
-  box-shadow: 0 24px 60px rgba(20, 20, 22, .24);
-}
-
-.dialog h2 {
-  margin: 0;
-  font-size: var(--fs-read);
-}
-
-.dialogSession {
-  margin: 6px 0 14px;
-  color: var(--muted);
-  font-size: var(--fs-meta);
-  overflow-wrap: anywhere;
 }
 
 .dialogBody {
@@ -191,48 +140,4 @@
   color: var(--ink-soft);
   font-size: var(--fs-ui);
   line-height: 1.6;
-}
-
-.dialogActions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 16px;
-}
-
-.secondaryButton,
-.dangerButton {
-  padding: 8px 14px;
-  border-radius: 7px;
-  font-size: var(--fs-meta);
-}
-
-.secondaryButton {
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--ink);
-}
-
-.dangerButton {
-  border: 1px solid #a8382d;
-  background: #b33a2f;
-  color: #fff;
-}
-
-.secondaryButton:disabled,
-.dangerButton:disabled {
-  opacity: .6;
-}
-
-@media (max-width: 760px) {
-  .dialogBackdrop { padding: 0; place-items: stretch; }
-  .dialog {
-    width: 100%;
-    min-height: 100%;
-    padding: 24px 18px;
-    border-radius: 0;
-    display: flex;
-    flex-direction: column;
-  }
-  .dialogActions { margin-top: auto; padding-top: 20px; }
 }

@@ -121,7 +121,7 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
   background: var(--surface);
-  box-shadow: 0 12px 32px rgba(23, 23, 23, .16);
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--ink) 16%, transparent);
 }
 .recentGroup { display: grid; gap: 1px; }
 .recentTitle { margin: 4px 6px 2px; color: var(--muted); font-size: var(--fs-meta); }

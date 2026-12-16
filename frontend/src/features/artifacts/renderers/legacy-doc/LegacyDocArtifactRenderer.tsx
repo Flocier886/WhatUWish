@@ -6,7 +6,8 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Download, LoaderCircle, RotateCw } from 'lucide-react';
+import { Download, RotateCw } from 'lucide-react';
+import { Spinner } from '@/components/ui';
 import type { ArtifactRendererProps } from '../MarkdownArtifactRenderer';
 import {
   buildLegacyDocModel,
@@ -224,7 +225,7 @@ export function LegacyDocArtifactRenderer({ preview, onDownload }: ArtifactRende
       </div>}
 
       {state === 'loading' && <div className={styles.overlay} role="status">
-        <LoaderCircle className={styles.spinner} size={22} aria-hidden="true" />
+        <Spinner size={22} />
         <p>正在排版 Word 文档…</p>
       </div>}
 

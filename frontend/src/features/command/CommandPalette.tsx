@@ -1,7 +1,7 @@
-import * as Dialog from '@radix-ui/react-dialog';
 import { Search } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Dialog } from '@/components/ui';
 import type { SessionSummary } from '@/domain/runtime/types';
 import { implementedTargets, type CommandTarget } from './command-targets';
 
@@ -91,60 +91,54 @@ export function CommandPalette({
     }
   };
 
-  return <Dialog.Root open={open} onOpenChange={onOpenChange}>
-    <Dialog.Portal>
-      <Dialog.Overlay className="wb-command-scrim" data-testid="command-scrim" onMouseDown={(event) => {
-        if (event.target === event.currentTarget) close();
-      }} />
-      <Dialog.Content className="wb-command-panel" aria-describedby={undefined} aria-modal="true"
-        onOpenAutoFocus={(event) => { event.preventDefault(); inputRef.current?.focus(); }}
-        onCloseAutoFocus={(event) => { event.preventDefault(); onReturnFocus?.(); }}>
-        <Dialog.Title className="wb-command-sr-title">搜索或命令</Dialog.Title>
-        <div className="wb-command-row">
-          <Search size={18} aria-hidden="true" />
-          <input ref={inputRef} className="wb-command-input" type="text" role="combobox"
-            aria-label="搜索会话、库或命令" aria-autocomplete="list" aria-expanded="true"
-            aria-controls={listId} aria-activedescendant={activeRow ? optionId(rowKey(activeRow)) : undefined}
-            placeholder="搜索会话、产物或输入命令…" autoComplete="off" spellCheck={false}
-            value={query} onChange={(event) => { setQuery(event.target.value); setActive(0); }}
-            onKeyDown={onInputKeyDown} />
-          <kbd>Esc</kbd>
-        </div>
-        <div className="wb-command-body" role="listbox" id={listId} aria-label="命令结果">
-          {targets.length > 0 && <div className="wb-command-group">
-            <div className="wb-command-label">库与能力</div>
-            {targets.map((target) => {
-              const index = rows.findIndex((row) => row.kind === 'target' && row.target.id === target.id);
-              const Icon = target.icon;
-              return <button key={target.id} type="button" role="option" id={optionId(`target-${target.id}`)}
-                tabIndex={-1} aria-selected={index === activeIndex} className="wb-command-item"
-                onMouseEnter={() => setActive(index)} onClick={() => activate({ kind: 'target', target })}>
-                <Icon size={16} aria-hidden="true" />
-                <span>{target.label}</span>
-                <small>{target.description}</small>
-              </button>;
-            })}
-          </div>}
-          {recentSessions.length > 0 && <div className="wb-command-group">
-            <div className="wb-command-label">最近会话</div>
-            {recentSessions.map((session) => {
-              const index = rows.findIndex((row) => row.kind === 'session' && row.session.sessionId === session.sessionId);
-              return <button key={session.sessionId} type="button" role="option" id={optionId(`session-${session.sessionId}`)}
-                tabIndex={-1} aria-selected={index === activeIndex} className="wb-command-item"
-                onMouseEnter={() => setActive(index)} onClick={() => activate({ kind: 'session', session })}>
-                <span className="wb-command-session-title">{session.title || '未命名会话'}</span>
-                <small>{sessionMeta(session)}</small>
-              </button>;
-            })}
-          </div>}
-          {sessionsLoading && <p className="wb-command-status" role="status">正在加载最近会话…</p>}
-          {sessionsError && <p className="wb-command-status" role="status">最近会话加载失败，仍可搜索页面。</p>}
-          {rows.length === 0 && <p className="wb-command-empty">没有匹配的会话或页面</p>}
-        </div>
-        <div className="wb-command-foot"><span>↑↓ 选择 · ↵ 打开</span><span>Esc 关闭</span></div>
-      </Dialog.Content>
-    </Dialog.Portal>
-  </Dialog.Root>;
+  return <Dialog open={open} onClose={() => onOpenChange(false)} chrome="none" className="wb-command-panel"
+    overlayClassName="wb-command-scrim" overlayTestId="command-scrim" ariaLabel="搜索或命令"
+    onOpenAutoFocus={(event) => { event.preventDefault(); inputRef.current?.focus(); }}
+    onCloseAutoFocus={(event) => { event.preventDefault(); onReturnFocus?.(); }}>
+    <h2 className="wb-command-sr-title">搜索或命令</h2>
+    <div className="wb-command-row">
+      <Search size={18} aria-hidden="true" />
+      <input ref={inputRef} className="wb-command-input" type="text" role="combobox"
+        aria-label="搜索会话、库或命令" aria-autocomplete="list" aria-expanded="true"
+        aria-controls={listId} aria-activedescendant={activeRow ? optionId(rowKey(activeRow)) : undefined}
+        placeholder="搜索会话、产物或输入命令…" autoComplete="off" spellCheck={false}
+        value={query} onChange={(event) => { setQuery(event.target.value); setActive(0); }}
+        onKeyDown={onInputKeyDown} />
+      <kbd>Esc</kbd>
+    </div>
+    <div className="wb-command-body" role="listbox" id={listId} aria-label="命令结果">
+      {targets.length > 0 && <div className="wb-command-group">
+        <div className="wb-command-label">库与能力</div>
+        {targets.map((target) => {
+          const index = rows.findIndex((row) => row.kind === 'target' && row.target.id === target.id);
+          const Icon = target.icon;
+          return <button key={target.id} type="button" role="option" id={optionId(`target-${target.id}`)}
+            tabIndex={-1} aria-selected={index === activeIndex} className="wb-command-item"
+            onMouseEnter={() => setActive(index)} onClick={() => activate({ kind: 'target', target })}>
+            <Icon size={16} aria-hidden="true" />
+            <span>{target.label}</span>
+            <small>{target.description}</small>
+          </button>;
+        })}
+      </div>}
+      {recentSessions.length > 0 && <div className="wb-command-group">
+        <div className="wb-command-label">最近会话</div>
+        {recentSessions.map((session) => {
+          const index = rows.findIndex((row) => row.kind === 'session' && row.session.sessionId === session.sessionId);
+          return <button key={session.sessionId} type="button" role="option" id={optionId(`session-${session.sessionId}`)}
+            tabIndex={-1} aria-selected={index === activeIndex} className="wb-command-item"
+            onMouseEnter={() => setActive(index)} onClick={() => activate({ kind: 'session', session })}>
+            <span className="wb-command-session-title">{session.title || '未命名会话'}</span>
+            <small>{sessionMeta(session)}</small>
+          </button>;
+        })}
+      </div>}
+      {sessionsLoading && <p className="wb-command-status" role="status">正在加载最近会话…</p>}
+      {sessionsError && <p className="wb-command-status" role="status">最近会话加载失败，仍可搜索页面。</p>}
+      {rows.length === 0 && <p className="wb-command-empty">没有匹配的会话或页面</p>}
+    </div>
+    <div className="wb-command-foot"><span>↑↓ 选择 · ↵ 打开</span><span>Esc 关闭</span></div>
+  </Dialog>;
 }
 
 function rowKey(row: CommandRow) {

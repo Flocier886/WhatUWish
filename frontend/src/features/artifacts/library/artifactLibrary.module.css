@@ -351,7 +351,7 @@
 .primaryLink {
   border-color: var(--ink);
   background: var(--ink);
-  color: #fff;
+  color: var(--surface);
 }
 
 .secondaryLink:hover,

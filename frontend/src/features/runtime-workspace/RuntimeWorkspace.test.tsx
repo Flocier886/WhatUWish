@@ -163,11 +163,21 @@ describe('RuntimeWorkspace', () => {
   it('移动 Sheet 关闭动作交给受控 Dialog 并保留同一详情内容', async () => {
     const runtimeProps = props();
     render(<RuntimeWorkspace {...runtimeProps} mobileOpen />);
-    const dialog = screen.getByRole('dialog');
+    const dialog = screen.getByRole('dialog', { name: '深度研究详情' });
     expect(dialog).toHaveTextContent('深度研究详情');
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
     expect(within(dialog).getByRole('region', { name: '运行详情内容' })).toHaveAttribute('tabindex', '0');
     await userEvent.setup().click(screen.getByRole('button', { name: '关闭运行详情' }));
     expect(runtimeProps.onMobileOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('T-228：移动 Sheet Esc 关闭交回受控状态', async () => {
+    const runtimeProps = props();
+    render(<RuntimeWorkspace {...runtimeProps} mobileOpen />);
+    const user = userEvent.setup();
+    await user.keyboard('{Escape}');
+    expect(runtimeProps.onMobileOpenChange).toHaveBeenCalledWith(false);
+    expect(screen.getByRole('dialog', { name: '深度研究详情' })).toBeInTheDocument();
   });
 
   it('移动 Stage Sheet 保留返回同一父 Operation 的层级动作', async () => {

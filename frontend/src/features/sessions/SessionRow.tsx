@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { SessionSummary } from '@/domain/runtime/types';
 import type { SessionMutationOutcome } from '@/app/RuntimeProvider';
 import type { SessionUpdatePatch } from '@/gateways/RuntimeDataSource';
+import { InlineNotice } from '@/components/ui';
 import { middleEllipsis } from './sessionTitle';
 import styles from './SessionSidebar.module.css';
 
@@ -219,7 +220,7 @@ export function SessionRow({ session, active, lifecycleEnabled, onSelect, onUpda
           if (event.key === 'Escape') { event.preventDefault(); setRenaming(false); setRenameError(undefined); }
         }}
       />
-      {renameError && <p className={styles.rowError} role="alert">{renameError}</p>}
+      {renameError && <InlineNotice tone="error">{renameError}</InlineNotice>}
     </div>;
   }
 
@@ -250,7 +251,7 @@ export function SessionRow({ session, active, lifecycleEnabled, onSelect, onUpda
       <button type="button" role="menuitem" onClick={() => { void runMutation({ archived: session.archived !== true }); }}>
         {session.archived ? <ArchiveRestore size={14} /> : <Archive size={14} />}{session.archived ? '取消归档' : '归档'}
       </button>
-      <button type="button" role="menuitem" className={styles.dangerItem} onClick={() => { closeMenu(); onRequestDelete(session); }}>
+      <button type="button" role="menuitem" className={styles.dangerItem} onClick={() => { closeMenu(true); onRequestDelete(session); }}>
         <Trash2 size={14} />删除会话
       </button>
     </div>}

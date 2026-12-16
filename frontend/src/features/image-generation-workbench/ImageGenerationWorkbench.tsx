@@ -1,5 +1,4 @@
-import * as Dialog from '@radix-ui/react-dialog';
-import { ArrowUp, Brush, Download, Eraser, ImagePlus, LoaderCircle, Paperclip, RefreshCw, Settings2, Trash2, X } from 'lucide-react';
+import { ArrowUp, Brush, Download, Eraser, ImagePlus, Paperclip, RefreshCw, Settings2, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import {
   HttpImageGenerationWorkbenchDataSource,
@@ -9,6 +8,7 @@ import {
   type WorkbenchImageArtifact,
 } from './ImageGenerationWorkbenchDataSource';
 import { useOnlineStatus } from './useOnlineStatus';
+import { Badge, Dialog, InlineNotice, Spinner, type BadgeTone } from '@/components/ui';
 import styles from './ImageGenerationWorkbench.module.css';
 
 type Mode = 'images' | 'edits';
@@ -54,10 +54,14 @@ function emptyMask(draft: Draft): File {
   return new File([canvasBlob(canvas)], `${draft.file.name.replace(/\.[^.]+$/, '') || 'reference'}-mask.png`, { type: 'image/png' });
 }
 
+function normalizeStatus(status: string): string {
+  return status.toLowerCase();
+}
+
 function historyBatch(item: WorkbenchHistoryItem): Batch {
   return {
     id: `history-${item.executionId}`, executionId: item.executionId, prompt: item.summary || '图片生成',
-    status: item.status, summary: item.summary, errorMessage: item.errorMessage,
+    status: normalizeStatus(item.status), summary: item.summary, errorMessage: item.errorMessage,
     requestedCount: item.requestedCount, generatedCount: item.generatedCount,
     artifacts: item.artifacts ?? [], createdAt: item.startedAt,
   };
@@ -69,10 +73,25 @@ function previewable(artifact: WorkbenchImageArtifact): boolean {
 }
 
 function statusLabel(status: string): string {
-  if (status === 'generating') return '生成中';
-  if (status === 'completed') return '已完成';
-  if (status === 'failed') return '失败';
+  const normalized = normalizeStatus(status);
+  if (normalized === 'generating') return '生成中';
+  if (normalized === 'completed') return '已完成';
+  if (normalized === 'failed') return '失败';
   return status;
+}
+
+/** 与全站状态语义一致：生成中=info、完成=success、失败=danger，文案由 Badge 子节点给出。 */
+function statusTone(status: string): BadgeTone {
+  if (status === 'generating') return 'info';
+  if (status === 'completed') return 'success';
+  if (status === 'failed') return 'danger';
+  return 'neutral';
+}
+
+/** 遮罩笔触取主题 danger 色，透明度用 globalAlpha，避免画布代码内嵌私色。 */
+function maskStrokeColor(): string {
+  if (typeof document === 'undefined') return 'currentColor';
+  return getComputedStyle(document.documentElement).getPropertyValue('--danger').trim() || 'currentColor';
 }
 
 /** 单张与批量下载共用：文件名来自服务端 artifact.name，下载后立即释放临时 URL。 */
@@ -135,7 +154,7 @@ function ImageCard({ executionId, artifact, dataSource, online, selected, disabl
   return <article className={styles.imageCard} data-selected={selected ? 'true' : undefined}>
     <div className={styles.imagePreview}>
       {url && <button type="button" className={styles.previewButton} aria-label={`预览 ${name}`} onClick={() => onPreview(url, name)}><img src={url} alt={name} /></button>}
-      {!url && previewable(artifact) && !failed && <LoaderCircle className={styles.spinner} size={22} aria-label="正在加载图片" />}
+      {!url && previewable(artifact) && !failed && <Spinner size={22} label="正在加载图片" />}
       {(!previewable(artifact) || failed) && <span>{artifact.accessState === 'NOT_FOUND' ? '图片已不可用' : '图片预览不可用'}</span>}
       {selectable && <label className={styles.selectBox}>
         <input type="checkbox" checked={selected} disabled={!online || disabled} aria-label={`选择 ${name}`}
@@ -146,7 +165,7 @@ function ImageCard({ executionId, artifact, dataSource, online, selected, disabl
         disabled={!online || downloading} onClick={() => { void download(); }}><Download size={16} /></button>}
     </div>
     <div className={styles.imageName} title={name}>{name}</div>
-    {downloadError && <small className={styles.error} role="alert">下载失败，请检查网络后重试。</small>}
+    {downloadError && <InlineNotice tone="error" className={styles.cardNotice}>下载失败，请检查网络后重试。</InlineNotice>}
   </article>;
 }
 
@@ -366,13 +385,15 @@ export function ImageGenerationWorkbench({ sessionId, onCreateSession, dataSourc
     const context = canvas.current?.getContext('2d');
     if (!context) return;
     context.globalCompositeOperation = tool === 'eraser' ? 'destination-out' : 'source-over';
-    context.strokeStyle = 'rgba(225, 50, 50, .56)';
+    context.strokeStyle = maskStrokeColor();
+    context.globalAlpha = 0.56;
     context.lineWidth = brushSize;
     context.lineCap = 'round';
     context.beginPath();
     context.moveTo(from.x, from.y);
     context.lineTo(to.x, to.y);
     context.stroke();
+    context.globalAlpha = 1;
   };
 
   const submit = async () => {
@@ -402,9 +423,9 @@ export function ImageGenerationWorkbench({ sessionId, onCreateSession, dataSourc
               references: [draft.file], masks: draft.mask ? [draft.mask] : [],
             });
             setLocal((current) => current.map((item) => item.id === id
-              ? { ...item, executionId: result.executionId, status: result.status, summary: result.summary, errorMessage: result.errorMessage, requestedCount: result.requestedCount, generatedCount: result.generatedCount, artifacts: result.artifacts ?? [] }
+              ? { ...item, executionId: result.executionId, status: normalizeStatus(result.status), summary: result.summary, errorMessage: result.errorMessage, requestedCount: result.requestedCount, generatedCount: result.generatedCount, artifacts: result.artifacts ?? [] }
               : item));
-            return result.status === 'completed';
+            return normalizeStatus(result.status) === 'completed';
           } catch (error) {
             setLocal((current) => current.map((item) => item.id === id
               ? { ...item, status: 'failed', errorMessage: error instanceof Error ? error.message : '图片生成请求失败。' }
@@ -420,8 +441,8 @@ export function ImageGenerationWorkbench({ sessionId, onCreateSession, dataSourc
       const masks = mode === 'edits' && prepared.some((draft) => draft.mask)
         ? prepared.map((draft) => draft.mask ?? emptyMask(draft)) : [];
       const result: WorkbenchGenerationResult = await dataSource.generate({ sessionId, prompt: value, mode, size, count, references: mode === 'edits' ? prepared.map((draft) => draft.file) : [], masks });
-      setLocal((current) => current.map((item) => item.id === id ? { ...item, executionId: result.executionId, status: result.status, summary: result.summary, errorMessage: result.errorMessage, requestedCount: result.requestedCount, generatedCount: result.generatedCount, artifacts: result.artifacts ?? [] } : item));
-      if (result.status !== 'failed') setPrompt('');
+      setLocal((current) => current.map((item) => item.id === id ? { ...item, executionId: result.executionId, status: normalizeStatus(result.status), summary: result.summary, errorMessage: result.errorMessage, requestedCount: result.requestedCount, generatedCount: result.generatedCount, artifacts: result.artifacts ?? [] } : item));
+      if (normalizeStatus(result.status) !== 'failed') setPrompt('');
       if (submitSession === sessionRef.current) void loadHistory(1, false);
     } catch (error) {
       setLocal((current) => current.map((item) => item.id === id ? { ...item, status: 'failed', errorMessage: error instanceof Error ? error.message : '图片生成请求失败。' } : item));
@@ -439,7 +460,7 @@ export function ImageGenerationWorkbench({ sessionId, onCreateSession, dataSourc
         <button type="button" className={styles.iconButton} aria-label="生成设置" title="生成设置" onClick={() => setSettingsOpen(true)}><Settings2 size={18} /></button>
       </header>
 
-      {!online && <p className={styles.offlineNotice} role="status">网络不可用：生成、刷新与下载已暂停，恢复后可继续。</p>}
+      {!online && <InlineNotice tone="warning" className={styles.offlineNotice}>网络不可用：生成、刷新与下载已暂停，恢复后可继续。</InlineNotice>}
 
       <div className={styles.composer}>
         <div className={styles.modeSwitch} role="group" aria-label="生成模式">
@@ -453,10 +474,10 @@ export function ImageGenerationWorkbench({ sessionId, onCreateSession, dataSourc
           <button type="button" className={styles.generateButton} aria-label="生成"
             title={!online ? '网络不可用，恢复后再生成。' : '生成'}
             disabled={!online || starting || !prompt.trim() || (mode === 'edits' && drafts.length === 0)}
-            onClick={() => { void submit(); }}>{starting ? <LoaderCircle className={styles.spinner} size={18} /> : <ArrowUp size={18} />}</button>
+            onClick={() => { void submit(); }}>{starting ? <Spinner size={18} /> : <ArrowUp size={18} />}</button>
         </div>
         {!sessionId && <p className={styles.sessionNotice}>图片生成需要一个会话。{onCreateSession && <button type="button" onClick={onCreateSession}>新建对话</button>}</p>}
-        {inputError && <p className={styles.error} role="alert">{inputError}</p>}
+        {inputError && <InlineNotice tone="error" className={styles.formNotice}>{inputError}</InlineNotice>}
         {mode === 'edits' && drafts.length > 1 && <label className={styles.batchToggle}>
           <input type="checkbox" checked={batchMode} onChange={(event) => setBatchMode(event.target.checked)} />
           多图批处理
@@ -491,28 +512,26 @@ export function ImageGenerationWorkbench({ sessionId, onCreateSession, dataSourc
               disabled={loadingHistory || !online} onClick={() => { void loadHistory(1, false); }}><RefreshCw size={16} /></button>
           </div>
         </div>
-        {historyError && <div className={styles.inlineError} role="alert">
-          <span>{historyError}</span>
-          <button type="button" onClick={retryHistory} disabled={!online || loadingHistory}
+        {historyError && <InlineNotice tone="error" className={styles.historyNotice} actions={
+          <button type="button" className={styles.noticeAction} onClick={retryHistory} disabled={!online || loadingHistory}
             title={!online ? '网络不可用，恢复后再重试。' : undefined}>重试</button>
-        </div>}
-        {bulkSummary && <div className={bulkSummary.failed.length > 0 ? styles.bulkError : styles.bulkSuccess} role="status">
-          <span>
-            {bulkSummary.failed.length === 0
-              ? `已下载 ${bulkSummary.success} 张图片。`
-              : bulkSummary.success === 0
-                ? `下载失败 ${bulkSummary.failed.length} 张：${bulkSummary.failed.slice(0, 3).join('、')}${bulkSummary.failed.length > 3 ? ' 等' : ''}。`
-                : `已下载 ${bulkSummary.success} 张，${bulkSummary.failed.length} 张失败：${bulkSummary.failed.slice(0, 3).join('、')}${bulkSummary.failed.length > 3 ? ' 等' : ''}。`}
-          </span>
-          {bulkSummary.failed.length > 0 && <button type="button" onClick={() => { void downloadSelected(); }}
-            disabled={!online || bulkDownloading} title={!online ? '网络不可用，恢复后再重试。' : undefined}>重试失败项</button>}
-        </div>}
-        {!online && <p className={styles.offlineNotice} role="status">网络不可用：生成、刷新和下载已暂停；恢复后可重试。</p>}
+        }>{historyError}</InlineNotice>}
+        {bulkSummary && <InlineNotice tone={bulkSummary.failed.length > 0 ? 'error' : 'success'} className={styles.bulkNotice} actions={
+          bulkSummary.failed.length > 0 ? <button type="button" className={styles.noticeAction} onClick={() => { void downloadSelected(); }}
+            disabled={!online || bulkDownloading} title={!online ? '网络不可用，恢复后再重试。' : undefined}>重试失败项</button> : undefined
+        }>
+          {bulkSummary.failed.length === 0
+            ? `已下载 ${bulkSummary.success} 张图片。`
+            : bulkSummary.success === 0
+              ? `下载失败 ${bulkSummary.failed.length} 张：${bulkSummary.failed.slice(0, 3).join('、')}${bulkSummary.failed.length > 3 ? ' 等' : ''}。`
+              : `已下载 ${bulkSummary.success} 张，${bulkSummary.failed.length} 张失败：${bulkSummary.failed.slice(0, 3).join('、')}${bulkSummary.failed.length > 3 ? ' 等' : ''}。`}
+        </InlineNotice>}
+        {!online && <InlineNotice tone="warning" className={styles.offlineNotice}>网络不可用：生成、刷新和下载已暂停；恢复后可重试。</InlineNotice>}
         {batches.map((item) => <section className={styles.batch} key={item.id}>
-          <div className={styles.batchHeader}><p>{item.prompt}{item.referenceName && <small className={styles.referenceName}>{item.referenceName}</small>}</p><span data-status={item.status}>{item.status === 'generating' && <LoaderCircle className={styles.spinner} size={14} />}{statusLabel(item.status)}</span></div>
-          {item.errorMessage && <p className={styles.error} role="alert">{item.errorMessage}</p>}
-          {item.status === 'completed' && item.requestedCount != null && item.generatedCount != null && item.generatedCount < item.requestedCount &&
-            <p className={styles.error} role="status">请求 {item.requestedCount} 张，实际生成 {item.generatedCount} 张。</p>}
+          <div className={styles.batchHeader}><p>{item.prompt}{item.referenceName && <small className={styles.referenceName}>{item.referenceName}</small>}</p><span data-status={normalizeStatus(item.status)} className={styles.statusBadge}><Badge tone={statusTone(normalizeStatus(item.status))} size="sm">{normalizeStatus(item.status) === 'generating' && <Spinner size={12} />}{statusLabel(item.status)}</Badge></span></div>
+          {item.errorMessage && <InlineNotice tone="error" className={styles.batchNotice}>{item.errorMessage}</InlineNotice>}
+          {normalizeStatus(item.status) === 'completed' && item.requestedCount != null && item.generatedCount != null && item.generatedCount < item.requestedCount &&
+            <InlineNotice tone="warning" className={styles.batchNotice}>请求 {item.requestedCount} 张，实际生成 {item.generatedCount} 张。</InlineNotice>}
           {item.summary && item.summary !== item.prompt && item.summary !== item.errorMessage && <p className={styles.summary}>{item.summary}</p>}
           <div className={styles.gallery}>{item.executionId && item.artifacts.map((artifact) => <ImageCard key={artifact.artifactId}
             executionId={item.executionId!} artifact={artifact} dataSource={dataSource} online={online}
@@ -530,17 +549,17 @@ export function ImageGenerationWorkbench({ sessionId, onCreateSession, dataSourc
       </section>}
     </div>
 
-    <Dialog.Root open={settingsOpen} onOpenChange={setSettingsOpen}>
-      <Dialog.Portal><Dialog.Overlay className={styles.overlay} /><Dialog.Content className={styles.settings} aria-describedby={undefined}>
-        <div className={styles.dialogHeader}><Dialog.Title>生成设置</Dialog.Title><Dialog.Close className={styles.iconButton} aria-label="关闭生成设置"><X size={18} /></Dialog.Close></div>
-        <label>图片尺寸<input aria-label="图片尺寸" value={size} onChange={(event) => setSize(event.target.value)} /></label>
-        <label>输出数量<input aria-label="输出数量" type="number" min={1} max={10} value={count} onChange={(event) => setCount(Math.max(1, Math.min(10, Number(event.target.value) || 1)))} /></label>
-      </Dialog.Content></Dialog.Portal>
-    </Dialog.Root>
+    <Dialog open={settingsOpen} onClose={() => setSettingsOpen(false)} chrome="none"
+      className={styles.settings} overlayClassName={styles.overlay} ariaLabel="生成设置" title="生成设置">
+      <div className={styles.dialogHeader}><h2>生成设置</h2><button type="button" className={styles.iconButton} aria-label="关闭生成设置" onClick={() => setSettingsOpen(false)}><X size={18} /></button></div>
+      <label>图片尺寸<input aria-label="图片尺寸" value={size} onChange={(event) => setSize(event.target.value)} /></label>
+      <label>输出数量<input aria-label="输出数量" type="number" min={1} max={10} value={count} onChange={(event) => setCount(Math.max(1, Math.min(10, Number(event.target.value) || 1)))} /></label>
+    </Dialog>
 
-    <Dialog.Root open={editing && Boolean(selected)} onOpenChange={(open) => { if (!open) closeEditor(); }}>
-      <Dialog.Portal><Dialog.Overlay className={styles.editorOverlay} /><Dialog.Content className={styles.editorDialog} aria-describedby={undefined}>
-        <div className={styles.editorHeader}><Dialog.Title>{selected?.file.name ?? '编辑参考图片'}</Dialog.Title><button type="button" className={styles.iconButton} aria-label="关闭遮罩编辑" onClick={closeEditor}><X size={18} /></button></div>
+    <Dialog open={editing && Boolean(selected)} onClose={closeEditor} chrome="none"
+      className={styles.editorDialog} overlayClassName={styles.editorOverlay}
+      ariaLabel={selected?.file.name ?? '编辑参考图片'} title={selected?.file.name ?? '编辑参考图片'}>
+        <div className={styles.editorHeader}><h2>{selected?.file.name ?? '编辑参考图片'}</h2><button type="button" className={styles.iconButton} aria-label="关闭遮罩编辑" onClick={closeEditor}><X size={18} /></button></div>
         <div className={styles.editorCanvas}>
           {selected && <div className={styles.editorImage}><img src={selected.objectUrl} alt="编辑中的参考图片" onLoad={() => setEditorReady(true)} draggable={false} /><canvas ref={canvas}
             onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); const next = point(event); lastPoint.current = next; setDrawing(true); paint(next, next); }}
@@ -554,15 +573,14 @@ export function ImageGenerationWorkbench({ sessionId, onCreateSession, dataSourc
           <button type="button" className={styles.iconButton} aria-label="清空遮罩" title="清空遮罩" onClick={() => { const context = canvas.current?.getContext('2d'); if (canvas.current && context) context.clearRect(0, 0, canvas.current.width, canvas.current.height); if (selected) setDrafts((current) => current.map((draft) => draft.id === selected.id ? { ...draft, mask: undefined } : draft)); }}><Trash2 size={17} /></button>
           <button type="button" className={styles.doneButton} onClick={closeEditor}>完成</button>
         </div>
-      </Dialog.Content></Dialog.Portal>
-    </Dialog.Root>
+    </Dialog>
 
-    <Dialog.Root open={Boolean(preview)} onOpenChange={(open) => { if (!open) setPreview(undefined); }}>
-      <Dialog.Portal><Dialog.Overlay className={styles.previewOverlay} /><Dialog.Content className={styles.previewDialog} aria-describedby={undefined}>
-        <Dialog.Title className={styles.visuallyHidden}>{preview?.name ?? '图片预览'}</Dialog.Title>
-        <Dialog.Close className={styles.previewClose} aria-label="关闭图片预览"><X size={20} /></Dialog.Close>
-        {preview && <img src={preview.src} alt={preview.name} />}
-      </Dialog.Content></Dialog.Portal>
-    </Dialog.Root>
+    <Dialog open={Boolean(preview)} onClose={() => setPreview(undefined)} chrome="none"
+      className={styles.previewDialog} overlayClassName={styles.previewOverlay}
+      ariaLabel={preview?.name ?? '图片预览'} title={preview?.name ?? '图片预览'}>
+      <h2 className={styles.visuallyHidden}>{preview?.name ?? '图片预览'}</h2>
+      <button type="button" className={styles.previewClose} aria-label="关闭图片预览" onClick={() => setPreview(undefined)}><X size={20} /></button>
+      {preview && <img src={preview.src} alt={preview.name} />}
+    </Dialog>
   </section>;
 }

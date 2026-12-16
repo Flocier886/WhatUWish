@@ -1,6 +1,6 @@
-import * as Dialog from '@radix-ui/react-dialog';
 import { Download, LoaderCircle, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { Dialog } from '@/components/ui';
 import type { ConversationFile } from '@/gateways/ConversationFileApi';
 import { conversationFileApi } from '@/gateways/ConversationFileApi';
 import { artifactRendererRegistry } from '@/features/artifacts/renderers/artifactRenderers';
@@ -11,9 +11,14 @@ import styles from '@/features/artifacts/ArtifactPreview.module.css';
 const BINARY_PREVIEW_KINDS = new Set(['image', 'pdf', 'docx', 'pptx', 'legacy-doc', 'spreadsheet']);
 
 /** 输入文件沿用版本化 Artifact Renderer，但正文只从文件会话 API 获取。 */
-export function ConversationFilePreviewDialog({ file, onClose }: { file?: ConversationFile; onClose(): void }) {
+export function ConversationFilePreviewDialog({ file, onClose, fallbackFocusRef }: {
+  file?: ConversationFile;
+  onClose(): void;
+  fallbackFocusRef?: RefObject<HTMLElement | null>;
+}) {
   const scrollRootRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
   const [value, setValue] = useState<ArtifactPreviewValue>();
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(false);
@@ -59,9 +64,9 @@ export function ConversationFilePreviewDialog({ file, onClose }: { file?: Conver
     }
   };
 
-  // Esc 分级：元素选择态下第一次 Esc 只退出选择（弹窗保留），无选择态时交回 Radix 关闭。
-  // Radix 在 document capture 阶段监听 Escape，早于 renderer 的 window 监听；这里
-  // preventDefault 阻止 Radix 关闭，并 stopPropagation 阻止 renderer 再处理同一次按键。
+  // Esc 分级：元素选择态下第一次 Esc 只退出选择（弹窗保留），无选择态时交回 Dialog 关闭。
+  // Dialog 在 document capture 阶段处理 Escape；这里 preventDefault 阻止关闭，并
+  // stopPropagation 阻止 renderer 再处理同一次按键（window capture 本地层仍优先）。
   const handleEscapeKeyDown = (event: KeyboardEvent) => {
     const exitSelection = contentRef.current?.querySelector<HTMLButtonElement>('button[aria-label="退出元素选择"]');
     if (!exitSelection) return;
@@ -71,30 +76,23 @@ export function ConversationFilePreviewDialog({ file, onClose }: { file?: Conver
     exitSelection.focus();
   };
 
-  return <Dialog.Root open={Boolean(file)} onOpenChange={(open) => { if (!open) onClose(); }}>
-    <Dialog.Portal>
-      <Dialog.Overlay className={styles.overlay} />
-      <Dialog.Content
-        ref={contentRef}
-        className={styles.dialog}
-        aria-describedby={undefined}
-        onEscapeKeyDown={handleEscapeKeyDown}
-      >
-        <header className={styles.header}>
-          <div className={styles.identity}><Dialog.Title>{file?.name ?? '文件'}</Dialog.Title>
-            <p>{file?.mimeType} · {file?.size.toLocaleString()} B</p></div>
-          <div className={styles.actions}>
-            <button type="button" className={styles.iconButton} onClick={() => { void download(); }} aria-label="下载文件" title="下载文件"><Download size={18} /></button>
-            <Dialog.Close className={styles.iconButton} aria-label="关闭文件预览" title="关闭文件预览"><X size={19} /></Dialog.Close>
-          </div>
-        </header>
-        <div ref={scrollRootRef} className={styles.scrollRoot} tabIndex={0} role="region" aria-label={`${file?.name ?? '文件'}预览内容`}>
-          {loading && <div className={styles.state} role="status"><LoaderCircle size={20} />正在加载文件内容</div>}
-          {error && <div className={styles.state} role="alert">{error}</div>}
-          {!loading && !error && value && Renderer && <Renderer preview={value} scrollRootRef={scrollRootRef} />}
-          {!loading && !error && !Renderer && <div className={styles.state}>此文件可下载。</div>}
-        </div>
-      </Dialog.Content>
-    </Dialog.Portal>
-  </Dialog.Root>;
+  return <Dialog open={Boolean(file)} onClose={onClose} chrome="none"
+    className={styles.dialog} overlayClassName={styles.overlay}
+    labelledBy={titleId} title={file?.name ?? '文件'} contentRef={contentRef}
+    fallbackFocusRef={fallbackFocusRef} onEscapeKeyDown={handleEscapeKeyDown}>
+    <header className={styles.header}>
+      <div className={styles.identity}><h2 id={titleId}>{file?.name ?? '文件'}</h2>
+        <p>{file?.mimeType} · {file?.size.toLocaleString()} B</p></div>
+      <div className={styles.actions}>
+        <button type="button" className={styles.iconButton} onClick={() => { void download(); }} aria-label="下载文件" title="下载文件"><Download size={18} /></button>
+        <button type="button" className={styles.iconButton} onClick={onClose} aria-label="关闭文件预览" title="关闭文件预览"><X size={19} /></button>
+      </div>
+    </header>
+    <div ref={scrollRootRef} className={styles.scrollRoot} tabIndex={0} role="region" aria-label={`${file?.name ?? '文件'}预览内容`}>
+      {loading && <div className={styles.state} role="status"><LoaderCircle size={20} />正在加载文件内容</div>}
+      {error && <div className={styles.state} role="alert">{error}</div>}
+      {!loading && !error && value && Renderer && <Renderer preview={value} scrollRootRef={scrollRootRef} />}
+      {!loading && !error && !Renderer && <div className={styles.state}>此文件可下载。</div>}
+    </div>
+  </Dialog>;
 }

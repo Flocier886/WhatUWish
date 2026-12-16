@@ -231,7 +231,7 @@
 .secondary:hover { border-color: var(--line-strong); color: var(--brand); }
 .primary {
   border: 1px solid var(--brand);
-  color: #ffffff;
+  color: var(--surface);
   background: var(--brand);
 }
 .primary:hover:not(:disabled) { border-color: var(--brand); filter: brightness(1.05); }
@@ -256,7 +256,7 @@
     max-height: min(44vh, 360px);
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-card);
-    box-shadow: 0 12px 32px rgba(18, 22, 27, .18);
+    box-shadow: 0 12px 32px color-mix(in srgb, var(--ink) 18%, transparent);
   }
 }
 

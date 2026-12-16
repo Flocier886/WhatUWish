@@ -236,10 +236,10 @@ describe('TaskComposer', () => {
 
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '研究分析 Agent' }));
-    const menu = screen.getByRole('listbox', { name: '选择可用 Agent' });
-    expect(within(menu).getByRole('option', { name: /研究分析 Agent/ })).toHaveAttribute('aria-selected', 'true');
+    const menu = screen.getByRole('menu', { name: '选择可用 Agent' });
+    expect(within(menu).getByRole('menuitem', { name: /研究分析 Agent/ })).toHaveAttribute('aria-current', 'true');
 
-    await user.click(within(menu).getByRole('option', { name: /课程运营 Agent/ }));
+    await user.click(within(menu).getByRole('menuitem', { name: /课程运营 Agent/ }));
     expect(onSelect).toHaveBeenCalledWith('course-ops-agent');
   });
 
@@ -251,21 +251,21 @@ describe('TaskComposer', () => {
     trigger.focus();
 
     await user.keyboard('{Enter}');
-    expect(screen.getByRole('listbox', { name: '选择可用 Agent' })).toBeInTheDocument();
+    expect(screen.getByRole('menu', { name: '选择可用 Agent' })).toBeInTheDocument();
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
 
     await user.keyboard('{Escape}');
-    expect(screen.queryByRole('listbox', { name: '选择可用 Agent' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menu', { name: '选择可用 Agent' })).not.toBeInTheDocument();
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
     expect(trigger).toHaveFocus();
 
     await user.keyboard('{Enter}');
     await user.keyboard('{Tab}');
-    const firstOption = screen.getAllByRole('option')[0];
+    const firstOption = screen.getAllByRole('menuitem')[0];
     expect(firstOption).toHaveFocus();
     await user.keyboard('{Enter}');
     expect(onSelect).toHaveBeenCalledWith('research-react-agent');
-    expect(screen.queryByRole('listbox', { name: '选择可用 Agent' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menu', { name: '选择可用 Agent' })).not.toBeInTheDocument();
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
     expect(trigger).toHaveFocus();
   });
@@ -275,21 +275,86 @@ describe('TaskComposer', () => {
     render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false} onSelect={vi.fn()} onSubmit={vi.fn()} />);
     const more = screen.getByRole('button', { name: '更多操作' });
     await user.click(more);
-    const panel = screen.getByRole('group', { name: '更多操作' });
+    const panel = screen.getByRole('menu', { name: '更多操作' });
     expect(panel).toBeInTheDocument();
     expect(more).toHaveAttribute('aria-expanded', 'true');
 
-    within(panel).getByRole('button', { name: '会话文件' }).focus();
+    within(panel).getByRole('menuitem', { name: '会话文件' }).focus();
     await user.keyboard('{Escape}');
-    expect(screen.queryByRole('group', { name: '更多操作' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menu', { name: '更多操作' })).not.toBeInTheDocument();
     expect(more).toHaveAttribute('aria-expanded', 'false');
     expect(more).toHaveFocus();
 
     // 外部点击关闭保持不变
     await user.click(more);
-    expect(screen.getByRole('group', { name: '更多操作' })).toBeInTheDocument();
+    expect(screen.getByRole('menu', { name: '更多操作' })).toBeInTheDocument();
     await user.click(screen.getByLabelText('消息'));
-    expect(screen.queryByRole('group', { name: '更多操作' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menu', { name: '更多操作' })).not.toBeInTheDocument();
+  });
+
+  it('T-228：DropdownMenu Agent/工具菜单支持方向键/Home/End 与 aria-haspopup=menu', async () => {
+    const user = userEvent.setup();
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false} onSelect={vi.fn()} onSubmit={vi.fn()} />);
+
+    const agentTrigger = screen.getByRole('button', { name: '研究分析 Agent' });
+    expect(agentTrigger).toHaveAttribute('aria-haspopup', 'menu');
+    await user.click(agentTrigger);
+    const agentMenu = screen.getByRole('menu', { name: '选择可用 Agent' });
+    expect(agentTrigger).toHaveAttribute('aria-controls', agentMenu.id);
+    const agentItems = within(agentMenu).getAllByRole('menuitem');
+    agentItems[0].focus();
+    await user.keyboard('{ArrowDown}');
+    expect(agentItems[1]).toHaveFocus();
+    await user.keyboard('{End}');
+    expect(agentItems[agentItems.length - 1]).toHaveFocus();
+    await user.keyboard('{Home}');
+    expect(agentItems[0]).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(agentItems[agentItems.length - 1]).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(agentTrigger).toHaveFocus();
+
+    const more = screen.getByRole('button', { name: '更多操作' });
+    expect(more).toHaveAttribute('aria-haspopup', 'menu');
+    await user.click(more);
+    const toolsMenu = screen.getByRole('menu', { name: '更多操作' });
+    expect(toolsMenu).toBeInTheDocument();
+    // 浏览器等现有原生控件保留在面板内、role=menu 外，避免 menu 下出现非法 button 子项。
+    expect(within(toolsMenu).queryByRole('button', { name: /Agent 浏览器/ })).not.toBeInTheDocument();
+    expect(toolsMenu.closest('.wb-tools-panel')).not.toBeNull();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('menuitem', { name: '附件' })).toHaveFocus();
+    await user.keyboard('{End}');
+    expect(screen.getByRole('button', { name: /Agent 浏览器/ })).toHaveFocus();
+    await user.keyboard('{Home}');
+    expect(screen.getByRole('menuitem', { name: '附件' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(more).toHaveFocus();
+  });
+
+  it('T-237：文件预览 Esc 只关模态，不关闭背景会话文件面板且焦点回预览触发点', async () => {
+    const user = userEvent.setup();
+    vi.mocked(conversationFileApi.list).mockResolvedValue([fileView('file-1', '报告.txt', 'session-1')]);
+    const { container } = render(<div id="root"><TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      sessionId="session-1" onSelect={vi.fn()} onSubmit={vi.fn()} /></div>);
+    const root = container.querySelector<HTMLElement>('#root')!;
+
+    await user.click(screen.getByRole('button', { name: '更多操作' }));
+    await user.click(screen.getByRole('menuitem', { name: '会话文件' }));
+    const previewTrigger = await screen.findByRole('button', { name: '查看 报告.txt' });
+    expect(root.querySelector('.wb-composer-files-panel')).not.toBeNull();
+
+    await user.click(previewTrigger);
+    expect(await screen.findByRole('dialog', { name: '报告.txt' })).toBeInTheDocument();
+    expect(root).toHaveAttribute('inert');
+    expect(root).toHaveAttribute('aria-hidden', 'true');
+
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(root.querySelector('.wb-composer-files-panel')).not.toBeNull();
+    expect(root).not.toHaveAttribute('inert');
+    expect(root).not.toHaveAttribute('aria-hidden');
+    await waitFor(() => expect(previewTrigger).toHaveFocus());
   });
 });
 
@@ -321,7 +386,7 @@ describe('TaskComposer 空会话附件（KI-UX-003）', () => {
         onSelect={vi.fn()} onSubmit={vi.fn()} onEnsureSession={onEnsureSession} />);
 
       await user.click(screen.getByRole('button', { name: '更多操作' }));
-      await user.click(screen.getByRole('button', { name: '附件' }));
+      await user.click(screen.getByRole('menuitem', { name: '附件' }));
       expect(clickSpy).toHaveBeenCalledTimes(1);
       expect(screen.queryByText(/没有上传凭据/)).not.toBeInTheDocument();
 
