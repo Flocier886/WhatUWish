@@ -4,7 +4,7 @@ import { AppError } from '@/gateways/app-error';
 import {
   answeredSummary, clearUserInputDraft, COMPOSER_FOCUS_EVENT, consumeComposerFocusRequest,
   deriveRunUserInput, deriveSessionUserInputs, describeExpiry, dispatchComposerFocusEvent,
-  presentAnswerError, presentResumeError, readUserInputDraft, readWaitingUserInputEvent,
+  mergeUserInputRequest, presentAnswerError, presentResumeError, readUserInputDraft, readWaitingUserInputEvent,
   selectActiveUserInput, writeUserInputDraft,
 } from './user-input';
 
@@ -101,6 +101,107 @@ describe('HITL user input projection', () => {
   it('源 Run 已停止但请求仍为 PENDING 时，投影收敛为已取消', () => {
     const snapshot = derive({ run: { status: 'CANCELLED' } });
     expect(snapshot?.status).toBe('CANCELLED');
+  });
+
+  it('回放等待事件携带 requestStatus/answers/resume 时无查询即为已回答，且不进入 Dock', () => {
+    const questions = [{
+      id: 'audience', header: '受众', question: '这份季度销量复盘报告主要给谁看？',
+      options: [{ id: 'management', label: '管理层' }], multiSelect: false, allowOther: true,
+    }];
+    const answeredEvent = {
+      ...waitingEvent,
+      payload: {
+        ...waitingEvent.payload,
+        questions,
+        answers: [{ questionId: 'audience', optionIds: ['management'] }],
+        requestStatus: 'ANSWERED',
+        answeredAt: '2026-12-01T08:05:00Z',
+        resumeRequestId: 'resume_1',
+        resumeRunId: 'run-resumed',
+      },
+    } as RuntimeEvent;
+    const snapshot = derive({
+      events: [answeredEvent], requests: {}, query: {},
+    });
+    expect(snapshot).toMatchObject({
+      status: 'ANSWERED', questions, resumeRequestId: 'resume_1', resumeRunId: 'run-resumed', loadState: 'IDLE',
+    });
+    expect(answeredSummary(snapshot!)).toBe('1. 受众：管理层');
+    expect(selectActiveUserInput([run.runId], { [run.runId]: run }, { [run.runId]: snapshot! })).toBeUndefined();
+  });
+
+  it('本地已回答不被陈旧 PENDING 覆盖；回放终态也可覆盖本地 PENDING', () => {
+    const localAnswered = request({
+      status: 'ANSWERED', answerOptionId: 'opt_1', resumeRequestId: 'resume_1', resumeRunId: 'run-resumed',
+    });
+    const staleSnapshot = derive({
+      events: [{ ...waitingEvent, payload: { ...waitingEvent.payload, requestStatus: 'PENDING' } } as RuntimeEvent],
+      requests: { ui_1: localAnswered },
+    });
+    expect(staleSnapshot).toMatchObject({
+      status: 'ANSWERED', answerOptionId: 'opt_1', resumeRequestId: 'resume_1', resumeRunId: 'run-resumed',
+    });
+
+    const replayAnswered = derive({
+      events: [{
+        ...waitingEvent,
+        payload: {
+          ...waitingEvent.payload, requestStatus: 'ANSWERED', answers: [{ questionId: 'q1', optionIds: ['opt_1'] }],
+          resumeRequestId: 'resume_2', resumeRunId: 'run-resumed-2',
+        },
+      } as RuntimeEvent],
+      requests: { ui_1: request({ status: 'PENDING' }) },
+    });
+    expect(replayAnswered).toMatchObject({
+      status: 'ANSWERED', resumeRequestId: 'resume_2', resumeRunId: 'run-resumed-2',
+    });
+    expect(selectActiveUserInput([run.runId], { [run.runId]: run }, {
+      [run.runId]: replayAnswered!,
+    })).toBeUndefined();
+  });
+
+  it('已回答快照即使查询失败也不进入 Dock；真正待答的查询失败仍由 Dock 承接', () => {
+    const loadError = new AppError({ status: 502, code: 'UPSTREAM_UNAVAILABLE', message: '服务不可用', retryable: true });
+    const answered = derive({
+      requests: { ui_1: request({ status: 'ANSWERED', answerOptionId: 'opt_1' }) },
+      query: { [run.runId]: { state: 'ERROR', error: loadError } },
+    })!;
+    expect(answered.loadState).toBe('ERROR');
+    expect(selectActiveUserInput([run.runId], { [run.runId]: run }, { [run.runId]: answered })).toBeUndefined();
+
+    const pending = derive({
+      requests: { ui_1: request() }, query: { [run.runId]: { state: 'ERROR', error: loadError } },
+    })!;
+    expect(selectActiveUserInput([run.runId], { [run.runId]: run }, { [run.runId]: pending })?.requestId).toBe('ui_1');
+  });
+
+  it('同一 requestId 合并：本地终态不被陈旧 PENDING 覆盖，续跑字段与多题快照不丢', () => {
+    const questions = [{
+      id: 'q1', question: '统计范围？', options: [{ id: 'all', label: '全部' }], multiSelect: false, allowOther: true,
+    }];
+    const local: UserInputRequest & { questions: typeof questions } = {
+      ...request(), status: 'ANSWERED', answerOptionId: 'all', resumeRequestId: 'resume_1', resumeRunId: 'run-resumed',
+      questions,
+    };
+    const stalePending = mergeUserInputRequest(local, request({ status: 'PENDING', question: '旧问题' }));
+    expect(stalePending).toMatchObject({
+      status: 'ANSWERED', answerOptionId: 'all', resumeRequestId: 'resume_1', resumeRunId: 'run-resumed', questions,
+    });
+    expect(stalePending.question).toBe(local.question);
+
+    const serverTerminal = mergeUserInputRequest(
+      request(),
+      request({ status: 'ANSWERED', answerOptionId: 'opt_2', resumeRequestId: 'resume_2' }),
+    );
+    expect(serverTerminal).toMatchObject({
+      status: 'ANSWERED', answerOptionId: 'opt_2', resumeRequestId: 'resume_2',
+    });
+
+    const keptResume = mergeUserInputRequest(
+      { ...request(), status: 'ANSWERED', resumeRequestId: 'resume_1', resumeRunId: 'run-resumed' },
+      request({ status: 'ANSWERED' }),
+    );
+    expect(keptResume).toMatchObject({ resumeRequestId: 'resume_1', resumeRunId: 'run-resumed' });
   });
 
   it('查询失败只标记载入错误，不改写等待状态', () => {

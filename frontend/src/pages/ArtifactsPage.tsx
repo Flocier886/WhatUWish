@@ -22,7 +22,7 @@ export function ArtifactsPage() {
     .map(([value, label]) => ({ value, label }))
     .sort((left, right) => left.label.localeCompare(right.label, 'zh-CN')), [sessionTitles]);
 
-  return <WorkbenchLayout title="产物库" subtitle="跨会话找回报告、表格、图片与网页。" titleAs="div" actions={
+  return <WorkbenchLayout title="" titleAs="div" actions={
     <Link className="wb-route-button" to="/"><Plus size={15} aria-hidden="true" />新建任务</Link>
   }>
     <ArtifactLibraryScreen sessionTitles={sessionTitles} sessionOptions={sessionOptions} />

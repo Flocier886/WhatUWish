@@ -1,6 +1,20 @@
+/* T-20261216-267 S7 RENDER-01 方向 A：JSON 行内树。语法色只引用 theme.css 的 --json-* 语义 token。 */
 .layout { min-width: 0; display: grid; gap: 8px; }
-.bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: var(--fs-meta); }
-.bar button {
+.bar {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+.barLabel { flex: none; white-space: nowrap; }
+.barActions { display: flex; align-items: center; gap: 4px; min-width: 0; flex-wrap: nowrap; }
+.barButton {
+  flex: none;
   min-height: 30px;
   display: inline-flex;
   align-items: center;
@@ -10,40 +24,82 @@
   border-radius: var(--radius-button);
   color: var(--ink-soft);
   background: var(--surface);
+  font-family: inherit;
   font-size: var(--fs-meta);
+  white-space: nowrap;
+  cursor: pointer;
 }
-.bar button:hover { border-color: var(--line-strong); }
-.bar button:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
-.tree { min-width: 0; font-family: var(--font-mono); font-size: 12px; line-height: 1.7; }
-.node { min-width: 0; }
+.barButton:hover { border-color: var(--line-strong); color: var(--brand); }
+.barButton:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.copyButton { width: 86px; justify-content: center; }
+.tree { min-width: 0; max-width: 100%; font-family: var(--font-mono); font-size: 12px; line-height: 1.75; }
+.node { min-width: 0; max-width: 100%; }
+.row { min-width: 0; max-width: 100%; display: flex; align-items: flex-start; gap: 3px; flex-wrap: wrap; }
 .toggle {
+  flex: none;
   min-height: 24px;
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  max-width: 100%;
-  padding: 0 4px;
+  gap: 2px;
+  padding: 0 3px;
   border: 0;
   border-radius: var(--radius-xs);
   color: var(--ink-soft);
   background: transparent;
   font: inherit;
   text-align: left;
+  cursor: pointer;
 }
 .toggle:hover { background: var(--surface-muted); }
-.toggle:focus-visible { outline: 2px solid var(--brand); outline-offset: -1px; }
-.bracket { color: var(--brand); }
-.path { color: var(--muted); }
-.children { margin-left: 14px; padding-left: 8px; border-left: 1px solid var(--line); }
-.row { min-width: 0; display: flex; align-items: flex-start; gap: 4px; flex-wrap: wrap; }
-.key { color: var(--success); }
-.colon { color: var(--muted); }
-.primitive { min-width: 0; overflow-wrap: anywhere; color: var(--ink); }
-.primitive[data-type='string'] { color: var(--warning); }
-.primitive[data-type='number'] { color: var(--brand); }
-.primitive[data-type='boolean'] { color: var(--teal); }
-.primitive[data-type='null'] { color: var(--muted); }
-.muted { color: var(--muted); font-size: var(--fs-meta); }
-.source { margin: 0; overflow-x: auto; padding: 10px; border-radius: var(--radius-button); background: var(--surface-muted); font-family: var(--font-mono); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
-.notice { margin: 0; color: var(--warning); font-size: var(--fs-meta); }
+.toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.children {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: 0;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+/* R5：超过缩进上限后不再累计右推/叠边，避免深层 JSON 横向溢出。 */
+.children[data-indent='false'] {
+  padding-left: 0;
+  border-left-width: 0;
+}
+.key { color: var(--json-key); font-weight: 500; overflow-wrap: anywhere; }
+.string { color: var(--json-string); }
+.number { color: var(--json-number); }
+.boolean { color: var(--json-boolean); font-weight: 600; }
+.nullValue { color: var(--json-null); }
+.punct { color: var(--json-punct); }
+.path { color: var(--json-path); }
+.value { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.note { margin: 2px 0; color: var(--json-path); font-size: 12px; line-height: 1.55; }
+.notice {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.source {
+  margin: 0;
+  padding: 10px;
+  border-radius: var(--radius-button);
+  background: var(--surface-muted);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .state { min-height: 180px; display: grid; place-content: center; color: var(--muted); font-size: var(--fs-meta); }
+@media (max-width: 640px) {
+  .barButton { min-height: 40px; }
+  /* R5：390 行按钮触控目标 ≥44（不再被 flex 压缩）。 */
+  .toggle { min-height: 44px; min-width: 44px; }
+}

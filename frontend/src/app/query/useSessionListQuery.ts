@@ -15,10 +15,10 @@ export interface SessionListFilters {
 export function useSessionListQuery(
   dataSource: RuntimeDataSource,
   filters: SessionListFilters,
-  options: { enabled?: boolean } = {},
+  options: { enabled?: boolean; lifecycleGeneration?: number } = {},
 ) {
   return useInfiniteQuery({
-    queryKey: queryKeys.sessions.list(filters),
+    queryKey: queryKeys.sessions.list(filters, options.lifecycleGeneration ?? 0),
     queryFn: ({ pageParam }) => {
       const params: ListSessionsOptions = { archived: filters.archived, limit: filters.limit };
       if (filters.q) params.q = filters.q;

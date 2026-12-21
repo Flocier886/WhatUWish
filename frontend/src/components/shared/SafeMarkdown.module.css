@@ -23,22 +23,22 @@
   line-height: var(--lh-meta);
 }
 
-/* T-35：过程叙述/工具说明 = 正文 14/1.6；终答 = 16/1.8。 */
+/* T-20261218-404：主对话正文统一 14px/1.75（variant-b .assistant-copy/.final-copy）。 */
 .answer {
   min-width: 0;
   max-width: 100%;
   font-size: var(--fs-ui);
-  line-height: var(--lh-ui);
+  line-height: 1.75;
 }
 
 .answerFinal {
   min-width: 0;
   max-width: 100%;
-  font-size: var(--fs-read);
-  line-height: var(--lh-read);
+  font-size: var(--fs-ui);
+  line-height: 1.75;
 }
 
-/* T-08b：终答与过程段落共用完整版式；标题必须明显高于正文，表格必须可横向滚动。 */
+/* T-08b：终答与过程段落共用完整版式；标题层级收敛到 20/16/14，表格必须可横向滚动。 */
 :is(.answer, .answerFinal) :is(h1, h2, h3, h4) {
   color: var(--ink);
   line-height: 1.35;
@@ -46,10 +46,10 @@
   overflow-wrap: anywhere;
 }
 
-:is(.answer, .answerFinal) h1 { margin: 1.1em 0 .55em; font-size: var(--fs-page); font-weight: 700; }
-:is(.answer, .answerFinal) h2 { margin: 1.25em 0 .5em; font-size: var(--fs-section); font-weight: 600; }
-:is(.answer, .answerFinal) h3 { margin: 1.15em 0 .45em; font-size: var(--fs-read); font-weight: 600; }
-:is(.answer, .answerFinal) h4 { margin: 1em 0 .4em; font-size: var(--fs-read); font-weight: 600; }
+:is(.answer, .answerFinal) h1 { margin: 1.1em 0 .55em; font-size: var(--fs-section); font-weight: 700; }
+:is(.answer, .answerFinal) h2 { margin: 1.25em 0 .5em; font-size: var(--fs-read); font-weight: 600; }
+:is(.answer, .answerFinal) h3 { margin: 1.15em 0 .45em; font-size: var(--fs-ui); font-weight: 600; }
+:is(.answer, .answerFinal) h4 { margin: 1em 0 .4em; font-size: var(--fs-ui); font-weight: 600; }
 :is(.answer, .answerFinal) > :first-child { margin-top: 0; }
 :is(.answer, .answerFinal) p { margin: 0 0 .75em; }
 :is(.answer, .answerFinal) p:last-child { margin-bottom: 0; }
@@ -62,8 +62,11 @@
 :is(.answer, .answerFinal) code { padding: 2px 5px; border-radius: 6px; background: var(--surface-muted); font-family: var(--font-mono); font-size: .9em; }
 :is(.answer, .answerFinal) .codeBlock code,
 .document .codeBlock code { padding: 0; background: transparent; }
+:is(.answer, .answerFinal) .codeBlock { margin: 12px 0; }
 :is(.answer, .answerFinal) .tableScroll { margin: 12px 0; }
-:is(.answer, .answerFinal) .tableScroll table { min-width: 480px; }
+:is(.answer, .answerFinal) .tableScroll table { min-width: 100%; font-size: var(--fs-sm); }
+:is(.answer, .answerFinal) .tableScroll th,
+:is(.answer, .answerFinal) .tableScroll td { padding: 7px 9px; line-height: var(--lh-ui); }
 
 .document {
   width: min(100%, 72ch);
@@ -158,8 +161,9 @@
 
 .tableScroll table { width: 100%; min-width: 520px; border-collapse: collapse; font-size: var(--fs-ui); }
 .tableScroll th,
-.tableScroll td { padding: 9px 11px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; line-height: var(--lh-ui); }
-.tableScroll th { background: var(--surface-muted); color: var(--ink-soft); font-weight: 600; }
+.tableScroll td { padding: 9px 11px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; line-height: var(--lh-ui); overflow-wrap: break-word; word-break: normal; }
+/* D304：短表头不按字符竖排；长单元格仍可换行，超宽表格在容器内横向滚动。 */
+.tableScroll th { background: var(--surface-muted); color: var(--ink-soft); font-weight: 600; white-space: nowrap; }
 .tableScroll tr:last-child td { border-bottom: 0; }
 
 .blockedImage {

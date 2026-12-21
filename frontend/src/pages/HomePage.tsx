@@ -12,7 +12,7 @@ import {
   selectContinuationActivity, selectContinuationSession, type ContinuationActivityInfo,
 } from '@/features/home/homeContinuation';
 import {
-  clearHomeReturn, peekHomeReturn, rememberHomeReturn, requestContinuationFocus,
+  clearHomeReturn, consumeHomeFocusAfterDelete, peekHomeReturn, rememberHomeReturn, requestContinuationFocus,
 } from '@/features/home/resumeFocus';
 import { useOnlineStatus } from '@/features/home/useOnlineStatus';
 import styles from '@/features/home/HomeDiscovery.module.css';
@@ -20,6 +20,7 @@ import { formatSessionMeta } from '@/features/sessions/SessionRow';
 import { useRuntimeConsole } from '@/app/useRuntimeConsole';
 import type { StartRunResult } from '@/app/providers/types';
 import { useComposerContext, HOME_DRAFT_KEY } from '@/app/providers/ComposerProvider';
+import type { UserInputStatus } from '@/domain/runtime/types';
 
 /**
  * 移动端（≤760）才在主区展示 3 条最近会话；桌面只保留侧栏入口。
@@ -41,7 +42,7 @@ function useCompactViewport(): boolean {
 
 /** 工作台首页：欢迎、建议、续接行与输入框；最近会话只在侧栏，≤760 主区列表与续接入口去重。 */
 export function HomePage() {
-  const { state, startRun, createSessionResult, refreshAgents, unstoppableRunIds } = useRuntimeConsole();
+  const { state, startRun, createSessionResult, refreshAgents, unstoppableRunIds, userInputsByRequestId } = useRuntimeConsole();
   const session = useSessionContext();
   const { logout } = useAuth();
   const navigate = useNavigate();
@@ -70,9 +71,16 @@ export function HomePage() {
   const noAgent = state.agentsLoadState === 'READY' && !state.agents.some((agent) => agent.availability === 'AVAILABLE');
 
   const continuation = useMemo(() => selectContinuationSession(session.sessions), [session.sessions]);
+  const userInputStatusByRunId = useMemo<Record<string, UserInputStatus>>(() => {
+    const statuses: Record<string, UserInputStatus> = {};
+    Object.values(userInputsByRequestId).forEach((request) => { statuses[request.runId] = request.status; });
+    return statuses;
+  }, [userInputsByRequestId]);
   const continuationActivity = useMemo(() => continuation
-    ? selectContinuationActivity(continuation.sessionId, state.runIdsBySession, state.runsById, unstoppableRunIds)
-    : undefined, [continuation, state.runIdsBySession, state.runsById, unstoppableRunIds]);
+    ? selectContinuationActivity(
+      continuation.sessionId, state.runIdsBySession, state.runsById, unstoppableRunIds, userInputStatusByRunId,
+    )
+    : undefined, [continuation, state.runIdsBySession, state.runsById, unstoppableRunIds, userInputStatusByRunId]);
 
   // 六态：无历史/隐藏、载入、失败、无权限、离线、正常。发送 pending 时不显示旧入口。
   const continuationView = useMemo<HomeContinuationView>(() => {
@@ -131,6 +139,11 @@ export function HomePage() {
     requestComposerFocus();
   }, [continuationView.status]);
 
+  // T-280：删除当前活动会话成功跳回 `/` 后，旧侧栏卸载不能把焦点留在 body；落到输入框。
+  useEffect(() => {
+    if (consumeHomeFocusAfterDelete()) requestComposerFocus();
+  }, []);
+
   /** 进入会话前记录首页滚动；焦点意图只在内存中传递，不写 URL/存储。 */
   const activateContinuation = (sessionId: string, activity?: ContinuationActivityInfo) => {
     rememberHomeReturn(getScrollContainer()?.scrollTop ?? 0);
@@ -183,7 +196,7 @@ export function HomePage() {
     uploads={composer.attachments}
   />;
 
-  return <WorkbenchLayout title="新对话" subtitle="从一句话开始" titleAs="div">
+  return <WorkbenchLayout title="新对话" titleAs="div">
     <div className="wb-chat">
       <div ref={scrollRef} className="conversation-scroll wb-home-scroll">
         <div className={`${styles.homePage} wb-home-page`}>

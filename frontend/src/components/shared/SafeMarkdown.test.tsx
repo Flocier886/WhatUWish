@@ -1,7 +1,8 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SafeMarkdown } from './SafeMarkdown';
+import safeMarkdownCss from './SafeMarkdown.module.css?raw';
 import { complexMarkdown } from '@/test/fixtures/complexMarkdown';
 
 function rect(): DOMRect {
@@ -76,7 +77,7 @@ describe('SafeMarkdown', () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     render(<SafeMarkdown variant="document" content={'| A | B |\n|---|---|\n| 1 | 2 |\n\n```ts\nconst answer = 42;\n```'} />);
-    expect(screen.getByRole('region', { name: '可横向滚动的表格' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '可横向滚动的表格 1' })).toBeInTheDocument();
     expect(screen.getByText('ts')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '自动换行' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '复制代码' }));
@@ -94,7 +95,27 @@ describe('SafeMarkdown', () => {
     expect(container.querySelector('blockquote')).toHaveTextContent('引用');
     expect(container.querySelector('hr')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '复制代码' })).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: '可横向滚动的表格' })).toContainElement(container.querySelector('table'));
+    expect(screen.getByRole('region', { name: '可横向滚动的表格 1' })).toContainElement(container.querySelector('table'));
+  });
+
+  it('多张 GFM 表格各自拥有唯一可访问名称且都保留键盘可聚焦滚动区域', () => {
+    const content = [
+      '| A | B |\n|---|---|\n| 1 | 2 |',
+      '| C | D |\n|---|---|\n| 3 | 4 |',
+      '| E | F |\n|---|---|\n| 5 | 6 |',
+    ].join('\n\n');
+    const { container } = render(<SafeMarkdown variant="document" content={content} />);
+    const regions = screen.getAllByRole('region', { name: /可横向滚动的表格/ });
+    expect(regions).toHaveLength(3);
+    expect(regions.map((region) => region.getAttribute('aria-label'))).toEqual([
+      '可横向滚动的表格 1', '可横向滚动的表格 2', '可横向滚动的表格 3',
+    ]);
+    expect(new Set(regions.map((region) => region.getAttribute('aria-label'))).size).toBe(3);
+    for (const region of regions) {
+      expect(region).toHaveAttribute('tabindex', '0');
+      expect(within(region).getByRole('table')).toBeInTheDocument();
+    }
+    expect(container.querySelectorAll('table')).toHaveLength(3);
   });
 
   it('GFM 任务列表 checkbox 带可访问名称、保留状态且不透传 node', () => {
@@ -125,7 +146,7 @@ describe('SafeMarkdown', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('产品级 Artifact 阅读验收');
     expect(screen.getByText('更深一层的编号项')).toBeInTheDocument();
     expect(container.querySelector('blockquote')).toHaveTextContent('引用内容');
-    expect(screen.getByRole('region', { name: '可横向滚动的表格' })).toContainElement(container.querySelector('table'));
+    expect(screen.getByRole('region', { name: '可横向滚动的表格 1' })).toContainElement(container.querySelector('table'));
     expect(screen.getByRole('button', { name: '复制代码' })).toBeInTheDocument();
     expect(screen.getByRole('note')).toHaveTextContent('远程图片未自动加载');
     expect(container.querySelector('img')).toBeNull();
@@ -289,5 +310,13 @@ describe('SafeMarkdown', () => {
       act(() => { document.dispatchEvent(new Event('selectionchange')); });
       expect(screen.queryByRole('toolbar')).not.toBeInTheDocument();
     });
+  });
+});
+
+describe('D304 产物预览表格短列换行策略', () => {
+  it('短表头 nowrap，单元格使用 break-word 且不逐字符竖排', () => {
+    expect(safeMarkdownCss).toMatch(/\.tableScroll th\s*\{[^}]*white-space:\s*nowrap;/s);
+    expect(safeMarkdownCss).toMatch(/\.tableScroll th,\s*\.tableScroll td\s*\{[^}]*overflow-wrap:\s*break-word;[^}]*word-break:\s*normal;/s);
+    expect(safeMarkdownCss).not.toMatch(/\.tableScroll th[^{]*\{[^}]*(?:word-break:\s*break-all|overflow-wrap:\s*anywhere)/s);
   });
 });

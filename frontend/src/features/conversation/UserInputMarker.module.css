@@ -13,8 +13,9 @@
 }
 
 .answered {
-  background: var(--green-soft);
-  border-color: var(--success);
+  background: transparent;
+  border: 0;
+  padding: 4px 0;
 }
 
 .answered:focus-visible {
@@ -78,8 +79,7 @@
   color: var(--ink-soft);
   font-size: var(--fs-meta);
   line-height: 1.5;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .resumeMissing {
@@ -127,6 +127,28 @@
   border-radius: var(--radius-xs);
   background: var(--surface);
 }
+
+.answered[data-status='cancelled'] .historyOptions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+
+.answered[data-status='cancelled'] .historyOptions li {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+
+.answered[data-status='cancelled'] .historyOptions strong {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.answered[data-status='cancelled'] .historyOptions strong::before { content: '· '; }
+.answered[data-status='cancelled'] .historyOptions small { display: block; }
 
 .historyOptions strong {
   color: var(--ink);
@@ -219,5 +241,12 @@
   .answered,
   .link {
     transition: none;
+  }
+}
+
+/* T-20261216-271 P1-2：390 已答标记详情展开触控 ≥44。 */
+@media (max-width: 560px) {
+  .details summary {
+    min-height: 44px;
   }
 }

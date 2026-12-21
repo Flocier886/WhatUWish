@@ -21,6 +21,8 @@ describe('HomeDiscovery 分类与建议', () => {
     expect(pills.map((pill) => pill.textContent)).toEqual(['研究', '写作', '数据', '代码与文件']);
     expect(within(groups).getByRole('button', { name: '研究' })).toHaveAttribute('aria-pressed', 'true');
     expect(within(groups).getByRole('button', { name: '写作' })).toHaveAttribute('aria-pressed', 'false');
+    // C5：aria-label 容器必须有有效 role（避免 aria-prohibited-attr）。
+    expect(screen.getByRole('group', { name: '建议提示' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '全部' })).not.toBeInTheDocument();
     expect(screen.queryByText(/你可以让 Agent 做什么/)).not.toBeInTheDocument();
     expect(screen.queryByText(/按任务类型浏览/)).not.toBeInTheDocument();

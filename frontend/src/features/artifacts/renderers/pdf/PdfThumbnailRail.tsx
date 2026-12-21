@@ -4,6 +4,8 @@
  * 复用正文同一个 pdf.js document；只渲染缩略图滚动区可见范围 ± 缓冲，
  * 可视区外最多缓存 30 个 canvas。当前页高亮随正文滚动同步；
  * 点击/Enter 走正文的跳页通道（焦点回到正文滚动区），Esc 关闭轨。
+ *
+ * T-20261216-267：桌面左栏 64px 竖排；≤640 顶部横排（同一套可见区缓存数学）。
  */
 import {
   useCallback,
@@ -21,12 +23,15 @@ import {
   PDF_THUMBNAIL_BUFFER,
   PDF_THUMBNAIL_CACHE_LIMIT,
   PDF_THUMBNAIL_CONCURRENCY,
+  PDF_THUMBNAIL_GAP,
   PDF_THUMBNAIL_PADDING,
+  PDF_THUMBNAIL_RAIL_WIDTH,
   buildPdfThumbnailLayout,
   createPdfThumbnailQueue,
   nextPdfThumbnailCache,
   pdfThumbnailVisibleRange,
 } from './pdfThumbnails';
+import { useNarrowViewer } from '../../viewer/useMediaQuery';
 import styles from '../PdfArtifactRenderer.module.css';
 
 interface PdfThumbnailRailProps {
@@ -50,40 +55,60 @@ export function PdfThumbnailRail({
   const scrollerRef = useRef<HTMLDivElement>(null);
   const lastSyncedPageRef = useRef(0);
   const queueRef = useRef(createPdfThumbnailQueue(PDF_THUMBNAIL_CONCURRENCY));
-  const [scrollTop, setScrollTop] = useState(0);
-  const [viewportHeight, setViewportHeight] = useState(0);
+  const narrow = useNarrowViewer();
+  const orientation = narrow ? 'horizontal' : 'vertical';
+  const [scrollPos, setScrollPos] = useState(0);
+  const [viewportExtent, setViewportExtent] = useState(0);
   const [cachedPages, setCachedPages] = useState<number[]>([]);
 
   const layout = useMemo(
-    () => buildPdfThumbnailLayout(numPages, pageRatios),
+    () => buildPdfThumbnailLayout(numPages, pageRatios, PDF_THUMBNAIL_RAIL_WIDTH),
     [numPages, pageRatios],
   );
 
-  // 首帧同步测量，避免以 viewportHeight=0 误判可见范围。
-  useLayoutEffect(() => {
+  // 横排时把 top 解释为 x 偏移、height 替换为单格轴向宽度；纵向保持原几何。
+  const axisLayout = useMemo(() => {
+    if (orientation === 'vertical') return layout;
+    return layout.map((entry, index) => ({
+      pageNumber: entry.pageNumber,
+      top: PDF_THUMBNAIL_PADDING + index * (PDF_THUMBNAIL_RAIL_WIDTH + PDF_THUMBNAIL_GAP),
+      height: PDF_THUMBNAIL_RAIL_WIDTH,
+    }));
+  }, [layout, orientation]);
+
+  const measure = useCallback(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
-    setScrollTop(scroller.scrollTop);
-    if (scroller.clientHeight > 0) {
-      setViewportHeight((value) => value === scroller.clientHeight ? value : scroller.clientHeight);
+    if (orientation === 'horizontal') {
+      setScrollPos(scroller.scrollLeft);
+      if (scroller.clientWidth > 0) {
+        setViewportExtent((value) => value === scroller.clientWidth ? value : scroller.clientWidth);
+      }
+    } else {
+      setScrollPos(scroller.scrollTop);
+      if (scroller.clientHeight > 0) {
+        setViewportExtent((value) => value === scroller.clientHeight ? value : scroller.clientHeight);
+      }
     }
-  }, []);
+  }, [orientation]);
+
+  // 首帧同步测量，避免以 viewportExtent=0 误判可见范围；切换竖/横排重新测量。
+  useLayoutEffect(() => {
+    setScrollPos(orientation === 'horizontal'
+      ? scrollerRef.current?.scrollLeft ?? 0
+      : scrollerRef.current?.scrollTop ?? 0);
+    measure();
+  }, [measure, orientation]);
 
   useEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
-    const measure = (height: number) => {
-      if (height > 0) setViewportHeight((value) => value === height ? value : height);
-    };
-    measure(scroller.clientHeight);
+    measure();
     if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (entry) measure(entry.contentRect.height);
-    });
+    const observer = new ResizeObserver(() => measure());
     observer.observe(scroller);
     return () => observer.disconnect();
-  }, []);
+  }, [measure]);
 
   useEffect(() => {
     const scroller = scrollerRef.current;
@@ -93,7 +118,7 @@ export function PdfThumbnailRail({
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
-        setScrollTop(scroller.scrollTop);
+        setScrollPos(orientation === 'horizontal' ? scroller.scrollLeft : scroller.scrollTop);
       });
     };
     scroller.addEventListener('scroll', onScroll, { passive: true });
@@ -101,17 +126,17 @@ export function PdfThumbnailRail({
       scroller.removeEventListener('scroll', onScroll);
       if (frame) cancelAnimationFrame(frame);
     };
-  }, []);
+  }, [orientation]);
 
   const range = useMemo(
     () => pdfThumbnailVisibleRange(
-      layout,
-      scrollTop,
-      viewportHeight,
+      axisLayout,
+      scrollPos,
+      viewportExtent,
       PDF_THUMBNAIL_BUFFER,
       currentPage,
     ),
-    [currentPage, layout, scrollTop, viewportHeight],
+    [axisLayout, currentPage, scrollPos, viewportExtent],
   );
 
   // 可视区 ± 缓冲始终挂载；离开后按距离保留，最多 30 个额外 canvas。
@@ -130,17 +155,18 @@ export function PdfThumbnailRail({
     if (lastSyncedPageRef.current === currentPage) return;
     lastSyncedPageRef.current = currentPage;
     const scroller = scrollerRef.current;
-    const entry = layout[currentPage - 1];
+    const entry = axisLayout[currentPage - 1];
     if (!scroller || !entry) return;
-    const height = viewportHeight > 0 ? viewportHeight : entry.height;
-    const top = scroller.scrollTop;
-    const above = entry.top < top + PDF_THUMBNAIL_PADDING;
-    const below = entry.top + entry.height > top + height - PDF_THUMBNAIL_PADDING;
+    const extent = viewportExtent > 0 ? viewportExtent : entry.height;
+    const position = orientation === 'horizontal' ? scroller.scrollLeft : scroller.scrollTop;
+    const above = entry.top < position + PDF_THUMBNAIL_PADDING;
+    const below = entry.top + entry.height > position + extent - PDF_THUMBNAIL_PADDING;
     if (!above && !below) return;
     const next = Math.max(0, entry.top - PDF_THUMBNAIL_PADDING);
-    scroller.scrollTop = next;
-    setScrollTop(next);
-  }, [currentPage, layout, viewportHeight]);
+    if (orientation === 'horizontal') scroller.scrollLeft = next;
+    else scroller.scrollTop = next;
+    setScrollPos(next);
+  }, [axisLayout, currentPage, orientation, viewportExtent]);
 
   const mountedPages = useMemo(() => new Set(cachedPages), [cachedPages]);
 
@@ -153,6 +179,7 @@ export function PdfThumbnailRail({
 
   return <div
     className={styles.thumbnailRail}
+    data-orientation={orientation}
     role="navigation"
     aria-label="页面缩略图"
     data-pdf-thumbnail-rail="true"
@@ -177,6 +204,7 @@ export function PdfThumbnailRail({
           key={entry.pageNumber}
           document={document}
           pageNumber={entry.pageNumber}
+          width={PDF_THUMBNAIL_RAIL_WIDTH}
           height={entry.height}
           current={entry.pageNumber === currentPage}
           rendered={mountedPages.has(entry.pageNumber)}

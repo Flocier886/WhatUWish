@@ -204,4 +204,36 @@ describe('projectRuntimeOperations', () => {
     expect(projected[1].dispatchOrder).toBe(1);
     expect(projected[2].dispatchOrder).toBeUndefined();
   });
+
+  it('P1-2：Run 终态后不再把阶段留在“执行中”（失败工具→未完成，成功工具→已完成）', () => {
+    const failedEvents: RuntimeEvent[] = [
+      event(1, 'TOOL_STARTED', { toolInvocationId: 'deep', toolName: 'deep_search_tool', status: 'RUNNING' }),
+      event(2, 'TOOL_PROGRESS', progress({ runtimeEventId: 'search-running', toolInvocationId: 'deep', toolName: 'deep_search_tool', status: 'running', presentationData: { sources: [{ title: 'A', domain: 'a.example' }] } }), 'search-running'),
+      event(3, 'TOOL_RESULT', { toolInvocationId: 'deep', toolName: 'deep_search_tool', status: 'FAILED', observation: '抓取失败', errorMessage: '来源抓取失败' }),
+      event(4, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '已改用其它步骤完成。' }),
+    ];
+    const [failed] = projectRuntimeOperations(failedEvents);
+    expect(failed.state).toBe('FAILED');
+    expect(failed.stages[0].status).toBe('failed');
+
+    const succeededEvents: RuntimeEvent[] = [
+      event(1, 'TOOL_STARTED', { toolInvocationId: 'ok', toolName: 'workspace_write', status: 'RUNNING' }),
+      event(2, 'TOOL_PROGRESS', progress({ runtimeEventId: 'write-running', toolInvocationId: 'ok', toolName: 'workspace_write', status: 'running', presentationKind: 'future.x.v1', presentationData: {} }), 'write-running'),
+      event(3, 'TOOL_RESULT', { toolInvocationId: 'ok', toolName: 'workspace_write', status: 'SUCCEEDED', observation: '已写入' }),
+      event(4, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '完成。' }),
+    ];
+    const [succeeded] = projectRuntimeOperations(succeededEvents);
+    expect(succeeded.stages[0].status).toBe('completed');
+  });
+
+  it('P1-2：被停止的 Run 中未收口阶段改为已停止而不是执行中', () => {
+    const [operation] = projectRuntimeOperations([
+      event(1, 'TOOL_STARTED', { toolInvocationId: 'slow', toolName: 'code_execution', status: 'RUNNING' }),
+      event(2, 'TOOL_PROGRESS', progress({ runtimeEventId: 'code-running', toolInvocationId: 'slow', toolName: 'code_execution', status: 'running', presentationKind: 'code_interpreter.step.v1', stage: 'step', presentationData: { step: 1 } }), 'code-running'),
+      event(3, 'RUN_CANCELLED', { status: 'CANCELLED' }),
+    ]);
+    expect(operation.state).toBe('RUNNING');
+    expect(operation.stages[0].status).toBe('cancelled');
+    expect(operation.stages[0].details.find((detail) => detail.label === '状态')?.value).toBe('已停止');
+  });
 });

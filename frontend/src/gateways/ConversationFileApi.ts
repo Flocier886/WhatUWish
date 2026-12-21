@@ -187,7 +187,16 @@ export const conversationFileApi = {
     const response = await apiFetch(path(sessionId, `/files/${encodeURIComponent(fileId)}/${kind}`), {
       cache: 'no-store',
     });
-    if (!response.ok) throw new Error(`读取文件失败（HTTP ${response.status}）。`);
+    // C4：失败分支复用统一 envelope，保留可读业务文案/业务码，不在主文案里透出 HTTP 状态码。
+    if (!response.ok) {
+      await readEnvelope<never>(response);
+      throw new AppError({
+        status: response.status,
+        code: `HTTP_${response.status}`,
+        message: '读取文件失败，请重试。',
+        retryable: false,
+      });
+    }
     return response.blob();
   },
 

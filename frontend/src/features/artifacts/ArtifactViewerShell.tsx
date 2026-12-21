@@ -1,21 +1,34 @@
-import {
-  AlertCircle, ChevronDown, Download, Info, Lock, RefreshCw,
-} from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, ChevronDown } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ArtifactReference } from '@/domain/runtime/types';
-import { ArtifactPreviewContent, type ArtifactPreviewSnapshot } from './ArtifactPreviewContent';
+import { textByteLength } from '@/features/web-element-picker/pickerAvailability';
 import { artifactTypePresentation } from './artifactTypePresentation';
-import { artifactProvenanceSourceLabel, artifactProvenanceSourceTypeLabel } from './library/artifactDisplay';
 import type { ArtifactContentDataSource } from './gateway/ArtifactContentDataSource';
-import { artifactRendererRegistry, resolveArtifactPreviewDescriptor } from './renderers/artifactRenderers';
+import { artifactProvenanceSourceLabel, artifactProvenanceSourceTypeLabel } from './library/artifactDisplay';
+import { useOnlineStatus } from './library/useOnlineStatus';
+import {
+  formatByteSize, previewCodeLanguage, previewKindMeta, previewKindSupportsSource, previewOversize,
+} from './preview/previewKindCatalog';
+import { ArtifactRendererErrorBoundary } from './renderers/ArtifactRendererErrorBoundary';
+import {
+  artifactRendererRegistry, previewKindSupportsLineComments, resolveArtifactPreviewDescriptor,
+} from './renderers/artifactRenderers';
 import { useArtifactDownload } from './useArtifactDownload';
-import { accessPresentation, fromReference, hasVersionHistory, isPreviewAvailable } from './view/ArtifactView';
+import { useCopyArtifactLink } from './viewer/useCopyArtifactLink';
 import { useHtmlElementPicker } from './viewer/useHtmlElementPicker';
+import {
+  resolveBinaryCardCopy, resolveViewerSurface, useViewerFeedback, viewerHeaderTypeLabel,
+} from './viewer/viewerSurface';
+import { ViewerDownloadAlert, ViewerStates } from './viewer/ViewerStates';
+import { ViewerModeToggle, ViewerStatusLine, ViewerToolbar, ViewerZoomGroup } from './viewer/ViewerToolbar';
+import { accessPresentation, fromReference, hasVersionHistory, isPreviewAvailable } from './view/ArtifactView';
 import { ArtifactHistoryPreview } from './versions/ArtifactHistoryPreview';
 import {
   ArtifactVersionHistoryPanel, ArtifactVersionHistoryTrigger, ArtifactVersionNoticeLine,
 } from './versions/ArtifactVersionHistoryPanel';
 import { useArtifactVersionHistory } from './versions/useArtifactVersionHistory';
+import { artifactPreviewCacheKey, createArtifactPreviewCache, releaseAllCachedPreviews, useArtifactPreviewCacheEntry } from './workspace/useArtifactPreviewCache';
+import { zoomIn, zoomOut, VIEWER_ZOOM_MAX, VIEWER_ZOOM_MIN } from './workspace/viewState';
 import styles from './ArtifactViewerShell.module.css';
 
 export interface ArtifactViewerShellProps {
@@ -31,18 +44,25 @@ export interface ArtifactViewerShellProps {
   onBackToList?(): void;
 }
 
-function formatSize(size?: number): string | undefined {
-  if (size === undefined) return undefined;
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-  return `${(size / 1024 / 1024).toFixed(1)} MB`;
-}
-
 /** 唯一产物查看器：只在 host 产物 tab / 工具过程内联，不再自带放大模态。 */
 export function ArtifactViewerShell(props: ArtifactViewerShellProps) {
   const { artifact, runId, dataSource, onDownloaded, primaryArtifactId, embedded = false, onBackToList } = props;
   const view = useMemo(() => fromReference(artifact, { runId, primaryArtifactId }), [artifact, primaryArtifactId, runId]);
   const [retryToken, setRetryToken] = useState(0);
+  const [viewMode, setViewMode] = useState<'preview' | 'source'>('preview');
+  const [zoom, setZoom] = useState(1);
+  const [fitWidth, setFitWidth] = useState(false);
+  const [wrap, setWrap] = useState(false);
+  const [expandedPaths, setExpandedPaths] = useState<string[]>(['$']);
+  const [toolbarSlot, setToolbarSlot] = useState<HTMLDivElement | null>(null);
+  const scrollRootRef = useRef<HTMLDivElement>(null);
+  const toolbarSlotRef = useCallback((node: HTMLDivElement | null) => { setToolbarSlot(node); }, []);
+  const cacheRef = useRef<ReturnType<typeof createArtifactPreviewCache> | null>(null);
+  if (!cacheRef.current) cacheRef.current = createArtifactPreviewCache();
+  const cache = cacheRef.current;
+  const online = useOnlineStatus();
+  const { feedback, say } = useViewerFeedback();
+  const { copied, copyLink } = useCopyArtifactLink({ artifactId: view.artifactId, runId, say });
   const boundArtifact = useMemo<ArtifactReference>(() => ({
     ...artifact,
     runId,
@@ -76,138 +96,242 @@ export function ArtifactViewerShell(props: ArtifactViewerShellProps) {
     () => resolveArtifactPreviewDescriptor(view.preview, view.name),
     [view.name, view.preview],
   );
+  const presentation = artifactTypePresentation({ preview: descriptor, mimeType: view.mimeType });
+  const TypeIcon = presentation.icon;
+  const kindMeta = previewKindMeta(descriptor?.kind);
   const Renderer = descriptor ? artifactRendererRegistry.resolve(descriptor) : undefined;
   const declaredOversize = view.previewUnavailable;
-  const previewReady = isPreviewAvailable(view) && view.capabilities.preview && Boolean(Renderer)
-    && !declaredOversize;
-  const sizeLabel = formatSize(view.size);
-  const oversizeSizeLabel = formatSize(declaredOversize?.size);
-  const oversizeLimitLabel = formatSize(declaredOversize?.limit);
-  const typePresentation = artifactTypePresentation({ preview: descriptor, mimeType: view.mimeType });
-  const sourceLabel = artifactProvenanceSourceLabel(view.provenance.sourceName);
-  const sourceTypeLabel = artifactProvenanceSourceTypeLabel(view.provenance.sourceType);
-  const TypeIcon = typePresentation.icon;
-  const [viewMode, setViewMode] = useState<'preview' | 'source'>('preview');
-  useEffect(() => { setViewMode('preview'); }, [view.artifactId]);
-  const sourceCapable = typePresentation.sourceCapable && view.access.state === 'AVAILABLE'
-    && view.capabilities.preview && Boolean(view.preview) && Boolean(Renderer) && !declaredOversize;
-  const previewKey = `${view.artifactId}:${retryToken}`;
-  const [previewSnapshotState, setPreviewSnapshotState] = useState<{ key: string; snapshot: ArtifactPreviewSnapshot }>();
-  const previewSnapshot = previewSnapshotState?.key === previewKey ? previewSnapshotState.snapshot : undefined;
+  const oversize = previewOversize(descriptor?.kind, view.size);
+  const previewOpen = isPreviewAvailable(view) && view.capabilities.preview && Boolean(Renderer)
+    && !oversize.oversize && !declaredOversize;
+  const preview = useArtifactPreviewCacheEntry({
+    cacheKey: artifactPreviewCacheKey(runId, view.artifactId),
+    artifact: boundArtifact,
+    open: previewOpen,
+    supported: Boolean(Renderer),
+    oversize: oversize.oversize,
+    dataSource,
+    cache,
+    refreshToken: retryToken,
+  });
+  useEffect(() => () => { releaseAllCachedPreviews(cache); }, [cache]);
+  useEffect(() => {
+    setViewMode('preview');
+    setZoom(1);
+    setFitWidth(false);
+    setWrap(false);
+    setExpandedPaths(['$']);
+    setToolbarSlot(null);
+  }, [view.artifactId]);
+
+  const surface = resolveViewerSurface({
+    view,
+    descriptor,
+    hasRenderer: Boolean(Renderer),
+    previewStatus: preview.status,
+    previewValue: preview.value,
+    previewSize: preview.size,
+    previewUnsupported: preview.status === 'UNSUPPORTED',
+    declaredOversize,
+    precheckOversize: oversize,
+    online,
+  });
+  const sourceCapable = previewKindSupportsSource(descriptor?.kind) && Boolean(descriptor)
+    && view.access.state === 'AVAILABLE' && view.capabilities.preview && Boolean(Renderer)
+    && !declaredOversize && !oversize.oversize && !historySelected
+    && surface.kind === 'ready' && !surface.jsonInvalid;
+  const sourceMode = viewMode === 'source' && sourceCapable;
+  const sourceCommentable = previewKindSupportsLineComments(descriptor?.kind);
+  const refreshPreview = useCallback(() => {
+    setRetryToken((value) => value + 1);
+    say('已刷新预览');
+  }, [say]);
+
+  const startDownload = async () => {
+    if (await download()) {
+      onDownloaded?.();
+      say('已开始下载文件');
+    }
+  };
+  const handleCopyLink = () => { void copyLink(); };
+
+  const pickerPreviewReady = surface.kind === 'ready' && preview.value?.kind === 'text'
+    && preview.value.content.trim() !== '' && !surface.jsonInvalid;
+  const pickerContentBytes = useMemo(
+    () => (preview.value?.kind === 'text' ? textByteLength(preview.value.content) : 0),
+    [preview.value],
+  );
   const picker = useHtmlElementPicker({
     artifactId: view.artifactId,
     previewKind: descriptor?.kind,
     accessAvailable: view.access.state === 'AVAILABLE',
     historySelected,
-    viewMode,
-    previewReady: previewSnapshot?.status === 'READY'
-      && previewSnapshot.contentKind === 'text' && !previewSnapshot.empty,
-    contentBytes: previewSnapshot?.contentBytes ?? 0,
+    viewMode: sourceMode ? 'source' : 'preview',
+    previewReady: pickerPreviewReady,
+    contentBytes: pickerContentBytes,
     refreshToken: retryToken,
   });
 
-  const startDownload = async () => {
-    if (await download()) onDownloaded?.();
-  };
+  const binaryCopy = surface.kind === 'binary'
+    ? resolveBinaryCardCopy({ view, descriptor, presentation, surface })
+    : undefined;
+  const headerTypeLabel = viewerHeaderTypeLabel({ descriptor, presentation, surface, binaryCopy });
+  const sizeLabel = formatByteSize(view.size);
+  const sourceLabel = artifactProvenanceSourceLabel(view.provenance.sourceName);
+  const sourceTypeLabel = artifactProvenanceSourceTypeLabel(view.provenance.sourceType);
+  const toolbarVisible = !historySelected && surface.showChrome;
+  const canDownload = access.canDownload;
+  const toolbarDownloadVisible = toolbarVisible && canDownload && !surface.contentOwnsDownload;
+  const externalToolbar = toolbarVisible && surface.kind === 'ready' && Boolean(Renderer)
+    && (descriptor?.kind === 'pdf' || descriptor?.kind === 'pptx') && !sourceMode;
+
+  let toolbarContext: ReactNode = null;
+  if (!externalToolbar && toolbarVisible && surface.kind === 'ready') {
+    const zoomable = kindMeta.zoomable && !sourceMode;
+    if (sourceCapable || zoomable || picker.entry) {
+      toolbarContext = <>
+        {sourceCapable && <ViewerModeToggle mode={sourceMode ? 'source' : 'preview'}
+          onChange={(mode) => setViewMode(mode)} />}
+        {zoomable && <ViewerZoomGroup
+          zoomPercent={zoom * 100}
+          canZoomOut={zoom > VIEWER_ZOOM_MIN + 0.001}
+          canZoomIn={zoom < VIEWER_ZOOM_MAX - 0.001}
+          fit={{
+            label: '适应宽度',
+            pressed: fitWidth,
+            iconOnly: true,
+            onToggle: () => setFitWidth((value) => !value),
+          }}
+          onZoomOut={() => { setZoom((value) => zoomOut(value)); setFitWidth(false); }}
+          onZoomIn={() => { setZoom((value) => zoomIn(value)); setFitWidth(false); }}
+        />}
+        {picker.entry}
+      </>;
+    }
+  }
+
+  const showSourcePre = surface.kind === 'ready' && sourceMode && !sourceCommentable
+    && preview.value?.kind === 'text';
+  const showRenderer = surface.kind === 'ready' && Boolean(Renderer) && preview.value !== undefined
+    && (!sourceMode || sourceCommentable);
 
   return <div className={styles.shell} data-testid="artifact-viewer-shell">
     <header className={styles.header}>
-      <span className={styles.icon} data-tone={typePresentation.tone} aria-hidden="true"><TypeIcon size={18} /></span>
+      {onBackToList && <button type="button" className={styles.backButton} onClick={onBackToList}>
+        <ArrowLeft size={15} aria-hidden="true" /><span>全部产物</span>
+      </button>}
+      <span className={styles.icon} data-tone={presentation.tone} aria-hidden="true"><TypeIcon size={18} /></span>
       <div className={styles.identity}>
         {!embedded && <div className={styles.titleRow}><h2 className={styles.name}>{view.name}</h2></div>}
-        <p>{[typePresentation.label, sizeLabel].filter(Boolean).join(' · ') || '类型未知'}</p>
+        <p>{[headerTypeLabel, sizeLabel].filter(Boolean).join(' · ') || '类型未知'}</p>
       </div>
       <div className={styles.actions}>
-        {picker.entry}
         {versionEntryVisible && <ArtifactVersionHistoryTrigger
           count={Math.max(view.versionCount ?? 0, versionHistory.versionCount)}
           open={versionHistory.panelOpen}
           onToggle={versionHistory.togglePanel}
         />}
-        {!historySelected && access.canDownload && <button type="button" aria-label={`下载文件 ${view.name}`}
-          title={downloadState === 'ERROR' ? '下载失败，点击重试' : '下载文件'}
-          disabled={downloadState === 'LOADING'} onClick={() => { void startDownload(); }}>
-          <Download size={17} />
-        </button>}
       </div>
     </header>
 
     {versionHistory.panelOpen && <ArtifactVersionHistoryPanel history={versionHistory} />}
     {!versionHistory.panelOpen && <ArtifactVersionNoticeLine notice={versionHistory.notice} onDismiss={versionHistory.dismissNotice} />}
 
-    {sourceCapable && !historySelected && <div className={styles.modeBar} role="group" aria-label="查看方式">
-      <button type="button" aria-pressed={viewMode === 'preview'} onClick={() => setViewMode('preview')}>预览</button>
-      <button type="button" aria-pressed={viewMode === 'source'} onClick={() => setViewMode('source')}>源码</button>
-    </div>}
-
-    {downloadState === 'ERROR' && <p className={styles.downloadError} role="alert">下载失败，请重试</p>}
-
-    {view.access.state !== 'AVAILABLE' && <div className={`${styles.accessBanner} ${styles[access.tone]}`} role="alert">
-      <div className={styles.accessCopy}>
-        <span className={styles.accessIcon} aria-hidden="true">
-          {view.access.state === 'FORBIDDEN' ? <Lock size={16} /> : <AlertCircle size={16} />}
-        </span>
-        <div>
-          <strong>{access.title}</strong>
-          <p>{access.message}</p>
-        </div>
-      </div>
-      <div className={styles.accessActions}>
-        {access.canRetry && <button type="button" onClick={() => setRetryToken((value) => value + 1)}><RefreshCw size={15} />重试</button>}
-        {access.canDownload && <button type="button" onClick={() => { void startDownload(); }}><Download size={15} />下载</button>}
-      </div>
-    </div>}
+    {toolbarVisible && <ViewerToolbar
+      context={externalToolbar ? undefined : toolbarContext}
+      contextRef={externalToolbar ? toolbarSlotRef : undefined}
+      showCopyLink={surface.copyLinkCapable}
+      copied={copied}
+      onCopyLink={handleCopyLink}
+      showRefresh={surface.refreshable}
+      refreshing={surface.kind === 'loading'}
+      onRefresh={refreshPreview}
+      showDownload={toolbarDownloadVisible}
+      downloadState={downloadState}
+      downloadName={view.name}
+      offline={!online}
+      onDownload={() => { void startDownload(); }}
+    />}
+    {toolbarVisible && <ViewerStatusLine message={feedback} />}
+    {toolbarVisible && downloadState === 'ERROR' && surface.kind !== 'binary' && <ViewerDownloadAlert />}
 
     {picker.banner}
     {picker.notice}
 
-    <div className={styles.previewArea}>
+    <div ref={scrollRootRef} className={styles.previewArea} data-testid="artifact-reader-scroll-root">
       {picker.reasonBar}
-      {versionHistory.selectedVersion
+      {historySelected
         ? <ArtifactHistoryPreview
             history={versionHistory}
-            version={versionHistory.selectedVersion}
+            version={versionHistory.selectedVersion!}
             artifact={boundArtifact}
             view={view}
             runId={runId}
             dataSource={dataSource}
           />
         : <>
-            {previewReady && <ArtifactPreviewContent key={previewKey} artifact={boundArtifact} dataSource={dataSource} className={styles.preview} viewMode={viewMode} picker={picker.mount} onPreviewStateChange={(snapshot) => setPreviewSnapshotState({ key: previewKey, snapshot })} />}
-            {view.access.state === 'AVAILABLE' && declaredOversize && <div className={styles.note} role="status" data-testid="artifact-oversize">
-              <Info size={18} />
-              <strong>文件过大，未加载预览</strong>
-              <p>
-                当前文件 {oversizeSizeLabel ?? '大小未知'}
-                {oversizeLimitLabel ? `，该类型预览上限为 ${oversizeLimitLabel}` : ''}。下载后可本地查看。
-              </p>
-              <div className={styles.oversizeActions}>
-                {access.canDownload && <button type="button" onClick={() => { void startDownload(); }}><Download size={15} />下载文件</button>}
-                {onBackToList && <button type="button" onClick={onBackToList}>返回列表</button>}
-              </div>
-            </div>}
-            {view.access.state === 'AVAILABLE' && !declaredOversize && !view.preview && <div className={styles.note} role="status">
-              <Info size={18} />
-              <p>此格式暂不支持预览{access.canDownload ? '，可下载后查看。' : '。'}</p>
-            </div>}
-            {view.access.state === 'AVAILABLE' && !declaredOversize && view.preview && !Renderer && <div className={styles.note} role="status">
-              <Info size={18} />
-              <p>当前客户端不支持在线预览此格式{access.canDownload ? '，可下载后查看。' : '。'}</p>
-            </div>}
+          <ViewerStates
+            surface={surface}
+            view={view}
+            presentation={presentation}
+            binaryCopy={binaryCopy}
+            downloadState={downloadState}
+            canDownload={canDownload}
+            onDownload={() => { void startDownload(); }}
+            onRetry={refreshPreview}
+            onBack={onBackToList}
+          />
+
+          {showSourcePre && <>
+            <pre className={styles.source} data-testid="artifact-source">{preview.value?.kind === 'text' ? preview.value.content : ''}</pre>
+            <p className={styles.sourceNotice} role="status">
+              当前格式的源码模式暂不支持代码行评论；请切回“预览”，或在会话产物查看器中打开代码或文本产物添加评论。
+            </p>
           </>}
+
+          {showRenderer && Renderer && <ArtifactRendererErrorBoundary
+            resetKey={`${view.artifactId}:${view.size ?? 0}`}
+            onRetry={refreshPreview}
+            onDownload={canDownload ? () => { void startDownload(); } : undefined}
+          >
+            <Renderer
+              preview={preview.value!}
+              scrollRootRef={scrollRootRef}
+              descriptor={descriptor ?? undefined}
+              fileName={view.name}
+              relativePath={view.relativePath}
+              size={view.size}
+              zoom={zoom}
+              fitWidth={fitWidth}
+              expandedPaths={expandedPaths}
+              onTogglePath={(path: string) => setExpandedPaths((paths) => (
+                paths.includes(path) ? paths.filter((item) => item !== path) : [...paths, path]
+              ))}
+              onExpandedPathsChange={(paths: string[]) => setExpandedPaths(paths)}
+              onStatus={say}
+              toolbarSlot={externalToolbar ? toolbarSlot : undefined}
+              wrap={wrap}
+              onWrapChange={(nextWrap: boolean) => setWrap(nextWrap)}
+              onDownload={canDownload ? () => { void startDownload(); } : undefined}
+              onRetry={refreshPreview}
+              picker={picker.mount}
+            />
+          </ArtifactRendererErrorBoundary>}
+        </>}
     </div>
 
     {picker.dock}
 
-    <details className={styles.details}>
+    {surface.showChrome && <details className={styles.details}>
       <summary><ChevronDown size={14} />详情</summary>
       <dl>
         {sourceLabel && <div><dt>来源</dt><dd>{sourceLabel}</dd></div>}
         {sourceTypeLabel && <div><dt>来源类型</dt><dd>{sourceTypeLabel}</dd></div>}
-        <div><dt>文件类型</dt><dd>{typePresentation.label}</dd></div>
+        <div><dt>文件类型</dt><dd>{binaryCopy?.typeLabel ?? presentation.label}</dd></div>
         <div><dt>访问状态</dt><dd>{access.title}</dd></div>
+        {descriptor?.kind === 'code' && previewCodeLanguage(descriptor) && <div><dt>语言</dt><dd>{previewCodeLanguage(descriptor)}</dd></div>}
       </dl>
-    </details>
+    </details>}
     {picker.live}
   </div>;
 }

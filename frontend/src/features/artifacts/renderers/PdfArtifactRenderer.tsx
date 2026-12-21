@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ChevronLeft,
   ChevronRight,
   Download,
+  MoreHorizontal,
   ExternalLink,
   PanelLeft,
   Printer,
@@ -11,7 +13,10 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import pdfViewerCssUrl from 'pdfjs-dist/web/pdf_viewer.css?url';
+import { DropdownMenu, DropdownMenuItem } from '@/components/ui';
 import type { ArtifactRendererProps } from './MarkdownArtifactRenderer';
+import { ToolbarIconButton, ViewerPageGroup, ViewerZoomGroup } from '../viewer/ViewerToolbar';
+import { useNarrowViewer } from '../viewer/useMediaQuery';
 import { PdfPageSlot } from './pdf/PdfPageSlot';
 import { PdfThumbnailRail } from './pdf/PdfThumbnailRail';
 import { usePdfDocument, PDF_GENERIC_ERROR, type PdfDocumentSource } from './pdf/usePdfDocument';
@@ -84,10 +89,12 @@ export const PDF_POPUP_BLOCKED_MESSAGE = '浏览器拦截了新窗口，请允�
  * - 缩放百分比相对适宽（100%），范围 25%–400%；Ctrl/⌘+wheel 以指针为锚。
  * - 单页失败只影响本槽；文字层 CSS 失败沿用顶部提示与重试。
  */
-export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadPdfViewerCss }: ArtifactRendererProps & {
+export function PdfArtifactRenderer({ preview, onDownload, toolbarSlot, loadViewerCss = loadPdfViewerCss }: ArtifactRendererProps & {
   /** 测试注入点；生产路径固定为动态 `import()`，保证首屏闭包不含 pdf 样式。 */
   loadViewerCss?: (forceReload?: boolean) => Promise<unknown>;
 }) {
+  const externalToolbar = toolbarSlot !== undefined;
+  const narrow = useNarrowViewer();
   const objectUrl = preview.kind === 'binary' ? preview.objectUrl : undefined;
   const rangePreview = preview.kind === 'pdf-range' ? preview : undefined;
   // source 必须稳定：usePdfDocument 以 source 身份作为装载/清理边界。
@@ -122,7 +129,8 @@ export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadP
   const [textLayerStatus, setTextLayerStatus] = useState<PdfTextLayerStatus>('idle');
   const [cssAttempt, setCssAttempt] = useState(0);
   const [firstPageSettled, setFirstPageSettled] = useState(false);
-  const [thumbnailsOpen, setThumbnailsOpen] = useState(false);
+  const [thumbnailsOpen, setThumbnailsOpen] = useState(externalToolbar);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [popupNotice, setPopupNotice] = useState<string>();
   const originalBlobUrlRef = useRef<string | undefined>(undefined);
   const originalLoadRef = useRef<AbortController | undefined>(undefined);
@@ -211,7 +219,8 @@ export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadP
     setZoom(1);
     setZoomMode('fit');
     setFirstPageSettled(false);
-    setThumbnailsOpen(false);
+    setThumbnailsOpen(externalToolbar);
+    setMoreOpen(false);
     setPopupNotice(undefined);
     pendingScrollRef.current = null;
     const scroller = scrollerRef.current;
@@ -220,7 +229,7 @@ export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadP
       scroller.scrollLeft = 0;
     }
     setScrollTop(0);
-  }, [document]);
+  }, [document, externalToolbar]);
 
   // 文字层样式按需装载：失败只降级文字层；重试复用同一 forceReload 语义。
   useEffect(() => {
@@ -669,8 +678,82 @@ export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadP
   const zoomPercent = Math.round(zoom * 100);
 
   if (!documentSource) return null;
-  return <div className={styles.reader}>
-    <div className={styles.toolbar}>
+  const externalControls = externalToolbar ? <>
+    <ViewerPageGroup
+      pageInput={pageDraft}
+      total={numPages || '-'}
+      inputRef={pageInputRef}
+      inputType="number"
+      min={1}
+      max={numPages || 1}
+      prevDisabled={!document || currentPage <= 1}
+      nextDisabled={!document || currentPage >= numPages}
+      disabled={!document}
+      onPageInputChange={setPageDraft}
+      onCommit={(trigger) => commitPageDraft(trigger === 'enter')}
+      onPrev={() => jumpToPage(currentPage - 1)}
+      onNext={() => jumpToPage(currentPage + 1)}
+    />
+    <ViewerZoomGroup
+      zoomPercent={zoomPercent}
+      canZoomOut={zoom > PDF_ZOOM_MIN + 0.001}
+      canZoomIn={zoom < PDF_ZOOM_MAX - 0.001}
+      disabled={!document}
+      fit={!narrow ? {
+        label: '适宽',
+        pressed: zoomMode === 'fit',
+        before: true,
+        onToggle: () => changeZoom(1, 'fit'),
+      } : undefined}
+      onZoomOut={() => changeZoom(zoom - PDF_ZOOM_STEP, 'manual')}
+      onZoomIn={() => changeZoom(zoom + PDF_ZOOM_STEP, 'manual')}
+    />
+    <ToolbarIconButton
+      ref={thumbnailsButtonRef}
+      label="缩略图"
+      pressed={thumbnailsOpen}
+      disabled={!document}
+      onClick={toggleThumbnails}
+    ><PanelLeft size={16} aria-hidden="true" /></ToolbarIconButton>
+    <span className={styles.moreWrap}>
+      <DropdownMenu
+        open={moreOpen}
+        onOpenChange={setMoreOpen}
+        label="更多操作"
+        portal={false}
+        trigger={(triggerProps) => <ToolbarIconButton
+          ref={triggerProps.ref}
+          label="更多操作"
+          title="更多操作"
+          aria-haspopup="menu"
+          aria-expanded={triggerProps['aria-expanded']}
+          aria-controls={triggerProps['aria-controls']}
+          disabled={!document}
+          onClick={triggerProps.onClick}
+          onKeyDown={triggerProps.onKeyDown}
+        ><MoreHorizontal size={16} aria-hidden="true" /></ToolbarIconButton>}
+      >
+        {narrow && <DropdownMenuItem
+          className={styles.moreItem}
+          disabled={!document}
+          onSelect={() => changeZoom(1, 'fit')}
+        >适应宽度</DropdownMenuItem>}
+        <DropdownMenuItem
+          className={styles.moreItem}
+          disabled={!document}
+          onSelect={printOriginal}
+        >打印</DropdownMenuItem>
+        <DropdownMenuItem
+          className={styles.moreItem}
+          disabled={!document}
+          onSelect={openOriginalInNewWindow}
+        >新窗口打开原件</DropdownMenuItem>
+      </DropdownMenu>
+    </span>
+  </> : null;
+  return <div className={styles.reader} data-external-toolbar={externalToolbar ? 'true' : undefined}>
+    {externalToolbar && toolbarSlot ? createPortal(externalControls, toolbarSlot) : null}
+    {!externalToolbar && <div className={styles.toolbar}>
       <div className={styles.toolbarGroup}>
         <button
           type="button"
@@ -761,7 +844,7 @@ export function PdfArtifactRenderer({ preview, onDownload, loadViewerCss = loadP
           onClick={openOriginalInNewWindow}
         ><ExternalLink size={17} /></button>
       </div>
-    </div>
+    </div>}
     {readerStatus === 'error' && <div className={styles.state} role="alert"><p>{errorMessage ?? PDF_GENERIC_ERROR}</p><div>
       <button type="button" onClick={() => { setFirstPageSettled(false); retryDocument(); }}><RotateCw size={15} />重试</button>
       {onDownload && <button type="button" onClick={onDownload}><Download size={15} />下载原件</button>}

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { useInspectorRoute } from './useInspectorRoute';
@@ -19,6 +20,21 @@ function renderAt(entry: string) {
 }
 
 describe('检查器 URL 同步', () => {
+  it('D092：无关重渲染时返回对象引用稳定', () => {
+    const seen: unknown[] = [];
+    function StableProbe() {
+      const route = useInspectorRoute();
+      const [, setTick] = useState(0);
+      seen.push(route);
+      return <button type="button" onClick={() => setTick((value) => value + 1)}>重渲染</button>;
+    }
+    render(<MemoryRouter initialEntries={['/c/s-1?panel=process&run=run-1']}><StableProbe /></MemoryRouter>);
+    const baseline = seen.at(-1);
+    fireEvent.click(screen.getByRole('button', { name: '重渲染' }));
+    expect(seen.length).toBeGreaterThanOrEqual(2);
+    expect(seen.at(-1)).toBe(baseline);
+  });
+
   it('选产物写入 panel=artifacts 与 artifactId', () => {
     renderAt('/c/s-1?panel=process');
     fireEvent.click(screen.getByRole('button', { name: '选产物' }));

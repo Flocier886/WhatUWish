@@ -2,17 +2,26 @@ import { createElement, lazy, Suspense, type ComponentType, type ReactNode } fro
 import type { ArtifactPreviewDescriptor } from '@/domain/runtime/types';
 import { previewUsesDiffRenderer, type ArtifactPreviewDescriptorWithParams } from '../preview/previewKindCatalog';
 import { ArtifactRendererRegistry } from './ArtifactRendererRegistry';
-import { MarkdownArtifactRenderer, type ArtifactRendererProps } from './MarkdownArtifactRenderer';
-import { SandboxedHtmlArtifactRenderer, type HtmlPickerMountOptions } from './SandboxedHtmlArtifactRenderer';
+import type { ArtifactRendererProps } from './MarkdownArtifactRenderer';
+import type { HtmlPickerMountOptions } from './SandboxedHtmlArtifactRenderer';
 import { ImageArtifactRenderer } from './ImageArtifactRenderer';
 import { DocxArtifactRenderer } from './DocxArtifactRenderer';
-import { SpreadsheetArtifactRenderer } from './SpreadsheetArtifactRenderer';
-import { PptxArtifactRenderer } from './pptx/PptxArtifactRenderer';
 import { LegacyDocArtifactRenderer } from './legacy-doc/LegacyDocArtifactRenderer';
 import fallbackStyles from './PdfPreviewFallback.module.css';
 
+// T-20261216-257：重 renderer 外壳按需装载。此前 html/pptx/spreadsheet 的外壳、
+// picker bootstrap 脚本与 Markdown（react-markdown/remark/rehype）会经 registry
+// 进入对话/首页静态闭包；正文数据与接口均不变。
 const PdfArtifactRenderer = lazy(() => import('./PdfArtifactRenderer')
   .then((module) => ({ default: module.PdfArtifactRenderer })));
+const MarkdownArtifactRenderer = lazy(() => import('./MarkdownArtifactRenderer')
+  .then((module) => ({ default: module.MarkdownArtifactRenderer })));
+const SandboxedHtmlArtifactRenderer = lazy(() => import('./SandboxedHtmlArtifactRenderer')
+  .then((module) => ({ default: module.SandboxedHtmlArtifactRenderer })));
+const SpreadsheetArtifactRenderer = lazy(() => import('./SpreadsheetArtifactRenderer')
+  .then((module) => ({ default: module.SpreadsheetArtifactRenderer })));
+const PptxArtifactRenderer = lazy(() => import('./pptx/PptxArtifactRenderer')
+  .then((module) => ({ default: module.PptxArtifactRenderer })));
 
 // T-134：新预览家族按需装载，避免进入对话首屏；高亮 tokenizer 再按 code 渲染懒加载。
 const SvgArtifactRenderer = lazy(() => import('./SvgArtifactRenderer')
@@ -32,8 +41,10 @@ function lazyFallback(label: string): ReactNode {
   return createElement('div', { role: 'status', className: fallbackStyles.fallback }, label);
 }
 
-function withSuspense(component: ComponentType<ArtifactRendererProps>, label: string): ArtifactRendererComponent {
-  return function LazyArtifactRenderer(props: ArtifactRendererProps): ReactNode {
+type ArtifactRendererComponentProps = ArtifactRendererProps & { picker?: HtmlPickerMountOptions };
+
+function withSuspense(component: ComponentType<ArtifactRendererComponentProps>, label: string): ArtifactRendererComponent {
+  return function LazyArtifactRenderer(props: ArtifactRendererComponentProps): ReactNode {
     return createElement(Suspense, { fallback: lazyFallback(label) }, createElement(component, props));
   };
 }
@@ -79,16 +90,21 @@ export function resolveArtifactPreviewDescriptor(
   return { ...withParams, kind: 'diff' };
 }
 
+const LazyMarkdownArtifactRenderer = withSuspense(MarkdownArtifactRenderer, '正在加载 Markdown 预览…');
+const LazyHtmlArtifactRenderer = withSuspense(SandboxedHtmlArtifactRenderer, '正在加载 HTML 预览…');
+const LazySpreadsheetArtifactRenderer = withSuspense(SpreadsheetArtifactRenderer, '正在加载表格预览…');
+const LazyPptxArtifactRenderer = withSuspense(PptxArtifactRenderer, '正在加载演示文稿预览…');
+
 export const artifactRendererRegistry = new ArtifactRendererRegistry<ArtifactRendererComponent>()
-  .register({ kind: 'markdown', schemaVersion: 'v1' }, MarkdownArtifactRenderer)
-  .register({ kind: 'html', schemaVersion: 'v1' }, SandboxedHtmlArtifactRenderer)
-  .register({ kind: 'html-slides', schemaVersion: 'v1' }, SandboxedHtmlArtifactRenderer)
+  .register({ kind: 'markdown', schemaVersion: 'v1' }, LazyMarkdownArtifactRenderer)
+  .register({ kind: 'html', schemaVersion: 'v1' }, LazyHtmlArtifactRenderer)
+  .register({ kind: 'html-slides', schemaVersion: 'v1' }, LazyHtmlArtifactRenderer)
   .register({ kind: 'image', schemaVersion: 'v1' }, ImageArtifactRenderer)
   .register({ kind: 'pdf', schemaVersion: 'v1' }, LazyPdfArtifactRenderer)
   .register({ kind: 'docx', schemaVersion: 'v1' }, DocxArtifactRenderer)
-  .register({ kind: 'spreadsheet', schemaVersion: 'v1' }, SpreadsheetArtifactRenderer)
+  .register({ kind: 'spreadsheet', schemaVersion: 'v1' }, LazySpreadsheetArtifactRenderer)
   .register({ kind: 'text', schemaVersion: 'v1' }, withSuspense(CodeArtifactRenderer, '正在加载文本预览…'))
-  .register({ kind: 'pptx', schemaVersion: 'v1' }, PptxArtifactRenderer, { chrome: 'viewport' })
+  .register({ kind: 'pptx', schemaVersion: 'v1' }, LazyPptxArtifactRenderer, { chrome: 'viewport' })
   .register({ kind: 'legacy-doc', schemaVersion: 'v1' }, LegacyDocArtifactRenderer)
   .register({ kind: 'svg', schemaVersion: 'v1' }, withSuspense(SvgArtifactRenderer, '正在加载 SVG 预览…'))
   .register({ kind: 'video', schemaVersion: 'v1' }, withSuspense(MediaArtifactRenderer, '正在加载视频预览…'))

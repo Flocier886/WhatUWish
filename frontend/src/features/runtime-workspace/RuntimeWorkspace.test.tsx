@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import axe from 'axe-core';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
@@ -169,6 +170,39 @@ describe('RuntimeWorkspace', () => {
     expect(within(dialog).getByRole('region', { name: '运行详情内容' })).toHaveAttribute('tabindex', '0');
     await userEvent.setup().click(screen.getByRole('button', { name: '关闭运行详情' }));
     expect(runtimeProps.onMobileOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('手机产物外层不重复文件名，Sheet 仍以全名标识，详情可展开查看', async () => {
+    const name = '季度增长复盘_按区域及渠道对比_数据处理与计算脚本_最终确认版本.ts';
+    render(<RuntimeWorkspace {...props()} view="artifacts" mobileOpen
+      target={{ kind: 'artifact', runId: 'run-1', artifactId: 'artifact-1' }}
+      artifactsById={{ 'artifact-1': { ...artifact, name, previewSupported: false, preview: undefined } }} />);
+    const dialog = screen.getByRole('dialog', { name });
+    expect(dialog.querySelector('header')).toHaveTextContent('工作台');
+    expect(dialog.querySelector('header')).not.toHaveTextContent(name);
+    expect(dialog.querySelector('[data-artifact-document-title]')).toHaveTextContent(name);
+    await userEvent.setup().click(within(dialog).getByText('详情'));
+    expect(dialog.querySelector('details[open] dd')).toHaveTextContent(name);
+  });
+
+  it('手机产物查看器文档头不形成嵌套 banner（landmark-banner-is-top-level）', async () => {
+    const previousFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true, headers: new Headers({ 'content-type': 'text/markdown' }), text: async () => '# 季度复盘',
+    });
+    try {
+      render(<RuntimeWorkspace {...props()} view="artifacts" mobileOpen
+        target={{ kind: 'artifact', runId: 'run-1', artifactId: 'artifact-1' }} />);
+      const dialog = screen.getByRole('dialog', { name: '研究报告.md' });
+      expect(await within(dialog).findByRole('heading', { name: '季度复盘' })).toBeInTheDocument();
+      // 文档头在命名 region 内（查看器/加载后均同结构）；section 作用域使 header 不升级为页面 banner。
+      expect(within(dialog).getByRole('region', { name: '运行详情内容' }).querySelector('header')).not.toBeNull();
+      const results = await axe.run(dialog, {
+        runOnly: { type: 'rule', values: ['landmark-banner-is-top-level'] },
+        rules: { 'color-contrast': { enabled: false } },
+      });
+      expect(results.violations).toEqual([]);
+    } finally { globalThis.fetch = previousFetch; }
   });
 
   it('T-228：移动 Sheet Esc 关闭交回受控状态', async () => {

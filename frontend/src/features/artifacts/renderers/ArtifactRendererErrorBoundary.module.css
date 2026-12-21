@@ -26,3 +26,7 @@
 }
 .actions button:hover { border-color: var(--line-strong); color: var(--brand); }
 .actions button:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+
+@media (max-width: 640px) {
+  .actions button { min-height: 44px; }
+}

@@ -420,6 +420,24 @@ describe('RunTimeline 投影规则', () => {
     expect(timeline.terminal?.primaryArtifactId).not.toBe(timeline.terminal?.artifactIds.at(-1));
   });
 
+  it('D189：取消回放保留已创建产物并给出 fallback 主交付', () => {
+    const first = artifact('artifact-first', 'first.md', 'tool-a');
+    const second = artifact('artifact-second', 'second.md', 'tool-b');
+    const events = [
+      event(1, 'ARTIFACT_CREATED', first),
+      event(2, 'ARTIFACT_CREATED', second),
+      event(3, 'RUN_CANCELLED', { status: 'CANCELLED', message: '用户停止。' }),
+    ];
+    const timeline = deriveRunTimeline(events, run({ status: 'CANCELLED' }), artifactsOf(events));
+    expect(timeline.terminal).toMatchObject({
+      status: 'CANCELLED',
+      artifactIds: ['artifact-first', 'artifact-second'],
+      primaryArtifactId: 'artifact-first',
+      artifactSelection: 'fallback',
+    });
+    expect(timeline.terminal?.primaryArtifactId).not.toBe(timeline.terminal?.artifactIds.at(-1));
+  });
+
   it('终态唯一；失败与取消不生成最终回答，已完成步骤保留', () => {
     const failedEvents = [
       event(1, 'LLM_RESPONSE', { llmInvocationId: 'llm-1', scene: 'react_tool_ask', text: '先读取文件。' }),
@@ -1201,7 +1219,7 @@ describe('T-20261210-77 连续工具分组', () => {
     expect(mixedFailure.state).toBe('partial-failure');
     expect(mixedFailure.stateLabel).toBe('部分失败');
     expect(mixedFailure.failedCount).toBe(1);
-    expect(toolGroupTitle(mixedFailure)).toBe('2 个操作 · 部分失败 · 1 个失败');
+    expect(toolGroupTitle(mixedFailure)).toBe('2 个操作，1 个失败');
 
     const allFailed = summarizeToolGroup([toolItem('op-1', 'FAILED', 1), toolItem('op-2', 'FAILED', 2)]);
     expect(allFailed.state).toBe('failed');

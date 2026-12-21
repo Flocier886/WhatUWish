@@ -29,12 +29,17 @@ export function viewerStateFor(states: Record<string, ArtifactViewerState>, key:
   return states[key] ?? DEFAULT_VIEWER_STATE;
 }
 
+/** 图片/SVG 缩放边界（spec §4.3：0.5–2.0，步进 0.25）。 */
+export const VIEWER_ZOOM_MIN = 0.5;
+export const VIEWER_ZOOM_MAX = 2;
+export const VIEWER_ZOOM_STEP = 0.25;
+
 export function zoomIn(zoom: number): number {
-  return Math.min(4, Math.round((zoom + 0.25) * 100) / 100);
+  return Math.min(VIEWER_ZOOM_MAX, Math.round((zoom + VIEWER_ZOOM_STEP) * 100) / 100);
 }
 
 export function zoomOut(zoom: number): number {
-  return Math.max(0.25, Math.round((zoom - 0.25) * 100) / 100);
+  return Math.max(VIEWER_ZOOM_MIN, Math.round((zoom - VIEWER_ZOOM_STEP) * 100) / 100);
 }
 
 export function zoomLabel(zoom: number): string {

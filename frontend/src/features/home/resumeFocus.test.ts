@@ -2,14 +2,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { waitFor } from '@testing-library/react';
 import { COMPOSER_FOCUS_EVENT } from '@/features/conversation/user-input';
 import {
-  clearContinuationEntry, clearHomeReturn, peekContinuationEntry, peekHomeReturn, rememberHomeReturn,
-  requestContinuationFocus,
+  clearContinuationEntry, clearHomeFocusAfterDelete, clearHomeReturn, consumeHomeFocusAfterDelete,
+  peekContinuationEntry, peekHomeReturn, rememberHomeReturn, requestContinuationFocus,
+  requestHomeFocusAfterDelete,
 } from './resumeFocus';
 
 afterEach(() => {
   document.body.innerHTML = '';
   clearHomeReturn();
   clearContinuationEntry();
+  clearHomeFocusAfterDelete();
 });
 
 describe('首页返回状态', () => {
@@ -24,6 +26,21 @@ describe('首页返回状态', () => {
   it('非法 scrollTop 收敛为 0，不写随机位置', () => {
     rememberHomeReturn(Number.NaN);
     expect(peekHomeReturn()).toEqual({ scrollTop: 0 });
+  });
+});
+
+describe('T-280 删除活动会话后的首页焦点意图', () => {
+  it('一次性消费，不重复触发', () => {
+    requestHomeFocusAfterDelete();
+    expect(consumeHomeFocusAfterDelete()).toBe(true);
+    expect(consumeHomeFocusAfterDelete()).toBe(false);
+  });
+
+  it('clear 丢弃未消费意图', () => {
+    requestHomeFocusAfterDelete();
+    clearHomeFocusAfterDelete();
+    expect(consumeHomeFocusAfterDelete()).toBe(false);
+    expect(document.activeElement).toBe(document.body);
   });
 });
 

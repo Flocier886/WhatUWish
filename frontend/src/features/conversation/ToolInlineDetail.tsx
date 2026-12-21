@@ -375,6 +375,7 @@ function McpFacts({ operation }: { operation: RuntimeOperation }) {
 export interface ToolInlineDetailProps {
   operation: RuntimeOperation;
   actionLabel: string;
+  questionStopped?: boolean;
   runId: string;
   id: string;
   historical?: boolean;
@@ -389,18 +390,19 @@ export interface ToolInlineDetailProps {
  * 完整内容在唯一检查器中查看；只读 toolResult/presentation，不读取 observation，不伪造 diff。
  */
 export function ToolInlineDetail({
-  operation, actionLabel, runId, id, historical = false, reconnecting = false, onOpenInspector, onRequestClose,
+  operation, actionLabel, runId, id, questionStopped = false, historical = false, reconnecting = false, onOpenInspector, onRequestClose,
 }: ToolInlineDetailProps) {
   const model = useMemo(() => buildToolDetailModel(operation), [operation]);
-  const cancelled = operation.state === 'FAILED'
+  const cancelled = questionStopped || operation.state === 'FAILED'
     && (/RUN_CANCELLED/i.test(operation.errorCode ?? '') || /RUN_CANCELLED|cancelled|canceled|已停止|取消/iu.test(operation.errorMessage ?? ''));
   const failed = operation.state === 'FAILED' && !cancelled;
   const partial = operation.state === 'PARTIAL_SUCCESS';
-  const running = operation.state === 'RUNNING';
+  const running = !cancelled && operation.state === 'RUNNING';
   const hasRaw = Boolean(model.rawResult && model.rawResult.trim());
   const family = model.family;
   const noResult = !hasRaw && !operation.presentation && !model.hasVisibleStructured;
-  const showLegacy = historical && noResult;
+  const showLegacy = historical && noResult && !running;
+  const showHistoricalIncomplete = historical && running && noResult;
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Escape') return;
@@ -412,6 +414,10 @@ export function ToolInlineDetail({
   let content: ReactNode;
   if (failed) {
     content = <ErrorBlock operation={operation} />;
+  } else if (showHistoricalIncomplete) {
+    content = <section className={styles.runningBlock} role="status">
+      <p>运行结束前这个工具还没有返回结果。</p>
+    </section>;
   } else if (showLegacy) {
     content = <LegacyBlock />;
   } else if (running) {

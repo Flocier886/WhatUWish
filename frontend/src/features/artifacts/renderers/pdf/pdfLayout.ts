@@ -101,12 +101,30 @@ export function findPdfPageAtOffset(layout: ReadonlyArray<PdfPageLayoutEntry>, o
   return layout[layout.length - 1].pageNumber;
 }
 
-/** 当前页判定：视口约 30% 处的阅读线（上限 160px），顶部时稳定落在第 1 页。 */
+/** 内容末尾判定容差（px）：浏览器 scrollTop 可能是小数，滚动到文末时允许 2px 误差。 */
+const PDF_END_TOLERANCE = 2;
+
+/**
+ * 当前页判定：视口约 30% 处的阅读线（上限 160px），顶部时稳定落在第 1 页。
+ *
+ * T-20261217-314 R3：文末的阅读线可能仍落在倒数第二页（末页高度较小或视口较高时，
+ * 滚动位置被 maxScrollTop 夹住，阅读线反而回到上一页）。当内容确实可滚动且滚动条
+ * 已到文末时固定返回末页，保证 2 页与 120 页的末页判定、下一页禁用与页码夹取一致。
+ */
 export function pdfCurrentPage(
   layout: ReadonlyArray<PdfPageLayoutEntry>,
   scrollTop: number,
   viewportHeight: number,
 ): number {
+  if (layout.length === 0) return 1;
+  if (viewportHeight > 0) {
+    const last = layout[layout.length - 1];
+    const contentHeight = last.top + last.height + PDF_READER_PADDING_BOTTOM;
+    const maxScrollTop = Math.max(0, contentHeight - viewportHeight);
+    if (maxScrollTop > 0 && scrollTop >= maxScrollTop - PDF_END_TOLERANCE) {
+      return last.pageNumber;
+    }
+  }
   const reference = scrollTop + (viewportHeight > 0 ? Math.min(viewportHeight * 0.3, 160) : 0);
   return findPdfPageAtOffset(layout, reference);
 }

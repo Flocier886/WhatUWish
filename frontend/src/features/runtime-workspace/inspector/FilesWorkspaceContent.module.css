@@ -25,10 +25,6 @@
 .copy strong, .copy small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .copy strong { color: var(--ink); font-size: var(--fs-ui); }
 .copy small { margin-top: 2px; color: var(--muted); font-size: var(--fs-meta); line-height: var(--lh-meta); }
-.status { flex: 0 0 auto; padding: 2px 6px; border-radius: 999px; font-size: var(--fs-meta); font-weight: 600; }
-.ready { color: var(--green); background: var(--green-soft); }
-.unavailable { color: var(--warning); background: var(--warning-soft); }
-.removed { color: var(--red); background: var(--red-soft); }
 .list li > button { width: 28px; height: 28px; flex: 0 0 28px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-button); color: var(--brand-blue); background: var(--surface); }
 
 .empty { min-height: 220px; display: grid; place-content: center; justify-items: center; gap: 6px; color: var(--muted); text-align: center; }
@@ -40,7 +36,7 @@
 .skeleton { display: grid; gap: 6px; }
 .skeleton i { height: 44px; border-radius: var(--radius-button); background: linear-gradient(90deg, var(--surface-muted), var(--surface), var(--surface-muted)); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; }
 
-.errorBlock { display: flex; align-items: flex-start; gap: 8px; padding: 10px 11px; border-radius: 8px; color: var(--red); background: var(--red-soft); font-size: var(--fs-meta); }
+.errorBlock { display: flex; align-items: flex-start; gap: 8px; padding: 10px 11px; border-radius: 8px; color: var(--danger); background: var(--danger-soft); font-size: var(--fs-meta); }
 .errorBlock strong { display: block; }
 .errorBlock p { margin-top: 2px; line-height: 1.5; }
 .retry { justify-self: start; min-height: 40px; display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--radius-button); color: var(--brand-blue); background: var(--surface); font-size: var(--fs-meta); }
@@ -50,6 +46,7 @@
 
 @media (max-width: 640px) {
   .list li { min-height: 48px; }
-  .list li > button { width: 40px; height: 40px; flex-basis: 40px; }
+  .list li > button { width: 44px; height: 44px; flex-basis: 44px; }
+  .clearSearch, .retry { min-height: 44px; }
   .skeleton i { height: 48px; }
 }

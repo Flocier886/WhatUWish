@@ -60,7 +60,7 @@ describe('MarkdownArtifactRenderer', () => {
     const root = screen.getByTestId('root');
     expect(screen.getByRole('navigation', { name: '文档目录' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /产品级 Artifact 阅读验收/ })).toBeInTheDocument();
-    expect(root).toContainElement(container.querySelector('[aria-label="可横向滚动的表格"]'));
+    expect(root).toContainElement(container.querySelector('[aria-label="可横向滚动的表格 1"]'));
     expect(root).toContainElement(screen.getByRole('note'));
   });
 });

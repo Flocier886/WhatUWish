@@ -82,6 +82,31 @@ describe('ConversationFileApi.archive（T-118）', () => {
   });
 });
 
+describe('ConversationFileApi.content', () => {
+  afterEach(() => {
+    setAccessToken(null);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('C4：下载失败走统一 envelope，保留可读业务文案与业务码而非 HTTP 状态文本', async () => {
+    fetchMockOnce(new Response(JSON.stringify({
+      code: 'FILE_UNAVAILABLE',
+      info: '文件暂时不可用，请刷新后查看',
+      error: {
+        code: 'CONFLICT', message: '文件暂时不可用，请刷新后查看',
+        retryable: false, action: 'REFRESH',
+      },
+    }), { status: 409, headers: { 'Content-Type': 'application/json' } }));
+
+    await expect(conversationFileApi.content('session-a', 'file-1', 'download')).rejects.toMatchObject({
+      status: 409,
+      code: 'CONFLICT',
+      message: '文件暂时不可用，请刷新后查看',
+    });
+  });
+});
+
 describe('archiveFilename', () => {
   it('优先使用 RFC 5987 filename* 并解码；缺省回退 workspace-<sessionId>.zip', () => {
     expect(archiveFilename('attachment; filename="a.zip"; filename*=UTF-8\'\'workspace-%E4%B8%AD%E6%96%87.zip', 's-1'))

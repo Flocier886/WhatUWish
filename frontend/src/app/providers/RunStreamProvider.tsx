@@ -6,7 +6,11 @@ import type {
   RuntimeConsoleState, RuntimeEvent, SessionRunSummary, SessionSummary, StartRunCommand, UserInputRequest,
 } from '@/domain/runtime/types';
 import { isTerminalStatus } from '@/domain/runtime/types';
+import {
+  RECONNECTED_COPY, RECONNECTING_COPY, RECOVERY_FAILED_COPY, REPLAY_FALLBACK_COPY,
+} from '@/domain/runtime/stream-copy';
 import type { RuntimeDataSource, UserInputAnswerCommand, UserInputAnswerItem, UserInputQuestion } from '@/gateways/RuntimeDataSource';
+import { mergeUserInputRequest, type UserInputRequestDetails } from '@/features/conversation/user-input';
 import { AppError, isAppError, RUN_IN_PROGRESS_MESSAGE, runInProgressDetails } from '@/gateways/app-error';
 import type { InjectRunResult } from '@/gateways/RuntimeEventApiDataSource';
 import { queryKeys } from '@/app/query/queryKeys';
@@ -117,12 +121,42 @@ const TERMINAL_EVENT_TYPES = new Set<RuntimeEvent['eventType']>([
   'RUN_COMPLETED', 'RUN_FAILED', 'RUN_WAITING_USER_INPUT', 'RUN_CANCELLED',
 ]);
 
+const ACTIVE_RUN_STATUSES = new Set<RunSummary['status']>(['QUEUED', 'CONNECTING', 'RUNNING']);
+const RUN_STATUSES = new Set<RunSummary['status']>([
+  'QUEUED', 'CONNECTING', 'RUNNING', 'WAITING_USER_INPUT', 'COMPLETED', 'FAILED', 'CANCELLED', 'DISCONNECTED',
+]);
+
+function isActiveRunStatus(status: RunSummary['status']): boolean {
+  return ACTIVE_RUN_STATUSES.has(status);
+}
+
+/** 会话跟随流首帧发现的 Run：只带事件信封里的稳定关联字段，不猜任务/摘要。 */
+function followEventToRun(event: RuntimeEvent): RunSummary {
+  const payload = event.payload && typeof event.payload === 'object'
+    ? event.payload as Record<string, unknown> : {};
+  let status: RunSummary['status'] = 'RUNNING';
+  if (event.eventType === 'RUN_COMPLETED') status = 'COMPLETED';
+  else if (event.eventType === 'RUN_FAILED') status = 'FAILED';
+  else if (event.eventType === 'RUN_CANCELLED') status = 'CANCELLED';
+  else if (event.eventType === 'RUN_WAITING_USER_INPUT') status = 'WAITING_USER_INPUT';
+  else if ((event.eventType === 'RUN_STARTED' || event.eventType === 'RUN_STATUS')
+    && typeof payload.status === 'string' && RUN_STATUSES.has(payload.status as RunSummary['status'])) {
+    status = payload.status as RunSummary['status'];
+  }
+  return {
+    runId: event.runId,
+    sessionId: event.sessionId,
+    requestId: event.requestId,
+    agentId: event.agentId,
+    task: typeof payload.task === 'string' ? payload.task : '',
+    status,
+    startedAt: event.occurredAt,
+    isHistorical: false,
+  };
+}
+
 /** T-18 §4.2：500ms → 1s → 2s → 2s → 2s，最多 5 次重连。 */
 const RECONNECT_BACKOFF_MS = [500, 1000, 2000, 2000, 2000] as const;
-const RECONNECTING_COPY = '连接中断，正在重新连接…';
-const RECONNECTED_COPY = '已重新连接，继续接收运行输出。';
-const REPLAY_FALLBACK_COPY = '实时连接不可用，正在通过历史回放跟踪运行。';
-const RECOVERY_FAILED_COPY = '运行输出连接已断开，且无法回补已提交的过程。';
 
 function pageIsHidden(): boolean {
   return typeof document !== 'undefined' && document.visibilityState === 'hidden';
@@ -190,6 +224,19 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
   const autoQueriedUserInputs = useRef<Set<string>>(new Set());
   /** T-116：会话级待答查询的世代号；切会话后旧响应直接丢弃。 */
   const pendingUserInputSeq = useRef(0);
+  /** 会话级跟随流：与 per-run 流协调，避免同一 Run 双订阅；切会话/卸载时 abort。 */
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const followControllerRef = useRef<AbortController | null>(null);
+  const followTimerRef = useRef<number | null>(null);
+  const followGenerationRef = useRef(0);
+  const followActiveRef = useRef(false);
+  const followRunIdRef = useRef<string | null>(null);
+  const followCursorRef = useRef<string | undefined>(undefined);
+  const followAttemptsRef = useRef(0);
+  const followLiveRef = useRef(false);
+  const startSessionFollowRef = useRef<() => void>(() => undefined);
+  const [followActiveRunId, setFollowActiveRunId] = useState<string | null>(null);
 
   // T-16：Agent/Run 列表统一走查询层；Run 查询只提供摘要，事件流仍由 reducer 收敛。
   const queryClient = useQueryClient();
@@ -291,6 +338,8 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
     if (replay.run.sessionId !== sessionRef.current) return;
     if (replay.run.status !== 'RUNNING' && replay.run.status !== 'CONNECTING') return;
     if (replay.events.some((event) => TERMINAL_EVENT_TYPES.has(event.eventType))) return;
+    // 会话跟随流已接管该 Run 时不再另开 per-run 续流，避免双连接重复/序列冲突。
+    if (followActiveRef.current && followRunIdRef.current === runId) return;
     if (controllers.current.has(runId) || freshAttachTried.current.has(runId)) return;
     freshAttachTried.current.add(runId);
     freshAttachActive.current.add(runId);
@@ -354,9 +403,11 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         setUserInputsByRequestId((current) => {
           const next = { ...current };
           requests.forEach((request) => {
-            // 已回答/已离场记录以本地为准；会话级查询只补缺失的待答项。
-            if (next[request.requestId]) return;
-            next[request.requestId] = request;
+            // 已回答/已离场记录以本地终态为准；陈旧 PENDING 不覆盖已验证的回答。
+            next[request.requestId] = mergeUserInputRequest(
+              next[request.requestId] as UserInputRequestDetails | undefined,
+              request as UserInputRequestDetails,
+            );
           });
           return next;
         });
@@ -448,6 +499,21 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
     };
     setCancellingRunIds(clearTerminal);
     setUnstoppableRunIds(clearTerminal);
+    // D193：Run 进入终态后清理旧停止错误，避免错误提示滞留到后续操作。
+    setCancelErrors((current) => {
+      const keys = Object.keys(current);
+      if (keys.length === 0) return current;
+      let changed = false;
+      const next = { ...current };
+      keys.forEach((runId) => {
+        const run = state.runsById[runId];
+        if (run && isTerminalStatus(run.status)) {
+          delete next[runId];
+          changed = true;
+        }
+      });
+      return changed ? next : current;
+    });
   }, [state.runsById]);
 
   /**
@@ -458,6 +524,8 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
     sessionRef.current = sessionId;
     // 会话切换（含组合根直接改 sessionId）同样让旧待答响应失效。
     pendingUserInputSeq.current += 1;
+    // D193：离开会话后不保留旧停止错误。
+    setCancelErrors((current) => Object.keys(current).length === 0 ? current : {});
     dispatchIfMounted({ type: 'SESSION_SELECTED', sessionId });
   }, [dispatchIfMounted, sessionId]);
 
@@ -487,6 +555,8 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
           .slice(-RECENT_RUN_HYDRATION_LIMIT);
         latest.forEach((run) => { void hydrateTurnRef.current(run.runId); });
         loadSessionAuxiliary(targetSessionId);
+        // 会话打开/切回时若有活跃 Run，额外走会话级跟随；与 per-run 续流通过目标 Run 协调。
+        if (runs.some((run) => isActiveRunStatus(run.status))) startSessionFollowRef.current();
       },
       /** 旧详情全量路径：仅当摘要能力缺失/404/501/失败时由 SessionProvider 调用。 */
       onConversationLoaded: (snapshot) => {
@@ -498,6 +568,7 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         setSessionSummaryTitle(undefined);
         applyFullConversationSnapshot(snapshot);
         loadSessionAuxiliary(snapshot.session.sessionId);
+        if (sorted.some((replay) => isActiveRunStatus(replay.run.status))) startSessionFollowRef.current();
       },
       onConversationLoadFailed: (failedSessionId) => {
         applyRunPage({ sessionId: failedSessionId, hasMore: false, loading: false });
@@ -522,7 +593,9 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
     if (!target) return;
     try {
       // 显式刷新强制取服务端最新 Run；缓存只负责会话切换时的种子数据。
-      dispatchIfMounted({ type: 'RUNS_LOADED', runs: await fetchRuns(queryClient, dataSource, target) });
+      const runs = await fetchRuns(queryClient, dataSource, target);
+      dispatchIfMounted({ type: 'RUNS_LOADED', runs });
+      if (runs.some((run) => isActiveRunStatus(run.status))) startSessionFollowRef.current();
     } catch {
       dispatchIfMounted({ type: 'ISSUE_REPORTED', issue: { id: `history-${Date.now()}`, message: '无法加载 session 历史 Run。' } });
     }
@@ -543,7 +616,13 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
       if (!mounted.current || userInputQuerySeq.current.get(runId) !== sequence) return;
       setUserInputsByRequestId((current) => {
         const next = { ...current };
-        requests.forEach((request) => { next[request.requestId] = request; });
+        requests.forEach((request) => {
+          // 同一 requestId 合并：本地终态不被陈旧查询结果覆盖，续跑字段也不被清空。
+          next[request.requestId] = mergeUserInputRequest(
+            next[request.requestId] as UserInputRequestDetails | undefined,
+            request as UserInputRequestDetails,
+          );
+        });
         return next;
       });
       setUserInputQueryByRunId((current) => ({ ...current, [runId]: { state: 'READY' } }));
@@ -589,6 +668,7 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
     }
   }, [applyReplay, applyRunPage, dataSource, dispatchIfMounted]);
 
+  const followedRunId = followActiveRunId ?? followRunIdRef.current;
   const runningReplayIds = (state.runIdsBySession[sessionId] ?? [])
     .filter((id) => {
       const run = state.runsById[id];
@@ -596,7 +676,9 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         && !controllers.current.has(id) && !reconnectingRunIds.has(id)
         && !terminalRunIds.current.has(id)
         // T-13：fresh attach 进行中/已接管时不让轮询竞争；失败回退时该标记会被清除。
-        && !freshAttachActive.current.has(id);
+        && !freshAttachActive.current.has(id)
+        // 会话跟随流接管中的 Run 由 follow 自身重连/回退，不并发 replay 轮询。
+        && !(followActiveRef.current && followedRunId === id);
     }).join(',');
 
   // 页面重载后 POST SSE 已不存在；持续读取账本回放，直到 Run 落入终态。
@@ -718,6 +800,13 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         stopReconnecting(runId);
         return;
       }
+      // 会话跟随流已接管该 Run：不并发建立 per-run 续流；follow 失败后由回退/轮询接管。
+      if (followActiveRef.current && followRunIdRef.current === runId) {
+        freshAttachActive.current.delete(runId);
+        llmBaselineRunIds.current.delete(runId);
+        stopReconnecting(runId);
+        return;
+      }
       if (!dataSource.attachRunEvents) {
         void recoverDisconnectedRun(runId);
         return;
@@ -813,6 +902,7 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
     };
     freshAttachRef.current = (runId: string) => {
       if (controllers.current.has(runId) || terminalRunIds.current.has(runId)) return false;
+      if (followActiveRef.current && followRunIdRef.current === runId) return false;
       void runAttempt(runId, 0, 'fresh');
       return true;
     };
@@ -826,7 +916,183 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
   }, [applyReplay, clearReconnectTimer, dataSource, dispatchIfMounted, handleRuntimeEvent, recoverDisconnectedRun,
     setReconnectMarker, stopReconnecting]);
 
-  // 页面可见：立即重试所有待重连 Run（每次尝试内部会先 replay 对齐）。
+  /**
+   * 会话级跟随流：会话打开/切回发现活跃 Run、多标签回到前台、以及跟随自身断线重连。
+   * 与 per-run 流通过 X-Run-Id 协调：同 Run 已有 per-run 控制则中止 follow，follow 接管时
+   * per-run fresh attach 让路；事件统一经 handleRuntimeEvent 进入 reducer 做 eventId/sequence 去重。
+   */
+  useEffect(() => {
+    const resetFollow = () => {
+      followGenerationRef.current += 1;
+      if (followTimerRef.current !== null) {
+        window.clearTimeout(followTimerRef.current);
+        followTimerRef.current = null;
+      }
+      followControllerRef.current?.abort();
+      followControllerRef.current = null;
+      followActiveRef.current = false;
+      followRunIdRef.current = null;
+      followCursorRef.current = undefined;
+      followAttemptsRef.current = 0;
+      followLiveRef.current = false;
+      if (mounted.current) setFollowActiveRunId(null);
+    };
+
+    const scheduleRetry = (targetSessionId: string, generation: number) => {
+      if (generation !== followGenerationRef.current) return;
+      const attempt = followAttemptsRef.current;
+      const targetRunId = followRunIdRef.current;
+      if (attempt >= RECONNECT_BACKOFF_MS.length) {
+        resetFollow();
+        if (targetRunId) {
+          const run = stateRef.current.runsById[targetRunId];
+          if (!run || !isTerminalStatus(run.status)) void recoverDisconnectedRun(targetRunId);
+        }
+        return;
+      }
+      followAttemptsRef.current = attempt + 1;
+      if (targetRunId && controllers.current.size === 0) {
+        dispatchIfMounted({ type: 'STREAM_STATE_CHANGED', state: 'RECONNECTING', message: RECONNECTING_COPY });
+      }
+      followTimerRef.current = window.setTimeout(() => {
+        followTimerRef.current = null;
+        if (generation !== followGenerationRef.current) return;
+        void runAttempt(targetSessionId, generation, true);
+      }, RECONNECT_BACKOFF_MS[attempt]);
+    };
+
+    const runAttempt = async (targetSessionId: string, generation: number, isRetry: boolean) => {
+      if (!dataSource.followSessionEvents || generation !== followGenerationRef.current) return;
+      const controller = new AbortController();
+      followControllerRef.current = controller;
+      let supersededByRunStream = false;
+      let terminalReceived = false;
+      let receivedAny = false;
+      let knownActiveRun = Object.values(stateRef.current.runsById)
+        .some((run) => run.sessionId === targetSessionId && isActiveRunStatus(run.status)) || followLiveRef.current;
+      let cursor = followCursorRef.current;
+
+      // 跟随断线重连前先用 replay 对齐该 Run，避免 live 重编号 sequence 与已展示事件冲突。
+      if (isRetry && followRunIdRef.current) {
+        const targetRunId = followRunIdRef.current;
+        try {
+          const replay = await dataSource.getRunReplay(targetRunId);
+          if (generation !== followGenerationRef.current || controller.signal.aborted) return;
+          if (replay.run.sessionId !== targetSessionId) {
+            resetFollow();
+            return;
+          }
+          applyReplay(replay);
+          const terminal = isTerminalStatus(replay.run.status)
+            || replay.events.some((event) => TERMINAL_EVENT_TYPES.has(event.eventType));
+          if (terminal) {
+            terminalRunIds.current.add(targetRunId);
+            resetFollow();
+            return;
+          }
+          knownActiveRun = true;
+          const sorted = [...replay.events]
+            .filter((event) => event.eventType !== 'LLM_STREAM_DELTA')
+            .sort((left, right) => left.sequence - right.sequence);
+          cursor = sorted.at(-1)?.eventId ?? cursor;
+        } catch {
+          if (generation !== followGenerationRef.current || controller.signal.aborted) return;
+          if (followControllerRef.current === controller) followControllerRef.current = null;
+          // replay 对齐失败时不带着旧游标直接重连，避免重编号 sequence 与已展示事件冲突。
+          scheduleRetry(targetSessionId, generation);
+          return;
+        }
+      }
+
+      try {
+        await dataSource.followSessionEvents(targetSessionId, (event) => {
+          if (generation !== followGenerationRef.current || controller.signal.aborted) return;
+          if (sessionRef.current !== targetSessionId || event.sessionId !== targetSessionId) return;
+          if (!followRunIdRef.current) {
+            followRunIdRef.current = event.runId;
+            if (mounted.current) setFollowActiveRunId(event.runId);
+          }
+          // 同 Run 的 per-run 流已接管时丢弃 follow 副本，避免重复/序列冲突。
+          if (controllers.current.has(event.runId) || attachInFlight.current.has(event.runId)) return;
+          if (!stateRef.current.runsById[event.runId]) {
+            dispatchIfMounted({ type: 'RUN_DISCOVERED', run: followEventToRun(event) });
+          }
+          if (!receivedAny) {
+            receivedAny = true;
+            followAttemptsRef.current = 0;
+            if (isRetry) {
+              dispatchIfMounted({ type: 'STREAM_STATE_CHANGED', state: 'STREAMING', message: RECONNECTED_COPY });
+            }
+          }
+          if (TERMINAL_EVENT_TYPES.has(event.eventType)) terminalReceived = true;
+          if (!event.eventId.startsWith('history:')) followLiveRef.current = true;
+          handleRuntimeEvent(event.runId, event);
+        }, {
+          lastEventId: cursor,
+          signal: controller.signal,
+          onTarget: (runId) => {
+            if (generation !== followGenerationRef.current || controller.signal.aborted) return;
+            if (controllers.current.has(runId) || attachInFlight.current.has(runId)) {
+              supersededByRunStream = true;
+              controller.abort();
+              return;
+            }
+            followRunIdRef.current = runId;
+            if (mounted.current) setFollowActiveRunId(runId);
+          },
+        }, (lastEventId) => {
+          if (generation !== followGenerationRef.current) return;
+          followCursorRef.current = lastEventId;
+        });
+      } catch (cause) {
+        if (generation !== followGenerationRef.current) return;
+        if (supersededByRunStream) { resetFollow(); return; }
+        if (controller.signal.aborted) return;
+        if (isAppError(cause) && (cause.status === 404 || !cause.retryable)) {
+          // 404：会话无 Run/不可跟随；不当作权限错误或断线提示。
+          resetFollow();
+          return;
+        }
+        scheduleRetry(targetSessionId, generation);
+        return;
+      } finally {
+        if (followControllerRef.current === controller) followControllerRef.current = null;
+      }
+
+      if (generation !== followGenerationRef.current) return;
+      if (supersededByRunStream) { resetFollow(); return; }
+      if (controller.signal.aborted) return;
+      if (terminalReceived) { resetFollow(); return; }
+      const targetRunId = followRunIdRef.current;
+      if (!targetRunId) { resetFollow(); return; }
+      const run = stateRef.current.runsById[targetRunId];
+      if (run && isTerminalStatus(run.status)) { resetFollow(); return; }
+      // replay-only（无活跃 Run）正常关闭不算断线；只有确认过活跃/实时帧才重试。
+      if (!knownActiveRun && !followLiveRef.current) { resetFollow(); return; }
+      scheduleRetry(targetSessionId, generation);
+    };
+
+    startSessionFollowRef.current = () => {
+      if (!dataSource.followSessionEvents || !sessionId) return;
+      if (followActiveRef.current) return;
+      followActiveRef.current = true;
+      followRunIdRef.current = null;
+      followCursorRef.current = undefined;
+      followAttemptsRef.current = 0;
+      followLiveRef.current = false;
+      if (mounted.current) setFollowActiveRunId(null);
+      const generation = followGenerationRef.current + 1;
+      followGenerationRef.current = generation;
+      void runAttempt(sessionId, generation, false);
+    };
+
+    return () => {
+      resetFollow();
+      startSessionFollowRef.current = () => undefined;
+    };
+  }, [applyReplay, dataSource, dispatchIfMounted, handleRuntimeEvent, recoverDisconnectedRun, sessionId]);
+
+  // 页面可见：立即重试所有待重连 Run（每次尝试内部会先 replay 对齐），并检查会话级活跃 Run。
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const onVisibilityChange = () => {
@@ -840,6 +1106,8 @@ export function RunStreamProvider({ children, dataSource, sessionId, bridge, ens
         clearReconnectTimer(runId);
         reconnectNow.current(runId);
       });
+      // 多标签/切回前台：重新走会话跟随以发现其它标签启动的活跃 Run。
+      startSessionFollowRef.current();
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => document.removeEventListener('visibilitychange', onVisibilityChange);

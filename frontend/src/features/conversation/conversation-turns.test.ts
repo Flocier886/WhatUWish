@@ -107,10 +107,24 @@ describe('conversation-turns', () => {
   it('状态文案覆盖运行、等待、终态与待启动', () => {
     expect(turnStatusLabel('RUNNING')).toBe('运行中');
     expect(turnStatusLabel('WAITING_USER_INPUT')).toBe('等待回答');
+    expect(turnStatusLabel('ANSWERED')).toBe('已回答');
+    expect(turnStatusLabel('EXPIRED')).toBe('问题已过期');
     expect(turnStatusLabel('FAILED')).toBe('失败');
     expect(turnStatusLabel('CANCELLED')).toBe('已停止');
     expect(turnStatusLabel('COMPLETED')).toBe('已完成');
     expect(turnStatusLabel('PENDING')).toBe('发送中');
+  });
+
+  it('HITL 终态覆盖 WAITING_USER_INPUT 的轮状态与 live 标记', () => {
+    const waiting = run({ runId: 'run-wait', status: 'WAITING_USER_INPUT', isHistorical: false });
+    const turn = (status?: 'PENDING' | 'ANSWERED' | 'EXPIRED' | 'CANCELLED') => buildConversationTurns(
+      [waiting], undefined, new Date(), { userInputStatusByRunId: status ? { 'run-wait': status } : {} },
+    )[0];
+    expect(turn()).toMatchObject({ status: 'WAITING_USER_INPUT', statusLabel: '等待回答', isLive: true });
+    expect(turn('PENDING')).toMatchObject({ status: 'WAITING_USER_INPUT', statusLabel: '等待回答', isLive: true });
+    expect(turn('ANSWERED')).toMatchObject({ status: 'ANSWERED', statusLabel: '已回答', isLive: false });
+    expect(turn('EXPIRED')).toMatchObject({ status: 'EXPIRED', statusLabel: '问题已过期', isLive: false });
+    expect(turn('CANCELLED')).toMatchObject({ status: 'CANCELLED', statusLabel: '已停止', isLive: false });
   });
 
   it('待启动消息作为最后一轮，使用固定 key', () => {

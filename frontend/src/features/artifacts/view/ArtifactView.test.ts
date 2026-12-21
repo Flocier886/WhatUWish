@@ -34,7 +34,7 @@ function view(overrides: Partial<ArtifactViewV1> = {}): ArtifactViewV1 {
 }
 
 function withView(value: ArtifactViewV1): ArtifactReference {
-  return { ...base, view: value } as ArtifactReference;
+  return { ...base, view: value };
 }
 
 describe('ArtifactView', () => {
@@ -157,6 +157,17 @@ describe('ArtifactView', () => {
   it('T-166：old 数据无 previewUnavailable 时保持缺省', () => {
     expect(fromReference(withView(view())).previewUnavailable).toBeUndefined();
     expect(fromReference(base).previewUnavailable).toBeUndefined();
+  });
+
+  it('D177：view 缺 capabilities 时按 view.preview 与旧支持位兜底，不一律 false', () => {
+    const withoutCapabilities = { ...view(), capabilities: undefined };
+    expect(fromReference(withView(withoutCapabilities)).capabilities).toEqual({ preview: true, download: true });
+    const noPreview = { ...view({ preview: null }), capabilities: undefined };
+    expect(fromReference(withView(noPreview)).capabilities).toEqual({ preview: false, download: true });
+    const oldUnsupported = { ...base, previewSupported: false, downloadSupported: false };
+    const missingCaps = { ...view(), capabilities: undefined };
+    const mixed = { ...oldUnsupported, view: missingCaps } as ArtifactReference;
+    expect(fromReference(mixed).capabilities).toEqual({ preview: true, download: false });
   });
 
   it('T-166：非法 reason/size/limit 整体忽略，不伪造超限', () => {

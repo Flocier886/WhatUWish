@@ -41,7 +41,15 @@ export type WorkbenchHistoryPage = {
   items: WorkbenchHistoryItem[];
 };
 
+export type WorkbenchCancelResult = {
+  executionId: string;
+  status: string;
+  accepted: boolean;
+  retryable: boolean;
+};
+
 export type WorkbenchGenerationCommand = {
+  executionId?: string;
   sessionId: string;
   prompt: string;
   mode: 'images' | 'edits';
@@ -64,6 +72,7 @@ export class WorkbenchApiError extends Error {
 
 export interface ImageGenerationWorkbenchDataSource {
   generate(command: WorkbenchGenerationCommand): Promise<WorkbenchGenerationResult>;
+  cancel(executionId: string): Promise<WorkbenchCancelResult>;
   history(sessionId: string, pageNo: number, pageSize: number): Promise<WorkbenchHistoryPage>;
   loadPreview(executionId: string, artifactId: string, signal: AbortSignal): Promise<Blob>;
   download(executionId: string, artifactId: string): Promise<Blob>;
@@ -88,6 +97,17 @@ function assertSafePayload(value: unknown): void {
   });
 }
 
+/** 服务端 info 里的裸状态码不直接进用户界面；映射为可读结果与下一步。 */
+function userFacingApiInfo(info: string, status: number): string {
+  const trimmed = info.trim();
+  if (trimmed && !/status\s*=\s*\d{3}|\bHTTP\s+\d{3}\b/i.test(trimmed)) return trimmed;
+  if (status === 404) return '图片生成服务暂时不可用，请稍后重试；若持续失败请检查图片模型配置。';
+  if (status === 413) return '图片请求内容超过大小限制，请调整后重试。';
+  if (status === 429) return '请求过于频繁，请稍后重试。';
+  if (status >= 500) return '图片生成服务暂时不可用，请稍后重试。';
+  return '图片工作台请求失败，请稍后重试。';
+}
+
 async function readApi<T>(response: Response): Promise<T> {
   let body: ApiResponse<T> | undefined;
   try {
@@ -96,7 +116,7 @@ async function readApi<T>(response: Response): Promise<T> {
     throw new WorkbenchApiError(response.ok ? '工作台响应格式无效。' : '图片工作台请求失败。');
   }
   if (!response.ok || String(body?.code ?? '') !== '0000' || body?.data === undefined) {
-    throw new WorkbenchApiError(text(body?.info) || '图片工作台请求失败。', String(body?.code ?? ''));
+    throw new WorkbenchApiError(userFacingApiInfo(text(body?.info), response.status), String(body?.code ?? ''));
   }
   assertSafePayload(body.data);
   return body.data;
@@ -110,6 +130,7 @@ function artifactPath(executionId: string, artifactId: string): string {
 export class HttpImageGenerationWorkbenchDataSource implements ImageGenerationWorkbenchDataSource {
   async generate(command: WorkbenchGenerationCommand): Promise<WorkbenchGenerationResult> {
     const form = new FormData();
+    if (command.executionId) form.append('executionId', command.executionId);
     form.append('sessionId', command.sessionId);
     form.append('prompt', command.prompt);
     form.append('mode', command.mode);
@@ -127,6 +148,18 @@ export class HttpImageGenerationWorkbenchDataSource implements ImageGenerationWo
       throw new WorkbenchApiError('无法连接图片工作台服务。');
     }
     return readApi<WorkbenchGenerationResult>(response);
+  }
+
+  async cancel(executionId: string): Promise<WorkbenchCancelResult> {
+    let response: Response;
+    try {
+      response = await apiFetch(`/api/v1/image-generation-workbench/executions/${encodeURIComponent(executionId)}/cancel`, {
+        method: 'POST', headers: { Accept: 'application/json' },
+      });
+    } catch {
+      throw new WorkbenchApiError('无法连接图片工作台服务，停止失败。');
+    }
+    return readApi<WorkbenchCancelResult>(response);
   }
 
   async history(sessionId: string, pageNo: number, pageSize: number): Promise<WorkbenchHistoryPage> {

@@ -15,24 +15,27 @@ import { WorkbenchLayout } from '@/components/layout/WorkbenchLayout';
 import { RouteLoading, RouteMessage } from '@/components/layout/RouteState';
 import { Button, Dialog, EmptyState, ErrorState, IconButton, InlineNotice, Skeleton } from '@/components/ui';
 import { TaskComposer } from '@/features/agents/TaskComposer';
-import { ConversationStream } from '@/features/conversation/ConversationStream';
 import type { PendingRunState } from '@/features/conversation/PendingRunMessage';
 import { buildConversationTurns } from '@/features/conversation/conversation-turns';
 import { ConversationTurnNavigator } from '@/features/conversation/ConversationTurnNavigator';
 import { useActiveTurnKey } from '@/features/conversation/useActiveTurnKey';
 import { CONVERSATION_SCROLL_INTENT_EVENT, type TurnJumpRequest } from '@/features/conversation/VirtualizedTurnList';
-import { UserInputDock } from '@/features/conversation/UserInputDock';
 import {
   deriveSessionUserInputs, dispatchComposerFocusEvent, requestComposerFocus, requestUserInputDockFocus,
   selectActiveUserInput,
 } from '@/features/conversation/user-input';
 import { clearContinuationEntry, peekContinuationEntry } from '@/features/home/resumeFocus';
+import { isPptxSelectionActive } from '@/features/artifacts/viewer/pptxEscapeLayers';
 import { useFollowLatestOutput } from '@/features/conversation/useFollowLatestOutput';
 import { projectRuntimeOperations } from '@/domain/runtime/runtime-operation';
 import { selectSessionRuns } from '@/domain/runtime/selectors';
-import { isTerminalStatus, type RuntimeConsoleState, type SupersedeFailureInfo } from '@/domain/runtime/types';
+import { isTerminalStatus, type RuntimeConsoleState, type SupersedeFailureInfo, type UserInputStatus } from '@/domain/runtime/types';
+import { RECONNECTING_COPY, REPLAY_FALLBACK_COPY } from '@/domain/runtime/stream-copy';
 import type { UserInputAnswerItem } from '@/gateways/RuntimeDataSource';
-import { resolveWorkspaceView, type RuntimeWorkspaceTarget } from '@/features/runtime-workspace/runtime-workspace-target';
+import {
+  latestOperationTarget, resolveWorkspaceView, runtimeWorkspaceTargetKey, targetIsFailedDetail,
+  type RuntimeWorkspaceTarget,
+} from '@/features/runtime-workspace/runtime-workspace-target';
 import { useRuntimeWorkspaceSelection } from '@/features/runtime-workspace/useRuntimeWorkspaceSelection';
 import { GenUiActionBridge } from '@/features/genui/GenUiActionBridge';
 import { projectGenUiCanvases } from '@/features/genui/projectGenUiCanvases';
@@ -69,6 +72,16 @@ function isPromptContextBudgetMessage(message?: string): boolean {
  */
 const RuntimeWorkspace = lazy(() => import('@/features/runtime-workspace/RuntimeWorkspace')
   .then((module) => ({ default: module.RuntimeWorkspace })));
+
+/**
+ * T-20261216-257：对话流与 HITL 回答面板按需装载，聊天路由静态闭包不携带
+ * 会话渲染树（工具内联详情/虚拟列表）与 HITL 面板；壳、输入框与检查器入口保持立即渲染。
+ * Suspense 占位只展示可读状态，不改变发送/停止/回放/虚拟化行为。
+ */
+const ConversationStream = lazy(() => import('@/features/conversation/ConversationStream')
+  .then((module) => ({ default: module.ConversationStream })));
+const UserInputDock = lazy(() => import('@/features/conversation/UserInputDock')
+  .then((module) => ({ default: module.UserInputDock })));
 
 function runStatusLabel(status?: string): string {
   if (status === 'CONNECTING' || status === 'RUNNING') return '运行中';
@@ -215,9 +228,7 @@ function presentCancelError(error: unknown, runStatus?: string): ErrorPresentati
 export function ConnectionStatusNotice({ streamState }: { streamState: RuntimeConsoleState['streamState'] }) {
   if (streamState !== 'RECONNECTING' && streamState !== 'REPLAY_FALLBACK') return null;
   return <div className="wb-connection-notice" role="status" aria-live="polite" data-testid="connection-notice">
-    {streamState === 'RECONNECTING'
-      ? '连接中断，正在重新连接…'
-      : '实时连接不可用，正在通过历史回放跟踪运行。'}
+    {streamState === 'RECONNECTING' ? RECONNECTING_COPY : REPLAY_FALLBACK_COPY}
   </div>;
 }
 
@@ -527,23 +538,53 @@ export function ChatPage() {
   // T-11：delta 只更新草稿、不新增事件；把草稿文本长度纳入 changeKey 才能跟随增长。
   const liveDraftVersion = Object.values(state.llmDraftsByInvocationId ?? {})
     .reduce((sum, draft) => sum + draft.content.length + draft.reasoning.length, 0);
-  const { onScroll, hasUnreadOutput, returnToLatest } = useFollowLatestOutput(
+  const { onScroll, hasUnreadOutput, returnToLatest, suppressAutoFollow } = useFollowLatestOutput(
     conversationRef,
     `${state.activeSessionId}:${state.selectedRunId ?? ''}:${activeEvents.length}:${liveDraftVersion}:${state.streamState}`,
     state.activeSessionId,
   );
   const sessionRunIds = useMemo(() => state.runIdsBySession[state.activeSessionId] ?? [], [state.activeSessionId, state.runIdsBySession]);
+  // 逐轮导航与虚拟化消费同一轮模型；流式 delta 只改 Run 内部，不改变轮数组身份。
+  // 顺序必须与画面一致：RUN_CREATED 前插、历史快照后插，id 数组顺序不可直接展示。
+  const turnRuns = useMemo(
+    () => selectSessionRuns({
+      activeSessionId: state.activeSessionId,
+      runIdsBySession: state.runIdsBySession,
+      runsById: state.runsById,
+    }),
+    [state.activeSessionId, state.runIdsBySession, state.runsById],
+  );
+  // 检查器/列表按 startedAt 升序展示：最后一项是最新 Run；不能被 live 前插/历史后插顺序误导。
+  const orderedSessionRunIds = useMemo(() => {
+    const order = new Map(turnRuns.map((run, index) => [run.runId, index]));
+    return [...sessionRunIds].sort((left, right) => {
+      const leftOrder = order.get(left);
+      const rightOrder = order.get(right);
+      if (leftOrder !== undefined && rightOrder !== undefined) return leftOrder - rightOrder;
+      return (state.runsById[left]?.startedAt ?? '').localeCompare(state.runsById[right]?.startedAt ?? '');
+    });
+  }, [sessionRunIds, state.runsById, turnRuns]);
+  // T-09：会话内问题投影只读消费 Runtime Event 与查询结果，不读取后端表。
+  // 轮模型、导航、检查器和 Dock 共用这一份快照，避免同一问题在不同区域显示成相反状态。
+  const userInputSnapshots = useMemo(() => deriveSessionUserInputs(sessionRunIds, state.runsById, state.eventsByRunId,
+    userInputsByRequestId, userInputQueryByRunId, answerErrorsByRequestId, answeringRequestIds, state.activeSessionId),
+  [answerErrorsByRequestId, answeringRequestIds, sessionRunIds, state.activeSessionId, state.eventsByRunId, state.runsById,
+    userInputQueryByRunId, userInputsByRequestId]);
+  const userInputStatusByRunId = useMemo<Record<string, UserInputStatus>>(() => {
+    const statuses: Record<string, UserInputStatus> = {};
+    Object.entries(userInputSnapshots).forEach(([runId, snapshot]) => { statuses[runId] = snapshot.status; });
+    return statuses;
+  }, [userInputSnapshots]);
   /** 当前会话最近一条仍在执行（CONNECTING/RUNNING）的 Run，用于停止入口。 */
   const activeRunId = useMemo(() => {
-    for (let index = sessionRunIds.length - 1; index >= 0; index -= 1) {
-      const runId = sessionRunIds[index];
-      const run = state.runsById[runId];
+    for (let index = turnRuns.length - 1; index >= 0; index -= 1) {
+      const run = turnRuns[index];
       // 回放中仍为 RUNNING 的 Run 可能在服务端继续执行；保留停止入口，由服务端 409/终态判定。
       // 已被服务端判定不可停止（409/404）的 Run 不再算活跃，避免把会话锁成只读。
-      if (run && !unstoppableRunIds.has(runId) && (run.status === 'CONNECTING' || run.status === 'RUNNING')) return runId;
+      if (!unstoppableRunIds.has(run.runId) && (run.status === 'CONNECTING' || run.status === 'RUNNING')) return run.runId;
     }
     return undefined;
-  }, [sessionRunIds, state.runsById, unstoppableRunIds]);
+  }, [turnRuns, unstoppableRunIds]);
   // RUN_CREATED 到达后由真实 Run 接管，本地 pending 不再参与渲染，避免重复用户气泡。
   const pendingRun = pending && !(pending.runId && state.runsById[pending.runId])
     ? { task: pending.task, stage: pending.stage, attachments: pending.attachments }
@@ -558,17 +599,6 @@ export function ChatPage() {
     setRegeneratingRunId(undefined);
     setSupersedeNotice(undefined);
   }, [sessionId]);
-
-  // 逐轮导航与虚拟化消费同一轮模型；流式 delta 只改 Run 内部，不改变轮数组身份。
-  // 顺序必须与画面一致：RUN_CREATED 前插、历史快照后插，id 数组顺序不可直接展示。
-  const turnRuns = useMemo(
-    () => selectSessionRuns({
-      activeSessionId: state.activeSessionId,
-      runIdsBySession: state.runIdsBySession,
-      runsById: state.runsById,
-    }),
-    [state.activeSessionId, state.runIdsBySession, state.runsById],
-  );
   /**
    * T-20261214-185 P2-1：刷新/回放/切会话后从会话内 run.task 恢复代码区注释。
    * 必须与画面同源：turnRuns 由 selectSessionRuns 生成（startedAt 升序、跳过
@@ -610,21 +640,35 @@ export function ChatPage() {
       hydrationByRunId: turnHydration,
       reconnectingRunIds,
       eventCountByRunId: turnEventCountByRunId,
+      userInputStatusByRunId,
     }),
-    [pendingRun?.task, reconnectingRunIds, turnEventCountByRunId, turnHydration, turnRuns],
+    [pendingRun?.task, reconnectingRunIds, turnEventCountByRunId, turnHydration, turnRuns, userInputStatusByRunId],
   );
   // S2b：Composer 只消费实测上下文；活跃 Run 优先，否则取会话最新 Run。
   // 旧回放缺少字段时隐藏；仍在运行的 Run 尚无实测时显示“等待用量”。
+  // P3：Run 已结束且无实测时隐藏等待态，终态不再常驻“等待用量/等待汇总”。
   const contextUsageRunId = activeRunId ?? turnRuns.at(-1)?.runId;
   const contextUsageRun = contextUsageRunId ? state.runsById[contextUsageRunId] : undefined;
+  const contextRunSettled = Boolean(contextUsageRun
+    && contextUsageRun.status !== 'WAITING_USER_INPUT' && isTerminalStatus(contextUsageRun.status));
   const composerContextUsage = contextUsageRun?.contextUsage
-    ?? (contextUsageRun && !contextUsageRun.isHistorical ? null : undefined);
+    ?? (contextUsageRun && !contextUsageRun.isHistorical && !contextRunSettled ? null : undefined);
   const turnKeys = useMemo(() => conversationTurns.map((turn) => turn.key), [conversationTurns]);
   const activeTurnKey = useActiveTurnKey(conversationRef, turnKeys);
   // 逐轮导航点选：先确保目标回合已水合，再提交滚动定位；重复跳转命中缓存不重复请求。
   const jumpToTurn = useCallback((key: string) => {
     turnJumpToken.current += 1;
     const token = turnJumpToken.current;
+    const isLatestTurn = conversationTurns.at(-1)?.key === key;
+    if (isLatestTurn) {
+      // 回到最新轮：恢复自动跟随并立即回到最新位置（不抑制后续流式输出）。
+      returnToLatest();
+    } else {
+      // P1-3：点选旧轮时先同步声明导航意图，再等待水合；水合完成后的
+      // changeKey（events/selectedRunId）不得触发自动贴底覆盖目标位置。
+      suppressAutoFollow();
+      conversationRef.current?.dispatchEvent(new Event(CONVERSATION_SCROLL_INTENT_EVENT));
+    }
     const turn = conversationTurns.find((item) => item.key === key);
     if (!turn?.runId || (turn.hydration ?? 'ready') === 'ready') {
       setTurnJump({ key, token });
@@ -634,7 +678,7 @@ export function ChatPage() {
       // 期间用户又点了别的轮：只让最后一次跳转生效。
       if (turnJumpToken.current === token) setTurnJump({ key, token });
     });
-  }, [conversationTurns, hydrateTurn]);
+  }, [conversationTurns, hydrateTurn, returnToLatest, suppressAutoFollow]);
 
   // T-154：虚拟窗口内的旧回合按需水合；Provider 按 runId 去重/缓存。
   const handleTurnVisible = useCallback((key: string) => {
@@ -701,6 +745,55 @@ export function ChatPage() {
     window.requestAnimationFrame(() => requestComposerFocus());
   }, [state.runsById]);
 
+  /**
+   * C2：从首页运行中续接进入后，焦点落在最新 Run 的状态节点；Run 自然完成时
+   * 该节点可能因摘要键变化被卸载，焦点掉到 BODY。仅当“原状态节点已卸载且焦点
+   * 确实丢在 BODY/无焦点”时把焦点还给 #task-input；用户已移到其它控件不抢焦。
+   */
+  const runStatusFocusRef = useRef<{ runId: string; element: HTMLElement } | null>(null);
+  useEffect(() => {
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) {
+        runStatusFocusRef.current = null;
+        return;
+      }
+      const article = target.closest<HTMLElement>('[data-run-id]');
+      const runId = article?.dataset.runId;
+      if (!article || !runId) {
+        runStatusFocusRef.current = null;
+        return;
+      }
+      const isStatusNode = target === article
+        || Boolean(target.closest('[data-run-summary], [role="status"]'));
+      runStatusFocusRef.current = isStatusNode ? { runId, element: target } : null;
+    };
+    document.addEventListener('focusin', onFocusIn);
+    return () => document.removeEventListener('focusin', onFocusIn);
+  }, []);
+  useEffect(() => {
+    const record = runStatusFocusRef.current;
+    if (!record) return;
+    const status = state.runsById[record.runId]?.status;
+    if (!status || !isTerminalStatus(status)) return;
+    runStatusFocusRef.current = null;
+    const active = document.activeElement;
+    // 原状态节点仍持有焦点：没有丢焦，不动。
+    if (active === record.element && record.element.isConnected) return;
+    const focusLost = active === null || active === document.body || active === document.documentElement
+      || !(active instanceof HTMLElement) || !active.isConnected;
+    // 用户已把焦点移到其它可交互控件：不抢焦。
+    if (!focusLost) return;
+    // 节点仍在 DOM 且只是用户点了空白处：不是状态节点卸载导致，不抢焦。
+    if (record.element.isConnected && active === document.body) return;
+    window.requestAnimationFrame(() => {
+      const current = document.activeElement;
+      const stillLost = current === null || current === document.body || current === document.documentElement
+        || !(current instanceof HTMLElement) || !current.isConnected;
+      if (stillLost) requestComposerFocus();
+    });
+  }, [state.runsById]);
+
   /** 停止失败时把焦点送到可操作错误（重试/刷新按钮），避免按钮卸载后落到 BODY。 */
   useEffect(() => {
     if (!cancelFailure) return;
@@ -721,7 +814,7 @@ export function ChatPage() {
   const workspaceTargets = useMemo<RuntimeWorkspaceTarget[]>(() => {
     const targets: RuntimeWorkspaceTarget[] = [];
     const sessionRunIdSet = new Set(sessionRunIds);
-    sessionRunIds.forEach((runId) => {
+    orderedSessionRunIds.forEach((runId) => {
       genUiCanvasesByRunId[runId]?.forEach((canvas) => targets.push({ kind: 'genui', runId, canvasId: canvas.id }));
       desktopControls.filter((control) => control.sourceRunId === runId).forEach((control) =>
         targets.push({ kind: 'desktop', runId, controlId: control.controlId }));
@@ -736,20 +829,14 @@ export function ChatPage() {
       if (sessionRunIdSet.has(draft.runId)) targets.push({ kind: 'args-draft', runId: draft.runId, toolCallId: draft.toolCallId });
     });
     return targets;
-  }, [operationsByRunId, genUiCanvasesByRunId, sessionRunIds, state.artifactsById, desktopControls, state.toolArgsDraftsByToolCallId]);
+  }, [operationsByRunId, genUiCanvasesByRunId, orderedSessionRunIds, sessionRunIds, state.artifactsById, desktopControls, state.toolArgsDraftsByToolCallId]);
+  const latestSessionRun = turnRuns.at(-1);
+  const latestSessionRunId = latestSessionRun?.runId;
+  const latestSessionRunStatus = latestSessionRun?.status;
   const latestActivityTarget = useMemo<RuntimeWorkspaceTarget | undefined>(() => {
-    for (let index = sessionRunIds.length - 1; index >= 0; index -= 1) {
-      const runId = sessionRunIds[index];
-      const operations = operationsByRunId[runId];
-      if (!operations?.length) continue;
-      const operation = operations.at(-1)!;
-      const stage = operation.stages.at(-1);
-      return stage
-        ? { kind: 'stage', runId, operationId: operation.operationId, stageId: stage.stageId }
-        : { kind: 'operation', runId, operationId: operation.operationId };
-    }
-    return undefined;
-  }, [operationsByRunId, sessionRunIds]);
+    if (!latestSessionRunId) return undefined;
+    return latestOperationTarget(latestSessionRunId, operationsByRunId[latestSessionRunId] ?? [], latestSessionRunStatus);
+  }, [latestSessionRunId, latestSessionRunStatus, operationsByRunId]);
   // P2-1：自动打开必须绑定当前 Run；sessionRunIds 的顺序不保证 live Run 在末尾。
   const activeRunOperationTarget = useMemo<RuntimeWorkspaceTarget | undefined>(() => {
     if (!activeRunId) return undefined;
@@ -757,18 +844,16 @@ export function ChatPage() {
     return operation ? { kind: 'operation', runId: activeRunId, operationId: operation.operationId } : undefined;
   }, [activeRunId, operationsByRunId]);
   const latestArtifactTarget = useMemo<RuntimeWorkspaceTarget | undefined>(() => {
-    for (let runIndex = sessionRunIds.length - 1; runIndex >= 0; runIndex -= 1) {
-      const runId = sessionRunIds[runIndex];
-      const events = state.eventsByRunId[runId] ?? [];
-      for (let eventIndex = events.length - 1; eventIndex >= 0; eventIndex -= 1) {
-        const event = events[eventIndex];
-        if (event.eventType !== 'ARTIFACT_CREATED') continue;
-        const artifactId = (event.payload as { artifactId?: string }).artifactId;
-        if (artifactId && state.artifactsById[artifactId]) return { kind: 'artifact', runId, artifactId };
-      }
+    if (!latestSessionRunId) return undefined;
+    const events = state.eventsByRunId[latestSessionRunId] ?? [];
+    for (let eventIndex = events.length - 1; eventIndex >= 0; eventIndex -= 1) {
+      const event = events[eventIndex];
+      if (event.eventType !== 'ARTIFACT_CREATED') continue;
+      const artifactId = (event.payload as { artifactId?: string }).artifactId;
+      if (artifactId && state.artifactsById[artifactId]) return { kind: 'artifact', runId: latestSessionRunId, artifactId };
     }
     return undefined;
-  }, [sessionRunIds, state.artifactsById, state.eventsByRunId]);
+  }, [latestSessionRunId, state.artifactsById, state.eventsByRunId]);
   const workspace = useRuntimeWorkspaceSelection(state.activeSessionId, workspaceTargets, latestActivityTarget, latestArtifactTarget);
   const lastAutoOpenedDesktop = useRef('');
   const lastAutoOpenedCanvas = useRef('');
@@ -777,6 +862,10 @@ export function ChatPage() {
   const manuallyClosedRun = useRef('');
   // 新 Run 自动打开时，首个操作还没入投影：等 activeRunId 对应的操作出现后再绑定 target。
   const autoOpenPendingRun = useRef<string | undefined>(undefined);
+  // P1-2：记录检查器当前是否自动跟随某个 Run/目标；用户手动选择后停止跟随。
+  const autoFollowRunId = useRef<string | undefined>(undefined);
+  const autoFollowTargetKey = useRef<string | undefined>(undefined);
+  const previousLatestSessionRunId = useRef<string | undefined>(undefined);
   // “全部产物”由用户主动清空 artifactId：URL 更新前跳过旧 artifactId 的重新选中帧。
   const clearedArtifactIntent = useRef<string | undefined>(undefined);
 
@@ -805,11 +894,6 @@ export function ChatPage() {
     if (sessionArchived || sessionViewState === 'NOT_FOUND') forgetComposerDraft(sessionId);
   }, [forgetComposerDraft, sessionArchived, sessionId, sessionViewState]);
 
-  // T-09：会话内问题投影只读消费 Runtime Event 与查询结果，不读取后端表。
-  const userInputSnapshots = useMemo(() => deriveSessionUserInputs(sessionRunIds, state.runsById, state.eventsByRunId,
-    userInputsByRequestId, userInputQueryByRunId, answerErrorsByRequestId, answeringRequestIds, state.activeSessionId),
-  [answerErrorsByRequestId, answeringRequestIds, sessionRunIds, state.activeSessionId, state.eventsByRunId, state.runsById,
-    userInputQueryByRunId, userInputsByRequestId]);
   const activeUserInput = useMemo(() => selectActiveUserInput(sessionRunIds, state.runsById, userInputSnapshots, state.activeSessionId),
     [sessionRunIds, state.activeSessionId, state.runsById, userInputSnapshots]);
   const dockVisible = Boolean(activeUserInput && !sessionArchived);
@@ -829,7 +913,9 @@ export function ChatPage() {
     suppressInspectorAutoFocusUntil.current = 0;
     inspectorAutoFocusSuppressed.current = false;
     autoOpenPendingRun.current = undefined;
-    manuallyClosedRun.current = workspace.target?.runId ?? runIdForInspector ?? sessionRunIds.at(-1) ?? '';
+    autoFollowRunId.current = undefined;
+    autoFollowTargetKey.current = undefined;
+    manuallyClosedRun.current = workspace.target?.runId ?? runIdForInspector ?? latestSessionRunId ?? '';
     if (!runIdPath) { inspector.closePanel(); return; }
     // 关闭路径驱动的 Run 检查器时退回会话 URL，保留其它查询参数。
     const params = new URLSearchParams(location.search);
@@ -838,7 +924,7 @@ export function ChatPage() {
     params.delete('artifactId');
     const search = params.toString();
     navigate(`/c/${sessionId}${search ? `?${search}` : ''}`, { replace: true });
-  }, [inspector, location.search, navigate, runIdForInspector, runIdPath, sessionId, sessionRunIds, workspace.target?.runId]);
+  }, [inspector, latestSessionRunId, location.search, navigate, runIdForInspector, runIdPath, sessionId, workspace.target?.runId]);
 
   useEffect(() => {
     if (inspectorOpen && !wasInspectorOpen.current) {
@@ -885,15 +971,25 @@ export function ChatPage() {
   /**
    * T-20261214-175：检查器打开且焦点在 HITL Dock 内时，Escape 只交给 Dock 收起，
    * 不让外层 Dialog 一并关闭（否则焦点会被 Dialog 的关闭流程带到“打开检查器”）。
-   * 焦点在检查器内部时保持原有 Escape 关闭语义。
+   * T-20261217-314 R4：PPTX 元素选择模式激活时，Esc 先由渲染器分层消费（清选择/退出选择），
+   * Dialog 不得关闭检查器；普通模式 Esc 仍按原语义关闭。
    */
   const handleInspectorEscapeKeyDown = useCallback((event: KeyboardEvent) => {
     const active = document.activeElement;
+    // 弹层先于宿主消费 Escape；保留焦点在排序触发器，第二次才关闭检查器。
+    if (active?.matches('[role="combobox"][aria-expanded="true"]')) {
+      event.preventDefault();
+      return;
+    }
     const dockRoot = document.querySelector<HTMLElement>('[data-user-input-dock]');
-    if (!dockRoot || !(active instanceof HTMLElement) || !dockRoot.contains(active)) return;
-    // 收起状态没有 body：Escape 仍按原语义关闭检查器。
-    if (!dockRoot.querySelector('#user-input-dock-body')) return;
-    event.preventDefault();
+    if (dockRoot && active instanceof HTMLElement && dockRoot.contains(active)) {
+      // 收起状态没有 body：Escape 仍按原语义关闭检查器。
+      if (dockRoot.querySelector('#user-input-dock-body')) {
+        event.preventDefault();
+        return;
+      }
+    }
+    if (isPptxSelectionActive()) event.preventDefault();
   }, []);
 
   /** Dialog 默认会把焦点放到第一个可聚焦控件；仅“回答后自动打开”的一次性抑制。 */
@@ -920,6 +1016,8 @@ export function ChatPage() {
       ? workspace.target.artifactId
       : inspector.artifactId;
     autoOpenPendingRun.current = undefined;
+    autoFollowRunId.current = undefined;
+    autoFollowTargetKey.current = undefined;
     workspace.selectView('artifacts');
     inspector.selectPanel('artifacts');
   }, [inspector, workspace]);
@@ -930,6 +1028,9 @@ export function ChatPage() {
     inspectorAutoOpened.current = false;
     clearedArtifactIntent.current = undefined;
     autoOpenPendingRun.current = undefined;
+    // 用户手动选择后不再自动跟随最新 Run/目标，直到下一次新 Run 自动打开。
+    autoFollowRunId.current = undefined;
+    autoFollowTargetKey.current = undefined;
     hostTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     workspace.select(target);
     if (target.kind === 'args-draft') {
@@ -956,6 +1057,9 @@ export function ChatPage() {
     autoOpenedProcessRuns.current = new Set();
     manuallyClosedRun.current = '';
     autoOpenPendingRun.current = undefined;
+    autoFollowRunId.current = undefined;
+    autoFollowTargetKey.current = undefined;
+    previousLatestSessionRunId.current = undefined;
     clearedArtifactIntent.current = undefined;
     inspectorAutoOpened.current = false;
     suppressInspectorAutoFocusUntil.current = 0;
@@ -995,21 +1099,19 @@ export function ChatPage() {
   /** 深链到 /runs/:runId 时，把检查器定位到该 Run 最近的活动或产物。 */
   const runWorkspaceTarget = useMemo<RuntimeWorkspaceTarget | undefined>(() => {
     if (!runIdForInspector) return undefined;
-    const operation = (operationsByRunId[runIdForInspector] ?? []).at(-1);
-    if (operation) {
-      const stage = operation.stages.at(-1);
-      return stage
-        ? { kind: 'stage', runId: runIdForInspector, operationId: operation.operationId, stageId: stage.stageId }
-        : { kind: 'operation', runId: runIdForInspector, operationId: operation.operationId };
-    }
+    const target = latestOperationTarget(runIdForInspector, operationsByRunId[runIdForInspector] ?? [],
+      state.runsById[runIdForInspector]?.status);
+    if (target) return target;
     const artifact = Object.values(state.artifactsById).find((item) => item.runId === runIdForInspector);
     return artifact ? { kind: 'artifact', runId: runIdForInspector, artifactId: artifact.artifactId } : undefined;
-  }, [runIdForInspector, operationsByRunId, state.artifactsById]);
+  }, [runIdForInspector, operationsByRunId, state.artifactsById, state.runsById]);
 
   useEffect(() => {
     if (runResolution !== 'FOUND' || !runWorkspaceTarget || panel !== 'process') return;
     if (workspace.target?.runId === runWorkspaceTarget.runId) return;
     autoOpenPendingRun.current = undefined;
+    autoFollowRunId.current = undefined;
+    autoFollowTargetKey.current = undefined;
     workspace.select(runWorkspaceTarget);
   }, [runResolution, runWorkspaceTarget, panel, workspace]);
 
@@ -1028,6 +1130,8 @@ export function ChatPage() {
     if (!artifact?.runId) return;
     if (workspace.target?.kind === 'artifact' && workspace.target.artifactId === artifact.artifactId) return;
     autoOpenPendingRun.current = undefined;
+    autoFollowRunId.current = undefined;
+    autoFollowTargetKey.current = undefined;
     workspace.select({ kind: 'artifact', runId: artifact.runId, artifactId: artifact.artifactId });
   }, [panel, inspector.artifactId, state.artifactsById, workspace]);
 
@@ -1042,13 +1146,15 @@ export function ChatPage() {
     if (lastAutoOpenedDesktop.current === key) return;
     lastAutoOpenedDesktop.current = key;
     inspectorAutoOpened.current = true;
+    autoFollowRunId.current = undefined;
+    autoFollowTargetKey.current = undefined;
     inspector.openPanel('desktop');
     workspace.select({ kind: 'desktop', runId: pending.sourceRunId, controlId: pending.controlId });
   }, [desktopControls, state.activeSessionId, workspace, inspector]);
 
   useEffect(() => {
-    for (let runIndex = sessionRunIds.length - 1; runIndex >= 0; runIndex -= 1) {
-      const runId = sessionRunIds[runIndex];
+    for (let runIndex = turnRuns.length - 1; runIndex >= 0; runIndex -= 1) {
+      const runId = turnRuns[runIndex].runId;
       if (state.runsById[runId]?.isHistorical) continue;
       const publication = [...(operationsByRunId[runId] ?? [])].reverse()
         .find((operation) => operation.canvasPresentation?.data.openInPanel
@@ -1059,12 +1165,14 @@ export function ChatPage() {
       if (lastAutoOpenedCanvas.current === key) break;
       lastAutoOpenedCanvas.current = key;
       autoOpenPendingRun.current = undefined;
+      autoFollowRunId.current = undefined;
+      autoFollowTargetKey.current = undefined;
       inspectorAutoOpened.current = true;
       inspector.openPanel('artifacts');
       workspace.select({ kind: 'artifact', runId, artifactId });
       break;
     }
-  }, [operationsByRunId, sessionRunIds, state.activeSessionId, state.artifactsById, state.runsById, workspace, inspector]);
+  }, [operationsByRunId, turnRuns, state.activeSessionId, state.artifactsById, state.runsById, workspace, inspector]);
 
   useEffect(() => {
     // T-20261214-183（D-079）：≤900 的检查器是全屏 sheet，普通 Run 自动打开会遮挡
@@ -1081,13 +1189,73 @@ export function ChatPage() {
     autoOpenedProcessRuns.current.add(activeRunId);
     inspectorAutoOpened.current = true;
     inspector.openPanel('process');
+    autoFollowRunId.current = activeRunId;
     if (activeRunOperationTarget) {
       workspace.select(activeRunOperationTarget);
+      autoFollowTargetKey.current = runtimeWorkspaceTargetKey(activeRunOperationTarget);
     } else {
       // 新 Run 还没有操作；等它的首个操作进入投影后再绑定，而不是沿用上一 Run 的 latestOperationTarget。
       autoOpenPendingRun.current = activeRunId;
+      autoFollowTargetKey.current = undefined;
     }
   }, [activeRunId, activeRunOperationTarget, dockedHost, inspectorOpen, state.runsById, workspace, inspector]);
+
+  // P1-2：HITL 续跑/新开 Run 时检查器已打开也要跟随最新 Run，先清掉旧 Run 详情，
+  // 等新 Run 首个操作入投影后再绑定；URL 深链或用户正在看更早历史 Run 时不抢占。
+  useEffect(() => {
+    const previous = previousLatestSessionRunId.current;
+    previousLatestSessionRunId.current = latestSessionRunId;
+    if (!latestSessionRunId || !previous || previous === latestSessionRunId) return;
+    if (!inspectorOpen || runIdPath || inspector.runParam) return;
+    if (resolveWorkspaceView(workspace.target, panel, workspace.view) !== 'process') return;
+    const targetRunId = workspace.target?.runId;
+    if (targetRunId && targetRunId !== previous && targetRunId !== latestSessionRunId) return;
+    const latestRun = state.runsById[latestSessionRunId];
+    if (!latestRun || latestRun.isHistorical) return;
+    autoOpenedProcessRuns.current.add(latestSessionRunId);
+    autoFollowRunId.current = latestSessionRunId;
+    autoFollowTargetKey.current = undefined;
+    const operations = operationsByRunId[latestSessionRunId] ?? [];
+    const latestOperation = operations.at(-1);
+    const target = latestRun.status === 'COMPLETED'
+      ? latestOperationTarget(latestSessionRunId, operations, latestRun.status)
+      : latestOperation
+        ? { kind: 'operation' as const, runId: latestSessionRunId, operationId: latestOperation.operationId }
+        : undefined;
+    if (target) {
+      workspace.select(target);
+      autoFollowTargetKey.current = runtimeWorkspaceTargetKey(target);
+    } else {
+      // 新 Run 还没有操作：立即清掉旧 ask_user/旧 token 详情，回退到新 Run 概览等首个操作。
+      autoOpenPendingRun.current = latestSessionRunId;
+      workspace.clearTarget();
+    }
+  }, [latestSessionRunId, inspectorOpen, runIdPath, inspector.runParam, panel,
+    workspace, state.runsById, operationsByRunId]);
+
+  // P1-2：成功 Run 结束时，若自动选中的详情还停在失败/中止的子步骤，改选最新可用步骤；
+  // 全 Run 只有失败步骤时清空 target，失败步骤保留为过程列表项，不作为当前详情标题。
+  useEffect(() => {
+    if (!latestSessionRunId || latestSessionRunStatus !== 'COMPLETED') return;
+    const latestRun = state.runsById[latestSessionRunId];
+    if (!latestRun || latestRun.isHistorical) return;
+    if (!inspectorOpen || runIdPath || inspector.runParam) return;
+    if (resolveWorkspaceView(workspace.target, panel, workspace.view) !== 'process') return;
+    const target = workspace.target;
+    if (!target || target.runId !== latestSessionRunId) return;
+    if (autoFollowRunId.current !== latestSessionRunId) return;
+    if (autoFollowTargetKey.current !== runtimeWorkspaceTargetKey(target)) return;
+    if (!targetIsFailedDetail(target, operationsByRunId)) return;
+    const next = latestOperationTarget(latestSessionRunId, operationsByRunId[latestSessionRunId] ?? [], latestRun.status);
+    if (next) {
+      workspace.select(next);
+      autoFollowTargetKey.current = runtimeWorkspaceTargetKey(next);
+    } else {
+      workspace.clearTarget();
+      autoFollowTargetKey.current = undefined;
+    }
+  }, [latestSessionRunId, latestSessionRunStatus, operationsByRunId, state.runsById,
+    inspectorOpen, runIdPath, inspector.runParam, panel, workspace]);
 
   /**
    * T-20261214-175：≤900 的检查器是全屏 sheet，会整块盖住 HITL Dock。
@@ -1110,7 +1278,10 @@ export function ChatPage() {
       return;
     }
     autoOpenPendingRun.current = undefined;
-    workspace.select({ kind: 'operation', runId: pendingRunId, operationId: pendingOperation.operationId });
+    const pendingTarget: RuntimeWorkspaceTarget = { kind: 'operation', runId: pendingRunId, operationId: pendingOperation.operationId };
+    workspace.select(pendingTarget);
+    autoFollowRunId.current = pendingRunId;
+    autoFollowTargetKey.current = runtimeWorkspaceTargetKey(pendingTarget);
   }, [operationsByRunId, workspace]);
 
   // 归档会话允许只读打开：输入区禁用并给出提示。
@@ -1423,7 +1594,7 @@ export function ChatPage() {
       onEmbeddedClose={closeInspector}
       view={resolveWorkspaceView(workspace.target, panel, workspace.view)}
       target={workspace.target}
-      sessionRunIds={sessionRunIds}
+      sessionRunIds={orderedSessionRunIds}
       operationsByRunId={operationsByRunId}
       genUiCanvasesByRunId={genUiCanvasesByRunId}
       artifactsById={state.artifactsById}
@@ -1440,6 +1611,8 @@ export function ChatPage() {
       onClearArtifactSelection={openArtifactsList}
       onViewChange={(view) => {
         autoOpenPendingRun.current = undefined;
+        autoFollowRunId.current = undefined;
+        autoFollowTargetKey.current = undefined;
         workspace.selectView(view);
         inspector.selectPanel(panelForView(view));
       }}
@@ -1447,6 +1620,7 @@ export function ChatPage() {
       onCollapsedChange={() => undefined}
       onFocusedChange={() => undefined}
       runsById={state.runsById}
+      userInputStatusByRunId={userInputStatusByRunId}
       eventsByRunId={state.eventsByRunId}
       session={activeSessionSummary ?? {
         sessionId, title: activeSessionTitle, updatedAt: '', runCount: sessionRunIds.length,
@@ -1505,28 +1679,30 @@ export function ChatPage() {
             <ConnectionStatusNotice streamState={state.streamState} />
             <ConversationTurnNavigator turns={conversationTurns} activeKey={activeTurnKey} onJump={jumpToTurn} />
             <div className="conversation-scroll" ref={bindConversationNode} onScroll={onScroll} data-testid="conversation-scroll">
-              <ConversationStream state={state} operationsByRunId={operationsByRunId} desktopControls={desktopControls}
-                onCompleteDesktopControl={completeDesktopControl} workspaceTarget={workspace.target}
-                workspaceHostOpen={workspaceDetailMounted}
-                onWorkspaceSelect={selectWorkspaceTarget} onOpenArtifacts={openArtifactsList}
-                onSuggestionSelect={setSuggestedTask}
-                hasEarlierRuns={runsHasMore} loadingEarlierRuns={runsLoadingEarlier} onLoadEarlier={loadEarlier}
-                userInputsByRunId={userInputSnapshots} lastAnsweredRequestId={lastAnsweredRequestId}
-                onFocusUserInput={requestUserInputDockFocus} onResumeUserInput={handleResumeUserInput}
-                onContinue={() => handleContinueRun()}
-                pendingRun={pendingRun}
-                scrollElement={scrollElement} turnJump={turnJump}
-                turnHydration={turnHydration} reconnectingRunIds={reconnectingRunIds}
-                onHydrateTurn={(runId) => { void hydrateTurn(runId); }} onTurnVisible={handleTurnVisible}
-                onQuoteConversationSelection={handleQuoteConversationSelection}
-                supersede={{
-                  sessionArchived,
-                  busy: composer.submitting || Boolean(regeneratingRunId) || Boolean(revertingRunId),
-                  regeneratingRunId,
-                  onEditTurn: handleEditTurn,
-                  onRegenerateTurn: (runId) => { void handleRegenerateTurn(runId); },
-                  onRevertTurn: handleRevertTurn,
-                }} />
+              <Suspense fallback={<div className="conversation-stream-fallback" role="status">正在加载对话内容…</div>}>
+                <ConversationStream state={state} operationsByRunId={operationsByRunId} desktopControls={desktopControls}
+                  onCompleteDesktopControl={completeDesktopControl} workspaceTarget={workspace.target}
+                  workspaceHostOpen={workspaceDetailMounted}
+                  onWorkspaceSelect={selectWorkspaceTarget} onOpenArtifacts={openArtifactsList}
+                  onSuggestionSelect={setSuggestedTask}
+                  hasEarlierRuns={runsHasMore} loadingEarlierRuns={runsLoadingEarlier} onLoadEarlier={loadEarlier}
+                  userInputsByRunId={userInputSnapshots} lastAnsweredRequestId={lastAnsweredRequestId}
+                  onFocusUserInput={requestUserInputDockFocus} onResumeUserInput={handleResumeUserInput}
+                  onContinue={() => handleContinueRun()}
+                  pendingRun={pendingRun}
+                  scrollElement={scrollElement} turnJump={turnJump}
+                  turnHydration={turnHydration} reconnectingRunIds={reconnectingRunIds}
+                  onHydrateTurn={(runId) => { void hydrateTurn(runId); }} onTurnVisible={handleTurnVisible}
+                  onQuoteConversationSelection={handleQuoteConversationSelection}
+                  supersede={{
+                    sessionArchived,
+                    busy: composer.submitting || Boolean(regeneratingRunId) || Boolean(revertingRunId),
+                    regeneratingRunId,
+                    onEditTurn: handleEditTurn,
+                    onRegenerateTurn: (runId) => { void handleRegenerateTurn(runId); },
+                    onRevertTurn: handleRevertTurn,
+                  }} />
+              </Suspense>
             </div>
             <div className="chat-composer-shell">
               {hasUnreadOutput && <Button size="sm" variant="secondary" className="return-latest-button"
@@ -1541,12 +1717,14 @@ export function ChatPage() {
                 }} />
               </div>}
               {!runIdPath && (dockVisible && activeUserInput
-                ? <UserInputDock snapshot={activeUserInput} cancelling={cancellingUserInput}
-                    onAnswer={handleUserInputAnswer}
-                    onStop={() => handleCancelRun(activeUserInput.runId)}
-                    onRetryLoad={() => { void refreshUserInputs(activeUserInput.runId); }}
-                    onRefreshStatus={() => { void refreshUserInputs(activeUserInput.runId); }}
-                    onOpenRunningRun={(path) => navigate(path)} />
+                ? <Suspense fallback={<div role="status" data-user-input-dock-loading>正在加载回答面板…</div>}>
+                    <UserInputDock snapshot={activeUserInput} cancelling={cancellingUserInput}
+                      onAnswer={handleUserInputAnswer}
+                      onStop={() => handleCancelRun(activeUserInput.runId)}
+                      onRetryLoad={() => { void refreshUserInputs(activeUserInput.runId); }}
+                      onRefreshStatus={() => { void refreshUserInputs(activeUserInput.runId); }}
+                      onOpenRunningRun={(path) => navigate(path)} />
+                  </Suspense>
                 : <fieldset disabled={sessionArchived} aria-describedby={sessionArchived ? 'archived-session-notice' : undefined}
                     style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
                     <TaskComposer agents={state.agents} selectedAgentId={composer.selectedAgentId} sessionId={sessionId}
@@ -1556,6 +1734,7 @@ export function ChatPage() {
                       submitting={composer.submitting} onSubmit={submit} suggestedTask={suggestedTask}
                       contextUsage={composerContextUsage}
                       cachedPromptTokens={contextUsageRun?.tokenSummary?.cachedPromptTokens ?? null}
+                      contextSettled={contextRunSettled}
                       onOpenRunningRun={(path) => navigate(path)}
                       draft={composer.drafts[draftKey] ?? ''}
                       onDraftChange={(value) => {

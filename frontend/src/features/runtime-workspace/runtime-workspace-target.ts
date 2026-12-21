@@ -1,3 +1,6 @@
+import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
+import type { RunStatus } from '@/domain/runtime/types';
+
 export type RuntimeWorkspaceTarget =
   | { kind: 'operation'; runId: string; operationId: string }
   | { kind: 'stage'; runId: string; operationId: string; stageId: string }
@@ -60,4 +63,54 @@ export function runtimeWorkspaceTargetKey(target: RuntimeWorkspaceTarget): strin
   if (target.kind === 'stage') return `${target.runId}:operation:${target.operationId}:stage:${target.stageId}`;
   if (target.kind === 'args-draft') return `${target.runId}:args-draft:${target.toolCallId}`;
   return `${target.runId}:operation:${target.operationId}`;
+}
+
+/** 阶段状态是否仍表示“执行中/等待中”（终态后不得继续展示）。 */
+export function isExecutingStageStatus(status: string): boolean {
+  const lower = status.toLowerCase();
+  return lower === 'running' || lower === 'started' || lower === 'in_progress'
+    || lower === 'pending' || lower === 'queued';
+}
+
+/** 阶段状态是否表示失败/中止；成功 Run 的当前详情标题不得停在失败子步骤。 */
+export function isFailedStageStatus(status: string): boolean {
+  return /failed|cancel/iu.test(status);
+}
+
+/**
+ * P1-2：Run 最近活动 target。
+ * - 成功完成（COMPLETED）的 Run 跳过失败 Operation/阶段，失败步骤只留在过程列表；
+ * - 若整个 Run 只有失败步骤，不选任何详情 target，由过程概览承载。
+ */
+export function latestOperationTarget(
+  runId: string,
+  operations: readonly RuntimeOperation[],
+  runStatus?: RunStatus,
+): RuntimeWorkspaceTarget | undefined {
+  if (operations.length === 0) return undefined;
+  const successfulRun = runStatus === 'COMPLETED';
+  const operation = [...operations].reverse().find((item) => !successfulRun || item.state !== 'FAILED');
+  if (!operation) return undefined;
+  const stage = successfulRun
+    ? [...operation.stages].reverse().find((item) => !isFailedStageStatus(item.status))
+    : operation.stages.at(-1);
+  return stage
+    ? { kind: 'stage', runId, operationId: operation.operationId, stageId: stage.stageId }
+    : { kind: 'operation', runId, operationId: operation.operationId };
+}
+
+/** 当前 target 是否指向失败/中止的 Operation 或阶段（用于成功 Run 结束时降级）。 */
+export function targetIsFailedDetail(
+  target: RuntimeWorkspaceTarget | undefined,
+  operationsByRunId: Record<string, RuntimeOperation[]>,
+): boolean {
+  if (!target || (target.kind !== 'operation' && target.kind !== 'stage')) return false;
+  const operation = operationsByRunId[target.runId]?.find((item) => item.operationId === target.operationId);
+  if (!operation) return false;
+  if (operation.state === 'FAILED') return true;
+  if (target.kind === 'stage') {
+    const stage = operation.stages.find((item) => item.stageId === target.stageId);
+    return stage ? isFailedStageStatus(stage.status) : false;
+  }
+  return false;
 }

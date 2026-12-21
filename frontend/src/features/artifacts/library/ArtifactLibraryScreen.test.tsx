@@ -12,7 +12,9 @@ import type { ArtifactContentDataSource } from '../gateway/ArtifactContentDataSo
 import type { ArtifactViewV1 } from '../view/ArtifactView';
 
 vi.mock('./ArtifactLibraryApi', () => ({
-  artifactLibraryApi: { list: vi.fn(), detail: vi.fn(), remove: vi.fn() },
+  artifactLibraryApi: {
+    list: vi.fn(), detail: vi.fn(), remove: vi.fn(), batchDelete: vi.fn(), batchDownload: vi.fn(),
+  },
 }));
 
 function item(id: string, name: string): ArtifactViewV1 {
@@ -76,6 +78,10 @@ describe('ArtifactLibraryScreen', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(artifactLibraryApi.remove).mockResolvedValue(undefined);
+    vi.mocked(artifactLibraryApi.batchDownload).mockResolvedValue(new Blob(['zip']));
+    vi.mocked(artifactLibraryApi.batchDelete).mockResolvedValue({
+      requested: 1, deleted: 1, notFound: 0, items: [{ artifactId: 'a-1', status: 'DELETED' }],
+    });
   });
 
   afterEach(() => {
@@ -472,6 +478,115 @@ describe('ArtifactLibraryScreen', () => {
     expect(rule).toContain('min-height: 44px');
     // 桌面基础样式不新增该规则，避免抬高桌面工具栏。
     expect(css.slice(0, css.indexOf('@media (max-width: 900px)'))).not.toMatch(/\.toolbar \.filters button/);
+  });
+
+  it('时间筛选写入 URL 并把 createdAfter 传给列表接口，清除筛选一并移除', async () => {
+    const user = userEvent.setup();
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({ items: [item('a-1', '近七天.md')], nextCursor: null });
+    renderScreen();
+
+    await screen.findByText('近七天.md');
+    await user.click(screen.getByRole('combobox', { name: '时间范围' }));
+    await user.click(await screen.findByRole('option', { name: '最近7天' }));
+
+    await waitFor(() => {
+      const query = vi.mocked(artifactLibraryApi.list).mock.calls.at(-1)?.[0];
+      expect(query?.createdAfter).toEqual(expect.any(String));
+      const age = Date.now() - Date.parse(query!.createdAfter!);
+      expect(age).toBeGreaterThan(7 * 86400000 - 60000);
+      expect(age).toBeLessThan(7 * 86400000 + 60000);
+    });
+    expect(screen.getByTestId('location')).toHaveTextContent('/artifacts?range=7d');
+
+    await user.click(screen.getByRole('button', { name: '清除筛选' }));
+    await waitFor(() => expect(vi.mocked(artifactLibraryApi.list).mock.calls.at(-1)?.[0]?.createdAfter).toBeUndefined());
+    expect(screen.getByTestId('location')).not.toHaveTextContent('range=');
+  });
+
+  it('多选/全选当前页，筛选变化后清空选择', async () => {
+    const user = userEvent.setup();
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({
+      items: [item('a-1', '第一份.md'), item('a-2', '第二份.md')], nextCursor: null,
+    });
+    renderScreen();
+    await screen.findByText('第一份.md');
+
+    await user.click(screen.getByRole('checkbox', { name: '全选当前页' }));
+    expect(screen.getByRole('checkbox', { name: '选择 第一份.md' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: '选择 第二份.md' })).toBeChecked();
+    expect(screen.getByText('已选 2 个')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '批量下载' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '批量删除' })).toBeEnabled();
+
+    await user.click(screen.getByRole('combobox', { name: '类型' }));
+    await user.click(await screen.findByRole('option', { name: '报告' }));
+    await waitFor(() => expect(screen.getByText(/勾选后可批量下载或删除/)).toBeInTheDocument());
+    expect(screen.getByRole('checkbox', { name: '选择 第一份.md' })).not.toBeChecked();
+    expect(screen.queryByRole('button', { name: '批量下载' })).not.toBeInTheDocument();
+  });
+
+  it('批量下载调用接口保存 zip 并给出成功/失败反馈', async () => {
+    const user = userEvent.setup();
+    const createUrl = vi.fn(() => 'blob:batch');
+    const revokeUrl = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = createUrl;
+    URL.revokeObjectURL = revokeUrl;
+    try {
+      vi.mocked(artifactLibraryApi.list).mockResolvedValue({
+        items: [item('a-1', '第一份.md'), item('a-2', '第二份.md')], nextCursor: null,
+      });
+      renderScreen();
+      await screen.findByText('第一份.md');
+      await user.click(screen.getByRole('checkbox', { name: '选择 第一份.md' }));
+      await user.click(screen.getByRole('checkbox', { name: '选择 第二份.md' }));
+      await user.click(screen.getByRole('button', { name: '批量下载' }));
+
+      await waitFor(() => expect(artifactLibraryApi.batchDownload).toHaveBeenCalledWith(['a-1', 'a-2']));
+      expect(await screen.findByText('已下载 2 个产物。')).toBeInTheDocument();
+      expect(createUrl).toHaveBeenCalled();
+      expect(click).toHaveBeenCalled();
+
+      vi.mocked(artifactLibraryApi.batchDownload).mockRejectedValueOnce(new AppError({
+        status: 409, code: 'ARTIFACT_UNAVAILABLE', message: '有产物内容不可用',
+      }));
+      await user.click(screen.getByRole('button', { name: '批量下载' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('批量下载失败：有产物内容不可用');
+    } finally {
+      URL.createObjectURL = originalCreate;
+      URL.revokeObjectURL = originalRevoke;
+      click.mockRestore();
+    }
+  });
+
+  it('批量删除需确认，部分失败给出提示并移除已选行', async () => {
+    const user = userEvent.setup();
+    vi.mocked(artifactLibraryApi.list).mockResolvedValue({
+      items: [item('a-1', '第一份.md'), item('a-2', '第二份.md')], nextCursor: null,
+    });
+    vi.mocked(artifactLibraryApi.batchDelete).mockResolvedValue({
+      requested: 2, deleted: 1, notFound: 1,
+      items: [
+        { artifactId: 'a-1', status: 'DELETED' },
+        { artifactId: 'a-2', status: 'NOT_FOUND' },
+      ],
+    });
+    renderScreen();
+    await screen.findByText('第一份.md');
+    await user.click(screen.getByRole('checkbox', { name: '全选当前页' }));
+    await user.click(screen.getByRole('button', { name: '批量删除' }));
+
+    const keep = await screen.findByRole('button', { name: '保留产物' });
+    expect(keep).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: '删除选中产物' }));
+
+    await waitFor(() => expect(artifactLibraryApi.batchDelete).toHaveBeenCalledWith(['a-1', 'a-2']));
+    expect(await screen.findByText('已删除 1 个产物，1 个不存在或已删除。')).toBeInTheDocument();
+    expect(screen.queryByText('第一份.md')).not.toBeInTheDocument();
+    expect(screen.queryByText('第二份.md')).not.toBeInTheDocument();
+    expect(screen.getByText('产物库还是空的')).toBeInTheDocument();
   });
 
   it('T-20261215-231：内联预览滚动区可键盘聚焦、有可访问名称且保留滚动与 focus-visible', async () => {

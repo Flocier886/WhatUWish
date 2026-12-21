@@ -89,6 +89,8 @@ describe('T-237 / T-243 对比度与 390 设置面板 CSS 契约', () => {
     expect(mobile).toMatch(/\.settings \{[^}]*border-radius: var\(--radius-overlay\) var\(--radius-overlay\) 0 0;/s);
     expect(mobile).toMatch(/\.settings input \{[^}]*min-height: 48px;/s);
     expect(mobile).toMatch(/\.dialogHeader \.iconButton \{[^}]*width: 48px;[^}]*height: 48px;/s);
+    // T-402：390 停止生成按钮触控目标 ≥44。
+    expect(mobile).toMatch(/\.cancelButton,[\s\S]*?min-height: 44px;/);
   });
 
   it('T-240：390 图片预览全屏，桌面保持 inset 3vh 3vw 预览布局', () => {

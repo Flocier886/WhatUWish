@@ -120,6 +120,27 @@ describe('T-20261215-236 方向 A：工具行内联详情', () => {
     expect(document.querySelector('[data-testid="tool-inline-diff-op-unchanged"]')).toBeNull();
   });
 
+  it('P2-2：历史终态 Run 中 RUNNING 且无结果：显示未完成文案，不显示旧版回放', () => {
+    const { container } = renderInline(op({
+      operationId: 'op-hist-running', state: 'RUNNING', toolResult: null, observation: 'HIST_RUNNING_SECRET',
+    }), { historical: true });
+    const detail = screen.getByTestId('tool-inline-detail-op-hist-running');
+    expect(detail).toHaveTextContent('运行结束前这个工具还没有返回结果。');
+    expect(detail).not.toHaveTextContent(LEGACY_COPY);
+    expect(detail).not.toHaveTextContent('运行中…完成后显示结果。');
+    expect(container).not.toHaveTextContent('HIST_RUNNING_SECRET');
+  });
+
+  it('P2-2：实时 RUNNING 且无结果仍显示运行中文案', () => {
+    renderInline(op({
+      operationId: 'op-live-running', state: 'RUNNING', toolResult: null,
+    }));
+    const detail = screen.getByTestId('tool-inline-detail-op-live-running');
+    expect(detail).toHaveTextContent('运行中…完成后显示结果。');
+    expect(detail).not.toHaveTextContent('运行结束前这个工具还没有返回结果。');
+    expect(detail).not.toHaveTextContent(LEGACY_COPY);
+  });
+
   it('旧 replay 无 toolResult：显示诚实旧回放文案，不拿 observation 补全', () => {
     const { container } = renderInline(op({
       operationId: 'op-legacy', toolResult: null, observation: 'LEGACY_OBSERVATION_SECRET',

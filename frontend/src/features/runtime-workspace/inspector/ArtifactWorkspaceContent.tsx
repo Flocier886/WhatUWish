@@ -3,13 +3,14 @@ import {
   RefreshCw, Search, X,
 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { InlineNotice, Select } from '@/components/ui';
 import type { ArtifactReference, RunSummary } from '@/domain/runtime/types';
 import type { ArtifactContentDataSource } from '@/features/artifacts/gateway/ArtifactContentDataSource';
 import { accessPresentation } from '@/features/artifacts/view/ArtifactView';
 import {
   buildArtifactTree, buildBrowserItems, FACET_OPTIONS, filterBrowserItems,
-  groupBrowserItems, SORT_OPTIONS, sortBrowserItems, treeItemCount,
-  type ArtifactBrowserItem, type ArtifactSort, type ArtifactTreeDir,
+  groupBrowserItems, sortBrowserItems, SORT_OPTIONS, treeItemCount, type ArtifactSort,
+  type ArtifactBrowserItem, type ArtifactTreeDir,
 } from '@/features/artifacts/workspace/artifactBrowserModel';
 import { ArtifactTabCloseConfirm } from '@/features/artifacts/workspace/ArtifactTabCloseConfirm';
 import {
@@ -74,7 +75,7 @@ function runTaskLabel(task?: string): string {
 function runTimeLabel(value?: string | null): string {
   if (!value) return '时间未知';
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '时间未知' : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? '时间未知' : date.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
 function sizeLabel(size?: number): string | undefined {
@@ -105,29 +106,60 @@ function orderArtifacts(artifacts: ArtifactReference[], runOrder: string[],
       .map((item) => item.artifact));
 }
 
-function ArtifactRow({ item, onOpen }: { item: ArtifactBrowserItem; onOpen(item: ArtifactBrowserItem): void }) {
+/** 原型 KIND 语义色：文档/代码/音频/视频为品牌蓝，图片为 warning，表格成功绿，PDF 危险红。 */
+function displayTone(item: ArtifactBrowserItem): 'neutral' | 'brand' | 'danger' | 'success' | 'warning' {
+  switch (item.presentation.kind) {
+    case 'markdown': case 'html': case 'code': case 'docx': case 'legacy-doc':
+    case 'pptx': case 'svg': case 'video': case 'audio':
+      return 'brand';
+    case 'spreadsheet': case 'model3d':
+      return 'success';
+    case 'pdf':
+      return 'danger';
+    case 'image':
+      return 'warning';
+    default:
+      return 'neutral';
+  }
+}
+
+function ArtifactRow({ item, opened, inTree = false, onOpen }: {
+  inTree?: boolean;
+  item: ArtifactBrowserItem;
+  opened: boolean;
+  onOpen(item: ArtifactBrowserItem): void;
+}) {
   const access = accessPresentation(item.view);
   const Icon = item.presentation.icon;
+  const meta = [
+    item.presentation.label,
+    access.state === 'AVAILABLE' ? undefined : access.title,
+    sizeLabel(item.view.size),
+    inTree ? undefined : item.view.relativePath,
+  ].filter(Boolean).join(' · ');
   return <button
     type="button"
     data-artifact-row-id={item.view.artifactId}
+    title={[item.view.name, item.view.relativePath].filter(Boolean).join(' · ')}
     onClick={() => onOpen(item)}
   >
-    <span className={styles.rowIcon} data-tone={item.presentation.tone} data-artifact-type={item.presentation.kind}>
+    <span className={styles.rowIcon} data-tone={displayTone(item)} data-artifact-type={item.presentation.kind}>
       <Icon size={16} aria-hidden="true" />
     </span>
     <span className={styles.rowCopy}>
       <strong>{item.view.name}</strong>
-      <small>{[item.presentation.label, access.title, sizeLabel(item.view.size)].filter(Boolean).join(' · ')}</small>
+      <small>{meta}</small>
     </span>
     {item.view.primary && <span className={styles.primaryBadge}>主产物</span>}
+    {opened && <span className={styles.openMark}>已打开</span>}
   </button>;
 }
 
-function TreeRows({ dir, depth, collapsedDirs, onToggleDir, onOpen }: {
+function TreeRows({ dir, depth, collapsedDirs, openedKeys, onToggleDir, onOpen }: {
   dir: ArtifactTreeDir;
   depth: number;
   collapsedDirs: ReadonlySet<string>;
+  openedKeys: ReadonlySet<string>;
   onToggleDir(path: string): void;
   onOpen(item: ArtifactBrowserItem): void;
 }) {
@@ -144,12 +176,12 @@ function TreeRows({ dir, depth, collapsedDirs, onToggleDir, onOpen }: {
           <small>{treeItemCount(child)}</small>
         </button>
         {childOpen && <TreeRows dir={child} depth={depth + 1} collapsedDirs={collapsedDirs}
-          onToggleDir={onToggleDir} onOpen={onOpen} />}
+          openedKeys={openedKeys} onToggleDir={onToggleDir} onOpen={onOpen} />}
       </div>;
     })}
     {open && dir.items.length > 0 && <div className={styles.treeFiles}>
       {dir.items.map((item) => <div key={item.key} className={styles.treeFile}>
-        <ArtifactRow item={item} onOpen={onOpen} />
+        <ArtifactRow inTree item={item} opened={openedKeys.has(browserItemTabKey(item))} onOpen={onOpen} />
       </div>)}
     </div>}
   </div>;
@@ -222,8 +254,9 @@ export function ArtifactWorkspaceContent({
   const activeTab = activeKey ? openTabs.find((tab) => tab.key === activeKey) : undefined;
   const total = items.length;
   const filtered = useMemo(() => sortBrowserItems(filterBrowserItems(items, query, facet), sort), [facet, items, query, sort]);
-  const groups = useMemo(() => groupBrowserItems(filtered, runOrder, runsById), [filtered, runOrder, runsById]);
-  const tree = useMemo(() => buildArtifactTree(filtered), [filtered]);
+  const groups = useMemo(() => groupBrowserItems(filtered, sort === 'default' ? runOrder : [], runsById), [filtered, runOrder, runsById, sort]);
+  const tree = useMemo(() => buildArtifactTree(filtered, sort), [filtered, sort]);
+  const openedKeys = useMemo(() => new Set(resolvedTabs.map((entry) => entry.tab.key)), [resolvedTabs]);
   const hasFilters = query.trim() !== '' || facet !== 'all';
   const dirtyKeys = useMemo(() => {
     const next = new Set<string>();
@@ -659,21 +692,20 @@ export function ArtifactWorkspaceContent({
   }
 
   const notices = <>
-    {restoreNotice && <div className={styles.noticeBanner} role="status">
-      <span>{restoreNotice}</span>
-      <button type="button" aria-label="关闭提示" title="关闭提示" onClick={() => setRestoreNotice(undefined)}><X size={13} /></button>
-    </div>}
-    {missingNotice && <div className={styles.noticeBanner} role="status">
-      <span>{missingNotice}</span>
-      <button type="button" aria-label="关闭提示" title="关闭提示" onClick={() => setMissingNotice(undefined)}><X size={13} /></button>
-    </div>}
-    {limitNotice && <div className={styles.noticeBanner} role="status">
-      <span>{limitNotice}</span>
-      <button type="button" aria-label="关闭提示" title="关闭提示" onClick={() => setLimitNotice(undefined)}><X size={13} /></button>
-    </div>}
+    {restoreNotice && <InlineNotice tone="info" className={styles.noticeBanner}
+      onDismiss={() => setRestoreNotice(undefined)}>{restoreNotice}</InlineNotice>}
+    {missingNotice && <InlineNotice tone="info" className={styles.noticeBanner}
+      onDismiss={() => setMissingNotice(undefined)}>{missingNotice}</InlineNotice>}
+    {limitNotice && <InlineNotice tone="info" className={styles.noticeBanner}
+      onDismiss={() => setLimitNotice(undefined)}>{limitNotice}</InlineNotice>}
     <p className="sr-only" role="status" aria-live="polite">{announcement}</p>
   </>;
 
+  // T-20261217-314 R2：选中产物时查看器占用宿主可用高度，正文/JSON 只在查看器内容区内部滚动，
+  // 工具栏与详情留在视口内；列表态保持自然高度由宿主滚动。
+  const viewerFillStyle = activeItem
+    ? { display: 'flex', flexDirection: 'column', flexWrap: 'nowrap', height: '100%', minHeight: 0 } as const
+    : undefined;
   const panes = resolvedTabs
     .filter((entry) => mountedKeys.includes(entry.tab.key))
     .map(({ tab, item }) => {
@@ -685,6 +717,7 @@ export function ArtifactWorkspaceContent({
           else paneWrapperRefs.current.delete(tab.key);
         }}
         className={styles.documentPane}
+        style={activeItem ? { flex: '1 1 auto', minHeight: 0 } : undefined}
         data-artifact-tab-key={tab.key}
         hidden={!current}
       >
@@ -722,99 +755,111 @@ export function ArtifactWorkspaceContent({
       </div>;
     });
 
-  return <div className={styles.workspace} onInput={handleWorkspaceInput}>
+  return <div
+    className={`${styles.workspace} ${activeItem ? styles.workspaceViewer : styles.workspaceList}`}
+    style={viewerFillStyle}
+    onInput={handleWorkspaceInput}
+  >
     {notices}
 
-    {!activeItem && <div className={styles.listHeader}>
-      <h2 ref={listHeadingRef} tabIndex={-1}>全部产物</h2>
-      {resolvedTabs.length > 0 && <>
-        <button
-          ref={listSwitcherTriggerRef}
-          type="button"
-          className={styles.openTabsTrigger}
-          aria-expanded={listSwitcherOpen}
-          aria-controls="open-artifact-switcher"
-          aria-haspopup="dialog"
-          aria-label={`已打开 ${resolvedTabs.length} 个产物，打开切换器`}
-          onClick={() => setListSwitcherOpen((value) => !value)}
-        >已打开 {resolvedTabs.length}</button>
-        <OpenArtifactSwitcher
-          open={listSwitcherOpen}
-          triggerRef={listSwitcherTriggerRef}
-          tabs={documentTabs}
-          activeKey={activeKey}
-          draftKeys={dirtyKeys}
-          onClose={() => setListSwitcherOpen(false)}
-          onActivate={(item) => { setListSwitcherOpen(false); activateItem(item); }}
-          onCloseTab={(item) => requestClose('closeTab', browserItemTabKey(item))}
-          onCloseOthers={() => requestClose('closeOthers')}
-          onCloseAll={() => requestClose('closeAll')}
-        />
-      </>}
-    </div>}
-
-    {!activeItem && <div className={styles.browseTools} role="group" aria-label="产物筛选">
-      <label className={styles.searchLabel}>
-        <Search size={14} aria-hidden="true" />
-        <input
-          type="search"
-          value={query}
-          placeholder="搜索产物名称"
-          aria-label="搜索产物名称"
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      </label>
-      <div className={styles.facets} role="group" aria-label="按类型筛选">
-        {FACET_OPTIONS.map((option) => <button
-          key={option.value}
-          type="button"
-          aria-pressed={facet === option.value}
-          onClick={() => setFacet(option.value)}
-        >{option.label}</button>)}
-      </div>
-      <div className={styles.toolbarRight}>
-        <div className={styles.viewToggle} role="group" aria-label="浏览方式">
-          <button type="button" aria-pressed={viewKind === 'list'} onClick={() => setViewKind('list')}>
-            <LayoutList size={14} />列表
-          </button>
-          <button type="button" aria-pressed={viewKind === 'tree'} onClick={() => setViewKind('tree')}>
-            <ListTree size={14} />路径树
-          </button>
+    {!activeItem && <div className={styles.listView}>
+      <div className={styles.listHead}>
+        <div className={styles.listTitleRow}>
+          <h2 ref={listHeadingRef} tabIndex={-1}>全部产物</h2>
+          <span role={hasFilters ? undefined : 'status'} className={styles.listMeta}>{total === 0 ? '0 个产物' : `共 ${total} 个产物`}</span>
+          {resolvedTabs.length > 0 && <>
+            <button
+              ref={listSwitcherTriggerRef}
+              type="button"
+              className={styles.openTabsTrigger}
+              aria-expanded={listSwitcherOpen}
+              aria-controls="open-artifact-switcher"
+              aria-haspopup="dialog"
+              aria-label={`已打开 ${resolvedTabs.length} 个产物，打开切换器`}
+              onClick={() => setListSwitcherOpen((value) => !value)}
+            >已打开 {resolvedTabs.length}<ChevronDown size={12} aria-hidden="true" /></button>
+            <OpenArtifactSwitcher
+              open={listSwitcherOpen}
+              triggerRef={listSwitcherTriggerRef}
+              tabs={documentTabs}
+              activeKey={activeKey}
+              draftKeys={dirtyKeys}
+              onClose={() => setListSwitcherOpen(false)}
+              onActivate={(item) => { setListSwitcherOpen(false); activateItem(item); }}
+              onCloseTab={(item) => requestClose('closeTab', browserItemTabKey(item))}
+              onCloseOthers={() => requestClose('closeOthers')}
+              onCloseAll={() => requestClose('closeAll')}
+            />
+          </>}
         </div>
-        <select aria-label="排序方式" value={sort}
-          onChange={(event) => setSort(event.target.value as ArtifactSort)}>
-          {SORT_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-        </select>
-        {hasFilters && <button type="button" className={styles.clearFilters} onClick={clearFilters}>
-          <X size={13} />清除筛选
-        </button>}
-      </div>
-      <p className={styles.resultCount} role="status">
-        {hasFilters ? `匹配 ${filtered.length} / ${total} 个产物` : `共 ${total} 个产物`}
-      </p>
-    </div>}
-
-    {!activeItem && (filtered.length === 0
-      ? <div className={styles.emptyResult} role="status">
-          <strong>没有匹配的产物</strong>
-          <p>试试更换关键词或类型；也可以清除筛选查看全部。</p>
-          <button type="button" onClick={clearFilters}><X size={13} />清除筛选</button>
-        </div>
-      : viewKind === 'tree'
-        ? <div className={styles.tree} aria-label="产物路径树">
-            <TreeRows dir={tree} depth={0} collapsedDirs={collapsedDirs} onToggleDir={toggleDir} onOpen={(item) => { activateItem(item); }} />
+        <div className={styles.searchRow} role="group" aria-label="产物筛选">
+          <label className={styles.searchLabel}>
+            <Search size={14} aria-hidden="true" />
+            <input
+              type="search"
+              value={query}
+              placeholder="搜索产物名称"
+              aria-label="搜索产物名称"
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
+          <div className={styles.toolbarRight}>
+            <div className={styles.viewToggle} role="group" aria-label="浏览方式">
+              <button type="button" aria-pressed={viewKind === 'list'} onClick={() => setViewKind('list')}>
+                <LayoutList size={14} />列表
+              </button>
+              <button type="button" aria-pressed={viewKind === 'tree'} onClick={() => setViewKind('tree')}>
+                <ListTree size={14} />路径树
+              </button>
+            </div>
+            <Select className={styles.sortControl} label="排序方式" hideLabel value={sort} options={SORT_OPTIONS}
+              onChange={(value) => setSort(value as ArtifactSort)} />
           </div>
-        : <div className={styles.groups} aria-label="产物列表">
-            {groups.map((group) => <section key={group.runId || 'unknown'} className={styles.group}>
-              <header>
-                <strong>{runTaskLabel(group.run?.task)}</strong>
-                <small>{runTimeLabel(group.run?.startedAt)}</small>
-              </header>
-              <div className={styles.rows}>
-                {group.items.map((item) => <ArtifactRow key={item.key} item={item} onOpen={(next) => { activateItem(next); }} />)}
+        </div>
+        <div className={styles.facets} role="group" aria-label="按类型筛选">
+          {FACET_OPTIONS.map((option) => <button
+            key={option.value}
+            type="button"
+            aria-pressed={facet === option.value}
+            onClick={() => setFacet(option.value)}
+          >{option.label}</button>)}
+        </div>
+        {hasFilters && <div className={styles.countRow}>
+          <p className={styles.resultCount} role="status">
+            {`匹配 ${filtered.length} / ${total} 个产物`}
+          </p>
+          <button type="button" className={styles.clearFilters} onClick={clearFilters}>
+            <X size={13} />清除筛选
+          </button>
+        </div>}
+      </div>
+
+      <div className={styles.listScroll}>
+        {filtered.length === 0
+          ? <div className={styles.emptyResult} role="status">
+              <strong>没有匹配的产物</strong>
+              <p>试试更换关键词或类型；也可以清除筛选查看全部。</p>
+              <button type="button" onClick={clearFilters}><X size={13} />清除筛选</button>
+            </div>
+          : viewKind === 'tree'
+            ? <div className={styles.tree} aria-label="产物路径树">
+                <TreeRows dir={tree} depth={0} collapsedDirs={collapsedDirs} openedKeys={openedKeys}
+                  onToggleDir={toggleDir} onOpen={(item) => { activateItem(item); }} />
               </div>
-            </section>)}
-          </div>)}
+            : <div className={styles.groups} aria-label="产物列表">
+                {groups.map((group) => <section key={group.runId || 'unknown'} className={styles.group}>
+                  <header>
+                    <strong>{runTaskLabel(group.run?.task)}</strong>
+                    <small>{runTimeLabel(group.run?.startedAt)}</small>
+                  </header>
+                  <div className={styles.rows}>
+                    {group.items.map((item) => <ArtifactRow key={item.key} item={item}
+                      opened={openedKeys.has(browserItemTabKey(item))} onOpen={(next) => { activateItem(next); }} />)}
+                  </div>
+                </section>)}
+              </div>}
+      </div>
+    </div>}
 
     {panes}
 

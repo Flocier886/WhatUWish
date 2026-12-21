@@ -72,3 +72,7 @@
 @media (prefers-reduced-motion: reduce) {
   .tocItem { transition: none; }
 }
+
+@media (max-width: 760px) {
+  .tocToggle, .tocItem { min-height: 44px; }
+}

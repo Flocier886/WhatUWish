@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { REASONING_FOLD_STORAGE_KEY, resetReasoningFoldStoreForTests } from './reasoningFoldStore';
-import { LlmLiveTurn, type LlmLiveTurnModel } from './LlmLiveTurn';
+import { chineseDominantReasoningSummary, LlmLiveTurn, type LlmLiveTurnModel } from './LlmLiveTurn';
 
 function turn(patch: Partial<LlmLiveTurnModel> = {}): LlmLiveTurnModel {
   return {
@@ -127,6 +127,39 @@ describe('T-158 思考时长、步骤与收起摘要', () => {
     expect(summary).not.toContain('\n');
   });
 
+  it('P2 残留：英文占主导的折叠摘要隐藏，英文反例与中英混合中文正例', () => {
+    expect(chineseDominantReasoningSummary('The user explicitly asks me to call 等待你回答 first...')).toBe('');
+    expect(chineseDominantReasoningSummary('先调用 ask_user 工具等待你回答，确认需求后再写入。'))
+      .toBe('先调用 ask_user 工具等待你回答，确认需求后再写入。');
+  });
+
+  it('P2 残留：W5 英文 CoT 含中文工具名时仍只显示中文标题，不显示折叠摘要', () => {
+    render(<LlmLiveTurn turn={turn({
+      reasoning: 'The user explicitly asks me to call 等待你回答 first...',
+      status: 'stopped', stepNo: 1, durationMs: 1_700,
+    })} />);
+    const toggle = screen.getByRole('button', { name: /第 1 步 · 深度思考/ });
+    expect(toggle).toHaveTextContent('第 1 步 · 深度思考 · 已停止');
+    expect(toggle).not.toHaveTextContent('The user explicitly');
+    expect(screen.queryByTestId('reasoning-summary')).not.toBeInTheDocument();
+  });
+
+  it('P2-2：英文思考原文不进入折叠步骤标题，仍可展开阅读', async () => {
+    const user = userEvent.setup();
+    render(<LlmLiveTurn turn={turn({
+      reasoning: 'The user wants me to ask 2 questions first.\nLet me start.',
+      status: 'stopped', stepNo: 1, durationMs: 1_700,
+    })} />);
+    const toggle = screen.getByRole('button', { name: /第 1 步 · 深度思考/ });
+    expect(toggle).toHaveTextContent('第 1 步 · 深度思考 · 已停止');
+    expect(toggle).not.toHaveTextContent(/Let me start|The user wants/);
+    expect(screen.queryByTestId('reasoning-summary')).not.toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(document.getElementById('llm-reasoning-llm-live-turn'))
+      .toHaveTextContent('The user wants me to ask 2 questions first.');
+  });
+
   it('T-20261213-164：展开的思考体是命名滚动区，Tab 可进入', async () => {
     const user = userEvent.setup();
     render(<LlmLiveTurn turn={turn({ reasoning: '先确认', reasoningStreaming: true })} />);
@@ -191,7 +224,7 @@ describe('T-20261215-236 思考块完整 Markdown、流式光标与折叠持久�
     const body = document.getElementById('llm-reasoning-llm-md');
     expect(body).not.toBeNull();
     expect(within(body!).getByRole('heading', { name: '结论' })).toBeInTheDocument();
-    const tableRegion = within(body!).getByRole('region', { name: '可横向滚动的表格' });
+    const tableRegion = within(body!).getByRole('region', { name: '可横向滚动的表格 1' });
     expect(tableRegion).toHaveAttribute('tabindex', '0');
     expect(within(tableRegion).getByRole('table')).toHaveTextContent('基础版');
     expect(within(body!).getByRole('button', { name: '复制代码' })).toBeInTheDocument();

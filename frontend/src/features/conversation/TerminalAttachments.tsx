@@ -52,17 +52,20 @@ function usableView(artifact: ArtifactReference): ArtifactView | undefined {
   return view;
 }
 
-function AttachmentItem({ artifact, runId, onOpen, mobilePanel }: {
+function AttachmentItem({ artifact, runId, activeArtifactId, onOpen, mobilePanel }: {
   artifact: ArtifactReference;
   runId: string;
+  activeArtifactId?: string;
   onOpen: (target: RuntimeWorkspaceTarget) => void;
   mobilePanel: boolean;
 }) {
   const view = usableView(artifact);
   if (!view) {
     return <li className={styles.unavailable} data-testid="terminal-attachment-unavailable">
-      <CircleAlert className={styles.icon} size={16} aria-hidden="true" />
-      <span>文件信息不可用</span>
+      <span className={styles.iconTile} data-tone="danger">
+        <CircleAlert className={styles.icon} size={16} aria-hidden="true" />
+      </span>
+      <span className={styles.unavailableCopy}>文件信息不可用</span>
     </li>;
   }
   const typePresentation = artifactTypePresentation({ preview: view.preview, mimeType: view.mimeType });
@@ -70,13 +73,15 @@ function AttachmentItem({ artifact, runId, onOpen, mobilePanel }: {
   const meta = [typePresentation.label, attachmentSizeLabel(view.size)].filter(Boolean).join(' · ');
   return <li className={styles.item}>
     <button type="button" className={styles.entry} title={view.name}
-      data-artifact-id={view.artifactId}
+      data-artifact-id={view.artifactId} aria-current={activeArtifactId === view.artifactId || undefined}
       onClick={() => onOpen({
         kind: 'artifact',
         runId: view.runId ?? artifact.runId ?? runId,
         artifactId: view.artifactId,
       })}>
-      <Icon className={styles.icon} data-tone={typePresentation.tone} size={16} aria-hidden="true" />
+      <span className={styles.iconTile} data-tone={typePresentation.tone}>
+        <Icon className={styles.icon} size={16} aria-hidden="true" />
+      </span>
       <span className={styles.copy}>
         <strong className={styles.name} title={view.name}>{view.name}</strong>
         {meta && <small className={styles.meta}>{meta}</small>}
@@ -93,9 +98,10 @@ function AttachmentItem({ artifact, runId, onOpen, mobilePanel }: {
  * - 元数据缺失或当前不可访问时只显示“文件信息不可用”；
  * - 不提供下载入口，下载仍在右侧查看器。
  */
-export function TerminalAttachments({ artifacts, runId, onOpen }: {
+export function TerminalAttachments({ artifacts, runId, activeArtifactId, onOpen }: {
   artifacts: ArtifactReference[];
   runId: string;
+  activeArtifactId?: string;
   onOpen: (target: RuntimeWorkspaceTarget) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -108,7 +114,7 @@ export function TerminalAttachments({ artifacts, runId, onOpen }: {
     <ul id={listId} className={styles.list} aria-label="本轮文件">
       {visible.map((artifact, index) => <AttachmentItem
         key={artifact.artifactId || `${artifact.runId ?? runId}-${index}`}
-        artifact={artifact} runId={runId} onOpen={onOpen} mobilePanel={mobilePanel} />)}
+        artifact={artifact} activeArtifactId={activeArtifactId} runId={runId} onOpen={onOpen} mobilePanel={mobilePanel} />)}
     </ul>
     {collapsible && <button type="button" className={styles.toggle}
       aria-expanded={expanded} aria-controls={listId}

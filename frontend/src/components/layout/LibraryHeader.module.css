@@ -78,3 +78,39 @@
     flex-wrap: wrap;
   }
 }
+
+/* 390：标题与主操作同排，说明占整行，避免“全部下载”单独换行。 */
+@media (max-width: 560px) {
+  .header {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 12px;
+  }
+
+  .heading {
+    display: contents;
+  }
+
+  .heading h1 {
+    grid-column: 1;
+    grid-row: 1;
+    margin-bottom: 0;
+  }
+
+  .heading p {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .actions {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    flex-wrap: nowrap;
+  }
+
+  .nav {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
+}

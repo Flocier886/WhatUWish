@@ -62,6 +62,16 @@ describe('TaskComposer', () => {
     expect(ring.getAttribute('aria-label')).toContain('缓存：0 tokens');
   });
 
+  it('P3：终态上下文不再显示“等待汇总/等待用量”', () => {
+    render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
+      onSelect={vi.fn()} onSubmit={vi.fn()} cachedPromptTokens={null} contextSettled contextUsage={{
+        promptTokens: 23918, completionTokens: 5, maxTokens: null, used: 23918, source: 'measured', cacheStatus: 'REPORTED',
+      }} />);
+    const ring = screen.getByTestId('context-ring');
+    expect(ring).toHaveTextContent('23.9k tokens');
+    expect(ring).not.toHaveTextContent('等待汇总');
+  });
+
   it('T-178：上下文用量在动作行、发送按钮左侧，不在左侧工具行', () => {
     const { container } = render(<TaskComposer agents={demoAgents} selectedAgentId="research-react-agent" submitting={false}
       onSelect={vi.fn()} onSubmit={vi.fn()} contextUsage={{

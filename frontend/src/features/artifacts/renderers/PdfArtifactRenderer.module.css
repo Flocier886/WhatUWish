@@ -61,6 +61,43 @@
 .pageInput input:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
 .separator { width: 1px; height: 18px; margin: 0 2px; background: var(--line-strong); }
 .zoom { min-width: 40px; text-align: center; font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
+.moreWrap { position: relative; display: inline-flex; align-items: center; flex: none; }
+.moreWrap [role='menu'] {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 40;
+  min-width: 156px;
+  display: grid;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-soft);
+}
+.moreItem {
+  width: 100%;
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: var(--fs-meta);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.moreItem:hover:not(:disabled) { background: var(--surface-muted); color: var(--ink); }
+.moreItem:disabled { opacity: .45; cursor: not-allowed; }
+.moreItem:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.reader[data-external-toolbar='true'] .textLayerAlert,
+.reader[data-external-toolbar='true'] .popupNotice,
+.reader[data-external-toolbar='true'] .loading { top: 10px; }
 /* T-20261212-139b：工具栏之下为“缩略图轨 + 正文滚动区”的横向布局。 */
 .body { display: flex; flex: 1 1 auto; min-width: 0; min-height: 0; position: relative; }
 /* 滚动条占位由 scrollbar-gutter 预留；内边距在 .pages 内，和 pdfLayout 常量一致。 */
@@ -96,13 +133,13 @@
   font-size: var(--fs-meta);
   box-shadow: var(--shadow-soft);
 }
-/* 缩略图轨：桌面为左侧窄轨；≤640 改为覆盖在正文上的抽屉，不挤压正文宽度。 */
+/* 缩略图轨：方向 A 桌面 64px 左侧严排缩略图；≤640 变内容顶部横排。 */
 .thumbnailRail {
   flex: 0 0 auto;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  width: 164px;
+  width: 64px;
   min-width: 0;
   min-height: 0;
   border-right: 1px solid var(--line);
@@ -111,12 +148,20 @@
 .thumbnailRailHeader {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 5px 8px;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 0;
   border-bottom: 1px solid var(--line);
   color: var(--doc-muted);
   font-size: var(--fs-meta);
+}
+.thumbnailRailHeader > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .thumbnailClose {
   width: 28px;
@@ -130,8 +175,9 @@
 }
 .thumbnailClose:hover { background: var(--surface-muted); }
 .thumbnailClose:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
-.thumbnailScroller { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; }
-.thumbnailList { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px; }
+.thumbnailScroller { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: auto; scrollbar-width: thin; }
+.thumbnailScroller::-webkit-scrollbar { width: 4px; height: 4px; }
+.thumbnailList { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 6px; }
 .thumbnailItem { position: relative; flex: 0 0 auto; }
 .thumbnailJump {
   position: absolute;
@@ -302,9 +348,9 @@
 @media (max-width: 640px) {
   .reader { height: calc(100dvh - 130px); }
   .toolbar { gap: 4px; }
-  .toolbar button { width: 40px; height: 40px; }
+  .toolbar button { width: 44px; height: 44px; }
   .toolbar .fitButton { min-width: 48px; }
-  .pageInput input { width: 48px; height: 40px; }
+  .pageInput input { width: 48px; height: 44px; }
   /* 错误/文字层提示在窄屏也满足 ≥40px 触控目标，并允许换行不横向溢出。 */
   .state { padding: 0 8px; }
   .state div { flex-wrap: wrap; justify-content: center; }
@@ -314,18 +360,34 @@
   .textLayerAlert button,
   .popupNotice button,
   .thumbnailClose,
-  .thumbnailRetry { min-height: 40px; }
+  .thumbnailRetry { min-height: 44px; }
   .textLayerAlert { width: calc(100% - 16px); }
   .popupNotice { width: calc(100% - 16px); }
-  /* 缩略图轨在窄屏是覆盖抽屉：正文宽度不被长期挤压。 */
+  /* 方向 A：≤640 缩略图轨移至内容顶部横排，不再隐藏/覆盖正文。 */
+  .moreItem { min-height: 40px; }
+  .body { flex-direction: column; }
   .thumbnailRail {
-    position: absolute;
-    z-index: 4;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: min(72vw, 190px);
-    box-shadow: var(--shadow-soft);
+    width: 100%;
+    max-height: 88px;
+    flex: 0 0 auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface-muted);
   }
+  .thumbnailRailHeader { display: none; }
+  .thumbnailScroller {
+    flex: 0 0 auto;
+    width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .thumbnailList {
+    width: max-content;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 8px;
+  }
+  .thumbnailItem { flex: 0 0 auto; }
   .thumbnailClose { width: 40px; }
 }

@@ -3,12 +3,12 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Badge, Button, Dialog, EmptyState, ErrorState, IconButton, InlineNotice, Input, Select, Skeleton, useToast, type ToastInput } from '@/components/ui';
+import { Badge, Button, Dialog, EmptyState, ErrorState, IconButton, InlineNotice, Input, Select, Skeleton, useToast, type NoticeTone, type ToastInput } from '@/components/ui';
 import { LibraryHeader } from '@/components/layout/LibraryHeader';
 import { isAppError } from '@/gateways/app-error';
 import type { ArtifactViewV1 } from '../view/ArtifactView';
 import { HttpArtifactContentDataSource } from '../gateway/HttpArtifactContentDataSource';
-import type { ArtifactContentDataSource } from '../gateway/ArtifactContentDataSource';
+import { saveArtifactBlob, type ArtifactContentDataSource } from '../gateway/ArtifactContentDataSource';
 import { ArtifactPreviewContent } from '../ArtifactPreviewContent';
 import { artifactTypePresentation } from '../artifactTypePresentation';
 import { artifactRendererRegistry } from '../renderers/artifactRenderers';
@@ -32,6 +32,14 @@ const TYPE_OPTIONS = [
   // 账本把纯文本/TXT 登记为 artifact_type=text；“代码”只是显示语义，不是账本类型。
   { value: 'text', label: '代码' },
 ];
+
+const RANGE_OPTIONS = [
+  { value: '', label: '全部时间' },
+  { value: '7d', label: '最近7天' },
+  { value: '30d', label: '最近30天' },
+];
+const RANGE_DAYS: Record<string, number> = { '7d': 7, '30d': 30 };
+const BATCH_LIMIT = 50;
 
 export interface ArtifactLibraryScreenProps {
   sessionTitles: Record<string, string>;
@@ -119,7 +127,7 @@ function ArtifactPreviewPanel({ item, sessionTitles, dataSource, online, onClose
       <div className={styles.previewIdentity}>
         <h2 title={item.name}>{item.name}</h2>
         <p>{[typeLabel, size, time].filter(Boolean).join(' · ')}</p>
-        <p>{session}</p>
+        <p title={session}>{session}</p>
         <p data-artifact-provenance>来源：{sourceLabel}</p>
       </div>
       <div className={styles.previewHeaderActions}>
@@ -188,31 +196,53 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
   const type = (searchParams.get('type') ?? '').trim();
   const sessionId = (searchParams.get('session') ?? '').trim();
   const q = (searchParams.get('q') ?? '').trim();
+  const rawRange = (searchParams.get('range') ?? '').trim();
+  const range = rawRange in RANGE_DAYS ? rawRange : '';
   const artifactParam = (searchParams.get('artifact') ?? '').trim();
+  const createdAfter = useMemo(() => {
+    const days = RANGE_DAYS[range];
+    return days ? new Date(Date.now() - days * 86400000).toISOString() : undefined;
+  }, [range]);
   const [searchDraft, setSearchDraft] = useState(q);
   const [selectedId, setSelectedId] = useState('');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [reloadToken, setReloadToken] = useState(0);
   const [deleteTarget, setDeleteTarget] = useState<ArtifactViewV1>();
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const [batchDownloading, setBatchDownloading] = useState(false);
+  const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
+  const [batchDeleting, setBatchDeleting] = useState(false);
+  const [batchDeleteError, setBatchDeleteError] = useState('');
+  const [batchFeedback, setBatchFeedback] = useState<{ tone: NoticeTone; text: string }>();
   const [deepLink, setDeepLink] = useState<DeepLinkState>();
   const [detailToken, setDetailToken] = useState(0);
   const online = useOnlineStatus();
   const { notify } = useToast();
   const searchRef = useRef<HTMLInputElement>(null);
   const keepButtonRef = useRef<HTMLButtonElement>(null);
+  const batchCancelRef = useRef<HTMLButtonElement>(null);
+  const selectAllRef = useRef<HTMLInputElement>(null);
   const listPaneRef = useRef<HTMLElement>(null);
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
   const deepLinkRef = useRef<DeepLinkState | undefined>(undefined);
   const detailRequestRef = useRef<{ artifactId: string; controller: AbortController } | null>(null);
   const previewPanelRef = useRef<HTMLElement>(null);
   const contentSource = useMemo(() => dataSource ?? new HttpArtifactContentDataSource(), [dataSource]);
-  const filters = useMemo(() => ({ type, sessionId, q }), [q, sessionId, type]);
+  const filters = useMemo(() => ({ type, sessionId, q, createdAfter }), [createdAfter, q, sessionId, type]);
   const library = useArtifactLibrary(filters, reloadToken);
   const deepLinkItem = deepLink?.status === 'READY' && deepLink.artifactId === artifactParam ? deepLink.item : undefined;
   const selected = library.items.find((item) => item.artifactId === selectedId) ?? deepLinkItem;
   const selectedInList = Boolean(selected && library.items.some((item) => item.artifactId === selected.artifactId));
-  const isFiltered = Boolean(type || sessionId || q);
+  const selectedItems = useMemo(
+    () => library.items.filter((item) => selectedIds.has(item.artifactId)),
+    [library.items, selectedIds],
+  );
+  const selectedCount = selectedItems.length;
+  const allPageSelected = library.items.length > 0 && selectedCount === library.items.length;
+  const someSelected = selectedCount > 0 && !allPageSelected;
+  const overBatchLimit = selectedCount > BATCH_LIMIT;
+  const isFiltered = Boolean(type || sessionId || q || range);
 
   // 库页在 390 下选中行后详情可能落在首屏外；把内联详情滚入视口，键盘/触屏用户都能直接看到。
   useEffect(() => {
@@ -231,6 +261,16 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
   useEffect(() => {
     setSearchDraft(q);
   }, [q]);
+
+  // 筛选、重载或分页游标变化时清空勾选，避免批量操作落在已不可见的旧页行上。
+  useEffect(() => {
+    setSelectedIds(new Set());
+    setBatchFeedback(undefined);
+  }, [createdAfter, q, sessionId, type, reloadToken, library.nextCursor]);
+
+  useEffect(() => {
+    if (selectAllRef.current) selectAllRef.current.indeterminate = someSelected;
+  }, [someSelected]);
 
   // 搜索防抖只更新 URL；URL 变化再统一重置游标与列表。
   useEffect(() => {
@@ -312,22 +352,101 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
     setSelectedId('');
   }, [artifactParam, library.items]);
 
-  const applyFilter = (key: 'type' | 'session', value: string) => {
+  const applyFilter = (key: 'type' | 'session' | 'range', value: string) => {
     const next = new URLSearchParams(searchParams);
     if (value) next.set(key, value);
     else next.delete(key);
     next.delete('artifact');
     setSearchParams(next);
     setSelectedId('');
+    setSelectedIds(new Set());
   };
 
   const clearFilters = () => {
     const next = new URLSearchParams(searchParams);
-    ['type', 'session', 'q', 'artifact'].forEach((key) => next.delete(key));
+    ['type', 'session', 'q', 'range', 'artifact'].forEach((key) => next.delete(key));
     setSearchParams(next);
     setSearchDraft('');
     setSelectedId('');
+    setSelectedIds(new Set());
     window.requestAnimationFrame(() => searchRef.current?.focus());
+  };
+
+  const toggleItemSelection = (artifactId: string) => {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(artifactId)) next.delete(artifactId);
+      else next.add(artifactId);
+      return next;
+    });
+  };
+
+  const toggleSelectAll = () => {
+    if (allPageSelected) {
+      setSelectedIds(new Set());
+      return;
+    }
+    setSelectedIds(new Set(library.items.map((item) => item.artifactId)));
+  };
+
+  const runBatchDownload = async () => {
+    if (selectedCount === 0 || overBatchLimit || !online || batchDownloading) return;
+    const ids = selectedItems.map((item) => item.artifactId);
+    setBatchDownloading(true);
+    setBatchFeedback(undefined);
+    try {
+      const blob = await artifactLibraryApi.batchDownload(ids);
+      saveArtifactBlob(blob, 'artifacts.zip');
+      setBatchFeedback({ tone: 'success', text: `已下载 ${ids.length} 个产物。` });
+    } catch (cause) {
+      const message = cause instanceof Error && cause.message.trim() ? cause.message : '批量下载失败，请重试。';
+      setBatchFeedback({ tone: 'error', text: `批量下载失败：${message}` });
+    } finally {
+      setBatchDownloading(false);
+    }
+  };
+
+  const openBatchDelete = () => {
+    if (selectedCount === 0 || overBatchLimit || !online || batchDeleting) return;
+    setBatchDeleteError('');
+    setBatchDeleteOpen(true);
+  };
+
+  const closeBatchDelete = () => {
+    if (batchDeleting) return;
+    setBatchDeleteOpen(false);
+    setBatchDeleteError('');
+  };
+
+  const confirmBatchDelete = async () => {
+    if (selectedCount === 0 || batchDeleting) return;
+    const ids = selectedItems.map((item) => item.artifactId);
+    setBatchDeleting(true);
+    setBatchDeleteError('');
+    try {
+      const result = await artifactLibraryApi.batchDelete(ids);
+      library.removeItems(ids);
+      setSelectedIds(new Set());
+      if (selectedId && ids.includes(selectedId)) setSelectedId('');
+      if (deepLinkRef.current && ids.includes(deepLinkRef.current.artifactId)) updateDeepLink(undefined);
+      if (artifactParam && ids.includes(artifactParam)) {
+        const next = new URLSearchParams(searchParams);
+        next.delete('artifact');
+        setSearchParams(next, { replace: true });
+      }
+      setBatchDeleteOpen(false);
+      if (result.notFound > 0) {
+        setBatchFeedback({ tone: 'warning', text: `已删除 ${result.deleted} 个产物，${result.notFound} 个不存在或已删除。` });
+      } else {
+        setBatchFeedback({ tone: 'success', text: `已删除 ${result.deleted} 个产物。历史回放会显示为已删除。` });
+      }
+      window.setTimeout(() => listPaneRef.current?.focus(), 0);
+    } catch (cause) {
+      const message = cause instanceof Error && cause.message.trim() ? cause.message : '批量删除失败，请重试。';
+      setBatchDeleteError(`批量删除失败：${message}`);
+    } finally {
+      setBatchDeleting(false);
+    }
   };
 
   const closeDelete = () => {
@@ -369,6 +488,12 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
     try {
       await artifactLibraryApi.remove(removedId);
       library.removeItem(removedId);
+      setSelectedIds((current) => {
+        if (!current.has(removedId)) return current;
+        const next = new Set(current);
+        next.delete(removedId);
+        return next;
+      });
       if (selectedId === removedId) setSelectedId('');
       if (deepLinkRef.current?.artifactId === removedId) updateDeepLink(undefined);
       if (artifactParam === removedId) {
@@ -415,6 +540,8 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
           placeholder="全部类型" className={styles.filterSelect} />
         <Select label="会话" hideLabel options={sessionSelectOptions} value={sessionId}
           onChange={(value) => applyFilter('session', value)} placeholder="全部会话" className={styles.filterSelect} />
+        <Select label="时间范围" hideLabel options={RANGE_OPTIONS} value={range}
+          onChange={(value) => applyFilter('range', value)} placeholder="全部时间" className={styles.filterSelect} />
         {isFiltered && <Button variant="ghost" size="sm" onClick={clearFilters}>清除筛选</Button>}
       </div>
       <span className={styles.resultCount} role="status" aria-live="polite">{countLabel}</span>
@@ -442,9 +569,9 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
           </>} />}
 
         {library.status === 'READY' && library.items.length === 0 && (isFiltered
-          ? <EmptyState title="没有匹配的产物" description="没有找到符合当前筛选的产物。清除筛选，或换一个类型试试。"
+          ? <EmptyState heading="h2" title="没有匹配的产物" description="没有找到符合当前筛选的产物。清除筛选，或换一个类型试试。"
             action={<Button variant="secondary" size="sm" onClick={clearFilters}>清除筛选</Button>} />
-          : <EmptyState title="产物库还是空的" description="发起一个任务，报告、表格和图片会在这里按时间出现。"
+          : <EmptyState heading="h2" title="产物库还是空的" description="发起一个任务，报告、表格和图片会在这里按时间出现。"
             action={<Link className="wb-route-button wb-route-button-primary" to="/">去发起任务</Link>} />)}
 
         {!selectedInList && artifactParam && deepLink && deepLink.artifactId === artifactParam && <div className={styles.deepLinkWrap}>
@@ -454,7 +581,7 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
           {deepLink.status === 'LOADING' && <div className={styles.loading}>
             <Skeleton variant="list" lines={4} label="正在加载产物…" />
           </div>}
-          {deepLink.status === 'NOT_FOUND' && <EmptyState compact tone="warning"
+          {deepLink.status === 'NOT_FOUND' && <EmptyState heading="h2" compact tone="warning"
             title="这个产物不存在或已删除"
             description="链接可能来自已删除的产物，或它不属于当前账号。列表仍可继续使用。"
             action={<Button variant="secondary" size="sm" onClick={clearArtifactParam}>查看列表</Button>} />}
@@ -463,15 +590,42 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
             actions={<Button variant="secondary" size="sm" disabled={!online}
               title={!online ? '网络不可用，恢复后再重试。' : undefined}
               onClick={retryDeepLink}>重试</Button>} />}
-          {deepLink.status === 'OFFLINE' && <EmptyState compact tone="warning"
+          {deepLink.status === 'OFFLINE' && <EmptyState heading="h2" compact tone="warning"
             title="网络不可用"
             description="这个产物的链接已保留；恢复网络后可继续加载预览。"
             action={<Button variant="secondary" size="sm" disabled onClick={retryDeepLink}>重试</Button>} />}
         </div>}
 
+        {library.status === 'READY' && library.items.length > 0 && <div className={styles.selectionBar} role="group" aria-label="批量操作">
+          <label className={styles.selectAll}>
+            <input ref={selectAllRef} type="checkbox" checked={allPageSelected}
+              onChange={toggleSelectAll} disabled={!online || batchDeleting} />
+            <span>全选当前页</span>
+          </label>
+          <span className={styles.selectionCount} role="status" aria-live="polite">
+            {selectedCount > 0 ? `已选 ${selectedCount} 个` : `共 ${library.items.length} 个，勾选后可批量下载或删除`}
+          </span>
+          {selectedCount > 0 && <div className={styles.batchActions}>
+            <Button size="sm" variant="secondary" leadingIcon={<Download size={15} />}
+              disabled={selectedCount === 0 || overBatchLimit || !online || batchDownloading || batchDeleting}
+              loading={batchDownloading} loadingLabel="正在打包…"
+              title={!online ? '网络不可用，恢复后再下载。' : overBatchLimit ? `一次最多批量下载 ${BATCH_LIMIT} 个产物。` : undefined}
+              onClick={() => { void runBatchDownload(); }}>批量下载</Button>
+            <Button size="sm" variant="ghost" className={styles.dangerAction} leadingIcon={<Trash2 size={15} />}
+              disabled={selectedCount === 0 || overBatchLimit || !online || batchDeleting || batchDownloading}
+              title={!online ? '网络不可用，恢复后再删除。' : overBatchLimit ? `一次最多批量删除 ${BATCH_LIMIT} 个产物。` : undefined}
+              onClick={openBatchDelete}>批量删除</Button>
+          </div>}
+        </div>}
+        {overBatchLimit && <p className={styles.batchHint} role="alert">一次最多批量操作 {BATCH_LIMIT} 个产物，请减少选择后再试。</p>}
+        {batchFeedback && <div className={styles.batchFeedback}>
+          <InlineNotice tone={batchFeedback.tone} title={batchFeedback.text} onDismiss={() => setBatchFeedback(undefined)} />
+        </div>}
+
         {library.status === 'READY' && library.items.length > 0 && <ul className={styles.rows} aria-label="产物行">
           {library.items.map((item) => {
             const selectedRow = item.artifactId === selectedId;
+            const checked = selectedIds.has(item.artifactId);
             const typeLabel = artifactTypeLabel(item.artifactType, item.preview?.kind);
             const size = formatArtifactSize(item.size);
             const time = formatArtifactTime(item.createdAt);
@@ -481,21 +635,27 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
             // 不再手写 aria-label：按钮自身的可见文本就是 accessible name，
             // 避免字段顺序与 DOM 顺序不一致触发 label-content-name-mismatch。
             return <li key={item.artifactId}>
-              <button ref={(node) => {
-                if (node) rowRefs.current.set(item.artifactId, node);
-                else rowRefs.current.delete(item.artifactId);
-              }} type="button" className={styles.row} data-selected={selectedRow ? 'true' : undefined}
-                aria-current={selectedRow ? 'true' : undefined}
-                onClick={() => selectRow(item.artifactId)}>
-                <span className={styles.rowIcon}><TypeIcon item={item} /></span>
-                <span className={styles.rowCopy}>
-                  <span className={styles.rowName} title={item.name}>{item.name}</span>
-                  {sourceLabel && <span className={styles.rowSource} title={sourceLabel}>来源：{sourceLabel}</span>}
-                </span>
-                <span className={styles.rowMeta}>{meta || time || '类型未知'}</span>
-                <span className={styles.rowStatus}><ItemBadges item={item} /></span>
-                <ChevronRight className={styles.rowChevron} size={16} aria-hidden="true" />
-              </button>
+              <div className={styles.rowLine} data-checked={checked ? 'true' : undefined}>
+                <label className={styles.rowCheck}>
+                  <input type="checkbox" checked={checked} disabled={!online || batchDeleting}
+                    aria-label={`选择 ${item.name}`} onChange={() => toggleItemSelection(item.artifactId)} />
+                </label>
+                <button ref={(node) => {
+                  if (node) rowRefs.current.set(item.artifactId, node);
+                  else rowRefs.current.delete(item.artifactId);
+                }} type="button" className={styles.row} data-selected={selectedRow ? 'true' : undefined}
+                  aria-current={selectedRow ? 'true' : undefined}
+                  onClick={() => selectRow(item.artifactId)}>
+                  <span className={styles.rowIcon}><TypeIcon item={item} /></span>
+                  <span className={styles.rowCopy}>
+                    <span className={styles.rowName} title={item.name}>{item.name}</span>
+                    {sourceLabel && <span className={styles.rowSource} title={sourceLabel}>来源：{sourceLabel}</span>}
+                  </span>
+                  <span className={styles.rowMeta}>{meta || time || '类型未知'}</span>
+                  <span className={styles.rowStatus}><ItemBadges item={item} /></span>
+                  <ChevronRight className={styles.rowChevron} size={16} aria-hidden="true" />
+                </button>
+              </div>
               {selectedRow && selected && <ArtifactPreviewPanel item={selected} sessionTitles={sessionTitles}
                 dataSource={contentSource} online={online} onClose={clearArtifactParam} onDelete={setDeleteTarget} onNotify={notify}
                 panelRef={previewPanelRef} />}
@@ -522,6 +682,21 @@ export function ArtifactLibraryScreen({ sessionTitles, sessionOptions, dataSourc
       {deleteTarget && <div className={styles.deleteBody}>
         <p>来源：{sessionName(deleteTarget.sessionId, sessionTitles)} · 删除后不能恢复。</p>
         {deleteError && <p className={styles.pageError} role="alert">{deleteError}</p>}
+      </div>}
+    </Dialog>
+
+    <Dialog open={batchDeleteOpen} onClose={closeBatchDelete} title="删除选中的产物？"
+      description={`将删除已选的 ${selectedCount} 个产物；历史回放会显示为已删除，删除后不能恢复。`}
+      initialFocusRef={batchCancelRef} dismissible={!batchDeleting}
+      footer={<>
+        <Button ref={batchCancelRef} variant="secondary" onClick={closeBatchDelete} disabled={batchDeleting}>保留产物</Button>
+        <Button variant="danger" loading={batchDeleting} loadingLabel="正在删除…"
+          onClick={() => { void confirmBatchDelete(); }}>删除选中产物</Button>
+      </>}>
+      {selectedItems.length > 0 && <div className={styles.deleteBody}>
+        <p>{selectedItems.slice(0, 3).map((item) => item.name).join('、')}
+          {selectedItems.length > 3 ? ` 等 ${selectedItems.length} 个产物` : ''}</p>
+        {batchDeleteError && <p className={styles.pageError} role="alert">{batchDeleteError}</p>}
       </div>}
     </Dialog>
   </div>;

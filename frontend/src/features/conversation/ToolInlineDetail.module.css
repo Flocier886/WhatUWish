@@ -434,6 +434,11 @@
   border-left-color: var(--danger);
 }
 
+.errorBlock > div,
+.warningBlock > div {
+  min-width: 0;
+}
+
 .errorBlock > svg {
   flex: none;
   margin-top: 2px;
@@ -560,5 +565,18 @@
   .hunkToggle,
   .inspectorButton {
     transition: none;
+  }
+}
+
+/* T-20261216-271 P1-2：390 工具内联详情操作触控 ≥44。 */
+@media (max-width: 560px) {
+  .toolbarButton,
+  .hunkToggle,
+  .inspectorButton {
+    min-height: 44px;
+  }
+
+  .hitLink {
+    min-height: 44px;
   }
 }

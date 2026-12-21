@@ -6,3 +6,7 @@
 .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
 .actions button, .actions a { display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px; border: 1px solid var(--line-strong); border-radius: 5px; background: var(--surface); color: var(--ink); font-size: var(--fs-meta); text-decoration: none; }
 @media (max-width: 640px) { .document :global(.docx-preview) { max-width: none; } }
+
+@media (max-width: 640px) {
+  .actions button, .actions a { min-height: 44px; }
+}

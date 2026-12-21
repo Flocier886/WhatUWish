@@ -166,6 +166,24 @@ describe('OpenArtifactSwitcher 可访问性（T-20261214-201 FAIL-3）', () => {
       restore();
     }
   });
+
+  it('R5：sheet 打开时不新增第二个 banner landmark，标题仍作为 dialog 可访问名称', async () => {
+    const restore = mockMatchMedia(true);
+    try {
+      render(<><header>工作台顶栏</header><SwitcherHost /></>);
+      const dialog = await screen.findByRole('dialog', { name: '已打开的产物' });
+      expect(screen.getAllByRole('banner')).toHaveLength(1);
+      expect(within(dialog).queryByRole('banner')).toBeNull();
+      expect(within(dialog).getByText('已打开的产物')).toHaveAttribute('id', 'open-artifact-switcher-title');
+
+      const results = await axe.run(document.body, {
+        runOnly: { type: 'rule', values: ['landmark-no-duplicate-banner', 'landmark-unique'] },
+      });
+      expect(results.violations).toEqual([]);
+    } finally {
+      restore();
+    }
+  });
 });
 
 describe('OpenArtifactSwitcher 390 sheet 遮挡与焦点（T-20261214-211 FAIL-5）', () => {

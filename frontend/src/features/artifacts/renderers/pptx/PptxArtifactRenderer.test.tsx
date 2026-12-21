@@ -1,7 +1,13 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PptxArtifactRenderer } from './PptxArtifactRenderer';
+import { ArtifactViewerShell } from '../../ArtifactViewerShell';
+import { Dialog } from '@/components/ui';
+import { isPptxSelectionActive } from '../../viewer/pptxEscapeLayers';
+import type { ArtifactReference } from '@/domain/runtime/types';
+import type { ArtifactContentDataSource } from '../../gateway/ArtifactContentDataSource';
 import { pptxRendererPreviewEngine } from './pptxRendererPreviewEngine';
 import type {
   PresentationPageElement,
@@ -186,6 +192,7 @@ describe('PptxArtifactRenderer', () => {
     await screen.findByTestId('pptx-viewer');
 
     await user.click(screen.getByRole('button', { name: '选择元素' }));
+    expect(screen.getByTestId('pptx-viewer')).toHaveAttribute('data-pptx-selection-mode', 'true');
     const target = await screen.findByRole('button', { name: '季度汇报' });
     await user.click(target);
 
@@ -201,11 +208,56 @@ describe('PptxArtifactRenderer', () => {
     const elementButton = screen.getByRole('button', { name: '季度汇报' });
     await waitFor(() => expect(elementButton).toHaveFocus());
     expect(screen.getByRole('button', { name: '退出元素选择' })).toBeInTheDocument();
+    expect(screen.getByTestId('pptx-viewer')).toHaveAttribute('data-pptx-selection-mode', 'true');
 
-    // 第二次 Esc 才退出元素选择并卸载 overlay。
+    // 第二次 Esc 才退出元素选择并卸载 overlay，焦点回到 pptx-viewer。
     fireEvent.keyDown(document.body, { key: 'Escape' });
     await waitFor(() => expect(screen.getByRole('button', { name: '选择元素' })).toBeInTheDocument());
     expect(screen.queryByRole('button', { name: '季度汇报' })).not.toBeInTheDocument();
+    expect(screen.getByTestId('pptx-viewer')).not.toHaveAttribute('data-pptx-selection-mode');
+    expect(screen.getByTestId('pptx-viewer')).toHaveFocus();
+  });
+
+  it('R4：选择模式 Esc 分层不关闭外层 Dialog；退出选择后普通 Esc 仍关闭', async () => {
+    const user = userEvent.setup();
+    openMock.mockResolvedValue(makeDocument(2, [element()]));
+    function DialogHarness() {
+      const [open, setOpen] = useState(true);
+      return <Dialog
+        open={open}
+        onClose={() => setOpen(false)}
+        title="检查器"
+        onEscapeKeyDown={(event) => { if (isPptxSelectionActive()) event.preventDefault(); }}
+      >
+        {open && <PptxArtifactRenderer
+          preview={{ kind: 'binary', objectUrl: 'blob:pptx-dialog' }}
+          scrollRootRef={scrollRootRef}
+        />}
+      </Dialog>;
+    }
+    render(<DialogHarness />);
+    await screen.findByTestId('pptx-viewer');
+    await user.click(screen.getByRole('button', { name: '选择元素' }));
+    await user.click(await screen.findByRole('button', { name: '季度汇报' }));
+    expect(await screen.findByRole('button', { name: '复制文本' })).toBeInTheDocument();
+
+    // 第 1 次 Esc：清 selectedElement、保留选择模式，Dialog 不关闭。
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog', { name: '检查器' })).toBeInTheDocument();
+    expect(screen.getByTestId('pptx-viewer')).toHaveAttribute('data-pptx-selection-mode', 'true');
+    expect(screen.queryByRole('button', { name: '复制文本' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '退出元素选择' })).toBeInTheDocument();
+
+    // 第 2 次 Esc：退出选择模式并回焦 pptx-viewer，Dialog 仍不关闭。
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog', { name: '检查器' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '选择元素' })).toBeInTheDocument();
+    expect(screen.getByTestId('pptx-viewer')).not.toHaveAttribute('data-pptx-selection-mode');
+    expect(screen.getByTestId('pptx-viewer')).toHaveFocus();
+
+    // 第 3 次 Esc（普通非选择模式）：Dialog 正常关闭。
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '检查器' })).not.toBeInTheDocument());
   });
 
   it('无文本元素只显示名称，不显示复制动作', async () => {
@@ -256,6 +308,92 @@ describe('PptxArtifactRenderer', () => {
     expect(await screen.findByTestId('pptx-empty')).toHaveTextContent('演示文稿没有可显示的页面');
     await user.click(screen.getByRole('button', { name: '下载原件' }));
     expect(onDownload).toHaveBeenCalledTimes(1);
+  });
+
+  it('T-267 外部工具栏 portal：选择/翻页/缩放/缩略图进入宿主槽且不渲染内部工具栏', async () => {
+    const user = userEvent.setup();
+    const doc = makeDocument(3, [element()]);
+    openMock.mockResolvedValue(doc);
+    function ExternalPptxHarness() {
+      const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+      return <>
+        <div data-testid="pptx-toolbar-slot" ref={setSlot} />
+        {slot && <PptxArtifactRenderer
+          preview={{ kind: 'binary', objectUrl: 'blob:pptx-external' }}
+          scrollRootRef={scrollRootRef}
+          toolbarSlot={slot}
+        />}
+      </>;
+    }
+    render(<ExternalPptxHarness />);
+    const slot = await screen.findByTestId('pptx-toolbar-slot');
+    await screen.findByTestId('pptx-viewer');
+    const select = await within(slot).findByRole('button', { name: '选择元素' });
+    expect(select).toHaveAttribute('aria-pressed', 'false');
+    expect(within(slot).getByLabelText('页码')).toHaveValue('1');
+    expect(within(slot).getByTestId('pptx-page-indicator')).toHaveTextContent('/ 3');
+    expect(within(slot).getByTestId('pptx-zoom')).toHaveTextContent('100%');
+    expect(screen.queryByRole('toolbar', { name: '演示文稿工具栏' })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: '缩略图' })).toHaveLength(1);
+
+    await user.click(within(slot).getByRole('button', { name: '下一页' }));
+    expect(within(slot).getByLabelText('页码')).toHaveValue('2');
+    expect(screen.getByTestId('pptx-slide')).toHaveAttribute('data-page-index', '1');
+
+    await user.click(within(slot).getByRole('button', { name: '放大' }));
+    expect(within(slot).getByTestId('pptx-zoom')).not.toHaveTextContent('100%');
+
+    await user.click(select);
+    const exitSelect = within(slot).getByRole('button', { name: '退出元素选择' });
+    expect(exitSelect).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { name: '选择元素' })).not.toBeInTheDocument();
+    await user.click(exitSelect);
+    expect(within(slot).getByRole('button', { name: '选择元素' })).toBeInTheDocument();
+
+    const thumbToggle = within(slot).getByRole('button', { name: '缩略图' });
+    expect(thumbToggle).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('complementary', { name: '幻灯片缩略图' })).toBeInTheDocument();
+    await user.click(thumbToggle);
+    expect(thumbToggle).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByRole('complementary', { name: '幻灯片缩略图' })).not.toBeInTheDocument();
+  });
+
+  it('T-267 Shell 集成：PPTX 专属控件 portal 到共享 ViewerToolbar 上下文组，唯一工具栏', async () => {
+    openMock.mockResolvedValue(makeDocument(3, [element()]));
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: vi.fn(() => 'blob:shell-pptx') });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: vi.fn() });
+    try {
+      const artifact = {
+        artifactId: 'art-pptx', runId: 'run-1', reference: 'call-1::art-pptx', name: 'deck.pptx', artifactType: 'file',
+        mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', size: 2048,
+        visibility: 'VISIBLE', accessState: 'AVAILABLE', previewSupported: true, downloadSupported: true,
+        preview: { kind: 'pptx', schemaVersion: 'v1' },
+      } as ArtifactReference;
+      const dataSource = {
+        loadPreview: vi.fn(async () => ({ kind: 'binary' as const, blob: new Blob(['pptx']) })),
+        download: vi.fn(async () => new Blob(['pptx'])),
+      } as unknown as ArtifactContentDataSource;
+      render(<ArtifactViewerShell artifact={artifact} runId="run-1" dataSource={dataSource} />);
+      expect(await screen.findByTestId('pptx-viewer')).toBeInTheDocument();
+      const toolbar = screen.getByRole('toolbar', { name: '查看器工具栏' });
+      expect(within(toolbar).getByRole('group', { name: '渲染器控件' })).toBeInTheDocument();
+      expect(await within(toolbar).findByRole('button', { name: '选择元素' })).toBeInTheDocument();
+      expect(within(toolbar).getByLabelText('页码')).toHaveValue('1');
+      expect(within(toolbar).getByRole('button', { name: '缩略图' })).toBeInTheDocument();
+      expect(within(toolbar).getByRole('button', { name: '下载文件 deck.pptx' })).toBeInTheDocument();
+      expect(within(toolbar).getByRole('button', { name: '复制链接' })).toBeInTheDocument();
+      expect(within(toolbar).getByRole('button', { name: '刷新预览' })).toBeInTheDocument();
+      expect(screen.getAllByRole('toolbar', { name: '查看器工具栏' })).toHaveLength(1);
+      expect(screen.queryByRole('toolbar', { name: '演示文稿工具栏' })).not.toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: '下载文件 deck.pptx' })).toHaveLength(1);
+    } finally {
+      if (originalCreate) Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: originalCreate });
+      else delete (URL as unknown as Record<string, unknown>).createObjectURL;
+      if (originalRevoke) Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: originalRevoke });
+      else delete (URL as unknown as Record<string, unknown>).revokeObjectURL;
+    }
   });
 
   it('快速切换产物时 dispose 旧句柄，只保留最后一次渲染', async () => {

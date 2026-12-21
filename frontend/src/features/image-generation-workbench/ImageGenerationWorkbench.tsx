@@ -2,13 +2,14 @@ import { ArrowUp, Brush, Download, Eraser, ImagePlus, Paperclip, RefreshCw, Sett
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import {
   HttpImageGenerationWorkbenchDataSource,
+  WorkbenchApiError,
   type ImageGenerationWorkbenchDataSource,
   type WorkbenchGenerationResult,
   type WorkbenchHistoryItem,
   type WorkbenchImageArtifact,
 } from './ImageGenerationWorkbenchDataSource';
 import { useOnlineStatus } from './useOnlineStatus';
-import { Badge, Dialog, InlineNotice, Spinner, type BadgeTone } from '@/components/ui';
+import { Badge, Dialog, InlineNotice, Spinner, type BadgeTone, type NoticeTone } from '@/components/ui';
 import styles from './ImageGenerationWorkbench.module.css';
 
 type Mode = 'images' | 'edits';
@@ -74,18 +75,44 @@ function previewable(artifact: WorkbenchImageArtifact): boolean {
 
 function statusLabel(status: string): string {
   const normalized = normalizeStatus(status);
-  if (normalized === 'generating') return '生成中';
+  if (normalized === 'generating' || normalized === 'running') return '生成中';
+  if (normalized === 'cancelling') return '取消中';
+  if (normalized === 'cancelled') return '已取消';
   if (normalized === 'completed') return '已完成';
   if (normalized === 'failed') return '失败';
   return status;
 }
 
-/** 与全站状态语义一致：生成中=info、完成=success、失败=danger，文案由 Badge 子节点给出。 */
+function isActiveStatus(status: string): boolean {
+  const normalized = normalizeStatus(status);
+  return normalized === 'generating' || normalized === 'running' || normalized === 'cancelling';
+}
+
+function isCancellableStatus(status: string): boolean {
+  const normalized = normalizeStatus(status);
+  return normalized === 'generating' || normalized === 'running';
+}
+
+function isTerminalStatus(status: string): boolean {
+  const normalized = normalizeStatus(status);
+  return normalized === 'completed' || normalized === 'failed' || normalized === 'cancelled';
+}
+
+/** 与全站状态语义一致：生成中=info、取消中=warning、完成=success、失败=danger，文案由 Badge 子节点给出。 */
 function statusTone(status: string): BadgeTone {
-  if (status === 'generating') return 'info';
+  if (status === 'generating' || status === 'running') return 'info';
+  if (status === 'cancelling') return 'warning';
   if (status === 'completed') return 'success';
   if (status === 'failed') return 'danger';
   return 'neutral';
+}
+
+function cancelErrorMessage(error: unknown): string {
+  if (error instanceof WorkbenchApiError) {
+    if (error.code === 'RESOURCE_NOT_FOUND') return '图片生成记录不存在或已被删除，已刷新当前状态。';
+    return error.message || '停止图片生成失败，请稍后重试。';
+  }
+  return error instanceof Error && error.message ? error.message : '停止图片生成失败，请稍后重试。';
 }
 
 /** 遮罩笔触取主题 danger 色，透明度用 globalAlpha，避免画布代码内嵌私色。 */
@@ -199,6 +226,8 @@ export function ImageGenerationWorkbench({ sessionId, onCreateSession, dataSourc
   const [selection, setSelection] = useState<Set<string>>(() => new Set());
   const [bulkDownloading, setBulkDownloading] = useState(false);
   const [bulkSummary, setBulkSummary] = useState<BulkDownloadSummary>();
+  const [cancelPending, setCancelPending] = useState<Set<string>>(() => new Set());
+  const [cancelNotices, setCancelNotices] = useState<Record<string, { tone: NoticeTone; message: string }>>({});
   const online = useOnlineStatus();
   const fileInput = useRef<HTMLInputElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -207,6 +236,8 @@ export function ImageGenerationWorkbench({ sessionId, onCreateSession, dataSourc
   const sessionRef = useRef(sessionId);
   const historyRequestRef = useRef(0);
   const failedHistoryRef = useRef<{ page: number; append: boolean } | undefined>(undefined);
+  const cancelPendingRef = useRef<Set<string>>(new Set());
+  const cancellingRef = useRef<Set<string>>(new Set());
   sessionRef.current = sessionId;
   const selected = drafts.find((draft) => draft.id === selectedId);
 
@@ -226,7 +257,16 @@ export function ImageGenerationWorkbench({ sessionId, onCreateSession, dataSourc
     try {
       const result = await dataSource.history(requestedSession, nextPage, PAGE_SIZE);
       if (requestId !== historyRequestRef.current || requestedSession !== sessionRef.current) return;
-      const incoming = result.items.map(historyBatch);
+      const incoming = result.items.map((item) => {
+        const batch = historyBatch(item);
+        if (!batch.executionId) return batch;
+        if (isTerminalStatus(batch.status)) {
+          cancellingRef.current.delete(batch.executionId);
+          return batch;
+        }
+        // 服务端取消信号受理后记录可能短暂仍是 running；保留取消中状态直到终态落账。
+        return cancellingRef.current.has(batch.executionId) ? { ...batch, status: 'cancelling' } : batch;
+      });
       setHistory((current) => append
         ? [...current, ...incoming.filter((item) => !current.some((value) => value.executionId === item.executionId))]
         : incoming);
@@ -252,9 +292,59 @@ export function ImageGenerationWorkbench({ sessionId, onCreateSession, dataSourc
     setSelection(new Set());
     setBulkSummary(undefined);
     setBulkDownloading(false);
+    setCancelPending(new Set());
+    setCancelNotices({});
+    cancelPendingRef.current = new Set();
+    cancellingRef.current = new Set();
   }, [sessionId]);
 
   useEffect(() => { void loadHistory(1, false); }, [loadHistory]);
+
+  const updateBatchStatus = useCallback((executionId: string, status: string) => {
+    if (isTerminalStatus(status)) cancellingRef.current.delete(executionId);
+    setLocal((current) => current.map((item) => item.executionId === executionId ? { ...item, status } : item));
+    setHistory((current) => current.map((item) => item.executionId === executionId ? { ...item, status } : item));
+  }, []);
+
+  const setCancelNotice = useCallback((executionId: string, tone: NoticeTone, message: string) => {
+    setCancelNotices((current) => ({ ...current, [executionId]: { tone, message } }));
+  }, []);
+
+  const cancelExecution = async (executionId: string) => {
+    if (!online || !executionId || cancelPendingRef.current.has(executionId)) return;
+    cancelPendingRef.current.add(executionId);
+    setCancelPending(new Set(cancelPendingRef.current));
+    setCancelNotices((current) => {
+      if (!(executionId in current)) return current;
+      const next = { ...current };
+      delete next[executionId];
+      return next;
+    });
+    const requestSession = sessionRef.current;
+    try {
+      const result = await dataSource.cancel(executionId);
+      if (requestSession !== sessionRef.current) return;
+      const status = normalizeStatus(result.status);
+      if (result.accepted) {
+        cancellingRef.current.add(executionId);
+        updateBatchStatus(executionId, 'cancelling');
+        setCancelNotice(executionId, 'info', '已请求停止，正在等待图片生成结束。');
+      } else {
+        cancellingRef.current.delete(executionId);
+        updateBatchStatus(executionId, status);
+        setCancelNotice(executionId, status === 'cancelled' ? 'info' : 'warning',
+          `图片生成已结束（${statusLabel(status)}），已刷新当前状态。`);
+      }
+      void loadHistory(1, false);
+    } catch (error) {
+      if (requestSession !== sessionRef.current) return;
+      setCancelNotice(executionId, 'error', cancelErrorMessage(error));
+      void loadHistory(1, false);
+    } finally {
+      cancelPendingRef.current.delete(executionId);
+      if (requestSession === sessionRef.current) setCancelPending(new Set(cancelPendingRef.current));
+    }
+  };
 
   const retryHistory = () => {
     if (!online) return;
@@ -412,21 +502,23 @@ export function ImageGenerationWorkbench({ sessionId, onCreateSession, dataSourc
       if (mode === 'edits' && batchMode && prepared.length > 1) {
         const requests = prepared.map((draft) => ({ draft, id: identifier() }));
         setLocal((current) => [
-          ...requests.map(({ draft, id }) => ({ id, prompt: value, referenceName: draft.file.name, status: 'generating', artifacts: [], createdAt: new Date().toISOString() })),
+          ...requests.map(({ draft, id }) => ({ id, executionId: id, prompt: value, referenceName: draft.file.name, status: 'generating', artifacts: [], createdAt: new Date().toISOString() })),
           ...current,
         ]);
         const succeeded = await Promise.all(requests.map(async ({ draft, id }) => {
           try {
             const result = await dataSource.generate({
-              sessionId, prompt: value, mode: 'edits', size, count,
+              executionId: id, sessionId, prompt: value, mode: 'edits', size, count,
               outputFileName: draft.file.name.replace(/\.[^.]+$/, '') || draft.file.name,
               references: [draft.file], masks: draft.mask ? [draft.mask] : [],
             });
+            if (isTerminalStatus(result.status)) cancellingRef.current.delete(result.executionId || id);
             setLocal((current) => current.map((item) => item.id === id
               ? { ...item, executionId: result.executionId, status: normalizeStatus(result.status), summary: result.summary, errorMessage: result.errorMessage, requestedCount: result.requestedCount, generatedCount: result.generatedCount, artifacts: result.artifacts ?? [] }
               : item));
             return normalizeStatus(result.status) === 'completed';
           } catch (error) {
+            cancellingRef.current.delete(id);
             setLocal((current) => current.map((item) => item.id === id
               ? { ...item, status: 'failed', errorMessage: error instanceof Error ? error.message : '图片生成请求失败。' }
               : item));
@@ -437,14 +529,16 @@ export function ImageGenerationWorkbench({ sessionId, onCreateSession, dataSourc
         if (submitSession === sessionRef.current) void loadHistory(1, false);
         return;
       }
-      setLocal((current) => [{ id, prompt: value, status: 'generating', artifacts: [], createdAt: new Date().toISOString() }, ...current]);
+      setLocal((current) => [{ id, executionId: id, prompt: value, status: 'generating', artifacts: [], createdAt: new Date().toISOString() }, ...current]);
       const masks = mode === 'edits' && prepared.some((draft) => draft.mask)
         ? prepared.map((draft) => draft.mask ?? emptyMask(draft)) : [];
-      const result: WorkbenchGenerationResult = await dataSource.generate({ sessionId, prompt: value, mode, size, count, references: mode === 'edits' ? prepared.map((draft) => draft.file) : [], masks });
+      const result: WorkbenchGenerationResult = await dataSource.generate({ executionId: id, sessionId, prompt: value, mode, size, count, references: mode === 'edits' ? prepared.map((draft) => draft.file) : [], masks });
+      if (isTerminalStatus(result.status)) cancellingRef.current.delete(result.executionId || id);
       setLocal((current) => current.map((item) => item.id === id ? { ...item, executionId: result.executionId, status: normalizeStatus(result.status), summary: result.summary, errorMessage: result.errorMessage, requestedCount: result.requestedCount, generatedCount: result.generatedCount, artifacts: result.artifacts ?? [] } : item));
       if (normalizeStatus(result.status) !== 'failed') setPrompt('');
       if (submitSession === sessionRef.current) void loadHistory(1, false);
     } catch (error) {
+      cancellingRef.current.delete(id);
       setLocal((current) => current.map((item) => item.id === id ? { ...item, status: 'failed', errorMessage: error instanceof Error ? error.message : '图片生成请求失败。' } : item));
     } finally { setStarting(false); }
   };
@@ -527,9 +621,31 @@ export function ImageGenerationWorkbench({ sessionId, onCreateSession, dataSourc
               : `已下载 ${bulkSummary.success} 张，${bulkSummary.failed.length} 张失败：${bulkSummary.failed.slice(0, 3).join('、')}${bulkSummary.failed.length > 3 ? ' 等' : ''}。`}
         </InlineNotice>}
         {!online && <InlineNotice tone="warning" className={styles.offlineNotice}>网络不可用：生成、刷新和下载已暂停；恢复后可重试。</InlineNotice>}
-        {batches.map((item) => <section className={styles.batch} key={item.id}>
-          <div className={styles.batchHeader}><p>{item.prompt}{item.referenceName && <small className={styles.referenceName}>{item.referenceName}</small>}</p><span data-status={normalizeStatus(item.status)} className={styles.statusBadge}><Badge tone={statusTone(normalizeStatus(item.status))} size="sm">{normalizeStatus(item.status) === 'generating' && <Spinner size={12} />}{statusLabel(item.status)}</Badge></span></div>
+        {batches.map((item) => {
+          const status = normalizeStatus(item.status);
+          const executionId = item.executionId;
+          const pending = executionId ? cancelPending.has(executionId) : false;
+          const cancelling = status === 'cancelling';
+          const notice = executionId ? cancelNotices[executionId] : undefined;
+          const showCancel = Boolean(executionId) && isActiveStatus(status);
+          return <section className={styles.batch} key={item.id}>
+          <div className={styles.batchHeader}>
+            <p>{item.prompt}{item.referenceName && <small className={styles.referenceName}>{item.referenceName}</small>}</p>
+            <div className={styles.batchHeaderActions}>
+              {showCancel && executionId && <button type="button" className={styles.cancelButton}
+                aria-label={`${cancelling || pending ? '取消中' : '停止生成'}：${item.prompt}`}
+                title={!online ? '网络不可用，恢复后再停止。' : cancelling ? '正在等待图片生成停止。' : pending ? '正在提交停止请求。' : '停止生成'}
+                disabled={!online || pending || cancelling || !isCancellableStatus(status)}
+                onClick={() => { void cancelExecution(executionId); }}>
+                {(pending || cancelling) && <Spinner size={13} />}
+                {cancelling || pending ? '取消中…' : '停止生成'}
+              </button>}
+              <span data-status={status} className={styles.statusBadge}><Badge tone={statusTone(status)} size="sm">{isActiveStatus(status) && <Spinner size={12} />}{statusLabel(item.status)}</Badge></span>
+            </div>
+          </div>
+          {notice && <InlineNotice tone={notice.tone} className={styles.batchNotice}>{notice.message}</InlineNotice>}
           {item.errorMessage && <InlineNotice tone="error" className={styles.batchNotice}>{item.errorMessage}</InlineNotice>}
+          {status === 'failed' && <InlineNotice tone="info" className={styles.batchNotice}>请检查模型配置或稍后重试；也可以刷新历史查看状态。</InlineNotice>}
           {normalizeStatus(item.status) === 'completed' && item.requestedCount != null && item.generatedCount != null && item.generatedCount < item.requestedCount &&
             <InlineNotice tone="warning" className={styles.batchNotice}>请求 {item.requestedCount} 张，实际生成 {item.generatedCount} 张。</InlineNotice>}
           {item.summary && item.summary !== item.prompt && item.summary !== item.errorMessage && <p className={styles.summary}>{item.summary}</p>}
@@ -542,7 +658,8 @@ export function ImageGenerationWorkbench({ sessionId, onCreateSession, dataSourc
               return next;
             })}
             onPreview={(src, name) => setPreview({ src, name })} />)}</div>
-        </section>)}
+        </section>;
+        })}
         {hasMore && <button type="button" className={styles.loadMore} disabled={loadingHistory || !online}
           title={!online ? '网络不可用，恢复后再加载。' : undefined}
           onClick={() => { void loadHistory(page + 1, true); }}>{loadingHistory ? '正在加载' : '加载更多'}</button>}

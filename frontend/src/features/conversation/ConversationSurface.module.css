@@ -1,12 +1,20 @@
 /* T-48 S4：会话消息、待启动、输入附件与状态条的唯一视觉来源。
    不依赖应用根选择器提升特异性；主对话、回放、检查器宿主、HITL 共用。 */
 
+/* T-20261218-404：主对话阅读列 640（variant-b .reading），消息/过程/产物共用同一左边界。 */
+.reading {
+  width: 100%;
+  max-width: var(--reading-measure);
+  min-width: 0;
+  margin-inline: auto;
+}
+
 .run {
   min-width: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 20px;
-  margin-bottom: 40px;
+  gap: 16px;
+  margin-bottom: 0;
 }
 
 .message {
@@ -42,7 +50,9 @@
   background: var(--brand);
 }
 
+/* variant-b 主对话不显示头像；保留节点与契约尺寸，避免旧引用断裂。 */
 .agentAvatar {
+  display: none;
   color: var(--brand-blue);
   background: var(--brand-blue-soft);
   border: 1px solid var(--line);
@@ -50,21 +60,22 @@
 
 .bubble {
   min-width: 0;
-  max-width: 100%;
+  max-width: 82%;
   padding: 10px 14px;
-  border-radius: var(--radius-card);
-  border-top-right-radius: var(--radius-card);
+  border: 1px solid var(--line);
+  border-radius: 12px 12px 4px 12px;
   color: var(--ink);
-  background: var(--surface-muted);
+  background: var(--surface);
   box-shadow: none;
   font-size: var(--fs-ui);
-  line-height: var(--lh-ui);
+  line-height: 1.55;
   overflow-wrap: anywhere;
 }
 
 .bubble p {
   margin: 0;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .agentContent {
@@ -73,7 +84,7 @@
   max-width: 100%;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: 16px;
 }
 
 .inputFiles {
@@ -90,10 +101,10 @@
   align-items: center;
   gap: 7px;
   padding: 5px 9px;
-  border: 1px solid #d7dfe1;
+  border: 1px solid var(--line-strong);
   border-radius: 5px;
-  background: #f8faf9;
-  color: #34424a;
+  background: var(--surface-soft);
+  color: var(--ink-soft);
   font-size: var(--fs-meta);
   cursor: pointer;
 }
@@ -123,7 +134,7 @@
   max-height: 240px;
   margin-top: 8px;
   object-fit: contain;
-  background: #fff;
+  background: var(--surface);
 }
 
 .earlier {
@@ -173,7 +184,7 @@
 .suggestionGrid button {
   min-height: 38px;
   padding: 0 15px;
-  border: 1px solid rgba(226, 221, 212, .86);
+  border: 1px solid var(--line);
   border-radius: 999px;
   color: var(--ink-soft);
   background: var(--surface);
@@ -183,24 +194,19 @@
 }
 
 .suggestionGrid button:hover {
-  border-color: rgba(63, 109, 246, .26);
+  border-color: color-mix(in srgb, var(--brand) 26%, var(--surface));
   color: var(--brand-blue);
-  background: #fff;
+  background: var(--surface);
   transform: translateY(-1px);
 }
 
 @media (max-width: 760px) {
-  .message,
-  .messageUser {
-    justify-content: flex-start;
-  }
-
-  .messageUser .avatar {
-    order: 0;
+  .message {
+    max-width: 100%;
   }
 
   .agentContent {
-    max-width: calc(100% - 46px);
+    max-width: 100%;
   }
 
   .suggestionGrid {

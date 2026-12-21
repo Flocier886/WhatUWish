@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { ArtifactReference } from '@/domain/runtime/types';
@@ -118,9 +118,11 @@ describe('ArtifactViewerShell', () => {
 
   it('AVAILABLE 但没有 preview 时说明格式不支持，不显示错误', () => {
     render(<ArtifactViewerShell artifact={artifactWith(view({ preview: null, capabilities: { preview: false, download: true } }))} runId="run-1" dataSource={source()} />);
-    expect(screen.getByText(/此格式暂不支持预览/)).toBeInTheDocument();
+    const card = screen.getByTestId('download-card');
+    expect(card).toHaveTextContent('这个文件的格式无法在线预览。下载到本地后可查看内容。');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '下载文件 report.md' })).toBeInTheDocument();
+    expect(screen.getByRole('toolbar', { name: '查看器工具栏' })).toBeInTheDocument();
   });
 
   it('T-166：previewUnavailable=OVERSIZE 显示大小/上限/下载，且不发预览请求', async () => {
@@ -138,11 +140,16 @@ describe('ArtifactViewerShell', () => {
       onBackToList={() => undefined}
     />);
 
-    expect(screen.getByTestId('artifact-oversize')).toHaveTextContent('文件过大，未加载预览');
-    expect(screen.getByTestId('artifact-oversize')).toHaveTextContent('33.0 MB');
-    expect(screen.getByTestId('artifact-oversize')).toHaveTextContent('32.0 MB');
+    const card = screen.getByTestId('download-card');
+    expect(card).toHaveAttribute('data-oversize', 'true');
+    expect(card).toHaveTextContent('文件超过预览上限 32.0 MB，未加载预览。下载后可本地查看。');
+    expect(card).toHaveTextContent('33.0 MB');
+    expect(card).toHaveTextContent('32.0 MB');
     expect(screen.getByRole('button', { name: '下载文件 report.md' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '返回列表' })).toBeInTheDocument();
+    // T-20261217-314 R8：下载卡内不再重复返回；仅保留标题栏返回入口。
+    expect(within(card).queryByRole('button', { name: /返回/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '返回全部产物' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '全部产物' })).toBeInTheDocument();
     expect(screen.queryByText(/此格式暂不支持预览/)).not.toBeInTheDocument();
     expect(screen.queryByText(/预览服务暂时不可用/)).not.toBeInTheDocument();
     expect(loadPreview).not.toHaveBeenCalled();
@@ -158,8 +165,8 @@ describe('ArtifactViewerShell', () => {
       runId="run-1"
       dataSource={source()}
     />);
-    expect(screen.getByText(/此格式暂不支持预览/)).toBeInTheDocument();
-    expect(screen.queryByTestId('artifact-oversize')).not.toBeInTheDocument();
+    expect(screen.getByText(/这个文件的格式无法在线预览/)).toBeInTheDocument();
+    expect(screen.queryByTestId('download-card')).not.toHaveAttribute('data-oversize', 'true');
   });
 
   it('UNAVAILABLE 显示原因、重试与允许的下载', () => {
@@ -175,7 +182,8 @@ describe('ArtifactViewerShell', () => {
     render(<ArtifactViewerShell artifact={artifactWith(view({
       access: { state: 'FORBIDDEN', missingReason: 'ACCESS_DENIED', missingMessage: null },
     }))} runId="run-1" dataSource={source()} />);
-    expect(screen.getByRole('alert')).toHaveTextContent('当前账号无权查看这个文件');
+    expect(screen.getByRole('alert')).toHaveTextContent('没有权限查看这个文件');
+    expect(screen.queryByRole('toolbar', { name: '查看器工具栏' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /重试/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /下载文件/ })).not.toBeInTheDocument();
   });
@@ -184,7 +192,9 @@ describe('ArtifactViewerShell', () => {
     render(<ArtifactViewerShell artifact={artifactWith(view({
       access: { state: 'NOT_FOUND', missingReason: 'DELETED', missingMessage: null },
     }))} runId="run-1" dataSource={source()} />);
-    expect(screen.getByRole('alert')).toHaveTextContent('产物已被删除');
+    expect(screen.getByRole('alert')).toHaveTextContent('这个文件已不存在');
+    expect(screen.getByRole('alert')).toHaveTextContent('它可能已被删除，或本次运行没有保留这个文件。');
+    expect(screen.queryByRole('toolbar', { name: '查看器工具栏' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /下载文件/ })).not.toBeInTheDocument();
   });
 
@@ -192,9 +202,9 @@ describe('ArtifactViewerShell', () => {
     const download = vi.fn().mockRejectedValue(new Error('boom'));
     render(<ArtifactViewerShell artifact={artifactWith(view())} runId="run-1" dataSource={source({ download })} />);
     await userEvent.setup().click(screen.getByRole('button', { name: '下载文件 report.md' }));
-    expect(await screen.findByText('下载失败，请重试')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('下载失败，未开始保存。请检查网络连接后重试。');
     expect(screen.getByTestId('artifact-viewer-shell')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '下载文件 report.md' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '重试下载 report.md' })).toBeEnabled();
   });
 
   it('standalone 保留 viewer 标题；embedded 时由外层 host 提供唯一标题', () => {
@@ -297,7 +307,7 @@ describe('ArtifactViewerShell', () => {
     expect(iframe?.getAttribute('srcdoc')).toContain(WEB_ELEMENT_PICKER_BOOTSTRAP_MARKER);
     expect(iframe?.getAttribute('srcdoc')).toContain('cute-picker:start');
     // 入口位于 header actions，而非叠在 iframe/preview 上的第二个按钮。
-    expect(entry.closest('header')).not.toBeNull();
+    expect(entry.closest('[role="toolbar"]')).not.toBeNull();
   });
 
   it('T-198 切到源码后隐藏“选择元素”并显示源码模式原因', async () => {

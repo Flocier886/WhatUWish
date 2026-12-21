@@ -37,7 +37,7 @@ export function DeleteSessionDialog({ session, impact, deleting, error, fallback
   const presentation = deleteError(error);
 
   return <Dialog open onClose={onCancel} title="删除会话？" description={session.title || '新对话'}
-    size="sm" tone="danger" dismissible={!deleting} initialFocusRef={cancelRef} fallbackFocusRef={fallbackFocusRef}
+    size="sm" tone="danger" dismissible={!deleting} elevated initialFocusRef={cancelRef} fallbackFocusRef={fallbackFocusRef}
     footer={<>
       <Button ref={cancelRef} variant="secondary" onClick={onCancel} disabled={deleting}>取消</Button>
       <Button variant="danger" onClick={onConfirm} disabled={deleting}>

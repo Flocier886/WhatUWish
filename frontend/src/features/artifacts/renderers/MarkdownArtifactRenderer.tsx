@@ -17,6 +17,12 @@ export interface ArtifactRendererProps {
   /** JSON 展开路径（受控，由工作区按 tab 保存）。 */
   expandedPaths?: readonly string[];
   onTogglePath?: (path: string) => void;
+  /** T-20261216-267：JSON 全部展开/折叠后的完整展开集合（受控持久化）。 */
+  onExpandedPathsChange?: (paths: string[]) => void;
+  /** T-20261216-267：renderer 内反馈（复制 JSON 等）上报查看器统一 role=status 状态行。 */
+  onStatus?: (message: string) => void;
+  /** T-20261216-267：宿主查看器工具栏上下文插槽；PDF/PPTX 通过 portal 注入专属控件。 */
+  toolbarSlot?: HTMLElement | null;
   /** 代码换行开关。 */
   wrap?: boolean;
   onWrapChange?: (wrap: boolean) => void;

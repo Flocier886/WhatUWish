@@ -2,8 +2,9 @@
 export const queryKeys = {
   sessions: {
     all: ['sessions'] as const,
-    list: (filters: { q: string; archived: boolean; limit: number }) =>
-      ['sessions', 'list', filters] as const,
+    // D175：能力代次进入 key；能力切换后旧游标/缓存页不再复用。
+    list: (filters: { q: string; archived: boolean; limit: number }, lifecycleGeneration = 0) =>
+      ['sessions', 'list', filters, lifecycleGeneration] as const,
   },
   agents: {
     all: ['agents'] as const,

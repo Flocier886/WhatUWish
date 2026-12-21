@@ -140,7 +140,8 @@ describe('ArtifactViewerShell version history', () => {
     await user.click(within(list).getByRole('button', { name: /版本 1/ }));
 
     expect(await screen.findByTestId('artifact-history-banner')).toHaveTextContent('历史版本 · 只读');
-    expect(screen.getByRole('heading', { name: '历史版本正文' })).toBeInTheDocument();
+    // T-20261216-257：Markdown renderer 按需装载，历史正文在懒 chunk 解析后出现。
+    expect(await screen.findByRole('heading', { name: '历史版本正文' })).toBeInTheDocument();
     expect(dataSource.loadVersionPreview).toHaveBeenCalledWith(
       'run-1', 'art-1', V1.versionId, expect.any(AbortSignal),
     );

@@ -82,6 +82,13 @@ export function useRuntimeWorkspaceSelection(
     setMobileOpen(open);
   };
 
+  /** 新 Run 尚无活动/终态降级时清空详情 target，保持当前面板并回退到该 Run 概览。 */
+  const clearTarget = () => {
+    setTarget(undefined);
+    setSelectedArtifactId(undefined);
+    notifyArtifact(undefined);
+  };
+
   const restoreMobileTriggerFocus = () => mobileTriggerRef.current?.focus({ preventScroll: true });
 
   const selectView = (nextView: RuntimeWorkspaceView) => {
@@ -132,5 +139,6 @@ export function useRuntimeWorkspaceSelection(
     select,
     selectView,
     selectPanel,
+    clearTarget,
   };
 }

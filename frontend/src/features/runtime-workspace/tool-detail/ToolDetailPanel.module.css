@@ -30,10 +30,10 @@
   font-size: var(--fs-meta);
   line-height: 18px;
 }
-.stateSuccess { color: var(--green); background: var(--green-soft); }
+.stateSuccess { color: var(--success); background: var(--success-soft); }
 .stateRunning { color: var(--brand); background: var(--brand-soft); }
 .statePartial { color: var(--warning); background: var(--warning-soft); }
-.stateFailed { color: var(--red); background: var(--red-soft); }
+.stateFailed { color: var(--danger); background: var(--danger-soft); }
 .goal { min-width: 0; overflow: hidden; color: var(--muted); font-size: var(--fs-meta); line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
 
 .close {
@@ -77,21 +77,11 @@
 .argsDraftError {
   margin: 0;
   padding: 8px 10px;
-  border-left: 2px solid var(--red);
-  background: var(--red-soft);
+  border-left: 2px solid var(--danger);
+  background: var(--danger-soft);
   color: var(--ink-soft);
   font-size: var(--fs-meta);
   line-height: var(--lh-meta);
-}
-
-.spin { animation: args-draft-spin 1.15s linear infinite; }
-
-@keyframes args-draft-spin {
-  to { transform: rotate(360deg); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .spin { animation: none; }
 }
 
 .emptyBlock { display: grid; gap: 4px; padding: 10px 12px; border-left: 2px solid var(--line-strong); background: var(--surface-muted); }
@@ -102,11 +92,11 @@
   display: flex;
   gap: 8px;
   padding: 10px 12px;
-  border-left: 2px solid var(--red);
+  border-left: 2px solid var(--danger);
   background: var(--surface-muted);
 }
-.errorBlock svg { flex: none; margin-top: 2px; color: var(--red); }
-.errorBlock strong { display: block; color: var(--red); font-size: var(--fs-meta); line-height: var(--lh-meta); }
+.errorBlock svg { flex: none; margin-top: 2px; color: var(--danger); }
+.errorBlock strong { display: block; color: var(--danger); font-size: var(--fs-meta); line-height: var(--lh-meta); }
 .errorBlock p { margin: 2px 0 0; color: var(--ink-soft); font-size: var(--fs-meta); line-height: var(--lh-meta); overflow-wrap: anywhere; }
 .nextStep { color: var(--muted) !important; }
 
@@ -144,12 +134,12 @@
 .jsonStatus { color: var(--muted); font-size: var(--fs-meta); line-height: var(--lh-meta); }
 .jsonCopy { display: inline-flex; align-items: center; gap: 4px; }
 .jsonPre { tab-size: 2; }
-.jsonKey { color: var(--brand); font-weight: 500; }
-.jsonString { color: var(--green); }
-.jsonNumber { color: var(--warning); }
-.jsonBoolean { color: var(--danger); font-weight: 500; }
-.jsonNull { color: var(--muted); }
-.jsonPunct { color: var(--ink-soft); }
+.jsonKey { color: var(--json-key); font-weight: 500; }
+.jsonString { color: var(--json-string); }
+.jsonNumber { color: var(--json-number); }
+.jsonBoolean { color: var(--json-boolean); font-weight: 600; }
+.jsonNull { color: var(--json-null); }
+.jsonPunct { color: var(--json-punct); }
 
 .textButton {
   width: fit-content;
@@ -266,7 +256,7 @@
 .askAnswer > span { color: var(--muted); }
 .askOption { display: flex; gap: 6px; align-items: baseline; }
 .askOption small { color: var(--muted); }
-.askSelected { flex: none; color: var(--green); font-size: var(--fs-meta); }
+.askSelected { flex: none; color: var(--success); font-size: var(--fs-meta); }
 
 .readPre {
   box-sizing: border-box;

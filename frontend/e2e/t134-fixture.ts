@@ -38,7 +38,7 @@ const ARTIFACTS: ArtifactSpec[] = [
   { artifactId: ART.video, name: '演示视频.mp4', mimeType: 'video/mp4', kind: 'video', size: 4096, relativePath: 'outputs/media/demo.mp4' },
   { artifactId: ART.audio, name: '语音摘要.wav', mimeType: 'audio/wav', kind: 'audio', size: 9216, relativePath: 'outputs/media/summary.wav' },
   { artifactId: ART.json, name: '指标.json', mimeType: 'application/json', kind: 'json', size: 512, relativePath: 'outputs/data/metrics.json' },
-  { artifactId: ART.code, name: 'main.ts', mimeType: 'text/plain', kind: 'code', size: 256, relativePath: 'outputs/src/main.ts', params: { language: 'ts' } },
+  { artifactId: ART.code, name: process.env.T404_LONG_NAME ? '季度增长复盘_按区域及渠道对比_数据处理与计算脚本_最终确认版本.ts' : 'main.ts', mimeType: 'text/plain', kind: 'code', size: 256, relativePath: 'outputs/src/main.ts', params: { language: 'ts' } },
   { artifactId: ART.model3d, name: '场景.glb', mimeType: 'model/gltf-binary', kind: 'model3d', size: 180, relativePath: 'outputs/models/scene.glb' },
   { artifactId: ART.huge, name: '超大视频.mp4', mimeType: 'video/mp4', kind: 'video', size: 65 * 1024 * 1024, relativePath: 'outputs/media/huge.mp4' },
 ];

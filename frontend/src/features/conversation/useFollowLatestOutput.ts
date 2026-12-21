@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { CONVERSATION_SCROLL_INTENT_EVENT } from './VirtualizedTurnList';
 
 const threshold = 72;
 
@@ -26,6 +27,18 @@ export function useFollowLatestOutput(
   const frame = useRef(0);
   const activeSession = useRef(sessionKey);
   const returningToLatest = useRef(false);
+  /**
+   * P1-3：用户点选逐轮导航/深链定位到旧轮后，抑制由水合完成、selectedRunId 变化等
+   * 引起的自动贴底；直到用户回到最新、手动滚回底部或切会话才恢复自动跟随。
+   */
+  const navigationSuppressed = useRef(false);
+  const navigationLeftBottom = useRef(false);
+  const suppressAutoFollow = useCallback(() => {
+    navigationSuppressed.current = true;
+    navigationLeftBottom.current = false;
+    returningToLatest.current = false;
+    window.cancelAnimationFrame(frame.current);
+  }, []);
   const onScroll = useCallback(() => {
     const node = containerRef.current;
     if (!node) return;
@@ -33,23 +46,33 @@ export function useFollowLatestOutput(
     setIsNearBottom(nearBottom);
     if (nearBottom) {
       returningToLatest.current = false;
+      if (navigationSuppressed.current && navigationLeftBottom.current) {
+        navigationSuppressed.current = false;
+        navigationLeftBottom.current = false;
+      }
       setHasUnreadOutput(false);
-    } else if (!returningToLatest.current) {
-      // T-229：长会话里用户上翻后即使没有新输出，也要显示“回到最新”入口。
-      setHasUnreadOutput(true);
+    } else {
+      if (navigationSuppressed.current) navigationLeftBottom.current = true;
+      if (!returningToLatest.current) {
+        // T-229：长会话里用户上翻后即使没有新输出，也要显示“回到最新”入口。
+        setHasUnreadOutput(true);
+      }
     }
   }, [containerRef]);
   useEffect(() => {
     const node = containerRef.current;
     if (!node || typeof node.addEventListener !== 'function') return;
     const cancelReturning = () => { returningToLatest.current = false; };
+    const onIntent = () => suppressAutoFollow();
     node.addEventListener('wheel', cancelReturning, { passive: true });
     node.addEventListener('touchstart', cancelReturning, { passive: true });
+    node.addEventListener(CONVERSATION_SCROLL_INTENT_EVENT, onIntent);
     return () => {
       node.removeEventListener('wheel', cancelReturning);
       node.removeEventListener('touchstart', cancelReturning);
+      node.removeEventListener(CONVERSATION_SCROLL_INTENT_EVENT, onIntent);
     };
-  }, [containerRef]);
+  }, [containerRef, suppressAutoFollow]);
   useEffect(() => {
     const node = containerRef.current;
     const switchedSession = sessionKey !== undefined && activeSession.current !== sessionKey;
@@ -60,6 +83,8 @@ export function useFollowLatestOutput(
       activeSession.current = sessionKey;
       window.cancelAnimationFrame(frame.current);
       returningToLatest.current = false;
+      navigationSuppressed.current = false;
+      navigationLeftBottom.current = false;
       setIsNearBottom(true);
       setHasUnreadOutput(false);
       if (!node) return;
@@ -70,6 +95,7 @@ export function useFollowLatestOutput(
       return () => window.cancelAnimationFrame(frame.current);
     }
     if (!node) return;
+    if (navigationSuppressed.current) return;
     if (!isNearBottom) {
       if (!returningToLatest.current) setHasUnreadOutput(true);
       return;
@@ -85,9 +111,12 @@ export function useFollowLatestOutput(
     const node = containerRef.current;
     if (!node) return;
     returningToLatest.current = true;
+    navigationSuppressed.current = false;
+    navigationLeftBottom.current = false;
+    window.cancelAnimationFrame(frame.current);
     scrollToLatest(node, prefersReducedMotion() ? 'auto' : 'smooth');
     setIsNearBottom(true);
     setHasUnreadOutput(false);
   }, [containerRef]);
-  return { onScroll, hasUnreadOutput, returnToLatest };
+  return { onScroll, hasUnreadOutput, returnToLatest, suppressAutoFollow };
 }

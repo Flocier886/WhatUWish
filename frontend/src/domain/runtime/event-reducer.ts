@@ -1,7 +1,7 @@
 import {
   safeArtifactVersions, safePreviewUnavailable, safeVersionCount, safeVersionId,
-  type ArtifactViewV1,
 } from '@/features/artifacts/view/ArtifactView';
+import type { ArtifactViewV1 } from './artifact-view';
 import { latestContextUsage, sanitizeContextUsage, sanitizeLlmFailed, sanitizeLlmRetry } from './observability';
 import type { ArtifactCreatedPayload, ArtifactPreviewDescriptor, ArtifactReference, LlmFinalChannels, LlmPendingChunks, LlmResponsePayload, LlmRetryPayload, LlmStreamChannel, LlmStreamDeltaPayload, LlmStreamDraft, ReportContentDeltaPayload, ReportLiveDraft, RunSummary, RunSupersededPayload, RuntimeConsoleState, RuntimeEvent, RuntimeIssue, SupersedeMode, ToolArgsDeltaPayload, ToolArgsDraft, ToolArgsPendingChunks, ToolProgressPayload, ToolStartedPayload } from './types';
 import { isTerminalStatus } from './types';
@@ -11,6 +11,8 @@ export type RuntimeAction =
   | { type: 'AGENTS_LOADED'; agents: RuntimeConsoleState['agents'] }
   | { type: 'AGENTS_FAILED'; message: string }
   | { type: 'RUN_CREATED'; run: RunSummary }
+  /** 会话跟随流发现的 Run：只补缺失快照，不改变选中轮与当前会话。 */
+  | { type: 'RUN_DISCOVERED'; run: RunSummary }
   | { type: 'RUNS_LOADED'; runs: RunSummary[]; prepend?: boolean }
   /** T-20261212-137：服务端确认替代/回退后只标记隐藏；不物理删除 Run/事件/产物。 */
   | { type: 'RUNS_SUPERSEDED'; runIds: string[]; mode?: SupersedeMode; supersededByRunId?: string; supersededAt?: string }
@@ -1058,6 +1060,18 @@ export function runtimeReducer(state: RuntimeConsoleState, action: RuntimeAction
     case 'AGENTS_FAILED': return { ...state, agentsLoadState: 'ERROR', issues: [...state.issues, { id: `agents-${Date.now()}`, message: action.message }] };
     // 本页面创建的 Run 属于当前 live 会话；后续 replay 快照不得把它标成“回放 · 只读”。
     case 'RUN_CREATED': return addRun(state, { ...action.run, isHistorical: false });
+    case 'RUN_DISCOVERED': {
+      if (state.runsById[action.run.runId]) return state;
+      const currentIds = state.runIdsBySession[action.run.sessionId] ?? [];
+      const runIds = currentIds.includes(action.run.runId) ? currentIds : [action.run.runId, ...currentIds];
+      return {
+        ...state,
+        runsById: { ...state.runsById, [action.run.runId]: action.run },
+        runIdsBySession: { ...state.runIdsBySession, [action.run.sessionId]: runIds },
+        eventsByRunId: state.eventsByRunId[action.run.runId]
+          ? state.eventsByRunId : { ...state.eventsByRunId, [action.run.runId]: [] },
+      };
+    }
     case 'RUNS_LOADED': {
       // 更早的记录需要插到会话头部；倒序处理配合前插可保持输入顺序。
       const ordered = action.prepend ? [...action.runs].reverse() : action.runs;

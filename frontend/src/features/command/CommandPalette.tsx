@@ -63,6 +63,11 @@ export function CommandPalette({
   const activeIndex = rows.length ? Math.min(active, rows.length - 1) : -1;
   const activeRow = activeIndex >= 0 ? rows[activeIndex] : undefined;
 
+  const activeId = activeRow ? optionId(rowKey(activeRow)) : undefined;
+  useEffect(() => {
+    if (open && activeId) document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' });
+  }, [activeId, open]);
+
   const close = () => onOpenChange(false);
 
   const activate = (row: CommandRow | undefined) => {
@@ -100,7 +105,7 @@ export function CommandPalette({
       <Search size={18} aria-hidden="true" />
       <input ref={inputRef} className="wb-command-input" type="text" role="combobox"
         aria-label="搜索会话、库或命令" aria-autocomplete="list" aria-expanded="true"
-        aria-controls={listId} aria-activedescendant={activeRow ? optionId(rowKey(activeRow)) : undefined}
+        aria-controls={listId} aria-activedescendant={activeId}
         placeholder="搜索会话、产物或输入命令…" autoComplete="off" spellCheck={false}
         value={query} onChange={(event) => { setQuery(event.target.value); setActive(0); }}
         onKeyDown={onInputKeyDown} />
@@ -114,7 +119,7 @@ export function CommandPalette({
           const Icon = target.icon;
           return <button key={target.id} type="button" role="option" id={optionId(`target-${target.id}`)}
             tabIndex={-1} aria-selected={index === activeIndex} className="wb-command-item"
-            onMouseEnter={() => setActive(index)} onClick={() => activate({ kind: 'target', target })}>
+            onMouseMove={() => setActive(index)} onClick={() => activate({ kind: 'target', target })}>
             <Icon size={16} aria-hidden="true" />
             <span>{target.label}</span>
             <small>{target.description}</small>
@@ -127,7 +132,7 @@ export function CommandPalette({
           const index = rows.findIndex((row) => row.kind === 'session' && row.session.sessionId === session.sessionId);
           return <button key={session.sessionId} type="button" role="option" id={optionId(`session-${session.sessionId}`)}
             tabIndex={-1} aria-selected={index === activeIndex} className="wb-command-item"
-            onMouseEnter={() => setActive(index)} onClick={() => activate({ kind: 'session', session })}>
+            onMouseMove={() => setActive(index)} onClick={() => activate({ kind: 'session', session })}>
             <span className="wb-command-session-title">{session.title || '未命名会话'}</span>
             <small>{sessionMeta(session)}</small>
           </button>;

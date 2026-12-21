@@ -112,6 +112,17 @@ describe('selectContinuationActivity', () => {
       's-1', { 's-1': ['run-running'] }, { 'run-running': superseded }, new Set(),
     )).toBeUndefined();
   });
+
+  it('已回答/已终止的问题不再把遗留 WAITING_USER_INPUT 显示成等待回答', () => {
+    expect(selectContinuationActivity(
+      's-1', { 's-1': ['run-waiting'] }, runsById, new Set(),
+      { 'run-waiting': 'ANSWERED' },
+    )).toBeUndefined();
+    expect(selectContinuationActivity(
+      's-1', { 's-1': ['run-waiting'] }, runsById, new Set(),
+      { 'run-waiting': 'PENDING' },
+    )).toEqual({ kind: 'waiting', runId: 'run-waiting' });
+  });
 });
 
 describe('continuationMeta / continuationAction', () => {

@@ -161,10 +161,14 @@ describe('产物会话内浏览', () => {
     });
     render(<Harness artifacts={[huge]} dataSource={dataSource} />);
     await user.click(screen.getByRole('button', { name: /huge\.mp4/ }));
-    expect(await screen.findByText('文件过大，未加载预览')).toBeInTheDocument();
-    expect(screen.getByText(/当前文件 65\.0 MB/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '下载文件 huge.mp4' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '返回列表' })).toBeInTheDocument();
+    const card = await screen.findByTestId('download-card');
+    expect(card).toHaveAttribute('data-oversize', 'true');
+    expect(card).toHaveTextContent('文件超过预览上限 64.0 MB，未加载预览。下载后可本地查看。');
+    expect(card).toHaveTextContent('65.0 MB');
+    expect(within(card).getByRole('button', { name: '下载文件 huge.mp4' })).toBeInTheDocument();
+    // T-20261217-314 R8：下载卡内不再重复返回；只保留标题栏唯一“全部产物”入口。
+    expect(within(card).queryByRole('button', { name: /返回/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '全部产物' })).toBeInTheDocument();
     expect(dataSource.loadPreview).not.toHaveBeenCalled();
   });
 
@@ -179,11 +183,14 @@ describe('产物会话内浏览', () => {
     render(<Harness artifacts={[missingSize]} dataSource={dataSource} />);
     await user.click(screen.getByRole('button', { name: /mystery-big\.mp4/ }));
 
-    expect(await screen.findByText('文件过大，未加载预览')).toBeInTheDocument();
-    expect(screen.getByText(/预览上限为 64\.0 MB/)).toBeInTheDocument();
-    expect(screen.getByText(/当前文件 65\.0 MB/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '下载文件 mystery-big.mp4' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '返回列表' })).toBeInTheDocument();
+    const card = await screen.findByTestId('download-card');
+    expect(card).toHaveAttribute('data-oversize', 'true');
+    expect(card).toHaveTextContent('文件超过预览上限 64.0 MB，未加载预览。下载后可本地查看。');
+    expect(card).toHaveTextContent('65.0 MB');
+    expect(within(card).getByRole('button', { name: '下载文件 mystery-big.mp4' })).toBeInTheDocument();
+    // T-20261217-314 R8：下载卡内不再重复返回；只保留标题栏唯一“全部产物”入口。
+    expect(within(card).queryByRole('button', { name: /返回/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '全部产物' })).toBeInTheDocument();
     expect(inspectPreview).toHaveBeenCalledTimes(1);
     expect(loadPreview).not.toHaveBeenCalled();
   });
@@ -193,7 +200,8 @@ describe('产物会话内浏览', () => {
     const dataSource = source();
     render(<Harness artifacts={[artifact('unknown', 'mystery.bin', { previewKind: 'mystery' })]} dataSource={dataSource} />);
     await user.click(screen.getByRole('button', { name: /mystery\.bin/ }));
-    await waitFor(() => expect(screen.getByText(/当前客户端不支持在线预览此格式/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/这个文件的格式无法在线预览/)).toBeInTheDocument());
+    expect(screen.getByTestId('download-card')).toHaveTextContent('未知类型');
     expect(screen.getByRole('button', { name: /下载文件 mystery\.bin/ })).toBeInTheDocument();
     expect(dataSource.loadPreview).not.toHaveBeenCalled();
   });

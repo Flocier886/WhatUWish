@@ -93,11 +93,16 @@ export function ArtifactPreviewContent({ artifact, dataSource, open = true, clas
       && !sourceCommentable && <>
       <pre className={styles.sourceText} data-testid="artifact-source">{preview.value.content}</pre>
       <p className={styles.sourceNotice} role="status">
-        当前格式的源码模式暂不支持代码行评论；请在会话产物查看器中打开代码或文本产物添加评论。
+        当前格式的源码模式暂不支持代码行评论；请切回“预览”，或在会话产物查看器中打开代码或文本产物添加评论。
       </p>
     </>}
     {status === 'READY' && sourceMode && preview.value && preview.value.kind !== 'text' && <div className={styles.state} role="status">这个文件是二进制内容，没有可显示的源码；请使用预览或下载。</div>}
-    {status === 'READY' && preview.value?.kind === 'text' && preview.value.content.trim() === '' && <div className={styles.state} role="status">这个文件没有可显示的内容。</div>}
+    {status === 'READY' && preview.value?.kind === 'text' && preview.value.content.trim() === '' &&
+      <div className={styles.state} role="status">
+        <strong>{descriptor?.kind === 'json' ? '这个 JSON 文件是空的' : '这个文件是空的'}</strong>
+        <p>没有可显示的内容。可以下载原文件本地查看，或返回列表选择其他产物。</p>
+        {canDownload && <button type="button" className={styles.retryButton} onClick={() => { void download(); }}>下载文件</button>}
+      </div>}
     {status === 'READY' && (!sourceMode || sourceCommentable) && preview.value && (preview.value.kind !== 'text' || preview.value.content.trim() !== '') && Renderer &&
       <ArtifactRendererErrorBoundary
         resetKey={`${artifact?.artifactId ?? 'none'}:${artifact?.size ?? 0}`}

@@ -204,7 +204,7 @@ export function OpenArtifactSwitcher({
       style={compact ? undefined : position}
       onKeyDown={handlePanelKeyDown}
     >
-      <header className={styles.header}>
+      <div className={styles.header}>
         <div>
           <strong id="open-artifact-switcher-title">已打开的产物</strong>
           <small>已打开 {tabs.length}</small>
@@ -212,7 +212,7 @@ export function OpenArtifactSwitcher({
         <button type="button" className={styles.closeButton}
           aria-label="关闭打开列表" title="关闭打开列表"
           onClick={() => { restoreFocusRef.current = true; onClose(); }}><X size={16} /></button>
-      </header>
+      </div>
       <ul className={styles.list} role="list">
         {tabs.map((item) => {
           const key = browserItemTabKey(item);

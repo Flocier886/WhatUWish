@@ -67,7 +67,7 @@ export function HomeDiscovery({ noAgent = false, onRetryAgents, onPickSuggestion
         <p className={styles.srOnly} role="status" aria-live="polite">
           {`已显示「${activeCategory.name}」下的 ${activeCategory.suggestions.length} 个任务。`}
         </p>
-        <div className={styles.grid} aria-label="建议提示">
+        <div className={styles.grid} role="group" aria-label="建议提示">
           {activeCategory.suggestions.map((suggestion) => <button
             key={suggestion.id}
             type="button"

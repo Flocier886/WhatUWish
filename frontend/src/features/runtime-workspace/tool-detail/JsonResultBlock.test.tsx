@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { JsonResultBlock, tokenizeJsonLine } from './JsonResultBlock';
 import styles from './ToolDetailPanel.module.css';
+import toolDetailCss from './ToolDetailPanel.module.css?raw';
+import themeCss from '../../../styles/theme.css?raw';
 
 function tokenSpan(container: HTMLElement, text: string): HTMLElement | undefined {
   return Array.from(container.querySelectorAll<HTMLElement>('code span'))
@@ -77,5 +79,45 @@ describe('JsonResultBlock（工具详情 JSON 查看器）', () => {
     expect(collapse).toHaveAttribute('aria-expanded', 'true');
     await user.click(collapse);
     expect(lineCount(container)).toBe(8);
+  });
+
+  it('折叠记忆存在模块 Map，按 operationId + label 卸载重挂后仍保持展开态', async () => {
+    const text = JSON.stringify(Object.fromEntries(Array.from({ length: 25 }, (_, index) => [`memory${index}`, index])), null, 2);
+    const total = text.split('\n').length;
+    const user = userEvent.setup();
+    const first = render(<JsonResultBlock operationId="json-memory" text={text} label="结果" />);
+    expect(lineCount(first.container)).toBe(8);
+    await user.click(screen.getByRole('button', { name: `展开全部（${total} 行）` }));
+    expect(lineCount(first.container)).toBe(total);
+    first.unmount();
+
+    const second = render(<JsonResultBlock operationId="json-memory" text={text} label="结果" />);
+    expect(lineCount(second.container)).toBe(total);
+    expect(screen.getByRole('button', { name: '收起' })).toHaveAttribute('aria-expanded', 'true');
+    await user.click(screen.getByRole('button', { name: '收起' }));
+    expect(lineCount(second.container)).toBe(8);
+  });
+
+  it('T-20261217-298：JSON 语法 token 对齐 theme.css --json-* 语义映射，无旧别名或硬编码色', () => {
+    expect(themeCss).toMatch(/--json-key:\s*var\(--brand\);/);
+    expect(themeCss).toMatch(/--json-string:\s*var\(--success\);/);
+    expect(themeCss).toMatch(/--json-number:\s*var\(--warning\);/);
+    expect(themeCss).toMatch(/--json-boolean:\s*var\(--ink\);/);
+    expect(themeCss).toMatch(/--json-null:\s*var\(--muted\);/);
+    expect(themeCss).toMatch(/--json-punct:\s*var\(--ink-soft\);/);
+
+    const start = toolDetailCss.indexOf('.jsonKey');
+    const end = toolDetailCss.indexOf('.textButton');
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const jsonBlock = toolDetailCss.slice(start, end);
+    expect(jsonBlock).toMatch(/\.jsonKey\s*\{[^}]*color:\s*var\(--json-key\);[^}]*font-weight:\s*500;/);
+    expect(jsonBlock).toMatch(/\.jsonString\s*\{[^}]*color:\s*var\(--json-string\);/);
+    expect(jsonBlock).toMatch(/\.jsonNumber\s*\{[^}]*color:\s*var\(--json-number\);/);
+    expect(jsonBlock).toMatch(/\.jsonBoolean\s*\{[^}]*color:\s*var\(--json-boolean\);[^}]*font-weight:\s*600;/);
+    expect(jsonBlock).toMatch(/\.jsonNull\s*\{[^}]*color:\s*var\(--json-null\);/);
+    expect(jsonBlock).toMatch(/\.jsonPunct\s*\{[^}]*color:\s*var\(--json-punct\);/);
+    expect(jsonBlock).not.toMatch(/--green|--danger|#[0-9a-fA-F]{3,8}\b|rgba?\(/);
+    expect(toolDetailCss).not.toMatch(/--green\b/);
   });
 });

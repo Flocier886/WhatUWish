@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { RuntimeEvent } from '@/domain/runtime/types';
 import { LlmProcessList } from './LlmProcessList';
@@ -62,12 +63,12 @@ describe('LlmProcessList', () => {
   it('模型正文里的表格真实渲染为可横向滚动区域', () => {
     const table = '| 维度 | 结论 |\n| --- | --- |\n| 节奏 | 偏快 |';
     render(<LlmProcessList events={[event(1, table)]} />);
-    expect(screen.getByRole('region', { name: '可横向滚动的表格' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '可横向滚动的表格 1' })).toBeInTheDocument();
     expect(screen.getByRole('table')).toBeInTheDocument();
     expect(screen.getByRole('cell', { name: '偏快' })).toBeInTheDocument();
   });
 
-  it('失败模型步骤显示模型、错误码、可读文案与真实 latency', () => {
+  it('失败模型步骤显示模型、可读原因、可读文案与真实 latency，不暴露内部错误码', () => {
     const failed: RuntimeEvent = {
       schemaVersion: 'v1', eventId: 'e-failed', sequence: 2, eventType: 'LLM_FAILED',
       occurredAt: '2026-11-29T00:00:00Z', sessionId: 's', runId: 'run-1', requestId: 'r', agentId: 'agent',
@@ -79,13 +80,15 @@ describe('LlmProcessList', () => {
     render(<LlmProcessList events={[failed]} />);
     expect(screen.getByTestId('llm-failed-llm-failed-1')).toBeInTheDocument();
     expect(screen.getByText('gpt-failed')).toBeInTheDocument();
-    expect(screen.getByText('UPSTREAM_TIMEOUT')).toBeInTheDocument();
+    expect(screen.getByText('上游服务超时')).toBeInTheDocument();
+    expect(screen.queryByText('UPSTREAM_TIMEOUT')).not.toBeInTheDocument();
     expect(screen.getByText('1.5 s')).toBeInTheDocument();
     expect(screen.getByText('上游模型服务连接中断。')).toBeInTheDocument();
     expect(screen.getByText('未完成')).toBeInTheDocument();
   });
 
-  it('T-158：纳入 LLM_REASONING，显示步骤、真实耗时与 Markdown 文本', () => {
+  it('T-158：纳入 LLM_REASONING，显示步骤、真实耗时；正文默认折叠，点击展开完整 Markdown', async () => {
+    const user = userEvent.setup();
     render(<LlmProcessList events={[
       reasoning(2, '## 判断\n\n**可退**', { stepNo: 3, durationMs: 12_000 }),
     ]} />);
@@ -94,17 +97,33 @@ describe('LlmProcessList', () => {
     expect(row).toHaveTextContent('深度思考');
     expect(row).toHaveTextContent('3');
     expect(row).toHaveTextContent('思考 12 s');
+    expect(screen.queryByRole('heading', { name: '判断' })).not.toBeInTheDocument();
+
+    const toggle = screen.getByRole('button', { name: /深度思考/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveTextContent('展开思考');
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle).toHaveAttribute('aria-controls', 'llm-process-reasoning-reasoning-2');
+    expect(toggle).toHaveTextContent('收起思考');
     expect(screen.getByRole('heading', { name: '判断' })).toBeInTheDocument();
     expect(screen.getByText('可退').tagName).toBe('STRONG');
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('heading', { name: '判断' })).not.toBeInTheDocument();
   });
 
-  it('T-158：reasoning 与 response 按 sequence 排序，缺失/负时长不显示 0 或 —', () => {
+  it('T-158：reasoning 与 response 按 sequence 排序，缺失/负时长不显示 0 或 —', async () => {
+    const user = userEvent.setup();
     render(<LlmProcessList events={[
       reasoning(3, '后到的思考', { durationMs: null }),
       event(1, '先到的正文'),
       reasoning(2, '负时长思考', { durationMs: -5 }),
     ]} />);
 
+    for (const toggle of screen.getAllByRole('button', { name: /深度思考/ })) await user.click(toggle);
     const text = document.body.textContent ?? '';
     expect(text.indexOf('先到的正文')).toBeLessThan(text.indexOf('负时长思考'));
     expect(text.indexOf('负时长思考')).toBeLessThan(text.indexOf('后到的思考'));
@@ -117,7 +136,8 @@ describe('LlmProcessList', () => {
       attempt: 2, maxAttempts: 3, delayMs: 1500, errorCode: 'RATE_LIMITED', model: 'm',
     }} />);
     expect(screen.getByTestId('llm-retry')).toHaveTextContent('第 2/3 次重试 · 等待 1.5s');
-    expect(screen.getByTestId('llm-retry')).toHaveTextContent('RATE_LIMITED');
+    expect(screen.getByTestId('llm-retry')).toHaveTextContent('请求过于频繁');
+    expect(screen.queryByText('RATE_LIMITED')).not.toBeInTheDocument();
     rerender(<LlmProcessList events={[]} retry={{
       attempt: 1, maxAttempts: null, delayMs: 0, errorCode: 'FALLBACK', model: 'backup',
     }} />);

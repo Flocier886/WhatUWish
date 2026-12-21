@@ -1,8 +1,10 @@
 /* Workbench shell: warm paper canvas, ink-blue accent, quiet chrome. */
 
 .wb-app {
-  /* S1 轻侧栏 + A 方向唯一工作台 host；检查器宽度统一读 --inspector-width。 */
+  /* S1 轻侧栏 + A 方向唯一工作台 host；检查器宽度统一读 --inspector-width。
+     T-20261218-404：1440 桌面按选定 B 原型固定 560px host；中屏由下方媒体查询 clamp。 */
   --shell-rail-width: 264px;
+  --inspector-width: 560px;
   --shell-inspector-width: var(--inspector-width);
   min-height: 100vh;
   display: flex;
@@ -125,6 +127,7 @@
 .wb-rail-archive-link {
   display: inline-flex;
   align-items: center;
+  min-height: 24px;
   gap: 4px;
   color: var(--muted);
   font-size: var(--fs-meta);
@@ -342,9 +345,12 @@
 .wb-title {
   min-width: 0;
   flex: 1;
+  overflow: hidden;
 }
 
 .wb-title-text {
+  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   margin: 0;
   text-overflow: ellipsis;
@@ -392,11 +398,9 @@
   display: none;
 }
 
-/* §4.3：顶栏能力弹层只服务移动端/无侧栏；桌面已有侧栏目的地，不重复。 */
-@media (min-width: 761px) {
-  .wb-capability-menu {
-    display: none;
-  }
+/* §4.3：顶栏“能力”与输入区能力菜单重复；统一只保留输入区菜单，避免首页/新对话出现两个“能力”。 */
+.wb-topbar .wb-capability-menu {
+  display: none;
 }
 
 .wb-offline-banner {
@@ -421,6 +425,7 @@
 }
 
 .wb-chat {
+  container-type: inline-size;
   position: relative;
   flex: 1;
   min-width: 0;
@@ -434,7 +439,7 @@
   overflow-x: hidden;
   overflow-y: auto;
   padding: 28px 0 18px;
-  scrollbar-gutter: stable;
+  scrollbar-gutter: stable both-edges;
   overflow-anchor: none;
 }
 
@@ -525,12 +530,12 @@
   border-radius: 2px;
 }
 
-/* T-39 / T-61：桌面 host 停靠时边距收到 20px，1440 三栏仍保证正文 prose ≥620px。 */
+/* 用聊天列作为共同参照，消除会话滚动条占宽与输入框之间的偏移。 */
 .wb-chat-host-docked .conversation-stream,
 .wb-chat-host-docked .wb-conversation-welcome,
 .wb-chat-host-docked .wb-composer,
 .wb-chat-host-docked .wb-connection-notice {
-  width: min(calc(100% - 20px), var(--content-width));
+  width: min(100%, calc(100cqw - 48px), var(--reading-measure));
 }
 
 /* 回放路由只读：不渲染输入区，明确告诉用户不会重新执行任务。
@@ -727,30 +732,33 @@
 
 .wb-agent-picker {
   position: relative;
-  min-width: 210px;
+  min-width: 0;
   max-width: 100%;
 }
 
+/* 对齐 Composer 原型 B：与“格式”“+”同级的 32px 透明工具按钮，不再用胶囊描边。 */
 .wb-agent-picker-trigger {
-  width: 100%;
-  min-height: 32px;
+  width: auto;
+  max-width: 100%;
+  min-height: var(--control-sm);
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 10px;
-  border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
-  border-radius: 999px;
+  gap: 6px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-button);
   color: var(--ink-soft);
-  background: color-mix(in srgb, var(--surface-soft) 86%, transparent);
-  font-size: var(--fs-meta);
-  font-weight: 700;
+  background: transparent;
+  font-size: var(--fs-sm);
+  font-weight: 500;
   white-space: nowrap;
 }
 
 .wb-agent-picker-trigger:hover,
 .wb-agent-picker-trigger[aria-expanded="true"] {
-  border-color: color-mix(in srgb, var(--brand) 24%, transparent);
-  background: var(--surface);
+  border-color: transparent;
+  background: var(--surface-muted);
+  color: var(--ink);
 }
 
 .wb-agent-picker-trigger span {
@@ -986,10 +994,11 @@
     display: none;
   }
 
+  /* 390 对齐原型 B：Agent 选择器按内容宽度与“格式”“+”同排，不强行占满整行。 */
   .wb-agent-picker {
-    width: 100%;
-    min-width: min(100%, 190px);
-    flex: 1 1 180px;
+    width: auto;
+    min-width: 0;
+    flex: 0 1 auto;
     max-width: 100%;
   }
 
@@ -1026,7 +1035,8 @@
 /* ---------- Composer ---------- */
 
 .wb-composer {
-  width: min(calc(100% - 48px), var(--content-width));
+  width: min(calc(100% - 48px), var(--reading-measure));
+  max-width: var(--reading-measure);
   margin: 0 auto 16px;
   padding-top: 8px;
 }
@@ -1127,13 +1137,14 @@
   padding: 6px 8px 8px;
 }
 
-/* Agent 选择器用不透明表面，避免透明 ghost 叠在渐变/半透明背景上导致对比度不可计算。 */
+/* Agent 选择器位于实色 Composer 表面之上；ghost 态保持透明，hover/展开用浅面区分。 */
 .wb-composer .wb-agent-picker-trigger[data-variant='ghost'] {
-  background: var(--surface);
+  background: transparent;
   color: var(--ink-soft);
 }
 
-.wb-composer .wb-agent-picker-trigger[data-variant='ghost']:hover:not(:disabled) {
+.wb-composer .wb-agent-picker-trigger[data-variant='ghost']:hover:not(:disabled),
+.wb-composer .wb-agent-picker-trigger[data-variant='ghost'][aria-expanded='true'] {
   background: var(--surface-muted);
   color: var(--ink);
 }
@@ -1156,6 +1167,24 @@
 
 .wb-composer-capability > button {
   white-space: nowrap;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+
+/* 格式触发按钮对齐原型 B：13px 文字、6px 图标间距、9px 水平内边距。 */
+.wb-composer .wb-composer-tools .wb-format-trigger {
+  gap: 6px;
+  padding: 0 9px;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+
+/* Button 的 data-size='sm' 基础规则特异性更高，显式收敛 Agent 选择器到原型 B 的尺寸。 */
+.wb-composer .wb-composer-tools .wb-agent-picker-trigger {
+  gap: 6px;
+  padding: 0 9px;
+  font-size: var(--fs-sm);
+  font-weight: 500;
 }
 
 /* 工具行更窄时优先收起键盘提示，保留环、能力入口与发送动作；1024 隐藏 label 后仍有余量。 */
@@ -1244,6 +1273,7 @@
 }
 
 .wb-composer-hint {
+  margin-left: auto;
   color: var(--muted-soft);
   font-size: var(--fs-meta);
   white-space: nowrap;
@@ -1335,7 +1365,7 @@
 
 /* ---------- Inspector ---------- */
 
-/* A 单工作台：按需检查器（最大 480px）+ 遮罩；窄屏全屏 sheet。 */
+/* A 单工作台：按需检查器（桌面 560px，中屏 clamp）+ 遮罩；窄屏全屏 sheet。 */
 .wb-inspector-scrim {
   position: fixed;
   z-index: 69;
@@ -1561,9 +1591,10 @@
   text-align: left;
 }
 
-.wb-command-item:hover,
+.wb-command-item:hover { background: var(--surface-muted); }
 .wb-command-item[aria-selected='true'] {
-  background: var(--surface-muted);
+  background: var(--brand-soft);
+  box-shadow: inset 2px 0 var(--brand);
   color: var(--ink);
 }
 
@@ -1573,7 +1604,8 @@
 }
 
 .wb-command-item > span:not(.wb-command-session-title) {
-  flex: 1;
+  flex: 1 0 auto;
+  white-space: nowrap;
 }
 
 .wb-command-item small {
@@ -1645,17 +1677,17 @@
 
 /* ---------- Responsive ---------- */
 
-/* T-61 §5 / D-074：1201–1400 保持侧栏，检查器按可用宽度收缩。 */
+/* T-61 §5 / D-074 / T-20261218-404：1201–1400 保持侧栏，检查器按可用宽度收缩，主对话保持 ~636px。 */
 @media (max-width: 1400px) {
   .wb-app {
-    --inspector-width: clamp(301px, calc(100vw - 900px), 480px);
+    --inspector-width: clamp(301px, calc(100vw - 900px), 560px);
   }
 }
 
 /* 901–1200：侧栏改抽屉，检查器继续停靠；1024 时检查器 388px、stream 599px。 */
 @media (max-width: 1200px) {
   .wb-app {
-    --inspector-width: clamp(265px, calc(100vw - 636px), 480px);
+    --inspector-width: clamp(265px, calc(100vw - 636px), 560px);
   }
 
   .wb-main {
@@ -1722,6 +1754,8 @@
     width: 100%;
     border-left: 0;
   }
+
+  .wb-chat > .conversation-scroll { scrollbar-gutter: auto; }
 
   .wb-chat .conversation-stream,
   .wb-chat .wb-conversation-welcome,
@@ -1838,16 +1872,16 @@
     min-height: var(--touch-min);
   }
 
-  /* T-86 390：工具行与动作行上下两行，杜绝能力菜单溢出覆盖“加入指导”。 */
+  /* 窄屏仅工具区按需折行，主动作始终与工具相邻。 */
   .wb-composer-bar {
-    flex-wrap: wrap;
-    row-gap: 6px;
+    gap: 2px;
+    padding: 4px 6px 6px;
   }
 
   .wb-composer-tools {
-    flex: 1 1 100%;
+    flex: 1 1 auto;
     flex-wrap: wrap;
-    row-gap: 2px;
+    gap: 0;
   }
 
   /* T-20261211-120：390 下 6 个 48px 按钮单行放下，左右压缩内边距。 */
@@ -1866,13 +1900,18 @@
     min-height: var(--touch-min);
   }
 
+  .wb-composer .wb-composer-tools .wb-format-trigger {
+    padding: 0 10px;
+  }
+
   .wb-composer-actions {
-    flex: 1 1 100%;
+    gap: 2px;
+    flex: 0 0 auto;
     justify-content: flex-end;
     min-width: 0;
   }
 
-  /* T-178：上下文 chip 可压缩，主动作按钮保持 48px 正方形，不被挤小。 */
+  /* 上下文与发送按钮不被挤小。 */
   .wb-composer-actions > button {
     flex: 0 0 auto;
   }
@@ -1884,6 +1923,45 @@
     min-height: 48px;
   }
 
+}
+
+/* 以工具行实际余宽收起次要文字，保留读屏名称；让出空间给当前 Agent 和发送。 */
+@container composer-tools (max-width: 410px) {
+  .wb-composer .wb-composer-tools .wb-format-trigger,
+  .wb-composer-tools .wb-composer-capability > button {
+    width: 44px;
+    min-width: 44px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .wb-format-trigger .wb-format-chevron { display: none; }
+  .wb-composer-tools .wb-format-trigger > span,
+  .wb-composer-capability > button > span {
+    display: block;
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+}
+
+@container composer-tools (max-width: 305px) {
+  .wb-composer .wb-composer-tools .wb-agent-picker-trigger {
+    padding: 0;
+    width: 44px;
+    justify-content: center;
+  }
+
+  .wb-composer-tools .wb-agent-picker-trigger > span {
+    display: block;
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
 }
 
 /* ---------- Auth screens (outside WorkbenchLayout) ---------- */
@@ -2202,20 +2280,19 @@
 }
 
 .wb-route-button-primary {
-  border-color: var(--ink);
-  background: var(--ink);
+  border-color: var(--brand);
+  background: var(--brand);
   color: var(--surface);
 }
 
 .wb-route-button-primary:hover {
-  background: var(--ink);
+  background: var(--brand);
   color: var(--surface);
   opacity: .9;
 }
 
 .wb-route-not-found {
-  min-height: 100vh;
-  background: var(--canvas);
+  min-height: 0;
 }
 
 .wb-image-stage {
@@ -2280,4 +2357,47 @@
 
 .wb-inspector-state p {
   font-size: var(--fs-meta);
+}
+
+/* T-20261216-271 P1-2：390 触控目标 48px（仅 ≤560，不影响 1440 桌面紧凑尺寸）。 */
+@media (max-width: 560px) {
+  .wb-route-button,
+  .wb-route-button-primary {
+    min-height: var(--touch-min);
+  }
+
+  .wb-rail-archive-link {
+    min-height: 44px;
+    padding: 0 4px;
+  }
+
+  .wb-menu button {
+    min-height: var(--touch-min);
+  }
+
+  .wb-icon-button {
+    width: var(--touch-min);
+    height: var(--touch-min);
+  }
+
+  .wb-inline-alert button {
+    min-height: var(--touch-min);
+  }
+
+  .wb-command-item {
+    min-height: var(--touch-min);
+  }
+
+  /* C5：390 上翻后“回到最新”保持可达但降噪为轻量文字按钮，不遮挡输入区。 */
+  .chat-composer-shell > .return-latest-button[data-variant='secondary'] {
+    margin: 4px auto;
+    border-color: transparent;
+    background: transparent;
+    color: var(--brand);
+    box-shadow: none;
+  }
+
+  .chat-composer-shell > .return-latest-button[data-variant='secondary']:hover {
+    background: var(--surface-muted);
+  }
 }

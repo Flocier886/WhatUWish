@@ -190,13 +190,27 @@ const SUPERSEDE_LEGACY_CODES = new Set([
   'RUN_ALREADY_SUPERSEDED', 'SUPERSEDE_NOT_TAIL', 'SUPERSEDE_RUN_NOT_TERMINAL', 'SUPERSEDE_MESSAGE_REQUIRED',
 ]);
 
+/**
+ * C4：文件库打包 413 的 error.code 统一为 FILE_TOO_LARGE，单文件/总量区分只在上层
+ * legacy code 里（FILE_ARCHIVE_FILE_TOO_LARGE / FILE_ARCHIVE_TOO_LARGE）；保留它才能给准确文案。
+ */
+const ARCHIVE_LEGACY_CODES = new Set([
+  'FILE_ARCHIVE_FILE_TOO_LARGE', 'FILE_ARCHIVE_TOO_LARGE',
+]);
+
+const FILE_SESSION_LEGACY_CODE = 'FILE_SESSION_FORBIDDEN';
+
 export function resolveErrorCode(rawCode: unknown, legacyCode: unknown, status: number): string {
-  if (typeof legacyCode === 'string' && SUPERSEDE_LEGACY_CODES.has(legacyCode.trim())) return legacyCode.trim();
-  if (typeof rawCode === 'string' && rawCode.trim()) return rawCode.trim();
-  if (typeof legacyCode === 'string' && legacyCode.trim()) {
-    const code = legacyCode.trim();
-    if (LEGACY_CODE_ALIASES[code]) return LEGACY_CODE_ALIASES[code];
-    if (MESSAGE_BY_CODE[code]) return code;
+  const legacy = typeof legacyCode === 'string' ? legacyCode.trim() : '';
+  const raw = typeof rawCode === 'string' ? rawCode.trim() : '';
+  if (legacy && (SUPERSEDE_LEGACY_CODES.has(legacy) || ARCHIVE_LEGACY_CODES.has(legacy))) return legacy;
+  // T-404 R5：后端 403 失效文件会话顶层 code=FILE_SESSION_FORBIDDEN，但 error.code 是通用 FORBIDDEN。
+  // 只在 error.code 缺失或仅为通用 FORBIDDEN 时保留该具体业务码；更具体的 error.code（如 NOT_FOUND）仍优先。
+  if (legacy === FILE_SESSION_LEGACY_CODE && (!raw || raw === 'FORBIDDEN')) return legacy;
+  if (raw) return raw;
+  if (legacy) {
+    if (LEGACY_CODE_ALIASES[legacy]) return LEGACY_CODE_ALIASES[legacy];
+    if (MESSAGE_BY_CODE[legacy]) return legacy;
   }
   return `HTTP_${status}`;
 }

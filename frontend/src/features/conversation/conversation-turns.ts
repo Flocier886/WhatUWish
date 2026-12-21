@@ -1,6 +1,7 @@
 import { sanitizeAssistantText } from '@/domain/runtime/run-timeline';
-import type { RunHydrationState, RunSummary } from '@/domain/runtime/types';
+import type { RunHydrationState, RunSummary, UserInputStatus } from '@/domain/runtime/types';
 import { visibleRunTask } from '@/features/prompt-contexts/conversationSelectionContext';
+import { resolveRunQuestionPhase } from './process-status';
 
 /**
  * T-20261210-48 S8：把“用户输入 + 其后的过程/回答”投影成一等轮模型。
@@ -9,7 +10,7 @@ import { visibleRunTask } from '@/features/prompt-contexts/conversationSelection
  * Run 快照派生，不新增事件字段，也不改回放契约。流式追加只更新 Run 内部
  * 内容，轮 key（runId）保持不变；本地待启动消息用固定 key `pending`。
  */
-export type ConversationTurnStatus = RunSummary['status'] | 'PENDING';
+export type ConversationTurnStatus = RunSummary['status'] | 'PENDING' | 'ANSWERED' | 'EXPIRED';
 
 /** T-154：摘要 / 水合中 / 已装正文 / 水合失败。 */
 export type TurnHydration = RunHydrationState;
@@ -93,6 +94,8 @@ export function turnStatusLabel(status: ConversationTurnStatus | string | undefi
   if (status === 'CONNECTING') return '准备中';
   if (status === 'RUNNING') return '运行中';
   if (status === 'WAITING_USER_INPUT') return '等待回答';
+  if (status === 'ANSWERED') return '已回答';
+  if (status === 'EXPIRED') return '问题已过期';
   if (status === 'FAILED') return '失败';
   if (status === 'CANCELLED') return '已停止';
   if (status === 'COMPLETED') return '已完成';
@@ -133,6 +136,8 @@ export interface BuildConversationTurnsOptions {
   reconnectingRunIds?: ReadonlySet<string>;
   /** T-154：已装事件数；只在 ready 时由调用方提供。 */
   eventCountByRunId?: Readonly<Record<string, number>>;
+  /** HITL 问题生命周期；终态快照覆盖源 Run 的 WAITING_USER_INPUT 展示。 */
+  userInputStatusByRunId?: Readonly<Record<string, UserInputStatus>>;
 }
 
 /**
@@ -151,6 +156,11 @@ export function buildConversationTurns(
     const hydration = options.hydrationByRunId?.[run.runId] ?? 'ready';
     const eventCount = hydration === 'ready' ? options.eventCountByRunId?.[run.runId] : undefined;
     const durationMs = turnDurationMs(run.startedAt, run.finishedAt);
+    const questionPhase = resolveRunQuestionPhase(run.status, options.userInputStatusByRunId?.[run.runId]);
+    const effectiveStatus: ConversationTurnStatus = run.status === 'WAITING_USER_INPUT'
+      && (questionPhase === 'ANSWERED' || questionPhase === 'EXPIRED' || questionPhase === 'CANCELLED')
+      ? questionPhase
+      : run.status;
     return {
       key: run.runId,
       runId: run.runId,
@@ -158,9 +168,11 @@ export function buildConversationTurns(
       assistantPreview: turnAssistantPreview(run.summary),
       startedAt: run.startedAt,
       timeLabel: formatTurnTime(run.startedAt, now),
-      status: run.status,
-      statusLabel: turnStatusLabel(run.statusRaw ?? run.status),
-      isLive: isLiveStatus(run.status),
+      status: effectiveStatus,
+      statusLabel: effectiveStatus === run.status
+        ? turnStatusLabel(run.statusRaw ?? run.status)
+        : turnStatusLabel(effectiveStatus),
+      isLive: isLiveStatus(effectiveStatus),
       ...(options.reconnectingRunIds?.has(run.runId) ? { reconnecting: true } : {}),
       hydration,
       ...(eventCount !== undefined ? { eventCount } : {}),

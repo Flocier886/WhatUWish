@@ -14,12 +14,15 @@ import {
   Copy,
   Download,
   MousePointer2,
+  PanelLeft,
   RefreshCw,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { Spinner } from '@/components/ui';
 import type { ArtifactRendererProps } from '../MarkdownArtifactRenderer';
+import { ToolbarIconButton, ViewerPageGroup, ViewerZoomGroup } from '../../viewer/ViewerToolbar';
 import {
   PPTX_MAX_ZOOM_PERCENT,
   PPTX_MIN_ZOOM_PERCENT,
@@ -324,7 +327,8 @@ function useElementSize(node: HTMLElement | null) {
 type ViewerStatus = 'loading' | 'ready' | 'error';
 type ErrorKind = 'source' | 'parse';
 
-export function PptxArtifactRenderer({ preview, onDownload }: ArtifactRendererProps) {
+export function PptxArtifactRenderer({ preview, onDownload, toolbarSlot }: ArtifactRendererProps) {
+  const externalToolbar = toolbarSlot !== undefined;
   const objectUrl = preview.kind === 'binary' ? preview.objectUrl : undefined;
   const [presentation, setPresentation] = useState<{
     generation: number;
@@ -337,6 +341,7 @@ export function PptxArtifactRenderer({ preview, onDownload }: ArtifactRendererPr
   const [pageInput, setPageInput] = useState('1');
   const [zoomPercent, setZoomPercent] = useState(100);
   const [selectionMode, setSelectionMode] = useState(false);
+  const [thumbnailsOpen, setThumbnailsOpen] = useState(true);
   const [selectedElement, setSelectedElement] = useState<PresentationPageElement | null>(null);
   const [copied, setCopied] = useState(false);
   const [anchor, setAnchor] = useState<{ left: number; top: number } | null>(null);
@@ -371,6 +376,7 @@ export function PptxArtifactRenderer({ preview, onDownload }: ArtifactRendererPr
     setPageInput('1');
     setZoomPercent(100);
     setSelectionMode(false);
+    setThumbnailsOpen(true);
     setSelectedElement(null);
     setCopied(false);
     setAnchor(null);
@@ -453,12 +459,12 @@ export function PptxArtifactRenderer({ preview, onDownload }: ArtifactRendererPr
   }, []);
 
   const handleKeyDown = useCallback((event: KeyboardEvent) => {
-    const target = event.target as HTMLElement | null;
-    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
-      return;
-    }
+    // T-20261217-314 R4：选择模式下 Esc 分层由渲染器消费——
+    // 1st 清 selectedElement 保留选择模式并回焦元素代理；2nd 退出选择模式并回焦 pptx-viewer。
+    // 先于输入框 guard 处理，避免焦点在页码输入时 Esc 被吞；事件在宿主层被标记阻止关闭 Dialog。
     if (event.key === 'Escape' && selectionMode) {
       event.preventDefault();
+      event.stopPropagation();
       if (selectedElement) {
         // 只关闭浮层、保留选择模式；卸载后把焦点交回该元素的可聚焦代理按钮。
         pendingElementFocusRef.current = elementKey(selectedElement);
@@ -469,6 +475,10 @@ export function PptxArtifactRenderer({ preview, onDownload }: ArtifactRendererPr
       }
       exitSelection();
       rootRef.current?.focus();
+      return;
+    }
+    const target = event.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
       return;
     }
     if (event.key === 'ArrowLeft') {
@@ -618,6 +628,43 @@ export function PptxArtifactRenderer({ preview, onDownload }: ArtifactRendererPr
   const selectedText = selectedElement?.text?.trim() || '';
   const hasPrev = pageNumber > 1;
   const hasNext = pageNumber < pageCount;
+  const toggleSelection = () => {
+    if (selectionMode) exitSelection();
+    else setSelectionMode(true);
+  };
+  const externalControls = externalToolbar ? <>
+    <ToolbarIconButton
+      label={selectionMode ? '退出元素选择' : '选择元素'}
+      title={selectionMode ? '退出元素选择' : '选择元素'}
+      pressed={selectionMode}
+      onClick={toggleSelection}
+    ><MousePointer2 size={16} aria-hidden="true" /></ToolbarIconButton>
+    <ViewerPageGroup
+      pageInput={pageInput}
+      total={pageCount}
+      totalTestId="pptx-page-indicator"
+      inputType="text"
+      prevDisabled={!hasPrev}
+      nextDisabled={!hasNext}
+      onPageInputChange={setPageInput}
+      onCommit={() => commitPageInput()}
+      onPrev={() => goToPage(pageNumber - 1)}
+      onNext={() => goToPage(pageNumber + 1)}
+    />
+    <ViewerZoomGroup
+      zoomPercent={zoomPercent}
+      zoomTestId="pptx-zoom"
+      canZoomOut={zoomPercent > PPTX_MIN_ZOOM_PERCENT}
+      canZoomIn={zoomPercent < PPTX_MAX_ZOOM_PERCENT}
+      onZoomOut={() => zoomBy(-PPTX_ZOOM_STEP_PERCENT)}
+      onZoomIn={() => zoomBy(PPTX_ZOOM_STEP_PERCENT)}
+    />
+    <ToolbarIconButton
+      label="缩略图"
+      pressed={thumbnailsOpen}
+      onClick={() => setThumbnailsOpen((value) => !value)}
+    ><PanelLeft size={16} aria-hidden="true" /></ToolbarIconButton>
+  </> : null;
 
   return <div
     ref={rootRef}
@@ -625,8 +672,10 @@ export function PptxArtifactRenderer({ preview, onDownload }: ArtifactRendererPr
     tabIndex={0}
     aria-label="演示文稿预览"
     data-testid="pptx-viewer"
+    data-pptx-selection-mode={selectionMode ? 'true' : undefined}
   >
-    <aside ref={setThumbnailRoot} className={styles.thumbnails} aria-label="幻灯片缩略图">
+    {externalToolbar && toolbarSlot ? createPortal(externalControls, toolbarSlot) : null}
+    {thumbnailsOpen && <aside ref={setThumbnailRoot} className={styles.thumbnails} aria-label="幻灯片缩略图">
       {Array.from({ length: document.pageCount }, (_, index) => <PptxThumbnail
         key={index}
         document={document}
@@ -636,10 +685,10 @@ export function PptxArtifactRenderer({ preview, onDownload }: ArtifactRendererPr
         scrollRoot={thumbnailRoot}
         onSelect={() => goToPage(index + 1)}
       />)}
-    </aside>
+    </aside>}
 
     <div className={styles.main}>
-      <div className={styles.toolbar} role="toolbar" aria-label="演示文稿工具栏">
+      {!externalToolbar && <div className={styles.toolbar} role="toolbar" aria-label="演示文稿工具栏">
         <button
           type="button"
           aria-pressed={selectionMode}
@@ -686,7 +735,16 @@ export function PptxArtifactRenderer({ preview, onDownload }: ArtifactRendererPr
           disabled={zoomPercent >= PPTX_MAX_ZOOM_PERCENT} onClick={() => zoomBy(PPTX_ZOOM_STEP_PERCENT)}>
           <ZoomIn size={16} aria-hidden="true" />
         </button>
-      </div>
+        <span className={styles.toolbarSeparator} aria-hidden="true" />
+        <button
+          type="button"
+          className={styles.iconButton}
+          aria-label="缩略图"
+          title="缩略图"
+          aria-pressed={thumbnailsOpen}
+          onClick={() => setThumbnailsOpen((value) => !value)}
+        ><PanelLeft size={16} aria-hidden="true" /></button>
+      </div>}
 
       <div ref={setViewport} className={styles.viewport} data-testid="pptx-viewport">
         <div className={styles.canvas}>

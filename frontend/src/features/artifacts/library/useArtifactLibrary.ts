@@ -9,6 +9,7 @@ export interface ArtifactLibraryFilters {
   type: string;
   sessionId: string;
   q: string;
+  createdAfter?: string;
 }
 
 interface UseArtifactLibraryResult {
@@ -20,6 +21,7 @@ interface UseArtifactLibraryResult {
   pageError: string;
   loadMore(): void;
   removeItem(artifactId: string): void;
+  removeItems(artifactIds: string[]): void;
 }
 
 const PAGE_LIMIT = 24;
@@ -65,6 +67,7 @@ export function useArtifactLibrary(filters: ArtifactLibraryFilters, reloadToken:
       type: filters.type || undefined,
       sessionId: filters.sessionId || undefined,
       q: filters.q || undefined,
+      createdAfter: filters.createdAfter || undefined,
     }, controller.signal).then((page: ArtifactLibraryPage) => {
       if (controller.signal.aborted || seq !== requestSeq.current) return;
       setItems(page.items);
@@ -78,7 +81,7 @@ export function useArtifactLibrary(filters: ArtifactLibraryFilters, reloadToken:
       setError(errorMessage(cause));
     });
     return () => controller.abort();
-  }, [filters.q, filters.sessionId, filters.type, reloadToken]);
+  }, [filters.createdAfter, filters.q, filters.sessionId, filters.type, reloadToken]);
 
   const loadMore = useCallback(() => {
     if (!nextCursor || loadingMore) return;
@@ -91,6 +94,7 @@ export function useArtifactLibrary(filters: ArtifactLibraryFilters, reloadToken:
       type: filters.type || undefined,
       sessionId: filters.sessionId || undefined,
       q: filters.q || undefined,
+      createdAfter: filters.createdAfter || undefined,
     }).then((page) => {
       if (seq !== requestSeq.current) return;
       setItems((current) => appendUnique(current, page.items));
@@ -101,11 +105,16 @@ export function useArtifactLibrary(filters: ArtifactLibraryFilters, reloadToken:
     }).finally(() => {
       if (seq === requestSeq.current) setLoadingMore(false);
     });
-  }, [filters.q, filters.sessionId, filters.type, loadingMore, nextCursor]);
+  }, [filters.createdAfter, filters.q, filters.sessionId, filters.type, loadingMore, nextCursor]);
 
   const removeItem = useCallback((artifactId: string) => {
     setItems((current) => current.filter((item) => item.artifactId !== artifactId));
   }, []);
 
-  return { items, status, error, nextCursor, loadingMore, pageError, loadMore, removeItem };
+  const removeItems = useCallback((artifactIds: string[]) => {
+    const removed = new Set(artifactIds);
+    setItems((current) => current.filter((item) => !removed.has(item.artifactId)));
+  }, []);
+
+  return { items, status, error, nextCursor, loadingMore, pageError, loadMore, removeItem, removeItems };
 }

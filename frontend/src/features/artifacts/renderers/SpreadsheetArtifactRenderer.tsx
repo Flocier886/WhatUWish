@@ -96,7 +96,7 @@ export function SpreadsheetArtifactRenderer({ preview, onDownload }: ArtifactRen
     </div>
     {sheet.truncated && <p className={styles.notice}>仅预览前 {MAX_ROWS} 行、{MAX_COLS} 列；完整内容请下载原件。</p>}
     <div className={styles.grid}>
-      <table><thead><tr><th className={styles.corner} />{Array.from({ length: sheet.columns }, (_, index) => <th key={index}>{columnLabel(index)}</th>)}</tr></thead>
+      <table><thead><tr><th className={styles.corner}><span className="sr-only">行号 / 列</span></th>{Array.from({ length: sheet.columns }, (_, index) => <th key={index}>{columnLabel(index)}</th>)}</tr></thead>
         <tbody>{visibleRows.map((row, offset) => <tr key={firstRow + offset}>
           <th>{firstRow + offset + 1}</th>{row.map((value, col) => {
             const rowIndex = firstRow + offset;

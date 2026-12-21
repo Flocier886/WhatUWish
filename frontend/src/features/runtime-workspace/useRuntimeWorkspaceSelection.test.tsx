@@ -141,4 +141,14 @@ describe('useRuntimeWorkspaceSelection', () => {
     outside.remove();
     vi.restoreAllMocks();
   });
+
+  it('clearTarget 清空详情目标但保持当前面板（新 Run 等待首个操作）', () => {
+    const { result } = renderHook(() => useRuntimeWorkspaceSelection('session-1', [first, artifact], first, artifact));
+    act(() => result.current.selectView('process'));
+    expect(result.current.target).toEqual(first);
+    act(() => result.current.clearTarget());
+    expect(result.current.target).toBeUndefined();
+    expect(result.current.selectedArtifactId).toBeUndefined();
+    expect(result.current.view).toBe('process');
+  });
 });

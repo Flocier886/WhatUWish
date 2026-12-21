@@ -1,6 +1,6 @@
 import { AlertCircle, Eye, FileText, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Input, Select } from '@/components/ui';
+import { Badge, Input, Select, type BadgeTone } from '@/components/ui';
 import { ConversationFilePreviewDialog } from '@/features/agents/ConversationFilePreviewDialog';
 import { conversationFilePresentation, FileKindIcon } from '@/domain/files/filePresentation';
 import { conversationFileApi, type ConversationFile } from '@/gateways/ConversationFileApi';
@@ -25,6 +25,12 @@ const statusLabels: Record<ConversationFile['status'], string> = {
   READY: '可读取',
   UNAVAILABLE: '暂不可用',
   REMOVED: '已移除',
+};
+
+const statusTones: Record<ConversationFile['status'], BadgeTone> = {
+  READY: 'success',
+  UNAVAILABLE: 'warning',
+  REMOVED: 'danger',
 };
 
 const sortOptions = [
@@ -81,7 +87,8 @@ export function FilesWorkspaceContent({
   const [sort, setSort] = useState<FileSort>('recent');
 
   const reload = useCallback(() => {
-    if (files) return;
+    // D176：无文件访问凭据时直接跳过列表请求，不先发一次再显示空态。
+    if (files || hasFileAccess === false) return;
     let active = true;
     setLoadState('LOADING');
     setLoadError(undefined);
@@ -98,7 +105,7 @@ export function FilesWorkspaceContent({
       setLoadState('ERROR');
     });
     return () => { active = false; };
-  }, [fileApi, files, sessionId]);
+  }, [fileApi, files, hasFileAccess, sessionId]);
 
   useEffect(() => reload(), [reload, attempt]);
 
@@ -188,7 +195,7 @@ export function FilesWorkspaceContent({
             <strong>{file.name}</strong>
             <small>{presentation.label} · {formatSize(file.size)}</small>
           </span>
-          <span className={`${styles.status} ${styles[file.status.toLowerCase()]}`}>{statusLabels[file.status]}</span>
+          <Badge tone={statusTones[file.status]} size="sm">{statusLabels[file.status]}</Badge>
           {file.status === 'READY' && file.preview && <button type="button" aria-label={`预览文件 ${file.name}`} title="预览文件" onClick={() => setSelectedFile(file)}>
             <Eye size={15} />
           </button>}

@@ -11,6 +11,7 @@ import type {
 } from '@/domain/runtime/types';
 import type { RuntimeDataSource } from '@/gateways/RuntimeDataSource';
 import { demoAgents } from '@/mocks/runtime-fixtures';
+import { clearHomeFocusAfterDelete, requestHomeFocusAfterDelete } from '@/features/home/resumeFocus';
 import workbenchCss from '@/styles/workbench.css?raw';
 
 const noop = async () => undefined;
@@ -102,6 +103,7 @@ beforeEach(() => {
   window.localStorage.removeItem('whatuwish:draft:new-session');
   window.localStorage.removeItem('runtime-active-session-id');
   window.sessionStorage.removeItem('runtime-active-session-id');
+  clearHomeFocusAfterDelete();
 });
 
 describe('HomePage 首页发现（T-20261210-97）', () => {
@@ -535,6 +537,14 @@ describe('首页续接上次会话（T-20261214-191）', () => {
     const returned = await screen.findByTestId('home-session-continuation');
     await waitFor(() => expect(returned).toHaveFocus());
     expect((document.querySelector('.wb-home-scroll') as HTMLElement).scrollTop).toBe(140);
+  });
+
+  it('T-280：删除活动会话跳回首页后焦点落到输入框而非 body', async () => {
+    requestHomeFocusAfterDelete();
+    renderAt('/', new FollowupSource());
+    await screen.findByRole('heading', { name: '把目标交给会持续执行的 Agent' });
+    await waitFor(() => expect(screen.getByLabelText('消息')).toHaveFocus());
+    expect(document.activeElement).not.toBe(document.body);
   });
 });
 

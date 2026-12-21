@@ -35,9 +35,14 @@ describe('FilesWorkspaceContent', () => {
     expect(screen.queryByRole('button', { name: '预览文件 old.docx' })).not.toBeInTheDocument();
   });
 
-  it('历史会话无文件凭据时不显示文件列表', () => {
-    render(<FilesWorkspaceContent sessionId="s-1" files={[]} hasFileAccess={false} />);
+  it('历史会话无文件凭据时不显示文件列表且不发起请求（D176）', () => {
+    const list = vi.fn().mockResolvedValue([file()]);
+    const { rerender } = render(<FilesWorkspaceContent sessionId="s-1" hasFileAccess={false} fileApi={{ list }} />);
     expect(screen.getByText('此历史会话没有文件访问凭据')).toBeInTheDocument();
+    expect(list).not.toHaveBeenCalled();
+
+    rerender(<FilesWorkspaceContent sessionId="s-1" hasFileAccess fileApi={{ list }} />);
+    expect(list).toHaveBeenCalledTimes(1);
   });
 
   it('加载失败显示区域错误并可重试', async () => {

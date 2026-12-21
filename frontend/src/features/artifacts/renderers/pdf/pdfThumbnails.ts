@@ -6,8 +6,10 @@
  * 缩略图与正文共用同一个 pdf.js document，本文件不下载/解析文档。
  */
 
-/** 缩略图宽度上限（契约：≤140px）。 */
+/** 缩略图宽度上限（契约：≤140px）；供构建/直接渲染回退。 */
 export const PDF_THUMBNAIL_WIDTH = 140;
+/** T-20261216-267：方向 A 桌面 64px 左栏 / ≤640 横排的紧凑缩略图宽。 */
+export const PDF_THUMBNAIL_RAIL_WIDTH = 44;
 /** 缩略图之间的纵向间距，必须与 CSS `.thumbnailList` 的 gap 一致。 */
 export const PDF_THUMBNAIL_GAP = 8;
 /** 列表上下内边距，必须与 CSS `.thumbnailList` 的 padding 一致。 */

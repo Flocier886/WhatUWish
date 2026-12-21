@@ -41,8 +41,9 @@ export function App({ dataSource }: { dataSource?: RuntimeDataSource } = {}) {
         <Route path="/images" element={<LazyRoute key="images" page={ImagesPage} loader={loadImagesPage} />} />
         <Route path="/archive" element={<LazyRoute key="archive" page={ArchivePage} loader={loadArchivePage} componentProps={{ dataSource }} />} />
         <Route path="/new" element={<LazyRoute key="new-session" page={NewSessionPage} loader={loadNewSessionPage} />} />
+        {/* D112：404 也在受保护工作台外壳内渲染，窄屏深链不再是无外壳整屏状态页。 */}
+        <Route path="*" element={<LazyRoute key="not-found" page={NotFoundPage} loader={loadNotFoundPage} />} />
       </Route>
-      <Route path="*" element={<LazyRoute key="not-found" page={NotFoundPage} loader={loadNotFoundPage} />} />
     </Routes>
   </ToastProvider>;
 }

@@ -1,4 +1,5 @@
 import { projectRichPresentation, type RichPresentationDetail } from './rich-presentation-adapter';
+import { runtimeStageStatusLabel } from './runtime-operation-copy';
 import type { ArtifactReference, RuntimeEvent, ToolProgressPayload, ToolResultPayload, ToolStartedPayload } from './types';
 
 export type RuntimeOperationState = 'RUNNING' | 'SUCCEEDED' | 'PARTIAL_SUCCESS' | 'FAILED';
@@ -155,6 +156,52 @@ function publicOperation(operation: MutableRuntimeOperation): RuntimeOperation {
   return projected as RuntimeOperation;
 }
 
+type RunTerminalOutcome = 'COMPLETED' | 'FAILED' | 'CANCELLED';
+
+const executingStageStatuses = new Set(['running', 'started', 'in_progress', 'pending', 'queued']);
+
+function isExecutingStageStatus(status: string): boolean {
+  return executingStageStatuses.has(status.toLowerCase());
+}
+
+function runTerminalOutcome(events: readonly RuntimeEvent[]): RunTerminalOutcome | undefined {
+  let outcome: RunTerminalOutcome | undefined;
+  events.forEach((event) => {
+    if (event.eventType === 'RUN_COMPLETED') outcome = 'COMPLETED';
+    else if (event.eventType === 'RUN_FAILED') outcome = 'FAILED';
+    else if (event.eventType === 'RUN_CANCELLED') outcome = 'CANCELLED';
+  });
+  return outcome;
+}
+
+/**
+ * P1-2：Run 已到终态时，不再把仍在“执行中/等待中”的阶段留在界面上。
+ * - Operation 已有终态：按其结果收敛（成功→已完成，失败→未完成，部分成功→部分完成）；
+ * - Operation 仍为 RUNNING 但 Run 已结束：未被结果收口的阶段标为未完成/已停止。
+ * 同步更新受控 adapter 放进 details 的“状态/阶段状态”文案，避免详情里残留“执行中”。
+ */
+function settleTerminalStages(operation: MutableRuntimeOperation, runOutcome: RunTerminalOutcome | undefined): void {
+  if (!runOutcome || !operation.stages.some((stage) => isExecutingStageStatus(stage.status))) return;
+  operation.stages = operation.stages.map((stage) => {
+    if (!isExecutingStageStatus(stage.status)) return stage;
+    const nextStatus = operation.state === 'SUCCEEDED' ? 'completed'
+      : operation.state === 'PARTIAL_SUCCESS' ? 'partial_success'
+      : operation.state === 'FAILED' ? 'failed'
+      : runOutcome === 'CANCELLED' ? 'cancelled' : 'failed';
+    const previousLabel = runtimeStageStatusLabel(stage.status);
+    const nextLabel = runtimeStageStatusLabel(nextStatus);
+    return {
+      ...stage,
+      status: nextStatus,
+      details: stage.details.map((detail) => (
+        (detail.label === '状态' || detail.label === '阶段状态') && detail.value === previousLabel
+          ? { ...detail, value: nextLabel }
+          : detail
+      )),
+    };
+  });
+}
+
 /** 将 Live 与 Replay 的同一组安全事实确定性聚合为工具操作展示模型。 */
 export function projectRuntimeOperations(
   events: RuntimeEvent[],
@@ -180,6 +227,9 @@ export function projectRuntimeOperations(
     if (event.eventType === 'TOOL_PROGRESS') applyProgress(operation, event);
     if (event.eventType === 'TOOL_RESULT') applyResult(operation, event);
   });
+
+  const outcome = runTerminalOutcome(ordered);
+  operations.forEach((operation) => settleTerminalStages(operation, outcome));
 
   Object.values(artifactsById).forEach((artifact) => {
     if (!artifact.sourceToolInvocationId) return;

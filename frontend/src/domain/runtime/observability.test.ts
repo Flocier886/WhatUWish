@@ -70,6 +70,9 @@ describe('S2b observability sanitizers', () => {
     expect(cacheStatusCopy(reported, null)).toBe('缓存：等待汇总');
     expect(cacheStatusCopy(reported)).toBe('缓存：等待汇总');
     expect(cacheStatusCopy(reported, null)).not.toBe('缓存：已上报');
+    // 运行结束时仍无计数：不再常驻等待汇总。
+    expect(cacheStatusCopy(reported, null, true)).toBeNull();
+    expect(cacheStatusCopy(reported, 0, true)).toBe('缓存：0 tokens');
   });
 
   it('NOT_SUPPORTED 明确写网关未提供；备用模型重试写切换中', () => {

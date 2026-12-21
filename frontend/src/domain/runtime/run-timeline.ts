@@ -165,6 +165,7 @@ export function summarizeToolGroup(items: RunTimelineToolItem[]): ToolGroupSumma
 
 /** 组头文案：“N 个操作 · 执行中/已完成/部分完成/部分失败/未完成”；失败时追加失败计数。 */
 export function toolGroupTitle(summary: ToolGroupSummary): string {
+  if (summary.state === 'partial-failure') return `${summary.count} 个操作，${summary.failedCount} 个失败`;
   const parts = [`${summary.count} 个操作`, summary.stateLabel];
   if (summary.failedCount > 0) parts.push(`${summary.failedCount} 个失败`);
   return parts.join(' · ');
@@ -1482,9 +1483,41 @@ function operationDuration(events: RuntimeEvent[]): number | null {
   return duration >= 0 ? duration : null;
 }
 
+export function isModelAuthError(code?: string | null): boolean {
+  return code?.trim().toUpperCase() === 'LLM_AUTH_FAILED';
+}
+
 const USER_FACING_RUN_ERRORS: Record<string, string> = {
   react_workflow_execute_failed: '上游模型服务连接中断，已完成的内容已保留，可稍后重试。',
 };
+
+/**
+ * 用户界面不暴露内部错误码：已知错误码映射为可读原因；未知码交给调用方决定省略或通用文案。
+ * LlmFailedStep / 检查器模型步骤 / 重试提示共用这一口径。
+ */
+const USER_FACING_ERROR_CODE_LABELS: Record<string, string> = {
+  LLM_AUTH_FAILED: '模型服务暂不可用',
+  LLM_CANCELLED: '已停止',
+  RUN_CANCELLED: '已停止',
+  UPSTREAM_TIMEOUT: '上游服务超时',
+  RATE_LIMITED: '请求过于频繁',
+  FALLBACK: '已切换备用模型',
+  LLM_ERROR: '模型调用失败',
+  LLM_SERVER_ERROR: '模型服务异常',
+  MAX_STEPS_REACHED: '达到步数上限',
+  TOOL_QUEUE_TIMEOUT: '工具等待超时',
+  CODE_EXECUTION_ERROR: '代码执行失败',
+  USER_INPUT_NOT_ANSWERABLE: '问题已不可回答',
+  REACT_WORKFLOW_EXECUTE_FAILED: '模型服务连接中断',
+  TOOL_TIMEOUT: '工具请求超时',
+  INVALID_INPUT: '输入内容不完整',
+};
+
+export function userFacingErrorCodeLabel(errorCode?: string | null, unknownLabel?: string): string | undefined {
+  const code = typeof errorCode === 'string' ? errorCode.trim() : '';
+  if (!code) return undefined;
+  return USER_FACING_ERROR_CODE_LABELS[code.toUpperCase()] ?? unknownLabel;
+}
 
 /** 原始异常/内部地址/堆栈不适合直接进主对话；命中时整段替换为可读通用文案。 */
 const RAW_ERROR_PATTERN = /https?:\/\/|\bjava\.|chunked|(?:^|[\s(])POST\s|\bException\b|Traceback \(most recent call last\)|\bat [\w.$]+\(/i;
@@ -1494,12 +1527,41 @@ const RAW_ERROR_PATTERN = /https?:\/\/|\bjava\.|chunked|(?:^|[\s(])POST\s|\bExce
  * 原始 errorMessage 仍保留在 Runtime Event / run.error 中供检查器排查。
  */
 export function userFacingRunError(errorCode?: string, errorMessage?: string): string | undefined {
+  if (isModelAuthError(errorCode)) return '请联系工作台管理员恢复模型服务，恢复后重新发送原问题。';
   const mapped = errorCode ? USER_FACING_RUN_ERRORS[errorCode] : undefined;
   if (mapped) return mapped;
   const source = userFacingText(errorMessage);
   if (!source) return undefined;
   if (RAW_ERROR_PATTERN.test(source)) return '运行没有完成，已完成的内容已保留，可稍后重试。';
   return sanitizeAssistantText(source) || undefined;
+}
+
+function createdArtifactIds(ordered: RuntimeEvent[]): string[] {
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  ordered.forEach((event) => {
+    if (event.eventType !== 'ARTIFACT_CREATED') return;
+    const artifactId = (event.payload as { artifactId?: unknown }).artifactId;
+    if (typeof artifactId !== 'string' || !artifactId || seen.has(artifactId)) return;
+    seen.add(artifactId);
+    ids.push(artifactId);
+  });
+  return ids;
+}
+
+/**
+ * D189：取消回放没有 RUN_COMPLETED，但取消前已创建的产物仍是本轮交付。
+ * 无显式主交付时按创建顺序取首个产物作为 fallback（与后端无显式选择时的兜底一致）。
+ */
+export function runPrimaryArtifactId(events: RuntimeEvent[]): string | undefined {
+  const ordered = orderEvents(events);
+  const completed = [...ordered].reverse().find((item) => item.eventType === 'RUN_COMPLETED');
+  const explicit = completed
+    ? (completed.payload as { primaryArtifactId?: unknown }).primaryArtifactId
+    : undefined;
+  if (typeof explicit === 'string' && explicit) return explicit;
+  if (ordered.some((item) => item.eventType === 'RUN_CANCELLED')) return createdArtifactIds(ordered)[0];
+  return undefined;
 }
 
 function terminalOf(
@@ -1539,11 +1601,14 @@ function terminalOf(
     };
   }
   const payload = event.payload as RunCancelledPayload;
+  const artifactIds = createdArtifactIds(ordered);
+  const primaryArtifactId = artifactIds[0];
   return {
     status: 'CANCELLED',
     sequence: event.sequence,
     summary: sanitizeAssistantText(payload.message, artifactsById) || undefined,
-    artifactIds: [],
+    artifactIds,
+    ...(primaryArtifactId ? { primaryArtifactId, artifactSelection: 'fallback' as const } : {}),
   };
 }
 

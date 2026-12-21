@@ -141,3 +141,14 @@
   font-size: var(--fs-ui);
   line-height: 1.6;
 }
+
+/* T-20261216-271 P1-2：390 会话操作菜单项 48px。 */
+@media (max-width: 560px) {
+  .menu button {
+    min-height: var(--touch-min);
+  }
+
+  .renameInput {
+    min-height: 44px;
+  }
+}

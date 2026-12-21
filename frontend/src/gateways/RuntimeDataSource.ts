@@ -59,6 +59,14 @@ export interface RunEventAttachOptions {
 /** SSE 帧 `id:` 游标回调；帧没有 id 时回退为事件自身 eventId。 */
 export type RunEventCursorHandler = (lastEventId: string) => void;
 
+/** 会话级跟随流接入参数；lastEventId 可为 `history:<runId>:...` 或数字会话 seq。 */
+export interface SessionFollowOptions {
+  signal: AbortSignal;
+  lastEventId?: string;
+  /** 收到响应头 `X-Run-Id` 时回调，供调用方协调同 Run 的 per-run 流。 */
+  onTarget?: (runId: string) => void;
+}
+
 export interface RuntimeDataSource {
   listSessions(options?: ListSessionsOptions): Promise<SessionPage>;
   createSession(): Promise<SessionSummary>;
@@ -84,6 +92,16 @@ export interface RuntimeDataSource {
     runId: string,
     listener: (event: RuntimeEvent) => void,
     options: RunEventAttachOptions,
+    onCursor?: RunEventCursorHandler,
+  ): Promise<void>;
+  /**
+   * 会话级跟随：GET /api/v1/runtime-events/sessions/{sessionId}/events（SSE，不创建 Run）。
+   * 响应头 `X-Run-Id` 标明当前跟随的 Run；无活跃 Run 时服务端回放最近 Run 后关闭。
+   */
+  followSessionEvents?(
+    sessionId: string,
+    listener: (event: RuntimeEvent) => void,
+    options: SessionFollowOptions,
     onCursor?: RunEventCursorHandler,
   ): Promise<void>;
   listRuns(sessionId: string): Promise<RunSummary[]>;

@@ -64,16 +64,87 @@ function sanitizeOptions(value: unknown): UserInputOption[] {
   }).slice(0, 6);
 }
 
+const USER_INPUT_STATUSES: readonly UserInputStatus[] = ['PENDING', 'ANSWERED', 'EXPIRED', 'CANCELLED'];
+
+function sanitizeStatus(value: unknown): UserInputStatus | undefined {
+  return typeof value === 'string' && (USER_INPUT_STATUSES as readonly string[]).includes(value)
+    ? value as UserInputStatus : undefined;
+}
+
+function sanitizeQuestions(value: unknown): UserInputQuestion[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const questions = value.slice(0, 4).flatMap((item): UserInputQuestion[] => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
+    const candidate = item as {
+      id?: unknown; header?: unknown; question?: unknown; options?: unknown; multiSelect?: unknown; allowOther?: unknown;
+    };
+    const id = cleanText(candidate.id, 64);
+    const question = cleanText(candidate.question, 2000);
+    if (!id || !question) return [];
+    const header = cleanText(candidate.header, 20);
+    return [{
+      id,
+      ...(header ? { header } : {}),
+      question,
+      options: sanitizeOptions(candidate.options),
+      multiSelect: candidate.multiSelect === true,
+      allowOther: candidate.allowOther !== false,
+    }];
+  });
+  return questions.length > 0 ? questions : undefined;
+}
+
+function sanitizeAnswers(value: unknown): UserInputAnswerItem[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const answers = value.slice(0, 4).flatMap((item): UserInputAnswerItem[] => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
+    const candidate = item as { questionId?: unknown; optionIds?: unknown; text?: unknown };
+    const questionId = cleanText(candidate.questionId, 64);
+    if (!questionId) return [];
+    const optionIds = Array.isArray(candidate.optionIds)
+      ? candidate.optionIds.slice(0, 6).flatMap((id): string[] => {
+        const optionId = cleanText(id, 64);
+        return optionId ? [optionId] : [];
+      })
+      : [];
+    const text = cleanText(candidate.text, 10000);
+    return [{
+      questionId,
+      ...(optionIds.length > 0 ? { optionIds } : {}),
+      ...(text ? { text } : {}),
+    }];
+  });
+  return answers.length > 0 ? answers : undefined;
+}
+
+/** 终态问题状态优先于 PENDING，避免本地已回答被陈旧查询或回放事件覆盖回等待。 */
+export function preferUserInputStatus(...states: Array<UserInputStatus | undefined>): UserInputStatus | undefined {
+  for (const state of states) if (state && state !== 'PENDING') return state;
+  return states.find((state): state is UserInputStatus => Boolean(state));
+}
+
+function firstAnswerOptionId(answers?: UserInputAnswerItem[]): string | undefined {
+  return answers?.find((answer) => answer.optionIds?.length)?.optionIds?.[0];
+}
+
+function firstAnswerText(answers?: UserInputAnswerItem[]): string | undefined {
+  return answers?.map((answer) => answer.text?.trim()).find((text): text is string => Boolean(text));
+}
+
 interface WaitingEventInput {
   requestId: string;
   kind?: string;
   question?: string;
   options: UserInputOption[];
   allowFreeText: boolean;
-  /** 等待事件本身不带多题；查询结果覆盖时补齐。 */
+  /** 等待事件（实时或回放）可携带的多题快照；查询结果只做缺失补齐。 */
   questions?: UserInputQuestion[];
   answers?: UserInputAnswerItem[];
   expiresAt?: string;
+  requestStatus?: UserInputStatus;
+  answeredAt?: string;
+  resumeRequestId?: string;
+  resumeRunId?: string;
 }
 
 /** 只有带非空 requestId 的等待事件才是 HITL；无 requestId 仍由桌面接管卡片处理。 */
@@ -86,6 +157,10 @@ export function readWaitingUserInputEvent(event: RuntimeEvent): WaitingEventInpu
   const question = cleanText(payload.question, 2000);
   const expiresAt = typeof payload.expiresAt === 'string' && Number.isFinite(Date.parse(payload.expiresAt))
     ? payload.expiresAt : undefined;
+  const answeredAt = typeof payload.answeredAt === 'string' && Number.isFinite(Date.parse(payload.answeredAt))
+    ? payload.answeredAt : undefined;
+  const questions = sanitizeQuestions(payload.questions);
+  const answers = sanitizeAnswers(payload.answers);
   return {
     requestId,
     kind,
@@ -94,6 +169,12 @@ export function readWaitingUserInputEvent(event: RuntimeEvent): WaitingEventInpu
     // 契约缺省为 true；只有明确 false 才隐藏自由文本。
     allowFreeText: payload.allowFreeText !== false,
     expiresAt,
+    requestStatus: sanitizeStatus(payload.requestStatus),
+    answeredAt,
+    resumeRequestId: cleanText(payload.resumeRequestId, 64),
+    resumeRunId: cleanText(payload.resumeRunId, 64),
+    ...(questions ? { questions } : {}),
+    ...(answers ? { answers } : {}),
   };
 }
 
@@ -103,6 +184,8 @@ function overlayRequest(base: WaitingEventInput, request: UserInputRequest): Wai
     questions?: UserInputQuestion[];
     answers?: UserInputAnswerItem[];
   };
+  const questions = details.questions?.length ? details.questions : base.questions;
+  const answers = details.answers?.length ? details.answers : base.answers;
   return {
     ...base,
     requestId: request.requestId,
@@ -110,9 +193,13 @@ function overlayRequest(base: WaitingEventInput, request: UserInputRequest): Wai
     question: request.question || base.question,
     options: request.options ?? base.options,
     allowFreeText: request.allowFreeText,
-    ...(details.questions?.length ? { questions: details.questions } : {}),
-    ...(details.answers?.length ? { answers: details.answers } : {}),
+    ...(questions?.length ? { questions } : {}),
+    ...(answers?.length ? { answers } : {}),
     expiresAt: request.expiresAt ?? base.expiresAt,
+    requestStatus: preferUserInputStatus(request.status, base.requestStatus),
+    answeredAt: request.answeredAt ?? base.answeredAt,
+    resumeRequestId: request.resumeRequestId ?? base.resumeRequestId,
+    resumeRunId: request.resumeRunId ?? base.resumeRunId,
   };
 }
 
@@ -131,7 +218,8 @@ export function deriveRunUserInput(
   const request = requestsByRequestId[base.requestId];
   const merged = request ? overlayRequest(base, request) : base;
   const query = queryByRunId[run.runId];
-  const status: UserInputStatus = request?.status ?? 'PENDING';
+  const status: UserInputStatus = merged.requestStatus
+    ?? (merged.answers?.length ? 'ANSWERED' : 'PENDING');
   const expiredLocally = status === 'PENDING' && merged.expiresAt !== undefined
     && Date.parse(merged.expiresAt) <= Date.now();
   const effectiveStatus: UserInputStatus = run.status === 'CANCELLED' && status === 'PENDING'
@@ -150,10 +238,10 @@ export function deriveRunUserInput(
     ...(merged.answers ? { answers: merged.answers } : {}),
     expiresAt: merged.expiresAt,
     status: effectiveStatus,
-    answerOptionId: request?.answerOptionId,
-    answerText: request?.answerText,
-    resumeRequestId: request?.resumeRequestId,
-    resumeRunId: request?.resumeRunId,
+    answerOptionId: request?.answerOptionId ?? firstAnswerOptionId(merged.answers),
+    answerText: request?.answerText ?? firstAnswerText(merged.answers),
+    resumeRequestId: request?.resumeRequestId ?? merged.resumeRequestId,
+    resumeRunId: request?.resumeRunId ?? merged.resumeRunId,
     loadState: query?.state ?? (request ? 'READY' : 'IDLE'),
     loadError: query?.error,
     answerError: answerErrorsByRequestId[merged.requestId],
@@ -255,7 +343,8 @@ export function selectActiveUserInput(
     const snapshot = snapshots[runId];
     const run = runsById[runId];
     if (!snapshot || !run || run.status !== 'WAITING_USER_INPUT') continue;
-    if (snapshot.status === 'PENDING' || snapshot.status === 'EXPIRED' || snapshot.loadState === 'ERROR') {
+    // 只有真正仍待答或已过期的问题进入 Dock；已回答快照即使详情查询失败也不重新弹出表单。
+    if (snapshot.status === 'PENDING' || snapshot.status === 'EXPIRED') {
       return snapshot;
     }
   }
@@ -264,10 +353,45 @@ export function selectActiveUserInput(
     const known = new Set(runIds);
     const orphan = Object.values(snapshots).filter((snapshot) =>
       snapshot.sessionId === sessionId && !known.has(snapshot.runId) && !runsById[snapshot.runId]
-      && (snapshot.status === 'PENDING' || snapshot.status === 'EXPIRED' || snapshot.loadState === 'ERROR'));
+      && (snapshot.status === 'PENDING' || snapshot.status === 'EXPIRED'));
     return orphan.at(-1);
   }
   return undefined;
+}
+
+export type UserInputRequestDetails = UserInputRequest & {
+  questions?: UserInputQuestion[];
+  answers?: UserInputAnswerItem[];
+};
+
+/**
+ * 同一 requestId 的服务端响应与本地状态合并：
+ * - 本地终态（ANSWERED/CANCELLED/EXPIRED）不被陈旧 PENDING 结果覆盖；
+ * - 服务端终态覆盖本地 PENDING，但保留本地已有的续跑字段/回答摘要；
+ * - 缺失的多题题干只补不清空。
+ */
+export function mergeUserInputRequest(
+  existing: UserInputRequestDetails | undefined,
+  incoming: UserInputRequestDetails,
+): UserInputRequestDetails {
+  if (!existing) return incoming;
+  const existingTerminal = existing.status !== 'PENDING';
+  const incomingPending = incoming.status === 'PENDING';
+  const base = existingTerminal && incomingPending ? existing : incoming;
+  const fallback = base === existing ? incoming : existing;
+  const questions = base.questions?.length ? base.questions : fallback.questions;
+  const answers = base.answers?.length ? base.answers : fallback.answers;
+  return {
+    ...fallback,
+    ...base,
+    ...(questions?.length ? { questions } : {}),
+    ...(answers?.length ? { answers } : {}),
+    ...(!base.resumeRequestId && fallback.resumeRequestId ? { resumeRequestId: fallback.resumeRequestId } : {}),
+    ...(!base.resumeRunId && fallback.resumeRunId ? { resumeRunId: fallback.resumeRunId } : {}),
+    ...(!base.answeredAt && fallback.answeredAt ? { answeredAt: fallback.answeredAt } : {}),
+    ...(!base.answerOptionId && fallback.answerOptionId ? { answerOptionId: fallback.answerOptionId } : {}),
+    ...(!base.answerText && fallback.answerText ? { answerText: fallback.answerText } : {}),
+  };
 }
 
 function clipLabel(value: string, max = 40): string {

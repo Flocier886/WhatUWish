@@ -150,6 +150,23 @@ describe('apiFetch', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('logout-all 不在豁免名单：401 时刷新并携带新 Bearer 重放', async () => {
+    setAccessToken('access-1');
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(unauthorized())
+      .mockResolvedValueOnce(refreshSuccess('access-2'))
+      .mockResolvedValueOnce(success());
+    vi.stubGlobal('fetch', fetchMock);
+
+    const response = await apiFetch('/api/auth/logout-all', { method: 'POST' });
+
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(authHeaderOf(fetchMock.mock.calls[0])).toBe('Bearer access-1');
+    expect(String(fetchMock.mock.calls[1][0])).toContain('/api/auth/refresh');
+    expect(authHeaderOf(fetchMock.mock.calls[2])).toBe('Bearer access-2');
+  });
+
   it('登录与注册的 401 不刷新、不清令牌、不派发 session-expired', async () => {
     setAccessToken('access-1');
     const onExpired = vi.fn();

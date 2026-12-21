@@ -34,3 +34,7 @@
   .error { flex-wrap: wrap; }
   .errorActions { margin-left: 24px; }
 }
+
+@media (max-width: 640px) {
+  .errorActions button { min-height: 44px; }
+}

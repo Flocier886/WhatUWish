@@ -1,0 +1,222 @@
+/* T-20261216-267 方向 A：查看器顶部命令栏（桌面一行 / ≤640 按组折行、触控 ≥40）。 */
+.toolbar {
+  flex: none;
+  min-width: 0;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-soft);
+  /* T-20261217-314 R1：按查看器可用宽度收拢控件尺寸/间距，避免 441px 宿主内重叠。 */
+  container-type: inline-size;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.contextGroup {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.contextGroup:empty { display: none; }
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  margin-left: auto;
+}
+.actions:empty { display: none; }
+
+.toolButton {
+  flex: none;
+  box-sizing: border-box;
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  background: var(--surface);
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: var(--fs-meta);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+.toolButton:hover:not(:disabled) { border-color: var(--line-strong); color: var(--brand); }
+.toolButton[aria-pressed='true'],
+.toolButton[aria-expanded='true'] {
+  border-color: var(--line-strong);
+  color: var(--brand);
+  background: var(--brand-soft);
+}
+.toolButton:disabled { background: var(--surface-muted); border-color: var(--line); color: var(--muted); cursor: not-allowed; }
+.toolButton[aria-busy='true'] { cursor: progress; }
+.toolButton:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+.labeled {
+  width: auto;
+  min-width: 0;
+  padding: 0 8px;
+}
+.fitText {
+  width: auto;
+  min-width: 44px;
+  padding: 0 8px;
+}
+
+.modeGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  background: var(--surface);
+  flex: none;
+}
+.modeButton {
+  flex: none;
+  min-height: 26px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-meta);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.modeButton[aria-pressed='true'] { background: var(--brand-soft); color: var(--brand); font-weight: 500; }
+.modeButton:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+.pageGroup,
+.zoomGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.pageInputWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+.pageInput {
+  box-sizing: border-box;
+  width: 34px;
+  height: 30px;
+  padding: 0 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-meta);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.pageInput:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
+.pageTotal {
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.zoomValue {
+  min-width: 36px;
+  text-align: center;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.status {
+  flex: none;
+  margin: 0;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+}
+.status:empty { display: none; }
+
+.spin { animation: spin 900ms linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* 已打开网页元素选择入口在工具栏上下文组内的密度（共用组件自身有基础样式）。 */
+.contextGroup [data-picker-entry] {
+  width: auto;
+  height: 30px;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  font-size: var(--fs-meta);
+  white-space: nowrap;
+}
+
+/* 桌面窄宿主（如 480px 检查器内 441px 查看器）：控件仍 ≥24 命中，13 个控件在单行内放下。 */
+@media (min-width: 641px) {
+  @container (max-width: 560px) {
+    .row { gap: 6px; }
+    .contextGroup { gap: 2px; }
+    .actions { gap: 2px; }
+    .toolButton { width: 28px; height: 30px; min-width: 28px; }
+    .pageGroup,
+    .zoomGroup,
+    .pageInputWrap { gap: 0; }
+    .pageInput { width: 29px; }
+    .zoomValue { min-width: 28px; }
+    .fitText { min-width: 36px; padding: 0 6px; }
+    .labeled { gap: 3px; padding: 0 6px; }
+  }
+}
+
+@media (max-width: 640px) {
+  .toolbar { padding: 6px 4px; }
+  .row { flex-wrap: wrap; gap: 4px; }
+  .contextGroup { gap: 1px; }
+  .actions { margin-left: auto; gap: 2px; }
+  .toolButton { width: 40px; height: 40px; min-width: 40px; }
+  .pageGroup,
+  .zoomGroup,
+  .pageInputWrap { gap: 0; }
+  .labeled { width: auto; min-width: 0; padding: 0 10px; font-size: var(--fs-sm); gap: 3px; }
+  .fitText { min-width: 44px; min-height: 40px; padding: 0 9px; }
+  .modeButton { min-height: 40px; padding: 0 9px; font-size: var(--fs-sm); }
+  .pageInput { width: 40px; height: 40px; font-size: var(--fs-sm); }
+  .zoomValue { min-width: 28px; }
+  .contextGroup [data-picker-entry] { width: auto; height: 40px; padding: 0 10px; font-size: var(--fs-sm); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin { animation: none; }
+}

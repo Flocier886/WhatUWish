@@ -44,6 +44,7 @@ function renderApp(entry: string, dataSource = new DemoRuntimeDataSource()) {
 
 describe('App routes', () => {
   beforeEach(() => {
+    window.localStorage.removeItem('whatuwish:desktop-nav-collapsed');
     window.localStorage.removeItem('runtime-active-session-id');
     window.sessionStorage.removeItem('runtime-active-session-id');
   });
@@ -58,7 +59,11 @@ describe('App routes', () => {
     // T-27：首页不再重复最近会话列表；最近会话只保留在侧栏。
     expect(screen.queryByRole('region', { name: '最近会话' })).not.toBeInTheDocument();
     expect(screen.getByRole('navigation', { name: '会话列表' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '收起会话导航' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '收起会话导航' }));
+    expect(screen.queryByRole('navigation', { name: '会话列表' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '展开会话导航' }));
+    expect(screen.getByRole('navigation', { name: '会话列表' })).toBeVisible();
+    expect(screen.getByRole('button', { name: '收起会话导航' })).toHaveFocus();
     expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/);
   });
 
@@ -210,10 +215,11 @@ describe('App routes', () => {
     expect(screen.getByTestId('location')).toHaveTextContent('/images');
   });
 
-  it('未知路径显示 404，两个入口可用', async () => {
+  it('未知路径显示 404，两个入口可用且保留工作台外壳（D112）', async () => {
     renderApp('/does-not-exist');
 
     expect(await screen.findByRole('heading', { name: '页面不存在' })).toBeInTheDocument();
+    expect(screen.getByRole('complementary', { name: '会话导航' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '回工作台' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '新建会话' })).toBeInTheDocument();
   });

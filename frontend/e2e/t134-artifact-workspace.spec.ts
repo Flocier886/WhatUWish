@@ -2,7 +2,7 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { createRequire } from 'node:module';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { ART, SESSION_ID, installT134Contract } from './t134-fixture';
+import { ART, RUN_ID, SESSION_ID, installT134Contract } from './t134-fixture';
 
 /**
  * T-20261212-134 W1：产物工作区深度（会话内浏览器 + 单查看器 + 预览家族）。
@@ -92,9 +92,9 @@ test('会话内产物浏览器、六类预览与统一查看器（1440）', asyn
   page.on('request', (request) => {
     if (request.url().includes('/api/v1/artifacts/')) contentRequests.push(request.url());
   });
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'http://127.0.0.1:5173' });
   await page.setViewportSize({ width: 1440, height: 900 });
   const host = await openArtifacts(page);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });
 
   await expect(host.getByRole('status').filter({ hasText: '共 8 个产物' })).toBeVisible();
   await expect(host.locator(`[data-artifact-row-id="${ART.markdown}"]`)).toContainText('主产物');
@@ -102,12 +102,22 @@ test('会话内产物浏览器、六类预览与统一查看器（1440）', asyn
   await page.screenshot({ path: `${evidenceDir}/1440-list.png` });
   await auditHost(page, '1440-list', testInfo);
 
-  // 键盘：搜索框 Tab 到类型 facet，facet 可 Enter 触发
+  // Tab 顺序应与可见工具栏一致，排序菜单 Escape 只收菜单，不关闭宿主。
   const search = host.getByRole('searchbox', { name: '搜索产物名称' });
   await search.focus();
+  for (const name of ['列表', '路径树']) {
+    await page.keyboard.press('Tab');
+    await expect(host.getByRole('button', { name, exact: true })).toBeFocused();
+  }
   await page.keyboard.press('Tab');
-  const focusedText = await page.evaluate(() => document.activeElement?.textContent ?? '');
-  expect(focusedText).toContain('全部');
+  const sort = host.getByRole('combobox', { name: '排序方式' });
+  await expect(sort).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(host.getByRole('option', { name: '默认顺序' })).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Escape');
+  await expect(sort).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Tab');
+  await expect(host.getByRole('button', { name: '全部', exact: true })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(host.getByRole('button', { name: '全部', exact: true })).toHaveAttribute('aria-pressed', 'true');
 
@@ -130,10 +140,12 @@ test('会话内产物浏览器、六类预览与统一查看器（1440）', asyn
 
   // 排序：按名称 A→Z 与纯函数结果一致，再恢复默认
   const rowNames = await host.locator('[data-artifact-row-id] strong').allTextContents();
-  await host.getByLabel('排序方式').selectOption('name-asc');
+  await host.getByRole('combobox', { name: '排序方式' }).click();
+  await host.getByRole('option', { name: '按名称' }).click();
   await expect.poll(async () => host.locator('[data-artifact-row-id] strong').allTextContents())
     .toEqual([...rowNames].sort((left, right) => left.localeCompare(right, 'zh-Hans')));
-  await host.getByLabel('排序方式').selectOption('default');
+  await host.getByRole('combobox', { name: '排序方式' }).click();
+  await host.getByRole('option', { name: '默认顺序' }).click();
 
   // 列表 / 相对路径树切换（键盘触发）
   const treeButton = host.getByRole('button', { name: /路径树/ });
@@ -167,9 +179,12 @@ test('会话内产物浏览器、六类预览与统一查看器（1440）', asyn
   await page.screenshot({ path: `${evidenceDir}/1440-viewer-svg.png` });
   await auditHost(page, '1440-viewer-svg', testInfo);
 
-  // 复制的是名称，不是外部链接
-  await viewer.getByRole('button', { name: '复制产物名称 架构图.svg' }).click();
-  await expect(viewer.getByRole('status').filter({ hasText: '已复制产物名称' })).toBeVisible();
+  // 方向 A：复制深链（origin + pathname + panel/artifactId/run），不复制 storageKey 或本地路径
+  await viewer.getByRole('button', { name: '复制链接' }).click();
+  await expect(viewer.getByTestId('viewer-status')).toHaveText('已复制产物链接');
+  const copiedLink = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copiedLink).toBe(`${new URL(page.url()).origin}/c/${SESSION_ID}?panel=artifacts&artifactId=${ART.svg}&run=${RUN_ID}`);
+  expect(copiedLink).not.toMatch(/storageKey|file:\/\/|outputs\//i);
 
   // B 单文档 + 打开列表：打开第二个产物后，通过 header「已打开 N」切换器不回列表即可切换；切回不重复请求
   await backToList(host);
@@ -198,11 +213,14 @@ test('会话内产物浏览器、六类预览与统一查看器（1440）', asyn
   viewer = await openRow(host, ART.json);
   await expect(viewer.getByText('JSON 树')).toBeVisible();
   await expect(viewer.getByText('"季度指标"')).toBeVisible();
-  await viewer.getByRole('button', { name: '折叠 $' }).click();
-  await expect(viewer.getByRole('button', { name: '展开 $' })).toBeVisible();
-  await viewer.getByRole('button', { name: '展开 $' }).click();
+  await viewer.getByRole('button', { name: '折叠 根节点 $，对象，3 个字段' }).click();
+  await expect(viewer.getByRole('button', { name: '展开 根节点 $，对象，3 个字段' })).toBeVisible();
+  await viewer.getByRole('button', { name: '展开 根节点 $，对象，3 个字段' }).click();
+  await expect(viewer.getByRole('button', { name: '折叠 根节点 $，对象，3 个字段' })).toBeVisible();
   await viewer.getByRole('button', { name: '复制', exact: true }).click();
-  await expect(viewer.getByText('已复制')).toBeVisible();
+  // 方向 A：JSON 复制同时写按钮反馈与统一状态行；用 role 精确匹配避免与状态行“已复制 JSON”歧义。
+  await expect(viewer.getByRole('button', { name: '已复制' })).toBeVisible();
+  await expect(viewer.getByTestId('viewer-status')).toHaveText('已复制 JSON');
   await viewer.getByRole('button', { name: '源码', exact: true }).click();
   await expect(viewer.getByTestId('artifact-source')).toContainText('"revenue"');
 
@@ -215,7 +233,7 @@ test('会话内产物浏览器、六类预览与统一查看器（1440）', asyn
   await viewer.getByRole('button', { name: /自动换行/ }).click();
   await expect(viewer.getByRole('button', { name: /取消换行/ })).toBeVisible();
   await viewer.getByRole('button', { name: '复制', exact: true }).click();
-  await expect(viewer.getByText('已复制')).toBeVisible();
+  await expect(viewer.getByRole('button', { name: '已复制' })).toBeVisible();
 
   // 音频：受控 blob 可播放，时长可读
   await backToList(host);
@@ -247,18 +265,23 @@ test('会话内产物浏览器、六类预览与统一查看器（1440）', asyn
   const modelFailed = await viewer.getByText('Failed to load model').count();
   await page.screenshot({ path: `${evidenceDir}/1440-viewer-3d.png` });
 
-  // 超限：不发预览请求，提供下载/返回
+  // 超限：方向 A 下载卡（真实上限/大小/原因），不发预览请求，主下载唯一、标题栏返回可达
   await backToList(host);
   viewer = await openRow(host, ART.huge);
-  await expect(viewer.getByText('文件过大，未加载预览')).toBeVisible();
-  await expect(viewer).toContainText('65.0 MB');
+  const oversizeCard = viewer.getByTestId('download-card');
+  await expect(oversizeCard).toBeVisible();
+  await expect(oversizeCard).toHaveAttribute('data-oversize', 'true');
+  await expect(oversizeCard).toContainText('文件超过预览上限 64.0 MB，未加载预览。下载后可本地查看。');
+  await expect(oversizeCard).toContainText('65.0 MB');
   expect(state.previewRequests[ART.huge]).toBeUndefined();
-  await expect(viewer.getByRole('button', { name: /返回列表/ })).toBeVisible();
+  await expect(oversizeCard.getByRole('button', { name: '下载文件 超大视频.mp4' })).toBeVisible();
+  await expect(oversizeCard.getByRole('button', { name: /返回/ })).toHaveCount(0);
+  await expect(viewer.getByRole('button', { name: '全部产物', exact: true })).toBeVisible();
 
   writeFileSync(`${evidenceDir}/network-log.json`, JSON.stringify({
     contentRequests,
     previewRequests: state.previewRequests,
-    copiedName: '架构图.svg',
+    copiedLink,
     audioDuration,
     modelCanvas,
     modelFailed,

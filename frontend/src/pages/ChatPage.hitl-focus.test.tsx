@@ -314,3 +314,149 @@ describe('ChatPage HITL 390 检查器遮挡与 Escape 焦点（T-20261214-175）
     }
   }, 15_000);
 });
+
+const r4Question: UserInputQuestion = {
+  id: 'audience', header: '受众', question: '这份季度销量复盘报告主要给谁看？',
+  options: [{ id: 'management', label: '管理层' }, { id: 'frontline', label: '一线团队' }],
+  multiSelect: false, allowOther: true,
+};
+const r4PendingRequest: UserInputRequest = {
+  ...pendingRequest,
+  question: r4Question.question,
+  options: r4Question.options,
+};
+
+function r4WaitingEvent(overrides: Record<string, unknown> = {}): RuntimeEvent {
+  return {
+    ...replay.events[1],
+    eventId: 'hitl-r4-waiting',
+    payload: {
+      status: 'WAITING_USER_INPUT',
+      message: '等待用户回答',
+      requestId: 'ui_focus_1',
+      kind: 'QUESTION',
+      question: r4Question.question,
+      options: r4Question.options,
+      allowFreeText: true,
+      questions: [r4Question],
+      answers: [],
+      requestStatus: 'PENDING',
+      ...overrides,
+    },
+  } as RuntimeEvent;
+}
+
+function r4PendingReplay(): RunReplay {
+  return { run: waitingRun, events: [replay.events[0], r4WaitingEvent()] };
+}
+
+function r4AnsweredReplay(): RunReplay {
+  return {
+    run: waitingRun,
+    events: [
+      replay.events[0],
+      r4WaitingEvent({
+        answers: [{ questionId: 'audience', optionIds: ['management'] }],
+        requestStatus: 'ANSWERED',
+        answeredAt: '2026-12-13T00:00:12Z',
+        resumeRequestId: 'resume_focus',
+        resumeRunId: resumedRun.runId,
+      }),
+    ],
+  };
+}
+
+/** Replay 只带等待事件终态；查询仍返回陈旧 PENDING，验证终态不被回退。 */
+class R4ReplayStaleQuerySource extends HitlFocusSource {
+  listUserInputs = vi.fn(async () => [r4PendingRequest]);
+  override async getConversation(): Promise<ConversationSnapshot> {
+    return { session: { ...session, runCount: 2 }, replays: [r4AnsweredReplay()], hasMore: false };
+  }
+  override async getRunReplay(runId: string): Promise<RunReplay> {
+    return runId === resumedRun.runId ? { run: resumedRun, events: [] } : r4AnsweredReplay();
+  }
+  override async listRuns(): Promise<RunSummary[]> { return [waitingRun]; }
+}
+
+/** Live 初始 PENDING；回答+续跑后后端回放/查询均返回 ANSWERED，供卸载重挂模拟刷新。 */
+class R4LiveAnswerSource extends HitlFocusSource {
+  answered = false;
+  override async getConversation(): Promise<ConversationSnapshot> {
+    return {
+      session: { ...session, runCount: this.answered ? 2 : 1 },
+      replays: [this.answered ? r4AnsweredReplay() : r4PendingReplay()],
+      hasMore: false,
+    };
+  }
+  override async getRunReplay(runId: string): Promise<RunReplay> {
+    if (runId === resumedRun.runId) return { run: resumedRun, events: [] };
+    return this.answered ? r4AnsweredReplay() : r4PendingReplay();
+  }
+  override async listUserInputs(): Promise<UserInputRequest[]> {
+    return [this.answered
+      ? {
+        ...r4PendingRequest, status: 'ANSWERED', answerOptionId: 'management',
+        resumeRequestId: 'resume_focus', resumeRunId: resumedRun.runId,
+      }
+      : r4PendingRequest];
+  }
+  override async listRuns(): Promise<RunSummary[]> { return [waitingRun]; }
+  override async answerUserInput() {
+    this.answered = true;
+    return { requestId: 'ui_focus_1', status: 'ANSWERED' as const, resumeRequestId: 'resume_focus' };
+  }
+  override async resumeUserInput(): Promise<RunSummary> {
+    this.answered = true;
+    return resumedRun;
+  }
+}
+
+describe('ChatPage HITL 已回答不再显示等待（T-404 R4）', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  });
+
+  it('Live 回答后与刷新后都只显示已回答，不残留等待摘要/标题/可回答表单', async () => {
+    const restoreViewport = setViewportWidth(1440);
+    try {
+      const user = userEvent.setup();
+      const source = new R4LiveAnswerSource();
+      const view = renderPage(source);
+
+      const dock = await screen.findByTestId('user-input-dock', {}, { timeout: 5_000 });
+      expect(dock).toBeInTheDocument();
+      await user.click(screen.getByRole('radio', { name: /管理层/ }));
+      await user.click(screen.getByRole('button', { name: /提交(全部)?回答/ }));
+      await waitFor(() => expect(screen.queryByTestId('user-input-dock')).not.toBeInTheDocument());
+      expect(await screen.findByText(/已回答：.*管理层/)).toBeInTheDocument();
+      expect(document.body.textContent).toContain('已回答');
+      expect(document.body.textContent).not.toMatch(/等待你的回答|等待回答/);
+      expect(screen.queryByRole('radio', { name: /管理层/ })).not.toBeInTheDocument();
+
+      // 刷新：卸载后以同一后端状态重新挂载页面状态。
+      view.unmount();
+      renderPage(source);
+      expect(await screen.findByText(/已回答：.*管理层/)).toBeInTheDocument();
+      expect(document.body.textContent).not.toMatch(/等待你的回答|等待回答/);
+      expect(screen.queryByTestId('user-input-dock')).not.toBeInTheDocument();
+    } finally {
+      restoreViewport();
+    }
+  }, 15_000);
+
+  it('Replay 仅由等待事件终态投影为已回答，陈旧 PENDING 查询不回退', async () => {
+    const restoreViewport = setViewportWidth(1440);
+    try {
+      const source = new R4ReplayStaleQuerySource();
+      renderPage(source);
+
+      expect(await screen.findByText(/已回答：.*管理层/)).toBeInTheDocument();
+      await waitFor(() => expect(source.listUserInputs).toHaveBeenCalledWith(waitingRun.runId));
+      await waitFor(() => expect(screen.queryByTestId('user-input-dock')).not.toBeInTheDocument());
+      expect(document.body.textContent).not.toMatch(/等待你的回答|等待回答/);
+    } finally {
+      restoreViewport();
+    }
+  }, 15_000);
+});

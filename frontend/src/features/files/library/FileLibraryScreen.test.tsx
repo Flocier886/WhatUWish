@@ -3,9 +3,11 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from '@/gateways/app-error';
+import { readEnvelope } from '@/gateways/api-envelope';
 import { conversationFileApi, type ConversationFile, type ConversationFilePage } from '@/gateways/ConversationFileApi';
 import { ToastProvider } from '@/components/ui';
 import { FileLibraryScreen } from './FileLibraryScreen';
+import fileLibraryCss from './fileLibrary.module.css?raw';
 
 vi.mock('@/gateways/ConversationFileApi', () => ({
   conversationFileApi: {
@@ -43,18 +45,26 @@ function LocationProbe() {
   return <output data-testid="location">{location.pathname + location.search}</output>;
 }
 
-function screenElement(activeSessionId = 'session-1', entry = '/files') {
+function screenElement(activeSessionId = 'session-1', entry = '/files', options: {
+  sessionTitles?: Record<string, string>;
+  sessionOptions?: { value: string; label: string }[];
+  onCreateSession?: () => Promise<{ ok: boolean; sessionId?: string; message?: string }>;
+} = {}) {
+  const sessionTitles = options.sessionTitles ?? { 'session-1': '市场研究' };
+  const sessionOptions = options.sessionOptions
+    ?? Object.entries(sessionTitles).map(([value, label]) => ({ value, label }));
   return <ToastProvider>
     <MemoryRouter initialEntries={[entry]}>
-      <FileLibraryScreen sessionTitles={{ 'session-1': '市场研究' }}
-        sessionOptions={[{ value: 'session-1', label: '市场研究' }]} activeSessionId={activeSessionId} />
+      <FileLibraryScreen sessionTitles={sessionTitles} sessionOptions={sessionOptions}
+        activeSessionId={activeSessionId}
+        onCreateSession={options.onCreateSession ?? vi.fn(async () => ({ ok: true, sessionId: 'session-new' }))} />
       <LocationProbe />
     </MemoryRouter>
   </ToastProvider>;
 }
 
-function renderScreen(activeSessionId = 'session-1', entry = '/files') {
-  return render(screenElement(activeSessionId, entry));
+function renderScreen(activeSessionId = 'session-1', entry = '/files', options?: Parameters<typeof screenElement>[2]) {
+  return render(screenElement(activeSessionId, entry, options));
 }
 
 describe('FileLibraryScreen', () => {
@@ -119,6 +129,32 @@ describe('FileLibraryScreen', () => {
     expect(group).toHaveTextContent('报告.txt');
     expect(group).toHaveTextContent('可预览');
     expect(screen.getByTestId('location')).toHaveTextContent('/files');
+    expect(screen.getByRole('link', { name: '查看会话' })).toHaveAttribute('href', '/c/session-1');
+  });
+
+  it('T-280：1440 桌面“查看会话”链接命中高度 ≥24px，390 仍保留 44px 基线', () => {
+    const mediaStart = fileLibraryCss.indexOf('@media');
+    expect(mediaStart).toBeGreaterThan(0);
+    const desktopRule = /\.groupHeader a\s*\{([^}]*)\}/u.exec(fileLibraryCss.slice(0, mediaStart))?.[1] ?? '';
+    expect(desktopRule).toMatch(/display:\s*inline-flex/u);
+    expect(desktopRule).toMatch(/align-items:\s*center/u);
+    const minHeight = /min-height:\s*(\d+)px/u.exec(desktopRule);
+    expect(Number(minHeight?.[1] ?? 0)).toBeGreaterThanOrEqual(24);
+    const narrowBlock = fileLibraryCss.slice(mediaStart);
+    expect(narrowBlock).toMatch(/\.groupHeader a\s*\{[^}]*min-height:\s*44px/u);
+  });
+
+  it('空库不重复零计数，保留限额、上传目标和首个上传动作', async () => {
+    vi.mocked(conversationFileApi.listLibrary).mockResolvedValue(page([]));
+    vi.mocked(conversationFileApi.quota).mockResolvedValue({
+      usedBytes: 0, usedFiles: 0, maxFileBytes: 32 * 1024 * 1024, maxFilesPerSession: 50,
+    });
+    renderScreen();
+    await screen.findByText('文件库还是空的');
+    expect(await screen.findByText(/单个文件上限 .*每会话最多 50 个/)).toBeInTheDocument();
+    expect(screen.queryByText(/已加载 0 个文件|已用 0 B/)).not.toBeInTheDocument();
+    expect(screen.getByText('上传到当前会话：市场研究')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '上传第一个文件' })).toBeEnabled();
   });
 
   it('无激活会话且文件库为空时只出现一条新建会话提示', async () => {
@@ -126,17 +162,140 @@ describe('FileLibraryScreen', () => {
     renderScreen('');
 
     await screen.findByText('文件库还是空的');
-    expect(screen.getAllByText(/先选择或新建/)).toHaveLength(1);
-    expect(screen.queryByText(/还没有激活会话/)).not.toBeInTheDocument();
+    expect(await screen.findByText(/已用 .* · 2 个文件/)).toBeInTheDocument();
+    expect(screen.getAllByText(/新建文件会话后即可上传第一个文件/)).toHaveLength(1);
+    expect(screen.getByRole('button', { name: '新建文件会话' })).toBeInTheDocument();
+    expect(screen.queryByText(/还没有可用的文件会话/)).not.toBeInTheDocument();
   });
 
   it('无激活会话但已有历史文件时上传区只提示一次', async () => {
     renderScreen('');
 
     await screen.findByText('报告.txt');
-    // 非空列表没有空态区，上传区保留唯一一条无会话提示。
-    expect(screen.getAllByText(/先选择或新建/)).toHaveLength(1);
-    expect(screen.queryByText('先选择或新建一个会话，再上传第一个文件。')).not.toBeInTheDocument();
+    // 非空列表没有空态区，上传区保留唯一一条无会话提示与一个真实签发入口。
+    expect(screen.getAllByText(/先新建文件会话/)).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: '新建文件会话' })).toHaveLength(1);
+    expect(screen.queryByText(/新建文件会话后即可上传第一个文件/)).not.toBeInTheDocument();
+  });
+
+  it('旧文件会话失效时账户配额独立显示，仅一条恢复入口且不显示泛化的会话标签', async () => {
+    const create = vi.fn(async () => ({ ok: true, sessionId: 'session-new' }));
+    vi.mocked(conversationFileApi.listLibrary).mockImplementation(async (query) => {
+      if (query?.sessionId === 'stale-session') {
+        throw new AppError({ status: 403, code: 'FILE_SESSION_FORBIDDEN', message: '文件会话不存在或已被删除' });
+      }
+      if (query?.sessionId === 'session-new') return page([]);
+      return page([{ ...file('f-old', '旧会话报告.txt'), sessionId: 'session-old' }]);
+    });
+    const view = renderScreen('stale-session', '/files', {
+      sessionTitles: {}, sessionOptions: [], onCreateSession: create,
+    });
+
+    await screen.findByText('旧会话报告.txt');
+    expect(await screen.findByText('当前文件会话不可用')).toBeInTheDocument();
+    expect(screen.getByText(/这个文件会话不存在或不属于当前账号/)).toBeInTheDocument();
+    expect(screen.getAllByText(/这个文件会话不存在或不属于当前账号/)).toHaveLength(1);
+    expect(await screen.findByText(/已用 2\.0 KB · 2 个文件/)).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: '新建文件会话' })).toHaveLength(1);
+    expect(screen.queryByText(/上传到当前会话：会话/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '上传文件' })).toBeDisabled();
+
+    await userEvent.setup().click(screen.getByRole('button', { name: '新建文件会话' }));
+    expect(create).toHaveBeenCalledTimes(1);
+
+    view.rerender(screenElement('session-new', '/files', {
+      sessionTitles: { 'session-new': '新建对话' }, onCreateSession: create,
+    }));
+    expect(await screen.findByText('上传到当前会话：新建对话')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: '上传文件' })).toBeEnabled());
+    expect(screen.queryByText('当前文件会话不可用')).not.toBeInTheDocument();
+  });
+
+  it('R5：真实 403 envelope（error.code=FORBIDDEN + 顶层 FILE_SESSION_FORBIDDEN）走失效会话恢复并恢复上传', async () => {
+    const user = userEvent.setup();
+    const create = vi.fn(async () => ({ ok: true, sessionId: 'session-new' }));
+    vi.mocked(conversationFileApi.listLibrary).mockImplementation((query) => {
+      if (query?.sessionId === 'stale-session') {
+        return readEnvelope<ConversationFilePage>(new Response(JSON.stringify({
+          code: 'FILE_SESSION_FORBIDDEN',
+          info: '文件会话不存在或已被删除',
+          error: {
+            code: 'FORBIDDEN', message: '文件会话不存在或已被删除',
+            retryable: false, action: 'BACK',
+          },
+        }), { status: 403, headers: { 'Content-Type': 'application/json' } }));
+      }
+      if (query?.sessionId === 'session-new') return Promise.resolve(page([]));
+      return Promise.resolve(page([{ ...file('f-old', '旧会话报告.txt'), sessionId: 'session-old' }]));
+    });
+    vi.mocked(conversationFileApi.upload).mockResolvedValue(file('f-new', '新报告.txt'));
+    const view = renderScreen('stale-session', '/files', {
+      sessionTitles: {}, sessionOptions: [], onCreateSession: create,
+    });
+
+    await screen.findByText('旧会话报告.txt');
+    expect(await screen.findByText('当前文件会话不可用')).toBeInTheDocument();
+    expect(screen.getByText(/这个文件会话不存在或不属于当前账号/)).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: '新建文件会话' })).toHaveLength(1);
+    expect(screen.getByRole('button', { name: '上传文件' })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: '新建文件会话' }));
+    expect(create).toHaveBeenCalledTimes(1);
+
+    view.rerender(screenElement('session-new', '/files', {
+      sessionTitles: { 'session-new': '新建对话' }, onCreateSession: create,
+    }));
+    expect(await screen.findByText('上传到当前会话：新建对话')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: '上传文件' })).toBeEnabled());
+
+    await user.upload(screen.getByLabelText('选择文件上传'), new File(['content'], '新报告.txt', { type: 'text/plain' }));
+    await waitFor(() => expect(conversationFileApi.upload).toHaveBeenCalledWith(
+      'session-new', expect.any(File), expect.any(Function), expect.any(AbortSignal),
+    ));
+    expect(await screen.findByText('已上传 新报告.txt')).toBeInTheDocument();
+  });
+
+  it('新账号无文件且旧会话失效时仍保留配额限额并给出新建文件会话入口', async () => {
+    vi.mocked(conversationFileApi.listLibrary).mockImplementation(async (query) => {
+      if (query?.sessionId === 'stale-session') {
+        throw new AppError({ status: 403, code: 'FILE_SESSION_FORBIDDEN', message: '文件会话不存在或已被删除' });
+      }
+      return page([]);
+    });
+    vi.mocked(conversationFileApi.quota).mockResolvedValue({
+      usedBytes: 0, usedFiles: 0, maxFileBytes: 32 * 1024 * 1024, maxFilesPerSession: 50,
+    });
+    renderScreen('stale-session', '/files', { sessionTitles: {}, sessionOptions: [] });
+
+    await screen.findByText('文件库还是空的');
+    expect(await screen.findByText(/单个文件上限 .*每会话最多 50 个/)).toBeInTheDocument();
+    expect(screen.getByText('当前文件会话已失效，新建文件会话后即可上传。')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: '新建文件会话' })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: '上传第一个文件' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/上传到当前会话：会话/)).not.toBeInTheDocument();
+  });
+
+  it('非文件会话失效的权限错误保留真实原因，不引导新建会话', async () => {
+    vi.mocked(conversationFileApi.listLibrary).mockImplementation(async (query) => {
+      if (query?.sessionId) {
+        throw new AppError({ status: 403, code: 'FORBIDDEN', message: '你没有访问此资源的权限' });
+      }
+      return page([file('f-1', '报告.txt')]);
+    });
+    renderScreen('session-1');
+
+    await screen.findByText('报告.txt');
+    expect(await screen.findByText('无法确认当前文件会话')).toBeInTheDocument();
+    expect(screen.getByText('你没有访问此资源的权限')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: '重试' })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: '新建文件会话' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '上传文件' })).toBeDisabled();
+  });
+
+  it('激活会话缺少标题时上传目标不显示泛化的“会话”', async () => {
+    renderScreen('session-1', '/files', { sessionTitles: {}, sessionOptions: [] });
+    expect(await screen.findByText('上传到当前会话：未命名文件会话')).toBeInTheDocument();
+    expect(screen.queryByText('上传到当前会话：会话')).not.toBeInTheDocument();
   });
 
   it('删除确认失败时保留文件行并恢复可操作状态', async () => {
@@ -216,6 +375,7 @@ describe('FileLibraryScreen', () => {
     view.rerender(screenElement('session-2'));
 
     expect(await screen.findByText('无法加载文件配额')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: '重试' })).toHaveLength(1);
     const retry = screen.getByRole('button', { name: '重试上传 配额失败.txt' });
     expect(retry).toBeDisabled();
     expect(retry).toHaveAttribute('title', '文件配额不可用，暂时不能重试上传。');
@@ -248,6 +408,24 @@ describe('FileLibraryScreen', () => {
     expect(pdf.getAttribute('aria-label')).not.toContain('application/pdf');
     expect(text.getAttribute('aria-label')).toContain('文本');
     expect(text.getAttribute('aria-label')).not.toContain('application/octet-stream');
+  });
+
+  it('P2-6：无 preview 的 JSON 文件状态标“仅可下载”，预览入口全部禁用并说明原因', async () => {
+    const user = userEvent.setup();
+    vi.mocked(conversationFileApi.listLibrary).mockResolvedValue(page([
+      { ...file('f-json', 'data.json'), mimeType: 'application/json', preview: undefined },
+    ]));
+    renderScreen();
+
+    const row = await screen.findByRole('button', { name: /打开文件 data\.json/ });
+    expect(row.getAttribute('aria-label')).toContain('仅可下载');
+    const previewButton = screen.getByRole('button', { name: '预览文件 data.json' });
+    expect(previewButton).toBeDisabled();
+    expect(previewButton).toHaveAttribute('title', '这个文件仅支持下载，暂不支持在线预览。');
+
+    await user.click(row);
+    expect(await screen.findByText('这个文件仅支持下载，暂不支持在线预览。')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '打开预览' })).toBeDisabled();
   });
 
   it('V-03：摘要已含“没有更多了”时底部不再重复；有下一页时不显示', async () => {
@@ -288,6 +466,27 @@ describe('FileLibraryScreen', () => {
     }
   });
 
+  it('C5/C4：操作菜单下载失败把焦点还给触发按钮，toast 不暴露 HTTP 状态码', async () => {
+    vi.mocked(conversationFileApi.content).mockRejectedValueOnce(new Error('读取文件失败（HTTP 409）。'));
+    renderScreen();
+    await screen.findByText('报告.txt');
+
+    // 窄屏菜单在 jsdom 中受基础 display:none 影响，直接取真实 DOM 按钮验证交互与焦点。
+    const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="更多操作 报告.txt"]');
+    expect(trigger).not.toBeNull();
+    trigger!.focus();
+    fireEvent.click(trigger!);
+    const download = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+      .find((item) => item.textContent?.includes('下载'));
+    expect(download).toBeDefined();
+    download!.focus();
+    fireEvent.click(download!);
+
+    expect(await screen.findByText('下载失败，请重试。')).toBeInTheDocument();
+    expect(screen.queryByText(/HTTP 409/)).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
   it('删除后焦点落到相邻文件行', async () => {
     const user = userEvent.setup();
     vi.mocked(conversationFileApi.listLibrary).mockResolvedValue(page([
@@ -323,13 +522,11 @@ describe('FileLibraryScreen', () => {
       ));
     };
 
-    it('空会话禁用并给出“暂无可下载文件”原因', async () => {
+    it('空会话不展示无效的全部下载入口', async () => {
       renderScreen();
       await screen.findByText('报告.txt');
-      const button = screen.getByRole('button', { name: '全部下载' });
-      await waitFor(() => expect(button).toHaveAttribute('title', '暂无可下载文件'));
-      expect(button).toBeDisabled();
-    });
+      await waitFor(() => expect(screen.queryByRole('button', { name: '全部下载' })).not.toBeInTheDocument());
+  });
 
     it('离线时禁用并给出离线原因', async () => {
       vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
@@ -386,6 +583,22 @@ describe('FileLibraryScreen', () => {
       await user.click(button);
 
       expect(await screen.findByText('文件总量超过下载上限，请先单独下载')).toBeInTheDocument();
+    });
+
+    it('C4：413 单文件超限与总量超限区分文案', async () => {
+      withSessionFiles();
+      vi.mocked(conversationFileApi.archive).mockRejectedValueOnce(new AppError({
+        status: 413, code: 'FILE_ARCHIVE_FILE_TOO_LARGE', message: '单个文件超过打包大小限制', retryable: false,
+      }));
+      const user = userEvent.setup();
+      renderScreen();
+      await screen.findByText('报告.txt');
+      const button = screen.getByRole('button', { name: '全部下载' });
+      await waitFor(() => expect(button).not.toBeDisabled());
+
+      await user.click(button);
+
+      expect(await screen.findByText('有单个文件超过打包上限，请先单独下载该文件')).toBeInTheDocument();
     });
 
     it('404 提示会话不存在或已删除', async () => {

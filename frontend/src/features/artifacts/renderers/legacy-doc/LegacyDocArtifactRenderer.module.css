@@ -98,3 +98,7 @@
     padding-inline: 0;
   }
 }
+
+@media (max-width: 640px) {
+  .actions button { min-height: 44px; }
+}

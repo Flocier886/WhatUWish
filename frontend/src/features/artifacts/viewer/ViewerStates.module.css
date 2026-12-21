@@ -1,0 +1,138 @@
+/* T-20261216-267 方向 A：查看器级状态面 / 紧凑下载卡。全部语义 token。 */
+.panelWrap {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 240px;
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 4px;
+}
+
+.errorPanel {
+  width: 100%;
+  max-width: 400px;
+  margin: auto;
+}
+
+.emptyWrap {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+.emptyPanel {
+  width: 100%;
+  max-width: 420px;
+  margin: auto;
+}
+
+.stateIcon {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--surface-muted);
+  color: var(--muted);
+  flex: none;
+}
+.stateIcon[data-tone='danger'] { background: var(--danger-soft); color: var(--danger); }
+.stateIcon[data-tone='warning'] { background: var(--warning-soft); color: var(--warning); }
+
+.cardWrap {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  margin: auto;
+}
+
+.downloadCard {
+  box-sizing: border-box;
+  width: min(100%, 340px);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  text-align: center;
+}
+
+.typeTile {
+  width: 50px;
+  height: 50px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--surface-muted);
+  color: var(--muted);
+  flex: none;
+}
+.typeTile[data-tone='warning'] { background: var(--warning-soft); color: var(--warning); }
+
+.cardTitle {
+  display: block;
+  margin: 0;
+  max-width: 100%;
+  color: var(--ink);
+  font-size: var(--fs-ui);
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.facts {
+  box-sizing: border-box;
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  margin: 2px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+.facts > div { min-width: 0; padding: 8px 10px; }
+.facts > div + div { border-left: 1px solid var(--line); }
+.facts dt { color: var(--muted); font-size: var(--fs-meta); }
+.facts dd { margin: 2px 0 0; color: var(--ink-soft); font-size: var(--fs-meta); overflow-wrap: anywhere; }
+
+.cardDesc {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.cardAction { width: 100%; min-height: 36px; }
+
+.loadingPanel {
+  width: 100%;
+  max-width: 360px;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 8px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+.loadingLine { display: flex; align-items: center; gap: 8px; }
+.loadingSpinner { display: inline-flex; color: var(--brand); }
+.skeleton { width: 100%; display: grid; gap: 8px; }
+.skeleton span { display: block; height: 10px; border-radius: 6px; background: var(--surface-muted); }
+.skeleton span:nth-child(1) { width: 70%; }
+.skeleton span:nth-child(2) { width: 100%; }
+.skeleton span:nth-child(3) { width: 56%; }
+
+@media (max-width: 640px) {
+  .panelWrap { padding: 10px 2px; }
+  .downloadCard { padding: 18px 14px; }
+  .cardAction { min-height: 40px; }
+}

@@ -20,6 +20,8 @@ export interface DialogProps {
   portal?: boolean;
   overlay?: boolean;
   overlayClassName?: string;
+  /** 提升到页面级移动抽屉之上（如 390 删除确认）；不改变焦点陷阱/inert。 */
+  elevated?: boolean;
   overlayTestId?: string;
   /** none 时不渲染默认头/尾/壳样式，使用调用方类名与内容结构。 */
   chrome?: 'default' | 'none';
@@ -39,14 +41,14 @@ export interface DialogProps {
 export function Dialog({
   open, onClose, title, description, children, footer, size = 'md', dismissible = true,
   className, initialFocusRef, modal = true, portal = true, overlay = true,
-  overlayClassName, overlayTestId, chrome = 'default', ariaLabel, labelledBy, describedBy,
+  overlayClassName, elevated = false, overlayTestId, chrome = 'default', ariaLabel, labelledBy, describedBy,
   tone = 'default', contentRef, fallbackFocusRef, onOpenAutoFocus, onCloseAutoFocus, onEscapeKeyDown,
 }: DialogProps) {
   return <ModalBase open={open} onClose={onClose} title={title} description={description}
     footer={footer} kind="dialog" size={size} dismissible={dismissible}
     closeLabel="关闭对话框" className={className} initialFocusRef={initialFocusRef}
     modal={modal} portal={portal} overlay={overlay} overlayClassName={overlayClassName}
-    overlayTestId={overlayTestId} chrome={chrome} ariaLabel={ariaLabel} labelledBy={labelledBy} tone={tone}
+    elevated={elevated} overlayTestId={overlayTestId} chrome={chrome} ariaLabel={ariaLabel} labelledBy={labelledBy} tone={tone}
     describedBy={describedBy} contentRef={contentRef} fallbackFocusRef={fallbackFocusRef}
     onOpenAutoFocus={onOpenAutoFocus} onCloseAutoFocus={onCloseAutoFocus}
     onEscapeKeyDown={onEscapeKeyDown}>{children}</ModalBase>;

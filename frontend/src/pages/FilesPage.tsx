@@ -7,7 +7,7 @@ import { FileLibraryScreen } from '@/features/files/library/FileLibraryScreen';
 
 /** 文件库：按会话分组管理上传文件；上传目标是当前激活会话。 */
 export function FilesPage() {
-  const { state, sessions, sessionSummaries } = useRuntimeContext();
+  const { state, sessions, sessionSummaries, createSessionResult } = useRuntimeContext();
   const sessionTitles = useMemo(() => {
     const titles: Record<string, string> = {};
     Object.values(sessionSummaries).forEach((session) => {
@@ -22,10 +22,10 @@ export function FilesPage() {
     .map(([value, label]) => ({ value, label }))
     .sort((left, right) => left.label.localeCompare(right.label, 'zh-CN')), [sessionTitles]);
 
-  return <WorkbenchLayout title="文件库" subtitle="按会话管理上传文件；上传、取消和失败重试都在这里完成。" titleAs="div" actions={
+  return <WorkbenchLayout title="" titleAs="div" actions={
     <Link className="wb-route-button" to="/"><Plus size={15} aria-hidden="true" />新建任务</Link>
   }>
     <FileLibraryScreen sessionTitles={sessionTitles} sessionOptions={sessionOptions}
-      activeSessionId={state.activeSessionId ?? ''} />
+      activeSessionId={state.activeSessionId ?? ''} onCreateSession={createSessionResult} />
   </WorkbenchLayout>;
 }

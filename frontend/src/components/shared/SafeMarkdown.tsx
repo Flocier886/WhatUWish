@@ -84,6 +84,8 @@ function MarkdownCodeBlock({ children }: { children?: ReactNode }) {
 function markdownComponents(variant: SafeMarkdownVariant, onFragmentNavigate?: (fragment: string) => void): Components {
   // T-08b：终答与过程段落都使用完整 Markdown 版式；代码块与宽表格不得只存在于 document。
   const fullTypography = variant !== 'compact';
+  const tableLabels = new WeakMap<object, string>();
+  let tableCount = 0;
   return {
     a: ({ href, children, ...props }) => {
       const fragment = href?.startsWith('#') ? href.slice(1) : undefined;
@@ -108,7 +110,18 @@ function markdownComponents(variant: SafeMarkdownVariant, onFragmentNavigate?: (
     },
     ...(fullTypography ? {
       pre: MarkdownCodeBlock,
-      table: ({ children, ...props }) => <div className={styles.tableScroll} role="region" aria-label="可横向滚动的表格" tabIndex={0}><table {...props}>{children}</table></div>,
+      table: ({ children, node, ...props }) => {
+        const key = node && typeof node === 'object' ? node : undefined;
+        let label = key ? tableLabels.get(key) : undefined;
+        if (!label) {
+          tableCount += 1;
+          label = `可横向滚动的表格 ${tableCount}`;
+          if (key) tableLabels.set(key, label);
+        }
+        return <div className={styles.tableScroll} role="region" aria-label={label} tabIndex={0}>
+          <table {...props}>{children}</table>
+        </div>;
+      },
     } satisfies Components : {}),
   };
 }

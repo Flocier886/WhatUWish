@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { conversationFileApi, type ConversationFile, type ConversationFileQuota } from '@/gateways/ConversationFileApi';
 import { formatFileSize } from './fileLibraryDisplay';
+import type { FileTargetStatus } from './useFileQuota';
 
 export interface FileUploadEntry {
   id: string;
@@ -14,6 +15,7 @@ export interface FileUploadEntry {
 
 interface UseFileLibraryUploadsOptions {
   targetSessionId: string;
+  targetStatus: FileTargetStatus;
   quota?: ConversationFileQuota;
   sessionFileCount: number;
   online: boolean;
@@ -36,7 +38,7 @@ interface UseFileLibraryUploadsResult {
  * 新上传绑定入队时的激活会话；队列项记录该会话，重试不随 activeSessionId 漂移。
  */
 export function useFileLibraryUploads({
-  targetSessionId, quota, sessionFileCount, online, onUploaded, onNotice,
+  targetSessionId, targetStatus, quota, sessionFileCount, online, onUploaded, onNotice,
 }: UseFileLibraryUploadsOptions): UseFileLibraryUploadsResult {
   const [queue, setQueue] = useState<FileUploadEntry[]>([]);
   const queueRef = useRef(queue);
@@ -47,12 +49,15 @@ export function useFileLibraryUploads({
     controllers.current.clear();
   }, []);
 
-  const sessionFull = Boolean(quota && sessionFileCount >= quota.maxFilesPerSession);
+  const sessionFull = Boolean(targetStatus === 'READY' && quota && sessionFileCount >= quota.maxFilesPerSession);
   const uploadDisabledReason = !online ? '网络不可用，恢复后再上传。'
-    : !targetSessionId ? '先选择或新建一个会话，再上传文件。'
-      : !quota ? '文件配额尚未就绪，请稍后重试。'
-        : sessionFull ? `当前会话最多 ${quota.maxFilesPerSession} 个文件，删除文件后再上传。`
-          : '';
+    : !targetSessionId || targetStatus === 'NONE' ? '先新建文件会话，再上传文件。'
+      : targetStatus === 'LOADING' ? '正在确认文件会话，请稍后。'
+        : targetStatus === 'INVALID' ? '当前文件会话已失效，新建文件会话后可上传。'
+          : targetStatus === 'ERROR' ? '暂时无法确认文件会话，请重试。'
+            : !quota ? '文件配额尚未就绪，请稍后重试。'
+              : sessionFull ? `当前会话最多 ${quota.maxFilesPerSession} 个文件，删除文件后再上传。`
+                : '';
   const canUpload = uploadDisabledReason === '';
 
   const updateEntry = useCallback((id: string, update: (entry: FileUploadEntry) => FileUploadEntry) => {

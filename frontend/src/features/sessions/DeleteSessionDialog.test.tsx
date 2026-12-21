@@ -47,6 +47,28 @@ describe('DeleteSessionDialog', () => {
     expect(trigger).toHaveFocus();
   });
 
+  it('P1-1：390 移动抽屉上层叠提升，遮罩带 elevated 标记且背景 inert/焦点仍在 dialog', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<Harness />);
+    container.id = 'root';
+    await user.click(screen.getByRole('button', { name: '打开删除确认' }));
+    const dialog = await screen.findByRole('dialog', { name: '删除会话？' });
+    const overlay = dialog.parentElement;
+    expect(overlay).not.toBeNull();
+    expect(overlay).toHaveAttribute('data-elevated', 'true');
+    expect(overlay).toHaveAttribute('data-kind', 'dialog');
+    // 背景兄弟节点 inert 且 aria-hidden，点击/焦点无法穿透。
+    expect(container).toHaveAttribute('inert');
+    expect(container).toHaveAttribute('aria-hidden', 'true');
+    expect(within(dialog).getByRole('button', { name: '取消' })).toHaveFocus();
+    await user.keyboard('{Tab}');
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(container).not.toHaveAttribute('inert');
+    expect(container).not.toHaveAttribute('aria-hidden');
+  });
+
   it('取消按钮关闭并把焦点还给触发点；失败时留在对话框内显示原因', async () => {
     const user = userEvent.setup();
     const { rerender } = render(<Harness />);

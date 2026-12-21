@@ -204,6 +204,7 @@
   background: var(--overlay);
   animation: fadeIn var(--motion-base) var(--ease-standard);
 }
+.overlay[data-elevated='true'] { z-index: calc(var(--z-dialog) + 30); }
 .overlay[data-kind='sheet'] { align-items: flex-end; padding: 0; }
 .overlay[data-panel-variant='side'] { align-items: stretch; justify-content: flex-end; }
 .dialog {
@@ -265,6 +266,26 @@
 .notice[data-tone='success'] { background: var(--success-soft); border-color: color-mix(in srgb, var(--success) 18%, var(--surface)); color: var(--success); }
 .notice[data-tone='warning'] { background: var(--warning-soft); border-color: color-mix(in srgb, var(--warning) 20%, var(--surface)); color: var(--warning); }
 .notice[data-tone='error'] { background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 18%, var(--surface)); color: var(--danger); }
+/* T-20261216-267：查看器贴边横幅 / 卡内紧凑提示 */
+.notice[data-layout='banner'] {
+  padding: 8px 12px;
+  border-width: 0 0 1px;
+  border-color: var(--line);
+  border-radius: 0;
+  font-size: var(--text-xs);
+  line-height: var(--lh-meta);
+}
+.notice[data-layout='banner'] .noticeBody { margin: 0; }
+.notice[data-layout='banner'][data-tone='error'] { background: var(--danger-soft); border-bottom-color: color-mix(in srgb, var(--danger) 18%, var(--surface)); color: var(--danger); }
+.notice[data-layout='compact'] {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--radius-button);
+  gap: 6px;
+  font-size: var(--text-xs);
+  line-height: var(--lh-meta);
+}
+.notice[data-layout='compact'] .noticeBody { margin: 0; }
 .noticeIcon { flex: none; margin-top: 1px; }
 .noticeCopy { flex: 1 1 auto; min-width: 0; }
 .noticeTitle { margin: 0; font-weight: 600; color: currentColor; }
@@ -336,7 +357,7 @@
 .errorStateDescription { margin: 0; max-width: 60ch; color: var(--ink-soft); font-size: var(--text-body); }
 .errorStateMeta { color: var(--muted); font-family: var(--font-mono); font-size: var(--text-xs); overflow-wrap: anywhere; }
 .errorStateDetails { margin: 0; color: var(--muted); font-size: var(--text-xs); overflow-wrap: anywhere; }
-.errorStateDetails summary { cursor: pointer; }
+.errorStateDetails summary { cursor: pointer; min-width: 24px; min-height: 24px; display: inline-flex; align-items: center; }
 .errorStateDetails code { font-family: var(--font-mono); }
 .errorStateActions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
 
@@ -385,8 +406,23 @@
 }
 
 @media (max-width: 560px) {
-  .button, .iconButton, .inputShell, .selectTrigger { min-height: var(--touch-min); }
-  .iconButton { width: var(--touch-min); height: var(--touch-min); }
+  /* P1-2：390 触控目标 48px。必须包含 [data-size='sm'/'lg'] 变体，
+     否则 ui 组件变体（特异性 0,2,0）会覆盖移动端基础规则（0,1,0）。 */
+  .button,
+  .button[data-size='sm'],
+  .button[data-size='lg'] { min-height: var(--touch-min); }
+  .iconButton,
+  .iconButton[data-size='sm'],
+  .iconButton[data-size='lg'] { width: var(--touch-min); height: var(--touch-min); }
+  .inputShell { min-height: var(--touch-min); }
+  .input,
+  .input[data-size='sm'] { height: calc(var(--touch-min) - 2px); }
+  .clearButton { width: 44px; height: 44px; }
+  .selectTrigger { min-height: var(--touch-min); }
+  .selectOption { min-height: 44px; }
+  .segment { min-height: 44px; }
+  .noticeDismiss { width: 44px; height: 44px; }
+  .errorStateDetails summary { min-height: 44px; min-width: 44px; display: flex; align-items: center; }
   .dialog { max-width: 100%; max-height: 92dvh; border-radius: var(--radius-overlay) var(--radius-overlay) 0 0; }
   .overlay[data-kind='dialog'] { align-items: flex-end; padding: 0; }
   .dialogFooter { flex-direction: column-reverse; }

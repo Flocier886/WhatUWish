@@ -139,6 +139,33 @@ describe('ToastProvider', () => {
     expect(screen.queryByText('成功通知')).not.toBeInTheDocument();
   });
 
+  it('手动关闭 toast 后焦点归还触发控件，自动消失仍不移动焦点', () => {
+    vi.useFakeTimers();
+    try {
+      render(<ToastProvider defaultDuration={1000}><ToastHarness /></ToastProvider>);
+      const trigger = screen.getByRole('button', { name: '触发成功' });
+      trigger.focus();
+      fireEvent.click(trigger);
+      expect(screen.getByRole('status')).toHaveTextContent('成功通知');
+      // 自动消失不抢焦点。
+      expect(trigger).toHaveFocus();
+      act(() => { vi.advanceTimersByTime(1001); });
+      expect(screen.queryByText('成功通知')).not.toBeInTheDocument();
+      expect(trigger).toHaveFocus();
+
+      const manualTrigger = screen.getByRole('button', { name: '触发手动' });
+      manualTrigger.focus();
+      fireEvent.click(manualTrigger);
+      const dismiss = screen.getByRole('button', { name: '关闭通知' });
+      dismiss.focus();
+      fireEvent.click(dismiss);
+      expect(screen.queryByText('手动关闭通知')).not.toBeInTheDocument();
+      expect(manualTrigger).toHaveFocus();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('不铺 inert 阻断背景，键盘可操作背景与关闭按钮', async () => {
     const user = userEvent.setup();
     const onBackground = vi.fn();

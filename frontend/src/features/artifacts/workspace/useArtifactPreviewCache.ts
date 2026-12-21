@@ -144,35 +144,39 @@ export function useArtifactPreviewCacheEntry({
       setState(cached);
       // T-139d：range 值没有整包缓存，显式刷新保持按需读取，不降级为整包下载。
       if (cached.value?.kind === 'pdf-range') return;
-      if (!explicitRefresh || typeof dataSource.loadPreviewConditional !== 'function') return;
+      if (!explicitRefresh) return;
+      if (typeof dataSource.loadPreviewConditional === 'function') {
+        // 显式刷新：保持 READY，不重建 object URL，不闪加载态。
+        const attempt = ++attemptRef.current;
+        const controller = new AbortController();
+        const conditional = dataSource.loadPreviewConditional.bind(dataSource);
+        void conditional(runId, artifact.artifactId, controller.signal,
+          cached.etag ? { ifNoneMatch: cached.etag } : undefined,
+        ).then((result) => {
+          if (controller.signal.aborted || attemptRef.current !== attempt) return;
+          if (result.status === 'not-modified') return; // 内容未变：保留当前条目与 object URL
+          const value = toPreviewValue(result.content);
+          const ready: CachedPreviewEntry = {
+            status: 'READY',
+            value,
+            ...(result.etag !== undefined ? { etag: result.etag } : {}),
+          };
+          cache.entries.set(cacheKey, ready);
+          setState(ready);
+          retireBinaryValue(cached.value);
+        }).catch(() => {
+          if (controller.signal.aborted || attemptRef.current !== attempt) return;
+          // 刷新失败不打断阅读：保留旧 READY，不把已可读内容替换成错误态。
+        });
 
-      // 显式刷新：保持 READY，不重建 object URL，不闪加载态。
-      const attempt = ++attemptRef.current;
-      const controller = new AbortController();
-      const conditional = dataSource.loadPreviewConditional.bind(dataSource);
-      void conditional(runId, artifact.artifactId, controller.signal,
-        cached.etag ? { ifNoneMatch: cached.etag } : undefined,
-      ).then((result) => {
-        if (controller.signal.aborted || attemptRef.current !== attempt) return;
-        if (result.status === 'not-modified') return; // 内容未变：保留当前条目与 object URL
-        const value = toPreviewValue(result.content);
-        const ready: CachedPreviewEntry = {
-          status: 'READY',
-          value,
-          ...(result.etag !== undefined ? { etag: result.etag } : {}),
+        return () => {
+          controller.abort();
+          attemptRef.current += 1;
         };
-        cache.entries.set(cacheKey, ready);
-        setState(ready);
-        retireBinaryValue(cached.value);
-      }).catch(() => {
-        if (controller.signal.aborted || attemptRef.current !== attempt) return;
-        // 刷新失败不打断阅读：保留旧 READY，不把已可读内容替换成错误态。
-      });
-
-      return () => {
-        controller.abort();
-        attemptRef.current += 1;
-      };
+      }
+      // 旧数据源没有条件 GET：显式刷新释放缓存后走整包重载，状态回到 LOADING。
+      cache.entries.delete(cacheKey);
+      retireBinaryValue(cached.value);
     }
 
     const attempt = ++attemptRef.current;

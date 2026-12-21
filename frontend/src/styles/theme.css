@@ -68,6 +68,15 @@
   --media-accent-soft: #eef4f3;
   --media-preview-bg: #0f172a;
 
+  /* T-20261216-267 S7 RENDER-01：JSON 树/原文语法 token（均由现有语义 token 派生，不新增色值） */
+  --json-key: var(--brand);
+  --json-string: var(--success);
+  --json-number: var(--warning);
+  --json-boolean: var(--ink);
+  --json-null: var(--muted);
+  --json-punct: var(--ink-soft);
+  --json-path: var(--muted);
+
   /* 文档查看器内容色（T-20261216-243 S5a）：纸张保持白；chrome/工具栏仍走 --line/--surface-* */
   --doc-paper: #ffffff;
   --doc-border: #d7dade;
@@ -128,6 +137,10 @@
   --shadow-soft: 0 12px 32px rgba(23, 23, 23, .10);
   --shadow-card: 0 1px 2px rgba(23, 23, 23, .05);
   --shadow-input: 0 8px 24px rgba(23, 23, 23, .08);
+  /* T-20261216-255 S5b：会话/runtime-workspace 焦点环与底部浮层（sheet）阴影，原样式硬编码值收口 */
+  --focus-ring: 0 0 0 3px rgba(47, 93, 138, .12);
+  --shadow-sheet: 0 -10px 28px rgba(28, 26, 23, .14);
+  --shadow-sheet-lg: 0 -16px 50px rgba(10, 15, 20, .22);
 
   /* 动效 */
   --motion-fast: 120ms;

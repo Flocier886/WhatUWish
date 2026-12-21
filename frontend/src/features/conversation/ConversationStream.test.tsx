@@ -149,7 +149,7 @@ describe('ConversationStream', () => {
     const row = screen.getByRole('button', { name: /课程反馈聚合表\.csv[\s\S]*在右侧打开/ });
     expect(row).toHaveAccessibleName(/课程反馈聚合表\.csv[\s\S]*在右侧打开/);
     expect(screen.getAllByRole('button', { name: /在右侧打开/ })).toHaveLength(1);
-    expect(row.querySelector('svg')).toHaveAttribute('data-tone', 'success');
+    expect(row.querySelector('[data-tone="success"] svg')).toBeInTheDocument();
     expect(row).toHaveTextContent('Spreadsheet');
     expect(screen.queryByRole('button', { name: /预览文件|下载文件/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/主产物|交付物/)).not.toBeInTheDocument();
@@ -289,6 +289,19 @@ describe('ConversationStream', () => {
     expect(screen.queryByText('此运行回放 · 只读')).not.toBeInTheDocument();
   });
 
+  it('P2-1：运行摘要按不可断行片段渲染（状态/步数/时长不被拆开）', () => {
+    const run = { ...historySuccessReplay.run, status: 'RUNNING' as const, summary: undefined, isHistorical: false };
+    let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
+    historySuccessReplay.events
+      .filter((event) => event.eventType !== 'RUN_COMPLETED')
+      .forEach((event) => { state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event }); });
+    render(<ConversationStream state={state} operationsByRunId={operationsFor(state)} />);
+    const status = screen.getByRole('status');
+    const parts = Array.from(status.querySelectorAll('span'))
+      .filter((element) => element.className.includes('summaryPart'));
+    expect(parts.map((part) => part.textContent)).toEqual(['正在运行', ' · 第 2 步']);
+  });
+
   it('运行中默认展开过程，进度只在摘要行表达', () => {
     const run = { ...historySuccessReplay.run, status: 'RUNNING' as const, summary: undefined, isHistorical: false };
     let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
@@ -424,6 +437,7 @@ describe('ConversationStream', () => {
       render(<ConversationStream state={state} operationsByRunId={operationsFor(state)} onContinue={onContinue} />);
       expect(screen.getByText(/运行没有完成/)).toBeInTheDocument();
       expect(screen.getByTestId('partial-result')).toHaveTextContent('我需要先检索本次任务的来源资料');
+      expect(screen.getAllByText(/我需要先检索本次任务的来源资料/)).toHaveLength(1);
       expect(screen.queryByRole('button', { name: '查看运行动态' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: '返回对话' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: '复制目前结果' })).not.toBeInTheDocument();
@@ -769,6 +783,39 @@ describe('ConversationStream', () => {
       expect(screen.queryByText(/正在继续/)).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: '在下方回答' })).not.toBeInTheDocument();
       expect(screen.getByText('查看问题与回答')).toBeInTheDocument();
+    });
+
+    it('源 Run 仍 WAITING_USER_INPUT 但问题已回答时，摘要显示已回答且不再出现等待文案', () => {
+      render(<ConversationStream state={waitingState()} userInputsByRunId={{
+        [hitlRun.runId]: {
+          ...snapshot, status: 'ANSWERED', answerOptionId: 'opt_1',
+          resumeRequestId: 'resume_1', resumeRunId: 'run-resumed',
+        },
+      }} onFocusUserInput={vi.fn()} />);
+
+      expect(screen.getByText('已回答：按注册时间')).toBeInTheDocument();
+      expect(screen.getByText('回答已提交，后续运行已开始。')).toBeInTheDocument();
+      expect(screen.getByText('已回答')).toBeInTheDocument();
+      expect(screen.queryByText('等待你的回答')).not.toBeInTheDocument();
+      expect(screen.queryByText('等待回答')).not.toBeInTheDocument();
+      expect(screen.queryByText(/等待结束/)).not.toBeInTheDocument();
+    });
+
+    it('问题已过期或已停止时，源 Run WAITING 也不显示等待摘要', () => {
+      const view = render(<ConversationStream state={waitingState()} userInputsByRunId={{
+        [hitlRun.runId]: { ...snapshot, status: 'EXPIRED' },
+      }} />);
+      expect(screen.getAllByText('问题已过期').length).toBeGreaterThan(0);
+      expect(screen.queryByText('等待你的回答')).not.toBeInTheDocument();
+      expect(screen.queryByText('等待回答')).not.toBeInTheDocument();
+
+      view.rerender(<ConversationStream state={waitingState()} userInputsByRunId={{
+        [hitlRun.runId]: { ...snapshot, status: 'CANCELLED' },
+      }} />);
+      expect(screen.getByText('问题已停止')).toBeInTheDocument();
+      expect(screen.getByText('该问题已随运行停止')).toBeInTheDocument();
+      expect(screen.queryByText('等待你的回答')).not.toBeInTheDocument();
+      expect(screen.queryByText('等待回答')).not.toBeInTheDocument();
     });
 
     it('T-177：已回答的“查看问题与回答”展示全部题目，不只第一题', () => {
@@ -1379,7 +1426,7 @@ describe('ConversationStream', () => {
       expect(row('subagent')).toHaveTextContent('交给子 Agent');
       expect(row('subagent')).toHaveTextContent('reviewer');
       expect(row('subagent')).toHaveTextContent('审查完成');
-      expect(row('ask-user')).toHaveTextContent('等待你回答');
+      expect(row('ask-user')).toHaveTextContent('向你提问');
       expect(row('ask-user')).toHaveTextContent('用哪个口径统计？');
 
       const text = document.body.textContent ?? '';
@@ -1538,6 +1585,27 @@ describe('T-20261210-77 主对话工具分组', () => {
     expect(screen.getByRole('button', { name: /2 个操作 · 已完成/ })).toHaveAttribute('aria-expanded', 'true');
   });
 
+  it('主动停止的提问和模型步骤不再等待或报错，同轮真超时仍保留', async () => {
+    const events = [
+      ev(1, 'RUN_STARTED', { status: 'RUNNING', task: baseRun.task }),
+      ev(2, 'LLM_FAILED', { llmInvocationId: 'timeout', stepNo: 1, model: null, scene: null,
+        status: 'FAILED', errorCode: 'UPSTREAM_TIMEOUT', errorMessage: null, latencyMs: 1800 }),
+      start(3, 'ask', 'ask_user'), finish(4, 'ask', 'SUCCEEDED', 'ask_user'),
+      ev(5, 'LLM_FAILED', { llmInvocationId: 'stop', stepNo: 2, model: null, scene: null,
+        status: null, errorCode: 'LLM_CANCELLED', errorMessage: null, latencyMs: 200 }),
+      ev(6, 'RUN_CANCELLED', { status: 'CANCELLED', message: '运行已由用户停止' }),
+    ];
+    renderRun(runtimeReducer(createInitialState(baseRun.sessionId), {
+      type: 'REPLAY_LOADED', run: { ...baseRun, status: 'CANCELLED' }, events,
+    }));
+    const toggle = screen.queryByRole('button', { name: /展开运行过程/ });
+    if (toggle) await userEvent.setup().click(toggle);
+    expect(screen.getByText('模型步骤 1 未完成')).toBeVisible();
+    expect(screen.getByText('模型步骤 2 已停止')).toBeVisible();
+    expect(screen.getByText('问题已停止')).toBeVisible();
+    expect(screen.queryByText('等待你回答')).not.toBeInTheDocument();
+  });
+
   it('失败组头保留可见失败计数；部分失败与全失败文案正确', async () => {
     const { unmount } = renderRun(replay([
       ev(1, 'RUN_STARTED', { status: 'RUNNING', task: completedRun.task }),
@@ -1546,7 +1614,7 @@ describe('T-20261210-77 主对话工具分组', () => {
       ev(6, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '完成。' }),
     ]));
     await userEvent.setup().click(screen.getByRole('button', { name: /展开运行过程/ }));
-    expect(screen.getByRole('button', { name: /2 个操作 · 部分失败 · 1 个失败/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /2 个操作，1 个失败/ })).toBeInTheDocument();
     unmount();
     // 第二段是新的独立回放场景（复用同一 Run fixture），清掉上一段显式展开的内存记录。
     resetConversationExpansionStoreForTests();
@@ -1589,7 +1657,8 @@ describe('T-20261210-77 主对话工具分组', () => {
     }) });
     const first = renderRun(state);
     expect(screen.getByTestId('llm-retry')).toHaveTextContent('第 2/3 次重试 · 等待 1.5s');
-    expect(screen.getByTestId('llm-retry')).toHaveTextContent('RATE_LIMITED');
+    expect(screen.getByTestId('llm-retry')).toHaveTextContent('请求过于频繁');
+    expect(screen.queryByText('RATE_LIMITED')).not.toBeInTheDocument();
     first.unmount();
 
     state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event: ev(3, 'LLM_FAILED', {
@@ -1599,7 +1668,8 @@ describe('T-20261210-77 主对话工具分组', () => {
     renderRun(state);
     expect(screen.queryByTestId('llm-retry')).not.toBeInTheDocument();
     expect(screen.getByText('模型步骤 2 未完成')).toBeInTheDocument();
-    expect(screen.getByText(/UPSTREAM_TIMEOUT · 1.5 s/)).toBeInTheDocument();
+    expect(screen.getByText(/上游服务超时 · 1.5 s/)).toBeInTheDocument();
+    expect(screen.queryByText(/UPSTREAM_TIMEOUT/)).not.toBeInTheDocument();
     expect(screen.getByText('上游模型服务连接中断。')).toBeInTheDocument();
     expect(screen.queryByText(/model-x/)).not.toBeInTheDocument();
   });

@@ -174,14 +174,20 @@ export function llmRetryCopy(retry: LlmRetryPayload): string {
 }
 
 /** 缓存状态文案：NOT_SUPPORTED 明确写“网关未提供”，不得显示 0%。 */
-export function cacheStatusCopy(usage: ContextUsage | null | undefined, cachedPromptTokens?: number | null): string | null {
+export function cacheStatusCopy(
+  usage: ContextUsage | null | undefined,
+  cachedPromptTokens?: number | null,
+  settled = false,
+): string | null {
   if (!usage || !usage.cacheStatus) return null;
   if (usage.cacheStatus === 'NOT_SUPPORTED') return '缓存：网关未提供';
   if (usage.cacheStatus === 'REPORTED') {
     // R1：已上报但计数尚未汇总时不写“已上报”冒充有数字；0 是有效计数。
-    return cachedPromptTokens !== null && cachedPromptTokens !== undefined
-      ? `缓存：${formatExactTokenCount(cachedPromptTokens)} tokens`
-      : '缓存：等待汇总';
+    if (cachedPromptTokens !== null && cachedPromptTokens !== undefined) {
+      return `缓存：${formatExactTokenCount(cachedPromptTokens)} tokens`;
+    }
+    // 运行已结束仍无缓存计数：不再常驻“等待汇总”，直接省略该行。
+    return settled ? null : '缓存：等待汇总';
   }
   return '缓存：状态未知';
 }

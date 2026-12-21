@@ -137,6 +137,9 @@ export function SessionProvider({ children, dataSource, bridge, initialSessionId
   const [sessionQuery, setSessionQuery] = useState('');
   const [sessionArchivedView, setSessionArchivedViewState] = useState(false);
   const [sessionLifecycleEnabled, setSessionLifecycleEnabled] = useState(false);
+  // D175：能力真正切换（false↔true）时递增查询代次，丢弃旧游标/旧缓存页重新分页。
+  const [sessionLifecycleGeneration, setSessionLifecycleGeneration] = useState(0);
+  const lifecycleKnownRef = useRef<boolean | undefined>(undefined);
   // 尚未出现在服务端列表里的会话：新建壳会话与深链打开的首屏外会话。
   const [supplementalSessions, setSupplementalSessions] = useState<SessionSummary[]>([]);
   // 乐观改名/置顶/归档；失败时移除即回滚，列表始终由服务端缓存 + 本层补丁派生。
@@ -154,8 +157,11 @@ export function SessionProvider({ children, dataSource, bridge, initialSessionId
   const browseActive = Boolean(sessionQuery) || sessionArchivedView;
   browseActiveRef.current = browseActive;
 
-  const defaultQuery = useSessionListQuery(dataSource, defaultFilters);
-  const browseQuery = useSessionListQuery(dataSource, browseFilters, { enabled: browseActive });
+  const defaultQuery = useSessionListQuery(dataSource, defaultFilters, { lifecycleGeneration: sessionLifecycleGeneration });
+  const browseQuery = useSessionListQuery(dataSource, browseFilters, {
+    enabled: browseActive,
+    lifecycleGeneration: sessionLifecycleGeneration,
+  });
   const defaultRemote = useMemo(() => flattenSessionPages(defaultQuery.data), [defaultQuery.data]);
   const browseRemote = useMemo(() => flattenSessionPages(browseQuery.data), [browseQuery.data]);
 
@@ -219,7 +225,14 @@ export function SessionProvider({ children, dataSource, bridge, initialSessionId
 
   useEffect(() => {
     const capabilities = sessionPageCapabilities(defaultQuery.data) ?? sessionPageCapabilities(browseQuery.data);
-    if (capabilities) setSessionLifecycleEnabled(capabilities.sessionLifecycle === true);
+    if (!capabilities) return;
+    const next = capabilities.sessionLifecycle === true;
+    // 首次获知能力不做代次切换；之后能力变化才重置分页游标与缓存。
+    if (lifecycleKnownRef.current !== undefined && lifecycleKnownRef.current !== next) {
+      setSessionLifecycleGeneration((value) => value + 1);
+    }
+    lifecycleKnownRef.current = next;
+    setSessionLifecycleEnabled(next);
   }, [browseQuery.data, defaultQuery.data]);
 
   // 服务端列表已包含的补充会话不再本地持有，避免刷新后重复。
@@ -437,36 +450,46 @@ export function SessionProvider({ children, dataSource, bridge, initialSessionId
     }
   }, [activateSession, dataSource, queryClient]);
 
-  /** 删除确认前的只读统计：分页读取 Replay 统计产物，文件数走文件服务。 */
+  /** 删除确认前的只读统计：优先用列表摘要产物数，缺失时退回分页扫描 Replay。 */
   const loadSessionDeletionImpact = useCallback(async (sessionId: string): Promise<SessionDeletionImpact> => {
     const known = sessionSummariesRef.current[sessionId]
       ?? sessionsRef.current.find((session) => session.sessionId === sessionId)
       ?? sessionListRef.current.find((session) => session.sessionId === sessionId);
-    const artifactIds = new Set<string>();
     let runCount = known?.runCount ?? 0;
-    let fetchedRuns = 0;
-    let after: string | undefined;
-    try {
-      for (let pageIndex = 0; pageIndex < 20; pageIndex += 1) {
-        const snapshot = await dataSource.getConversation(sessionId, after, 100);
-        fetchedRuns += snapshot.replays.length;
-        snapshot.replays.forEach((replay) => replay.events.forEach((event) => {
-          const payload = event.payload as { artifactId?: unknown; artifactIds?: unknown };
-          if (typeof payload.artifactId === 'string' && payload.artifactId) artifactIds.add(payload.artifactId);
-          if (Array.isArray(payload.artifactIds)) {
-            payload.artifactIds.forEach((artifactId) => {
-              if (typeof artifactId === 'string' && artifactId) artifactIds.add(artifactId);
-            });
-          }
-        }));
-        if (!snapshot.hasMore || !snapshot.nextCursor) break;
-        after = snapshot.nextCursor;
-      }
-      runCount = Math.max(runCount, fetchedRuns);
-    } catch { /* 统计失败时退回已知运行数，不阻塞删除确认。 */ }
-    let fileCount: number | undefined;
-    try { fileCount = (await conversationFileApi.list(sessionId)).length; } catch { fileCount = undefined; }
-    return { runCount, fileCount, artifactCount: artifactIds.size };
+    let artifactCount: number | undefined = typeof known?.artifactCount === 'number' && Number.isFinite(known.artifactCount)
+      ? Math.max(0, Math.floor(known.artifactCount))
+      : undefined;
+    // 文件计数与产物统计相互独立，并行发起，避免串行等待。
+    const fileCountPromise = conversationFileApi.list(sessionId)
+      .then((items) => items.length)
+      .catch(() => undefined);
+
+    if (artifactCount === undefined) {
+      // D184：旧后端/未落账壳会话没有摘要 artifactCount 时才扫描 Replay（最多 20 页 × 100 Run）。
+      const artifactIds = new Set<string>();
+      let fetchedRuns = 0;
+      let after: string | undefined;
+      try {
+        for (let pageIndex = 0; pageIndex < 20; pageIndex += 1) {
+          const snapshot = await dataSource.getConversation(sessionId, after, 100);
+          fetchedRuns += snapshot.replays.length;
+          snapshot.replays.forEach((replay) => replay.events.forEach((event) => {
+            const payload = event.payload as { artifactId?: unknown; artifactIds?: unknown };
+            if (typeof payload.artifactId === 'string' && payload.artifactId) artifactIds.add(payload.artifactId);
+            if (Array.isArray(payload.artifactIds)) {
+              payload.artifactIds.forEach((artifactId) => {
+                if (typeof artifactId === 'string' && artifactId) artifactIds.add(artifactId);
+              });
+            }
+          }));
+          if (!snapshot.hasMore || !snapshot.nextCursor) break;
+          after = snapshot.nextCursor;
+        }
+        runCount = Math.max(runCount, fetchedRuns);
+      } catch { /* 统计失败时退回已知运行数，不阻塞删除确认。 */ }
+      artifactCount = artifactIds.size;
+    }
+    return { runCount, fileCount: await fileCountPromise, artifactCount };
   }, [dataSource]);
 
   const sessionViewState: SessionViewState = activeSessionId

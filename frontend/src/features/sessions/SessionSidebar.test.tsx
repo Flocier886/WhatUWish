@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -7,6 +7,8 @@ import type { ConversationSnapshot, DeleteSessionResult, RunReplay, RunSummary, 
 import type { ListSessionsOptions, RuntimeDataSource, SessionUpdatePatch } from '@/gateways/RuntimeDataSource';
 import { AppError } from '@/gateways/app-error';
 import { RuntimeProvider } from '@/app/RuntimeProvider';
+import { chatDraftKey } from '@/app/providers/ComposerProvider';
+import { consumeHomeFocusAfterDelete, clearHomeFocusAfterDelete } from '@/features/home/resumeFocus';
 import { SessionSidebar } from './SessionSidebar';
 import { formatSessionMeta } from './SessionRow';
 
@@ -120,6 +122,7 @@ describe('SessionSidebar', () => {
   beforeEach(() => {
     window.localStorage.removeItem('runtime-active-session-id');
     window.sessionStorage.removeItem('runtime-active-session-id');
+    clearHomeFocusAfterDelete();
   });
 
   it('提供新建对话、当前选中态和会话切换', async () => {
@@ -136,12 +139,103 @@ describe('SessionSidebar', () => {
     expect(onSelect).toHaveBeenCalledWith('session-2');
   });
 
-  it('收起后仍保留可发现的导航展开入口', () => {
+  it('D100：品牌区只保留品牌名，不出现“Agent 工作台”副标题', async () => {
+    render(<Harness source={new FakeSource()} />);
+    expect(await screen.findByText('WhatUWish')).toBeInTheDocument();
+    expect(screen.queryByText('Agent 工作台')).not.toBeInTheDocument();
+  });
+
+  it('D182：先发起的删除影响统计迟到返回不覆盖当前确认框', async () => {
+    const user = userEvent.setup();
+    const source = new FakeSource();
+    let resolveFirst: ((value: ConversationSnapshot) => void) | undefined;
+    vi.spyOn(source, 'getConversation').mockImplementation((sessionId) => {
+      if (sessionId === 'session-1') {
+        return new Promise<ConversationSnapshot>((resolve) => { resolveFirst = resolve; });
+      }
+      return Promise.resolve({
+        session: { sessionId, title: '下周课程设计讨论', updatedAt: '', runCount: 0 },
+        replays: [],
+        hasMore: false,
+      });
+    });
+    render(<Harness source={source} />);
+
+    const firstRow = (await screen.findByRole('button', { name: /课程反馈行动建议/ })).parentElement!;
+    await user.click(await within(firstRow).findByRole('button', { name: '会话操作' }));
+    await user.click(screen.getByRole('menuitem', { name: '删除会话' }));
+    const firstDialog = await screen.findByRole('dialog', { name: '删除会话？' });
+    expect(within(firstDialog).getByText('正在统计删除影响…')).toBeInTheDocument();
+    await user.click(within(firstDialog).getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '删除会话？' })).not.toBeInTheDocument());
+
+    const secondRow = screen.getByRole('button', { name: /下周课程设计讨论/ }).parentElement!;
+    await user.click(await within(secondRow).findByRole('button', { name: '会话操作' }));
+    await user.click(screen.getByRole('menuitem', { name: '删除会话' }));
+    const secondDialog = await screen.findByRole('dialog', { name: '删除会话？' });
+    expect(await within(secondDialog).findByText('将删除 0 次运行、2 个文件与 0 个产物。此操作不可恢复。')).toBeInTheDocument();
+
+    await act(async () => {
+      resolveFirst?.({
+        session: baseSessions[0],
+        replays: [{ run, events: [artifactEvent] }],
+        hasMore: false,
+      });
+    });
+    expect(within(secondDialog).getByText('将删除 0 次运行、2 个文件与 0 个产物。此操作不可恢复。')).toBeInTheDocument();
+    expect(within(secondDialog).queryByText(/1 个产物/)).not.toBeInTheDocument();
+  });
+
+  it('收起后仍保留可发现的导航展开入口，aria-expanded=false 并触发展开', async () => {
+    const user = userEvent.setup();
+    const onToggle = vi.fn();
     render(<MemoryRouter><RuntimeProvider dataSource={new FakeSource()}>
-      <SessionSidebar sessions={baseSessions} activeSessionId="session-1" collapsed onToggle={vi.fn()} onCreate={vi.fn()} onSelect={vi.fn()} />
+      <SessionSidebar sessions={baseSessions} activeSessionId="session-1" collapsed onToggle={onToggle} onCreate={vi.fn()} onSelect={vi.fn()} />
     </RuntimeProvider></MemoryRouter>);
-    expect(screen.getByRole('button', { name: '展开会话导航' })).toBeInTheDocument();
+    const expand = screen.getByRole('button', { name: '展开会话导航' });
+    expect(expand).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByRole('button', { name: '新建对话' })).not.toBeInTheDocument();
+    await user.click(expand);
+    expect(onToggle).toHaveBeenCalledOnce();
+  });
+
+  it('展开态提供收起按钮且 aria-expanded=true', async () => {
+    const user = userEvent.setup();
+    const onToggle = vi.fn();
+    render(<Harness source={new FakeSource()} onToggle={onToggle} />);
+    const collapse = await screen.findByRole('button', { name: '收起会话导航' });
+    expect(collapse).toHaveAttribute('aria-expanded', 'true');
+    await user.click(collapse);
+    expect(onToggle).toHaveBeenCalledOnce();
+  });
+
+  it('收起/展开后焦点交还新的切换按钮', async () => {
+    const user = userEvent.setup();
+    function ToggleHarness() {
+      const [collapsed, setCollapsed] = useState(false);
+      return <MemoryRouter><RuntimeProvider dataSource={new FakeSource()}>
+        <SessionSidebar sessions={baseSessions} activeSessionId="session-1" collapsed={collapsed}
+          onToggle={() => setCollapsed((value) => !value)} onCreate={vi.fn()} onSelect={vi.fn()} />
+      </RuntimeProvider></MemoryRouter>;
+    }
+    render(<ToggleHarness />);
+    await user.click(await screen.findByRole('button', { name: '收起会话导航' }));
+    const expand = await screen.findByRole('button', { name: '展开会话导航' });
+    expect(expand).toHaveFocus();
+    expect(expand).toHaveAttribute('aria-expanded', 'false');
+    await user.click(expand);
+    const collapse = await screen.findByRole('button', { name: '收起会话导航' });
+    expect(collapse).toHaveFocus();
+    expect(collapse).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('移动端抽屉即使传入 collapsible 也不渲染折叠按钮', () => {
+    render(<MemoryRouter><RuntimeProvider dataSource={new FakeSource()}>
+      <SessionSidebar sessions={baseSessions} activeSessionId="session-1" collapsed={false} collapsible mobile
+        onToggle={vi.fn()} onCreate={vi.fn()} onSelect={vi.fn()} />
+    </RuntimeProvider></MemoryRouter>);
+    expect(screen.queryByRole('button', { name: '收起会话导航' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '展开会话导航' })).not.toBeInTheDocument();
   });
 
   it('打开菜单后行内重命名，Enter 保存并更新标题', async () => {
@@ -211,8 +305,60 @@ describe('SessionSidebar', () => {
     await waitFor(() => expect(source.deleted).toEqual(['session-1']));
     // 删除完成后跳 "/" 是异步导航：source.deleted 先落账，路由跳转可能晚一拍，必须用 waitFor 等待。
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/));
+    // T-280：活动会话删除跳回首页时登记一次性回焦意图，由已挂载/新挂载首页消费。
+    expect(consumeHomeFocusAfterDelete()).toBe(true);
+    expect(consumeHomeFocusAfterDelete()).toBe(false);
     // userEvent 交互在并行负载下可能超过默认 5s，单独放宽该用例的 per-test 超时。
   }, 15_000);
+
+  it('T-280：删除非活动会话不写首页回焦意图', async () => {
+    const user = userEvent.setup();
+    const source = new FakeSource();
+    render(<Harness source={source} activeSessionId="session-2" initialEntry="/c/session-2" />);
+
+    const row = (await screen.findByRole('button', { name: /课程反馈行动建议/ })).parentElement!;
+    await user.click(await within(row).findByRole('button', { name: '会话操作' }));
+    await user.click(screen.getByRole('menuitem', { name: '删除会话' }));
+    const dialog = await screen.findByRole('dialog', { name: '删除会话？' });
+    await user.click(within(dialog).getByRole('button', { name: '删除会话' }));
+
+    await waitFor(() => expect(source.deleted).toEqual(['session-1']));
+    expect(screen.getByTestId('location')).toHaveTextContent('/c/session-2');
+    expect(consumeHomeFocusAfterDelete()).toBe(false);
+  });
+
+  it('C2：删除非活动会话时清理该会话的 sessionStorage 草稿键', async () => {
+    const user = userEvent.setup();
+    const source = new FakeSource();
+    window.sessionStorage.setItem(chatDraftKey('session-1'), '未发送的草稿');
+    render(<Harness source={source} activeSessionId="session-2" initialEntry="/c/session-2" />);
+
+    const row = (await screen.findByRole('button', { name: /课程反馈行动建议/ })).parentElement!;
+    await user.click(await within(row).findByRole('button', { name: '会话操作' }));
+    await user.click(screen.getByRole('menuitem', { name: '删除会话' }));
+    const dialog = await screen.findByRole('dialog', { name: '删除会话？' });
+    await user.click(within(dialog).getByRole('button', { name: '删除会话' }));
+
+    await waitFor(() => expect(source.deleted).toEqual(['session-1']));
+    expect(window.sessionStorage.getItem(chatDraftKey('session-1'))).toBeNull();
+  });
+
+  it('T-280：删除请求失败时留在当前会话且不写首页回焦意图', async () => {
+    const user = userEvent.setup();
+    const source = new FakeSource();
+    vi.spyOn(source, 'deleteSession').mockRejectedValueOnce(new Error('服务暂时不可用'));
+    render(<Harness source={source} />);
+
+    const row = (await screen.findByRole('button', { name: /课程反馈行动建议/ })).parentElement!;
+    await user.click(await within(row).findByRole('button', { name: '会话操作' }));
+    await user.click(screen.getByRole('menuitem', { name: '删除会话' }));
+    const dialog = await screen.findByRole('dialog', { name: '删除会话？' });
+    await user.click(within(dialog).getByRole('button', { name: '删除会话' }));
+
+    expect(await screen.findByText('服务暂时不可用')).toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('/c/session-1');
+    expect(consumeHomeFocusAfterDelete()).toBe(false);
+  });
 
   it('搜索 250ms 防抖后请求服务端并写入 URL，清空立即恢复', async () => {
     render(<Harness source={new FakeSource()} />);

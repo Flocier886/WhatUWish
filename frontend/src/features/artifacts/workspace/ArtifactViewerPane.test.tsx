@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -13,6 +14,7 @@ import { ArtifactViewerPane } from './ArtifactViewerPane';
 import { browserItem } from './artifactBrowserModel';
 import { createArtifactPreviewCache } from './useArtifactPreviewCache';
 import { DEFAULT_VIEWER_STATE, type ArtifactViewerState } from './viewState';
+import paneCss from './ArtifactViewerPane.module.css?raw';
 
 const base: ArtifactReference = {
   artifactId: 'art-oversize',
@@ -100,12 +102,15 @@ describe('ArtifactViewerPane oversize', () => {
       previewUnavailable: { reason: 'OVERSIZE', size: 34603018, limit: 33554432 },
     })), source);
 
-    const oversize = await screen.findByTestId('artifact-oversize');
-    expect(oversize).toHaveTextContent('文件过大，未加载预览');
-    expect(oversize).toHaveTextContent('33.0 MB');
-    expect(oversize).toHaveTextContent('32.0 MB');
-    expect(oversize).toHaveTextContent('下载文件');
-    expect(oversize).toHaveTextContent('返回列表');
+    const card = await screen.findByTestId('download-card');
+    expect(card).toHaveAttribute('data-oversize', 'true');
+    expect(card).toHaveTextContent('文件超过预览上限 32.0 MB，未加载预览。下载后可本地查看。');
+    expect(card).toHaveTextContent('33.0 MB');
+    expect(card).toHaveTextContent('32.0 MB');
+    expect(screen.getByRole('button', { name: '下载文件 oversize.mp3' })).toBeInTheDocument();
+    // R8：下载卡内不重复渲染返回入口，仅标题栏“全部产物”返回。
+    expect(within(card).queryByRole('button', { name: /返回/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '全部产物' })).toBeInTheDocument();
     expect(screen.queryByText(/此格式暂不支持预览/)).not.toBeInTheDocument();
     expect(screen.queryByText(/预览服务暂时不可用/)).not.toBeInTheDocument();
 
@@ -116,8 +121,8 @@ describe('ArtifactViewerPane oversize', () => {
 
   it('T-166：无 previewUnavailable 的旧数据保持“格式不支持”并可下载', () => {
     renderPane(artifactWith(view()));
-    expect(screen.getByText(/此格式暂不支持预览/)).toBeInTheDocument();
-    expect(screen.queryByTestId('artifact-oversize')).not.toBeInTheDocument();
+    expect(screen.getByText(/这个文件的格式无法在线预览/)).toBeInTheDocument();
+    expect(screen.queryByTestId('download-card')).not.toHaveAttribute('data-oversize', 'true');
     expect(screen.getByRole('button', { name: '下载文件 oversize.mp3' })).toBeInTheDocument();
   });
 
@@ -126,8 +131,8 @@ describe('ArtifactViewerPane oversize', () => {
     renderPane(artifactWith(view({
       previewUnavailable: { reason: 'OVERSIZE', size: 34603018, limit: Number.NaN } as never,
     })), source);
-    expect(screen.getByText(/此格式暂不支持预览/)).toBeInTheDocument();
-    expect(screen.queryByTestId('artifact-oversize')).not.toBeInTheDocument();
+    expect(screen.getByText(/这个文件的格式无法在线预览/)).toBeInTheDocument();
+    expect(screen.queryByTestId('download-card')).not.toHaveAttribute('data-oversize', 'true');
     expect(source.loadPreview).not.toHaveBeenCalled();
   });
 });
@@ -274,17 +279,25 @@ describe('T-20261215-221 D3 多标签 header 布局', () => {
     expect(header).toHaveAttribute('data-multi-tab', 'true');
     const pickerEntry = await screen.findByRole('button', { name: '选择元素' });
     await waitFor(() => expect(pickerEntry).toBeEnabled());
-    const expectedButtons = [
+    const toolbar = screen.getByRole('toolbar', { name: '查看器工具栏' });
+    const headerButtons = [
       screen.getByRole('button', { name: /已打开 2 个产物，打开切换器/ }),
       screen.getByRole('button', { name: '关闭当前产物' }),
+    ];
+    const toolbarButtons = [
       pickerEntry,
       screen.getByRole('button', { name: '刷新预览' }),
-      screen.getByRole('button', { name: '复制产物名称 shop.html' }),
+      screen.getByRole('button', { name: '复制链接' }),
       screen.getByRole('button', { name: '下载文件 shop.html' }),
     ];
     expect(screen.getAllByRole('button', { name: '选择元素' })).toHaveLength(1);
-    for (const button of expectedButtons) {
+    for (const button of headerButtons) {
       expect(header?.contains(button)).toBe(true);
+      expect(button).not.toHaveAttribute('hidden');
+      expect(button).not.toHaveStyle({ display: 'none' });
+    }
+    for (const button of toolbarButtons) {
+      expect(toolbar.contains(button)).toBe(true);
       expect(button).not.toHaveAttribute('hidden');
       expect(button).not.toHaveStyle({ display: 'none' });
     }
@@ -403,5 +416,94 @@ describe('T-20261215-224 D4 工作区确认 dock 覆盖层接线', () => {
     const dock = await screen.findByTestId('web-element-picker-dock');
     expect(dock).toHaveAttribute('data-dock-placement', 'viewport-overlay');
     expect(screen.getByRole('button', { name: '加入对话' })).toHaveFocus();
+  });
+});
+
+describe('T-267 Pane 方向 A 工具栏集成', () => {
+  it('工具栏承载复制链接/刷新/下载并写状态行；离线禁用下载且保留刷新', async () => {
+    const user = userEvent.setup();
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    try {
+      const onRefresh = vi.fn();
+      const source = {
+        loadPreview: vi.fn().mockResolvedValue({ kind: 'text', content: '# pane 标题' }),
+        download: vi.fn().mockResolvedValue(new Blob(['x'])),
+      } as unknown as ArtifactContentDataSource;
+      render(<ArtifactViewerPane
+        artifact={artifactWith(view({
+          artifactId: 'art-pane', reference: 'call-1::art-pane', name: 'pane.md', mimeType: 'text/markdown', size: 64,
+          access: { state: 'AVAILABLE', missingReason: null, missingMessage: null },
+          preview: { kind: 'markdown', schemaVersion: 'v1' },
+          capabilities: { preview: true, download: true },
+        }))}
+        runId="run-1"
+        dataSource={source}
+        cache={createArtifactPreviewCache()}
+        refreshToken={0}
+        viewState={DEFAULT_VIEWER_STATE}
+        onViewStateChange={vi.fn()}
+        onRefresh={onRefresh}
+        onBackToList={vi.fn()}
+        recentGroups={[]}
+        onSelectArtifact={vi.fn()}
+      />);
+      await screen.findByRole('heading', { name: 'pane 标题' });
+      const toolbar = screen.getByRole('toolbar', { name: '查看器工具栏' });
+      expect(within(toolbar).getByRole('button', { name: '复制链接' })).toBeInTheDocument();
+      expect(within(toolbar).getByRole('button', { name: '刷新预览' })).toBeInTheDocument();
+      expect(within(toolbar).getAllByRole('button', { name: /下载/ })).toHaveLength(1);
+
+      await user.click(within(toolbar).getByRole('button', { name: '复制链接' }));
+      await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+      expect(String(writeText.mock.calls[0][0])).toContain('artifactId=art-pane');
+      expect(screen.getByTestId('viewer-status')).toHaveTextContent('已复制产物链接');
+
+      await user.click(within(toolbar).getByRole('button', { name: '刷新预览' }));
+      expect(onRefresh).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('viewer-status')).toHaveTextContent('已刷新预览');
+
+      act(() => { window.dispatchEvent(new Event('offline')); });
+      expect(await screen.findByRole('alert')).toHaveTextContent('当前离线');
+      expect(screen.getByRole('button', { name: '下载文件 pane.md' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: '刷新预览' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: '复制链接' })).toBeInTheDocument();
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+      else delete (navigator as unknown as Record<string, unknown>).clipboard;
+    }
+  });
+});
+
+describe('T-20261217-314 R2/R7 查看器高度约束与标题焦点样式契约', () => {
+  it('壳层填满宿主文档区（height:100% + flex），仅内容区内部滚动', () => {
+    expect(paneCss).toMatch(/\.shell \{[^}]*height:\s*100%;[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*overflow:\s*hidden;/s);
+    expect(paneCss).toMatch(/\.shell \{[^}]*flex:\s*1 1 auto;/s);
+    expect(paneCss).toMatch(/\.previewArea \{[^}]*min-height:\s*220px;[^}]*flex:\s*1;[^}]*overflow:\s*auto;/s);
+  });
+
+  it('非交互文档标题 focus 不显示焦点环；可操作控件仍保留 token 焦点环', () => {
+    expect(paneCss).toMatch(/\.name:focus \{ outline:\s*none; \}/);
+    expect(paneCss).not.toMatch(/\.name:focus-visible \{/);
+    expect(paneCss).toMatch(/\.backButton:focus-visible \{ outline:\s*2px solid var\(--focus\);/);
+    expect(paneCss).toMatch(/\.actions > button:focus-visible \{ outline:\s*2px solid var\(--focus\);/);
+  });
+});
+
+describe('T-20261217-321 D2 预览滚动区可键盘聚焦', () => {
+  it('滚动区为可聚焦 region（tabIndex=0 + 可访问名称），可接收键盘焦点', async () => {
+    renderPane(artifactWith(view()));
+    const root = await screen.findByTestId('artifact-reader-scroll-root');
+    expect(root).toHaveAttribute('role', 'region');
+    expect(root).toHaveAttribute('aria-label', '产物预览内容');
+    expect(root).toHaveAttribute('tabindex', '0');
+    root.focus();
+    expect(root).toHaveFocus();
+  });
+
+  it('CSS 契约：previewArea 保留内部滚动并定义可见焦点环', () => {
+    expect(paneCss).toMatch(/\.previewArea \{[^}]*overflow:\s*auto;/s);
+    expect(paneCss).toMatch(/\.previewArea:focus-visible \{ outline:\s*2px solid var\(--focus\); outline-offset:\s*-2px; \}/);
   });
 });

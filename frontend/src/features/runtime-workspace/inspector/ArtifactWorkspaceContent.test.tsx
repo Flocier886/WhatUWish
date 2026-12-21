@@ -178,8 +178,10 @@ describe('ArtifactWorkspaceContent', () => {
         accessState: 'FORBIDDEN', preview: { kind: 'pdf', schemaVersion: 'v1' }, previewSupported: true,
       })],
     });
-    expect(await screen.findByRole('alert')).toHaveTextContent('当前账号无权查看这个文件');
-    expect(screen.getByText(/返回列表可查看其他产物/)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('没有权限查看这个文件');
+    expect(screen.getByRole('alert')).toHaveTextContent('可返回产物列表查看其他文件，或联系文件所有者。');
+    expect(screen.getByRole('button', { name: '返回全部产物' })).toBeInTheDocument();
+    expect(screen.queryByRole('toolbar', { name: '查看器工具栏' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /下载文件/ })).not.toBeInTheDocument();
   });
 
@@ -269,5 +271,37 @@ describe('ArtifactWorkspaceContent conditional refresh', () => {
       await secondPromise;
     });
     expect(await screen.findByRole('heading', { name: 'v2' })).toBeInTheDocument();
+  });
+});
+
+describe('T-20261217-314 R2 查看器宿主高度约束', () => {
+  it('列表态保持自然高度；选中产物后工作区与文档区填满宿主可用高度', async () => {
+    const markdown = artifact('a', 'a.md', {
+      preview: { kind: 'markdown', schemaVersion: 'v1' },
+      previewSupported: true,
+      mimeType: 'text/markdown',
+    });
+    const { container, rerender } = renderPanel({ artifacts: [markdown] });
+    const workspace = container.firstElementChild as HTMLElement;
+    expect(workspace.style.height).toBe('');
+    expect(workspace.style.display).toBe('');
+
+    rerender(<ArtifactWorkspaceContent
+      artifacts={[markdown]}
+      runOrder={['run-1']}
+      runsById={{ 'run-1': run }}
+      selectedArtifactId="a"
+      dataSource={source('# 报告正文')}
+      onSelectArtifact={vi.fn()}
+    />);
+    expect(await screen.findByRole('heading', { name: '报告正文' })).toBeInTheDocument();
+    expect(workspace.style.display).toBe('flex');
+    expect(workspace.style.flexDirection).toBe('column');
+    expect(workspace.style.height).toBe('100%');
+    expect(parseFloat(workspace.style.minHeight)).toBe(0);
+    const documentPane = workspace.querySelector('[data-artifact-tab-key]') as HTMLElement;
+    expect(documentPane).toBeTruthy();
+    expect(documentPane.style.flex).toBe('1 1 auto');
+    expect(parseFloat(documentPane.style.minHeight)).toBe(0);
   });
 });

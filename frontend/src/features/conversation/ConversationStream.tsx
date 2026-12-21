@@ -1,3 +1,4 @@
+import { isStoppedStep, questionPresentation, resolveRunQuestionPhase } from './process-status';
 import {
   Bot, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleX, Copy, FileText,
   HelpCircle, LoaderCircle, PanelRight, Pencil, Plug, RefreshCw, RotateCcw, Search, Square, Terminal, Wrench,
@@ -8,7 +9,7 @@ import type { ArtifactReference, DesktopControlPayload, InputFilePayload, LlmFai
 import {
   deriveRunTimeline, groupConsecutiveToolEntries, sanitizeAssistantText, sanitizeLiveAssistantText,
   toolActionLabels, toolFamily, toolGroupTitle, toolRowSummary,
-  userFacingRunError, type RunProcessToolGroupBlock, type RunTimelineAssistantItem, type RunTimelineItem,
+  isModelAuthError, userFacingRunError, userFacingErrorCodeLabel, type RunProcessToolGroupBlock, type RunTimelineAssistantItem, type RunTimelineItem,
   type RunTimelineToolItem, type ToolFamily, type ToolGroupSummary,
 } from '@/domain/runtime/run-timeline';
 import { projectRuntimeOperations, type RuntimeOperation } from '@/domain/runtime/runtime-operation';
@@ -198,16 +199,17 @@ function FamilyIcon({ family }: { family: ToolFamily }) {
  * 行摘要来自 toolRowSummary 纯投影（只读 toolResult/presentation/argumentsSummary/resultSummary），
  * 不读取 observation，不伪造 diff 或计数。
  */
-function ToolStep({ item, runId, reportChars, onSelect, historical = false, reconnecting = false }: {
+function ToolStep({ item, runId, reportChars, onSelect, runStatus, questionState, historical = false, reconnecting = false }: {
   item: RunTimelineToolItem; runId: string;
   reportChars?: number; onSelect: (target: RuntimeWorkspaceTarget) => void;
-  historical?: boolean; reconnecting?: boolean;
+  historical?: boolean; reconnecting?: boolean; runStatus: RunSummary['status']; questionState?: UserInputSnapshot['status'];
 }) {
   const duration = formatStepDuration(item.durationMs);
   const state = item.operation.state;
   const summary = toolRowSummary(item.operation);
   const family = summary.family;
-  const actionLabel = summary.actionLabel;
+  const question = questionPresentation(item.operation, runStatus, questionState);
+  const actionLabel = question?.label ?? summary.actionLabel;
   const statusLabel = operationStateLabel(state);
   const operationId = item.operation.operationId;
   // 报告生成中只保留一行“生成中 · N 字”，不铺草稿正文。
@@ -249,8 +251,10 @@ function ToolStep({ item, runId, reportChars, onSelect, historical = false, reco
         <span className={styles.toolIcon} data-family={family}><FamilyIcon family={family} /></span>
         <strong className={styles.toolAction}>{actionLabel}</strong>
         <span className={styles.toolDetail} title={detail}>{detail}</span>
-        <span className={styles.toolState} data-state={state}>
-          <StateIcon state={state} /><span className={styles.visuallyHidden}>{statusLabel}</span>
+        <span className={styles.toolState} data-state={question?.status ?? state}>
+          {question?.status === 'CANCELLED' ? <Square size={12} aria-hidden="true" />
+            : question?.status === 'PENDING' || question?.status === 'EXPIRED' ? <HelpCircle size={14} aria-hidden="true" />
+              : <><StateIcon state={state} /><span className={styles.visuallyHidden}>{statusLabel}</span></>}
         </span>
         {duration && <span className={styles.duration}>{duration}</span>}
         <ChevronRight className={`${styles.toolOpen} ${inlineOpen ? styles.toolChevronOpen : ''}`} size={14} aria-hidden="true" />
@@ -263,7 +267,7 @@ function ToolStep({ item, runId, reportChars, onSelect, historical = false, reco
       </button>
     </div>
     {inlineOpen && <ToolInlineDetail id={detailId} operation={item.operation} actionLabel={actionLabel}
-      runId={runId} historical={historical} reconnecting={reconnecting}
+      runId={runId} questionStopped={question?.status === 'CANCELLED'} historical={historical} reconnecting={reconnecting}
       onOpenInspector={onSelect} onRequestClose={closeInline} />}
   </li>;
 }
@@ -332,17 +336,27 @@ type ProcessEntry =
   | { kind: 'args-draft'; sequence: number; draft: ToolArgsDraft };
 
 /** S2b：失败模型步骤只占一行，复用现有 FAILED 语义；模型标识留在检查器。 */
-function LlmFailedStep({ payload }: { payload: LlmFailedPayload }) {
+function LlmFailedStep({ payload, terminalReason }: { payload: LlmFailedPayload; terminalReason?: string }) {
   const message = userFacingRunError(payload.errorCode ?? undefined, payload.errorMessage ?? undefined)
     ?? '模型调用未完成。';
   const latency = payload.latencyMs !== null ? formatLatencyMs(payload.latencyMs) : undefined;
+  if (isStoppedStep(payload)) return <li className={styles.failedStep}>
+    <Square size={13} aria-hidden="true" />
+    <span className={styles.failedStepCopy}>
+      <strong>{payload.stepNo == null ? '模型步骤' : `模型步骤 ${payload.stepNo}`} 已停止</strong>
+      {latency && <small>{latency}</small>}
+    </span>
+  </li>;
   const title = payload.stepNo !== null ? `模型步骤 ${payload.stepNo} 未完成` : '模型步骤未完成';
+  const repeated = terminalReason?.includes(message) === true;
+  const codeLabel = repeated ? undefined : userFacingErrorCodeLabel(payload.errorCode);
+  const meta = [codeLabel, latency].filter(Boolean).join(' · ');
   return <li className={styles.failedStep} data-llm-failed data-step-no={payload.stepNo ?? undefined}>
     <span className={styles.failedStepIcon}><CircleX size={15} aria-hidden="true" /></span>
     <span className={styles.failedStepCopy}>
       <strong>{title}</strong>
-      <small>{payload.errorCode ?? 'LLM_FAILED'}{latency ? ` · ${latency}` : ''}</small>
-      <span>{message}</span>
+      {meta && <small>{meta}</small>}
+      {!repeated && <span>{message}</span>}
     </span>
   </li>;
 }
@@ -352,10 +366,10 @@ function LlmFailedStep({ payload }: { payload: LlmFailedPayload }) {
  * 运行中默认展开；全部终态默认折叠。开合状态挂在组件实例上，后续事件不重置。
  * 组内复用 W7 工具行，不另起一套；失败计数保留在组头，折叠也可见。
  */
-function ToolGroup({ block, expansionScope, sessionId, runId, reportCharsByOperation, onSelect, historical = false, reconnecting = false }: {
+function ToolGroup({ block, expansionScope, sessionId, runId, reportCharsByOperation, onSelect, runStatus, questionState, historical = false, reconnecting = false }: {
   block: RunProcessToolGroupBlock<ProcessEntry>; expansionScope: string; sessionId: string; runId: string;
   reportCharsByOperation: Map<string, number>; onSelect: (target: RuntimeWorkspaceTarget) => void;
-  historical?: boolean; reconnecting?: boolean;
+  historical?: boolean; reconnecting?: boolean; runStatus: RunSummary['status']; questionState?: UserInputSnapshot['status'];
 }) {
   // T-20261216-249：用户显式开合写入内存 keyed store，虚拟化卸载重挂后保持；未手动操作按默认。
   const [manualOpen, setManualOpen] = useState<boolean | undefined>(
@@ -381,22 +395,22 @@ function ToolGroup({ block, expansionScope, sessionId, runId, reportCharsByOpera
     <ol id={bodyId} className={styles.toolGroupBody} hidden={!open} aria-label={`${summary.count} 个操作`}>
       {block.items.map((item) => <ToolStep key={item.operation.operationId} item={item} runId={runId}
         reportChars={reportCharsByOperation.get(item.operation.operationId)}
-        onSelect={onSelect} historical={historical} reconnecting={reconnecting} />)}
+        onSelect={onSelect} runStatus={runStatus} questionState={questionState} historical={historical} reconnecting={reconnecting} />)}
     </ol>
   </li>;
 }
 
-function ProcessItem({ item, runId, reportCharsByOperation, onSelect, historical = false, reconnecting = false }: {
+function ProcessItem({ item, runId, reportCharsByOperation, onSelect, runStatus, questionState, historical = false, reconnecting = false }: {
   item: RunTimelineItem; runId: string;
   reportCharsByOperation: Map<string, number>; onSelect: (target: RuntimeWorkspaceTarget) => void;
-  historical?: boolean; reconnecting?: boolean;
+  historical?: boolean; reconnecting?: boolean; runStatus: RunSummary['status']; questionState?: UserInputSnapshot['status'];
 }) {
   if (item.kind === 'assistant') {
     return <li className={styles.narrative}><SafeMarkdown content={item.text} /></li>;
   }
   if (item.kind === 'tool') return <ToolStep item={item} runId={runId}
     reportChars={reportCharsByOperation.get(item.operation.operationId)} onSelect={onSelect}
-    historical={historical} reconnecting={reconnecting} />;
+    runStatus={runStatus} questionState={questionState} historical={historical} reconnecting={reconnecting} />;
   return <li className={styles.unknownPresentation}>这部分内容暂不可展示。</li>;
 }
 
@@ -591,18 +605,18 @@ function TurnDisclosureMeta({ status, reconnecting, duration, eventCount }: {
   status?: string; reconnecting: boolean; duration?: string; eventCount?: number;
 }) {
   return <span className={styles.turnMeta} data-testid="run-disclosure-meta" data-status={status}>
-    {status && <span>{status}</span>}
+    {status && !reconnecting && <span>{status}</span>}
     {reconnecting && <span className={styles.reconnecting} data-testid="turn-reconnecting">
       <LoaderCircle className={styles.spin} size={12} aria-hidden="true" />重连中
     </span>}
     {duration && <span>{duration}</span>}
-    {eventCount !== undefined && <span>{eventCount} 条事件</span>}
+    {eventCount !== undefined && <span className={styles.eventCount}>{eventCount} 条事件</span>}
   </span>;
 }
 
 function RunConversation({
   run, expansionScope, state, operations, desktopControls = [], onCompleteDesktopControl, onWorkspaceSelect,
-  userInput, lastAnsweredRequestId, onFocusUserInput, onResumeUserInput, onContinue,
+  workspaceTarget, workspaceHostOpen, userInput, lastAnsweredRequestId, onFocusUserInput, onResumeUserInput, onContinue,
   isLastTurn = false, supersede, hydration = 'ready', reconnecting = false, onHydrate,
   turnNumber, onQuoteConversationSelection,
 }: {
@@ -632,6 +646,7 @@ function RunConversation({
   const [revertError, setRevertError] = useState<string>();
   const [fileError, setFileError] = useState<string>();
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [promptCopy, setPromptCopy] = useState<'idle' | 'copied' | 'failed'>('idle');
   // T-20261216-249：用户显式开合写入内存 keyed store；卸载重挂后恢复，未显式操作不落记录。
   const [manualProcessOpen, setManualProcessOpen] = useState<boolean | undefined>(
     () => readRunProcessOpen(expansionScope, run.sessionId, run.runId),
@@ -668,7 +683,12 @@ function RunConversation({
   };
 
   const isActive = run.status === 'CONNECTING' || run.status === 'RUNNING';
-  const isWaiting = run.status === 'WAITING_USER_INPUT';
+  // 后端 HITL 源 Run 回答后仍可能保持 WAITING_USER_INPUT；以问题快照终态覆盖等待展示。
+  const questionPhase = resolveRunQuestionPhase(run.status, userInput?.status);
+  const settledQuestionPhase = run.status === 'WAITING_USER_INPUT'
+    && (questionPhase === 'ANSWERED' || questionPhase === 'CANCELLED' || questionPhase === 'EXPIRED')
+    ? questionPhase : undefined;
+  const isWaiting = questionPhase === 'PENDING';
   const isFailed = run.status === 'FAILED';
   const isCancelled = run.status === 'CANCELLED';
   const isCompleted = run.status === 'COMPLETED';
@@ -706,10 +726,13 @@ function RunConversation({
   // T-20261213-161：单帧 ready 先观察 250ms；partial/第二帧立即显示，STARTED 不延迟。
   const visibleToolArgsDrafts = useInteractiveToolArgsDrafts(toolArgsDrafts);
   // 运行中同一 invocation 的正文由 live 块渲染；避免与 timeline 的 assistant 条目重复。
+  // 提升为部分结果的那条消息不再进入过程；其他同文消息仍按事件保留。
+  const partialResult = isFailed || isCancelled ? [...timeline.items].reverse()
+    .find((item): item is RunTimelineAssistantItem => item.kind === 'assistant') : undefined;
   const processEntries: ProcessEntry[] = [
     ...timeline.items
       .filter((item) => item.kind === 'assistant' || item.kind === 'tool' || item.kind === 'unknown-presentation')
-      .filter((item) => !(isActive && item.kind === 'assistant' && item.llmInvocationId
+      .filter((item) => item !== partialResult && !(isActive && item.kind === 'assistant' && item.llmInvocationId
         && liveTurnIds.has(item.llmInvocationId)))
       .map((item) => ({ kind: 'item' as const, sequence: item.sequence, item })),
     ...liveTurns.map((turn) => ({ kind: 'turn' as const, sequence: turn.sequence, turn })),
@@ -725,7 +748,12 @@ function RunConversation({
     (entry) => entry.kind === 'item' && entry.item.kind === 'tool' ? entry.item : undefined);
   const hasProcess = processEntries.length > 0;
   // 完成/失败/取消默认折叠；运行中、等待回答，或失败/取消保留了已收部分时默认展开。
-  const processOpen = manualProcessOpen ?? autoProcessOpen;
+  const failureErrorCode = isFailed ? timeline.terminal?.errorCode ?? run.error?.code : undefined;
+  const lastModelFailure = failedLlmSteps.at(-1);
+  const authBlocked = isFailed && (isModelAuthError(failureErrorCode)
+    || (isModelAuthError(lastModelFailure?.payload.errorCode)
+      && !events.some((event) => event.sequence > (lastModelFailure?.event.sequence ?? 0) && event.eventType === 'LLM_RESPONSE')));
+  const processOpen = manualProcessOpen ?? (!authBlocked && autoProcessOpen);
   const stepDuration = formatDuration(timeline.durationMs);
   // 摘要统一口径：是否“直接回答”只看有没有工具；有工具时才用 stepNo 写“N 步”。
   // 无可靠 stepNo 但有工具时写“N 个操作”，不把工具调用数标成“步”。
@@ -735,25 +763,42 @@ function RunConversation({
     : timeline.stepCount > 0
       ? `${timeline.stepCount} 步`
       : `${timeline.toolCallCount} 个操作`;
+  const reachedStep = hasToolCalls && timeline.stepCount > 0 ? `第 ${timeline.stepCount} 步` : '';
   const completedActions = progress ? `已完成 ${progress}` : '';
   // T-154：正文未水合时不把空时间线当成“直接回答/已完成”，只说明装载状态。
   const notReady = hydration !== 'ready';
-  const summary = notReady
-    ? hydration === 'loading' ? '正在加载该回合'
+  // P2-1：摘要按不可断行的片段渲染（如“6.0 s”“已完成 2 步”“第 1 步”），
+  // 390 窄屏只在片段之间换行，不把数字/单位和状态词拆开。
+  const summaryParts: string[] = notReady
+    ? [hydration === 'loading' ? '正在加载该回合'
       : hydration === 'error' ? '该回合加载失败'
-        : '尚未加载'
+        : '尚未加载']
     : (() => {
       // 运行/等待时只说“第 N 步”，不提前宣称“已完成 N 步”；完成计数只在终态使用。
-      if (isActive) return displayStepNo > 0 ? `正在运行 · 第 ${displayStepNo} 步` : '正在运行';
-      if (isWaiting) return displayStepNo > 0 ? `等待你的回答 · 第 ${displayStepNo} 步` : '等待你的回答';
-      if (isFailed) return completedActions ? `${completedActions} · 运行失败` : '运行失败';
-      if (isCancelled) return completedActions ? `${completedActions} · 已停止` : '已停止';
-      if (!hasToolCalls) return `直接回答${stepDuration ? ` · ${stepDuration}` : ''}`;
-      return `${completedActions}${stepDuration ? ` · ${stepDuration}` : ''}`;
+      if (isActive) return displayStepNo > 0 ? ['正在运行', `第 ${displayStepNo} 步`] : ['正在运行'];
+      if (isWaiting) return displayStepNo > 0 ? ['等待你的回答', `第 ${displayStepNo} 步`] : ['等待你的回答'];
+      if (settledQuestionPhase) {
+        const label = settledQuestionPhase === 'ANSWERED' ? '已回答'
+          : settledQuestionPhase === 'EXPIRED' ? '问题已过期' : '问题已停止';
+        return displayStepNo > 0 ? [label, `第 ${displayStepNo} 步`] : [label];
+      }
+      if (authBlocked) return ['运行详情'];
+      if (isFailed) return reachedStep ? [reachedStep, '运行失败'] : ['运行失败'];
+      if (isCancelled) return reachedStep ? [reachedStep, '已停止'] : ['已停止'];
+      if (!hasToolCalls) return stepDuration ? ['直接回答', stepDuration] : ['直接回答'];
+      return [
+        ...(completedActions ? [completedActions] : []),
+        ...(stepDuration ? [stepDuration] : []),
+      ];
     })();
+  const summary = summaryParts.join(' · ');
+  const renderSummaryParts = () => summaryParts.map((part, index) =>
+    <span key={`${index}-${part}`} className={styles.summaryPart}>{index > 0 ? ` · ${part}` : part}</span>);
   const SummaryIcon = notReady
     ? hydration === 'loading' ? LoaderCircle : hydration === 'error' ? CircleAlert : CircleDashed
-    : isFailed ? CircleAlert : isCancelled ? Square : isActive || isWaiting ? LoaderCircle : CircleCheck;
+    : isFailed ? CircleAlert : isCancelled ? Square
+      : settledQuestionPhase ? settledQuestionPhase === 'ANSWERED' ? CircleCheck : Square
+        : isActive || isWaiting ? LoaderCircle : CircleCheck;
   const summarySpinning = notReady ? hydration === 'loading' : isActive || isWaiting;
   // 披露层只展示已经装载的事实；未水合不显示 0 事件/假耗时。
   const disclosureDuration = notReady ? turnDurationMs(run.startedAt, run.finishedAt) : timeline.durationMs;
@@ -761,16 +806,17 @@ function RunConversation({
   // T-20261216-249：终态摘要已携带时长时，披露元信息不再重复同一时长（保留状态/事件数）。
   const summaryIncludesDuration = !notReady && !isActive && !isWaiting && !isFailed && !isCancelled && Boolean(stepDuration);
   const disclosureMetaDuration = summaryIncludesDuration ? undefined : disclosureDurationLabel;
-  const disclosureStatus = reconnecting ? '重连中' : turnStatusLabel(run.statusRaw ?? run.status);
+  const settledQuestionStatus = settledQuestionPhase === 'ANSWERED' ? '已回答'
+    : settledQuestionPhase === 'EXPIRED' ? '问题已过期'
+      : settledQuestionPhase === 'CANCELLED' ? '已停止' : undefined;
+  const disclosureStatus = authBlocked ? '' : reconnecting ? '重连中'
+    : settledQuestionStatus ?? turnStatusLabel(run.statusRaw ?? run.status);
   const toggleProcess = () => {
     const next = !processOpen;
     setManualProcessOpen(next);
     writeRunProcessOpen(expansionScope, run.sessionId, run.runId, next);
   };
 
-  const lastAssistant = [...timeline.items].reverse()
-    .find((item): item is RunTimelineAssistantItem => item.kind === 'assistant');
-  const partialResult = lastAssistant?.text ?? '';
   const finalText = timeline.finalAnswer?.text ?? '';
   // 运行中终答轮可能先于 RUN_COMPLETED 到达（toolCallCount=0）；把它作为同一条普通 assistant 消息展示，
   // 避免完成瞬间再从过程区换一块 DOM。
@@ -783,12 +829,11 @@ function RunConversation({
   const replayReadOnly = run.isHistorical && !isActive && !isWaiting;
   const answerText = isCompleted ? finalText
     : isActive ? activeFinalText || finalText
-      : isFailed || isCancelled ? partialResult : finalText;
+      : isFailed || isCancelled ? partialResult?.text ?? '' : finalText;
   // 失败分支只看结构化 errorCode；回放缺终态事件时回退到 Run 快照上的 error。
   // P1-1：主对话错误块不直接渲染原始异常/内部 URL；原始值仍在 run.error / events 中供检查器查看。
-  const failureMessage = timeline.terminal?.summary
+  const failureMessage = authBlocked ? userFacingRunError('LLM_AUTH_FAILED') : timeline.terminal?.summary
     ?? userFacingRunError(run.error?.code, run.error?.message);
-  const failureErrorCode = isFailed ? timeline.terminal?.errorCode ?? run.error?.code : undefined;
   const isMaxStepsFailure = isFailed && failureErrorCode === 'MAX_STEPS_REACHED';
   // §12.1.7：终答是最后一条普通 assistant 消息，不再有“最终回答”卡片/标签/对勾。
   // 每轮答案需有唯一可访问名称，避免多轮 final-answer 触发 landmark-unique。
@@ -818,11 +863,11 @@ function RunConversation({
   }, [run.runId, state.artifactsById, timeline.items, timeline.terminal?.artifactIds]);
   // T-20261214-180：终答后列出本轮全部文件，不替用户挑“主产物/交付物”。
 
-  const copyText = async (text: string) => {
+  const copyText = async (text: string, setResult = setCopyState) => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopyState('copied');
-    } catch { setCopyState('failed'); }
+      setResult('copied');
+    } catch { setResult('failed'); }
   };
 
   // T-20261212-148：最后一轮提供编辑/重生成；其余可见轮提供回退。
@@ -856,7 +901,7 @@ function RunConversation({
           onClick: () => supersede.onEditTurn?.(run.runId, run.task),
         });
       }
-      if (supersede?.onRegenerateTurn) {
+      if (!authBlocked && supersede?.onRegenerateTurn) {
         turnActions.push({
           key: 'regenerate',
           label: '重新生成',
@@ -920,7 +965,7 @@ function RunConversation({
           aria-expanded={processOpen}
           onClick={toggleProcess}>
           <SummaryIcon className={summarySpinning ? styles.spin : undefined} size={16} aria-hidden="true" />
-          <span className={styles.runSummaryText} role={isActive ? 'status' : undefined} aria-live={isActive ? 'polite' : undefined}>{summary}</span>
+          <span className={styles.runSummaryText} role={isActive ? 'status' : undefined} aria-live={isActive ? 'polite' : undefined}>{renderSummaryParts()}</span>
           <TurnDisclosureMeta status={summary.includes(disclosureStatus) ? undefined : disclosureStatus}
             reconnecting={reconnecting} duration={disclosureMetaDuration}
             eventCount={notReady ? undefined : events.length} />
@@ -930,7 +975,7 @@ function RunConversation({
         </button> : <div className={styles.runSummary}>
           <SummaryIcon className={summarySpinning ? styles.spin : undefined} size={16} aria-hidden="true" />
           <span className={styles.runSummaryText} role={isActive || hydration === 'loading' ? 'status' : undefined}
-            aria-live={isActive || hydration === 'loading' ? 'polite' : undefined}>{summary}</span>
+            aria-live={isActive || hydration === 'loading' ? 'polite' : undefined}>{renderSummaryParts()}</span>
           <TurnDisclosureMeta status={summary.includes(disclosureStatus) ? undefined : disclosureStatus}
             reconnecting={reconnecting} duration={disclosureMetaDuration}
             eventCount={notReady ? undefined : events.length} />
@@ -961,18 +1006,20 @@ function RunConversation({
           ? <ToolGroup key={`tool-group-${block.groupKey}`} block={block} expansionScope={expansionScope}
             sessionId={run.sessionId} runId={run.runId}
             reportCharsByOperation={reportCharsByOperation} onSelect={onWorkspaceSelect}
-            historical={run.isHistorical} reconnecting={reconnecting} />
+            runStatus={run.status} questionState={userInput?.status} historical={run.isHistorical} reconnecting={reconnecting} />
           : block.entry.kind === 'turn'
             ? <LlmLiveTurn key={`llm-turn-${block.entry.turn.llmInvocationId}`} turn={block.entry.turn} />
             : block.entry.kind === 'llm-failed'
-              ? <LlmFailedStep key={`llm-failed-${block.entry.event.eventId}`} payload={block.entry.payload} />
+              ? <LlmFailedStep key={`llm-failed-${block.entry.event.eventId}`} payload={block.entry.payload}
+                  terminalReason={isFailed && !isMaxStepsFailure && block.entry.event === failedLlmSteps.at(-1)?.event
+                    ? failureMessage : undefined} />
               : block.entry.kind === 'args-draft'
                 ? <ToolArgsDraftRow key={`args-draft-${block.entry.draft.toolCallId}`} draft={block.entry.draft}
                   onWorkspaceSelect={onWorkspaceSelect} />
                 : <ProcessItem key={`${block.entry.item.kind}-${block.entry.sequence}`} item={block.entry.item}
                 runId={run.runId}
                 reportCharsByOperation={reportCharsByOperation} onSelect={onWorkspaceSelect}
-                historical={run.isHistorical} reconnecting={reconnecting} />)}
+                runStatus={run.status} questionState={userInput?.status} historical={run.isHistorical} reconnecting={reconnecting} />)}
       </ol>}
 
       {desktopControls.map((control) => <DesktopControlCard key={control.controlId} control={control}
@@ -988,19 +1035,18 @@ function RunConversation({
         onFocusDock={onFocusUserInput ?? (() => undefined)}
         onResume={() => onResumeUserInput?.(run.runId, userInput.requestId)} />}
 
-      {isFailed && <div className={styles.errorBlock} role="alert">
-        {isMaxStepsFailure ? <>
-          <strong>已达到本次运行步数上限<span className="sr-only">。</span></strong>
-          <p>已完成的结果已保留；发送“继续”可接着做。</p>
-        </> : <>
-          <strong>运行没有完成</strong>
-          {failureMessage && <p>{failureMessage}</p>}
-        </>}
-        <div className={styles.errorActions}>
-          <button type="button" className={styles.continueButton}
-            aria-label="继续这次运行，发送“继续”" onClick={() => onContinue?.(run.runId)}>继续</button>
-        </div>
-      </div>}
+      {isFailed && <InlineNotice className={styles.failureNotice} tone="error"
+        title={authBlocked ? <strong>模型服务暂不可用</strong> : isMaxStepsFailure
+          ? <strong>已达到本次运行步数上限<span className="sr-only">。</span></strong>
+          : <strong>运行没有完成</strong>}
+        actions={authBlocked ? <Button size="sm" variant="secondary" onClick={() => { void copyText(userPrompt.visibleContent, setPromptCopy); }}
+          disabled={!userPrompt.visibleContent}>复制原问题</Button> : <Button size="sm" variant="secondary"
+          aria-label="继续这次运行，发送“继续”" onClick={() => onContinue?.(run.runId)}>继续</Button>}>
+        {isMaxStepsFailure
+          ? <p>已完成的结果已保留；发送“继续”可接着做。</p>
+          : failureMessage && <p>{failureMessage}</p>}
+        {authBlocked && promptCopy !== 'idle' && <span role="status">{promptCopy === 'copied' ? '原问题已复制' : '无法复制，请手动选择上方问题文本。'}</span>}
+      </InlineNotice>}
 
       {showAnswer && !notReady && <section className={styles.finalAnswer} data-testid={isCompleted ? 'final-answer' : 'partial-result'} aria-label={answerLabel}>
         {answerText
@@ -1013,32 +1059,25 @@ function RunConversation({
           : isCompleted
             ? <p className={styles.answerEmpty}>运行已完成，但没有可展示的结论。</p>
             : <p className={styles.answerPending}>正在生成回答</p>}
-        {answerText && (isCompleted || isFailed || isCancelled) && <div className={styles.answerActions}>
-          <button type="button" onClick={() => { void copyText(answerText); }} aria-label="复制回答原文" title="复制回答原文">
-            {copyState === 'copied' ? <Check size={16} /> : <Copy size={16} />}<span>复制</span>
-          </button>
-          {copyState !== 'idle' && <span role="status">{copyState === 'copied' ? '已复制' : '复制失败，请检查浏览器权限'}</span>}
-        </div>}
       </section>}
 
       {!notReady && (isCompleted || isFailed || isCancelled) && deliverables.length > 0 && <div className={styles.terminalArtifact}>
-        <TerminalAttachments artifacts={deliverables} runId={run.runId} onOpen={onWorkspaceSelect} />
+        <TerminalAttachments artifacts={deliverables} runId={run.runId} onOpen={onWorkspaceSelect}
+          activeArtifactId={workspaceHostOpen && workspaceTarget?.kind === 'artifact' && workspaceTarget.runId === run.runId
+            ? workspaceTarget.artifactId : undefined} />
       </div>}
 
-      {isCancelled && <div className={styles.terminalActions}>
-        <p>{answerText
-          ? '已保留已完成的过程与产物；可以复制目前结果，或继续处理未完成的部分。'
-          : '已保留已完成的过程与产物；可以继续处理未完成的部分。'}</p>
-        <div>
-          {answerText && <button type="button" className={styles.secondaryButton}
-            aria-label="复制目前结果" onClick={() => { void copyText(answerText); }}>复制目前结果</button>}
-          <button type="button" className={styles.continueButton}
-            aria-label="继续这次运行，发送“继续”" onClick={() => onContinue?.(run.runId)}>继续</button>
-        </div>
-        {answerText && copyState !== 'idle' && <span role="status">{copyState === 'copied' ? '已复制' : '复制失败，请检查浏览器权限'}</span>}
+      {isCancelled && <p className={styles.stoppedHint}>已保留已完成的过程与产物，可以继续处理。</p>}
+      {(turnActions.length > 0 || isCancelled || (terminal && answerText && !notReady)) && <div className={styles.answerActions}>
+        {terminal && answerText && !notReady && <button type="button" onClick={() => { void copyText(answerText); }}
+          aria-label={isCancelled ? '复制目前结果' : '复制回答原文'} title={isCancelled ? '复制目前结果' : '复制回答原文'}>
+          {copyState === 'copied' ? <Check size={16} /> : <Copy size={16} />}<span>复制</span>
+        </button>}
+        {isCancelled && <button type="button" className={styles.continueButton}
+          aria-label="继续这次运行，发送“继续”" onClick={() => onContinue?.(run.runId)}>继续</button>}
+        {turnActions.length > 0 && <TurnActionBar label={isLastTurn ? '最后一轮操作' : '回合操作'} actions={turnActions} />}
+        {copyState !== 'idle' && <span role="status">{copyState === 'copied' ? '已复制' : '复制失败，请检查浏览器权限'}</span>}
       </div>}
-
-      {turnActions.length > 0 && <TurnActionBar label={isLastTurn ? '最后一轮操作' : '回合操作'} actions={turnActions} />}
     </div></div>
     <ConversationFilePreviewDialog file={previewFile} onClose={() => setPreviewFile(undefined)} />
     <Dialog open={revertOpen} onClose={() => {
@@ -1097,18 +1136,18 @@ export function ConversationStream({ state, operationsByRunId = {}, desktopContr
     <img className={surface.welcomeMark} src="/whatuwish-logo.png" alt="" />
     <h1>有什么可以一起推进的吗？</h1>
     <p>把需求、问题或要测试的 Agent 任务交给我。过程、工具调用和最终结果都会留在当前会话里。</p>
-    <div className={surface.suggestionGrid} aria-label="建议提示">
+    <div className={surface.suggestionGrid} role="group" aria-label="建议提示">
       {welcomeSuggestions.map((suggestion) => <button key={suggestion} type="button" onClick={() => onSuggestionSelect?.(suggestion)}>{suggestion}</button>)}
     </div>
   </section>;
   const renderTurn = (turn: ConversationTurn) => {
     if (turn.key === PENDING_TURN_ID) {
-      return pendingRun ? <PendingRunMessage {...pendingRun} /> : null;
+      return pendingRun ? <div className={surface.reading}><PendingRunMessage {...pendingRun} /></div> : null;
     }
     const run = state.runsById[turn.key];
     if (!run) return null;
     const turnNumber = runs.findIndex((item) => item.runId === run.runId) + 1;
-    return <RunConversation run={run} expansionScope={expansionScope} state={state} operations={operationsByRunId[run.runId] ?? []} desktopControls={desktopControls.filter((control) => control.sourceRunId === run.runId)} onCompleteDesktopControl={onCompleteDesktopControl} workspaceTarget={workspaceTarget} onWorkspaceSelect={onWorkspaceSelect} onOpenArtifacts={onOpenArtifacts} workspaceHostOpen={workspaceHostOpen} userInput={userInputsByRunId[run.runId]} lastAnsweredRequestId={lastAnsweredRequestId} onFocusUserInput={onFocusUserInput} onResumeUserInput={onResumeUserInput} onContinue={onContinue} isLastTurn={run.runId === lastRunId} supersede={supersede} hydration={turn.hydration ?? 'ready'} reconnecting={turn.reconnecting === true} onHydrate={onHydrateTurn} turnNumber={turnNumber > 0 ? turnNumber : undefined} onQuoteConversationSelection={onQuoteConversationSelection} />;
+    return <div className={surface.reading}><RunConversation run={run} expansionScope={expansionScope} state={state} operations={operationsByRunId[run.runId] ?? []} desktopControls={desktopControls.filter((control) => control.sourceRunId === run.runId)} onCompleteDesktopControl={onCompleteDesktopControl} workspaceTarget={workspaceTarget} onWorkspaceSelect={onWorkspaceSelect} onOpenArtifacts={onOpenArtifacts} workspaceHostOpen={workspaceHostOpen} userInput={userInputsByRunId[run.runId]} lastAnsweredRequestId={lastAnsweredRequestId} onFocusUserInput={onFocusUserInput} onResumeUserInput={onResumeUserInput} onContinue={onContinue} isLastTurn={run.runId === lastRunId} supersede={supersede} hydration={turn.hydration ?? 'ready'} reconnecting={turn.reconnecting === true} onHydrate={onHydrateTurn} turnNumber={turnNumber > 0 ? turnNumber : undefined} onQuoteConversationSelection={onQuoteConversationSelection} /></div>;
   };
 
   return <section className="conversation-stream" aria-label="当前会话消息">

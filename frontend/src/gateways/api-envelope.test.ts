@@ -127,4 +127,54 @@ describe('readEnvelope', () => {
 
     expect(failure.details).toBeUndefined();
   });
+
+  it('C4：文件库打包 413 保留顶层 legacy 业务码以区分单文件/总量超限', async () => {
+    for (const legacy of ['FILE_ARCHIVE_FILE_TOO_LARGE', 'FILE_ARCHIVE_TOO_LARGE']) {
+      const failure = await failureOf(json({
+        code: legacy,
+        info: '超限',
+        error: { code: 'FILE_TOO_LARGE', message: '超限', retryable: false, action: 'FIX_INPUT' },
+      }, 413));
+      expect(failure.status).toBe(413);
+      expect(failure.code).toBe(legacy);
+    }
+  });
+
+  it('R5：403 真实 envelope（error.code=FORBIDDEN + 顶层 FILE_SESSION_FORBIDDEN）保留文件会话业务码', async () => {
+    const failure = await failureOf(json({
+      code: 'FILE_SESSION_FORBIDDEN',
+      info: '文件会话不存在或已被删除',
+      error: { code: 'FORBIDDEN', message: '文件会话不存在或已被删除', retryable: false, action: 'BACK' },
+    }, 403));
+
+    expect(failure).toMatchObject({
+      status: 403,
+      code: 'FILE_SESSION_FORBIDDEN',
+      message: '文件会话不存在或已被删除',
+      action: 'BACK',
+    });
+
+    // 保留业务码与中文文案无关；error.code 缺失时也保留该业务码。
+    const withoutRawCode = await failureOf(json({
+      code: 'FILE_SESSION_FORBIDDEN',
+      info: 'unavailable',
+    }, 403));
+    expect(withoutRawCode.code).toBe('FILE_SESSION_FORBIDDEN');
+  });
+
+  it('R5：普通 FORBIDDEN 与更具体 error.code 不被顶层文件会话业务码覆盖', async () => {
+    const ordinary = await failureOf(json({
+      code: 'FORBIDDEN',
+      info: '你没有访问此资源的权限',
+      error: { code: 'FORBIDDEN', message: '你没有访问此资源的权限', retryable: false, action: 'BACK' },
+    }, 403));
+    expect(ordinary.code).toBe('FORBIDDEN');
+
+    const specific = await failureOf(json({
+      code: 'FILE_SESSION_FORBIDDEN',
+      info: '会话不存在或已被删除',
+      error: { code: 'NOT_FOUND', message: '会话不存在或已被删除', retryable: false, action: 'BACK' },
+    }, 404));
+    expect(specific.code).toBe('NOT_FOUND');
+  });
 });

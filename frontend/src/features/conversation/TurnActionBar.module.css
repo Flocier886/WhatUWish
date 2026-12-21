@@ -98,6 +98,24 @@
   }
 }
 
+/* C5：390 窄屏降低“最后一轮操作”的存在感，保留 44px 触控与键盘菜单。 */
+@media (max-width: 560px) {
+  .wrap {
+    margin-top: 0;
+  }
+
+  .trigger {
+    padding: 0 6px;
+    border-color: transparent;
+    background: transparent;
+    color: var(--muted);
+  }
+
+  .trigger:hover {
+    background: var(--surface-muted);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .spin {
     animation: none;

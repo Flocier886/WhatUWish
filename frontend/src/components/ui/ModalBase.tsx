@@ -126,6 +126,8 @@ interface ModalBaseProps {
   overlay?: boolean;
   /** 自定义遮罩类（替换 ui.module.css 默认遮罩，保留调用方层级/样式）。 */
   overlayClassName?: string;
+  /** 提升到移动会话抽屉（z65）等页面级浮层之上；仍走 portal/inert/焦点陷阱。 */
+  elevated?: boolean;
   overlayTestId?: string;
   /** none 时只渲染面板壳，由调用方提供 header/body 与类名。 */
   chrome?: 'default' | 'none';
@@ -193,7 +195,7 @@ function focusLowerModal(layer: ModalLayer, preferred: HTMLElement | null): bool
 export function ModalBase({
   open, onClose, title, description, children, footer, kind, size = 'md',
   dismissible = true, closeLabel, panelVariant, className, initialFocusRef,
-  modal = true, portal = true, overlay = true, overlayClassName, overlayTestId,
+  modal = true, portal = true, overlay = true, overlayClassName, elevated = false, overlayTestId,
   chrome = 'default', ariaLabel, labelledBy, describedBy, contentRef, tone = 'default',
   fallbackFocusRef, onOpenAutoFocus, onCloseAutoFocus, onEscapeKeyDown,
 }: ModalBaseProps) {
@@ -343,6 +345,7 @@ export function ModalBase({
 
   const surface = overlay
     ? <div ref={overlayRef} className={overlayClassName ?? styles.overlay} data-kind={kind} data-panel-variant={panelVariant}
+      data-elevated={elevated ? 'true' : undefined}
       data-testid={overlayTestId}
       onMouseDown={(event) => {
         if (event.target !== event.currentTarget) return;

@@ -55,6 +55,20 @@ export function reasoningSummaryLine(text: string): string {
     : summary;
 }
 
+/**
+ * 折叠摘要只在思考结论以中文为主时展示，避免英文 CoT 句子进入折叠标题。
+ * 至少 2 个中文字符；ASCII 英文单词数明显多于中文字符数（≥3 个单词且多于中文数）时视为英文主导，返回空串。
+ */
+export function chineseDominantReasoningSummary(summary: string): string {
+  const trimmed = summary.trim();
+  if (!trimmed) return '';
+  const cjkCount = (trimmed.match(/[㐀-鿿]/gu) ?? []).length;
+  if (cjkCount < 2) return '';
+  const englishWords = (trimmed.match(/[A-Za-z]+(?:['’-][A-Za-z]+)*/g) ?? []).length;
+  if (englishWords >= 3 && englishWords > cjkCount) return '';
+  return trimmed;
+}
+
 function reasoningStateLabel(turn: LlmLiveTurnModel): string {
   if (turn.reasoningStreaming) return '正在思考…';
   if (turn.status === 'stopped') return '已停止';
@@ -92,6 +106,8 @@ export function LlmLiveTurn({ turn }: { turn: LlmLiveTurnModel }) {
   const reasoningOpen = manualReasoningOpen ?? turn.reasoningStreaming;
   const reasoningPanelId = `llm-reasoning-${turn.llmInvocationId}`;
   const summary = useMemo(() => reasoningSummaryLine(turn.reasoning), [turn.reasoning]);
+  // P2-2：折叠摘要只展示中文思考结论；英文 CoT 原文不进入步骤标题，折叠后仍可展开阅读。
+  const chineseSummary = useMemo(() => chineseDominantReasoningSummary(summary), [summary]);
   const busy = turn.reasoningStreaming || turn.contentStreaming;
   const toggleReasoning = () => {
     const next = !reasoningOpen;
@@ -105,8 +121,8 @@ export function LlmLiveTurn({ turn }: { turn: LlmLiveTurnModel }) {
       <button type="button" className={styles.reasoningToggle} aria-expanded={reasoningOpen}
         aria-controls={reasoningOpen ? reasoningPanelId : undefined} onClick={toggleReasoning}>
         <span className={styles.reasoningTitle}>{reasoningTitle(turn)}</span>
-        {!reasoningOpen && summary && <span className={styles.reasoningSummary}
-          data-testid="reasoning-summary" title={summary}>{summary}</span>}
+        {!reasoningOpen && chineseSummary && <span className={styles.reasoningSummary}
+          data-testid="reasoning-summary" title={chineseSummary}>{chineseSummary}</span>}
         <ChevronDown className={reasoningOpen ? styles.chevronOpen : undefined} size={14} aria-hidden="true" />
       </button>
       {reasoningOpen && <div id={reasoningPanelId}

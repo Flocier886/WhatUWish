@@ -1,5 +1,6 @@
-import { CircleAlert, LoaderCircle } from 'lucide-react';
+import { CircleAlert } from 'lucide-react';
 import { useMemo } from 'react';
+import { Spinner } from '@/components/ui';
 import type { ToolArgsDraft } from '@/domain/runtime/types';
 import { buildToolArgsDraftModel } from './tool-args-draft-model';
 import styles from './ToolDetailPanel.module.css';
@@ -16,7 +17,7 @@ export function ToolArgsDraftPanel({ draft }: { draft: ToolArgsDraft }) {
       <span className={`${styles.state} ${model.invalid ? styles.stateFailed : styles.stateRunning}`}>
         {model.invalid
           ? <CircleAlert size={13} aria-hidden="true" />
-          : <LoaderCircle className={styles.spin} size={13} aria-hidden="true" />}
+          : <Spinner size={13} />}
         {model.statusLabel}
       </span>
     </div>

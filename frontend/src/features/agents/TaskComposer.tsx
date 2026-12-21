@@ -81,7 +81,7 @@ function draftPersistenceMessage(persistence: DraftPersistence): string {
   return '浏览器本地存储不可用，当前草稿只保存在内存中，刷新后会丢失。';
 }
 
-export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onInjectRun, onSelect, onCreateSession, submitting, onSubmit, onEnsureSession, onSendPending, onSendPendingCancelled, suggestedTask, onSuggestedTaskUsed, focusInputToken, draftKey, draft, onDraftChange, draftPersistence, uploads: uploadsProp, onOpenRunningRun, contextUsage, cachedPromptTokens, supersedeBanner, supersedeNotice, conversationSelections = [], onRemoveConversationSelection, onClearConversationSelections, codeComments = [], onRemoveCodeComment, onClearCodeComments, webElements = [], onRemoveWebElement, onClearWebElements, contextBudgetNotice }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; /** S2b：最近一次 Run 的实测上下文；undefined 表示无 Run，null 表示等待用量。 */ contextUsage?: ContextUsage | null; /** S2b：同一 Run 的 tokenSummary.cachedPromptTokens；0 也要如实显示。 */ cachedPromptTokens?: number | null; onCancelRun?(runId: string): void; /** T-20261210-86 运行中加入指导；结果映射与清空由本组件负责。 */ onInjectRun?(runId: string, text: string): Promise<InjectRunResult>; onSelect(agentId: string): void; onCreateSession?(): void; submitting: boolean; onSubmit(task: string, fileIds?: string[], sessionIdOverride?: string): Promise<SendRunOutcome>; /** 打开 409 RUN_IN_PROGRESS 返回的已有任务；缺省用整页跳转兜底。 */ onOpenRunningRun?(path: string): void; /** 空会话首次发送前创建会话；返回 undefined 表示创建失败。 */ onEnsureSession?(): Promise<string | undefined>; /** 发送点击即触发，随真实阶段更新待启动反馈。 */ onSendPending?(task: string, stage: PendingRunStage, attachments: PendingAttachmentInfo[]): void; onSendPendingCancelled?(): void; suggestedTask?: string; onSuggestedTaskUsed?(): void; /** T-20261210-97：首页建议填入后把焦点移到文本域；只变聚焦，不改控件结构。 */ focusInputToken?: number; draftKey?: string; /** 受控草稿：由 ComposerProvider 持有，跨会话切换不丢。 */ draft?: string; onDraftChange?(value: string): void; /** 受控草稿未能写入 sessionStorage 时给出就地提示。 */ draftPersistence?: DraftPersistence; uploads?: ReturnType<typeof useAttachmentUploads>; /** T-20261212-148：编辑并重跑进入后的一次性内联模式条。 */ supersedeBanner?: { text: string; dismissLabel: string; onDismiss(): void }; /** T-20261212-148：重新生成/回退等非草稿错误或状态提示。 */ supersedeNotice?: { tone: 'info' | 'warning' | 'error'; text: string }; /** T-20261214-181：当前会话已引用的对话片段；只序列化进 prompt，不新增请求字段。 */ conversationSelections?: readonly ConversationSelectionAttachment[]; onRemoveConversationSelection?(id: string): void; onClearConversationSelections?(): void; codeComments?: readonly CodeCommentAttachment[]; onRemoveCodeComment?(id: string): void; onClearCodeComments?(): void; /** T-20261214-193：网页元素只在 prompt 尾块序列化，不新增请求字段。 */ webElements?: readonly WebElementAttachment[]; onRemoveWebElement?(id: string): void; onClearWebElements?(): void; /** 三类上下文合计超 24 条/24k 序列化长度的原因。 */ contextBudgetNotice?: string }) {
+export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRunId, cancelling = false, onCancelRun, onInjectRun, onSelect, onCreateSession, submitting, onSubmit, onEnsureSession, onSendPending, onSendPendingCancelled, suggestedTask, onSuggestedTaskUsed, focusInputToken, draftKey, draft, onDraftChange, draftPersistence, uploads: uploadsProp, onOpenRunningRun, contextUsage, cachedPromptTokens, contextSettled = false, supersedeBanner, supersedeNotice, conversationSelections = [], onRemoveConversationSelection, onClearConversationSelections, codeComments = [], onRemoveCodeComment, onClearCodeComments, webElements = [], onRemoveWebElement, onClearWebElements, contextBudgetNotice }: { agents: AgentSummary[]; selectedAgentId?: string; sessionId?: string; activeRunId?: string; cancelling?: boolean; /** S2b：最近一次 Run 的实测上下文；undefined 表示无 Run，null 表示等待用量。 */ contextUsage?: ContextUsage | null; /** S2b：同一 Run 的 tokenSummary.cachedPromptTokens；0 也要如实显示。 */ cachedPromptTokens?: number | null; /** Run 已终态：无实测/无缓存计数时不再显示等待文案。 */ contextSettled?: boolean; onCancelRun?(runId: string): void; /** T-20261210-86 运行中加入指导；结果映射与清空由本组件负责。 */ onInjectRun?(runId: string, text: string): Promise<InjectRunResult>; onSelect(agentId: string): void; onCreateSession?(): void; submitting: boolean; onSubmit(task: string, fileIds?: string[], sessionIdOverride?: string): Promise<SendRunOutcome>; /** 打开 409 RUN_IN_PROGRESS 返回的已有任务；缺省用整页跳转兜底。 */ onOpenRunningRun?(path: string): void; /** 空会话首次发送前创建会话；返回 undefined 表示创建失败。 */ onEnsureSession?(): Promise<string | undefined>; /** 发送点击即触发，随真实阶段更新待启动反馈。 */ onSendPending?(task: string, stage: PendingRunStage, attachments: PendingAttachmentInfo[]): void; onSendPendingCancelled?(): void; suggestedTask?: string; onSuggestedTaskUsed?(): void; /** T-20261210-97：首页建议填入后把焦点移到文本域；只变聚焦，不改控件结构。 */ focusInputToken?: number; draftKey?: string; /** 受控草稿：由 ComposerProvider 持有，跨会话切换不丢。 */ draft?: string; onDraftChange?(value: string): void; /** 受控草稿未能写入 sessionStorage 时给出就地提示。 */ draftPersistence?: DraftPersistence; uploads?: ReturnType<typeof useAttachmentUploads>; /** T-20261212-148：编辑并重跑进入后的一次性内联模式条。 */ supersedeBanner?: { text: string; dismissLabel: string; onDismiss(): void }; /** T-20261212-148：重新生成/回退等非草稿错误或状态提示。 */ supersedeNotice?: { tone: 'info' | 'warning' | 'error'; text: string }; /** T-20261214-181：当前会话已引用的对话片段；只序列化进 prompt，不新增请求字段。 */ conversationSelections?: readonly ConversationSelectionAttachment[]; onRemoveConversationSelection?(id: string): void; onClearConversationSelections?(): void; codeComments?: readonly CodeCommentAttachment[]; onRemoveCodeComment?(id: string): void; onClearCodeComments?(): void; /** T-20261214-193：网页元素只在 prompt 尾块序列化，不新增请求字段。 */ webElements?: readonly WebElementAttachment[]; onRemoveWebElement?(id: string): void; onClearWebElements?(): void; /** 三类上下文合计超 24 条/24k 序列化长度的原因。 */ contextBudgetNotice?: string }) {
   const [internalTask, setInternalTask] = useState(() => readDraft(draftKey));
   const controlledDraft = draft !== undefined;
   const task = controlledDraft ? draft : internalTask;
@@ -764,11 +764,11 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
               autoFocus={false} triggerRef={agentTriggerRef} itemTabIndex={0}
               onOpenChange={(next) => { setAgentMenuOpen(next); if (next) setToolsOpen(false); }}
               trigger={(triggerProps) => <Button {...triggerProps} className="wb-agent-picker-trigger" size="sm" variant="ghost"
+                leadingIcon={<Bot size={15} aria-hidden="true" />} trailingIcon={<ChevronDown size={13} aria-hidden="true" />}
+                title={selectedAgent?.name ?? '选择可用 Agent'}
                 disabled={selectableAgents.length === 0}>
-                <Bot size={15} aria-hidden="true" />
-                <span>{selectedAgent ? selectedAgent.name : '选择可用 Agent'}</span>
-                <ChevronDown size={14} aria-hidden="true" />
-              </Button>}>
+                {selectedAgent ? selectedAgent.name : '选择可用 Agent'}
+                </Button>}>
               <div className="wb-agent-picker-menu-title">选择可用 Agent</div>
               {selectableAgents.length === 0 && <div className="wb-agent-picker-empty">当前没有可用 Agent</div>}
               {selectableAgents.map((agent) => {
@@ -789,7 +789,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
             ? (showInjectAction ? 'Ctrl/Cmd+Enter 加入指导' : '运行中')
             : 'Enter 发送'}</span>
         </div>
-        {/* T-86 390 修复：指导/停止独立成动作行，窄屏换到第二行，避免被工具区溢出覆盖。 */}
+        {/* 指导/停止独立成组，工具区按实际余宽收起文字。 */}
         <div className="wb-composer-actions">
           {showInjectAction && <Button size="md" variant="secondary" className="wb-inject-button"
             onClick={() => { void injectGuidance(); }} loading={injecting} loadingLabel="正在加入…"
@@ -797,7 +797,7 @@ export function TaskComposer({ agents, selectedAgentId, sessionId = '', activeRu
             加入指导
           </Button>}
           {/* T-20261214-178：上下文/缓存紧邻发送/停止按钮，位于动作行内。 */}
-          {contextUsage !== undefined && <ContextRing usage={contextUsage} cachedPromptTokens={cachedPromptTokens} />}
+          {contextUsage !== undefined && <ContextRing usage={contextUsage} cachedPromptTokens={cachedPromptTokens} settled={contextSettled} />}
           {activeRunId ? <IconButton ref={actionButtonRef} variant="primary" size="sm" label={cancelling ? (slowCancel ? '重试停止运行' : '正在停止运行') : '停止运行'}
             disabled={cancelling && !slowCancel}
             title={cancelling ? (slowCancel ? '仍在等待服务端确认停止，可再次点击' : '正在停止…') : '停止运行'}

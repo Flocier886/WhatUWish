@@ -1,9 +1,14 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RuntimeDataSource } from '@/gateways/RuntimeDataSource';
 import { AppError } from '@/gateways/app-error';
 import { QueryProvider } from '@/app/query/QueryProvider';
 import { SessionProvider, useSessionContext } from './SessionProvider';
+
+vi.mock('@/gateways/ConversationFileApi', () => ({
+  conversationFileApi: { list: vi.fn(async () => [{ fileId: 'f-1' }, { fileId: 'f-2' }]) },
+}));
 
 const sessionA = { sessionId: 's-a', title: 'A', updatedAt: '2026-12-01T00:00:00Z', runCount: 1 };
 const sessionB = { sessionId: 's-b', title: 'B', updatedAt: '2026-12-02T00:00:00Z', runCount: 2 };
@@ -38,16 +43,24 @@ function Probe() {
   const {
     sessionId, sessionViewState, sessions, sessionList, sessionListActive, sessionsHasMore,
     sessionsError, sessionsErrorKind, selectSession, loadMoreSessions, searchSessions,
+    refreshSessions, loadSessionDeletionImpact, sessionLifecycleEnabled,
   } = useSessionContext();
+  const [impact, setImpact] = useState('IDLE');
   return <>
     <output data-testid="session-state">{`${sessionId}|${sessionViewState}`}</output>
     <output data-testid="sessions-error">{`${String(sessionsError)}|${sessionsErrorKind ?? 'NONE'}`}</output>
     <output data-testid="sessions">{sessions.map((session) => session.sessionId).join(',')}</output>
+    <output data-testid="lifecycle">{String(sessionLifecycleEnabled)}</output>
+    <output data-testid="impact">{impact}</output>
     <output data-testid="list">{`${sessionList.map((session) => session.sessionId).join(',')}|${String(sessionListActive)}|${String(sessionsHasMore)}`}</output>
     <button type="button" onClick={() => void selectSession('s-b')}>选择 B</button>
     <button type="button" onClick={() => void selectSession('s-a')}>选择 A</button>
     <button type="button" onClick={() => void loadMoreSessions()}>更多</button>
     <button type="button" onClick={() => void searchSessions('needle')}>搜索</button>
+    <button type="button" onClick={() => void refreshSessions()}>刷新</button>
+    <button type="button" onClick={() => {
+      void loadSessionDeletionImpact('s-b').then((value) => setImpact(`${value.runCount}|${value.fileCount}|${value.artifactCount}`));
+    }}>统计影响</button>
   </>;
 }
 
@@ -168,5 +181,45 @@ describe('SessionProvider', () => {
 
     await waitFor(() => expect(screen.getByTestId('list')).toHaveTextContent('s-a|true|false'));
     expect(listSessions).toHaveBeenLastCalledWith({ q: 'needle', archived: false, limit: 20 });
+  });
+
+  it('D175：sessionLifecycle 能力切换后丢弃旧游标重新分页', async () => {
+    let lifecycle = true;
+    const listSessions = vi.fn(async (options?: { after?: string }) => ({
+      sessions: options?.after ? [sessionB, sessionA] : [sessionB],
+      nextCursor: options?.after ? undefined : 'cursor-1',
+      hasMore: !options?.after,
+      capabilities: { sessionLifecycle: lifecycle },
+    }));
+    renderProvider(createDataSource({ listSessions }));
+
+    await waitFor(() => expect(screen.getByTestId('lifecycle')).toHaveTextContent('true'));
+    await waitFor(() => expect(screen.getByTestId('list')).toHaveTextContent('s-b|false|true'));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '更多' })); });
+    await waitFor(() => expect(screen.getByTestId('list')).toHaveTextContent('s-b,s-a|false|false'));
+    expect(listSessions).toHaveBeenNthCalledWith(2, { archived: false, after: 'cursor-1', limit: 20 });
+
+    lifecycle = false;
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '刷新' })); });
+    await waitFor(() => expect(screen.getByTestId('lifecycle')).toHaveTextContent('false'));
+    await waitFor(() => expect(listSessions).toHaveBeenLastCalledWith({ archived: false, limit: 20 }));
+    await waitFor(() => expect(listSessions).toHaveBeenCalledTimes(5));
+    expect(listSessions).toHaveBeenLastCalledWith({ archived: false, limit: 20 });
+    expect(screen.getByTestId('list')).toHaveTextContent('s-b|false|true');
+  });
+
+  it('D184：摘要已有 artifactCount 时删除影响统计不扫描 Replay', async () => {
+    const getConversation = vi.fn(async () => ({ session: sessionB, replays: [], hasMore: false }));
+    const listSessions = vi.fn(async () => ({
+      sessions: [{ ...sessionB, runCount: 5, artifactCount: 3 }],
+      hasMore: false,
+    }));
+    renderProvider(createDataSource({ listSessions, getConversation }));
+
+    await waitFor(() => expect(screen.getByTestId('sessions')).toHaveTextContent('s-b'));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '统计影响' })); });
+
+    await waitFor(() => expect(screen.getByTestId('impact')).toHaveTextContent('5|2|3'));
+    expect(getConversation).not.toHaveBeenCalled();
   });
 });

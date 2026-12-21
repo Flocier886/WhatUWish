@@ -15,6 +15,15 @@ export interface ArtifactLibraryQuery {
   type?: string;
   sessionId?: string;
   q?: string;
+  /** ISO-8601 时间下界；空串不发送。 */
+  createdAfter?: string;
+}
+
+export interface ArtifactBatchDeleteResult {
+  requested: number;
+  deleted: number;
+  notFound: number;
+  items: { artifactId: string; status: 'DELETED' | 'NOT_FOUND' }[];
 }
 
 function listPath(query: ArtifactLibraryQuery): string {
@@ -27,8 +36,17 @@ function listPath(query: ArtifactLibraryQuery): string {
   if (sessionId) params.set('sessionId', sessionId);
   const q = query.q?.trim();
   if (q) params.set('q', q);
+  const createdAfter = query.createdAfter?.trim();
+  if (createdAfter) params.set('createdAfter', createdAfter);
   const search = params.toString();
   return `/api/v1/artifacts${search ? `?${search}` : ''}`;
+}
+
+/** 批量下载响应是二进制 zip；失败分支后端仍返回 JSON envelope，统一转为 AppError。 */
+async function readZip(response: Response): Promise<Blob> {
+  if (response.ok) return response.blob();
+  await readEnvelope<never>(response);
+  throw new Error('批量下载失败');
 }
 
 /** 全局产物库只消费契约中的安全字段；storageKey/storageRef 不进入前端。 */
@@ -57,5 +75,25 @@ export const artifactLibraryApi = {
       headers: { Accept: 'application/json' },
     });
     await readEnvelope<void>(response);
+  },
+
+  /** 批量软删除；逐项返回 DELETED / NOT_FOUND，部分失败不抛错。 */
+  async batchDelete(artifactIds: string[]): Promise<ArtifactBatchDeleteResult> {
+    const response = await apiFetch('/api/v1/artifacts/batch-delete', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ artifactIds }),
+    });
+    return readEnvelope<ArtifactBatchDeleteResult>(response);
+  },
+
+  /** 批量下载：成功返回 zip Blob；404/409/413 等错误由 envelope 转 AppError。 */
+  async batchDownload(artifactIds: string[]): Promise<Blob> {
+    const response = await apiFetch('/api/v1/artifacts/batch-download', {
+      method: 'POST',
+      headers: { Accept: 'application/zip', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ artifactIds }),
+    });
+    return readZip(response);
   },
 };

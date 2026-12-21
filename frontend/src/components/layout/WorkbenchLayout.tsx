@@ -11,6 +11,17 @@ import { MoreMenu } from '@/features/command/MoreMenu';
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+/** 桌面侧栏默认展开；仅记忆用户主动收起后的偏好，移动端抽屉不读此偏好。 */
+export const DESKTOP_NAV_COLLAPSED_STORAGE_KEY = 'whatuwish:desktop-nav-collapsed';
+
+function readDesktopNavCollapsed(): boolean {
+  try { return window.localStorage.getItem(DESKTOP_NAV_COLLAPSED_STORAGE_KEY) === 'true'; } catch { return false; }
+}
+
+function writeDesktopNavCollapsed(collapsed: boolean) {
+  try { window.localStorage.setItem(DESKTOP_NAV_COLLAPSED_STORAGE_KEY, String(collapsed)); } catch { /* 本地存储不可用时仅保留内存状态。 */ }
+}
+
 interface WorkbenchLayoutProps {
   title: string;
   subtitle?: string;
@@ -27,6 +38,7 @@ export function WorkbenchLayout({ title, subtitle, actions, children, titleAs = 
   const chatMatch = useMatch('/c/:sessionId');
   const runMatch = useMatch('/c/:sessionId/runs/:runId');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [desktopNavCollapsed, setDesktopNavCollapsed] = useState(readDesktopNavCollapsed);
   const [commandOpen, setCommandOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [offline, setOffline] = useState(() => typeof navigator !== 'undefined' && navigator.onLine === false);
@@ -39,6 +51,10 @@ export function WorkbenchLayout({ title, subtitle, actions, children, titleAs = 
   const mobileSearchRef = useRef<HTMLInputElement>(null);
   const focusSearchOnMobileOpenRef = useRef(false);
   const activeSessionId = chatMatch?.params.sessionId ?? runMatch?.params.sessionId ?? state.activeSessionId;
+
+  useEffect(() => {
+    writeDesktopNavCollapsed(desktopNavCollapsed);
+  }, [desktopNavCollapsed]);
 
   useEffect(() => {
     if (mobileNavOpen && focusSearchOnMobileOpenRef.current) {
@@ -112,8 +128,8 @@ export function WorkbenchLayout({ title, subtitle, actions, children, titleAs = 
     <SessionSidebar
       sessions={sessions}
       activeSessionId={activeSessionId}
-      collapsed={false}
-      collapsible={false}
+      collapsed={mobile ? false : desktopNavCollapsed}
+      collapsible={!mobile}
       mobile={mobile}
       hasMore={sessionsHasMore}
       loadingMore={sessionsLoadingMore}
@@ -121,7 +137,7 @@ export function WorkbenchLayout({ title, subtitle, actions, children, titleAs = 
       onSearchQueryChange={setSessionSearchQuery}
       searchInputRef={searchInputRef}
       footer={<AccountMenu />}
-      onToggle={() => undefined}
+      onToggle={() => { if (!mobile) setDesktopNavCollapsed((value) => !value); }}
       onCreate={createAndOpenSession}
       onSelect={selectSession}
       onLoadMore={() => { void loadMoreSessions(); }}
@@ -137,9 +153,9 @@ export function WorkbenchLayout({ title, subtitle, actions, children, titleAs = 
           setMobileNavOpen(true);
         }}><Menu size={18} aria-hidden="true" /></IconButton>
         <div className="wb-title" data-title-as={titleAs}>
-          {titleAs === 'h1'
-            ? <h1 className="wb-title-text">{title}</h1>
-            : <div className="wb-title-text">{title}</div>}
+          {title && (titleAs === 'h1'
+            ? <h1 className="wb-title-text" title={title}>{title}</h1>
+            : <div className="wb-title-text" title={title}>{title}</div>)}
           {subtitle && <small>{subtitle}</small>}
         </div>
         <button ref={commandTriggerRef} type="button" className="wb-command-trigger" aria-label="搜索或命令 ⌘K"

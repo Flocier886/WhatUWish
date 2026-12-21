@@ -1,6 +1,6 @@
 import { sanitizeContextUsage, sanitizeTokenSummary } from '@/domain/runtime/observability';
 import type { AgentSummary, CancelRunResult, ConversationSnapshot, DeleteSessionResult, DesktopControlPayload, ReportContentDeltaPayload, RevertRunResult, RunReplay, RunStatus, RunSummary, RuntimeEvent, SessionPage, SessionRunSummary, SessionRunSummaryPage, SessionSummary, StartRunCommand, ToolProgressPayload, UserInputOption, UserInputRequest, UserInputStatus } from '@/domain/runtime/types';
-import type { ListSessionsOptions, RunEventAttachOptions, RunEventCursorHandler, RuntimeDataSource, SessionUpdatePatch, UserInputAnswerAck, UserInputAnswerCommand, UserInputAnswerItem, UserInputQuestion } from './RuntimeDataSource';
+import type { ListSessionsOptions, RunEventAttachOptions, RunEventCursorHandler, RuntimeDataSource, SessionFollowOptions, SessionUpdatePatch, UserInputAnswerAck, UserInputAnswerCommand, UserInputAnswerItem, UserInputQuestion } from './RuntimeDataSource';
 import { apiFetch } from './apiFetch';
 import { readEnvelope } from './api-envelope';
 import { AppError, isAppError, malformedResponse } from './app-error';
@@ -12,7 +12,7 @@ type RuntimeAgentResponse = {
 };
 type RuntimeSessionResponse = {
   sessionId?: unknown; title?: unknown; updatedAt?: unknown; lastActiveAt?: unknown; runCount?: unknown; latestQueryText?: unknown;
-  status?: unknown; latestSummaryText?: unknown; pinned?: unknown; archived?: unknown;
+  status?: unknown; latestSummaryText?: unknown; pinned?: unknown; archived?: unknown; artifactCount?: unknown;
 };
 type RuntimeRunResponse = {
   runId?: unknown; sessionId?: unknown; requestId?: unknown; agentId?: unknown; task?: unknown; status?: unknown;
@@ -75,6 +75,13 @@ export interface SessionRunSummarySource {
   listSessionRunSummaries?(sessionId: string, options?: SessionRunSummaryOptions): Promise<SessionRunSummaryPage>;
 }
 
+const SESSION_NOT_FOUND_CODES = new Set(['NOT_FOUND', 'RESOURCE_NOT_FOUND']);
+
+/** D172：统一错误契约下识别“会话不存在”，供未落账空会话壳兜底使用。 */
+function isSessionNotFoundError(cause: unknown): boolean {
+  return isAppError(cause) && cause.status === 404 && SESSION_NOT_FOUND_CODES.has(cause.code);
+}
+
 const eventTypes = new Set<RuntimeEvent['eventType']>([
   'RUN_STARTED', 'INPUT_FILE', 'RUN_STATUS', 'LLM_RESPONSE', 'LLM_REASONING', 'LLM_STREAM_DELTA',
   // T-155/T-156：工具参数 live-only 增量必须放行 SSE；reducer 只进草稿、不进 replay。
@@ -101,6 +108,41 @@ function ensureRuntimeEvent(candidate: unknown, run: RunSummary): RuntimeEvent {
   if (event.runId !== run.runId || event.requestId !== run.requestId || event.sessionId !== run.sessionId
     || (run.agentId && event.agentId !== run.agentId)) {
     throw malformedResponse('收到的运行事件与当前连接关联信息不一致。');
+  }
+  if (event.eventType === 'TOOL_PROGRESS') ensureToolProgress(event);
+  if (event.eventType === 'REPORT_CONTENT_DELTA') ensureReportContentDelta(event);
+  return event;
+}
+
+/**
+ * 会话跟随流事件校验：单连接只允许一个 Run，且必须属于请求的 sessionId。
+ * 事件信封与 per-run 路径相同；`TOOL_PROGRESS`/`REPORT_CONTENT_DELTA` 复用受控校验。
+ */
+function ensureSessionFollowEvent(
+  candidate: unknown,
+  sessionId: string,
+  expected: { runId?: string; requestId?: string; agentId?: string },
+): RuntimeEvent {
+  if (!candidate || typeof candidate !== 'object') throw malformedResponse('收到的会话跟随事件不是对象。');
+  const event = candidate as RuntimeEvent;
+  if (event.schemaVersion !== 'v1' || !event.eventId || !eventTypes.has(event.eventType)
+    || !Number.isInteger(event.sequence) || event.sequence < 1) {
+    throw malformedResponse('收到的会话跟随事件不符合 Runtime Event v1 协议。');
+  }
+  if (event.sessionId !== sessionId) throw malformedResponse('收到的会话跟随事件与当前会话不一致。');
+  if (typeof event.runId !== 'string' || !event.runId.trim()
+    || typeof event.requestId !== 'string' || !event.requestId.trim()
+    || typeof event.agentId !== 'string' || !event.agentId.trim()) {
+    throw malformedResponse('收到的会话跟随事件缺少稳定的 Run 关联字段。');
+  }
+  if (expected.runId && event.runId !== expected.runId) {
+    throw malformedResponse('会话跟随流混入了其他 Run 的事件。');
+  }
+  if (expected.requestId && event.requestId !== expected.requestId) {
+    throw malformedResponse('会话跟随流的事件关联信息不一致。');
+  }
+  if (expected.agentId && event.agentId !== expected.agentId) {
+    throw malformedResponse('会话跟随流的事件关联信息不一致。');
   }
   if (event.eventType === 'TOOL_PROGRESS') ensureToolProgress(event);
   if (event.eventType === 'REPORT_CONTENT_DELTA') ensureReportContentDelta(event);
@@ -209,6 +251,10 @@ function mapSession(item: RuntimeSessionResponse, cached?: SessionSummary): Sess
     pinned: typeof item.pinned === 'boolean' ? item.pinned : cached?.pinned ?? false,
     archived: typeof item.archived === 'boolean' ? item.archived : cached?.archived ?? false,
   };
+  const artifactCount = typeof item.artifactCount === 'number' && Number.isFinite(item.artifactCount)
+    ? Math.max(0, Math.floor(item.artifactCount))
+    : cached?.artifactCount;
+  if (artifactCount !== undefined) session.artifactCount = artifactCount;
   if (typeof item.status === 'string') session.status = item.status;
   else if (cached?.status) session.status = cached.status;
   if (typeof item.latestSummaryText === 'string') session.latestSummaryText = item.latestSummaryText;
@@ -610,6 +656,82 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
     await this.consumeEventStream(response, options.run, listener, options.signal, onCursor);
   }
 
+  /**
+   * 会话级跟随：GET /api/v1/runtime-events/sessions/{sessionId}/events。
+   * 响应头 `X-Run-Id` 给出目标 Run；无活跃 Run 时服务端回放后正常关闭，不算断线。
+   */
+  async followSessionEvents(
+    sessionId: string,
+    listener: (event: RuntimeEvent) => void,
+    options: SessionFollowOptions,
+    onCursor?: RunEventCursorHandler,
+  ): Promise<void> {
+    const headers: Record<string, string> = { Accept: 'text/event-stream' };
+    if (options.lastEventId) headers['Last-Event-ID'] = options.lastEventId;
+    const response = await apiFetch(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}/events`, {
+      headers, signal: options.signal,
+    });
+    if (!response.ok) {
+      // SSE 建立前失败是 JSON envelope；404 表示会话不可跟随，由调用方决定是否静默。
+      await readEnvelope<never>(response);
+    }
+    if (!response.body) throw networkFailure('会话跟随连接不可读取。');
+    const headerRunId = response.headers.get('X-Run-Id')?.trim() || undefined;
+    if (headerRunId) options.onTarget?.(headerRunId);
+    await this.consumeSessionFollowStream(response, sessionId, headerRunId, listener, options.signal, onCursor);
+  }
+
+  /** 会话跟随帧解析：复用 SSE 解析/心跳语义；正常 EOF 不当作断线（replay-only 会主动关闭）。 */
+  private async consumeSessionFollowStream(
+    response: Response,
+    sessionId: string,
+    headerRunId: string | undefined,
+    listener: (event: RuntimeEvent) => void,
+    signal: AbortSignal,
+    onCursor?: RunEventCursorHandler,
+  ): Promise<void> {
+    const reader = response.body?.getReader();
+    if (!reader) throw networkFailure('会话跟随响应不可读取。');
+    const abort = () => { void reader.cancel(); };
+    signal.addEventListener('abort', abort, { once: true });
+    const expected: { runId?: string; requestId?: string; agentId?: string } = {};
+    if (headerRunId) expected.runId = headerRunId;
+    try {
+      const decoder = new TextDecoder();
+      let pending = '';
+      const deliverFrame = (rawFrame: string) => {
+        const frame = parseFrame(rawFrame);
+        if (!frame || frame.event !== 'runtime-event' || !frame.data) return;
+        let candidate: unknown;
+        try {
+          candidate = JSON.parse(frame.data);
+        } catch {
+          throw malformedResponse('会话跟随输出包含无法解析的事件。');
+        }
+        const event = ensureSessionFollowEvent(candidate, sessionId, expected);
+        expected.runId ??= event.runId;
+        expected.requestId ??= event.requestId;
+        expected.agentId ??= event.agentId;
+        onCursor?.(frame.id ?? event.eventId);
+        listener(event);
+      };
+      while (!signal.aborted) {
+        const part = await reader.read();
+        if (part.done) break;
+        const split = splitFrames(pending + decoder.decode(part.value, { stream: true }));
+        pending = split.rest;
+        split.frames.forEach(deliverFrame);
+      }
+      if (signal.aborted) return;
+      const tail = splitFrames(pending + decoder.decode());
+      tail.frames.forEach(deliverFrame);
+      if (tail.rest.trim()) deliverFrame(tail.rest);
+    } finally {
+      signal.removeEventListener('abort', abort);
+      reader.releaseLock();
+    }
+  }
+
   /** POST /run 与 GET 续流共用：解析 id/多行 data/心跳，终态前关闭按可重试错误上报。 */
   private async consumeEventStream(
     response: Response,
@@ -741,19 +863,25 @@ export class RuntimeEventApiDataSource implements RuntimeDataSource {
     const query = new URLSearchParams({ limit: String(limit) });
     if (after) query.set('after', after);
     const response = await apiFetch(`/api/v1/runtime-events/sessions/${encodeURIComponent(sessionId)}?${query.toString()}`, { headers: { Accept: 'application/json' } });
-    if (response.status === 404 && !after && pending && pending.runCount === 0) {
-      return { session: pending, replays: [], hasMore: false };
+    try {
+      const detail = await readEnvelope<RuntimeSessionHistoryResponse>(response);
+      if (!detail?.session || !Array.isArray(detail.replays)) throw malformedResponse('历史会话详情缺少必要字段。');
+      const session = mapSession(detail.session);
+      if (session.sessionId !== sessionId) throw malformedResponse('历史会话详情与请求的 sessionId 不一致。');
+      const replays = detail.replays.map(mapHistoricalRun);
+      if (replays.some((replay) => replay.run.sessionId !== sessionId)) throw malformedResponse('历史会话包含了其他 Session 的 Run。');
+      const nextCursor = typeof detail.nextCursor === 'string' ? detail.nextCursor : undefined;
+      const hasMore = detail.hasMore === true && Boolean(nextCursor);
+      this.sessions.set(sessionId, session);
+      return { session, replays, nextCursor, hasMore };
+    } catch (cause) {
+      // D172：按统一 error envelope / error.code 识别会话不存在，不再裸看 HTTP 404；
+      // 仅未落账空会话（文件凭据壳）在首页场景兜底为空快照，其余错误原样抛出。
+      if (!after && pending && pending.runCount === 0 && isSessionNotFoundError(cause)) {
+        return { session: pending, replays: [], hasMore: false };
+      }
+      throw cause;
     }
-    const detail = await readEnvelope<RuntimeSessionHistoryResponse>(response);
-    if (!detail?.session || !Array.isArray(detail.replays)) throw malformedResponse('历史会话详情缺少必要字段。');
-    const session = mapSession(detail.session);
-    if (session.sessionId !== sessionId) throw malformedResponse('历史会话详情与请求的 sessionId 不一致。');
-    const replays = detail.replays.map(mapHistoricalRun);
-    if (replays.some((replay) => replay.run.sessionId !== sessionId)) throw malformedResponse('历史会话包含了其他 Session 的 Run。');
-    const nextCursor = typeof detail.nextCursor === 'string' ? detail.nextCursor : undefined;
-    const hasMore = detail.hasMore === true && Boolean(nextCursor);
-    this.sessions.set(sessionId, session);
-    return { session, replays, nextCursor, hasMore };
   }
 
   async listRuns(sessionId: string): Promise<RunSummary[]> {

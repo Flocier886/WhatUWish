@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient } from '@tanstack/react-query';
 import type { PropsWithChildren } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -89,6 +89,38 @@ describe('查询层', () => {
     const second = renderHook(() => useSessionListQuery(source, filters), options);
     await waitFor(() => expect(second.result.current.isSuccess).toBe(true));
     expect(listSessions).toHaveBeenCalledTimes(1);
+  });
+
+  it('D175：能力代次变化后丢弃旧游标，从无 after 的首屏重新分页', async () => {
+    const listSessions = vi.fn(async (options?: { after?: string }) => ({
+      sessions: options?.after
+        ? [{ sessionId: 's-2', title: '第二页', updatedAt: '', runCount: 0 }]
+        : [{ sessionId: 's-1', title: '首屏', updatedAt: '', runCount: 0 }],
+      nextCursor: options?.after ? undefined : 'cursor-v1',
+      hasMore: !options?.after,
+    }));
+    const source = createDataSource({ listSessions });
+    const client = createTestClient();
+    let generation = 0;
+    const { result, rerender } = renderHook(
+      () => useSessionListQuery(source, filters, { lifecycleGeneration: generation }),
+      { wrapper: wrapper(client) },
+    );
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    await waitFor(() => expect(result.current.hasNextPage).toBe(true));
+    await act(async () => { await result.current.fetchNextPage(); });
+    await waitFor(() => expect(listSessions).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(result.current.data?.pages).toHaveLength(2));
+    expect(listSessions).toHaveBeenNthCalledWith(2, { archived: false, after: 'cursor-v1', limit: 20 });
+
+    generation = 1;
+    rerender();
+    await waitFor(() => expect(listSessions).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(result.current.isFetching).toBe(false));
+    expect(listSessions).toHaveBeenLastCalledWith({ archived: false, limit: 20 });
+    expect(result.current.data?.pages).toHaveLength(1);
+    expect(result.current.data?.pages[0].sessions.map((session) => session.sessionId)).toEqual(['s-1']);
   });
 
   it('重试策略只接受网络/5xx', () => {

@@ -22,6 +22,26 @@ export function clearHomeReturn(): void {
   pendingHomeReturn = null;
 }
 
+/**
+ * T-280：删除当前活动会话成功后旧侧栏/WorkbenchLayout 随路由卸载，不能把焦点留在 body。
+ * 一次性内存意图交给首页在挂载后把焦点还给输入框（下一可操作目标）；不写 URL/存储。
+ */
+let pendingHomeFocusAfterDelete = false;
+
+export function requestHomeFocusAfterDelete(): void {
+  pendingHomeFocusAfterDelete = true;
+}
+
+export function consumeHomeFocusAfterDelete(): boolean {
+  const pending = pendingHomeFocusAfterDelete;
+  pendingHomeFocusAfterDelete = false;
+  return pending;
+}
+
+export function clearHomeFocusAfterDelete(): void {
+  pendingHomeFocusAfterDelete = false;
+}
+
 export type ContinuationFocusIntent = 'terminal' | 'running' | 'waiting';
 
 export interface ContinuationEntry {

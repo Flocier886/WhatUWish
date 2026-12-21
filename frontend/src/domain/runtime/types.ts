@@ -1,3 +1,5 @@
+import type { ArtifactViewV1 } from './artifact-view';
+
 export type AgentAvailability = 'AVAILABLE' | 'UNAVAILABLE';
 export type RunStatus = 'QUEUED' | 'CONNECTING' | 'RUNNING' | 'WAITING_USER_INPUT' | 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'DISCONNECTED';
 
@@ -41,6 +43,8 @@ export interface SessionSummary {
   title: string;
   updatedAt: string;
   runCount: number;
+  /** 会话内可见输出产物数（与产物库同口径）；旧后端缺失时保持 undefined。 */
+  artifactCount?: number;
   messageCount?: number;
   /** T-03 会话生命周期；旧后端不返回时视为 false。 */
   pinned?: boolean;
@@ -177,6 +181,11 @@ export interface InputFilePayload {
   status: 'AVAILABLE' | 'UNAVAILABLE';
 }
 
+export type {
+  ArtifactPreviewUnavailable, ArtifactVersionViewV1, ArtifactViewAccessV1, ArtifactViewPreviewV1,
+  ArtifactViewProvenanceV1, ArtifactViewV1,
+} from './artifact-view';
+
 export interface ArtifactReference {
   artifactId: string;
   runId?: string;
@@ -195,9 +204,9 @@ export interface ArtifactReference {
   preview?: ArtifactPreviewDescriptor;
   /**
    * T-05 ArtifactViewV1；由 event-reducer 白名单清洗后注入。
-   * 这里用 unknown 过渡，避免 domain → features 的类型依赖；查看器通过 contractView 结构校验后读取。
+   * T-309 D179：类型已下沉到 domain/runtime/artifact-view，不再用 unknown 过渡。
    */
-  view?: unknown;
+  view?: ArtifactViewV1;
 }
 
 export interface RunStartedPayload { status: RunStatus; task: string }
@@ -450,6 +459,21 @@ export interface RunWaitingUserInputPayload {
   options?: UserInputOption[];
   allowFreeText?: boolean;
   expiresAt?: string;
+  /** 多题等待事件的规范化题目与已答内容（旧事件可能没有）。 */
+  questions?: Array<{
+    id: string;
+    header?: string;
+    question: string;
+    options: UserInputOption[];
+    multiSelect?: boolean;
+    allowOther?: boolean;
+  }>;
+  answers?: Array<{ questionId: string; optionIds?: string[]; text?: string }>;
+  /** 问题生命周期（PENDING/ANSWERED/EXPIRED/CANCELLED）；status 仍是事件状态 WAITING_USER_INPUT。 */
+  requestStatus?: UserInputStatus;
+  answeredAt?: string;
+  resumeRequestId?: string;
+  resumeRunId?: string;
 }
 
 export type RuntimePayload =

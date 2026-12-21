@@ -76,12 +76,16 @@ export function refreshSession(): Promise<AuthSession | null> {
   return refreshPromise;
 }
 
-/** refresh/登出不能触发再次刷新；登录/注册的 401 是凭据错误，也不得触发刷新或登录态回退。 */
+/**
+ * refresh/登出不能触发再次刷新；登录/注册的 401 是凭据错误，也不得触发刷新或登录态回退。
+ * 按路径精确匹配，避免 /api/auth/logout-all 被 logout 前缀误豁免。
+ */
 function isRefreshExempt(path: string): boolean {
-  return path.startsWith('/api/auth/refresh')
-    || path.startsWith('/api/auth/logout')
-    || path.startsWith('/api/auth/login')
-    || path.startsWith('/api/auth/register');
+  const pathname = path.split('?')[0];
+  return pathname === '/api/auth/refresh'
+    || pathname === '/api/auth/logout'
+    || pathname === '/api/auth/login'
+    || pathname === '/api/auth/register';
 }
 
 async function send(path: string, init: RequestInit): Promise<Response> {

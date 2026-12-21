@@ -1,28 +1,26 @@
 .card {
   max-width: 520px;
   padding: 13px 15px;
-  border: 1px solid #d7e1e2;
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
-  background: #f7fbfa;
+  background: var(--surface-soft);
 }
 
 .heading {
   display: flex;
   align-items: center;
   gap: 7px;
-  color: #29484b;
+  color: var(--ink);
   font-size: var(--fs-ui);
 }
 
-.heading span {
+.statusBadge {
   margin-left: auto;
-  color: #64777a;
-  font-size: var(--fs-meta);
 }
 
 .card p {
   margin: 9px 0 12px;
-  color: #47565a;
+  color: var(--ink-soft);
   font-size: var(--fs-meta);
   line-height: 1.6;
   overflow-wrap: anywhere;
@@ -40,20 +38,27 @@
   align-items: center;
   gap: 6px;
   padding: 0 10px;
-  border: 1px solid #b8cdcc;
+  border: 1px solid var(--line-strong);
   border-radius: 6px;
-  color: #345c60;
-  background: #fff;
+  color: var(--brand);
+  background: var(--surface);
   font-size: var(--fs-meta);
 }
 
 .actions button:last-child {
-  border-color: #295d64;
-  color: #fff;
-  background: #295d64;
+  border-color: var(--brand);
+  color: var(--surface);
+  background: var(--brand);
 }
 
 .actions button:disabled {
   opacity: .55;
   cursor: default;
+}
+
+/* T-20261216-271 P1-2：390 桌面接管按钮 48px。 */
+@media (max-width: 560px) {
+  .actions button {
+    min-height: var(--touch-min);
+  }
 }

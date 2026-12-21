@@ -1,51 +1,13 @@
 import type { ArtifactReference } from '@/domain/runtime/types';
+import type {
+  ArtifactPreviewUnavailable, ArtifactViewAccessV1, ArtifactViewPreviewV1,
+  ArtifactViewProvenanceV1, ArtifactViewV1,
+} from '@/domain/runtime/artifact-view';
 
-/**
- * T-05 冻结的 ArtifactViewV1（前端只消费安全字段）。
- * 这里独立定义而不是改 domain/runtime/types.ts：共享类型由 W1 接线时统一接入。
- */
-export interface ArtifactViewAccessV1 {
-  state: 'AVAILABLE' | 'UNAVAILABLE' | 'FORBIDDEN' | 'NOT_FOUND';
-  missingReason?: 'DELETED' | 'EXPIRED' | 'ACCESS_DENIED' | 'STORAGE_UNAVAILABLE' | 'UNKNOWN' | null;
-  missingMessage?: string | null;
-}
-
-export interface ArtifactViewPreviewV1 {
-  kind: string;
-  schemaVersion: string;
-  params?: Record<string, unknown> | null;
-}
-
-/**
- * T-166：后端在“访问可用、格式已识别、但文件超过该类型预览上限”时给出的原因。
- * 目前只有 OVERSIZE；旧数据/旧事件没有该字段。
- */
-export interface ArtifactPreviewUnavailable {
-  reason: 'OVERSIZE';
-  size: number;
-  limit: number;
-}
-
-export interface ArtifactViewProvenanceV1 {
-  sourceType?: string | null;
-  sourceName?: string | null;
-  toolInvocationId?: string | null;
-  toolCallId?: string | null;
-  stepNo?: number | null;
-  stage?: string | null;
-  /** T-07：生成该产物的 Run 原始任务；缺失为 null。 */
-  runTask?: string | null;
-}
-
-/** T-20261212-145：服务端受控版本读模型；versionId 不是 storageKey。 */
-export interface ArtifactVersionViewV1 {
-  versionId: string;
-  index: number;
-  createdAt?: string | null;
-  size?: number | null;
-  sourceToolName?: string | null;
-  current?: boolean;
-}
+export type {
+  ArtifactPreviewUnavailable, ArtifactVersionViewV1, ArtifactViewAccessV1, ArtifactViewPreviewV1,
+  ArtifactViewProvenanceV1, ArtifactViewV1,
+} from '@/domain/runtime/artifact-view';
 
 /** 归一化后的版本项；非法/敏感字段在进入查看器前已被丢弃。 */
 export interface ArtifactVersion {
@@ -55,40 +17,6 @@ export interface ArtifactVersion {
   size?: number;
   sourceToolName?: string;
   current: boolean;
-}
-
-export interface ArtifactViewV1 {
-  schemaVersion?: string;
-  artifactId: string;
-  reference?: string;
-  /** T-35 全局库 additive 字段：产物所属 Run；图片工作台为执行 ID。 */
-  runId?: string | null;
-  /** T-35 全局库 additive 字段：产物登记会话。 */
-  sessionId?: string | null;
-  /** T-35 全局库 additive 字段：账本原始文件名。 */
-  originFileName?: string | null;
-  /** T-35 全局库 additive 字段：ISO-8601 创建时间。 */
-  createdAt?: string | null;
-  name: string;
-  artifactType?: string;
-  mimeType?: string | null;
-  size?: number | null;
-  summary?: string | null;
-  visibility?: 'VISIBLE' | 'RESTRICTED';
-  primary?: boolean | null;
-  relativePath?: string | null;
-  access: ArtifactViewAccessV1;
-  preview?: ArtifactViewPreviewV1 | null;
-  /** T-166 additive：仅超限且格式已识别时出现；旧数据缺失。 */
-  previewUnavailable?: ArtifactPreviewUnavailable | null;
-  capabilities?: { preview?: boolean; download?: boolean };
-  provenance?: ArtifactViewProvenanceV1;
-  /** T-20261212-145 additive：含当前版本；旧产物缺失时按无历史处理。 */
-  versionCount?: number | null;
-  /** 当前版本句柄；不暴露 storageKey。 */
-  currentVersionId?: string | null;
-  /** 最旧→最新，当前版本最后；旧产物可空。 */
-  versions?: ArtifactVersionViewV1[] | null;
 }
 
 /** 归一化后的视图：扁平旧字段与 view 字段统一成同一读取面。 */
@@ -255,9 +183,9 @@ function normalizeProvenance(value: unknown, artifact: ArtifactReference): Artif
   };
 }
 
-/** 读取 artifact.view（W1 接线后存在）；这里只做结构校验，不信任敏感字段。 */
+/** 读取 artifact.view（W1 接线后存在）；只做结构校验，不信任敏感字段。 */
 export function contractView(artifact: ArtifactReference): ArtifactViewV1 | undefined {
-  const value = (artifact as ArtifactReference & { view?: unknown }).view;
+  const value: unknown = artifact.view;
   if (!value || typeof value !== 'object') return undefined;
   const candidate = value as Record<string, unknown>;
   if (!safeText(candidate.artifactId) || !safeText(candidate.name)) return undefined;
@@ -275,9 +203,14 @@ export function fromReference(artifact: ArtifactReference, options: ArtifactView
   const preview = view ? normalizePreview(view.preview) : normalizePreview(artifact.preview);
   // T-166：旧数据/旧事件没有该字段；非法值忽略，不伪造超限原因。
   const previewUnavailable = view ? safePreviewUnavailable(view.previewUnavailable) : undefined;
+  // D177：契约要求 view 必带 capabilities；残缺数据按 view.preview / 旧扁平支持位兜底，不再一律 false。
   const capabilities = {
-    preview: Boolean(view ? view.capabilities?.preview ?? false : artifact.previewSupported ?? preview),
-    download: Boolean(view ? view.capabilities?.download ?? false : artifact.downloadSupported ?? true),
+    preview: Boolean(view
+      ? view.capabilities?.preview ?? Boolean(preview)
+      : artifact.previewSupported ?? preview),
+    download: Boolean(view
+      ? view.capabilities?.download ?? artifact.downloadSupported ?? true
+      : artifact.downloadSupported ?? true),
   };
   const primary = view?.primary === true
     || Boolean(options.primaryArtifactId && options.primaryArtifactId === artifact.artifactId);

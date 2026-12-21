@@ -2,7 +2,7 @@
 
 .continuation {
   width: 100%;
-  max-width: 920px;
+  max-width: var(--content-width);
   margin: 24px auto 0;
 }
 

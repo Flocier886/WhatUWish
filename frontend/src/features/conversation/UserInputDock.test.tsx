@@ -51,6 +51,10 @@ describe('UserInputDock', () => {
 
     expect(screen.getByRole('heading', { name: '要用哪个口径统计本月新增用户？' })).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /按注册时间/ })).toBeInTheDocument();
+    // P2-1：占位示例不写死与题目无关的业务例子。
+    const freeText = screen.getByLabelText('补充说明（可选）');
+    expect(freeText).toHaveAttribute('placeholder', '可在此填写你的回答（可选）');
+    expect(freeText.getAttribute('placeholder')).not.toMatch(/企业账号|测试用户/);
     await user.click(screen.getByRole('radio', { name: /按首次登录/ }));
     await user.click(screen.getByRole('button', { name: '提交回答' }));
 

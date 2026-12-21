@@ -1,4 +1,4 @@
-import type { RunSummary, SessionSummary } from '@/domain/runtime/types';
+import type { RunSummary, SessionSummary, UserInputStatus } from '@/domain/runtime/types';
 import { formatSessionMeta } from '@/features/sessions/SessionRow';
 
 /** 内存活跃 Run 的两种用户可见形态；不读取 `session.status`。 */
@@ -56,13 +56,19 @@ export function selectContinuationActivity(
   runIdsBySession: Record<string, string[]>,
   runsById: Record<string, RunSummary>,
   unstoppableRunIds: ReadonlySet<string>,
+  userInputStatusByRunId?: Readonly<Record<string, UserInputStatus>>,
 ): ContinuationActivityInfo | undefined {
   const runIds = runIdsBySession[sessionId] ?? [];
   for (let index = runIds.length - 1; index >= 0; index -= 1) {
     const runId = runIds[index];
     const run = runsById[runId];
     if (!run || run.isSuperseded === true) continue;
-    if (run.status === 'WAITING_USER_INPUT') return { kind: 'waiting', runId };
+    if (run.status === 'WAITING_USER_INPUT') {
+      const questionStatus = userInputStatusByRunId?.[runId];
+      // 源 Run 回答后仍可能是 WAITING_USER_INPUT；问题已终结时不再显示“在等你回答”。
+      if (questionStatus === 'ANSWERED' || questionStatus === 'EXPIRED' || questionStatus === 'CANCELLED') continue;
+      return { kind: 'waiting', runId };
+    }
     if ((run.status === 'CONNECTING' || run.status === 'RUNNING') && !unstoppableRunIds.has(runId)) {
       return { kind: 'running', runId };
     }

@@ -1,3 +1,4 @@
+import { questionPresentation } from '@/features/conversation/process-status';
 import { ArrowLeft, Focus, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { useEffect, useState } from 'react';
@@ -5,9 +6,9 @@ import { Sheet } from '@/components/ui';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
 import { runtimeOperationStateLabel, runtimeStageStatusLabel, runtimeToolLabel } from '@/domain/runtime/runtime-operation-copy';
-import { toolGoalCopy, toolResultCopy } from '@/domain/runtime/run-timeline';
+import { runPrimaryArtifactId, toolGoalCopy, toolResultCopy } from '@/domain/runtime/run-timeline';
 import type {
-  ArtifactReference, DesktopControlPayload, RunSummary, RuntimeEvent, SessionSummary, ToolArgsDraft,
+  ArtifactReference, DesktopControlPayload, RunSummary, RuntimeEvent, SessionSummary, ToolArgsDraft, UserInputStatus,
 } from '@/domain/runtime/types';
 import type { ConversationFile as ConversationFileView } from '@/gateways/ConversationFileApi';
 import { DesktopPreviewPanel } from './DesktopPreviewPanel';
@@ -62,6 +63,8 @@ export interface RuntimeWorkspaceProps {
   onFocusedChange: (focused: boolean) => void;
   /** T-06 可选数据；W1 接线前缺省时按事件投影。 */
   runsById?: Record<string, RunSummary>;
+  /** HITL 问题生命周期快照；用于覆盖源 Run 的 WAITING_USER_INPUT 遗留状态。 */
+  userInputStatusByRunId?: Record<string, UserInputStatus>;
   eventsByRunId?: Record<string, RuntimeEvent[]>;
   replayStateByRunId?: Record<string, ReplayLoadState>;
   session?: SessionSummary;
@@ -114,6 +117,8 @@ function ActivityWorkspaceContent({ props }: { props: RuntimeWorkspaceProps }) {
     <ToolDetailPanel
       operation={operation}
       runId={target.runId}
+      runStatus={props.runsById?.[target.runId]?.status}
+      questionStatus={props.userInputStatusByRunId?.[target.runId]}
       artifacts={artifacts}
       historical={props.runsById?.[target.runId]?.isHistorical === true}
       id={`tool-detail-${operation.operationId}`}
@@ -171,14 +176,17 @@ function ProcessWorkspaceContent({ props, runId, events, operations }: {
     {overview}
     {operations.length > 0 && <section className={styles.operationList} aria-label="工具操作">
       <h3>工具操作</h3>
-      {operations.map((operation) => <button
+      {operations.map((operation) => {
+        const question = questionPresentation(operation, run?.status, props.userInputStatusByRunId?.[runId]);
+        return <button
         type="button"
         key={operation.operationId}
         onClick={() => props.onSelect({ kind: 'operation', runId, operationId: operation.operationId })}
       >
-        <span><strong>{runtimeToolLabel(operation.toolName, operation.isRich)}</strong><small>{toolGoalCopy(operation) ?? toolResultCopy(operation) ?? ''}</small></span>
-        <span>{runtimeOperationStateLabel(operation.state)}</span>
-      </button>)}
+        <span><strong>{question?.label ?? runtimeToolLabel(operation.toolName, operation.isRich)}</strong><small>{toolGoalCopy(operation) ?? toolResultCopy(operation) ?? ''}</small></span>
+        {!question && <span>{runtimeOperationStateLabel(operation.state)}</span>}
+      </button>;
+      })}
     </section>}
     {hasLlm && <LlmProcessList events={events} retry={retry} />}
   </div>;
@@ -202,9 +210,7 @@ function sessionArtifacts(props: RuntimeWorkspaceProps): ArtifactReference[] {
 function primaryArtifactIds(props: RuntimeWorkspaceProps): Record<string, string | undefined> {
   const result: Record<string, string | undefined> = {};
   props.sessionRunIds.forEach((runId) => {
-    const events = props.eventsByRunId?.[runId] ?? [];
-    const completed = [...events].reverse().find((event) => event.eventType === 'RUN_COMPLETED');
-    const primary = (completed?.payload as { primaryArtifactId?: string } | undefined)?.primaryArtifactId;
+    const primary = runPrimaryArtifactId(props.eventsByRunId?.[runId] ?? []);
     if (primary) result[runId] = primary;
   });
   return result;
@@ -228,11 +234,22 @@ function deepLinkArtifactIdFromUrl(): string | undefined {
   }
 }
 
+/** 没有显式 target 时默认选最新 Run；不依赖 sessionRunIds 的插入顺序。 */
+function defaultSelectedRunId(props: RuntimeWorkspaceProps): string | undefined {
+  const runs = props.sessionRunIds
+    .map((runId) => props.runsById?.[runId])
+    .filter((run): run is RunSummary => Boolean(run));
+  if (runs.length === props.sessionRunIds.length && runs.length > 0) {
+    return [...runs].sort((left, right) => (left.startedAt ?? '').localeCompare(right.startedAt ?? '')).at(-1)?.runId;
+  }
+  return props.sessionRunIds.at(-1);
+}
+
 function WorkspaceContent({ props }: { props: RuntimeWorkspaceProps }) {
   const requestedPanel = normalizeWorkspaceView(props.view);
   // URL 指向 desktop 但没有待处理接管时降级过程；W1 负责把 URL 一并改写。
   const panel = requestedPanel === 'desktop' && !hasPendingDesktop(props) ? 'process' : requestedPanel;
-  const selectedRunId = props.target?.runId ?? props.sessionRunIds.at(-1);
+  const selectedRunId = props.target?.runId ?? defaultSelectedRunId(props);
   const events = selectedRunId ? props.eventsByRunId?.[selectedRunId] ?? [] : [];
   const operations = selectedRunId ? props.operationsByRunId[selectedRunId] ?? [] : [];
   const artifacts = sessionArtifacts(props);
@@ -312,6 +329,10 @@ function titleFor(props: RuntimeWorkspaceProps, mobile = false): string {
   if (target.kind === 'args-draft') return '工具参数';
   const operation = props.operationsByRunId[target.runId]?.find((item) => item.operationId === target.operationId);
   if (target.kind === 'stage') return mobile ? operation?.stages.find((item) => item.stageId === target.stageId)?.label ?? '阶段详情' : operation?.toolName === 'deep_search_tool' ? '深度研究过程' : `${runtimeToolLabel(operation?.toolName ?? '', true)}过程`;
+  const question = operation && questionPresentation(
+    operation, props.runsById?.[target.runId]?.status, props.userInputStatusByRunId?.[target.runId],
+  );
+  if (question) return question.label;
   return operation?.isRich ? `${runtimeToolLabel(operation.toolName, true)}详情` : runtimeToolLabel(operation?.toolName ?? '工具详情');
 }
 
@@ -331,9 +352,10 @@ function Header({ props, mobile = false, onClose }: {
   const parentOperation = stageTarget
     ? props.operationsByRunId[stageTarget.runId]?.find((item) => item.operationId === stageTarget.operationId)
     : undefined;
-  const title = titleFor(props, mobile);
+  const mobileDocument = mobile && normalizeWorkspaceView(props.view) === 'artifacts' && props.target?.kind === 'artifact';
   const context = headerContext(props);
-  return <header className={styles.header}>
+  const title = mobileDocument ? context : titleFor(props, mobile);
+  return <header className={styles.header} data-mobile-document={mobileDocument || undefined}>
     <div className={styles.headerCopy}>
       {mobile && stageTarget
         ? <button
@@ -396,9 +418,9 @@ export function RuntimeWorkspace(props: RuntimeWorkspaceProps) {
       <Header props={props} mobile onClose={props.onEmbeddedClose} />
       <WorkspaceTabs props={props} />
       {desktopDegraded && <p className={styles.degradeNotice} role="status">该桌面接管已结束</p>}
-      <div className={styles.scroll} role="region" aria-label="运行详情内容" tabIndex={0}>
+      <section className={styles.scroll} role="region" aria-label="运行详情内容" tabIndex={0}>
         <WorkspaceContent props={props} />
-      </div>
+      </section>
     </div>;
   }
 
@@ -410,9 +432,9 @@ export function RuntimeWorkspace(props: RuntimeWorkspaceProps) {
         <Header props={props} />
         <WorkspaceTabs props={props} />
         {desktopDegraded && <p className={styles.degradeNotice} role="status">该桌面接管已结束</p>}
-        <div className={styles.scroll} role="region" aria-label="运行详情内容" tabIndex={0}>
+        <section className={styles.scroll} role="region" aria-label="运行详情内容" tabIndex={0}>
           <WorkspaceContent props={props} />
-        </div>
+        </section>
       </>}
     </aside>
     <Sheet open={props.mobileOpen} onClose={() => props.onMobileOpenChange(false)}
@@ -421,7 +443,7 @@ export function RuntimeWorkspace(props: RuntimeWorkspaceProps) {
       onCloseAutoFocus={(event) => { event.preventDefault(); props.onMobileCloseAutoFocus(); }}>
       <Header props={props} mobile onClose={() => props.onMobileOpenChange(false)} />
       <WorkspaceTabs props={props} />
-      <div className={styles.scroll} role="region" aria-label="运行详情内容" tabIndex={0}><WorkspaceContent props={props} /></div>
+      <section className={styles.scroll} role="region" aria-label="运行详情内容" tabIndex={0}><WorkspaceContent props={props} /></section>
     </Sheet>
   </>;
 }

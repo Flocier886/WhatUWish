@@ -606,7 +606,7 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
                   </label>
                   <textarea id={`user-input-text-${requestId}-${currentQuestion.id}`}
                     value={currentAnswer.text} disabled={disabled} maxLength={2000} rows={2}
-                    placeholder={currentQuestion.options.length > 0 ? '例如：只看企业账号，排除测试用户。' : '输入你的回答…'}
+                    placeholder={currentQuestion.options.length > 0 ? '可在此填写你的回答（可选）' : '输入你的回答…'}
                     aria-invalid={questionError ? true : undefined}
                     aria-describedby={questionError ? questionErrorId : undefined}
                     onChange={(event) => changeMultiText(currentQuestion, event.target.value)} />
@@ -637,7 +637,7 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
 
                 {allowFreeText && <Textarea id={`user-input-text-${requestId}`}
                   label={options.length > 0 ? '补充说明（可选）' : '回答'} value={text} disabled={disabled} maxLength={2000}
-                  rows={2} placeholder={options.length > 0 ? '例如：只看企业账号，排除测试用户。' : '输入你的回答…'}
+                  rows={2} placeholder={options.length > 0 ? '可在此填写你的回答（可选）' : '输入你的回答…'}
                   onChange={(event) => changeText(event.target.value)} />}
 
                 {options.length === 0 && !allowFreeText && <p className={styles.expiredNote}>这个问题没有提供可回答的选项，请停止该运行后重试。</p>}

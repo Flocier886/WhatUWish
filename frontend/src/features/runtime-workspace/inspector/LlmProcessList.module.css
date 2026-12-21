@@ -33,14 +33,27 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.reasoningToggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.reasoningToggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+.reasoningToggleLabel { color: var(--muted); font-size: var(--fs-meta); white-space: nowrap; }
+.reasoningPanel { min-width: 0; }
 .failedBadge {
   margin-left: auto;
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
-  color: var(--danger);
-  background: var(--danger-soft);
-  font-size: var(--fs-meta);
-  font-weight: 500;
+  flex: 0 0 auto;
 }
 .failedFacts {
   display: flex;

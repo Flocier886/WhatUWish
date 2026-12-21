@@ -1,10 +1,11 @@
+import { questionPresentation } from '@/features/conversation/process-status';
 import { AlertTriangle, CheckCircle2, CircleAlert, ExternalLink, Square, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
 import { runtimeOperationStateLabel } from '@/domain/runtime/runtime-operation-copy';
 import { askUserStatusLabel, mcpParameterSummary, parseMcpIdentity, type AskUserQuestionView, type AskUserSnapshotView } from '@/domain/runtime/run-timeline';
-import type { ArtifactReference } from '@/domain/runtime/types';
+import type { ArtifactReference, RunStatus, UserInputStatus } from '@/domain/runtime/types';
 import { ArtifactViewerShell } from '@/features/artifacts/ArtifactViewerShell';
 import { HttpArtifactContentDataSource } from '@/features/artifacts/gateway/HttpArtifactContentDataSource';
 import type { ArtifactContentDataSource } from '@/features/artifacts/gateway/ArtifactContentDataSource';
@@ -199,6 +200,10 @@ function AskUserQuestionBlock({ question, index, answer, answered }: {
 export interface ToolDetailPanelProps {
   operation: RuntimeOperation;
   runId: string;
+  /** 所属 Run 状态：终态后不再把未收口的 RUNNING 操作显示为“执行中”。 */
+  runStatus?: RunStatus;
+  /** HITL 问题生命周期；终态覆盖源 Run 遗留的 WAITING_USER_INPUT。 */
+  questionStatus?: UserInputStatus;
   artifacts?: ArtifactReference[];
   historical?: boolean;
   id?: string;
@@ -215,7 +220,7 @@ export interface ToolDetailPanelProps {
  * 失败先错误，旧 replay 不回退 observation，滚动态不伪造结果。
  */
 export function ToolDetailPanel({
-  operation, runId, artifacts = [], historical = false, id, sheet = false, embedded = false,
+  operation, runId, runStatus, questionStatus, artifacts = [], historical = false, id, sheet = false, embedded = false,
   onClose, artifactDataSource: dataSource = artifactDataSource,
 }: ToolDetailPanelProps) {
   const model = useMemo(() => buildToolDetailModel(operation), [operation]);
@@ -230,10 +235,15 @@ export function ToolDetailPanel({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [embedded, onClose]);
 
-  const cancelled = operation.state === 'FAILED'
-    && (/RUN_CANCELLED/i.test(operation.errorCode ?? '') || /RUN_CANCELLED|cancelled|canceled|已停止|取消/iu.test(operation.errorMessage ?? ''));
-  const failed = operation.state === 'FAILED' && !cancelled;
   const running = operation.state === 'RUNNING';
+  const runSettled = runStatus === 'COMPLETED' || runStatus === 'FAILED' || runStatus === 'CANCELLED';
+  const question = questionPresentation(operation, runStatus, questionStatus);
+  const cancelled = question?.status === 'CANCELLED' || (operation.state === 'FAILED'
+    && (/RUN_CANCELLED/i.test(operation.errorCode ?? '') || /RUN_CANCELLED|cancelled|canceled|已停止|取消/iu.test(operation.errorMessage ?? '')))
+    || (running && runStatus === 'CANCELLED');
+  const failed = operation.state === 'FAILED' && !cancelled;
+  const terminalIncomplete = running && runSettled && runStatus !== 'CANCELLED';
+  const displayRunning = running && !runSettled;
   const runningGoal = model.goal?.trim().replace(/[。！？!?；;，,…]$/u, '');
   const partial = operation.state === 'PARTIAL_SUCCESS';
   const hasRaw = Boolean(model.rawResult && model.rawResult.trim());
@@ -243,34 +253,38 @@ export function ToolDetailPanel({
     && model.family !== 'generic' && model.family !== 'mcp' && model.family !== 'ask-user'
     && !(model.family === 'edit' && model.edit && model.hasVisibleStructured);
 
-  return <div className={`${styles.panel} ${embedded ? styles.embedded : ''}`} id={id} role={!embedded && !sheet ? 'dialog' : undefined} aria-label={!embedded && !sheet ? `${model.title}详情` : undefined}>
-    <header className={styles.header}>
+  return <div className={`${styles.panel} ${embedded ? styles.embedded : ''}`} id={id} role={!embedded && !sheet ? 'dialog' : undefined} aria-label={!embedded && !sheet ? `${question?.label ?? model.title}详情` : undefined}>
+    {!(embedded && question?.status === 'CANCELLED') && <header className={styles.header}>
       <div className={styles.headerCopy}>
         {!embedded && <span className={styles.eyebrow}>工具详情</span>}
-        {!embedded && <h2>{model.title}</h2>}
+        {!embedded && <h2>{question?.label ?? model.title}</h2>}
         <div className={styles.headerMeta}>
-          <span className={`${styles.state} ${cancelled ? styles.stateCancelled : failed ? styles.stateFailed : running ? styles.stateRunning : partial ? styles.statePartial : styles.stateSuccess}`}>
-            {cancelled ? <Square size={13} aria-hidden="true" /> : failed ? <CircleAlert size={13} aria-hidden="true" /> : running ? null : partial ? <AlertTriangle size={13} aria-hidden="true" /> : <CheckCircle2 size={13} aria-hidden="true" />}
-            {cancelled ? '已停止' : runtimeOperationStateLabel(operation.state)}
+          <span className={`${styles.state} ${cancelled ? styles.stateCancelled : failed || terminalIncomplete ? styles.stateFailed : displayRunning ? styles.stateRunning : partial ? styles.statePartial : styles.stateSuccess}`}>
+            {cancelled ? <Square size={13} aria-hidden="true" /> : failed || terminalIncomplete ? <CircleAlert size={13} aria-hidden="true" /> : displayRunning ? null : partial ? <AlertTriangle size={13} aria-hidden="true" /> : <CheckCircle2 size={13} aria-hidden="true" />}
+            {cancelled ? '已停止' : terminalIncomplete ? '未完成' : runtimeOperationStateLabel(operation.state)}
           </span>
-          {!failed && (running || hasRaw || operation.presentation) && model.goal && <span className={styles.goal}>{model.goal}</span>}
+          {!failed && !cancelled && !terminalIncomplete && (running || hasRaw || operation.presentation) && model.goal && <span className={styles.goal}>{model.goal}</span>}
         </div>
       </div>
       {!embedded && <button ref={closeRef} type="button" className={styles.close} aria-label="关闭工具详情" title="关闭工具详情" onClick={onClose}><X size={18} /></button>}
-    </header>
+    </header>}
 
     <div className={styles.body}>
-      {cancelled && <section className={styles.cancelledBlock} role="status">
+      {cancelled && !question && <section className={styles.cancelledBlock} role="status">
         <Square size={16} aria-hidden="true" />
         <div><strong>已停止</strong><p>运行已停止，已收到结果已保留。</p></div>
       </section>}
       {failed && <ErrorFirst operation={operation} />}
+      {terminalIncomplete && <section className={styles.emptyBlock} role="status">
+        <strong>未完成</strong>
+        <p>运行结束前这个工具还没有返回结果。</p>
+      </section>}
       {partial && <section className={styles.warningBlock} role="status">
         <AlertTriangle size={16} aria-hidden="true" />
         <p>工具部分完成；已成功的内容保留，未完成项见下方说明。</p>
       </section>}
 
-      {!failed && running && <section className={styles.runningBlock} role="status">
+      {!failed && !cancelled && displayRunning && <section className={styles.runningBlock} role="status">
         <p>{runningGoal ? `运行中：${runningGoal}。` : '运行中。'}完成后显示结果。</p>
       </section>}
 
@@ -416,7 +430,7 @@ export function ToolDetailPanel({
       </section>}
 
       {!failed && !running && model.family === 'ask-user' && (model.askUser
-        ? <AskUserSection snapshot={model.askUser} />
+        ? <AskUserSection snapshot={question ? { ...model.askUser, requestStatus: question.status === 'CANCELLED' ? undefined : question.status } : model.askUser} />
         : <section className={styles.section}><h3>问题与回答</h3>
           <p className={styles.empty}>没有可展示的问题结构。</p></section>)}
 

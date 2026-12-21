@@ -78,10 +78,11 @@ describe('T-61 字号 token', () => {
 });
 
 describe('T-61 阅读宽度 token 与几何', () => {
-  it('阅读列 760、文字行宽 640、检查器最大 480', () => {
+  it('阅读列 760、文字行宽 640、检查器根默认 480，工作台桌面 560', () => {
     expect(rootToken(themeCss, '--content-width')).toBe('760px');
     expect(rootToken(themeCss, '--reading-measure')).toBe('640px');
     expect(rootToken(themeCss, '--inspector-width')).toBe('480px');
+    expect(blockFor(workbenchCss, '.wb-app')).toContain('--inspector-width: 560px');
   });
 
   it('终答与过程正文受 --reading-measure 限制', () => {
@@ -99,16 +100,16 @@ describe('T-61 阅读宽度 token 与几何', () => {
     expect(workbenchCss).not.toContain('--shell-inspector-width: 560px');
   });
 
-  it('1440 开检查器 docked 边距收到 20px，保证 prose ≥620', () => {
+  it('停靠后正文和输入框同按聊天列宽计算，不叠加滚动条边距', () => {
     expect(blockFor(workbenchCss, '.wb-chat-host-docked .conversation-stream'))
-      .toContain('width: min(calc(100% - 20px), var(--content-width))');
+      .toContain('width: min(100%, calc(100cqw - 48px), var(--reading-measure))');
   });
 
-  it('响应式四档按 D-074 接线', () => {
+  it('响应式四档按 D-074 / T-20261218-404 接线', () => {
     expect(mediaFor(workbenchCss, '@media (max-width: 1400px)'))
-      .toContain('--inspector-width: clamp(301px, calc(100vw - 900px), 480px)');
+      .toContain('--inspector-width: clamp(301px, calc(100vw - 900px), 560px)');
     const narrow = mediaFor(workbenchCss, '@media (max-width: 1200px)');
-    expect(narrow).toContain('--inspector-width: clamp(265px, calc(100vw - 636px), 480px)');
+    expect(narrow).toContain('--inspector-width: clamp(265px, calc(100vw - 636px), 560px)');
     expect(narrow).toContain('.wb-app > .wb-rail');
     expect(narrow).toContain('display: none');
     expect(mediaFor(workbenchCss, '@media (max-width: 900px)')).toContain('width: 100%');

@@ -46,6 +46,10 @@
 .refreshButton:disabled { opacity: .45; }.empty { padding: 74px 0; border-top: 1px solid var(--line); color: var(--muted-soft); font-size: var(--fs-ui); text-align: center; }
 .batch { padding: 17px 0 24px; border-top: 1px solid var(--line); }.batchHeader { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
 .batchHeader p { min-width: 0; margin: 0; color: var(--ink); font-size: var(--fs-ui); font-weight: 600; line-height: 1.55; overflow-wrap: anywhere; }
+.batchHeaderActions { display: inline-flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.cancelButton { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 11px; border: 1px solid var(--line-strong); border-radius: 6px; color: var(--ink-soft); background: var(--surface); font: inherit; font-size: var(--fs-meta); cursor: pointer; }
+.cancelButton:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
+.cancelButton:disabled { opacity: .55; cursor: not-allowed; }
 .referenceName { display: block; color: var(--muted); font-size: var(--fs-meta); font-weight: 400; }
 .statusBadge { display: inline-flex; flex: 0 0 auto; }
 .summary { margin: 6px 0 0; color: var(--muted); font-size: var(--fs-meta); line-height: 1.5; }
@@ -119,4 +123,66 @@
   .dialogHeader { margin-bottom: 14px; }
   .dialogHeader .iconButton { width: 48px; height: 48px; flex-basis: 48px; }
   .previewDialog { inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; border-radius: 0; }
+}
+
+/* T-20261216-271 P1-2：390 图片工作台触控目标 ≥44（关闭/新建对话 48）。 */
+@media (max-width: 560px) {
+  .iconButton,
+  .attachButton,
+  .generateButton {
+    width: var(--touch-min);
+    height: var(--touch-min);
+    flex-basis: var(--touch-min);
+  }
+
+  .modeSwitch button {
+    min-height: 44px;
+  }
+
+  .reference {
+    width: 92px;
+    height: 92px;
+  }
+
+  .referenceActions button {
+    width: 40px;
+    height: 40px;
+  }
+
+  .addReference {
+    width: 92px;
+    height: 92px;
+  }
+
+  .selectAllButton,
+  .bulkButton,
+  .noticeAction,
+  .cancelButton,
+  .downloadButton,
+  .loadMore,
+  .doneButton,
+  .sessionNotice button {
+    min-height: 44px;
+  }
+
+  .refreshButton,
+  .downloadButton {
+    width: 44px;
+    height: 44px;
+  }
+
+  .selectBox {
+    width: 44px;
+    height: 44px;
+  }
+
+  .toolGroup button {
+    width: 44px;
+    height: 44px;
+  }
+
+  .previewClose {
+    width: var(--touch-min);
+    height: var(--touch-min);
+  }
 }

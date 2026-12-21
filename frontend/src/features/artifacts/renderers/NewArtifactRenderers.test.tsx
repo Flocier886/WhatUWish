@@ -54,8 +54,8 @@ describe('JSON renderer', () => {
       onTogglePath={onTogglePath}
     />);
     expect(screen.getByText('"报告"')).toBeInTheDocument();
-    expect(screen.getAllByText('1').length).toBeGreaterThan(0);
-    await user.click(screen.getByRole('button', { name: '折叠 $.items' }));
+    expect(screen.getByText('2')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '折叠 $.items，数组，2 项' }));
     expect(onTogglePath).toHaveBeenCalledWith('$.items');
     await user.click(screen.getByRole('button', { name: /复制/ }));
     await waitFor(() => expect(writeText).toHaveBeenCalled());

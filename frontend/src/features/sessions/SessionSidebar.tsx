@@ -2,11 +2,13 @@ import {
   Archive, FileText, FolderOpen, Image as ImageIcon, MessageSquare, MessageSquarePlus,
   PanelLeftClose, PanelLeftOpen,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button, EmptyState, ErrorState, IconButton, InlineNotice, Input, Skeleton } from '@/components/ui';
 import { parseSessionFilters, writeSessionFilters } from '@/app/query/sessionFilters';
+import { requestHomeFocusAfterDelete } from '@/features/home/resumeFocus';
 import { useRuntimeContext, type SessionDeletionImpact } from '@/app/RuntimeProvider';
+import { useComposerContext } from '@/app/providers/ComposerProvider';
 import type { SessionSummary } from '@/domain/runtime/types';
 import { DeleteSessionDialog } from './DeleteSessionDialog';
 import { SessionRow } from './SessionRow';
@@ -16,7 +18,7 @@ interface SessionSidebarProps {
   sessions: SessionSummary[];
   activeSessionId: string;
   collapsed: boolean;
-  /** 桌面常驻侧栏不再提供折叠；移动端抽屉也不需要。 */
+  /** 桌面侧栏默认展开并允许收起为窄轨道；移动端抽屉不提供折叠。 */
   collapsible?: boolean;
   hasMore?: boolean;
   loadingMore?: boolean;
@@ -39,6 +41,7 @@ export function SessionSidebar({ sessions, activeSessionId, collapsed, collapsib
     sessionList, sessionListActive, sessionsLoading, sessionsError, sessionLifecycleEnabled,
     searchSessions, updateSession, deleteSession, loadSessionDeletionImpact, refreshSessions,
   } = useRuntimeContext();
+  const { forgetSessionDraft } = useComposerContext();
   const [actionError, setActionError] = useState<string>();
   const [deleteTarget, setDeleteTarget] = useState<SessionSummary>();
   const [deleteImpact, setDeleteImpact] = useState<SessionDeletionImpact>();
@@ -48,10 +51,28 @@ export function SessionSidebar({ sessions, activeSessionId, collapsed, collapsib
   // lastAppliedUrl 同时标记“已写回 URL 的筛选”，避免写回后被同步 effect 再请求一次。
   const lastAppliedUrl = useRef<{ q: string; archived: boolean } | null>(null);
   const newSessionRef = useRef<HTMLButtonElement>(null);
+  const collapseToggleRef = useRef<HTMLButtonElement>(null);
+  const collapseToggleFocusPending = useRef(false);
+  const sidebarId = useId();
   const lastInputQuery = useRef<string | null>(null);
+  // D182：删除影响统计的请求序号；只接受当前打开的删除确认对应的最新结果。
+  const deleteImpactSeq = useRef(0);
   // URL 已发起、但受控输入还未同步到的值；用于避免输入 effect 把“迟到的 URL 值”当成用户清空。
   const pendingUrlQuery = useRef<string | null>(null);
   const collapsedRail = collapsed && !mobile;
+
+  /** 收起/展开会替换触发按钮本身；状态切换后把键盘焦点交还新的触发按钮。 */
+  useEffect(() => {
+    if (!collapseToggleFocusPending.current) return;
+    collapseToggleFocusPending.current = false;
+    collapseToggleRef.current?.focus({ preventScroll: true });
+  }, [collapsedRail]);
+
+  const handleCollapseToggle = () => {
+    if (!collapsible || mobile) return;
+    collapseToggleFocusPending.current = true;
+    onToggle();
+  };
   // 归档工作区有自己的 URL 与数据源；侧栏只负责最近会话，避免两个状态互相覆盖。
   const onArchivePage = location.pathname === '/archive';
   // 产物库/文件库也用 ?q= 表达本页搜索；侧栏只应在会话页同步 URL，避免两个搜索互相污染。
@@ -97,12 +118,14 @@ export function SessionSidebar({ sessions, activeSessionId, collapsed, collapsib
   }, [mobile, onArchivePage, onSessionSurface, searchQuery, searchSessions, sessionLifecycleEnabled, setSearchParams]);
 
   const requestDelete = (session: SessionSummary) => {
+    const seq = deleteImpactSeq.current + 1;
+    deleteImpactSeq.current = seq;
     setDeleteTarget(session);
     setDeleteImpact(undefined);
     setDeleteError(undefined);
     void loadSessionDeletionImpact(session.sessionId)
-      .then((impact) => setDeleteImpact(impact))
-      .catch(() => setDeleteImpact(undefined));
+      .then((impact) => { if (deleteImpactSeq.current === seq) setDeleteImpact(impact); })
+      .catch(() => { if (deleteImpactSeq.current === seq) setDeleteImpact(undefined); });
   };
 
   const confirmDelete = async () => {
@@ -116,27 +139,40 @@ export function SessionSidebar({ sessions, activeSessionId, collapsed, collapsib
       return;
     }
     const wasActive = deleteTarget.sessionId === activeSessionId;
+    // C2：删除非活动会话时 ChatPage 不会卸载，必须在这里清理该会话的 sessionStorage 草稿键。
+    forgetSessionDraft(deleteTarget.sessionId);
+    deleteImpactSeq.current += 1;
     setDeleteTarget(undefined);
     setDeleteImpact(undefined);
-    if (wasActive) navigate('/');
+    if (wasActive) {
+      // 从会话/库页跳回首页时整个 WorkbenchLayout 会卸载；首屏已挂载在 `/` 时沿用原回焦。
+      if (location.pathname !== '/') requestHomeFocusAfterDelete();
+      navigate('/');
+    }
   };
 
   if (collapsedRail) {
-    return <aside className="wb-rail wb-rail-collapsed" aria-label="会话导航">
-      <IconButton label="展开会话导航" size="sm" onClick={onToggle}><PanelLeftOpen size={18} aria-hidden="true" /></IconButton>
+    return <aside id={sidebarId} className="wb-rail wb-rail-collapsed" aria-label="会话导航">
+      <IconButton ref={collapseToggleRef} label="展开会话导航" title="展开会话导航" size="sm"
+        aria-expanded={false} aria-controls={sidebarId} onClick={handleCollapseToggle}>
+        <PanelLeftOpen size={18} aria-hidden="true" />
+      </IconButton>
     </aside>;
   }
 
   // 搜索/归档视图使用 Provider 独立分页；默认视图沿用路由容器传入的列表。
   const displayedSessions = sessionListActive || sessionList.length > 0 ? sessionList : sessions;
 
-  return <aside className={`wb-rail ${mobile ? 'wb-rail-inline' : ''}`} aria-label="会话导航">
+  return <aside id={sidebarId} className={`wb-rail ${mobile ? 'wb-rail-inline' : ''}`} aria-label="会话导航">
     <div className="wb-rail-head">
       <div className="wb-brand">
         <img src="/whatuwish-logo.png" alt="" />
-        <span><strong>WhatUWish</strong><small>Agent 工作台</small></span>
+        <span><strong>WhatUWish</strong></span>
       </div>
-      {!mobile && collapsible && <IconButton label="收起会话导航" size="sm" onClick={onToggle}><PanelLeftClose size={17} aria-hidden="true" /></IconButton>}
+      {!mobile && collapsible && <IconButton ref={collapseToggleRef} label="收起会话导航" title="收起会话导航" size="sm"
+        aria-expanded={true} aria-controls={sidebarId} onClick={handleCollapseToggle}>
+        <PanelLeftClose size={17} aria-hidden="true" />
+      </IconButton>}
     </div>
     <Button ref={newSessionRef} variant="secondary" block className={styles.newSession} leadingIcon={<MessageSquarePlus size={16} aria-hidden="true" />} onClick={onCreate}>新建对话</Button>
     <nav className="wb-primary-nav" aria-label="主要能力">
@@ -190,6 +226,6 @@ export function SessionSidebar({ sessions, activeSessionId, collapsed, collapsib
     {footer && <div className="wb-rail-foot">{footer}</div>}
     {deleteTarget && <DeleteSessionDialog session={deleteTarget} impact={deleteImpact} deleting={deleting} error={deleteError}
       fallbackFocusRef={newSessionRef}
-      onConfirm={() => { void confirmDelete(); }} onCancel={() => { if (!deleting) { setDeleteTarget(undefined); setDeleteImpact(undefined); setDeleteError(undefined); } }} />}
+      onConfirm={() => { void confirmDelete(); }} onCancel={() => { if (!deleting) { deleteImpactSeq.current += 1; setDeleteTarget(undefined); setDeleteImpact(undefined); setDeleteError(undefined); } }} />}
   </aside>;
 }

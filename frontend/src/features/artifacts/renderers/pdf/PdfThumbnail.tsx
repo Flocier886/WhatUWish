@@ -20,6 +20,7 @@ export const PDF_THUMBNAIL_MAX_RETRIES = 2;
 interface PdfThumbnailProps {
   document: PDFDocumentProxy;
   pageNumber: number;
+  width?: number;
   height: number;
   current: boolean;
   /** 是否在可视区 ± 缓冲/缓存窗口内；false 时不创建 canvas。 */
@@ -43,6 +44,7 @@ function releaseCanvas(canvas: HTMLCanvasElement | null): void {
 export const PdfThumbnail = memo(function PdfThumbnail({
   document,
   pageNumber,
+  width = PDF_THUMBNAIL_WIDTH,
   height,
   current,
   rendered,
@@ -73,7 +75,7 @@ export const PdfThumbnail = memo(function PdfThumbnail({
         const page = await document.getPage(pageNumber);
         if (cancelled) return;
         const natural = page.getViewport({ scale: 1 });
-        const scale = natural.width > 0 ? PDF_THUMBNAIL_WIDTH / natural.width : 1;
+        const scale = natural.width > 0 ? width / natural.width : 1;
         const viewport = page.getViewport({ scale });
         if (!canvas) throw new Error('Canvas 不可用');
         const context = canvas.getContext('2d');
@@ -96,7 +98,7 @@ export const PdfThumbnail = memo(function PdfThumbnail({
       renderTask?.cancel();
       releaseCanvas(canvas);
     };
-  }, [document, pageNumber, queue, rendered, retries]);
+  }, [document, pageNumber, queue, rendered, retries, width]);
 
   const retry = () => {
     if (retries >= PDF_THUMBNAIL_MAX_RETRIES) return;
@@ -109,7 +111,7 @@ export const PdfThumbnail = memo(function PdfThumbnail({
     data-pdf-thumbnail={pageNumber}
     data-thumbnail-mounted={rendered ? 'true' : 'false'}
     data-thumbnail-current={current ? 'true' : 'false'}
-    style={{ width: `${PDF_THUMBNAIL_WIDTH}px`, height: `${height}px` }}
+    style={{ width: `${width}px`, height: `${height}px` }}
   >
     <button
       type="button"

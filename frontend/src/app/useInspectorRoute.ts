@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import type { RuntimeWorkspaceView } from '@/features/runtime-workspace/runtime-workspace-target';
 
@@ -48,9 +48,9 @@ export function useInspectorRoute() {
   }, [setSearchParams]);
 
   const openPanel = useCallback((next: InspectorPanel = 'process', options?: { replace?: boolean }) => {
-    if (parseInspectorPanel(searchParams.get('panel')) === next) return;
+    if (panel === next) return;
     write((params) => { params.set('panel', next); }, options?.replace ?? false);
-  }, [searchParams, write]);
+  }, [panel, write]);
 
   const selectPanel = useCallback((next: InspectorPanel) => {
     // 切 tab 只表达“我要去哪个 tab”；产物列表优先，选中文件由点行单独写入 artifactId。
@@ -80,5 +80,7 @@ export function useInspectorRoute() {
     }, true);
   }, [write]);
 
-  return { panel, runParam, artifactId, openPanel, selectPanel, closePanel, selectArtifact };
+  // D092：返回对象保持引用稳定，避免依赖对象身份的 effect 在无关渲染中重复执行。
+  return useMemo(() => ({ panel, runParam, artifactId, openPanel, selectPanel, closePanel, selectArtifact }),
+    [panel, runParam, artifactId, openPanel, selectPanel, closePanel, selectArtifact]);
 }

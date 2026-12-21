@@ -47,6 +47,7 @@ async function waitForInspectorClosed() {
 
 describe('混合外壳结构', () => {
   beforeEach(() => {
+    window.localStorage.removeItem('whatuwish:desktop-nav-collapsed');
     window.localStorage.removeItem('runtime-active-session-id');
     window.sessionStorage.removeItem('runtime-active-session-id');
   });
@@ -55,7 +56,7 @@ describe('混合外壳结构', () => {
     Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
   });
 
-  it('桌面侧栏常驻，只保留品牌、新建、最近会话与账号，没有折叠入口', async () => {
+  it('桌面侧栏默认展开，折叠后可恢复品牌、新建、最近会话与账号', async () => {
     renderApp('/');
 
     await waitFor(() => expect(screen.getByRole('heading', { name: '把目标交给会持续执行的 Agent' })).toBeInTheDocument());
@@ -64,7 +65,11 @@ describe('混合外壳结构', () => {
     expect(within(rail).getByRole('button', { name: '新建对话' })).toBeInTheDocument();
     expect(within(rail).getByRole('navigation', { name: '会话列表' })).toBeInTheDocument();
     expect(within(rail).getByRole('button', { name: /账号菜单/ })).toBeInTheDocument();
-    expect(within(rail).queryByRole('button', { name: '收起会话导航' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '收起会话导航' }));
+    expect(screen.queryByRole('navigation', { name: '会话列表' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '展开会话导航' }));
+    expect(screen.getByRole('navigation', { name: '会话列表' })).toBeVisible();
+    expect(screen.getByRole('button', { name: '收起会话导航' })).toHaveFocus();
     // 首页与侧栏不重复渲染最近会话。
     expect(screen.queryByRole('region', { name: '最近会话' })).not.toBeInTheDocument();
   });

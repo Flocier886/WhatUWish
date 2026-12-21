@@ -32,7 +32,7 @@ export function UserInputMarker({
     return () => window.cancelAnimationFrame(frame);
   }, [snapshot.requestId, snapshot.status]);
 
-  if (runStatus === 'CANCELLED' || snapshot.status === 'CANCELLED') {
+  if (!answered && (runStatus === 'CANCELLED' || snapshot.status === 'CANCELLED')) {
     const hasContext = Boolean(snapshot.question) || snapshot.options.length > 0;
     return <div className={styles.answered} data-testid="user-input-marker" data-status="cancelled">
       <span className={styles.iconNeutral}><Square size={13} fill="currentColor" /></span>

@@ -2,11 +2,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ImageGenerationWorkbench } from './ImageGenerationWorkbench';
-import type { ImageGenerationWorkbenchDataSource } from './ImageGenerationWorkbenchDataSource';
+import { WorkbenchApiError, type ImageGenerationWorkbenchDataSource } from './ImageGenerationWorkbenchDataSource';
 
 function source(overrides: Partial<ImageGenerationWorkbenchDataSource> = {}): ImageGenerationWorkbenchDataSource {
   return {
     generate: vi.fn().mockResolvedValue({ executionId: 'execution-1', status: 'completed', summary: '图片生成完成', artifacts: [{ artifactId: 'artifact-1', name: 'output.png', accessState: 'AVAILABLE', previewSupported: true, downloadSupported: true, preview: { kind: 'image', schemaVersion: 'v1' } }] }),
+    cancel: vi.fn().mockResolvedValue({ executionId: 'execution-1', status: 'cancelling', accepted: true, retryable: true }),
     history: vi.fn().mockResolvedValue({ sessionId: 'session-image', pageNo: 1, pageSize: 12, total: 0, hasMore: false, items: [] }),
     loadPreview: vi.fn().mockResolvedValue(new Blob(['image'], { type: 'image/png' })),
     download: vi.fn().mockResolvedValue(new Blob(['image'], { type: 'image/png' })),
@@ -95,6 +96,7 @@ describe('ImageGenerationWorkbench', () => {
     fireEvent.click(screen.getByRole('button', { name: '生成' }));
 
     expect(await screen.findByText('上游图片服务暂时不可用')).toBeInTheDocument();
+    expect(screen.getByText('请检查模型配置或稍后重试；也可以刷新历史查看状态。')).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '图片描述' })).toHaveValue('失败请求');
     expect(screen.getAllByText('此前的作品').length).toBeGreaterThan(0);
     expect(dataSource.loadPreview).not.toHaveBeenCalled();
@@ -394,5 +396,100 @@ describe('ImageGenerationWorkbench', () => {
     expect(screen.getByRole('button', { name: '下载 one.png' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '全选' })).toBeDisabled();
     expect(screen.getByRole('button', { name: /下载所选/ })).toBeDisabled();
+  });
+
+  it('运行中显示停止按钮，提交中禁用，受理后进入取消中并刷新历史', async () => {
+    const generation = deferred<Awaited<ReturnType<ImageGenerationWorkbenchDataSource['generate']>>>();
+    const cancelResult = deferred<Awaited<ReturnType<ImageGenerationWorkbenchDataSource['cancel']>>>();
+    const cancel = vi.fn().mockReturnValue(cancelResult.promise);
+    const history = vi.fn().mockResolvedValue({ sessionId: 'session-image', pageNo: 1, pageSize: 12, total: 0, hasMore: false, items: [] });
+    const dataSource = source({ generate: vi.fn().mockReturnValue(generation.promise), cancel, history });
+    render(<ImageGenerationWorkbench sessionId="session-image" dataSource={dataSource} />);
+
+    fireEvent.change(screen.getByRole('textbox', { name: '图片描述' }), { target: { value: '长任务' } });
+    fireEvent.click(screen.getByRole('button', { name: '生成' }));
+    const cancelButton = await screen.findByRole('button', { name: '停止生成：长任务' });
+    fireEvent.click(cancelButton);
+
+    await waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
+    const executionId = cancel.mock.calls[0][0] as string;
+    expect(dataSource.generate).toHaveBeenCalledWith(expect.objectContaining({ executionId }));
+    const pendingButton = screen.getByRole('button', { name: '取消中：长任务' });
+    expect(pendingButton).toBeDisabled();
+
+    await act(async () => {
+      cancelResult.resolve({ executionId, status: 'cancelling', accepted: true, retryable: true });
+      await cancelResult.promise;
+    });
+    expect(await screen.findByText('已请求停止，正在等待图片生成结束。')).toBeInTheDocument();
+    expect(screen.getByText('取消中')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '取消中：长任务' })).toBeDisabled();
+    await waitFor(() => expect(history).toHaveBeenCalledTimes(2));
+
+    await act(async () => {
+      generation.resolve({ executionId, status: 'cancelled', summary: '图片生成已由用户取消。', errorMessage: '图片生成已由用户取消。', artifacts: [] });
+      await generation.promise;
+    });
+    expect(await screen.findByText('已取消')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /停止生成|取消中/ })).not.toBeInTheDocument();
+  });
+
+  it('取消返回已终态时更新状态并给出可读提示', async () => {
+    const generation = deferred<Awaited<ReturnType<ImageGenerationWorkbenchDataSource['generate']>>>();
+    const cancel = vi.fn().mockResolvedValue({ executionId: 'done', status: 'completed', accepted: false, retryable: false });
+    const dataSource = source({ generate: vi.fn().mockReturnValue(generation.promise), cancel });
+    render(<ImageGenerationWorkbench sessionId="session-image" dataSource={dataSource} />);
+
+    fireEvent.change(screen.getByRole('textbox', { name: '图片描述' }), { target: { value: '已完成任务' } });
+    fireEvent.click(screen.getByRole('button', { name: '生成' }));
+    fireEvent.click(await screen.findByRole('button', { name: '停止生成：已完成任务' }));
+
+    expect(await screen.findByText('图片生成已结束（已完成），已刷新当前状态。')).toBeInTheDocument();
+    expect(screen.getByText('已完成')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /停止生成/ })).not.toBeInTheDocument();
+    await act(async () => {
+      generation.resolve({ executionId: 'done', status: 'completed', summary: '图片生成完成', artifacts: [] });
+      await generation.promise;
+    });
+  });
+
+  it('取消冲突时显示可读错误、刷新历史并恢复按钮', async () => {
+    const generation = deferred<Awaited<ReturnType<ImageGenerationWorkbenchDataSource['generate']>>>();
+    const cancel = vi.fn().mockRejectedValue(new WorkbenchApiError('图片生成当前无法停止，请刷新后查看。', 'image_generation_not_cancellable'));
+    const history = vi.fn().mockResolvedValue({ sessionId: 'session-image', pageNo: 1, pageSize: 12, total: 0, hasMore: false, items: [] });
+    const dataSource = source({ generate: vi.fn().mockReturnValue(generation.promise), cancel, history });
+    render(<ImageGenerationWorkbench sessionId="session-image" dataSource={dataSource} />);
+
+    fireEvent.change(screen.getByRole('textbox', { name: '图片描述' }), { target: { value: '冲突任务' } });
+    fireEvent.click(screen.getByRole('button', { name: '生成' }));
+    fireEvent.click(await screen.findByRole('button', { name: '停止生成：冲突任务' }));
+
+    expect(await screen.findByText('图片生成当前无法停止，请刷新后查看。')).toBeInTheDocument();
+    await waitFor(() => expect(history).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByRole('button', { name: '停止生成：冲突任务' })).toBeEnabled());
+    await act(async () => {
+      generation.resolve({ executionId: 'conflict', status: 'failed', errorMessage: '生成失败', artifacts: [] });
+      await generation.promise;
+    });
+  });
+
+  it('历史中的运行中/取消中/已取消状态正确映射，运行中条目可取消', async () => {
+    const cancel = vi.fn().mockResolvedValue({ executionId: 'h-running', status: 'cancelling', accepted: true, retryable: true });
+    const history = vi.fn().mockResolvedValue({
+      sessionId: 'session-image', pageNo: 1, pageSize: 12, total: 3, hasMore: false,
+      items: [
+        { executionId: 'h-running', status: 'RUNNING', summary: '运行中任务', artifacts: [], startedAt: '2026-08-31T08:00:00Z' },
+        { executionId: 'h-cancelling', status: 'CANCELLING', summary: '取消中任务', artifacts: [], startedAt: '2026-08-31T08:00:00Z' },
+        { executionId: 'h-cancelled', status: 'CANCELLED', summary: '已取消任务', artifacts: [], startedAt: '2026-08-31T08:00:00Z' },
+      ],
+    });
+    render(<ImageGenerationWorkbench sessionId="session-image" dataSource={source({ cancel, history })} />);
+
+    expect(await screen.findByText('已取消')).toBeInTheDocument();
+    expect(screen.getByText('取消中')).toBeInTheDocument();
+    expect(screen.getByText('生成中')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '取消中：取消中任务' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '停止生成：运行中任务' }));
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith('h-running'));
   });
 });

@@ -265,6 +265,21 @@ describe('ToolDetailPanel（B 按需检查器）', () => {
     expect(dialog).not.toHaveTextContent('OBSERVATION_SECRET');
   });
 
+  it('P1-2：终态 Run 中 RUNNING 工具不再显示“执行中/运行中”', () => {
+    const { rerender } = render(<ToolDetailPanel operation={op({ state: 'RUNNING', toolResult: null })}
+      runId="run-1" runStatus="COMPLETED" onClose={vi.fn()} />);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).not.toHaveTextContent('执行中');
+    expect(dialog).not.toHaveTextContent('运行中');
+    expect(dialog).toHaveTextContent('未完成');
+    expect(dialog).toHaveTextContent('运行结束前这个工具还没有返回结果。');
+
+    rerender(<ToolDetailPanel operation={op({ state: 'RUNNING', toolResult: null })}
+      runId="run-1" runStatus="CANCELLED" onClose={vi.fn()} />);
+    expect(screen.getByRole('dialog')).toHaveTextContent('已停止');
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('执行中');
+  });
+
   it('失败先错误与下一步，不铺参数/原始结果', () => {
     draw(op({
       state: 'FAILED', argumentsSummary: 'SECRET_PARAM', errorMessage: '文件不存在',
@@ -367,6 +382,21 @@ describe('ToolDetailPanel（B 按需检查器）', () => {
     const dialog = screen.getByRole('dialog');
     expect(dialog).toHaveTextContent('已回答');
     expect(dialog).toHaveTextContent('已提交（未记录具体选项）');
+    expect(dialog).not.toHaveTextContent('等待回答');
+  });
+
+  it('源 Run 仍 WAITING_USER_INPUT 时，问题终态快照覆盖详情标题与状态', () => {
+    render(<ToolDetailPanel
+      operation={op({
+        toolName: 'ask_user',
+        toolResult: JSON.stringify({
+          questions: [{ id: 'q1', question: '继续吗？', options: [{ id: 'yes', label: '继续' }], multiSelect: false, allowOther: false }],
+          answers: [], requestStatus: 'PENDING',
+        }),
+      })}
+      runId="run-1" runStatus="WAITING_USER_INPUT" questionStatus="ANSWERED" onClose={vi.fn()} />);
+    const dialog = screen.getByRole('dialog', { name: '已回答详情' });
+    expect(dialog).toHaveTextContent('已回答');
     expect(dialog).not.toHaveTextContent('等待回答');
   });
 

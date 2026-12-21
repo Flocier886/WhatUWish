@@ -189,6 +189,8 @@
 .status[data-status="CONNECTING"] .dot,
 .status[data-status="PENDING"] .dot { background: var(--brand); }
 .status[data-status="WAITING_USER_INPUT"] .dot { background: var(--warning); }
+.status[data-status="ANSWERED"] .dot { background: var(--success); }
+.status[data-status="EXPIRED"] .dot { background: var(--muted); }
 .status[data-status="FAILED"] .dot { background: var(--danger); }
 .status[data-status="CANCELLED"] .dot { background: var(--muted-soft); }
 .status[data-status="COMPLETED"] .dot { background: var(--success); }
@@ -245,4 +247,20 @@
 @media (prefers-reduced-motion: reduce) {
   .toggle { transition: none; }
   .status[data-reconnecting="true"] .dot { animation: none; }
+}
+
+/* T-20261216-271 P1-2：390 逐轮导航入口/关闭/列表项 ≥44。 */
+@media (max-width: 560px) {
+  .toggle {
+    min-height: 44px;
+  }
+
+  .close {
+    width: 44px;
+    height: 44px;
+  }
+
+  .item {
+    min-height: 44px;
+  }
 }

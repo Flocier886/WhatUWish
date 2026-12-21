@@ -1,7 +1,9 @@
-import { useMemo } from 'react';
+import { isStoppedStep } from '@/features/conversation/process-status';
+import { useMemo, useState } from 'react';
+import { Badge } from '@/components/ui';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import { formatLatencyMs } from '@/domain/runtime/observability';
-import { sanitizeAssistantText, userFacingRunError } from '@/domain/runtime/run-timeline';
+import { sanitizeAssistantText, userFacingErrorCodeLabel, userFacingRunError } from '@/domain/runtime/run-timeline';
 import type { LlmFailedPayload, LlmResponsePayload, LlmRetryPayload, RuntimeEvent } from '@/domain/runtime/types';
 import { LlmRetryNotice } from './LlmRetryNotice';
 import styles from './LlmProcessList.module.css';
@@ -22,10 +24,41 @@ function reasoningDuration(value: number | null | undefined): number | undefined
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
+function ReasoningStep({ event, payload, index }: {
+  event: RuntimeEvent;
+  payload: LlmResponsePayload;
+  index: number;
+}) {
+  const [open, setOpen] = useState(false);
+  const text = sanitizeAssistantText(typeof payload.text === 'string' ? payload.text : '');
+  const durationMs = reasoningDuration(payload.durationMs);
+  const panelId = `llm-process-reasoning-${event.eventId}`;
+  const heading = <>
+    <span className={styles.stepNo}>{payload.stepNo ?? index + 1}</span>
+    <span className={styles.stepTitle}>深度思考</span>
+    {durationMs !== undefined && <span className={styles.reasoningDuration}>思考 {formatLatencyMs(durationMs)}</span>}
+  </>;
+  return <article className={`${styles.item} ${styles.reasoningItem}`}
+    data-testid={`llm-reasoning-${payload.llmInvocationId ?? event.eventId}`}>
+    <header className={styles.stepHead}>
+      {text
+        ? <button type="button" className={styles.reasoningToggle} aria-expanded={open}
+            aria-controls={open ? panelId : undefined} onClick={() => setOpen((value) => !value)}>
+            {heading}
+            <span className={styles.reasoningToggleLabel}>{open ? '收起思考' : '展开思考'}</span>
+          </button>
+        : heading}
+    </header>
+    {text
+      ? open && <div id={panelId} className={styles.reasoningPanel}><SafeMarkdown content={text} variant="answer" /></div>
+      : <p className={styles.empty}>这一步没有思考文本。</p>}
+  </article>;
+}
+
 /**
  * 过程 tab 的“模型步骤”段：正文使用完整 Markdown（真实表格 + 横向滚动），
  * 不是 compact 卡片，也不混入 toolResult。失败调用复用 FAILED 语义，
- * 显示模型、步骤、稳定错误码、可读文案与真实 latency。
+ * 显示模型、步骤、稳定错误码、可读文案与真实 latency。深度思考正文默认折叠。
  */
 export function LlmProcessList({ events, emptyText = '这次运行没有可展开的过程', retry }: LlmProcessListProps) {
   const steps = useMemo<LlmStep[]>(() => events
@@ -53,18 +86,30 @@ export function LlmProcessList({ events, emptyText = '这次运行没有可展�
     {steps.map((step, index) => {
       if (step.kind === 'failed') {
         const { payload } = step;
+        if (isStoppedStep(payload)) return <article key={step.event.eventId} className={styles.item}>
+          <header className={styles.stepHead}>
+            <span className={styles.stepNo}>{payload.stepNo ?? index + 1}</span>
+            <span className={styles.stepTitle}>模型步骤</span>
+            <Badge size="sm">已停止</Badge>
+          </header>
+          <dl className={styles.failedFacts}>
+            {payload.model && <div><dt>模型</dt><dd>{payload.model}</dd></div>}
+            {payload.latencyMs != null && <div><dt>耗时</dt><dd>{formatLatencyMs(payload.latencyMs)}</dd></div>}
+          </dl>
+        </article>;
         const message = userFacingRunError(payload.errorCode ?? undefined, payload.errorMessage ?? undefined)
           ?? '模型调用未完成。';
+        const reasonLabel = userFacingErrorCodeLabel(payload.errorCode, payload.errorCode ? '调用未完成' : undefined);
         return <article key={step.event.eventId} className={`${styles.item} ${styles.failedItem}`}
           data-testid={`llm-failed-${payload.llmInvocationId ?? step.event.eventId}`}>
           <header className={styles.stepHead}>
             <span className={styles.stepNo}>{payload.stepNo ?? '!'}</span>
             <span className={styles.stepTitle}>模型步骤</span>
-            <span className={styles.failedBadge}>未完成</span>
+            <Badge tone="danger" size="sm" className={styles.failedBadge}>未完成</Badge>
           </header>
           <dl className={styles.failedFacts}>
             {payload.model && <div><dt>模型</dt><dd>{payload.model}</dd></div>}
-            <div><dt>错误码</dt><dd><code>{payload.errorCode ?? '未提供'}</code></dd></div>
+            <div><dt>原因</dt><dd>{reasonLabel ?? '未提供'}</dd></div>
             {payload.latencyMs !== null && <div><dt>耗时</dt><dd>{formatLatencyMs(payload.latencyMs)}</dd></div>}
           </dl>
           <p className={styles.failedMessage}>{message}</p>
@@ -73,18 +118,7 @@ export function LlmProcessList({ events, emptyText = '这次运行没有可展�
       const { event, payload } = step;
       const text = sanitizeAssistantText(typeof payload.text === 'string' ? payload.text : '');
       if (step.kind === 'reasoning') {
-        const durationMs = reasoningDuration(payload.durationMs);
-        return <article key={event.eventId} className={`${styles.item} ${styles.reasoningItem}`}
-          data-testid={`llm-reasoning-${payload.llmInvocationId ?? event.eventId}`}>
-          <header className={styles.stepHead}>
-            <span className={styles.stepNo}>{payload.stepNo ?? index + 1}</span>
-            <span className={styles.stepTitle}>深度思考</span>
-            {durationMs !== undefined && <span className={styles.reasoningDuration}>思考 {formatLatencyMs(durationMs)}</span>}
-          </header>
-          {text
-            ? <SafeMarkdown content={text} variant="answer" />
-            : <p className={styles.empty}>这一步没有思考文本。</p>}
-        </article>;
+        return <ReasoningStep key={event.eventId} event={event} payload={payload} index={index} />;
       }
       return <article key={event.eventId} className={styles.item}>
         <header className={styles.stepHead}>

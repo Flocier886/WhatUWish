@@ -44,7 +44,20 @@
 .runSummaryText {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
   font-weight: 500;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+/* P2-1：摘要片段整体不折行，只在片段边界换行；单片段超长时省略，不撑破 390。 */
+.summaryPart {
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .replayFlag {
@@ -101,7 +114,12 @@
 }
 
 .hydrationError {
-  color: var(--red);
+  color: var(--ink-soft);
+}
+
+.hydrationError > svg {
+  flex: none;
+  color: var(--danger);
 }
 
 .progress {
@@ -109,6 +127,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 10px;
+  max-width: 100%;
   margin: 2px 0;
   padding: 0 2px;
   color: var(--muted);
@@ -116,19 +135,21 @@
   background: transparent;
   font-size: var(--text-sm);
   line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .progressFailed {
-  color: var(--red);
+  color: var(--ink-soft);
+  font-weight: 500;
 }
 
 .steps {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
-  gap: 2px;
-  margin: 2px 0 0 10px;
-  padding: 2px 0 2px 12px;
+  gap: 4px;
+  margin: 2px 0 0 4px;
+  padding: 2px 0 2px 10px;
   border-left: 1px solid var(--line);
   list-style: none;
 }
@@ -138,10 +159,10 @@
 .narrative {
   max-width: var(--reading-measure);
   margin: 0;
-  padding: 6px 0 8px 2px;
+  padding: 2px 0;
   color: var(--ink-soft);
   font-size: var(--text-body);
-  line-height: var(--lh-ui);
+  line-height: 1.75;
   overflow-wrap: anywhere;
 }
 
@@ -162,13 +183,14 @@
   align-items: center;
   gap: 8px;
   width: 100%;
+  min-width: 0;
   min-height: 34px;
   padding: 0 4px 0 2px;
   color: var(--ink-soft);
   border: 0;
   border-radius: var(--radius-button);
   background: transparent;
-  font-size: var(--text-body);
+  font-size: var(--text-sm);
   line-height: var(--lh-ui);
   text-align: left;
 }
@@ -205,8 +227,8 @@
   font-weight: 500;
 }
 
-.toolGroupHead[data-state='failed'] .toolGroupTitle,
-.toolGroupHead[data-state='partial-failure'] .toolGroupTitle { color: var(--red); }
+/* 失败/部分失败只给状态图标与轻量文字提示着色；不给整行/整段红字。 */
+.toolGroupHead[data-state='partial-failure'] .toolGroupTitle { color: var(--warning); }
 .toolGroupHead[data-state='partial'] .toolGroupTitle { color: var(--warning); }
 
 .toolGroupChevron {
@@ -222,9 +244,9 @@
 .toolGroupBody {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
+  gap: 6px;
   min-width: 0;
-  margin: 2px 0 2px 9px;
+  margin: 4px 0 4px 4px;
   padding: 2px 0 2px 9px;
   border-left: 1px solid var(--line);
   list-style: none;
@@ -238,16 +260,31 @@
   min-width: 0;
 }
 
-/* A：36px 单行工具行；无标签、无嵌套卡。::after 把命中区扩到 40px 而不加高视觉行。 */
+/* variant-b .tool-line：轻卡边框 + surface-soft；36px 单行，行为 13px。 */
+.toolRowWrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-1);
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 4px 0 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  background: var(--surface-soft);
+}
+
 .toolCard {
   position: relative;
   display: grid;
-  grid-template-columns: 18px auto minmax(0, 1fr) 16px auto 14px;
+  grid-template-columns: 18px minmax(0, auto) minmax(0, 1fr) 16px auto 14px;
   gap: 8px;
   align-items: center;
   width: 100%;
-  min-height: 36px;
-  padding: 0 4px 0 2px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0;
   border: 0;
   border-radius: var(--radius-button);
   background: transparent;
@@ -258,14 +295,6 @@
   content: "";
   position: absolute;
   inset: -2px 0;
-}
-
-.toolRowWrap {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
 }
 
 .toolSelected {
@@ -309,10 +338,6 @@
   place-items: center;
   width: 18px;
   height: 18px;
-  color: var(--muted);
-}
-
-.toolRunning .toolIcon {
   color: var(--brand);
 }
 
@@ -334,10 +359,14 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   color: var(--ink-soft);
-  font-size: var(--text-body);
+  font-size: var(--text-sm);
   font-weight: 500;
   line-height: var(--lh-ui);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -368,6 +397,7 @@
   line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .duration {
@@ -439,6 +469,19 @@
     display: none;
   }
 
+  /* C1：390 工具详情列较窄，允许两行折行，避免只剩 3–4 字+省略号；保持 13px 层级。 */
+  .toolDetail {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    padding: 2px 0;
+    line-height: 17px;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   /* 草稿行标题可能很长：窄屏允许收缩并省略，不让整行把会话列撑出横向滚动。 */
   .draftRow .toolAction {
     display: block;
@@ -508,7 +551,7 @@
   min-width: 0;
   padding: 4px 2px 6px;
   color: var(--ink-soft);
-  font-size: var(--text-body);
+  font-size: var(--text-sm);
   line-height: var(--lh-ui);
 }
 
@@ -523,13 +566,15 @@
 
 .failedStepCopy {
   min-width: 0;
-  display: grid;
-  gap: 1px;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 1px 8px;
 }
 
 .failedStepCopy strong {
   color: var(--ink);
-  font-size: var(--text-body);
+  font-size: var(--text-sm);
   font-weight: 500;
   overflow-wrap: anywhere;
 }
@@ -542,6 +587,7 @@
 }
 
 .failedStepCopy span {
+  flex-basis: 100%;
   color: var(--muted);
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
@@ -610,34 +656,6 @@
   background: var(--surface-muted);
 }
 
-.errorBlock {
-  padding: 3px 0 3px 12px;
-  color: var(--red);
-  border-left: 2px solid var(--danger, var(--red));
-  background: transparent;
-  font-size: var(--text-body);
-  line-height: 1.6;
-}
-
-.errorBlock strong {
-  display: block;
-  margin-bottom: 2px;
-  font-size: var(--text-body);
-  line-height: var(--lh-ui);
-}
-
-.errorBlock p {
-  margin: 0;
-  color: var(--ink-soft);
-  font-size: var(--text-sm);
-  line-height: 18px;
-}
-
-.errorActions {
-  display: flex;
-  margin-top: 6px;
-}
-
 /* 终答作为最后一条普通 assistant 消息：无卡片边框、无标签、无对勾。 */
 .finalAnswer {
   min-width: 0;
@@ -665,8 +683,8 @@
   min-width: 0;
   max-width: var(--reading-measure);
   color: var(--ink);
-  font-size: var(--fs-read);
-  line-height: var(--lh-read);
+  font-size: var(--fs-ui);
+  line-height: 1.75;
   overflow-wrap: anywhere;
 }
 
@@ -685,17 +703,23 @@
   font-size: var(--text-body);
 }
 
+.stoppedHint {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
 .answerActions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-top: 12px;
+  margin-top: -4px;
   color: var(--muted);
   font-size: var(--text-sm);
 }
 
-.answerActions button {
+.answerActions > button {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -708,12 +732,12 @@
   font-size: var(--text-sm);
 }
 
-.answerActions button:hover {
+.answerActions > button:hover {
   background: var(--surface-muted);
 }
 
 .terminalArtifact {
-  margin-top: 6px;
+  margin-top: 0;
 }
 
 /* T-20261214-181：用户气泡只回显正文与引用数量，不展示序列化尾块。 */
@@ -931,10 +955,9 @@
 .reasoningBody :is(p, ul, ol, pre) { margin: 0 0 6px; }
 .reasoningBody :is(ul, ol) { padding-left: 20px; }
 .reasoningBody > :last-child { margin-bottom: 0; }
-.reasoningBody > div { min-width: 0; }
-/* 思考块内标题不抢终答层级；代码/表格沿用 SafeMarkdown answer 的内部滚动容器。 */
-.reasoningBody > div :is(h1, h2) { margin: 8px 0 4px; font-size: var(--text-lg); line-height: 1.4; }
-.reasoningBody > div :is(h3, h4) { margin: 8px 0 4px; font-size: var(--text-body); line-height: 1.4; }
+.reasoningBody > div { min-width: 0; line-height: var(--lh-ui); }
+/* 思考块内标题不抢终答层级；统一 14px，避免与正文 16/20 混排。 */
+.reasoningBody > div :is(h1, h2, h3, h4) { margin: 8px 0 4px; font-size: var(--text-body); line-height: 1.4; }
 .reasoningBody > div :is(p, ul, ol) { margin: 0 0 6px; }
 .reasoningBody > div blockquote { margin: 8px 0; }
 
@@ -955,8 +978,51 @@
   padding-right: 3px;
   color: var(--ink-soft);
   font-size: var(--text-body);
-  line-height: var(--lh-ui);
+  line-height: 1.75;
   overflow-wrap: anywhere;
+}
+
+.liveContent > div { line-height: 1.75; }
+
+/* T-20261218-404：运行失败提示收敛为低噪音边界卡；仅图标着色，文案用正文/元信息层级。 */
+.failureNotice[data-tone='error'] {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  background: var(--surface-soft);
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  gap: 8px;
+}
+
+.failureNotice[data-tone='error'] > svg {
+  color: var(--danger);
+}
+
+.failureNotice[data-tone='error'] p {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.failureNotice[data-tone='error'] strong {
+  color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.failureNotice[data-tone='error'] > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 8px;
+}
+
+.failureNotice[data-tone='error'] > div > div:last-child {
+  grid-area: 1 / 2 / 3;
+  margin: 0;
+  align-self: center;
 }
 
 .liveContent p {
@@ -1054,8 +1120,9 @@
   }
 
   .toolGroupBody {
-    margin-left: 2px;
-    padding-left: 8px;
+    margin-left: 0;
+    padding-left: 0;
+    border-left: none;
   }
 
   .artifactEntry {
@@ -1071,11 +1138,84 @@
     min-height: 44px;
   }
 
-  .answerActions button {
+  .answerActions > button {
     min-height: 44px;
   }
 
   .continueButton {
     min-height: 40px;
+  }
+}
+
+/* T-20261216-271 P1-2/P2-1：390 运行摘要与继续/工具操作触控 ≥44，摘要片段不拆行。 */
+@media (max-width: 560px) {
+  .runHead {
+    min-height: 48px;
+  }
+
+  .runSummary {
+    min-height: 48px;
+  }
+
+  .eventCount {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .answerActions > div { margin-left: auto; }
+  .failureNotice button { min-height: 44px; }
+
+  .runSummaryText {
+    row-gap: 0;
+  }
+
+  .summaryPart {
+    white-space: nowrap;
+  }
+
+  .continueButton {
+    min-height: 44px;
+  }
+
+  .toolCard {
+    grid-template-columns: 18px minmax(0, 1fr) 16px auto 14px;
+    gap: 2px 6px;
+    padding-block: 6px;
+    min-height: 44px;
+  }
+
+  .toolDetail {
+    grid-row: 2;
+    grid-column: 2 / -1;
+    padding: 0;
+  }
+
+  .toolDetail:empty { display: none; }
+  .toolOpen { grid-column: -2; }
+
+  .toolSideButton {
+    width: 44px;
+    height: 44px;
+  }
+
+  .toolGroupHead {
+    min-height: 44px;
+  }
+
+  .reasoningToggle {
+    min-height: 44px;
+  }
+
+  .artifactEntry {
+    min-height: 48px;
+  }
+
+  .secondaryButton,
+  .ghostButton,
+  .answerActions > button {
+    min-height: 44px;
   }
 }

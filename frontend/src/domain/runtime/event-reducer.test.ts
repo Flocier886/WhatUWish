@@ -7,6 +7,16 @@ const run: RunSummary = { runId: 'run-test', sessionId: 'session-test', requestI
 const makeEvent = (sequence: number, eventType: RuntimeEvent['eventType'], payload: RuntimeEvent['payload']): RuntimeEvent => ({ schemaVersion: 'v1', eventId: `event-${sequence}`, sequence, eventType, occurredAt: '2026-07-23T00:00:00Z', sessionId: run.sessionId, runId: run.runId, requestId: run.requestId, agentId: run.agentId, payload });
 
 describe('runtimeReducer', () => {
+  it('RUN_DISCOVERED 只补缺失 Run，不改变选中轮或已有快照', () => {
+    let state = runtimeReducer(createInitialState('session-test'), { type: 'RUN_DISCOVERED', run });
+    expect(state.runsById[run.runId]).toEqual(run);
+    expect(state.runIdsBySession[run.sessionId]).toEqual([run.runId]);
+    expect(state.selectedRunId).toBeUndefined();
+
+    state = runtimeReducer(state, { type: 'RUN_DISCOVERED', run: { ...run, task: '不应覆盖' } });
+    expect(state.runsById[run.runId].task).toBe(run.task);
+  });
+
   it('按 sequence 排序并按 eventId 去重', () => {
     let state = runtimeReducer(createInitialState(), { type: 'RUN_CREATED', run });
     const later = makeEvent(2, 'LLM_RESPONSE', { llmInvocationId: 'llm-2', text: '第二个事件' });
@@ -873,7 +883,7 @@ describe('T-11 LLM live stream drafts', () => {
         versionCount: '3', currentVersionId: 'storage/key', versions: 'v1',
       },
     } as never, 'run-1');
-    const view = artifact.view as Record<string, unknown>;
+    const view = artifact.view as unknown as Record<string, unknown>;
     expect(view).not.toHaveProperty('versionCount');
     expect(view).not.toHaveProperty('currentVersionId');
     expect(view).not.toHaveProperty('versions');

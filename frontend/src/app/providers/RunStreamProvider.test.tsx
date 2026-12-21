@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationSnapshot, RunReplay, RunSummary, RuntimeEvent, UserInputRequest } from '@/domain/runtime/types';
 import { AppError } from '@/gateways/app-error';
-import type { RunEventAttachOptions, RuntimeDataSource } from '@/gateways/RuntimeDataSource';
+import type { RunEventAttachOptions, RuntimeDataSource, SessionFollowOptions } from '@/gateways/RuntimeDataSource';
 import { QueryProvider } from '@/app/query/QueryProvider';
 import { projectRuntimeOperations } from '@/domain/runtime/runtime-operation';
 import { buildToolDetailModel } from '@/features/runtime-workspace/tool-detail/tool-detail-model';
@@ -70,6 +70,7 @@ function Probe() {
     <output data-testid="superseded">{ids.filter((runId) => ctx.state.runsById[runId]?.isSuperseded).join(',')}</output>
     <output data-testid="events">{`${events.map((event) => event.eventId).join(',')}|${ctx.state.runsById[run.runId]?.status ?? 'MISSING'}`}</output>
     <output data-testid="cancel">{`${String(ctx.cancellingRunIds.has(run.runId))}|${ctx.runsHasMore}`}</output>
+    <output data-testid="cancel-errors">{Object.keys(ctx.cancelErrors).join(',')}</output>
     <output data-testid="stream">{ctx.state.streamState}</output>
     <output data-testid="start-result">{startResult}</output>
     <output data-testid="artifacts">{Object.keys(ctx.state.artifactsById).join(',')}</output>
@@ -132,6 +133,42 @@ describe('RunStreamProvider', () => {
 
     await waitFor(() => expect(screen.getByTestId('events')).toHaveTextContent('|CANCELLED'));
     await waitFor(() => expect(screen.getByTestId('cancel')).toHaveTextContent('false'));
+  });
+
+  it('D193：Run 进入终态后清理旧停止错误，不再滞留到后续操作', async () => {
+    let emit: ((event: RuntimeEvent) => void) | undefined;
+    const source = createDataSource({
+      cancelRun: async () => { throw new Error('停止请求失败'); },
+      subscribeRunEvents: async (_runId, listener) => { emit = listener; },
+    });
+    render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1"><Probe /></RunStreamProvider></QueryProvider>);
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '启动' })); });
+    await waitFor(() => expect(screen.getByTestId('runs')).toHaveTextContent('run-1'));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '停止' })); });
+    await waitFor(() => expect(screen.getByTestId('cancel-errors')).toHaveTextContent('run-1'));
+
+    act(() => { emit?.({
+      schemaVersion: 'v1', eventId: 'e-cancel-after-error', sequence: 2, eventType: 'RUN_CANCELLED',
+      occurredAt: '2026-12-02T00:00:02Z', sessionId: run.sessionId, runId: run.runId,
+      requestId: run.requestId, agentId: run.agentId, payload: { status: 'CANCELLED', message: '用户停止' },
+    }); });
+
+    await waitFor(() => expect(screen.getByTestId('events')).toHaveTextContent('|CANCELLED'));
+    await waitFor(() => expect(screen.getByTestId('cancel-errors')).toHaveTextContent(''));
+  });
+
+  it('D193：会话切换后不保留旧会话的停止错误', async () => {
+    const source = createDataSource({ cancelRun: async () => { throw new Error('停止请求失败'); } });
+    const view = render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1"><Probe /></RunStreamProvider></QueryProvider>);
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '启动' })); });
+    await waitFor(() => expect(screen.getByTestId('runs')).toHaveTextContent('run-1'));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '停止' })); });
+    await waitFor(() => expect(screen.getByTestId('cancel-errors')).toHaveTextContent('run-1'));
+
+    view.rerender(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-2"><Probe /></RunStreamProvider></QueryProvider>);
+    await waitFor(() => expect(screen.getByTestId('cancel-errors')).toHaveTextContent(''));
   });
 
   it('startRun 遇到 409 RUN_IN_PROGRESS 返回 conflict 与安全文案', async () => {
@@ -726,6 +763,170 @@ describe('RunStreamProvider', () => {
       // 正文仍由会话快照正常渲染，失败没有把页面打成错误态。
       expect(screen.getByTestId('events')).toHaveTextContent('history:run-1:started,history:run-1:completed|COMPLETED');
       expect(screen.getByTestId('dock').textContent).toBe('');
+    });
+  });
+
+  describe('会话级跟随流', () => {
+    const setVisible = () => {
+      const descriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+      return () => {
+        if (descriptor) Object.defineProperty(document, 'visibilityState', descriptor);
+        else Reflect.deleteProperty(document, 'visibilityState');
+      };
+    };
+
+    it('回到前台时接入会话跟随，发现其它标签的活跃 Run 并合并/去重事件，切会话 abort', async () => {
+      vi.useFakeTimers();
+      const restoreVisibility = setVisible();
+      try {
+        let captured: { listener: (event: RuntimeEvent) => void; options: SessionFollowOptions; onCursor?: (id: string) => void } | undefined;
+        const getRunReplay = vi.fn(async () => replay([started, completed]));
+        const followSessionEvents = vi.fn((_sessionId: string, listener: (event: RuntimeEvent) => void, options: SessionFollowOptions, onCursor?: (id: string) => void) => {
+          captured = { listener, options, onCursor };
+          return new Promise<void>((resolve) => {
+            options.signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+        });
+        const source = createDataSource({ followSessionEvents, getRunReplay });
+        const view = render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1"><Probe /></RunStreamProvider></QueryProvider>);
+        expect(followSessionEvents).not.toHaveBeenCalled();
+
+        await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+        expect(followSessionEvents).toHaveBeenCalledTimes(1);
+        expect(followSessionEvents.mock.calls[0][0]).toBe('s-1');
+
+        const remoteStarted: RuntimeEvent = {
+          ...started, runId: 'run-remote', requestId: 'req-remote', eventId: 'live-start', sequence: 1,
+          occurredAt: '2026-12-18T00:00:00Z',
+        };
+        const remoteDone: RuntimeEvent = {
+          ...completed, runId: 'run-remote', requestId: 'req-remote', eventId: 'live-done', sequence: 2,
+          occurredAt: '2026-12-18T00:00:01Z',
+        };
+        await act(async () => {
+          captured?.options.onTarget?.('run-remote');
+          captured?.onCursor?.('9');
+          captured?.listener(remoteStarted);
+          captured?.listener(remoteStarted);
+        });
+        expect(screen.getByTestId('runs')).toHaveTextContent('run-remote');
+        expect(screen.getByTestId('events')).toHaveTextContent('live-start|');
+        // follow 接管期间不做 replay 轮询。
+        await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
+        expect(getRunReplay).not.toHaveBeenCalled();
+
+        await act(async () => { captured?.listener(remoteDone); });
+        expect(screen.getByTestId('events')).toHaveTextContent('live-start,live-done|');
+        expect(screen.getByTestId('stream')).toHaveTextContent('IDLE');
+
+        await act(async () => {
+          view.rerender(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-2"><Probe /></RunStreamProvider></QueryProvider>);
+        });
+        expect(captured?.options.signal.aborted).toBe(true);
+      } finally {
+        restoreVisibility();
+        vi.useRealTimers();
+      }
+    });
+
+    it('同 Run 已由 per-run 流接管时，follow 目标到达立即中止且忽略其事件', async () => {
+      const restoreVisibility = setVisible();
+      try {
+        let followOptions: SessionFollowOptions | undefined;
+        let followListener: ((event: RuntimeEvent) => void) | undefined;
+        const followSessionEvents = vi.fn((_sessionId: string, listener: (event: RuntimeEvent) => void, options: SessionFollowOptions) => {
+          followListener = listener;
+          followOptions = options;
+          return new Promise<void>((resolve) => {
+            options.signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+        });
+        const subscribeRunEvents = vi.fn(async () => new Promise<void>(() => undefined));
+        const source = createDataSource({ followSessionEvents, subscribeRunEvents });
+        render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1"><Probe /></RunStreamProvider></QueryProvider>);
+
+        await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+        expect(followSessionEvents).toHaveBeenCalledTimes(1);
+
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: '启动' })); });
+        await waitFor(() => expect(subscribeRunEvents).toHaveBeenCalledTimes(1));
+
+        await act(async () => { followOptions?.onTarget?.(run.runId); });
+        expect(followOptions?.signal.aborted).toBe(true);
+
+        await act(async () => { followListener?.({ ...started, eventId: 'follow-copy', sequence: 1 }); });
+        expect(screen.getByTestId('events')).not.toHaveTextContent('follow-copy');
+      } finally {
+        restoreVisibility();
+      }
+    });
+
+    it('会话打开加载到活跃 Run 时接入 follow；断线先 replay 对齐再带游标重连并去重', async () => {
+      vi.useFakeTimers();
+      try {
+        const historyStarted: RuntimeEvent = { ...started, eventId: 'history:run-1:started', sequence: 1 };
+        const liveStarted: RuntimeEvent = {
+          ...started, eventId: 'live-start', sequence: 2, occurredAt: '2026-12-18T00:00:02Z',
+        };
+        const liveDone: RuntimeEvent = {
+          ...completed, eventId: 'live-done', sequence: 2, occurredAt: '2026-12-18T00:00:03Z',
+        };
+        const replayData: RunReplay = { run: { ...run, status: 'RUNNING', isHistorical: true }, events: [historyStarted] };
+        const getRunReplay = vi.fn(async () => replayData);
+        const calls: Array<{ options: SessionFollowOptions; listener: (event: RuntimeEvent) => void }> = [];
+        const followSessionEvents = vi.fn(async (_sessionId: string, listener: (event: RuntimeEvent) => void, options: SessionFollowOptions) => {
+          calls.push({ options, listener });
+          if (calls.length === 1) {
+            options.onTarget?.(run.runId);
+            listener(liveStarted);
+            throw new AppError({ status: 0, code: 'NETWORK_ERROR', message: '连接中断', retryable: true });
+          }
+          options.onTarget?.(run.runId);
+          listener(liveDone);
+        });
+        const source = createDataSource({ followSessionEvents, getRunReplay });
+        const bridge = { current: {} as SessionBridge };
+        render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1" bridge={bridge}><Probe /></RunStreamProvider></QueryProvider>);
+        expect(bridge.current.onConversationLoaded).toBeTypeOf('function');
+
+        await act(async () => {
+          bridge.current.onConversationLoaded?.(snapshotOf(replayData));
+          await vi.advanceTimersByTimeAsync(0);
+        });
+        expect(followSessionEvents).toHaveBeenCalledTimes(1);
+        expect(screen.getByTestId('stream')).toHaveTextContent('RECONNECTING');
+        expect(screen.getByTestId('issue')).toHaveTextContent('连接中断，正在重新连接…');
+
+        await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+        expect(getRunReplay).toHaveBeenCalledWith(run.runId);
+        expect(followSessionEvents).toHaveBeenCalledTimes(2);
+        expect(calls[1]?.options.lastEventId).toBe('history:run-1:started');
+        expect(screen.getByTestId('events')).toHaveTextContent('history:run-1:started,live-done|COMPLETED');
+        expect(screen.getByTestId('stream')).toHaveTextContent('IDLE');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('会话跟随 404（无可跟随 Run）静默结束，不重试也不报错', async () => {
+      const restoreVisibility = setVisible();
+      try {
+        const followSessionEvents = vi.fn(async () => {
+          throw new AppError({ status: 404, code: 'NOT_FOUND', message: '会话不存在或已被删除', retryable: false });
+        });
+        const source = createDataSource({ followSessionEvents });
+        render(<QueryProvider><RunStreamProvider dataSource={source} sessionId="s-1"><Probe /></RunStreamProvider></QueryProvider>);
+
+        await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+        await waitFor(() => expect(followSessionEvents).toHaveBeenCalledTimes(1));
+        expect(screen.getByTestId('issue').textContent).toBe('');
+        expect(screen.getByTestId('stream')).toHaveTextContent('IDLE');
+      } finally {
+        restoreVisibility();
+      }
     });
   });
 });

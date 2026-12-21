@@ -3,7 +3,7 @@
 .address { flex: 0 0 68px; padding: 5px; text-align: center; border: 1px solid var(--line-strong); }
 .value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 7px; border: 1px solid var(--line-strong); }
 .search { display: flex; align-items: center; gap: 5px; flex: 0 1 160px; min-width: 76px; padding: 4px 7px; border: 1px solid var(--line-strong); }
-.search input { min-width: 0; width: 100%; border: 0; outline: 0; background: transparent; font: inherit; }
+.search input { min-width: 0; min-height: 24px; width: 100%; border: 0; outline: 0; background: transparent; font: inherit; }
 .notice { margin: 0; padding: 5px 9px; border-bottom: 1px solid var(--line); color: var(--doc-muted); }
 .grid { min-height: 0; flex: 1; overflow: auto; }
 .grid table { border-spacing: 0; border-collapse: separate; table-layout: fixed; }
@@ -23,4 +23,14 @@
 .pager button:disabled { opacity: .35; }
 .state { display: flex; min-height: 180px; align-items: center; justify-content: center; flex-direction: column; gap: 12px; color: var(--muted); }
 .state a { display: inline-flex; gap: 6px; align-items: center; color: var(--brand); }
-@media (max-width: 640px) { .reader { height: calc(100dvh - 130px); min-height: 300px; } .search { flex-basis: 90px; } .address { flex-basis: 42px; } }
+@media (max-width: 640px) {
+  .reader { height: calc(100dvh - 130px); min-height: 300px; }
+  .search { flex-basis: 90px; min-height: 44px; }
+  .search input { height: 40px; }
+  .address { flex-basis: 42px; }
+  .grid td { height: 44px; }
+  .grid td button { height: 44px; }
+  .tabs button { min-height: 44px; padding: 0 12px; }
+  .pager button { width: 44px; height: 44px; }
+  .state button, .state a { min-height: 44px; display: inline-flex; align-items: center; gap: 6px; }
+}

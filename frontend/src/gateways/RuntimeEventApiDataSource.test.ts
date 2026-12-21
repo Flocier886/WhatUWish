@@ -24,6 +24,45 @@ describe('RuntimeEventApiDataSource', () => {
     });
   });
 
+  it('D172：未落账空会话仅按统一 404 错误码兜底，非 NOT_FOUND 原样抛错', async () => {
+    const source = new RuntimeEventApiDataSource();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
+      code: '0000', data: { sessionId: 'shell-1' },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
+    const shell = await source.createSession();
+
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        code: '404', info: '未找到该会话历史',
+        error: { code: 'NOT_FOUND', message: '未找到该会话历史', retryable: false, action: 'BACK', traceId: 'trace-shell' },
+      }), { status: 404, headers: { 'Content-Type': 'application/json', 'X-Trace-Id': 'trace-shell' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        code: '404', info: '内容不存在',
+        error: { code: 'FORBIDDEN', message: '无权限', retryable: false, action: 'BACK', traceId: 'trace-other' },
+      }), { status: 404, headers: { 'Content-Type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        code: '404', info: '内容不存在',
+        error: { code: 'NOT_FOUND', message: '未找到该会话历史', retryable: false, action: 'BACK', traceId: 'trace-after' },
+      }), { status: 404, headers: { 'Content-Type': 'application/json' } })));
+
+    expect(await source.getConversation('shell-1')).toEqual({ session: shell, replays: [], hasMore: false });
+    await expect(source.getConversation('shell-1')).rejects.toMatchObject({ status: 404, code: 'FORBIDDEN' });
+    await expect(source.getConversation('shell-1', 'cursor-1')).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+  });
+
+  it('D184：会话摘要映射 artifactCount，供删除影响统计免扫 Replay', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      code: '0000', data: {
+        sessions: [{ sessionId: 'session-count', title: '计数会话', updatedAt: '2026-12-17T00:00:00Z', runCount: 4, artifactCount: 3 }],
+        hasMore: false,
+      },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
+
+    const page = await new RuntimeEventApiDataSource().listSessions();
+
+    expect(page.sessions[0]).toMatchObject({ sessionId: 'session-count', runCount: 4, artifactCount: 3 });
+  });
+
   it('启动 Run 失败时解析 JSON envelope，而不是把响应当作 SSE', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
       code: 'FORBIDDEN',
@@ -494,6 +533,75 @@ describe('RuntimeEventApiDataSource', () => {
     controller.abort();
 
     await expect(pending).resolves.toBeUndefined();
+  });
+
+  it('followSessionEvents 走会话 /events 端点，解析 X-Run-Id、游标、心跳并按单 Run 校验', async () => {
+    const base = { schemaVersion: 'v1', occurredAt: '2026-12-18T00:00:00Z', sessionId: 'session-a',
+      runId: 'run-live', requestId: 'request-live', agentId: 'react-runtime' };
+    const replayEvent = { ...base, eventId: 'history:run-live:started', sequence: 1,
+      eventType: 'RUN_STARTED', payload: { status: 'RUNNING', task: '任务' } };
+    const liveEvent = { ...base, eventId: 'live-1', sequence: 2,
+      eventType: 'RUN_COMPLETED', payload: { status: 'COMPLETED', summary: '完成' } };
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(': heartbeat 2026-12-18T00:00:00Z\n\n'));
+        controller.enqueue(encoder.encode(`id: history:run-live:started\nevent: runtime-event\ndata: ${JSON.stringify(replayEvent)}\n\n`));
+        controller.enqueue(encoder.encode(`id: 7\nevent: runtime-event\ndata: ${JSON.stringify(liveEvent)}\n\n`));
+        controller.close();
+      },
+    });
+    const fetchMock = vi.fn().mockResolvedValue(new Response(stream, {
+      status: 200, headers: { 'Content-Type': 'text/event-stream', 'X-Run-Id': 'run-live' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const listener = vi.fn();
+    const onCursor = vi.fn();
+    const onTarget = vi.fn();
+
+    await new RuntimeEventApiDataSource().followSessionEvents('session-a', listener, {
+      signal: new AbortController().signal, lastEventId: 'history:run-live:previous', onTarget,
+    }, onCursor);
+
+    expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:8091/api/v1/runtime-events/sessions/session-a/events');
+    const headers = new Headers(fetchMock.mock.calls[0][1].headers);
+    expect(headers.get('Accept')).toBe('text/event-stream');
+    expect(headers.get('Last-Event-ID')).toBe('history:run-live:previous');
+    expect(onTarget).toHaveBeenCalledWith('run-live');
+    expect(listener.mock.calls.map(([event]) => event.eventType)).toEqual(['RUN_STARTED', 'RUN_COMPLETED']);
+    expect(onCursor.mock.calls.map(([cursor]) => cursor)).toEqual(['history:run-live:started', '7']);
+  });
+
+  it('followSessionEvents 拒绝混入其他 Run 的事件，404 走统一 AppError', async () => {
+    const base = { schemaVersion: 'v1', occurredAt: '2026-12-18T00:00:00Z', sessionId: 'session-a',
+      runId: 'run-live', requestId: 'request-live', agentId: 'react-runtime' };
+    const first = { ...base, eventId: 'live-1', sequence: 1,
+      eventType: 'RUN_STARTED', payload: { status: 'RUNNING', task: '任务' } };
+    const otherRun = { ...first, eventId: 'live-2', sequence: 2, runId: 'run-other' };
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(`id: 1\nevent: runtime-event\ndata: ${JSON.stringify(first)}\n\n`));
+        controller.enqueue(encoder.encode(`id: 2\nevent: runtime-event\ndata: ${JSON.stringify(otherRun)}\n\n`));
+        controller.close();
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(stream, {
+      status: 200, headers: { 'Content-Type': 'text/event-stream', 'X-Run-Id': 'run-live' },
+    })));
+
+    await expect(new RuntimeEventApiDataSource().followSessionEvents('session-a', vi.fn(), {
+      signal: new AbortController().signal,
+    })).rejects.toMatchObject({ status: 502, code: 'UPSTREAM_UNAVAILABLE' });
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      code: 'RESOURCE_NOT_FOUND', info: '会话不存在或已被删除',
+      error: { code: 'NOT_FOUND', message: '会话不存在或已被删除', retryable: false, action: 'BACK', traceId: 'trace-follow' },
+    }), { status: 404, headers: { 'Content-Type': 'application/json', 'X-Trace-Id': 'trace-follow' } })));
+
+    await expect(new RuntimeEventApiDataSource().followSessionEvents('session-missing', vi.fn(), {
+      signal: new AbortController().signal,
+    })).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND', traceId: 'trace-follow' });
   });
 
   it('解析会话与 Run 分页游标并透传 after', async () => {

@@ -1,5 +1,5 @@
-import { createRef } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createRef, useState } from 'react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PdfArtifactRenderer, PDF_POPUP_BLOCKED_MESSAGE } from './PdfArtifactRenderer';
@@ -939,6 +939,111 @@ describe('T-20261213-169 PDF Range 按需字节与打印', () => {
   });
 });
 
+function ExternalPdfHarness({ onDownload }: { onDownload?: () => void }) {
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  return <>
+    <div data-testid="pdf-toolbar-slot" ref={setSlot} />
+    {slot && <PdfArtifactRenderer
+      preview={{ kind: 'binary', objectUrl: 'blob:pdf-external' }}
+      scrollRootRef={createRef<HTMLDivElement>()}
+      loadViewerCss={() => Promise.resolve()}
+      toolbarSlot={slot}
+      onDownload={onDownload}
+    />}
+  </>;
+}
+
+describe('T-20261216-267 PDF 外部工具栏 portal', () => {
+  it('专属控件 portal 到宿主槽，旧内部工具栏不渲染；缩略图默认展开可收合', async () => {
+    mockState.numPages = 3;
+    mockState.pageWidth = 600;
+    mockState.pageHeight = 800;
+    const user = userEvent.setup();
+    render(<ExternalPdfHarness />);
+    const slot = screen.getByTestId('pdf-toolbar-slot');
+    await waitFor(() => expect(within(slot).getByLabelText('页码')).toBeEnabled());
+
+    expect(within(slot).getByRole('group', { name: '翻页' })).toBeInTheDocument();
+    expect(within(slot).getByRole('group', { name: '缩放' })).toBeInTheDocument();
+    expect(within(slot).getByRole('button', { name: '适宽' })).toBeInTheDocument();
+    expect(within(slot).getByRole('button', { name: '更多操作' })).toBeInTheDocument();
+    expect(screen.queryByRole('toolbar')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '新窗口打开' })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: '缩略图' })).toHaveLength(1);
+    expect(document.querySelector('[data-external-toolbar="true"]')).not.toBeNull();
+
+    const rail = screen.getByRole('navigation', { name: '页面缩略图' });
+    expect(rail).toHaveAttribute('data-orientation', 'vertical');
+    const toggle = within(slot).getByRole('button', { name: '缩略图' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByRole('navigation', { name: '页面缩略图' })).not.toBeInTheDocument();
+    await user.click(toggle);
+    expect(screen.getByRole('navigation', { name: '页面缩略图' })).toBeInTheDocument();
+  });
+
+  it('更多菜单桌面只有打印/新窗口原件，打开聚焦首项、Esc 关闭并回焦；点击打印走既有 window.open 通道', async () => {
+    mockState.numPages = 2;
+    mockState.pageWidth = 600;
+    mockState.pageHeight = 800;
+    const user = userEvent.setup();
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    render(<ExternalPdfHarness />);
+    const slot = screen.getByTestId('pdf-toolbar-slot');
+    const more = within(slot).getByRole('button', { name: '更多操作' });
+    await waitFor(() => expect(more).toBeEnabled());
+
+    await user.click(more);
+    expect(screen.getByRole('menu', { name: '更多操作' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: '打印' })).toHaveFocus();
+    expect(screen.queryByRole('menuitem', { name: '适应宽度' })).not.toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: '新窗口打开原件' })).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('menu', { name: '更多操作' })).not.toBeInTheDocument();
+    expect(more).toHaveFocus();
+
+    await user.click(more);
+    await user.click(screen.getByRole('menuitem', { name: '打印' }));
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open.mock.calls[0][0]).toBe('blob:pdf-external');
+  });
+
+  it('≤640 时更多菜单加入“适应宽度”且工具栏不渲染桌面“适宽”，缩略图轨横排', async () => {
+    mockState.numPages = 2;
+    mockState.pageWidth = 600;
+    mockState.pageHeight = 800;
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes('640'),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(() => false),
+    })) as unknown as typeof window.matchMedia;
+    try {
+      const user = userEvent.setup();
+      render(<ExternalPdfHarness />);
+      const slot = screen.getByTestId('pdf-toolbar-slot');
+      const more = within(slot).getByRole('button', { name: '更多操作' });
+      await waitFor(() => expect(more).toBeEnabled());
+      expect(within(slot).queryByRole('button', { name: '适宽' })).not.toBeInTheDocument();
+      expect(screen.getByRole('navigation', { name: '页面缩略图' })).toHaveAttribute('data-orientation', 'horizontal');
+
+      await user.click(more);
+      expect(screen.getByRole('menuitem', { name: '适应宽度' })).toBeInTheDocument();
+      await user.click(screen.getByRole('menuitem', { name: '适应宽度' }));
+      expect(screen.queryByRole('menu', { name: '更多操作' })).not.toBeInTheDocument();
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+});
+
 describe('PDF 布局/缩放数学', () => {
   it('适宽下页高随宽度变化，当前阅读点换算后不漂移', () => {
     const layout = buildPdfLayout({
@@ -1012,5 +1117,73 @@ describe('loadPdfViewerCss 装载缓存', () => {
     expect(reloadedLink).not.toBe(firstLink);
     reloadedLink.dispatchEvent(new Event('load'));
     await expect(reloaded).resolves.toBeUndefined();
+  });
+});
+
+describe('T-20261217-314 R3 末页判定/页码夹取', () => {
+  function renderPdfPages(numPages: number) {
+    mockState.numPages = numPages;
+    mockState.pageWidth = 600;
+    mockState.pageHeight = 800;
+    return render(<PdfArtifactRenderer
+      preview={{ kind: 'binary', objectUrl: 'blob:pdf-r3' }}
+      scrollRootRef={createRef<HTMLDivElement>()}
+      loadViewerCss={() => Promise.resolve()}
+    />);
+  }
+
+  const maxScrollFor = (pageNumber: number, viewportHeight: number): number => {
+    const slot = pageSlot(pageNumber);
+    return Number(slot.dataset.pageTop) + Number(slot.dataset.pageHeight) + 24 - viewportHeight;
+  };
+
+  it('2 页：滚动到文末/下一页不回落第 1 页；输入 999/0 正确夹取且禁用状态一致', async () => {
+    const user = userEvent.setup();
+    renderPdfPages(2);
+    await waitFor(() => expect(document.querySelectorAll('[data-pdf-page]')).toHaveLength(2));
+    const scroller = resizeScrollerTo(820, 1400);
+    // 等真实页尺寸（600×800）落地：预取批次晚于初帧时 fallback 比例会把布局改高，滚动目标必须按最终布局计算。
+    await waitFor(() => expect(Number(pageSlot(2).dataset.pageHeight)).toBeCloseTo(800 * 800 / 600, 0));
+    await waitFor(() => expect(Number(pageSlot(2).dataset.pageTop)).toBeGreaterThan(0));
+
+    const maxScrollTop = maxScrollFor(2, 1400);
+    expect(maxScrollTop).toBeGreaterThan(0);
+    act(() => { scroller.scrollTop = maxScrollTop; fireEvent.scroll(scroller); });
+    await waitFor(() => expect(screen.getByLabelText('页码')).toHaveValue(2));
+    expect(screen.getByRole('button', { name: '下一页' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '上一页' })).toBeEnabled();
+
+    const input = screen.getByLabelText('页码') as HTMLInputElement;
+    await user.clear(input);
+    await user.type(input, '999{Enter}');
+    await waitFor(() => expect(input).toHaveValue(2));
+    expect(screen.getByRole('button', { name: '下一页' })).toBeDisabled();
+
+    await user.clear(input);
+    await user.type(input, '0{Enter}');
+    await waitFor(() => expect(input).toHaveValue(1));
+    expect(screen.getByRole('button', { name: '上一页' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '下一页' })).toBeEnabled();
+  });
+
+  it('120 页：输入 120 后滚到文末仍为 120，下一页禁用', async () => {
+    const user = userEvent.setup();
+    renderPdfPages(120);
+    await waitFor(() => expect(document.querySelectorAll('[data-pdf-page]')).toHaveLength(120));
+    const scroller = resizeScrollerTo(820, 1400);
+    await waitFor(() => expect(Number(pageSlot(120).dataset.pageHeight)).toBeCloseTo(800 * 800 / 600, 0));
+    await waitFor(() => expect(Number(pageSlot(120).dataset.pageTop)).toBeGreaterThan(0));
+
+    const input = screen.getByLabelText('页码') as HTMLInputElement;
+    await user.clear(input);
+    await user.type(input, '120{Enter}');
+    await waitFor(() => expect(input).toHaveValue(120));
+
+    // 模拟浏览器把超出范围的跳页目标夹到 maxScrollTop，再派发滚动事件。
+    const maxScrollTop = maxScrollFor(120, 1400);
+    expect(maxScrollTop).toBeGreaterThan(0);
+    act(() => { scroller.scrollTop = maxScrollTop; fireEvent.scroll(scroller); });
+    await waitFor(() => expect(screen.getByRole('button', { name: '下一页' })).toBeDisabled());
+    expect(input).toHaveValue(120);
   });
 });

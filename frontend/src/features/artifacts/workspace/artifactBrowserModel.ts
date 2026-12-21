@@ -4,7 +4,7 @@ import { artifactFacet, type ArtifactFacet } from '../preview/previewKindCatalog
 import { fromReference, type ArtifactView } from '../view/ArtifactView';
 
 /** T-134 会话内产物浏览器模型：搜索 / 类型 facet / 排序 / 列表分组 / 相对路径树 / 最近产物。 */
-export type ArtifactSort = 'default' | 'recent' | 'oldest' | 'name-asc' | 'name-desc';
+export type ArtifactSort = 'default' | 'recent' | 'size-desc' | 'name-asc';
 
 export interface ArtifactBrowserItem {
   key: string;
@@ -31,10 +31,9 @@ export const FACET_OPTIONS: Array<{ value: ArtifactFacet | 'all'; label: string 
 
 export const SORT_OPTIONS: Array<{ value: ArtifactSort; label: string }> = [
   { value: 'default', label: '默认顺序' },
-  { value: 'recent', label: '按时间（新→旧）' },
-  { value: 'oldest', label: '按时间（旧→新）' },
-  { value: 'name-asc', label: '按名称（A→Z）' },
-  { value: 'name-desc', label: '按名称（Z→A）' },
+  { value: 'name-asc', label: '按名称' },
+  { value: 'size-desc', label: '按大小' },
+  { value: 'recent', label: '按时间' },
 ];
 
 export function browserItem(artifact: ArtifactReference, options: {
@@ -82,12 +81,9 @@ export function filterBrowserItems(items: ArtifactBrowserItem[], query: string, 
 export function sortBrowserItems(items: ArtifactBrowserItem[], sort: ArtifactSort): ArtifactBrowserItem[] {
   if (sort === 'default') return items;
   return [...items].sort((left, right) => {
-    if (sort === 'name-asc' || sort === 'name-desc') {
-      const order = left.view.name.localeCompare(right.view.name, 'zh-Hans');
-      return sort === 'name-asc' ? order : -order;
-    }
-    const delta = left.generatedAt - right.generatedAt;
-    return sort === 'recent' ? -delta : delta;
+    if (sort === 'name-asc') return left.view.name.localeCompare(right.view.name, 'zh-Hans');
+    if (sort === 'size-desc') return (right.view.size ?? -1) - (left.view.size ?? -1);
+    return right.generatedAt - left.generatedAt;
   });
 }
 
@@ -115,7 +111,7 @@ export interface ArtifactTreeDir {
 }
 
 /** 用已清洗的 `ArtifactView.relativePath` 建相对路径树；无常规路径的产物留在根。 */
-export function buildArtifactTree(items: ArtifactBrowserItem[]): ArtifactTreeDir {
+export function buildArtifactTree(items: ArtifactBrowserItem[], sort: ArtifactSort = 'default'): ArtifactTreeDir {
   const root: ArtifactTreeDir = { path: '', name: '', dirs: [], items: [] };
   items.forEach((item) => {
     const relative = item.view.relativePath;
@@ -135,7 +131,7 @@ export function buildArtifactTree(items: ArtifactBrowserItem[]): ArtifactTreeDir
     current.items.push(item);
   });
   const sortDir = (dir: ArtifactTreeDir) => {
-    dir.items.sort((left, right) => left.view.name.localeCompare(right.view.name, 'zh-Hans'));
+    if (sort === 'default') dir.items.sort((left, right) => left.view.name.localeCompare(right.view.name, 'zh-Hans'));
     dir.dirs.sort((left, right) => left.name.localeCompare(right.name, 'zh-Hans'));
     dir.dirs.forEach(sortDir);
   };

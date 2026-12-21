@@ -170,7 +170,9 @@
 .confirm .dangerButton { min-height: 30px; }
 
 @media (max-width: 640px) {
-  .actions { width: 100%; justify-content: flex-start; }
+  .bar { flex-wrap: wrap; }
+  .meta { white-space: nowrap; }
+  .actions { justify-content: flex-start; }
   .inlineAction,
   .inlineCard { margin: 8px 10px 10px 58px; max-width: calc(100% - 68px); }
   .primaryButton,
@@ -184,4 +186,10 @@
 
 @media (prefers-reduced-motion: reduce) {
   .primaryButton:hover { filter: none; }
+}
+
+@media (max-width: 640px) {
+  .actions button { min-height: 44px; }
+  .textButton { min-height: 44px; min-width: 44px; }
+  .iconButton { width: 44px; height: 44px; }
 }
