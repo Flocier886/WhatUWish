@@ -1,6 +1,7 @@
 package com.flocier.test.domain.ledger;
 
 import com.flocier.domain.agent.ledger.adapter.repository.IArtifactLedgerRepository;
+import com.flocier.domain.agent.artifact.version.ArtifactVersionHistory;
 import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.agent.ledger.service.LedgerRecordingService;
 import com.flocier.domain.agent.runtime.artifact.lifecycle.ArtifactIdentity;
@@ -114,6 +115,35 @@ public class T12ArtifactLifecycleTest {
         // 第 7 次更新时，保留的是 h1..h5；h6 是当前版本，h0 已淘汰。
         Assert.assertEquals("h1", ((Map<?, ?>) versions.get(0)).get("fileHash"));
         Assert.assertEquals("h5", ((Map<?, ?>) versions.get(4)).get("fileHash"));
+    }
+
+    @Test
+    public void versionNoAndSourceNameArePersistedAndStableAcrossCapEviction() {
+        for (int index = 0; index < 6; index++) {
+            lifecycle.register(command("outputs/a.txt", "h" + index, index + 1, "k" + index));
+        }
+        ArtifactLedgerEntity before = artifacts.findByRunId("run-1").get(0);
+        ArtifactVersionHistory beforeHistory = ArtifactVersionHistory.from(before);
+        Assert.assertEquals("ver-2-h1", beforeHistory.resolve("ver-2-h1").getEntry().getVersionId());
+        Assert.assertEquals("code_execution", beforeHistory.versions().get(0).getSourceToolName());
+        Assert.assertEquals(Integer.valueOf(1), beforeHistory.versions().get(0).getIndex());
+        Assert.assertEquals(Integer.valueOf(6), beforeHistory.versions().get(5).getIndex());
+        List<Map<String, Object>> snapshots = ArtifactVersionHistory.snapshotsOf(before.getExt());
+        Assert.assertEquals(5, snapshots.size());
+        Assert.assertEquals("code_execution", snapshots.get(0).get("sourceName"));
+        Assert.assertEquals(1, snapshots.get(0).get(ArtifactVersionHistory.VERSION_NO_KEY));
+
+        lifecycle.register(command("outputs/a.txt", "h6", 7, "k6"));
+
+        ArtifactLedgerEntity after = artifacts.findByRunId("run-1").get(0);
+        ArtifactVersionHistory afterHistory = ArtifactVersionHistory.from(after);
+        Assert.assertEquals("ver-2-h1", afterHistory.versions().get(0).getVersionId());
+        Assert.assertEquals(Integer.valueOf(2), afterHistory.versions().get(0).getIndex());
+        Assert.assertEquals("ver-6-h5", afterHistory.versions().get(4).getVersionId());
+        Assert.assertEquals("ver-cur-h6", afterHistory.currentVersionId());
+        Assert.assertEquals(Integer.valueOf(7), afterHistory.versions().get(5).getIndex());
+        Assert.assertEquals(ArtifactVersionHistory.Status.NOT_FOUND,
+                afterHistory.resolve("ver-1-h0").getStatus());
     }
 
     @Test

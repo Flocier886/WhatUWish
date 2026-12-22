@@ -72,10 +72,14 @@ public class OpenCliBrowserToolTest {
         ToolResultPayload payload = f.run(List.of("browser", "session", "state"));
 
         assertFalse(payload.isSuccess());
-        assertEquals("opencli_execution_failed", payload.getErrorCode());
+        // OM-05：exit 77 稳定映射 login_required，不再退化成笼统 opencli_execution_failed。
+        assertEquals("login_required", payload.getErrorCode());
+        assertEquals("需要登录站点后再试", payload.getErrorMessage());
         assertTrue(payload.getLlmObservation().contains("login required"));
         assertTrue(payload.getLlmObservation().contains("\"exit_code\":77"));
         assertFalse(payload.getLlmObservation().contains("\"ok\":true"));
+        assertFalse("错误码不泄露内部细节", payload.getErrorCode().contains("exit"));
+        assertFalse("错误文案不泄露内部细节", payload.getErrorMessage().contains("77"));
     }
 
     @Test public void failedCliKeepsExitStdoutStderrDurationAndTimeoutFacts() throws Exception {

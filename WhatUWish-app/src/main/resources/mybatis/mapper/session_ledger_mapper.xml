@@ -31,6 +31,7 @@
                extends="SessionLedgerMap">
         <result column="pinned" property="pinned"/>
         <result column="archived" property="archived"/>
+        <result column="archived_at" property="archivedAt"/>
         <result column="deleted_at" property="deletedAt"/>
     </resultMap>
 
@@ -132,6 +133,11 @@
         SELECT * FROM session_ledger WHERE session_id = #{sessionId}
     </select>
 
+    <!-- 生命周期读改写：在事务内锁定会话行，避免并发改名/归档/删除相互覆盖。 -->
+    <select id="queryBySessionIdWithLifecycleForUpdate" resultMap="SessionLedgerLifecycleMap">
+        SELECT * FROM session_ledger WHERE session_id = #{sessionId} FOR UPDATE
+    </select>
+
     <!-- v2 键集分页：pinned DESC, last_active_at DESC, session_id DESC。 -->
     <sql id="sessionCursorV2">
         <if test="cursorSessionId != null">
@@ -175,6 +181,7 @@
             title = #{title},
             pinned = #{pinned},
             archived = #{archived},
+            archived_at = #{archivedAt},
             deleted_at = COALESCE(deleted_at, #{deletedAt}),
             update_time = #{updateTime}
         WHERE session_id = #{sessionId}

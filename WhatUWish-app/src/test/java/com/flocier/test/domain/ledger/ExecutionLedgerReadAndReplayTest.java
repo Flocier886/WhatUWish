@@ -17,6 +17,7 @@ import com.flocier.domain.agent.ledger.model.replay.CompletedReplayEntry;
 import com.flocier.domain.agent.ledger.model.replay.LlmReplayEntry;
 import com.flocier.domain.agent.ledger.model.replay.RunReplayTimeline;
 import com.flocier.domain.agent.ledger.model.replay.ToolReplayEntry;
+import com.flocier.domain.agent.runtime.event.ArtifactCreatedPayload;
 import com.flocier.domain.agent.runtime.event.LlmResponsePayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEvent;
 import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
@@ -90,7 +91,57 @@ public class ExecutionLedgerReadAndReplayTest {
         Assert.assertTrue(bundle.getEntries().stream().anyMatch(ToolReplayEntry.class::isInstance));
         Assert.assertTrue(bundle.getEntries().stream().filter(ArtifactReplayEntry.class::isInstance)
                 .map(ArtifactReplayEntry.class::cast).anyMatch(item -> "artifact-replay".equals(item.getArtifactId())));
+        ArtifactReplayEntry legacyStep = bundle.getEntries().stream().filter(ArtifactReplayEntry.class::isInstance)
+                .map(ArtifactReplayEntry.class::cast)
+                .filter(item -> "artifact-replay".equals(item.getArtifactId()))
+                .findFirst().orElseThrow();
+        Assert.assertNull("工具调用无 stepNo 时不得伪造", legacyStep.getStepNo());
         Assert.assertTrue(bundle.getEntries().stream().anyMatch(CompletedReplayEntry.class::isInstance));
+    }
+
+    @Test
+    public void shouldPropagateLinkedToolStepNoToReplayArtifactAndRuntimeEvent() {
+        Fixture fixture = new Fixture();
+        RunLedgerEntity run = run("run-artifact-step");
+        fixture.runRepository.save(run);
+        fixture.llmRepository.save(llm("llm-artifact-step", "run-artifact-step", "call-artifact-step"));
+        fixture.toolRepository.save(tool("tool-artifact-step", "run-artifact-step",
+                "call-artifact-step", "llm-artifact-step", 0).toBuilder().stepNo(7).build());
+        fixture.artifactRepository.save(ArtifactLedgerEntity.builder()
+                .artifactId("artifact-step")
+                .runId("run-artifact-step")
+                .toolInvocationId("tool-artifact-step")
+                .toolCallId("call-artifact-step")
+                .artifactRole("output")
+                .visibility("visible")
+                .artifactType("file")
+                .artifactName("step.txt")
+                .fileName("step.txt")
+                .storageType("file_ref")
+                .storageKey("tests/step.txt")
+                .contentSummary("带步骤号的产物")
+                .createdAt(Instant.now())
+                .build());
+
+        RunReplayTimeline timeline = fixture.replayService.replayRun("run-artifact-step");
+        ArtifactReplayEntry artifact = timeline.getEntries().stream()
+                .filter(ArtifactReplayEntry.class::isInstance)
+                .map(ArtifactReplayEntry.class::cast)
+                .filter(item -> "artifact-step".equals(item.getArtifactId()))
+                .findFirst()
+                .orElseThrow();
+        Assert.assertEquals(Integer.valueOf(7), artifact.getStepNo());
+
+        RuntimeReplayProjection projection = new RuntimeReplayEventMapper().project(run, timeline);
+        ArtifactCreatedPayload replayArtifact = projection.getEvents().stream()
+                .filter(event -> event.getEventType() == com.flocier.domain.agent.runtime.event.RuntimeEventType.ARTIFACT_CREATED)
+                .map(RuntimeEvent::getPayload)
+                .filter(ArtifactCreatedPayload.class::isInstance)
+                .map(ArtifactCreatedPayload.class::cast)
+                .filter(item -> "artifact-step".equals(item.getArtifactId()))
+                .findFirst()
+                .orElseThrow();
+        Assert.assertEquals(Integer.valueOf(7), replayArtifact.getView().getProvenance().getStepNo());
     }
 
     @Test

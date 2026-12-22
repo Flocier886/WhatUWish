@@ -25,15 +25,17 @@ public class ApiErrorController implements ErrorController {
     @RequestMapping("/error")
     public ResponseEntity<Response<Void>> error(HttpServletRequest request) {
         int status = status(request);
-        logIfNeeded(request, status);
-        ApiErrorCode errorCode = ApiErrorCode.fromStatus(status);
+        String traceId = TraceContext.currentOrNew();
+        logIfNeeded(request, status, traceId);
+        ApiErrorCode errorCode = ApiExceptionHandler.errorCodeForStatus(status);
         String legacyCode = String.valueOf(status);
         String message = switch (status) {
             case 404 -> "请求的接口不存在";
             case 400 -> "请求参数有误，请检查后重试";
+            case 406 -> ApiExceptionHandler.NOT_ACCEPTABLE_MESSAGE;
             default -> errorCode.getDefaultMessage();
         };
-        return ApiErrorResponses.entity(errorCode, legacyCode, message, status);
+        return ApiErrorResponses.entity(errorCode, legacyCode, message, status, null, traceId);
     }
 
     private int status(HttpServletRequest request) {
@@ -50,18 +52,18 @@ public class ApiErrorController implements ErrorController {
         return 500;
     }
 
-    private void logIfNeeded(HttpServletRequest request, int status) {
+    private void logIfNeeded(HttpServletRequest request, int status, String traceId) {
         Object exception = request.getAttribute(RequestDispatcher.ERROR_EXCEPTION);
         if (status >= 500) {
             if (exception instanceof Throwable throwable) {
-                log.error("容器错误 traceId={}, status={}, path={}", TraceContext.currentOrNew(), status,
+                log.error("容器错误 traceId={}, status={}, path={}", traceId, status,
                         request.getAttribute(RequestDispatcher.ERROR_REQUEST_URI), throwable);
             } else {
-                log.error("容器错误 traceId={}, status={}, path={}", TraceContext.currentOrNew(), status,
+                log.error("容器错误 traceId={}, status={}, path={}", traceId, status,
                         request.getAttribute(RequestDispatcher.ERROR_REQUEST_URI));
             }
         } else if (exception instanceof Throwable throwable) {
-            log.warn("请求分发错误 traceId={}, status={}, path={}, detail={}", TraceContext.currentOrNew(), status,
+            log.warn("请求分发错误 traceId={}, status={}, path={}, detail={}", traceId, status,
                     request.getAttribute(RequestDispatcher.ERROR_REQUEST_URI), throwable.toString());
         }
     }

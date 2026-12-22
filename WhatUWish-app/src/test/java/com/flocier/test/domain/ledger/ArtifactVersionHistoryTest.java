@@ -99,6 +99,58 @@ public class ArtifactVersionHistoryTest {
     }
 
     @Test
+    public void persistedVersionNumbersKeepHandlesStableAcrossCapEviction() {
+        List<Map<String, Object>> snapshots = new ArrayList<>();
+        snapshots.add(snapshotWithVersion(H1, "k1", 10L, "2026-12-01T00:00:00Z", 2, "workspace_write"));
+        snapshots.add(snapshotWithVersion(H2, "k2", 20L, "2026-12-02T00:00:00Z", 3, "workspace_edit"));
+        Map<String, Object> ext = new LinkedHashMap<>();
+        ext.put(ArtifactVersionHistory.SUPERSEDED_VERSIONS_KEY, snapshots);
+        ext.put(ArtifactVersionHistory.CURRENT_VERSION_NO_KEY, 4);
+
+        ArtifactVersionHistory history = ArtifactVersionHistory.from(ledger(H3, "k3", 30L, ext));
+
+        Assert.assertEquals(3, history.versionCount());
+        List<ArtifactVersionView> versions = history.versions();
+        Assert.assertEquals("ver-2-1111aaaa1111", versions.get(0).getVersionId());
+        Assert.assertEquals("ver-3-2222bbbb2222", versions.get(1).getVersionId());
+        Assert.assertEquals("ver-cur-3333cccc3333", versions.get(2).getVersionId());
+        Assert.assertEquals(Integer.valueOf(2), versions.get(0).getIndex());
+        Assert.assertEquals(Integer.valueOf(3), versions.get(1).getIndex());
+        Assert.assertEquals(Integer.valueOf(4), versions.get(2).getIndex());
+        Assert.assertEquals("workspace_write", versions.get(0).getSourceToolName());
+        Assert.assertEquals("workspace_edit", versions.get(1).getSourceToolName());
+
+        Assert.assertEquals(ArtifactVersionHistory.Status.OK,
+                history.resolve("ver-2-1111aaaa1111").getStatus());
+        Assert.assertEquals(ArtifactVersionHistory.Status.OK,
+                history.resolve("ver-4-3333cccc3333").getStatus());
+        Assert.assertEquals("被淘汰的旧号不再命中保留版本",
+                ArtifactVersionHistory.Status.NOT_FOUND,
+                history.resolve("ver-1-1111aaaa1111").getStatus());
+    }
+
+    @Test
+    public void snapshotOfAndAppendVersionPersistSourceNameAndMonotonicNumbers() {
+        ArtifactLedgerEntity base = ledger(H3, "k3", 30L,
+                List.of(snapshotWithVersion(H1, "k1", 10L, "2026-12-01T00:00:00Z", 1, "workspace_write")));
+        Map<String, Object> appended = ArtifactVersionHistory.appendVersion(base.getExt(),
+                ArtifactVersionHistory.snapshotOf(base));
+        List<Map<String, Object>> snapshots = ArtifactVersionHistory.snapshotsOf(appended);
+
+        Assert.assertEquals(2, snapshots.size());
+        Assert.assertEquals(1, snapshots.get(0).get(ArtifactVersionHistory.VERSION_NO_KEY));
+        Assert.assertEquals(2, snapshots.get(1).get(ArtifactVersionHistory.VERSION_NO_KEY));
+        Assert.assertEquals("code_execution", snapshots.get(1).get("sourceName"));
+        Assert.assertEquals(3, appended.get(ArtifactVersionHistory.CURRENT_VERSION_NO_KEY));
+        Map<String, Object> next = ArtifactVersionHistory.appendVersion(appended,
+                ArtifactVersionHistory.snapshotOf(base));
+        Assert.assertEquals(4, next.get(ArtifactVersionHistory.CURRENT_VERSION_NO_KEY));
+        Assert.assertEquals("旧快照 sourceName 不丢失",
+                "workspace_write",
+                ArtifactVersionHistory.snapshotsOf(next).get(0).get("sourceName"));
+    }
+
+    @Test
     public void snapshotsAreBoundedAndOldestIsDropped() {
         List<Map<String, Object>> snapshots = new ArrayList<>();
         for (int index = 0; index < 6; index++) {
@@ -118,6 +170,11 @@ public class ArtifactVersionHistoryTest {
                                         List<Map<String, Object>> snapshots) {
         Map<String, Object> ext = new LinkedHashMap<>();
         ext.put(ArtifactVersionHistory.SUPERSEDED_VERSIONS_KEY, snapshots);
+        return ledger(hash, storageKey, size, ext);
+    }
+
+    private ArtifactLedgerEntity ledger(String hash, String storageKey, Long size,
+                                        Map<String, Object> ext) {
         return ArtifactLedgerEntity.builder()
                 .artifactId("a-versioned").runId("run-a").sessionId("s-a")
                 .artifactName("报告.md").fileName("report.md").artifactType("report")
@@ -137,6 +194,14 @@ public class ArtifactVersionHistoryTest {
         snapshot.put("fileSize", size);
         snapshot.put("toolCallId", "call-" + key);
         snapshot.put("updatedAt", updatedAt);
+        return snapshot;
+    }
+
+    private Map<String, Object> snapshotWithVersion(String hash, String key, Long size, String updatedAt,
+                                                    int versionNo, String sourceName) {
+        Map<String, Object> snapshot = snapshot(hash, key, size, updatedAt);
+        snapshot.put(ArtifactVersionHistory.VERSION_NO_KEY, versionNo);
+        snapshot.put("sourceName", sourceName);
         return snapshot;
     }
 }

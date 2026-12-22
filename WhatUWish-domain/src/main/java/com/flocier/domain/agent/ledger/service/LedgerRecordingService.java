@@ -1267,10 +1267,16 @@ public class LedgerRecordingService {
         return value == null ? 0 : value;
     }
 
-    /** 会话首次开始时用首条用户消息前 40 字作为标题；用户改名后 title 非空，不再覆盖。 */
+    /** 默认会话标题上限；session_ledger.title 为 varchar(255)，120 字足够展示完整标题且不超列宽。 */
+    private static final int DEFAULT_SESSION_TITLE_MAX_LENGTH = 120;
+
+    /** 会话首次开始时用首条用户消息生成标题，超过上限截断并加省略号；用户改名后 title 非空，不再覆盖。 */
     private String defaultSessionTitle(String queryText) {
         String normalized = queryText.replaceAll("[\\r\\n]+", " ").trim();
-        return normalized.length() <= 40 ? normalized : normalized.substring(0, 40);
+        if (normalized.length() <= DEFAULT_SESSION_TITLE_MAX_LENGTH) {
+            return normalized;
+        }
+        return normalized.substring(0, DEFAULT_SESSION_TITLE_MAX_LENGTH - 1).trim() + "…";
     }
 
     /** 优先使用上下文显式携带的用户；异步线程由 UserContextScope 兜底。 */

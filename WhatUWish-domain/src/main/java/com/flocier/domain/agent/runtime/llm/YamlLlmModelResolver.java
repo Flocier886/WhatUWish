@@ -10,6 +10,10 @@ import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -62,6 +66,10 @@ public class YamlLlmModelResolver implements LlmModelResolver {
         return chatModel;
     }
 
+    /**
+     * D250：缓存 key 只保留 apiKey 的 SHA-256 指纹，不在内存 key 中出现明文密钥；
+     * 同一 apiKey 命中同一实例、不同 apiKey 仍隔离，缓存命中语义不变。
+     */
     private String buildCacheKey(String alias, LlmModelConfig config) {
         return String.join("::",
                 StringUtils.defaultString(alias),
@@ -69,11 +77,25 @@ public class YamlLlmModelResolver implements LlmModelResolver {
                 StringUtils.defaultString(config.getModel()),
                 StringUtils.defaultString(config.getBaseUrl()),
                 StringUtils.defaultString(config.getInterfacePath()),
-                StringUtils.defaultString(config.getApiKey()),
+                secretFingerprint(config.getApiKey()),
                 String.valueOf(config.getTimeoutSeconds()),
                 String.valueOf(config.getConnectTimeoutSeconds()),
                 String.valueOf(config.getReadTimeoutSeconds()),
                 String.valueOf(config.getParallelToolCalls()),
                 JSON.toJSONString(config.getExtParams()));
+    }
+
+    /** 空密钥保持空指纹；非空密钥用单向 SHA-256 十六进制摘要参与 key。 */
+    private static String secretFingerprint(String apiKey) {
+        if (StringUtils.isEmpty(apiKey)) {
+            return "";
+        }
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(apiKey.getBytes(StandardCharsets.UTF_8));
+            return "sha256:" + HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException("SHA-256 unavailable", unavailable);
+        }
     }
 }

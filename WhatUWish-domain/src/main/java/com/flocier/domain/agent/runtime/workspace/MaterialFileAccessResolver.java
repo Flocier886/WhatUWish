@@ -1,6 +1,7 @@
 package com.flocier.domain.agent.runtime.workspace;
 
 import com.flocier.domain.agent.runtime.agent.AgentContext;
+import com.flocier.domain.agent.runtime.agent.tool.cli.CliArtifactLease;
 import com.flocier.domain.agent.artifact.content.ArtifactContentLocator;
 import com.flocier.domain.agent.artifact.content.ArtifactContentStore;
 import com.flocier.domain.agent.ledger.adapter.repository.IArtifactLedgerRepository;
@@ -268,6 +269,8 @@ public class MaterialFileAccessResolver {
             String relative = "inputs/artifacts/" + artifact.getArtifactId() + "-" + safeName;
             path = workspace.readable(context, relative);
             try {
+                // OM-08：并行 CLI 捕获期间登记本解析器物化的输入副本，避免被 workspace-diff 误归属。
+                CliArtifactLease.claimExternalWrite(workspace.root(context), path);
                 Files.createDirectories(path.getParent());
                 if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
                     Path staging = Files.createTempFile(path.getParent(), ".material-", ".part");
@@ -289,7 +292,7 @@ public class MaterialFileAccessResolver {
             } catch (Exception failure) { throw new IllegalArgumentException("Artifact 内容不可读取", failure); }
         } else {
             if (!text.startsWith("inputs/") && !text.startsWith("outputs/"))
-                throw new IllegalArgumentException("只接受本轮工作区相对路径");
+                throw new WorkspacePathRejectedException("只接受本轮工作区相对路径");
             path = workspace.readable(context, text);
             if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new IllegalArgumentException("材料文件不存在");
             try {

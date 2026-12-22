@@ -114,6 +114,10 @@ class SafeWebFetcher:
         self._max_redirects = max_redirects
 
     def fetch(self, url: str, timeout_seconds: float, max_response_bytes: int) -> FetchedResponse:
+        # 内部抓取入口纵深：策略作用域内即使在间接调用链上也拒绝任何外网请求。
+        from app.tool.source_boundary import ensure_external_fetch_allowed
+
+        ensure_external_fetch_allowed("safe_web_fetch")
         current_url = url
         redirect_count = 0
         timeout = httpx.Timeout(timeout_seconds, connect=min(timeout_seconds, 5.0))

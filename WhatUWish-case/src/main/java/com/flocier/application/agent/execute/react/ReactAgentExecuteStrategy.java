@@ -17,6 +17,8 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.RunCancelledException;
 import com.flocier.domain.agent.runtime.agent.inject.RunInjectRegistry;
 import com.flocier.domain.agent.runtime.config.ReactorConfig;
+import com.flocier.domain.agent.runtime.config.StepBudgetPolicy;
+import com.flocier.domain.agent.runtime.config.StepBudgetTier;
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRecord;
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRepository;
 import com.flocier.domain.agent.runtime.userinput.UserInputRequestRecord;
@@ -140,7 +142,7 @@ public class ReactAgentExecuteStrategy implements IExecuteStrategy {
             log.info("step budget restored from run ledger, runId={}, effectiveMaxStep={}", runId, persisted);
             return persisted;
         }
-        int configured = configuredMaxStep();
+        int configured = configuredMaxStep(request);
         boolean resume = request.getResumeControlId() != null || request.getResumeUserInputId() != null;
         if (resume) {
             log.info("step budget fallback to server config on resume, runId={}, effectiveMaxStep={}",
@@ -154,14 +156,20 @@ public class ReactAgentExecuteStrategy implements IExecuteStrategy {
         return configured;
     }
 
-    /** 有效值只来自 ReactorConfig；无效配置时用与 @Value 共用同一常量的默认值兜底。 */
-    private int configuredMaxStep() {
-        Integer configured = reactorConfig == null ? null : reactorConfig.getReactMaxSteps();
-        if (configured == null || configured < 1) {
+    /**
+     * 有效值只来自 ReactorConfig；按任务类型分层解析，未配置分层时继承基础预算。
+     * 无效基础配置时用与 @Value 共用同一常量的默认值兜底。
+     */
+    private int configuredMaxStep(AgentExecuteCommand request) {
+        Integer base = reactorConfig == null ? null : reactorConfig.getReactMaxSteps();
+        if (base == null || base < 1) {
             log.warn("invalid reactor max-step config, fallback={}", ReactorConfig.DEFAULT_REACT_MAX_STEPS);
-            return ReactorConfig.DEFAULT_REACT_MAX_STEPS;
         }
-        return configured;
+        StepBudgetPolicy policy = reactorConfig == null
+                ? StepBudgetPolicy.of(ReactorConfig.DEFAULT_REACT_MAX_STEPS, 0, 0, 0)
+                : reactorConfig.stepBudgetPolicy();
+        StepBudgetTier tier = StepBudgetTier.classify(request == null ? null : request.getMessage());
+        return policy.resolve(tier);
     }
 
     /**

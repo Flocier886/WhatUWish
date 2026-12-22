@@ -7,6 +7,7 @@ import com.flocier.application.agent.execute.react.ReactAgentExecuteStrategy;
 import com.flocier.application.agent.auth.UserContextScope;
 import com.flocier.application.agent.desktopcontrol.DesktopControlApplicationService;
 import com.flocier.application.agent.stream.NoopAgentSessionStream;
+import com.flocier.domain.agent.runtime.llm.retry.LlmFailureInspector;
 import com.flocier.types.auth.AuthenticatedUser;
 import com.flocier.types.auth.UserRequestContext;
 import com.flocier.types.auth.UserRole;
@@ -68,8 +69,13 @@ public class RuntimeAgentExecutionService {
                     reactAgentExecuteStrategy.execute(command, new NoopAgentSessionStream());
                     success = true;
                 } catch (Exception e) {
-                    log.error("resume failed, controlId={}, userInputId={}, runId={}",
-                            command.getResumeControlId(), command.getResumeUserInputId(), command.getRunId(), e);
+                    if (isUserCancellation(e)) {
+                        log.info("resume cancelled, controlId={}, userInputId={}, runId={}",
+                                command.getResumeControlId(), command.getResumeUserInputId(), command.getRunId());
+                    } else {
+                        log.error("resume failed, controlId={}, userInputId={}, runId={}",
+                                command.getResumeControlId(), command.getResumeUserInputId(), command.getRunId(), e);
+                    }
                 } finally {
                     // 桌面接管与 HITL 续跑共用调度入口，只有桌面接管需要回写完成状态。
                     if (command.getResumeControlId() != null) {
@@ -109,11 +115,22 @@ public class RuntimeAgentExecutionService {
         try {
             reactAgentExecuteStrategy.execute(command, new NoopAgentSessionStream());
         } catch (Exception e) {
-            log.error("runtime agent execute failed, agentId={}, runId={}, requestId={}",
-                agent.getAgentId(), command.getRunId(), command.getRequestId(), e);
+            if (isUserCancellation(e)) {
+                // 用户主动停止是正常终态路径，不进入 ERROR 告警；执行策略已将 Run 落账为 CANCELLED。
+                log.info("runtime agent execute cancelled, agentId={}, runId={}, requestId={}",
+                    agent.getAgentId(), command.getRunId(), command.getRequestId());
+            } else {
+                log.error("runtime agent execute failed, agentId={}, runId={}, requestId={}",
+                    agent.getAgentId(), command.getRunId(), command.getRequestId(), e);
+            }
             // 执行策略的 finally 正常会注销；这里兜底策略在登记/初始化前失败的情况，
             // 避免会话门与取消令牌永久占用。remove 幂等。
             runCancellationRegistry.remove(command.getRunId());
         }
+    }
+
+    /** 与模型重试层共用取消判定：本域取消异常及被包装的取消/中断均视为用户取消。 */
+    private boolean isUserCancellation(Throwable error) {
+        return LlmFailureInspector.isCancellation(error);
     }
 }

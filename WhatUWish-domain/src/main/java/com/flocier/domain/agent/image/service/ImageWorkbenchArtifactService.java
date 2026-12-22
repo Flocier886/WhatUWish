@@ -51,8 +51,8 @@ public class ImageWorkbenchArtifactService {
             ArtifactContentWriter artifactContentWriter,
             ArtifactContentAccessService artifactContentAccessService,
             LedgerRecordingService ledgerRecordingService,
-            @Value("${artifact.content.write.storage-type:local_artifact_storage}") String writeStorageType,
-            @Value("${artifact.content.write.prefix:}") String writePrefix
+            @Value("${artifact.content.write-storage-type:local_artifact_storage}") String writeStorageType,
+            @Value("${artifact.content.write-prefix:}") String writePrefix
     ) {
         this.artifactContentWriter = artifactContentWriter;
         this.artifactContentAccessService = artifactContentAccessService;

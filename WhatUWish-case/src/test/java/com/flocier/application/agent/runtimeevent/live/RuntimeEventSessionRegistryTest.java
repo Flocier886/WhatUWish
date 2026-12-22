@@ -12,6 +12,7 @@ import com.flocier.domain.agent.runtime.event.RuntimeEventPayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEventType;
 import com.flocier.domain.agent.runtime.event.ToolProgressPayload;
 import com.flocier.domain.agent.runtime.event.ArtifactCreatedPayload;
+import com.flocier.domain.agent.artifact.content.ArtifactPreviewDescriptor;
 import com.flocier.domain.agent.runtime.event.LlmResponsePayload;
 import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
 import com.flocier.domain.agent.ledger.adapter.repository.ISessionLedgerRepository;
@@ -210,6 +211,33 @@ class RuntimeEventSessionRegistryTest {
         }
         assertEquals(20_000, totalChars);
         attachment.subscription().close();
+    }
+
+    @Test
+    void backlogBytesMatchSerializedEventUtf8Length() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeEventScope scope = new RuntimeEventScope("session", "run", "request", "agent");
+        List<RuntimeEvent> events = new ArrayList<>();
+        registry.subscribe(scope, events::add);
+
+        registry.publish(delta(scope, "llm-utf8", 1, "中文😀 \"quoted\" \\ slash\nline"));
+        ArtifactPreviewDescriptor preview = ArtifactPreviewDescriptor.textV1();
+        ArtifactCreatedPayload artifact = new ArtifactCreatedPayload(
+                "artifact-1", "reference-1", "notes.txt", "text", "text/plain", 12L, "summary", "visible",
+                "tool-invocation-1", "artifact_save", "AVAILABLE", preview, true, true);
+        registry.publish(draft(scope, RuntimeEventType.ARTIFACT_CREATED, artifact));
+        registry.publish(draft(scope, RuntimeEventType.RUN_STATUS, new RunStatusPayload("RUNNING", "状态")));
+
+        long expectedBytes = 0L;
+        for (RuntimeEvent event : events) {
+            expectedBytes += com.alibaba.fastjson.JSON.toJSONString(
+                            event, com.alibaba.fastjson.serializer.SerializerFeature.DisableCircularReferenceDetect)
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        }
+        RuntimeEventSessionRegistry.BacklogStats stats = registry.backlogStats("run");
+        assertEquals(3, stats.events());
+        assertEquals(expectedBytes, stats.bytes(),
+                "流式字节统计必须与旧序列化口径完全一致");
     }
 
     @Test

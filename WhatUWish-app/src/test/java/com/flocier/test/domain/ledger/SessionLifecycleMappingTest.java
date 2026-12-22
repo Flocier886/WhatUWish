@@ -39,6 +39,7 @@ public class SessionLifecycleMappingTest {
         for (String sql : new String[]{recent, legacy, update}) {
             assertFalse(sql, sql.contains("pinned"));
             assertFalse(sql, sql.contains("archived"));
+            assertFalse(sql, sql.contains("archived_at"));
             assertFalse(sql, sql.contains("deleted_at"));
         }
     }
@@ -59,6 +60,10 @@ public class SessionLifecycleMappingTest {
                 .getBoundSql(withSearch(params, "报告")).getSql();
         String lifecycleUpdate = configuration.getMappedStatement(prefix + "updateLifecycleBySessionId")
                 .getBoundSql(new SessionLedgerPO()).getSql();
+        String lockedRead = configuration.getMappedStatement(prefix + "queryBySessionIdWithLifecycleForUpdate")
+                .getBoundSql(Map.of("sessionId", "s-1")).getSql();
+        String unlockedRead = configuration.getMappedStatement(prefix + "queryBySessionIdWithLifecycle")
+                .getBoundSql(Map.of("sessionId", "s-1")).getSql();
 
         assertTrue(sessionPage.contains("deleted_at IS NULL"));
         assertTrue(sessionPage.contains("archived = ?"));
@@ -67,9 +72,29 @@ public class SessionLifecycleMappingTest {
         assertTrue(searchPage.contains("latest_query_text LIKE"));
         assertTrue(lifecycleUpdate.contains("pinned = ?"));
         assertTrue(lifecycleUpdate.contains("archived = ?"));
+        assertTrue(lifecycleUpdate.contains("archived_at = ?"));
         // 已删除时间只写入一次：改名/置顶不会把并发软删除撤销掉。
         assertTrue(lifecycleUpdate.contains("COALESCE(deleted_at, ?)"));
         assertFalse(lifecycleUpdate.contains("last_active_at"));
+        assertTrue(lockedRead.contains("FOR UPDATE"));
+        assertFalse(unlockedRead.contains("FOR UPDATE"));
+    }
+
+    @Test
+    public void sessionArtifactCountQueryAggregatesOncePerSessionPage() throws Exception {
+        Configuration configuration = parse("mybatis/mapper/artifact_ledger_mapper.xml");
+        String prefix = com.flocier.infrastructure.dao.IArtifactLedgerDao.class.getName() + ".";
+        String sql = configuration.getMappedStatement(prefix + "queryArtifactCountsBySessionIds")
+                .getBoundSql(Map.of("sessionIds", java.util.List.of("s-1", "s-2"))).getSql();
+
+        assertTrue(sql.contains("COALESCE(NULLIF(r.session_id, ''), a.session_id)"));
+        assertTrue(sql.contains("GROUP BY COALESCE(NULLIF(r.session_id, ''), a.session_id)"));
+        assertTrue(sql.contains("a.deleted IS NULL OR a.deleted = 0"));
+        assertTrue(sql.contains("LOWER(a.visibility) = 'visible'"));
+        assertTrue(sql.contains("LOWER(a.artifact_role) = 'output'"));
+        assertTrue(sql.contains("GROUP BY"));
+        assertTrue(configuration.getMappedStatement(prefix + "queryArtifactCountsBySessionIds")
+                .getBoundSql(Map.of("sessionIds", java.util.List.of("s-1"))).getSql().contains("IN"));
     }
 
     @Test

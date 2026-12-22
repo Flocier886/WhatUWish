@@ -60,6 +60,38 @@ public class ArtifactViewContractTest {
     }
 
     @Test
+    public void shouldProjectStepNoAndPrimaryOnlyFromProvidedLedgerFacts() {
+        ArtifactLedgerEntity ledger = ledger("art_step", "step.md", "report", "text/markdown");
+        ArtifactDeliveryFile delivery = ArtifactDeliveryFileMapper.fromLedger(
+                ledger, ArtifactAccessState.AVAILABLE, true);
+
+        ArtifactViewV1 withFacts = ArtifactViewFactory.fromLive(
+                ledger, delivery, "art_step", "任务说明", 4, Boolean.TRUE);
+        ArtifactViewV1 withoutFacts = ArtifactViewFactory.fromLive(
+                ledger, delivery, "art_step", "任务说明");
+
+        Assert.assertEquals(Integer.valueOf(4), withFacts.getProvenance().getStepNo());
+        Assert.assertEquals(Boolean.TRUE, withFacts.getPrimary());
+        Assert.assertNull(withoutFacts.getProvenance().getStepNo());
+        Assert.assertNull(withoutFacts.getPrimary());
+
+        ArtifactReplayEntry replay = new ArtifactReplayEntry(
+                new ReplayEntryMetadata("artifact:art_step", 2, Instant.EPOCH, "run-1", false),
+                "llm-1", "tool-1", "art_step", "step.md", "report", "text/markdown", 128L,
+                "safe summary", "visible", "tool-1", "tool-1", "AVAILABLE", true, true, null,
+                "report", "deep_search_tool", "call-1", null, "art_step", 6);
+        ArtifactViewV1 replayView = ArtifactViewFactory.fromReplay(replay,
+                ArtifactDeliveryFileMapper.fromReplay(replay), "art_step", "art_step");
+
+        Assert.assertEquals(Integer.valueOf(6), replayView.getProvenance().getStepNo());
+        Assert.assertEquals(Boolean.TRUE, replayView.getPrimary());
+        Assert.assertEquals(Integer.valueOf(6), replay.getStepNo());
+        String json = JSON.toJSONString(withFacts);
+        Assert.assertTrue(json.contains("\"stepNo\":4"));
+        Assert.assertTrue(json.contains("\"primary\":true"));
+    }
+
+    @Test
     public void shouldKeepDownloadAvailableWhenPreviewKindIsNotSupported() {
         ArtifactLedgerEntity ledger = ledger("art_svg", "diagram.svg", "file", "image/svg+xml");
         ledger.setMetadataJson("{\"preview\":{\"kind\":\"image\",\"schemaVersion\":\"v1\"}}");

@@ -13,6 +13,7 @@ import com.flocier.domain.agent.runtime.agent.RunCancelledException;
 import com.flocier.domain.agent.runtime.agent.inject.RunInjectRegistry;
 import com.flocier.domain.agent.runtime.agent.react.plan.ReactThinkResult;
 import com.flocier.domain.agent.runtime.agent.react.prompt.ReactPromptTemplateRenderer;
+import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
 import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
 import com.flocier.domain.agent.runtime.agent.tool.ToolCollectionFactory;
 import com.flocier.domain.agent.runtime.agent.tool.ToolExecutionResult;
@@ -20,7 +21,10 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.PreparedToolExecution;
 import com.flocier.domain.agent.runtime.agent.tool.ToolRunner;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.AskUserTool;
+import com.flocier.domain.agent.runtime.agent.tool.builtin.MaterialTool;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.RequestDesktopControlTool;
+import com.flocier.domain.agent.runtime.agent.tool.builtin.WorkspaceFileTool;
+import com.flocier.domain.agent.runtime.agent.tool.rich.codeinterpreter.CodeInterpreterTool;
 import com.flocier.domain.agent.runtime.userinput.UserInputRequestRecord;
 import com.flocier.domain.agent.runtime.userinput.UserInputRequiredException;
 import com.flocier.domain.agent.runtime.agent.tool.builtin.SkillViewTool;
@@ -42,6 +46,7 @@ import org.springframework.util.StringUtils;
 import org.springframework.beans.factory.annotation.Value;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -101,6 +106,9 @@ public class ReActAgent extends AbstractThinkActAgent {
         context.setAttribute("reactModel", resolveReactorConfig().getReactModelName());
         if (context.getAttribute(ResearchDeliveryGate.STARTED_AT_ATTRIBUTE) == null) {
             context.setAttribute(ResearchDeliveryGate.STARTED_AT_ATTRIBUTE, System.currentTimeMillis());
+        }
+        if (!AgentRunMode.isReview(context)) {
+            SourceBoundaryPolicy.evaluate(context);
         }
         if (context.getToolCollection() == null) {
             context.setToolCollection(toolCollectionFactory.create(context));
@@ -276,10 +284,12 @@ public class ReActAgent extends AbstractThinkActAgent {
 
         StringBuilder observation = new StringBuilder();
         ToolCollection toolCollection = requiredToolCollection(context);
-        log.info("react act start, requestId={}, step={}, toolCalls={}",
+        boolean truncated = isTruncatedFinishReason(thinkResult.getFinishReason());
+        log.info("react act start, requestId={}, step={}, toolCalls={}, finishReason={}",
                 context.getRequestId(),
                 context.getCurrentStep(),
-                thinkResult.getToolCalls().size());
+                thinkResult.getToolCalls().size(),
+                thinkResult.getFinishReason());
 
         List<PreparedToolExecution> preparedExecutions = new ArrayList<>();
         int dispatchOrder = 0;
@@ -287,12 +297,15 @@ public class ReActAgent extends AbstractThinkActAgent {
             if (toolCall == null || toolCall.getFunction() == null) {
                 continue;
             }
-            ToolInvokeRequest invokeRequest = toInvokeRequest(toolCall, context, dispatchOrder++);
-            log.info("react act invoke, requestId={}, step={}, toolName={}, toolCallId={}",
+            ParsedToolArguments parsedArguments = parseArguments(toolCall.getFunction().getArguments());
+            ToolInvokeRequest invokeRequest = toInvokeRequest(toolCall, context,
+                    parsedArguments.arguments(), dispatchOrder++);
+            log.info("react act invoke, requestId={}, step={}, toolName={}, toolCallId={}, argumentsValid={}",
                     context.getRequestId(),
                     context.getCurrentStep(),
                     toolCall.getFunction().getName(),
-                    toolCall.getId());
+                    toolCall.getId(),
+                    parsedArguments.isValid());
             if (deliveryGateEnabled(context)
                     && ResearchDeliveryGate.isBlockedTool(context, toolCall.getFunction().getName())) {
                 // 即使模型幻觉调用被隐藏的工具，也不能继续执行；保持 TOOL 消息配对。
@@ -302,43 +315,91 @@ public class ReActAgent extends AbstractThinkActAgent {
                         ResearchDeliveryGate.blockedResult(context, invokeRequest)));
                 continue;
             }
+            if (!parsedArguments.isValid()) {
+                // 参数 JSON 无效/被截断时绝不回退空参数执行工具；保留 toolCallId 返回可纠正错误。
+                log.warn("react act invalid tool arguments, requestId={}, step={}, toolName={}, toolCallId={}, "
+                                + "finishReason={}, error={}",
+                        context.getRequestId(), context.getCurrentStep(), toolCall.getFunction().getName(),
+                        toolCall.getId(), thinkResult.getFinishReason(), parsedArguments.error());
+                preparedExecutions.add(PreparedToolExecution.failed(invokeRequest, java.time.Instant.now(),
+                        invalidArgumentsResult(invokeRequest, truncated)));
+                continue;
+            }
             preparedExecutions.add(toolRunner.prepare(toolCollection, invokeRequest, context));
         }
 
         // code_execution 与本轮其他工作区工具共享文件，必须按模型给出的顺序执行。
         boolean serialWorkspaceExecution = preparedExecutions.stream().anyMatch(prepared ->
                 "code_execution".equals(prepared.getRequest().getToolName()));
-        List<CompletableFuture<ToolExecutionResult>> executionFutures = new ArrayList<>(preparedExecutions.size());
+        // T-20261216-278：同批工作区/材料工具可能产生结构化边界拒绝并锁存策略，
+        // 并行波次若同时启动外部工具会在锁存前执行成功。含此类触发候选与 D-092
+        // 外部工具的批次改为确定性分层调度：非外部工具 → 外部触发候选 → 其余外部工具。
+        boolean sourceBoundaryOrdering = !serialWorkspaceExecution && !AgentRunMode.isReview(context)
+                && requiresSourceBoundaryOrdering(preparedExecutions);
+        List<Integer> readyInModelOrder = new ArrayList<>();
+        List<Integer> tier0 = new ArrayList<>();
+        List<Integer> tier1 = new ArrayList<>();
+        List<Integer> tier2 = new ArrayList<>();
+        for (int index = 0; index < preparedExecutions.size(); index++) {
+            PreparedToolExecution prepared = preparedExecutions.get(index);
+            if (!prepared.isReady()) continue;
+            readyInModelOrder.add(index);
+            if (!sourceBoundaryOrdering) continue;
+            String toolName = prepared.getRequest().getToolName();
+            boolean blockedExternal = toolName != null
+                    && SourceBoundaryPolicy.BLOCKED_EXTERNAL_TOOLS.contains(toolName);
+            if (!blockedExternal) {
+                tier0.add(index);
+            } else if (mayTriggerWorkspaceBoundary(prepared)) {
+                tier1.add(index);
+            } else {
+                tier2.add(index);
+            }
+        }
+        List<Integer> scheduleOrder = new ArrayList<>(preparedExecutions.size());
+        if (sourceBoundaryOrdering) {
+            scheduleOrder.addAll(tier0);
+            scheduleOrder.addAll(tier1);
+            scheduleOrder.addAll(tier2);
+        } else {
+            scheduleOrder.addAll(readyInModelOrder);
+        }
+
+        List<CompletableFuture<ToolExecutionResult>> executionFutures =
+                new ArrayList<>(Collections.nCopies(preparedExecutions.size(), null));
+        for (int index = 0; index < preparedExecutions.size(); index++) {
+            PreparedToolExecution prepared = preparedExecutions.get(index);
+            if (!prepared.isReady()) {
+                executionFutures.set(index, CompletableFuture.completedFuture(prepared.getPreparationFailure()));
+            }
+        }
         if (serialWorkspaceExecution || AgentRunMode.isReview(context) || toolBatchExecutor == null) {
-            for (PreparedToolExecution prepared : preparedExecutions) {
-                executionFutures.add(prepared.isReady()
-                        ? CompletableFuture.completedFuture(executePrepared(prepared, context))
-                        : CompletableFuture.completedFuture(prepared.getPreparationFailure()));
+            List<Integer> serialOrder = serialWorkspaceExecution || AgentRunMode.isReview(context)
+                    ? readyInModelOrder : scheduleOrder;
+            for (int index : serialOrder) {
+                PreparedToolExecution prepared = preparedExecutions.get(index);
+                executionFutures.set(index, CompletableFuture.completedFuture(executePrepared(prepared, context)));
             }
         } else {
             // 单轮调用数可能大于每 Run 配额；按配额切波，波与波之间串行。
             // 这样同一批任务不会因为“自己等自己的 Run 配额”而触发排队超时。
             int waveSize = Math.max(1, toolExecutor().maxPerRun());
-            for (int start = 0; start < preparedExecutions.size(); start += waveSize) {
-                int end = Math.min(preparedExecutions.size(), start + waveSize);
-                List<CompletableFuture<ToolExecutionResult>> wave = new ArrayList<>(end - start);
-                for (int index = start; index < end; index++) {
-                    PreparedToolExecution prepared = preparedExecutions.get(index);
-                    wave.add(prepared.isReady()
-                            ? submitPrepared(prepared, context)
-                            : CompletableFuture.completedFuture(prepared.getPreparationFailure()));
-                }
-                executionFutures.addAll(wave);
-                CompletableFuture.allOf(wave.toArray(new CompletableFuture[0])).join();
-                if (RunCancellationGuard.isCancelled(context)) {
-                    // 已取消时不再派发后续波次；仍未执行的工具补取消结果，保持消息配对与顺序。
-                    for (int rest = end; rest < preparedExecutions.size(); rest++) {
-                        PreparedToolExecution remaining = preparedExecutions.get(rest);
-                        executionFutures.add(CompletableFuture.completedFuture(remaining.isReady()
-                                ? toolRunner.cancel(remaining, context)
-                                : remaining.getPreparationFailure()));
-                    }
-                    break;
+            boolean cancelled;
+            if (sourceBoundaryOrdering) {
+                cancelled = scheduleBatchTier(tier0, waveSize, preparedExecutions, context, executionFutures)
+                        || scheduleBatchTier(tier1, 1, preparedExecutions, context, executionFutures)
+                        || scheduleBatchTier(tier2, waveSize, preparedExecutions, context, executionFutures);
+            } else {
+                cancelled = scheduleBatchTier(readyInModelOrder, waveSize, preparedExecutions, context, executionFutures);
+            }
+            if (cancelled) {
+                // 已取消时不再派发后续层级/波次；仍未执行的工具补取消结果，保持消息配对与顺序。
+                for (int index = 0; index < preparedExecutions.size(); index++) {
+                    if (executionFutures.get(index) != null) continue;
+                    PreparedToolExecution remaining = preparedExecutions.get(index);
+                    executionFutures.set(index, CompletableFuture.completedFuture(remaining.isReady()
+                            ? toolRunner.cancel(remaining, context)
+                            : remaining.getPreparationFailure()));
                 }
             }
         }
@@ -398,6 +459,54 @@ public class ReActAgent extends AbstractThinkActAgent {
                 context.getCurrentStep(),
                 preparedExecutions.size());
         emit(context, "status", "react act step " + context.getCurrentStep() + " completed");
+    }
+
+    /**
+     * 同批存在可能锁存来源边界策略的工作区/材料工具，且存在 D-092 外部工具时，
+     * 需要分层调度以保证外部工具在边界拒绝锁存之后才检查执行。
+     */
+    private boolean requiresSourceBoundaryOrdering(List<PreparedToolExecution> preparedExecutions) {
+        boolean triggerCandidate = false;
+        boolean blockedExternal = false;
+        for (PreparedToolExecution prepared : preparedExecutions) {
+            if (prepared == null || !prepared.isReady()) continue;
+            String toolName = prepared.getRequest().getToolName();
+            if (mayTriggerWorkspaceBoundary(prepared)) triggerCandidate = true;
+            if (toolName != null && SourceBoundaryPolicy.BLOCKED_EXTERNAL_TOOLS.contains(toolName)) {
+                blockedExternal = true;
+            }
+        }
+        return triggerCandidate && blockedExternal;
+    }
+
+    /** 这些工具会经过工作区/材料路径解析，可能返回结构化 workspace_path_rejected 并锁存策略。 */
+    private boolean mayTriggerWorkspaceBoundary(PreparedToolExecution prepared) {
+        BaseTool tool = prepared == null ? null : prepared.getTool();
+        return tool instanceof WorkspaceFileTool
+                || tool instanceof MaterialTool
+                || tool instanceof CodeInterpreterTool;
+    }
+
+    private boolean scheduleBatchTier(List<Integer> indices,
+                                      int waveSize,
+                                      List<PreparedToolExecution> preparedExecutions,
+                                      AgentContext context,
+                                      List<CompletableFuture<ToolExecutionResult>> executionFutures) {
+        if (RunCancellationGuard.isCancelled(context)) return true;
+        for (int start = 0; start < indices.size(); start += waveSize) {
+            int end = Math.min(indices.size(), start + waveSize);
+            List<CompletableFuture<ToolExecutionResult>> wave = new ArrayList<>(end - start);
+            for (int position = start; position < end; position++) {
+                int index = indices.get(position);
+                PreparedToolExecution prepared = preparedExecutions.get(index);
+                CompletableFuture<ToolExecutionResult> future = submitPrepared(prepared, context);
+                executionFutures.set(index, future);
+                wave.add(future);
+            }
+            CompletableFuture.allOf(wave.toArray(new CompletableFuture[0])).join();
+            if (RunCancellationGuard.isCancelled(context)) return true;
+        }
+        return false;
     }
 
     private CompletableFuture<ToolExecutionResult> submitPrepared(PreparedToolExecution prepared, AgentContext context) {
@@ -583,11 +692,12 @@ public class ReActAgent extends AbstractThinkActAgent {
         return context.getToolCollection();
     }
 
-    private ToolInvokeRequest toInvokeRequest(ToolCall toolCall, AgentContext context, int dispatchOrder) {
+    private ToolInvokeRequest toInvokeRequest(ToolCall toolCall, AgentContext context,
+                                             Map<String, Object> arguments, int dispatchOrder) {
         return ToolInvokeRequest.builder()
                 .toolName(toolCall.getFunction().getName())
                 .toolCallId(toolCall.getId())
-                .arguments(parseArguments(toolCall.getFunction().getArguments()))
+                .arguments(arguments)
                 .metadata(buildToolInvokeMetadata(context, dispatchOrder))
                 .requestId(context.getRequestId())
                 .sessionId(context.getSessionId())
@@ -604,18 +714,76 @@ public class ReActAgent extends AbstractThinkActAgent {
         return metadata;
     }
 
-    private Map<String, Object> parseArguments(String arguments) {
+    private static final String INVALID_TOOL_ARGUMENTS_CODE = "invalid_tool_arguments";
+
+    /** 工具参数 JSON 的解析结果；失败时绝不回退空参数执行工具。 */
+    private record ParsedToolArguments(Map<String, Object> arguments, String error) {
+        boolean isValid() {
+            return error == null;
+        }
+    }
+
+    private ParsedToolArguments parseArguments(String arguments) {
         if (!StringUtils.hasText(arguments)) {
-            return Map.of();
+            return new ParsedToolArguments(Map.of(), null);
         }
         try {
-            return JSON.parseObject(arguments, new TypeReference<Map<String, Object>>() {
+            Map<String, Object> parsed = JSON.parseObject(arguments, new TypeReference<Map<String, Object>>() {
             });
+            if (parsed == null) {
+                log.warn("parse tool call payload failed, errorType=NonObjectPayload");
+                return new ParsedToolArguments(Map.of(), "NonObjectPayload");
+            }
+            return new ParsedToolArguments(parsed, null);
         } catch (Exception e) {
-            log.warn("parse tool call payload failed, fallback to empty map, errorType={}",
+            log.warn("parse tool call payload failed, errorType={}",
                     e.getClass().getSimpleName());
-            return Map.of();
+            return new ParsedToolArguments(Map.of(), e.getClass().getSimpleName());
         }
+    }
+
+    private boolean isTruncatedFinishReason(String finishReason) {
+        return finishReason != null && "LENGTH".equalsIgnoreCase(finishReason.trim());
+    }
+
+    /** 参数 JSON 无效/被截断时的受控失败结果：不执行工具，保留 toolCallId 供模型纠正后重试。 */
+    private ToolExecutionResult invalidArgumentsResult(ToolInvokeRequest request, boolean truncated) {
+        java.time.Instant now = java.time.Instant.now();
+        String toolName = request.getToolName();
+        String reason = truncated
+                ? "模型输出达到长度上限被截断（finishReason=LENGTH），工具参数 JSON 不完整。"
+                : "工具参数 JSON 无效或可能被截断，无法解析为对象。";
+        String observation = "tool_ok=false\nstatus=failed\nerrorCode=" + INVALID_TOOL_ARGUMENTS_CODE + "\n"
+                + "原因：" + reason + "工具 " + toolName + " 未执行。\n"
+                + "下一步：请检查参数 JSON 是否完整后重试；若需写入大段内容，请缩小单次写入内容、拆分文件或分批写入（编辑）。";
+        Map<String, Object> structured = new LinkedHashMap<>();
+        structured.put("toolName", toolName);
+        structured.put("status", "failed");
+        structured.put("errorCode", INVALID_TOOL_ARGUMENTS_CODE);
+        structured.put("retryable", true);
+        structured.put("truncated", truncated);
+        return ToolExecutionResult.builder()
+                .toolName(toolName)
+                .toolCallId(request.getToolCallId())
+                .sourceType(request.getSourceHint())
+                .success(false)
+                .status("failed")
+                .errorCode(INVALID_TOOL_ARGUMENTS_CODE)
+                .errorMessage(truncated ? "工具参数因输出截断而不完整。" : "工具参数 JSON 无效。")
+                .arguments(request.getArguments() == null
+                        ? new LinkedHashMap<>() : new LinkedHashMap<>(request.getArguments()))
+                .metadata(request.getMetadata() == null
+                        ? new LinkedHashMap<>() : new LinkedHashMap<>(request.getMetadata()))
+                .outputText(observation)
+                .llmObservation(observation)
+                .structuredOutput(structured)
+                .ledgerFacts(List.of())
+                .artifactRefs(List.of())
+                .attributes(new LinkedHashMap<>())
+                .startedAt(now)
+                .finishedAt(now)
+                .durationMs(0L)
+                .build();
     }
 
     private ReactThinkResult toThinkResult(ToolAskResponse response) {
@@ -712,10 +880,11 @@ public class ReActAgent extends AbstractThinkActAgent {
         return AgentRunMode.isReview(context) && frozen != null ? frozen : visibleTools(context).exportToolDefinitions();
     }
 
-    /** T-20261207-16：交付阶段隐藏研究类工具，使模型只能走报告/工作区/终答。 */
+    /** T-20261207-16：交付阶段隐藏研究类工具，使模型只能走报告/工作区/终答；来源边界策略同样隐藏被阻断工具。 */
     private ToolCollection visibleTools(AgentContext context) {
         ToolCollection tools = requiredToolCollection(context);
-        return deliveryGateEnabled(context) ? ResearchDeliveryGate.visibleTools(context, tools) : tools;
+        if (deliveryGateEnabled(context)) tools = ResearchDeliveryGate.visibleTools(context, tools);
+        return SourceBoundaryPolicy.visibleTools(context, tools);
     }
 
     private boolean deliveryGateEnabled(AgentContext context) {

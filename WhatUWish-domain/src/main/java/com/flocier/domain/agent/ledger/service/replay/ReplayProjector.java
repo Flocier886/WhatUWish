@@ -94,7 +94,7 @@ public class ReplayProjector {
                 previewSupported, available, preview,
                 artifact.getSourceType(), artifact.getSourceName(), artifact.getToolCallId(),
                 ArtifactDeliveryFileMapper.metadataRelativePath(artifact.getMetadataJson()),
-                artifact.getSourceId());
+                artifact.getSourceId(), tool == null ? null : tool.getToolInvocation().getStepNo());
     }
 
     /**

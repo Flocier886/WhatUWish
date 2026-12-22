@@ -236,8 +236,15 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
                 List<Long> retainedSeqs = backlogSessionSeq;
                 backlog = List.of();
                 backlogSessionSeq = List.of();
+                // T-20261217-293（D274）：live-only cursor 的客户端已见 sequence 可能高于 replay max，
+                // 新帧必须从 max(replayMax, servedCutoff)+1 开始，避免与客户端已见 live sequence 相撞。
+                // replay cursor 保持从 replay max+1 衔接（servedCutoff 只用于跳过 backlog 中已覆盖的 live 副本）。
+                boolean replayCursor = isReplayCursor(replayEvents, lastEventId);
                 long servedCutoff = sessionCursor != null ? 0L
                         : servedCutoff(retained, replayEvents, lastEventId);
+                if (sessionCursor == null && !replayCursor) {
+                    lastSequence = Math.max(lastSequence, servedCutoff);
+                }
                 for (int index = 0; index < retained.size(); index++) {
                     if (terminal || closed.get()) break;
                     RuntimeEvent event = retained.get(index);
@@ -334,31 +341,52 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
             emitter.send(frame);
         }
 
+        private static boolean isReplayCursor(List<RuntimeHistoryEventDTO> replayEvents, String lastEventId) {
+            if (!StringUtils.hasText(lastEventId) || replayEvents == null) return false;
+            for (RuntimeHistoryEventDTO event : replayEvents) {
+                if (lastEventId.equals(event.getEventId())) return true;
+            }
+            return false;
+        }
+
         /**
          * cursor 在 live 缓冲中对应到的最晚原始 sequence。
          *
          * <p>cursor 是 backlog 的 live eventId 时直接使用该帧；是 replay 持久化 eventId 时
-         * 用其业务 factKey 找 backlog 中的 live 副本。找不到（已被淘汰/无 factKey）返回 0，
-         * 只依赖 factKey 去重与有界窗口，不假装覆盖。</p>
+         * 用其业务 factKey 找 backlog 中的 live 副本。D275：若 replay cursor 没有 factKey
+         * （理论边界，如非持久化类型），仅在 backlog 中存在同事件类型且 occurredAt 完全一致
+         * 的 live 副本时认定覆盖，绝不按序号/时间区间宽泛跳过；找不到时返回 0，保留全部
+         * backlog（可能重复但绝不丢失），由 factKey 去重与有界窗口兜底。</p>
          */
         private static long servedCutoff(List<RuntimeEvent> retained,
                                          List<RuntimeHistoryEventDTO> replayEvents, String lastEventId) {
             if (!StringUtils.hasText(lastEventId)) return 0L;
-            String cursorFactKey = null;
+            RuntimeHistoryEventDTO cursorReplay = null;
             for (RuntimeHistoryEventDTO event : replayEvents) {
                 if (lastEventId.equals(event.getEventId())) {
-                    cursorFactKey = factKey(event.getEventType(), event.getPayload());
+                    cursorReplay = event;
                     break;
                 }
             }
+            String cursorFactKey = cursorReplay == null ? null
+                    : factKey(cursorReplay.getEventType(), cursorReplay.getPayload());
             long cutoff = 0L;
             for (RuntimeEvent event : retained) {
                 boolean matches = lastEventId.equals(event.getEventId())
                         || (cursorFactKey != null
-                                && cursorFactKey.equals(factKey(event.getEventType().name(), event.getPayload())));
+                                && cursorFactKey.equals(factKey(event.getEventType().name(), event.getPayload())))
+                        || (cursorReplay != null && cursorFactKey == null
+                                && matchesNoFactKeyCursor(event, cursorReplay));
                 if (matches) cutoff = Math.max(cutoff, event.getSequence());
             }
             return cutoff;
+        }
+
+        /** 无 factKey cursor 的精确兜底：类型相同且 occurredAt 完全一致才算同一条 live 副本。 */
+        private static boolean matchesNoFactKeyCursor(RuntimeEvent event, RuntimeHistoryEventDTO cursor) {
+            if (!event.getEventType().name().equals(cursor.getEventType())) return false;
+            return cursor.getOccurredAt() != null
+                    && cursor.getOccurredAt().equals(event.getOccurredAt());
         }
 
         /** 记录已持久化的最终 LLM 通道，避免续接时在其后再补发旧 delta。 */
@@ -464,6 +492,17 @@ final class RuntimeEventSseEmitterSubscription implements RuntimeEventSubscriber
     /**
      * 实时事件与持久化 replay 使用不同的 eventId（实时临时 ID vs 回放派生的稳定前缀），
      * 因此重叠判定必须落到业务身份上，而不是 raw eventId。
+     *
+     * <p>D216 去重契约：仅下列事件有业务身份并参与续流去重：
+     * {@code LLM_RESPONSE/LLM_REASONING/LLM_FAILED -> llmInvocationId}、
+     * {@code LLM_STREAM_DELTA -> llmInvocationId+channel+chunkIndex}、
+     * {@code TOOL_STARTED/TOOL_RESULT -> toolInvocationId}、{@code TOOL_PROGRESS -> runtimeEventId}、
+     * {@code ARTIFACT_CREATED -> artifactId}、{@code INPUT_FILE -> fileId}、
+     * {@code DESKTOP_CONTROL -> controlId}、{@code RUN_SUPERSEDED -> runId+supersededByRunId}、
+     * {@code RUN_STARTED/RUN_COMPLETED/RUN_FAILED/RUN_CANCELLED/RUN_WAITING_USER_INPUT -> eventType:run}。
+     * {@code RUN_STATUS}、{@code REPORT_CONTENT_DELTA}、{@code CONTEXT_USAGE}、{@code LLM_RETRY}、
+     * {@code TOOL_ARGS_DELTA} 没有业务身份，不参与跨来源去重（仅按单连接 eventId 去重）；
+     * 它们均为非 durable 事件，不进入持久化 replay。</p>
      */
     static String factKey(String eventType, Object payload) {
         if (!(payload instanceof RuntimeEventPayload)) return null;

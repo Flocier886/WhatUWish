@@ -74,8 +74,20 @@ public record EvalTrace(
             String status,
             Map<String, Object> arguments,
             String result,
-            Long durationMs
+            Long durationMs,
+            String errorCode
     ) {
+        public EvalToolCall(String toolName,
+                            String toolInvocationId,
+                            String toolCallId,
+                            Integer dispatchOrder,
+                            String status,
+                            Map<String, Object> arguments,
+                            String result,
+                            Long durationMs) {
+            this(toolName, toolInvocationId, toolCallId, dispatchOrder, status, arguments, result, durationMs, null);
+        }
+
         public EvalToolCall {
             arguments = arguments == null
                     ? Map.of()

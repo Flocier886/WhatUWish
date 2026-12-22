@@ -8,6 +8,7 @@ import com.flocier.domain.agent.ledger.adapter.repository.IArtifactLedgerReposit
 import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.infrastructure.dao.IArtifactLedgerDao;
 import com.flocier.infrastructure.dao.po.ArtifactLedgerPO;
+import com.flocier.infrastructure.dao.po.SessionArtifactCountPO;
 import jakarta.annotation.Resource;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
@@ -15,6 +16,7 @@ import org.springframework.stereotype.Repository;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -82,6 +84,20 @@ public class ArtifactLedgerRepository implements IArtifactLedgerRepository, Arti
     }
 
     @Override
+    public Map<String, Integer> countVisibleOutputArtifactsBySessionIds(List<String> sessionIds) {
+        if (sessionIds == null || sessionIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Integer> counts = new HashMap<>();
+        for (SessionArtifactCountPO row : artifactLedgerDao.queryArtifactCountsBySessionIds(sessionIds)) {
+            if (row != null && row.getSessionId() != null) {
+                counts.put(row.getSessionId(), row.getArtifactCount() == null ? 0 : row.getArtifactCount());
+            }
+        }
+        return counts;
+    }
+
+    @Override
     public List<ArtifactLedgerEntity> findByTraceId(String traceId, Integer limit) {
         return artifactLedgerDao.queryByTraceId(traceId, limit).stream().map(this::toEntity).toList();
     }
@@ -105,6 +121,7 @@ public class ArtifactLedgerRepository implements IArtifactLedgerRepository, Arti
     public List<ArtifactLedgerEntity> findPage(ArtifactLibraryQuery query) {
         return artifactLedgerDao.queryLibrary(query.userId(), query.admin(), query.artifactType(),
                         query.sessionId(), escapeLike(query.keyword()),
+                        toLocalDateTime(query.createdAfter()),
                         toLocalDateTime(query.cursorCreatedAt()), query.cursorArtifactId(),
                         Math.max(1, query.limit()), query.lifecycleEnabled())
                 .stream().map(this::toEntity).toList();
@@ -113,6 +130,29 @@ public class ArtifactLedgerRepository implements IArtifactLedgerRepository, Arti
     @Override
     public boolean softDelete(String artifactId, Instant deletedAt) {
         return artifactLedgerDao.softDelete(artifactId, toLocalDateTime(deletedAt)) == 1;
+    }
+
+    @Override
+    public List<ArtifactLedgerEntity> findContentCleanupCandidates(int limit) {
+        int safeLimit = Math.max(1, Math.min(limit, 100));
+        return artifactLedgerDao.queryContentCleanupCandidates(safeLimit).stream().map(this::toEntity).toList();
+    }
+
+    @Override
+    public boolean hasActiveContentReference(String artifactId, String storageKey, String storageRef) {
+        return artifactLedgerDao.countActiveContentReference(artifactId, storageKey, storageRef) > 0;
+    }
+
+    @Override
+    public boolean markContentCleaned(String artifactId, Instant cleanedAt) {
+        return artifactLedgerDao.markContentCleaned(artifactId,
+                (cleanedAt == null ? Instant.now() : cleanedAt).toString()) == 1;
+    }
+
+    @Override
+    public boolean markContentCleanupRetainedShared(String artifactId, Instant at) {
+        return artifactLedgerDao.markContentCleanupRetainedShared(artifactId,
+                (at == null ? Instant.now() : at).toString()) == 1;
     }
 
     /** MySQL LIKE 默认转义符不稳定，统一改用 ESCAPE '!'，先转义 '!' 再转义通配符。 */

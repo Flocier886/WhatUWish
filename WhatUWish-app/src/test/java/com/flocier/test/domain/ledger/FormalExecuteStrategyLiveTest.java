@@ -28,7 +28,7 @@ import java.util.UUID;
 
 @RunWith(SpringRunner.class)
 @ContextConfiguration(initializers = TemporarySchemaContextInitializer.class)
-@SpringBootTest
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("dev")
 public class FormalExecuteStrategyLiveTest {
 

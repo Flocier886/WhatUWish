@@ -4,6 +4,7 @@ from app.runtime.errors import ToolExecutionError
 from app.runtime.context import clip_text
 from app.runtime.models import ToolExecuteRequest, ToolExecuteResponse
 from app.tool.base import BasePythonTool
+from app.tool.source_boundary import blocked_response, is_tool_blocked
 from app.tool.web.search_provider import create_search_provider, parse_domain_filters
 
 
@@ -26,6 +27,8 @@ class WebSearchTool(BasePythonTool):
     description = "通过真实搜索 Provider 返回网页候选来源。"
 
     def execute(self, request: ToolExecuteRequest) -> ToolExecuteResponse:
+        if is_tool_blocked(request):
+            return blocked_response(request.tool_name)
         try:
             query = self.require_argument(request.arguments, "query")
             limit = self.optional_int_argument(request.arguments, "limit", default=5, min_value=1, max_value=10)

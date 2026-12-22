@@ -29,6 +29,7 @@ from app.tool.image_generation.models import ImageGenerationProgressEvent, Image
 from app.tool.image_generation.service import create_image_generation_service
 from app.runtime.models import MaterialExecuteRequest, ToolExecuteRequest, ToolExecuteResponse
 from app.tool.registry import TOOL_REGISTRY
+from app.tool.source_boundary import blocked_response, is_tool_blocked
 from app.tool.material.service import execute_material
 from app.tool.code_execution.direct_code_execution import ExecutionCancellation, execute_code
 from app.tool.code_execution.bash_sandbox import execute_bash
@@ -120,6 +121,9 @@ async def stream_code_interpreter(payload: MaterialExecuteRequest, request: Requ
 @router.post("/api/v1/material/execute", response_model=ToolExecuteResponse)
 async def execute_material_tool(payload: MaterialExecuteRequest, request: Request) -> ToolExecuteResponse:
     """Java 注入当前 Run 工作区，Python 直接在共享目录处理文件。"""
+    # 来源边界策略必须在所有材料/文档/代码分支之前统一判定，保持受控失败结构。
+    if is_tool_blocked(payload):
+        return blocked_response(payload.tool_name)
     if payload.tool_name == "bash":
         cancellation = CancellationToken("客户端已断开，已请求停止 bash 执行。")
         execution = asyncio.create_task(asyncio.to_thread(execute_bash, payload, cancellation))
@@ -202,6 +206,8 @@ def list_tools() -> dict:
 
 @router.post("/api/v1/tools/execute", response_model=ToolExecuteResponse)
 async def execute_tool(payload: ToolExecuteRequest, request: Request) -> ToolExecuteResponse:
+    if is_tool_blocked(payload):
+        return blocked_response(payload.tool_name)
     tool = TOOL_REGISTRY.get(payload.tool_name)
     if tool is None:
         raise HTTPException(status_code=404, detail=f"Tool not found: {payload.tool_name}")

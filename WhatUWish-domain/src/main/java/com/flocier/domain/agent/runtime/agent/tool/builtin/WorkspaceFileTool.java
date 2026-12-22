@@ -6,8 +6,10 @@ import com.flocier.domain.agent.runtime.agent.AgentRunMode;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
+import com.flocier.domain.agent.runtime.agent.tool.cli.CliArtifactLease;
 import com.flocier.domain.agent.runtime.workspace.RunWorkspaceService;
 import com.flocier.domain.agent.runtime.workspace.WorkspaceArtifactRegistrationService;
+import com.flocier.domain.agent.runtime.workspace.WorkspacePathRejectedException;
 import com.flocier.domain.agent.runtime.skill.review.SkillReviewFiles;
 import com.flocier.domain.agent.runtime.skill.SkillVirtualPaths;
 
@@ -69,8 +71,8 @@ public class WorkspaceFileTool implements BaseTool {
             case "workspace_glob" -> "按 glob 模式发现工作区文件，返回相对路径和截断状态。" + boundary;
             case "workspace_grep" -> "在工作区文本文件中搜索关键字或正则，返回路径、行号和匹配文本。" + boundary;
             case "workspace_read" -> "按 start_line、line_count 有界读取 UTF-8 文本，结果带行号和续读位置；同范围内容未变化时返回 unchanged，请复用先前结果。二进制文件请交给相应格式工具。" + boundary;
-            case "workspace_write" -> "写入 UTF-8 文本；会话文件写入 outputs/ 并由 workspace_register 交付，skills/ 直接修改技能库。" + boundary;
-            case "workspace_edit" -> "编辑已读取的文本文件；skills/ 直接修改技能库，输入文件首次编辑生成 outputs/ 工作副本。old_string 默认必须唯一。" + boundary;
+            case "workspace_write" -> "写入 UTF-8 文本；outputs/ 文件会自动登记为可交付产物（可再调用 workspace_register 确认，幂等不重复），skills/ 直接修改技能库。" + boundary;
+            case "workspace_edit" -> "编辑已读取的文本文件；outputs/ 修改会自动更新可交付产物版本，skills/ 直接修改技能库，输入文件首次编辑生成 outputs/ 工作副本。old_string 默认必须唯一。" + boundary;
             case "workspace_register" -> "把 outputs/ 中已有文件显式登记为可交付产物；同 Run 同路径返回同一 artifactId，同内容不重复登记，内容变化只更新当前版本、不新增产物。" + boundary;
             default -> name;
         };
@@ -120,16 +122,28 @@ public class WorkspaceFileTool implements BaseTool {
                 case "workspace_glob" -> glob(context, args);
                 case "workspace_grep" -> grep(context, args);
                 case "workspace_read" -> read(context, args);
-                case "workspace_write" -> write(context, args);
-                case "workspace_edit" -> edit(context, args);
+                case "workspace_write" -> write(context, args, request.getToolCallId());
+                case "workspace_edit" -> edit(context, args, request.getToolCallId());
                 case "workspace_register" -> registration.register(context, workspace.writable(context, required(args, "path")),
                         request.getToolCallId());
                 default -> throw new IllegalArgumentException("未知工作区工具");
             };
-            return ToolResultPayload.success(name + " completed", observation(name, result), result);
+            ToolResultPayload payload = ToolResultPayload.success(name + " completed", observation(name, result), result);
+            Object artifactId = result.get("artifactId");
+            if (Boolean.TRUE.equals(result.get("registered")) && artifactId != null) {
+                payload.setArtifactRefs(List.of(String.valueOf(artifactId)));
+            }
+            return payload;
         } catch (Exception failure) {
             String message = failure instanceof IllegalArgumentException ? failure.getMessage() : "文件操作失败，请检查路径、大小与文件状态";
-            return ToolResultPayload.failure("workspace_error", message, name + " 失败：" + message);
+            ToolResultPayload payload = ToolResultPayload.failure("workspace_error", message, name + " 失败：" + message);
+            if (failure instanceof WorkspacePathRejectedException) {
+                Map<String, Object> boundary = new LinkedHashMap<>();
+                boundary.put("boundaryReason", WorkspacePathRejectedException.BOUNDARY_REASON);
+                boundary.put("workspacePathRejected", true);
+                payload.setStructuredOutput(boundary);
+            }
+            return payload;
         }
     }
 
@@ -257,8 +271,8 @@ public class WorkspaceFileTool implements BaseTool {
                 "content", content.toString(), "nextLine", truncated ? lineNo : 0, "truncated", truncated);
     }
 
-    /** 只写 outputs/ 的 UTF-8 工作文件；写成功不等于已交付 Artifact。 */
-    private Map<String, Object> write(AgentContext context, Map<String, Object> args) throws IOException {
+    /** 只写 outputs/ 的 UTF-8 工作文件；outputs/ 写入后自动登记为可交付 Artifact，skills/ 不改交付产物。 */
+    private Map<String, Object> write(AgentContext context, Map<String, Object> args, String toolCallId) throws IOException {
         String requested = required(args, "path");
         Path path = writable(context, requested);
         if (AgentRunMode.isReview(context) && isSkill(path)) return reviewWrite(context, args, false);
@@ -270,6 +284,7 @@ public class WorkspaceFileTool implements BaseTool {
         // 覆盖已有文本文件时读取旧版用于生成真实 diff；旧文件二进制/不可读时降级为无 diff。
         String previous = existed ? readTextIfPossible(path) : null;
         if (!isSkill(path)) workspace.checkWriteBudget(context, path, bytes.length);
+        claimExternalWrite(context, path);
         Files.write(path, bytes, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
                 LinkOption.NOFOLLOW_LINKS);
         readStates.mark(context, path);
@@ -279,9 +294,16 @@ public class WorkspaceFileTool implements BaseTool {
         result.put("path", relativePath);
         result.put("bytes", bytes.length);
         result.put("registered", false);
-        result.put("next", isSkill(path)
-                ? "已写入技能库；使用 skill_view 重新加载"
-                : "调用 workspace_register 交付该文件");
+        if (isSkill(path)) {
+            result.put("next", "已写入技能库；使用 skill_view 重新加载");
+        } else {
+            registerOutput(context, path, toolCallId, "workspace_write", result);
+            Object artifactId = result.get("artifactId");
+            result.put("next", Boolean.TRUE.equals(result.get("registered")) && artifactId != null
+                    ? "已自动登记为可交付产物（artifactId=" + artifactId
+                    + "），可调用 workspace_register 幂等确认"
+                    : "调用 workspace_register 交付该文件");
+        }
         if (existed) {
             result.put("changeType", previous != null && previous.equals(content) ? "unchanged" : "modified");
             result.put("newHash", sha256Hex(bytes));
@@ -303,7 +325,7 @@ public class WorkspaceFileTool implements BaseTool {
     }
 
     /** 基于已读且未变更的文件做精确替换；默认要求匹配唯一，避免短字符串误改多处。 */
-    private Map<String, Object> edit(AgentContext context, Map<String, Object> args) throws IOException {
+    private Map<String, Object> edit(AgentContext context, Map<String, Object> args, String toolCallId) throws IOException {
         String requested = required(args, "path");
         boolean inputCopy = requested.startsWith("inputs/") && !requested.startsWith("inputs/artifacts/");
         Path path = inputCopy ? readable(context, requested) : writable(context, requested);
@@ -333,10 +355,12 @@ public class WorkspaceFileTool implements BaseTool {
             if (Files.exists(copy, LinkOption.NOFOLLOW_LINKS))
                 throw new IllegalArgumentException("该输入已有工作副本，请读取并编辑 outputs/" + path.getFileName());
             workspace.checkWriteBudget(context, copy, bytes.length);
+            claimExternalWrite(context, copy);
             Files.write(copy, bytes, StandardOpenOption.CREATE_NEW, LinkOption.NOFOLLOW_LINKS);
             path = copy;
         } else {
             if (!isSkill(path)) workspace.checkWriteBudget(context, path, bytes.length);
+            claimExternalWrite(context, path);
             Files.write(path, bytes, StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS);
         }
         readStates.mark(context, path);
@@ -351,6 +375,9 @@ public class WorkspaceFileTool implements BaseTool {
         result.put("oldHash", sha256Hex(original.getBytes(StandardCharsets.UTF_8)));
         result.put("newHash", sha256Hex(updated.getBytes(StandardCharsets.UTF_8)));
         appendDiff(result, relativePath, original, updated);
+        if (!isSkill(path)) {
+            registerOutput(context, path, toolCallId, "workspace_edit", result);
+        }
         return result;
     }
 
@@ -407,7 +434,8 @@ public class WorkspaceFileTool implements BaseTool {
     }
 
     private String listObservation(Map<String, Object> result) {
-        StringBuilder text = new StringBuilder("目录：").append(result.get("path")).append('\n');
+        // D264：根目录 path 为空，复用 scope() 的“工作区根目录”标签。
+        StringBuilder text = new StringBuilder("目录：").append(scope(result)).append('\n');
         List<?> entries = result.get("entries") instanceof List<?> list ? list : List.of();
         if (entries.isEmpty()) {
             text.append("（空目录）");
@@ -505,9 +533,16 @@ public class WorkspaceFileTool implements BaseTool {
         String stats = result.get("addedLines") == null ? ""
                 : "，变更 +" + result.get("addedLines") + "/-" + result.get("removedLines");
         String truncated = Boolean.TRUE.equals(result.get("diffTruncated")) ? "（diff 已截断）" : "";
+        String registration = "";
+        if (Boolean.TRUE.equals(result.get("registered")) && result.get("artifactId") != null) {
+            registration = " 已自动登记产物 " + result.get("artifactId")
+                    + "（可调用 workspace_register 幂等确认）。";
+        } else if (result.get("registrationError") != null) {
+            registration = " 自动登记未完成，可调用 workspace_register 交付。";
+        }
         return "已编辑 " + result.get("path") + "：替换 " + result.get("replacements")
                 + " 处，字符 " + result.get("charsBefore") + " → " + result.get("charsAfter")
-                + stats + truncated + "。";
+                + stats + truncated + "。" + registration;
     }
 
     private String registerObservation(Map<String, Object> result) {
@@ -560,6 +595,46 @@ public class WorkspaceFileTool implements BaseTool {
 
     private boolean isSkill(Path path) {
         return skillPaths != null && skillPaths.contains(path);
+    }
+
+    /**
+     * P1-1：outputs/ 写入或编辑后自动登记为可交付产物，复用 workspace_register 的同一逻辑身份与幂等语义。
+     * 登记失败不回滚已落盘文件，降级为 registered=false 并保留 workspace_register 提示；skills/ 不登记。
+     */
+    private void registerOutput(AgentContext context, Path path, String toolCallId, String toolName,
+                                Map<String, Object> result) {
+        if (registration == null || isSkill(path) || toolCallId == null || toolCallId.isBlank()) return;
+        try {
+            Map<String, Object> registered = registration.registerWorkspaceOutput(
+                    context, path, toolCallId, toolName);
+            if (registered == null || registered.get("artifactId") == null) {
+                result.put("registrationError", "产物登记未返回产物标识");
+                return;
+            }
+            result.put("registered", true);
+            result.put("artifactId", registered.get("artifactId"));
+            result.put("artifactName", registered.get("name"));
+            result.put("artifactCreated", Boolean.TRUE.equals(registered.get("created")));
+            result.put("artifactUpdated", Boolean.TRUE.equals(registered.get("updated")));
+            result.put("registrationReason", registered.get("reason"));
+        } catch (IllegalArgumentException failure) {
+            String message = failure.getMessage();
+            result.put("registrationError", message == null || message.isBlank() ? "产物登记参数无效" : message);
+        } catch (IllegalStateException failure) {
+            result.put("registrationError", "产物登记状态冲突，请稍后重试");
+        } catch (Exception failure) {
+            result.put("registrationError", "产物登记服务暂不可用，文件已写入但尚未登记");
+        }
+    }
+
+    /** OM-08：并行 CLI 捕获期间登记本工具的写入路径，避免被 workspace-diff 误归属。 */
+    private void claimExternalWrite(AgentContext context, Path path) {
+        if (isSkill(path)) return;
+        try {
+            CliArtifactLease.claimExternalWrite(workspace.root(context), path);
+        } catch (RuntimeException ignored) {
+            // 工作区不可用/复盘模式没有可归属的 CLI 捕获，不改变原写入行为。
+        }
     }
 
     private String relative(AgentContext context, Path path) {

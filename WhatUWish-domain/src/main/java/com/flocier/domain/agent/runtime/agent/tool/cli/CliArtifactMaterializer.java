@@ -38,17 +38,30 @@ public final class CliArtifactMaterializer {
 
     /** 显式输出根：只扫描 capture root。 */
     public CaptureOutcome captureDeclared(AgentContext context, Path captureRoot, String toolCallId) {
-        return collect(context, captureRoot, null, toolCallId);
+        return captureDeclared(context, captureRoot, toolCallId, null);
+    }
+
+    /** 显式输出根：排除本次租约期间由并行非 CLI 工具写入的路径（OM-08）。 */
+    public CaptureOutcome captureDeclared(AgentContext context, Path captureRoot, String toolCallId,
+                                          CliArtifactLease lease) {
+        return collect(context, captureRoot, null, toolCallId, lease);
     }
 
     /** 旧命令兜底：前后快照只归属本次调用；before 为执行前快照的绝对路径集合。 */
     public CaptureOutcome captureWorkspaceDiff(AgentContext context, Path workspaceRoot,
                                                Set<String> before, String toolCallId) {
-        return collect(context, workspaceRoot, before == null ? Set.of() : before, toolCallId);
+        return captureWorkspaceDiff(context, workspaceRoot, before, toolCallId, null);
+    }
+
+    /** 旧命令兜底：排除本次租约期间由并行非 CLI 工具写入的路径，避免误归属（OM-08）。 */
+    public CaptureOutcome captureWorkspaceDiff(AgentContext context, Path workspaceRoot,
+                                               Set<String> before, String toolCallId,
+                                               CliArtifactLease lease) {
+        return collect(context, workspaceRoot, before == null ? Set.of() : before, toolCallId, lease);
     }
 
     private CaptureOutcome collect(AgentContext context, Path scanRoot, Set<String> before,
-                                   String toolCallId) {
+                                   String toolCallId, CliArtifactLease lease) {
         Path workspaceRoot;
         try {
             workspaceRoot = workspace.root(context).toAbsolutePath().normalize();
@@ -71,6 +84,7 @@ public final class CliArtifactMaterializer {
                 if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
                 Path absolute = path.toAbsolutePath().normalize();
                 if (baseline.contains(absolute.toString())) continue;
+                if (lease != null && lease.isExternallyClaimed(absolute)) continue;
                 Path real;
                 try {
                     real = absolute.toRealPath();
@@ -78,6 +92,7 @@ public final class CliArtifactMaterializer {
                     skipped.add(skipRow(context, absolute, CliArtifactFailure.CAPTURE_REGISTRATION_FAILED, null));
                     continue;
                 }
+                if (lease != null && lease.isExternallyClaimed(real)) continue;
                 if (!real.startsWith(realWorkspace)) {
                     skipped.add(skipRow(context, absolute, CliArtifactFailure.CAPTURE_OUTSIDE_WORKSPACE, null));
                     continue;

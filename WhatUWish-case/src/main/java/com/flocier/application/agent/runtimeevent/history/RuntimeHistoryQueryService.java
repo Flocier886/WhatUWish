@@ -109,7 +109,11 @@ public class RuntimeHistoryQueryService {
         boolean hasMore = sessions.size() > normalized;
         List<SessionLedgerEntity> page = sessions.stream().limit(normalized).toList();
         String nextCursor = hasMore ? nextCursor(page, lifecycle) : null;
-        return new RuntimeSessionPageDTO(page.stream().map(RuntimeSessionSummaryMapper::toSummary).toList(),
+        Map<String, Integer> artifactCounts = artifactCounts(page);
+        return new RuntimeSessionPageDTO(page.stream()
+                .map(item -> RuntimeSessionSummaryMapper.toSummary(item,
+                        artifactCounts.getOrDefault(item.getSessionId(), 0)))
+                .toList(),
                 nextCursor, hasMore && nextCursor != null,
                 new RuntimeSessionPageDTO.Capabilities(lifecycle));
     }
@@ -162,7 +166,8 @@ public class RuntimeHistoryQueryService {
                         invocationsByRun.getOrDefault(run.getRunId(), List.of())))
                 .toList();
         String nextCursor = hasMore ? nextRunCursor(runs) : null;
-        return Optional.of(new RuntimeSessionHistoryDTO(RuntimeSessionSummaryMapper.toSummary(session.get()), replays, true, nextCursor,
+        return Optional.of(new RuntimeSessionHistoryDTO(RuntimeSessionSummaryMapper.toSummary(session.get(),
+                artifactCount(sessionId)), replays, true, nextCursor,
                 hasMore && nextCursor != null));
     }
 
@@ -191,7 +196,8 @@ public class RuntimeHistoryQueryService {
         boolean hasMore = fetched.size() > normalized;
         List<RunLedgerEntity> runs = fetched.stream().limit(normalized).toList();
         String nextCursor = hasMore ? nextRunCursor(runs) : null;
-        RuntimeSessionSummaryDTO summary = RuntimeSessionSummaryMapper.toSummary(session.get());
+        RuntimeSessionSummaryDTO summary = RuntimeSessionSummaryMapper.toSummary(session.get(),
+                artifactCount(sessionId));
         return Optional.of(new RuntimeSessionRunsDTO(
                 new RuntimeSessionBriefDTO(summary.getSessionId(), summary.getTitle(), session.get().getLastActiveAt()),
                 runs.stream().map(RuntimeRunSummaryMapper::toSummary).toList(),
@@ -278,5 +284,31 @@ public class RuntimeHistoryQueryService {
         return ledgerQueryService.querySessionLifecycle(sessionId)
                 .map(session -> session.getDeletedAt() != null)
                 .orElse(false);
+    }
+
+    /** 一页会话一次批量产物计数查询，避免逐会话补查 N+1。 */
+    private Map<String, Integer> artifactCounts(List<SessionLedgerEntity> page) {
+        List<String> sessionIds = page.stream()
+                .map(SessionLedgerEntity::getSessionId)
+                .filter(StringUtils::hasText)
+                .distinct()
+                .toList();
+        if (sessionIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Integer> counts = ledgerQueryService.querySessionArtifactCounts(sessionIds);
+        return counts == null ? Map.of() : counts;
+    }
+
+    private int artifactCount(String sessionId) {
+        if (!StringUtils.hasText(sessionId)) {
+            return 0;
+        }
+        Map<String, Integer> counts = ledgerQueryService.querySessionArtifactCounts(List.of(sessionId));
+        if (counts == null) {
+            return 0;
+        }
+        Integer count = counts.get(sessionId);
+        return count == null ? 0 : Math.max(count, 0);
     }
 }

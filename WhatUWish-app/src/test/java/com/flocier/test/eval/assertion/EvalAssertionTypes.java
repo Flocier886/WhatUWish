@@ -11,6 +11,7 @@ public final class EvalAssertionTypes {
             "tool_result_contains_any",
             "tool_result_not_contains",
             "tool_not_called",
+            "no_external_substitution",
             "tool_order",
             "max_steps",
             "max_tool_calls",

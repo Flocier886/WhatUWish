@@ -115,6 +115,56 @@ class RuntimeSessionLifecycleQueryTest {
     }
 
     @Test
+    void lifecycleListQueriesArtifactCountsOncePerPageAndMapsArchivedAt() {
+        Instant archivedAt = Instant.parse("2026-12-17T09:00:00Z");
+        SessionLedgerEntity archived = SessionLedgerEntity.builder()
+                .sessionId("s-archived").userId(VIEWER_ID)
+                .startedAt(Instant.EPOCH).lastActiveAt(Instant.EPOCH.plusSeconds(30))
+                .pinned(false).archived(true).archivedAt(archivedAt).build();
+        SessionLedgerEntity active = session("s-active", VIEWER_ID, 20, false, false, null);
+        when(ledgerQuery.querySessionsByUser(VIEWER_ID, null, true, 11, null, null, null))
+                .thenReturn(List.of(archived, active));
+        when(ledgerQuery.querySessionArtifactCounts(List.of("s-archived", "s-active")))
+                .thenReturn(java.util.Map.of("s-archived", 4));
+
+        var page = service(true).listSessions(10, null, null, true);
+
+        assertEquals(2, page.getSessions().size());
+        var archivedSummary = page.getSessions().stream()
+                .filter(item -> "s-archived".equals(item.getSessionId())).findFirst().orElseThrow();
+        assertEquals(archivedAt, archivedSummary.getArchivedAt());
+        assertEquals(4, archivedSummary.getArtifactCount());
+        var activeSummary = page.getSessions().stream()
+                .filter(item -> "s-active".equals(item.getSessionId())).findFirst().orElseThrow();
+        assertFalse(activeSummary.isArchived());
+        assertEquals(null, activeSummary.getArchivedAt());
+        assertEquals(0, activeSummary.getArtifactCount());
+        verify(ledgerQuery, org.mockito.Mockito.times(1))
+                .querySessionArtifactCounts(List.of("s-archived", "s-active"));
+    }
+
+    @Test
+    void sessionDetailSummaryCarriesArtifactCountAndArchivedAt() {
+        Instant archivedAt = Instant.parse("2026-12-17T10:00:00Z");
+        SessionLedgerEntity archived = SessionLedgerEntity.builder()
+                .sessionId("s-detail").userId(VIEWER_ID)
+                .startedAt(Instant.EPOCH).lastActiveAt(Instant.EPOCH)
+                .archived(true).archivedAt(archivedAt).build();
+        when(ledgerQuery.querySessionLifecycle("s-detail")).thenReturn(Optional.of(archived));
+        when(ledgerQuery.queryRuns(any())).thenReturn(List.of());
+        when(replayService.replayRuns(any())).thenReturn(List.of());
+        when(ledgerQuery.querySessionArtifactCounts(List.of("s-detail")))
+                .thenReturn(java.util.Map.of("s-detail", 2));
+        when(ledgerQuery.queryLlmInvocationsByRunIds(any())).thenReturn(List.of());
+
+        var detail = service(true).findSession("s-detail", 20, false).orElseThrow();
+
+        assertEquals(archivedAt, detail.getSession().getArchivedAt());
+        assertEquals(2, detail.getSession().getArtifactCount());
+        verify(ledgerQuery, org.mockito.Mockito.times(1)).querySessionArtifactCounts(List.of("s-detail"));
+    }
+
+    @Test
     void lifecycleListPassesTrimmedSearchAndArchivedFilterToRepository() {
         when(ledgerQuery.querySessionsByUser(VIEWER_ID, "50%_off", true, 11, null, null, null))
                 .thenReturn(List.of());

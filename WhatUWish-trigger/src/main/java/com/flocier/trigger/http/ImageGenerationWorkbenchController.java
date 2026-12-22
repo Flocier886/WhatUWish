@@ -3,13 +3,18 @@ package com.flocier.trigger.http;
 import com.flocier.api.response.Response;
 import com.flocier.application.agent.artifact.ArtifactContentApplicationService;
 import com.flocier.application.agent.image.ImageWorkbenchApplicationService;
+import com.flocier.application.agent.image.ImageWorkbenchCancellationService;
+import com.flocier.application.agent.image.ImageWorkbenchNotCancellableException;
 import com.flocier.application.agent.image.command.ImageWorkbenchCommand;
 import com.flocier.application.agent.image.command.ImageWorkbenchUpload;
 import com.flocier.application.agent.image.result.ImageWorkbenchArtifactView;
+import com.flocier.application.agent.image.result.ImageWorkbenchCancelResultView;
 import com.flocier.application.agent.image.result.ImageWorkbenchHistoryPageView;
 import com.flocier.application.agent.image.result.ImageWorkbenchResultView;
 import com.flocier.domain.agent.artifact.content.ArtifactContentAccessService;
 import com.flocier.domain.agent.artifact.content.ArtifactDeliveryFile;
+import com.flocier.trigger.http.support.ApiErrorResponses;
+import com.flocier.types.exception.ApiErrorCode;
 import com.flocier.types.imagegeneration.exception.WorkbenchImageGenerationException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -34,12 +39,14 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 @RequiredArgsConstructor
 public class ImageGenerationWorkbenchController {
     private final ImageWorkbenchApplicationService imageWorkbenchApplicationService;
+    private final ImageWorkbenchCancellationService imageWorkbenchCancellationService;
     private final ArtifactContentApplicationService artifactContentApplicationService;
 
     @PostMapping(value = "generations", consumes = MediaType.MULTIPART_FORM_DATA_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
     public Response<ImageWorkbenchResultView> generate(
             @RequestParam("sessionId") String sessionId,
             @RequestParam("prompt") String prompt,
+            @RequestParam(name = "executionId", required = false) String executionId,
             @RequestParam(name = "mode", required = false) String mode,
             @RequestParam(name = "outputFileName", required = false) String outputFileName,
             @RequestParam(name = "size", required = false) String size,
@@ -49,6 +56,7 @@ public class ImageGenerationWorkbenchController {
     ) throws IOException {
         ImageWorkbenchResultView result = imageWorkbenchApplicationService.generate(ImageWorkbenchCommand.builder()
                 .sessionId(sessionId)
+                .executionId(executionId)
                 .prompt(prompt)
                 .mode(mode)
                 .outputFileName(outputFileName)
@@ -58,6 +66,29 @@ public class ImageGenerationWorkbenchController {
                 .masks(inputs(masks))
                 .build());
         return Response.<ImageWorkbenchResultView>builder().code("0000").info("请求完成").data(result).build();
+    }
+
+    /**
+     * 停止一次本人工作台图片生成。
+     *
+     * <p>200 accepted=true 表示停止信号已受理（status=cancelling）；200 accepted=false 表示执行已终态。
+     * 非终态但无活跃令牌返回显式 409；不存在、跨用户、已删除会话统一 404。</p>
+     */
+    @PostMapping(value = "executions/{executionId}/cancel", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<Response<ImageWorkbenchCancelResultView>> cancel(
+            @PathVariable("executionId") String executionId
+    ) {
+        try {
+            ImageWorkbenchCancelResultView result = imageWorkbenchCancellationService.cancel(executionId);
+            return ResponseEntity.ok(Response.<ImageWorkbenchCancelResultView>builder()
+                    .code("0000")
+                    .info(result.isAccepted() ? "已请求停止" : "图片生成已结束")
+                    .data(result)
+                    .build());
+        } catch (ImageWorkbenchNotCancellableException exception) {
+            return ApiErrorResponses.entity(ApiErrorCode.CONFLICT,
+                    "image_generation_not_cancellable", "图片生成当前无法停止，请刷新后查看。");
+        }
     }
 
     @GetMapping(value = "history", produces = MediaType.APPLICATION_JSON_VALUE)

@@ -18,6 +18,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 @Slf4j
@@ -171,5 +172,14 @@ public class LedgerQueryService {
     /** 按 request 与 toolCallId 查询产物。 */
     public List<ArtifactLedgerEntity> queryArtifactsByRequestIdAndToolCallId(String requestId, String toolCallId) {
         return artifactLedgerRepository.findByRequestIdAndToolCallId(requestId, toolCallId);
+    }
+
+    /** 按会话批量统计可见输出产物数；一页一次查询，避免逐会话 N+1。 */
+    public Map<String, Integer> querySessionArtifactCounts(List<String> sessionIds) {
+        if (sessionIds == null || sessionIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Integer> counts = artifactLedgerRepository.countVisibleOutputArtifactsBySessionIds(sessionIds);
+        return counts == null ? Map.of() : counts;
     }
 }

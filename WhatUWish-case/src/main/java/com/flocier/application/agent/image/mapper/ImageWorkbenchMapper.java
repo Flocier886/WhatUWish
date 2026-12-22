@@ -30,6 +30,7 @@ public final class ImageWorkbenchMapper {
         }
         return ImageWorkbenchGenerationCommand.builder()
                 .sessionId(command.getSessionId())
+                .executionId(command.getExecutionId())
                 .prompt(command.getPrompt())
                 .mode(command.getMode())
                 .outputFileName(command.getOutputFileName())

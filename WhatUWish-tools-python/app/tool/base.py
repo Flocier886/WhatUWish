@@ -18,10 +18,14 @@ def failure_observation(error_code: str, error_message: str, detail: str | None 
     text = f"{error_message or ''} {detail or ''}"
     lowered = text.lower()
     code = (error_code or "").lower()
+    cancelled = False
     if "cancel" in code or "interrupt" in code or any(word in lowered for word in ("cancel", "interrupt")) or "取消" in text or "中断" in text:
+        cancelled = True
         reason, next_step = "操作已取消，未完成。", "如需继续，请重新发起。"
     elif "timeout" in code or "timed_out" in code or "timeout" in lowered or "timed out" in lowered or "超时" in text:
         reason, next_step = "操作超时，未完成。", "缩小范围、减少数据量或稍后重试。"
+    elif "external_substitution_blocked" in code:
+        reason, next_step = "来源边界策略已阻止该工具调用。", "请基于工作区中的已上传文件继续；如文件缺失，请提示用户上传或粘贴。"
     elif "not_found" in code or "missing" in code or any(word in lowered for word in ("not found", "missing", "not_found")) or "未找到" in text or "不存在" in text:
         reason, next_step = "未找到所需资源。", "检查路径、ID 或查询条件后重试；不要重复相同请求。"
     elif "invalid" in code or "argument" in code or "parameter" in code or any(word in lowered for word in ("invalid", "argument", "parameter", "bad request")) or "参数" in text or "无效" in text:
@@ -32,6 +36,20 @@ def failure_observation(error_code: str, error_message: str, detail: str | None 
         reason, next_step = "上游服务拒绝或暂时不可用。", "稍后重试、缩小请求范围或改用其他可用来源。"
     else:
         reason, next_step = "工具执行时出现异常。", "检查输入和运行环境；相同失败不要反复重试。"
+
+    if cancelled:
+        # D265：取消原因固定一句；调用方/用户消息放详情，避免同一原因重复两次。
+        details: list[str] = []
+        clean_message = _clean(error_message or "")
+        if clean_message and clean_message != reason:
+            details.append(clean_message)
+        clean_detail = _clean(detail or "")
+        if clean_detail and clean_detail != reason and clean_detail not in details:
+            details.append(clean_detail)
+        envelope = f"tool_ok=false\n原因：{reason}\n下一步：{next_step}"
+        if details:
+            envelope += "\n详情：" + " ".join(details)[:240]
+        return envelope
 
     clean_message = _clean(text)
     if clean_message and clean_message != reason:

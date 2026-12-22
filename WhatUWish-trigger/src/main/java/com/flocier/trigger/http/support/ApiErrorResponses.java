@@ -31,11 +31,21 @@ public final class ApiErrorResponses {
 
     public static <T> ResponseEntity<Response<T>> entity(ApiErrorCode code, String legacyCode, String message,
                                                          int status, Map<String, Object> details) {
-        String traceId = TraceContext.currentOrNew();
+        return entity(code, legacyCode, message, status, details, TraceContext.currentOrNew());
+    }
+
+    /**
+     * 复用调用方已解析的 traceId，保证日志与响应体/响应头使用同一个值；
+     * 为空时仍回退到当前上下文或新生成一个。
+     */
+    public static <T> ResponseEntity<Response<T>> entity(ApiErrorCode code, String legacyCode, String message,
+                                                         int status, Map<String, Object> details, String traceId) {
+        String resolvedTraceId = traceId == null || traceId.isBlank()
+                ? TraceContext.currentOrNew() : traceId;
         return ResponseEntity.status(status)
                 .contentType(MediaType.APPLICATION_JSON)
-                .header(TraceContext.HEADER_NAME, traceId)
-                .body(body(code, legacyCode, message, status, traceId, details));
+                .header(TraceContext.HEADER_NAME, resolvedTraceId)
+                .body(body(code, legacyCode, message, status, resolvedTraceId, details));
     }
 
     public static <T> Response<T> body(ApiErrorCode code, String legacyCode, String message, int status,

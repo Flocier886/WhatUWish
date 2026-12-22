@@ -20,14 +20,17 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -80,7 +83,7 @@ class SessionLifecycleServiceTest {
         SessionLedgerEntity session = session("s-1", OWNER, null);
         session.setTitle("旧标题");
         Instant lastActiveAt = session.getLastActiveAt();
-        when(sessions.findLifecycleBySessionId("s-1")).thenReturn(Optional.of(session));
+        when(sessions.findLifecycleBySessionIdForUpdate("s-1")).thenReturn(Optional.of(session));
         ArgumentCaptor<SessionLedgerEntity> captured = ArgumentCaptor.forClass(SessionLedgerEntity.class);
 
         RuntimeSessionSummaryDTO summary = service(true)
@@ -101,7 +104,7 @@ class SessionLifecycleServiceTest {
         SessionLedgerEntity session = session("s-1", OWNER, null);
         session.setPinned(true);
         session.setArchived(true);
-        when(sessions.findLifecycleBySessionId("s-1")).thenReturn(Optional.of(session));
+        when(sessions.findLifecycleBySessionIdForUpdate("s-1")).thenReturn(Optional.of(session));
 
         RuntimeSessionSummaryDTO summary = service(true)
                 .update("s-1", new SessionUpdateCommand(null, false, false));
@@ -130,7 +133,7 @@ class SessionLifecycleServiceTest {
     @Test
     void updateAcceptsEightyCharacterTitle() {
         SessionLedgerEntity session = session("s-1", OWNER, null);
-        when(sessions.findLifecycleBySessionId("s-1")).thenReturn(Optional.of(session));
+        when(sessions.findLifecycleBySessionIdForUpdate("s-1")).thenReturn(Optional.of(session));
         String title = "标".repeat(80);
 
         assertEquals(title, service(true).update("s-1", new SessionUpdateCommand(title, null, null)).getTitle());
@@ -139,7 +142,7 @@ class SessionLifecycleServiceTest {
     @Test
     void updateTreatsAnotherUsersSessionAsNotFound() {
         bind("user-intruder");
-        when(sessions.findLifecycleBySessionId("s-1"))
+        when(sessions.findLifecycleBySessionIdForUpdate("s-1"))
                 .thenReturn(Optional.of(session("s-1", OWNER, null)));
 
         ResourceAccessDeniedException failure = assertThrows(ResourceAccessDeniedException.class,
@@ -151,8 +154,8 @@ class SessionLifecycleServiceTest {
 
     @Test
     void updateTreatsMissingAndDeletedSessionsAsNotFound() {
-        when(sessions.findLifecycleBySessionId("missing")).thenReturn(Optional.empty());
-        when(sessions.findLifecycleBySessionId("deleted"))
+        when(sessions.findLifecycleBySessionIdForUpdate("missing")).thenReturn(Optional.empty());
+        when(sessions.findLifecycleBySessionIdForUpdate("deleted"))
                 .thenReturn(Optional.of(session("deleted", OWNER, Instant.EPOCH)));
 
         assertEquals("RESOURCE_NOT_FOUND", assertThrows(ResourceAccessDeniedException.class,
@@ -163,9 +166,82 @@ class SessionLifecycleServiceTest {
     }
 
     @Test
+    void updateIsTransactionalAndLocksRowBeforeReadModifyWrite() throws Exception {
+        SessionLedgerEntity session = session("s-1", OWNER, null);
+        when(sessions.findLifecycleBySessionIdForUpdate("s-1")).thenReturn(Optional.of(session));
+
+        service(true).update("s-1", new SessionUpdateCommand("新标题", null, null));
+
+        verify(sessions).findLifecycleBySessionIdForUpdate("s-1");
+        verify(sessions, never()).findLifecycleBySessionId("s-1");
+        assertNotNull(SessionLifecycleService.class
+                .getMethod("update", String.class, SessionUpdateCommand.class)
+                .getAnnotation(Transactional.class));
+        assertNotNull(SessionLifecycleService.class
+                .getMethod("delete", String.class)
+                .getAnnotation(Transactional.class));
+    }
+
+    @Test
+    void updateAfterConcurrentDeleteReturnsNotFoundWithoutWriting() {
+        when(sessions.findLifecycleBySessionIdForUpdate("s-1"))
+                .thenReturn(Optional.of(session("s-1", OWNER, Instant.EPOCH)));
+
+        ResourceAccessDeniedException failure = assertThrows(ResourceAccessDeniedException.class,
+                () -> service(true).update("s-1", new SessionUpdateCommand("新标题", null, null)));
+
+        assertEquals("RESOURCE_NOT_FOUND", failure.getCode());
+        verify(sessions, never()).updateLifecycle(any());
+    }
+
+    @Test
+    void updateRecordsArchivedAtOnArchivePreservesOnRepeatedArchiveAndClearsOnUnarchive() {
+        SessionLedgerEntity session = session("s-1", OWNER, null);
+        when(sessions.findLifecycleBySessionIdForUpdate("s-1")).thenReturn(Optional.of(session));
+        SessionLifecycleService service = service(true);
+        Instant before = Instant.now();
+
+        RuntimeSessionSummaryDTO archived = service.update("s-1",
+                new SessionUpdateCommand(null, null, true));
+
+        assertTrue(archived.isArchived());
+        assertNotNull(archived.getArchivedAt());
+        assertFalse(archived.getArchivedAt().isBefore(before));
+        Instant archivedAt = archived.getArchivedAt();
+        assertEquals(archivedAt, session.getArchivedAt());
+
+        RuntimeSessionSummaryDTO renamed = service.update("s-1",
+                new SessionUpdateCommand("改名", true, null));
+        assertEquals(archivedAt, renamed.getArchivedAt(), "改名/置顶不应改写归档时间");
+        RuntimeSessionSummaryDTO archivedAgain = service.update("s-1",
+                new SessionUpdateCommand(null, null, true));
+        assertEquals(archivedAt, archivedAgain.getArchivedAt(), "重复归档应保留原归档时间");
+
+        RuntimeSessionSummaryDTO restored = service.update("s-1",
+                new SessionUpdateCommand(null, null, false));
+        assertFalse(restored.isArchived());
+        assertNull(restored.getArchivedAt());
+        assertNull(session.getArchivedAt());
+    }
+
+    @Test
+    void updateReturnsVisibleArtifactCountFromBatchCounter() {
+        SessionLedgerEntity session = session("s-1", OWNER, null);
+        when(sessions.findLifecycleBySessionIdForUpdate("s-1")).thenReturn(Optional.of(session));
+        when(artifacts.countVisibleOutputArtifactsBySessionIds(List.of("s-1")))
+                .thenReturn(Map.of("s-1", 4));
+
+        RuntimeSessionSummaryDTO summary = service(true)
+                .update("s-1", new SessionUpdateCommand("新标题", null, null));
+
+        assertEquals(4, summary.getArtifactCount());
+        verify(artifacts).countVisibleOutputArtifactsBySessionIds(List.of("s-1"));
+    }
+
+    @Test
     void deleteMarksSessionAndFileSessionInOneCallAndReportsCounts() {
         SessionLedgerEntity session = session("s-1", OWNER, null);
-        when(sessions.findLifecycleBySessionId("s-1")).thenReturn(Optional.of(session));
+        when(sessions.findLifecycleBySessionIdForUpdate("s-1")).thenReturn(Optional.of(session));
         when(runs.findBySessionId("s-1", Integer.MAX_VALUE)).thenReturn(List.of(
                 run("run-1", "s-1"), run("run-2", "s-1"), run("run-without-id", "s-1")));
         when(artifacts.findByRunIds(eq(List.of("run-1", "run-2", "run-without-id"))))
@@ -184,12 +260,14 @@ class SessionLifecycleServiceTest {
         verify(sessions).updateLifecycle(captured.capture());
         assertNotNull(captured.getValue().getDeletedAt());
         verify(files).markSessionDeleted(eq("s-1"), any(Instant.class));
+        verify(sessions).findLifecycleBySessionIdForUpdate("s-1");
+        verify(sessions, never()).findLifecycleBySessionId("s-1");
     }
 
     @Test
     void repeatedDeleteIsIdempotentAndDoesNotTouchChildTables() {
         Instant deletedAt = Instant.EPOCH.plusSeconds(60);
-        when(sessions.findLifecycleBySessionId("s-1"))
+        when(sessions.findLifecycleBySessionIdForUpdate("s-1"))
                 .thenReturn(Optional.of(session("s-1", OWNER, deletedAt)));
 
         DeleteSessionResultDTO result = service(true).delete("s-1");
@@ -206,7 +284,7 @@ class SessionLifecycleServiceTest {
     @Test
     void deleteTreatsAnotherUsersSessionAsNotFoundWithoutWriting() {
         bind("user-intruder");
-        when(sessions.findLifecycleBySessionId("s-1"))
+        when(sessions.findLifecycleBySessionIdForUpdate("s-1"))
                 .thenReturn(Optional.of(session("s-1", OWNER, null)));
 
         assertEquals("RESOURCE_NOT_FOUND", assertThrows(ResourceAccessDeniedException.class,

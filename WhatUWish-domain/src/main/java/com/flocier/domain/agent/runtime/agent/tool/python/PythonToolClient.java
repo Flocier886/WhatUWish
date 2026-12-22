@@ -3,6 +3,7 @@ package com.flocier.domain.agent.runtime.agent.tool.python;
 import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.RunCancellationToken;
+import com.flocier.domain.agent.runtime.agent.react.SourceBoundaryPolicy;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.workspace.MaterialFileAccessResolver;
 import lombok.extern.slf4j.Slf4j;
@@ -226,6 +227,10 @@ public class PythonToolClient {
         toolContext.put("toolCallId", request == null ? null : request.getToolCallId());
         toolContext.put("step", request == null ? null : request.getStep());
         toolContext.put("agentId", context == null ? null : context.getAttribute("agentId"));
+        if (SourceBoundaryPolicy.isActive(context)) {
+            toolContext.put("externalSourcePolicy", SourceBoundaryPolicy.BLOCKED_FOR_LOCAL_FILE);
+            toolContext.put("blockedToolNames", SourceBoundaryPolicy.BLOCKED_EXTERNAL_TOOL_LIST);
+        }
         root.put("context", toolContext);
         return root;
     }

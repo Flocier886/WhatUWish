@@ -1,6 +1,7 @@
 package com.flocier.infrastructure.adapter.repository.inmemory;
 
 import com.flocier.domain.agent.artifact.content.ArtifactOwnership;
+import com.flocier.domain.agent.artifact.library.ArtifactContentCleanup;
 import com.flocier.domain.agent.artifact.library.ArtifactLibraryQuery;
 import com.flocier.domain.agent.artifact.library.ArtifactLibraryRepository;
 import com.flocier.domain.agent.file.ConversationFileRepository;
@@ -17,9 +18,13 @@ import org.springframework.stereotype.Repository;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 @Repository
@@ -158,6 +163,25 @@ public class InMemoryArtifactLedgerRepository implements IArtifactLedgerReposito
     }
 
     @Override
+    public Map<String, Integer> countVisibleOutputArtifactsBySessionIds(List<String> sessionIds) {
+        if (sessionIds == null || sessionIds.isEmpty()) {
+            return Map.of();
+        }
+        Set<String> wanted = new HashSet<>(sessionIds);
+        Map<String, Integer> counts = new HashMap<>();
+        for (ArtifactLedgerEntity item : storage) {
+            if (!libraryDeliverable(item)) {
+                continue;
+            }
+            String sessionId = effectiveSessionId(item);
+            if (sessionId != null && wanted.contains(sessionId)) {
+                counts.merge(sessionId, 1, Integer::sum);
+            }
+        }
+        return counts;
+    }
+
+    @Override
     public List<ArtifactLedgerEntity> findByTraceId(String traceId, Integer limit) {
         return storage.stream()
                 .filter(item -> traceId == null || traceId.equals(item.getTraceId()))
@@ -209,6 +233,8 @@ public class InMemoryArtifactLedgerRepository implements IArtifactLedgerReposito
                 .filter(item -> query.sessionId() == null || query.sessionId().isBlank()
                         || query.sessionId().equals(effectiveSessionId(item)))
                 .filter(item -> matchesKeyword(item, query.keyword()))
+                .filter(item -> query.createdAfter() == null
+                        || !item.getCreatedAt().isBefore(query.createdAfter()))
                 .filter(item -> OwnershipPolicy.canAccess(query.userId(), role,
                         ArtifactOwnership.ownerUserId(item, runLedgerRepository, sessionLedgerRepository,
                                 conversationFileRepository)))
@@ -230,6 +256,65 @@ public class InMemoryArtifactLedgerRepository implements IArtifactLedgerReposito
         entity.setDeletedAt(deletedAt);
         entity.setUpdatedAt(Instant.now());
         return true;
+    }
+
+    @Override
+    public List<ArtifactLedgerEntity> findContentCleanupCandidates(int limit) {
+        int safeLimit = Math.max(1, Math.min(limit, 100));
+        return storage.stream()
+                .filter(item -> item != null && Integer.valueOf(1).equals(item.getDeleted()))
+                .filter(item -> objectStorageType(item.getStorageType()))
+                .filter(item -> hasText(item.getStorageKey()))
+                .filter(item -> !ArtifactContentCleanup.alreadyHandled(item.getExt()))
+                .sorted(Comparator.comparing(ArtifactLedgerEntity::getDeletedAt,
+                                Comparator.nullsLast(Comparator.naturalOrder()))
+                        .thenComparing(ArtifactLedgerEntity::getArtifactId,
+                                Comparator.nullsLast(Comparator.naturalOrder())))
+                .limit(safeLimit)
+                .toList();
+    }
+
+    @Override
+    public boolean hasActiveContentReference(String artifactId, String storageKey, String storageRef) {
+        return storage.stream().anyMatch(item -> item != null
+                && !Integer.valueOf(1).equals(item.getDeleted())
+                && !(artifactId != null && artifactId.equals(item.getArtifactId()))
+                && (matchesStorage(item, storageKey) || matchesStorage(item, storageRef)));
+    }
+
+    @Override
+    public synchronized boolean markContentCleaned(String artifactId, Instant cleanedAt) {
+        return markExt(artifactId, ArtifactContentCleanup.EXT_CLEANED_AT, cleanedAt);
+    }
+
+    @Override
+    public synchronized boolean markContentCleanupRetainedShared(String artifactId, Instant at) {
+        return markExt(artifactId, ArtifactContentCleanup.EXT_RETAINED_SHARED_AT, at);
+    }
+
+    private boolean markExt(String artifactId, String key, Instant at) {
+        Optional<ArtifactLedgerEntity> current = findByArtifactId(artifactId);
+        if (current.isEmpty() || !Integer.valueOf(1).equals(current.get().getDeleted())) {
+            return false;
+        }
+        ArtifactLedgerEntity entity = current.get();
+        Map<String, Object> ext = entity.getExt() == null
+                ? new java.util.LinkedHashMap<>() : new java.util.LinkedHashMap<>(entity.getExt());
+        ext.put(key, (at == null ? Instant.now() : at).toString());
+        entity.setExt(ext);
+        entity.setUpdatedAt(Instant.now());
+        return true;
+    }
+
+    private boolean matchesStorage(ArtifactLedgerEntity item, String key) {
+        if (!hasText(key)) {
+            return false;
+        }
+        return key.equals(item.getStorageKey()) || key.equals(item.getStorageRef());
+    }
+
+    private boolean hasText(String value) {
+        return value != null && !value.isBlank();
     }
 
     private boolean libraryDeliverable(ArtifactLedgerEntity item) {
@@ -300,6 +385,12 @@ public class InMemoryArtifactLedgerRepository implements IArtifactLedgerReposito
                 && equalsIgnoreCase("visible", item.getVisibility())
                 && equalsIgnoreCase("output", item.getArtifactRole())
                 && item.getStorageKey() != null && !item.getStorageKey().isBlank();
+    }
+
+    /** 只清理受控对象存储（local/s3）的 v1 对象；遗留 file_ref 路径不在此任务内擅自删除。 */
+    private boolean objectStorageType(String storageType) {
+        return equalsIgnoreCase("local_artifact_storage", storageType)
+                || equalsIgnoreCase("s3_object_storage", storageType);
     }
 
     private boolean equals(String expected, String actual) {

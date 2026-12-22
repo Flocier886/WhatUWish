@@ -259,15 +259,22 @@ public class RunWorkspaceService {
     /** 同时拒绝绝对路径、父目录越界及路径各段的符号链接，避免实际访问逃出 Run 根目录。 */
     private Path resolve(Path root, String path, boolean createParent) {
         if (path == null || path.isBlank()) throw new IllegalArgumentException("path 不能为空");
-        Path relative = Path.of(path.replace('\\', '/'));
-        if (relative.isAbsolute()) throw new IllegalArgumentException("只接受工作区相对路径");
+        String normalized = path.replace('\\', '/');
+        String lower = normalized.toLowerCase(java.util.Locale.ROOT);
+        // 跨平台宿主机路径别名（POSIX 绝对路径、Windows 盘符/UNC/file URI/~/）在工作区语义下同样属于越界路径。
+        if (normalized.startsWith("/") || lower.startsWith("file:") || "~".equals(normalized)
+                || normalized.startsWith("~/") || lower.matches("^[a-z]:.*")) {
+            throw new WorkspacePathRejectedException("只接受工作区相对路径");
+        }
+        Path relative = Path.of(normalized);
+        if (relative.isAbsolute()) throw new WorkspacePathRejectedException("只接受工作区相对路径");
         Path target = root.resolve(relative).normalize();
-        if (!target.startsWith(root)) throw new IllegalArgumentException("路径超出工作区");
+        if (!target.startsWith(root)) throw new WorkspacePathRejectedException("路径超出工作区");
         try {
             Path current = root;
             for (Path segment : root.relativize(target)) {
                 current = current.resolve(segment);
-                if (Files.isSymbolicLink(current)) throw new IllegalArgumentException("符号链接路径不可访问");
+                if (Files.isSymbolicLink(current)) throw new WorkspacePathRejectedException("符号链接路径不可访问");
             }
             if (createParent) Files.createDirectories(target.getParent());
             return target;

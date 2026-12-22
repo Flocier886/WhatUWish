@@ -193,13 +193,28 @@ public final class OpenCliBrowserTool implements BaseTool {
             String output = JSON.toJSONString(fields);
             return ToolResultPayload.builder().success(result.isOk())
                     .status(result.isOk() ? "success" : "failed")
-                    .errorCode(result.isOk() ? null : result.isTimedOut() ? "browser_timeout" : "opencli_execution_failed")
-                    .errorMessage(result.isOk() ? null : "OpenCLI 退出码为 " + result.getExitCode())
+                    .errorCode(result.isOk() ? null : failureCode(result))
+                    .errorMessage(result.isOk() ? null : failureMessage(result))
                     .toolResult(output).llmObservation(CliObservationText.browser(fields, remote))
                     .structuredOutput(fields).artifactRefs(artifactRefs).build();
         } finally {
             if (lease != null) lease.close();
         }
+    }
+
+    /** OpenCLI exit 77 表示站点未登录：稳定映射为 login_required，避免只能从退出码猜。 */
+    static final String LOGIN_REQUIRED_ERROR_CODE = "login_required";
+
+    private static String failureCode(CliResult result) {
+        if (result.isTimedOut()) return "browser_timeout";
+        if (result.getExitCode() == 77) return LOGIN_REQUIRED_ERROR_CODE;
+        return "opencli_execution_failed";
+    }
+
+    private static String failureMessage(CliResult result) {
+        if (result.isTimedOut()) return "OpenCLI 执行超时";
+        if (result.getExitCode() == 77) return "需要登录站点后再试";
+        return "OpenCLI 退出码为 " + result.getExitCode();
     }
 
     /** 通用 browser screenshot 在固定版 OpenCLI 中将 PNG 写到指定路径。 */
@@ -328,16 +343,28 @@ public final class OpenCliBrowserTool implements BaseTool {
     /** 截图失败只展示工作区相对路径或固定名称，不泄露本地绝对路径。 */
     private void screenshotFailure(AgentContext context, Map<String, Object> fields, Path path,
                                    CliArtifactFailure reason, Long bytes) {
-        fields.put("screenshot_error", reason.message());
+        String message = screenshotFailureMessage(reason);
+        fields.put("screenshot_error", message);
         fields.put("screenshot_error_code", reason.code());
         Map<String, Object> row = new LinkedHashMap<>();
         String display = path == null ? "browser-screenshot.png" : displayPath(context, path);
         row.put("path", display);
         row.put("name", path == null ? display : path.getFileName().toString());
         row.put("reason", reason.code());
-        row.put("message", reason.message());
+        row.put("message", message);
         if (bytes != null) row.put("bytes", bytes);
         fields.put("skipped", List.of(row));
+    }
+
+    /**
+     * D027：browser 截图总量按当前工作区 outputs/ 全量（含历史文件）累计，
+     * 不是“本次生成”总量；文案必须明确工作区口径，避免误以为只算本次截图。
+     */
+    private static String screenshotFailureMessage(CliArtifactFailure reason) {
+        if (reason == CliArtifactFailure.CAPTURE_TOTAL_TOO_LARGE) {
+            return "当前工作区 outputs 总量（含历史文件）超过上限，截图未登记";
+        }
+        return reason.message();
     }
 
     private String displayPath(AgentContext context, Path path) {

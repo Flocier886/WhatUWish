@@ -1,6 +1,9 @@
 package com.flocier.test.artifact;
 
+import com.alibaba.fastjson.JSON;
 import com.flocier.application.agent.artifact.ArtifactContentApplicationService;
+import com.flocier.application.agent.artifact.library.ArtifactBatchDownloadService;
+import com.flocier.application.agent.artifact.library.ArtifactBatchLimitException;
 import com.flocier.application.agent.artifact.library.ArtifactLibraryService;
 import com.flocier.application.agent.file.ConversationFileLibraryService;
 import com.flocier.domain.agent.artifact.content.ArtifactContentAccessService;
@@ -14,6 +17,7 @@ import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryArtifactLe
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryConversationFileRepository;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryRunLedgerRepository;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemorySessionLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryToolInvocationLedgerRepository;
 import com.flocier.infrastructure.artifact.adapter.LocalArtifactContentStoreBackend;
 import com.flocier.infrastructure.artifact.service.RoutingArtifactContentStore;
 import com.flocier.trigger.http.ApiExceptionHandler;
@@ -33,21 +37,39 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
+import static org.hamcrest.Matchers.allOf;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -62,6 +84,8 @@ public class ArtifactLibraryControllerTest {
     private final InMemoryRunLedgerRepository runs = new InMemoryRunLedgerRepository();
     private final InMemorySessionLedgerRepository sessions = new InMemorySessionLedgerRepository();
     private final InMemoryConversationFileRepository files = new InMemoryConversationFileRepository();
+    private final InMemoryToolInvocationLedgerRepository toolInvocations =
+            new InMemoryToolInvocationLedgerRepository();
     private final InMemoryArtifactLedgerRepository artifacts =
             new InMemoryArtifactLedgerRepository(runs, sessions, files);
     private MockMvc mockMvc;
@@ -73,7 +97,9 @@ public class ArtifactLibraryControllerTest {
         RoutingArtifactContentStore store = new RoutingArtifactContentStore(List.of(
                 new LocalArtifactContentStoreBackend(temporary.getRoot().toString())));
         ArtifactLibraryService artifactLibrary = new ArtifactLibraryService(artifacts, artifacts, runs, sessions,
-                files, store, false);
+                files, toolInvocations, store, false);
+        ArtifactBatchDownloadService batchDownload = new ArtifactBatchDownloadService(artifactLibrary, store,
+                104857600, 524288000);
         ConversationFileLibraryService fileLibrary = new ConversationFileLibraryService(files, files,
                 1000, 50, false);
         ArtifactContentApplicationService content = new ArtifactContentApplicationService(
@@ -81,7 +107,7 @@ public class ArtifactLibraryControllerTest {
                         runs, sessions, files));
 
         mockMvc = MockMvcBuilders.standaloneSetup(
-                        new ArtifactLibraryController(artifactLibrary),
+                        new ArtifactLibraryController(artifactLibrary, batchDownload),
                         new ConversationFileLibraryController(fileLibrary),
                         new ArtifactContentController(content))
                 .setControllerAdvice(new ApiExceptionHandler())
@@ -164,6 +190,31 @@ public class ArtifactLibraryControllerTest {
     }
 
     @Test
+    public void createdAfterFiltersInclusivelyAndRejectsInvalidValue() throws Exception {
+        write("a/new.md");
+        ArtifactLedgerEntity newer = artifact("run-a", "s-a", "a-new", "新报告.md", "a/new.md");
+        newer.setCreatedAt(t1.plusSeconds(3600));
+        newer.setUpdatedAt(t1.plusSeconds(3600));
+        artifacts.save(newer);
+
+        mockMvc.perform(get("/api/v1/artifacts").header("X-Test-User", "user-a")
+                        .param("createdAfter", "2026-12-01T00:30:00Z"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items.length()").value(1))
+                .andExpect(jsonPath("$.data.items[0].artifactId").value("a-new"));
+
+        mockMvc.perform(get("/api/v1/artifacts").header("X-Test-User", "user-a")
+                        .param("createdAfter", "2026-12-01"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items.length()").value(2));
+
+        mockMvc.perform(get("/api/v1/artifacts").header("X-Test-User", "user-a")
+                        .param("createdAfter", "not-a-date"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_CREATED_AFTER"));
+    }
+
+    @Test
     public void invalidCursorAndLimitUseExplicitErrorCodes() throws Exception {
         mockMvc.perform(get("/api/v1/artifacts").header("X-Test-User", "user-a")
                         .param("cursor", "broken"))
@@ -192,6 +243,125 @@ public class ArtifactLibraryControllerTest {
                 .andExpect(jsonPath("$.data.usedBytes").value(128))
                 .andExpect(jsonPath("$.data.maxFileBytes").value(1000))
                 .andExpect(jsonPath("$.data.maxFilesPerSession").value(50));
+    }
+
+    @Test
+    public void batchDeleteReturnsPartialSuccessWithoutLeakingCrossUserExistence() throws Exception {
+        mockMvc.perform(post("/api/v1/artifacts/batch-delete")
+                        .header("X-Test-User", "user-a")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"artifactIds\":[\"a-one\",\"b-one\",\"missing\"]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("0000"))
+                .andExpect(jsonPath("$.data.requested").value(3))
+                .andExpect(jsonPath("$.data.deleted").value(1))
+                .andExpect(jsonPath("$.data.notFound").value(2))
+                .andExpect(jsonPath("$.data.items[0].artifactId").value("a-one"))
+                .andExpect(jsonPath("$.data.items[0].status").value("DELETED"))
+                .andExpect(jsonPath("$.data.items[1].status").value("NOT_FOUND"))
+                .andExpect(jsonPath("$.data.items[2].status").value("NOT_FOUND"))
+                .andExpect(content().string(not(containsString("a/report.md"))));
+
+        mockMvc.perform(get("/api/v1/artifacts").header("X-Test-User", "user-a"))
+                .andExpect(jsonPath("$.data.items.length()").value(0));
+    }
+
+    @Test
+    public void batchDeleteRejectsEmptyAndOversizedRequests() throws Exception {
+        mockMvc.perform(post("/api/v1/artifacts/batch-delete")
+                        .header("X-Test-User", "user-a")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"artifactIds\":[]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_BATCH_ARTIFACTS"));
+
+        List<String> tooMany = new ArrayList<>();
+        for (int index = 0; index < 51; index++) {
+            tooMany.add("artifact-" + index);
+        }
+        mockMvc.perform(post("/api/v1/artifacts/batch-delete")
+                        .header("X-Test-User", "user-a")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(JSON.toJSONString(Map.of("artifactIds", tooMany))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("BATCH_LIMIT_EXCEEDED"));
+    }
+
+    @Test
+    public void batchDownloadStreamsZipWithSafeHeadersAndEntryBytes() throws Exception {
+        MvcResult started = mockMvc.perform(post("/api/v1/artifacts/batch-download")
+                        .header("X-Test-User", "user-a")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"artifactIds\":[\"a-one\"]}"))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+
+        MvcResult completed = mockMvc.perform(asyncDispatch(started))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("application/zip"))
+                .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION, allOf(
+                        containsString("attachment"), containsString("artifacts.zip"))))
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(content().string(not(containsString("a/report.md"))))
+                .andReturn();
+
+        byte[] bytes = completed.getResponse().getContentAsByteArray();
+        assertEquals(String.valueOf(bytes.length), completed.getResponse().getHeader(HttpHeaders.CONTENT_LENGTH));
+        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(bytes), StandardCharsets.UTF_8)) {
+            ZipEntry entry = zip.getNextEntry();
+            assertNotNull(entry);
+            assertEquals("report.md", entry.getName());
+            assertEquals("# report", new String(zip.readAllBytes(), StandardCharsets.UTF_8));
+            assertNull(zip.getNextEntry());
+        }
+    }
+
+    @Test
+    public void batchDownloadRejectsWholeRequestOnNotFoundCrossUserOrUnavailableContent() throws Exception {
+        artifacts.save(artifact("run-a", "s-a", "a-gone", "缺失.md", "a/missing.md"));
+
+        mockMvc.perform(post("/api/v1/artifacts/batch-download")
+                        .header("X-Test-User", "user-a")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"artifactIds\":[\"a-one\",\"b-one\"]}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ARTIFACT_NOT_FOUND"));
+
+        mockMvc.perform(post("/api/v1/artifacts/batch-download")
+                        .header("X-Test-User", "user-a")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"artifactIds\":[\"a-one\",\"a-gone\"]}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ARTIFACT_UNAVAILABLE"))
+                .andExpect(jsonPath("$.error.code").value("CONFLICT"));
+
+        mockMvc.perform(post("/api/v1/artifacts/batch-download")
+                        .header("X-Test-User", "user-a")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"artifactIds\":[]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_BATCH_ARTIFACTS"));
+    }
+
+    @Test
+    public void batchDownloadLimitMapsTo413WithStableCode() throws Exception {
+        ArtifactBatchDownloadService limited = mock(ArtifactBatchDownloadService.class);
+        when(limited.archive(List.of("a-one"))).thenThrow(new ArtifactBatchLimitException(
+                ArtifactBatchDownloadService.CODE_TOTAL_TOO_LARGE, "产物批量下载总量超过大小限制"));
+        MockMvc limitedMvc = MockMvcBuilders.standaloneSetup(
+                        new ArtifactLibraryController(mock(ArtifactLibraryService.class), limited))
+                .setControllerAdvice(new ApiExceptionHandler())
+                .addFilters(new TestUserFilter())
+                .build();
+
+        limitedMvc.perform(post("/api/v1/artifacts/batch-download")
+                        .header("X-Test-User", "user-a")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"artifactIds\":[\"a-one\"]}"))
+                .andExpect(status().isPayloadTooLarge())
+                .andExpect(jsonPath("$.code").value(ArtifactBatchDownloadService.CODE_TOTAL_TOO_LARGE))
+                .andExpect(jsonPath("$.error.code").value("FILE_TOO_LARGE"));
     }
 
     private ArtifactLedgerEntity artifact(String runId, String sessionId, String artifactId, String name,

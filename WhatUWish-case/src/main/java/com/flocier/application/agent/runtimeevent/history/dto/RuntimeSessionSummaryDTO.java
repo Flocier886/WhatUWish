@@ -18,19 +18,32 @@ public final class RuntimeSessionSummaryDTO {
     private final boolean historical;
     private final boolean pinned;
     private final boolean archived;
+    /** 归档时间；null 表示未归档或升级前已归档但无时间记录。 */
+    private final Instant archivedAt;
+    /** 会话内可见输出产物数（与产物库同口径）；无产物为 0。 */
+    private final int artifactCount;
 
     public RuntimeSessionSummaryDTO(String sessionId, String title, String agentId, String status,
                                     String latestQueryText, String latestSummaryText, int runCount,
                                     int finishedRunCount, int failedRunCount, Instant startedAt,
                                     Instant updatedAt, boolean historical) {
         this(sessionId, title, agentId, status, latestQueryText, latestSummaryText, runCount, finishedRunCount,
-                failedRunCount, startedAt, updatedAt, historical, false, false);
+                failedRunCount, startedAt, updatedAt, historical, false, false, null, 0);
     }
 
     public RuntimeSessionSummaryDTO(String sessionId, String title, String agentId, String status,
                                     String latestQueryText, String latestSummaryText, int runCount,
                                     int finishedRunCount, int failedRunCount, Instant startedAt,
                                     Instant updatedAt, boolean historical, boolean pinned, boolean archived) {
+        this(sessionId, title, agentId, status, latestQueryText, latestSummaryText, runCount, finishedRunCount,
+                failedRunCount, startedAt, updatedAt, historical, pinned, archived, null, 0);
+    }
+
+    public RuntimeSessionSummaryDTO(String sessionId, String title, String agentId, String status,
+                                    String latestQueryText, String latestSummaryText, int runCount,
+                                    int finishedRunCount, int failedRunCount, Instant startedAt,
+                                    Instant updatedAt, boolean historical, boolean pinned, boolean archived,
+                                    Instant archivedAt, int artifactCount) {
         this.sessionId = sessionId;
         this.title = title;
         this.agentId = agentId;
@@ -45,6 +58,8 @@ public final class RuntimeSessionSummaryDTO {
         this.historical = historical;
         this.pinned = pinned;
         this.archived = archived;
+        this.archivedAt = archivedAt;
+        this.artifactCount = artifactCount;
     }
 
     public String getSessionId() { return sessionId; }
@@ -61,4 +76,6 @@ public final class RuntimeSessionSummaryDTO {
     public boolean isHistorical() { return historical; }
     public boolean isPinned() { return pinned; }
     public boolean isArchived() { return archived; }
+    public Instant getArchivedAt() { return archivedAt; }
+    public int getArtifactCount() { return artifactCount; }
 }

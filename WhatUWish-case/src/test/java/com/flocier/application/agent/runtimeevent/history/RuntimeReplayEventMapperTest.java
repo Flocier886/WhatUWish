@@ -27,6 +27,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RuntimeReplayEventMapperTest {
@@ -134,10 +135,29 @@ class RuntimeReplayEventMapperTest {
 
         ToolStartedPayload started = (ToolStartedPayload) projection.getEvents().get(0).getPayload();
         ToolResultPayload payload = (ToolResultPayload) projection.getEvents().get(1).getPayload();
-        assertFalse(started.getArgumentsSummary().contains("private/run/report.md"));
-        assertFalse(payload.getArgumentsSummary().contains("private/run/report.md"));
+        // 生产语义：即使用户只看到 JSON 的 "storageKey" 字段，clean 也会整行脱敏为空并归一为 null，
+        // 因此这里断言 null 安全（null 或脱敏后不含定位），不强制占位文案。
+        assertNoStorageLocator("started.argumentsSummary", started.getArgumentsSummary());
+        assertNoStorageLocator("result.argumentsSummary", payload.getArgumentsSummary());
         assertFalse(payload.getObservation().contains("secret artifact body"));
         assertFalse(payload.getObservation().contains("private/run/report.md"));
+    }
+
+    @Test
+    void nullArgumentsSummaryProjectsAsNullWithoutNpe() {
+        // 生产语义：ToolEventSummary.clean(null/空白) 归一为 null；Replay 不做额外占位。
+        ToolReplayEntry tool = new ToolReplayEntry(metadata("tool:null-1", 1), "llm-1", "null-1", "call-null", 1,
+                "web_fetch", "SUCCESS", "PERSISTED", null, "fetched", null, null,
+                Instant.EPOCH, Instant.EPOCH.plusSeconds(1));
+
+        RuntimeReplayProjection projection = mapper.project(run("COMPLETED", "done"), timeline(tool));
+
+        ToolStartedPayload started = (ToolStartedPayload) projection.getEvents().get(0).getPayload();
+        ToolResultPayload result = (ToolResultPayload) projection.getEvents().get(1).getPayload();
+        assertNull(started.getArgumentsSummary());
+        assertNull(result.getArgumentsSummary());
+        assertEquals("RUNNING", started.getStatus());
+        assertEquals("fetched", result.getObservation());
     }
 
     @Test
@@ -233,6 +253,11 @@ class RuntimeReplayEventMapperTest {
 
         String text = ((LlmResponsePayload) projection.getEvents().get(0).getPayload()).getText();
         assertFalse(text.contains("private/run/report.md"));
+    }
+
+    private static void assertNoStorageLocator(String field, String summary) {
+        assertTrue(summary == null || !summary.contains("private/run/report.md"),
+                field + " 不得暴露内部 storage 定位，实际=" + summary);
     }
 
     private RunReplayTimeline timeline(com.flocier.domain.agent.ledger.model.replay.ReplayTimelineEntry... entries) {

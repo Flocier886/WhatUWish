@@ -10,9 +10,13 @@ import com.flocier.types.auth.UserRole;
 import com.flocier.types.auth.config.AuthProperties;
 import com.flocier.types.auth.exception.AuthValidationException;
 import com.flocier.types.auth.exception.AuthenticationException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -23,6 +27,8 @@ import java.util.UUID;
  */
 @Service
 public class AuthApplicationService {
+
+    private static final Logger log = LoggerFactory.getLogger(AuthApplicationService.class);
 
     private static final int MAX_LOGIN_NAME_LENGTH = 64;
     private static final int MAX_NICKNAME_LENGTH = 64;
@@ -102,18 +108,79 @@ public class AuthApplicationService {
      * 因此逐步独立提交不会破坏并发安全。</p>
      */
     public AuthTokenResult refresh(String rawRefreshToken, ClientInfo client, Instant now) {
+        // 轮换后若后续步骤抛非业务异常，需要把会话恢复到轮换前状态，避免旧令牌下次被当成重放。
+        // 快照在轮换前取好不可变字段，避免仓储返回可变实体引用时被轮换就地改写。
+        SessionSnapshot snapshot = snapshotCurrentSession(rawRefreshToken);
         RefreshTokenService.IssuedRefreshToken rotated = refreshTokenService.rotate(rawRefreshToken, now);
         String userId = rotated.session().getUserId();
-        UserAccount account = accountRepository.findByUserId(userId).orElse(null);
+        UserAccount account;
+        try {
+            account = accountRepository.findByUserId(userId).orElse(null);
+        } catch (RuntimeException exception) {
+            throw recoverAfterRotationFailure(rotated, snapshot, now, exception);
+        }
         if (account == null || !account.canLogin()) {
             // 独立事务吊销，随后抛出的 401 不会把吊销回滚。
             refreshTokenService.revokeSessionInNewTransaction(rotated.session().getSessionId(), now);
             throw new AuthenticationException("SESSION_REVOKED", "账号不可用，请重新登录");
         }
-        String accessToken = jwtTokenService.issueAccessToken(
-                userId, rotated.session().getSessionId(), account.getRole(), now);
-        return new AuthTokenResult(accessToken, jwtTokenService.accessTokenTtlSeconds(),
-                AccountView.from(account), rotated.rawToken());
+        try {
+            String accessToken = jwtTokenService.issueAccessToken(
+                    userId, rotated.session().getSessionId(), account.getRole(), now);
+            return new AuthTokenResult(accessToken, jwtTokenService.accessTokenTtlSeconds(),
+                    AccountView.from(account), rotated.rawToken());
+        } catch (RuntimeException exception) {
+            throw recoverAfterRotationFailure(rotated, snapshot, now, exception);
+        }
+    }
+
+    private SessionSnapshot snapshotCurrentSession(String rawRefreshToken) {
+        if (!StringUtils.hasText(rawRefreshToken)) {
+            return null;
+        }
+        return sessionRepository.findByRefreshTokenHash(refreshTokenService.hash(rawRefreshToken))
+                .map(session -> new SessionSnapshot(
+                        session.getRefreshTokenHash(), session.getLastSeenAt(), session.getExpiresAt()))
+                .orElse(null);
+    }
+
+    /**
+     * 轮换已提交后后续步骤失败时的补偿：先用条件轮换把摘要拨回旧令牌，
+     * 仅当会话仍处于本次轮换后的状态且未被吊销时成功。
+     * 成功则旧刷新令牌仍可重试，并返回可重试的 503；
+     * 补偿条件不满足（例如并发请求已吊销会话）则吊销会话并拒绝，避免复活已吊销会话。
+     * 回拨后的 previous 标记指向未交付的本次令牌，不再保留更早一代；多代历史重放
+     * 本就是 D-081 已接受的残余风险。
+     */
+    private RuntimeException recoverAfterRotationFailure(RefreshTokenService.IssuedRefreshToken rotated,
+                                                         SessionSnapshot snapshot, Instant now,
+                                                         RuntimeException cause) {
+        String sessionId = rotated.session().getSessionId();
+        if (snapshot != null) {
+            try {
+                boolean restored = sessionRepository.rotate(
+                        sessionId,
+                        rotated.session().getRefreshTokenHash(),
+                        snapshot.refreshTokenHash(),
+                        snapshot.lastSeenAt(),
+                        snapshot.expiresAt());
+                if (restored) {
+                    log.warn("刷新令牌轮换后续步骤失败，已回滚为旧令牌可重试 sessionId={}, error={}",
+                            sessionId, cause.getClass().getSimpleName());
+                    return new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                            "刷新令牌轮换暂时失败，请重试", cause);
+                }
+            } catch (RuntimeException compensationFailure) {
+                cause.addSuppressed(compensationFailure);
+            }
+        }
+        try {
+            refreshTokenService.revokeSessionInNewTransaction(sessionId, now);
+        } catch (RuntimeException revokeFailure) {
+            cause.addSuppressed(revokeFailure);
+        }
+        log.error("刷新令牌轮换后续步骤失败且无法回滚，已吊销会话 sessionId={}", sessionId, cause);
+        return new AuthenticationException("SESSION_REVOKED", "刷新会话已失效，请重新登录");
     }
 
     @Transactional
@@ -186,6 +253,9 @@ public class AuthApplicationService {
         return new AuthTokenResult(accessToken, jwtTokenService.accessTokenTtlSeconds(),
                 AccountView.from(account), issued.rawToken());
     }
+
+    /** 轮换前会话快照，只保存补偿回滚所需字段。 */
+    private record SessionSnapshot(String refreshTokenHash, Instant lastSeenAt, Instant expiresAt) { }
 
     private String validateLoginName(String loginName) {
         String normalized = PasswordPolicy.normalizeLoginName(loginName);

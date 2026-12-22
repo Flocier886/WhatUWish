@@ -6,6 +6,7 @@ import com.flocier.application.agent.runtimeevent.supersede.SupersedeValidationE
 import com.flocier.trigger.http.ApiExceptionHandler;
 import org.junit.Test;
 import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.MockHttpServletResponse;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
@@ -14,11 +15,13 @@ import static org.junit.Assert.assertNotNull;
 public class RunSupersessionHttpContractTest {
 
     private final ApiExceptionHandler handler = new ApiExceptionHandler();
+    private final MockHttpServletResponse servletResponse = new MockHttpServletResponse();
 
     @Test
     public void invalidSupersedeRequestMapsTo422WithStableBusinessCode() {
         ResponseEntity<Response<Void>> response = handler.handleSupersedeValidation(
-                new SupersedeValidationException("SUPERSEDE_MODE_INVALID", "仅支持 EDIT 或 REGENERATE"));
+                new SupersedeValidationException("SUPERSEDE_MODE_INVALID", "仅支持 EDIT 或 REGENERATE"),
+                servletResponse);
 
         assertEquals(422, response.getStatusCode().value());
         assertNotNull(response.getBody());
@@ -29,7 +32,7 @@ public class RunSupersessionHttpContractTest {
     @Test
     public void alreadySupersededConflictExposesSupersededByRunId() {
         ResponseEntity<Response<Void>> response = handler.handleSupersedeConflict(
-                SupersedeConflictException.alreadySuperseded("run-new"));
+                SupersedeConflictException.alreadySuperseded("run-new"), servletResponse);
 
         assertEquals(409, response.getStatusCode().value());
         assertNotNull(response.getBody());
@@ -40,7 +43,7 @@ public class RunSupersessionHttpContractTest {
     @Test
     public void notTailConflictExposesCurrentTailRunId() {
         ResponseEntity<Response<Void>> response = handler.handleSupersedeConflict(
-                SupersedeConflictException.notTail("run-tail"));
+                SupersedeConflictException.notTail("run-tail"), servletResponse);
 
         assertEquals(409, response.getStatusCode().value());
         assertEquals("SUPERSEDE_NOT_TAIL", response.getBody().getCode());

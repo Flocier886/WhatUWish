@@ -76,6 +76,14 @@ public interface ISessionLedgerRepository {
     }
 
     /**
+     * 事务内按 sessionId 锁定读取生命周期字段（MySQL SELECT ... FOR UPDATE）。
+     * 仅用于 update/delete 的读改写串行化；非事务调用不会获得跨语句锁。
+     */
+    default Optional<SessionLedgerEntity> findLifecycleBySessionIdForUpdate(String sessionId) {
+        return findLifecycleBySessionId(sessionId);
+    }
+
+    /**
      * 生命周期开启后的会话列表：过滤软删除、按归档过滤，支持标题/最近问题搜索，
      * 排序 pinned DESC, last_active_at DESC, session_id DESC。
      * 默认实现忽略搜索/归档/置顶，仅供未迁移的适配器兜底。

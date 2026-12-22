@@ -1,7 +1,11 @@
 package com.flocier.domain.agent.runtime.agent.react;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -180,13 +184,35 @@ final class ReActToolMetrics {
     }
 
     private RunMetric run(ReActToolBatchExecutor.Identity identity) {
-        String key = identity.runId() != null && !identity.runId().isBlank()
-                ? identity.runId()
-                : identity.userId() + "::" + identity.traceId();
+        String key = metricsKey(identity);
         RunMetric metric = runs.computeIfAbsent(key, ignored -> new RunMetric(identity));
         metric.userId = identity.userId();
         metric.traceId = identity.traceId();
         return metric;
+    }
+
+    /**
+     * D250：匿名任务（无 runId）的聚合 key 不再拼接明文 userId/traceId，
+     * 也不落成易碰撞的 {@code null::null}；用规范化身份的单向摘要分组。
+     * 有 runId 时保持原 key，不改变既有聚合与过滤语义。
+     */
+    private static String metricsKey(ReActToolBatchExecutor.Identity identity) {
+        if (identity.runId() != null && !identity.runId().isBlank()) {
+            return identity.runId();
+        }
+        String user = identity.userId() == null ? "" : identity.userId();
+        String trace = identity.traceId() == null ? "" : identity.traceId();
+        return "anon:" + sha256(user.length() + ":" + user + ":" + trace);
+    }
+
+    private static String sha256(String value) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException("SHA-256 unavailable", unavailable);
+        }
     }
 
     private void evictIfNecessary() {

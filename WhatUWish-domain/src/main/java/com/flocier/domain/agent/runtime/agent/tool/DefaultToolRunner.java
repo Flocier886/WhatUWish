@@ -4,6 +4,7 @@ import com.alibaba.fastjson.JSON;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.AgentRunMode;
 import com.flocier.domain.agent.runtime.agent.RunCancellationGuard;
+import com.flocier.domain.agent.runtime.agent.react.SourceBoundaryPolicy;
 import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeLedgerRecorder;
 import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeCollector;
 import com.flocier.domain.agent.runtime.artifact.registry.ArtifactRuntimeFormatter;
@@ -65,6 +66,9 @@ public class DefaultToolRunner implements ToolRunner {
         if (RunCancellationGuard.isCancelled(context)) {
             return PreparedToolExecution.failed(request, startedAt, cancelledResult(request, startedAt));
         }
+        if (SourceBoundaryPolicy.shouldBlockTool(context, request.getToolName(), request.getArguments())) {
+            return prepareSourceBoundaryBlocked(request, context, request.getSourceHint(), startedAt);
+        }
 
         try { AgentRunMode.checkTool(context, request.getToolName()); }
         catch (RuntimeException e) { return PreparedToolExecution.failed(request, startedAt,
@@ -112,6 +116,9 @@ public class DefaultToolRunner implements ToolRunner {
                                                  Instant startedAt) {
         if (RunCancellationGuard.isCancelled(context)) {
             return PreparedToolExecution.failed(request, startedAt, cancelledResult(request, startedAt));
+        }
+        if (SourceBoundaryPolicy.shouldBlockTool(context, tool.name(), request.getArguments())) {
+            return prepareSourceBoundaryBlocked(request, context, sourceType, startedAt);
         }
         // 分流器直接进入此方法时也先校验权限，避免将拒绝误报为账本故障。
         try { AgentRunMode.checkTool(context, tool.name()); }
@@ -165,6 +172,9 @@ public class DefaultToolRunner implements ToolRunner {
         if (RunCancellationGuard.isCancelled(context)) {
             return cancel(prepared, context);
         }
+        if (tool != null && SourceBoundaryPolicy.shouldBlockTool(context, tool.name(), request.getArguments())) {
+            return blockBySourceBoundary(prepared, context);
+        }
         try {
             AgentRunMode.checkTool(context, tool.name());
             Object payload = tool.execute(request, context);
@@ -197,6 +207,7 @@ public class DefaultToolRunner implements ToolRunner {
             if (RunCancellationGuard.isCancelled(context)) {
                 return cancel(prepared, context);
             }
+            SourceBoundaryPolicy.recordWorkspaceBoundaryRejection(context, result.getStructuredOutput());
             // 材料产物先经账本批量登记；不能预先把尚未提交的 ID 写入运行 Registry。
             if (!AgentRunMode.isReview(context) && !(tool instanceof MaterialTool))
                 registerArtifactsAndEnrichObservation(context, request, result);
@@ -293,6 +304,63 @@ public class DefaultToolRunner implements ToolRunner {
                     result.getStatus(),
                     result.getErrorCode());
         }
+    }
+
+    /**
+     * 来源边界策略在执行前硬阻断：仍建立 TOOL_STARTED/TOOL_RESULT 审计事实与配对结果，
+     * 但绝不调用工具本体；返回稳定错误码 external_substitution_blocked。
+     */
+    private PreparedToolExecution prepareSourceBoundaryBlocked(ToolInvokeRequest request,
+                                                               AgentContext context,
+                                                               String sourceType,
+                                                               Instant startedAt) {
+        ToolInvocationLedgerEntity invocation;
+        try {
+            invocation = startInvocation(context, request, request.getToolName(), sourceType);
+        } catch (RuntimeException ledgerException) {
+            return PreparedToolExecution.failed(request, startedAt, ledgerStartFailure(request, startedAt, ledgerException));
+        }
+        ToolExecutionResult result = sourceBoundaryBlockedResult(request, startedAt);
+        logFailure(context, request, result, null, false);
+        finishInvocation(context, request, invocation, result);
+        return PreparedToolExecution.failed(request, startedAt, result);
+    }
+
+    /** 供 RichToolRunner 在 prepare 与 execute 之间策略被锁存时复用同一受控阻断结果。 */
+    public ToolExecutionResult blockBySourceBoundary(PreparedToolExecution prepared, AgentContext context) {
+        if (prepared == null) {
+            throw new IllegalArgumentException("Prepared tool execution is required");
+        }
+        if (!prepared.isReady()) {
+            return prepared.getPreparationFailure();
+        }
+        ToolInvokeRequest request = prepared.getRequest();
+        Instant startedAt = prepared.getStartedAt();
+        ToolExecutionResult result = sourceBoundaryBlockedResult(request, startedAt);
+        logFailure(context, request, result, null, false);
+        if (!prepared.markTerminalRecorded()) {
+            return ToolCancellationResults.cancelled(request, startedAt);
+        }
+        finishInvocation(context, request, prepared.getInvocation(), result);
+        return result;
+    }
+
+    private ToolExecutionResult sourceBoundaryBlockedResult(ToolInvokeRequest request, Instant startedAt) {
+        ToolExecutionResult result = buildInfrastructureFailureResult(
+                request,
+                startedAt,
+                SourceBoundaryPolicy.EXTERNAL_SUBSTITUTION_BLOCKED_CODE,
+                SourceBoundaryPolicy.blockedErrorMessage(),
+                SourceBoundaryPolicy.blockedGuidance()
+        );
+        Map<String, Object> structured = new LinkedHashMap<>();
+        structured.put("toolName", request.getToolName());
+        structured.put("errorCode", SourceBoundaryPolicy.EXTERNAL_SUBSTITUTION_BLOCKED_CODE);
+        structured.put("errorMessage", SourceBoundaryPolicy.blockedErrorMessage());
+        structured.put("policyBlocked", true);
+        structured.put("retryable", false);
+        result.setStructuredOutput(structured);
+        return result;
     }
 
     private ToolInvocationLedgerEntity startInvocation(AgentContext context, ToolInvokeRequest request,

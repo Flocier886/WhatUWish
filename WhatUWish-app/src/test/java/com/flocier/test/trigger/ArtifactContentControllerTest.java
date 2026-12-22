@@ -364,6 +364,146 @@ public class ArtifactContentControllerTest {
         assertNoLocator(result);
     }
 
+    @Test
+    public void shouldApplyRangeWhenIfRangeMatchesStrongEtag() throws Exception {
+        byte[] content = "0123456789".getBytes(StandardCharsets.UTF_8);
+        byte[] slice = "3456".getBytes(StandardCharsets.UTF_8);
+        when(service.download("run-1", "artifact-bin")).thenReturn(
+                new ArtifactContentAccessService.ArtifactDownload("report.bin", "application/octet-stream",
+                        new ByteArrayInputStream(content), content.length, "\"hash-bin\"", false));
+        when(service.download("run-1", "artifact-bin", 3L, 4L)).thenReturn(
+                new ArtifactContentAccessService.ArtifactDownload("report.bin", "application/octet-stream",
+                        new ByteArrayInputStream(slice), content.length, "\"hash-bin\"", false));
+
+        MvcResult result = mockMvc.perform(get("/api/v1/artifacts/runs/run-1/artifact-bin/download")
+                        .header(HttpHeaders.RANGE, "bytes=3-6")
+                        .header("If-Range", "\"hash-bin\""))
+                .andExpect(request().asyncStarted()).andReturn();
+
+        mockMvc.perform(asyncDispatch(result))
+                .andExpect(status().isPartialContent())
+                .andExpect(header().string("Content-Range", "bytes 3-6/10"))
+                .andExpect(header().string("Content-Length", "4"))
+                .andExpect(header().string("ETag", "\"hash-bin\""))
+                .andExpect(content().bytes(slice));
+    }
+
+    @Test
+    public void shouldIgnoreRangeAndReturnFull200WhenIfRangeDoesNotMatch() throws Exception {
+        byte[] content = "0123456789".getBytes(StandardCharsets.UTF_8);
+        when(service.download("run-1", "artifact-bin")).thenReturn(
+                new ArtifactContentAccessService.ArtifactDownload("report.bin", "application/octet-stream",
+                        new ByteArrayInputStream(content), content.length, "\"hash-bin\"", false));
+
+        MvcResult result = mockMvc.perform(get("/api/v1/artifacts/runs/run-1/artifact-bin/download")
+                        .header(HttpHeaders.RANGE, "bytes=3-6")
+                        .header("If-Range", "\"stale-hash\""))
+                .andExpect(request().asyncStarted()).andReturn();
+
+        mockMvc.perform(asyncDispatch(result))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Length", "10"))
+                .andExpect(header().doesNotExist("Content-Range"))
+                .andExpect(header().string("ETag", "\"hash-bin\""))
+                .andExpect(content().bytes(content));
+    }
+
+    @Test
+    public void shouldTreatWeakIfRangeAsMismatchAndKeepIfNoneMatch304() throws Exception {
+        byte[] content = "0123456789".getBytes(StandardCharsets.UTF_8);
+        TrackingInputStream stream = new TrackingInputStream(content);
+        when(service.download("run-1", "artifact-bin")).thenReturn(
+                new ArtifactContentAccessService.ArtifactDownload("report.bin", "application/octet-stream", stream,
+                        content.length, "\"hash-bin\"", false));
+
+        MvcResult weak = mockMvc.perform(get("/api/v1/artifacts/runs/run-1/artifact-bin/download")
+                        .header(HttpHeaders.RANGE, "bytes=0-3")
+                        .header("If-Range", "W/\"hash-bin\""))
+                .andExpect(request().asyncStarted()).andReturn();
+        mockMvc.perform(asyncDispatch(weak))
+                .andExpect(status().isOk())
+                .andExpect(header().doesNotExist("Content-Range"))
+                .andExpect(content().bytes(content));
+
+        // 304 仍先于 If-Range/Range 判定，不因 If-Range 不匹配退回正文。
+        TrackingInputStream notModifiedStream = new TrackingInputStream(content);
+        when(service.download("run-1", "artifact-bin")).thenReturn(
+                new ArtifactContentAccessService.ArtifactDownload("report.bin", "application/octet-stream",
+                        notModifiedStream, content.length, "\"hash-bin\"", false));
+        mockMvc.perform(get("/api/v1/artifacts/runs/run-1/artifact-bin/download")
+                        .header(HttpHeaders.IF_NONE_MATCH, "\"hash-bin\"")
+                        .header("If-Range", "\"stale-hash\"")
+                        .header(HttpHeaders.RANGE, "bytes=3-6"))
+                .andExpect(status().isNotModified())
+                .andExpect(header().doesNotExist("Content-Range"))
+                .andExpect(content().string(""));
+        assertTrue(notModifiedStream.closed);
+        assertEquals(0, notModifiedStream.reads);
+    }
+
+    @Test
+    public void shouldIgnoreSatisfiableMultiRangeAndReturnFull200() throws Exception {
+        byte[] content = "0123456789".getBytes(StandardCharsets.UTF_8);
+        when(service.download("run-1", "artifact-bin")).thenAnswer(invocation ->
+                new ArtifactContentAccessService.ArtifactDownload("report.bin", "application/octet-stream",
+                        new ByteArrayInputStream(content), content.length, "\"hash-bin\"", false));
+
+        MvcResult result = mockMvc.perform(get("/api/v1/artifacts/runs/run-1/artifact-bin/download")
+                        .header(HttpHeaders.RANGE, "bytes=0-1,4-5"))
+                .andExpect(request().asyncStarted()).andReturn();
+        mockMvc.perform(asyncDispatch(result))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Length", "10"))
+                .andExpect(header().doesNotExist("Content-Range"))
+                .andExpect(content().bytes(content));
+
+        // 多区间中混入非法片段同样忽略，不拼接 multipart。
+        MvcResult malformedMulti = mockMvc.perform(get("/api/v1/artifacts/runs/run-1/artifact-bin/download")
+                        .header(HttpHeaders.RANGE, "bytes=0-1,bad"))
+                .andExpect(request().asyncStarted()).andReturn();
+        mockMvc.perform(asyncDispatch(malformedMulti))
+                .andExpect(status().isOk())
+                .andExpect(header().doesNotExist("Content-Range"))
+                .andExpect(content().bytes(content));
+    }
+
+    @Test
+    public void shouldKeep416ForMalformedOrUnsatisfiableSingleRange() throws Exception {
+        byte[] content = "0123456789".getBytes(StandardCharsets.UTF_8);
+        when(service.download("run-1", "artifact-bin")).thenReturn(
+                new ArtifactContentAccessService.ArtifactDownload("report.bin", "application/octet-stream",
+                        new ByteArrayInputStream(content), content.length, "\"hash-bin\"", false));
+
+        mockMvc.perform(get("/api/v1/artifacts/runs/run-1/artifact-bin/download")
+                        .header(HttpHeaders.RANGE, "bytes=bad"))
+                .andExpect(status().isRequestedRangeNotSatisfiable())
+                .andExpect(header().string("Content-Range", "bytes */10"));
+        mockMvc.perform(get("/api/v1/artifacts/runs/run-1/artifact-bin/download")
+                        .header(HttpHeaders.RANGE, "bytes=20-30"))
+                .andExpect(status().isRequestedRangeNotSatisfiable())
+                .andExpect(header().string("Content-Range", "bytes */10"));
+    }
+
+    @Test
+    public void shouldApplyIfRangeToHistoricalVersionDeliveryToo() throws Exception {
+        String versionId = "ver-1-1111aaaa1111";
+        byte[] content = "# v1".getBytes(StandardCharsets.UTF_8);
+        when(service.previewVersion("run-1", "artifact-1", versionId)).thenReturn(
+                ArtifactContentAccessService.ArtifactPreview.text(ArtifactPreviewDescriptor.markdownV1(), "# v1",
+                        content.length, "\"hash-v1\"", true));
+
+        MvcResult result = mockMvc.perform(get(
+                        "/api/v1/artifacts/runs/run-1/artifact-1/versions/" + versionId + "/preview")
+                        .header(HttpHeaders.RANGE, "bytes=0-1")
+                        .header("If-Range", "\"different\""))
+                .andExpect(request().asyncStarted()).andReturn();
+        mockMvc.perform(asyncDispatch(result))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "private, max-age=31536000, immutable"))
+                .andExpect(header().doesNotExist("Content-Range"))
+                .andExpect(content().bytes(content));
+    }
+
     private void assertNoLocator(MvcResult result) {
         for (String name : result.getResponse().getHeaderNames()) {
             String value = result.getResponse().getHeader(name);

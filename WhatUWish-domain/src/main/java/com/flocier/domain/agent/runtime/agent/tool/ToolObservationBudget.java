@@ -1,6 +1,7 @@
 package com.flocier.domain.agent.runtime.agent.tool;
 
 import com.flocier.domain.agent.runtime.agent.AgentContext;
+import com.flocier.domain.agent.runtime.agent.tool.cli.CliArtifactLease;
 import com.flocier.domain.agent.runtime.workspace.RunWorkspaceService;
 import lombok.extern.slf4j.Slf4j;
 
@@ -35,6 +36,7 @@ public final class ToolObservationBudget {
             Files.createDirectories(dir);
             Path file = dir.resolve(toolName + "-" + System.currentTimeMillis()
                     + "-" + SEQUENCE.incrementAndGet() + ".txt");
+            CliArtifactLease.claimExternalWrite(root, file);
             Files.writeString(file, observation, StandardCharsets.UTF_8);
             String relative = root.relativize(file).toString().replace('\\', '/');
             return "<persisted-output>\nOutput too large (" + (observation.length() / 1024)

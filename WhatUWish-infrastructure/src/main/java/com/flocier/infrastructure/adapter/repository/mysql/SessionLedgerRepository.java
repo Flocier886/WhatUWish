@@ -84,6 +84,12 @@ public class SessionLedgerRepository implements ISessionLedgerRepository {
     }
 
     @Override
+    public Optional<SessionLedgerEntity> findLifecycleBySessionIdForUpdate(String sessionId) {
+        return Optional.ofNullable(sessionLedgerDao.queryBySessionIdWithLifecycleForUpdate(sessionId))
+                .map(this::toEntity);
+    }
+
+    @Override
     public List<SessionLedgerEntity> findSessionsByUser(String userId, String query, boolean archived,
                                                         Instant cursorActiveAt, Boolean cursorPinned,
                                                         String cursorSessionId, Integer limit) {
@@ -112,6 +118,7 @@ public class SessionLedgerRepository implements ISessionLedgerRepository {
                 .title(entity.getTitle())
                 .pinned(entity.getPinned())
                 .archived(entity.getArchived())
+                .archivedAt(toLocalDateTime(entity.getArchivedAt()))
                 .deletedAt(toLocalDateTime(entity.getDeletedAt()))
                 .updateTime(toLocalDateTime(entity.getUpdatedAt()))
                 .build();
@@ -139,6 +146,7 @@ public class SessionLedgerRepository implements ISessionLedgerRepository {
                 .eventSeq(entity.getEventSeq())
                 .pinned(entity.getPinned())
                 .archived(entity.getArchived())
+                .archivedAt(toLocalDateTime(entity.getArchivedAt()))
                 .deletedAt(toLocalDateTime(entity.getDeletedAt()))
                 .createTime(toLocalDateTime(entity.getCreatedAt()))
                 .updateTime(toLocalDateTime(entity.getUpdatedAt()))
@@ -166,6 +174,7 @@ public class SessionLedgerRepository implements ISessionLedgerRepository {
                 .eventSeq(po.getEventSeq())
                 .pinned(po.getPinned())
                 .archived(po.getArchived())
+                .archivedAt(toInstant(po.getArchivedAt()))
                 .deletedAt(toInstant(po.getDeletedAt()))
                 .createdAt(toInstant(po.getCreateTime()))
                 .updatedAt(toInstant(po.getUpdateTime()))

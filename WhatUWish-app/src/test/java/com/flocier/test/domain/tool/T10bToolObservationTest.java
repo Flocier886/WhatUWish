@@ -53,6 +53,20 @@ public class T10bToolObservationTest {
     }
 
     @Test
+    public void cancelledEnvelopeKeepsSingleReasonAndMovesUserMessageToDetail() {
+        // D265：取消原因固定一句，不再输出“操作已取消，未完成。 用户已停止运行。”重复原因。
+        String envelope = ToolFailureObservation.format("RUN_CANCELLED", "用户已停止运行。", "工具 bash 已取消，未执行。");
+        Assert.assertEquals(1, occurrences(envelope, "操作已取消，未完成。"));
+        Assert.assertTrue(envelope, envelope.contains("\n原因：操作已取消，未完成。\n下一步：如需继续，请重新发起。"));
+        Assert.assertFalse(envelope, envelope.contains("未完成。 用户已停止运行"));
+        Assert.assertTrue(envelope, envelope.contains("\n详情：用户已停止运行。 工具 bash 已取消，未执行。"));
+
+        String sameMessage = ToolFailureObservation.format("RUN_CANCELLED", "操作已取消，未完成。", null);
+        Assert.assertEquals(1, occurrences(sameMessage, "操作已取消，未完成。"));
+        Assert.assertFalse(sameMessage, sameMessage.contains("\n详情："));
+    }
+
+    @Test
     public void workspaceToolsReturnReadableTextInsteadOfJson() throws Exception {
         var backend = new LocalArtifactContentStoreBackend(temporary.newFolder("store").getPath());
         workspace = new RunWorkspaceService(new RoutingArtifactContentStore(List.of(backend)),
@@ -75,6 +89,11 @@ public class T10bToolObservationTest {
             Assert.assertTrue(list.contains("FILE outputs/notes.md"));
             Assert.assertTrue(list.contains("目录：outputs"));
             Assert.assertFalse(list.contains("{\"path\""));
+
+            // D264：根目录 path 为空时复用“工作区根目录”标签，不再输出空“目录：”。
+            String rootList = run("workspace_list", context, Map.of());
+            Assert.assertTrue(rootList, rootList.startsWith("目录：工作区根目录\n"));
+            Assert.assertFalse(rootList, rootList.startsWith("目录：\n"));
 
             String glob = run("workspace_glob", context, Map.of("pattern", "**/*.md"));
             Assert.assertTrue(glob.contains("FILE outputs/notes.md"));

@@ -194,8 +194,8 @@ public class ReActAgentPromptGovernanceTest {
         ReflectionTestUtils.setField(agent, "toolRunner", new ObservationToolRunner());
         SessionContextCompactionService compaction = Mockito.mock(SessionContextCompactionService.class);
         Mockito.when(compaction.applyIfNeeded(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
-                        Mockito.anyList()))
-                .thenAnswer(invocation -> invocation.getArgument(4));
+                        Mockito.any(), Mockito.any(), Mockito.any()))
+                .thenAnswer(invocation -> invocation.getArgument(6));
         ReflectionTestUtils.setField(agent, "contextCompactionService", compaction);
         return agent;
     }

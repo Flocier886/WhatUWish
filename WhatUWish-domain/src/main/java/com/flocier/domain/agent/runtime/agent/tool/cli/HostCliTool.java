@@ -174,8 +174,8 @@ public class HostCliTool implements BaseTool {
                 return failure("host_cli_execution_failed", "CLI 执行器未返回结果", Map.of("tool", tool));
             }
             capture = plan.declaredOutput()
-                    ? captureMaterializer.captureDeclared(context, plan.root(), request.getToolCallId())
-                    : captureMaterializer.captureWorkspaceDiff(context, cwd, before, request.getToolCallId());
+                    ? captureMaterializer.captureDeclared(context, plan.root(), request.getToolCallId(), lease)
+                    : captureMaterializer.captureWorkspaceDiff(context, cwd, before, request.getToolCallId(), lease);
         } finally {
             lease.close();
         }

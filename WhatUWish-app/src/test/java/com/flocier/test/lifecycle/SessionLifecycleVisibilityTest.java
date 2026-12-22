@@ -132,6 +132,12 @@ public class SessionLifecycleVisibilityTest {
         ArtifactAccessSubject subject = ArtifactAccessSubject.authenticated(OWNER, UserRole.USER);
 
         // 删除前均可读，证明删除是可见性翻转的唯一原因。
+        var detailBefore = history.findSession(SESSION_ID, 20, false).orElseThrow();
+        Assert.assertEquals(1, detailBefore.getSession().getArtifactCount());
+        Assert.assertNull(detailBefore.getSession().getArchivedAt());
+        var listBefore = history.listSessions(20).stream()
+                .filter(item -> SESSION_ID.equals(item.getSessionId())).findFirst().orElseThrow();
+        Assert.assertEquals(1, listBefore.getArtifactCount());
         Assert.assertTrue(history.findSession(SESSION_ID, 20, false).isPresent());
         Assert.assertTrue(history.findRun(RUN_ID).isPresent());
         Assert.assertEquals(ArtifactAccessState.UNAVAILABLE,
@@ -159,6 +165,53 @@ public class SessionLifecycleVisibilityTest {
         } catch (ArtifactContentAccessException expected) {
             Assert.assertEquals(ArtifactAccessState.NOT_FOUND, expected.getState());
         }
+    }
+
+    @Test
+    public void archiveUpdateRecordsArchivedAtAndSummaryArtifactCount() {
+        var updated = lifecycle.update(SESSION_ID,
+                new com.flocier.application.agent.runtimeevent.history.dto.SessionUpdateCommand(
+                        null, null, true));
+
+        Assert.assertTrue(updated.isArchived());
+        Assert.assertNotNull(updated.getArchivedAt());
+        Assert.assertEquals(1, updated.getArtifactCount());
+        var archivedList = history.listSessions(20, null, null, true);
+        Assert.assertEquals(1, archivedList.getSessions().size());
+        Assert.assertEquals(updated.getArchivedAt(), archivedList.getSessions().get(0).getArchivedAt());
+        Assert.assertEquals(1, archivedList.getSessions().get(0).getArtifactCount());
+
+        var restored = lifecycle.update(SESSION_ID,
+                new com.flocier.application.agent.runtimeevent.history.dto.SessionUpdateCommand(
+                        null, null, false));
+        Assert.assertFalse(restored.isArchived());
+        Assert.assertNull(restored.getArchivedAt());
+    }
+
+    @Test
+    public void artifactCountCountsOnlyVisibleOutputArtifactsOfSession() {
+        Instant now = Instant.now();
+        artifacts.save(ArtifactLedgerEntity.builder()
+                .artifactId("artifact-input").runId(RUN_ID).sessionId(SESSION_ID)
+                .artifactRole("input").visibility("visible").deleted(0).createdAt(now).build());
+        artifacts.save(ArtifactLedgerEntity.builder()
+                .artifactId("artifact-internal").runId(RUN_ID).sessionId(SESSION_ID)
+                .artifactRole("output").visibility("internal").deleted(0).createdAt(now).build());
+        artifacts.save(ArtifactLedgerEntity.builder()
+                .artifactId("artifact-deleted").runId(RUN_ID).sessionId(SESSION_ID)
+                .artifactRole("output").visibility("visible").deleted(1).createdAt(now).build());
+        artifacts.save(ArtifactLedgerEntity.builder()
+                .artifactId("artifact-other-session").runId("run-other").sessionId("session-other")
+                .artifactRole("output").visibility("visible").deleted(0).createdAt(now).build());
+
+        var summary = lifecycle.update(SESSION_ID,
+                new com.flocier.application.agent.runtimeevent.history.dto.SessionUpdateCommand(
+                        "新标题", null, null));
+
+        Assert.assertEquals(1, summary.getArtifactCount());
+        Assert.assertEquals(1, history.listSessions(20, null, null, false)
+                .getSessions().stream().filter(item -> SESSION_ID.equals(item.getSessionId()))
+                .findFirst().orElseThrow().getArtifactCount());
     }
 
     @Test

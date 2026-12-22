@@ -81,7 +81,7 @@ public class BrowserRelayApplicationServiceTest {
     }
 
     @Test
-    public void expiredCodeCannotBeClaimedButTokenStillResolvesKnownDefect() throws Exception {
+    public void expiredCodeCannotBeClaimedButTokenStillResolvesByDesign() throws Exception {
         BrowserRelayProperties properties = new BrowserRelayProperties();
         properties.setPairingTtlSeconds(1);
         BrowserRelaySocketPort socketPort = mock(BrowserRelaySocketPort.class);
@@ -96,8 +96,34 @@ public class BrowserRelayApplicationServiceTest {
             assertTrue(expected.getMessage().contains("无效或已过期"));
         }
 
-        // KI-BROWSER-001: purgeExpired 只移除短码，保留 token；见 docs/eval-known-issues.md。
+        // D-020：短码 TTL 只约束认领；token 是重连凭据，保留到 revokeUser/进程重启，
+        // purgeExpired 只清短码索引（OM-06/D022）。
         assertEquals("user-a", service.resolveUserId(issued.getToken()));
+    }
+
+    @Test
+    public void purgeExpiredOnNextPairingKeepsIssuedTokenUntilExplicitRevoke() throws Exception {
+        BrowserRelayProperties properties = new BrowserRelayProperties();
+        properties.setPairingTtlSeconds(1);
+        BrowserRelayApplicationService service = new BrowserRelayApplicationService(properties,
+                (BrowserRelaySocketPort) null);
+        BrowserPairingView issued = service.createPairing("user-a", "ws://localhost/relay");
+
+        Thread.sleep(1_100L);
+        // 下一次 createPairing 触发 purgeExpired；过期短码索引被清，but token 仍可解析。
+        BrowserPairingView later = service.createPairing("user-b", "ws://localhost/relay");
+        try {
+            service.claim(issued.getCode());
+            fail("expired code must not be claimable after purge");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("无效或已过期"));
+        }
+        assertEquals("user-a", service.resolveUserId(issued.getToken()));
+        assertEquals("user-b", service.resolveUserId(later.getToken()));
+
+        service.revokeUser("user-a");
+        assertNull(service.resolveUserId(issued.getToken()));
+        assertEquals("user-b", service.resolveUserId(later.getToken()));
     }
 
     private record FakeConnection(String userId, String id) implements BrowserRelayConnection {

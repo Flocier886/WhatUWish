@@ -39,6 +39,9 @@ public final class ImageWorkbenchPolicy {
         if (command == null || StringUtils.isAnyBlank(command.getSessionId(), command.getPrompt())) {
             throw new WorkbenchImageGenerationException("image_generation_request_invalid", "图片工作台缺少会话或生成描述。");
         }
+        if (StringUtils.isNotBlank(command.getExecutionId()) && !safeExecutionId(command.getExecutionId())) {
+            throw new WorkbenchImageGenerationException("image_generation_request_invalid", "图片工作台执行标识格式无效。");
+        }
         List<ImageWorkbenchUpload> references = uploads(command.getReferences());
         List<ImageWorkbenchUpload> masks = uploads(command.getMasks());
         if (references.size() > MAX_INPUT_COUNT || masks.size() > MAX_INPUT_COUNT || masks.size() > references.size()) {
@@ -63,6 +66,11 @@ public final class ImageWorkbenchPolicy {
                 throw new WorkbenchImageGenerationException("image_generation_request_invalid", "上传图片类型与内容不一致。");
             }
         }
+    }
+
+    /** 客户端预分配的执行标识只允许 URL 安全的短标识，避免持久化与路径注入。 */
+    public static boolean safeExecutionId(String value) {
+        return value != null && value.trim().matches("[A-Za-z0-9_-]{1,64}");
     }
 
     /** 未显式指定 images / edits 时，按是否存在参考图推导模式。 */

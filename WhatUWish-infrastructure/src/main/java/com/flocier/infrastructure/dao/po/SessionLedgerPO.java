@@ -35,6 +35,7 @@ public class SessionLedgerPO {
     private Long eventSeq;
     private Boolean pinned;
     private Boolean archived;
+    private LocalDateTime archivedAt;
     private LocalDateTime deletedAt;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;

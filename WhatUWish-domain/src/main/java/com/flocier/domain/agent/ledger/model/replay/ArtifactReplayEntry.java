@@ -32,6 +32,8 @@ public final class ArtifactReplayEntry implements ReplayTimelineEntry {
     private final String relativePath;
     /** 与实时事件同一 firstNonBlank(sourceId, artifactId) 规则的交付引用来源。 */
     private final String sourceId;
+    /** 关联工具调用账本的稳定步骤号；旧条目/无工具关联时为 null。 */
+    private final Integer stepNo;
 
     public ArtifactReplayEntry(ReplayEntryMetadata metadata, String llmInvocationId, String toolInvocationId,
                                String artifactId, String name, String artifactType, String mimeType, Long size,
@@ -77,6 +79,17 @@ public final class ArtifactReplayEntry implements ReplayTimelineEntry {
                                String accessState, boolean previewSupported, boolean downloadSupported,
                                ArtifactPreviewDescriptor preview, String sourceType, String sourceName,
                                String toolCallId, String relativePath, String sourceId) {
+        this(metadata, llmInvocationId, toolInvocationId, artifactId, name, artifactType, mimeType, size,
+                summary, visibility, sourceToolInvocationId, sourceStage, accessState, previewSupported,
+                downloadSupported, preview, sourceType, sourceName, toolCallId, relativePath, sourceId, null);
+    }
+
+    public ArtifactReplayEntry(ReplayEntryMetadata metadata, String llmInvocationId, String toolInvocationId,
+                               String artifactId, String name, String artifactType, String mimeType, Long size,
+                               String summary, String visibility, String sourceToolInvocationId, String sourceStage,
+                               String accessState, boolean previewSupported, boolean downloadSupported,
+                               ArtifactPreviewDescriptor preview, String sourceType, String sourceName,
+                               String toolCallId, String relativePath, String sourceId, Integer stepNo) {
         this.metadata = metadata;
         this.llmInvocationId = llmInvocationId;
         this.toolInvocationId = toolInvocationId;
@@ -98,5 +111,6 @@ public final class ArtifactReplayEntry implements ReplayTimelineEntry {
         this.toolCallId = toolCallId;
         this.relativePath = relativePath;
         this.sourceId = sourceId;
+        this.stepNo = stepNo;
     }
 }

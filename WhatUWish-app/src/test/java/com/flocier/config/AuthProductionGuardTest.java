@@ -14,16 +14,22 @@ import static org.assertj.core.api.Assertions.assertThat;
 public class AuthProductionGuardTest {
 
     private static final String VALID_SECRET = "0123456789abcdef0123456789abcdef";
+    private static final String PROD_ORIGIN = "https://app.whatuwish.example";
 
-    /** 构造真实上下文；activeProfiles 通过 Environment 设置，与 @ActiveProfiles 语义一致。 */
+    /** 默认带一个合法非本机 CORS 来源，便于单独验证其它守卫规则。 */
     private ApplicationContextRunner runner(String... activeProfiles) {
+        return baseRunner(activeProfiles)
+                .withPropertyValues("app.cors.allowed-origins=" + PROD_ORIGIN);
+    }
+
+    /** 不提供 app.cors.allowed-origins，让 CorsProperties 使用默认的 localhost 来源。 */
+    private ApplicationContextRunner baseRunner(String... activeProfiles) {
         return new ApplicationContextRunner()
                 .withUserConfiguration(AuthProductionGuard.class, AuthPropertiesConfig.class)
                 .withInitializer(context -> context.getEnvironment().setActiveProfiles(activeProfiles))
                 .withPropertyValues(
                         "auth.jwt.secret=" + VALID_SECRET,
-                        "auth.refresh-cookie.secure=false",
-                        "app.cors.allowed-origins=http://localhost:5173");
+                        "auth.refresh-cookie.secure=false");
     }
 
     private void assertFailedWithKey(ApplicationContextRunner runner, String configKey) {
@@ -116,6 +122,80 @@ public class AuthProductionGuardTest {
                 .run(context -> {
                     assertThat(context).hasFailed();
                     assertThat(context.getStartupFailure()).hasMessageContaining("app.cors.allowed-origins");
+                });
+    }
+
+    @Test
+    public void prodFailsWhenCorsUsesDefaultLocalhostOrigins() {
+        baseRunner("prod")
+                .withPropertyValues(
+                        "auth.refresh-cookie.secure=true",
+                        "auth.registration.enabled=false")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    Throwable failure = context.getStartupFailure();
+                    assertThat(failure).hasMessageContaining("app.cors.allowed-origins");
+                    assertThat(failure).hasMessageNotContaining("localhost");
+                });
+    }
+
+    @Test
+    public void prodFailsWhenCorsExplicitlyIncludesLocalhost() {
+        runner("prod")
+                .withPropertyValues(
+                        "auth.refresh-cookie.secure=true",
+                        "auth.registration.enabled=false",
+                        "app.cors.allowed-origins=" + PROD_ORIGIN + ",http://localhost:5173")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    Throwable failure = context.getStartupFailure();
+                    assertThat(failure).hasMessageContaining("app.cors.allowed-origins");
+                    assertThat(failure).hasMessageNotContaining("localhost");
+                });
+    }
+
+    @Test
+    public void prodFailsWhenCorsExplicitlyIncludesLoopbackIp() {
+        runner("prod")
+                .withPropertyValues(
+                        "auth.refresh-cookie.secure=true",
+                        "auth.registration.enabled=false",
+                        "app.cors.allowed-origins=" + PROD_ORIGIN + ",http://127.0.0.1:5173")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    Throwable failure = context.getStartupFailure();
+                    assertThat(failure).hasMessageContaining("app.cors.allowed-origins");
+                    assertThat(failure).hasMessageNotContaining("127.0.0.1");
+                });
+    }
+
+    @Test
+    public void prodFailsWhenCorsExplicitlyIncludesIpv6Loopback() {
+        runner("prod")
+                .withPropertyValues(
+                        "auth.refresh-cookie.secure=true",
+                        "auth.registration.enabled=false",
+                        "app.cors.allowed-origins=" + PROD_ORIGIN + ",http://[::1]:5173")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    Throwable failure = context.getStartupFailure();
+                    assertThat(failure).hasMessageContaining("app.cors.allowed-origins");
+                    assertThat(failure).hasMessageNotContaining("::1");
+                });
+    }
+
+    @Test
+    public void prodFailsWhenCorsIncludesLocalhostSubdomain() {
+        runner("prod")
+                .withPropertyValues(
+                        "auth.refresh-cookie.secure=true",
+                        "auth.registration.enabled=false",
+                        "app.cors.allowed-origins=" + PROD_ORIGIN + ",http://app.localhost:5173")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    Throwable failure = context.getStartupFailure();
+                    assertThat(failure).hasMessageContaining("app.cors.allowed-origins");
+                    assertThat(failure).hasMessageNotContaining("app.localhost");
                 });
     }
 

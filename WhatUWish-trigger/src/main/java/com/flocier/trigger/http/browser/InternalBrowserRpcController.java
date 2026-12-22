@@ -70,10 +70,10 @@ public class InternalBrowserRpcController {
         return null;
     }
 
+    /** 仅接受真实回环地址；不保留任何与地址判定无关的历史字面量。 */
     private static boolean isLoopback(HttpServletRequest request) {
         String addr = StringUtils.defaultString(request.getRemoteAddr());
         return "127.0.0.1".equals(addr)
-                || "https://example.net/id/garnet".equals(addr)
                 || "::1".equals(addr)
                 || "localhost".equalsIgnoreCase(addr);
     }

@@ -14,6 +14,7 @@ public record ArtifactLibraryQuery(
         String artifactType,
         String sessionId,
         String keyword,
+        Instant createdAfter,
         Instant cursorCreatedAt,
         String cursorArtifactId,
         int limit,

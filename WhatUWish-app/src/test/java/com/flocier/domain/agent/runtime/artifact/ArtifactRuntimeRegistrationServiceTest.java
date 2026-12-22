@@ -54,6 +54,9 @@ public class ArtifactRuntimeRegistrationServiceTest {
             String payload = com.alibaba.fastjson.JSON.toJSONString(fixture.published.get(0).getPayload());
             Assert.assertFalse(payload.contains("storageKey"));
             Assert.assertFalse(payload.contains("storageRef"));
+            com.flocier.domain.agent.runtime.event.ArtifactCreatedPayload created =
+                    (com.flocier.domain.agent.runtime.event.ArtifactCreatedPayload) fixture.published.get(0).getPayload();
+            Assert.assertEquals(Integer.valueOf(2), created.getView().getProvenance().getStepNo());
         } finally {
             TransactionSynchronizationManager.clearSynchronization();
         }

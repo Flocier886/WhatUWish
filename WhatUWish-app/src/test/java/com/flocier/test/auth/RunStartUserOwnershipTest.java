@@ -8,6 +8,8 @@ import com.flocier.application.agent.file.ConversationFileSessionService;
 import com.flocier.application.agent.catalog.RuntimeAgentCatalog;
 import com.flocier.application.agent.execute.RuntimeAgentExecutionService;
 import com.flocier.application.agent.runtimeevent.live.RuntimeEventSessionRegistry;
+import com.flocier.application.agent.runtimeevent.supersede.RunSessionMutex;
+import com.flocier.application.agent.runtimeevent.supersede.RunSupersessionService;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.SessionLedgerEntity;
@@ -55,6 +57,7 @@ public class RunStartUserOwnershipTest {
     private final RuntimeAgentCatalog catalog = Mockito.mock(RuntimeAgentCatalog.class);
     private final RuntimeAgentExecutionService executionService = Mockito.mock(RuntimeAgentExecutionService.class);
     private final RuntimeEventSessionRegistry sessionRegistry = Mockito.mock(RuntimeEventSessionRegistry.class);
+    private final RunSupersessionService runSupersessionService = Mockito.mock(RunSupersessionService.class);
     private final ConversationFileSessionService fileSessionService = Mockito.mock(ConversationFileSessionService.class);
     private final ConversationFileService fileService = Mockito.mock(ConversationFileService.class);
     private final InMemoryConversationFileRepository fileRepository = new InMemoryConversationFileRepository();
@@ -70,6 +73,8 @@ public class RunStartUserOwnershipTest {
         ReflectionTestUtils.setField(controller, "conversationFileSessionService", fileSessionService);
         ReflectionTestUtils.setField(controller, "conversationFileService", fileService);
         ReflectionTestUtils.setField(controller, "conversationSessionAuthorizationService", authorizationService);
+        ReflectionTestUtils.setField(controller, "runSessionMutex", new RunSessionMutex());
+        ReflectionTestUtils.setField(controller, "runSupersessionService", runSupersessionService);
         Mockito.when(fileService.resolveSelection(Mockito.any(), Mockito.any())).thenReturn(Collections.emptyList());
     }
 

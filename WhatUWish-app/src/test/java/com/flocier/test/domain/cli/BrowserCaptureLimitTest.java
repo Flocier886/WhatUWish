@@ -75,6 +75,33 @@ public class BrowserCaptureLimitTest {
     }
 
     @Test
+    public void workspaceTotalBudgetCountsHistoricalOutputsAndExplainsScope() throws Exception {
+        // D027：总量预算按工作区 outputs/ 全量累计，历史文件也占额度；文案明确不是“本次生成”。
+        Fixture fixture = fixture(limits(1024, 1024, 200));
+        Path historical = fixture.root.resolve("outputs/history.bin");
+        Files.createDirectories(historical.getParent());
+        Files.write(historical, new byte[950]);
+        Path fresh = fixture.root.resolve("outputs/fresh.png");
+        when(fixture.cli.exec(any())).thenAnswer(call -> {
+            Files.createDirectories(fresh.getParent());
+            Files.write(fresh, png(100));
+            return CliResult.builder().ok(true).exitCode(0).stdout("saved").durationMs(1).build();
+        });
+
+        ToolResultPayload payload = fixture.run(List.of("browser", "session", "screenshot", "outputs/fresh.png"));
+
+        assertTrue(payload.getArtifactRefs().isEmpty());
+        Map<?, ?> structured = (Map<?, ?>) payload.getStructuredOutput();
+        assertEquals("CAPTURE_TOTAL_TOO_LARGE", structured.get("screenshot_error_code"));
+        String message = String.valueOf(structured.get("screenshot_error"));
+        assertTrue(message.contains("工作区 outputs 总量"));
+        assertTrue(message.contains("历史文件"));
+        assertTrue(payload.getLlmObservation().contains("CAPTURE_TOTAL_TOO_LARGE"));
+        assertTrue(payload.getLlmObservation().contains("历史文件"));
+        verify(fixture.artifacts, never()).registerBrowserScreenshot(any(), any(), anyString(), anyString());
+    }
+
+    @Test
     public void screenshotPathEscapeIsRejectedBeforeExecutionWithoutLeakingRoot() throws Exception {
         Fixture fixture = fixture(limits(65_536, 1_000_000, 200));
         when(fixture.workspace.writable(eq(fixture.context), anyString()))

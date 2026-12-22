@@ -18,8 +18,6 @@ import org.springframework.stereotype.Service;
 
 import java.io.InputStream;
 import java.time.Instant;
-import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -226,6 +224,13 @@ public class ArtifactContentAccessService {
      * <p>幂等：目标 hash 已是当前内容时为 no-op。写路径复用仓储的 expectedFileHash 乐观校验，
      * 与内容/历史在同一条账本更新中落库；冲突时重读一次再判定，绝不在未校验的情况下覆盖他人更新。
      * 不删除对象、不新增/删除账本行。</p>
+     *
+     * <p>版本号：写入/恢复把历史快照的 {@code versionNo} 回填并持久化，当前版本号推进到单调下一号，
+     * 因此 cap 淘汰最旧历史后保留版本的 {@code ver-<versionNo>-<hash12>} 句柄不漂移。</p>
+     *
+     * <p>来源语义：恢复后的 {@code provenance.toolCallId/sourceName} 描述被恢复内容最初由哪次调用/
+     * 哪个工具产生（取目标历史快照），不是恢复动作本身的 ID；恢复动作不发事件、不生成新调用 ID。
+     * 目标快照缺失这些字段时返回 {@code null}，绝不回填当前版本的调用 ID 或来源工具名。</p>
      */
     public ArtifactLedgerEntity restoreVersion(String runId, String artifactId, String versionId,
                                                ArtifactAccessSubject subject) {
@@ -247,11 +252,10 @@ public class ArtifactContentAccessService {
                 throw new ArtifactContentAccessException(ArtifactAccessState.UNAVAILABLE,
                         "VERSION_STORAGE_UNAVAILABLE");
             }
-            Map<String, Object> ext = base.getExt() == null
-                    ? new LinkedHashMap<>() : new LinkedHashMap<>(base.getExt());
-            List<Map<String, Object>> snapshots = ArtifactVersionHistory.snapshotsOf(base.getExt());
-            ext.put(ArtifactVersionHistory.SUPERSEDED_VERSIONS_KEY,
-                    ArtifactVersionHistory.appendBounded(snapshots, ArtifactVersionHistory.snapshotOf(base)));
+            // 恢复动作本身不生成新的调用 ID：新当前版本号单调推进，旧当前按持久化 versionNo 入历史；
+            // 恢复后的 provenance.toolCallId/sourceName 描述被恢复内容最初由哪次调用/工具产生。
+            Map<String, Object> ext = ArtifactVersionHistory.appendVersion(base.getExt(),
+                    ArtifactVersionHistory.snapshotOf(base));
             ArtifactLedgerEntity restored = restoredEntity(base, target, ext);
             if (artifactLedgerRepository.updateArtifact(restored, base.getFileHash())) {
                 return artifactLedgerRepository.findByArtifactId(artifactId).orElse(restored);
@@ -266,7 +270,10 @@ public class ArtifactContentAccessService {
                                                 Map<String, Object> ext) {
         Long size = target.getSize() != null ? target.getSize()
                 : (base.getFileSize() != null ? base.getFileSize() : base.getSize());
-        String toolCallId = StringUtils.firstNonBlank(target.getToolCallId(), base.getToolCallId());
+        // 语义：恢复后的 provenance.toolCallId/sourceName 是目标历史快照的原始产生调用/来源工具，
+        // 不是恢复动作；快照缺失时为 null，绝不回填当前版本的调用 ID 或来源工具名（不伪造归属）。
+        String toolCallId = StringUtils.trimToNull(target.getToolCallId());
+        String sourceName = StringUtils.trimToNull(target.getSourceToolName());
         return ArtifactLedgerEntity.builder()
                 .artifactId(base.getArtifactId())
                 .runId(base.getRunId())
@@ -279,7 +286,7 @@ public class ArtifactContentAccessService {
                 .visibility(base.getVisibility())
                 .sourceType(base.getSourceType())
                 .sourceId(base.getSourceId())
-                .sourceName(base.getSourceName())
+                .sourceName(sourceName)
                 .artifactType(base.getArtifactType())
                 .artifactName(base.getArtifactName())
                 .fileName(base.getFileName())

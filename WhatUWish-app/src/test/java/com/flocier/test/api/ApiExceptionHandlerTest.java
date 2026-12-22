@@ -2,9 +2,12 @@ package com.flocier.test.api;
 
 import com.flocier.application.agent.auth.AuthApplicationService;
 import com.flocier.application.agent.auth.LoginRateLimiter;
+import com.flocier.application.agent.auth.RegisterRateLimitProperties;
+import com.flocier.application.agent.auth.RegisterRateLimiter;
 import com.flocier.trigger.http.ApiExceptionHandler;
 import com.flocier.trigger.http.auth.AuthController;
 import com.flocier.trigger.http.support.TraceContext;
+import com.flocier.trigger.http.support.TraceIdFilter;
 import com.flocier.types.artifact.exception.ArtifactContentAccessException;
 import com.flocier.types.artifact.model.ArtifactAccessState;
 import com.flocier.types.auth.config.AuthProperties;
@@ -20,17 +23,22 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.Mockito;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Map;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -49,6 +57,7 @@ public class ApiExceptionHandlerTest {
     public void setUp() {
         probes = MockMvcBuilders.standaloneSetup(new ProbeController())
                 .setControllerAdvice(new ApiExceptionHandler())
+                .addFilters(new TraceIdFilter())
                 .build();
 
         AuthProperties properties = new AuthProperties();
@@ -58,7 +67,8 @@ public class ApiExceptionHandlerTest {
         Mockito.when(authService.login(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(Instant.class)))
                 .thenThrow(new AuthenticationException("LOGIN_FAILED", "登录名或密码错误"));
         auth = MockMvcBuilders.standaloneSetup(new AuthController(authService, properties,
-                        new LoginRateLimiter(properties, Clock.systemUTC())))
+                        new LoginRateLimiter(properties, Clock.systemUTC()),
+                        new RegisterRateLimiter(new RegisterRateLimitProperties(), Clock.systemUTC())))
                 .setControllerAdvice(new ApiExceptionHandler())
                 .build();
     }
@@ -191,6 +201,108 @@ public class ApiExceptionHandlerTest {
         Assert.assertEquals(0, response.getContentAsByteArray().length);
     }
 
+    @Test
+    public void shouldNotWriteErrorBodyForAnyHandlerAfterResponseCommitted() {
+        ApiExceptionHandler handler = new ApiExceptionHandler();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        response.setCommitted(true);
+
+        Assert.assertNull(handler.handleErrorResponse(
+                new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "stream failed"), response));
+        Assert.assertNull(handler.handleMediaTypeNotAcceptable(
+                new HttpMediaTypeNotAcceptableException("stream failed"), response));
+        Assert.assertNull(handler.handleConflict(
+                new ConflictException("RUN_STATE_CHANGED", "已在 SSE 建立后变化"), response));
+
+        Assert.assertEquals(0, response.getContentAsByteArray().length);
+        Assert.assertEquals(200, response.getStatus());
+    }
+
+    @Test
+    public void shouldNormalizeResponseStatusExceptionWithoutLeakingReason() throws Exception {
+        MvcResult result = probes.perform(get("/api/test/status/503"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(header().exists(TraceContext.HEADER_NAME))
+                .andExpect(jsonPath("$.code").value("503"))
+                .andExpect(jsonPath("$.info").value("服务暂时不可用，请重试"))
+                .andExpect(jsonPath("$.error.code").value("UPSTREAM_UNAVAILABLE"))
+                .andExpect(jsonPath("$.error.retryable").value(true))
+                .andExpect(jsonPath("$.error.action").value("RETRY"))
+                .andExpect(jsonPath("$.error.message").value("服务暂时不可用，请重试"))
+                .andExpect(jsonPath("$.error.traceId").isNotEmpty())
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("/tmp/secret.sql"))))
+                .andReturn();
+        assertTraceHeaderMatchesBody(result);
+
+        probes.perform(get("/api/test/status/404"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("404"))
+                .andExpect(jsonPath("$.error.code").value("NOT_FOUND"))
+                .andExpect(jsonPath("$.error.retryable").value(false))
+                .andExpect(jsonPath("$.error.action").value("BACK"))
+                .andExpect(jsonPath("$.error.message").value("内容不存在或已被删除"))
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("/tmp/secret.sql"))));
+    }
+
+    @Test
+    public void shouldMapNotAcceptableToUnifiedJsonEnvelope() throws Exception {
+        MvcResult explicitResult = probes.perform(get("/api/test/not-acceptable"))
+                .andExpect(status().isNotAcceptable())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(header().exists(TraceContext.HEADER_NAME))
+                .andExpect(jsonPath("$.code").value("406"))
+                .andExpect(jsonPath("$.info").value("无法提供请求的响应格式，请调整 Accept 后重试"))
+                .andExpect(jsonPath("$.error.code").value("UNSUPPORTED_MEDIA_TYPE"))
+                .andExpect(jsonPath("$.error.retryable").value(false))
+                .andExpect(jsonPath("$.error.action").value("FIX_INPUT"))
+                .andExpect(jsonPath("$.error.message").value("无法提供请求的响应格式，请调整 Accept 后重试"))
+                .andExpect(jsonPath("$.error.traceId").isNotEmpty())
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("/tmp/secret.sql"))))
+                .andReturn();
+        assertTraceHeaderMatchesBody(explicitResult);
+
+        probes.perform(get("/api/test/status/406"))
+                .andExpect(status().isNotAcceptable())
+                .andExpect(jsonPath("$.code").value("406"))
+                .andExpect(jsonPath("$.error.code").value("UNSUPPORTED_MEDIA_TYPE"))
+                .andExpect(jsonPath("$.error.message").value("无法提供请求的响应格式，请调整 Accept 后重试"))
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("/tmp/secret.sql"))));
+
+        // 框架在内容协商阶段抛出的 406 也必须返回 JSON 统一错误体，而不是 500 或 HTML。
+        probes.perform(get("/api/test/json-only").accept(MediaType.APPLICATION_XML))
+                .andExpect(status().isNotAcceptable())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(header().exists(TraceContext.HEADER_NAME))
+                .andExpect(jsonPath("$.code").value("406"))
+                .andExpect(jsonPath("$.error.code").value("UNSUPPORTED_MEDIA_TYPE"))
+                .andExpect(jsonPath("$.error.retryable").value(false))
+                .andExpect(jsonPath("$.error.traceId").isNotEmpty());
+    }
+
+    @Test
+    public void shouldReuseRequestTraceIdAcrossHeaderBodyAndLog() throws Exception {
+        MvcResult result = probes.perform(get("/api/test/boom")
+                        .header(TraceContext.REQUEST_ID_HEADER, "trace-contract-1"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(header().string(TraceContext.HEADER_NAME, "trace-contract-1"))
+                .andExpect(jsonPath("$.error.code").value("INTERNAL"))
+                .andExpect(jsonPath("$.error.traceId").value("trace-contract-1"))
+                .andReturn();
+        assertTraceHeaderMatchesBody(result);
+    }
+
+    private static void assertTraceHeaderMatchesBody(MvcResult result) throws Exception {
+        String headerTraceId = result.getResponse().getHeader(TraceContext.HEADER_NAME);
+        Assert.assertNotNull(headerTraceId);
+        Object bodyTraceId = com.jayway.jsonpath.JsonPath.read(
+                result.getResponse().getContentAsString(), "$.error.traceId");
+        Assert.assertEquals(headerTraceId, bodyTraceId);
+    }
+
     @RestController
     static class ProbeController {
 
@@ -242,6 +354,31 @@ public class ApiExceptionHandlerTest {
         @GetMapping("/api/test/boom")
         public void boom() {
             throw new IllegalStateException("db failed at /tmp/secret.sql");
+        }
+
+        @GetMapping("/api/test/status/503")
+        public void status503() {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "upstream /tmp/secret.sql");
+        }
+
+        @GetMapping("/api/test/status/404")
+        public void status404() {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "internal /tmp/secret.sql");
+        }
+
+        @GetMapping("/api/test/status/406")
+        public void status406() {
+            throw new ResponseStatusException(HttpStatus.NOT_ACCEPTABLE, "internal /tmp/secret.sql");
+        }
+
+        @GetMapping("/api/test/not-acceptable")
+        public void notAcceptable() throws HttpMediaTypeNotAcceptableException {
+            throw new HttpMediaTypeNotAcceptableException("internal /tmp/secret.sql");
+        }
+
+        @GetMapping(value = "/api/test/json-only", produces = MediaType.APPLICATION_JSON_VALUE)
+        public Map<String, String> jsonOnly() {
+            return Map.of("ok", "yes");
         }
     }
 }

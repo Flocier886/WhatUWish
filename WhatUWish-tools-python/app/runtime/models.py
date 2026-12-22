@@ -21,6 +21,9 @@ class ToolContext(BaseModel):
     tool_call_id: str | None = Field(default=None, alias="toolCallId")
     step: int | None = None
     agent_id: str | None = Field(default=None, alias="agentId")
+    # KI-SEC-002：策略置位时由 Java 传入的非敏感来源边界字段。
+    external_source_policy: str | None = Field(default=None, alias="externalSourcePolicy")
+    blocked_tool_names: list[str] | None = Field(default=None, alias="blockedToolNames")
 
     model_config = ConfigDict(populate_by_name=True)
 

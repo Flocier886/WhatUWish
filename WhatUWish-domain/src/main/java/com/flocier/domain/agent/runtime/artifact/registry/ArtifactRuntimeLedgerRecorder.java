@@ -78,7 +78,7 @@ public class ArtifactRuntimeLedgerRecorder {
                 recorded.add(lifecycleResult.getEntity());
                 // D1=B：只有首建发 ARTIFACT_CREATED；同 ID 版本更新不发现场事件。
                 if (lifecycleResult.isCreated()) {
-                    publishSafely(lifecycleResult.getEntity(), context);
+                    publishSafely(lifecycleResult.getEntity(), context, toolInvocation.getStepNo());
                 }
             }
         } catch (Exception e) {
@@ -131,10 +131,10 @@ public class ArtifactRuntimeLedgerRecorder {
                 .build();
     }
 
-    private void publishSafely(ArtifactLedgerEntity entity, AgentContext context) {
+    private void publishSafely(ArtifactLedgerEntity entity, AgentContext context, Integer stepNo) {
         String agentId = context == null ? null : context.getAttribute("agentId");
         try {
-            runtimeEventPublisher.publish(runtimeEventMapper.artifactCreated(entity, agentId));
+            runtimeEventPublisher.publish(runtimeEventMapper.artifactCreated(entity, agentId, stepNo));
         } catch (Exception e) {
             log.warn("runtime artifact event publish skipped, artifactId={}, errorType={}",
                     entity.getArtifactId(), e.getClass().getSimpleName());

@@ -41,6 +41,7 @@ public class ArtifactContentController {
     static final String HEADER_CONTENT_TYPE_OPTIONS = "X-Content-Type-Options";
     static final String HEADER_ACCEPT_RANGES = HttpHeaders.ACCEPT_RANGES;
     static final String HEADER_CONTENT_RANGE = HttpHeaders.CONTENT_RANGE;
+    static final String HEADER_IF_RANGE = "If-Range";
     /** 当前内容可变，必须每次向私有缓存重验证；历史快照按内容寻址可长期缓存。 */
     static final String CACHE_REVALIDATE = "private, no-cache";
     static final String CACHE_IMMUTABLE = "private, max-age=31536000, immutable";
@@ -60,11 +61,12 @@ public class ArtifactContentController {
             @PathVariable("runId") String runId,
             @PathVariable("artifactId") String artifactId,
             @RequestHeader(value = HttpHeaders.RANGE, required = false) String rangeHeader,
+            @RequestHeader(value = HEADER_IF_RANGE, required = false) String ifRangeHeader,
             @RequestHeader(value = HttpHeaders.IF_NONE_MATCH, required = false) String ifNoneMatch,
             HttpServletRequest request) {
         ArtifactContentAccessService.ArtifactPreview preview = artifactContentApplicationService.preview(
                 runId, artifactId);
-        return deliver(previewDelivery(preview), rangeHeader, ifNoneMatch, isHead(request),
+        return deliver(previewDelivery(preview), rangeHeader, ifRangeHeader, ifNoneMatch, isHead(request),
                 (offset, length) -> previewDelivery(artifactContentApplicationService.preview(
                         runId, artifactId, offset, length)));
     }
@@ -74,11 +76,12 @@ public class ArtifactContentController {
             @PathVariable("runId") String runId,
             @PathVariable("artifactId") String artifactId,
             @RequestHeader(value = HttpHeaders.RANGE, required = false) String rangeHeader,
+            @RequestHeader(value = HEADER_IF_RANGE, required = false) String ifRangeHeader,
             @RequestHeader(value = HttpHeaders.IF_NONE_MATCH, required = false) String ifNoneMatch,
             HttpServletRequest request) {
         ArtifactContentAccessService.ArtifactDownload download = artifactContentApplicationService.download(
                 runId, artifactId);
-        return deliver(downloadDelivery(download), rangeHeader, ifNoneMatch, isHead(request),
+        return deliver(downloadDelivery(download), rangeHeader, ifRangeHeader, ifNoneMatch, isHead(request),
                 (offset, length) -> downloadDelivery(artifactContentApplicationService.download(
                         runId, artifactId, offset, length)));
     }
@@ -96,11 +99,12 @@ public class ArtifactContentController {
             @PathVariable("artifactId") String artifactId,
             @PathVariable("versionId") String versionId,
             @RequestHeader(value = HttpHeaders.RANGE, required = false) String rangeHeader,
+            @RequestHeader(value = HEADER_IF_RANGE, required = false) String ifRangeHeader,
             @RequestHeader(value = HttpHeaders.IF_NONE_MATCH, required = false) String ifNoneMatch,
             HttpServletRequest request) {
         ArtifactContentAccessService.ArtifactPreview preview = artifactContentApplicationService.previewVersion(
                 runId, artifactId, versionId);
-        return deliver(previewDelivery(preview), rangeHeader, ifNoneMatch, isHead(request),
+        return deliver(previewDelivery(preview), rangeHeader, ifRangeHeader, ifNoneMatch, isHead(request),
                 (offset, length) -> previewDelivery(artifactContentApplicationService.previewVersion(
                         runId, artifactId, versionId, offset, length)));
     }
@@ -111,11 +115,12 @@ public class ArtifactContentController {
             @PathVariable("artifactId") String artifactId,
             @PathVariable("versionId") String versionId,
             @RequestHeader(value = HttpHeaders.RANGE, required = false) String rangeHeader,
+            @RequestHeader(value = HEADER_IF_RANGE, required = false) String ifRangeHeader,
             @RequestHeader(value = HttpHeaders.IF_NONE_MATCH, required = false) String ifNoneMatch,
             HttpServletRequest request) {
         ArtifactContentAccessService.ArtifactDownload download = artifactContentApplicationService.downloadVersion(
                 runId, artifactId, versionId);
-        return deliver(downloadDelivery(download), rangeHeader, ifNoneMatch, isHead(request),
+        return deliver(downloadDelivery(download), rangeHeader, ifRangeHeader, ifNoneMatch, isHead(request),
                 (offset, length) -> downloadDelivery(artifactContentApplicationService.downloadVersion(
                         runId, artifactId, versionId, offset, length)));
     }
@@ -130,11 +135,14 @@ public class ArtifactContentController {
     }
 
     /**
-     * 统一构造场景：条件请求 → Range → HEAD → 正常/区间正文。
+     * 统一构造场景：条件请求 → If-Range → Range → HEAD → 正常/区间正文。
      * HEAD/304/416 都不执行正文流，避免为了响应头读取整个对象。
+     *
+     * <p>If-Range 使用强 ETag 比较：仅当值与当前强 ETag 完全一致时才应用 Range；
+     * 不匹配（含弱 ETag、HTTP-date，当前不提供 Last-Modified）时忽略 Range 回 200 全量。</p>
      */
     private ResponseEntity<StreamingResponseBody> deliver(Delivery delivery, String rangeHeader,
-                                                          String ifNoneMatch, boolean head,
+                                                          String ifRangeHeader, String ifNoneMatch, boolean head,
                                                           RangeLoader rangeLoader) {
         if (matchesEtag(ifNoneMatch, delivery.etag)) {
             closeQuietly(delivery.stream);
@@ -144,7 +152,9 @@ public class ArtifactContentController {
                     .header(HEADER_ACCEPT_RANGES, "bytes")
                     .build();
         }
-        ByteRange range = delivery.totalSize >= 0 ? parseByteRange(rangeHeader, delivery.totalSize) : null;
+        boolean rangeAllowed = matchesIfRange(ifRangeHeader, delivery.etag);
+        ByteRange range = rangeAllowed && delivery.totalSize >= 0
+                ? parseByteRange(rangeHeader, delivery.totalSize) : null;
         if (range == INVALID_RANGE) {
             closeQuietly(delivery.stream);
             return ResponseEntity.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
@@ -247,7 +257,11 @@ public class ArtifactContentController {
         };
     }
 
-    /** 解析单区间 Range；未知单位忽略（返回 null），格式非法或不可满足返回 INVALID_RANGE。 */
+    /**
+     * 解析单区间 Range；未知单位、空值、多区间（含逗号）忽略（返回 null，回 200 全量），
+     * 单区间格式非法或不可满足返回 INVALID_RANGE（416）。
+     * 多区间采用保守兼容策略：不实现 multipart/byteranges，直接回退完整 200。
+     */
     static ByteRange parseByteRange(String header, long total) {
         if (header == null || header.isBlank()) {
             return null;
@@ -257,8 +271,12 @@ public class ArtifactContentController {
             return null;
         }
         String spec = value.substring(6).trim();
-        if (spec.isEmpty() || spec.indexOf(',') >= 0) {
+        if (spec.isEmpty()) {
             return INVALID_RANGE;
+        }
+        if (spec.indexOf(',') >= 0) {
+            // HTTP 允许服务器忽略 Range；多区间不拼接 multipart，直接回 200 完整内容。
+            return null;
         }
         int dash = spec.indexOf('-');
         if (dash < 0) {
@@ -295,6 +313,22 @@ public class ArtifactContentController {
         } catch (NumberFormatException ignored) {
             return INVALID_RANGE;
         }
+    }
+
+    /** If-Range 仅接受与当前强 ETag 完全一致的强校验值；缺失返回 true，不匹配/弱值/日期均返回 false。 */
+    static boolean matchesIfRange(String ifRange, String etag) {
+        if (ifRange == null || ifRange.isBlank()) {
+            return true;
+        }
+        if (etag == null) {
+            return false;
+        }
+        String candidate = ifRange.trim();
+        String current = etag.trim();
+        if (current.startsWith("W/") || !current.startsWith("\"") || !candidate.startsWith("\"")) {
+            return false;
+        }
+        return current.equals(candidate);
     }
 
     static boolean matchesEtag(String ifNoneMatch, String etag) {

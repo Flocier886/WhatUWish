@@ -2,6 +2,8 @@ package com.flocier.test.auth;
 
 import com.flocier.application.agent.auth.AuthApplicationService;
 import com.flocier.application.agent.auth.LoginRateLimiter;
+import com.flocier.application.agent.auth.RegisterRateLimitProperties;
+import com.flocier.application.agent.auth.RegisterRateLimiter;
 import com.flocier.trigger.http.ApiExceptionHandler;
 import com.flocier.trigger.http.auth.AuthController;
 import com.flocier.types.auth.UserRole;
@@ -34,12 +36,14 @@ public class AuthControllerRateLimitTest {
     private final AuthProperties properties = properties();
     private final Clock clock = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC);
     private final LoginRateLimiter loginRateLimiter = new LoginRateLimiter(properties, clock);
+    private final RegisterRateLimiter registerRateLimiter =
+            new RegisterRateLimiter(new RegisterRateLimitProperties(), clock);
     private MockMvc mockMvc;
 
     @Before
     public void setUp() {
         mockMvc = MockMvcBuilders
-                .standaloneSetup(new AuthController(authService, properties, loginRateLimiter))
+                .standaloneSetup(new AuthController(authService, properties, loginRateLimiter, registerRateLimiter))
                 .setControllerAdvice(new ApiExceptionHandler())
                 .build();
     }

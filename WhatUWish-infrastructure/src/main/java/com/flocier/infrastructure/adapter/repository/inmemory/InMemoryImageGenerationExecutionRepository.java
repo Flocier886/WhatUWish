@@ -61,6 +61,11 @@ public class InMemoryImageGenerationExecutionRepository implements IImageGenerat
         return Optional.ofNullable(executionId == null ? null : executions.get(executionId)).map(this::copy);
     }
 
+    @Override public Optional<ImageGenerationExecutionEntity> findByImageGenerationExecutionId(String imageGenerationExecutionId) {
+        return Optional.ofNullable(imageGenerationExecutionId == null ? null : executions.get(imageGenerationExecutionId))
+                .map(this::copy);
+    }
+
     @Override public List<ImageGenerationExecutionEntity> findPageByExecutionSourceAndSession(String executionSource, String sessionId, int offset, int limit) {
         return executions.values().stream()
                 .filter(value -> java.util.Objects.equals(executionSource, value.getExecutionSource())

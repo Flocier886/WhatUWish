@@ -9,6 +9,7 @@ import com.flocier.domain.agent.runtime.agent.tool.rich.RichTool;
 import com.flocier.domain.agent.runtime.artifact.delivery.WorkspaceArtifactDeliveryService;
 import com.flocier.domain.agent.runtime.workspace.MaterialFileAccessResolver;
 import com.flocier.domain.agent.runtime.workspace.WorkspaceOutputPersistence;
+import com.flocier.domain.agent.runtime.workspace.WorkspacePathRejectedException;
 import com.flocier.domain.agent.ledger.model.entity.ToolInvocationLedgerEntity;
 import com.flocier.domain.agent.ledger.service.LedgerFactService;
 import com.flocier.domain.agent.ledger.service.rich.RichRuntimeProgressCommand;
@@ -94,6 +95,13 @@ public class CodeInterpreterTool implements RichTool {
         } catch (InterruptedException failure) {
             Thread.currentThread().interrupt();
             result = failed(request, startedAt, "code_interpreter_interrupted", "代码分析已中断");
+        } catch (WorkspacePathRejectedException failure) {
+            result = failed(request, startedAt, "material_access_denied", "材料访问失败");
+            Map<String, Object> boundary = new LinkedHashMap<>();
+            boundary.put("errorCode", "material_access_denied");
+            boundary.put("boundaryReason", WorkspacePathRejectedException.BOUNDARY_REASON);
+            boundary.put("workspacePathRejected", true);
+            result.setStructuredOutput(boundary);
         } catch (IllegalArgumentException failure) {
             result = failed(request, startedAt, "material_access_denied", "材料访问失败");
         } catch (Exception failure) {

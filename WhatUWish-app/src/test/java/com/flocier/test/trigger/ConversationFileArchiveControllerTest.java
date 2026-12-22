@@ -113,4 +113,15 @@ public class ConversationFileArchiveControllerTest {
                 .andExpect(jsonPath("$.code").value(WorkspaceArchiveApplicationService.CODE_TOTAL_TOO_LARGE))
                 .andExpect(jsonPath("$.error.code").value("FILE_TOO_LARGE"));
     }
+
+    @Test
+    public void oversizedSingleArchiveFileKeepsDual413Codes() throws Exception {
+        when(archives.archive("session-1")).thenThrow(new WorkspaceArchiveLimitException(
+                WorkspaceArchiveApplicationService.CODE_FILE_TOO_LARGE, "单个文件超过打包大小限制"));
+
+        mockMvc.perform(get("/api/v1/conversation-files/sessions/session-1/archive"))
+                .andExpect(status().isPayloadTooLarge())
+                .andExpect(jsonPath("$.code").value(WorkspaceArchiveApplicationService.CODE_FILE_TOO_LARGE))
+                .andExpect(jsonPath("$.error.code").value("FILE_TOO_LARGE"));
+    }
 }

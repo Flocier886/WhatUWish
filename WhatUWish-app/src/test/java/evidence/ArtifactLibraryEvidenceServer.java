@@ -1,6 +1,7 @@
 package evidence;
 
 import com.flocier.application.agent.artifact.ArtifactContentApplicationService;
+import com.flocier.application.agent.artifact.library.ArtifactBatchDownloadService;
 import com.flocier.application.agent.artifact.library.ArtifactLibraryService;
 import com.flocier.application.agent.file.ConversationFileLibraryService;
 import com.flocier.domain.agent.artifact.content.ArtifactContentAccessService;
@@ -14,6 +15,7 @@ import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryArtifactLe
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryConversationFileRepository;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryRunLedgerRepository;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemorySessionLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryToolInvocationLedgerRepository;
 import com.flocier.infrastructure.artifact.adapter.LocalArtifactContentStoreBackend;
 import com.flocier.infrastructure.artifact.service.RoutingArtifactContentStore;
 import com.flocier.trigger.http.ApiExceptionHandler;
@@ -74,6 +76,11 @@ public class ArtifactLibraryEvidenceServer {
         }
 
         @Bean
+        InMemoryToolInvocationLedgerRepository toolInvocations() {
+            return new InMemoryToolInvocationLedgerRepository();
+        }
+
+        @Bean
         InMemoryArtifactLedgerRepository artifacts(InMemoryRunLedgerRepository runs,
                                                    InMemorySessionLedgerRepository sessions,
                                                    InMemoryConversationFileRepository files) {
@@ -96,8 +103,15 @@ public class ArtifactLibraryEvidenceServer {
                                                       InMemoryRunLedgerRepository runs,
                                                       InMemorySessionLedgerRepository sessions,
                                                       InMemoryConversationFileRepository files,
+                                                      InMemoryToolInvocationLedgerRepository toolInvocations,
                                                       RoutingArtifactContentStore store) {
-            return new ArtifactLibraryService(artifacts, artifacts, runs, sessions, files, store, false);
+            return new ArtifactLibraryService(artifacts, artifacts, runs, sessions, files, toolInvocations, store, false);
+        }
+
+        @Bean
+        ArtifactBatchDownloadService batchDownloadService(ArtifactLibraryService libraryService,
+                                                          RoutingArtifactContentStore store) {
+            return new ArtifactBatchDownloadService(libraryService, store, 104857600, 524288000);
         }
 
         @Bean
@@ -116,8 +130,9 @@ public class ArtifactLibraryEvidenceServer {
         }
 
         @Bean
-        ArtifactLibraryController artifactLibraryController(ArtifactLibraryService service) {
-            return new ArtifactLibraryController(service);
+        ArtifactLibraryController artifactLibraryController(ArtifactLibraryService service,
+                                                            ArtifactBatchDownloadService batchDownloadService) {
+            return new ArtifactLibraryController(service, batchDownloadService);
         }
 
         @Bean

@@ -30,21 +30,36 @@ public class DefaultImageGenerationExecutionKernel implements ImageGenerationExe
             ImageGenerationStartRequest request,
             Consumer<ImageGenerationStreamEvent> eventConsumer
     ) {
+        return execute(pythonService, pythonEndpoint, request, null, eventConsumer);
+    }
+
+    @Override
+    public ImageGenerationFinalResult execute(
+            String pythonService,
+            String pythonEndpoint,
+            ImageGenerationStartRequest request,
+            ImageGenerationCancellationSignal cancellationSignal,
+            Consumer<ImageGenerationStreamEvent> eventConsumer
+    ) {
         if (request == null) {
             throw new ImageGenerationStreamException("image_generation_request_invalid", "图片生成启动请求不能为空");
         }
+        ImageGenerationCancellationSignal.throwIfCancelled(cancellationSignal);
         List<String> streamedArtifactIds = new ArrayList<>();
         ImageGenerationFinalResult result = streamClient.stream(
                 pythonService,
                 pythonEndpoint,
                 request,
+                cancellationSignal,
                 event -> {
+                    ImageGenerationCancellationSignal.throwIfCancelled(cancellationSignal);
                     collectArtifactId(event, streamedArtifactIds);
                     if (eventConsumer != null) {
                         eventConsumer.accept(event);
                     }
                 }
         );
+        ImageGenerationCancellationSignal.throwIfCancelled(cancellationSignal);
         validateCompletedResult(result, streamedArtifactIds);
         return result;
     }

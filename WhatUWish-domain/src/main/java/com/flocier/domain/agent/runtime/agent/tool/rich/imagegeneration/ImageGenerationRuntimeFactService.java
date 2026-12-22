@@ -107,7 +107,7 @@ public class ImageGenerationRuntimeFactService {
                 .build();
         RuntimeEventLedgerEntity fact = richProgressRecordingService.record(command).getFact();
         updateExecution(execution, event, artifactId);
-        artifactRegistrationService.publishCreatedAfterCommit(registration, context);
+        artifactRegistrationService.publishCreatedAfterCommit(registration, context, invocation.getStepNo());
         return EventHandlingResult.persistedResult(fact, artifactId);
     }
 

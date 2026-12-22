@@ -9,6 +9,8 @@ import lombok.Value;
 @Builder
 public class ImageWorkbenchCommand {
     String sessionId;
+    /** 可选客户端预分配执行标识；缺省由服务端生成。 */
+    String executionId;
     String prompt;
     String mode;
     String outputFileName;

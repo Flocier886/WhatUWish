@@ -1,9 +1,11 @@
 package com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.transport;
 
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationCancellationSignal;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationStartRequest;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationFinalResult;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationStreamEvent;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationStreamException;
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationCancelledException;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.transport.ImageGenerationStreamClient;
 
 import com.alibaba.fastjson.JSON;
@@ -12,6 +14,7 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -25,6 +28,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.springframework.stereotype.Component;
@@ -59,6 +65,18 @@ public class HttpImageGenerationStreamClient implements ImageGenerationStreamCli
             ImageGenerationStartRequest request,
             Consumer<ImageGenerationStreamEvent> eventConsumer
     ) {
+        return stream(pythonService, endpoint, request, null, eventConsumer);
+    }
+
+    @Override
+    public ImageGenerationFinalResult stream(
+            String pythonService,
+            String endpoint,
+            ImageGenerationStartRequest request,
+            ImageGenerationCancellationSignal cancellationSignal,
+            Consumer<ImageGenerationStreamEvent> eventConsumer
+    ) {
+        ImageGenerationCancellationSignal.throwIfCancelled(cancellationSignal);
         URI uri = resolveUri(pythonService, endpoint);
         HttpRequest httpRequest = HttpRequest.newBuilder(uri)
                 .timeout(Duration.ofMinutes(20))
@@ -66,21 +84,68 @@ public class HttpImageGenerationStreamClient implements ImageGenerationStreamCli
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(JSON.toJSONString(request.toPythonPayload())))
                 .build();
+        HttpResponse<InputStream> response = send(httpRequest, cancellationSignal);
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            String errorBody;
+            try (InputStream body = response.body()) {
+                errorBody = readLimitedBody(body);
+            } catch (IOException exception) {
+                if (isCancelled(cancellationSignal)) throw new ImageGenerationCancelledException();
+                throw new ImageGenerationStreamException("image_generation_transport_error", "无法连接图片生成服务", exception);
+            }
+            if (isCancelled(cancellationSignal)) throw new ImageGenerationCancelledException();
+            throw parseHttpError(response.statusCode(), errorBody);
+        }
+        InputStream body = response.body();
+        Runnable closeBody = () -> closeQuietly(body);
+        if (cancellationSignal != null) {
+            cancellationSignal.onCancel(closeBody);
+        }
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(body, StandardCharsets.UTF_8))) {
+            return consume(reader.lines(), request.getExecutionId(), cancellationSignal, eventConsumer);
+        } catch (ImageGenerationCancelledException exception) {
+            throw exception;
+        } catch (ImageGenerationStreamException exception) {
+            throw exception;
+        } catch (IOException | UncheckedIOException exception) {
+            if (isCancelled(cancellationSignal)) throw new ImageGenerationCancelledException();
+            throw new ImageGenerationStreamException("image_generation_transport_error", "无法连接图片生成服务", exception);
+        } finally {
+            if (cancellationSignal != null) {
+                cancellationSignal.removeCancelListener(closeBody);
+            }
+        }
+    }
+
+    private HttpResponse<InputStream> send(
+            HttpRequest httpRequest,
+            ImageGenerationCancellationSignal cancellationSignal
+    ) {
+        CompletableFuture<HttpResponse<InputStream>> future =
+                httpClient.sendAsync(httpRequest, HttpResponse.BodyHandlers.ofInputStream());
+        Runnable cancelRequest = () -> future.cancel(true);
+        if (cancellationSignal != null) {
+            cancellationSignal.onCancel(cancelRequest);
+        }
         try {
-            HttpResponse<InputStream> response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofInputStream());
-            if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                try (InputStream body = response.body()) {
-                    throw parseHttpError(response.statusCode(), readLimitedBody(body));
-                }
-            }
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
-                return consume(reader.lines(), request.getExecutionId(), eventConsumer);
-            }
+            return future.get();
+        } catch (CancellationException exception) {
+            throw new ImageGenerationCancelledException();
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
+            if (isCancelled(cancellationSignal)) throw new ImageGenerationCancelledException();
             throw new ImageGenerationStreamException("image_generation_stream_interrupted", "图片生成流式请求被中断", exception);
-        } catch (IOException exception) {
-            throw new ImageGenerationStreamException("image_generation_transport_error", "无法连接图片生成服务", exception);
+        } catch (ExecutionException exception) {
+            if (isCancelled(cancellationSignal)) throw new ImageGenerationCancelledException();
+            Throwable cause = exception.getCause();
+            if (cause instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            throw new ImageGenerationStreamException("image_generation_transport_error", "无法连接图片生成服务", cause);
+        } finally {
+            if (cancellationSignal != null) {
+                cancellationSignal.removeCancelListener(cancelRequest);
+            }
         }
     }
 
@@ -89,16 +154,31 @@ public class HttpImageGenerationStreamClient implements ImageGenerationStreamCli
             String expectedExecutionId,
             Consumer<ImageGenerationStreamEvent> eventConsumer
     ) {
+        return consume(lines, expectedExecutionId, null, eventConsumer);
+    }
+
+    ImageGenerationFinalResult consume(
+            Stream<String> lines,
+            String expectedExecutionId,
+            ImageGenerationCancellationSignal cancellationSignal,
+            Consumer<ImageGenerationStreamEvent> eventConsumer
+    ) {
+        ImageGenerationCancellationSignal.throwIfCancelled(cancellationSignal);
         StreamState state = new StreamState();
         SseFrame frame = new SseFrame();
         try (Stream<String> stream = lines) {
-            stream.forEach(line -> consumeLine(line, frame, expectedExecutionId, eventConsumer, state));
+            stream.forEach(line -> consumeLine(line, frame, expectedExecutionId, eventConsumer, state, cancellationSignal));
+        } catch (ImageGenerationCancelledException exception) {
+            throw exception;
         } catch (ImageGenerationStreamException exception) {
             throw exception;
         } catch (RuntimeException exception) {
+            if (isCancelled(cancellationSignal)) throw new ImageGenerationCancelledException();
             throw new ImageGenerationStreamException("image_generation_stream_parse_failed", "图片生成 SSE 流无法解析", exception);
         }
+        ImageGenerationCancellationSignal.throwIfCancelled(cancellationSignal);
         if (frame.hasData()) dispatch(frame, expectedExecutionId, eventConsumer, state);
+        ImageGenerationCancellationSignal.throwIfCancelled(cancellationSignal);
         if (state.result == null) {
             throw new ImageGenerationStreamException("image_generation_stream_terminated", "图片生成流在返回终态前结束");
         }
@@ -107,8 +187,9 @@ public class HttpImageGenerationStreamClient implements ImageGenerationStreamCli
 
     private void consumeLine(
             String line, SseFrame frame, String expectedExecutionId, Consumer<ImageGenerationStreamEvent> consumer,
-            StreamState state
+            StreamState state, ImageGenerationCancellationSignal cancellationSignal
     ) {
+        ImageGenerationCancellationSignal.throwIfCancelled(cancellationSignal);
         if (line == null || line.isEmpty()) {
             if (frame.hasData()) dispatch(frame, expectedExecutionId, consumer, state);
             frame.clear();
@@ -117,6 +198,19 @@ public class HttpImageGenerationStreamClient implements ImageGenerationStreamCli
         if (line.startsWith(":")) return;
         if (line.startsWith("event:")) frame.eventType = line.substring("event:".length()).trim();
         else if (line.startsWith("data:")) frame.appendData(line.substring("data:".length()).trim());
+    }
+
+    private boolean isCancelled(ImageGenerationCancellationSignal signal) {
+        return signal != null && signal.isCancelled();
+    }
+
+    private void closeQuietly(InputStream body) {
+        if (body == null) return;
+        try {
+            body.close();
+        } catch (IOException ignored) {
+            // 取消中断是尽力关闭；后续读取异常统一按取消语义收敛。
+        }
     }
 
     private void dispatch(

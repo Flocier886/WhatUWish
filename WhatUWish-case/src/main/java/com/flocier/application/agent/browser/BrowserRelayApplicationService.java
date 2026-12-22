@@ -194,15 +194,17 @@ public class BrowserRelayApplicationService {
         return socketPort.execute(normalized);
     }
 
+    /**
+     * 清理已过期的配对码索引：短码 TTL 只约束认领，过期后无法再 claim。
+     * 已签发 token 是扩展的重连凭据，不随短码过期删除，保留到
+     * {@link #revokeUser(String)}（含 disconnect 入口）或进程重启（D-020）。
+     */
     private void purgeExpired() {
         long now = System.currentTimeMillis();
-        Iterator<Map.Entry<String, BrowserPairingRecord>> it = byToken.entrySet().iterator();
-        while (it.hasNext()) {
-            Map.Entry<String, BrowserPairingRecord> entry = it.next();
-            if (entry.getValue().getCodeExpiresAt() < now) {
-                tokenByCode.remove(entry.getValue().getCode());
-                // token 在首次连接后仍可用于重连：仅清未连接且码已过期的记录。
-                // 简化：码过期后仍保留 token，直到 disconnect。
+        for (Map.Entry<String, BrowserPairingRecord> entry : byToken.entrySet()) {
+            BrowserPairingRecord record = entry.getValue();
+            if (record.getCodeExpiresAt() < now) {
+                tokenByCode.remove(record.getCode());
             }
         }
     }

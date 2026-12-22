@@ -53,6 +53,8 @@ public class SessionLedgerEntity {
     private Boolean pinned;
     /** 是否归档；会话生命周期关闭或迁移前为 null。 */
     private Boolean archived;
+    /** 归档时间；未归档为空。仅生命周期迁移后由 archived 状态翻转维护。 */
+    private Instant archivedAt;
     /** 软删除时间；为空表示可见。 */
     private Instant deletedAt;
     /** 幂等键。 */

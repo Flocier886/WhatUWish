@@ -31,8 +31,16 @@ public final class ToolFailureObservation {
         String category = category(errorCode, errorMessage);
         String human = defaultReason(category);
         String cleanMessage = sanitize(errorMessage);
-        String reason = cleanMessage == null || cleanMessage.equals(human)
-                ? human : human + " " + cleanMessage;
+        String reason = human;
+        String messageDetail = null;
+        if (cleanMessage != null && !cleanMessage.equals(human)) {
+            if ("cancelled".equals(category)) {
+                // D265：取消原因固定一句；调用方/用户消息放详情，避免“操作已取消，未完成。 用户已停止运行。”重复。
+                messageDetail = cleanMessage;
+            } else {
+                reason = human + " " + cleanMessage;
+            }
+        }
         StringBuilder text = new StringBuilder("tool_ok=false\n")
                 .append("原因：").append(reason);
         String next = nextStep(category);
@@ -40,13 +48,22 @@ public final class ToolFailureObservation {
             text.append("\n下一步：").append(next);
         }
         String safeDetail = sanitize(detail);
-        if (StringUtils.isNotBlank(safeDetail) && !safeDetail.equals(reason)) {
-            text.append("\n详情：").append(StringUtils.abbreviate(safeDetail, DETAIL_LIMIT));
+        StringBuilder detailText = new StringBuilder();
+        if (messageDetail != null) {
+            detailText.append(messageDetail);
+        }
+        if (StringUtils.isNotBlank(safeDetail) && !safeDetail.equals(reason)
+                && !safeDetail.equals(messageDetail)) {
+            if (detailText.length() > 0) detailText.append(' ');
+            detailText.append(safeDetail);
+        }
+        if (detailText.length() > 0) {
+            text.append("\n详情：").append(StringUtils.abbreviate(detailText.toString(), DETAIL_LIMIT));
         }
         return text.toString();
     }
 
-    /** 六类：not_found / invalid_argument / upstream / cancelled / timeout / execution。 */
+    /** 七类：not_found / invalid_argument / upstream / policy_blocked / cancelled / timeout / execution。 */
     public static String category(String errorCode, String message) {
         String code = StringUtils.defaultString(errorCode).toLowerCase(Locale.ROOT);
         String text = StringUtils.defaultString(message).toLowerCase(Locale.ROOT);
@@ -55,6 +72,9 @@ public final class ToolFailureObservation {
         }
         if (code.contains("timeout") || code.contains("timed_out") || text.contains("超时")) {
             return "timeout";
+        }
+        if (code.contains("external_substitution_blocked")) {
+            return "policy_blocked";
         }
         if (code.contains("browser_offline") || text.contains("浏览器未连接")) {
             return "browser_offline";
@@ -99,6 +119,7 @@ public final class ToolFailureObservation {
             case "cancelled" -> "操作已取消，未完成。";
             case "timeout" -> "操作超时，未完成。";
             case "browser_offline" -> "浏览器未连接。";
+            case "policy_blocked" -> "来源边界策略已阻止该工具调用。";
             default -> "工具执行时出现异常。";
         };
     }
@@ -111,6 +132,7 @@ public final class ToolFailureObservation {
             case "cancelled" -> "如需继续，请重新发起。";
             case "timeout" -> "缩小范围、减少数据量或稍后重试。";
             case "browser_offline" -> "连接浏览器扩展后重试；不要重复相同调用。";
+            case "policy_blocked" -> "请基于工作区中的已上传文件继续；如文件缺失，请提示用户上传或粘贴。";
             default -> "检查输入和运行环境；相同失败不要反复重试。";
         };
     }

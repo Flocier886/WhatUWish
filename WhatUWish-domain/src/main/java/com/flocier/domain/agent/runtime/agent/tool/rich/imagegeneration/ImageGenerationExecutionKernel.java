@@ -20,4 +20,18 @@ public interface ImageGenerationExecutionKernel {
             ImageGenerationStartRequest request,
             Consumer<ImageGenerationStreamEvent> eventConsumer
     );
+
+    /**
+     * 带协作式取消信号的执行入口；默认实现忽略信号，保持既有调用方与测试替身兼容。
+     * 取消已受理时实现应在阻塞读写检查点抛出 {@code ImageGenerationCancelledException}。
+     */
+    default ImageGenerationFinalResult execute(
+            String pythonService,
+            String pythonEndpoint,
+            ImageGenerationStartRequest request,
+            ImageGenerationCancellationSignal cancellationSignal,
+            Consumer<ImageGenerationStreamEvent> eventConsumer
+    ) {
+        return execute(pythonService, pythonEndpoint, request, eventConsumer);
+    }
 }

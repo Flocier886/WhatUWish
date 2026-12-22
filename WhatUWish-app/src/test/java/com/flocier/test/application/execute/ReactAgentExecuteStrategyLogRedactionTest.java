@@ -11,6 +11,7 @@ import com.flocier.application.agent.stream.AgentSessionStream;
 import com.flocier.domain.agent.execute.react.ReactAgentWorkflowExecuteStrategy;
 import com.flocier.domain.agent.ledger.adapter.repository.IRunLedgerRepository;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
+import com.flocier.domain.agent.runtime.agent.inject.RunInjectRegistry;
 import com.flocier.domain.agent.runtime.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
 import org.junit.After;
@@ -62,6 +63,7 @@ public class ReactAgentExecuteStrategyLogRedactionTest {
         ReflectionTestUtils.setField(strategy, "runtimeEventPublisher", Mockito.mock(RuntimeEventPublisher.class));
         ReflectionTestUtils.setField(strategy, "runCancellationRegistry", new RunCancellationRegistry());
         ReflectionTestUtils.setField(strategy, "runLedgerRepository", Mockito.mock(IRunLedgerRepository.class));
+        ReflectionTestUtils.setField(strategy, "runInjectRegistry", new RunInjectRegistry());
         ReactorConfig reactorConfig = new ReactorConfig();
         ReflectionTestUtils.setField(reactorConfig, "reactMaxSteps", 400);
         ReflectionTestUtils.setField(strategy, "reactorConfig", reactorConfig);

@@ -8,6 +8,8 @@ import com.flocier.infrastructure.dao.po.AiAgentBrowserSession;
 import com.flocier.infrastructure.dao.po.DesktopControlPO;
 import com.flocier.test.support.TemporarySchemaContextInitializer;
 import com.flocier.test.support.TestSchemaGuard;
+import com.flocier.types.auth.OwnershipPolicy;
+import com.flocier.types.auth.UserRole;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.After;
 import org.junit.Assert;
@@ -92,14 +94,21 @@ public class DesktopAndBrowserOwnershipMysqlTest {
         desktopControlDao.insert(desktop(PREFIX + UUID.randomUUID(), sessionId, "user-b"));
         desktopControlDao.insert(desktop(PREFIX + UUID.randomUUID(), sessionId, null));
 
-        List<DesktopControlPO> own = desktopControlDao.selectBySessionIdAndUser(sessionId, "user-a");
-        Assert.assertEquals(1, own.size());
-        Assert.assertEquals("user-a", own.get(0).getUserId());
-
         List<DesktopControlPO> all = desktopControlDao.selectBySessionId(sessionId);
         Assert.assertEquals(3, all.size());
         Assert.assertTrue(all.stream().anyMatch(item -> item.getUserId() == null));
-        Assert.assertEquals(0, desktopControlDao.selectBySessionIdAndUser(sessionId, "user-c").size());
+
+        // 生产读路径：listBySessionId 后再按 OwnershipPolicy 内存过滤归属，当前用户只见自己的记录。
+        List<DesktopControlPO> own = all.stream()
+                .filter(item -> OwnershipPolicy.canAccess("user-a", UserRole.USER, item.getUserId()))
+                .toList();
+        Assert.assertEquals(1, own.size());
+        Assert.assertEquals("user-a", own.get(0).getUserId());
+
+        List<DesktopControlPO> other = all.stream()
+                .filter(item -> OwnershipPolicy.canAccess("user-c", UserRole.USER, item.getUserId()))
+                .toList();
+        Assert.assertEquals(0, other.size());
     }
 
     @Test

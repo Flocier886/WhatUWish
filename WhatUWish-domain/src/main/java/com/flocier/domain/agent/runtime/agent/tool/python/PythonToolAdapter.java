@@ -66,6 +66,14 @@ public class PythonToolAdapter implements BaseTool {
                 request,
                 context
         );
+        if (response == null) {
+            // D266：先判空再读取响应，避免 response.isSuccess() 先 NPE 且空响应分支不可达。
+            return failed(
+                    "python_tool_empty_response",
+                    "Python 工具没有返回结果。",
+                    null
+            );
+        }
         return ToolResultPayload.builder()
                 .success(response.isSuccess())
                 .status(resolveStatus(response))
@@ -82,9 +90,6 @@ public class PythonToolAdapter implements BaseTool {
     }
 
     private String resolveStatus(PythonToolResponseEntity response) {
-        if (response == null) {
-            return "failed";
-        }
         if (StringUtils.hasText(response.getStatus())) {
             return response.getStatus().trim();
         }
@@ -92,9 +97,6 @@ public class PythonToolAdapter implements BaseTool {
     }
 
     private String resolveToolResult(PythonToolResponseEntity response) {
-        if (response == null) {
-            return "";
-        }
         if (StringUtils.hasText(response.getOutput())) {
             return response.getOutput();
         }
@@ -102,9 +104,6 @@ public class PythonToolAdapter implements BaseTool {
     }
 
     private String resolveObservation(PythonToolResponseEntity response) {
-        if (response == null) {
-            return ToolFailureObservation.format("python_tool_empty_response", "Python 工具没有返回结果。", null);
-        }
         if (!response.isSuccess()) {
             if (ToolFailureObservation.isEnvelope(response.getLlmObservation())) {
                 return response.getLlmObservation();

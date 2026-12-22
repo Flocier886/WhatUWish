@@ -14,7 +14,6 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -31,7 +30,6 @@ import java.util.UUID;
 public class ArtifactLifecycleService {
 
     public static final String SUPERSEDED_VERSIONS_KEY = "supersededVersions";
-    private static final int MAX_SUPERSEDED_VERSIONS = 5;
 
     private final LedgerRecordingService ledgerRecordingService;
 
@@ -184,7 +182,7 @@ public class ArtifactLifecycleService {
                 .metadataJson(metadataJson(command.getMetadata()))
                 .deleted(0)
                 .idempotencyKey(idempotencyKey(command, identity, artifactId))
-                .ext(copyMap(command.getExt()))
+                .ext(initialExt(command))
                 .createdAt(now)
                 .updatedAt(now)
                 .build();
@@ -246,23 +244,26 @@ public class ArtifactLifecycleService {
         Map<String, Object> merged = copyMap(existingExt);
         if (commandExt != null) {
             commandExt.forEach((key, value) -> {
-                if (value != null) {
+                if (value != null && !ArtifactVersionHistory.SUPERSEDED_VERSIONS_KEY.equals(key)
+                        && !ArtifactVersionHistory.CURRENT_VERSION_NO_KEY.equals(key)) {
                     merged.put(key, value);
                 }
             });
         }
-        List<Map<String, Object>> versions = supersededVersions(existingExt);
-        versions.add(newSnapshot);
-        while (versions.size() > MAX_SUPERSEDED_VERSIONS) {
-            versions.remove(0);
-        }
-        merged.put(SUPERSEDED_VERSIONS_KEY, versions);
+        // 版本快照/单调版本号由版本读模型统一生成，命令 ext 不得覆盖。
+        Map<String, Object> versioned = ArtifactVersionHistory.appendVersion(existingExt, newSnapshot);
+        merged.put(ArtifactVersionHistory.SUPERSEDED_VERSIONS_KEY,
+                versioned.get(ArtifactVersionHistory.SUPERSEDED_VERSIONS_KEY));
+        merged.put(ArtifactVersionHistory.CURRENT_VERSION_NO_KEY,
+                versioned.get(ArtifactVersionHistory.CURRENT_VERSION_NO_KEY));
         return merged;
     }
 
-    private List<Map<String, Object>> supersededVersions(Map<String, Object> ext) {
-        // 与版本读模型共用同一解析/截断语义。
-        return ArtifactVersionHistory.snapshotsOf(ext);
+    private Map<String, Object> initialExt(ArtifactRegistrationCommand command) {
+        Map<String, Object> ext = copyMap(command.getExt());
+        ext.remove(ArtifactVersionHistory.SUPERSEDED_VERSIONS_KEY);
+        ext.put(ArtifactVersionHistory.CURRENT_VERSION_NO_KEY, 1);
+        return ext;
     }
 
     private String idempotencyKey(ArtifactRegistrationCommand command,

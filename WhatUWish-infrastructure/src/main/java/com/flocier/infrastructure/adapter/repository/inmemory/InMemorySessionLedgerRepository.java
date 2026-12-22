@@ -109,6 +109,11 @@ public class InMemorySessionLedgerRepository implements ISessionLedgerRepository
     }
 
     @Override
+    public Optional<SessionLedgerEntity> findLifecycleBySessionIdForUpdate(String sessionId) {
+        return findBySessionId(sessionId);
+    }
+
+    @Override
     public List<SessionLedgerEntity> findSessionsByUser(String userId, String query, boolean archived,
                                                         Instant cursorActiveAt, Boolean cursorPinned,
                                                         String cursorSessionId, Integer limit) {

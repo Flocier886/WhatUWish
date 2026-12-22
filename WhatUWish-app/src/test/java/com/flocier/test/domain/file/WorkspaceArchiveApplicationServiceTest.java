@@ -95,6 +95,52 @@ public class WorkspaceArchiveApplicationServiceTest {
     }
 
     @Test
+    public void actualFileBytesOverLimitRejectsEvenWhenMetadataUnderreports() {
+        ConversationFileService files = mock(ConversationFileService.class);
+        when(files.list(SESSION)).thenReturn(List.of(view("f1", "lying.bin", 1, true)));
+        stubContent(files, "f1", "0123456789");
+
+        WorkspaceArchiveLimitException failure = assertThrows(WorkspaceArchiveLimitException.class,
+                () -> service(files, 5, 100).archive(SESSION));
+        assertEquals(WorkspaceArchiveApplicationService.CODE_FILE_TOO_LARGE, failure.getCode());
+    }
+
+    @Test
+    public void actualTotalBytesOverLimitRejectsEvenWhenMetadataUnderreports() {
+        ConversationFileService files = mock(ConversationFileService.class);
+        when(files.list(SESSION)).thenReturn(List.of(
+                view("f1", "a.bin", 1, true),
+                view("f2", "b.bin", 1, true)));
+        stubContent(files, "f1", "012345");
+        stubContent(files, "f2", "012345");
+
+        WorkspaceArchiveLimitException failure = assertThrows(WorkspaceArchiveLimitException.class,
+                () -> service(files, 10, 10).archive(SESSION));
+        assertEquals(WorkspaceArchiveApplicationService.CODE_TOTAL_TOO_LARGE, failure.getCode());
+    }
+
+    @Test
+    public void actualBytesWithinInclusiveLimitsSucceedAndReportVerifiedTotal() throws Exception {
+        ConversationFileService files = mock(ConversationFileService.class);
+        when(files.list(SESSION)).thenReturn(List.of(
+                view("f1", "a.bin", 1, true),
+                view("f2", "b.bin", 1, true)));
+        stubContent(files, "f1", "01234");
+        stubContent(files, "f2", "56789");
+
+        try (WorkspaceArchive archive = service(files, 5, 10).archive(SESSION)) {
+            assertEquals(2, archive.fileCount());
+            // 返回实际核验字节数，而不是元数据总和。
+            assertEquals(10L, archive.totalBytes());
+            assertEquals(Files.size(archive.path()), archive.archiveBytes());
+            assertArrayEquals("01234".getBytes(StandardCharsets.UTF_8),
+                    entryBytes(archive.path()).get("a.bin"));
+            assertArrayEquals("56789".getBytes(StandardCharsets.UTF_8),
+                    entryBytes(archive.path()).get("b.bin"));
+        }
+    }
+
+    @Test
     public void archiveCarriesOriginalBytesAndDeletesTempOnClose() throws Exception {
         ConversationFileService files = mock(ConversationFileService.class);
         when(files.list(SESSION)).thenReturn(List.of(

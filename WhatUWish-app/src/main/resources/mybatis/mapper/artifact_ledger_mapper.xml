@@ -223,6 +223,9 @@
             OR LOWER(a.content_summary) LIKE CONCAT('%', #{keyword}, '%') ESCAPE '!'
           )
         </if>
+        <if test="createdAfter != null">
+          AND a.create_time &gt;= #{createdAfter}
+        </if>
         <if test="cursorTime != null">
           AND (
             a.create_time &lt; #{cursorTime}
@@ -248,4 +251,25 @@
         WHERE artifact_id = #{artifactId}
           AND (deleted IS NULL OR deleted = 0)
     </update>
+
+    <!-- T-20261217-296：会话摘要产物数，与产物库同口径；按会话集合一批聚合，避免逐会话补查。 -->
+    <resultMap id="SessionArtifactCountMap" type="com.flocier.infrastructure.dao.po.SessionArtifactCountPO">
+        <result column="session_id" property="sessionId"/>
+        <result column="artifact_count" property="artifactCount"/>
+    </resultMap>
+
+    <select id="queryArtifactCountsBySessionIds" resultMap="SessionArtifactCountMap">
+        SELECT COALESCE(NULLIF(r.session_id, ''), a.session_id) AS session_id,
+               COUNT(*) AS artifact_count
+        FROM artifact_ledger a
+        LEFT JOIN run_ledger r ON r.run_id = a.run_id
+        WHERE COALESCE(NULLIF(r.session_id, ''), a.session_id) IN
+        <foreach collection="sessionIds" item="sessionId" open="(" separator="," close=")">#{sessionId}</foreach>
+          AND (a.deleted IS NULL OR a.deleted = 0)
+          AND LOWER(a.visibility) = 'visible'
+          AND LOWER(a.artifact_role) = 'output'
+          AND (a.artifact_type IS NULL OR LOWER(a.artifact_type) NOT IN ('llm_response', 'tool_result'))
+          AND (a.storage_type IS NULL OR LOWER(a.storage_type) != 'inline_summary')
+        GROUP BY COALESCE(NULLIF(r.session_id, ''), a.session_id)
+    </select>
 </mapper>

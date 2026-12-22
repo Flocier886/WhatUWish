@@ -189,6 +189,25 @@ public class ReactorConfig {
     @Value("${reactor.agent.react.max-step:" + DEFAULT_REACT_MAX_STEPS + "}")
     private Integer reactMaxSteps;
 
+    /**
+     * D-026 步数预算分层覆盖：0/未配置表示继承 {@link #reactMaxSteps}，
+     * 因此未显式配置分层时现有 dev/prod/test 与 live eval 预算保持不变。
+     */
+    @Value("${reactor.agent.react.step-budget.standard:0}")
+    private Integer stepBudgetStandard;
+
+    @Value("${reactor.agent.react.step-budget.research:0}")
+    private Integer stepBudgetResearch;
+
+    /** 分层硬上限：0/未配置表示不额外收窄。 */
+    @Value("${reactor.agent.react.step-budget.max:0}")
+    private Integer stepBudgetMax;
+
+    /** 服务端唯一预算解析入口：基础预算 + 任务类型分层 + 硬上限。 */
+    public StepBudgetPolicy stepBudgetPolicy() {
+        return StepBudgetPolicy.of(reactMaxSteps, stepBudgetStandard, stepBudgetResearch, stepBudgetMax);
+    }
+
     @Value("${reactor.agent.react.temperature:0.2}")
     private Double reactTemperature;
 

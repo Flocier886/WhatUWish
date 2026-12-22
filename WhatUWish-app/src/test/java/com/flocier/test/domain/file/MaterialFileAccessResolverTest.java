@@ -4,6 +4,7 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.artifact.content.ArtifactContentStore;
 import com.flocier.domain.agent.runtime.workspace.MaterialFileAccessResolver;
 import com.flocier.domain.agent.runtime.workspace.RunWorkspaceService;
+import com.flocier.domain.agent.runtime.workspace.WorkspacePathRejectedException;
 import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryArtifactLedgerRepository;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryConversationFileRepository;
@@ -133,6 +134,17 @@ public class MaterialFileAccessResolverTest {
             assertEquals(path, second.arguments().get("artifact"));
             org.mockito.Mockito.verify(fixture.store, org.mockito.Mockito.times(1))
                     .openDownload(org.mockito.ArgumentMatchers.any());
+        } finally { fixture.close(); }
+    }
+
+    @Test
+    public void rejectsHostPathFieldsWithStructuredWorkspaceBoundaryException() throws Exception {
+        Fixture fixture = new Fixture();
+        try {
+            for (String path : List.of("/etc/passwd", "D:/project/pom.xml", "file:///etc/passwd")) {
+                assertThrows(WorkspacePathRejectedException.class, () -> fixture.resolver.prepare(
+                        fixture.context, "data_merge", Map.of("merge_files", List.of(path))));
+            }
         } finally { fixture.close(); }
     }
 

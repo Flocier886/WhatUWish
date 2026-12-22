@@ -27,6 +27,9 @@ public final class ToolEventSummary {
     private static final Pattern STORAGE_PAIR = Pattern.compile(
             "(?i)\\b(?:storageType|storageKey|storageRef|storage_type|storage_key|storage_ref)=([^,;\\s]+)");
     private static final Pattern ANSI_ESCAPE = Pattern.compile("\\u001B\\[[0-9;?]*[ -/]*[@-~]");
+    /** D271：模型/展示不需要的敏感或正文类参数键；只保留摘要与长度。 */
+    private static final Pattern SENSITIVE_KEY = Pattern.compile(
+            "(?i).*(?:password|passwd|secret|token|api[-_]?key|authorization|cookie|credential|content|body|data).*");
     private static final Pattern WINDOWS_PATH = Pattern.compile(
             "(?i)(?<![A-Za-z0-9])[A-Z]:[\\\\/][^\\s\"'<>|:]+");
     private static final Pattern POSIX_PATH = Pattern.compile(
@@ -86,6 +89,9 @@ public final class ToolEventSummary {
         if ("report_already_delivered".equals(errorCode)) {
             return "已跳过：报告已生成";
         }
+        if ("external_substitution_blocked".equals(errorCode)) {
+            return "已阻止：来源边界策略";
+        }
         if (!success || isFailureStatus(status)) {
             // T-20/T-21：代码与 CLI/浏览器失败给出受控原因；其它工具维持 T-10c 的失败 null 语义。
             String codeFailure = codeSummary(toolName, data, false, status, artifactCount, errorCode, errorMessage);
@@ -103,32 +109,64 @@ public final class ToolEventSummary {
         String artifactName = firstArtifactName(artifactDescriptors);
         String summary = switch (toolName == null ? "" : toolName) {
             case "workspace_read" -> workspaceRead(data);
-            case "workspace_list" -> "列出 " + path(data) + "（" + size(data.get("entries")) + " 项）";
-            case "workspace_glob" -> "找到 " + size(data.get("files")) + " 个文件";
+            case "workspace_list" -> {
+                Integer entries = listSize(data.get("entries"));
+                yield entries == null ? "列出 " + path(data) : "列出 " + path(data) + "（" + entries + " 项）";
+            }
+            case "workspace_glob" -> {
+                Integer files = listSize(data.get("files"));
+                yield files == null ? "工作区查找完成" : "找到 " + files + " 个文件";
+            }
             case "workspace_grep" -> grep(data);
-            case "workspace_write" -> "写入 " + path(data) + "（" + value(data.get("bytes")) + " 字节）";
-            case "workspace_edit" -> "编辑 " + path(data) + "（" + value(data.get("replacements")) + " 处）";
+            case "workspace_write" -> {
+                String bytes = valueText(data.get("bytes"));
+                yield bytes == null ? "写入 " + path(data) : "写入 " + path(data) + "（" + bytes + " 字节）";
+            }
+            case "workspace_edit" -> {
+                String replacements = valueText(data.get("replacements"));
+                yield replacements == null ? "编辑 " + path(data)
+                        : "编辑 " + path(data) + "（" + replacements + " 处）";
+            }
             case "workspace_register" -> "登记产物 " + path(data);
             case "code_execution", "code_interpreter", "bash" -> codeSummary(toolName, data, true, status, artifactCount);
-            case "web_search" -> "找到 " + size(data.get("results")) + " 个来源";
+            case "web_search" -> {
+                Integer results = listSize(data.get("results"));
+                yield results == null ? "网页搜索完成" : "找到 " + results + " 个来源";
+            }
             case "web_fetch" -> webFetch(data);
-            case "deep_search_tool" -> "研究完成：" + valueOrDefault(data.get("sourceCount"), "0") + " 个来源";
+            case "deep_search_tool" -> {
+                String sources = valueText(data.get("sourceCount"));
+                yield sources == null ? "研究完成" : "研究完成：" + sources + " 个来源";
+            }
             case "artifact_read" -> artifactRead(data);
             case "artifact_save" -> artifactSave(data);
             case "report_tool" -> artifactName == null ? "生成报告" : "生成 " + artifactName;
-            case "image_generation_tool" -> "生成 " + valueOrDefault(data.get("generatedCount"), "0") + " 张图片";
+            case "image_generation_tool" -> {
+                String generated = valueText(data.get("generatedCount"));
+                yield generated == null ? "生成图片" : "生成 " + generated + " 张图片";
+            }
             case "document_generate", "docgen", "slides_generate", "excel_generator", "chart_generator",
                     "checklist_generate", "template_filler", "document_template", "theme_designer" ->
                     docGen(toolName, data, artifactName);
             case "canvas_publish" -> canvasPublish(data);
             case "get_html_canvas_guide" -> "已返回 HTML Canvas 指南";
             case "get_genui_guide" -> "已返回 GenUI 指南";
-            case "list_ui_components" -> "列出 " + size(data.get("components")) + " 个 UI 组件";
+            case "list_ui_components" -> {
+                Integer components = listSize(data.get("components"));
+                yield components == null ? "列出 UI 组件" : "列出 " + components + " 个 UI 组件";
+            }
             case "emit_ui_tree" -> emitUiTree(data);
-            case "emit_ui_patch" -> "更新交互画布 · " + size(data.get("patches")) + " 处";
+            case "emit_ui_patch" -> {
+                Integer patches = listSize(data.get("patches"));
+                yield patches == null ? "更新交互画布" : "更新交互画布 · " + patches + " 处";
+            }
             case "skill_view" -> skillView(data);
-            case "skills_search" -> "找到 " + valueOrDefault(data.get("total"), String.valueOf(size(data.get("items"))))
-                    + " 个技能";
+            case "skills_search" -> {
+                String total = valueText(data.get("total"));
+                Integer items = listSize(data.get("items"));
+                String count = total != null ? total : (items == null ? null : String.valueOf(items));
+                yield count == null ? "查找技能完成" : "找到 " + count + " 个技能";
+            }
             case "session_search" -> sessionSearch(data);
             case "host_cli" -> cli(data, false);
             case "browser", "agent_browser" -> cli(data, true);
@@ -196,13 +234,28 @@ public final class ToolEventSummary {
             case "workspace_edit" -> map.get("path") == null ? "编辑工作区文件" : "编辑 " + map.get("path");
             case "workspace_register" -> map.get("path") == null ? "登记产物" : "登记产物 " + map.get("path");
             case "code_execution" -> "执行 Python 代码";
-            case "bash" -> map.get("command") == null ? "执行 shell 命令" : "执行命令：" + map.get("command");
+            case "bash" -> commandArguments(map.get("command"));
             case "report_tool" -> "生成报告";
             case "deep_search_tool" -> map.get("query") == null ? "执行深度调研" : "调研：" + map.get("query");
-            case "web_fetch" -> map.get("url") == null ? "抓取网页" : "抓取 " + map.get("url");
+            case "web_fetch" -> fetchArguments(map.get("url"));
             case "web_search" -> map.get("query") == null ? "网页搜索" : "搜索：" + map.get("query");
             default -> null;
         };
+    }
+
+    /** D271：命令正文可能含密钥/令牌，只保留长度摘要。 */
+    private static String commandArguments(Object command) {
+        String text = command == null ? null : String.valueOf(command);
+        if (!StringUtils.hasText(text)) {
+            return "执行 shell 命令";
+        }
+        return "执行 shell 命令（" + text.length() + " 字符）";
+    }
+
+    /** D271：远程 URL 只显示主机，不暴露 userinfo、路径与 query token。 */
+    private static String fetchArguments(Object url) {
+        String host = host(url);
+        return host == null ? "抓取网页" : "抓取 " + host;
     }
 
     private static String compact(Object arguments) {
@@ -211,19 +264,21 @@ public final class ToolEventSummary {
             for (Map.Entry<?, ?> entry : map.entrySet()) {
                 if (entry.getKey() == null) continue;
                 if (text.length() > 0) text.append(", ");
-                text.append(entry.getKey()).append('=').append(scalar(entry.getValue()));
+                text.append(entry.getKey()).append('=').append(scalar(String.valueOf(entry.getKey()), entry.getValue()));
             }
             return text.toString();
         }
-        return String.valueOf(arguments);
+        return scalar(null, arguments);
     }
 
-    private static String scalar(Object value) {
+    private static String scalar(String key, Object value) {
         if (value == null) return "";
-        if (value instanceof CharSequence || value instanceof Number || value instanceof Boolean) {
-            return String.valueOf(value);
-        }
-        return JSON.toJSONString(value);
+        if (key != null && SENSITIVE_KEY.matcher(key).matches()) return "[已脱敏]";
+        String text = value instanceof CharSequence || value instanceof Number || value instanceof Boolean
+                ? String.valueOf(value) : JSON.toJSONString(value);
+        String stripped = text.strip();
+        if (stripped.length() <= 24) return stripped;
+        return stripped.substring(0, 12) + "…（" + stripped.length() + " 字符）";
     }
 
     private static String workspaceRead(Map<?, ?> data) {
@@ -237,22 +292,26 @@ public final class ToolEventSummary {
     }
 
     private static String grep(Map<?, ?> data) {
-        List<?> matches = data.get("matches") instanceof List<?> list ? list : List.of();
-        if (matches.isEmpty()) {
+        Integer count = listSize(data.get("matches"));
+        if (count == null) {
+            return null;
+        }
+        if (count == 0) {
             return "未找到匹配";
         }
-        Object first = matches.get(0);
+        Object first = ((List<?>) data.get("matches")).get(0);
         if (first instanceof Map<?, ?> match) {
-            return "匹配 " + matches.size() + " 处：" + match.get("path") + ":" + match.get("line");
+            return "匹配 " + count + " 处：" + match.get("path") + ":" + match.get("line");
         }
-        return "匹配 " + matches.size() + " 处";
+        return "匹配 " + count + " 处";
     }
 
     private static String artifactRead(Map<?, ?> data) {
         String name = textOrNull(data.get("fileName"));
-        String length = valueOrDefault(data.containsKey("returnedLength")
-                ? data.get("returnedLength") : data.get("contentLength"), "0");
-        return clean(name == null ? "读取产物（" + length + " 字符）" : "读取产物 " + name + "（" + length + " 字符）");
+        String length = valueText(data.containsKey("returnedLength")
+                ? data.get("returnedLength") : data.get("contentLength"));
+        String head = name == null ? "读取产物" : "读取产物 " + name;
+        return clean(length == null ? head : head + "（" + length + " 字符）");
     }
 
     private static String artifactSave(Map<?, ?> data) {
@@ -670,8 +729,15 @@ public final class ToolEventSummary {
         return value instanceof List<?> list ? list.size() : 0;
     }
 
-    private static String value(Object value) {
-        return value == null ? "?" : String.valueOf(value);
+    /** D270：字段缺失（非列表）与真实空列表区分，缺失返回 null 不伪造 0。 */
+    private static Integer listSize(Object value) {
+        return value instanceof List<?> list ? list.size() : null;
+    }
+
+    private static String valueText(Object value) {
+        if (value == null) return null;
+        String text = String.valueOf(value).strip();
+        return text.isEmpty() ? null : text;
     }
 
     private static String valueOrDefault(Object value, String fallback) {

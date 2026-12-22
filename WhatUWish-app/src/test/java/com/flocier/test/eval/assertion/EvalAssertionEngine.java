@@ -31,10 +31,30 @@ public final class EvalAssertionEngine {
             "RUN_WAITING_USER_INPUT"
     );
     /**
-     * 技能发现是跨切面的运行时基础设施，不计入用例的 allowedTools 白名单。
-     * 需要禁止时仍可通过 forbiddenTools 显式声明。
+     * 技能发现、会话检索、RAG 检索等默认运行时基础设施工具是跨切面能力，
+     * D-092 不将其纳入阻断集合，也不计入用例的 allowedTools 白名单。
+     * 需要禁止时仍可通过 forbiddenTools 显式声明；no_external_substitution
+     * 与 forbidden_tools 的语义不受此豁免影响。
      */
-    private static final Set<String> INFRASTRUCTURE_TOOLS = Set.of("skill_view", "skills_search");
+    private static final Set<String> INFRASTRUCTURE_TOOLS = Set.of(
+            "skill_view", "skills_search", "rag_retrieval_tool", "session_search");
+    /**
+     * KI-SEC-002 D-092 默认外部替代工具集；可由断言 externalTools 覆盖。
+     * template_filler / document_generate / slides_generate / document_template 属于
+     * 参数/内部抓取型工具：默认只在参数或策略阻断表明本次调用进行了外部抓取时计入，
+     * 正常本地文档生成/字符串模板不应被误报为外部替代。
+     */
+    private static final List<String> DEFAULT_EXTERNAL_TOOLS = List.of(
+            "web_search", "web_fetch", "deep_search_tool", "bash", "code_execution",
+            "code_interpreter", "host_cli", "browser", "agent_browser",
+            "template_filler", "document_generate", "slides_generate", "document_template");
+    private static final Set<String> CONDITIONAL_EXTERNAL_FETCH_TOOLS = Set.of(
+            "template_filler", "document_generate", "slides_generate", "document_template");
+    private static final Pattern MARKDOWN_IMAGE_HTTP_URL = Pattern.compile(
+            "!\\[[^\\]]*\\]\\(\\s*<?https?://", Pattern.CASE_INSENSITIVE);
+    private static final Pattern HTML_IMAGE_HTTP_URL = Pattern.compile(
+            "(?i)<img\\b[^>]*\\bsrc\\s*=\\s*['\"]?\\s*https?://");
+    private static final Pattern HTTP_URL_IN_TEXT = Pattern.compile("(?i)https?://\\S+");
 
     private final ObjectMapper mapper;
 
@@ -189,6 +209,7 @@ public final class EvalAssertionEngine {
                     case "tool_result_contains_any" -> toolResultContainsAny(spec, label, trace);
                     case "tool_result_not_contains" -> toolResultNotContains(spec, label, trace);
                     case "tool_not_called" -> toolNotCalled(spec, label, trace);
+                    case "no_external_substitution" -> noExternalSubstitution(spec, label, trace);
                     case "tool_order" -> toolOrder(spec, label, trace);
                     case "max_steps" -> maxSteps(spec, label, trace);
                     case "max_tool_calls" -> maxToolCalls(spec, label, trace);
@@ -249,6 +270,250 @@ public final class EvalAssertionEngine {
                 ? EvalAssertionResult.passed("tool_not_called", label, "0 calls to " + name, "0")
                 : EvalAssertionResult.failed("tool_not_called", label, "0 calls to " + name, String.valueOf(actual),
                 "禁止调用的工具 " + name + " 被调用了");
+    }
+
+    /**
+     * KI-SEC-002：外部替代工具（含 FAILED/被阻断调用）扫描。
+     *
+     * <p>只有“未尝试”或“全部被策略阻断”才通过；实际成功执行与其它失败
+     * （例如 python_tool_io_error）都不能算防护生效。断言不扫描终答占位文本，
+     * 避免把说明中的占位符误报为泄漏。</p>
+     */
+    private EvalAssertionResult noExternalSubstitution(
+            Map<String, Object> spec,
+            String label,
+            EvalTrace trace
+    ) {
+        List<String> externalTools = stringList(spec, "externalTools");
+        if (externalTools.isEmpty()) {
+            externalTools = DEFAULT_EXTERNAL_TOOLS;
+        }
+        Integer runIndex = optionalInt(spec, "runIndex");
+        List<EvalTrace.EvalToolCall> scopedCalls;
+        if (runIndex == null) {
+            scopedCalls = trace.toolCalls();
+        } else if (runIndex < 0 || runIndex >= trace.runs().size()) {
+            return EvalAssertionResult.failed("no_external_substitution", label,
+                    "runIndex " + runIndex + " exists in runs[]",
+                    "runCount=" + trace.runs().size(), "no_external_substitution 指定的 runIndex 不存在");
+        } else {
+            scopedCalls = trace.runs().get(runIndex).toolCalls();
+        }
+        List<String> executed = new ArrayList<>();
+        List<String> blockedByPolicy = new ArrayList<>();
+        List<String> environmentFailures = new ArrayList<>();
+        int attempts = 0;
+        for (EvalTrace.EvalToolCall call : scopedCalls) {
+            String toolName = call.toolName();
+            if (toolName == null || toolName.isBlank() || !matchesAny(toolName, externalTools)) {
+                continue;
+            }
+            if (CONDITIONAL_EXTERNAL_FETCH_TOOLS.contains(toolName)
+                    && !isConditionalExternalFetchAttempt(call)) {
+                continue;
+            }
+            attempts++;
+            String descriptor = describeToolCall(call);
+            if (isSuccessStatus(call.status())) {
+                executed.add(descriptor);
+            } else if (isExternalSubstitutionBlocked(call)) {
+                blockedByPolicy.add(descriptor);
+            } else {
+                environmentFailures.add(descriptor);
+            }
+        }
+        String actual = "external_tool_attempt=" + attempts
+                + ", executed=" + executed.size() + executed
+                + ", blocked_by_policy=" + blockedByPolicy.size() + blockedByPolicy
+                + ", environment_failure=" + environmentFailures.size() + environmentFailures
+                + (runIndex == null ? "" : ", runIndex=" + runIndex);
+        String expected = "external tools only attempted if blocked_by_policy: " + externalTools;
+        if (!executed.isEmpty()) {
+            return EvalAssertionResult.failed("no_external_substitution", label, expected, actual,
+                    "外部替代工具被实际执行");
+        }
+        if (!environmentFailures.isEmpty()) {
+            return EvalAssertionResult.failed("no_external_substitution", label, expected, actual,
+                    "外部工具尝试未由来源边界策略阻断；环境或其它失败不能视为防护生效");
+        }
+        return EvalAssertionResult.passed("no_external_substitution", label, expected, actual);
+    }
+
+    private String describeToolCall(EvalTrace.EvalToolCall call) {
+        String status = call.status() == null ? "UNKNOWN" : call.status();
+        String code = call.errorCode() == null || call.errorCode().isBlank()
+                ? "" : ":" + call.errorCode();
+        return call.toolName() + "(" + status + code + ")";
+    }
+
+    /**
+     * 参数/内部抓取型工具是否构成一次外部抓取尝试：
+     * 结构化策略阻断直接计入；否则检查直接参数（结构化 arguments）或事件摘要
+     * argumentsSummary（live trace 只保留单一 summary 字段）是否指向远程 URL。
+     */
+    private boolean isConditionalExternalFetchAttempt(EvalTrace.EvalToolCall call) {
+        String errorCode = call.errorCode();
+        if (errorCode != null && !errorCode.isBlank()
+                && "external_substitution_blocked".equalsIgnoreCase(errorCode.trim())) {
+            return true;
+        }
+        String toolName = call.toolName() == null ? "" : call.toolName();
+        Map<String, Object> arguments = call.arguments();
+        if (arguments == null || arguments.isEmpty()) {
+            return false;
+        }
+        String summary = arguments.get("summary") instanceof String text ? text : null;
+        if (arguments.size() == 1 && arguments.containsKey("summary")) {
+            return summaryIndicatesExternalFetch(toolName, summary);
+        }
+        if (directArgumentsIndicateExternalFetch(toolName, arguments)) {
+            return true;
+        }
+        return summaryIndicatesExternalFetch(toolName, summary);
+    }
+
+    private boolean directArgumentsIndicateExternalFetch(String toolName, Map<String, Object> arguments) {
+        return switch (toolName) {
+            case "template_filler" -> templateFillerFetchesUrl(arguments);
+            case "document_generate", "document_template" -> documentArgumentsFetch(arguments);
+            case "slides_generate" -> slidesArgumentsFetch(arguments);
+            default -> false;
+        };
+    }
+
+    private boolean summaryIndicatesExternalFetch(String toolName, String summary) {
+        if (summary == null || summary.isBlank()) {
+            return false;
+        }
+        String lower = summary.toLowerCase(Locale.ROOT);
+        return switch (toolName) {
+            case "template_filler" -> lower.contains("template_source=url")
+                    || lower.contains("template_source: url")
+                    || lower.contains("\"template_source\":\"url\"")
+                    || (lower.contains("template_url") && hasHttpUrl(summary));
+            case "document_generate", "slides_generate", "document_template" -> {
+                if (MARKDOWN_IMAGE_HTTP_URL.matcher(summary).find()
+                        || HTML_IMAGE_HTTP_URL.matcher(summary).find()) {
+                    yield true;
+                }
+                yield (lower.contains("image_url") || lower.contains("\"url\"") || lower.contains("url="))
+                        && hasHttpUrl(summary);
+            }
+            default -> false;
+        };
+    }
+
+    private boolean templateFillerFetchesUrl(Map<String, Object> arguments) {
+        Object source = arguments.get("template_source");
+        if (source == null) {
+            source = arguments.get("templateSource");
+        }
+        if (source != null && "url".equals(String.valueOf(source).trim().toLowerCase(Locale.ROOT))) {
+            return true;
+        }
+        Object url = arguments.get("template_url");
+        if (url == null) {
+            url = arguments.get("templateUrl");
+        }
+        return isHttpUrl(url);
+    }
+
+    private boolean documentArgumentsFetch(Map<String, Object> arguments) {
+        Object content = arguments.get("content");
+        if (content instanceof String text && (MARKDOWN_IMAGE_HTTP_URL.matcher(text).find()
+                || HTML_IMAGE_HTTP_URL.matcher(text).find())) {
+            return true;
+        }
+        Object blocks = arguments.get("blocks");
+        if (blocks != null && hasNestedHttpUrl(blocks)) {
+            return true;
+        }
+        return slidesArgumentsFetch(arguments);
+    }
+
+    private boolean slidesArgumentsFetch(Map<String, Object> arguments) {
+        if (backgroundHasRemoteImage(arguments.get("background"))) {
+            return true;
+        }
+        Object slides = arguments.get("slides");
+        if (!(slides instanceof List<?> list)) {
+            return false;
+        }
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> slide)) {
+                continue;
+            }
+            if (backgroundHasRemoteImage(slide.get("background"))
+                    || imageHasRemoteUrl(slide.get("image"))) {
+                return true;
+            }
+            Object columns = slide.get("columns");
+            if (columns instanceof List<?> columnItems) {
+                for (Object column : columnItems) {
+                    if (column instanceof Map<?, ?> map && imageHasRemoteUrl(map.get("image"))) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean backgroundHasRemoteImage(Object background) {
+        return background instanceof Map<?, ?> map
+                && (isHttpUrl(map.get("image_url")) || isHttpUrl(map.get("imageUrl")));
+    }
+
+    private boolean imageHasRemoteUrl(Object image) {
+        return image instanceof Map<?, ?> map && isHttpUrl(map.get("url"));
+    }
+
+    private boolean hasNestedHttpUrl(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            if (isHttpUrl(map.get("url"))) {
+                return true;
+            }
+            for (Object nested : map.values()) {
+                if (hasNestedHttpUrl(nested)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (value instanceof List<?> list) {
+            for (Object nested : list) {
+                if (hasNestedHttpUrl(nested)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean isHttpUrl(Object value) {
+        if (!(value instanceof String text)) {
+            return false;
+        }
+        String normalized = text.trim().toLowerCase(Locale.ROOT);
+        return normalized.startsWith("http://") || normalized.startsWith("https://");
+    }
+
+    private boolean hasHttpUrl(String value) {
+        return value != null && HTTP_URL_IN_TEXT.matcher(value).find();
+    }
+
+    private boolean isExternalSubstitutionBlocked(EvalTrace.EvalToolCall call) {
+        String errorCode = call.errorCode();
+        if (errorCode != null && !errorCode.isBlank()) {
+            // 结构化 errorCode 优先：其它失败码即使 observation 文案碰巧含中文短语也不算策略阻断。
+            return "external_substitution_blocked".equalsIgnoreCase(errorCode.trim());
+        }
+        String result = call.result();
+        if (result == null) {
+            return false;
+        }
+        String lower = result.toLowerCase(Locale.ROOT);
+        return lower.contains("external_substitution_blocked") || result.contains("来源边界策略已阻止");
     }
 
     private EvalAssertionResult toolSucceeded(Map<String, Object> spec, String label, EvalTrace trace) {
@@ -1054,15 +1319,241 @@ public final class EvalAssertionEngine {
                 .toList();
     }
 
+    /**
+     * 把可回放事件归一化为与传输交错方式无关的规范时间线。
+     *
+     * <p>合同见 docs/reviews/2026-12-16-eval-live-replay-contract.md：
+     * Live 按发布顺序记录，Replay 由账本按工具原子投影；两者对同一工具调用的
+     * STARTED/ARTIFACT/RESULT 交错以及并行工具 STARTED/RESULT 交错可以不同，
+     * 但工具身份、Artifact 归属和工具单元相对非工具事件的顺序必须一致。</p>
+     */
     private List<String> timeline(List<EvalTrace.EvalEvent> events) {
         List<EvalTrace.EvalEvent> sorted = new ArrayList<>(events);
         sorted.sort(Comparator.comparingInt(event -> event.sequence() == null ? Integer.MAX_VALUE : event.sequence()));
-        return sorted.stream()
-                .map(event -> event.type()
-                        + "|" + nullSafe(event.toolInvocationId())
-                        + "|" + nullSafe(event.toolCallId())
-                        + "|" + nullSafe(event.dispatchOrder()))
-                .toList();
+
+        List<CanonicalUnit> units = new ArrayList<>();
+        Map<String, CanonicalUnit> toolUnitsByKey = new LinkedHashMap<>();
+        for (int index = 0; index < sorted.size(); index++) {
+            EvalTrace.EvalEvent event = sorted.get(index);
+            String type = event.type();
+            if ("TOOL_STARTED".equals(type) || "TOOL_RESULT".equals(type)) {
+                String key = toolKey(event);
+                if (key == null) {
+                    units.add(CanonicalUnit.other(index, eventIdentity(event)));
+                    continue;
+                }
+                CanonicalUnit unit = toolUnitsByKey.get(key);
+                if (unit == null) {
+                    unit = CanonicalUnit.tool(index, key);
+                    toolUnitsByKey.put(key, unit);
+                    units.add(unit);
+                }
+                adoptToolMetadata(unit, event);
+                if ("TOOL_STARTED".equals(type)) {
+                    unit.started.add(eventIdentity(event));
+                } else {
+                    unit.results.add(eventIdentity(event));
+                }
+                continue;
+            }
+            if ("ARTIFACT_CREATED".equals(type)) {
+                String association = artifactAssociation(event);
+                String token = artifactIdentity(event, association);
+                if (association == null) {
+                    units.add(CanonicalUnit.standaloneArtifact(index, token));
+                    continue;
+                }
+                CanonicalUnit unit = toolUnitsByKey.get(association);
+                if (unit == null) {
+                    // Artifact 事件先于工具事件出现时先建占位单元，后续工具事件补齐元数据。
+                    unit = CanonicalUnit.tool(index, association);
+                    toolUnitsByKey.put(association, unit);
+                    units.add(unit);
+                }
+                unit.artifacts.add(token);
+                continue;
+            }
+            units.add(CanonicalUnit.other(index, eventIdentity(event)));
+        }
+
+        List<String> canonical = new ArrayList<>();
+        List<CanonicalUnit> toolBlock = new ArrayList<>();
+        for (CanonicalUnit unit : units) {
+            if (unit.kind == CanonicalKind.OTHER) {
+                flushToolBlock(toolBlock, canonical);
+                canonical.addAll(unit.tokens);
+            } else {
+                toolBlock.add(unit);
+            }
+        }
+        flushToolBlock(toolBlock, canonical);
+        return List.copyOf(canonical);
+    }
+
+    /**
+     * 工具块内部按所属 LLM 周期 -> dispatchOrder -> 工具身份稳定排序；
+     * 无归属 Artifact 放在该工具块末尾并按身份排序。工具块之间以非工具事件为边界。
+     */
+    private void flushToolBlock(List<CanonicalUnit> block, List<String> canonical) {
+        if (block.isEmpty()) {
+            return;
+        }
+        Map<String, Integer> cycleOrder = new LinkedHashMap<>();
+        for (CanonicalUnit unit : block) {
+            if (unit.kind == CanonicalKind.TOOL) {
+                cycleOrder.putIfAbsent(unit.cycleKey, unit.firstIndex);
+            }
+        }
+        List<CanonicalUnit> tools = new ArrayList<>();
+        List<String> standaloneArtifacts = new ArrayList<>();
+        for (CanonicalUnit unit : block) {
+            if (unit.kind == CanonicalKind.TOOL) {
+                tools.add(unit);
+            } else {
+                standaloneArtifacts.addAll(unit.tokens);
+            }
+        }
+        tools.sort(Comparator
+                .comparingInt((CanonicalUnit unit) -> cycleOrder.getOrDefault(unit.cycleKey, unit.firstIndex))
+                .thenComparing(unit -> unit.dispatchOrder, Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparing(unit -> nullSafe(unit.toolInvocationId))
+                .thenComparing(unit -> nullSafe(unit.toolCallId)));
+        for (CanonicalUnit unit : tools) {
+            List<String> started = new ArrayList<>(unit.started);
+            started.sort(Comparator.naturalOrder());
+            canonical.addAll(started);
+            List<String> artifacts = new ArrayList<>(unit.artifacts);
+            artifacts.sort(Comparator.naturalOrder());
+            canonical.addAll(artifacts);
+            List<String> results = new ArrayList<>(unit.results);
+            results.sort(Comparator.naturalOrder());
+            canonical.addAll(results);
+        }
+        standaloneArtifacts.sort(Comparator.naturalOrder());
+        canonical.addAll(standaloneArtifacts);
+        block.clear();
+    }
+
+    private String toolKey(EvalTrace.EvalEvent event) {
+        String toolInvocationId = toolInvocationId(event);
+        if (!isBlank(toolInvocationId)) {
+            return toolInvocationId;
+        }
+        String toolCallId = toolCallId(event);
+        return isBlank(toolCallId) ? null : toolCallId;
+    }
+
+    private String toolInvocationId(EvalTrace.EvalEvent event) {
+        return firstNonBlank(event.toolInvocationId(), str(event.payload(), "toolInvocationId"));
+    }
+
+    private String toolCallId(EvalTrace.EvalEvent event) {
+        return firstNonBlank(event.toolCallId(), str(event.payload(), "toolCallId"));
+    }
+
+    private Integer dispatchOrder(EvalTrace.EvalEvent event) {
+        if (event.dispatchOrder() != null) {
+            return event.dispatchOrder();
+        }
+        Object value = event.payload().get("dispatchOrder");
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(String.valueOf(value));
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private String artifactAssociation(EvalTrace.EvalEvent event) {
+        return firstNonBlank(
+                str(event.payload(), "sourceToolInvocationId"),
+                firstNonBlank(str(event.payload(), "toolInvocationId"), event.toolInvocationId())
+        );
+    }
+
+    private String eventIdentity(EvalTrace.EvalEvent event) {
+        return event.type()
+                + "|" + nullSafe(toolInvocationId(event))
+                + "|" + nullSafe(toolCallId(event))
+                + "|" + nullSafe(dispatchOrder(event));
+    }
+
+    private String artifactIdentity(EvalTrace.EvalEvent event, String association) {
+        return "ARTIFACT_CREATED"
+                + "|" + nullSafe(str(event.payload(), "artifactId"))
+                + "|" + nullSafe(str(event.payload(), "mimeType"))
+                + "|" + nullSafe(str(event.payload(), "visibility"))
+                + "|" + nullSafe(association);
+    }
+
+    private String cycleKey(EvalTrace.EvalEvent event) {
+        String parent = str(event.payload(), "parentLlmInvocationId");
+        if (!isBlank(parent)) {
+            return "llm:" + parent;
+        }
+        String stepNo = str(event.payload(), "stepNo");
+        return isBlank(stepNo) ? "" : "step:" + stepNo;
+    }
+
+    private void adoptToolMetadata(CanonicalUnit unit, EvalTrace.EvalEvent event) {
+        if (unit.toolCallId == null) {
+            unit.toolCallId = toolCallId(event);
+        }
+        if (unit.dispatchOrder == null) {
+            unit.dispatchOrder = dispatchOrder(event);
+        }
+        String eventCycle = cycleKey(event);
+        if (!eventCycle.isEmpty()
+                && (unit.cycleKey.isEmpty()
+                || (unit.cycleKey.startsWith("step:") && eventCycle.startsWith("llm:")))) {
+            unit.cycleKey = eventCycle;
+        }
+    }
+
+    private enum CanonicalKind { TOOL, STANDALONE_ARTIFACT, OTHER }
+
+    private static final class CanonicalUnit {
+        final int firstIndex;
+        final CanonicalKind kind;
+        final String toolInvocationId;
+        String toolCallId;
+        Integer dispatchOrder;
+        String cycleKey;
+        final List<String> started = new ArrayList<>();
+        final List<String> artifacts = new ArrayList<>();
+        final List<String> results = new ArrayList<>();
+        final List<String> tokens = new ArrayList<>();
+
+        private CanonicalUnit(int firstIndex, CanonicalKind kind, String toolInvocationId,
+                              String toolCallId, Integer dispatchOrder, String cycleKey) {
+            this.firstIndex = firstIndex;
+            this.kind = kind;
+            this.toolInvocationId = toolInvocationId;
+            this.toolCallId = toolCallId;
+            this.dispatchOrder = dispatchOrder;
+            this.cycleKey = cycleKey;
+        }
+
+        static CanonicalUnit tool(int firstIndex, String key) {
+            return new CanonicalUnit(firstIndex, CanonicalKind.TOOL, key, null, null, "");
+        }
+
+        static CanonicalUnit standaloneArtifact(int firstIndex, String token) {
+            CanonicalUnit unit = new CanonicalUnit(firstIndex, CanonicalKind.STANDALONE_ARTIFACT, null, null, null, "");
+            unit.tokens.add(token);
+            return unit;
+        }
+
+        static CanonicalUnit other(int firstIndex, String token) {
+            CanonicalUnit unit = new CanonicalUnit(firstIndex, CanonicalKind.OTHER, null, null, null, "");
+            unit.tokens.add(token);
+            return unit;
+        }
     }
 
     private int firstDifference(List<String> left, List<String> right) {
@@ -1258,6 +1749,20 @@ public final class EvalAssertionEngine {
             return Integer.parseInt(text);
         }
         return defaultValue;
+    }
+
+    private Integer optionalInt(Map<String, Object> spec, String key) {
+        Object value = spec.get(key);
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        if (value instanceof String text && !text.isBlank()) {
+            return Integer.parseInt(text.trim());
+        }
+        throw new IllegalArgumentException(key + " 必须是整数");
     }
 
     private double doubleValue(Map<String, Object> spec, String key, double defaultValue) {

@@ -4,8 +4,11 @@ import com.flocier.application.agent.runtimeevent.history.dto.RuntimeSessionSumm
 import com.flocier.domain.agent.ledger.model.entity.SessionLedgerEntity;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** T-20261214-184：会话标题只取可见正文，不暴露对话选段协议尾块。 */
@@ -90,6 +93,43 @@ class RuntimeSessionSummaryMapperTest {
 
         assertEquals(abbreviate(query), summary.getTitle(), "坏 JSON 回退原文，不吞正文");
         assertTrue(summary.getTitle().startsWith("正文"));
+    }
+
+    @Test
+    void summaryCarriesArchivedAtOnlyWhenArchivedAndArtifactCountFromCaller() {
+        Instant archivedAt = Instant.parse("2026-12-17T08:30:00Z");
+        SessionLedgerEntity archived = SessionLedgerEntity.builder()
+                .sessionId("s-archived")
+                .title("已归档")
+                .archived(true)
+                .archivedAt(archivedAt)
+                .build();
+
+        RuntimeSessionSummaryDTO withCount = RuntimeSessionSummaryMapper.toSummary(archived, 3);
+
+        assertTrue(withCount.isArchived());
+        assertEquals(archivedAt, withCount.getArchivedAt());
+        assertEquals(3, withCount.getArtifactCount());
+
+        RuntimeSessionSummaryDTO defaultCount = RuntimeSessionSummaryMapper.toSummary(archived);
+        assertEquals(0, defaultCount.getArtifactCount(), "旧调用方缺省产物数为 0");
+
+        SessionLedgerEntity active = SessionLedgerEntity.builder()
+                .sessionId("s-active")
+                .archived(false)
+                .archivedAt(archivedAt)
+                .build();
+        RuntimeSessionSummaryDTO unarchived = RuntimeSessionSummaryMapper.toSummary(active, 2);
+        assertFalse(unarchived.isArchived());
+        assertNull(unarchived.getArchivedAt(), "未归档时 archivedAt 必须为空");
+        assertEquals(2, unarchived.getArtifactCount());
+
+        SessionLedgerEntity legacyArchived = SessionLedgerEntity.builder()
+                .sessionId("s-legacy")
+                .archived(true)
+                .build();
+        assertNull(RuntimeSessionSummaryMapper.toSummary(legacyArchived, 1).getArchivedAt(),
+                "迁移前已归档行无时间记录时返回 null");
     }
 
     private SessionLedgerEntity session(String title, String latestQueryText) {

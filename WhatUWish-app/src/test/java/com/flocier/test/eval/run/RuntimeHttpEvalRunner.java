@@ -442,6 +442,7 @@ public final class RuntimeHttpEvalRunner {
         String toolName = str(event.payload(), "toolName");
         String status = str(event.payload(), "status");
         String observation = str(event.payload(), "observation");
+        String errorCode = str(event.payload(), "errorCode");
         String argumentsSummary = str(event.payload(), "argumentsSummary");
         Map<String, Object> arguments = argumentsSummary == null
                 ? Map.of()
@@ -459,7 +460,8 @@ public final class RuntimeHttpEvalRunner {
                         firstNonBlank(status, existing.status()),
                         existing.arguments().isEmpty() ? arguments : existing.arguments(),
                         firstNonBlank(observation, existing.result()),
-                        existing.durationMs()
+                        existing.durationMs(),
+                        firstNonBlank(errorCode, existing.errorCode())
                 ));
                 return;
             }
@@ -473,7 +475,8 @@ public final class RuntimeHttpEvalRunner {
                 status,
                 arguments,
                 observation,
-                null
+                null,
+                errorCode
         ));
     }
 

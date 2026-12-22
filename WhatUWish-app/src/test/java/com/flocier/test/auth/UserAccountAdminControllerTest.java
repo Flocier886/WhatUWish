@@ -88,6 +88,37 @@ public class UserAccountAdminControllerTest {
     }
 
     @Test
+    public void shouldMapMissingAccountOnStatusPatchAndDeleteTo404() throws Exception {
+        UserRequestContext.bind(new AuthenticatedUser("admin-1", "session-1", UserRole.ADMIN));
+        Mockito.when(service.updateStatus(ArgumentMatchers.eq("admin-1"), ArgumentMatchers.eq("missing"),
+                        ArgumentMatchers.eq("DISABLED"), ArgumentMatchers.any()))
+                .thenThrow(new ResourceAccessDeniedException("RESOURCE_NOT_FOUND", "资源不存在"));
+        Mockito.when(service.delete(ArgumentMatchers.eq("admin-1"), ArgumentMatchers.eq("missing"),
+                        ArgumentMatchers.any()))
+                .thenThrow(new ResourceAccessDeniedException("RESOURCE_NOT_FOUND", "资源不存在"));
+
+        mockMvc.perform(patch("/api/v1/admin/user-accounts/missing")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"DISABLED\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"))
+                .andExpect(jsonPath("$.error.code").value("NOT_FOUND"))
+                .andExpect(jsonPath("$.error.traceId").isNotEmpty())
+                .andExpect(jsonPath("$.error.action").value("BACK"));
+
+        mockMvc.perform(delete("/api/v1/admin/user-accounts/missing"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"))
+                .andExpect(jsonPath("$.error.code").value("NOT_FOUND"))
+                .andExpect(jsonPath("$.error.traceId").isNotEmpty());
+
+        Mockito.verify(service).updateStatus(ArgumentMatchers.eq("admin-1"), ArgumentMatchers.eq("missing"),
+                ArgumentMatchers.eq("DISABLED"), ArgumentMatchers.any());
+        Mockito.verify(service).delete(ArgumentMatchers.eq("admin-1"), ArgumentMatchers.eq("missing"),
+                ArgumentMatchers.any());
+    }
+
+    @Test
     public void shouldUseRequestIdentityAndMapSelfActionTo409() throws Exception {
         UserRequestContext.bind(new AuthenticatedUser("admin-1", "session-1", UserRole.ADMIN));
         Mockito.when(service.updateStatus(ArgumentMatchers.eq("admin-1"), ArgumentMatchers.eq("user-1"),

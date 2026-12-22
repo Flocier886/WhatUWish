@@ -1,10 +1,15 @@
 package com.flocier.domain.agent.image.service;
 
+import com.flocier.domain.agent.image.cancel.ImageWorkbenchCancellationHandle;
+import com.flocier.domain.agent.image.cancel.ImageWorkbenchCancellationRegistry;
 import com.flocier.domain.agent.image.model.ImageWorkbenchGenerationCommand;
 import com.flocier.domain.agent.image.model.ImageWorkbenchResult;
+import com.flocier.domain.agent.image.model.ImageWorkbenchStatuses;
 import com.flocier.domain.agent.image.policy.ImageWorkbenchPolicy;
 import com.flocier.domain.agent.runtime.config.ReactorConfig;
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationCancellationSignal;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationExecutionKernel;
+import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationCancelledException;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationFinalResult;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.ImageGenerationInputArtifactDescriptor;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationStartRequest;
@@ -18,9 +23,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
@@ -31,7 +36,6 @@ import org.springframework.stereotype.Service;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class ImageWorkbenchGenerationService {
 
     private final ImageWorkbenchArtifactService artifactService;
@@ -39,47 +43,113 @@ public class ImageWorkbenchGenerationService {
     private final IImageGenerationExecutionRepository executionRepository;
     private final ImageGenerationExecutionKernel executionKernel;
     private final ReactorConfig reactorConfig;
+    private final ImageWorkbenchCancellationRegistry cancellationRegistry;
 
-    /** 执行一次工作台图片生成；受控失败也保留执行记录和已确认的输出 Artifact。 */
+    /** 兼容既有调用与定向测试的构造入口；使用独立内存取消登记表。 */
+    public ImageWorkbenchGenerationService(
+            ImageWorkbenchArtifactService artifactService,
+            ImageWorkbenchExecutionService executionService,
+            IImageGenerationExecutionRepository executionRepository,
+            ImageGenerationExecutionKernel executionKernel,
+            ReactorConfig reactorConfig
+    ) {
+        this(artifactService, executionService, executionRepository, executionKernel, reactorConfig,
+                new ImageWorkbenchCancellationRegistry());
+    }
+
+    @Autowired
+    public ImageWorkbenchGenerationService(
+            ImageWorkbenchArtifactService artifactService,
+            ImageWorkbenchExecutionService executionService,
+            IImageGenerationExecutionRepository executionRepository,
+            ImageGenerationExecutionKernel executionKernel,
+            ReactorConfig reactorConfig,
+            ImageWorkbenchCancellationRegistry cancellationRegistry
+    ) {
+        this.artifactService = artifactService;
+        this.executionService = executionService;
+        this.executionRepository = executionRepository;
+        this.executionKernel = executionKernel;
+        this.reactorConfig = reactorConfig;
+        this.cancellationRegistry = cancellationRegistry;
+    }
+
+    /** 执行一次工作台图片生成；受控失败或取消也保留执行记录与已确认的输出 Artifact。 */
     public ImageWorkbenchResult execute(ImageWorkbenchGenerationCommand command) {
         ImageWorkbenchPolicy.validate(command);
         Instant startedAt = Instant.now();
-        String executionId = UUID.randomUUID().toString();
-        String requestId = UUID.randomUUID().toString();
-        ImageGenerationExecutionEntity execution = executionService.start(command, executionId, requestId, startedAt);
-
-        List<ArtifactDeliveryFile> outputArtifacts = new ArrayList<>();
-        try {
-            ImageWorkbenchArtifactService.PersistedInputs inputs =
-                    artifactService.persistInputs(execution, command, startedAt);
-            executionRepository.saveInputArtifacts(inputs.relations());
-            ImageGenerationStartRequest request = startRequest(command, executionId, inputs);
-            PythonEndpoint endpoint = pythonEndpoint();
-            ImageGenerationFinalResult result = executionKernel.execute(
-                    endpoint.pythonService(),
-                    endpoint.pythonEndpoint(),
-                    request,
-                    event -> registerOutput(execution, event, outputArtifacts)
-            );
-            if (result == null || !"completed".equals(result.getStatus()) || outputArtifacts.isEmpty()) {
-                throw new WorkbenchImageGenerationException(
-                        result == null ? "image_generation_protocol_error"
-                                : firstNonBlank(result.getErrorCode(), "image_generation_failed"),
-                        result == null ? "图片生成没有返回可信终态。" : result.getSummary()
-                );
-            }
-            executionService.finish(execution, "completed", result, null, null, outputArtifacts.size());
-            return result(execution, outputArtifacts);
-        } catch (WorkbenchImageGenerationException exception) {
-            executionService.finish(execution, "failed", null, exception.getErrorCode(), exception.getMessage(), outputArtifacts.size());
-            return failure(execution, outputArtifacts, exception.getErrorCode(), exception.getMessage());
-        } catch (RuntimeException exception) {
-            log.error("image workbench execution failed, executionId={}, sessionId={}",
-                    executionId, command.getSessionId(), exception);
-            executionService.finish(execution, "failed", null, "image_generation_execution_error",
-                    "图片工作台生成未能完成可信交付。", outputArtifacts.size());
-            return failure(execution, outputArtifacts, "image_generation_execution_error", "图片工作台生成未能完成可信交付。");
+        String executionId = resolveExecutionId(command);
+        if (executionRepository.findByImageGenerationExecutionId(executionId).isPresent()) {
+            throw new WorkbenchImageGenerationException("image_generation_request_invalid", "图片生成执行标识已被使用。");
         }
+        ImageWorkbenchCancellationHandle cancellation = cancellationRegistry.register(executionId)
+                .orElseThrow(() -> new WorkbenchImageGenerationException(
+                        "image_generation_request_invalid", "图片生成执行标识已被使用。"));
+        try {
+            String requestId = UUID.randomUUID().toString();
+            ImageGenerationExecutionEntity execution = executionService.start(command, executionId, requestId, startedAt);
+
+            List<ArtifactDeliveryFile> outputArtifacts = new ArrayList<>();
+            try {
+                ImageWorkbenchArtifactService.PersistedInputs inputs =
+                        artifactService.persistInputs(execution, command, startedAt);
+                executionRepository.saveInputArtifacts(inputs.relations());
+                ImageGenerationCancellationSignal.throwIfCancelled(cancellation);
+                ImageGenerationStartRequest request = startRequest(command, executionId, inputs);
+                PythonEndpoint endpoint = pythonEndpoint();
+                ImageGenerationFinalResult result = executionKernel.execute(
+                        endpoint.pythonService(),
+                        endpoint.pythonEndpoint(),
+                        request,
+                        cancellation,
+                        event -> registerOutput(execution, event, outputArtifacts)
+                );
+                if (result == null || !ImageWorkbenchStatuses.COMPLETED.equals(result.getStatus())
+                        || outputArtifacts.isEmpty()) {
+                    throw new WorkbenchImageGenerationException(
+                            result == null ? "image_generation_protocol_error"
+                                    : firstNonBlank(result.getErrorCode(), "image_generation_failed"),
+                            result == null ? "图片生成没有返回可信终态。" : result.getSummary()
+                    );
+                }
+                executionService.finish(execution, ImageWorkbenchStatuses.COMPLETED, result, null, null,
+                        outputArtifacts.size());
+                cancellationRegistry.acknowledgeTerminal(executionId, ImageWorkbenchStatuses.COMPLETED);
+                return result(execution, outputArtifacts);
+            } catch (ImageGenerationCancelledException exception) {
+                return cancelled(execution, outputArtifacts);
+            } catch (WorkbenchImageGenerationException exception) {
+                executionService.finish(execution, ImageWorkbenchStatuses.FAILED, null, exception.getErrorCode(),
+                        exception.getMessage(), outputArtifacts.size());
+                cancellationRegistry.acknowledgeTerminal(executionId, ImageWorkbenchStatuses.FAILED);
+                return failure(execution, outputArtifacts, exception.getErrorCode(), exception.getMessage());
+            } catch (RuntimeException exception) {
+                log.error("image workbench execution failed, executionId={}, sessionId={}",
+                        executionId, command.getSessionId(), exception);
+                executionService.finish(execution, ImageWorkbenchStatuses.FAILED, null, "image_generation_execution_error",
+                        "图片工作台生成未能完成可信交付。", outputArtifacts.size());
+                cancellationRegistry.acknowledgeTerminal(executionId, ImageWorkbenchStatuses.FAILED);
+                return failure(execution, outputArtifacts, "image_generation_execution_error", "图片工作台生成未能完成可信交付。");
+            }
+        } finally {
+            cancellationRegistry.remove(executionId);
+        }
+    }
+
+    private String resolveExecutionId(ImageWorkbenchGenerationCommand command) {
+        String supplied = command == null ? null : command.getExecutionId();
+        return StringUtils.isNotBlank(supplied) ? supplied.trim() : UUID.randomUUID().toString();
+    }
+
+    /** 取消只收敛执行记录；已确认的输出 Artifact 保留为部分交付，不回滚。 */
+    private ImageWorkbenchResult cancelled(
+            ImageGenerationExecutionEntity execution,
+            List<ArtifactDeliveryFile> outputArtifacts
+    ) {
+        executionService.cancel(execution, outputArtifacts.size());
+        cancellationRegistry.acknowledgeTerminal(execution.getImageGenerationExecutionId(), ImageWorkbenchStatuses.CANCELLED);
+        return failure(execution, outputArtifacts, ImageWorkbenchStatuses.ERROR_CODE_CANCELLED,
+                ImageWorkbenchStatuses.CANCELLED_SUMMARY);
     }
 
     /** 只把 artifact_created 阶段交给 Artifact 登记，其他阶段不产生输出文件。 */
@@ -140,7 +210,7 @@ public class ImageWorkbenchGenerationService {
     ) {
         return ImageWorkbenchResult.builder()
                 .executionId(execution.getImageGenerationExecutionId())
-                .status("failed")
+                .status(execution.getStatus())
                 .summary(execution.getFinalSummary())
                 .mode(execution.getGenerationMode())
                 .size(execution.getRequestedSize())

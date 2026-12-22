@@ -1,5 +1,7 @@
 package com.flocier.test.auth;
 
+import com.flocier.application.agent.auth.RefreshTokenService;
+import com.flocier.application.agent.auth.UserAccountAdminService;
 import com.flocier.domain.user.model.entity.UserAccount;
 import com.flocier.domain.user.model.entity.UserAuthSession;
 import com.flocier.domain.user.model.enums.UserAccountStatus;
@@ -18,6 +20,7 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.Mockito;
 import org.mybatis.spring.SqlSessionFactoryBean;
 import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -216,6 +219,69 @@ public class UserAccountRepositoryMysqlTest {
     }
 
     @Test
+    public void shouldBreakCreateTimeTieByUserIdDescendingInSql() {
+        accountRepository = new UserAccountRepository(accountDao);
+        String prefix = LOGIN_PREFIX + "tie-" + UUID.randomUUID().toString().substring(0, 8) + "-";
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        // 同一 create_time；user_id 字典序 a < b，SQL 必须按 user_id DESC 输出 b → a。
+        String smallerId = "it-tie-" + suffix + "-a";
+        String largerId = "it-tie-" + suffix + "-b";
+        Instant sameTime = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        insertAccountWithId(smallerId, prefix + "a", "Tie A", UserRole.USER,
+                UserAccountStatus.ENABLED, sameTime);
+        insertAccountWithId(largerId, prefix + "b", "Tie B", UserRole.USER,
+                UserAccountStatus.ENABLED, sameTime);
+
+        UserAccountQuery query = UserAccountQuery.builder()
+                .q(prefix)
+                .deleted(false)
+                .limit(10)
+                .offset(0)
+                .build();
+        List<UserAccount> page = accountRepository.findPage(query);
+
+        Assert.assertEquals(2, page.size());
+        Assert.assertEquals(largerId, page.get(0).getUserId());
+        Assert.assertEquals(smallerId, page.get(1).getUserId());
+        Assert.assertEquals(2, accountRepository.count(query));
+    }
+
+    @Test
+    public void shouldEscapeLikeFromServiceThroughMysql() {
+        accountRepository = new UserAccountRepository(accountDao);
+        UserAccountAdminService adminService =
+                new UserAccountAdminService(accountRepository, Mockito.mock(RefreshTokenService.class));
+        String prefix = LOGIN_PREFIX + "svc-" + UUID.randomUUID().toString().substring(0, 8) + "-";
+        Instant base = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        UserAccount percent = insertAccount(prefix + "percent", "100%done", UserRole.USER,
+                UserAccountStatus.ENABLED, base.minusSeconds(30));
+        insertAccount(prefix + "x", "100Xdone", UserRole.USER,
+                UserAccountStatus.ENABLED, base.minusSeconds(20));
+        UserAccount underscore = insertAccount(prefix + "under", "a_b", UserRole.USER,
+                UserAccountStatus.ENABLED, base.minusSeconds(10));
+        insertAccount(prefix + "dash", "aXb", UserRole.USER,
+                UserAccountStatus.ENABLED, base.minusSeconds(5));
+
+        // 服务层接收原始通配符 "%"：必须转义为字面量，仅命中昵称含 "%" 的账号而不是全部账号。
+        UserAccountAdminService.AdminAccountPage percentPage =
+                adminService.list("%", null, null, false, 1, 10);
+        Assert.assertEquals(1, percentPage.total());
+        Assert.assertEquals(percent.getUserId(), percentPage.items().get(0).userId());
+
+        // 服务层接收 "_"：仅命中昵称含字面量下划线的账号。
+        UserAccountAdminService.AdminAccountPage underscorePage =
+                adminService.list("_", null, null, false, 1, 10);
+        Assert.assertEquals(1, underscorePage.total());
+        Assert.assertEquals(underscore.getUserId(), underscorePage.items().get(0).userId());
+
+        // 服务层接收组合文本 "100%d"：转义 % 后仍按字面量匹配。
+        UserAccountAdminService.AdminAccountPage combinedPage =
+                adminService.list("100%d", null, null, false, 1, 10);
+        Assert.assertEquals(1, combinedPage.total());
+        Assert.assertEquals(percent.getUserId(), combinedPage.items().get(0).userId());
+    }
+
+    @Test
     public void shouldLockEnabledAdminsAndPersistSoftDelete() {
         accountRepository = new UserAccountRepository(accountDao);
         String prefix = LOGIN_PREFIX + "admin-" + UUID.randomUUID().toString().substring(0, 8) + "-";
@@ -244,8 +310,13 @@ public class UserAccountRepositoryMysqlTest {
 
     private UserAccount insertAccount(String loginName, String nickname, UserRole role,
                                       UserAccountStatus status, Instant createdAt) {
+        return insertAccountWithId(UUID.randomUUID().toString(), loginName, nickname, role, status, createdAt);
+    }
+
+    private UserAccount insertAccountWithId(String userId, String loginName, String nickname, UserRole role,
+                                            UserAccountStatus status, Instant createdAt) {
         UserAccount account = UserAccount.builder()
-                .userId(UUID.randomUUID().toString())
+                .userId(userId)
                 .loginName(loginName)
                 .passwordHash("hash-" + loginName)
                 .nickname(nickname)

@@ -48,12 +48,23 @@ public class SessionTitleDefaultTest {
     }
 
     @Test
-    public void firstMessageIsTruncatedToFortyCharacters() {
-        String query = "问".repeat(60);
+    public void firstMessageIsTruncatedToMaximumLengthWithEllipsis() {
+        String query = "问".repeat(130);
 
         record("s-long", query);
 
-        Assert.assertEquals("问".repeat(40), title("s-long"));
+        String title = title("s-long");
+        Assert.assertEquals(120, title.length());
+        Assert.assertEquals("问".repeat(119) + "…", title);
+    }
+
+    @Test
+    public void firstMessageWithinMaximumLengthIsNotTruncated() {
+        String query = "问".repeat(120);
+
+        record("s-fit", query);
+
+        Assert.assertEquals(query, title("s-fit"));
     }
 
     @Test

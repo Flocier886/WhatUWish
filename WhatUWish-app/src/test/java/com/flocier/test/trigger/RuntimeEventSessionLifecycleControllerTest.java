@@ -144,6 +144,33 @@ public class RuntimeEventSessionLifecycleControllerTest {
                 .andExpect(jsonPath("$.data.capabilities.sessionLifecycle").value(false));
     }
 
+    @Test
+    public void patchAndListExposeArchivedAtAndArtifactCount() throws Exception {
+        when(lifecycle.isEnabled()).thenReturn(true);
+        RuntimeSessionSummaryDTO archived = new RuntimeSessionSummaryDTO("s-1", "已归档", "react-runtime",
+                "ARCHIVED", "问题", null, 1, 1, 0, Instant.EPOCH, Instant.EPOCH, true,
+                false, true, Instant.parse("2026-12-17T10:00:00Z"), 5);
+        when(lifecycle.update("s-1", new SessionUpdateCommand(null, null, true))).thenReturn(archived);
+        when(history.listSessions(10, null, null, true))
+                .thenReturn(new RuntimeSessionPageDTO(List.of(archived), null, false,
+                        new RuntimeSessionPageDTO.Capabilities(true)));
+
+        mockMvc.perform(patch("/api/v1/runtime-events/sessions/s-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"archived\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.archived").value(true))
+                .andExpect(jsonPath("$.data.archivedAt").isNotEmpty())
+                .andExpect(jsonPath("$.data.artifactCount").value(5));
+
+        mockMvc.perform(get("/api/v1/runtime-events/sessions")
+                        .param("limit", "10")
+                        .param("archived", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.sessions[0].archivedAt").isNotEmpty())
+                .andExpect(jsonPath("$.data.sessions[0].artifactCount").value(5));
+    }
+
     private RuntimeSessionSummaryDTO summary(String sessionId, String title, boolean pinned, boolean archived) {
         return new RuntimeSessionSummaryDTO(sessionId, title, "react-runtime", "ACTIVE", "问题", null,
                 1, 1, 0, Instant.EPOCH, Instant.EPOCH, true, pinned, archived);

@@ -8,7 +8,6 @@ import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
@@ -324,9 +323,13 @@ public class RuntimeEventSessionRegistry {
             }
         }
 
+        /**
+         * T-20261217-293（D277）：直接按 UTF-8 字节口径序列化计数（toJSONBytes），
+         * 避免旧实现先整包生成 JSON String 再编码出第二份 byte[] 的大对象复制；
+         * 字节输出与旧实现 {@code toJSONString(...).getBytes(UTF_8)} 完全一致（含 occurredAt 毫秒口径）。
+         */
         private int eventBytes(RuntimeEvent event) {
-            return JSON.toJSONString(event, SerializerFeature.DisableCircularReferenceDetect)
-                    .getBytes(StandardCharsets.UTF_8).length;
+            return JSON.toJSONBytes(event, SerializerFeature.DisableCircularReferenceDetect).length;
         }
 
         private boolean isValidPersistedProgress(RuntimeEventDraft draft) {

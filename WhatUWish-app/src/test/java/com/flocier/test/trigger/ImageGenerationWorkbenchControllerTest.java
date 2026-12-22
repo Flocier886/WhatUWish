@@ -2,7 +2,11 @@ package com.flocier.test.trigger;
 
 import com.flocier.application.agent.artifact.ArtifactContentApplicationService;
 import com.flocier.application.agent.image.ImageWorkbenchApplicationService;
+import com.flocier.application.agent.image.ImageWorkbenchCancellationService;
+import com.flocier.application.agent.image.ImageWorkbenchNotCancellableException;
+import com.flocier.application.agent.image.command.ImageWorkbenchCommand;
 import com.flocier.application.agent.image.result.ImageWorkbenchArtifactView;
+import com.flocier.application.agent.image.result.ImageWorkbenchCancelResultView;
 import com.flocier.application.agent.image.result.ImageWorkbenchHistoryItemView;
 import com.flocier.application.agent.image.result.ImageWorkbenchHistoryPageView;
 import com.flocier.application.agent.image.result.ImageWorkbenchResultView;
@@ -13,6 +17,7 @@ import com.flocier.trigger.http.ApiExceptionHandler;
 import com.flocier.trigger.http.ImageGenerationWorkbenchController;
 import com.flocier.types.artifact.exception.ArtifactContentAccessException;
 import com.flocier.types.artifact.model.ArtifactAccessState;
+import com.flocier.types.auth.exception.ResourceAccessDeniedException;
 import com.flocier.types.file.exception.ConversationFileAccessException;
 import com.flocier.types.imagegeneration.exception.WorkbenchImageGenerationException;
 import java.io.ByteArrayInputStream;
@@ -20,6 +25,8 @@ import java.time.Instant;
 import java.util.List;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -27,12 +34,15 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
+import static org.junit.Assert.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -42,15 +52,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /** 工作台 HTTP 合同只暴露 execution 和受控 Artifact，不回落到 Runtime API。 */
 public class ImageGenerationWorkbenchControllerTest {
     private ImageWorkbenchApplicationService imageWorkbenchService;
+    private ImageWorkbenchCancellationService cancellationService;
     private ArtifactContentApplicationService artifactContentService;
     private MockMvc mockMvc;
 
     @Before
     public void setUp() {
         imageWorkbenchService = mock(ImageWorkbenchApplicationService.class);
+        cancellationService = mock(ImageWorkbenchCancellationService.class);
         artifactContentService = mock(ArtifactContentApplicationService.class);
         mockMvc = MockMvcBuilders.standaloneSetup(new ImageGenerationWorkbenchController(
-                imageWorkbenchService, artifactContentService))
+                imageWorkbenchService, cancellationService, artifactContentService))
                 .setControllerAdvice(new ApiExceptionHandler())
                 .build();
     }
@@ -243,6 +255,88 @@ public class ImageGenerationWorkbenchControllerTest {
                         .param("pageSize", "12"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("FILE_SESSION_FORBIDDEN"))
+                .andExpect(jsonPath("$.error.code").value("NOT_FOUND"));
+    }
+
+    @Test
+    public void shouldForwardOptionalClientExecutionIdToGenerateCommand() throws Exception {
+        when(imageWorkbenchService.generate(any())).thenReturn(ImageWorkbenchResultView.builder()
+                .executionId("client-execution-1").status("completed").artifacts(List.of()).build());
+
+        mockMvc.perform(multipart("/api/v1/image-generation-workbench/generations")
+                        .param("sessionId", "workspace-session")
+                        .param("executionId", "client-execution-1")
+                        .param("prompt", "生成海报"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.executionId").value("client-execution-1"));
+
+        ArgumentCaptor<ImageWorkbenchCommand> captor = ArgumentCaptor.forClass(ImageWorkbenchCommand.class);
+        verify(imageWorkbenchService).generate(captor.capture());
+        assertEquals("client-execution-1", captor.getValue().getExecutionId());
+    }
+
+    @Test
+    public void shouldAcceptCancelWhileGenerationIsRunning() throws Exception {
+        when(cancellationService.cancel("workbench-execution-1")).thenReturn(
+                ImageWorkbenchCancelResultView.builder()
+                        .executionId("workbench-execution-1")
+                        .status("cancelling")
+                        .accepted(true)
+                        .retryable(true)
+                        .build());
+
+        mockMvc.perform(post("/api/v1/image-generation-workbench/executions/workbench-execution-1/cancel"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("0000"))
+                .andExpect(jsonPath("$.info").value("已请求停止"))
+                .andExpect(jsonPath("$.data.executionId").value("workbench-execution-1"))
+                .andExpect(jsonPath("$.data.status").value("cancelling"))
+                .andExpect(jsonPath("$.data.accepted").value(true))
+                .andExpect(jsonPath("$.data.retryable").value(true))
+                .andExpect(content().string(not(containsString("storageKey"))));
+    }
+
+    @Test
+    public void shouldReturnIdempotentTerminalStateWhenAlreadyCompleted() throws Exception {
+        when(cancellationService.cancel("workbench-execution-1")).thenReturn(
+                ImageWorkbenchCancelResultView.builder()
+                        .executionId("workbench-execution-1")
+                        .status("completed")
+                        .accepted(false)
+                        .retryable(false)
+                        .build());
+
+        mockMvc.perform(post("/api/v1/image-generation-workbench/executions/workbench-execution-1/cancel"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("0000"))
+                .andExpect(jsonPath("$.info").value("图片生成已结束"))
+                .andExpect(jsonPath("$.data.status").value("completed"))
+                .andExpect(jsonPath("$.data.accepted").value(false))
+                .andExpect(jsonPath("$.data.retryable").value(false));
+    }
+
+    @Test
+    public void shouldMapNotCancellableToStableConflict() throws Exception {
+        when(cancellationService.cancel("workbench-execution-1"))
+                .thenThrow(new ImageWorkbenchNotCancellableException("workbench-execution-1"));
+
+        mockMvc.perform(post("/api/v1/image-generation-workbench/executions/workbench-execution-1/cancel"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("image_generation_not_cancellable"))
+                .andExpect(jsonPath("$.error.code").value("CONFLICT"))
+                .andExpect(jsonPath("$.error.action").value("REFRESH"))
+                .andExpect(jsonPath("$.error.retryable").value(false))
+                .andExpect(header().exists("X-Trace-Id"));
+    }
+
+    @Test
+    public void shouldHideMissingOrCrossUserExecutionAsNotFound() throws Exception {
+        when(cancellationService.cancel("hidden-execution"))
+                .thenThrow(new ResourceAccessDeniedException("RESOURCE_NOT_FOUND", "图片生成记录不存在或已被删除"));
+
+        mockMvc.perform(post("/api/v1/image-generation-workbench/executions/hidden-execution/cancel"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"))
                 .andExpect(jsonPath("$.error.code").value("NOT_FOUND"));
     }
 

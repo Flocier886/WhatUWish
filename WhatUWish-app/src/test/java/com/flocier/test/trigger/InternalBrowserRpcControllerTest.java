@@ -31,6 +31,21 @@ public class InternalBrowserRpcControllerTest {
     }
 
     @Test
+    public void legacyExampleLiteralIsNotTreatedAsLoopback() {
+        BrowserRelayApplicationService service = mock(BrowserRelayApplicationService.class);
+        InternalBrowserRpcController controller = new InternalBrowserRpcController(service, new BrowserRelayProperties());
+
+        // OM-06/D022：远程地址是任意字符串也不能借历史残留字面量通过 loopback 鉴权。
+        Map<String, Object> response = controller.rpc(
+                "{\"id\":\"rpc-1\",\"userId\":\"user-a\",\"action\":\"tabs\"}",
+                request("https://example.net/id/garnet", null));
+
+        assertEquals(false, response.get("ok"));
+        assertEquals("unauthorized", response.get("errorCode"));
+        verifyNoInteractions(service);
+    }
+
+    @Test
     public void nonLoopbackWithoutSecretIsRejectedBeforeExecution() {
         BrowserRelayApplicationService service = mock(BrowserRelayApplicationService.class);
         InternalBrowserRpcController controller = new InternalBrowserRpcController(service, new BrowserRelayProperties());

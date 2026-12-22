@@ -135,7 +135,7 @@ public class DeepSearchRuntimeFactService {
                 .build();
         RuntimeEventLedgerEntity fact = richProgressRecordingService.record(command).getFact();
         updateExecution(execution, event, artifactId(artifactRegistration), now);
-        artifactRegistrationService.publishCreatedAfterCommit(artifactRegistration, context);
+        artifactRegistrationService.publishCreatedAfterCommit(artifactRegistration, context, invocation.getStepNo());
         return EventHandlingResult.persistedResult(fact);
     }
 

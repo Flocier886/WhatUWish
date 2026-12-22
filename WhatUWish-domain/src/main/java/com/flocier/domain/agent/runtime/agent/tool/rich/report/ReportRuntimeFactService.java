@@ -108,7 +108,7 @@ public class ReportRuntimeFactService {
                 .build();
         RuntimeEventLedgerEntity fact = richProgressRecordingService.record(command).getFact();
         updateExecution(execution, event, artifactId(artifactRegistration));
-        artifactRegistrationService.publishCreatedAfterCommit(artifactRegistration, context);
+        artifactRegistrationService.publishCreatedAfterCommit(artifactRegistration, context, invocation.getStepNo());
         return EventHandlingResult.persistedResult(fact);
     }
 

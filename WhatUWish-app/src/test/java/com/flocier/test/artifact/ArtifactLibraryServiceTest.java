@@ -1,16 +1,20 @@
 package com.flocier.test.artifact;
 
 import com.alibaba.fastjson.JSON;
+import com.flocier.application.agent.artifact.library.ArtifactBatchDeleteResult;
 import com.flocier.application.agent.artifact.library.ArtifactLibraryPage;
 import com.flocier.application.agent.artifact.library.ArtifactLibraryService;
 import com.flocier.domain.agent.artifact.view.ArtifactViewV1;
 import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.RunLedgerEntity;
 import com.flocier.domain.agent.ledger.model.entity.SessionLedgerEntity;
+import com.flocier.domain.agent.ledger.model.entity.ToolInvocationLedgerEntity;
+import com.flocier.domain.agent.ledger.service.LedgerFactService;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryArtifactLedgerRepository;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryConversationFileRepository;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryRunLedgerRepository;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemorySessionLedgerRepository;
+import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryToolInvocationLedgerRepository;
 import com.flocier.infrastructure.artifact.adapter.LocalArtifactContentStoreBackend;
 import com.flocier.infrastructure.artifact.service.RoutingArtifactContentStore;
 import com.flocier.types.auth.AuthenticatedUser;
@@ -29,7 +33,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -51,6 +57,8 @@ public class ArtifactLibraryServiceTest {
     private final InMemoryRunLedgerRepository runs = new InMemoryRunLedgerRepository();
     private final InMemorySessionLedgerRepository sessions = new InMemorySessionLedgerRepository();
     private final InMemoryConversationFileRepository files = new InMemoryConversationFileRepository();
+    private final InMemoryToolInvocationLedgerRepository toolInvocations =
+            new InMemoryToolInvocationLedgerRepository();
     private final InMemoryArtifactLedgerRepository artifacts =
             new InMemoryArtifactLedgerRepository(runs, sessions, files);
     private ArtifactLibraryService service;
@@ -63,7 +71,7 @@ public class ArtifactLibraryServiceTest {
     public void setUp() throws Exception {
         store = new RoutingArtifactContentStore(List.of(
                 new LocalArtifactContentStoreBackend(temporary.getRoot().toString())));
-        service = new ArtifactLibraryService(artifacts, artifacts, runs, sessions, files, store, false);
+        service = new ArtifactLibraryService(artifacts, artifacts, runs, sessions, files, toolInvocations, store, false);
 
         sessions.save(SessionLedgerEntity.builder().sessionId("s-a").userId("user-a").build());
         sessions.save(SessionLedgerEntity.builder().sessionId("s-b").userId("user-b").build());
@@ -207,7 +215,7 @@ public class ArtifactLibraryServiceTest {
     public void deletedSessionArtifactsAreHiddenWhenLifecycleEnabled() {
         bind("user-a", UserRole.USER);
         ArtifactLibraryService lifecycle = new ArtifactLibraryService(artifacts, artifacts, runs, sessions, files,
-                store, true);
+                toolInvocations, store, true);
         assertEquals(3, lifecycle.list(null, null, null, null, null).items().size());
 
         sessions.findBySessionId("s-a").orElseThrow().setDeletedAt(Instant.now());
@@ -224,6 +232,142 @@ public class ArtifactLibraryServiceTest {
                 () -> service.list(null, null, null, "s-b", null));
         assertEquals("ARTIFACT_SESSION_FORBIDDEN", denied.getCode());
         assertNotEquals(0, service.list(null, null, null, "s-a", null).items().size());
+    }
+
+    @Test
+    public void completedRunProjectsPersistedPrimaryAndToolStepNo() throws Exception {
+        runs.save(RunLedgerEntity.builder().runId("run-primary").sessionId("s-a").userId("user-a")
+                .status("COMPLETED").queryText("整理本周周报")
+                .ext(Map.of(LedgerFactService.PRIMARY_ARTIFACT_ID_ATTRIBUTE, "p-two"))
+                .build());
+        write("a/p-one.md");
+        write("a/p-two.md");
+        ArtifactLedgerEntity p1 = artifact("run-primary", "s-a", "p-one", "初稿.md", "report", t1,
+                "a/p-one.md", "初稿");
+        p1.setToolInvocationId("tool-1");
+        ArtifactLedgerEntity p2 = artifact("run-primary", "s-a", "p-two", "终稿.md", "report", t2,
+                "a/p-two.md", "终稿");
+        p2.setToolInvocationId("tool-2");
+        artifacts.save(p1);
+        artifacts.save(p2);
+        toolInvocations.save(ToolInvocationLedgerEntity.builder()
+                .toolInvocationId("tool-1").runId("run-primary").stepNo(3).build());
+        toolInvocations.save(ToolInvocationLedgerEntity.builder()
+                .toolInvocationId("tool-2").runId("run-primary").stepNo(4).build());
+        bind("user-a", UserRole.USER);
+
+        ArtifactViewV1 primary = service.detail("p-two");
+        ArtifactViewV1 other = service.detail("p-one");
+
+        assertEquals(Boolean.TRUE, primary.getPrimary());
+        assertEquals(Integer.valueOf(4), primary.getProvenance().getStepNo());
+        assertEquals("整理本周周报", primary.getProvenance().getRunTask());
+        assertEquals(Boolean.FALSE, other.getPrimary());
+        assertEquals(Integer.valueOf(3), other.getProvenance().getStepNo());
+        String json = JSON.toJSONString(service.list(null, null, null, null, null));
+        assertTrue(json.contains("\"primary\":true"));
+        assertTrue(json.contains("\"stepNo\":4"));
+    }
+
+    @Test
+    public void completedRunWithoutPersistedPrimaryFallsBackToFirstDeliverable() throws Exception {
+        runs.save(RunLedgerEntity.builder().runId("run-fallback").sessionId("s-a").userId("user-a")
+                .status("COMPLETED").build());
+        write("a/f-early.md");
+        write("a/f-late.md");
+        artifacts.save(artifact("run-fallback", "s-a", "f-late", "晚.md", "report", t2,
+                "a/f-late.md", "晚"));
+        artifacts.save(artifact("run-fallback", "s-a", "f-early", "早.md", "report", t1,
+                "a/f-early.md", "早"));
+        bind("user-a", UserRole.USER);
+
+        assertEquals(Boolean.TRUE, service.detail("f-early").getPrimary());
+        assertEquals(Boolean.FALSE, service.detail("f-late").getPrimary());
+    }
+
+    @Test
+    public void failedAndRunningRunsKeepPrimaryAndMissingStepNoNull() throws Exception {
+        runs.save(RunLedgerEntity.builder().runId("run-failed").sessionId("s-a").userId("user-a")
+                .status("FAILED")
+                .ext(Map.of(LedgerFactService.PRIMARY_ARTIFACT_ID_ATTRIBUTE, "failed-art"))
+                .build());
+        runs.save(RunLedgerEntity.builder().runId("run-running").sessionId("s-a").userId("user-a")
+                .status("RUNNING")
+                .ext(Map.of(LedgerFactService.PRIMARY_ARTIFACT_ID_ATTRIBUTE, "running-art"))
+                .build());
+        write("a/failed.md");
+        write("a/running.md");
+        ArtifactLedgerEntity failed = artifact("run-failed", "s-a", "failed-art", "失败.md", "report", t1,
+                "a/failed.md", "失败");
+        failed.setToolInvocationId("missing-tool");
+        artifacts.save(failed);
+        ArtifactLedgerEntity running = artifact("run-running", "s-a", "running-art", "运行中.md", "report", t1,
+                "a/running.md", "运行中");
+        running.setToolInvocationId("missing-tool-running");
+        artifacts.save(running);
+        bind("user-a", UserRole.USER);
+
+        ArtifactViewV1 failedView = service.detail("failed-art");
+        ArtifactViewV1 runningView = service.detail("running-art");
+
+        assertNull(failedView.getPrimary());
+        assertNull(failedView.getProvenance().getStepNo());
+        assertNull(runningView.getPrimary());
+        assertNull(runningView.getProvenance().getStepNo());
+    }
+
+    @Test
+    public void batchDeleteReturnsPerItemStatusesWithoutLeakingCrossUserExistence() {
+        bind("user-a", UserRole.USER);
+
+        ArtifactBatchDeleteResult result = service.deleteBatch(
+                List.of("a-one", "a-two", "b-one", "missing", "a-one"));
+
+        assertEquals(4, result.requested());
+        assertEquals(2, result.deleted());
+        assertEquals(2, result.notFound());
+        assertEquals(List.of(
+                new ArtifactBatchDeleteResult.Item("a-one", ArtifactBatchDeleteResult.STATUS_DELETED),
+                new ArtifactBatchDeleteResult.Item("a-two", ArtifactBatchDeleteResult.STATUS_DELETED),
+                new ArtifactBatchDeleteResult.Item("b-one", ArtifactBatchDeleteResult.STATUS_NOT_FOUND),
+                new ArtifactBatchDeleteResult.Item("missing", ArtifactBatchDeleteResult.STATUS_NOT_FOUND)),
+                result.items());
+        assertEquals(1, service.list(null, null, null, null, null).items().size());
+
+        ArtifactBatchDeleteResult repeated = service.deleteBatch(List.of("a-one"));
+        assertEquals(1, repeated.deleted());
+        assertEquals(ArtifactBatchDeleteResult.STATUS_DELETED, repeated.items().get(0).status());
+    }
+
+    @Test
+    public void batchDeleteRejectsEmptyBlankAndOverLimitRequests() {
+        bind("user-a", UserRole.USER);
+
+        BadRequestException empty = assertThrows(BadRequestException.class,
+                () -> service.deleteBatch(List.of()));
+        assertEquals("INVALID_BATCH_ARTIFACTS", empty.getCode());
+        BadRequestException blank = assertThrows(BadRequestException.class,
+                () -> service.deleteBatch(java.util.Arrays.asList("a-one", " ")));
+        assertEquals("INVALID_BATCH_ARTIFACTS", blank.getCode());
+
+        List<String> tooMany = new ArrayList<>();
+        for (int index = 0; index < 51; index++) {
+            tooMany.add("id-" + index);
+        }
+        BadRequestException limit = assertThrows(BadRequestException.class,
+                () -> service.deleteBatch(tooMany));
+        assertEquals("BATCH_LIMIT_EXCEEDED", limit.getCode());
+    }
+
+    @Test
+    public void requireReadableInOrderRejectsWholeBatchOnFirstCrossUserOrMissing() throws Exception {
+        bind("user-a", UserRole.USER);
+
+        ResourceAccessDeniedException denied = assertThrows(ResourceAccessDeniedException.class,
+                () -> service.requireReadableInOrder(List.of("a-one", "b-one")));
+        assertEquals("ARTIFACT_NOT_FOUND", denied.getCode());
+        assertEquals(3, service.list(null, null, null, null, null).items().size());
+        assertEquals("a-one", service.requireReadableInOrder(List.of("a-one")).get(0).getArtifactId());
     }
 
     private ArtifactLedgerEntity artifact(String runId, String sessionId, String artifactId, String name,

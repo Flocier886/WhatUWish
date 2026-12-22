@@ -4,6 +4,7 @@ import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
 import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
+import com.flocier.domain.agent.runtime.agent.tool.cli.CliArtifactLease;
 import com.flocier.domain.agent.runtime.agent.tool.python.PythonToolClient;
 import com.flocier.domain.agent.runtime.agent.tool.python.PythonToolResponseEntity;
 import com.flocier.domain.agent.runtime.workspace.RunWorkspaceService;
@@ -99,6 +100,8 @@ public class WebFetchTool implements BaseTool {
             if (context == null) throw new IllegalArgumentException("缺少会话上下文");
             Path target = workspace.writable(context, relative);
             workspace.checkWriteBudget(context, target, bytes.length);
+            // OM-08：并行 CLI 捕获期间登记本工具写入，避免被 workspace-diff 误归属。
+            CliArtifactLease.claimExternalWrite(workspace.root(context), target);
             Files.createDirectories(target.getParent());
             Files.write(target, bytes, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
                     StandardOpenOption.WRITE);

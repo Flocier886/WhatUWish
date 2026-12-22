@@ -92,6 +92,19 @@ public class WorkspaceArtifactRegistrationService {
         return register(context, path, toolCallId, "host_cli", "host_cli");
     }
 
+    /**
+     * P1-1：workspace_write / workspace_edit 写入 outputs/ 后自动登记为可交付产物。
+     * 仅接受 outputs/ 路径并校验对应工具调用；与 workspace_register 共用同一逻辑产物身份，
+     * 同内容 no-op、内容变化只更新当前版本，不新增产物。
+     */
+    public Map<String, Object> registerWorkspaceOutput(AgentContext context, Path path, String toolCallId,
+                                                       String toolName) throws Exception {
+        if (!"workspace_write".equals(toolName) && !"workspace_edit".equals(toolName))
+            throw new IllegalArgumentException("不支持的工作区写入来源");
+        workspace.writable(context, workspace.relative(context, path));
+        return register(context, path, toolCallId, toolName, toolName);
+    }
+
     public Map<String, Object> registerCanvasHtml(AgentContext context, Path path, String toolCallId) throws Exception {
         workspace.writable(context, workspace.relative(context, path));
         return register(context, path, toolCallId, "canvas_publish", "canvas_publish");
@@ -167,7 +180,7 @@ public class WorkspaceArtifactRegistrationService {
                 throw new IllegalStateException("Artifact 版本更新冲突");
             }
             if (result.isCreated()) {
-                publishSafely(result.getEntity(), context);
+                publishSafely(result.getEntity(), context, invocation.getStepNo());
             }
             bindRuntime(context, toolCallId, invocation, result.getEntity(), metadata);
             return result(result.getEntity(), relative, result.isCreated(), result.isUpdated(), result.getReason());
@@ -190,9 +203,9 @@ public class WorkspaceArtifactRegistrationService {
         }
     }
 
-    private void publishSafely(ArtifactLedgerEntity artifact, AgentContext context) {
+    private void publishSafely(ArtifactLedgerEntity artifact, AgentContext context, Integer stepNo) {
         try {
-            publisher.publishAfterCommit(events.artifactCreated(artifact, context.getAttribute("agentId")));
+            publisher.publishAfterCommit(events.artifactCreated(artifact, context.getAttribute("agentId"), stepNo));
         } catch (RuntimeException deliveryFailure) {
             log.warn("产物已登记，但 Live 事件发布失败, artifactId={}", artifact.getArtifactId(), deliveryFailure);
         }

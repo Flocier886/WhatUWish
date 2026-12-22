@@ -6,8 +6,11 @@ import com.flocier.domain.agent.artifact.content.ArtifactContentRemover;
 import com.flocier.domain.agent.artifact.content.ArtifactContentWriteRequest;
 import com.flocier.domain.agent.artifact.content.ArtifactContentWriter;
 import com.flocier.domain.agent.artifact.content.ArtifactStoredContent;
+import com.flocier.domain.agent.runtime.event.ArtifactCreatedPayload;
+import com.flocier.domain.agent.runtime.event.RuntimeEventDraft;
 import com.flocier.domain.agent.runtime.event.RuntimeEventMapper;
 import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
+import com.flocier.domain.agent.runtime.artifact.selection.ArtifactSelectionResult;
 import com.flocier.domain.agent.runtime.workspace.RunWorkspaceService;
 import com.flocier.domain.agent.runtime.workspace.WorkspaceArtifactRegistrationService;
 import com.flocier.domain.agent.ledger.adapter.repository.IArtifactLedgerRepository;
@@ -29,9 +32,11 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -193,6 +198,75 @@ public class WorkspaceArtifactRegistrationServiceTest {
 
     private static String previewKind(ArtifactLedgerEntity artifact) {
         return JSON.parseObject(artifact.getMetadataJson()).getJSONObject("preview").getString("kind");
+    }
+
+    @Test
+    public void bindRuntimeSourcesEnterRegistryAsPrimaryAndCarryToolStepNo() throws Exception {
+        List<String> sources = List.of("workspace_register", "host_cli", "canvas_publish",
+                "browser", "agent_browser");
+        for (String source : sources) {
+            String runId = "run-" + source;
+            LocalArtifactContentStoreBackend backend =
+                    new LocalArtifactContentStoreBackend(temporary.newFolder("store-" + source).getPath());
+            RunWorkspaceService workspace = new RunWorkspaceService(
+                    new RoutingArtifactContentStore(List.of(backend)),
+                    new InMemoryConversationFileRepository(),
+                    temporary.newFolder("runs-" + source).getPath());
+            AgentContext context = AgentContext.builder().sessionId("session-" + source)
+                    .requestId("request-" + source).traceId("trace-" + source).build();
+            context.setAttribute("runId", runId);
+            context.setAttribute("agentId", "agent-1");
+            workspace.prepare(context, List.of());
+            try {
+                String extension = "browser".equals(source) || "agent_browser".equals(source) ? "png" : "md";
+                Path output = workspace.writable(context, "outputs/" + source + "." + extension);
+                if ("png".equals(extension)) {
+                    Files.write(output, new byte[]{(byte) 137, 80, 78, 71, 13, 10, 26, 10, 0, 0});
+                } else {
+                    Files.writeString(output, "# " + source);
+                }
+                IToolInvocationLedgerRepository invocations = mock(IToolInvocationLedgerRepository.class);
+                when(invocations.findByRunId(runId)).thenReturn(List.of(ToolInvocationLedgerEntity.builder()
+                        .toolInvocationId("inv-" + source).toolCallId("call-" + source)
+                        .toolName(source).stepNo(5).build()));
+                InMemoryArtifactLedgerRepository artifacts = new InMemoryArtifactLedgerRepository();
+                LedgerRecordingService ledger = new LedgerRecordingService(
+                        new InMemorySessionLedgerRepository(), new InMemoryRunLedgerRepository(),
+                        new InMemoryLlmInvocationLedgerRepository(),
+                        new InMemoryToolInvocationLedgerRepository(), artifacts);
+                List<RuntimeEventDraft> published = new ArrayList<>();
+                WorkspaceArtifactRegistrationService registration = new WorkspaceArtifactRegistrationService(
+                        workspace, request -> new ArtifactStoredContent(request.getContent().length),
+                        mock(ArtifactContentRemover.class), artifacts, invocations, ledger,
+                        new RuntimeEventMapper(), published::add, "local_artifact_storage", "");
+
+                Map<String, Object> result = switch (source) {
+                    case "host_cli" -> registration.registerHostCliOutput(context, output, "call-" + source);
+                    case "canvas_publish" -> registration.registerCanvasHtml(context, output, "call-" + source);
+                    case "browser", "agent_browser" -> registration.registerBrowserScreenshot(
+                            context, output, "call-" + source, source);
+                    default -> registration.register(context, output, "call-" + source);
+                };
+
+                String artifactId = String.valueOf(result.get("artifactId"));
+                ArtifactLedgerEntity saved = artifacts.findByArtifactId(artifactId).orElseThrow();
+                assertEquals(source, saved.getSourceName());
+                var bindings = context.requireArtifactRuntimeRegistry().listDeliverableOutputs();
+                assertEquals(1, bindings.size());
+                assertEquals(artifactId, bindings.get(0).getDescriptor().getArtifactId());
+                assertEquals(source, bindings.get(0).getSource().getToolName());
+                ArtifactSelectionResult selection = ArtifactSelectionResult.builder()
+                        .summaryText("done").fileList(bindings).explicitSelection(false).build();
+                assertEquals("bindRuntime source must be eligible as primary: " + source,
+                        artifactId, selection.primaryArtifactId());
+                assertEquals(1, published.size());
+                ArtifactCreatedPayload payload = (ArtifactCreatedPayload) published.get(0).getPayload();
+                assertEquals("stepNo must come from linked tool invocation: " + source,
+                        Integer.valueOf(5), payload.getView().getProvenance().getStepNo());
+            } finally {
+                workspace.finish(context);
+            }
+        }
     }
 
     @Test

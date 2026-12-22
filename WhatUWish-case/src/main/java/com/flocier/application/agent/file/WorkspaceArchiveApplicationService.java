@@ -62,36 +62,54 @@ public class WorkspaceArchiveApplicationService {
             return WorkspaceArchive.empty(fileName);
         }
 
-        long totalBytes = 0;
+        // 先按元数据快速失败（避免明显超限时仍开始读取/打包）。
+        long declaredTotalBytes = 0;
         for (ConversationFileView file : ready) {
             if (file.size() > maxFileBytes) {
                 throw new WorkspaceArchiveLimitException(CODE_FILE_TOO_LARGE,
                         "单个文件超过打包大小限制");
             }
-            long next = totalBytes + file.size();
-            if (next < totalBytes || next > maxTotalBytes) {
+            long next = declaredTotalBytes + file.size();
+            if (next < declaredTotalBytes || next > maxTotalBytes) {
                 throw new WorkspaceArchiveLimitException(CODE_TOTAL_TOO_LARGE,
                         "工作区文件总量超过打包大小限制");
             }
-            totalBytes = next;
+            declaredTotalBytes = next;
         }
 
         Path temp = null;
         try {
             temp = Files.createTempFile("workspace-archive-", ".zip");
             Set<String> usedNames = new HashSet<>();
+            long actualTotalBytes = 0;
             try (OutputStream output = Files.newOutputStream(temp);
                  ZipOutputStream zip = new ZipOutputStream(output, StandardCharsets.UTF_8)) {
                 for (ConversationFileView file : ready) {
                     String entryName = uniqueName(safeFileName(file.name()), usedNames);
                     zip.putNextEntry(new ZipEntry(entryName));
+                    long entryBytes = 0;
+                    byte[] buffer = new byte[8192];
                     try (InputStream content = files.download(sessionId, file.fileId())) {
-                        content.transferTo(zip);
+                        int read;
+                        while ((read = content.read(buffer)) != -1) {
+                            entryBytes += read;
+                            // 按实际写出字节二次核验：元数据可能小于真实内容或限额边界漂移。
+                            if (entryBytes > maxFileBytes) {
+                                throw new WorkspaceArchiveLimitException(CODE_FILE_TOO_LARGE,
+                                        "单个文件超过打包大小限制");
+                            }
+                            if (entryBytes > maxTotalBytes - actualTotalBytes) {
+                                throw new WorkspaceArchiveLimitException(CODE_TOTAL_TOO_LARGE,
+                                        "工作区文件总量超过打包大小限制");
+                            }
+                            zip.write(buffer, 0, read);
+                        }
                     }
                     zip.closeEntry();
+                    actualTotalBytes += entryBytes;
                 }
             }
-            return new WorkspaceArchive(temp, fileName, ready.size(), totalBytes, Files.size(temp));
+            return new WorkspaceArchive(temp, fileName, ready.size(), actualTotalBytes, Files.size(temp));
         } catch (IOException | RuntimeException failure) {
             deleteQuietly(temp);
             if (failure instanceof RuntimeException runtime) {

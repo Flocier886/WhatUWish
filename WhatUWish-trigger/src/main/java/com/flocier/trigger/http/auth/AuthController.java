@@ -8,6 +8,7 @@ import com.flocier.api.dto.AuthTokenResponseDTO;
 import com.flocier.api.response.Response;
 import com.flocier.application.agent.auth.AuthApplicationService;
 import com.flocier.application.agent.auth.LoginRateLimiter;
+import com.flocier.application.agent.auth.RegisterRateLimiter;
 import com.flocier.types.auth.AuthenticatedUser;
 import com.flocier.types.auth.UserRequestContext;
 import com.flocier.types.auth.config.AuthProperties;
@@ -36,10 +37,13 @@ public class AuthController {
     private final AuthApplicationService authApplicationService;
     private final AuthProperties authProperties;
     private final LoginRateLimiter loginRateLimiter;
+    private final RegisterRateLimiter registerRateLimiter;
 
     @PostMapping("/register")
     public ResponseEntity<Response<AuthTokenResponseDTO>> register(@RequestBody AuthRegisterRequestDTO request,
                                                                    HttpServletRequest httpRequest) {
+        // 进入注册编排前先按客户端 IP 限流；响应与账号是否存在无关。
+        registerRateLimiter.checkAndRecord(clientIp(httpRequest));
         AuthApplicationService.AuthTokenResult result = authApplicationService.register(
                 request.getLoginName(), request.getPassword(), request.getNickname(),
                 clientInfo(httpRequest), Instant.now());

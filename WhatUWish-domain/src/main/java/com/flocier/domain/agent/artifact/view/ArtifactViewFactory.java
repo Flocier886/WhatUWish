@@ -32,23 +32,38 @@ public final class ArtifactViewFactory {
     /** 兼容旧调用：没有 Run 任务文本时 provenance.runTask 为 null。 */
     public static ArtifactViewV1 fromLive(ArtifactLedgerEntity artifact, ArtifactDeliveryFile delivery,
                                           String reference) {
-        return fromLive(artifact, delivery, reference, null);
+        return fromLive(artifact, delivery, reference, null, null, null);
     }
 
-    /** 实时 ARTIFACT_CREATED：primary 在实时阶段固定未知。 */
+    /** 兼容旧调用：没有 stepNo / primary 信息时保持 null（实时创建阶段 primary 仍未知）。 */
     public static ArtifactViewV1 fromLive(ArtifactLedgerEntity artifact, ArtifactDeliveryFile delivery,
                                           String reference, String runTask) {
+        return fromLive(artifact, delivery, reference, runTask, null, null);
+    }
+
+    /** 实时 ARTIFACT_CREATED：stepNo 来自工具调用账本（缺失时 null），primary 保持未知。 */
+    public static ArtifactViewV1 fromLive(ArtifactLedgerEntity artifact, ArtifactDeliveryFile delivery,
+                                          String reference, String runTask, Integer stepNo) {
+        return fromLive(artifact, delivery, reference, runTask, stepNo, null);
+    }
+
+    /**
+     * 实时/产物库共用投影：primary 仅由只读宿主传入（实时创建事件保持 null）；
+     * stepNo 只接受稳定账本来源的工具步骤号，缺失保持 null，不伪造数字。
+     */
+    public static ArtifactViewV1 fromLive(ArtifactLedgerEntity artifact, ArtifactDeliveryFile delivery,
+                                          String reference, String runTask, Integer stepNo, Boolean primary) {
         ArtifactViewProvenance provenance = ArtifactViewProvenance.builder()
                 .sourceType(artifact == null ? null : blankToNull(artifact.getSourceType()))
                 .sourceName(artifact == null ? null : blankToNull(artifact.getSourceName()))
                 .toolInvocationId(artifact == null ? null : blankToNull(artifact.getToolInvocationId()))
                 .toolCallId(artifact == null ? null : blankToNull(artifact.getToolCallId()))
-                .stepNo(null)
+                .stepNo(stepNo)
                 .stage(delivery == null ? null : blankToNull(delivery.getSourceStage()))
                 .runTask(sanitizeRunTask(runTask))
                 .build();
         return build(delivery, reference, visibility(artifact == null ? null : artifact.getVisibility()),
-                metadataRelativePath(artifact == null ? null : artifact.getMetadataJson()), provenance, null, null,
+                metadataRelativePath(artifact == null ? null : artifact.getMetadataJson()), provenance, primary, null,
                 artifact == null ? null : artifact.getRunId(),
                 artifact == null ? null : artifact.getSessionId(),
                 artifact == null ? null : originFileName(artifact.getFileName()),
@@ -74,7 +89,7 @@ public final class ArtifactViewFactory {
                 .sourceName(artifact == null ? null : blankToNull(artifact.getSourceName()))
                 .toolInvocationId(artifact == null ? null : blankToNull(artifact.getToolInvocationId()))
                 .toolCallId(artifact == null ? null : blankToNull(artifact.getToolCallId()))
-                .stepNo(null)
+                .stepNo(artifact == null ? null : artifact.getStepNo())
                 .stage(delivery == null ? null : blankToNull(delivery.getSourceStage()))
                 .runTask(sanitizeRunTask(runTask))
                 .build();

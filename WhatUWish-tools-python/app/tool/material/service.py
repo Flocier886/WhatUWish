@@ -16,6 +16,12 @@ from app.tool.material.observation import project as project_observation
 from app.tool.docgen.runtime import RUNNERS as DOCGEN_RUNNERS, execute_docgen
 from app.runtime.cancellation import CancellationToken, ensure_not_cancelled
 from app.runtime.models import ToolContext as RuntimeToolContext, ToolExecuteResponse
+from app.tool.source_boundary import (
+    SourceBoundaryBlockedError,
+    blocked_response,
+    is_request_blocked,
+    policy_scope,
+)
 
 _MAX_OUTPUT = 32 * 1024 * 1024
 _MAX_OUTPUT_TOTAL = 64 * 1024 * 1024
@@ -178,6 +184,9 @@ def execute_material(name: str, arguments: dict[str, Any], context: RuntimeToolC
                      workspace_root: str,
                      cancellation: CancellationToken | None = None) -> ToolExecuteResponse:
     """解析共享工作区中的文件，并把新输出路径交给 Java 登记。"""
+    # 与 Java 执行层同一口径：先按工具名/参数做策略判定，再进入工作区与网络入口。
+    if is_request_blocked(name, arguments, context):
+        return blocked_response(name)
     try:
         ensure_not_cancelled(cancellation, "material_cancelled")
         tool = resolve_tool(name)
@@ -223,7 +232,9 @@ def execute_material(name: str, arguments: dict[str, Any], context: RuntimeToolC
             kernel_context = ToolContext(session_id=context.session_id, request_id=context.request_id,
                                          temp_dir=str(output_root), extra={"temp_dir": str(output_root)})
             if name in DOCGEN_RUNNERS:
-                result = execute_docgen(name, clean, root, context.request_id)
+                # 在 docgen 内部（含存储模板 generate、远程图片）抓取入口上也保持策略纵深。
+                with policy_scope(context):
+                    result = execute_docgen(name, clean, root, context.request_id)
             elif name == "pdf_structure":
                 from app.tool.material.docread.pdf.pdf_research_core import extract_structure
                 result = extract_structure(clean["file_path"])
@@ -321,11 +332,12 @@ def execute_material(name: str, arguments: dict[str, Any], context: RuntimeToolC
             return ToolExecuteResponse(success=True, output=observation, llmObservation=observation,
                                        structured={"result": summary},
                                        materialOutputs=material_outputs)
-    except Exception as exc:
-        # 不向模型或客户端泄露真实路径、凭据及内部异常栈。
-        message = str(exc)
-        if os.path.isabs(message) or "material-" in message:
-            message = "材料解析失败，请检查文件格式、参数与服务依赖"
+    except SourceBoundaryBlockedError:
+        # 内部间接抓取（模板 URL、文档远程图片等）被策略拦截时返回同一受控失败结构。
+        return blocked_response(name)
+    except Exception:
+        # OM-19：不向模型或客户端泄露真实路径、凭据及内部异常细节；统一受控错误码与文案。
+        message = "材料解析失败，请检查文件格式、工作区路径、参数与服务依赖。"
         return ToolExecuteResponse(success=False, status="failed", output=message,
                                    llmObservation=message, errorCode="material_tool_failed",
                                    errorMessage=message)

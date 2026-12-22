@@ -29,6 +29,7 @@ import com.flocier.application.agent.userinput.UserInputRequestDTO;
 import com.flocier.domain.agent.runtime.event.DesktopControlPayload;
 import com.flocier.domain.agent.runtime.userinput.UserInputAnswer;
 import com.flocier.domain.agent.runtime.userinput.UserInputRequestRecord;
+import com.flocier.types.exception.BadRequestException;
 import com.flocier.types.exception.BizException;
 import com.flocier.types.exception.ConflictException;
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRecord;
@@ -275,8 +276,18 @@ public class RuntimeEventController {
     @PostMapping(value = "run", produces = "text/event-stream")
     public ResponseBodyEmitter run(@RequestBody AutoAgentRequestDTO request,
                                    HttpServletResponse response) throws Exception {
+        // OM-14/D044：直接调用与 UI 使用同一 JSON 契约；字段缺失/不支持的 Agent 统一 400 JSON 外壳，
+        // 在写 SSE 响应头或创建 Run 之前拒绝，避免把参数错误伪造成 500 或空流。
+        if (request == null || !StringUtils.hasText(request.getAiAgentId())
+                || !StringUtils.hasText(request.getSessionId())) {
+            throw new BadRequestException("VALIDATION_FAILED", "运行请求缺少必填字段：aiAgentId/sessionId");
+        }
         // 在写入 SSE 响应前验证目录，避免不支持的 agentId 建立一条永远不会产出事件的连接。
-        runtimeAgentCatalog.requireAvailableAgent(request.getAiAgentId());
+        try {
+            runtimeAgentCatalog.requireAvailableAgent(request.getAiAgentId());
+        } catch (BizException unavailable) {
+            throw new BadRequestException("UNSUPPORTED_AGENT", "当前运行接口不支持该 Agent");
+        }
         AuthenticatedUser user = UserRequestContext.require();
         conversationFileSessionService.requireForRun(request.getSessionId(),
                 request.getFileIds() != null && !request.getFileIds().isEmpty());

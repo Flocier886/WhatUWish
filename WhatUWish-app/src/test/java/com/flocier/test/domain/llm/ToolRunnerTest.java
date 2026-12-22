@@ -158,6 +158,46 @@ public class ToolRunnerTest {
     }
 
     @Test
+    public void shouldMapNullPythonResponseToControlledFailureInsteadOfNpe() {
+        // D266：client 返回 null 时先判空，返回受控失败信封而不是在 response.isSuccess() NPE。
+        PythonToolClient pythonToolClient = Mockito.mock(PythonToolClient.class);
+        Mockito.when(pythonToolClient.execute(
+                Mockito.anyString(),
+                Mockito.anyString(),
+                Mockito.anyString(),
+                Mockito.any(ToolInvokeRequest.class),
+                Mockito.any(AgentContext.class)
+        )).thenReturn(null);
+
+        ToolCollection pythonTools = new ToolCollection(List.of(
+                new PythonToolAdapter(
+                        "workspace_read",
+                        "read file from workspace",
+                        Map.of("type", "object"),
+                        "http://localhost:18081",
+                        "/api/v1/tools/execute",
+                        pythonToolClient
+                )
+        ));
+        ToolExecutionResult pythonResult = toolRunner.run(
+                pythonTools,
+                ToolInvokeRequest.builder()
+                        .toolName("workspace_read")
+                        .toolCallId("call-py-null")
+                        .arguments(Map.of("path", "README.md"))
+                        .build(),
+                AgentContext.builder().build()
+        );
+
+        Assert.assertEquals("python", pythonResult.getSourceType());
+        Assert.assertFalse(pythonResult.isSuccess());
+        Assert.assertEquals("failed", pythonResult.getStatus());
+        Assert.assertEquals("python_tool_empty_response", pythonResult.getErrorCode());
+        Assert.assertTrue(pythonResult.getLlmObservation().startsWith("tool_ok=false"));
+        Assert.assertTrue(pythonResult.getLlmObservation().contains("没有返回结果"));
+    }
+
+    @Test
     public void shouldKeepResearchToolSuccessAndControlledFailuresReadable() {
         PythonToolClient pythonToolClient = Mockito.mock(PythonToolClient.class);
 

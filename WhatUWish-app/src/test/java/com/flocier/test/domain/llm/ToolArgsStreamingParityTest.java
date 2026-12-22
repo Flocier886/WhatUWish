@@ -146,8 +146,8 @@ public class ToolArgsStreamingParityTest {
                 legacy.output().getMetadata().get("reasoningContent"))));
         report.put("fixedReasoningSha256", sha256(String.valueOf(
                 fixed.output().getMetadata().get("reasoningContent"))));
-        Path out = Path.of(System.getProperty("t160.evidenceDir",
-                "D:/JavaStudy/ai-agent-station-study/docs/evidence/T-20261213-160"))
+        // 默认写到模块 target/ 下，避免污染仓库证据目录；需要归档时显式 -Dt160.evidenceDir=<dir>。
+        Path out = Path.of(System.getProperty("t160.evidenceDir", "target/t160-evidence"))
                 .resolve("04-parity-report.json");
         Files.createDirectories(out.getParent());
         Files.writeString(out, MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(report),

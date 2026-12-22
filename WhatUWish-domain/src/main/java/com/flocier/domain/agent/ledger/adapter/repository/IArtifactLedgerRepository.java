@@ -3,6 +3,7 @@ package com.flocier.domain.agent.ledger.adapter.repository;
 import com.flocier.domain.agent.ledger.model.entity.ArtifactLedgerEntity;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 public interface IArtifactLedgerRepository {
@@ -52,4 +53,13 @@ public interface IArtifactLedgerRepository {
 
     /** 按 request 与 tool call 查询产物记录。 */
     List<ArtifactLedgerEntity> findByRequestIdAndToolCallId(String requestId, String toolCallId);
+
+    /**
+     * 按会话批量统计可见输出产物数（与产物库同口径：未删除、visible、output、
+     * 排除 llm_response/tool_result/inline_summary）。返回 sessionId → 计数；无产物会话不出现在 Map 中。
+     * 默认实现返回空 Map，供未迁移/测试适配器兜底。
+     */
+    default Map<String, Integer> countVisibleOutputArtifactsBySessionIds(List<String> sessionIds) {
+        return Map.of();
+    }
 }

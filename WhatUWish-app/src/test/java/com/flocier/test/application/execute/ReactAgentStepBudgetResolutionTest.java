@@ -19,6 +19,7 @@ import com.flocier.domain.agent.runtime.agent.react.plan.ReactThinkResult;
 import com.flocier.domain.agent.runtime.config.ReactorConfig;
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRecord;
 import com.flocier.domain.agent.runtime.desktopcontrol.DesktopControlRepository;
+import com.flocier.domain.agent.runtime.agent.inject.RunInjectRegistry;
 import com.flocier.domain.agent.runtime.event.RuntimeEventPublisher;
 import com.flocier.domain.agent.runtime.userinput.UserInputRequestRecord;
 import com.flocier.domain.agent.runtime.userinput.UserInputRequestRepository;
@@ -235,6 +236,7 @@ public class ReactAgentStepBudgetResolutionTest {
             ReflectionTestUtils.setField(strategy, "reactorConfig", reactorConfig);
             ReflectionTestUtils.setField(strategy, "desktopControlRepository", desktopControlRepository);
             ReflectionTestUtils.setField(strategy, "userInputRequestRepository", userInputRequestRepository);
+            ReflectionTestUtils.setField(strategy, "runInjectRegistry", new RunInjectRegistry());
             when(runLedgerRepository.findByRunId(anyString())).thenReturn(Optional.empty());
         }
 

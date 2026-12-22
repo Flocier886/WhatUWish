@@ -209,6 +209,11 @@ public class RuntimeEventMapper {
     }
 
     public RuntimeEventDraft artifactCreated(ArtifactLedgerEntity artifact, String agentId) {
+        return artifactCreated(artifact, agentId, null);
+    }
+
+    /** 实时创建事件：stepNo 取自已持久化工具调用事实，缺失保持 null。 */
+    public RuntimeEventDraft artifactCreated(ArtifactLedgerEntity artifact, String agentId, Integer stepNo) {
         String reference = firstNonBlank(artifact.getSourceId(), artifact.getArtifactId());
         ArtifactDeliveryFile delivery = ArtifactDeliveryFileMapper.fromLedger(artifact,
                 ArtifactAccessState.AVAILABLE, true);
@@ -219,7 +224,8 @@ public class RuntimeEventMapper {
                         normalizeVisibility(artifact.getVisibility()), artifact.getToolInvocationId(),
                         delivery.getSourceStage(), delivery.getAccessState().name(),
                         delivery.getPreview(), delivery.isPreviewSupported(), delivery.isDownloadSupported(),
-                        ArtifactViewFactory.fromLive(artifact, delivery, reference, runTask(artifact.getRunId()))));
+                        ArtifactViewFactory.fromLive(artifact, delivery, reference,
+                                runTask(artifact.getRunId()), stepNo)));
     }
 
     private String extString(ToolInvocationLedgerEntity invocation, String key) {

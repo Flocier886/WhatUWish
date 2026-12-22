@@ -2,6 +2,7 @@ package com.flocier.domain.agent.runtime.agent.tool.rich;
 
 import com.flocier.domain.agent.runtime.agent.AgentContext;
 import com.flocier.domain.agent.runtime.agent.AgentRunMode;
+import com.flocier.domain.agent.runtime.agent.react.SourceBoundaryPolicy;
 import com.flocier.domain.agent.runtime.agent.tool.BaseTool;
 import com.flocier.domain.agent.runtime.agent.tool.DefaultToolRunner;
 import com.flocier.domain.agent.runtime.agent.tool.ToolCollection;
@@ -45,7 +46,15 @@ public class RichToolRunner implements ToolRunner {
     public ToolExecutionResult execute(PreparedToolExecution prepared, AgentContext context) {
         if (AgentRunMode.isReview(context)) return defaultToolRunner.execute(prepared, context);
         if (prepared != null && prepared.isReady() && prepared.getTool() instanceof RichTool richTool) {
-            return richTool.executeRich(prepared.getRequest(), context, prepared.getInvocation(), prepared.getStartedAt());
+            if (SourceBoundaryPolicy.shouldBlockTool(context, richTool.name(),
+                    prepared.getRequest() == null ? null : prepared.getRequest().getArguments())) {
+                return defaultToolRunner.blockBySourceBoundary(prepared, context);
+            }
+            ToolExecutionResult result = richTool.executeRich(prepared.getRequest(), context,
+                    prepared.getInvocation(), prepared.getStartedAt());
+            SourceBoundaryPolicy.recordWorkspaceBoundaryRejection(context,
+                    result == null ? null : result.getStructuredOutput());
+            return result;
         }
         return defaultToolRunner.execute(prepared, context);
     }

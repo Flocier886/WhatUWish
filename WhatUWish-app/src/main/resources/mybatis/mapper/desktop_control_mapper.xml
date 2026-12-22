@@ -41,11 +41,6 @@
         SELECT <include refid="columns"/> FROM ai_agent_desktop_control
         WHERE session_id = #{sessionId} ORDER BY create_time DESC, id DESC LIMIT 100
     </select>
-    <select id="selectBySessionIdAndUser" resultMap="DesktopControlMap">
-        SELECT <include refid="columns"/> FROM ai_agent_desktop_control
-        WHERE session_id = #{sessionId} AND user_id = #{userId}
-        ORDER BY create_time DESC, id DESC LIMIT 100
-    </select>
     <update id="casCompletePending">
         UPDATE ai_agent_desktop_control SET status = 'RESUME_PENDING',
             resume_request_id = #{resumeRequestId}, resume_run_id = #{resumeRunId}

@@ -283,6 +283,10 @@ def _iter_managed_candidates(file_id: str) -> list[Path]:
 
 def _download_url(url: str, *, max_bytes: int, timeout: float = 15.0) -> bytes | None:
     """Download an image URL synchronously with size guard."""
+    # 策略作用域内先拦截，绝不为文档远程图片发起任何 HTTP 请求或吞掉策略失败。
+    from app.tool.source_boundary import ensure_external_fetch_allowed
+
+    ensure_external_fetch_allowed("docgen_image")
     try:
         import httpx
         from app.tool.web.web_security import resolve_redirect_url, validate_public_http_url

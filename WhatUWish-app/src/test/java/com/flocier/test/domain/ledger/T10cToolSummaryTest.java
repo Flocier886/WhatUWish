@@ -91,6 +91,74 @@ public class T10cToolSummaryTest {
     }
 
     @Test
+    public void argumentsSummaryRedactsBashCommandAndFetchUrlOrCredentials() {
+        // D271：bash 命令正文与 URL 的 userinfo/路径/query 不进入运行展示，只保留安全摘要与长度。
+        String bash = ToolEventSummary.arguments("bash",
+                "{\"arguments\":{\"command\":\"curl -H 'Authorization: Bearer super-secret-token' https://example.com\"}}",
+                null);
+        Assert.assertNotNull(bash);
+        Assert.assertTrue(bash, bash.startsWith("执行 shell 命令（"));
+        Assert.assertTrue(bash, bash.endsWith(" 字符）"));
+        Assert.assertFalse(bash, bash.contains("curl"));
+        Assert.assertFalse(bash, bash.contains("secret"));
+        Assert.assertFalse(bash, bash.contains("example.com"));
+
+        String fetch = ToolEventSummary.arguments("web_fetch",
+                "{\"arguments\":{\"url\":\"https://alice:pw@example.com/private/path?token=secret123#frag\"}}",
+                null);
+        Assert.assertEquals("抓取 example.com", fetch);
+
+        String legacyFetch = ToolEventSummary.arguments("web_fetch",
+                "{\"arguments\":{\"url\":\"https://example.com/a/b?token=abc\"}}", null);
+        Assert.assertEquals("抓取 example.com", legacyFetch);
+        Assert.assertNull(ToolEventSummary.arguments("bash", "{\"arguments\":{}}", null));
+        Assert.assertEquals("执行 shell 命令", ToolEventSummary.arguments("bash",
+                "{\"arguments\":{\"command\":\"   \"}}", null));
+
+        String generic = ToolEventSummary.arguments("custom_tool",
+                "{\"arguments\":{\"apiKey\":\"sk-live-secret\",\"prompt\":\""
+                        + "x".repeat(60) + "\"}}", null);
+        Assert.assertNotNull(generic);
+        Assert.assertFalse(generic, generic.contains("sk-live-secret"));
+        Assert.assertFalse(generic, generic.contains("x".repeat(24)));
+        Assert.assertTrue(generic, generic.contains("[已脱敏]"));
+        Assert.assertTrue(generic, generic.contains("…（"));
+    }
+
+    @Test
+    public void missingStructuredFieldsDoNotFabricateZeroOrQuestionMark() {
+        // D270：字段缺失时不编造 0 / ?；真实空列表与 0 仍如实展示。
+        assertResult("workspace_list", Map.of("path", "outputs"), "列出 outputs");
+        assertResult("workspace_list", Map.of("path", "outputs", "entries", List.of()), "列出 outputs（0 项）");
+        assertResult("workspace_glob", Map.of(), "工作区查找完成");
+        assertResult("workspace_glob", Map.of("files", List.of()), "找到 0 个文件");
+        assertResult("workspace_write", Map.of("path", "outputs/a.txt"), "写入 outputs/a.txt");
+        assertResult("workspace_write", Map.of("path", "outputs/a.txt", "bytes", 0), "写入 outputs/a.txt（0 字节）");
+        assertResult("workspace_edit", Map.of("path", "outputs/a.txt"), "编辑 outputs/a.txt");
+        assertResult("workspace_edit", Map.of("path", "outputs/a.txt", "replacements", 0), "编辑 outputs/a.txt（0 处）");
+        assertResult("web_search", Map.of(), "网页搜索完成");
+        assertResult("web_search", Map.of("results", List.of()), "找到 0 个来源");
+        assertResult("deep_search_tool", Map.of(), "研究完成");
+        assertResult("image_generation_tool", Map.of(), "生成图片");
+        assertResult("list_ui_components", Map.of(), "列出 UI 组件");
+        assertResult("emit_ui_patch", Map.of(), "更新交互画布");
+        assertResult("skills_search", Map.of(), "查找技能完成");
+        assertResult("artifact_read", Map.of(), "读取产物");
+        assertResult("artifact_read", Map.of("fileName", "a.md"), "读取产物 a.md");
+        Assert.assertNull("缺 matches 字段不伪造未找到",
+                ToolEventSummary.result("workspace_grep", "success", true, Map.of(), List.of()));
+        assertResult("workspace_grep", Map.of("matches", List.of()), "未找到匹配");
+
+        for (String summary : List.of(
+                ToolEventSummary.result("workspace_list", "success", true, Map.of("path", "outputs"), List.of()),
+                ToolEventSummary.result("workspace_write", "success", true, Map.of("path", "outputs/a.txt"), List.of()),
+                ToolEventSummary.result("artifact_read", "success", true, Map.of(), List.of()),
+                ToolEventSummary.result("web_search", "success", true, Map.of(), List.of()))) {
+            Assert.assertFalse("不得出现假问号数字: " + summary, summary.contains("?"));
+        }
+    }
+
+    @Test
     public void liveLedgerAndReplayShareTheSameSummary() {
         LedgerRecordingService recording = new LedgerRecordingService(
                 new InMemorySessionLedgerRepository(), new InMemoryRunLedgerRepository(),

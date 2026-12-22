@@ -17,6 +17,8 @@ import com.flocier.types.auth.exception.PasswordPolicyException;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 
@@ -30,7 +32,8 @@ public class AuthApplicationServiceTest {
     private final InMemoryUserAuthSessionRepository sessionRepository = new InMemoryUserAuthSessionRepository();
     private final AuthProperties authProperties = new AuthProperties();
     private PasswordPolicy passwordPolicy;
-    private JwtTokenService jwtTokenService;
+    private RefreshTokenService refreshTokenService;
+    private ToggleableJwtTokenService jwtTokenService;
     private AuthApplicationService service;
 
     @Before
@@ -38,11 +41,11 @@ public class AuthApplicationServiceTest {
         authProperties.getJwt().setSecret(SECRET);
         authProperties.afterPropertiesSet();
         passwordPolicy = new PasswordPolicy();
-        jwtTokenService = new JwtTokenService(authProperties);
+        jwtTokenService = new ToggleableJwtTokenService(authProperties);
+        refreshTokenService = new RefreshTokenService(sessionRepository, authProperties,
+                new RefreshTokenRevocationService(sessionRepository));
         service = new AuthApplicationService(accountRepository, sessionRepository,
-                new RefreshTokenService(sessionRepository, authProperties,
-                        new RefreshTokenRevocationService(sessionRepository)),
-                jwtTokenService, passwordPolicy, authProperties);
+                refreshTokenService, jwtTokenService, passwordPolicy, authProperties);
     }
 
     @Test
@@ -278,6 +281,78 @@ public class AuthApplicationServiceTest {
         Assert.assertEquals(first.account().userId(), service.verifyAccessToken(first.accessToken()).getUserId());
         Assert.assertEquals("TOKEN_INVALID", Assert.assertThrows(AuthenticationException.class,
                 () -> service.verifyAccessToken(second.accessToken())).getCode());
+    }
+
+    @Test
+    public void shouldCompensateRotationWhenJwtIssueFailsAndKeepOldRefreshTokenRetryable() {
+        AuthApplicationService.AuthTokenResult registered =
+                service.register("alice", PASSWORD, "Alice", client(), NOW);
+        String oldRefreshToken = registered.refreshToken();
+        String sessionId = jwtTokenService.verify(registered.accessToken()).getSessionId();
+
+        jwtTokenService.failNextIssue = true;
+        ResponseStatusException error = Assert.assertThrows(ResponseStatusException.class,
+                () -> service.refresh(oldRefreshToken, client(), NOW));
+
+        Assert.assertEquals(HttpStatus.SERVICE_UNAVAILABLE, error.getStatusCode());
+        Assert.assertFalse("补偿成功后不得吊销会话",
+                sessionRepository.findBySessionId(sessionId).orElseThrow().isRevoked());
+        Assert.assertEquals("旧令牌摘要应恢复为当前摘要",
+                refreshTokenService.hash(oldRefreshToken),
+                sessionRepository.findBySessionId(sessionId).orElseThrow().getRefreshTokenHash());
+
+        // 旧 refresh token 重试成功，而不是在下次刷新时被判定为重放。
+        AuthApplicationService.AuthTokenResult retried =
+                service.refresh(oldRefreshToken, client(), NOW);
+        Assert.assertNotEquals(oldRefreshToken, retried.refreshToken());
+        Assert.assertEquals(registered.account().userId(),
+                jwtTokenService.verify(retried.accessToken()).getUserId());
+
+        // 修复不得削弱 D-081 方案 A：成功轮换后重放上一代仍返回 REUSED 并吊销会话。
+        AuthenticationException replay = Assert.assertThrows(AuthenticationException.class,
+                () -> service.refresh(oldRefreshToken, client(), NOW.plusSeconds(1)));
+        Assert.assertEquals("REFRESH_TOKEN_REUSED", replay.getCode());
+        Assert.assertTrue(sessionRepository.findBySessionId(sessionId).orElseThrow().isRevoked());
+    }
+
+    @Test
+    public void shouldFailClosedWhenCompensationFindsSessionAlreadyRevoked() {
+        AuthApplicationService.AuthTokenResult registered =
+                service.register("alice", PASSWORD, "Alice", client(), NOW);
+        String sessionId = jwtTokenService.verify(registered.accessToken()).getSessionId();
+
+        jwtTokenService.failNextIssue = true;
+        jwtTokenService.beforeFailure = () -> sessionRepository.revokeBySessionId(sessionId, NOW);
+        AuthenticationException error = Assert.assertThrows(AuthenticationException.class,
+                () -> service.refresh(registered.refreshToken(), client(), NOW));
+
+        Assert.assertEquals("SESSION_REVOKED", error.getCode());
+        Assert.assertTrue("并发吊销已提交时不得复活会话",
+                sessionRepository.findBySessionId(sessionId).orElseThrow().isRevoked());
+        // 旧令牌之后得到 SESSION_REVOKED，而不是被误判为 REFRESH_TOKEN_REUSED。
+        AuthenticationException next = Assert.assertThrows(AuthenticationException.class,
+                () -> service.refresh(registered.refreshToken(), client(), NOW.plusSeconds(1)));
+        Assert.assertEquals("SESSION_REVOKED", next.getCode());
+    }
+
+    /** 可确定性模拟 JWT 签发失败，并允许在失败前注入并发状态变化。 */
+    private static class ToggleableJwtTokenService extends JwtTokenService {
+        private boolean failNextIssue;
+        private Runnable beforeFailure = () -> { };
+
+        ToggleableJwtTokenService(AuthProperties properties) {
+            super(properties);
+        }
+
+        @Override
+        public String issueAccessToken(String userId, String sessionId, UserRole role, Instant issuedAt) {
+            if (failNextIssue) {
+                failNextIssue = false;
+                beforeFailure.run();
+                throw new IllegalStateException("simulated JWT signing failure");
+            }
+            return super.issueAccessToken(userId, sessionId, role, issuedAt);
+        }
     }
 
     private AuthApplicationService.ClientInfo client() {

@@ -33,7 +33,18 @@ public final class ResearchDeliveryGate {
     public static final String RESEARCH_PHASE_CLOSED_CODE = "research_phase_closed";
     public static final String REPORT_ALREADY_DELIVERED_CODE = "report_already_delivered";
 
-    /** 阶段门激活后不再允许执行的研究类工具。 */
+    /** 计入研究工具调用预算的研究检索/资料工具。 */
+    static final Set<String> RESEARCH_BUDGET_TOOLS = Set.of(
+            "web_search", "web_fetch", "deep_search_tool", "pdf_reader", "rag_retrieval_tool");
+
+    /**
+     * 代码执行类工具：交付阶段仍隐藏/阻断以收口研究，但不计入研究预算，
+     * 避免数据分析型任务因大量 bash/code_execution 调用被提前收口。
+     */
+    static final Set<String> CODE_EXECUTION_TOOLS = Set.of(
+            "bash", "code_execution", "code_interpreter");
+
+    /** 阶段门激活后不再允许执行的研究类工具（检索类 + 代码执行类）。 */
     static final Set<String> RESEARCH_TOOLS = Set.of(
             "web_search", "web_fetch", "deep_search_tool", "bash", "code_execution",
             "code_interpreter", "pdf_reader", "rag_retrieval_tool");
@@ -89,6 +100,11 @@ public final class ResearchDeliveryGate {
         return toolName != null && RESEARCH_TOOLS.contains(toolName);
     }
 
+    /** 是否计入研究工具调用预算：仅研究检索/资料工具，不含代码执行类。 */
+    public static boolean isResearchBudgetTool(String toolName) {
+        return toolName != null && RESEARCH_BUDGET_TOOLS.contains(toolName);
+    }
+
     /** 交付阶段阻断：研究类工具始终阻断；报告生成后额外阻断重复生成/全文读取。 */
     public static boolean isBlockedTool(AgentContext context, String toolName) {
         if (!isDeliveryPhase(context) || toolName == null) return false;
@@ -122,11 +138,12 @@ public final class ResearchDeliveryGate {
         return false;
     }
 
+    /** 研究预算计数：只统计检索/资料类工具结果，bash/code_execution 等执行操作不计入。 */
     public static int researchToolCallCount(AgentContext context) {
         if (context == null || context.getToolExecutionResults() == null) return 0;
         int count = 0;
         for (ToolExecutionResult result : context.getToolExecutionResults()) {
-            if (result != null && isResearchTool(result.getToolName())) {
+            if (result != null && isResearchBudgetTool(result.getToolName())) {
                 count++;
             }
         }

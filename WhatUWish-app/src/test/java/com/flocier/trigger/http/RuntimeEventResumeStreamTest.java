@@ -650,8 +650,175 @@ public class RuntimeEventResumeStreamTest {
         secondStream.close();
     }
 
+    // T-20261217-293 D274：live-only cursor 的 sequence 起点必须抬升到 servedCutoff。
+    @Test
+    public void liveOnlyCursorStartsNextSequenceAfterServedCutoffWithEmptyReplay() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeRunReplayDTO run = run("RUNNING", List.of());
+        registry.subscribe(scope(), event -> { }).close();
+        publishDelta(registry, "llm-live", LlmStreamDeltaPayload.CHANNEL_CONTENT, 1, "one");
+        publishDelta(registry, "llm-live", LlmStreamDeltaPayload.CHANNEL_CONTENT, 2, "two");
+        publishDelta(registry, "llm-live", LlmStreamDeltaPayload.CHANNEL_CONTENT, 3, "three");
+        RuntimeEventLiveAttachment snapshot = registry.attach(scope(), event -> { }, true).orElseThrow();
+        List<RuntimeEvent> backlog = snapshot.backlog();
+        String cursorEventId = backlog.get(backlog.size() - 1).getEventId();
+        assertEquals(3L, backlog.get(backlog.size() - 1).getSequence());
+        snapshot.subscription().close();
+        publishDelta(registry, "llm-live", LlmStreamDeltaPayload.CHANNEL_CONTENT, 4, "four");
+
+        CapturingEmitter emitter = new CapturingEmitter();
+        RuntimeEventSseEmitterSubscription.Resume resumed = RuntimeEventSseEmitterSubscription.Resume.open(
+                emitter, registry, run, true);
+        resumed.begin(run, cursorEventId, true);
+
+        List<JSONObject> events = emitter.events();
+        assertEquals(1, events.size());
+        assertEquals(4, events.get(0).getJSONObject("payload").getIntValue("chunkIndex"));
+        assertEquals("live-only cursor 后新帧必须从 servedCutoff+1 开始", 4,
+                events.get(0).getIntValue("sequence"));
+        resumed.close();
+    }
+
+    @Test
+    public void liveOnlyCursorWithSmallerReplayStartsAfterServedCutoff() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeRunReplayDTO run = run("RUNNING", List.of(llmEvent("event-1", 1, "llm-1")));
+        registry.subscribe(scope(), event -> { }).close();
+        publishDelta(registry, "llm-live", LlmStreamDeltaPayload.CHANNEL_CONTENT, 1, "one");
+        publishDelta(registry, "llm-live", LlmStreamDeltaPayload.CHANNEL_CONTENT, 2, "two");
+        publishDelta(registry, "llm-live", LlmStreamDeltaPayload.CHANNEL_CONTENT, 3, "three");
+        RuntimeEventLiveAttachment snapshot = registry.attach(scope(), event -> { }, true).orElseThrow();
+        List<RuntimeEvent> backlog = snapshot.backlog();
+        String cursorEventId = backlog.get(backlog.size() - 1).getEventId();
+        snapshot.subscription().close();
+        publishDelta(registry, "llm-live", LlmStreamDeltaPayload.CHANNEL_CONTENT, 4, "four");
+
+        CapturingEmitter emitter = new CapturingEmitter();
+        RuntimeEventSseEmitterSubscription.Resume resumed = RuntimeEventSseEmitterSubscription.Resume.open(
+                emitter, registry, run, true);
+        resumed.begin(run, cursorEventId, true);
+
+        List<JSONObject> events = emitter.events();
+        assertEquals(2, events.size());
+        assertEquals("event-1", events.get(0).getString("eventId"));
+        assertEquals(1, events.get(0).getIntValue("sequence"));
+        assertEquals(4, events.get(1).getJSONObject("payload").getIntValue("chunkIndex"));
+        assertEquals("max(replayMax, servedCutoff)+1 必须为 4", 4, events.get(1).getIntValue("sequence"));
+        resumed.close();
+    }
+
+    // T-20261217-293 D275：无 factKey replay cursor 的 backlog 过滤。
+    @Test
+    public void replayCursorWithoutFactKeySkipsMatchingBacklogByOccurredAt() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        Instant cursorTime = Instant.parse("2026-12-01T08:00:01Z");
+        Instant laterTime = Instant.parse("2026-12-01T08:00:02Z");
+        RuntimeRunReplayDTO run = run("RUNNING", List.of(
+                historyEvent("history:run:status", 1, RuntimeEventType.RUN_STATUS,
+                        new RunStatusPayload("RUNNING", "cursor"), cursorTime)));
+        registry.subscribe(scope(), event -> { }).close();
+        publishAt(registry, RuntimeEventType.RUN_STATUS,
+                new RunStatusPayload("RUNNING", "earlier"), Instant.parse("2026-12-01T08:00:00Z"));
+        publishAt(registry, RuntimeEventType.RUN_STATUS,
+                new RunStatusPayload("RUNNING", "cursor"), cursorTime);
+        publishAt(registry, RuntimeEventType.RUN_STATUS,
+                new RunStatusPayload("RUNNING", "after cursor"), laterTime);
+        publishDelta(registry, "llm-2", LlmStreamDeltaPayload.CHANNEL_CONTENT, 1, "live only");
+
+        CapturingEmitter emitter = new CapturingEmitter();
+        RuntimeEventSseEmitterSubscription.Resume resumed = RuntimeEventSseEmitterSubscription.Resume.open(
+                emitter, registry, run, true);
+        resumed.begin(run, "history:run:status", true);
+
+        List<JSONObject> events = emitter.events();
+        assertEquals(2, events.size());
+        assertEquals("RUN_STATUS", events.get(0).getString("eventType"));
+        assertEquals("after cursor", events.get(0).getJSONObject("payload").getString("message"));
+        assertEquals("LLM_STREAM_DELTA", events.get(1).getString("eventType"));
+        assertEquals(2, events.get(0).getIntValue("sequence"));
+        assertEquals(3, events.get(1).getIntValue("sequence"));
+        resumed.close();
+    }
+
+    @Test
+    public void replayCursorWithoutFactKeyKeepsBacklogWhenNoExactBacklogCopy() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        Instant cursorTime = Instant.parse("2026-12-01T08:00:01Z");
+        RuntimeRunReplayDTO run = run("RUNNING", List.of(
+                historyEvent("history:run:status", 1, RuntimeEventType.RUN_STATUS,
+                        new RunStatusPayload("RUNNING", "cursor"), cursorTime)));
+        registry.subscribe(scope(), event -> { }).close();
+        publishAt(registry, RuntimeEventType.RUN_STATUS,
+                new RunStatusPayload("RUNNING", "unmatched live copy"),
+                Instant.parse("2026-12-01T08:00:09Z"));
+        publishDelta(registry, "llm-2", LlmStreamDeltaPayload.CHANNEL_CONTENT, 1, "live only");
+
+        CapturingEmitter emitter = new CapturingEmitter();
+        RuntimeEventSseEmitterSubscription.Resume resumed = RuntimeEventSseEmitterSubscription.Resume.open(
+                emitter, registry, run, true);
+        resumed.begin(run, "history:run:status", true);
+
+        List<JSONObject> events = emitter.events();
+        assertEquals("无法精确识别覆盖时必须保留全部 backlog，不得丢帧", 2, events.size());
+        assertEquals("unmatched live copy", events.get(0).getJSONObject("payload").getString("message"));
+        assertEquals("LLM_STREAM_DELTA", events.get(1).getString("eventType"));
+        resumed.close();
+    }
+
+    @Test
+    public void blankCursorKeepsAllBacklogFrames() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeRunReplayDTO run = run("RUNNING", List.of());
+        registry.subscribe(scope(), event -> { }).close();
+        publish(registry, RuntimeEventType.RUN_STATUS, new RunStatusPayload("RUNNING", "status"));
+        publishDelta(registry, "llm-2", LlmStreamDeltaPayload.CHANNEL_CONTENT, 1, "live only");
+
+        CapturingEmitter emitter = new CapturingEmitter();
+        RuntimeEventSseEmitterSubscription.Resume resumed = RuntimeEventSseEmitterSubscription.Resume.open(
+                emitter, registry, run, true);
+        resumed.begin(run, "   ", true);
+
+        List<JSONObject> events = emitter.events();
+        assertEquals(2, events.size());
+        assertEquals(1, events.get(0).getIntValue("sequence"));
+        assertEquals(2, events.get(1).getIntValue("sequence"));
+        resumed.close();
+    }
+
+    @Test
+    public void liveOnlyNoFactKeyCursorSkipsBacklogByEventId() {
+        RuntimeEventSessionRegistry registry = new RuntimeEventSessionRegistry();
+        RuntimeRunReplayDTO run = run("RUNNING", List.of());
+        registry.subscribe(scope(), event -> { }).close();
+        publish(registry, RuntimeEventType.RUN_STATUS, new RunStatusPayload("RUNNING", "before"));
+        RuntimeEventLiveAttachment snapshot = registry.attach(scope(), event -> { }, true).orElseThrow();
+        String cursorEventId = snapshot.backlog().get(snapshot.backlog().size() - 1).getEventId();
+        snapshot.subscription().close();
+        publish(registry, RuntimeEventType.RUN_STATUS, new RunStatusPayload("RUNNING", "after"));
+        publishDelta(registry, "llm-2", LlmStreamDeltaPayload.CHANNEL_CONTENT, 1, "live only");
+
+        CapturingEmitter emitter = new CapturingEmitter();
+        RuntimeEventSseEmitterSubscription.Resume resumed = RuntimeEventSseEmitterSubscription.Resume.open(
+                emitter, registry, run, true);
+        resumed.begin(run, cursorEventId, true);
+
+        List<JSONObject> events = emitter.events();
+        assertEquals(2, events.size());
+        assertEquals("after", events.get(0).getJSONObject("payload").getString("message"));
+        assertEquals(2, events.get(0).getIntValue("sequence"));
+        assertEquals("LLM_STREAM_DELTA", events.get(1).getString("eventType"));
+        assertEquals(3, events.get(1).getIntValue("sequence"));
+        resumed.close();
+    }
+
     private static RuntimeEventScope scope() {
         return new RuntimeEventScope(SESSION_ID, RUN_ID, REQUEST_ID, AGENT_ID);
+    }
+
+    private static void publishAt(RuntimeEventSessionRegistry registry, RuntimeEventType type,
+                                  com.flocier.domain.agent.runtime.event.RuntimeEventPayload payload,
+                                  Instant occurredAt) {
+        registry.publish(new RuntimeEventDraft(type, occurredAt, SESSION_ID, RUN_ID, REQUEST_ID, AGENT_ID, payload));
     }
 
     private static void publish(RuntimeEventSessionRegistry registry, RuntimeEventScope scope,
@@ -698,8 +865,14 @@ public class RuntimeEventResumeStreamTest {
 
     private static RuntimeHistoryEventDTO historyEvent(String eventId, long sequence, RuntimeEventType type,
                                                        com.flocier.domain.agent.runtime.event.RuntimeEventPayload payload) {
+        return historyEvent(eventId, sequence, type, payload, Instant.parse("2026-12-01T08:00:0" + sequence + "Z"));
+    }
+
+    private static RuntimeHistoryEventDTO historyEvent(String eventId, long sequence, RuntimeEventType type,
+                                                       com.flocier.domain.agent.runtime.event.RuntimeEventPayload payload,
+                                                       Instant occurredAt) {
         return new RuntimeHistoryEventDTO("v1", eventId, sequence, type.name(),
-                Instant.parse("2026-12-01T08:00:0" + sequence + "Z"), SESSION_ID, RUN_ID, REQUEST_ID, AGENT_ID, payload);
+                occurredAt, SESSION_ID, RUN_ID, REQUEST_ID, AGENT_ID, payload);
     }
 
     /** 捕获写出的 SSE 帧；complete() 会执行注册的 onCompletion 回调，模拟容器关闭行为。 */

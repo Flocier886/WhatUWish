@@ -23,13 +23,23 @@ public final class RuntimeSessionSummaryMapper {
     }
 
     public static RuntimeSessionSummaryDTO toSummary(SessionLedgerEntity session) {
+        return toSummary(session, 0);
+    }
+
+    /**
+     * @param artifactCount 会话可见输出产物数；由调用方批量统计后传入，避免逐会话补查。
+     *                      archivedAt 仅在 archived=true 时保留，未归档统一为 null。
+     */
+    public static RuntimeSessionSummaryDTO toSummary(SessionLedgerEntity session, int artifactCount) {
         String title = StringUtils.hasText(session.getTitle()) ? session.getTitle()
                 : titleFromQuery(session.getLatestQueryText());
+        boolean archived = Boolean.TRUE.equals(session.getArchived());
         return new RuntimeSessionSummaryDTO(session.getSessionId(), title, session.getAgentId(), session.getStatus(),
                 session.getLatestQueryText(), session.getLatestSummaryText(), intValue(session.getRunCount()),
                 intValue(session.getFinishedRunCount()), intValue(session.getFailedRunCount()),
                 session.getStartedAt(), session.getUpdatedAt(), true,
-                Boolean.TRUE.equals(session.getPinned()), Boolean.TRUE.equals(session.getArchived()));
+                Boolean.TRUE.equals(session.getPinned()), archived,
+                archived ? session.getArchivedAt() : null, Math.max(artifactCount, 0));
     }
 
     /**

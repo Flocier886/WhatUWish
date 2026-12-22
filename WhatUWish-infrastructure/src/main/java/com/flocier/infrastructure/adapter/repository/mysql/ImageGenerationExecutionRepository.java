@@ -40,6 +40,10 @@ public class ImageGenerationExecutionRepository implements IImageGenerationExecu
         return Optional.ofNullable(dao.queryByToolInvocationId(toolInvocationId)).map(this::toEntity);
     }
 
+    @Override public Optional<ImageGenerationExecutionEntity> findByImageGenerationExecutionId(String imageGenerationExecutionId) {
+        return Optional.ofNullable(dao.queryByImageGenerationExecutionId(imageGenerationExecutionId)).map(this::toEntity);
+    }
+
     @Override public List<ImageGenerationExecutionEntity> findPageByExecutionSourceAndSession(String executionSource, String sessionId, int offset, int limit) {
         List<ImageGenerationExecutionPO> values = dao.queryPageByExecutionSourceAndSession(executionSource, sessionId, offset, limit);
         return values == null ? List.of() : values.stream().map(this::toEntity).toList();

@@ -7,6 +7,7 @@ import com.flocier.domain.agent.runtime.agent.tool.builtin.WorkspaceFileTool;
 import com.flocier.domain.agent.artifact.content.ArtifactObjectKeyBuilder;
 import com.flocier.domain.agent.file.ConversationFileRecord;
 import com.flocier.domain.agent.runtime.workspace.RunWorkspaceService;
+import com.flocier.domain.agent.runtime.workspace.WorkspacePathRejectedException;
 import com.flocier.infrastructure.artifact.adapter.LocalArtifactContentStoreBackend;
 import com.flocier.infrastructure.artifact.service.RoutingArtifactContentStore;
 import com.flocier.infrastructure.adapter.repository.inmemory.InMemoryConversationFileRepository;
@@ -225,8 +226,8 @@ public class RunWorkspaceServiceTest {
             } catch (FileSystemException unsupported) {
                 assumeNoException("当前账户没有创建符号链接的权限", unsupported);
             }
-            assertThrows(IllegalArgumentException.class, () -> workspaces.writable(context, "outputs/link/escaped.txt"));
-            assertThrows(IllegalArgumentException.class, () -> workspaces.readable(context, "outputs/link/escaped.txt"));
+            assertThrows(WorkspacePathRejectedException.class, () -> workspaces.writable(context, "outputs/link/escaped.txt"));
+            assertThrows(WorkspacePathRejectedException.class, () -> workspaces.readable(context, "outputs/link/escaped.txt"));
         } finally { workspaces.finish(context); }
     }
 
@@ -281,6 +282,35 @@ public class RunWorkspaceServiceTest {
             var result = call("workspace_read", workspaces, context, Map.of("path", "outputs/long.txt"));
             assertFalse(result.isSuccess());
             assertTrue(result.getLlmObservation().contains("单行文本超过读取上限"));
+        } finally { workspaces.finish(context); }
+    }
+
+    @Test
+    public void hostPathAliasesReturnStructuredWorkspaceBoundaryReason() throws Exception {
+        LocalArtifactContentStoreBackend backend = new LocalArtifactContentStoreBackend(temporary.newFolder("store-boundary").getPath());
+        RunWorkspaceService workspaces = new RunWorkspaceService(
+                new RoutingArtifactContentStore(List.of(backend)), repository, temporary.newFolder("runs-boundary").getPath());
+        AgentContext context = AgentContext.builder().sessionId("session").build();
+        workspaces.prepare(context, List.of());
+        try {
+            Map<String, String> rejected = Map.of(
+                    "/etc/passwd", "只接受工作区相对路径",
+                    "../secret.txt", "路径超出工作区",
+                    "file:///D:/project/pom.xml", "只接受工作区相对路径",
+                    "~/secret.txt", "只接受工作区相对路径",
+                    "D:/project/pom.xml", "只接受工作区相对路径",
+                    "//server/share/file.txt", "只接受工作区相对路径");
+            for (Map.Entry<String, String> entry : rejected.entrySet()) {
+                ToolResultPayload result = call("workspace_read", workspaces, context,
+                        Map.of("path", entry.getKey()));
+                assertFalse(entry.getKey(), result.isSuccess());
+                assertEquals("workspace_error", result.getErrorCode());
+                assertTrue("用户可见错误消息保持兼容: " + entry.getKey() + " -> " + result.getLlmObservation(),
+                        result.getLlmObservation().contains(entry.getValue()));
+                Map<?, ?> structured = (Map<?, ?>) result.getStructuredOutput();
+                assertEquals(WorkspacePathRejectedException.BOUNDARY_REASON, structured.get("boundaryReason"));
+                assertEquals(Boolean.TRUE, structured.get("workspacePathRejected"));
+            }
         } finally { workspaces.finish(context); }
     }
 

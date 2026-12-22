@@ -40,10 +40,10 @@ public class McpToolResultMapper {
 
     private final ArtifactContentWriter artifactContentWriter;
 
-    @Value("${artifact.content.write.storage-type:local_artifact_storage}")
+    @Value("${artifact.content.write-storage-type:local_artifact_storage}")
     private String writeStorageType;
 
-    @Value("${artifact.content.write.prefix:}")
+    @Value("${artifact.content.write-prefix:}")
     private String writePrefix;
 
     public ToolResultPayload map(McpToolDefinition definition, McpSchema.CallToolResult result) {

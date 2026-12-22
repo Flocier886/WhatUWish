@@ -682,8 +682,10 @@ def fill_template(
             raise ValueError("template_string is required for 'string' source")
         template = env.from_string(template_string)
     elif template_source == "url":
+        from app.tool.source_boundary import ensure_external_fetch_allowed
         from app.tool.web.web_security import SafeWebFetcher
 
+        ensure_external_fetch_allowed("template_filler")
         template_url = params.get("template_url")
         if not template_url:
             raise ValueError("template_url is required for 'url' source")

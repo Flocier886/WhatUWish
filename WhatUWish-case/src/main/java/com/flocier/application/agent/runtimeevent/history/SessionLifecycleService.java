@@ -22,6 +22,7 @@ import org.springframework.util.StringUtils;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -56,7 +57,12 @@ public class SessionLifecycleService {
         return enabled;
     }
 
-    /** PATCH：至少一个字段；title trim 后 1–80；不修改 last_active_at。 */
+    /**
+     * PATCH：至少一个字段；title trim 后 1–80；不修改 last_active_at。
+     * 事务内 SELECT ... FOR UPDATE 后做读改写，串行化并发改名/归档/删除；
+     * archived 由 false→true 时写入 archivedAt=now，true→false 时清空，重复归档保留原时间。
+     */
+    @Transactional
     public RuntimeSessionSummaryDTO update(String sessionId, SessionUpdateCommand command) {
         requireEnabled();
         if (command == null || command.isEmpty()) {
@@ -69,11 +75,12 @@ public class SessionLifecycleService {
                 throw new BadRequestException("400", "会话标题需为 1-80 个字符");
             }
         }
-        SessionLedgerEntity session = requireOwned(sessionId)
+        SessionLedgerEntity session = requireOwnedForUpdate(sessionId)
                 .orElseThrow(() -> notFound());
         if (session.getDeletedAt() != null) {
             throw notFound();
         }
+        Instant now = Instant.now();
         if (title != null) {
             session.setTitle(title);
         }
@@ -81,18 +88,26 @@ public class SessionLifecycleService {
             session.setPinned(command.pinned());
         }
         if (command.archived() != null) {
+            boolean wasArchived = Boolean.TRUE.equals(session.getArchived());
             session.setArchived(command.archived());
+            if (command.archived()) {
+                if (!wasArchived) {
+                    session.setArchivedAt(now);
+                }
+            } else {
+                session.setArchivedAt(null);
+            }
         }
-        session.setUpdatedAt(Instant.now());
+        session.setUpdatedAt(now);
         sessions.updateLifecycle(session);
-        return RuntimeSessionSummaryMapper.toSummary(session);
+        return RuntimeSessionSummaryMapper.toSummary(session, visibleArtifactCount(sessionId));
     }
 
     /** DELETE：本人重复删除返回 deleted=false；跨用户/不存在 404。 */
     @Transactional
     public DeleteSessionResultDTO delete(String sessionId) {
         requireEnabled();
-        SessionLedgerEntity session = requireOwned(sessionId)
+        SessionLedgerEntity session = requireOwnedForUpdate(sessionId)
                 .orElseThrow(() -> notFound());
         if (session.getDeletedAt() != null) {
             return new DeleteSessionResultDTO(sessionId, false, 0, 0, 0);
@@ -124,14 +139,23 @@ public class SessionLifecycleService {
                 .orElse(false);
     }
 
-    private Optional<SessionLedgerEntity> requireOwned(String sessionId) {
+    private Optional<SessionLedgerEntity> requireOwnedForUpdate(String sessionId) {
         if (!StringUtils.hasText(sessionId)) {
             return Optional.empty();
         }
         AuthenticatedUser viewer = UserRequestContext.require();
-        return sessions.findLifecycleBySessionId(sessionId)
+        return sessions.findLifecycleBySessionIdForUpdate(sessionId)
                 .filter(session -> OwnershipPolicy.canAccess(viewer.getUserId(), viewer.getRole(),
                         session.getUserId()));
+    }
+
+    private int visibleArtifactCount(String sessionId) {
+        Map<String, Integer> counts = artifacts.countVisibleOutputArtifactsBySessionIds(List.of(sessionId));
+        if (counts == null) {
+            return 0;
+        }
+        Integer count = counts.get(sessionId);
+        return count == null ? 0 : Math.max(count, 0);
     }
 
     private boolean visibleFile(ConversationFileRecord file) {

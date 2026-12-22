@@ -14,6 +14,7 @@ from app.runtime.errors import ToolExecutionError
 from app.runtime.llm import OpenAiCompatibleChatClient, merged_configuration_sections
 from app.runtime.models import ToolExecuteRequest, ToolExecuteResponse
 from app.tool.base import BasePythonTool
+from app.tool.source_boundary import blocked_response, is_tool_blocked
 from app.tool.web.web_security import SafeWebFetcher
 
 
@@ -91,6 +92,8 @@ class WebFetchTool(BasePythonTool):
     description = "安全抓取公开 HTTP(S) 网页正文，仅支持 HTML、Markdown 和纯文本。"
 
     def execute(self, request: ToolExecuteRequest) -> ToolExecuteResponse:
+        if is_tool_blocked(request):
+            return blocked_response(request.tool_name)
         try:
             url = self.require_argument(request.arguments, "url")
             prompt = request.arguments.get("prompt")

@@ -5,6 +5,7 @@ import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeHistoryEventDTO;
 import com.flocier.application.agent.runtimeevent.history.dto.RuntimeRunReplayDTO;
+import com.flocier.domain.agent.runtime.event.RunFailedPayload;
 import com.flocier.domain.agent.runtime.event.RunStartedPayload;
 import com.flocier.domain.agent.runtime.event.RunStatusPayload;
 import com.flocier.domain.agent.runtime.event.RunWaitingUserInputPayload;
@@ -188,6 +189,11 @@ public class RuntimeEventContractSamplesTest {
         assertEquals("FAILED", failed.getString("status"));
         assertFalse(failed.getString("errorCode").isBlank());
         assertFalse(failed.getString("errorMessage").isBlank());
+        // OM-02：RUN_FAILED payload 固定携带 retryable；样例 TOOL_TIMEOUT 按 errorCode 派生为 false。
+        assertTrue("run-failed.json 样例应携带 retryable", failed.containsKey("retryable"));
+        assertFalse("TOOL_TIMEOUT 不可重试", failed.getBooleanValue("retryable"));
+        assertFalse("样例 retryable 应与生产派生口径一致", new RunFailedPayload("FAILED",
+                failed.getString("errorCode"), failed.getString("errorMessage")).isRetryable());
 
         assertEquals("CANCELLED", payload("run-cancelled.json").getString("status"));
     }

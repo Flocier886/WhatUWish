@@ -1,6 +1,7 @@
 package com.flocier.domain.agent.image.service;
 
 import com.flocier.domain.agent.image.model.ImageWorkbenchGenerationCommand;
+import com.flocier.domain.agent.image.model.ImageWorkbenchStatuses;
 import com.flocier.domain.agent.image.model.ImageWorkbenchUpload;
 import com.flocier.domain.agent.image.policy.ImageWorkbenchPolicy;
 import com.flocier.domain.agent.runtime.agent.tool.rich.imagegeneration.protocol.ImageGenerationFinalResult;
@@ -44,7 +45,7 @@ public class ImageWorkbenchExecutionService {
                 .referenceArtifactCount(references.size())
                 .maskArtifactCount(masks.size())
                 .usedFallback(false)
-                .status("running")
+                .status(ImageWorkbenchStatuses.RUNNING)
                 .startedAt(startedAt)
                 .versionNo(0L)
                 .createdAt(startedAt)
@@ -76,5 +77,15 @@ public class ImageWorkbenchExecutionService {
         execution.setUpdatedAt(now);
         execution.setVersionNo((execution.getVersionNo() == null ? 0L : execution.getVersionNo()) + 1L);
         executionRepository.update(execution);
+    }
+
+    /**
+     * 把仍在执行的记录收敛为 cancelled 终态。
+     *
+     * <p>已登记的输出 Artifact 保持不变，生成数量按取消前已确认的输出计入，作为最保守默认。</p>
+     */
+    public void cancel(ImageGenerationExecutionEntity execution, int outputCount) {
+        finish(execution, ImageWorkbenchStatuses.CANCELLED, null, ImageWorkbenchStatuses.ERROR_CODE_CANCELLED,
+                ImageWorkbenchStatuses.CANCELLED_SUMMARY, outputCount);
     }
 }

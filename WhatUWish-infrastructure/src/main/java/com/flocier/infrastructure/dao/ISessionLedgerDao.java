@@ -32,6 +32,9 @@ public interface ISessionLedgerDao {
     /** 生命周期查询；仅 session.lifecycle.enabled=true 且迁移 SQL 已执行后调用。 */
     SessionLedgerPO queryBySessionIdWithLifecycle(String sessionId);
 
+    /** 生命周期锁定查询（SELECT ... FOR UPDATE）；必须在事务内调用以串行化读改写。 */
+    SessionLedgerPO queryBySessionIdWithLifecycleForUpdate(String sessionId);
+
     List<SessionLedgerPO> querySessionsV2ByUser(@Param("userId") String userId,
                                                 @Param("q") String q,
                                                 @Param("archived") boolean archived,

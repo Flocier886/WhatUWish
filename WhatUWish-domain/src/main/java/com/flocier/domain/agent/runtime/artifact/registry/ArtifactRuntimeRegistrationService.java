@@ -65,18 +65,25 @@ public class ArtifactRuntimeRegistrationService {
 
     /** 由 Artifact 模块拥有 Artifact 事件映射和提交后发布；调用方只决定与其他已持久化事实的顺序。 */
     public void publishCreatedAfterCommit(ArtifactRuntimeRegistrationResult result, AgentContext context) {
+        publishCreatedAfterCommit(result, context, null);
+    }
+
+    /** 携带持久化工具步骤号；缺失/旧调用保持 null，不伪造步骤。 */
+    public void publishCreatedAfterCommit(ArtifactRuntimeRegistrationResult result, AgentContext context,
+                                          Integer stepNo) {
         // D1=B：只有首建发 ARTIFACT_CREATED；同 ID 版本更新不发现场事件。
         if (result == null || !result.isCreated() || result.getArtifact() == null) {
             return;
         }
         runtimeEventPublisher.publishAfterCommit(
-                runtimeEventMapper.artifactCreated(result.getArtifact(), agentId(context))
+                runtimeEventMapper.artifactCreated(result.getArtifact(), agentId(context), stepNo)
         );
     }
 
     public ArtifactRuntimeRegistrationResult registerAndPublish(ArtifactRuntimeRegistrationRequest request) {
         ArtifactRuntimeRegistrationResult result = register(request);
-        publishCreatedAfterCommit(result, request.getContext());
+        publishCreatedAfterCommit(result, request.getContext(),
+                request.getToolInvocation() == null ? null : request.getToolInvocation().getStepNo());
         return result;
     }
 
@@ -106,7 +113,9 @@ public class ArtifactRuntimeRegistrationService {
             context.requireArtifactRuntimeRegistry().register(source,
                     normalizedDescriptor(descriptors.get(index), entity));
         }
-        for (ArtifactRuntimeRegistrationResult result : results) publishCreatedAfterCommit(result, context);
+        for (ArtifactRuntimeRegistrationResult result : results) {
+            publishCreatedAfterCommit(result, context, invocation == null ? null : invocation.getStepNo());
+        }
         return List.copyOf(results);
     }
 

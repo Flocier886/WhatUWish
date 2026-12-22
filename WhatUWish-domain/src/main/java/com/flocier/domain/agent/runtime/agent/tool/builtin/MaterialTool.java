@@ -9,6 +9,7 @@ import com.flocier.domain.agent.runtime.agent.tool.ToolInvokeRequest;
 import com.flocier.domain.agent.runtime.agent.tool.ToolResultPayload;
 import com.flocier.domain.agent.runtime.workspace.MaterialFileAccessResolver;
 import com.flocier.domain.agent.runtime.workspace.WorkspaceOutputPersistence;
+import com.flocier.domain.agent.runtime.workspace.WorkspacePathRejectedException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -57,8 +58,23 @@ public class MaterialTool implements BaseTool {
             if (response == null || (!response.isSuccess() && !"code_execution".equals(name))) {
                 String message = response == null || response.getErrorMessage() == null
                         ? "材料处理未返回结果" : response.getErrorMessage();
-                return ToolResultPayload.failure(response == null || response.getErrorCode() == null
-                        ? "material_failed" : response.getErrorCode(), message, message);
+                String observation = response == null || response.getLlmObservation() == null
+                        || response.getLlmObservation().isBlank() ? message : response.getLlmObservation();
+                ToolResultPayload failure = ToolResultPayload.failure(response == null || response.getErrorCode() == null
+                        ? "material_failed" : response.getErrorCode(), message, observation);
+                // 保留 Python 纵深返回的受控结构化字段（如 policyBlocked/errorCode）与账本事实，
+                // 避免来源边界策略在材料/文档路径被降级成无结构的通用失败。
+                if (response != null && response.getStructured() != null && !response.getStructured().isEmpty()) {
+                    failure.setStructuredOutput(new LinkedHashMap<>(response.getStructured()));
+                }
+                if (response != null && response.getLedgerFacts() != null && !response.getLedgerFacts().isEmpty()) {
+                    List<Map<String, Object>> facts = new java.util.ArrayList<>();
+                    for (Map<String, Object> fact : response.getLedgerFacts()) {
+                        if (fact != null && !fact.isEmpty()) facts.add(new LinkedHashMap<>(fact));
+                    }
+                    failure.setLedgerFacts(facts);
+                }
+                return failure;
             }
             if (response.getArtifacts() != null && !response.getArtifacts().isEmpty())
                 throw new IllegalStateException("材料服务返回了不受支持的直接产物");
@@ -81,7 +97,15 @@ public class MaterialTool implements BaseTool {
             return ToolResultPayload.failure("material_interrupted", "材料处理已中断", "材料处理已中断，未交付本次产物。");
         } catch (IllegalArgumentException failure) {
             // 异常 message 可能含用户路径/参数，对外只给稳定错误码与通用文案。
-            return ToolResultPayload.failure("material_access_denied", "材料访问失败", "材料访问失败，请检查文件授权与工作区。");
+            ToolResultPayload payload = ToolResultPayload.failure("material_access_denied", "材料访问失败",
+                    "材料访问失败，请检查文件授权与工作区。");
+            if (failure instanceof WorkspacePathRejectedException) {
+                Map<String, Object> boundary = new LinkedHashMap<>();
+                boundary.put("boundaryReason", WorkspacePathRejectedException.BOUNDARY_REASON);
+                boundary.put("workspacePathRejected", true);
+                payload.setStructuredOutput(boundary);
+            }
+            return payload;
         } catch (Exception failure) {
             log.error("材料工具执行失败，toolName={}, errorType={}", name, failure.getClass().getSimpleName());
             return ToolResultPayload.failure("material_output_failed", "材料输出持久化失败",

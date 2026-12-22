@@ -14,6 +14,8 @@ import lombok.Value;
 @Builder
 public class ImageWorkbenchGenerationCommand {
     String sessionId;
+    /** 可选客户端预分配的执行标识；用于在同步生成进行中按 executionId 发起取消。 */
+    String executionId;
     String prompt;
     /** images / edits；为空时由参考图数量推导。 */
     String mode;

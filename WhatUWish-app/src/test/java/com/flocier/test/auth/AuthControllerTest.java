@@ -2,6 +2,8 @@ package com.flocier.test.auth;
 
 import com.flocier.application.agent.auth.AuthApplicationService;
 import com.flocier.application.agent.auth.LoginRateLimiter;
+import com.flocier.application.agent.auth.RegisterRateLimitProperties;
+import com.flocier.application.agent.auth.RegisterRateLimiter;
 import com.flocier.trigger.http.auth.AuthController;
 import com.flocier.types.auth.AuthenticatedUser;
 import com.flocier.types.auth.UserRequestContext;
@@ -31,11 +33,14 @@ public class AuthControllerTest {
     private final AuthApplicationService authService = Mockito.mock(AuthApplicationService.class);
     private final AuthProperties properties = properties();
     private final LoginRateLimiter loginRateLimiter = new LoginRateLimiter(properties, Clock.systemUTC());
+    private final RegisterRateLimiter registerRateLimiter =
+            new RegisterRateLimiter(new RegisterRateLimitProperties(), Clock.systemUTC());
     private MockMvc mockMvc;
 
     @Before
     public void setUp() {
-        mockMvc = MockMvcBuilders.standaloneSetup(new AuthController(authService, properties, loginRateLimiter))
+        mockMvc = MockMvcBuilders
+                .standaloneSetup(new AuthController(authService, properties, loginRateLimiter, registerRateLimiter))
                 .build();
     }
 
