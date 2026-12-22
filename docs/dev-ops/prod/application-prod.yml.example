@@ -1,0 +1,355 @@
+# WhatUWish 生产 profile 模板（不含任何密钥）。
+# 复制到服务器 /opt/whatuwish/config/application-prod.yml 后使用；
+# 真实密钥全部放在仓库根目录 .env，由 Docker Compose 注入，不要写进本文件或提交。
+
+server:
+  port: 8091
+  address: 0.0.0.0
+
+spring:
+  datasource:
+    mysql:
+      driver-class-name: com.mysql.cj.jdbc.Driver
+      url: ${MYSQL_URL:jdbc:mysql://mysql:3306/whatuwish?useUnicode=true&characterEncoding=utf8&autoReconnect=true&zeroDateTimeBehavior=convertToNull&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true}
+      username: ${MYSQL_USER:whatuwish}
+      password: ${MYSQL_PASSWORD:}
+      type: com.zaxxer.hikari.HikariDataSource
+      hikari:
+        pool-name: WhatUWishHikariCP
+        minimum-idle: 2
+        maximum-pool-size: 12
+        idle-timeout: 180000
+        auto-commit: true
+        max-lifetime: 1800000
+        connection-timeout: 30000
+        connection-test-query: SELECT 1
+    pgvector:
+      driver-class-name: org.postgresql.Driver
+      url: ${PGVECTOR_URL:jdbc:postgresql://127.0.0.1:5432/whatuwish_rag}
+      username: ${PGVECTOR_USER:postgres}
+      password: ${PGVECTOR_PASSWORD:postgres}
+      type: com.zaxxer.hikari.HikariDataSource
+      hikari:
+        maximum-pool-size: 2
+        minimum-idle: 0
+        idle-timeout: 30000
+        connection-timeout: 3000
+  ai:
+    openai:
+      base-url: ${LLM_BASE_URL}
+      api-key: ${LLM_API_KEY}
+      chat:
+        options:
+          model: ${LLM_MODEL}
+      embedding:
+        options:
+          model: ${EMBEDDING_MODEL:text-embedding-3-small}
+    vectorstore:
+      pgvector:
+        initialize-schema: false
+        table-name: vector_store_test
+  rabbitmq:
+    host: ${RABBITMQ_HOST:127.0.0.1}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+    virtual-host: ${RABBITMQ_VHOST:/}
+    listener:
+      simple:
+        auto-startup: false
+    topic:
+      sync_rag_es: ai.agent.sync.rag.es
+
+auth:
+  jwt:
+    secret: ${AUTH_JWT_SECRET}
+  refresh-cookie:
+    secure: ${AUTH_REFRESH_COOKIE_SECURE:true}
+    same-site: ${AUTH_REFRESH_COOKIE_SAME_SITE:Lax}
+  registration:
+    enabled: ${AUTH_REGISTRATION_ENABLED:true}
+    allow-in-prod: ${AUTH_REGISTRATION_ALLOW_IN_PROD:true}
+  bootstrap:
+    admin-login-name: ${AUTH_BOOTSTRAP_ADMIN_LOGIN_NAME:}
+    admin-password: ${AUTH_BOOTSTRAP_ADMIN_PASSWORD:}
+    admin-nickname: ${AUTH_BOOTSTRAP_ADMIN_NICKNAME:管理员}
+
+app:
+  cors:
+    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS}
+
+conversation:
+  code-execution:
+    enabled: false
+  desktop-control:
+    enabled: false
+  code-interpreter:
+    enabled: false
+  material:
+    enabled: true
+    python-service: ${AI_AGENT_MATERIAL_PYTHON_SERVICE:http://whatuwish-python:18081}
+    bridge-token: ${AI_AGENT_MATERIAL_BRIDGE_TOKEN}
+  files:
+    workspace-root: ${AI_AGENT_FILE_WORKSPACE_ROOT:/data/run-workspaces}
+
+artifact:
+  content:
+    local-root: ${AI_AGENT_ARTIFACT_STORAGE_DIR:/data/artifacts}
+    write-storage-type: ${AI_AGENT_ARTIFACT_STORAGE_TYPE:local_artifact_storage}
+    write-prefix: ""
+    s3:
+      enabled: false
+
+ledger:
+  persistence:
+    type: mysql
+  reconcile:
+    enabled: ${LEDGER_RECONCILE_ENABLED:true}
+
+session:
+  lifecycle:
+    enabled: true
+
+hitl:
+  enabled: true
+
+logging:
+  level:
+    root: info
+  config: classpath:logback-spring.xml
+
+reactor:
+  embedding:
+    base-url: ${LLM_BASE_URL}
+    api-key: ${LLM_API_KEY}
+    model: ${EMBEDDING_MODEL:text-embedding-3-small}
+    dimensions: 1536
+    vector-table-name: vector_store_test
+  llm:
+    settings: >-
+      {
+        "defaults": {"model": "whatuwish-chat"},
+        "behavior": {"extractUsage": true, "enableFallback": false},
+        "providers": {
+          "default-openai": {
+            "baseUrl": "${LLM_BASE_URL}",
+            "apiKey": "${LLM_API_KEY}",
+            "interfacePath": "/v1/chat/completions"
+          }
+        },
+        "models": {
+          "whatuwish-chat": {
+            "provider": "default-openai",
+            "model": "${LLM_MODEL}",
+            "temperature": 0.2,
+            "maxTokens": 16384
+          }
+        }
+      }
+  tool:
+    tools: >-
+      {
+        "web_search": {
+          "name": "web_search",
+          "type": "python",
+          "description": "通过已配置的真实搜索 Provider 返回公开网页候选来源。",
+          "enabled": true,
+          "pythonService": "http://whatuwish-python:18081",
+          "pythonEndpoint": "/api/v1/tools/execute",
+          "params": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string",
+                "description": "要检索的研究主题或问题"
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10,
+                "description": "最多返回的候选来源数量"
+              },
+              "allowed_domains": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "只搜索这些域名；不能与 blocked_domains 同时指定"
+              },
+              "blocked_domains": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "排除这些域名；不能与 allowed_domains 同时指定"
+              }
+            },
+            "required": ["query"]
+          }
+        },
+        "web_fetch": {
+          "name": "web_fetch",
+          "type": "python",
+          "description": "抓取网页正文并提取主要文本内容。",
+          "enabled": true,
+          "pythonService": "http://whatuwish-python:18081",
+          "pythonEndpoint": "/api/v1/tools/execute",
+          "params": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "要抓取的网页地址"
+              },
+              "timeoutSeconds": {
+                "type": "number",
+                "description": "请求超时时间，单位秒"
+              },
+              "prompt": {
+                "type": "string",
+                "description": "可选，说明要从网页正文提炼或分析什么；原文仍保存为来源文件"
+              }
+            },
+            "required": ["url"]
+          }
+        },
+        "deep_search_tool": {
+          "name": "deep_search_tool",
+          "type": "rich_python",
+          "description": "针对需要多来源公开资料支持的复杂研究任务执行独立 DeepSearch；不用于简单单事实查询、网页抓取或正式 HTML/PPT 制作。Python 直接采用查询需求分析、互补查询拆分、并发检索、安全抓取、有限补查判断和最终来源综合主链；quick/standard/deep 控制研究轮次及查询、候选、抓取预算。返回 terminal_completed 或 terminal_partial 且带 Artifact 时，直接消费其来源材料、摘要、researchOutcome 和限制继续回答；需要正式报告时可直接调用 report_tool，运行时会受控使用本次研究材料，不要重调相同研究范围或先读取全文。",
+          "enabled": true,
+          "pythonService": "http://whatuwish-python:18081",
+          "pythonEndpoint": "/api/v1/rich-tools/deep-search/stream",
+          "params": {
+            "type": "object",
+            "properties": {
+              "topic": {"type": "string", "minLength": 1, "maxLength": 600, "description": "本次调研的明确主题。只描述要解决的研究对象，不要混入已有工具结果、执行命令或报告排版要求。"},
+              "questions": {"type": "array", "items": {"type": "string"}, "maxItems": 8, "description": "可选的可验证研究维度。每项应是不同的事实、比较或判断问题；省略时由 Python 从 topic 建立保守研究问题。"},
+              "researchDepth": {"type": "string", "enum": ["quick", "standard", "deep"], "description": "研究预算：quick/standard/deep 分别最多进行 1/2/3 轮检索；总计最多 3/6/10 条查询和 3/5/8 次抓取。后续轮次仅在当前材料不足时由工具内部决定，调用方不传内部预算。"},
+              "language": {"type": "string", "maxLength": 32, "description": "最终研究摘要与证据包的期望输出语言，例如 zh-CN 或 en。"},
+              "preferredDomains": {"type": "array", "items": {"type": "string"}, "maxItems": 8, "description": "可选的优先来源域名提示，用于提升来源相关性；不是唯一允许来源，也不替代人工确认。"}
+            },
+            "required": ["topic"]
+          }
+        },
+        "rag_retrieval_tool": {
+          "type": "rag_retrieval",
+          "description": "仅当已入库的内部知识或历史资料能够帮助回答时，执行增强知识库检索。工具会自动完成查询改写、向量召回、BM25 关键词召回、RRF 融合与 Rerank 精排；不要把它用于需要公开最新资料的调研，不要自行编造知识标签或底层检索表达式。返回的摘要是可用于后续回答的已召回证据，资料不足时应明确说明。",
+          "enabled": true,
+          "vectorTopK": 12,
+          "keywordTopK": 12,
+          "rerankTopK": 5,
+          "queryRewrite": true,
+          "rerank": true,
+          "params": {
+            "type": "object",
+            "properties": {
+              "query": {"type": "string", "minLength": 1, "maxLength": 1200, "description": "需要从已入库知识库检索的明确问题、术语或事实需求。"},
+              "knowledgeTag": {"type": "string", "maxLength": 128, "description": "可选，限定已知的知识库标签；不知道标签时不要猜测，直接省略。"},
+              "topK": {"type": "integer", "minimum": 1, "maximum": 8, "description": "可选，最终返回给后续推理的证据条数，默认 5。"}
+            },
+            "required": ["query"],
+            "additionalProperties": false
+          }
+        },
+        "report_tool": {
+          "name": "report_tool",
+          "type": "rich_report",
+          "description": "基于当前 Run 中已经生成且可访问的文本产物生成正式交付报告。若当前任务已完成 DeepSearch，可直接调用本工具，运行时会受控选择本次研究材料；需要精确指定材料时才传 inputArtifactIds（完整 artifactId），不要把文件全文直接放进参数。支持 markdown、html 和 ppt 三种输出，其中 ppt 生成可预览的 HTML Slides，而不是 .pptx。报告生成后会返回 artifactId、摘要与材料限制，可据此继续回答或提示用户预览下载。",
+          "enabled": true,
+          "pythonService": "http://whatuwish-python:18081",
+          "pythonEndpoint": "/api/v1/rich-tools/report/stream",
+          "params": {
+            "type": "object",
+            "properties": {
+              "task": {"type": "string", "minLength": 1, "maxLength": 1200, "description": "报告需要完成的目标、结构、面向对象或重点；不要把输入文件全文写入此处。"},
+              "inputArtifactIds": {"type": "array", "minItems": 1, "maxItems": 12, "items": {"type": "string"}, "description": "可选：精确指定当前 Run 已生成、可访问的 Markdown、TXT、HTML 或 CSV 完整 artifactId；缺省时自动使用本次 DeepSearch 研究材料。"},
+              "outputFileName": {"type": "string", "maxLength": 160, "description": "输出文件名；服务会依据输出类型规范化扩展名，省略时默认 report。"},
+              "outputType": {"type": "string", "enum": ["markdown", "html", "ppt"], "description": "markdown、网页 HTML 或 HTML Slides；ppt 不是 .pptx 文件。"}
+            },
+            "required": ["task", "outputType"]
+          }
+        },
+        "image_generation_tool": {
+          "name": "image_generation_tool",
+          "type": "rich_image_generation",
+          "description": "生成或编辑正式图片产物。无参考图时执行文生图；基于当前 Run 可访问图片编辑时，提供 referenceArtifactIds（图片完整 artifactId），局部编辑可按对应顺序提供 maskArtifactIds。支持一次生成多张图片。不要传图片 Base64、URL、路径或模型密钥；结果会返回可预览下载的 artifactId。",
+          "enabled": true,
+          "pythonService": "http://whatuwish-python:18081",
+          "pythonEndpoint": "/api/v1/rich-tools/image-generation/stream",
+          "params": {
+            "type": "object",
+            "properties": {
+              "prompt": {"type": "string", "minLength": 1, "maxLength": 2400, "description": "要生成或编辑的图片描述；编辑时明确保留内容、修改目标和风格。"},
+              "mode": {"type": "string", "enum": ["images", "edits"], "description": "可选。images 为文生图，edits 为图生图；不传时由是否存在参考图自动决定。"},
+              "referenceArtifactIds": {"type": "array", "maxItems": 10, "items": {"type": "string"}, "description": "当前 Run 中可访问的 PNG/JPEG/WEBP/GIF/BMP 图片完整 artifactId，按参考顺序传入。"},
+              "maskArtifactIds": {"type": "array", "maxItems": 10, "items": {"type": "string"}, "description": "可选遮罩图片完整 artifactId，按顺序对应 referenceArtifactIds；红色半透明区域表示唯一允许编辑区域。"},
+              "outputFileName": {"type": "string", "maxLength": 160, "description": "输出图片的基础文件名，省略时使用默认名称。"},
+              "size": {"type": "string", "maxLength": 32, "description": "可选图片尺寸，需由当前服务端模型支持。"},
+              "n": {"type": "integer", "minimum": 1, "maximum": 10, "description": "期望生成张数，最终受服务端输出预算约束。"}
+            },
+            "required": ["prompt"]
+          }
+        }
+      }
+    defaults: >-
+      {
+        "enabledTools": [
+          "web_search",
+          "web_fetch",
+          "deep_search_tool",
+          "report_tool",
+          "image_generation_tool"
+        ]
+      }
+  skill:
+    runtime: >-
+      {
+        "enabled": true,
+        "directories": [
+          "runtime/skills"
+        ],
+        "reactEnabled": true,
+        "maxReadChars": 16000,
+        "maxListEntries": 20,
+        "maxSearchMatches": 20,
+        "maxExecutionSteps": 3,
+        "defaultScriptTimeoutSeconds": 30,
+        "maxScriptTimeoutSeconds": 120,
+        "allowedScriptRuntimes": ["python", "node", "shell", "powershell", "bat"],
+        "masterStyleToolsEnabled": true
+      }
+  agent:
+    react:
+      model: whatuwish-chat
+      max-step: ${REACTOR_AGENT_REACT_MAX_STEP:400}
+      temperature: 0.2
+    summary:
+      model: whatuwish-chat
+      temperature: 0.2
+      prompt: |-
+        你是总结助手，请根据以下 ReAct 执行材料输出最终结果。
+        任务：{{task}}
+        用户问题：{{query}}
+        最终执行结果：{{react_result}}
+        执行轨迹：{{react_trace}}
+        工具观察：{{tool_observation}}
+        消息记忆：
+        {{memory}}
+
+        请直接给出最终中文回答。
+      keep-alive: true
+
+memory:
+  working:
+    enabled: true
+    context-window-tokens: 100000
+    compaction:
+      enabled: true
+      threshold-percent: 0.50
+      keep-min-tokens: 10000
+      keep-min-text-messages: 5
+      micro-keep-recent-tool-results: 5
+      micro-tool-result-max-chars: 8000
+      summary-input-max-chars: 160000
+      summarizer-timeout-seconds: 120
+
+rag:
+  query-rewriter:
+    model: ${LLM_MODEL}

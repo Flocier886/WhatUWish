@@ -1,0 +1,11 @@
+.venv
+venv
+__pycache__
+*.pyc
+.pytest_cache
+logs
+tmp
+temp_work
+autobots.db*
+config/application.local.yaml
+app/tests

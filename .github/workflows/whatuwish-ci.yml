@@ -41,10 +41,9 @@ jobs:
           cache: maven
 
       - name: Java test-compile
-        # 仓库命令为 mvn -o -q -DskipTests test-compile；全新 GitHub runner 的 ~/.m2 为空时
-        # 离线模式会解析失败，需先预热 Maven 缓存，或临时去掉 -o 用联网解析一次。
-        # 该点尚未在 CI 实跑，见 docs/e2e/real-e2e-runbook.md「CI 限制」。
-        run: mvn -o -q -DskipTests test-compile
+        # 全新 GitHub runner 的 ~/.m2 为空，不能使用本地离线模式 `mvn -o`。
+        # 使用仓库内 https 阿里云镜像 settings，避免根 pom 的 http 仓库被 Maven 3.9 拦截。
+        run: mvn -B -q -s docs/dev-ops/prod/maven-settings.xml -DskipTests test-compile
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
