@@ -37,6 +37,8 @@ RUN apt-get update \
 WORKDIR /app
 
 COPY --from=build /workspace/WhatUWish-app/target/WhatUWish-app.jar /app/WhatUWish-app.jar
+# 技能运行时按工作目录相对路径 runtime/skills 扫描；镜像内必须带上，否则 skill_* 工具为空。
+COPY --from=build /workspace/runtime/skills /app/runtime/skills
 COPY --from=opencli-build /opencli/dist /app/adapter-host/dist
 COPY --from=opencli-build /opencli/clis /app/adapter-host/clis
 COPY --from=opencli-build /opencli/skills /app/adapter-host/skills

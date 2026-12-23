@@ -15,6 +15,7 @@
 
 # ===== 网页搜索 =====
 # 这是线上网页搜索的唯一配置入口：可以放 1 个或多个 Provider。
+# 必须至少取消注释一个 Provider 并填写 api-key，否则 web_search 会返回未配置。
 # 只保留实际开通的 Provider；未用的整段删除或全部注释。
 # 普通 web_search 按列表顺序逐个尝试；DeepSearch 会并发聚合所有列出的 Provider。
 web-search:
@@ -111,7 +112,8 @@ web-content:
 #   e2b-api-key: "E2B API Key"
 #   e2b-template: reactor-code-playwright-desktop
 #   # 桌面接管需要 noVNC 直连；公开 URL 持有者即可访问沙箱端口，接受风险再设为 true。
-#   e2b-allow-public-traffic: false
+#   # .env 的 E2B_ALLOW_PUBLIC_TRAFFIC=true 会覆盖这里。
+#   e2b-allow-public-traffic: true
 #   # E2B_TIMEOUT_SEC / E2B_FS_ONLY_IDLE_SEC / E2B_USER_OPERATING_HOLD_SEC /
 #   # E2B_FULL_PAUSE_DEBOUNCE_SEC / E2B_WORKDIR / E2B_SANDBOX_DB_PATH / E2B_PROXY
 #   # 均可用环境变量覆盖，默认值见 app/tool/code_execution/sandbox/sandbox_backend_config.py。

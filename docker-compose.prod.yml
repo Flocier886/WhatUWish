@@ -21,7 +21,7 @@ services:
     volumes:
       - mysql_data:/var/lib/mysql
       - ./docs/dev-ops/mysql/sql/whatuwish-schema.sql:/docker-entrypoint-initdb.d/01-whatuwish-schema.sql:ro
-      - ./docs/sql/session-archive-at.sql:/docker-entrypoint-initdb.d/02-session-archive-at.sql:ro
+      - ./docs/dev-ops/prod/mysql-archived-at.sql:/docker-entrypoint-initdb.d/02-session-archived-at.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
       interval: 10s
@@ -116,8 +116,8 @@ services:
     restart: unless-stopped
     environment:
       TZ: Asia/Shanghai
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-whatuwish}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
       RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:-/}
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
@@ -179,7 +179,8 @@ services:
           code=$$(curl -s -o /tmp/es-init.out -w '%{http_code}' -X PUT "http://elasticsearch:9200/$${ES_INDEX}" \
             -H 'Content-Type: application/json' \
             -d '{"mappings":{"properties":{"content":{"type":"text"},"knowledge_tag":{"type":"keyword"},"chunk_id":{"type":"keyword"},"source_file":{"type":"keyword"},"created_at":{"type":"date"}}}}' || echo 000)
-          if [ "$$code" = "200" ] || [ "$$code" = "400" ]; then exit 0; fi
+          if [ "$$code" = "200" ]; then exit 0; fi
+          if [ "$$code" = "400" ] && grep -q 'resource_already_exists_exception' /tmp/es-init.out; then exit 0; fi
           sleep 2
         done
         cat /tmp/es-init.out >&2 || true
@@ -301,8 +302,9 @@ services:
       LLM_API_KEY: ${LLM_API_KEY}
       LLM_MODEL: ${LLM_MODEL}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
-      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-}
-      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      # 空值也回退到 LLM，避免空环境变量覆盖 Spring 的默认值占位符。
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-${LLM_BASE_URL}}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-${LLM_API_KEY}}
       AI_AGENT_EMBEDDING_DIMENSIONS: ${AI_AGENT_EMBEDDING_DIMENSIONS:-1536}
       PGVECTOR_TABLE_NAME: ${PGVECTOR_TABLE_NAME:-vector_store}
       PGVECTOR_INITIALIZE_SCHEMA: ${PGVECTOR_INITIALIZE_SCHEMA:-false}
@@ -355,8 +357,8 @@ services:
       PGVECTOR_PASSWORD: ${PGVECTOR_PASSWORD}
       RABBITMQ_HOST: ${RABBITMQ_HOST:-rabbitmq}
       RABBITMQ_PORT: ${RABBITMQ_PORT:-5672}
-      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
-      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_USER: ${RABBITMQ_USER:-whatuwish}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
       RABBITMQ_VHOST: ${RABBITMQ_VHOST:-/}
       RABBITMQ_LISTENER_AUTO_STARTUP: ${RABBITMQ_LISTENER_AUTO_STARTUP:-true}
       ES_BASE_URL: ${ES_BASE_URL:-http://elasticsearch:9200}

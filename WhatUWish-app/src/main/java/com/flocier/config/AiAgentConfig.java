@@ -26,7 +26,7 @@ public class AiAgentConfig {
                                        @Value("${reactor.embedding.api-key:${spring.ai.openai.api-key}}") String embeddingApiKey,
                                        @Value("${reactor.embedding.model:text-embedding-3-small}") String embeddingModelName,
                                        @Value("${reactor.embedding.dimensions:1536}") Integer embeddingDimensions,
-                                       @Value("${reactor.embedding.vector-table-name:${spring.ai.vectorstore.pgvector.table-name:vector_store_test}}") String vectorTableName,
+                                       @Value("${reactor.embedding.vector-table-name:${spring.ai.vectorstore.pgvector.table-name:vector_store}}") String vectorTableName,
                                        @Qualifier("pgVectorJdbcTemplate") JdbcTemplate jdbcTemplate) {
 
         log.info("RAG embedding configured: model={}, dimensions={}, table={}, baseUrl={}",

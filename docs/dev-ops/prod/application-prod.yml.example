@@ -51,8 +51,8 @@ spring:
   rabbitmq:
     host: ${RABBITMQ_HOST:127.0.0.1}
     port: ${RABBITMQ_PORT:5672}
-    username: ${RABBITMQ_USER:guest}
-    password: ${RABBITMQ_PASSWORD:guest}
+    username: ${RABBITMQ_USER:whatuwish}
+    password: ${RABBITMQ_PASSWORD:}
     virtual-host: ${RABBITMQ_VHOST:/}
     listener:
       simple:
@@ -409,7 +409,7 @@ rag:
   query-rewriter:
     model: ${LLM_MODEL}
 
-# RAG 检索与同步（默认不启动依赖服务；启用步骤见 docs/dev-ops/prod/CAPABILITIES.txt）。
+# RAG 检索与同步：依赖的 pgvector / RabbitMQ / Elasticsearch 已包含在 docker-compose.prod.yml。
 bm25:
   es:
     base-url: ${ES_BASE_URL:http://elasticsearch:9200}
