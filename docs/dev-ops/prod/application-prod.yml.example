@@ -47,7 +47,7 @@ spring:
     vectorstore:
       pgvector:
         initialize-schema: ${PGVECTOR_INITIALIZE_SCHEMA:false}
-        table-name: ${PGVECTOR_TABLE_NAME:vector_store_test}
+        table-name: ${PGVECTOR_TABLE_NAME:vector_store}
   rabbitmq:
     host: ${RABBITMQ_HOST:127.0.0.1}
     port: ${RABBITMQ_PORT:5672}
@@ -178,7 +178,7 @@ reactor:
     api-key: ${EMBEDDING_API_KEY:${LLM_API_KEY}}
     model: ${EMBEDDING_MODEL:text-embedding-3-small}
     dimensions: ${AI_AGENT_EMBEDDING_DIMENSIONS:1536}
-    vector-table-name: ${PGVECTOR_TABLE_NAME:vector_store_test}
+    vector-table-name: ${PGVECTOR_TABLE_NAME:vector_store}
   llm:
     settings: >-
       {

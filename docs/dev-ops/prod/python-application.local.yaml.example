@@ -14,10 +14,9 @@
 #   token: "填写与 Java 相同的 bridge token"
 
 # ===== 网页搜索 =====
+# 这是线上网页搜索的唯一配置入口：可以放 1 个或多个 Provider。
 # 只保留实际开通的 Provider；未用的整段删除或全部注释。
 # 普通 web_search 按列表顺序逐个尝试；DeepSearch 会并发聚合所有列出的 Provider。
-# 配置了 providers 后，.env 的 WEB_SEARCH_PROVIDER / WEB_SEARCH_API_KEY 不再参与多源选择。
-# 多源格式会完整覆盖 application.yaml 的单源字段（provider/api-base/api-key）。
 web-search:
   timeout-seconds: 20
   providers:
@@ -39,8 +38,7 @@ web-search:
     #   api-base: https://api.search.brave.com/res/v1/web/search
     #   api-key: "填写 Brave Search API Key"
 
-# 如果只用一个搜索源，可不配置 providers，直接使用 .env 的
-# WEB_SEARCH_PROVIDER / WEB_SEARCH_API_BASE / WEB_SEARCH_API_KEY。
+# 只开通了一个搜索源时，也直接写在 providers 列表里（只保留一项）。
 
 # ===== 网页正文提取 =====
 # direct（默认）或 jina_reader。jina_reader 需要开通 Jina Reader，可填 reader-api-key。
