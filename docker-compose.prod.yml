@@ -300,6 +300,8 @@ services:
     restart: unless-stopped
     environment:
       TZ: Asia/Shanghai
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
       JAVA_OPTS: "${JAVA_OPTS:--Xms256m -Xmx768m}"
       SPRING_PROFILES_ACTIVE: prod
       SPRING_CONFIG_ADDITIONAL_LOCATION: file:/app/config/
