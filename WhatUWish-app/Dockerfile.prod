@@ -1,3 +1,17 @@
+# 1) 构建内置 OpenCLI 命令端（浏览器 Relay 需要 Node + adapter-host）。
+FROM node:22-bookworm-slim AS opencli-build
+
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+
+WORKDIR /opencli
+
+COPY adapter-host/package.json adapter-host/package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund --registry=${NPM_REGISTRY}
+
+COPY adapter-host/ ./
+RUN npm run build && npm prune --omit=dev --ignore-scripts
+
+# 2) 构建 Java 应用。
 FROM maven:3.9-eclipse-temurin-17 AS build
 
 WORKDIR /workspace
@@ -6,18 +20,26 @@ COPY . .
 
 RUN mvn -B -q -s docs/dev-ops/prod/maven-settings.xml -Dmaven.test.skip=true -pl WhatUWish-app -am package
 
-FROM eclipse-temurin:17-jre-jammy
+# 3) 运行镜像：Java 17 + Node 22（adapter-host 入口为 /app/adapter-host/dist/src/main.js）。
+FROM node:22-bookworm-slim
 
 ENV TZ=Asia/Shanghai
 ENV JAVA_OPTS="-Xms256m -Xmx1024m"
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openjdk-17-jre-headless curl ca-certificates tzdata \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
 COPY --from=build /workspace/WhatUWish-app/target/WhatUWish-app.jar /app/WhatUWish-app.jar
+COPY --from=opencli-build /opencli/dist /app/adapter-host/dist
+COPY --from=opencli-build /opencli/clis /app/adapter-host/clis
+COPY --from=opencli-build /opencli/skills /app/adapter-host/skills
+COPY --from=opencli-build /opencli/scripts /app/adapter-host/scripts
+COPY --from=opencli-build /opencli/cli-manifest.json /app/adapter-host/cli-manifest.json
+COPY --from=opencli-build /opencli/package.json /app/adapter-host/package.json
+COPY --from=opencli-build /opencli/node_modules /app/adapter-host/node_modules
 
 EXPOSE 8091
 

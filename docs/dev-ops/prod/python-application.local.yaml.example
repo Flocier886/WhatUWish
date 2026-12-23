@@ -2,30 +2,125 @@
 # 服务器路径：/opt/whatuwish/config/application.local.yaml
 # 容器内路径：/app/config/application.local.yaml
 #
-# 多源搜索：只保留你实际开通的 Provider；未用的整段删除或全部注释。
-# 普通 web_search 按列表顺序逐个尝试；DeepSearch 会并发聚合所有列出的 Provider。
-# 参考 WhatUWish-tools-python/config/application.local.example.yaml。
+# 说明：
+# - 这里只列 application.yaml 默认值之外的覆盖项；没有填写的项保留默认值。
+# - 环境变量（.env）优先于本文件；同一项两处都填时以 .env 为准。
+# - 本文件可以只保留需要覆盖的段落；不要删除正在使用的密钥行。
 
+# ===== 桥接令牌 =====
+# 必须与 .env 的 AI_AGENT_MATERIAL_BRIDGE_TOKEN 完全一致。
+# 如果 .env 已设置，这里可以不重复写；本地手工启动 Python 时再写。
+# material-bridge:
+#   token: "填写与 Java 相同的 bridge token"
+
+# ===== 网页搜索 =====
+# 只保留实际开通的 Provider；未用的整段删除或全部注释。
+# 普通 web_search 按列表顺序逐个尝试；DeepSearch 会并发聚合所有列出的 Provider。
+# 配置了 providers 后，.env 的 WEB_SEARCH_PROVIDER / WEB_SEARCH_API_KEY 不再参与多源选择。
+# 多源格式会完整覆盖 application.yaml 的单源字段（provider/api-base/api-key）。
 web-search:
   timeout-seconds: 20
   providers:
     # - provider: grok
     #   api-base: https://api.x.ai/v1/chat/completions
     #   model: grok-4
-    #   api-key: "在这里填写 xAI API Key（须开通 web_search）"
+    #   api-key: "填写 xAI API Key（须开通 web_search）"
     # - provider: gpt
     #   api-base: https://api.openai.com/v1/responses
     #   model: gpt-4.1
-    #   api-key: "在这里填写 OpenAI API Key（须支持 web_search_preview）"
+    #   api-key: "填写 OpenAI API Key（须支持 web_search_preview）"
     # - provider: exa
     #   api-base: https://api.exa.ai/search
-    #   api-key: "在这里填写 Exa API Key"
+    #   api-key: "填写 Exa API Key"
     # - provider: tavily
     #   api-base: https://api.tavily.com/search
-    #   api-key: "在这里填写 Tavily API Key"
+    #   api-key: "填写 Tavily API Key"
     # - provider: brave
     #   api-base: https://api.search.brave.com/res/v1/web/search
-    #   api-key: "在这里填写 Brave Search API Key"
+    #   api-key: "填写 Brave Search API Key"
 
-# 如果只用一个搜索源，可以不配置上面的 providers，改用 .env 的 WEB_SEARCH_PROVIDER / WEB_SEARCH_API_KEY；
-# 两者同时存在时，web-search.providers 列表优先。
+# 如果只用一个搜索源，可不配置 providers，直接使用 .env 的
+# WEB_SEARCH_PROVIDER / WEB_SEARCH_API_BASE / WEB_SEARCH_API_KEY。
+
+# ===== 网页正文提取 =====
+# direct（默认）或 jina_reader。jina_reader 需要开通 Jina Reader，可填 reader-api-key。
+web-content:
+  strategy: direct
+  # strategy: jina_reader
+  # reader-api-key: "填写 Jina API Key（可选）"
+
+# ===== 调研 / DeepSearch / 报告 / 代码解释器模型 =====
+# 这些模型默认由 .env 回退到 LLM_*；需要独立模型时在这里或对应环境变量覆盖。
+# 环境变量名：RESEARCH_LLM_*、DEEPSEARCH_LLM_*、REPORT_LLM_*、CODE_INTERPRETER_*。
+# deepsearch-runtime:
+#   model: "模型名"
+#   api-base: "OpenAI Compatible Base URL"
+#   api-key: "API Key"
+# report-runtime:
+#   model: "模型名"
+#   api-base: "OpenAI Compatible Base URL"
+#   api-key: "API Key"
+# code-interpreter-runtime:
+#   model: "模型名"
+#   api-base: "OpenAI Compatible Base URL"
+#   api-key: "API Key"
+
+# ===== 图片生成（独立模型，必填后才可用） =====
+# api-style: auto 先试 Responses image_generation，再回退 images；
+# WorkBuddy 的 Hunyuan/HY-Image 生图填 images。
+# image-generation-runtime:
+#   api-style: images
+#   model: "生图模型名"
+#   api-base: "OpenAI Compatible Base URL"
+#   api-key: "API Key"
+
+# ===== OCR（可选；未配置时 image_ocr 明确返回不可用） =====
+# 环境变量名：OCR_TYPE、VLM_*、DEEPSEEK_OCR_*。
+# material-ocr:
+#   type: vlm-ocr
+#   api-base: "VLM 服务 Base URL"
+#   api-key: "VLM API Key"
+#   model: "VLM 模型名"
+# 或：
+# material-ocr:
+#   type: deepseek-ocr
+#   deepseek-api-base: "DeepSeek OCR Base URL"
+#   deepseek-api-key: "API Key"
+#   deepseek-model: "模型名"
+
+# ===== 产物存储 =====
+# 默认本地卷 /data/artifacts；切换 S3/MinIO 时，Java 与 Python 必须使用同一套配置。
+# 推荐直接通过 .env 的 AI_AGENT_ARTIFACT_* 注入；也可以在这里覆盖。
+# artifact-storage:
+#   type: s3_object_storage
+#   s3-enabled: true
+#   s3-endpoint: "http://minio:9000 或云 S3 endpoint"
+#   s3-bucket: "bucket 名"
+#   s3-region: us-east-1
+#   s3-path-style: true
+#   s3-access-key: "Access Key"
+#   s3-secret-key: "Secret Key"
+#   s3-prefix: ""
+
+# ===== 代码执行 / E2B / 代码解释器 / 桌面接管 =====
+# 注意：真正的开关由 .env 的 CODE_EXECUTION_ENABLED / CODE_INTERPRETER_ENABLED /
+# DESKTOP_CONTROL_ENABLED 注入到进程环境（AI_AGENT_CODE_EXECUTION_ENABLED、
+# AI_AGENT_CODE_INTERPRETER_ENABLED 等）；以下配置用于没有环境变量时的手工启动，
+# 或覆盖 E2B 模板/预算细节。
+# code-execution:
+#   enabled: true                 # 与 .env 的 CODE_EXECUTION_ENABLED 保持一致
+#   backend: e2b                  # 生产请用 e2b；local 只在开发调试使用
+#   e2b-api-key: "E2B API Key"
+#   e2b-template: reactor-code-playwright-desktop
+#   # 桌面接管需要 noVNC 直连；公开 URL 持有者即可访问沙箱端口，接受风险再设为 true。
+#   e2b-allow-public-traffic: false
+#   # E2B_TIMEOUT_SEC / E2B_FS_ONLY_IDLE_SEC / E2B_USER_OPERATING_HOLD_SEC /
+#   # E2B_FULL_PAUSE_DEBOUNCE_SEC / E2B_WORKDIR / E2B_SANDBOX_DB_PATH / E2B_PROXY
+#   # 均可用环境变量覆盖，默认值见 app/tool/code_execution/sandbox/sandbox_backend_config.py。
+
+# 首次部署前需要在 E2B 项目里构建模板（需要 E2B_API_KEY）：
+#   cd WhatUWish-tools-python
+#   python scripts/e2b_template/build.py
+#   # 模板别名：reactor-code-playwright-desktop
+# 并运行 smoke test：
+#   python scripts/e2b_template/smoke_test.py

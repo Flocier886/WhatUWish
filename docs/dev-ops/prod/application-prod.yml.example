@@ -25,9 +25,9 @@ spring:
         connection-test-query: SELECT 1
     pgvector:
       driver-class-name: org.postgresql.Driver
-      url: ${PGVECTOR_URL:jdbc:postgresql://127.0.0.1:5432/whatuwish_rag}
+      url: ${PGVECTOR_URL:jdbc:postgresql://pgvector:5432/whatuwish_rag}
       username: ${PGVECTOR_USER:postgres}
-      password: ${PGVECTOR_PASSWORD:postgres}
+      password: ${PGVECTOR_PASSWORD:}
       type: com.zaxxer.hikari.HikariDataSource
       hikari:
         maximum-pool-size: 2
@@ -46,8 +46,8 @@ spring:
           model: ${EMBEDDING_MODEL:text-embedding-3-small}
     vectorstore:
       pgvector:
-        initialize-schema: false
-        table-name: vector_store_test
+        initialize-schema: ${PGVECTOR_INITIALIZE_SCHEMA:false}
+        table-name: ${PGVECTOR_TABLE_NAME:vector_store_test}
   rabbitmq:
     host: ${RABBITMQ_HOST:127.0.0.1}
     port: ${RABBITMQ_PORT:5672}
@@ -80,25 +80,45 @@ app:
 
 conversation:
   code-execution:
-    enabled: false
+    enabled: ${AI_AGENT_CODE_EXECUTION_TOOL_ENABLED:false}
   desktop-control:
-    enabled: false
+    enabled: ${AI_AGENT_DESKTOP_CONTROL_ENABLED:false}
   code-interpreter:
-    enabled: false
+    enabled: ${AI_AGENT_CODE_INTERPRETER_TOOL_ENABLED:false}
   material:
     enabled: true
     python-service: ${AI_AGENT_MATERIAL_PYTHON_SERVICE:http://whatuwish-python:18081}
     bridge-token: ${AI_AGENT_MATERIAL_BRIDGE_TOKEN}
+    timeout-seconds: ${AI_AGENT_MATERIAL_TIMEOUT_SECONDS:180}
   files:
     workspace-root: ${AI_AGENT_FILE_WORKSPACE_ROOT:/data/run-workspaces}
+
+thread:
+  pool:
+    executor:
+      config:
+        core-pool-size: ${THREAD_POOL_CORE_SIZE:8}
+        max-pool-size: ${THREAD_POOL_MAX_SIZE:32}
+        keep-alive-time: ${THREAD_POOL_KEEP_ALIVE_MS:5000}
+        block-queue-size: ${THREAD_POOL_QUEUE_SIZE:1000}
+        policy: ${THREAD_POOL_POLICY:CallerRunsPolicy}
 
 artifact:
   content:
     local-root: ${AI_AGENT_ARTIFACT_STORAGE_DIR:/data/artifacts}
     write-storage-type: ${AI_AGENT_ARTIFACT_STORAGE_TYPE:local_artifact_storage}
-    write-prefix: ""
+    write-prefix: ${AI_AGENT_ARTIFACT_S3_PREFIX:}
     s3:
-      enabled: false
+      enabled: ${AI_AGENT_ARTIFACT_S3_ENABLED:false}
+      endpoint: ${AI_AGENT_ARTIFACT_S3_ENDPOINT:}
+      bucket: ${AI_AGENT_ARTIFACT_S3_BUCKET:}
+      region: ${AI_AGENT_ARTIFACT_S3_REGION:us-east-1}
+      path-style: ${AI_AGENT_ARTIFACT_S3_PATH_STYLE:true}
+      access-key: ${AI_AGENT_ARTIFACT_S3_ACCESS_KEY:}
+      secret-key: ${AI_AGENT_ARTIFACT_S3_SECRET_KEY:}
+      prefix: ${AI_AGENT_ARTIFACT_S3_PREFIX:}
+      connect-timeout-seconds: ${AI_AGENT_ARTIFACT_S3_CONNECT_TIMEOUT_SECONDS:5}
+      read-timeout-seconds: ${AI_AGENT_ARTIFACT_S3_READ_TIMEOUT_SECONDS:30}
 
 ledger:
   persistence:
@@ -119,12 +139,46 @@ logging:
   config: classpath:logback-spring.xml
 
 reactor:
+  host-cli:
+    enabled: ${AI_AGENT_HOST_CLI_ENABLED:false}
+    allow:
+      - twitter
+      - rdt
+    default-timeout-ms: ${AI_AGENT_HOST_CLI_DEFAULT_TIMEOUT_MS:120000}
+    max-timeout-ms: ${AI_AGENT_HOST_CLI_MAX_TIMEOUT_MS:300000}
+    max-output-chars: 200000
+  opencli:
+    enabled: ${AI_AGENT_OPENCLI_ENABLED:false}
+    command: ${AI_AGENT_OPENCLI_COMMAND:node}
+    prefix-args:
+      - ${AI_AGENT_OPENCLI_ENTRY:/app/adapter-host/dist/src/main.js}
+    extra-args: [-f, json]
+    default-timeout-ms: 180000
+    max-timeout-ms: 540000
+    max-output-chars: 200000
+    cache-dir: ${AI_AGENT_OPENCLI_CACHE_DIR:}
+    relay-url: ${AI_AGENT_OPENCLI_RELAY_URL:}
+  browser-relay:
+    enabled: ${AI_AGENT_BROWSER_RELAY_ENABLED:false}
+    path: /api/v1/browser/relay
+    pairing-ttl-seconds: 300
+    rpc-timeout-seconds: 60
+    internal-rpc-secret: ${ADAPTER_HOST_SECRET:}
+    local-owner-id: ${AI_AGENT_LOCAL_BROWSER_OWNER:local-developer}
+  agent-browser:
+    enabled: ${AI_AGENT_BROWSER_ENABLED:false}
+    api-key: ${KERNEL_API_KEY:}
+    base-url: ${KERNEL_BASE_URL:https://api.onkernel.com}
+    timeout-seconds: 259200
+    browser-name-prefix: rb
+    profile-name: agent
+    profile-save-changes: false
   embedding:
-    base-url: ${LLM_BASE_URL}
-    api-key: ${LLM_API_KEY}
+    base-url: ${EMBEDDING_BASE_URL:${LLM_BASE_URL}}
+    api-key: ${EMBEDDING_API_KEY:${LLM_API_KEY}}
     model: ${EMBEDDING_MODEL:text-embedding-3-small}
-    dimensions: 1536
-    vector-table-name: vector_store_test
+    dimensions: ${AI_AGENT_EMBEDDING_DIMENSIONS:1536}
+    vector-table-name: ${PGVECTOR_TABLE_NAME:vector_store_test}
   llm:
     settings: >-
       {
@@ -353,3 +407,22 @@ memory:
 rag:
   query-rewriter:
     model: ${LLM_MODEL}
+
+# RAG 检索与同步（默认不启动依赖服务；启用步骤见 docs/dev-ops/prod/CAPABILITIES.txt）。
+bm25:
+  es:
+    base-url: ${ES_BASE_URL:http://elasticsearch:9200}
+    index: ${ES_INDEX:rag_knowledge_v1}
+    content-field: ${ES_CONTENT_FIELD:content}
+    knowledge-filter-field: ${ES_KNOWLEDGE_FILTER_FIELD:knowledge_tag}
+    timeout-ms: ${ES_TIMEOUT_MS:15000}
+
+rerank:
+  base-url: ${RERANK_BASE_URL:}
+  api-key: ${RERANK_API_KEY:}
+  max-candidates: ${RERANK_MAX_CANDIDATES:48}
+
+sync:
+  es:
+    base-url: ${ES_BASE_URL:http://elasticsearch:9200}
+    index: ${ES_INDEX:rag_knowledge_v1}

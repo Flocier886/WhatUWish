@@ -16,7 +16,6 @@ WhatUWish-app/src/main/resources/application-prod.yml
 WhatUWish-app/src/main/resources/application-test.yml
 frontend
 WhatUWish-tools-python
-adapter-host
 browser-extension
 data
 tmp
