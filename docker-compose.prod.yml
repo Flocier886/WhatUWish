@@ -350,7 +350,7 @@ services:
       AI_AGENT_LOCAL_BROWSER_OWNER: ${AI_AGENT_LOCAL_BROWSER_OWNER:-local-developer}
       AI_AGENT_BROWSER_ENABLED: ${AI_AGENT_BROWSER_ENABLED:-true}
       KERNEL_API_KEY: ${KERNEL_API_KEY:-}
-      KERNEL_BASE_URL: ${KERNEL_BASE_URL:-}
+      KERNEL_BASE_URL: ${KERNEL_BASE_URL:-https://api.onkernel.com}
       # RAG：base 栈已启动 pgvector / RabbitMQ / ES。
       PGVECTOR_URL: ${PGVECTOR_URL:-jdbc:postgresql://pgvector:5432/whatuwish_rag}
       PGVECTOR_USER: ${PGVECTOR_USER:-postgres}
