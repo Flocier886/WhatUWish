@@ -26,8 +26,8 @@ services:
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
       interval: 10s
       timeout: 5s
-      retries: 12
-      start_period: 30s
+      retries: 20
+      start_period: 300s
     mem_limit: 640m
     logging:
       driver: json-file
@@ -83,8 +83,9 @@ services:
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null || exit 1"]
       interval: 10s
-      timeout: 5s
+      timeout: 15s
       retries: 12
+      start_period: 30s
     mem_limit: 256m
     logging:
       driver: json-file
