@@ -68,6 +68,9 @@ services:
   # 产物 S3 存储；bucket 由 minio-init 自动创建。
   minio:
     image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    build:
+      context: ./docs/dev-ops/prod/minio
+      dockerfile: Dockerfile
     container_name: whatuwish-minio
     restart: unless-stopped
     command: server /data --console-address ":9001"
@@ -93,6 +96,9 @@ services:
 
   minio-init:
     image: minio/mc:RELEASE.2025-04-16T18-13-26Z
+    build:
+      context: ./docs/dev-ops/prod/minio-mc
+      dockerfile: Dockerfile
     container_name: whatuwish-minio-init
     restart: "no"
     depends_on:

@@ -286,6 +286,8 @@ def main() -> int:
         "docs/dev-ops/prod/nginx.conf",
         "docs/dev-ops/prod/pgvector-init.sql",
         "docs/dev-ops/prod/mysql-archived-at.sql",
+        "docs/dev-ops/prod/minio/Dockerfile",
+        "docs/dev-ops/prod/minio-mc/Dockerfile",
         "docs/dev-ops/mysql/sql/whatuwish-schema.sql",
         "docs/dev-ops/prod/application-prod.yml.example",
         "docs/dev-ops/prod/python-application.local.yaml.example",
