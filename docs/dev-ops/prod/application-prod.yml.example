@@ -56,7 +56,7 @@ spring:
     virtual-host: ${RABBITMQ_VHOST:/}
     listener:
       simple:
-        auto-startup: false
+        auto-startup: ${RABBITMQ_LISTENER_AUTO_STARTUP:true}
     topic:
       sync_rag_es: ai.agent.sync.rag.es
 
@@ -80,11 +80,11 @@ app:
 
 conversation:
   code-execution:
-    enabled: ${AI_AGENT_CODE_EXECUTION_TOOL_ENABLED:false}
+    enabled: ${AI_AGENT_CODE_EXECUTION_TOOL_ENABLED:true}
   desktop-control:
-    enabled: ${AI_AGENT_DESKTOP_CONTROL_ENABLED:false}
+    enabled: ${AI_AGENT_DESKTOP_CONTROL_ENABLED:true}
   code-interpreter:
-    enabled: ${AI_AGENT_CODE_INTERPRETER_TOOL_ENABLED:false}
+    enabled: ${AI_AGENT_CODE_INTERPRETER_TOOL_ENABLED:true}
   material:
     enabled: true
     python-service: ${AI_AGENT_MATERIAL_PYTHON_SERVICE:http://whatuwish-python:18081}
@@ -106,10 +106,10 @@ thread:
 artifact:
   content:
     local-root: ${AI_AGENT_ARTIFACT_STORAGE_DIR:/data/artifacts}
-    write-storage-type: ${AI_AGENT_ARTIFACT_STORAGE_TYPE:local_artifact_storage}
+    write-storage-type: ${AI_AGENT_ARTIFACT_STORAGE_TYPE:s3_object_storage}
     write-prefix: ${AI_AGENT_ARTIFACT_S3_PREFIX:}
     s3:
-      enabled: ${AI_AGENT_ARTIFACT_S3_ENABLED:false}
+      enabled: ${AI_AGENT_ARTIFACT_S3_ENABLED:true}
       endpoint: ${AI_AGENT_ARTIFACT_S3_ENDPOINT:}
       bucket: ${AI_AGENT_ARTIFACT_S3_BUCKET:}
       region: ${AI_AGENT_ARTIFACT_S3_REGION:us-east-1}
@@ -140,7 +140,7 @@ logging:
 
 reactor:
   host-cli:
-    enabled: ${AI_AGENT_HOST_CLI_ENABLED:false}
+    enabled: ${AI_AGENT_HOST_CLI_ENABLED:true}
     allow:
       - twitter
       - rdt
@@ -148,7 +148,7 @@ reactor:
     max-timeout-ms: ${AI_AGENT_HOST_CLI_MAX_TIMEOUT_MS:300000}
     max-output-chars: 200000
   opencli:
-    enabled: ${AI_AGENT_OPENCLI_ENABLED:false}
+    enabled: ${AI_AGENT_OPENCLI_ENABLED:true}
     command: ${AI_AGENT_OPENCLI_COMMAND:node}
     prefix-args:
       - ${AI_AGENT_OPENCLI_ENTRY:/app/adapter-host/dist/src/main.js}
@@ -159,14 +159,14 @@ reactor:
     cache-dir: ${AI_AGENT_OPENCLI_CACHE_DIR:}
     relay-url: ${AI_AGENT_OPENCLI_RELAY_URL:}
   browser-relay:
-    enabled: ${AI_AGENT_BROWSER_RELAY_ENABLED:false}
+    enabled: ${AI_AGENT_BROWSER_RELAY_ENABLED:true}
     path: /api/v1/browser/relay
     pairing-ttl-seconds: 300
     rpc-timeout-seconds: 60
     internal-rpc-secret: ${ADAPTER_HOST_SECRET:}
     local-owner-id: ${AI_AGENT_LOCAL_BROWSER_OWNER:local-developer}
   agent-browser:
-    enabled: ${AI_AGENT_BROWSER_ENABLED:false}
+    enabled: ${AI_AGENT_BROWSER_ENABLED:true}
     api-key: ${KERNEL_API_KEY:}
     base-url: ${KERNEL_BASE_URL:https://api.onkernel.com}
     timeout-seconds: 259200
@@ -348,6 +348,7 @@ reactor:
           "web_search",
           "web_fetch",
           "deep_search_tool",
+          "rag_retrieval_tool",
           "report_tool",
           "image_generation_tool"
         ]

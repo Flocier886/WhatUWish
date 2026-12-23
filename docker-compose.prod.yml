@@ -9,7 +9,7 @@ services:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
       - --default-authentication-plugin=mysql_native_password
-      - --innodb-buffer-pool-size=256M
+      - --innodb-buffer-pool-size=192M
       - --max-connections=100
       - --performance-schema=OFF
     environment:
@@ -28,7 +28,7 @@ services:
       timeout: 5s
       retries: 12
       start_period: 30s
-    mem_limit: 768m
+    mem_limit: 640m
     logging:
       driver: json-file
       options:
@@ -38,7 +38,7 @@ services:
       - whatuwish
 
   # Java 启动时 DataSourceConfig.pgVectorDataSource 会立即连接 PostgreSQL
-  # （initializationFailTimeout=1），因此即使不启用 RAG 工具，这个轻量服务也必须在基础栈里。
+  # （initializationFailTimeout=1），是启动必需依赖。
   pgvector:
     image: pgvector/pgvector:pg16
     container_name: whatuwish-pgvector
@@ -50,17 +50,140 @@ services:
       POSTGRES_PASSWORD: ${PGVECTOR_PASSWORD}
     volumes:
       - pgvector_data:/var/lib/postgresql/data
+      - ./docs/dev-ops/prod/pgvector-init.sql:/docker-entrypoint-initdb.d/01-vector-store.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${PGVECTOR_USER:-postgres} -d ${PGVECTOR_DB:-whatuwish_rag}"]
       interval: 10s
       timeout: 5s
       retries: 10
-    mem_limit: 384m
+    mem_limit: 256m
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
+    networks:
+      - whatuwish
+
+  # 产物 S3 存储；bucket 由 minio-init 自动创建。
+  minio:
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    container_name: whatuwish-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      TZ: Asia/Shanghai
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-whatuwish}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - whatuwish
+
+  minio-init:
+    image: minio/mc:RELEASE.2025-04-16T18-13-26Z
+    container_name: whatuwish-minio-init
+    restart: "no"
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-whatuwish}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      S3_BUCKET: ${AI_AGENT_ARTIFACT_S3_BUCKET:-ai-agent-artifacts}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" &&
+        mc mb --ignore-existing "local/$$S3_BUCKET"
+    networks:
+      - whatuwish
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: whatuwish-rabbitmq
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-guest}
+      RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:-/}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+    mem_limit: 192m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - whatuwish
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    container_name: whatuwish-elasticsearch
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms256m -Xmx256m"
+      cluster.routing.allocation.disk.threshold_enabled: "false"
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9200/_cluster/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+    mem_limit: 768m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - whatuwish
+
+  es-init:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    container_name: whatuwish-es-init
+    restart: "no"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    environment:
+      ES_INDEX: ${ES_INDEX:-rag_knowledge_v1}
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        for i in $$(seq 1 30); do
+          code=$$(curl -s -o /tmp/es-init.out -w '%{http_code}' -X PUT "http://elasticsearch:9200/$${ES_INDEX}" \
+            -H 'Content-Type: application/json' \
+            -d '{"mappings":{"properties":{"content":{"type":"text"},"knowledge_tag":{"type":"keyword"},"chunk_id":{"type":"keyword"},"source_file":{"type":"keyword"},"created_at":{"type":"date"}}}}' || echo 000)
+          if [ "$$code" = "200" ] || [ "$$code" = "400" ]; then exit 0; fi
+          sleep 2
+        done
+        cat /tmp/es-init.out >&2 || true
+        exit 1
     networks:
       - whatuwish
 
@@ -81,15 +204,15 @@ services:
       AI_AGENT_MATERIAL_BRIDGE_TOKEN: ${AI_AGENT_MATERIAL_BRIDGE_TOKEN}
       AI_AGENT_MATERIAL_TIMEOUT_SECONDS: ${AI_AGENT_MATERIAL_TIMEOUT_SECONDS:-180}
       # 产物存储：Java/Python 必须使用同一套配置。
-      AI_AGENT_ARTIFACT_STORAGE_TYPE: ${AI_AGENT_ARTIFACT_STORAGE_TYPE:-local_artifact_storage}
+      AI_AGENT_ARTIFACT_STORAGE_TYPE: ${AI_AGENT_ARTIFACT_STORAGE_TYPE:-s3_object_storage}
       AI_AGENT_ARTIFACT_STORAGE_DIR: ${AI_AGENT_ARTIFACT_STORAGE_DIR:-/data/artifacts}
-      AI_AGENT_ARTIFACT_S3_ENABLED: ${AI_AGENT_ARTIFACT_S3_ENABLED:-false}
-      AI_AGENT_ARTIFACT_S3_ENDPOINT: ${AI_AGENT_ARTIFACT_S3_ENDPOINT:-}
-      AI_AGENT_ARTIFACT_S3_BUCKET: ${AI_AGENT_ARTIFACT_S3_BUCKET:-}
+      AI_AGENT_ARTIFACT_S3_ENABLED: ${AI_AGENT_ARTIFACT_S3_ENABLED:-true}
+      AI_AGENT_ARTIFACT_S3_ENDPOINT: ${AI_AGENT_ARTIFACT_S3_ENDPOINT:-http://minio:9000}
+      AI_AGENT_ARTIFACT_S3_BUCKET: ${AI_AGENT_ARTIFACT_S3_BUCKET:-ai-agent-artifacts}
       AI_AGENT_ARTIFACT_S3_REGION: ${AI_AGENT_ARTIFACT_S3_REGION:-us-east-1}
       AI_AGENT_ARTIFACT_S3_PATH_STYLE: ${AI_AGENT_ARTIFACT_S3_PATH_STYLE:-true}
-      AI_AGENT_ARTIFACT_S3_ACCESS_KEY: ${AI_AGENT_ARTIFACT_S3_ACCESS_KEY:-}
-      AI_AGENT_ARTIFACT_S3_SECRET_KEY: ${AI_AGENT_ARTIFACT_S3_SECRET_KEY:-}
+      AI_AGENT_ARTIFACT_S3_ACCESS_KEY: ${AI_AGENT_ARTIFACT_S3_ACCESS_KEY:-${MINIO_ROOT_USER:-whatuwish}}
+      AI_AGENT_ARTIFACT_S3_SECRET_KEY: ${AI_AGENT_ARTIFACT_S3_SECRET_KEY:-${MINIO_ROOT_PASSWORD}}
       AI_AGENT_ARTIFACT_S3_PREFIX: ${AI_AGENT_ARTIFACT_S3_PREFIX:-}
       AI_AGENT_ARTIFACT_S3_CONNECT_TIMEOUT_SECONDS: ${AI_AGENT_ARTIFACT_S3_CONNECT_TIMEOUT_SECONDS:-5}
       AI_AGENT_ARTIFACT_S3_READ_TIMEOUT_SECONDS: ${AI_AGENT_ARTIFACT_S3_READ_TIMEOUT_SECONDS:-30}
@@ -127,12 +250,12 @@ services:
       DEEPSEEK_OCR_API_KEY: ${DEEPSEEK_OCR_API_KEY:-}
       DEEPSEEK_OCR_MODEL_NAME: ${DEEPSEEK_OCR_MODEL_NAME:-}
       # 代码执行 / 代码解释器 / E2B 沙箱：开关与 Java 侧保持一致。
-      AI_AGENT_CODE_EXECUTION_ENABLED: ${CODE_EXECUTION_ENABLED:-false}
-      AI_AGENT_CODE_INTERPRETER_ENABLED: ${CODE_INTERPRETER_ENABLED:-false}
+      AI_AGENT_CODE_EXECUTION_ENABLED: ${CODE_EXECUTION_ENABLED:-true}
+      AI_AGENT_CODE_INTERPRETER_ENABLED: ${CODE_INTERPRETER_ENABLED:-true}
       CODE_SANDBOX_BACKEND: ${CODE_SANDBOX_BACKEND:-e2b}
       E2B_API_KEY: ${E2B_API_KEY:-}
       E2B_TEMPLATE: ${E2B_TEMPLATE:-reactor-code-playwright-desktop}
-      E2B_ALLOW_PUBLIC_TRAFFIC: ${E2B_ALLOW_PUBLIC_TRAFFIC:-false}
+      E2B_ALLOW_PUBLIC_TRAFFIC: ${E2B_ALLOW_PUBLIC_TRAFFIC:-true}
       E2B_TIMEOUT_SEC: ${E2B_TIMEOUT_SEC:-}
       E2B_FS_ONLY_IDLE_SEC: ${E2B_FS_ONLY_IDLE_SEC:-}
       E2B_USER_OPERATING_HOLD_SEC: ${E2B_USER_OPERATING_HOLD_SEC:-}
@@ -151,7 +274,7 @@ services:
       timeout: 5s
       retries: 10
       start_period: 30s
-    mem_limit: 768m
+    mem_limit: 512m
     logging:
       driver: json-file
       options:
@@ -166,12 +289,13 @@ services:
       dockerfile: WhatUWish-app/Dockerfile.prod
       args:
         NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://mirrors.aliyun.com/pypi/simple/}
     image: whatuwish-app:${WHATUWISH_TAG:-local}
     container_name: whatuwish-app
     restart: unless-stopped
     environment:
       TZ: Asia/Shanghai
-      JAVA_OPTS: "${JAVA_OPTS:--Xms256m -Xmx1024m}"
+      JAVA_OPTS: "${JAVA_OPTS:--Xms256m -Xmx768m}"
       SPRING_PROFILES_ACTIVE: prod
       SPRING_CONFIG_ADDITIONAL_LOCATION: file:/app/config/
       MYSQL_URL: ${MYSQL_URL}
@@ -200,44 +324,45 @@ services:
       AI_AGENT_MATERIAL_TIMEOUT_SECONDS: ${AI_AGENT_MATERIAL_TIMEOUT_SECONDS:-180}
       AI_AGENT_FILE_WORKSPACE_ROOT: /data/run-workspaces
       AI_AGENT_ARTIFACT_STORAGE_DIR: ${AI_AGENT_ARTIFACT_STORAGE_DIR:-/data/artifacts}
-      AI_AGENT_ARTIFACT_STORAGE_TYPE: ${AI_AGENT_ARTIFACT_STORAGE_TYPE:-local_artifact_storage}
-      AI_AGENT_ARTIFACT_S3_ENABLED: ${AI_AGENT_ARTIFACT_S3_ENABLED:-false}
-      AI_AGENT_ARTIFACT_S3_ENDPOINT: ${AI_AGENT_ARTIFACT_S3_ENDPOINT:-}
-      AI_AGENT_ARTIFACT_S3_BUCKET: ${AI_AGENT_ARTIFACT_S3_BUCKET:-}
+      AI_AGENT_ARTIFACT_STORAGE_TYPE: ${AI_AGENT_ARTIFACT_STORAGE_TYPE:-s3_object_storage}
+      AI_AGENT_ARTIFACT_S3_ENABLED: ${AI_AGENT_ARTIFACT_S3_ENABLED:-true}
+      AI_AGENT_ARTIFACT_S3_ENDPOINT: ${AI_AGENT_ARTIFACT_S3_ENDPOINT:-http://minio:9000}
+      AI_AGENT_ARTIFACT_S3_BUCKET: ${AI_AGENT_ARTIFACT_S3_BUCKET:-ai-agent-artifacts}
       AI_AGENT_ARTIFACT_S3_REGION: ${AI_AGENT_ARTIFACT_S3_REGION:-us-east-1}
       AI_AGENT_ARTIFACT_S3_PATH_STYLE: ${AI_AGENT_ARTIFACT_S3_PATH_STYLE:-true}
-      AI_AGENT_ARTIFACT_S3_ACCESS_KEY: ${AI_AGENT_ARTIFACT_S3_ACCESS_KEY:-}
-      AI_AGENT_ARTIFACT_S3_SECRET_KEY: ${AI_AGENT_ARTIFACT_S3_SECRET_KEY:-}
+      AI_AGENT_ARTIFACT_S3_ACCESS_KEY: ${AI_AGENT_ARTIFACT_S3_ACCESS_KEY:-${MINIO_ROOT_USER:-whatuwish}}
+      AI_AGENT_ARTIFACT_S3_SECRET_KEY: ${AI_AGENT_ARTIFACT_S3_SECRET_KEY:-${MINIO_ROOT_PASSWORD}}
       AI_AGENT_ARTIFACT_S3_PREFIX: ${AI_AGENT_ARTIFACT_S3_PREFIX:-}
       AI_AGENT_MATERIAL_BRIDGE_TOKEN: ${AI_AGENT_MATERIAL_BRIDGE_TOKEN}
-      # 代码执行 / 解释器 / 桌面接管：与 Python 侧开关同名来源，默认关闭。
-      AI_AGENT_CODE_EXECUTION_TOOL_ENABLED: ${CODE_EXECUTION_ENABLED:-false}
-      AI_AGENT_DESKTOP_CONTROL_ENABLED: ${DESKTOP_CONTROL_ENABLED:-false}
-      AI_AGENT_CODE_INTERPRETER_TOOL_ENABLED: ${CODE_INTERPRETER_ENABLED:-false}
+      # 代码执行 / 解释器 / 桌面接管：与 Python 侧开关同名来源。
+      AI_AGENT_CODE_EXECUTION_TOOL_ENABLED: ${CODE_EXECUTION_ENABLED:-true}
+      AI_AGENT_DESKTOP_CONTROL_ENABLED: ${DESKTOP_CONTROL_ENABLED:-true}
+      AI_AGENT_CODE_INTERPRETER_TOOL_ENABLED: ${CODE_INTERPRETER_ENABLED:-true}
       # 浏览器 / OpenCLI / Kernel / 宿主 CLI。
-      AI_AGENT_HOST_CLI_ENABLED: ${AI_AGENT_HOST_CLI_ENABLED:-false}
+      AI_AGENT_HOST_CLI_ENABLED: ${AI_AGENT_HOST_CLI_ENABLED:-true}
       AI_AGENT_HOST_CLI_DEFAULT_TIMEOUT_MS: ${AI_AGENT_HOST_CLI_DEFAULT_TIMEOUT_MS:-120000}
       AI_AGENT_HOST_CLI_MAX_TIMEOUT_MS: ${AI_AGENT_HOST_CLI_MAX_TIMEOUT_MS:-300000}
-      AI_AGENT_OPENCLI_ENABLED: ${AI_AGENT_OPENCLI_ENABLED:-false}
+      AI_AGENT_OPENCLI_ENABLED: ${AI_AGENT_OPENCLI_ENABLED:-true}
       AI_AGENT_OPENCLI_COMMAND: ${AI_AGENT_OPENCLI_COMMAND:-node}
       AI_AGENT_OPENCLI_ENTRY: ${AI_AGENT_OPENCLI_ENTRY:-/app/adapter-host/dist/src/main.js}
       AI_AGENT_OPENCLI_RELAY_URL: ${AI_AGENT_OPENCLI_RELAY_URL:-}
       AI_AGENT_OPENCLI_CACHE_DIR: ${AI_AGENT_OPENCLI_CACHE_DIR:-}
-      AI_AGENT_BROWSER_RELAY_ENABLED: ${AI_AGENT_BROWSER_RELAY_ENABLED:-false}
+      AI_AGENT_BROWSER_RELAY_ENABLED: ${AI_AGENT_BROWSER_RELAY_ENABLED:-true}
       ADAPTER_HOST_SECRET: ${ADAPTER_HOST_SECRET:-}
       AI_AGENT_LOCAL_BROWSER_OWNER: ${AI_AGENT_LOCAL_BROWSER_OWNER:-local-developer}
-      AI_AGENT_BROWSER_ENABLED: ${AI_AGENT_BROWSER_ENABLED:-false}
+      AI_AGENT_BROWSER_ENABLED: ${AI_AGENT_BROWSER_ENABLED:-true}
       KERNEL_API_KEY: ${KERNEL_API_KEY:-}
       KERNEL_BASE_URL: ${KERNEL_BASE_URL:-}
-      # RAG 依赖（默认不启动服务；叠加 docker-compose.prod-rag.yml 时生效）。
+      # RAG：base 栈已启动 pgvector / RabbitMQ / ES。
       PGVECTOR_URL: ${PGVECTOR_URL:-jdbc:postgresql://pgvector:5432/whatuwish_rag}
       PGVECTOR_USER: ${PGVECTOR_USER:-postgres}
-      PGVECTOR_PASSWORD: ${PGVECTOR_PASSWORD:-}
+      PGVECTOR_PASSWORD: ${PGVECTOR_PASSWORD}
       RABBITMQ_HOST: ${RABBITMQ_HOST:-rabbitmq}
       RABBITMQ_PORT: ${RABBITMQ_PORT:-5672}
       RABBITMQ_USER: ${RABBITMQ_USER:-guest}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
       RABBITMQ_VHOST: ${RABBITMQ_VHOST:-/}
+      RABBITMQ_LISTENER_AUTO_STARTUP: ${RABBITMQ_LISTENER_AUTO_STARTUP:-true}
       ES_BASE_URL: ${ES_BASE_URL:-http://elasticsearch:9200}
       ES_INDEX: ${ES_INDEX:-rag_knowledge_v1}
       ES_CONTENT_FIELD: ${ES_CONTENT_FIELD:-content}
@@ -262,6 +387,14 @@ services:
         condition: service_healthy
       pgvector:
         condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+      es-init:
+        condition: service_completed_successfully
       whatuwish-python:
         condition: service_healthy
     expose:
@@ -272,7 +405,7 @@ services:
       timeout: 5s
       retries: 20
       start_period: 60s
-    mem_limit: 1280m
+    mem_limit: 1024m
     logging:
       driver: json-file
       options:
@@ -299,7 +432,7 @@ services:
     depends_on:
       whatuwish-app:
         condition: service_healthy
-    mem_limit: 128m
+    mem_limit: 64m
     logging:
       driver: json-file
       options:
@@ -311,6 +444,9 @@ services:
 volumes:
   mysql_data:
   pgvector_data:
+  minio_data:
+  rabbitmq_data:
+  es_data:
   whatuwish_data:
   whatuwish_logs:
 
