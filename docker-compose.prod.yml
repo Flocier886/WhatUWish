@@ -66,6 +66,7 @@ services:
       IMAGE_GENERATION_MODEL: ${IMAGE_GENERATION_MODEL:-}
     volumes:
       - whatuwish_data:/data
+      - ${WHATUWISH_CONFIG_DIR:-/opt/whatuwish/config}/application.local.yaml:/app/config/application.local.yaml:ro
     expose:
       - "18081"
     healthcheck:
