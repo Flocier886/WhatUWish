@@ -197,12 +197,8 @@ services:
       - whatuwish
 
   whatuwish-python:
-    build:
-      context: ./WhatUWish-tools-python
-      dockerfile: Dockerfile
-      args:
-        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://mirrors.aliyun.com/pypi/simple/}
-    image: whatuwish-python:${WHATUWISH_TAG:-local}
+    # 生产只拉取 GitHub Actions 推送的 GHCR 镜像；禁止在生产机现场 build。
+    image: ghcr.io/flocier886/whatuwish-python:${IMAGE_TAG:?IMAGE_TAG must be set to the commit SHA}
     container_name: whatuwish-python
     restart: unless-stopped
     environment:
@@ -289,13 +285,8 @@ services:
       - whatuwish
 
   whatuwish-app:
-    build:
-      context: .
-      dockerfile: WhatUWish-app/Dockerfile.prod
-      args:
-        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
-        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://mirrors.aliyun.com/pypi/simple/}
-    image: whatuwish-app:${WHATUWISH_TAG:-local}
+    # 生产只拉取 GitHub Actions 推送的 GHCR 镜像；禁止在生产机现场 build。
+    image: ghcr.io/flocier886/whatuwish-app:${IMAGE_TAG:?IMAGE_TAG must be set to the commit SHA}
     container_name: whatuwish-app
     restart: unless-stopped
     environment:
@@ -423,12 +414,8 @@ services:
       - whatuwish
 
   nginx:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
-      args:
-        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
-    image: whatuwish-frontend:${WHATUWISH_TAG:-local}
+    # 前端静态产物随 Nginx 镜像由 GitHub Actions 构建推送 GHCR；生产只拉取。
+    image: ghcr.io/flocier886/whatuwish-frontend:${IMAGE_TAG:?IMAGE_TAG must be set to the commit SHA}
     container_name: whatuwish-nginx
     restart: unless-stopped
     ports:

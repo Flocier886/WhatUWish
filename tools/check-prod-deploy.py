@@ -283,6 +283,7 @@ def main() -> int:
 
     repo_files = [
         "docker-compose.prod.yml",
+        "deploy.sh",
         "docs/dev-ops/prod/nginx.conf",
         "docs/dev-ops/prod/pgvector-init.sql",
         "docs/dev-ops/prod/mysql-archived-at.sql",
@@ -328,7 +329,12 @@ def main() -> int:
 
     print(
         f"\n检查完成：{len(errors)} 项失败，{len(warnings)} 项警告。"
-        + ("通过，可以执行 docker compose up -d --build。" if not errors else "请先修复 FAIL 项。")
+        + (
+            "通过；可提交后由 GitHub Actions CD（whatuwish-cd-build.yml）构建 GHCR 镜像并调用 deploy.sh 部署，"
+            "服务器不再执行 docker compose build。"
+            if not errors
+            else "请先修复 FAIL 项。"
+        )
     )
     return 1 if errors else 0
 

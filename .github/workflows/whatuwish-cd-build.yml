@@ -1,10 +1,11 @@
-name: WhatUWish CD Image Build
+name: WhatUWish CD Build and Deploy
 
 # 手动触发构建三个运行镜像并推送到 GHCR；服务器只拉取运行，禁止在生产机现场 build。
 # - 构建前必须确认当前 commit 的第一层 CI 三个 required check 全绿（直接查询 GitHub check-runs）。
 # - 镜像标签固定包含 commit SHA（回滚靠 SHA）；可选自定义标签与 latest 仅作辅助。
-# - GITHUB_TOKEN 只在构建 job 申请 packages: write；本 workflow 不使用服务器 SSH 凭据。
-# - 这是 CD 镜像构建阶段；生产部署脚本 / Actions 部署 job 尚未接入（见本地私有 CD 方案）。
+# - GITHUB_TOKEN 只在构建 job 申请 packages: write；SSH 凭据只在 deploy job 按需注入。
+# - deploy 默认关闭；勾选 deploy 后构建完成才通过 SSH 上传部署包并执行服务器 deploy.sh。
+# - 部署前会把仓库当前 commit 的 compose、docs/dev-ops、docs/sql 同步到服务器（旧版备份，.env 不覆盖）。
 
 on:
   workflow_dispatch:
@@ -16,6 +17,16 @@ on:
         type: string
       push_latest:
         description: '是否额外推送 latest（仅辅助，回滚仍使用 SHA）'
+        required: false
+        default: false
+        type: boolean
+      deploy:
+        description: '构建完成后通过 SSH 部署到服务器（需要 DEPLOY_HOST / DEPLOY_USER / DEPLOY_SSH_KEY secrets）'
+        required: false
+        default: false
+        type: boolean
+      migration_required:
+        description: '本次包含数据库结构变更：deploy.sh 第3步提示后中止；先手工迁移，再以 false 重跑'
         required: false
         default: false
         type: boolean
@@ -162,4 +173,119 @@ jobs:
             echo "### Image pushed: whatuwish-${{ matrix.component }}"
             echo "- tags: \`${{ steps.meta.outputs.tags }}\`"
             echo "- commit: \`${{ github.sha }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Deploy via SSH
+    needs: images
+    if: inputs.deploy == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: whatuwish-deploy
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+      DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+      DEPLOY_DIR: ${{ vars.DEPLOY_DIR || '/opt/whatuwish/app' }}
+      MIGRATION_REQUIRED: ${{ inputs.migration_required }}
+    steps:
+      - name: Validate deploy secrets
+        run: |
+          missing=""
+          if [ -z "$DEPLOY_HOST" ]; then missing="$missing DEPLOY_HOST"; fi
+          if [ -z "$DEPLOY_USER" ]; then missing="$missing DEPLOY_USER"; fi
+          if [ -z "$DEPLOY_SSH_KEY" ]; then missing="$missing DEPLOY_SSH_KEY"; fi
+          if [ -n "$missing" ]; then
+            echo "::error title=Deploy BLOCKED::缺少 Deploy secrets:$missing；未连接服务器、未部署（BLOCKED）。"
+            {
+              echo "### Deploy BLOCKED"
+              echo "- 缺少 secrets：\`$missing\`"
+              echo "- 结果：未连接服务器、未部署，不是 PASS。"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          case "$DEPLOY_DIR" in
+            ""|*[!A-Za-z0-9_./-]*)
+              echo "::error title=Deploy BLOCKED::DEPLOY_DIR 包含不支持的字符：$DEPLOY_DIR"
+              exit 1
+              ;;
+          esac
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure SSH
+        run: |
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_SSH_KEY" | tr -d '\r' > "$HOME/.ssh/id_deploy"
+          chmod 600 "$HOME/.ssh/id_deploy"
+          if [ -n "$DEPLOY_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$DEPLOY_KNOWN_HOSTS" | tr -d '\r' > "$HOME/.ssh/known_hosts"
+          else
+            ssh-keyscan -T 10 -p "$DEPLOY_PORT" -H "$DEPLOY_HOST" > "$HOME/.ssh/known_hosts" 2>/dev/null || true
+          fi
+          if [ ! -s "$HOME/.ssh/known_hosts" ]; then
+            echo "::error title=Deploy BLOCKED::无法获取服务器 SSH host key；请检查 DEPLOY_HOST/DEPLOY_PORT 或配置 DEPLOY_KNOWN_HOSTS secret。"
+            echo "### Deploy BLOCKED" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          chmod 600 "$HOME/.ssh/known_hosts"
+
+      - name: Build deployment bundle
+        run: |
+          tar -czf /tmp/whatuwish-deploy.tar.gz \
+            --exclude='.env' --exclude='.env.*' \
+            docker-compose.prod.yml deploy.sh docs/dev-ops docs/sql
+          test -s /tmp/whatuwish-deploy.tar.gz
+
+      - name: Upload bundle and run deploy.sh
+        env:
+          REMOTE_BUNDLE: /tmp/whatuwish-deploy-${{ github.run_id }}.tar.gz
+          RUN_ID: ${{ github.run_id }}
+          DEPLOY_TAG: ${{ github.sha }}
+        run: |
+          set -Eeuo pipefail
+          ssh_opts=(
+            -i "$HOME/.ssh/id_deploy"
+            -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts"
+            -o BatchMode=yes
+            -o ConnectTimeout=15
+          )
+          scp -P "$DEPLOY_PORT" "${ssh_opts[@]}" /tmp/whatuwish-deploy.tar.gz \
+            "${DEPLOY_USER}@${DEPLOY_HOST}:${REMOTE_BUNDLE}"
+          ssh -p "$DEPLOY_PORT" "${ssh_opts[@]}" "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "DEPLOY_DIR='${DEPLOY_DIR}' IMAGE_TAG='${DEPLOY_TAG}' BUNDLE_ARCHIVE='${REMOTE_BUNDLE}' BUNDLE_DIR='${DEPLOY_DIR}/.deploy-incoming/${RUN_ID}' MIGRATION_REQUIRED='${MIGRATION_REQUIRED}' bash -s" <<'REMOTE'
+          set -Eeuo pipefail
+          mkdir -p "$DEPLOY_DIR" "$BUNDLE_DIR"
+          tar -xzf "$BUNDLE_ARCHIVE" -C "$BUNDLE_DIR"
+          rm -f "$BUNDLE_ARCHIVE"
+          chmod +x "$BUNDLE_DIR/deploy.sh"
+          if DEPLOY_DIR="$DEPLOY_DIR" IMAGE_TAG="$IMAGE_TAG" DEPLOY_BUNDLE="$BUNDLE_DIR" \
+              MIGRATION_REQUIRED="$MIGRATION_REQUIRED" bash "$BUNDLE_DIR/deploy.sh"; then
+            rm -rf "$BUNDLE_DIR"
+          else
+            echo "部署失败，部署包保留在 $BUNDLE_DIR 便于排查；可能已自动回滚，请查看上方日志。" >&2
+            exit 1
+          fi
+          REMOTE
+
+      - name: Write deploy summary
+        if: always()
+        env:
+          DEPLOY_TAG: ${{ github.sha }}
+          DEPLOY_JOB_STATUS: ${{ job.status }}
+        run: |
+          {
+            echo "### Deploy ${DEPLOY_JOB_STATUS}"
+            echo "- image tag: \`${DEPLOY_TAG}\`"
+            echo "- server deploy dir: \`${DEPLOY_DIR}\`"
+            echo "- database migration: placeholder only (no Flyway/Liquibase/ddl-auto); schema changes require manual docs/sql migration or migration_required=true"
           } >> "$GITHUB_STEP_SUMMARY"
