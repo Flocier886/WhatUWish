@@ -28,6 +28,9 @@ jobs:
     name: Java unit tests (offline)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      # GenUi PDF 导出需要可嵌入的 CJK 字体；显式指向 apt 包 fonts-noto-cjk 的文件，避免依赖字体扫描。
+      GENUI_PDF_FONT: /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -38,6 +41,13 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: maven
+
+      - name: Install CJK fonts
+        # Ubuntu runner 默认没有中文字体；GenUiPdfExporter 导出中文 PDF 会因缺少 CJK 字体失败。
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          test -f "$GENUI_PDF_FONT"
 
       - name: Java offline unit tests
         # 全新 GitHub runner 的 ~/.m2 为空，不能使用本地离线模式 `mvn -o`。

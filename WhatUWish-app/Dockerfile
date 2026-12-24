@@ -11,6 +11,12 @@ ENV PARAMS=""
 ENV TZ=PRC
 RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
 
+# 中文 GenUI PDF 导出需要可嵌入的 CJK 字体；由 apt 包 fonts-noto-cjk 提供。
+ENV GENUI_PDF_FONT=/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends fonts-noto-cjk \
+    && rm -rf /var/lib/apt/lists/*
+
 # 添加应用
 ADD target/WhatUWish-app.jar /WhatUWish-app.jar
 

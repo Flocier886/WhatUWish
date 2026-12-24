@@ -36,11 +36,13 @@ ENV TZ=Asia/Shanghai
 ENV LANG=C.UTF-8
 ENV LC_ALL=C.UTF-8
 ENV JAVA_OPTS="-Xms256m -Xmx768m"
+# 中文 GenUI PDF 导出需要可嵌入的 CJK 字体；由 apt 包 fonts-noto-cjk 提供。
+ENV GENUI_PDF_FONT=/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
 
 RUN --mount=type=cache,target=/var/cache/apt \
     --mount=type=cache,target=/root/.cache/pip \
     apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openjdk-17-jre-headless curl ca-certificates tzdata python3 python3-pip \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openjdk-17-jre-headless curl ca-certificates tzdata python3 python3-pip fonts-noto-cjk \
     && python3 -m pip install --break-system-packages --index-url ${PIP_INDEX_URL} \
         twitter-cli==0.9.0 rdt-cli==0.4.1 \
     && rm -rf /var/lib/apt/lists/*
