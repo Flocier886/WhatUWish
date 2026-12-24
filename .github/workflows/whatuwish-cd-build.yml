@@ -87,12 +87,12 @@ jobs:
               PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
           - component: python
             context: ./WhatUWish-tools-python
-            dockerfile: Dockerfile
+            dockerfile: WhatUWish-tools-python/Dockerfile
             build_args: |
               PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
           - component: frontend
             context: ./frontend
-            dockerfile: Dockerfile
+            dockerfile: frontend/Dockerfile
             build_args: |
               NPM_REGISTRY=https://registry.npmmirror.com
     steps:
