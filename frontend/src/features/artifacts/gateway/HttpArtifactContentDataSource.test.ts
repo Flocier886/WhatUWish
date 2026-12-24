@@ -27,11 +27,13 @@ describe('HttpArtifactContentDataSource', () => {
     }
     expect(previewInit.credentials).toBe('include');
 
-    const downloadMock = vi.fn().mockResolvedValue(new Response(new Blob(['file']), { status: 200 }));
+    const downloadMock = vi.fn().mockResolvedValue(new Response('file', { status: 200 }));
     vi.stubGlobal('fetch', downloadMock);
     const blob = await source.download('run / 1', 'artifact?#1');
-    expect(blob).toBeInstanceOf(Blob);
-    expect(blob.size).toBeGreaterThan(0);
+    // jsdom 的 Blob 与 Node 的 Response 可能来自不同 realm，不能跨环境断言 Blob 构造函数；
+    // 用响应体长度与类型确认下载内容没有被替换或丢空。
+    expect(blob.size).toBe(4);
+    expect(blob.type).toContain('text/plain');
     expect(downloadMock).toHaveBeenCalledWith(
       'http://127.0.0.1:8091/api/v1/artifacts/runs/run%20%2F%201/artifact%3F%231/download',
       expect.objectContaining({ cache: 'no-store', credentials: 'include' }),
@@ -570,14 +572,15 @@ describe('HttpArtifactContentDataSource version history', () => {
       .mockResolvedValueOnce(new Response('# old version', {
         status: 200, headers: { 'content-type': 'text/markdown; charset=UTF-8' },
       }))
-      .mockResolvedValueOnce(new Response(new Blob(['old-file']), { status: 200 }));
+      .mockResolvedValueOnce(new Response('old-file', { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
     const source = new HttpArtifactContentDataSource();
 
     await expect(source.loadVersionPreview('run-1', 'artifact-1', 'ver-1-0123456789ab', new AbortController().signal))
       .resolves.toEqual({ kind: 'text', content: '# old version' });
-    await expect(source.downloadVersion('run-1', 'artifact-1', 'ver-1-0123456789ab'))
-      .resolves.toBeInstanceOf(Blob);
+    const oldBlob = await source.downloadVersion('run-1', 'artifact-1', 'ver-1-0123456789ab');
+    expect(oldBlob.size).toBe(8);
+    expect(oldBlob.type).toContain('text/plain');
 
     expect(fetchMock.mock.calls[0][0]).toBe(
       'http://127.0.0.1:8091/api/v1/artifacts/runs/run-1/artifact-1/versions/ver-1-0123456789ab/preview',
