@@ -8,8 +8,9 @@ from app.tool.registry import TOOL_REGISTRY
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
+# application-dev.yml is local-only and ignored; CI validates the committed
+# placeholder template. Keep this list limited to files tracked in Git.
 JAVA_CONFIGS = [
-    PROJECT_ROOT / "WhatUWish-app" / "src" / "main" / "resources" / "application-dev.yml",
     PROJECT_ROOT / "WhatUWish-app" / "src" / "main" / "resources" / "application-test.yml",
 ]
 

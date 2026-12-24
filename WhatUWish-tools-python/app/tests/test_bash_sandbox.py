@@ -207,6 +207,7 @@ def test_local_bash_parallel_calls_across_runs_do_not_share_lock(tmp_path, monke
     skill.mkdir(parents=True)
     (skill / "SKILL.md").write_text("# demo", encoding="utf-8")
     (skill / "sleep.py").write_text("import time\ntime.sleep(0.2)\n", encoding="utf-8")
+    monkeypatch.setenv("AI_AGENT_CODE_EXECUTION_ENABLED", "true")
     monkeypatch.setattr(bash_sandbox, "get_sandbox_backend", lambda: "local")
     monkeypatch.setenv("AI_AGENT_CODE_EXECUTION_ALLOW_LOCAL", "true")
     roots = []

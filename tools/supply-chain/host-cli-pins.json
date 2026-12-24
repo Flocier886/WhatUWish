@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "updated": "2026-12-17",
+  "scope": "host_cli tools invoked on the Java Backend machine (reactor.host-cli.allow in WhatUWish-app/src/main/resources/application.yml)",
+  "sourceEvidence": "docs/host-cli-platform-search-4b-handoff.md",
+  "deploymentPrerequisites": [
+    "CLI 必须安装在运行 Java Backend 的同一台主机/容器镜像的 PATH 中；Windows 用户级安装（%USERPROFILE%\\.local\\bin）不会进入容器。",
+    "安装来源必须是指定提交（或同一提交构建的产物），不要直接用 PyPI 最新版；两个上游修复均未发布到 PyPI。",
+    "进程需继承 PYTHONIOENCODING=utf-8（Windows GBK 下 --help 会 UnicodeEncodeError）。",
+    "X/Reddit 浏览器登录态（Cookie）与网络代理由部署环境提供，不得写入仓库；Firefox 登录态可用，Edge Cookie 解密兼容性仍有缺口。",
+    "缺少任一 CLI 时 host_cli 不会向 Agent 注册；版本不匹配时部署视为未就绪，需重新从固定提交安装。"
+  ],
+  "clis": [
+    {
+      "command": "twitter",
+      "packageName": "twitter-cli",
+      "required": true,
+      "version": "0.8.6",
+      "sourceKind": "git-commit",
+      "repository": "https://github.com/public-clis/twitter-cli",
+      "commit": "7c634e0d396b1e7af9f63315b414925fe4f29ae7",
+      "archiveSha256": null,
+      "versionArgs": ["--version"],
+      "knownUnusableRelease": "PyPI twitter-cli 0.8.5 (X 搜索返回 404；0.8.6 未发布到 PyPI)",
+      "installReference": "从仓库提交 7c634e0d396b1e7af9f63315b414925fe4f29ae7 构建并安装为 twitter 命令；不要直接 `uv tool install twitter-cli`（会得到 0.8.5）。"
+    },
+    {
+      "command": "rdt",
+      "packageName": "rdt-cli",
+      "required": true,
+      "version": "0.4.2",
+      "sourceKind": "git-commit",
+      "repository": "https://github.com/public-clis/rdt-cli",
+      "commit": "1735fa6b3ce8af9c97d8f170a3b0ba0c2cb8a5ad",
+      "pullRequest": "https://github.com/public-clis/rdt-cli/pull/28",
+      "archiveSha256": "3A6652995F52C2160063C21CED37BD03F99AACA7F29A2706FFA1121F63F33EC5",
+      "versionArgs": ["--version"],
+      "knownUnusableRelease": "PyPI rdt-cli 0.4.1 (Reddit 搜索返回 403；0.4.2 未发布到 PyPI，修复仅在未合并 PR #28)",
+      "installReference": "从 PR #28 提交 1735fa6b3ce8af9c97d8f170a3b0ba0c2cb8a5ad（GitHub 归档 SHA-256 3A6652995F52C2160063C21CED37BD03F99AACA7F29A2706FFA1121F63F33EC5）构建并安装为 rdt 命令；不要直接 `uv tool install rdt-cli`（会得到 0.4.1）。"
+    }
+  ]
+}
