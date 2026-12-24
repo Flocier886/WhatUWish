@@ -1,0 +1,165 @@
+name: WhatUWish CD Image Build
+
+# 手动触发构建三个运行镜像并推送到 GHCR；服务器只拉取运行，禁止在生产机现场 build。
+# - 构建前必须确认当前 commit 的第一层 CI 三个 required check 全绿（直接查询 GitHub check-runs）。
+# - 镜像标签固定包含 commit SHA（回滚靠 SHA）；可选自定义标签与 latest 仅作辅助。
+# - GITHUB_TOKEN 只在构建 job 申请 packages: write；本 workflow 不使用服务器 SSH 凭据。
+# - 这是 CD 镜像构建阶段；生产部署脚本 / Actions 部署 job 尚未接入（见本地私有 CD 方案）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '可选镜像标签（默认仅 commit SHA；SHA 标签始终推送）'
+        required: false
+        default: ''
+        type: string
+      push_latest:
+        description: '是否额外推送 latest（仅辅助，回滚仍使用 SHA）'
+        required: false
+        default: false
+        type: boolean
+
+permissions: {}
+
+jobs:
+  gate:
+    name: Require L1 CI green
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      - name: Check required L1 status checks on this commit
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const required = [
+              'Java unit tests (offline)',
+              'Frontend build and tests',
+              'Python offline tests',
+            ];
+            const runs = await github.paginate(github.rest.checks.listForRef, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              ref: context.sha,
+              per_page: 100,
+            });
+            const latest = new Map();
+            for (const run of runs) {
+              if (!required.includes(run.name)) continue;
+              const previous = latest.get(run.name);
+              if (!previous || run.id > previous.id) latest.set(run.name, run);
+            }
+            const problems = [];
+            for (const name of required) {
+              const run = latest.get(name);
+              if (!run) {
+                problems.push(`${name}: 未找到 check run（当前 commit 可能尚未跑过第一层 CI）`);
+              } else if (run.status !== 'completed' || run.conclusion !== 'success') {
+                problems.push(`${name}: status=${run.status}, conclusion=${run.conclusion}`);
+              }
+            }
+            if (problems.length > 0) {
+              core.setFailed(`第一层 CI 未全绿，拒绝构建镜像：\n${problems.join('\n')}`);
+            } else {
+              core.info(`第一层 CI 全绿：${required.join(', ')}`);
+            }
+
+  images:
+    name: Build ${{ matrix.component }} image
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: app
+            context: .
+            dockerfile: WhatUWish-app/Dockerfile.prod
+            build_args: |
+              NPM_REGISTRY=https://registry.npmmirror.com
+              PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
+          - component: python
+            context: ./WhatUWish-tools-python
+            dockerfile: Dockerfile
+            build_args: |
+              PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
+          - component: frontend
+            context: ./frontend
+            dockerfile: Dockerfile
+            build_args: |
+              NPM_REGISTRY=https://registry.npmmirror.com
+    steps:
+      - name: Validate custom tag
+        env:
+          CUSTOM_TAG: ${{ inputs.tag }}
+        run: |
+          if [ -n "$CUSTOM_TAG" ]; then
+            if ! printf '%s' "$CUSTOM_TAG" | grep -qE '^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$'; then
+              echo "非法镜像标签：只允许字母、数字、点、下划线与连字符，且不能以点或连字符开头。" >&2
+              exit 1
+            fi
+            if [ "$CUSTOM_TAG" = "buildcache" ]; then
+              echo "保留标签 buildcache 不能用作自定义标签。" >&2
+              exit 1
+            fi
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute image tags
+        id: meta
+        env:
+          COMPONENT: ${{ matrix.component }}
+          CUSTOM_TAG: ${{ inputs.tag }}
+          PUSH_LATEST: ${{ inputs.push_latest }}
+        run: |
+          image="ghcr.io/flocier886/whatuwish-${COMPONENT}"
+          tags="${image}:${GITHUB_SHA}"
+          if [ -n "$CUSTOM_TAG" ]; then
+            tags="${tags},${image}:${CUSTOM_TAG}"
+          fi
+          if [ "$PUSH_LATEST" = "true" ]; then
+            tags="${tags},${image}:latest"
+          fi
+          echo "tags=${tags}" >> "$GITHUB_OUTPUT"
+          echo "image=${image}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: ${{ matrix.build_args }}
+          cache-from: type=gha,scope=${{ matrix.component }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.component }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Publish build summary
+        run: |
+          {
+            echo "### Image pushed: whatuwish-${{ matrix.component }}"
+            echo "- tags: \`${{ steps.meta.outputs.tags }}\`"
+            echo "- commit: \`${{ github.sha }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
