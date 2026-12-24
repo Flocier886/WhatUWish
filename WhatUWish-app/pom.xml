@@ -178,4 +178,48 @@
         </plugins>
     </build>
 
+    <profiles>
+        <!--
+            CI 第一层/本地离线单测：排除依赖 MySQL、Redis、ES、MinIO、真实模型/网络
+            或完整 Spring 上下文的测试。被排除的测试仍保留在仓库中，由后续第二层
+            （nightly，当前未接入）或第三层（发版前本地真实测试）显式运行，不能把它们
+            当成已通过。
+        -->
+        <profile>
+            <id>ci-offline</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <configuration>
+                            <excludes>
+                                <!-- 需要临时 MySQL schema 或完整 Spring 上下文的契约/集成测试 -->
+                                <exclude>**/ApiTest.java</exclude>
+                                <exclude>**/ApiErrorContractTest.java</exclude>
+                                <exclude>**/*MysqlTest.java</exclude>
+                                <exclude>**/*MysqlPersistenceTest.java</exclude>
+                                <exclude>**/*IntegrationTest.java</exclude>
+                                <!-- 真实模型 / 外部服务 / live 测试 -->
+                                <exclude>**/*LiveTest.java</exclude>
+                                <exclude>**/*LiveCaptureTest.java</exclude>
+                                <exclude>**/BgeRerankerV2M3ClientTest.java</exclude>
+                                <exclude>**/EsBm25KeywordRetrieverTest.java</exclude>
+                                <exclude>**/OpenAiQueryRewriterTest.java</exclude>
+                                <exclude>**/PgVectorToEsSyncTest.java</exclude>
+                                <exclude>**/AiClientTokenTest.java</exclude>
+                                <exclude>**/AiSearchMCPTest.java</exclude>
+                                <exclude>**/FlowAgentMCPTest.java</exclude>
+                                <!-- RAG 离线评测待改为自包含后放入第二层 nightly，当前保留在本地 L3 运行 -->
+                                <exclude>**/RagEvaluationFixtureImportTest.java</exclude>
+                                <exclude>**/RagRetrievalOfflineEvaluationTest.java</exclude>
+                                <exclude>**/MragQrelsOfflineEvaluationTest.java</exclude>
+                            </excludes>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
+
 </project>

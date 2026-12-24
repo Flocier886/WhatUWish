@@ -7,6 +7,7 @@
 """
 
 import ast
+import mimetypes
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -109,6 +110,26 @@ def is_path_sandbox_enabled() -> bool:
 
 def is_runtime_double_check_enabled() -> bool:
     return True
+
+
+def _resolve_readonly_system_paths() -> frozenset[str]:
+    """只读系统资料白名单：仅限 Python 运行时/标准库需要读取的公共文件。
+
+    mimetypes 在首次初始化时会读取系统 mime 类型文件（Linux 上如
+    /etc/mime.types），openpyxl 等标准库/第三方库会触发它。这些文件不是用户
+    工作区数据，但属于公共只读系统资料；白名单只影响读取校验，写校验不会
+    放行这里的路径，也不会放开工作区外的其他文件。
+    """
+    paths: set[str] = set()
+    for raw_path in mimetypes.knownfiles:
+        try:
+            paths.add(str(Path(raw_path).resolve()))
+        except OSError:
+            continue
+    return frozenset(paths)
+
+
+_READONLY_SYSTEM_PATHS = _resolve_readonly_system_paths()
 
 
 _COMMON_AUTHORIZED_IMPORTS = (
@@ -262,6 +283,8 @@ def validate_authorized_path(
 
     if access_mode == "read":
         if normalized_path in policy.allowed_read_paths:
+            return normalized_path
+        if normalized_path in _READONLY_SYSTEM_PATHS:
             return normalized_path
         if _is_within_roots(normalized_path, policy.allowed_read_roots):
             return normalized_path

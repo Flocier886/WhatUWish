@@ -73,6 +73,8 @@ public class LedgerLogRedactionTest {
                         .sessionId("session-log")
                         .requestId("request-log")
                         .finishedAt(Instant.now())
+                        .inputTokens(12)
+                        .outputTokens(4)
                         .ext(Map.of("agentId", "agent-log"))
                         .build());
         LedgerFactService service = new LedgerFactService(
@@ -83,6 +85,7 @@ public class LedgerLogRedactionTest {
                     throw new IllegalStateException(SENSITIVE_FAILURE);
                 });
 
+        // 只有携带 token 用量的调用才会投影 CONTEXT_USAGE；空用量不发布事件，也就测不到发布失败日志。
         service.recordToolAsk(ToolAskRequest.builder().build(), ToolAskResponse.builder().build());
 
         String messages = messages();

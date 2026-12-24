@@ -64,8 +64,9 @@ class ReActMidRunInjectTest {
                     .build();
         });
         SessionContextCompactionService compaction = mock(SessionContextCompactionService.class);
-        when(compaction.applyIfNeeded(any(), any(), any(), any(), any()))
-                .thenAnswer(invocation -> invocation.getArgument(4));
+        // ReActAgent 现在调用带 runId/agentId 的重载，消息列表是第 7 个参数。
+        when(compaction.applyIfNeeded(any(), any(), any(), any(), any(), any(), any()))
+                .thenAnswer(invocation -> invocation.getArgument(6));
 
         agent = new ExposedReActAgent();
         ReflectionTestUtils.setField(agent, "llm", llm);

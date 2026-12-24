@@ -11,6 +11,7 @@
   "payload": {
     "status": "FAILED",
     "errorCode": "TOOL_TIMEOUT",
-    "errorMessage": "工具调用超时，运行已失败。"
+    "errorMessage": "工具调用超时，运行已失败。",
+    "retryable": false
   }
 }

@@ -132,8 +132,9 @@ public class RunCancellationCheckpointTest {
         ReflectionTestUtils.setField(agent, "promptTemplateRenderer", new ReactPromptTemplateRenderer());
         ReflectionTestUtils.setField(agent, "toolRunner", toolRunner);
         SessionContextCompactionService compaction = Mockito.mock(SessionContextCompactionService.class);
-        Mockito.when(compaction.applyIfNeeded(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyList()))
-                .thenAnswer(invocation -> invocation.getArgument(4));
+        Mockito.when(compaction.applyIfNeeded(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                        Mockito.any(), Mockito.any(), Mockito.anyList()))
+                .thenAnswer(invocation -> invocation.getArgument(6));
         ReflectionTestUtils.setField(agent, "contextCompactionService", compaction);
         return agent;
     }

@@ -67,7 +67,7 @@ public class CorsConfigTest {
                 .andExpect(status().isOk())
                 .andExpect(header().string("Access-Control-Allow-Origin", "http://127.0.0.1:5173"))
                 .andExpect(header().string("Access-Control-Expose-Headers",
-                        "X-Run-Id, X-Request-Id, ETag, Content-Range, Accept-Ranges"));
+                        "X-Run-Id, X-Request-Id, X-Trace-Id, ETag, Content-Range, Accept-Ranges"));
     }
 
     @Configuration

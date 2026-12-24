@@ -318,8 +318,9 @@ public class LlmHttpCancellationTest {
         RuntimeDependencies runtimeDependencies = Mockito.mock(RuntimeDependencies.class);
         Mockito.when(runtimeDependencies.reactorConfig()).thenReturn(reactorConfig);
         SessionContextCompactionService compaction = Mockito.mock(SessionContextCompactionService.class);
-        Mockito.when(compaction.applyIfNeeded(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyList()))
-                .thenAnswer(invocation -> invocation.getArgument(4));
+        Mockito.when(compaction.applyIfNeeded(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                        Mockito.any(), Mockito.any(), Mockito.anyList()))
+                .thenAnswer(invocation -> invocation.getArgument(6));
 
         ReActAgent agent = new ReActAgent();
         ReflectionTestUtils.setField(agent, "llm", llm);

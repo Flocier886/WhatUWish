@@ -3,6 +3,7 @@ package com.flocier.test.domain.memory;
 import cn.bugstack.wrench.design.framework.tree.StrategyHandler;
 import com.flocier.domain.agent.execute.model.ExecuteCommandEntity;
 import com.flocier.domain.agent.runtime.agent.AgentContext;
+import com.flocier.domain.agent.runtime.agent.react.ReactFinalAnswerResolver;
 import com.flocier.domain.agent.runtime.workspace.RunWorkspaceService;
 import com.flocier.domain.agent.runtime.llm.LlmMessage;
 import com.flocier.domain.agent.runtime.llm.LlmMessageRole;
@@ -158,6 +159,7 @@ public class ReactWorkingMemoryStrategyTest {
         ReflectionTestUtils.setField(strategy, "memoryFacade", memory);
         ReflectionTestUtils.setField(strategy, "workingMemoryRepository", repository);
         ReflectionTestUtils.setField(strategy, "runWorkspaceService", runWorkspaceService);
+        ReflectionTestUtils.setField(strategy, "reactFinalAnswerResolver", new ReactFinalAnswerResolver());
         ReflectionTestUtils.setField(strategy, "workingMemoryEnabled", true);
         return strategy;
     }

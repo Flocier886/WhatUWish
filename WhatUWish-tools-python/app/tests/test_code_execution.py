@@ -169,6 +169,38 @@ def test_input_write_and_outside_read_are_denied(workspace: Path):
     assert revoked.error_code == "code_permission_denied"
 
 
+def test_runtime_guard_allows_only_allowlisted_system_reads(workspace: Path, tmp_path: Path, monkeypatch):
+    import mimetypes
+    from app.tool.code_execution.policy import code_interpreter_policy as policy_module
+    from app.tool.code_execution.policy.code_interpreter_runtime_guard import activate_runtime_io_guard
+
+    policy = policy_module.build_permission_policy(
+        "workspace", str(workspace), str(workspace / "outputs"), []
+    )
+    mime_path = str(Path(mimetypes.knownfiles[0]).resolve())
+    assert policy_module.validate_authorized_path(
+        mime_path, policy=policy, access_mode="read"
+    ) == mime_path
+    with pytest.raises(policy_module.CodeExecutionPermissionError) as denied_write:
+        policy_module.validate_authorized_path(mime_path, policy=policy, access_mode="write")
+    assert denied_write.value.blocked_reason == "path_outside_allowed_roots"
+
+    system_file = tmp_path / "system-mime.types"
+    system_file.write_text("text/plain txt\n", encoding="utf-8")
+    outside_file = tmp_path / "private.txt"
+    outside_file.write_text("secret", encoding="utf-8")
+    monkeypatch.setattr(
+        policy_module, "_READONLY_SYSTEM_PATHS", frozenset({str(system_file.resolve())})
+    )
+    with activate_runtime_io_guard(policy):
+        assert Path(system_file).read_text(encoding="utf-8") == "text/plain txt\n"
+        with pytest.raises(policy_module.CodeExecutionPermissionError):
+            Path(system_file).write_text("changed", encoding="utf-8")
+        with pytest.raises(policy_module.CodeExecutionPermissionError):
+            Path(outside_file).read_text(encoding="utf-8")
+    assert system_file.read_text(encoding="utf-8") == "text/plain txt\n"
+
+
 def test_timeout_and_server_controls(workspace: Path, monkeypatch):
     timeout = run(workspace, "while True:\n    pass", timeoutSeconds=1)
     assert not timeout.success

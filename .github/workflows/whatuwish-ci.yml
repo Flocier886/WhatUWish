@@ -1,9 +1,13 @@
-name: WhatUWish CI (draft)
+name: WhatUWish CI
 
-# T-45 CI 配置草稿。
-# - verify job：无密钥、无需真实服务；命令与仓库 CLAUDE.md 保持一致。
-# - real-e2e job：仅手动触发且 E2E_* secrets 齐全时运行；缺失时显式输出 BLOCKED notice 并跳过。
-# - 本文件尚未在 GitHub Actions 上实际运行（见 docs/handoffs/T-20261216-245-W3.md）。
+# 第一层（每次 push / PR、手动触发）：并行 java / frontend / python / openspec。
+# - 无真实模型、无 MySQL/Redis/ES/MinIO、无需真实账号；命令与仓库 CLAUDE.md 保持一致。
+# - Java 使用 `ci-offline` profile 排除依赖外部服务/完整 Spring 上下文的测试；被排除的测试
+#   仍在仓库中，由后续第二层 nightly（当前未接入）或第三层发版前真实测试显式运行，不静默跳过。
+# - Python 离线单测排除 E2B live 与 MinIO 集成用例（第三层运行）。
+# - 第三层（发版前/大改后的真实 E2E、agent-eval-suite、Python live 测试）是本地开发周期约定，
+#   不放在本 workflow；报告落本地固定目录，不进公开仓库。说明见本地私有文档
+#   docs/ci-cd-testing-layers.md。
 # - 任何凭据只从 GitHub Actions Secrets 注入，不写进本 YAML；不得提交本地 profile / .env 文件。
 
 on:
@@ -11,11 +15,6 @@ on:
   push:
     branches: [master]
   workflow_dispatch:
-    inputs:
-      run_real_e2e:
-        description: '运行真实主旅程 E2E（需已配置隔离环境与 E2E_* secrets）'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -25,10 +24,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
-    name: Verify (offline checks)
+  java:
+    name: Java unit tests (offline)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -40,10 +39,34 @@ jobs:
           java-version: '17'
           cache: maven
 
-      - name: Java test-compile
+      - name: Java offline unit tests
         # 全新 GitHub runner 的 ~/.m2 为空，不能使用本地离线模式 `mvn -o`。
         # 使用仓库内 https 阿里云镜像 settings，避免根 pom 的 http 仓库被 Maven 3.9 拦截。
-        run: mvn -B -q -s docs/dev-ops/prod/maven-settings.xml -DskipTests test-compile
+        # ci-offline profile 排除范围：需要临时 MySQL schema/完整 Spring 上下文的
+        # ApiTest、ApiErrorContractTest、*MysqlTest、*MysqlPersistenceTest、*IntegrationTest；
+        # 真实模型/外部服务/live 的 *LiveTest、*LiveCaptureTest、BgeRerankerV2M3ClientTest、
+        # EsBm25KeywordRetrieverTest、OpenAiQueryRewriterTest、PgVectorToEsSyncTest、
+        # AiClientTokenTest、AiSearchMCPTest、FlowAgentMCPTest；
+        # 以及第二层 RAG 离线评测 RagEvaluationFixtureImportTest、
+        # RagRetrievalOfflineEvaluationTest、MragQrelsOfflineEvaluationTest。
+        run: mvn -B -ntp -s docs/dev-ops/prod/maven-settings.xml -Pci-offline -DskipTests=false test
+
+      - name: Upload surefire reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: java-surefire-reports
+          path: |
+            WhatUWish-*/target/surefire-reports/
+          if-no-files-found: ignore
+
+  frontend:
+    name: Frontend build and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -52,15 +75,29 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Frontend install and build
+      - name: Install dependencies
         working-directory: frontend
-        run: |
-          npm ci
-          npm run build
+        run: npm ci
 
-      - name: Frontend unit tests
+      - name: Lint
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Build (typecheck + Vite)
+        working-directory: frontend
+        run: npm run build
+
+      - name: Unit tests
         working-directory: frontend
         run: npx vitest run
+
+  python:
+    name: Python offline tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -71,89 +108,43 @@ jobs:
             WhatUWish-tools-python/requirements.txt
             WhatUWish-tools-python/requirements-dev.txt
 
-      - name: Python unit tests
+      - name: Install test dependencies
         working-directory: WhatUWish-tools-python
+        # 生产镜像只装 requirements.txt；pytest 只属于开发/测试依赖。
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
-          python -m pytest app/tests -q
 
-      - name: OpenSpec validate
+      - name: Python offline unit tests
+        working-directory: WhatUWish-tools-python
+        # 第一层只跑离线用例；E2B live 与 MinIO 集成用例属于第三层，需要真实凭据/服务，
+        # 不在每次提交运行。test_code_interpreter.py 中带 RUN_LIVE_* 开关的用例会显式 skipped。
+        run: |
+          python -m pytest app/tests -q \
+            --ignore=app/tests/test_code_execution_e2b_live.py \
+            --ignore=app/tests/test_minio_artifact_storage_integration.py
+
+  openspec:
+    name: OpenSpec validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Validate OpenSpec
         # 仓库里 openspec/specs 与 openspec/config.yaml 是本地未纳入 Git 的内容；
         # 全新 checkout 可能不含它们。缺失时显式 SKIP（不计 PASS），存在时执行真实校验。
         run: |
           if [ ! -f openspec/config.yaml ]; then
             echo "::notice title=OpenSpec SKIP::openspec/config.yaml 不在当前 checkout 中（本地 specs 未入库），本次 openspec validate --all 未执行（SKIP/NOT_RUN）。"
+            echo "状态：OpenSpec SKIP/NOT_RUN（不计 PASS）" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           npm install --global @fission-ai/openspec@2.2.0
           openspec validate --all
-
-  real-e2e:
-    name: Real E2E (optional, secrets required)
-    needs: verify
-    if: github.event_name == 'workflow_dispatch' && inputs.run_real_e2e == true
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      # 只声明变量名；值来自 GitHub Actions Secrets，不写入 YAML。
-      E2E_API_BASE_URL: ${{ secrets.E2E_API_BASE_URL }}
-      E2E_FRONTEND_URL: ${{ secrets.E2E_FRONTEND_URL }}
-      E2E_LOGIN_NAME: ${{ secrets.E2E_LOGIN_NAME }}
-      E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Preflight secrets
-        id: preflight
-        run: |
-          missing=""
-          [ -z "$E2E_API_BASE_URL" ] && missing="$missing E2E_API_BASE_URL"
-          [ -z "$E2E_FRONTEND_URL" ] && missing="$missing E2E_FRONTEND_URL"
-          [ -z "$E2E_LOGIN_NAME" ] && missing="$missing E2E_LOGIN_NAME"
-          [ -z "$E2E_PASSWORD" ] && missing="$missing E2E_PASSWORD"
-          if [ -n "$missing" ]; then
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=Real E2E BLOCKED::缺少 secrets:$missing；真实 E2E 未执行（BLOCKED/SKIP）。请按 docs/e2e/real-e2e-runbook.md 配置隔离环境与 secrets。"
-            exit 0
-          fi
-          # 可访问性探测：/api/auth/me 未带令牌会返回 401，但能出 HTTP 码即说明后端可达；只输出状态码。
-          api_code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$E2E_API_BASE_URL/api/auth/me" || true)
-          ui_code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$E2E_FRONTEND_URL/login" || true)
-          if [ "${api_code:-000}" = "000" ] || [ "${ui_code:-000}" = "000" ]; then
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=Real E2E BLOCKED::后端或前端不可达（api=$api_code, ui=$ui_code）；真实 E2E 未执行（BLOCKED/SKIP）。"
-          else
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Set up Node.js 22
-        if: steps.preflight.outputs.ready == 'true'
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Install frontend dependencies and Chromium
-        if: steps.preflight.outputs.ready == 'true'
-        working-directory: frontend
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium
-
-      - name: Run main-journey-real (desktop 1440x900)
-        if: steps.preflight.outputs.ready == 'true'
-        working-directory: frontend
-        env:
-          # t45-real.config.ts 读取 E2E_FRONTEND_URL；t45-real.config.ts 不启动 webServer，
-          # 因此 E2E_FRONTEND_URL 必须指向隔离启动的前端（默认本地 runbook 为 http://127.0.0.1:15179）。
-          PLAYWRIGHT_CHROMIUM_EXECUTABLE: ''
-        run: npx playwright test --config e2e/t45-real.config.ts --project=desktop
-
-      - name: Report skipped (secrets missing)
-        if: steps.preflight.outputs.ready != 'true'
-        run: |
-          echo "::warning title=Real E2E SKIP::未配置完整 E2E_* secrets，真实 E2E job 未执行。"
-          echo "状态：BLOCKED（未执行），不是 PASS。" >> "$GITHUB_STEP_SUMMARY"
