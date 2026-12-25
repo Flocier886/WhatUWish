@@ -3,7 +3,8 @@ name: WhatUWish CI
 # 第一层（每次 push / PR、手动触发）：并行 java / frontend / python / openspec。
 # - 无真实模型、无 MySQL/Redis/ES/MinIO、无需真实账号；命令与仓库 CLAUDE.md 保持一致。
 # - Java 使用 `ci-offline` profile 排除依赖外部服务/完整 Spring 上下文的测试；被排除的测试
-#   仍在仓库中，由后续第二层 nightly（当前未接入）或第三层发版前真实测试显式运行，不静默跳过。
+#   仍在仓库中，由第二层 nightly（`.github/workflows/whatuwish-nightly.yml`）或第三层发版前
+#   真实测试显式运行，不静默跳过。
 # - Python 离线单测排除 E2B live 与 MinIO 集成用例（第三层运行）。
 # - 第三层（发版前/大改后的真实 E2E、agent-eval-suite、Python live 测试）是本地开发周期约定，
 #   不放在本 workflow；报告落本地固定目录，不进公开仓库。说明见本地私有文档
@@ -57,8 +58,9 @@ jobs:
         # 真实模型/外部服务/live 的 *LiveTest、*LiveCaptureTest、BgeRerankerV2M3ClientTest、
         # EsBm25KeywordRetrieverTest、OpenAiQueryRewriterTest、PgVectorToEsSyncTest、
         # AiClientTokenTest、AiSearchMCPTest、FlowAgentMCPTest；
-        # 以及第二层 RAG 离线评测 RagEvaluationFixtureImportTest、
-        # RagRetrievalOfflineEvaluationTest、MragQrelsOfflineEvaluationTest。
+        # 以及 RAG 离线评测 RagEvaluationFixtureImportTest、
+        # RagRetrievalOfflineEvaluationTest、MragQrelsOfflineEvaluationTest、
+        # RagOfflineEvaluationTest（自包含固定数据集版本由 L2 nightly 显式运行）。
         run: mvn -B -ntp -s docs/dev-ops/prod/maven-settings.xml -Pci-offline -DskipTests=false test
 
       - name: Upload surefire reports on failure

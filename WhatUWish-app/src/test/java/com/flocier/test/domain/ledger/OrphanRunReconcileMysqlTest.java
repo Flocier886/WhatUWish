@@ -17,7 +17,6 @@ import org.springframework.boot.jdbc.DataSourceBuilder;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -28,8 +27,6 @@ import javax.sql.DataSource;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -218,11 +215,8 @@ public class OrphanRunReconcileMysqlTest {
             SqlSessionFactoryBean factoryBean = new SqlSessionFactoryBean();
             factoryBean.setDataSource(reconcileDataSource);
             PathMatchingResourcePatternResolver resolver = new PathMatchingResourcePatternResolver();
-            List<Resource> locations = new ArrayList<>();
-            locations.addAll(List.of(resolver.getResources("classpath:mybatis/mapper/run_ledger_mapper.xml")));
-            locations.addAll(List.of(resolver.getResources("classpath:mybatis/mapper/tool_invocation_ledger_mapper.xml")));
-            locations.addAll(List.of(resolver.getResources("classpath:mybatis/mapper/session_ledger_mapper.xml")));
-            factoryBean.setMapperLocations(locations.toArray(new Resource[0]));
+            // @MapperScan 会绑定全部 DAO 接口；加载全部 mapper XML，避免未加载 XML 的 DAO 注解 ResultMap 解析失败。
+            factoryBean.setMapperLocations(resolver.getResources("classpath:mybatis/mapper/*_mapper.xml"));
             return factoryBean.getObject();
         }
     }

@@ -171,11 +171,8 @@ public class SessionWorkingMemoryMysqlTest {
             SqlSessionFactoryBean bean = new SqlSessionFactoryBean();
             bean.setDataSource(workingMemoryDataSource);
             PathMatchingResourcePatternResolver resolver = new PathMatchingResourcePatternResolver();
-            java.util.List<org.springframework.core.io.Resource> locations = new java.util.ArrayList<>();
-            locations.addAll(java.util.List.of(resolver.getResources("classpath:mybatis/mapper/working_memory_*_mapper.xml")));
-            // 会话检索需要按 session_ledger 的用户归属过滤。
-            locations.addAll(java.util.List.of(resolver.getResources("classpath:mybatis/mapper/session_ledger_mapper.xml")));
-            bean.setMapperLocations(locations.toArray(new org.springframework.core.io.Resource[0]));
+            // @MapperScan 会绑定全部 DAO 接口；加载全部 mapper XML，避免未加载 XML 的 DAO 注解 ResultMap 解析失败。
+            bean.setMapperLocations(resolver.getResources("classpath:mybatis/mapper/*_mapper.xml"));
             return bean.getObject();
         }
 

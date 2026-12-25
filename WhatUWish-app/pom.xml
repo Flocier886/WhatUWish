@@ -210,10 +210,12 @@
                                 <exclude>**/AiClientTokenTest.java</exclude>
                                 <exclude>**/AiSearchMCPTest.java</exclude>
                                 <exclude>**/FlowAgentMCPTest.java</exclude>
-                                <!-- RAG 离线评测待改为自包含后放入第二层 nightly，当前保留在本地 L3 运行 -->
+                                <!-- RAG 离线评测：完整上下文/真实客户端版本保留在本地 L3；
+                                     自包含固定数据集版本 RagOfflineEvaluationTest 由第二层 nightly 显式运行 -->
                                 <exclude>**/RagEvaluationFixtureImportTest.java</exclude>
                                 <exclude>**/RagRetrievalOfflineEvaluationTest.java</exclude>
                                 <exclude>**/MragQrelsOfflineEvaluationTest.java</exclude>
+                                <exclude>**/RagOfflineEvaluationTest.java</exclude>
                             </excludes>
                         </configuration>
                     </plugin>

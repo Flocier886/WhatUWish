@@ -1,0 +1,320 @@
+name: WhatUWish nightly
+
+# 第二层（L2）nightly 巡检：UTC 19:00 = Asia/Shanghai 次日 03:00 低峰；只使用离线/fixture
+# 与临时 service containers，不调用真实模型、不需要仓库外密钥，也不进入分支保护 required checks。
+# 任一 job 失败都会创建（或评论更新）GitHub Issue；测试报告作为 artifact 保留 14 天，不进仓库。
+# 设计说明与边界见本地私有文档 docs/ci-cd-testing-layers.md §2（不提交到公开仓库）。
+
+on:
+  schedule:
+    - cron: '0 19 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: whatuwish-nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  playwright-fixture:
+    name: Playwright fixture e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      PLAYWRIGHT_REPORT_DIR: ${{ runner.temp }}/nightly-playwright-report
+      PLAYWRIGHT_OUTPUT_DIR: ${{ runner.temp }}/nightly-playwright-results
+      PLAYWRIGHT_JUNIT_OUTPUT: ${{ runner.temp }}/nightly-playwright-junit.xml
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Install Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Run fixture e2e
+        working-directory: frontend
+        # 只跑 page.route 假数据的 fixture spec（非 -real），不连接真实 Java/Python/账号。
+        # 2026-12-25 在干净提交上验证通过的稳定子集：contract / a11y / responsive-console；
+        # main-journey-visual 移动端与部分旧 fixture spec 当前在 HEAD 已漂移失败，见 deferred backlog。
+        run: npx playwright test --config e2e/nightly-fixture.config.ts
+
+      - name: Collect failed test cases
+        if: failure()
+        run: |
+          python3 .github/scripts/collect-failures.py \
+            "$RUNNER_TEMP/failure-cases-playwright.txt" \
+            "$PLAYWRIGHT_JUNIT_OUTPUT" \
+            "$PLAYWRIGHT_OUTPUT_DIR/junit.xml"
+
+      - name: Upload Playwright reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-playwright-reports
+          path: |
+            ${{ env.PLAYWRIGHT_REPORT_DIR }}
+            ${{ env.PLAYWRIGHT_OUTPUT_DIR }}
+            docs/evidence/T-20261211-110
+            docs/evidence/T-20261201-21
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Create or update failure issue
+        if: failure()
+        uses: actions/github-script@v7
+        env:
+          JOB_KEY: playwright
+          JOB_NAME: Playwright fixture e2e
+          FAILURE_CASES_FILE: ${{ runner.temp }}/failure-cases-playwright.txt
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        with:
+          script: |
+            const notify = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/notify-nightly-failure.cjs`);
+            await notify({ github, context, core });
+
+  java-integration:
+    name: Java MySQL integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      # 仅本次 ephemeral service container 使用的占位凭据，不是任何真实环境凭据。
+      MYSQL_DATABASE: whatuwish_w9_verify_ci_l2_tmp
+      MYSQL_USER: whatuwish_ci
+      MYSQL_PASSWORD: whatuwish_ci_l2_password
+      SPRING_DATASOURCE_MYSQL_DRIVER_CLASS_NAME: com.mysql.cj.jdbc.Driver
+      SPRING_DATASOURCE_MYSQL_URL: "jdbc:mysql://127.0.0.1:3306/whatuwish_w9_verify_ci_l2_tmp?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true"
+      SPRING_DATASOURCE_MYSQL_USERNAME: whatuwish_ci
+      SPRING_DATASOURCE_MYSQL_PASSWORD: whatuwish_ci_l2_password
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: whatuwish_ci_l2_root_password
+          MYSQL_DATABASE: whatuwish_w9_verify_ci_l2_tmp
+          MYSQL_USER: whatuwish_ci
+          MYSQL_PASSWORD: whatuwish_ci_l2_password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uwhatuwish_ci -pwhatuwish_ci_l2_password"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Prepare temporary MySQL schema
+        # 先在同一 shell 证明目标 schema 是 whatuwish_w9_verify_ci_l2_tmp，再导入 whatuwish-schema.sql；
+        # 当前 MySQL 仓储切片不强依赖 Redis，因此不声明无用 service（见 docs/ci-cd-testing-layers.md §2）。
+        run: |
+          set -euo pipefail
+          if ! command -v mysql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends default-mysql-client
+          fi
+          for attempt in $(seq 1 30); do
+            if MYSQL_PWD="$MYSQL_PASSWORD" mysql --protocol=TCP -h 127.0.0.1 -P 3306 \
+              -u "$MYSQL_USER" -N -B -e 'SELECT 1' >/dev/null 2>&1; then
+              break
+            fi
+            if [ "$attempt" = "30" ]; then
+              echo "MySQL 未在预期时间内就绪"
+              exit 1
+            fi
+            sleep 2
+          done
+          db="$(MYSQL_PWD="$MYSQL_PASSWORD" mysql --protocol=TCP -h 127.0.0.1 -P 3306 \
+            -u "$MYSQL_USER" -N -B "$MYSQL_DATABASE" -e 'SELECT DATABASE()')"
+          if [ "$db" != "$MYSQL_DATABASE" ]; then
+            echo "目标 schema 不匹配：got=$db expected=$MYSQL_DATABASE"
+            exit 1
+          fi
+          MYSQL_PWD="$MYSQL_PASSWORD" mysql --default-character-set=utf8mb4 --protocol=TCP \
+            -h 127.0.0.1 -P 3306 -u "$MYSQL_USER" "$MYSQL_DATABASE" \
+            < docs/dev-ops/mysql/sql/whatuwish-schema.sql
+          echo "临时 schema 就绪：$MYSQL_DATABASE"
+
+      - name: Run Java MySQL integration tests
+        # 运行前在同一 shell 再次证明 SELECT DATABASE() 等于临时 schema；全部写库测试均使用
+        # SPRING_DATASOURCE_MYSQL_URL 指向 whatuwish_w9_verify_ci_l2_tmp，并受 TestSchemaGuard 守卫。
+        run: |
+          set -euo pipefail
+          db="$(MYSQL_PWD="$MYSQL_PASSWORD" mysql --protocol=TCP -h 127.0.0.1 -P 3306 \
+            -u "$MYSQL_USER" -N -B "$MYSQL_DATABASE" -e 'SELECT DATABASE()')"
+          if [ "$db" != "$MYSQL_DATABASE" ]; then
+            echo "目标 schema 不匹配：got=$db expected=$MYSQL_DATABASE"
+            exit 1
+          fi
+          echo "测试前确认临时 schema：$db"
+          mvn -B -ntp -s docs/dev-ops/prod/maven-settings.xml -DskipTests=false \
+            -Dsurefire.failIfNoSpecifiedTests=false \
+            -Dtest=ConversationFileOwnershipMysqlTest,DesktopAndBrowserOwnershipMysqlTest,LedgerUserOwnershipMysqlTest,RefreshTokenRevocationMysqlTest,UserAccountRepositoryMysqlTest,LedgerFullFactMysqlPersistenceTest,OrphanRunReconcileMysqlTest,RuntimeHistoryPaginationMysqlTest,SessionWorkingMemoryMysqlTest,WorkingMemorySessionSearchMysqlTest,ResumeClaimRollbackMysqlTest,UserInputMultiMysqlTest \
+            test
+
+      - name: Collect failed test cases
+        if: failure()
+        run: |
+          python3 .github/scripts/collect-failures.py \
+            "$RUNNER_TEMP/failure-cases-java.txt" \
+            "WhatUWish-*/target/surefire-reports/TEST-*.xml"
+
+      - name: Upload surefire reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-java-reports
+          path: |
+            WhatUWish-*/target/surefire-reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Create or update failure issue
+        if: failure()
+        uses: actions/github-script@v7
+        env:
+          JOB_KEY: java-integration
+          JOB_NAME: Java MySQL integration tests
+          FAILURE_CASES_FILE: ${{ runner.temp }}/failure-cases-java.txt
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        with:
+          script: |
+            const notify = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/notify-nightly-failure.cjs`);
+            await notify({ github, context, core });
+
+  rag-offline:
+    name: RAG offline evaluation
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Run offline RAG evaluation
+        # RagOfflineEvaluationTest 使用固定 docs/样本/qrels 与本地确定性检索，零真实模型调用；
+        # 与仓库现有 baseline 比较，报告写入 WhatUWish-app/target/eval-reports。
+        run: mvn -B -ntp -s docs/dev-ops/prod/maven-settings.xml -DskipTests=false \
+          -Dsurefire.failIfNoSpecifiedTests=false \
+          -Dtest=RagOfflineEvaluationTest test
+
+      - name: Collect failed test cases
+        if: failure()
+        run: |
+          python3 .github/scripts/collect-failures.py \
+            "$RUNNER_TEMP/failure-cases-rag.txt" \
+            "WhatUWish-app/target/surefire-reports/TEST-*.xml"
+
+      - name: Upload RAG evaluation reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-rag-reports
+          path: |
+            WhatUWish-app/target/eval-reports/
+            WhatUWish-app/target/surefire-reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Create or update failure issue
+        if: failure()
+        uses: actions/github-script@v7
+        env:
+          JOB_KEY: rag-offline
+          JOB_NAME: RAG offline evaluation
+          FAILURE_CASES_FILE: ${{ runner.temp }}/failure-cases-rag.txt
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        with:
+          script: |
+            const notify = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/notify-nightly-failure.cjs`);
+            await notify({ github, context, core });
+
+  python-offline:
+    name: Python offline tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            WhatUWish-tools-python/requirements.txt
+            WhatUWish-tools-python/requirements-dev.txt
+
+      - name: Install test dependencies
+        working-directory: WhatUWish-tools-python
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+
+      - name: Run Python offline tests
+        working-directory: WhatUWish-tools-python
+        # 离线全量范围与 L1 一致：排除需要真实 E2B/MinIO 凭据的 live/集成文件；
+        # test_code_interpreter.py 中 RUN_LIVE_* 用例保持显式 skipped。
+        run: |
+          python -m pytest app/tests -q -rs \
+            --ignore=app/tests/test_code_execution_e2b_live.py \
+            --ignore=app/tests/test_minio_artifact_storage_integration.py \
+            --junitxml="$RUNNER_TEMP/pytest-junit.xml"
+
+      - name: Collect failed test cases
+        if: failure()
+        run: |
+          python3 .github/scripts/collect-failures.py \
+            "$RUNNER_TEMP/failure-cases-python.txt" \
+            "$RUNNER_TEMP/pytest-junit.xml"
+
+      - name: Upload pytest report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-python-reports
+          path: ${{ runner.temp }}/pytest-junit.xml
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Create or update failure issue
+        if: failure()
+        uses: actions/github-script@v7
+        env:
+          JOB_KEY: python-offline
+          JOB_NAME: Python offline tests
+          FAILURE_CASES_FILE: ${{ runner.temp }}/failure-cases-python.txt
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        with:
+          script: |
+            const notify = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/notify-nightly-failure.cjs`);
+            await notify({ github, context, core });
