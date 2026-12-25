@@ -5,6 +5,7 @@
 # - 服务器只拉取 IMAGE_TAG 对应的 GHCR 镜像，不在生产机 docker compose build。
 # - 部署前可传入 DEPLOY_BUNDLE（仓库对应 commit 的部署包目录）同步 compose、docs/dev-ops 与 docs/sql：
 #   覆盖前备份旧文件，.env 只留在服务器且永不被覆盖，同步或 compose 校验失败立即中止。
+# - 切换前对比 env.example 与服务器 .env 的变量名（只比名字、不输出值）；缺失则中止并列出缺失变量名。
 # - 记录当前运行容器镜像标签作为回滚点；健康检查失败自动切回旧标签并非零退出。
 # - 当前项目没有自动数据库迁移工具（无 Flyway/Liquibase、无 ddl-auto）：
 #   第 3 步显式打印人工迁移提示；设置 MIGRATION_REQUIRED=true 时会在切换流量前中止。
@@ -71,6 +72,28 @@ require_cmd() {
 
 file_digest() {
   sha256sum "$1" | awk '{print $1}'
+}
+
+env_file_keys() {
+  # 只提取变量名；忽略注释、空行和 CR。不输出任何值。
+  tr -d '\r' < "$1" | grep -E '^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=' | sed -E 's/^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=.*/\1/' | sort -u
+}
+
+check_env_keys() {
+  local example_file="$1"
+  [[ -f "$example_file" ]] || die "缺少 env.example 变量清单：$example_file（env.example 是变量清单唯一来源，未切换流量）"
+  local missing
+  missing="$(comm -23 <(env_file_keys "$example_file") <(env_file_keys "$ENV_PATH"))"
+  if [[ -n "$missing" ]]; then
+    log "服务器 .env 缺少以下变量（只列变量名，不输出值）："
+    while IFS= read -r key; do
+      [[ -n "$key" ]] && log "  - $key"
+    done <<< "$missing"
+    local missing_count
+    missing_count="$(printf '%s\n' "$missing" | grep -c . || true)"
+    die "服务器 .env 缺少 ${missing_count} 个变量（对照 env.example）；请先在服务器 .env 补齐这些变量后再重新部署（未切换流量）。"
+  fi
+  log "服务器 .env 变量名检查通过：env.example 中所有变量名均已存在。"
 }
 
 compose_with_tag() {
@@ -163,16 +186,24 @@ restore_backup() {
 
 sync_bundle() {
   local bundle="$DEPLOY_BUNDLE"
-  [[ -n "$bundle" ]] || return 0
+  if [[ -z "$bundle" ]]; then
+    # 手工直接执行脚本时，用服务器当前 deploy 目录里的 env.example 作为变量清单检查。
+    check_env_keys "$DEPLOY_DIR/docs/dev-ops/prod/env.example"
+    return 0
+  fi
   [[ -d "$bundle" ]] || die "DEPLOY_BUNDLE 不存在或不是目录：$bundle"
 
   local rel
   for rel in docker-compose.prod.yml deploy.sh \
       docs/dev-ops/prod/nginx.conf \
+      docs/dev-ops/prod/env.example \
       docs/dev-ops/mysql/sql/whatuwish-schema.sql; do
     [[ -e "$bundle/$rel" ]] || die "部署包缺少必需文件 $rel，停止同步（未切换流量）"
   done
   [[ -d "$bundle/docs/sql" ]] || die "部署包缺少目录 docs/sql，停止同步（未切换流量）"
+
+  # 在任何文件覆盖前检查变量名；缺失时服务器目录保持原样，列出缺失变量名后中止。
+  check_env_keys "$bundle/docs/dev-ops/prod/env.example"
 
   local env_digest_before
   env_digest_before="$(file_digest "$ENV_PATH")"
@@ -321,6 +352,7 @@ main() {
   [[ -f "$ENV_PATH" ]] || die "未找到服务器 .env：$ENV_PATH（.env 只在服务器保存，不随仓库同步）"
   require_cmd docker
   require_cmd curl
+  require_cmd comm
   docker compose version >/dev/null 2>&1 || die "docker compose 不可用"
   detect_current_tag
   if [[ -n "$OLD_TAG" ]]; then
