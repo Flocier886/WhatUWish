@@ -24,9 +24,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      PLAYWRIGHT_REPORT_DIR: ${{ runner.temp }}/nightly-playwright-report
-      PLAYWRIGHT_OUTPUT_DIR: ${{ runner.temp }}/nightly-playwright-results
-      PLAYWRIGHT_JUNIT_OUTPUT: ${{ runner.temp }}/nightly-playwright-junit.xml
+      # job 级 env 不能使用 runner 上下文；用 github.workspace 的同级临时目录（仓库外，不污染工作树）。
+      PLAYWRIGHT_REPORT_DIR: ${{ github.workspace }}/../nightly-tmp/playwright-report
+      PLAYWRIGHT_OUTPUT_DIR: ${{ github.workspace }}/../nightly-tmp/playwright-results
+      PLAYWRIGHT_JUNIT_OUTPUT: ${{ github.workspace }}/../nightly-tmp/playwright-results/junit.xml
     steps:
       - name: Checkout
         uses: actions/checkout@v4
