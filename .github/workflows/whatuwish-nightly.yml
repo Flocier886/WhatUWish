@@ -24,10 +24,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      # job 级 env 不能使用 runner 上下文；用 github.workspace 的同级临时目录（仓库外，不污染工作树）。
-      PLAYWRIGHT_REPORT_DIR: ${{ github.workspace }}/../nightly-tmp/playwright-report
-      PLAYWRIGHT_OUTPUT_DIR: ${{ github.workspace }}/../nightly-tmp/playwright-results
-      PLAYWRIGHT_JUNIT_OUTPUT: ${{ github.workspace }}/../nightly-tmp/playwright-results/junit.xml
+      # job 级 env 不能使用 runner 上下文；放在工作目录内的非隐藏临时目录，避免 upload-artifact 找不到仓库外/隐藏路径。
+      PLAYWRIGHT_REPORT_DIR: ${{ github.workspace }}/nightly-tmp/playwright-report
+      PLAYWRIGHT_OUTPUT_DIR: ${{ github.workspace }}/nightly-tmp/playwright-results
+      PLAYWRIGHT_JUNIT_OUTPUT: ${{ github.workspace }}/nightly-tmp/playwright-results/junit.xml
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -55,7 +55,7 @@ jobs:
         run: npx playwright test --config e2e/nightly-fixture.config.ts
 
       - name: Collect failed test cases
-        if: failure()
+        if: always()
         run: |
           python3 .github/scripts/collect-failures.py \
             "$RUNNER_TEMP/failure-cases-playwright.txt" \
@@ -97,6 +97,8 @@ jobs:
       MYSQL_DATABASE: whatuwish_w9_verify_ci_l2_tmp
       MYSQL_USER: whatuwish_ci
       MYSQL_PASSWORD: whatuwish_ci_l2_password
+      # 公开 checkout 无 application-dev.yml；仓储 Bean 依赖该属性显式开启 mysql 实现。
+      LEDGER_PERSISTENCE_TYPE: mysql
       SPRING_DATASOURCE_MYSQL_DRIVER_CLASS_NAME: com.mysql.cj.jdbc.Driver
       SPRING_DATASOURCE_MYSQL_URL: "jdbc:mysql://127.0.0.1:3306/whatuwish_w9_verify_ci_l2_tmp?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true"
       SPRING_DATASOURCE_MYSQL_USERNAME: whatuwish_ci
@@ -176,7 +178,7 @@ jobs:
             test
 
       - name: Collect failed test cases
-        if: failure()
+        if: always()
         run: |
           python3 .github/scripts/collect-failures.py \
             "$RUNNER_TEMP/failure-cases-java.txt" \
@@ -223,12 +225,14 @@ jobs:
       - name: Run offline RAG evaluation
         # RagOfflineEvaluationTest 使用固定 docs/样本/qrels 与本地确定性检索，零真实模型调用；
         # 与仓库现有 baseline 比较，报告写入 WhatUWish-app/target/eval-reports。
-        run: mvn -B -ntp -s docs/dev-ops/prod/maven-settings.xml -DskipTests=false \
-          -Dsurefire.failIfNoSpecifiedTests=false \
-          -Dtest=RagOfflineEvaluationTest test
+        # 必须用块标量保留 shell 行继续符，否则 YAML 会把 `\` 折成普通空格而破坏 mvn 参数。
+        run: |
+          mvn -B -ntp -s docs/dev-ops/prod/maven-settings.xml -DskipTests=false \
+            -Dsurefire.failIfNoSpecifiedTests=false \
+            -Dtest=RagOfflineEvaluationTest test
 
       - name: Collect failed test cases
-        if: failure()
+        if: always()
         run: |
           python3 .github/scripts/collect-failures.py \
             "$RUNNER_TEMP/failure-cases-rag.txt" \
@@ -292,7 +296,7 @@ jobs:
             --junitxml="$RUNNER_TEMP/pytest-junit.xml"
 
       - name: Collect failed test cases
-        if: failure()
+        if: always()
         run: |
           python3 .github/scripts/collect-failures.py \
             "$RUNNER_TEMP/failure-cases-python.txt" \
