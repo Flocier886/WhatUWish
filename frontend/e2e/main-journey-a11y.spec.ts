@@ -123,9 +123,11 @@ async function ensureInspectorOpen(page: Page) {
     await expect(host).toBeVisible();
     return host;
   }
-  if (await trigger.getAttribute('aria-pressed') !== 'true') await trigger.click();
-  if (!(await host.isVisible().catch(() => false))) {
-    if (await trigger.getAttribute('aria-pressed') !== 'true') await trigger.click();
+  if (await trigger.getAttribute('aria-pressed') !== 'true') {
+    await trigger.click();
+    // 点击后等待 aria-pressed/面板状态落定；不要在 React 提交前再次检查并二次点击，
+    // 否则第二次点击可能命中已打开态而执行 closeInspector，把刚打开的检查器关掉。
+    await expect(trigger).toHaveAttribute('aria-pressed', 'true');
   }
   await expect(host).toBeVisible();
   return host;
