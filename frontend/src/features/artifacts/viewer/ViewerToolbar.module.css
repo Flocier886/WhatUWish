@@ -67,7 +67,7 @@
 }
 .toolButton:disabled { background: var(--surface-muted); border-color: var(--line); color: var(--muted); cursor: not-allowed; }
 .toolButton[aria-busy='true'] { cursor: progress; }
-.toolButton:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.toolButton:focus-visible { outline: none; box-shadow: var(--focus-shadow, 0 0 0 1px var(--focus), 0 0 0 3px var(--focus-ring)); }
 
 .labeled {
   width: auto;
@@ -75,9 +75,12 @@
   padding: 0 8px;
 }
 .fitText {
+  /* T-20261228-502 R1：文字按钮按内容自适应，避免被 .toolButton 断点宽度覆盖后裁切。 */
   width: auto;
   min-width: 44px;
+  flex: 0 0 auto;
   padding: 0 8px;
+  white-space: nowrap;
 }
 
 .modeGroup {
@@ -105,7 +108,7 @@
   cursor: pointer;
 }
 .modeButton[aria-pressed='true'] { background: var(--brand-soft); color: var(--brand); font-weight: 500; }
-.modeButton:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.modeButton:focus-visible { outline: none; box-shadow: var(--focus-shadow-inset, inset 0 0 0 1px var(--focus)); }
 
 .pageGroup,
 .zoomGroup {
@@ -140,7 +143,7 @@
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
-.pageInput:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
+.pageInput:focus-visible { outline: none; box-shadow: var(--focus-shadow-inset, inset 0 0 0 1px var(--focus)); }
 .pageTotal {
   color: var(--muted);
   font-size: var(--fs-meta);
@@ -195,7 +198,7 @@
     .pageInputWrap { gap: 0; }
     .pageInput { width: 29px; }
     .zoomValue { min-width: 28px; }
-    .fitText { min-width: 36px; padding: 0 6px; }
+    .fitText { width: auto; min-width: 36px; padding: 0 6px; }
     .labeled { gap: 3px; padding: 0 6px; }
   }
 }
@@ -204,13 +207,16 @@
   .toolbar { padding: 6px 4px; }
   .row { flex-wrap: wrap; gap: 4px; }
   .contextGroup { gap: 1px; }
+  /* T-20261228-502 R2：≤640 上下文组不单独成盒，控件与文件操作组在 .row 内统一换行，
+     避免 390 下最右「选择元素」被视口裁切，同时保持两行工具条。 */
+  .contextGroup { display: contents; }
   .actions { margin-left: auto; gap: 2px; }
   .toolButton { width: 40px; height: 40px; min-width: 40px; }
   .pageGroup,
   .zoomGroup,
   .pageInputWrap { gap: 0; }
   .labeled { width: auto; min-width: 0; padding: 0 10px; font-size: var(--fs-sm); gap: 3px; }
-  .fitText { min-width: 44px; min-height: 40px; padding: 0 9px; }
+  .fitText { width: auto; min-width: 44px; min-height: 40px; padding: 0 9px; }
   .modeButton { min-height: 40px; padding: 0 9px; font-size: var(--fs-sm); }
   .pageInput { width: 40px; height: 40px; font-size: var(--fs-sm); }
   .zoomValue { min-width: 28px; }

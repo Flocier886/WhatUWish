@@ -27,7 +27,7 @@ function injectPickerBootstrap(documentContent: string, bootstrapScript: string)
   return `${documentContent}${tag}`;
 }
 
-function isolatedDocument(content: string, bootstrapScript?: string): string {
+export function isolatedDocument(content: string, bootstrapScript?: string): string {
   const policy = `<meta http-equiv="Content-Security-Policy" content="${CSP}">`;
   const documentStart = content.search(/<!doctype\s+html|<html[\s>]/iu);
   // 即使模型在文档前误输出了说明或推理文本，也只能把 HTML 文档本身交给 iframe；
@@ -60,15 +60,17 @@ function resolvePickerOptions(picker: SandboxedHtmlArtifactRendererProps['picker
   return picker === true ? { bootstrap: true } : picker;
 }
 
+export interface SandboxedHtmlFrameProps {
+  preview: ArtifactRendererProps['preview'];
+  picker?: boolean | HtmlPickerMountOptions;
+  className?: string;
+}
+
 /**
- * HTML 与 Slides 只允许在无同源权限的 sandbox iframe 中预览。
- * iframe 与主应用隔离；CSP 仅允许 master Report 实际需要的 unpkg/jsDelivr 静态样式与 ECharts 脚本，
- * 仍禁止连接接口、表单、对象和导航，Slides 的本地脚本可在沙箱内完成翻页。
- *
- * T-20261214-193：可选注入网页元素选择 bootstrap；sandbox 保持 `allow-scripts`，
- * 不加 `allow-same-origin`，选择结果只经 postMessage 回传。
+ * 隔离 HTML iframe 本体：sandbox/CSP/picker 注入逻辑与普通 HTML 预览共用，
+ * 供 `html-slides` 演示舞台填满 16:9 容器（不改 sandbox 与 CSP）。
  */
-export function SandboxedHtmlArtifactRenderer({ preview, picker }: SandboxedHtmlArtifactRendererProps) {
+export function SandboxedHtmlFrame({ preview, picker, className }: SandboxedHtmlFrameProps) {
   const content = preview.kind === 'text' ? preview.content : '';
   const pickerOptions = resolvePickerOptions(picker);
   const frameRef = useRef<HTMLIFrameElement>(null);
@@ -87,10 +89,22 @@ export function SandboxedHtmlArtifactRenderer({ preview, picker }: SandboxedHtml
 
   return <iframe
     ref={frameRef}
-    className={styles.frame}
+    className={className}
     title="隔离的 HTML Artifact 预览"
     sandbox="allow-scripts"
     referrerPolicy="no-referrer"
     srcDoc={srcDoc}
   />;
+}
+
+/**
+ * HTML 与 Slides 只允许在无同源权限的 sandbox iframe 中预览。
+ * iframe 与主应用隔离；CSP 仅允许 master Report 实际需要的 unpkg/jsDelivr 静态样式与 ECharts 脚本，
+ * 仍禁止连接接口、表单、对象和导航，Slides 的本地脚本可在沙箱内完成翻页。
+ *
+ * T-20261214-193：可选注入网页元素选择 bootstrap；sandbox 保持 `allow-scripts`，
+ * 不加 `allow-same-origin`，选择结果只经 postMessage 回传。
+ */
+export function SandboxedHtmlArtifactRenderer({ preview, picker }: SandboxedHtmlArtifactRendererProps) {
+  return <SandboxedHtmlFrame preview={preview} picker={picker} className={styles.frame} />;
 }

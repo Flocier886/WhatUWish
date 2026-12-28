@@ -36,7 +36,7 @@
   white-space: nowrap;
 }
 .backButton:hover { border-color: var(--line-strong); color: var(--brand); }
-.backButton:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.backButton:focus-visible { outline: none; box-shadow: var(--focus-shadow, 0 0 0 1px var(--focus), 0 0 0 3px var(--focus-ring)); }
 .identity { min-width: 0; flex: 1 1 135px; overflow: hidden; border-radius: 3px; }
 .titleRow { min-width: 0; display: flex; align-items: center; gap: 6px; }
 .name { min-width: 0; margin: 0; overflow: hidden; color: var(--ink); font-size: var(--fs-ui); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
@@ -73,9 +73,9 @@
 .switcherTrigger:hover { border-color: var(--line-strong); color: var(--brand); }
 .actions > button:disabled,
 .pageNav > button:disabled { opacity: .5; cursor: default; }
-.actions > button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.actions > button:focus-visible { outline: none; box-shadow: var(--focus-shadow, 0 0 0 1px var(--focus), 0 0 0 3px var(--focus-ring)); }
 .pageNav > button:focus-visible,
-.switcherTrigger:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.switcherTrigger:focus-visible { outline: none; box-shadow: var(--focus-shadow, 0 0 0 1px var(--focus), 0 0 0 3px var(--focus-ring)); }
 .pageNav { flex: 0 0 auto; display: flex; align-items: center; gap: 1px; }
 .actions > .navButton,
 .pageNav > .navButton { width: 28px; height: 28px; min-height: 28px; padding: 0; }
@@ -122,7 +122,7 @@
 }
 .recent > summary::-webkit-details-marker { display: none; }
 .recent[open] > summary { border-color: var(--line-strong); color: var(--brand); }
-.recent > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.recent > summary:focus-visible { outline: none; box-shadow: var(--focus-shadow, 0 0 0 1px var(--focus), 0 0 0 3px var(--focus-ring)); }
 .recentMenu {
   position: absolute;
   top: calc(100% + 4px);
@@ -154,7 +154,7 @@
   text-align: left;
 }
 .recentMenu button:hover, .recentMenu button[aria-current='true'] { background: var(--surface-muted); }
-.recentMenu button:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
+.recentMenu button:focus-visible { outline: none; box-shadow: var(--focus-shadow-inset, inset 0 0 0 1px var(--focus)); }
 .recentName { overflow: hidden; font-size: var(--fs-meta); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .recentMenu small { color: var(--muted); font-size: var(--fs-meta); }
 
@@ -167,7 +167,18 @@
   padding: 16px 18px 22px;
 }
 /* T-20261217-321 D2：内部滚动区可键盘聚焦（role=region + tabIndex=0），保留可见焦点环。 */
-.previewArea:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.previewArea:focus-visible { outline: none; box-shadow: var(--focus-shadow-inset, inset 0 0 0 1px var(--focus)); }
+/* T-20261228-502：Slides 演示舞台宿主：暖纸白 letterbox、紧凑 padding，舞台按可用区 16:9 自适应。 */
+.slidesPreviewArea {
+  min-height: 0;
+  padding: 12px;
+  background: var(--canvas-warm);
+  overflow: auto;
+}
+.slidesPreviewArea:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-shadow-inset, inset 0 0 0 1px var(--focus));
+}
 .source { margin: 0; min-height: 100%; padding: 10px; border-radius: var(--radius-button); color: var(--ink); background: var(--surface-soft); font-family: var(--font-mono); font-size: 12px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
 .sourceNotice { margin: 8px 0 0; padding: 7px 9px; border: 1px solid var(--line); border-radius: var(--radius-button); color: var(--warning); background: var(--warning-soft); font-size: var(--fs-meta); line-height: var(--lh-meta); }
 
@@ -205,6 +216,7 @@
   .recent > summary { min-height: 44px; }
   .recentMenu button { min-height: 44px; }
   .previewArea { padding: 14px 12px 24px; }
+  .slidesPreviewArea { padding: 8px; }
   .details summary { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {

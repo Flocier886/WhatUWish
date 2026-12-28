@@ -21,6 +21,8 @@ import {
 } from '../viewer/viewerSurface';
 import { ViewerDownloadAlert, ViewerStates } from '../viewer/ViewerStates';
 import { ViewerStatusLine, ViewerToolbar, ViewerModeToggle, ViewerZoomGroup } from '../viewer/ViewerToolbar';
+import { SlidesPreviewProvider } from '../slides/SlidesPreviewContext';
+import { SlidesToolbarControls } from '../slides/SlidesToolbarControls';
 import { accessPresentation, fromReference, hasVersionHistory, isPreviewAvailable } from '../view/ArtifactView';
 import { ArtifactHistoryPreview } from '../versions/ArtifactHistoryPreview';
 import {
@@ -350,10 +352,25 @@ export function ArtifactViewerPane({
   const externalToolbar = toolbarVisible && surface.kind === 'ready' && Boolean(Renderer)
     && (descriptor?.kind === 'pdf' || descriptor?.kind === 'pptx') && !sourceMode;
 
+  const showSourcePre = surface.kind === 'ready' && sourceMode && !sourceCommentable
+    && preview.value?.kind === 'text';
+  const showRenderer = surface.kind === 'ready' && Boolean(Renderer) && preview.value !== undefined
+    && (!sourceMode || sourceCommentable);
+  const slidesKind = descriptor?.kind === 'html-slides';
+  const slidesPreviewActive = slidesKind && showRenderer;
+
   let toolbarContext: ReactNode = null;
   if (!externalToolbar && toolbarVisible && surface.kind === 'ready') {
     const zoomable = kindMeta.zoomable && !sourceMode;
-    if (sourceCapable || zoomable || picker.entry) {
+    if (slidesKind) {
+      // T-20261228-502：Slides 专用缩放/全屏工具条；源码模式只保留预览/源码切换。
+      toolbarContext = <>
+        {sourceCapable && <ViewerModeToggle mode={sourceMode ? 'source' : 'preview'}
+          onChange={(mode) => onViewStateChange({ mode })} />}
+        {!sourceMode && <SlidesToolbarControls />}
+        {picker.entry}
+      </>;
+    } else if (sourceCapable || zoomable || picker.entry) {
       toolbarContext = <>
         {sourceCapable && <ViewerModeToggle mode={sourceMode ? 'source' : 'preview'}
           onChange={(mode) => onViewStateChange({ mode })} />}
@@ -375,12 +392,8 @@ export function ArtifactViewerPane({
     }
   }
 
-  const showSourcePre = surface.kind === 'ready' && sourceMode && !sourceCommentable
-    && preview.value?.kind === 'text';
-  const showRenderer = surface.kind === 'ready' && Boolean(Renderer) && preview.value !== undefined
-    && (!sourceMode || sourceCommentable);
-
-  return <div ref={shellRef} className={styles.shell} data-testid={active ? 'artifact-viewer-shell' : undefined}>
+  return <SlidesPreviewProvider resetKey={`${view.artifactId}:${view.size ?? 0}`}>
+  <div ref={shellRef} className={styles.shell} data-testid={active ? 'artifact-viewer-shell' : undefined}>
     <header className={styles.header} data-multi-tab={documentTabCount > 1 ? 'true' : undefined}>
       <button ref={listButtonRef} type="button" className={styles.backButton} aria-label="全部产物" onClick={onBackToList}>
         <ArrowLeft size={15} aria-hidden="true" /><span>全部产物</span>
@@ -476,8 +489,9 @@ export function ArtifactViewerPane({
     {picker.banner}
     {picker.notice}
 
-    <div ref={scrollRootRef} className={styles.previewArea}
+    <div ref={scrollRootRef} className={slidesPreviewActive ? `${styles.previewArea} ${styles.slidesPreviewArea}` : styles.previewArea}
       role="region" aria-label="产物预览内容" tabIndex={0}
+      data-slides-preview={slidesPreviewActive ? 'true' : undefined}
       data-testid={active ? 'artifact-reader-scroll-root' : undefined}>
       {picker.reasonBar}
       {historySelected
@@ -569,5 +583,6 @@ export function ArtifactViewerPane({
       onCloseAll={() => onCloseAllDocuments?.()}
     />}
     {picker.live}
-  </div>;
+  </div>
+  </SlidesPreviewProvider>;
 }

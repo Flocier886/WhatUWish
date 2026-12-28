@@ -486,8 +486,8 @@ describe('T-20261217-314 R2/R7 查看器高度约束与标题焦点样式契约'
   it('非交互文档标题 focus 不显示焦点环；可操作控件仍保留 token 焦点环', () => {
     expect(paneCss).toMatch(/\.name:focus \{ outline:\s*none; \}/);
     expect(paneCss).not.toMatch(/\.name:focus-visible \{/);
-    expect(paneCss).toMatch(/\.backButton:focus-visible \{ outline:\s*2px solid var\(--focus\);/);
-    expect(paneCss).toMatch(/\.actions > button:focus-visible \{ outline:\s*2px solid var\(--focus\);/);
+    expect(paneCss).toMatch(/\.backButton:focus-visible \{ outline:\s*none; box-shadow:\s*var\(--focus-shadow,/);
+    expect(paneCss).toMatch(/\.actions > button:focus-visible \{ outline:\s*none; box-shadow:\s*var\(--focus-shadow,/);
   });
 });
 
@@ -504,6 +504,6 @@ describe('T-20261217-321 D2 预览滚动区可键盘聚焦', () => {
 
   it('CSS 契约：previewArea 保留内部滚动并定义可见焦点环', () => {
     expect(paneCss).toMatch(/\.previewArea \{[^}]*overflow:\s*auto;/s);
-    expect(paneCss).toMatch(/\.previewArea:focus-visible \{ outline:\s*2px solid var\(--focus\); outline-offset:\s*-2px; \}/);
+    expect(paneCss).toMatch(/\.previewArea:focus-visible \{ outline:\s*none; box-shadow:\s*var\(--focus-shadow-inset,/);
   });
 });
