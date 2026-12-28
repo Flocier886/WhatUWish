@@ -37,7 +37,7 @@
 }
 .toolbar button:hover:not(:disabled) { background: var(--surface-muted); }
 .toolbar button:disabled { opacity: .35; }
-.toolbar button:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
+.toolbar button:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow); }
 .toolbar .fitButton {
   width: auto;
   min-width: 44px;
@@ -58,7 +58,12 @@
   text-align: center;
   font: inherit;
 }
-.pageInput input:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
+.pageInput input:focus,
+.pageInput input:focus-visible {
+  outline: none; outline-width: 0;
+  border-color: var(--focus);
+  box-shadow: 0 0 0 1px var(--focus);
+}
 .separator { width: 1px; height: 18px; margin: 0 2px; background: var(--line-strong); }
 .zoom { min-width: 40px; text-align: center; font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
 .moreWrap { position: relative; display: inline-flex; align-items: center; flex: none; }
@@ -94,7 +99,7 @@
 }
 .moreItem:hover:not(:disabled) { background: var(--surface-muted); color: var(--ink); }
 .moreItem:disabled { opacity: .45; cursor: not-allowed; }
-.moreItem:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.moreItem:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow-inset); background: var(--focus-bg); }
 .reader[data-external-toolbar='true'] .textLayerAlert,
 .reader[data-external-toolbar='true'] .popupNotice,
 .reader[data-external-toolbar='true'] .loading { top: 10px; }
@@ -102,7 +107,7 @@
 .body { display: flex; flex: 1 1 auto; min-width: 0; min-height: 0; position: relative; }
 /* 滚动条占位由 scrollbar-gutter 预留；内边距在 .pages 内，和 pdfLayout 常量一致。 */
 .pageScroller { min-width: 0; min-height: 0; flex: 1; overflow: auto; scrollbar-gutter: stable; padding: 0; }
-.pageScroller:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.pageScroller:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow-inset); }
 .pages {
   box-sizing: border-box;
   display: flex;
@@ -174,7 +179,7 @@
   color: var(--ink-soft);
 }
 .thumbnailClose:hover { background: var(--surface-muted); }
-.thumbnailClose:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
+.thumbnailClose:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow); }
 .thumbnailScroller { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: auto; scrollbar-width: thin; }
 .thumbnailScroller::-webkit-scrollbar { width: 4px; height: 4px; }
 .thumbnailList { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 6px; }
@@ -196,7 +201,7 @@
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
-.thumbnailJump:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.thumbnailJump:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow); }
 .thumbnailCanvas { display: block; width: 100%; height: 100%; background: var(--doc-paper); }
 .thumbnailPlaceholder {
   position: absolute;

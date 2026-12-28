@@ -37,8 +37,9 @@
 }
 
 .runSummary:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: -2px;
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow-inset);
+  background: var(--focus-bg);
 }
 
 .runSummaryText {
@@ -201,8 +202,9 @@
 }
 
 .toolGroupHead:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: -2px;
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow-inset);
+  background: var(--focus-bg);
 }
 
 .toolGroupStateIcon {
@@ -320,8 +322,8 @@
 }
 
 .toolSideButton:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow);
 }
 
 .toolCard:hover {
@@ -329,8 +331,9 @@
 }
 
 .toolCard:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: -2px;
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow-inset);
+  background: var(--focus-bg);
 }
 
 .toolIcon {
@@ -451,8 +454,8 @@
 }
 
 .draftInspect:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: 2px;
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow);
 }
 
 /* 桌面保留操作名；≤640 触控目标抬到 40px，隐藏文字避免 390 宽溢出，aria-label 仍完整。 */
@@ -531,8 +534,8 @@
 
 /* T-20261213-167：草稿参数滚动区可 Tab 聚焦，焦点环沿用全局 focus token。 */
 .draftArgsPre:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow-inset);
 }
 
 .draftArgsNotice {
@@ -763,7 +766,7 @@
 }
 
 .artifactEntry:hover { background: var(--surface-muted); }
-.artifactEntry:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.artifactEntry:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow-inset); background: var(--focus-bg); }
 .artifactEntry > svg { flex: none; color: var(--muted); }
 .artifactEntryIcon[data-tone='brand'] { color: var(--brand); }
 .artifactEntryIcon[data-tone='danger'] { color: var(--red); }
@@ -948,8 +951,8 @@
 
 /* T-20261213-164：滚动区可 Tab 聚焦并可用方向键/PageDown 阅读；焦点环沿用全局 focus token。 */
 .reasoningBody:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow-inset);
 }
 
 .reasoningBody :is(p, ul, ol, pre) { margin: 0 0 6px; }

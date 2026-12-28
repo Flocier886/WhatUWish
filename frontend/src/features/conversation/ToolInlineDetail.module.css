@@ -119,13 +119,17 @@
 
 .toolbarButton:focus-visible,
 .hunkToggle:focus-visible,
+.inspectorButton:focus-visible {
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow);
+}
+
 .diffScroll:focus-visible,
 .codeView:focus-visible,
 .hitScroll:focus-visible,
-.searchScroll:focus-visible,
-.inspectorButton:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
+.searchScroll:focus-visible {
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow-inset);
 }
 
 .diffScroll {

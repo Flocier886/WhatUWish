@@ -193,11 +193,16 @@
   color: var(--brand);
 }
 
-.row:focus-visible,
+.row:focus-visible {
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow-inset);
+  background: var(--focus-bg);
+}
+
 .pill:focus-visible,
 .agentRetry:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: 2px;
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow);
 }
 
 /* Composer 由现有 TaskComposer 渲染；这里只改放置与宽度，不动内部控件。 */

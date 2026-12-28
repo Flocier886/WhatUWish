@@ -31,8 +31,12 @@
 }
 
 .toggle:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: 2px;
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow);
+}
+
+.toggle:focus:not(:focus-visible) {
+  outline: none; outline-width: 0;
 }
 
 .count {
@@ -80,7 +84,7 @@
 }
 
 .close:hover { background: var(--surface-muted); color: var(--ink); }
-.close:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.close:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow); }
 
 .list {
   margin: 0;
@@ -107,13 +111,20 @@
 .item:hover { background: var(--surface-soft); }
 
 .item:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: -1px;
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow-inset);
+  background: var(--focus-bg);
 }
 
 .item[aria-current="true"] {
-  border-color: var(--line);
-  background: var(--brand-soft);
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+  box-shadow: var(--selected-bar);
+}
+
+.item[aria-current="true"]:focus-visible {
+  background: var(--selected-bg);
+  box-shadow: var(--selected-bar), var(--focus-shadow-inset);
 }
 
 .index {

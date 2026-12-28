@@ -30,7 +30,7 @@
   cursor: pointer;
 }
 .barButton:hover { border-color: var(--line-strong); color: var(--brand); }
-.barButton:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.barButton:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow); }
 .copyButton { width: 86px; justify-content: center; }
 .tree { min-width: 0; max-width: 100%; font-family: var(--font-mono); font-size: 12px; line-height: 1.75; }
 .node { min-width: 0; max-width: 100%; }
@@ -52,7 +52,7 @@
   cursor: pointer;
 }
 .toggle:hover { background: var(--surface-muted); }
-.toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.toggle:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow-inset); background: var(--focus-bg); }
 .children {
   box-sizing: border-box;
   min-width: 0;

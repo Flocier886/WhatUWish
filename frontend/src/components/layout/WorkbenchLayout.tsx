@@ -1,26 +1,24 @@
 import { Menu, Search, X } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { useMatch, useNavigate } from 'react-router-dom';
 import { IconButton, InlineNotice } from '@/components/ui';
 import { useRuntimeContext } from '@/app/RuntimeProvider';
+import { useWorkspaceContext } from '@/app/providers/WorkspaceProvider';
 import { SessionSidebar } from '@/features/sessions/SessionSidebar';
 import { AccountMenu } from '@/features/auth/AccountMenu';
 import { CapabilityMenu } from './CapabilityMenu';
 import { CommandPalette } from '@/features/command/CommandPalette';
 import { MoreMenu } from '@/features/command/MoreMenu';
+import { ResizeHandle } from './ResizeHandle';
+import {
+  DESKTOP_NAV_COLLAPSED_STORAGE_KEY,
+  RAIL_DESKTOP_MIN_VIEWPORT,
+  RAIL_MIN_WIDTH,
+} from './panelResize';
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-/** 桌面侧栏默认展开；仅记忆用户主动收起后的偏好，移动端抽屉不读此偏好。 */
-export const DESKTOP_NAV_COLLAPSED_STORAGE_KEY = 'whatuwish:desktop-nav-collapsed';
-
-function readDesktopNavCollapsed(): boolean {
-  try { return window.localStorage.getItem(DESKTOP_NAV_COLLAPSED_STORAGE_KEY) === 'true'; } catch { return false; }
-}
-
-function writeDesktopNavCollapsed(collapsed: boolean) {
-  try { window.localStorage.setItem(DESKTOP_NAV_COLLAPSED_STORAGE_KEY, String(collapsed)); } catch { /* 本地存储不可用时仅保留内存状态。 */ }
-}
+export { DESKTOP_NAV_COLLAPSED_STORAGE_KEY };
 
 interface WorkbenchLayoutProps {
   title: string;
@@ -38,7 +36,13 @@ export function WorkbenchLayout({ title, subtitle, actions, children, titleAs = 
   const chatMatch = useMatch('/c/:sessionId');
   const runMatch = useMatch('/c/:sessionId/runs/:runId');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [desktopNavCollapsed, setDesktopNavCollapsed] = useState(readDesktopNavCollapsed);
+  const workspace = useWorkspaceContext();
+  const {
+    railWidth, railMaxWidth, railCollapsed: desktopNavCollapsed, setRailCollapsed: setDesktopNavCollapsed,
+    changeRailWidth, viewportWidth, width: inspectorWidth,
+  } = workspace;
+  const desktopSidebarId = useId();
+  const railHandleFocusedRef = useRef(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [offline, setOffline] = useState(() => typeof navigator !== 'undefined' && navigator.onLine === false);
@@ -52,8 +56,14 @@ export function WorkbenchLayout({ title, subtitle, actions, children, titleAs = 
   const focusSearchOnMobileOpenRef = useRef(false);
   const activeSessionId = chatMatch?.params.sessionId ?? runMatch?.params.sessionId ?? state.activeSessionId;
 
+  /** 收起左栏时若焦点仍在分隔线手柄上，先归还到“展开会话导航”按钮再卸载手柄。 */
   useEffect(() => {
-    writeDesktopNavCollapsed(desktopNavCollapsed);
+    if (!desktopNavCollapsed) return;
+    const handleFocused = railHandleFocusedRef.current;
+    railHandleFocusedRef.current = false;
+    if (!handleFocused) return;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    document.querySelector<HTMLButtonElement>('button[aria-label="展开会话导航"]')?.focus({ preventScroll: true });
   }, [desktopNavCollapsed]);
 
   useEffect(() => {
@@ -124,8 +134,9 @@ export function WorkbenchLayout({ title, subtitle, actions, children, titleAs = 
     navigate(`/c/${sessionId}`);
   };
 
-  const navigation = (searchInputRef: RefObject<HTMLInputElement | null>, mobile = false) => (
+  const navigation = (searchInputRef: RefObject<HTMLInputElement | null>, mobile = false, id?: string) => (
     <SessionSidebar
+      id={id}
       sessions={sessions}
       activeSessionId={activeSessionId}
       collapsed={mobile ? false : desktopNavCollapsed}
@@ -137,15 +148,33 @@ export function WorkbenchLayout({ title, subtitle, actions, children, titleAs = 
       onSearchQueryChange={setSessionSearchQuery}
       searchInputRef={searchInputRef}
       footer={<AccountMenu />}
-      onToggle={() => { if (!mobile) setDesktopNavCollapsed((value) => !value); }}
+      onToggle={() => { if (!mobile) setDesktopNavCollapsed(!desktopNavCollapsed); }}
       onCreate={createAndOpenSession}
       onSelect={selectSession}
       onLoadMore={() => { void loadMoreSessions(); }}
     />
   );
 
-  return <div className="wb-app">
-    {navigation(desktopSearchRef)}
+  const rootStyle = {
+    '--shell-rail-width': `${railWidth}px`,
+    '--inspector-width': `${inspectorWidth}px`,
+  } as CSSProperties;
+
+  return <div className="wb-app" style={rootStyle}>
+    {navigation(desktopSearchRef, false, desktopSidebarId)}
+    {viewportWidth >= RAIL_DESKTOP_MIN_VIEWPORT && !desktopNavCollapsed && (
+      <ResizeHandle
+        side="rail"
+        label="调整会话栏宽度"
+        value={railWidth}
+        min={RAIL_MIN_WIDTH}
+        max={railMaxWidth}
+        cssVariable="--shell-rail-width"
+        controlsId={desktopSidebarId}
+        onChange={changeRailWidth}
+        onFocus={() => { railHandleFocusedRef.current = true; }}
+      />
+    )}
     <div className="wb-main">
       <header className="wb-topbar">
         <IconButton className="wb-mobile-nav" label="打开会话导航" size="sm" onClick={(event) => {

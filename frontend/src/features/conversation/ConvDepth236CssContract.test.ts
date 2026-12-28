@@ -75,9 +75,14 @@ describe('T-20261215-236 方向 A 样式契约：token/限高/390 触控/无原�
   it('桌面行尾次级按钮 32px 与明确 focus-visible；独立兄弟按钮不嵌套在行按钮内', () => {
     expect(blockFor(runTimelineCss, '.toolSideButton')).toMatch(/width:\s*32px/u);
     expect(blockFor(runTimelineCss, '.toolSideButton')).toMatch(/height:\s*32px/u);
-    expect(blockFor(runTimelineCss, '.toolSideButton:focus-visible')).toMatch(/outline:\s*2px solid var\(--focus\)/u);
-    expect(blockFor(inlineCss, '.toolbarButton:focus-visible,\n.hunkToggle:focus-visible,\n.diffScroll:focus-visible,\n.codeView:focus-visible,\n.hitScroll:focus-visible,\n.searchScroll:focus-visible,\n.inspectorButton:focus-visible'))
-      .toMatch(/outline:\s*2px solid var\(--focus\)/u);
+    expect(blockFor(runTimelineCss, '.toolSideButton:focus-visible')).toMatch(/outline:\s*none/u);
+    expect(blockFor(runTimelineCss, '.toolSideButton:focus-visible')).toMatch(/box-shadow:\s*var\(--focus-shadow\)/u);
+    const inlineButtons = blockFor(inlineCss, '.toolbarButton:focus-visible,\n.hunkToggle:focus-visible,\n.inspectorButton:focus-visible');
+    expect(inlineButtons).toMatch(/outline:\s*none/u);
+    expect(inlineButtons).toMatch(/box-shadow:\s*var\(--focus-shadow\)/u);
+    const inlineScrolls = blockFor(inlineCss, '.diffScroll:focus-visible,\n.codeView:focus-visible,\n.hitScroll:focus-visible,\n.searchScroll:focus-visible');
+    expect(inlineScrolls).toMatch(/outline:\s*none/u);
+    expect(inlineScrolls).toMatch(/box-shadow:\s*var\(--focus-shadow-inset\)/u);
     expect(streamSource).toContain('data-testid={`tool-inspect-${operationId}`}');
     expect(streamSource).toContain('aria-controls={inlineOpen ? detailId : undefined}');
   });
@@ -89,7 +94,8 @@ describe('T-20261215-236 方向 A 样式契约：token/限高/390 触控/无原�
     expect(body).toMatch(/font-size:\s*var\(--text-body\)/u);
     expect(body).toMatch(/line-height:\s*var\(--lh-ui\)/u);
     expect(body).toMatch(/color:\s*var\(--ink-soft\)/u);
-    expect(blockFor(runTimelineCss, '.reasoningBody:focus-visible')).toMatch(/outline:\s*2px solid var\(--focus\)/u);
+    expect(blockFor(runTimelineCss, '.reasoningBody:focus-visible')).toMatch(/outline:\s*none/u);
+    expect(blockFor(runTimelineCss, '.reasoningBody:focus-visible')).toMatch(/box-shadow:\s*var\(--focus-shadow-inset\)/u);
     const cursor = blockFor(runTimelineCss, '.reasoningBodyStreaming > :last-child > :last-child::after');
     expect(cursor).toMatch(/background:\s*var\(--brand\)/u);
     expect(cursor).toMatch(/animation:\s*live-cursor/u);

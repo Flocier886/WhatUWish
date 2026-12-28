@@ -12,6 +12,8 @@ import { useComposerContext, chatDraftKey } from '@/app/providers/ComposerProvid
 import { useRunStreamContext } from '@/app/providers/RunStreamProvider';
 import { useWorkspaceContext } from '@/app/providers/WorkspaceProvider';
 import { WorkbenchLayout } from '@/components/layout/WorkbenchLayout';
+import { ResizeHandle } from '@/components/layout/ResizeHandle';
+import { INSPECTOR_MIN_WIDTH } from '@/components/layout/panelResize';
 import { RouteLoading, RouteMessage } from '@/components/layout/RouteState';
 import { Button, Dialog, EmptyState, ErrorState, IconButton, InlineNotice, Skeleton } from '@/components/ui';
 import { TaskComposer } from '@/features/agents/TaskComposer';
@@ -523,6 +525,8 @@ export function ChatPage() {
   const inspectorAutoFocusSuppressed = useRef(false);
   // 检查器面板节点，供懒加载完成后的焦点移交在面板内查找目标。
   const inspectorPanelRef = useRef<HTMLDivElement>(null);
+  // 停靠检查器分隔线焦点在手柄上时，关闭/退出停靠态后归还到检查器触发按钮。
+  const inspectorHandleFocusedRef = useRef(false);
   // 自动打开的检查器关闭时焦点回到 composer（用户主动打开仍回到原触发处）。
   const inspectorAutoOpened = useRef(false);
   // T-20261214-176：用户显式停止后，等 Run 进入终态再把焦点还给输入框，停止中不抢。
@@ -932,6 +936,15 @@ export function ChatPage() {
     }
     wasInspectorOpen.current = inspectorOpen;
   }, [inspectorOpen, sessionId]);
+
+  useEffect(() => {
+    if (inspectorOpen && dockedHost) return;
+    const handleFocused = inspectorHandleFocusedRef.current;
+    inspectorHandleFocusedRef.current = false;
+    if (!handleFocused) return;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    if (inspectorTriggerRef.current?.isConnected) inspectorTriggerRef.current.focus({ preventScroll: true });
+  }, [inspectorOpen, dockedHost]);
 
   /** 关闭浮层：恢复主对话滚动位置，并把焦点还给触发处；自动打开时回 composer，绝不回落 body。 */
   const restoreInspectorContext = useCallback(() => {
@@ -1616,7 +1629,7 @@ export function ChatPage() {
         workspace.selectView(view);
         inspector.selectPanel(panelForView(view));
       }}
-      onWidthChange={() => undefined}
+      onWidthChange={inspector.changeWidth}
       onCollapsedChange={() => undefined}
       onFocusedChange={() => undefined}
       runsById={state.runsById}
@@ -1767,6 +1780,17 @@ export function ChatPage() {
                   </fieldset>)}
             </div>
           </div>}
+    {inspectorOpen && dockedHost && <ResizeHandle
+      side="inspector"
+      label="调整运行详情宽度"
+      value={inspector.width}
+      min={INSPECTOR_MIN_WIDTH}
+      max={inspector.inspectorMaxWidth}
+      invert
+      cssVariable="--inspector-width"
+      onChange={inspector.changeWidth}
+      onFocus={() => { inspectorHandleFocusedRef.current = true; }}
+    />}
     {inspectorOpen && (dockedHost
       ? <Dialog open modal={false} portal={false} overlay={false} chrome="none"
           className="wb-inspector-panel wb-inspector-panel-docked" ariaLabel="运行详情" title="运行详情"

@@ -9,8 +9,8 @@
 }
 
 .viewer:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow-inset);
 }
 
 .thumbnails {
@@ -59,7 +59,7 @@
   background: transparent;
   cursor: pointer;
 }
-.thumbnail:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.thumbnail:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow); }
 
 .thumbnailFrame {
   width: 100%;
@@ -125,8 +125,8 @@
 }
 
 .toolButton:focus-visible, .iconButton:focus-visible, .actionButton:focus-visible, .copyButton:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow);
 }
 
 .toolbarSeparator { width: 1px; height: 20px; flex: 0 0 1px; margin: 0 4px; background: var(--line); }
@@ -144,7 +144,12 @@
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
-.pageInput:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.pageInput:focus,
+.pageInput:focus-visible {
+  outline: none; outline-width: 0;
+  border-color: var(--focus);
+  box-shadow: 0 0 0 1px var(--focus);
+}
 
 .pageTotal, .zoomLabel {
   flex: 0 0 auto;
@@ -204,7 +209,7 @@
 }
 .selectionTarget:hover { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 12%, transparent); }
 .selectionTarget[aria-pressed='true'] { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 18%, transparent); }
-.selectionTarget:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.selectionTarget:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow); }
 
 .popover {
   position: absolute;

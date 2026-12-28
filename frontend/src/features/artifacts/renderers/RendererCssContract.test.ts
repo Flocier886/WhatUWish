@@ -40,7 +40,7 @@ describe('T-243 文档/renderer CSS token 契约', () => {
     expect(spreadsheetCss).toMatch(/\.grid td\.match \{[^}]*background:\s*var\(--doc-highlight\);/s);
     expect(spreadsheetCss).toMatch(/\.grid td\.selected \{[^}]*background:\s*var\(--success-soft\);[^}]*outline:\s*2px solid var\(--success\);/s);
     expect(docxCss).toMatch(/\.docx-preview\) \{[^}]*background:\s*var\(--doc-paper\) !important;[^}]*box-shadow:\s*var\(--shadow-card\)/s);
-    expect(legacyDocCss).toMatch(/\.reader:focus-visible \{[^}]*outline:\s*2px solid var\(--focus\);/s);
+    expect(legacyDocCss).toMatch(/\.reader:focus-visible \{[^}]*outline:\s*none;[^}]*box-shadow:\s*var\(--focus-shadow-inset\);/s);
     expect(htmlCss).toMatch(/\.frame \{[^}]*background:\s*var\(--doc-paper\);/s);
     expect(mediaCss).toMatch(/\.video \{[^}]*background:\s*var\(--media-preview-bg\);/s);
   });

@@ -24,3 +24,29 @@ if (typeof URL.revokeObjectURL !== 'function') {
     value: () => undefined,
   });
 }
+
+/**
+ * jsdom 未实现 PointerEvent；分隔线拖拽与测试需要 button/clientX/pointerId。
+ * 仅测试环境补齐最小 MouseEvent 派生实现，不改变生产代码。
+ */
+if (typeof window.PointerEvent === 'undefined') {
+  class PointerEventPolyfill extends MouseEvent {
+    pointerId: number;
+    pointerType: string;
+    constructor(type: string, params: PointerEventInit = {}) {
+      super(type, params);
+      this.pointerId = params.pointerId ?? 0;
+      this.pointerType = params.pointerType ?? 'mouse';
+    }
+  }
+  Object.defineProperty(window, 'PointerEvent', {
+    configurable: true,
+    writable: true,
+    value: PointerEventPolyfill,
+  });
+  Object.defineProperty(globalThis, 'PointerEvent', {
+    configurable: true,
+    writable: true,
+    value: PointerEventPolyfill,
+  });
+}

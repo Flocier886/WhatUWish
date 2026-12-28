@@ -12,9 +12,12 @@
   color: var(--ink);
 }
 
-.wb-app :is(button, a):focus-visible {
-  outline: 2px solid var(--brand-blue);
-  outline-offset: 2px;
+/* T-20261228-503：全局焦点收口——按钮/链接兜底由 theme.css 零特异性规则接管；
+   拖拽中禁止文本选中并保持列宽光标。 */
+html[data-resizing='col'],
+html[data-resizing='col'] * {
+  cursor: col-resize !important;
+  user-select: none !important;
 }
 
 /* 共享全局排版/反馈（原 index.css 顶层定义迁入单一来源）。 */
@@ -118,10 +121,26 @@
   text-decoration: none;
 }
 
+.wb-nav-item:focus-visible {
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow-inset);
+  background-color: var(--focus-bg);
+}
+
+.wb-nav-item:focus:not(:focus-visible) {
+  outline: none; outline-width: 0;
+}
+
 .wb-nav-item[aria-current='page'] {
-  background: var(--surface);
+  background: var(--selected-bg);
   color: var(--ink);
   font-weight: 600;
+  box-shadow: var(--selected-bar);
+}
+
+.wb-nav-item[aria-current='page']:focus-visible {
+  background: var(--selected-bg);
+  box-shadow: var(--selected-bar), var(--focus-shadow-inset);
 }
 
 .wb-rail-archive-link {
@@ -173,10 +192,30 @@
   background: color-mix(in srgb, var(--ink) 4.5%, transparent);
 }
 
+.wb-session:focus-visible {
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow-inset);
+  background-color: var(--focus-bg);
+}
+
+.wb-session:focus:not(:focus-visible) {
+  outline: none; outline-width: 0;
+}
+
 .wb-session-active {
-  border-color: var(--line);
-  background: var(--surface);
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
   color: var(--ink);
+  box-shadow: var(--selected-bar);
+}
+
+.wb-session-active:hover {
+  background: color-mix(in srgb, var(--brand) 10%, var(--surface));
+}
+
+.wb-session-active:focus-visible {
+  background: var(--selected-bg);
+  box-shadow: var(--selected-bar), var(--focus-shadow-inset);
 }
 
 .wb-session span {
@@ -294,6 +333,16 @@
 
 .wb-menu button:hover {
   background: var(--surface-muted);
+}
+
+.wb-menu button:focus-visible {
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow-inset);
+  background: var(--focus-bg);
+}
+
+.wb-menu button:focus:not(:focus-visible) {
+  outline: none; outline-width: 0;
 }
 
 .wb-menu-meta {
@@ -418,6 +467,7 @@
 /* ---------- Stage / conversation ---------- */
 
 .wb-stage {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -523,11 +573,15 @@
   padding-bottom: 32px;
 }
 
-/* 点选导航后焦点落到目标轮；用可见轮廓标出当前落点。 */
+/* 点选导航后焦点落到目标轮；仅键盘可见时用 subtle 细边+轻背景标出落点。 */
 .conversation-turn:focus {
-  outline: 2px solid var(--brand);
-  outline-offset: 6px;
-  border-radius: 2px;
+  outline: none; outline-width: 0;
+}
+
+.conversation-turn:focus-visible {
+  outline: none; outline-width: 0;
+  box-shadow: inset 2px 0 0 var(--brand);
+  background: color-mix(in srgb, var(--brand) 3%, transparent);
 }
 
 /* 用聊天列作为共同参照，消除会话滚动条占宽与输入框之间的偏移。 */
@@ -815,7 +869,18 @@
 
 .wb-agent-picker-option:hover,
 .wb-agent-picker-option-selected {
-  background: var(--surface-soft);
+  background: var(--selected-bg);
+}
+
+.wb-agent-picker-option:focus-visible {
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow-inset);
+  background: var(--focus-bg);
+}
+
+.wb-agent-picker-option-selected:focus-visible {
+  background: var(--selected-bg);
+  box-shadow: var(--selected-bar), var(--focus-shadow-inset);
 }
 
 .wb-agent-option-mark {
@@ -1090,8 +1155,8 @@
 }
 
 .wb-supersede-banner:focus-visible {
-  outline: 2px solid var(--brand-blue);
-  outline-offset: -2px;
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow-inset);
 }
 
 /* 文件拖拽投放层：覆盖 composer，不接收指针事件，避免挡住 drop 目标。 */
@@ -1124,6 +1189,11 @@
   color: var(--ink);
   font-size: var(--fs-ui);
   line-height: 1.6;
+}
+
+.wb-composer textarea:focus,
+.wb-composer textarea:focus-visible {
+  outline: none; outline-width: 0;
 }
 
 .wb-composer textarea::placeholder {
@@ -1313,6 +1383,13 @@
   background: var(--surface-muted);
 }
 
+.wb-tools-panel .composer-tool-chip:focus-visible,
+.wb-tools-panel .browser-control > button:focus-visible {
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow-inset);
+  background: var(--focus-bg);
+}
+
 .wb-tools-panel .browser-control {
   display: block;
 }
@@ -1387,7 +1464,7 @@
   border-left: 1px solid var(--line);
   background: var(--surface);
   box-shadow: var(--shadow-soft);
-  outline: none;
+  outline: none; outline-width: 0;
   animation: wb-slide-in .2s ease;
 }
 
@@ -1592,10 +1669,19 @@
 }
 
 .wb-command-item:hover { background: var(--surface-muted); }
+.wb-command-item:focus-visible {
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow-inset);
+  background: var(--focus-bg);
+}
 .wb-command-item[aria-selected='true'] {
   background: var(--brand-soft);
-  box-shadow: inset 2px 0 var(--brand);
+  box-shadow: var(--selected-bar);
   color: var(--ink);
+}
+.wb-command-item[aria-selected='true']:focus-visible {
+  background: var(--brand-soft);
+  box-shadow: var(--selected-bar), var(--focus-shadow-inset);
 }
 
 .wb-command-item > svg {
@@ -2079,11 +2165,22 @@
   color: var(--ink);
 }
 
+.auth-tab:focus-visible {
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow-inset);
+  background: var(--focus-bg);
+}
+
 .auth-tab-active,
 .auth-tab-active:hover {
-  color: var(--ink);
-  background: var(--surface);
-  box-shadow: var(--shadow-card);
+  color: var(--brand);
+  background: var(--selected-bg);
+  box-shadow: 0 0 0 1px var(--line-strong);
+}
+
+.auth-tab-active:focus-visible {
+  background: var(--selected-bg);
+  box-shadow: 0 0 0 1px var(--line-strong), var(--focus-shadow-inset);
 }
 
 .auth-form {
@@ -2119,15 +2216,15 @@
   color: var(--muted-soft);
 }
 
-.auth-field input:focus {
-  outline: 0;
-  border-color: color-mix(in srgb, var(--focus) 55%, transparent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 10%, transparent);
+.auth-field input:focus,
+.auth-field input:focus-visible {
+  outline: none; outline-width: 0;
+  border-color: var(--focus);
+  box-shadow: 0 0 0 1px var(--focus);
 }
 
-.auth-field input:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
+.auth-field input:focus:not(:focus-visible) {
+  outline: none; outline-width: 0;
 }
 
 .auth-error {

@@ -21,7 +21,8 @@ describe('T-156 R2 草稿行触控与窄屏布局', () => {
   it('T-20261213-167 草稿参数滚动区有可见焦点环并沿用全局 focus token', () => {
     expect(block('.draftArgsPre')).toMatch(/max-height:\s*220px/u);
     expect(block('.draftArgsPre')).toMatch(/overflow:\s*auto/u);
-    expect(block('.draftArgsPre:focus-visible')).toMatch(/outline:\s*2px solid var\(--focus\)/u);
+    expect(block('.draftArgsPre:focus-visible')).toMatch(/outline:\s*none/u);
+    expect(block('.draftArgsPre:focus-visible')).toMatch(/box-shadow:\s*var\(--focus-shadow-inset\)/u);
   });
 
   it('≤640px 触控目标 ≥40px，隐藏按钮文字但保留 aria-label', () => {

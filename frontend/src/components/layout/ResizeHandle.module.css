@@ -1,0 +1,74 @@
+/* T-20261228-503：左右面板分隔线拖拽手柄（8px 命中区，居中于 1px 边界）。 */
+.handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  z-index: 25;
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none; outline-width: 0;
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.rail {
+  position: fixed;
+  left: calc(var(--shell-rail-width, 264px) - 4px);
+}
+
+.inspector {
+  right: calc(var(--inspector-width, 560px) - 4px);
+}
+
+.handle::before {
+  content: '';
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  border-radius: 2px;
+  background: var(--brand);
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.handle:hover {
+  background: color-mix(in srgb, var(--brand) 6%, transparent);
+}
+
+.handle:hover::before {
+  opacity: 1;
+}
+
+.handle:focus-visible {
+  outline: none; outline-width: 0;
+  background: color-mix(in srgb, var(--brand) 6%, transparent);
+  box-shadow: var(--focus-shadow-inset);
+}
+
+.handle:focus-visible::before {
+  opacity: 1;
+}
+
+.handle:focus:not(:focus-visible) {
+  outline: none; outline-width: 0;
+}
+
+.handle[data-dragging='true'] {
+  background: color-mix(in srgb, var(--brand) 10%, transparent);
+  transition: none;
+}
+
+.handle[data-dragging='true']::before {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .handle,
+  .handle::before {
+    transition: none;
+  }
+}

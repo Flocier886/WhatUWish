@@ -36,10 +36,21 @@
 .button[data-variant='ghost']:hover:not(:disabled) { background: var(--surface-muted); color: var(--ink); }
 .button[data-variant='danger'] { background: var(--danger-strong); border-color: var(--danger-strong); color: var(--surface); }
 .button[data-variant='danger']:hover:not(:disabled) { background: color-mix(in srgb, var(--danger-strong) 88%, var(--ink)); border-color: color-mix(in srgb, var(--danger-strong) 88%, var(--ink)); }
+.button:focus-visible,
+.iconButton:focus-visible {
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow);
+}
+
+.button:focus:not(:focus-visible),
+.iconButton:focus:not(:focus-visible) {
+  outline: none; outline-width: 0;
+}
+
 .button[data-variant='primary']:focus-visible,
 .button[data-variant='danger']:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--focus);
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow-on-fill);
 }
 
 .button:disabled,
@@ -111,7 +122,7 @@
   flex: 1 1 auto;
   min-width: 0;
   border: 0;
-  outline: none;
+  outline: none; outline-width: 0;
   background: transparent;
   color: inherit;
   font: inherit;
@@ -119,6 +130,8 @@
   padding: 0;
   height: calc(var(--control-md) - 2px);
 }
+.input:focus,
+.input:focus-visible { outline: none; outline-width: 0; }
 .input[data-size='sm'] { height: calc(var(--control-sm) - 2px); font-size: var(--text-body-sm); }
 .input::placeholder { color: var(--muted); }
 /* 自绘清除按钮已覆盖语义，隐藏浏览器原生搜索取消按钮，避免出现两个 ×。 */
@@ -154,13 +167,15 @@
   max-height: 240px;
   resize: vertical;
   border: 0;
-  outline: none;
+  outline: none; outline-width: 0;
   background: transparent;
   color: var(--ink);
   font: inherit;
   font-size: var(--text-body);
   line-height: 1.55;
 }
+.textarea:focus,
+.textarea:focus-visible { outline: none; outline-width: 0; }
 .textarea[data-resize='none'] { resize: none; }
 .textarea[data-disabled='true'] { color: var(--disabled-ink); cursor: not-allowed; }
 .textarea::placeholder { color: var(--muted); }
@@ -175,6 +190,8 @@
   color: var(--ink); font: inherit; font-size: var(--text-body); cursor: pointer; text-align: start;
 }
 .selectTrigger:hover:not(:disabled) { background: var(--surface-soft); }
+.selectTrigger:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow); }
+.selectTrigger:focus:not(:focus-visible) { outline: none; outline-width: 0; }
 .selectTrigger[aria-expanded='true'] { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
 .selectTrigger:disabled { background: var(--disabled-bg); color: var(--disabled-ink); cursor: not-allowed; }
 .selectPlaceholder { color: var(--muted); }
@@ -194,7 +211,8 @@
   color: var(--ink); cursor: pointer; font-size: var(--text-body);
 }
 .selectOption[data-active='true'] { background: var(--surface-muted); }
-.selectOption[aria-selected='true'] { color: var(--brand); font-weight: 500; }
+.selectOption:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow-inset); background: var(--focus-bg); }
+.selectOption[aria-selected='true'] { color: var(--brand); font-weight: 500; background: var(--selected-bg); }
 .selectEmpty { padding: var(--space-2); color: var(--muted); font-size: var(--text-sm); }
 
 .overlay {

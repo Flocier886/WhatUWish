@@ -33,8 +33,9 @@
 }
 
 .row:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: 2px;
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow-inset);
+  background: var(--focus-bg);
 }
 
 .icon {
@@ -154,8 +155,8 @@
 }
 
 .cancelButton:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: 2px;
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow);
 }
 
 .skeleton {

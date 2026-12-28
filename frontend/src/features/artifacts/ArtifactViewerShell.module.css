@@ -34,7 +34,7 @@
   font-size: var(--fs-meta);
 }
 .backButton:hover { border-color: var(--line-strong); color: var(--brand); }
-.backButton:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.backButton:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow); }
 
 .icon {
   width: 34px;
@@ -80,7 +80,7 @@
 }
 .actions > button:hover { border-color: var(--line-strong); color: var(--brand); }
 .actions > button:disabled { opacity: .55; cursor: progress; }
-.actions > button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.actions > button:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow); }
 .actions > [data-version-trigger='true'][aria-expanded='true'] { border-color: var(--line-strong); color: var(--brand); background: var(--brand-soft); }
 
 .previewArea {

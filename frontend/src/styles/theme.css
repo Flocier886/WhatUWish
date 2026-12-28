@@ -137,6 +137,15 @@
   --shadow-soft: 0 12px 32px rgba(23, 23, 23, .10);
   --shadow-card: 0 1px 2px rgba(23, 23, 23, .05);
   --shadow-input: 0 8px 24px rgba(23, 23, 23, .08);
+  /* T-20261228-503：焦点/选中统一 token（单一墨蓝，不新增色值） */
+  --focus-shadow: 0 0 0 1px var(--focus), var(--focus-ring);
+  --focus-shadow-inset: inset 0 0 0 1px var(--focus);
+  --focus-shadow-on-fill: 0 0 0 2px var(--surface), 0 0 0 4px var(--focus);
+  --focus-bg: color-mix(in srgb, var(--brand) 5%, transparent);
+  --selected-bg: var(--brand-soft);
+  --selected-border: color-mix(in srgb, var(--brand) 22%, var(--line));
+  --selected-bar: inset 2px 0 0 var(--brand);
+
   /* T-20261216-255 S5b：会话/runtime-workspace 焦点环与底部浮层（sheet）阴影，原样式硬编码值收口 */
   --focus-ring: 0 0 0 3px rgba(47, 93, 138, .12);
   --shadow-sheet: 0 -10px 28px rgba(28, 26, 23, .14);
@@ -177,10 +186,15 @@
   --inspector-width: 480px;
 }
 
-:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-  border-radius: inherit;
+/* T-20261228-503：移除全局 2px 方形 outline；仅保留零特异性兜底，
+   组件类规则可覆盖为内描边/容器细边；表单控件不纳入兜底，由容器 focus-within 表达。 */
+:where(a, button, summary, [role='button'], [tabindex]):focus-visible {
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow);
+}
+
+:where(a, button, summary, [role='button'], [tabindex]):focus:not(:focus-visible) {
+  outline: none; outline-width: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

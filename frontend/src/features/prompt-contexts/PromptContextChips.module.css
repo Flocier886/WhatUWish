@@ -42,8 +42,8 @@
 }
 
 .chipBody:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: -2px;
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow);
 }
 
 .copy {
@@ -92,8 +92,8 @@
 }
 
 .remove:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: -2px;
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow);
 }
 
 .detailPanel {
@@ -114,8 +114,8 @@
   background: var(--surface);
   box-shadow: var(--shadow-soft);
 }
-.detailPanel:focus { outline: none; }
-.detailPanel:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.detailPanel:focus { outline: none; outline-width: 0; }
+.detailPanel:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow-inset); }
 .detailHeader { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .detailTitle { min-width: 0; font-size: var(--text-sm); font-weight: 600; overflow-wrap: anywhere; }
 .detailClose {
@@ -132,7 +132,7 @@
   cursor: pointer;
 }
 .detailClose:hover { border-color: var(--line-strong); color: var(--brand); }
-.detailClose:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.detailClose:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow); }
 .detailMeta { margin: 0; color: var(--muted); font-size: var(--text-xs); overflow-wrap: anywhere; }
 .detailFields { display: grid; gap: 5px; margin: 0; }
 .detailFields > div { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 8px; min-width: 0; }
@@ -164,7 +164,7 @@
   cursor: pointer;
 }
 .detailRemove:hover { filter: brightness(.97); }
-.detailRemove:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.detailRemove:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow); }
 
 @media (max-width: 560px) {
   .detailPanel {

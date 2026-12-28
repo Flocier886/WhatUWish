@@ -28,7 +28,7 @@
   cursor: not-allowed;
   opacity: .72;
 }
-.entry:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.entry:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow); }
 
 .banner {
   flex: 0 0 auto;
@@ -55,7 +55,7 @@
   font-size: var(--fs-meta);
   cursor: pointer;
 }
-.bannerAction:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.bannerAction:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow); }
 
 .notice {
   flex: 0 0 auto;
@@ -93,7 +93,8 @@
   background: var(--surface);
 }
 .dockOverlay { /* T-20261215-224 D4：桌面覆盖层样式见下方 min-width 媒体查询。 */ }
-.dock:focus, .dock:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.dock:focus { outline: none; outline-width: 0; }
+.dock:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow-inset); }
 
 .dockHeader {
   flex: 0 0 auto;
@@ -118,7 +119,7 @@
   cursor: pointer;
 }
 .dockClose:hover { border-color: var(--line-strong); color: var(--brand); }
-.dockClose:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.dockClose:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow); }
 
 .fields {
   flex: 0 0 auto;
@@ -164,7 +165,7 @@
   line-height: var(--lh-meta);
   overflow-wrap: anywhere;
 }
-.textSummary:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.textSummary:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow-inset); }
 .summaryLabel { color: var(--muted); }
 
 .htmlDetails {
@@ -175,7 +176,7 @@
   font-size: var(--fs-meta);
 }
 .htmlDetails summary { cursor: pointer; color: var(--ink-soft); }
-.htmlDetails summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.htmlDetails summary:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow); }
 .htmlContent {
   max-height: 64px;
   overflow: auto;
@@ -187,7 +188,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.htmlContent:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.htmlContent:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow-inset); }
 
 .warning {
   flex: 0 0 auto;
@@ -236,10 +237,19 @@
 }
 .primary:hover:not(:disabled) { border-color: var(--brand); filter: brightness(1.05); }
 .primary:disabled { opacity: .55; cursor: not-allowed; }
-.secondary:focus-visible, .primary:focus-visible,
-.secondary:focus, .primary:focus {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
+.secondary:focus-visible {
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow);
+}
+
+.primary:focus-visible {
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow-on-fill);
+}
+
+.secondary:focus:not(:focus-visible),
+.primary:focus:not(:focus-visible) {
+  outline: none; outline-width: 0;
 }
 
 /* T-20261215-224 D4：桌面工作区内确认 dock 作为视口底部覆盖层，不随高预览/宿主滚动移出视口。

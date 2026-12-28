@@ -1,6 +1,25 @@
-import { createContext, useCallback, useContext, useMemo, useState, type PropsWithChildren } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type PropsWithChildren } from 'react';
 import { useInRouterContext } from 'react-router-dom';
 import { useInspectorRoute, type InspectorPanel } from '../useInspectorRoute';
+import {
+  computeInspectorEffectiveWidth,
+  computeInspectorMaxWidth,
+  computeRailEffectiveWidth,
+  computeRailMaxWidth,
+  INSPECTOR_MAX_WIDTH,
+  INSPECTOR_MIN_WIDTH,
+  RAIL_MAX_WIDTH,
+  RAIL_MIN_WIDTH,
+  readInspectorWidthPreference,
+  readRailCollapsed,
+  readRailWidth,
+  writeInspectorWidth,
+  writeRailCollapsed,
+  writeRailWidth,
+  clampWidth,
+  RAIL_DESKTOP_MIN_VIEWPORT,
+  INSPECTOR_DOCKED_MIN_VIEWPORT,
+} from '@/components/layout/panelResize';
 
 export interface WorkspaceContextValue {
   /** 检查器 URL 状态；无 Router（单测/独立挂载）时退化为本地状态。 */
@@ -11,34 +30,105 @@ export interface WorkspaceContextValue {
   selectPanel(panel: InspectorPanel): void;
   closePanel(): void;
   selectArtifact(artifactId: string | undefined): void;
-  /** 检查器宽度与专注模式；宽度写入 sessionStorage，刷新后恢复。 */
+  /** 检查器生效宽度（已按视口与左栏动态 clamp）与专注模式；宽度写入 localStorage，刷新后恢复。 */
   width: number;
+  /** 当前视口下检查器动态上限（用于 aria-valuemax）。 */
+  inspectorMaxWidth: number;
   focused: boolean;
   setFocused(focused: boolean): void;
   changeWidth(width: number): void;
+  /** 左栏生效宽度、动态上限与折叠态（localStorage 持久化）。 */
+  railWidth: number;
+  railMaxWidth: number;
+  railCollapsed: boolean;
+  setRailCollapsed(collapsed: boolean): void;
+  changeRailWidth(width: number): void;
+  /** 当前视口宽度（用于决定是否渲染桌面拖拽手柄）。 */
+  viewportWidth: number;
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | undefined>(undefined);
 
-const workspaceWidthKey = 'runtime-workspace-width';
-
-function initialWidth(): number {
-  const stored = typeof window === 'undefined' ? undefined : window.sessionStorage.getItem(workspaceWidthKey);
-  const parsed = stored ? Number(stored) : 480;
-  return Number.isFinite(parsed) ? Math.max(360, Math.min(640, parsed)) : 480;
+function useViewportWidth(): number {
+  const [width, setWidth] = useState(() => (
+    typeof window === 'undefined' ? 1440 : (window.innerWidth || 1440)
+  ));
+  useEffect(() => {
+    const update = () => setWidth(window.innerWidth || 1440);
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
+  return width;
 }
 
 function useWorkspaceValue(inspector: Pick<WorkspaceContextValue, 'panel' | 'runParam' | 'artifactId'
   | 'openPanel' | 'selectPanel' | 'closePanel' | 'selectArtifact'>): WorkspaceContextValue {
   const [focused, setFocused] = useState(false);
-  const [width, setWidth] = useState(initialWidth);
+  const viewportWidth = useViewportWidth();
+  const [railPreferred, setRailPreferred] = useState(readRailWidth);
+  const [railCollapsed, setRailCollapsedState] = useState(readRailCollapsed);
+  const [inspectorPreference, setInspectorPreference] = useState(readInspectorWidthPreference);
+
+  const railExpanded = viewportWidth >= RAIL_DESKTOP_MIN_VIEWPORT && !railCollapsed;
+  const inspectorDockedOpen = Boolean(inspector.panel) && viewportWidth >= INSPECTOR_DOCKED_MIN_VIEWPORT;
+
+  // 先按左栏 preferred 计算右栏动态上限，再用右栏生效宽度计算左栏上限，避免互相递归抖动。
+  const railWidthForInspector = clampWidth(railPreferred, RAIL_MIN_WIDTH, RAIL_MAX_WIDTH);
+  const width = computeInspectorEffectiveWidth({
+    viewportWidth,
+    preferred: inspectorPreference.preferred,
+    explicit: inspectorPreference.explicit,
+    railWidth: railWidthForInspector,
+    railExpanded,
+  });
+  const inspectorMaxWidth = viewportWidth <= 900
+    ? INSPECTOR_MAX_WIDTH
+    : Math.max(INSPECTOR_MIN_WIDTH, computeInspectorMaxWidth(viewportWidth, railWidthForInspector, railExpanded));
+  const railWidth = computeRailEffectiveWidth({
+    viewportWidth,
+    preferred: railPreferred,
+    inspectorWidth: width,
+    inspectorDockedOpen,
+  });
+  const railMaxWidth = viewportWidth <= 1200
+    ? RAIL_MAX_WIDTH
+    : Math.max(RAIL_MIN_WIDTH, computeRailMaxWidth(viewportWidth, width, inspectorDockedOpen));
+
   const changeWidth = useCallback((next: number) => {
-    setWidth(next);
-    try { window.sessionStorage.setItem(workspaceWidthKey, String(Math.round(next))); }
-    catch { /* 禁用存储时只在本次会话内生效。 */ }
+    const clamped = clampWidth(Math.round(next), INSPECTOR_MIN_WIDTH, INSPECTOR_MAX_WIDTH);
+    setInspectorPreference({ preferred: clamped, explicit: true });
+    writeInspectorWidth(clamped);
   }, []);
-  return useMemo(() => ({ ...inspector, width, focused, setFocused, changeWidth }),
-    [inspector, width, focused, changeWidth]);
+
+  const changeRailWidth = useCallback((next: number) => {
+    const clamped = clampWidth(Math.round(next), RAIL_MIN_WIDTH, RAIL_MAX_WIDTH);
+    setRailPreferred(clamped);
+    writeRailWidth(clamped);
+  }, []);
+
+  const setRailCollapsed = useCallback((collapsed: boolean) => {
+    setRailCollapsedState(collapsed);
+    writeRailCollapsed(collapsed);
+  }, []);
+
+  return useMemo(() => ({
+    ...inspector,
+    width,
+    inspectorMaxWidth,
+    focused,
+    setFocused,
+    changeWidth,
+    railWidth,
+    railMaxWidth,
+    railCollapsed,
+    setRailCollapsed,
+    changeRailWidth,
+    viewportWidth,
+  }), [
+    inspector, width, inspectorMaxWidth, focused, changeWidth,
+    railWidth, railMaxWidth, railCollapsed, setRailCollapsed, changeRailWidth, viewportWidth,
+  ]);
 }
 
 function RoutedWorkspaceProvider({ children }: PropsWithChildren) {

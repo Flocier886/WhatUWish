@@ -383,7 +383,8 @@
 
 /* 选中后在文件行下方原位展开，列表不消失。 */
 .fileRow[data-selected='true'] {
-  background: var(--surface-soft);
+  background: var(--selected-bg);
+  box-shadow: var(--selected-bar);
 }
 
 .inlineDetail {

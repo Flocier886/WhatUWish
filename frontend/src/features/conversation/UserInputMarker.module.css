@@ -19,8 +19,8 @@
 }
 
 .answered:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow);
 }
 
 .marker[data-status="expired"] {

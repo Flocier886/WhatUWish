@@ -63,10 +63,20 @@
   text-decoration: none;
 }
 
-.item:hover,
-.item:focus-visible {
+.item:hover {
   background: var(--surface-soft);
   text-decoration: none;
+}
+
+.item:focus-visible {
+  background: var(--focus-bg);
+  text-decoration: none;
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow-inset);
+}
+
+.item:focus:not(:focus-visible) {
+  outline: none; outline-width: 0;
 }
 
 .itemIcon {

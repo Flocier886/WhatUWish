@@ -54,9 +54,10 @@
   text-decoration: none;
 }
 .iconButton:hover { border-color: var(--line-strong); color: var(--brand-blue); }
-.iconButton:focus-visible { outline: 2px solid var(--brand-blue); outline-offset: 2px; }
+.iconButton:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow); }
+.iconButton:focus:not(:focus-visible) { outline: none; outline-width: 0; }
 
-.scrollRoot:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.scrollRoot:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow-inset); }
 
 .scrollRoot {
   min-width: 0;

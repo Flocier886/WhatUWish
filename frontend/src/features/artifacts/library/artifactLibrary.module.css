@@ -176,10 +176,15 @@
 }
 
 .row[data-selected='true'] {
-  border-color: var(--line);
+  border-color: var(--selected-border);
   border-left-color: var(--brand);
-  background: var(--surface);
+  background: var(--selected-bg);
   box-shadow: var(--shadow-card);
+}
+
+/* T-20261228-503：选中行仍需可见键盘焦点；覆盖上方选中阴影时叠加内描边，保留选中填充/左竖条。 */
+.row[data-selected='true']:focus-visible {
+  box-shadow: var(--focus-shadow-inset), var(--shadow-card);
 }
 
 .rowIcon {
@@ -367,8 +372,8 @@
 
 /* T-20261215-231：滚动区可键盘聚焦，内描边避免被 .preview 的 overflow:hidden 裁掉。 */
 .previewContent:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow-inset);
 }
 
 .previewFallback {

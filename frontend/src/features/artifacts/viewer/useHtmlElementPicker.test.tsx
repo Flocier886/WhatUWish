@@ -680,8 +680,10 @@ describe('T-20261215-224 D4 可见覆盖层与长名称截断', () => {
       expect(css).toMatch(/\.dockActions\s*\{[\s\S]*?position:\s*sticky;[\s\S]*?bottom:\s*0;[\s\S]*?border-top:\s*1px solid var\(--line\);/);
       expect(css).toMatch(/\.clampedValue\s*\{[\s\S]*?-webkit-line-clamp:\s*2;[\s\S]*?overflow:\s*hidden;/);
       expect(css).toMatch(/\.textSummary\s*\{[\s\S]*?flex:\s*0 0 auto;[\s\S]*?overflow:\s*auto;/);
-      expect(css).toMatch(/\.dock:focus, \.dock:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--focus\);/);
-      expect(css).toMatch(/\.secondary:focus-visible, \.primary:focus-visible,[\s\S]*?\.primary:focus\s*\{[^}]*outline:\s*2px solid var\(--focus\);/);
+      expect(css).toMatch(/\.dock:focus\s*\{\s*outline:\s*none;\s*outline-width:\s*0;\s*\}/);
+      expect(css).toMatch(/\.dock:focus-visible\s*\{[^}]*outline:\s*none;[^}]*box-shadow:\s*var\(--focus-shadow-inset\);/);
+      expect(css).toMatch(/\.secondary:focus-visible\s*\{[^}]*outline:\s*none;[^}]*box-shadow:\s*var\(--focus-shadow\);/);
+      expect(css).toMatch(/\.primary:focus-visible\s*\{[^}]*outline:\s*none;[^}]*box-shadow:\s*var\(--focus-shadow-on-fill\);/);
     } finally {
       if (scrollIntoViewDescriptor) {
         Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scrollIntoViewDescriptor);

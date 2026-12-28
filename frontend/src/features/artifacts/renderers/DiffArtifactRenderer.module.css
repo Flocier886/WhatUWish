@@ -41,7 +41,7 @@
 .actions button[aria-pressed='true'] { border-color: var(--line-strong); color: var(--brand); background: var(--brand-soft); }
 .actions button:focus-visible,
 .fallbackActions button:focus-visible,
-.more:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.more:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow); }
 
 .note {
   margin: 0;
@@ -72,7 +72,7 @@
 .fileNav button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fileNav button small { flex: none; display: inline-flex; gap: 5px; }
 .fileNav button:hover { border-color: var(--line-strong); }
-.fileNav button:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.fileNav button:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow); }
 
 .files { min-width: 0; max-width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .file { min-width: 0; max-width: 100%; scroll-margin-top: 12px; border: 1px solid var(--line); border-radius: var(--radius-button); overflow: hidden; }
@@ -111,7 +111,7 @@
   text-align: left;
 }
 .hunkHeader code { min-width: 0; overflow: hidden; font-family: var(--font-mono); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.hunkHeader:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.hunkHeader:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow-inset); background: var(--focus-bg); }
 .hunkChevron { flex: none; width: 12px; color: var(--muted); }
 
 .codeScroll { min-width: 0; max-height: 420px; overflow: auto; }

@@ -26,7 +26,7 @@ body {
 button, input, textarea, select { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: .48; }
-button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* T-20261228-503：移除全局表单/按钮 2px outline；键盘焦点由 theme.css token 与组件规则表达。 */
 h1, h2, h3, h4, p { margin: 0; }
 code, pre, .mono { font-family: var(--font-mono); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
@@ -61,7 +61,8 @@ body,
   text-align: left;
 }
 .genui-entry:hover { background: var(--surface-muted); }
-.genui-entry:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.genui-entry:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow-inset); background: var(--focus-bg); }
+.genui-entry:focus:not(:focus-visible) { outline: none; outline-width: 0; }
 .genui-entry > svg { flex: none; color: var(--muted); }
 .genui-entry-copy { min-width: 0; flex: 1; display: grid; gap: 1px; }
 .genui-entry-copy strong { min-width: 0; overflow: hidden; font-size: var(--fs-meta); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }

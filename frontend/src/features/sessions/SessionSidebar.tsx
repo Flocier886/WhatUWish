@@ -15,6 +15,8 @@ import { SessionRow } from './SessionRow';
 import styles from './SessionSidebar.module.css';
 
 interface SessionSidebarProps {
+  /** 可选外部 id，供分隔线 aria-controls 指向会话导航区域。 */
+  id?: string;
   sessions: SessionSummary[];
   activeSessionId: string;
   collapsed: boolean;
@@ -33,7 +35,7 @@ interface SessionSidebarProps {
   onLoadMore?(): void;
 }
 
-export function SessionSidebar({ sessions, activeSessionId, collapsed, collapsible = true, hasMore = false, loadingMore = false, searchQuery = '', onSearchQueryChange, searchInputRef, footer, mobile = false, onToggle, onCreate, onSelect, onLoadMore }: SessionSidebarProps) {
+export function SessionSidebar({ id, sessions, activeSessionId, collapsed, collapsible = true, hasMore = false, loadingMore = false, searchQuery = '', onSearchQueryChange, searchInputRef, footer, mobile = false, onToggle, onCreate, onSelect, onLoadMore }: SessionSidebarProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -53,7 +55,8 @@ export function SessionSidebar({ sessions, activeSessionId, collapsed, collapsib
   const newSessionRef = useRef<HTMLButtonElement>(null);
   const collapseToggleRef = useRef<HTMLButtonElement>(null);
   const collapseToggleFocusPending = useRef(false);
-  const sidebarId = useId();
+  const generatedSidebarId = useId();
+  const sidebarId = id ?? generatedSidebarId;
   const lastInputQuery = useRef<string | null>(null);
   // D182：删除影响统计的请求序号；只接受当前打开的删除确认对应的最新结果。
   const deleteImpactSeq = useRef(0);

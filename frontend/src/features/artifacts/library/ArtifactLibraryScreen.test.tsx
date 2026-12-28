@@ -605,7 +605,7 @@ describe('ArtifactLibraryScreen', () => {
     expect(previewContentRule).toContain('overflow: auto');
     expect(previewContentRule).toContain('max-height: 460px');
     const focusRule = /\.previewContent:focus-visible \{([^}]*)\}/.exec(css)?.[1] ?? '';
-    expect(focusRule).toContain('outline: 2px solid var(--focus)');
-    expect(focusRule).toContain('outline-offset: -2px');
+    expect(focusRule).toContain('outline: none');
+    expect(focusRule).toContain('box-shadow: var(--focus-shadow-inset)');
   });
 });

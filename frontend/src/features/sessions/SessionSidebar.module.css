@@ -59,11 +59,22 @@
   opacity: 1;
 }
 
-.menuTrigger:hover,
+.menuTrigger:hover {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--ink);
+}
+
 .menuTrigger:focus-visible {
   border-color: var(--line);
   background: var(--surface);
   color: var(--ink);
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow);
+}
+
+.menuTrigger:focus:not(:focus-visible) {
+  outline: none; outline-width: 0;
 }
 
 @media (hover: none) {
@@ -95,19 +106,31 @@
   text-align: left;
 }
 
-.menu button:hover,
-.menu button:focus-visible {
+.menu button:hover {
   background: var(--surface-soft);
-  outline: none;
+}
+
+.menu button:focus-visible {
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow-inset);
+  background: var(--focus-bg);
+}
+
+.menu button:focus:not(:focus-visible) {
+  outline: none; outline-width: 0;
 }
 
 .menu .dangerItem {
   color: var(--danger);
 }
 
-.menu .dangerItem:hover,
+.menu .dangerItem:hover {
+  background: var(--danger-soft);
+}
+
 .menu .dangerItem:focus-visible {
   background: var(--danger-soft);
+  box-shadow: var(--focus-shadow-inset);
 }
 
 .renameWrap {
@@ -128,6 +151,13 @@
   background: var(--surface);
   color: var(--ink);
   font-size: var(--fs-ui);
+}
+
+.renameInput:focus,
+.renameInput:focus-visible {
+  outline: none; outline-width: 0;
+  border-color: var(--focus);
+  box-shadow: 0 0 0 1px var(--focus);
 }
 
 .archiveToggle {

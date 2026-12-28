@@ -31,10 +31,15 @@
 }
 
 .action:focus-visible,
-.trigger:focus-visible,
+.trigger:focus-visible {
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow);
+}
+
 .menuItem:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: -2px;
+  outline: none; outline-width: 0;
+  box-shadow: var(--focus-shadow-inset);
+  background: var(--focus-bg);
 }
 
 .action:disabled,
