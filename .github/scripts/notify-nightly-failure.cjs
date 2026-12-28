@@ -2,7 +2,7 @@
 
 /**
  * 第二层 nightly 失败通知：为失败 job 创建 GitHub Issue；同一 job 已有 open issue 时
- * 追加评论而不是重复建单。由 actions/github-script@v7 调用。
+ * 追加评论而不是重复建单。由 actions/github-script@v9 调用（使用注入的 github/context/core 与本地 require）。
  *
  * 需要的 env：
  *   JOB_KEY / JOB_NAME / FAILURE_CASES_FILE / RUN_URL
