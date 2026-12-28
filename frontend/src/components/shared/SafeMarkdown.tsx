@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 're
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import rehypeSlug from 'rehype-slug';
+import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly';
 import remarkGfm from 'remark-gfm';
 import { copyText } from '@/features/artifacts/clipboard';
 import { CodeContent } from '@/features/artifacts/renderers/CodeContent';
@@ -130,7 +131,7 @@ export function SafeMarkdown({ content, variant = 'answer', onFragmentNavigate, 
   const rootRef = useRef<HTMLDivElement>(null);
   return <div ref={rootRef} className={`${styles.root} ${styles[variant]}`}>
     <ReactMarkdown
-      remarkPlugins={[remarkGfm]}
+      remarkPlugins={[remarkGfm, remarkCjkFriendly]}
       rehypePlugins={[rehypeSanitize, rehypeSlug]}
       components={markdownComponents(variant, onFragmentNavigate)}
       urlTransform={defaultUrlTransform}

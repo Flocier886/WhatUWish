@@ -28,6 +28,24 @@ describe('LlmLiveTurn 思考块', () => {
     expect(document.querySelector('[data-llm-invocation-id]')?.textContent).not.toContain('**重点**');
   });
 
+  it('流式中文全角标点加粗闭合后与终答渲染一致', () => {
+    const { container, rerender } = render(<LlmLiveTurn turn={turn({
+      content: '**注意', contentStreaming: true, status: 'streaming',
+    })} />);
+    expect(container.querySelector('strong')).toBeNull();
+    expect(container.textContent).toContain('**注意');
+
+    rerender(<LlmLiveTurn turn={turn({
+      content: '**注意：**请检查', contentStreaming: true, status: 'streaming',
+    })} />);
+    expect(container.querySelector('strong')).toHaveTextContent('注意：');
+    expect(container.textContent).not.toContain('**');
+
+    rerender(<LlmLiveTurn turn={turn({ content: '**注意：**请检查', status: 'final' })} />);
+    expect(container.querySelector('strong')).toHaveTextContent('注意：');
+    expect(container.textContent).not.toContain('**');
+  });
+
   it('流式更新不重置用户手动开合状态', async () => {
     const user = userEvent.setup();
     const { rerender } = render(<LlmLiveTurn turn={turn({ reasoning: '先确认', reasoningStreaming: true })} />);

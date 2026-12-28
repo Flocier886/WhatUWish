@@ -48,7 +48,7 @@
   text-align: left;
   cursor: pointer;
 }
-.reasoningToggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+.reasoningToggle:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow-inset); background: var(--focus-bg); border-radius: 4px; }
 .reasoningToggleLabel { color: var(--muted); font-size: var(--fs-meta); white-space: nowrap; }
 .reasoningPanel { min-width: 0; }
 .failedBadge {

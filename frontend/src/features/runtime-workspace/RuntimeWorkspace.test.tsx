@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
-import type { ArtifactReference } from '@/domain/runtime/types';
+import type { ArtifactReference, RunSummary, RuntimeEvent } from '@/domain/runtime/types';
 import { storageKeyForSession } from '@/features/artifacts/workspace/artifactTabs';
 import { RuntimeWorkspace } from './RuntimeWorkspace';
 
@@ -346,6 +346,53 @@ describe('RuntimeWorkspace', () => {
     expect(screen.getByText('2 条来源')).toBeInTheDocument();
     expect(screen.queryByText('## 搜索结论')).not.toBeInTheDocument();
     expect(screen.queryByText('## 来源页')).not.toBeInTheDocument();
+  });
+
+  describe('T-20261228-501 运行过程单一状态源', () => {
+    const runningRun: RunSummary = {
+      runId: 'run-1', sessionId: 's-1', requestId: 'req-1', agentId: 'agent',
+      task: '任务', status: 'RUNNING',
+    };
+    const reasoningEvent: RuntimeEvent = {
+      schemaVersion: 'v1', eventId: 'e-reasoning-1', sequence: 1, eventType: 'LLM_REASONING',
+      occurredAt: '2026-12-28T00:00:00Z', sessionId: 's-1', runId: 'run-1', requestId: 'req-1', agentId: 'agent',
+      payload: { llmInvocationId: 'llm-1', stepNo: 1, scene: 'llm_reasoning', text: '先核对价格页' },
+    };
+    const processProps = () => ({
+      ...props(), view: 'process' as const, target: undefined,
+      sessionRunIds: ['run-1'], operationsByRunId: { 'run-1': [] },
+    });
+
+    it('有运行概览且无事件/操作时只显示概览，不显示空文案', () => {
+      render(<RuntimeWorkspace {...processProps()} runsById={{ 'run-1': runningRun }} />);
+      expect(screen.getByRole('region', { name: '运行用量' })).toBeInTheDocument();
+      expect(screen.queryByText('这次运行没有可展开的过程')).not.toBeInTheDocument();
+    });
+
+    it('无概览、无事件、无操作时只显示空文案', () => {
+      render(<RuntimeWorkspace {...processProps()} />);
+      expect(screen.getByText('这次运行没有可展开的过程')).toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: '运行用量' })).not.toBeInTheDocument();
+    });
+
+    it('已结束且无用量数据的运行不渲染概览时仍显示空文案，不空白', () => {
+      render(<RuntimeWorkspace {...processProps()} runsById={{ 'run-1': { ...runningRun, status: 'COMPLETED' } }} />);
+      expect(screen.queryByRole('region', { name: '运行用量' })).not.toBeInTheDocument();
+      expect(screen.getByText('这次运行没有可展开的过程')).toBeInTheDocument();
+    });
+
+    it('仅有 LLM_REASONING 时显示思考步骤且不显示空文案', () => {
+      render(<RuntimeWorkspace {...processProps()} eventsByRunId={{ 'run-1': [reasoningEvent] }} />);
+      expect(screen.getByRole('heading', { name: '模型步骤' })).toBeInTheDocument();
+      expect(screen.getByTestId('llm-reasoning-llm-1')).toHaveTextContent('深度思考');
+      expect(screen.queryByText('这次运行没有可展开的过程')).not.toBeInTheDocument();
+    });
+
+    it('有工具操作时显示操作列表且不显示空文案', () => {
+      render(<RuntimeWorkspace {...processProps()} operationsByRunId={{ 'run-1': [operation] }} />);
+      expect(screen.getByRole('heading', { name: '工具操作' })).toBeInTheDocument();
+      expect(screen.queryByText('这次运行没有可展开的过程')).not.toBeInTheDocument();
+    });
   });
 
   it('T-20261214-201：深链 artifactId 不存在时回列表并展示说明，不创建空标签', async () => {

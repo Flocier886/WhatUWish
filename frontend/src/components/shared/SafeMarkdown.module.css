@@ -145,7 +145,7 @@
 
 .codeActions button:hover { border-color: var(--line-strong); }
 .codeActions button[aria-pressed='true'] { color: var(--brand); background: var(--brand-soft); border-color: var(--line-strong); }
-.codeActions button:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.codeActions button:focus-visible { outline: none; outline-width: 0; box-shadow: var(--focus-shadow); }
 
 
 .tableScroll {

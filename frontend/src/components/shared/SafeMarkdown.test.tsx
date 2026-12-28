@@ -141,6 +141,53 @@ describe('SafeMarkdown', () => {
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
   });
 
+  it('中文全角标点后的加粗标记渲染为 strong，不露出 **', () => {
+    const cases: Array<[string, string]> = [
+      ['**加粗**', '加粗'],
+      ['这是**加粗**文字', '加粗'],
+      ['**加粗：**内容', '加粗：'],
+      ['**注意：**请检查', '注意：'],
+      ['**加粗**，内容', '加粗'],
+    ];
+    for (const [content, bold] of cases) {
+      const { container, unmount } = render(<SafeMarkdown content={content} />);
+      expect(container.querySelector('strong')).toHaveTextContent(bold);
+      expect(container.textContent).not.toContain('**');
+      unmount();
+    }
+  });
+
+  it('分隔符内含空格时保持 CommonMark 语义，不强行加粗', () => {
+    const { container } = render(<SafeMarkdown content="** 加粗 **" />);
+    expect(container.querySelector('strong')).toBeNull();
+    expect(container.textContent).toContain('** 加粗 **');
+  });
+
+  it('行内代码与围栏代码里的 ** 保持原样', () => {
+    const { container } = render(<SafeMarkdown variant="answer"
+      content={'`**加粗：**内容`\n\n```ts\n**注意：**请检查\n```'} />);
+    expect(container.querySelector('strong')).toBeNull();
+    expect(container.textContent).toContain('**加粗：**内容');
+    expect(container.textContent).toContain('**注意：**请检查');
+  });
+
+  it('流式分片闭合后与终答渲染 DOM 一致', () => {
+    const { container, rerender } = render(<SafeMarkdown content="**注意" />);
+    expect(container.querySelector('strong')).toBeNull();
+    expect(container.textContent).toContain('**注意');
+
+    rerender(<SafeMarkdown content="**注意：**" />);
+    expect(container.querySelector('strong')).toHaveTextContent('注意：');
+    expect(container.textContent).not.toContain('**');
+
+    rerender(<SafeMarkdown content="**注意：**请" />);
+    const streamingHtml = container.innerHTML;
+    const { container: finalContainer } = render(<SafeMarkdown content="**注意：**请" />);
+    expect(streamingHtml).toBe(finalContainer.innerHTML);
+    expect(finalContainer.querySelector('strong')).toHaveTextContent('注意：');
+    expect(finalContainer.textContent).not.toContain('**');
+  });
+
   it('稳定渲染复杂 document 内容且宽内容只进入局部滚动容器', () => {
     const { container } = render(<SafeMarkdown content={complexMarkdown} variant="document" />);
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('产品级 Artifact 阅读验收');

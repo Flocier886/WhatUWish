@@ -7,9 +7,11 @@ import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import type { RuntimeOperation } from '@/domain/runtime/runtime-operation';
 import { runtimeOperationStateLabel, runtimeStageStatusLabel, runtimeToolLabel } from '@/domain/runtime/runtime-operation-copy';
 import { runPrimaryArtifactId, toolGoalCopy, toolResultCopy } from '@/domain/runtime/run-timeline';
+import { hasTokenSummary } from '@/domain/runtime/observability';
 import type {
   ArtifactReference, DesktopControlPayload, RunSummary, RuntimeEvent, SessionSummary, ToolArgsDraft, UserInputStatus,
 } from '@/domain/runtime/types';
+import { isTerminalStatus } from '@/domain/runtime/types';
 import type { ConversationFile as ConversationFileView } from '@/gateways/ConversationFileApi';
 import { DesktopPreviewPanel } from './DesktopPreviewPanel';
 import { HttpArtifactContentDataSource } from '@/features/artifacts/gateway/HttpArtifactContentDataSource';
@@ -147,8 +149,18 @@ function ProcessWorkspaceContent({ props, runId, events, operations }: {
   // 旧回放没有新字段时整块隐藏；有数据或仍在运行/等待用量时才显示概览。
   const showOverview = Boolean(run && (!run.isHistorical || run.contextUsage != null || run.tokenSummary != null));
   const overview = showOverview && run ? <RunObservabilityOverview run={run} /> : null;
-  const hasLlm = events.some((event) => event.eventType === 'LLM_RESPONSE' || event.eventType === 'LLM_FAILED')
+  // RunObservabilityOverview 在已结束且无任何用量数据时不渲染；空态判断以实际可展示内容为准。
+  const overviewVisible = Boolean(
+    showOverview && run
+    && !(run.status !== 'WAITING_USER_INPUT' && isTerminalStatus(run.status)
+      && !run.contextUsage && !hasTokenSummary(run.tokenSummary)),
+  );
+  const hasLlm = events.some((event) => event.eventType === 'LLM_RESPONSE'
+    || event.eventType === 'LLM_FAILED'
+    || event.eventType === 'LLM_REASONING')
     || Boolean(retry);
+  // 单一状态源：概览、模型步骤/思考/重试或工具操作任一存在即可展开，避免空文案与过程面板同时出现。
+  const hasProcessContent = overviewVisible || hasLlm || operations.length > 0;
   // T-156 R1：草稿 target 直接渲染参数面板；STARTED 清除草稿后 target 由 selection 回退到工具操作。
   if (target?.kind === 'args-draft') {
     const draft = props.toolArgsDraftsByToolCallId?.[target.toolCallId];
@@ -167,10 +179,8 @@ function ProcessWorkspaceContent({ props, runId, events, operations }: {
       {hasLlm && <LlmProcessList events={events} retry={retry} />}
     </div>;
   }
-  if (!hasLlm && operations.length === 0) {
-    return overview
-      ? <div className={styles.processStack}>{overview}<div className={styles.empty}>这次运行没有可展开的过程</div></div>
-      : <div className={styles.empty}>这次运行没有可展开的过程</div>;
+  if (!hasProcessContent) {
+    return <div className={styles.empty}>这次运行没有可展开的过程</div>;
   }
   return <div className={styles.processStack}>
     {overview}

@@ -907,6 +907,17 @@ describe('ConversationStream', () => {
       payload: { status: 'FAILED', errorMessage: '工具调用超时。' },
     });
 
+    it('中文全角标点加粗在流式与终答一致渲染，不露出 **', () => {
+      const events = [t11Delta(1, 1, '**注意：**请检查')];
+      const { container, rerender } = render(<ConversationStream state={liveState(events)} />);
+      expect(liveTurn(container)?.querySelector('strong')).toHaveTextContent('注意：');
+      expect(liveTurn(container)?.textContent).not.toContain('**');
+
+      rerender(<ConversationStream state={liveState([...events, t11LlmResponse(2, '**注意：**请检查')])} />);
+      expect(liveTurn(container)?.querySelector('strong')).toHaveTextContent('注意：');
+      expect(liveTurn(container)?.textContent).not.toContain('**');
+    });
+
     it('正文 delta 增量增长，最终 LLM_RESPONSE 在同一 DOM 块内权威替换', () => {
       const events = [t11Delta(1, 1, '你好')];
       const { container, rerender } = render(<ConversationStream state={liveState(events)} />);
