@@ -64,7 +64,7 @@ import java.util.UUID;
 public class RefreshTokenRevocationMysqlTest {
 
     private static final String LOGIN_PREFIX = "it-t172-";
-    private static final String PASSWORD = "correct-horse";
+    private static final String PASSWORD = "correct-horse-1";
     private static final String JWT_SECRET = "test-only-t172-secret-0123456789-abcdefghijklmnopqrstuvwxyz";
 
     @Autowired

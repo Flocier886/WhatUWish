@@ -25,7 +25,7 @@ import java.time.Instant;
 public class AuthApplicationServiceTest {
 
     private static final String SECRET = "0123456789abcdef0123456789abcdef";
-    private static final String PASSWORD = "correct-horse";
+    private static final String PASSWORD = "correct-horse-1";
     private static final Instant NOW = Instant.now();
 
     private final InMemoryUserAccountRepository accountRepository = new InMemoryUserAccountRepository();
@@ -78,6 +78,33 @@ public class AuthApplicationServiceTest {
         PasswordPolicyException error = Assert.assertThrows(PasswordPolicyException.class,
                 () -> service.register("bob", "short", "Bob", client(), NOW));
         Assert.assertEquals("PASSWORD_TOO_SHORT", error.getCode());
+    }
+
+    @Test
+    public void shouldRejectDigitsOnlyPasswordOnRegistration() {
+        PasswordPolicyException error = Assert.assertThrows(PasswordPolicyException.class,
+                () -> service.register("bob", "12345678", "Bob", client(), NOW));
+        Assert.assertEquals("PASSWORD_MISSING_LETTER", error.getCode());
+        Assert.assertEquals("密码还需包含至少一个英文字母", error.getMessage());
+        Assert.assertTrue(accountRepository.findByLoginName("bob").isEmpty());
+    }
+
+    @Test
+    public void shouldRejectLettersOnlyPasswordOnRegistration() {
+        PasswordPolicyException error = Assert.assertThrows(PasswordPolicyException.class,
+                () -> service.register("bob", "abcdefgh", "Bob", client(), NOW));
+        Assert.assertEquals("PASSWORD_MISSING_DIGIT", error.getCode());
+        Assert.assertEquals("密码还需包含至少一个数字", error.getMessage());
+        Assert.assertTrue(accountRepository.findByLoginName("bob").isEmpty());
+    }
+
+    @Test
+    public void shouldRejectPasswordMissingBothDigitAndLetterOnRegistration() {
+        PasswordPolicyException error = Assert.assertThrows(PasswordPolicyException.class,
+                () -> service.register("bob", "!!!!!!!!", "Bob", client(), NOW));
+        Assert.assertEquals("PASSWORD_COMPLEXITY", error.getCode());
+        Assert.assertEquals("密码需同时包含数字和英文字母", error.getMessage());
+        Assert.assertTrue(accountRepository.findByLoginName("bob").isEmpty());
     }
 
     @Test
@@ -212,6 +239,50 @@ public class AuthApplicationServiceTest {
         PasswordPolicyException weakNew = Assert.assertThrows(PasswordPolicyException.class,
                 () -> service.changePassword(current, PASSWORD, "short", NOW));
         Assert.assertEquals("PASSWORD_TOO_SHORT", weakNew.getCode());
+
+        PasswordPolicyException digitsOnly = Assert.assertThrows(PasswordPolicyException.class,
+                () -> service.changePassword(current, PASSWORD, "12345678", NOW));
+        Assert.assertEquals("PASSWORD_MISSING_LETTER", digitsOnly.getCode());
+        Assert.assertEquals("密码还需包含至少一个英文字母", digitsOnly.getMessage());
+
+        PasswordPolicyException lettersOnly = Assert.assertThrows(PasswordPolicyException.class,
+                () -> service.changePassword(current, PASSWORD, "abcdefgh", NOW));
+        Assert.assertEquals("PASSWORD_MISSING_DIGIT", lettersOnly.getCode());
+        Assert.assertEquals("密码还需包含至少一个数字", lettersOnly.getMessage());
+
+        PasswordPolicyException missingBoth = Assert.assertThrows(PasswordPolicyException.class,
+                () -> service.changePassword(current, PASSWORD, "!!!!!!!!", NOW));
+        Assert.assertEquals("PASSWORD_COMPLEXITY", missingBoth.getCode());
+        Assert.assertEquals("密码需同时包含数字和英文字母", missingBoth.getMessage());
+
+        // 校验失败不得改动原密码哈希。
+        UserAccount account = accountRepository.findByLoginName("alice").orElseThrow();
+        Assert.assertTrue(passwordPolicy.matches(PASSWORD, account.getPasswordHash()));
+    }
+
+    @Test
+    public void shouldAllowLoginWithLegacyWeakPasswordWithoutForcingChange() {
+        // 存量弱密码账号（纯数字）可继续登录，不因新复杂度规则被阻断。
+        String legacyPassword = "12345678";
+        accountRepository.insert(UserAccount.builder()
+                .userId("legacy-user")
+                .loginName("legacy")
+                .passwordHash(passwordPolicy.encode(legacyPassword))
+                .nickname("Legacy")
+                .role(UserRole.USER)
+                .status(com.flocier.domain.user.model.enums.UserAccountStatus.ENABLED)
+                .deleted(false)
+                .createdAt(NOW)
+                .updatedAt(NOW)
+                .build());
+
+        AuthApplicationService.AuthTokenResult result = service.login("legacy", legacyPassword, client(), NOW);
+
+        Assert.assertEquals("legacy", result.account().loginName());
+        UserAccount saved = accountRepository.findByLoginName("legacy").orElseThrow();
+        Assert.assertTrue("登录不得强制改密或改写密码哈希",
+                passwordPolicy.matches(legacyPassword, saved.getPasswordHash()));
+        Assert.assertEquals("Legacy", saved.getNickname());
     }
 
     @Test

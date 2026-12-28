@@ -47,7 +47,15 @@ export function AuthScreen() {
     if (mode === 'register') {
       const nextErrors: FieldErrors = {};
       if (confirmPassword !== password) nextErrors.confirmPassword = '两次输入的密码不一致';
-      if (password.length < 8) nextErrors.password = '密码至少 8 位';
+      if (password.length < 8) {
+        nextErrors.password = '密码至少 8 位';
+      } else {
+        const hasDigit = /[0-9]/.test(password);
+        const hasLetter = /[A-Za-z]/.test(password);
+        if (!hasDigit && !hasLetter) nextErrors.password = '密码需同时包含数字和英文字母';
+        else if (!hasDigit) nextErrors.password = '密码还需包含至少一个数字';
+        else if (!hasLetter) nextErrors.password = '密码还需包含至少一个英文字母';
+      }
       if (nextErrors.password || nextErrors.confirmPassword) {
         setError(undefined);
         setFieldErrors(nextErrors);
@@ -124,10 +132,18 @@ export function AuthScreen() {
                 autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                 value={password} maxLength={72}
                 aria-invalid={fieldErrors.password ? true : undefined}
-                aria-describedby={fieldErrors.password ? 'auth-password-error' : undefined}
+                aria-describedby={[
+                  mode === 'register' ? 'auth-password-hint' : undefined,
+                  fieldErrors.password ? 'auth-password-error' : undefined,
+                ].filter(Boolean).join(' ') || undefined}
                 onChange={(event) => { setPassword(event.target.value); clearFieldError('password'); }}
-                placeholder="至少 8 位" />
+                placeholder={mode === 'register' ? '至少 8 位，且同时包含数字和英文字母' : '至少 8 位'} />
             </label>
+            {mode === 'register' && (
+              <span className="auth-hint" id="auth-password-hint" style={{ marginTop: 0 }}>
+                至少 8 位，且同时包含数字和英文字母
+              </span>
+            )}
             {fieldErrors.password && (
               <span className="auth-field-error" id="auth-password-error" role="alert">{fieldErrors.password}</span>
             )}

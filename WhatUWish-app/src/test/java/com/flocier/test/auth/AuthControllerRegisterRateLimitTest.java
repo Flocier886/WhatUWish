@@ -145,7 +145,7 @@ public class AuthControllerRegisterRateLimitTest {
                             return request;
                         })
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"loginName\":\"alice\",\"password\":\"correct-horse\"}"))
+                        .content("{\"loginName\":\"alice\",\"password\":\"correct-horse-1\"}"))
                 .andExpect(status().isOk());
     }
 
@@ -200,7 +200,7 @@ public class AuthControllerRegisterRateLimitTest {
                             return request;
                         })
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"loginName\":\"" + loginName + "\",\"password\":\"correct-horse\","
+                        .content("{\"loginName\":\"" + loginName + "\",\"password\":\"correct-horse-1\","
                                 + "\"nickname\":\"Nick\"}"))
                 .andExpect(status().is(expectedStatus))
                 .andReturn();

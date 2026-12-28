@@ -51,13 +51,13 @@ public class AuthControllerTest {
 
     @Test
     public void shouldRegisterAndSetHttpOnlyRefreshCookie() throws Exception {
-        Mockito.when(authService.register(Mockito.eq("alice"), Mockito.eq("correct-horse"),
+        Mockito.when(authService.register(Mockito.eq("alice"), Mockito.eq("correct-horse-1"),
                         Mockito.eq("Alice"), Mockito.any(), Mockito.any(Instant.class)))
                 .thenReturn(tokenResult());
 
         MvcResult result = mockMvc.perform(post("/api/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"loginName\":\"alice\",\"password\":\"correct-horse\",\"nickname\":\"Alice\"}"))
+                        .content("{\"loginName\":\"alice\",\"password\":\"correct-horse-1\",\"nickname\":\"Alice\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value("0000"))
                 .andExpect(jsonPath("$.error").doesNotExist())

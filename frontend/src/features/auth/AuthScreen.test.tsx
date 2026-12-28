@@ -24,9 +24,9 @@ function fillRegister(overrides: { loginName?: string; nickname?: string; passwo
   fireEvent.click(screen.getByRole('tab', { name: '注册' }));
   fireEvent.change(screen.getByLabelText('登录名'), { target: { value: overrides.loginName ?? 'alice' } });
   fireEvent.change(screen.getByLabelText('昵称'), { target: { value: overrides.nickname ?? 'Alice' } });
-  fireEvent.change(screen.getByLabelText('密码'), { target: { value: overrides.password ?? 'correct-horse' } });
+  fireEvent.change(screen.getByLabelText('密码'), { target: { value: overrides.password ?? 'correct-horse1' } });
   fireEvent.change(screen.getByLabelText('确认密码'), {
-    target: { value: overrides.confirmPassword ?? overrides.password ?? 'correct-horse' },
+    target: { value: overrides.confirmPassword ?? overrides.password ?? 'correct-horse1' },
   });
 }
 
@@ -45,7 +45,7 @@ describe('AuthScreen 注册校验', () => {
     expect(register).not.toHaveBeenCalled();
     expect(screen.getByLabelText('登录名')).toHaveValue('alice');
     expect(screen.getByLabelText('昵称')).toHaveValue('Alice');
-    expect(screen.getByLabelText('密码')).toHaveValue('correct-horse');
+    expect(screen.getByLabelText('密码')).toHaveValue('correct-horse1');
     expect(screen.getByLabelText('确认密码')).toHaveValue('different-horse');
   });
 
@@ -64,7 +64,7 @@ describe('AuthScreen 注册校验', () => {
     submitRegister();
 
     await waitFor(() => expect(register).toHaveBeenCalledWith({
-      loginName: 'alice', password: 'correct-horse', nickname: 'Alice',
+      loginName: 'alice', password: 'correct-horse1', nickname: 'Alice',
     }));
   });
 
@@ -109,5 +109,67 @@ describe('AuthScreen 注册校验', () => {
     submitRegister();
 
     expect(screen.getByRole('alert')).toHaveTextContent('请输入登录名和密码');
+  });
+
+  it('注册页密码提示与 placeholder 同步新规则', () => {
+    renderAuth();
+    fireEvent.click(screen.getByRole('tab', { name: '注册' }));
+    const password = screen.getByLabelText('密码');
+    expect(password).toHaveAttribute('placeholder', '至少 8 位，且同时包含数字和英文字母');
+    const hint = document.getElementById('auth-password-hint');
+    expect(hint).toHaveTextContent('至少 8 位，且同时包含数字和英文字母');
+    expect(password.getAttribute('aria-describedby')).toContain('auth-password-hint');
+  });
+
+  it('纯数字密码被拦截并明确提示缺少英文字母', () => {
+    const { register } = renderAuth();
+    fillRegister({ password: '12345678' });
+    submitRegister();
+
+    expect(screen.getByText('密码还需包含至少一个英文字母')).toHaveAttribute('role', 'alert');
+    expect(screen.getByLabelText('密码')).toHaveAttribute('aria-invalid', 'true');
+    expect(register).not.toHaveBeenCalled();
+  });
+
+  it('纯字母密码被拦截并明确提示缺少数字', () => {
+    const { register } = renderAuth();
+    fillRegister({ password: 'abcdefgh' });
+    submitRegister();
+
+    expect(screen.getByText('密码还需包含至少一个数字')).toHaveAttribute('role', 'alert');
+    expect(register).not.toHaveBeenCalled();
+  });
+
+  it('数字和字母都缺失时提示同时包含两类字符', () => {
+    const { register } = renderAuth();
+    fillRegister({ password: '!@#$%^&*' });
+    submitRegister();
+
+    expect(screen.getByText('密码需同时包含数字和英文字母')).toHaveAttribute('role', 'alert');
+    expect(register).not.toHaveBeenCalled();
+  });
+
+  it('长度不足优先于复杂度校验，8 位混合密码通过', async () => {
+    const { register } = renderAuth();
+    fillRegister({ password: 'abc1234' });
+    submitRegister();
+    expect(screen.getByText('密码至少 8 位')).toHaveAttribute('role', 'alert');
+    expect(register).not.toHaveBeenCalled();
+
+    fillRegister({ password: 'abc12345' });
+    submitRegister();
+    await waitFor(() => expect(register).toHaveBeenCalledWith({
+      loginName: 'alice', password: 'abc12345', nickname: 'Alice',
+    }));
+  });
+
+  it('后端密码复杂度错误信息原样透传', async () => {
+    const { register } = renderAuth();
+    register.mockRejectedValueOnce(new Error('密码还需包含至少一个数字'));
+    fillRegister({ password: 'abc12345' });
+    submitRegister();
+
+    expect(await screen.findByText('密码还需包含至少一个数字')).toBeInTheDocument();
+    expect(register).toHaveBeenCalledWith({ loginName: 'alice', password: 'abc12345', nickname: 'Alice' });
   });
 });

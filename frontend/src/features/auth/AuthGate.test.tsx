@@ -77,15 +77,15 @@ describe('AuthGate', () => {
     fireEvent.click(screen.getByRole('tab', { name: '注册' }));
     fireEvent.change(screen.getByLabelText('登录名'), { target: { value: 'alice' } });
     fireEvent.change(screen.getByLabelText('昵称'), { target: { value: 'Alice' } });
-    fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'correct-horse' } });
-    fireEvent.change(screen.getByLabelText('确认密码'), { target: { value: 'correct-horse' } });
+    fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'correct-horse1' } });
+    fireEvent.change(screen.getByLabelText('确认密码'), { target: { value: 'correct-horse1' } });
     fireEvent.click(screen.getByRole('button', { name: '创建账号' }));
 
     await waitFor(() => expect(screen.getByText('工作台内容')).toBeInTheDocument());
     const registerCall = fetchMock.mock.calls.find((call) => String(call[0]).includes('/api/auth/register'));
     expect(registerCall).toBeTruthy();
     expect(JSON.parse(String((registerCall![1] as RequestInit).body))).toEqual({
-      loginName: 'alice', password: 'correct-horse', nickname: 'Alice',
+      loginName: 'alice', password: 'correct-horse1', nickname: 'Alice',
     });
   });
 
