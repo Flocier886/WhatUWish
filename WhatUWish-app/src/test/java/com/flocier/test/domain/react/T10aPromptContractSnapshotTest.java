@@ -60,18 +60,22 @@ public class T10aPromptContractSnapshotTest {
     @Test
     public void intermediateTurnNarrationIsDefaultActionIntentAndFinalContractIsUnchanged() {
         Assert.assertTrue(prompt.contains("## 中间轮动作意图（默认）"));
-        Assert.assertTrue(prompt.contains("第一次工具调用前"));
-        Assert.assertTrue(prompt.contains("阶段切换时"));
-        Assert.assertTrue(prompt.contains("工具失败后换策略或重试前"));
-        Assert.assertTrue(prompt.contains("≤30 字"));
+        Assert.assertTrue(prompt.contains("每轮 think→act 准备调用工具前"));
+        Assert.assertTrue(prompt.contains("默认先用一句简短中文（建议 ≤30 字）"));
+        Assert.assertTrue(prompt.contains("说明本轮要做什么 / 为什么"));
+        Assert.assertTrue(prompt.contains("这不是硬性逐字要求"));
+        Assert.assertTrue(prompt.contains("紧接上一步的机械重试或无新意图时可以省略"));
+        Assert.assertTrue(prompt.contains("不要连续多轮完全不说明"));
         Assert.assertTrue(prompt.contains("不重复套话"));
         Assert.assertTrue(prompt.contains("不暴露隐藏推理/思维链（CoT）"));
         Assert.assertTrue(prompt.contains("不要把 tool observation 粘贴进过程句"));
-        Assert.assertTrue(prompt.contains("不要求每个工具轮都写"));
+        Assert.assertTrue(prompt.contains("中间轮不写完整结论"));
         Assert.assertFalse("中间叙述不得再保持“若需要/可选”",
                 prompt.contains("若需要边做边说"));
         Assert.assertFalse("旧 V6 可选措辞不得残留",
                 prompt.contains("中间轮若需要边做边说"));
+        Assert.assertFalse("不得退回只列三个触发点的旧 V7 草稿",
+                prompt.contains("不要求每个工具轮都写"));
         // 无工具最后一轮的终答与交付标记规则保持不变。
         Assert.assertTrue(prompt.contains("## 终答定义"));
         Assert.assertTrue(prompt.contains("先结论/答案"));
