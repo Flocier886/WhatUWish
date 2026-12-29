@@ -1,6 +1,7 @@
 package com.flocier.trigger.http.browser;
 
 import jakarta.servlet.http.HttpServletRequest;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -14,6 +15,7 @@ import com.flocier.types.agent.config.BrowserRelayProperties;
 import java.util.Map;
 
 /** OpenCLI 子进程的内部 RPC 入口；校验共享密钥后将命令转交当前扩展连接。 */
+@Slf4j
 @RestController
 @ConditionalOnProperty(prefix = "reactor.browser-relay", name = "enabled", havingValue = "true")
 public class InternalBrowserRpcController {
@@ -49,9 +51,18 @@ public class InternalBrowserRpcController {
         }
         BrowserRelayRpcMapper.ParseResult parsed = rpcMapper.read(raw);
         if (!parsed.valid()) {
+            log.warn("internal browser rpc invalid request rpcId={}", parsed.requestId());
             return rpcMapper.invalidResponse(parsed);
         }
         BrowserCommandResult result = applicationService.execute(parsed.command());
+        if (result == null || !result.isOk()) {
+            // 不记录请求参数原文（cookies/exec code 可能含敏感值）；只记录动作与脱敏错误摘要。
+            log.warn("internal browser rpc failed rpcId={} action={} ok=false errorCode={} error={}",
+                    parsed.requestId(),
+                    parsed.command().action() == null ? null : parsed.command().action().value(),
+                    result == null ? "rpc_failed" : result.getErrorCode(),
+                    result == null ? "" : BrowserRelayFrameMapper.sanitizeLogMessage(result.getError(), 300));
+        }
         return rpcMapper.response(parsed.requestId(), result);
     }
 

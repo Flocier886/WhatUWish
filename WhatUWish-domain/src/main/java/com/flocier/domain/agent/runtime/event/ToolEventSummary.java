@@ -2,6 +2,7 @@ package com.flocier.domain.agent.runtime.event;
 
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
+import com.flocier.domain.agent.runtime.agent.tool.cli.CliObservationText;
 import org.springframework.util.StringUtils;
 
 import java.net.URI;
@@ -40,6 +41,8 @@ public final class ToolEventSummary {
     private static final Pattern SHELL_COMMAND_ERROR = Pattern.compile(
             "(?i)^((?:bash|sh|zsh): (?:line \\d+: )?)(.+?)(: (?:command not found|no such file or directory"
                     + "|permission denied|not found))(.*)$");
+    private static final Pattern OPENCLI_EXIT_PREFIX = Pattern.compile(
+            "^OpenCLI 退出码(?:为)?\\s*-?\\d+\\s*[：:]\\s*");
     /** 材料工具目录（material-tool-catalog.json）当前注册的名字。 */
     private static final Set<String> MATERIAL_TOOLS = Set.of(
             "citation_extractor", "csv_processor", "data_aggregate", "data_clean", "data_merge",
@@ -436,9 +439,17 @@ public final class ToolEventSummary {
             int chars = stdout != null ? stdout.length() : number(data, "stdout_chars");
             if (chars > 0) head += " · 输出 " + chars + " 字符";
         } else {
-            String error = lastCodeLine(text(data.get("stderr")), true);
-            if (error == null) error = safeErrorDetail(errorCode);
-            if (error == null) error = safeErrorDetail(errorMessage);
+            String error;
+            if (browser) {
+                // 浏览器失败优先取 stdout JSON 错误信封真实原因（code — message），
+                // 再回退 stderr 末行、errorMessage 原因，最后才回退 errorCode。
+                error = browserError(data, errorMessage);
+                if (error == null) error = safeErrorDetail(errorCode);
+            } else {
+                error = lastCodeLine(text(data.get("stderr")), true);
+                if (error == null) error = safeErrorDetail(errorCode);
+                if (error == null) error = safeErrorDetail(errorMessage);
+            }
             if (error != null && !error.isBlank()) {
                 head += " · " + error;
             } else if (Boolean.TRUE.equals(data.get("timed_out"))) {
@@ -457,6 +468,31 @@ public final class ToolEventSummary {
             return null;
         }
         return line;
+    }
+
+    /** browser/agent_browser 失败原因链：stdout 信封 → stderr 末行 → errorMessage（脱敏）。 */
+    private static String browserError(Map<?, ?> data, String errorMessage) {
+        CliObservationText.OpenCliErrorEnvelope envelope =
+                CliObservationText.parseOpenCliError(text(data.get("stdout")));
+        if (envelope != null) {
+            if (envelope.code() != null && envelope.message() != null) {
+                return envelope.code() + " — " + envelope.message();
+            }
+            return envelope.summary();
+        }
+        String stderr = CliObservationText.stderrErrorSummary(text(data.get("stderr")), null);
+        if (stderr != null) {
+            return stderr;
+        }
+        String message = text(errorMessage);
+        if (message == null || message.isBlank()) {
+            return null;
+        }
+        String stripped = OPENCLI_EXIT_PREFIX.matcher(message.strip()).replaceFirst("");
+        if (stripped.isBlank() || stripped.startsWith("OpenCLI 退出码")) {
+            return null;
+        }
+        return CliObservationText.sanitizeErrorText(stripped, null);
     }
 
     private static String rag(Map<?, ?> data) {

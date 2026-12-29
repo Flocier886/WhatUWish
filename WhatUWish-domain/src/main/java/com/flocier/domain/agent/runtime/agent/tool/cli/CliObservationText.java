@@ -4,10 +4,12 @@ import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import com.flocier.domain.agent.runtime.agent.tool.ToolObservationText;
+import org.apache.commons.lang3.StringUtils;
 
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /** T-25：host_cli / browser 的模型可读 observation，不把 fields 整段 JSON 塞给模型。 */
 public final class CliObservationText {
@@ -16,6 +18,26 @@ public final class CliObservationText {
     private static final int MAX_LINE_CHARS = 300;
     private static final int MAX_JSON_SUMMARY_CHARS = 1200;
     private static final int MAX_CAPTURE_ITEMS = 5;
+    /** 失败摘要上限：errorMessage（约 500 字符，含退出码前缀/help）。 */
+    public static final int MAX_ERROR_SUMMARY_CHARS = 500;
+    private static final int MAX_STDERR_ERROR_CHARS = 300;
+    private static final Pattern URL_QUERY = Pattern.compile(
+            "(?i)([a-z][a-z0-9+.-]*://[^\\s?#\"'<>]+)\\?[^\\s#\"'<>]*");
+    private static final Pattern CDP_URL = Pattern.compile("(?i)\\bwss?://[^\\s\"'<>]+");
+    private static final Pattern JSON_SECRET_PAIR = Pattern.compile(
+            "(?i)(\"(?:token|access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|apikey"
+                    + "|secret|client[_-]?secret|password|passwd|authorization|cookie|set-cookie"
+                    + "|credential|session[_-]?id)\"\\s*:\\s*)\"[^\"]*\"");
+    private static final Pattern COOKIE_PAIR = Pattern.compile(
+            "(?i)\\b(cookie|set-cookie)\\b\\s*[:=]\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s,;}\\]]+)");
+    private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+
+    /**
+     * OpenCLI 结构化错误信封（{@code {ok:false,error:{code,message,help?,exitCode?,cause?}}}）。
+     * 所有字段均已脱敏，summary 可直接作为 errorMessage 原因摘录。
+     */
+    public record OpenCliErrorEnvelope(String code, String message, String help, String summary) {
+    }
 
     private CliObservationText() {
     }
@@ -29,12 +51,140 @@ public final class CliObservationText {
     }
 
     public static String browser(Map<String, Object> fields, boolean agent) {
-        String header = (agent ? "Agent 浏览器执行完成" : "浏览器执行完成") + meta(fields);
+        boolean failed = Boolean.FALSE.equals(fields.get("ok"));
+        String header = (agent ? "Agent 浏览器" : "浏览器") + (failed ? "执行失败" : "执行完成") + meta(fields);
         String next = fields.get("screenshot") instanceof Map<?, ?>
                 ? "下一步：截图已登记到产物；如需更多页面，继续调用浏览器工具。"
                 : "下一步：如需继续浏览，可再次调用浏览器工具；私有页需先连接并登录扩展。";
-        return join(header, outputSection(fields), artifactSection(fields), factsSection(fields),
-                captureSection(fields), screenshotErrorSection(fields), next);
+        return join(header, errorSection(fields), outputSection(fields), artifactSection(fields),
+                factsSection(fields), captureSection(fields), screenshotErrorSection(fields), next);
+    }
+
+    /** 失败时把结构化错误原因明确展示给模型，避免 error 对象退化为「对象（N 字段）」。 */
+    private static String errorSection(Map<String, Object> fields) {
+        if (!Boolean.FALSE.equals(fields.get("ok"))) {
+            return "";
+        }
+        OpenCliErrorEnvelope envelope = parseOpenCliError(text(fields.get("stdout")));
+        if (envelope != null) {
+            StringBuilder section = new StringBuilder("错误：");
+            if (!StringUtils.isBlank(envelope.code()) && !StringUtils.isBlank(envelope.message())) {
+                section.append(envelope.code()).append(" — ").append(envelope.message());
+            } else if (!StringUtils.isBlank(envelope.message())) {
+                section.append(envelope.message());
+            } else {
+                section.append(envelope.code());
+            }
+            if (!StringUtils.isBlank(envelope.help())) {
+                section.append("\n提示：").append(envelope.help());
+            }
+            return section.toString();
+        }
+        String stderr = stderrErrorSummary(text(fields.get("stderr")), null);
+        return stderr == null ? "" : "错误：" + stderr;
+    }
+
+    /**
+     * 解析 OpenCLI 非 0 退出时的 stdout 错误信封。非 JSON / 非错误信封返回 null；
+     * message/help 做脱敏（token、secret、cookie、URL query、CDP 地址）并单行限长。
+     */
+    public static OpenCliErrorEnvelope parseOpenCliError(String stdout) {
+        if (StringUtils.isBlank(stdout)) {
+            return null;
+        }
+        String trimmed = stdout.strip();
+        int start = trimmed.indexOf('{');
+        int end = trimmed.lastIndexOf('}');
+        if (start < 0 || end <= start) {
+            return null;
+        }
+        JSONObject json;
+        try {
+            json = JSON.parseObject(trimmed.substring(start, end + 1));
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+        if (json == null) {
+            return null;
+        }
+        Object errorValue = json.get("error");
+        String code = null;
+        String message = null;
+        String help = null;
+        if (errorValue instanceof Map<?, ?> error) {
+            code = error.get("code") == null ? null : String.valueOf(error.get("code"));
+            message = error.get("message") == null ? null : String.valueOf(error.get("message"));
+            help = error.get("help") == null ? null : String.valueOf(error.get("help"));
+        } else if (errorValue instanceof String text) {
+            message = text;
+        }
+        if (StringUtils.isBlank(code) && StringUtils.isBlank(message)) {
+            return null;
+        }
+        code = singleLine(sanitizeErrorText(code, null), 80);
+        message = singleLine(sanitizeErrorText(message, null), MAX_ERROR_SUMMARY_CHARS);
+        help = singleLine(sanitizeErrorText(help, null), MAX_LINE_CHARS);
+        StringBuilder summary = new StringBuilder();
+        if (!StringUtils.isBlank(code) && !StringUtils.isBlank(message)) {
+            summary.append(code).append(" — ").append(message);
+        } else if (!StringUtils.isBlank(message)) {
+            summary.append(message);
+        } else {
+            summary.append(code);
+        }
+        if (!StringUtils.isBlank(help)) {
+            summary.append("；提示：").append(help);
+        }
+        String bounded = truncate(summary.toString(), MAX_ERROR_SUMMARY_CHARS);
+        return new OpenCliErrorEnvelope(blankToNull(code), blankToNull(message), blankToNull(help), bounded);
+    }
+
+    /** 非 JSON 失败时回退到 stderr 最后一行非噪声信息（已脱敏、限长）；无有效行返回 null。 */
+    public static String stderrErrorSummary(String stderr, String secret) {
+        String filtered = filterNoise(stderr);
+        if (StringUtils.isBlank(filtered)) {
+            return null;
+        }
+        String last = null;
+        for (String raw : filtered.split("\\R")) {
+            String line = singleLine(sanitizeErrorText(raw, secret), MAX_STDERR_ERROR_CHARS);
+            if (!line.isBlank()) {
+                last = line;
+            }
+        }
+        return last;
+    }
+
+    /**
+     * 错误摘要/日志脱敏：移除 CDP 地址与 URL query，隐藏 token/secret/cookie/
+     * Authorization/storageKey 等敏感值；不抛异常。
+     */
+    public static String sanitizeErrorText(String text, String secret) {
+        if (StringUtils.isBlank(text)) {
+            return "";
+        }
+        String value = text;
+        if (StringUtils.isNotBlank(secret)) {
+            value = value.replace(secret, "[redacted]");
+        }
+        value = ToolObservationText.sanitizeForModel(value);
+        value = CDP_URL.matcher(value).replaceAll("[内部地址]");
+        value = JSON_SECRET_PAIR.matcher(value).replaceAll("$1\"[密钥]\"");
+        value = COOKIE_PAIR.matcher(value).replaceAll("$1: [密钥]");
+        value = URL_QUERY.matcher(value).replaceAll("$1?[参数已隐藏]");
+        return value.strip();
+    }
+
+    private static String singleLine(String value, int maxChars) {
+        if (StringUtils.isBlank(value)) {
+            return "";
+        }
+        String collapsed = WHITESPACE.matcher(value).replaceAll(" ").strip();
+        return truncate(collapsed, maxChars);
+    }
+
+    private static String blankToNull(String value) {
+        return StringUtils.isBlank(value) ? null : value;
     }
 
     /** 捕获上限/越界/登记失败只给路径 basename 或工作区相对路径，不泄露本地绝对路径。 */
@@ -98,6 +248,9 @@ public final class CliObservationText {
             return "输出摘要：敏感命令，仅保留" + (chars == null ? "" : " " + chars + " 字符") + "，不展示正文。";
         }
         String summary = summary(fields.get("stdout"));
+        if (summary != null && Boolean.FALSE.equals(fields.get("ok"))) {
+            summary = sanitizeErrorText(summary, null);
+        }
         StringBuilder text = new StringBuilder("输出摘要：").append(summary == null ? "无 stdout" : "\n" + summary);
         String stderr = filterNoise(value(fields.get("stderr")));
         if (!stderr.isBlank()) {
@@ -158,6 +311,11 @@ public final class CliObservationText {
             if (title != null) return String.valueOf(title);
             if (name != null) return String.valueOf(name);
             if (status != null) return String.valueOf(status);
+            Object code = map.get("code");
+            Object message = map.get("message");
+            if (code != null && message != null) {
+                return truncate(sanitizeErrorText(code + " — " + message, null), MAX_LINE_CHARS);
+            }
             if (map.size() <= 3) {
                 StringBuilder nested = new StringBuilder("{");
                 int count = 0;
@@ -255,7 +413,7 @@ public final class CliObservationText {
                 break;
             }
             if (snippet.length() > 0) snippet.append('\n');
-            snippet.append(truncate(ToolObservationText.sanitizeForModel(line), MAX_LINE_CHARS));
+            snippet.append(truncate(sanitizeErrorText(line, null), MAX_LINE_CHARS));
         }
         return snippet.toString();
     }

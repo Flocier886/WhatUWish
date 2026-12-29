@@ -19,6 +19,7 @@ import com.flocier.domain.agent.runtime.workspace.RunWorkspaceService;
 import com.flocier.domain.agent.runtime.workspace.WorkspaceArtifactRegistrationService;
 import com.flocier.types.agent.config.BrowserRelayProperties;
 import com.flocier.types.agent.config.OpenCliProperties;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 
 import java.io.IOException;
@@ -38,6 +39,7 @@ import java.util.stream.Stream;
  * Agent 面向 OpenCLI 的普通工具：本机 browser 经 Relay，agent_browser 经 Kernel CDP。
  * 两条路径共用 argv、CLI 执行和本站 ToolResultPayload；站点命令由外部 OpenCLI 提供。
  */
+@Slf4j
 public final class OpenCliBrowserTool implements BaseTool {
     /** true 表示 Kernel 远端会话；false 表示当前用户已配对的本机浏览器。 */
     private final boolean remote;
@@ -176,7 +178,9 @@ public final class OpenCliBrowserTool implements BaseTool {
             if (result == null) return failure("opencli_execution_failed", "OpenCLI 未返回结果");
 
             Map<String, Object> fields = new LinkedHashMap<>();
-            fields.put("ok", result.isOk()); fields.put("tool", name()); fields.put("exit_code", result.getExitCode());
+            boolean ok = result.isOk();
+            boolean sensitive = OpenCliArgv.isSensitive(rewritten);
+            fields.put("ok", ok); fields.put("tool", name()); fields.put("exit_code", result.getExitCode());
             fields.put("stdout", redact(result.getStdout(), cdp)); fields.put("stderr", redact(result.getStderr(), cdp));
             fields.put("duration_ms", result.getDurationMs()); fields.put("timed_out", result.isTimedOut());
             fields.put("truncated", result.isTruncated());
@@ -184,17 +188,22 @@ public final class OpenCliBrowserTool implements BaseTool {
             List<String> artifactRefs = screenshotPath == null
                     ? screenshotWithLease(context, request, fields)
                     : registerScreenshot(context, request, fields, screenshotPath, result.isOk());
-            if (OpenCliArgv.isSensitive(rewritten)) {
+            if (sensitive) {
                 // 本站 Ledger 会同时持久化 observation；敏感命令只留下状态与长度。
                 fields.put("stdout_chars", StringUtils.length(result.getStdout()));
                 fields.put("redacted", OpenCliArgv.sensitiveKind(rewritten));
                 fields.remove("stdout"); fields.remove("stderr");
             }
+            String errorCode = ok ? null : failureCode(result);
+            String errorMessage = ok ? null : failureMessage(result, failureReason(result, sensitive, cdp), sensitive);
+            if (!ok) {
+                logFailure(result, errorCode, errorMessage);
+            }
             String output = JSON.toJSONString(fields);
-            return ToolResultPayload.builder().success(result.isOk())
-                    .status(result.isOk() ? "success" : "failed")
-                    .errorCode(result.isOk() ? null : failureCode(result))
-                    .errorMessage(result.isOk() ? null : failureMessage(result))
+            return ToolResultPayload.builder().success(ok)
+                    .status(ok ? "success" : "failed")
+                    .errorCode(errorCode)
+                    .errorMessage(errorMessage)
                     .toolResult(output).llmObservation(CliObservationText.browser(fields, remote))
                     .structuredOutput(fields).artifactRefs(artifactRefs).build();
         } finally {
@@ -211,10 +220,41 @@ public final class OpenCliBrowserTool implements BaseTool {
         return "opencli_execution_failed";
     }
 
-    private static String failureMessage(CliResult result) {
+    /**
+     * 非 0 退出原因：stdout JSON 错误信封优先（code/message/help），
+     * 否则回退 stderr 最后一行非噪声信息；敏感命令不读取任何输出正文。
+     */
+    private static String failureReason(CliResult result, boolean sensitive, String cdp) {
+        if (sensitive) {
+            return null;
+        }
+        CliObservationText.OpenCliErrorEnvelope envelope = CliObservationText.parseOpenCliError(result.getStdout());
+        if (envelope != null) {
+            // parseOpenCliError 已脱敏；cdp 若出现在消息中仍需额外隐藏。
+            return envelope.summary().replace(cdpOrEmpty(cdp), "[redacted]");
+        }
+        return CliObservationText.stderrErrorSummary(result.getStderr(), cdp);
+    }
+
+    private static String cdpOrEmpty(String cdp) {
+        return StringUtils.isBlank(cdp) ? "\u0000" : cdp;
+    }
+
+    private static String failureMessage(CliResult result, String reason, boolean sensitive) {
         if (result.isTimedOut()) return "OpenCLI 执行超时";
         if (result.getExitCode() == 77) return "需要登录站点后再试";
-        return "OpenCLI 退出码为 " + result.getExitCode();
+        if (sensitive || StringUtils.isBlank(reason)) return "OpenCLI 退出码为 " + result.getExitCode();
+        String message = "OpenCLI 退出码 " + result.getExitCode() + "：" + reason;
+        return message.length() <= CliObservationText.MAX_ERROR_SUMMARY_CHARS
+                ? message : message.substring(0, CliObservationText.MAX_ERROR_SUMMARY_CHARS - 1) + "…";
+    }
+
+    /** 失败时记录一条脱敏 warn；不含命令参数正文，成功不刷屏。 */
+    private void logFailure(CliResult result, String errorCode, String errorMessage) {
+        String safeMessage = CliObservationText.sanitizeErrorText(errorMessage, null)
+                .replaceAll("[\\r\\n]+", " ");
+        log.warn("opencli tool failed tool={} exitCode={} timedOut={} durationMs={} errorCode={} errorMessage={}",
+                name(), result.getExitCode(), result.isTimedOut(), result.getDurationMs(), errorCode, safeMessage);
     }
 
     /** 通用 browser screenshot 在固定版 OpenCLI 中将 PNG 写到指定路径。 */

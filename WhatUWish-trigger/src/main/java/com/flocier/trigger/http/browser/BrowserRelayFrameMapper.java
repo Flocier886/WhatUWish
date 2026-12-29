@@ -10,9 +10,37 @@ import com.flocier.domain.agent.browser.model.BrowserTabMetadata;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /** WebSocket JSON 协议边界：原始扩展帧在此转换为类型化 Relay 消息。 */
 public class BrowserRelayFrameMapper {
+
+    private static final Pattern URL_QUERY = Pattern.compile(
+            "(?i)([a-z][a-z0-9+.-]*://[^\\s?#\"'<>]+)\\?[^\\s#\"'<>]*");
+    private static final Pattern BEARER_TOKEN = Pattern.compile("(?i)\\bBearer\\s+[A-Za-z0-9._~+/=-]+");
+    private static final Pattern SECRET_PAIR = Pattern.compile(
+            "(?i)(\\b(?:token|access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|apikey"
+                    + "|secret|client[_-]?secret|password|passwd|authorization|cookie|set-cookie"
+                    + "|credential|session[_-]?id)\\b\"?\\s*[:=]\\s*)"
+                    + "(?:\"[^\"]*\"|'[^']*'|[^\\s,;}\\]\"'&]+)");
+    private static final Pattern ANSI_ESCAPE = Pattern.compile("\\u001B\\[[0-9;?]*[ -/]*[@-~]");
+
+    /**
+     * 日志/扩展帧脱敏：隐藏 Bearer、token/secret/cookie/authorization 等键值与 URL query，
+     * 折叠换行并限长；非法输入不抛异常。
+     */
+    public static String sanitizeLogMessage(String text, int maxChars) {
+        if (text == null) {
+            return "";
+        }
+        String value = ANSI_ESCAPE.matcher(text).replaceAll("");
+        value = URL_QUERY.matcher(value).replaceAll("$1?[参数已隐藏]");
+        value = BEARER_TOKEN.matcher(value).replaceAll("Bearer [密钥]");
+        value = SECRET_PAIR.matcher(value).replaceAll("$1[密钥]");
+        value = value.replaceAll("[\\r\\n\\t]+", " ").strip();
+        int limit = Math.max(1, maxChars);
+        return value.length() <= limit ? value : value.substring(0, limit - 1) + "…";
+    }
 
     /** 将扩展发来的心跳、页面变化或命令回包绑定到已握手的 owner/连接 ID。 */
     public BrowserRelayInboundMessage read(String userId, String connectionId, String payload) {

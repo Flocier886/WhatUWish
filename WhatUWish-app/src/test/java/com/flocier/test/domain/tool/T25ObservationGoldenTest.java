@@ -130,6 +130,28 @@ public class T25ObservationGoldenTest {
     }
 
     @Test
+    public void browserFailureObservationShowsStructuredErrorReasonNotFieldCount() {
+        Map<String, Object> fields = Map.of(
+                "ok", false, "tool", "browser", "exit_code", 1, "duration_ms", 2000,
+                "stdout", "{\"ok\":false,\"error\":{\"code\":\"COMMAND_EXEC\","
+                        + "\"message\":\"Pre-navigation to https://www.bilibili.com failed: Navigation rejected\","
+                        + "\"help\":\"Reconnect the extension and retry\",\"exitCode\":1,"
+                        + "\"cause\":\"Navigation rejected token=SECRET_TOKEN\"}}",
+                "stderr", "noise cookie=COOKIE_SECRET", "timed_out", false, "truncated", false);
+
+        String browser = CliObservationText.browser(fields, false);
+
+        Assert.assertTrue(browser.startsWith("浏览器执行失败"));
+        Assert.assertTrue(browser.contains(
+                "错误：COMMAND_EXEC — Pre-navigation to https://www.bilibili.com failed: Navigation rejected"));
+        Assert.assertTrue(browser.contains("提示：Reconnect the extension and retry"));
+        Assert.assertFalse(browser.contains("对象（"));
+        Assert.assertFalse(browser.contains("SECRET_TOKEN"));
+        Assert.assertFalse(browser.contains("COOKIE_SECRET"));
+        Assert.assertTrue(browser.contains("退出码 1"));
+    }
+
+    @Test
     public void cliJsonSummaryIsBoundedAndPluginWarningsAreFiltered() {
         String noisy = "⚠  Plugin .plugin-a/cmd.js: cli is not defined\n"
                 + "Update available: v1.8.8 → v2.0.3\n"

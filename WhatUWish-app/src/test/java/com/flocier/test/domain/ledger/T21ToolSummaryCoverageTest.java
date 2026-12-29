@@ -135,6 +135,42 @@ public class T21ToolSummaryCoverageTest {
     }
 
     @Test
+    public void browserFailureSummaryUsesStdoutEnvelopeThenStderrThenErrorMessage() {
+        String envelope = "{\"ok\":false,\"error\":{\"code\":\"COMMAND_EXEC\","
+                + "\"message\":\"Pre-navigation failed: Navigation rejected\",\"help\":\"retry\",\"exitCode\":1}}";
+        String summary = ToolEventSummary.result("browser", "failed", false, Map.of(
+                "ok", false, "tool", "browser", "exit_code", 1, "stdout", envelope,
+                "stderr", "fallback stderr"), List.of(),
+                "opencli_execution_failed", "OpenCLI 退出码 1：COMMAND_EXEC — fallback");
+        Assert.assertEquals("浏览器操作失败 · 退出码 1 · COMMAND_EXEC — Pre-navigation failed: Navigation rejected", summary);
+        Assert.assertTrue(summary.length() <= 80);
+        Assert.assertFalse(summary.contains("\n"));
+
+        String stderrSummary = ToolEventSummary.result("agent_browser", "failed", false, Map.of(
+                "ok", false, "tool", "agent_browser", "exit_code", 2,
+                "stderr", "⚠  Plugin .plugin-a/cmd.js: cli is not defined\n"
+                        + "boom token=SECRET_TOKEN at https://site.test/x?q=secret"),
+                List.of(), "opencli_execution_failed", null);
+        Assert.assertTrue(stderrSummary, stderrSummary.contains("boom"));
+        Assert.assertFalse(stderrSummary.contains("SECRET_TOKEN"));
+        Assert.assertFalse(stderrSummary.contains("q=secret"));
+        Assert.assertFalse(stderrSummary.contains("cmd.js: cli is not defined"));
+
+        String messageFallback = ToolEventSummary.result("browser", "failed", false, Map.of(
+                "ok", false, "tool", "browser", "exit_code", 1, "stderr", ""),
+                List.of(), "opencli_execution_failed",
+                "OpenCLI 退出码 1：COMMAND_EXEC — real reason cookie=COOKIE_SECRET");
+        Assert.assertTrue(messageFallback, messageFallback.contains("COMMAND_EXEC — real reason"));
+        Assert.assertFalse(messageFallback.contains("COOKIE_SECRET"));
+        Assert.assertFalse(messageFallback.contains("OpenCLI 退出码 1："));
+
+        String codeFallback = ToolEventSummary.result("browser", "failed", false, Map.of(
+                "ok", false, "tool", "browser", "exit_code", 1), List.of(),
+                "opencli_execution_failed", "OpenCLI 退出码为 1");
+        Assert.assertEquals("浏览器操作失败 · 退出码 1 · opencli_execution_failed", codeFallback);
+    }
+
+    @Test
     public void cliFailureRedactsStackAndLocalPaths() {
         String summary = ToolEventSummary.result("host_cli", "failed", false, Map.of(
                 "ok", false, "tool", "twitter", "exit_code", 1,

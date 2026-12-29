@@ -1,5 +1,8 @@
 package com.flocier.test.domain.cli;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.flocier.domain.agent.adapter.port.AgentBrowserSession;
 import com.flocier.domain.agent.adapter.port.AgentBrowserSessionPort;
 import com.flocier.domain.agent.adapter.port.BrowserRelaySocketPort;
@@ -19,12 +22,14 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
 
 import java.nio.file.Path;
 import java.nio.file.Files;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import static org.junit.Assert.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -207,6 +212,180 @@ public class OpenCliBrowserToolTest {
         ToolResultPayload payload = f.run(List.of("reddit", "search", "test"));
         assertTrue(payload.isSuccess());
         assertTrue(payload.getLlmObservation().contains("result"));
+    }
+
+    @Test public void stdoutErrorEnvelopeBecomesReadableErrorMessageObservationAndLog() throws Exception {
+        Fixture f = new Fixture(false);
+        when(f.relay.isOnline("local-developer")).thenReturn(true);
+        String stdout = "{\"ok\":false,\"error\":{\"code\":\"COMMAND_EXEC\","
+                + "\"message\":\"Pre-navigation to https://www.bilibili.com failed: Navigation rejected\","
+                + "\"help\":\"Check the site session and retry\",\"exitCode\":1}}";
+        when(f.cli.exec(any())).thenReturn(CliResult.builder().ok(false).tool("opencli").exitCode(1)
+                .stdout(stdout).stderr("").durationMs(2000).build());
+
+        Logger logger = (Logger) LoggerFactory.getLogger(OpenCliBrowserTool.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            ToolResultPayload payload = f.run(List.of("bilibili", "search", "Java 虚拟线程"));
+
+            assertFalse(payload.isSuccess());
+            assertEquals("opencli_execution_failed", payload.getErrorCode());
+            assertTrue(payload.getErrorMessage(),
+                    payload.getErrorMessage().startsWith("OpenCLI 退出码 1：COMMAND_EXEC — "));
+            assertTrue(payload.getErrorMessage().contains(
+                    "Pre-navigation to https://www.bilibili.com failed: Navigation rejected"));
+            assertTrue(payload.getErrorMessage().contains("Check the site session and retry"));
+            assertTrue(payload.getLlmObservation(),
+                    payload.getLlmObservation().contains("错误：COMMAND_EXEC — Pre-navigation to https://www.bilibili.com failed: Navigation rejected"));
+            assertTrue(payload.getLlmObservation().contains("提示：Check the site session and retry"));
+            assertFalse(payload.getLlmObservation().contains("对象（"));
+            assertTrue(payload.getLlmObservation().contains("\"exit_code\":1"));
+
+            String logs = logs(appender);
+            assertTrue(logs, logs.contains("opencli tool failed"));
+            assertTrue(logs, logs.contains("tool=browser"));
+            assertTrue(logs, logs.contains("exitCode=1"));
+            assertTrue(logs, logs.contains("errorCode=opencli_execution_failed"));
+            assertTrue(logs, logs.contains("COMMAND_EXEC"));
+            assertFalse("日志不得打印命令参数正文", logs.contains("Java 虚拟线程"));
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    @Test public void stderrOnlyFailureUsesLastNoiseFreeLineAndRedactsSensitiveValues() throws Exception {
+        Fixture f = new Fixture(false);
+        when(f.relay.isOnline("local-developer")).thenReturn(true);
+        String stderr = "⚠  Plugin .plugin-a/cmd.js: cli is not defined\n"
+                + "Update available: v1.8.8 → v2.0.3\n"
+                + "Navigation failed token=TOK123 at https://www.bilibili.com/search?keyword=secret&token=TOK123 cookie=SIDCOOKIE";
+        when(f.cli.exec(any())).thenReturn(CliResult.builder().ok(false).tool("opencli").exitCode(1)
+                .stdout("").stderr(stderr).durationMs(15).build());
+
+        Logger logger = (Logger) LoggerFactory.getLogger(OpenCliBrowserTool.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            ToolResultPayload payload = f.run(List.of("bilibili", "search", "java"));
+
+            assertFalse(payload.isSuccess());
+            assertEquals("opencli_execution_failed", payload.getErrorCode());
+            assertTrue(payload.getErrorMessage(), payload.getErrorMessage().startsWith("OpenCLI 退出码 1："));
+            assertTrue(payload.getErrorMessage().contains("Navigation failed"));
+            assertFalse(payload.getErrorMessage().contains("TOK123"));
+            assertFalse(payload.getErrorMessage().contains("keyword=secret"));
+            assertFalse(payload.getErrorMessage().contains("SIDCOOKIE"));
+            assertFalse(payload.getLlmObservation().contains("TOK123"));
+            assertFalse(payload.getLlmObservation().contains("SIDCOOKIE"));
+            assertFalse(payload.getLlmObservation().contains("cmd.js: cli is not defined"));
+            String logs = logs(appender);
+            assertTrue(logs, logs.contains("tool=browser"));
+            assertTrue(logs, logs.contains("exitCode=1"));
+            assertTrue(logs, logs.contains("Navigation failed"));
+            assertFalse(logs.contains("TOK123"));
+            assertFalse(logs.contains("keyword=secret"));
+            assertFalse(logs.contains("SIDCOOKIE"));
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    @Test public void stdoutErrorEnvelopeRedactsSecretsAndQueryBeforeMessageObservationAndLog() throws Exception {
+        Fixture f = new Fixture(false);
+        when(f.relay.isOnline("local-developer")).thenReturn(true);
+        String stdout = "{\"ok\":false,\"error\":{\"code\":\"COMMAND_EXEC\","
+                + "\"message\":\"failed token=ENV_TOKEN cookie=ENV_COOKIE at https://site.test/a?token=ENV_QUERY\"}}";
+        when(f.cli.exec(any())).thenReturn(CliResult.builder().ok(false).tool("opencli").exitCode(1)
+                .stdout(stdout).stderr("").durationMs(9).build());
+
+        Logger logger = (Logger) LoggerFactory.getLogger(OpenCliBrowserTool.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            ToolResultPayload payload = f.run(List.of("bilibili", "search", "java"));
+
+            assertFalse(payload.isSuccess());
+            assertEquals("opencli_execution_failed", payload.getErrorCode());
+            assertTrue(payload.getErrorMessage(), payload.getErrorMessage().contains("COMMAND_EXEC — failed"));
+            assertFalse(payload.getErrorMessage().contains("ENV_TOKEN"));
+            assertFalse(payload.getErrorMessage().contains("ENV_COOKIE"));
+            assertFalse(payload.getErrorMessage().contains("ENV_QUERY"));
+            assertFalse(payload.getLlmObservation().contains("ENV_TOKEN"));
+            assertFalse(payload.getLlmObservation().contains("ENV_COOKIE"));
+            assertFalse(payload.getLlmObservation().contains("ENV_QUERY"));
+            String logs = logs(appender);
+            assertTrue(logs, logs.contains("COMMAND_EXEC"));
+            assertFalse(logs.contains("ENV_TOKEN"));
+            assertFalse(logs.contains("ENV_COOKIE"));
+            assertFalse(logs.contains("ENV_QUERY"));
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    @Test public void sensitiveCommandFailureDoesNotLeakOutputBodyIntoMessageObservationOrLog() throws Exception {
+        Fixture f = new Fixture(false);
+        when(f.relay.isOnline("local-developer")).thenReturn(true);
+        String stdout = "{\"ok\":false,\"error\":{\"code\":\"COMMAND_EXEC\",\"message\":\"failed for cookie=COOKIE_SECRET at https://site.test/x?token=QUERY_SECRET\"}}";
+        when(f.cli.exec(any())).thenReturn(CliResult.builder().ok(false).tool("opencli").exitCode(1)
+                .stdout(stdout).stderr("stderr cookie=STDERR_COOKIE").durationMs(5).build());
+
+        Logger logger = (Logger) LoggerFactory.getLogger(OpenCliBrowserTool.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            ToolResultPayload payload = f.run(List.of("browser", "cookies"));
+
+            assertFalse(payload.isSuccess());
+            assertEquals("opencli_execution_failed", payload.getErrorCode());
+            assertEquals("OpenCLI 退出码为 1", payload.getErrorMessage());
+            assertFalse(payload.getToolResult().contains("COOKIE_SECRET"));
+            assertFalse(payload.getToolResult().contains("STDERR_COOKIE"));
+            assertFalse(payload.getToolResult().contains("QUERY_SECRET"));
+            assertFalse(payload.getLlmObservation().contains("COOKIE_SECRET"));
+            assertFalse(payload.getLlmObservation().contains("QUERY_SECRET"));
+            assertTrue(payload.getToolResult().contains("redacted"));
+            String logs = logs(appender);
+            assertTrue(logs, logs.contains("opencli tool failed"));
+            assertFalse(logs.contains("COOKIE_SECRET"));
+            assertFalse(logs.contains("STDERR_COOKIE"));
+            assertFalse(logs.contains("QUERY_SECRET"));
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    @Test public void successfulRunDoesNotWriteFailureWarnLog() throws Exception {
+        Fixture f = new Fixture(false);
+        when(f.relay.isOnline("local-developer")).thenReturn(true);
+        when(f.cli.exec(any())).thenReturn(CliResult.builder().ok(true).tool("opencli").exitCode(0)
+                .stdout("{\"data\":[{\"title\":\"ok\"}]}").durationMs(2).build());
+
+        Logger logger = (Logger) LoggerFactory.getLogger(OpenCliBrowserTool.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            ToolResultPayload payload = f.run(List.of("reddit", "search", "test"));
+            assertTrue(payload.isSuccess());
+            assertTrue(logs(appender).isEmpty());
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    private static String logs(ListAppender<ILoggingEvent> appender) {
+        return appender.list.stream().map(ILoggingEvent::getFormattedMessage).collect(Collectors.joining("\n"));
     }
 
     private final class Fixture {
