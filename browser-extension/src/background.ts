@@ -11,6 +11,22 @@ import type { Command, Result } from './protocol';
 import * as executor from './cdp';
 import * as identity from './identity';
 import { executeWithJournal } from './journal';
+import {
+  decideInitialTabNavigation,
+  describeErrorForLog,
+  isLoadingSameTarget,
+  isNavigationRejectedError,
+  isTargetUrl,
+  navigationFailureDetails,
+  navigateTabToTarget,
+  normalizeUrlForComparison,
+  redactTextForLog,
+  redactUrlForLog,
+  waitForTabComplete,
+  waitForTabNavigation,
+  type NavigationDeps,
+  type TabWaitDeps,
+} from './navigation';
 import { RelayConnection, isAllowedRelayUrl, type RelaySocket } from './relay-connection';
 
 const CONTEXT_ID_KEY = 'opencli_context_id_v1';
@@ -121,13 +137,36 @@ const _origError = console.error.bind(console);
 function forwardLog(level: 'info' | 'warn' | 'error', args: unknown[]): void {
   try {
     const msg = args.map(a => typeof a === 'string' ? a : JSON.stringify(a)).join(' ');
-    relayConnection.send({ type: 'log', level, msg, ts: Date.now() });
+    // Double insurance: every forwarded log frame is redacted before leaving
+    // the extension (no tokens, cookies, authorization headers or query/hash).
+    relayConnection.send({ type: 'log', level, msg: redactTextForLog(msg, 2000), ts: Date.now() });
   } catch { /* don't recurse */ }
 }
 
 console.log = (...args: unknown[]) => { _origLog(...args); forwardLog('info', args); };
 console.warn = (...args: unknown[]) => { _origWarn(...args); forwardLog('warn', args); };
 console.error = (...args: unknown[]) => { _origError(...args); forwardLog('error', args); };
+
+// ─── Navigation helpers (see navigation.ts) ──────────────────────────
+const chromeTabWaitDeps: TabWaitDeps = {
+  getTab: (tabId) => chrome.tabs.get(tabId),
+  addOnUpdatedListener: (listener) => chrome.tabs.onUpdated.addListener(
+    listener as unknown as (tabId: number, changeInfo: chrome.tabs.TabChangeInfo, tab: chrome.tabs.Tab) => void,
+  ),
+  removeOnUpdatedListener: (listener) => chrome.tabs.onUpdated.removeListener(
+    listener as unknown as (tabId: number, changeInfo: chrome.tabs.TabChangeInfo, tab: chrome.tabs.Tab) => void,
+  ),
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  now: () => Date.now(),
+};
+const chromeNavigationDeps: NavigationDeps = {
+  ...chromeTabWaitDeps,
+  updateTab: (tabId, props) => chrome.tabs.update(tabId, props),
+  log: (message) => console.log(message),
+  warn: (message) => console.warn(message),
+  error: (message) => console.error(message),
+};
 
 // ─── WebSocket connection ────────────────────────────────────────────
 
@@ -913,45 +952,59 @@ async function ensureOwnedContainerWindowUnlocked(
   }
 
   const startUrl = (initialUrl && isSafeNavigationUrl(initialUrl)) ? initialUrl : BLANK_PAGE;
+  const startLog = redactUrlForLog(startUrl);
+  const createStartedAt = Date.now();
+  console.log(`[opencli] nav stage=window_create_start role=${role} mode=${mode} url=${startLog}`);
 
   // Note: Do NOT set `state` parameter here. Chrome 146+ rejects 'normal' as an invalid
   // state value for windows.create(). The window defaults to 'normal' state anyway.
-  const win = await chrome.windows.create({
-    url: startUrl,
-    focused: mode === 'foreground',
-    width: 1280,
-    height: 900,
-    type: 'normal',
-  });
+  let win: chrome.windows.Window;
+  try {
+    win = await chrome.windows.create({
+      url: startUrl,
+      focused: mode === 'foreground',
+      width: 1280,
+      height: 900,
+      type: 'normal',
+    });
+  } catch (err) {
+    const details = describeErrorForLog(err);
+    console.error(
+      `[opencli] nav stage=window_create_failed role=${role} mode=${mode} url=${startLog} ` +
+      `error=${details.name}: ${details.message} durationMs=${Date.now() - createStartedAt}`,
+    );
+    throw err;
+  }
   container.windowId = win.id!;
   // Persist windowId before any further awaits so a worker crash between
   // `windows.create` returning and the subsequent `tabs.group` call still
   // lets the next ensure cycle reuse this window instead of spawning a
   // second owned window in `chrome.windows.create`.
   await persistRuntimeState();
-  console.log(`[opencli] Created owned ${role} window ${container.windowId} (start=${startUrl})`);
+  console.log(
+    `[opencli] nav stage=window_create_done role=${role} windowId=${container.windowId} url=${startLog} ` +
+    `durationMs=${Date.now() - createStartedAt}`,
+  );
 
   // Wait for the initial tab to finish loading instead of a fixed 200ms sleep.
+  // Bounded: if the page is still loading when the cap elapses we return the
+  // loading tab; createOwnedTabLeaseUnlocked / handleNavigate will wait on the
+  // in-flight navigation instead of issuing a duplicate tabs.update.
   const tabs = await chrome.tabs.query({ windowId: win.id! });
   const initialTabId = tabs[0]?.id;
   if (initialTabId) {
-    await new Promise<void>((resolve) => {
-      const timeout = setTimeout(resolve, 500); // fallback cap
-      const listener = (tabId: number, info: chrome.tabs.TabChangeInfo) => {
-        if (tabId === initialTabId && info.status === 'complete') {
-          chrome.tabs.onUpdated.removeListener(listener);
-          clearTimeout(timeout);
-          resolve();
-        }
-      };
-      // Check if already complete before listening
-      if (tabs[0].status === 'complete') {
-        clearTimeout(timeout);
-        resolve();
-      } else {
-        chrome.tabs.onUpdated.addListener(listener);
-      }
+    const waitStartedAt = Date.now();
+    console.log(
+      `[opencli] nav stage=window_initial_tab_wait_start role=${role} tabId=${initialTabId} ` +
+      `status=${tabs[0]?.status ?? 'unknown'} url=${redactUrlForLog(tabs[0]?.url)}`,
+    );
+    const wait = await waitForTabComplete(chromeTabWaitDeps, initialTabId, WINDOW_INITIAL_LOAD_WAIT_MS, {
+      initialTab: tabs[0],
     });
+    console.log(
+      `[opencli] nav stage=window_initial_tab_wait_done role=${role} tabId=${initialTabId} ` +
+      `result=${wait.timedOut ? 'timeout' : 'complete'} durationMs=${Date.now() - waitStartedAt}`,
+    );
   }
   const group = await ensureOwnedContainerGroup(role, container.windowId, [initialTabId]);
   await persistRuntimeState();
@@ -996,19 +1049,99 @@ async function createOwnedTabLease(leaseKey: string, initialUrl?: string): Promi
 
 async function createOwnedTabLeaseUnlocked(leaseKey: string, initialUrl?: string): Promise<ResolvedTab> {
   const targetUrl = (initialUrl && isSafeNavigationUrl(initialUrl)) ? initialUrl : BLANK_PAGE;
+  const targetLog = redactUrlForLog(targetUrl);
   const role = getOwnedWindowRole(leaseKey);
   const { windowId, initialTabId } = await ensureOwnedContainerWindow(role, targetUrl, getWindowMode(leaseKey));
   let tab: chrome.tabs.Tab;
+  const reuseInitialTab = initialTabIsAvailable(initialTabId);
 
-  if (initialTabIsAvailable(initialTabId)) {
+  console.log(
+    `[opencli] nav stage=lease_start role=${role} reuseInitialTab=${reuseInitialTab} ` +
+    `initialTabId=${initialTabId ?? 'none'} windowId=${windowId} target=${targetLog}`,
+  );
+
+  if (reuseInitialTab) {
     tab = await chrome.tabs.get(initialTabId);
-    if (!isTargetUrl(tab.url, targetUrl)) {
-      tab = await chrome.tabs.update(initialTabId, { url: targetUrl });
-      await new Promise(resolve => setTimeout(resolve, 300));
+    console.log(
+      `[opencli] nav stage=lease_initial_tab role=${role} tabId=${initialTabId} status=${tab.status ?? 'unknown'} ` +
+      `url=${redactUrlForLog(tab.url)} pending=${redactUrlForLog(tab.pendingUrl)} target=${targetLog}`,
+    );
+    const decision = decideInitialTabNavigation(tab, targetUrl);
+    console.log(
+      `[opencli] nav stage=lease_initial_decision role=${role} tabId=${initialTabId} decision=${decision} target=${targetLog}`,
+    );
+    if (decision === 'update') {
+      const updateStartedAt = Date.now();
+      console.log(`[opencli] nav stage=lease_tabs_update_start role=${role} tabId=${initialTabId} target=${targetLog}`);
+      try {
+        tab = await chrome.tabs.update(initialTabId, { url: targetUrl });
+        console.log(
+          `[opencli] nav stage=lease_tabs_update_done role=${role} tabId=${initialTabId} target=${targetLog} ` +
+          `durationMs=${Date.now() - updateStartedAt}`,
+        );
+        await new Promise(resolve => setTimeout(resolve, 300));
+        tab = await chrome.tabs.get(initialTabId);
+      } catch (err) {
+        const details = describeErrorForLog(err);
+        console.error(
+          `[opencli] nav stage=lease_tabs_update_failed role=${role} tabId=${initialTabId} target=${targetLog} ` +
+          `error=${details.name}: ${details.message} stack=${details.stackFirstLine} durationMs=${Date.now() - updateStartedAt}`,
+        );
+        if (isNavigationRejectedError(err)) {
+          let current: chrome.tabs.Tab | null = null;
+          try {
+            current = await chrome.tabs.get(initialTabId);
+          } catch {
+            current = null;
+          }
+          if (current && isLoadingSameTarget(current, targetUrl)) {
+            console.warn(
+              `[opencli] nav stage=lease_tabs_update_rejected_but_loading_same_target role=${role} ` +
+              `tabId=${initialTabId} status=${current.status} url=${redactUrlForLog(current.url)} ` +
+              `pending=${redactUrlForLog(current.pendingUrl)} target=${targetLog}`,
+            );
+            const waitStartedAt = Date.now();
+            const wait = await waitForTabNavigation(chromeTabWaitDeps, initialTabId, {
+              targetUrl,
+              beforeNormalized: normalizeUrlForComparison(tab.url),
+              timeoutMs: LEASE_INITIAL_LOAD_WAIT_MS,
+            });
+            console.log(
+              `[opencli] nav stage=lease_rejected_wait_done role=${role} tabId=${initialTabId} ` +
+              `result=${wait.timedOut ? 'timeout' : 'complete'} durationMs=${Date.now() - waitStartedAt}`,
+            );
+            if (wait.timedOut) throw err;
+            tab = await chrome.tabs.get(initialTabId);
+          } else {
+            throw err;
+          }
+        } else {
+          throw err;
+        }
+      }
+    } else if (decision === 'wait_loading_same_target') {
+      const waitStartedAt = Date.now();
+      console.log(
+        `[opencli] nav stage=lease_skip_update_wait role=${role} tabId=${initialTabId} ` +
+        `status=${tab.status ?? 'unknown'} url=${redactUrlForLog(tab.url)} pending=${redactUrlForLog(tab.pendingUrl)} ` +
+        `target=${targetLog} timeoutMs=${LEASE_INITIAL_LOAD_WAIT_MS}`,
+      );
+      const wait = await waitForTabNavigation(chromeTabWaitDeps, initialTabId, {
+        targetUrl,
+        beforeNormalized: normalizeUrlForComparison(tab.url),
+        timeoutMs: LEASE_INITIAL_LOAD_WAIT_MS,
+      });
+      console.log(
+        `[opencli] nav stage=lease_skip_update_wait_done role=${role} tabId=${initialTabId} ` +
+        `result=${wait.timedOut ? 'timeout' : 'complete'} durationMs=${Date.now() - waitStartedAt}`,
+      );
       tab = await chrome.tabs.get(initialTabId);
     }
   } else {
     tab = await chrome.tabs.create({ windowId, url: targetUrl, active: true });
+    console.log(
+      `[opencli] nav stage=lease_tab_created role=${role} tabId=${tab.id ?? 'none'} url=${redactUrlForLog(tab.url)} target=${targetLog}`,
+    );
   }
   const tabId = tab.id;
   if (!tabId) throw new Error('Failed to create tab lease in automation container');
@@ -1382,6 +1515,12 @@ async function handleCommand(cmd: Command): Promise<Result> {
 
 /** Internal blank page used when no user URL is provided. */
 const BLANK_PAGE = 'about:blank';
+/** Bounded wait for a freshly created container window's initial tab. */
+const WINDOW_INITIAL_LOAD_WAIT_MS = 500;
+/** Bounded wait while a lease adopts an already-loading initial tab. */
+const LEASE_INITIAL_LOAD_WAIT_MS = 5_000;
+/** Bounded wait for a navigate command (existing behavior). */
+const NAVIGATE_WAIT_TIMEOUT_MS = 15_000;
 
 /** Check if a URL can be attached via CDP — only allow http(s) and blank pages. */
 function isDebuggableUrl(url?: string): boolean {
@@ -1394,24 +1533,9 @@ function isSafeNavigationUrl(url: string): boolean {
   return url.startsWith('http://') || url.startsWith('https://');
 }
 
-/** Minimal URL normalization for same-page comparison: root slash + default port only. */
-function normalizeUrlForComparison(url?: string): string {
-  if (!url) return '';
-  try {
-    const parsed = new URL(url);
-    if ((parsed.protocol === 'https:' && parsed.port === '443') || (parsed.protocol === 'http:' && parsed.port === '80')) {
-      parsed.port = '';
-    }
-    const pathname = parsed.pathname === '/' ? '' : parsed.pathname;
-    return `${parsed.protocol}//${parsed.host}${pathname}${parsed.search}${parsed.hash}`;
-  } catch {
-    return url;
-  }
-}
-
-function isTargetUrl(currentUrl: string | undefined, targetUrl: string): boolean {
-  return normalizeUrlForComparison(currentUrl) === normalizeUrlForComparison(targetUrl);
-}
+// URL comparison helpers (normalizeUrlForComparison / isTargetUrl) live in
+// navigation.ts so the navigation state machine can be unit-tested without
+// booting the service worker's chrome.* dependencies.
 
 function getUrlOrigin(url: string | undefined): string | null {
   if (!url) return null;
@@ -1519,7 +1643,7 @@ async function resolveTab(tabId: number | undefined, leaseKey: string, initialUr
           console.warn(`[opencli] Failed to move tab back: ${moveErr}`);
         }
       } else if (!isDebuggableUrl(tab.url)) {
-        console.warn(`[opencli] Tab ${tabId} URL is not debuggable (${tab.url}), re-resolving`);
+        console.warn(`[opencli] Tab ${tabId} URL is not debuggable (${redactUrlForLog(tab.url)}), re-resolving`);
       }
     } catch (err) {
       if (err instanceof CommandFailure) throw err;
@@ -1587,7 +1711,7 @@ async function resolveTab(tabId: number | undefined, leaseKey: string, initialUr
     try {
       const updated = await chrome.tabs.get(reuseTab.id);
       if (isDebuggableUrl(updated.url)) return { tabId: reuseTab.id, tab: updated };
-      console.warn(`[opencli] data: URI was intercepted (${updated.url}), creating fresh tab`);
+      console.warn(`[opencli] data: URI was intercepted (${redactUrlForLog(updated.url)}), creating fresh tab`);
     } catch {
       // Tab was closed during navigation
     }
@@ -1718,6 +1842,11 @@ function errorResult(id: string, err: unknown): Result {
   if (err instanceof CommandFailure) {
     return { id, ok: false, error: message, errorCode: err.code, ...(err.hint ? { errorHint: err.hint } : {}) };
   }
+  const navFailure = navigationFailureDetails(err);
+  if (navFailure) {
+    // Keep the readable browser message but strip any query/hash/token text.
+    return { id, ok: false, error: redactTextForLog(message, 500), ...navFailure };
+  }
   const errorCode = classifyExtensionError(message);
   return { id, ok: false, error: message, ...(errorCode ? { errorCode } : {}) };
 }
@@ -1774,99 +1903,48 @@ async function handleNavigate(cmd: Command, leaseKey: string): Promise<Result> {
   if (!isSafeNavigationUrl(cmd.url)) {
     return { id: cmd.id, ok: false, error: 'Blocked URL scheme -- only http:// and https:// are allowed' };
   }
+  const targetUrl = cmd.url;
   // Pass target URL so that first-time window creation can start on the right domain
   const cmdTabId = await resolveCommandTabId(cmd);
-  const resolved = await resolveTab(cmdTabId, leaseKey, cmd.url);
+  const resolved = await resolveTab(cmdTabId, leaseKey, targetUrl);
   const tabId = resolved.tabId;
-
   const beforeTab = resolved.tab ?? await chrome.tabs.get(tabId);
-  const beforeNormalized = normalizeUrlForComparison(beforeTab.url);
-  const targetUrl = cmd.url;
 
-  // Fast-path: tab is already at the target URL and fully loaded.
-  if (beforeTab.status === 'complete' && isTargetUrl(beforeTab.url, targetUrl)) {
-    return pageScopedResult(cmd.id, tabId, { title: beforeTab.title, url: beforeTab.url, timedOut: false });
-  }
-
-  // Detach any existing debugger before top-level navigation unless network
-  // capture is already armed on this tab. Otherwise we would clear the capture
-  // state right before the page load we are trying to observe.
-  // Some sites (observed on creator.xiaohongshu.com flows) can invalidate the
-  // current inspected target during navigation, which leaves a stale CDP attach
-  // state and causes the next Runtime.evaluate to fail with
-  // "Inspected target navigated or closed". Resetting here forces a clean
-  // re-attach after navigation when capture is not active.
-  if (!executor.hasActiveNetworkCapture(tabId)) {
-    await executor.detach(tabId);
-  }
-
-  await chrome.tabs.update(tabId, { url: targetUrl });
-
-  // Wait until navigation completes. Resolve when status is 'complete' AND either:
-  // - the URL matches the target (handles same-URL / canonicalized navigations), OR
-  // - the URL differs from the pre-navigation URL (handles redirects).
-  let timedOut = false;
-  await new Promise<void>((resolve) => {
-    let settled = false;
-    let checkTimer: ReturnType<typeof setTimeout> | null = null;
-    let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      chrome.tabs.onUpdated.removeListener(listener);
-      if (checkTimer) clearTimeout(checkTimer);
-      if (timeoutTimer) clearTimeout(timeoutTimer);
-      resolve();
-    };
-
-    const isNavigationDone = (url: string | undefined): boolean => {
-      return isTargetUrl(url, targetUrl) || normalizeUrlForComparison(url) !== beforeNormalized;
-    };
-
-    const listener = (id: number, info: chrome.tabs.TabChangeInfo, tab: chrome.tabs.Tab) => {
-      if (id !== tabId) return;
-      if (info.status === 'complete' && isNavigationDone(tab.url ?? info.url)) {
-        finish();
+  // Orchestrated in navigation.ts: fast-path when already complete, skip
+  // tabs.update when the tab is already loading the same target, wait for
+  // completion/timeout, and classify Navigation rejected failures. Detach any
+  // existing debugger before top-level navigation unless network capture is
+  // armed on this tab (stale CDP attach otherwise survives navigation and
+  // causes "Inspected target navigated or closed" on the next evaluate).
+  const outcome = await navigateTabToTarget(chromeNavigationDeps, {
+    tabId,
+    tab: beforeTab,
+    targetUrl,
+    waitTimeoutMs: NAVIGATE_WAIT_TIMEOUT_MS,
+    beforeDetach: async () => {
+      if (!executor.hasActiveNetworkCapture(tabId)) {
+        await executor.detach(tabId);
       }
-    };
-    chrome.tabs.onUpdated.addListener(listener);
-
-    // Also check if the tab already navigated (e.g. instant cache hit)
-    checkTimer = setTimeout(async () => {
-      try {
-        const currentTab = await chrome.tabs.get(tabId);
-        if (currentTab.status === 'complete' && isNavigationDone(currentTab.url)) {
-          finish();
-        }
-      } catch { /* tab gone */ }
-    }, 100);
-
-    // Timeout fallback with warning
-    timeoutTimer = setTimeout(() => {
-      timedOut = true;
-      console.warn(`[opencli] Navigate to ${targetUrl} timed out after 15s`);
-      finish();
-    }, 15000);
+    },
   });
-
-  let tab = await chrome.tabs.get(tabId);
+  let tab = outcome.tab as chrome.tabs.Tab;
 
   // Post-navigation drift detection: if the tab moved to another window
   // during navigation (e.g. a tab-management extension regrouped it),
   // try to move it back to maintain session isolation.
   const postNavigationSession = automationSessions.get(leaseKey);
   if (postNavigationSession && tab.windowId !== postNavigationSession.windowId) {
-    console.warn(`[opencli] Tab ${tabId} drifted to window ${tab.windowId} during navigation, moving back to ${postNavigationSession.windowId}`);
+    console.warn(`[opencli] nav stage=post_navigate_drift tabId=${tabId} fromWindow=${tab.windowId} toWindow=${postNavigationSession.windowId}`);
     try {
       await chrome.tabs.move(tabId, { windowId: postNavigationSession.windowId, index: -1 });
       tab = await chrome.tabs.get(tabId);
     } catch (moveErr) {
-      console.warn(`[opencli] Failed to recover drifted tab: ${moveErr}`);
+      const details = describeErrorForLog(moveErr);
+      console.warn(`[opencli] nav stage=post_navigate_drift_recover_failed tabId=${tabId} error=${details.name}: ${details.message}`);
     }
   }
 
-  return pageScopedResult(cmd.id, tabId, { title: tab.title, url: tab.url, timedOut });
+  return pageScopedResult(cmd.id, tabId, { title: tab.title, url: tab.url, timedOut: outcome.timedOut });
 }
 
 async function handleTabs(cmd: Command, leaseKey: string): Promise<Result> {
@@ -2364,7 +2442,7 @@ async function handleBind(cmd: Command, leaseKey: string): Promise<Result> {
     preferredTabId: boundTab.id,
   });
   resetWindowIdleTimer(leaseKey);
-  console.log(`[opencli] Session ${getSessionFromKey(leaseKey)} explicitly bound to tab ${boundTab.id} (${boundTab.url})`);
+  console.log(`[opencli] Session ${getSessionFromKey(leaseKey)} explicitly bound to tab ${boundTab.id} (${redactUrlForLog(boundTab.url)})`);
   return pageScopedResult(cmd.id, boundTab.id, {
     url: boundTab.url,
     title: boundTab.title,

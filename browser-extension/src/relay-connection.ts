@@ -55,6 +55,12 @@ export interface RelayConnectionDeps {
   reconnectBaseDelayMs?: number;
   reconnectMaxDelayMs?: number;
   keepaliveIntervalMs?: number;
+  /**
+   * Maximum time without inbound activity (any frame, including `pong`) on the
+   * current OPEN socket before it is treated as half-open/dead and closed.
+   * Defaults to 2 * keepaliveIntervalMs (40s at the default 20s ping).
+   */
+  livenessTimeoutMs?: number;
 }
 
 export interface RelayConnectionStatus {
@@ -104,6 +110,17 @@ export class RelayConnection {
   private connectInFlight: Promise<void> | null = null;
   private keepaliveTimer: unknown = null;
   private keepaliveSocket: RelaySocket | null = null;
+  /** Last inbound frame (pong or any command/result) on the current socket. */
+  private lastInboundAt: number | null = null;
+  /** Last pong control frame on the current socket. */
+  private lastPongAt: number | null = null;
+  /**
+   * True after a liveness timeout until the next socket proves it is alive
+   * with an inbound frame. Prevents a half-open/old-backend reconnect from
+   * resetting the failure counter on mere WebSocket OPEN, so repeated liveness
+   * failures still escalate through the backoff/needsRepair state machine.
+   */
+  private pendingLivenessFailure = false;
   private openWaiters: OpenWaiter[] = [];
   private readonly deps: RelayConnectionDeps;
   private readonly timers: RelayTimers;
@@ -112,6 +129,7 @@ export class RelayConnection {
   private readonly reconnectBaseDelayMs: number;
   private readonly reconnectMaxDelayMs: number;
   private readonly keepaliveIntervalMs: number;
+  private readonly livenessTimeoutMs: number;
 
   constructor(deps: RelayConnectionDeps) {
     this.deps = deps;
@@ -121,6 +139,7 @@ export class RelayConnection {
     this.reconnectBaseDelayMs = deps.reconnectBaseDelayMs ?? RECONNECT_BASE_DELAY_MS;
     this.reconnectMaxDelayMs = deps.reconnectMaxDelayMs ?? RECONNECT_MAX_DELAY_MS;
     this.keepaliveIntervalMs = deps.keepaliveIntervalMs ?? DEFAULT_KEEPALIVE_INTERVAL_MS;
+    this.livenessTimeoutMs = deps.livenessTimeoutMs ?? this.keepaliveIntervalMs * 2;
   }
 
   private isSocketActive(socket: RelaySocket | null = this.socket): boolean {
@@ -211,22 +230,46 @@ export class RelayConnection {
     thisWs.onopen = () => {
       if (generation !== this.generation || this.socket !== thisWs) return;
       this.deps.log?.('[opencli] Connected to WhatUWish relay');
-      this.resetCounters();
+      if (!this.pendingLivenessFailure) {
+        // Fresh connection path keeps the historical reset-on-open behavior.
+        this.resetCounters();
+      }
       this.clearReconnectTimer();
+      // Liveness baseline: an OPEN socket is considered live until the timeout
+      // elapses without any inbound frame (pong or command/result).
+      this.lastInboundAt = this.timers.now();
+      this.lastPongAt = null;
       // Send version + compatibility range so the daemon can report mismatches to the CLI.
       this.safeSend(thisWs, this.deps.buildHello(contextId));
       // Application-level keepalive. Chrome (116+) extends the service worker's
       // lifetime on WebSocket ACTIVITY — an idle OPEN socket does not count, so
       // without this the worker lives on a knife-edge between the 30s idle kill
-      // and the 30s keepalive alarm. The daemon ignores `ping` messages.
+      // and the 30s keepalive alarm. The daemon ignores `ping` messages and
+      // replies with `{type:'pong'}` (consumed below as a control frame).
       this.startKeepalive(thisWs);
       this.resolveOpenWaiters(generation, true);
     };
 
     thisWs.onmessage = async (event) => {
       if (generation !== this.generation || this.socket !== thisWs) return;
+      const raw = String(event.data);
+      // Any inbound frame on the current socket proves liveness.
+      this.lastInboundAt = this.timers.now();
+      this.markAlive();
+      let parsed: unknown = null;
       try {
-        const result = await this.deps.onMessage(String(event.data));
+        parsed = JSON.parse(raw);
+      } catch {
+        // Non-JSON payloads still fall through to the command handler.
+      }
+      if (parsed && typeof parsed === 'object' && (parsed as { type?: unknown }).type === 'pong') {
+        // Control frame: consumed internally, never dispatched as a command
+        // and never answered with a result.
+        this.lastPongAt = this.timers.now();
+        return;
+      }
+      try {
+        const result = await this.deps.onMessage(raw);
         // The socket may have been replaced while a long command ran. Deliver
         // the result on the freshest open socket — the daemon correlates by id,
         // and the journal replays it if this delivery is lost too.
@@ -238,12 +281,7 @@ export class RelayConnection {
     };
 
     thisWs.onclose = () => {
-      this.stopKeepalive(thisWs);
-      if (generation !== this.generation || this.socket !== thisWs) return;
-      this.deps.log?.('[opencli] Disconnected from daemon');
-      this.socket = null;
-      this.resolveOpenWaiters(generation, false);
-      this.recordFailure('socket_closed');
+      this.handleSocketClosed(generation, thisWs, 'socket_closed');
     };
 
     thisWs.onerror = () => {
@@ -304,15 +342,49 @@ export class RelayConnection {
   private discardSocket(): void {
     const socket = this.socket;
     this.socket = null;
+    this.lastInboundAt = null;
+    this.lastPongAt = null;
     if (!socket) return;
     this.stopKeepalive(socket);
     try { socket.close(); } catch { /* ignore */ }
+  }
+
+  /**
+   * Single close/failure path shared by `onclose` and the liveness watchdog.
+   * Guarded by generation + socket identity so late callbacks from a discarded
+   * socket can never affect the current connection.
+   */
+  private handleSocketClosed(generation: number, socket: RelaySocket, summary: string): void {
+    if (generation !== this.generation || this.socket !== socket) return;
+    this.stopKeepalive(socket);
+    this.deps.log?.(
+      summary === 'keepalive_timeout'
+        ? '[opencli] Relay liveness timeout; closing dead connection'
+        : '[opencli] Disconnected from daemon',
+    );
+    this.socket = null;
+    this.lastInboundAt = null;
+    this.lastPongAt = null;
+    this.pendingLivenessFailure = summary === 'keepalive_timeout';
+    this.resolveOpenWaiters(generation, false);
+    this.recordFailure(summary);
+  }
+
+  /** Inbound traffic proves the connection is actually alive; clear failure streak. */
+  private markAlive(): void {
+    if (this.pendingLivenessFailure || this.reconnectAttempts > 0 || this.lastError !== undefined) {
+      this.reconnectAttempts = 0;
+      this.lastError = undefined;
+      this.needsRepair = false;
+      this.pendingLivenessFailure = false;
+    }
   }
 
   private resetCounters(): void {
     this.reconnectAttempts = 0;
     this.needsRepair = false;
     this.lastError = undefined;
+    this.pendingLivenessFailure = false;
   }
 
   /**
@@ -394,7 +466,19 @@ export class RelayConnection {
         this.stopKeepalive(socket);
         return;
       }
-      this.safeSend(socket, { type: 'ping', ts: this.timers.now() });
+      const now = this.timers.now();
+      if (this.lastInboundAt !== null && now - this.lastInboundAt >= this.livenessTimeoutMs) {
+        // Half-open/dead connection: no inbound frame (pong or otherwise) for
+        // the full liveness window. Close it and route through the existing
+        // failure counter / backoff / needsRepair state machine.
+        this.deps.warn?.(
+          `[opencli] Relay liveness timeout (${now - this.lastInboundAt}ms without inbound activity); closing socket`,
+        );
+        try { socket.close(); } catch { /* ignore */ }
+        this.handleSocketClosed(this.generation, socket, 'keepalive_timeout');
+        return;
+      }
+      this.safeSend(socket, { type: 'ping', ts: now });
     }, this.keepaliveIntervalMs);
   }
 

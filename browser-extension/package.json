@@ -10,7 +10,7 @@
     "dev": "vite build --watch",
     "build": "vite build",
     "package:release": "node scripts/package-release.mjs",
-    "test": "node --test scripts/relay-connection.test.ts",
+    "test": "node --test scripts/relay-connection.test.ts scripts/navigation.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

@@ -1,1 +1,3 @@
 node_modules/
+# Root .gitignore ignores **/*.test.*; keep the new navigation test tracked (T-20261229-511).
+!scripts/navigation.test.ts

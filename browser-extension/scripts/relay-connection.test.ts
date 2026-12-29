@@ -159,6 +159,7 @@ interface HarnessOptions {
   reconnectMaxDelayMs?: number;
   random?: () => number;
   keepaliveIntervalMs?: number;
+  livenessTimeoutMs?: number;
 }
 
 function createHarness(options: HarnessOptions = {}) {
@@ -191,6 +192,7 @@ function createHarness(options: HarnessOptions = {}) {
     reconnectBaseDelayMs: options.reconnectBaseDelayMs,
     reconnectMaxDelayMs: options.reconnectMaxDelayMs,
     keepaliveIntervalMs: options.keepaliveIntervalMs,
+    livenessTimeoutMs: options.livenessTimeoutMs,
   };
 
   return {
@@ -562,6 +564,275 @@ test('waitForOpen times out without treating CONNECTING as success', async () =>
 
   h.timers.advance(1);
   assert.equal(await openPromise, false);
+});
+
+test('pong control frame updates liveness internally without dispatching or replying', async () => {
+  const h = createHarness();
+  await h.connection.connect();
+  await flush();
+  const socket = h.sockets[0];
+  socket.triggerOpen();
+  await flush();
+
+  const sentBefore = socket.sent.length;
+  socket.triggerMessage(JSON.stringify({ type: 'pong', ts: h.timers.now() }));
+  await flush();
+  assert.equal(h.onMessageCalls.length, 0);
+  assert.equal(socket.sent.length, sentBefore);
+  assert.equal(h.connection.getStatus().connected, true);
+  assert.equal(h.connection.getStatus().reconnectAttempts, 0);
+
+  // A normal command on the same socket still goes through onMessage.
+  socket.triggerMessage(JSON.stringify({ id: 'cmd-2' }));
+  await flush();
+  assert.equal(h.onMessageCalls.length, 1);
+  assert.equal(h.connection.getStatus().connected, true);
+});
+
+test('liveness timeout closes dead socket after 2 keepalive periods and reconnects once', async () => {
+  const h = createHarness();
+  await h.connection.connect();
+  await flush();
+  const first = h.sockets[0];
+  first.triggerOpen();
+  await flush();
+
+  // One keepalive period without pong: ping sent, socket kept (no false positive).
+  h.timers.advance(20_000);
+  await flush();
+  assert.equal(first.closed, false);
+  assert.equal(h.connection.getStatus().connected, true);
+  assert.equal(h.connection.getStatus().reconnectAttempts, 0);
+  const lastSent = JSON.parse(first.sent[first.sent.length - 1]) as { type: string };
+  assert.equal(lastSent.type, 'ping');
+
+  // Second consecutive period without pong: socket closed, failure state machine runs.
+  h.timers.advance(20_000);
+  await flush();
+  assert.equal(first.closed, true);
+  let status = h.connection.getStatus();
+  assert.equal(status.connected, false);
+  assert.equal(status.reconnectAttempts, 1);
+  assert.equal(status.reconnecting, true);
+  assert.equal(status.needsRepair, false);
+  assert.equal(h.timers.pendingIntervals().length, 0);
+  assert.ok(h.logs.some((line) => line.includes('liveness timeout')));
+
+  // Existing backoff reconnects and rebuilds; no duplicate concurrent sockets.
+  h.timers.advance(1000);
+  await flush();
+  assert.equal(h.sockets.length, 2);
+  h.sockets[1].triggerOpen();
+  await flush();
+  status = h.connection.getStatus();
+  assert.equal(status.connected, true);
+  // OPEN alone does not reset the failure streak until inbound activity proves liveness.
+  assert.equal(status.reconnectAttempts, 1);
+  h.sockets[1].triggerMessage(JSON.stringify({ type: 'pong', ts: h.timers.now() }));
+  await flush();
+  status = h.connection.getStatus();
+  assert.equal(status.reconnectAttempts, 0);
+  await h.connection.connect();
+  await flush();
+  assert.equal(h.sockets.length, 2);
+
+  // Late onclose from the discarded socket must not count as a new failure.
+  first.triggerClose();
+  await flush();
+  assert.equal(h.connection.getStatus().reconnectAttempts, 0);
+  assert.equal(h.connection.getStatus().connected, true);
+  h.connection.disconnect();
+});
+
+test('pong resets the liveness window; closing occurs after two full silent periods since last pong', async () => {
+  const h = createHarness();
+  await h.connection.connect();
+  await flush();
+  const socket = h.sockets[0];
+  socket.triggerOpen();
+  await flush();
+
+  h.timers.advance(20_000); // t=20s, ping
+  socket.triggerMessage(JSON.stringify({ type: 'pong', ts: h.timers.now() }));
+  await flush();
+  h.timers.advance(20_000); // t=40s, 20s since pong -> ping, still alive
+  await flush();
+  assert.equal(socket.closed, false);
+  assert.equal(h.connection.getStatus().connected, true);
+  assert.equal(h.onMessageCalls.length, 0);
+
+  // No pong at t=40s or t=60s: at t=60s that is 40s since last pong -> close.
+  h.timers.advance(20_000); // t=60s
+  await flush();
+  assert.equal(socket.closed, true);
+  assert.equal(h.connection.getStatus().connected, false);
+  assert.equal(h.connection.getStatus().reconnectAttempts, 1);
+  assert.equal(h.onMessageCalls.length, 0);
+});
+
+test('livenessTimeoutMs is configurable and defaults to two keepalive periods', async () => {
+  const custom = createHarness({ keepaliveIntervalMs: 10_000, livenessTimeoutMs: 30_000 });
+  await custom.connection.connect();
+  await flush();
+  const customSocket = custom.sockets[0];
+  customSocket.triggerOpen();
+  await flush();
+  custom.timers.advance(10_000);
+  custom.timers.advance(10_000);
+  await flush();
+  assert.equal(customSocket.closed, false);
+  custom.timers.advance(10_000);
+  await flush();
+  assert.equal(customSocket.closed, true);
+  assert.equal(custom.connection.getStatus().reconnectAttempts, 1);
+
+  const scaled = createHarness({ keepaliveIntervalMs: 1_000 });
+  await scaled.connection.connect();
+  await flush();
+  const scaledSocket = scaled.sockets[0];
+  scaledSocket.triggerOpen();
+  await flush();
+  scaled.timers.advance(1_000);
+  await flush();
+  assert.equal(scaledSocket.closed, false);
+  scaled.timers.advance(1_000);
+  await flush();
+  assert.equal(scaledSocket.closed, true);
+  assert.equal(scaled.connection.getStatus().reconnectAttempts, 1);
+});
+
+test('late pong from a discarded socket/generation is ignored and does not refresh the new connection', async () => {
+  const h = createHarness();
+  await h.connection.connect();
+  await flush();
+  const oldSocket = h.sockets[0];
+  oldSocket.triggerOpen();
+  await flush();
+
+  h.timers.advance(20_000); // old connection ping
+  h.setPairing(pairingB);
+  const generation = h.connection.rebuild();
+  const openPromise = h.connection.waitForOpen(generation, 5000);
+  await flush();
+  assert.equal(h.sockets.length, 2);
+  const newSocket = h.sockets[1];
+  newSocket.triggerOpen();
+  assert.equal(await openPromise, true);
+
+  h.timers.advance(20_000); // new connection tick at t=40s, 20s since open -> ping
+  await flush();
+  assert.equal(newSocket.closed, false);
+  // Late pong arrives on the discarded old socket at t=40s.
+  oldSocket.triggerMessage(JSON.stringify({ type: 'pong', ts: h.timers.now() }));
+  await flush();
+  assert.equal(h.onMessageCalls.length, 0);
+
+  // If the late pong had refreshed the new connection, it would survive t=60s.
+  h.timers.advance(20_000); // t=60s, 40s since new connection open -> close
+  await flush();
+  assert.equal(newSocket.closed, true);
+  assert.equal(h.connection.getStatus().connected, false);
+  assert.equal(h.connection.getStatus().reconnectAttempts, 1);
+});
+
+test('old backend without pong: tolerates 2 periods, reconnects, and stops at failure threshold', async () => {
+  const h = createHarness({ maxReconnectFailures: 5, random: () => 0 });
+  const expectedDelays = [1000, 2000, 4000, 8000];
+
+  for (let i = 0; i < 5; i++) {
+    if (i === 0) {
+      await h.connection.connect();
+    } else {
+      h.timers.advance(expectedDelays[i - 1]);
+    }
+    await flush();
+    assert.equal(h.sockets.length, i + 1);
+    const socket = h.sockets[i];
+    socket.triggerOpen();
+    await flush();
+
+    // No pong ever arrives (old backend). First period must not close the socket.
+    h.timers.advance(20_000);
+    await flush();
+    assert.equal(socket.closed, false, `socket ${i} should survive one period without pong`);
+    assert.equal(h.connection.getStatus().connected, true);
+
+    // Second consecutive silent period closes and counts one failure.
+    h.timers.advance(20_000);
+    await flush();
+    assert.equal(socket.closed, true, `socket ${i} should close after two silent periods`);
+    const status = h.connection.getStatus();
+    assert.equal(status.reconnectAttempts, i + 1);
+    assert.equal(status.connected, false);
+    if (i < 4) {
+      assert.equal(status.needsRepair, false);
+      assert.equal(status.reconnecting, true);
+      assert.deepEqual(h.timers.pendingTimeoutDelays(), [expectedDelays[i]]);
+    } else {
+      assert.equal(status.needsRepair, true);
+      assert.equal(status.reconnecting, false);
+      assert.equal(h.timers.pendingTimeouts().length, 0);
+      assert.equal(h.timers.pendingIntervals().length, 0);
+    }
+  }
+  assert.equal(h.sockets.length, 5);
+  assert.equal(h.onMessageCalls.length, 0);
+  assert.equal(h.connection.getStatus().lastError, 'keepalive_timeout');
+
+  // needsRepair blocks further automatic retries.
+  await h.connection.connect();
+  await flush();
+  assert.equal(h.sockets.length, 5);
+});
+
+test('disconnect clears liveness timers and ignores late pong', async () => {
+  const h = createHarness();
+  await h.connection.connect();
+  await flush();
+  const socket = h.sockets[0];
+  socket.triggerOpen();
+  await flush();
+  h.connection.disconnect();
+  assert.equal(h.timers.pendingIntervals().length, 0);
+
+  const sentBefore = socket.sent.length;
+  socket.triggerMessage(JSON.stringify({ type: 'pong', ts: h.timers.now() }));
+  await flush();
+  assert.equal(h.onMessageCalls.length, 0);
+  assert.equal(socket.sent.length, sentBefore);
+  const status = h.connection.getStatus();
+  assert.equal(status.connected, false);
+  assert.equal(status.reconnectAttempts, 0);
+  assert.equal(status.reconnecting, false);
+});
+
+test('explicit connect after liveness close does not create concurrent sockets with the reconnect timer', async () => {
+  const h = createHarness();
+  await h.connection.connect();
+  await flush();
+  const first = h.sockets[0];
+  first.triggerOpen();
+  await flush();
+  h.timers.advance(40_000);
+  await flush();
+  assert.equal(first.closed, true);
+  assert.equal(h.connection.getStatus().reconnectAttempts, 1);
+  assert.equal(h.timers.pendingTimeouts().length, 1);
+
+  // Simulate a keepalive alarm firing before the scheduled backoff reconnect.
+  await h.connection.connect();
+  await flush();
+  assert.equal(h.sockets.length, 2);
+
+  // The scheduled reconnect fires while the new socket is active: no third socket.
+  h.timers.advance(1_000);
+  await flush();
+  assert.equal(h.sockets.length, 2);
+  h.sockets[1].triggerOpen();
+  h.sockets[1].triggerMessage(JSON.stringify({ type: 'pong', ts: h.timers.now() }));
+  await flush();
+  assert.equal(h.connection.getStatus().connected, true);
+  assert.equal(h.connection.getStatus().reconnectAttempts, 0);
 });
 
 test('relay URL validation and token URL construction', () => {
