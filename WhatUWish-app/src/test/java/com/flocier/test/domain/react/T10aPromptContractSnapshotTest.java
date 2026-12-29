@@ -20,7 +20,7 @@ import java.util.List;
  */
 public class T10aPromptContractSnapshotTest {
 
-    private static final String CONTRACT_MARKER = "USER_FACING_REPLY_CONTRACT_V6";
+    private static final String CONTRACT_MARKER = "USER_FACING_REPLY_CONTRACT_V7";
 
     private final String prompt = new ReactorConfig().resolveReactSystemPrompt();
 
@@ -55,6 +55,28 @@ public class T10aPromptContractSnapshotTest {
                 prompt.contains("每次调用工具前"));
         // master 的规划语义仍保留。
         Assert.assertTrue(prompt.contains("Think, then act"));
+    }
+
+    @Test
+    public void intermediateTurnNarrationIsDefaultActionIntentAndFinalContractIsUnchanged() {
+        Assert.assertTrue(prompt.contains("## 中间轮动作意图（默认）"));
+        Assert.assertTrue(prompt.contains("第一次工具调用前"));
+        Assert.assertTrue(prompt.contains("阶段切换时"));
+        Assert.assertTrue(prompt.contains("工具失败后换策略或重试前"));
+        Assert.assertTrue(prompt.contains("≤30 字"));
+        Assert.assertTrue(prompt.contains("不重复套话"));
+        Assert.assertTrue(prompt.contains("不暴露隐藏推理/思维链（CoT）"));
+        Assert.assertTrue(prompt.contains("不要把 tool observation 粘贴进过程句"));
+        Assert.assertTrue(prompt.contains("不要求每个工具轮都写"));
+        Assert.assertFalse("中间叙述不得再保持“若需要/可选”",
+                prompt.contains("若需要边做边说"));
+        Assert.assertFalse("旧 V6 可选措辞不得残留",
+                prompt.contains("中间轮若需要边做边说"));
+        // 无工具最后一轮的终答与交付标记规则保持不变。
+        Assert.assertTrue(prompt.contains("## 终答定义"));
+        Assert.assertTrue(prompt.contains("先结论/答案"));
+        Assert.assertTrue(prompt.contains("$$$"));
+        Assert.assertTrue(prompt.contains("## 交付文件标记（必须）"));
     }
 
     @Test

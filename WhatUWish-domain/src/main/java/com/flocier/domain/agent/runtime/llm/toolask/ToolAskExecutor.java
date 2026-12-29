@@ -28,6 +28,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -133,10 +134,19 @@ public class ToolAskExecutor {
             deltaPublisher.flush();
         }
         ToolAskResponse mapped = mapResponse(resolvedModel, response);
-        log.info("toolAsk completed, finishReason={}, completed={}, toolCalls={}",
+        Instant finishedAt = Instant.now();
+        // T-20261229-513：每步只记录长度/计数等元数据，不记录正文、reasoning 原文、工具参数或凭据。
+        log.info("toolAsk completed, stepNo={}, model={}, scene={}, finishReason={}, completed={}, "
+                        + "toolCallCount={}, contentLength={}, reasoningLength={}, durationMs={}",
+                effectiveRequest.getCurrentStep(),
+                resolvedModel.getConfig().getModel(),
+                sceneOf(effectiveRequest),
                 mapped.getFinishReason(),
                 mapped.isCompleted(),
-                mapped.getToolCalls() == null ? 0 : mapped.getToolCalls().size());
+                mapped.getToolCalls() == null ? 0 : mapped.getToolCalls().size(),
+                lengthOf(mapped.getThought()),
+                lengthOf(mapped.getReasoning()),
+                Duration.between(startedAt, finishedAt).toMillis());
         if (mapped.getToolCalls() != null && !mapped.getToolCalls().isEmpty()) {
             for (ToolCall toolCall : mapped.getToolCalls()) {
                 if (toolCall == null || toolCall.getFunction() == null) {
@@ -148,7 +158,6 @@ public class ToolAskExecutor {
                         toolCall.getFunction().getName());
             }
         }
-        Instant finishedAt = Instant.now();
         LlmInvocationLedgerEntity invocation = ledgerFactService.recordToolAsk(
                 withTiming(effectiveRequest, startedAt, finishedAt), mapped);
         if (invocation != null) {
@@ -282,6 +291,19 @@ public class ToolAskExecutor {
 
     private String stringValue(Object value) {
         return value == null ? null : String.valueOf(value);
+    }
+
+    private static int lengthOf(String value) {
+        return value == null ? 0 : value.length();
+    }
+
+    private static String sceneOf(ToolAskRequest request) {
+        Map<String, Object> attributes = request.getAttributes();
+        if (attributes == null) {
+            return null;
+        }
+        Object scene = attributes.get("scene");
+        return scene == null ? null : String.valueOf(scene);
     }
 
     private ToolAskResponse mapResponse(LlmResolvedModel resolvedModel, ChatResponse response) {

@@ -26,7 +26,7 @@ public class ReactorConfig {
     public static final int DEFAULT_REACT_MAX_STEPS = 400;
 
     /** T-10b：自定义 prompt 也必须携带同一终答合同；重复追加不叠加。 */
-    static final String USER_FACING_REPLY_CONTRACT_MARKER = "USER_FACING_REPLY_CONTRACT_V6";
+    static final String USER_FACING_REPLY_CONTRACT_MARKER = "USER_FACING_REPLY_CONTRACT_V7";
     private static final String USER_FACING_REPLY_CONTRACT_HEADING =
             "# 面向用户的终答约定 (" + USER_FACING_REPLY_CONTRACT_MARKER + ")";
 
@@ -131,19 +131,26 @@ public class ReactorConfig {
             路径可自定，但须稳定、可被 workspace 类只读工具发现；文件名或目录名宜含任务关键词。
             调研/分析若需跨步骤复用，应落成报告文件，而不是只留在对话里。
 
-            # 面向用户的终答约定 (USER_FACING_REPLY_CONTRACT_V6)
+            # 面向用户的终答约定 (USER_FACING_REPLY_CONTRACT_V7)
 
             ## 终答定义
             - 用户通常看不到工具细节，**只能看到你写给用户的文本**。
             - 本轮**不调用任何工具**时，assistant 文本 = **最终用户回复**。
             - 禁止把思考过程、工具计划当终答。不要使用 Finish[...] 标记。
 
+            ## 中间轮动作意图（默认）
+            - 调用工具前先用一句简短中文（建议 ≤30 字）说明「接下来要做什么 / 为什么」，再发起工具调用：
+              - 第一次工具调用前；
+              - 阶段切换时；
+              - 工具失败后换策略或重试前。
+            - 只写动作意图：不要求每个工具轮都写，不重复套话，不暴露隐藏推理/思维链（CoT），不要把 tool observation 粘贴进过程句。
+            - 中间轮不写完整结论；详细结论与交付说明留给无工具的最后一轮。
+
             ## Smallest helpful response（最小有用回复）
             - **先结论/答案**，再补必要说明；信息密度优先。
             - 禁止套话开场（「好的，我来…」「很高兴…」）和套话收尾（「希望有帮助」）。
             - 短问：一段话直接答，不要硬套标题和列表脚手架。
             - 长答且**无文件交付**：用 `##` / `###` 分节；可枚举事实用列表或 **合法 GFM 小表**；加粗只用于关键词。
-            - 中间轮若需要边做边说，只写极短状态（如「正在整合表格。」）；详细结论留给无工具的最后一轮。
 
             ## Cite what you did（交代做过什么，禁止重贴）
             - 本轮若已生成/修改文件或跑过分析工具：终答**摘要**交付物与关键数字即可。
