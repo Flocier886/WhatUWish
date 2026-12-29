@@ -106,6 +106,22 @@ jobs:
         working-directory: frontend
         run: npx vitest run
 
+      - name: Extension install dependencies
+        working-directory: browser-extension
+        run: npm ci
+
+      - name: Extension typecheck
+        working-directory: browser-extension
+        run: npm run typecheck
+
+      - name: Extension tests
+        working-directory: browser-extension
+        run: npm test
+
+      - name: Extension build
+        working-directory: browser-extension
+        run: npm run build
+
   python:
     name: Python offline tests
     runs-on: ubuntu-latest

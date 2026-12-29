@@ -102,6 +102,7 @@ runtime/skills/**/output/
 /browser-extension/store-assets/
 /adapter-host/**/*.test.*
 /browser-extension/**/*.test.*
+!/browser-extension/scripts/relay-connection.test.ts
 .claude/settings.local.json
 
 ### Local scratch (2026-11-27 清理) ###

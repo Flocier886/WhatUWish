@@ -11,14 +11,11 @@ import type { Command, Result } from './protocol';
 import * as executor from './cdp';
 import * as identity from './identity';
 import { executeWithJournal } from './journal';
+import { RelayConnection, isAllowedRelayUrl, type RelaySocket } from './relay-connection';
 
-let ws: WebSocket | null = null;
-let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-let reconnectAttempts = 0;
 const CONTEXT_ID_KEY = 'opencli_context_id_v1';
 let currentContextId = 'default';
 let contextIdPromise: Promise<string> | null = null;
-let connectInFlight: Promise<void> | null = null;
 // Startup readiness gate. A MV3 service worker can be woken by an event
 // (alarm, window/tab removal) before initialize()'s recovery chain has
 // rehydrated in-memory lease/container state from storage. Event handlers that
@@ -46,32 +43,6 @@ async function readPairing(): Promise<{ token: string; relayUrl: string } | null
   if (!token || !relayUrl) return null;
   if (!isAllowedRelayUrl(relayUrl)) return null;
   return { token, relayUrl };
-}
-
-async function waitForSocketOpen(timeoutMs = 5000): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (ws?.readyState === WebSocket.OPEN) return true;
-    if (!ws || ws.readyState === WebSocket.CLOSED) return false;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  return ws?.readyState === WebSocket.OPEN;
-}
-
-function relaySocketUrl(relayUrl: string, token: string): string {
-  const url = new URL(relayUrl);
-  url.searchParams.set('token', token);
-  return url.toString();
-}
-
-function isAllowedRelayUrl(relayUrl: string): boolean {
-  try {
-    const url = new URL(relayUrl);
-    if (url.protocol !== 'ws:' && url.protocol !== 'wss:') return false;
-    return !(url.port === '19825' && (url.pathname === '/ext' || url.pathname === '/ext/'));
-  } catch {
-    return false;
-  }
 }
 
 async function getCurrentContextId(): Promise<string> {
@@ -117,6 +88,29 @@ function generateContextId(): string {
   return id;
 }
 
+// ─── Relay connection ────────────────────────────────────────────────
+// Generation-isolated state machine (see relay-connection.ts): forced rebuild
+// on pairing/address change, reconnect backoff, failure threshold, keepalive.
+
+const relayConnection = new RelayConnection({
+  readPairing,
+  getContextId: getCurrentContextId,
+  createSocket: (url) => new WebSocket(url) as unknown as RelaySocket,
+  buildHello: (contextId) => ({
+    type: 'hello',
+    contextId,
+    version: chrome.runtime.getManifest().version,
+    compatRange: __OPENCLI_COMPAT_RANGE__,
+  }),
+  onMessage: async (data) => {
+    const command = JSON.parse(data) as Command;
+    return executeWithJournal(command, handleCommand);
+  },
+  log: (message) => console.log(message),
+  warn: (message) => console.warn(message),
+  error: (message, err) => console.error(message, err),
+});
+
 // ─── Console log forwarding ──────────────────────────────────────────
 // Hook console.log/warn/error to forward logs to daemon via WebSocket.
 
@@ -127,18 +121,8 @@ const _origError = console.error.bind(console);
 function forwardLog(level: 'info' | 'warn' | 'error', args: unknown[]): void {
   try {
     const msg = args.map(a => typeof a === 'string' ? a : JSON.stringify(a)).join(' ');
-    safeSend(ws, { type: 'log', level, msg, ts: Date.now() });
+    relayConnection.send({ type: 'log', level, msg, ts: Date.now() });
   } catch { /* don't recurse */ }
-}
-
-function safeSend(socket: WebSocket | null | undefined, payload: unknown): boolean {
-  if (!socket || socket.readyState !== WebSocket.OPEN) return false;
-  try {
-    socket.send(JSON.stringify(payload));
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 console.log = (...args: unknown[]) => { _origLog(...args); forwardLog('info', args); };
@@ -147,152 +131,17 @@ console.error = (...args: unknown[]) => { _origError(...args); forwardLog('error
 
 // ─── WebSocket connection ────────────────────────────────────────────
 
-function isDaemonSocketActive(socket: WebSocket | null | undefined = ws): boolean {
-  return socket?.readyState === WebSocket.OPEN || socket?.readyState === WebSocket.CONNECTING;
-}
-
 /**
- * Probe the daemon via its /ping HTTP endpoint before attempting a WebSocket
- * connection.  fetch() failures are silently catchable; new WebSocket() is not
- * — Chrome logs ERR_CONNECTION_REFUSED to the extension error page before any
- * JS handler can intercept it.  By keeping the probe inside connect() every
- * call site remains unchanged and the guard can never be accidentally skipped.
+ * Gate normal connects on startup recovery so a keepalive/reconnect wake never
+ * opens the socket into an un-rehydrated worker (daemon commands would then
+ * run against empty lease state). Once recovered, skip straight to the state
+ * machine so the steady-state path adds no extra tick. Concurrent callers are
+ * coalesced inside RelayConnection; workerReady excludes connect itself, so no
+ * deadlock.
  */
 function connect(): Promise<void> {
-  if (isDaemonSocketActive()) return Promise.resolve();
-  if (connectInFlight) return connectInFlight;
-  // Gate on startup recovery so a keepalive/reconnect wake never opens the
-  // socket into an un-rehydrated worker (daemon commands would then run against
-  // empty lease state). Once recovered, skip straight to connectAttempt so the
-  // steady-state path adds no extra tick. connectInFlight is set synchronously
-  // either way, so concurrent callers still coalesce; workerReady excludes
-  // connect itself, so no deadlock.
-  const attempt = workerRecovered ? connectAttempt() : workerReady.then(() => connectAttempt());
-  connectInFlight = attempt.finally(() => {
-    connectInFlight = null;
-  });
-  return connectInFlight;
-}
-
-async function connectAttempt(): Promise<void> {
-  if (isDaemonSocketActive()) return;
-  const pairing = await readPairing();
-  if (!pairing) return;
-  if (isDaemonSocketActive()) return;
-
-  let thisWs: WebSocket;
-  try {
-    const contextId = await getCurrentContextId();
-    if (isDaemonSocketActive()) return;
-    thisWs = new WebSocket(relaySocketUrl(pairing.relayUrl, pairing.token));
-    ws = thisWs;
-    currentContextId = contextId;
-  } catch {
-    scheduleReconnect();
-    return;
-  }
-
-  thisWs.onopen = () => {
-    if (ws !== thisWs) return;
-    console.log('[opencli] Connected to WhatUWish relay');
-    reconnectAttempts = 0; // Reset on successful connection
-    if (reconnectTimer) {
-      clearTimeout(reconnectTimer);
-      reconnectTimer = null;
-    }
-    // Send version + compatibility range so the daemon can report mismatches to the CLI
-    safeSend(thisWs, {
-      type: 'hello',
-      contextId: currentContextId,
-      version: chrome.runtime.getManifest().version,
-      compatRange: __OPENCLI_COMPAT_RANGE__,
-    });
-    // Application-level keepalive. Chrome (116+) extends the service worker's
-    // lifetime on WebSocket ACTIVITY — an idle OPEN socket does not count, so
-    // without this the worker lives on a knife-edge between the 30s idle kill
-    // and the 30s keepalive alarm. The daemon ignores `ping` messages.
-    startWsKeepalive(thisWs);
-  };
-
-  thisWs.onmessage = async (event) => {
-    if (ws !== thisWs) return;
-    try {
-      const command = JSON.parse(event.data as string) as Command;
-      const result = await executeWithJournal(command, handleCommand);
-      // The socket may have been replaced while a long command ran. Deliver
-      // the result on the freshest open socket — the daemon correlates by id,
-      // and the journal replays it if this delivery is lost too.
-      const target = ws && ws.readyState === WebSocket.OPEN ? ws : thisWs;
-      safeSend(target, result);
-    } catch (err) {
-      console.error('[opencli] Message handling error:', err);
-    }
-  };
-
-  thisWs.onclose = () => {
-    stopWsKeepalive(thisWs);
-    if (ws !== thisWs) return;
-    console.log('[opencli] Disconnected from daemon');
-    ws = null;
-    scheduleReconnect();
-  };
-
-  thisWs.onerror = () => {
-    thisWs.close();
-  };
-}
-
-// ─── WebSocket keepalive ─────────────────────────────────────────────
-
-const WS_KEEPALIVE_INTERVAL_MS = 20_000;
-let wsKeepaliveTimer: ReturnType<typeof setInterval> | null = null;
-let wsKeepaliveSocket: WebSocket | null = null;
-
-function startWsKeepalive(socket: WebSocket): void {
-  if (wsKeepaliveTimer) clearInterval(wsKeepaliveTimer);
-  wsKeepaliveSocket = socket;
-  wsKeepaliveTimer = setInterval(() => {
-    if (socket !== ws || socket.readyState !== WebSocket.OPEN) {
-      stopWsKeepalive(socket);
-      return;
-    }
-    safeSend(socket, { type: 'ping', ts: Date.now() });
-  }, WS_KEEPALIVE_INTERVAL_MS);
-}
-
-function stopWsKeepalive(socket: WebSocket): void {
-  if (wsKeepaliveSocket !== socket) return;
-  if (wsKeepaliveTimer) clearInterval(wsKeepaliveTimer);
-  wsKeepaliveTimer = null;
-  wsKeepaliveSocket = null;
-}
-
-/**
- * Reconnect cadence: plain exponential backoff with jitter, never giving up
- * while Chrome keeps the service worker alive. 1s → 2s → 4s → … capped at 15s
- * (+0-500ms jitter); attempts reset on a successful WS open. The durable wake
- * path is chrome.alarms: production Chrome enforces a ~30s minimum alarm
- * interval, so alarms wake the worker after idle eviction while setTimeout
- * provides the faster path only when the worker remains alive.
- */
-const RECONNECT_BASE_DELAY_MS = 1000;
-const RECONNECT_MAX_DELAY_MS = 15000;
-
-function nextReconnectDelayMs(): number {
-  const exp = Math.min(RECONNECT_MAX_DELAY_MS, RECONNECT_BASE_DELAY_MS * 2 ** Math.min(reconnectAttempts, 6));
-  return exp + Math.floor(Math.random() * 500);
-}
-
-function scheduleReconnect(): void {
-  if (reconnectTimer) return;
-  const delay = nextReconnectDelayMs();
-  reconnectAttempts++;
-  reconnectTimer = setTimeout(() => {
-    reconnectTimer = null;
-    void readPairing().then((pairing) => {
-      if (pairing) void connect();
-    });
-  }, delay);
+  if (workerRecovered) return relayConnection.connect();
+  return workerReady.then(() => relayConnection.connect());
 }
 
 // ─── Browser target leases ───────────────────────────────────────────
@@ -1376,12 +1225,16 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     void (async () => {
       const contextId = await getCurrentContextId();
       const pairing = await readPairing();
+      const status = relayConnection.getStatus();
       sendResponse({
-        connected: ws?.readyState === WebSocket.OPEN,
-        reconnecting: reconnectTimer !== null,
+        connected: status.connected,
+        reconnecting: status.reconnecting,
         contextId,
         extensionVersion: chrome.runtime.getManifest().version,
         paired: pairing !== null,
+        reconnectAttempts: status.reconnectAttempts,
+        needsRepair: status.needsRepair,
+        ...(status.lastError ? { lastError: status.lastError } : {}),
       });
     })();
     return true;
@@ -1395,16 +1248,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         return;
       }
       await chrome.storage.local.set({ [PAIRING_TOKEN_KEY]: token, [RELAY_URL_KEY]: relayUrl });
-      if (ws) {
-        try { ws.close(); } catch { /* ignore */ }
-        ws = null;
-      }
-      await connect();
-      const connected = await waitForSocketOpen();
-      const connectedSocket = ws as WebSocket | null;
+      if (!workerRecovered) await workerReady;
+      // Force a fresh connection: invalidate old attempts/callbacks, close any
+      // old socket (including CONNECTING), reset failure state, and connect
+      // with the pairing just written above.
+      const generation = relayConnection.rebuild();
+      const connected = await relayConnection.waitForOpen(generation, 5000);
       sendResponse({
-        ok: connected && connectedSocket !== null
-          && (connectedSocket.readyState === WebSocket.OPEN || connectedSocket.readyState === WebSocket.CONNECTING),
+        ok: connected,
         error: connected ? undefined : '配对成功但无法连接 WhatUWish WSS，请确认 Java 后端地址和端口可访问',
       });
     })();
@@ -1413,10 +1264,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === 'disconnect') {
     void (async () => {
       await chrome.storage.local.remove([PAIRING_TOKEN_KEY, RELAY_URL_KEY]);
-      if (ws) {
-        try { ws.close(); } catch { /* ignore */ }
-        ws = null;
-      }
+      relayConnection.disconnect();
       sendResponse({ ok: true });
     })();
     return true;
@@ -2546,19 +2394,12 @@ export const __test__ = {
     groupIds: [...interactiveGroupLedger],
   }),
   connectForTest: connect,
-  scheduleReconnectForTest: () => scheduleReconnect(),
-  getReconnectAttempts: () => reconnectAttempts,
-  setReconnectAttempts: (value: number) => { reconnectAttempts = value; },
-  nextReconnectDelayMs,
+  scheduleReconnectForTest: () => relayConnection.scheduleReconnectForTest(),
+  getReconnectAttempts: () => relayConnection.getStatus().reconnectAttempts,
+  setReconnectAttempts: (value: number) => relayConnection.setReconnectAttemptsForTest(value),
+  nextReconnectDelayMs: () => relayConnection.nextReconnectDelayMs(),
   resetReconnectState: () => {
-    if (reconnectTimer) clearTimeout(reconnectTimer);
-    reconnectTimer = null;
-    reconnectAttempts = 0;
-    if (wsKeepaliveTimer) clearInterval(wsKeepaliveTimer);
-    wsKeepaliveTimer = null;
-    wsKeepaliveSocket = null;
-    connectInFlight = null;
-    ws = null;
+    relayConnection.disconnect();
   },
   getSession: (leaseKey: string = 'default') => automationSessions.get(leaseKey) ?? null,
   getAutomationWindowId: (leaseKey: string = 'default') => automationSessions.get(leaseKey)?.windowId ?? null,

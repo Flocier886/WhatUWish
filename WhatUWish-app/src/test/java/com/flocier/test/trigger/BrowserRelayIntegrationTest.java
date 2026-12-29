@@ -30,10 +30,13 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringRunner;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.WebSocket;
 import java.net.http.WebSocketHandshakeException;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletionException;
@@ -65,6 +68,8 @@ import static org.junit.Assert.*;
         "spring.rabbitmq.listener.simple.auto-startup=false"
 })
 public class BrowserRelayIntegrationTest {
+
+    private static final String EXTENSION_ORIGIN = "chrome-extension://test";
 
     @LocalServerPort
     private int port;
@@ -277,12 +282,83 @@ public class BrowserRelayIntegrationTest {
         }
     }
 
+    @Test
+    public void b11ValidTokenWithExtensionOriginConnectsAndComesOnline() throws Exception {
+        String userId = "it-user-b11";
+        RelayClient client = connect(pairing(userId).getToken(), EXTENSION_ORIGIN);
+        try {
+            awaitStatus(userId, true, null);
+            client.send("{\"type\":\"tab.changed\",\"url\":\"https://example.com/ext\",\"title\":\"Extension Origin OK\"}");
+            awaitStatus(userId, true, "Extension Origin OK");
+        } finally {
+            client.close();
+        }
+    }
+
+    @Test
+    public void b12InvalidTokenWithExtensionOriginRejectedByInterceptorNotCors() {
+        try {
+            connect("bad-token", EXTENSION_ORIGIN);
+            fail("invalid token must be rejected during handshake");
+        } catch (CompletionException expected) {
+            Throwable cause = expected.getCause();
+            assertTrue(cause instanceof WebSocketHandshakeException
+                    || String.valueOf(cause).contains("Handshake"));
+            if (cause instanceof WebSocketHandshakeException handshake) {
+                int status = handshake.getResponse().statusCode();
+                String body = responseBody(handshake);
+                assertFalse("无效 token 必须由握手拦截器拒绝，而不是 CorsFilter 的 403 Invalid CORS request"
+                                + "（status=" + status + " body=" + body + "）",
+                        status == 403 && body.contains("Invalid CORS request"));
+                assertFalse("握手拒绝响应不得包含 CORS 过滤器文案，status=" + status + " body=" + body,
+                        body.contains("Invalid CORS request"));
+            }
+        }
+    }
+
+    @Test
+    public void b13AliasPathWithExtensionOriginIsNotCorsBlocked() {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set(HttpHeaders.ORIGIN, EXTENSION_ORIGIN);
+        ResponseEntity<String> response = rest.exchange("/api/agent/browser/relay?token=bad-token",
+                HttpMethod.GET, new HttpEntity<>(headers), String.class);
+        int status = response.getStatusCode().value();
+        assertNotEquals("别名路径不得被 CorsFilter 以 403 拦截: status=" + status
+                        + " body=" + response.getBody() + " headers=" + response.getHeaders(),
+                403, status);
+        assertFalse(String.valueOf(response.getBody()).contains("Invalid CORS request"));
+        // 当前 Java 侧只注册配置路径的 WebSocket handler；别名无 handler，如实断言 404。
+        assertEquals("别名路径无 handler 应为 404（而非 CORS 403）", 404, status);
+    }
+
     private BrowserPairingView pairing(String userId) {
         return pairing.createPairing(userId, "ws://127.0.0.1:" + port + "/api/v1/browser/relay");
     }
 
     private RelayClient connect(String token) {
-        return RelayClient.connect("ws://127.0.0.1:" + port + "/api/v1/browser/relay?token=" + token);
+        return connect(token, null);
+    }
+
+    private RelayClient connect(String token, String origin) {
+        return RelayClient.connect("ws://127.0.0.1:" + port + "/api/v1/browser/relay?token=" + token, origin);
+    }
+
+    private static String responseBody(WebSocketHandshakeException exception) {
+        Object body = exception.getResponse().body();
+        try {
+            if (body instanceof InputStream input) {
+                return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+            }
+            if (body instanceof byte[] bytes) {
+                return new String(bytes, StandardCharsets.UTF_8);
+            }
+            if (body instanceof String text) {
+                return text;
+            }
+            return body == null ? "" : String.valueOf(body);
+        } catch (IOException ioFailure) {
+            return "";
+        }
     }
 
     private JSONObject status(String userId) {
@@ -344,10 +420,13 @@ public class BrowserRelayIntegrationTest {
         private final StringBuilder partial = new StringBuilder();
         private volatile boolean autoRespond;
 
-        private static RelayClient connect(String url) {
+        private static RelayClient connect(String url, String origin) {
             RelayClient listener = new RelayClient();
-            WebSocket webSocket = HttpClient.newHttpClient().newWebSocketBuilder()
-                    .buildAsync(URI.create(url), listener).join();
+            WebSocket.Builder builder = HttpClient.newHttpClient().newWebSocketBuilder();
+            if (origin != null) {
+                builder.header("Origin", origin);
+            }
+            WebSocket webSocket = builder.buildAsync(URI.create(url), listener).join();
             listener.socket.set(webSocket);
             return listener;
         }

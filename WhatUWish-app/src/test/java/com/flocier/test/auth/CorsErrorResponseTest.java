@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.flocier.application.agent.auth.AuthApplicationService;
 import com.flocier.config.WebCorsConfig;
 import com.flocier.trigger.http.auth.AuthenticationFilter;
+import com.flocier.types.agent.config.BrowserRelayProperties;
 import com.flocier.types.web.config.CorsProperties;
 import com.jayway.jsonpath.JsonPath;
 import jakarta.servlet.FilterChain;
@@ -28,6 +29,9 @@ public class CorsErrorResponseTest {
 
     private static final String DEV_ORIGIN = "http://localhost:5173";
     private static final String PROD_ORIGIN = "https://app.whatuwish.example";
+    private static final String EXTENSION_ORIGIN = "chrome-extension://test";
+    private static final String RELAY_PATH = "/api/v1/browser/relay";
+    private static final String RELAY_ALIAS_PATH = "/api/agent/browser/relay";
 
     @Test
     public void devCrossOriginUnauthorizedResponseIncludesCorsHeaders() throws Exception {
@@ -116,6 +120,95 @@ public class CorsErrorResponseTest {
         Assert.assertNotNull(registration.getFilter());
         Assert.assertTrue(registration.getOrder() < Ordered.HIGHEST_PRECEDENCE + 10);
         Assert.assertTrue(registration.getOrder() < Ordered.HIGHEST_PRECEDENCE + 20);
+    }
+
+    @Test
+    public void relayPathWithExtensionOriginSkipsCorsFilterAndReachesDownstream() throws Exception {
+        FilterRegistrationBean<CorsFilter> registration = registration(DEV_ORIGIN);
+        MockHttpServletRequest request = request("GET", RELAY_PATH);
+        request.addHeader(HttpHeaders.ORIGIN, EXTENSION_ORIGIN);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        MockFilterChain controllerChain = new MockFilterChain();
+
+        invoke(registration, request, response, controllerChain);
+
+        Assert.assertNotEquals("relay 握手不得被 CorsFilter 以 403 拦截", 403, response.getStatus());
+        Assert.assertFalse("不得返回 Invalid CORS request",
+                response.getContentAsString().contains("Invalid CORS request"));
+        Assert.assertNull("relay 跳过 CORS 后不应由全局白名单回写 ACAO",
+                response.getHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN));
+        Assert.assertNotNull("relay 握手必须进入后续链路（认证过滤器/握手拦截器）",
+                controllerChain.getRequest());
+    }
+
+    @Test
+    public void relayAliasPathWithExtensionOriginSkipsCorsFilter() throws Exception {
+        FilterRegistrationBean<CorsFilter> registration = registration(DEV_ORIGIN);
+        MockHttpServletRequest request = request("GET", RELAY_ALIAS_PATH);
+        request.addHeader(HttpHeaders.ORIGIN, EXTENSION_ORIGIN);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        MockFilterChain controllerChain = new MockFilterChain();
+
+        invoke(registration, request, response, controllerChain);
+
+        Assert.assertNotEquals(403, response.getStatus());
+        Assert.assertFalse(response.getContentAsString().contains("Invalid CORS request"));
+        Assert.assertNull(response.getHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN));
+        Assert.assertNotNull("别名路径也必须跳过 CORS 到达下游（由下游决定 404/无 handler）",
+                controllerChain.getRequest());
+    }
+
+    @Test
+    public void configuredRelayPathWithExtensionOriginSkipsCorsFilter() throws Exception {
+        CorsProperties corsProperties = new CorsProperties();
+        corsProperties.setAllowedOrigins(List.of(DEV_ORIGIN));
+        BrowserRelayProperties relayProperties = new BrowserRelayProperties();
+        relayProperties.setPath("/custom/browser/relay");
+        FilterRegistrationBean<CorsFilter> registration =
+                new WebCorsConfig(corsProperties, relayProperties).corsFilterRegistration();
+
+        MockHttpServletRequest request = request("GET", "/custom/browser/relay");
+        request.addHeader(HttpHeaders.ORIGIN, EXTENSION_ORIGIN);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        MockFilterChain controllerChain = new MockFilterChain();
+
+        registration.getFilter().doFilter(request, response, controllerChain);
+
+        Assert.assertNotEquals(403, response.getStatus());
+        Assert.assertFalse(response.getContentAsString().contains("Invalid CORS request"));
+        Assert.assertNotNull("配置的 relay 路径也必须跳过 CORS", controllerChain.getRequest());
+    }
+
+    @Test
+    public void ordinaryApiWithExtensionOriginIsStillRejectedByCorsFilter() throws Exception {
+        FilterRegistrationBean<CorsFilter> registration = registration(DEV_ORIGIN);
+        MockHttpServletRequest request = request("GET", "/api/v1/runtime/sessions");
+        request.addHeader(HttpHeaders.ORIGIN, EXTENSION_ORIGIN);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        MockFilterChain controllerChain = new MockFilterChain();
+
+        invoke(registration, request, response, controllerChain);
+
+        Assert.assertEquals(403, response.getStatus());
+        Assert.assertTrue(response.getContentAsString().contains("Invalid CORS request"));
+        Assert.assertNull(response.getHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN));
+        Assert.assertNull("普通 API 非白名单 Origin 不得进入下游", controllerChain.getRequest());
+    }
+
+    @Test
+    public void ordinaryApiPreflightWithExtensionOriginIsStillRejectedByCorsFilter() throws Exception {
+        FilterRegistrationBean<CorsFilter> registration = registration(DEV_ORIGIN);
+        MockHttpServletRequest request = request("OPTIONS", "/api/v1/runtime/sessions");
+        request.addHeader(HttpHeaders.ORIGIN, EXTENSION_ORIGIN);
+        request.addHeader(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "GET");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        MockFilterChain controllerChain = new MockFilterChain();
+
+        invoke(registration, request, response, controllerChain);
+
+        Assert.assertEquals(403, response.getStatus());
+        Assert.assertNull(response.getHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN));
+        Assert.assertNull(controllerChain.getRequest());
     }
 
     private FilterRegistrationBean<CorsFilter> registration(String allowedOrigin) {

@@ -2,6 +2,7 @@ const API_ORIGIN_KEY = 'whatuwish_api_origin';
 const originInput = document.getElementById('origin');
 const codeInput = document.getElementById('code');
 const statusEl = document.getElementById('status');
+const statusHint = document.getElementById('statusHint');
 const dot = document.getElementById('dot');
 const mainView = document.getElementById('mainView');
 const settingsView = document.getElementById('settingsView');
@@ -52,25 +53,66 @@ const apiOriginReady = initializeApiOrigin().catch(() => {
   originInput.value = '';
 });
 
-function setConnected(connected) {
-  statusEl.textContent = connected ? '已连接' : '未连接';
+const DEFAULT_HINT = '通过 WhatUWish 服务端 relay 连接。';
+const NEEDS_REPAIR_HINT = '配对地址已失效或服务器地址已变更，请重新配对';
+const STATUS_POLL_INTERVAL_MS = 1000;
+let localMessageUntil = 0;
+
+function setStatusText(text, connected) {
+  statusEl.textContent = text;
   dot.classList.toggle('connected', connected);
 }
 
-chrome.runtime.sendMessage({ type: 'getStatus' }, (resp) => {
-  setConnected(Boolean(resp && resp.connected));
-});
+function setConnected(connected) {
+  setStatusText(connected ? '已连接' : '未连接', connected);
+  statusHint.textContent = DEFAULT_HINT;
+  statusHint.classList.remove('error');
+}
+
+function showLocalStatus(text) {
+  setStatusText(text, false);
+  localMessageUntil = Date.now() + 4000;
+}
+
+function applyStatus(resp) {
+  if (!resp) return;
+  const connected = Boolean(resp.connected);
+  const needsRepair = Boolean(resp.needsRepair);
+  if (Date.now() >= localMessageUntil) {
+    if (connected) setStatusText('已连接', true);
+    else if (needsRepair) setStatusText('需重新配对', false);
+    else setStatusText('未连接', false);
+  }
+  if (needsRepair) {
+    statusHint.textContent = NEEDS_REPAIR_HINT;
+    statusHint.classList.add('error');
+  } else {
+    statusHint.textContent = DEFAULT_HINT;
+    statusHint.classList.remove('error');
+  }
+}
+
+function pollStatus() {
+  chrome.runtime.sendMessage({ type: 'getStatus' }, (resp) => {
+    if (chrome.runtime.lastError) return;
+    applyStatus(resp);
+  });
+}
+
+pollStatus();
+const statusPollTimer = setInterval(pollStatus, STATUS_POLL_INTERVAL_MS);
+window.addEventListener('unload', () => clearInterval(statusPollTimer));
 
 document.getElementById('connectBtn').addEventListener('click', async () => {
   await apiOriginReady;
   const origin = apiOrigin;
   const code = codeInput.value.trim();
   if (!origin) {
-    statusEl.textContent = '请先设置网页 API 地址';
+    showLocalStatus('请先设置网页 API 地址');
     return;
   }
   if (code.length !== 6) {
-    statusEl.textContent = '请填写 6 位配对码';
+    showLocalStatus('请填写 6 位配对码');
     return;
   }
   try {
@@ -84,36 +126,40 @@ document.getElementById('connectBtn').addEventListener('click', async () => {
     try {
       json = JSON.parse(responseText);
     } catch {
-      statusEl.textContent = `服务响应不是 JSON（HTTP ${res.status}）`;
+      showLocalStatus(`服务响应不是 JSON（HTTP ${res.status}）`);
       return;
     }
     if (!res.ok) {
-      statusEl.textContent = json.info || json.msg || `配对请求失败（HTTP ${res.status}）`;
+      showLocalStatus(json.info || json.msg || `配对请求失败（HTTP ${res.status}）`);
       return;
     }
     const data = json.data || json;
     if (!data || !data.token || !data.relayUrl) {
-      statusEl.textContent = json.info || json.msg || '配对失败：验证码无效、已过期或 API 地址错误';
+      showLocalStatus(json.info || json.msg || '配对失败：验证码无效、已过期或 API 地址错误');
       return;
     }
     chrome.runtime.sendMessage({ type: 'pair', token: data.token, relayUrl: data.relayUrl }, (resp) => {
       if (chrome.runtime.lastError) {
-        statusEl.textContent = chrome.runtime.lastError.message || '扩展后台连接失败';
+        showLocalStatus(chrome.runtime.lastError.message || '扩展后台连接失败');
         return;
       }
       if (!resp || !resp.ok) {
-        statusEl.textContent = (resp && resp.error) || '配对成功但 WSS 连接失败';
+        showLocalStatus((resp && resp.error) || '配对成功但 WSS 连接失败');
         return;
       }
+      localMessageUntil = 0;
       setConnected(true);
     });
   } catch (err) {
-    statusEl.textContent = err instanceof Error ? err.message : '配对失败';
+    showLocalStatus(err instanceof Error ? err.message : '配对失败');
   }
 });
 
 document.getElementById('disconnectBtn').addEventListener('click', () => {
-  chrome.runtime.sendMessage({ type: 'disconnect' }, () => setConnected(false));
+  chrome.runtime.sendMessage({ type: 'disconnect' }, () => {
+    localMessageUntil = 0;
+    setConnected(false);
+  });
 });
 
 document.getElementById('settingsBtn').addEventListener('click', async () => {
