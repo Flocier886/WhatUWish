@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from '@/gateways/app-error';
@@ -383,6 +383,54 @@ describe('UserInputDock 键盘与焦点（T-20261212-136）', () => {
     await user.keyboard('{Home}');
     await waitFor(() => expect(tab1).toHaveFocus());
     expect(screen.getByText('第 1 / 3 题')).toBeInTheDocument();
+  });
+
+  it('T-20261230-517：切回 tab1 后，上一题挂起的 rAF 不得把焦点抢到 radio', async () => {
+    const user = userEvent.setup();
+    const frames: Array<{ id: number; callback: FrameRequestCallback }> = [];
+    const cancelled = new Set<number>();
+    let nextId = 1;
+    const requestFrame = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      const id = nextId;
+      nextId += 1;
+      frames.push({ id, callback });
+      return id;
+    });
+    const cancelFrame = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+      cancelled.add(id);
+    });
+    const flushFrames = () => {
+      const pending = frames.splice(0);
+      pending.forEach(({ id, callback }) => {
+        if (!cancelled.has(id)) callback(Date.now());
+      });
+    };
+    try {
+      renderDock(multiOverrides());
+      // 首屏自动聚焦使用 rAF，先执行它让焦点稳定在第 1 题第一个选项。
+      await act(async () => { flushFrames(); });
+
+      const radio = screen.getByRole('radio', { name: /仅官方文档/ });
+      expect(radio).toHaveFocus();
+
+      await user.click(radio);
+      await user.click(screen.getByRole('button', { name: '下一题' }));
+      expect(screen.getByText('第 2 / 3 题')).toBeInTheDocument();
+
+      // 此时“下一题”的聚焦 rAF 仍挂起；用户先点 tab1 切回第 1 题。
+      const tab1 = screen.getByRole('tab', { name: /^第 1 题/ });
+      await user.click(tab1);
+      expect(tab1).toHaveFocus();
+      expect(screen.getByText('第 1 / 3 题')).toBeInTheDocument();
+
+      // 旧 rAF 现在才执行：不得回退到 root 聚焦当前第 1 题的 radio，抢走 tab 焦点。
+      await act(async () => { flushFrames(); });
+      expect(tab1).toHaveFocus();
+      expect(screen.getByRole('radio', { name: /仅官方文档/ })).not.toHaveFocus();
+    } finally {
+      requestFrame.mockRestore();
+      cancelFrame.mockRestore();
+    }
   });
 });
 

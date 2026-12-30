@@ -86,6 +86,9 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
   const alertRef = useRef<HTMLDivElement>(null);
   const collapseRef = useRef<HTMLButtonElement>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  // 挂起的聚焦 rAF 与代际令牌：新的调度/导航/用户交互会让旧回调取消或失效，避免切题后抢焦点。
+  const pendingFocusFrame = useRef<number | null>(null);
+  const focusGeneration = useRef(0);
   // 同一 requestId 只自动聚焦一次；载入完成/展开后的重渲染不重复抢焦点。
   const autoFocusedRequest = useRef('');
   // 用户在 Dock 内主动操作后，本 requestId 不再抢占焦点（HITL 打断语义只对“新问题未交互”生效）。
@@ -134,6 +137,32 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
     setAutoFocusState('IDLE');
   }, [requestId]);
 
+  /** 取消挂起的聚焦 rAF 并递增代际令牌，让已排队的旧回调失效。 */
+  const cancelScheduledFocus = useCallback(() => {
+    focusGeneration.current += 1;
+    if (pendingFocusFrame.current !== null) {
+      window.cancelAnimationFrame(pendingFocusFrame.current);
+      pendingFocusFrame.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => cancelScheduledFocus(), [cancelScheduledFocus]);
+
+  /** 同一时刻只保留一个聚焦 rAF；新调度/导航/用户交互都会取消或失效旧回调。 */
+  const scheduleFocus = useCallback((focus: () => void) => {
+    cancelScheduledFocus();
+    const generation = focusGeneration.current;
+    pendingFocusFrame.current = window.requestAnimationFrame(() => {
+      pendingFocusFrame.current = null;
+      if (generation !== focusGeneration.current) return;
+      focus();
+    });
+  }, [cancelScheduledFocus]);
+
+  useEffect(() => {
+    cancelScheduledFocus();
+  }, [cancelScheduledFocus, requestId]);
+
   // 新问题：恢复本地草稿（含多题当前步与逐题回答）；过期数据不再回填。
   useEffect(() => {
     const draft = readUserInputDraft(requestId);
@@ -181,11 +210,17 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
   const findFocusTarget = useCallback((index: number): HTMLElement | null => {
     const root = rootRef.current;
     if (!root) return null;
-    const scope = root.querySelector<HTMLElement>(`[data-question-panel="${index}"]`) ?? root;
+    let scope: HTMLElement = root;
+    if (multi) {
+      const panel = root.querySelector<HTMLElement>(`[data-question-panel="${index}"]`);
+      // 多题只在目标题面板仍存在（即仍是当前题）时聚焦；旧题面板已卸载时不回退到 root 抢其他题字段。
+      if (!panel) return null;
+      scope = panel;
+    }
     // 当前题面板内：选项/文本（foot 的主按钮不在面板内，需回退到 root 查找）。
     return scope.querySelector<HTMLElement>(FIELD_SELECTOR)
       ?? root.querySelector<HTMLElement>('[data-hitl-primary]:not(:disabled)');
-  }, []);
+  }, [multi]);
 
   /** 聚焦并确认落点；没有允许目标时返回 false，由调用方决定重试/放弃，不得伪称成功。 */
   const focusQuestion = useCallback((index: number): boolean => {
@@ -202,7 +237,10 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
   const focusOption = useCallback((index: number) => {
     const root = rootRef.current;
     if (!root) return;
-    const scope = root.querySelector<HTMLElement>(`[data-question-panel="${multi ? currentIndex : 0}"]`) ?? root;
+    const scope = multi
+      ? root.querySelector<HTMLElement>(`[data-question-panel="${currentIndex}"]`)
+      : root;
+    if (!scope) return;
     const inputs = scope.querySelectorAll<HTMLInputElement>('input[type="radio"], input[type="checkbox"]');
     inputs[index]?.focus({ preventScroll: true });
   }, [currentIndex, multi]);
@@ -259,7 +297,7 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
   useEffect(() => {
     const focusDock = () => {
       setCollapsed(false);
-      window.requestAnimationFrame(() => {
+      scheduleFocus(() => {
         if (!focusFirstField()) return;
         // 显式聚焦请求成功时同步可观察状态，避免检查器关闭后仍显示 MISSED。
         autoFocusedRequest.current = requestId;
@@ -268,7 +306,7 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
     };
     window.addEventListener(USER_INPUT_DOCK_FOCUS_EVENT, focusDock);
     return () => window.removeEventListener(USER_INPUT_DOCK_FOCUS_EVENT, focusDock);
-  }, [focusFirstField, requestId]);
+  }, [focusFirstField, requestId, scheduleFocus]);
 
   const rememberDraft = (next: { optionId?: string; text?: string }) => {
     writeUserInputDraft(requestId, next);
@@ -333,13 +371,20 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
   const goTo = (index: number, allowUnvisited = false, focusPanel = false) => {
     const next = Math.min(Math.max(index, 0), questions.length - 1);
     if (!allowUnvisited && next > maxVisited) return;
+    // 切题即让上一题挂起的聚焦 rAF 失效，避免旧回调在新题/新 tab 上抢焦点。
+    cancelScheduledFocus();
     const nextVisited = Math.max(maxVisited, next);
     setCurrentIndex(next);
     setMaxVisited(nextVisited);
     setValidation(undefined);
     rememberMulti(answersByQuestion, next, nextVisited);
     // 键盘/按钮前进后旧题目 DOM 会卸载，焦点必须落到新题第一个可交互元素。
-    if (focusPanel) window.requestAnimationFrame(() => focusQuestion(next));
+    if (focusPanel) {
+      scheduleFocus(() => {
+        // 只有目标面板仍是当前题时才聚焦（findFocusTarget 在 multi 下也会校验面板存在）。
+        focusQuestion(next);
+      });
+    }
   };
 
   const goPrevious = () => {
@@ -350,7 +395,7 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
     const problem = validateQuestion(currentQuestion, answersByQuestion[currentQuestion.id]);
     if (problem) {
       setQuestionErrors((current) => ({ ...current, [currentQuestion.id]: problem }));
-      window.requestAnimationFrame(() => focusQuestion(currentIndex));
+      scheduleFocus(() => focusQuestion(currentIndex));
       return;
     }
     clearQuestionError(currentQuestion.id);
@@ -391,7 +436,7 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
       const nextVisited = Math.max(maxVisited, firstInvalid);
       setMaxVisited(nextVisited);
       rememberMulti(answersByQuestion, firstInvalid, nextVisited);
-      window.requestAnimationFrame(() => focusQuestion(firstInvalid));
+      scheduleFocus(() => focusQuestion(firstInvalid));
       return;
     }
     setQuestionErrors({});
@@ -418,7 +463,7 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
 
   const toggleCollapsed = () => {
     setCollapsed((value) => {
-      if (value) window.requestAnimationFrame(focusFirstField);
+      if (value) scheduleFocus(focusFirstField);
       return !value;
     });
   };
@@ -439,7 +484,7 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
       target = enabled[Math.min(Math.max(position + delta, 0), enabled.length - 1)];
     }
     if (target !== currentIndex) goTo(target);
-    window.requestAnimationFrame(() => tabRefs.current[target]?.focus());
+    scheduleFocus(() => tabRefs.current[target]?.focus());
   };
 
   /**
@@ -480,7 +525,7 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
         selectOption(option.id);
       }
       announce(`已选择：${option.label}`);
-      window.requestAnimationFrame(() => focusOption(optionIndex));
+      scheduleFocus(() => focusOption(optionIndex));
       return;
     }
 
@@ -517,8 +562,8 @@ export function UserInputDock({ snapshot, cancelling, onAnswer, onStop, onRetryL
     data-hitl-autofocus={autoFocusState}
     aria-keyshortcuts="1 2 3 4 5 6 7 8 9 Enter Escape Control+Enter Meta+Enter"
     aria-busy={snapshot.submitting || loading}
-    onPointerDownCapture={() => { userInteracted.current = true; }}
-    onKeyDownCapture={() => { userInteracted.current = true; }}
+    onPointerDownCapture={() => { userInteracted.current = true; cancelScheduledFocus(); }}
+    onKeyDownCapture={() => { userInteracted.current = true; cancelScheduledFocus(); }}
     onKeyDown={onKeyDown}>
     <div className={styles.head}>
       <Badge tone={pillTone} dot>{pillLabel}</Badge>
