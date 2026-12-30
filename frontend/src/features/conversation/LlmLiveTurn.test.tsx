@@ -91,8 +91,9 @@ describe('T-158 思考时长、步骤与收起摘要', () => {
       durationMs: 12_300, stepNo: 3,
     })} />);
 
-    const toggle = screen.getByRole('button', { name: /第 3 步 · 深度思考/ });
-    expect(toggle).toHaveTextContent('第 3 步 · 深度思考 · 思考 12.3 s');
+    const toggle = screen.getByRole('button', { name: /深度思考/ });
+    expect(toggle).toHaveTextContent('深度思考 · 12.3 s');
+    expect(toggle).not.toHaveTextContent('第 3 步');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByTestId('reasoning-summary')).toHaveTextContent('结论：可以下单');
     expect(screen.getByTestId('reasoning-summary')).not.toHaveTextContent('**');
@@ -120,7 +121,7 @@ describe('T-158 思考时长、步骤与收起摘要', () => {
     rerender(<LlmLiveTurn turn={turn({
       reasoning: '先确认', reasoningStreaming: false, status: 'final', durationMs: 12_000, stepNo: 2,
     })} />);
-    expect(screen.getByRole('button', { name: /深度思考/ })).toHaveTextContent('思考 12 s');
+    expect(screen.getByRole('button', { name: /深度思考/ })).toHaveTextContent('深度思考 · 12 s');
   });
 
   it('手动收起时摘要随草稿增长更新，展开后摘要隐藏', async () => {
@@ -156,8 +157,9 @@ describe('T-158 思考时长、步骤与收起摘要', () => {
       reasoning: 'The user explicitly asks me to call 等待你回答 first...',
       status: 'stopped', stepNo: 1, durationMs: 1_700,
     })} />);
-    const toggle = screen.getByRole('button', { name: /第 1 步 · 深度思考/ });
-    expect(toggle).toHaveTextContent('第 1 步 · 深度思考 · 已停止');
+    const toggle = screen.getByRole('button', { name: /深度思考/ });
+    expect(toggle).toHaveTextContent('深度思考 · 已停止');
+    expect(toggle).not.toHaveTextContent('第 1 步');
     expect(toggle).not.toHaveTextContent('The user explicitly');
     expect(screen.queryByTestId('reasoning-summary')).not.toBeInTheDocument();
   });
@@ -168,8 +170,9 @@ describe('T-158 思考时长、步骤与收起摘要', () => {
       reasoning: 'The user wants me to ask 2 questions first.\nLet me start.',
       status: 'stopped', stepNo: 1, durationMs: 1_700,
     })} />);
-    const toggle = screen.getByRole('button', { name: /第 1 步 · 深度思考/ });
-    expect(toggle).toHaveTextContent('第 1 步 · 深度思考 · 已停止');
+    const toggle = screen.getByRole('button', { name: /深度思考/ });
+    expect(toggle).toHaveTextContent('深度思考 · 已停止');
+    expect(toggle).not.toHaveTextContent('第 1 步');
     expect(toggle).not.toHaveTextContent(/Let me start|The user wants/);
     expect(screen.queryByTestId('reasoning-summary')).not.toBeInTheDocument();
 

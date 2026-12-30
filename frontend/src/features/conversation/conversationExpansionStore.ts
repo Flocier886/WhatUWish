@@ -15,6 +15,17 @@ interface ExpansionScopeMaps {
 }
 
 const scopes = new Map<string, ExpansionScopeMaps>();
+const listeners = new Set<() => void>();
+
+function notifyExpansionChanged(): void {
+  listeners.forEach((listener) => listener());
+}
+
+/** 订阅内存展开态变化：失败聚合定位需要强制展开已挂载的批次组。 */
+export function subscribeConversationExpansion(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
 
 function mapsFor(scope: string): ExpansionScopeMaps {
   const existing = scopes.get(scope);
@@ -38,9 +49,10 @@ export function readRunProcessOpen(scope: string, sessionId: string, runId: stri
 export function writeRunProcessOpen(scope: string, sessionId: string, runId: string, open: boolean): void {
   if (!scope || !sessionId || !runId) return;
   mapsFor(scope).runProcessOpen.set(scopedKey(scope, sessionId, runId), open);
+  notifyExpansionChanged();
 }
 
-/** 操作组按会话 + Run + 组 key（首操作 operationId）隔离；无记录走运行中展开/终态折叠默认。 */
+/** 操作组按会话 + Run + 组 key（step-N / unspecified）隔离；无记录走运行中展开/终态折叠默认。 */
 export function readToolGroupOpen(
   scope: string, sessionId: string, runId: string, groupKey: string,
 ): boolean | undefined {
@@ -53,14 +65,17 @@ export function writeToolGroupOpen(
 ): void {
   if (!scope || !sessionId || !runId || !groupKey) return;
   mapsFor(scope).toolGroupOpen.set(scopedKey(scope, sessionId, runId, groupKey), open);
+  notifyExpansionChanged();
 }
 
 /** 会话流卸载时清理该视图作用域；虚拟列表内部行卸载不会触发。 */
 export function clearConversationExpansionScope(scope: string): void {
   if (!scope) return;
   scopes.delete(scope);
+  notifyExpansionChanged();
 }
 
 export function resetConversationExpansionStoreForTests(): void {
   scopes.clear();
+  listeners.clear();
 }

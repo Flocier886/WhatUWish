@@ -193,20 +193,22 @@ describe('T-20261216-249 W5 返工：虚拟化卸载重挂可见展开态', () =
 
     const firstRow = document.querySelector('[data-turn-key="run-249-0"]') as HTMLElement;
     expect(firstRow).not.toBeNull();
-    // 历史已完成默认折叠，不自动展开。
-    expect(within(firstRow).getByRole('button', { name: /展开运行过程/ })).toHaveAttribute('aria-expanded', 'false');
-    expect(within(firstRow).queryByTestId('tool-step-op-0-a')).not.toBeInTheDocument();
+    // 方向 C：多批次终态过程区默认展开显示组头；组默认折叠，操作行不可见。
+    expect(within(firstRow).getByRole('button', { name: /收起运行过程/ })).toHaveAttribute('aria-expanded', 'true');
+    const heads = within(firstRow).getAllByTestId('batch-head');
+    expect(heads).toHaveLength(2);
+    expect(heads.every((head) => head.getAttribute('aria-expanded') === 'false')).toBe(true);
+    expect(within(firstRow).getByTestId('tool-step-op-0-a')).not.toBeVisible();
     expect(window.localStorage.length).toBe(0);
 
-    await user.click(within(firstRow).getByRole('button', { name: /展开运行过程/ }));
-    const group = within(firstRow).getByTestId('tool-group');
-    expect(group).toHaveAttribute('aria-expanded', 'false');
+    const group = heads[0]!;
     await user.click(group);
     expect(group).toHaveAttribute('aria-expanded', 'true');
     const row = within(firstRow).getByTestId('tool-step-op-0-a');
+    expect(row).toBeVisible();
     await user.click(row);
     expect(within(firstRow).getByTestId('tool-inline-detail-op-0-a')).toBeInTheDocument();
-    const reasoningToggle = within(firstRow).getByRole('button', { name: /深度思考/ });
+    const reasoningToggle = within(firstRow).getByTestId('deep-think-toggle');
     expect(reasoningToggle).toHaveAttribute('aria-expanded', 'false');
     await user.click(reasoningToggle);
     expect(reasoningToggle).toHaveAttribute('aria-expanded', 'true');
@@ -223,15 +225,15 @@ describe('T-20261216-249 W5 返工：虚拟化卸载重挂可见展开态', () =
     await scrollAndWait(scroller, 0, 'run-249-0');
     const restoredRow = document.querySelector('[data-turn-key="run-249-0"]') as HTMLElement;
     expect(within(restoredRow).getByRole('button', { name: /收起运行过程/ })).toHaveAttribute('aria-expanded', 'true');
-    expect(within(restoredRow).getByTestId('tool-group')).toHaveAttribute('aria-expanded', 'true');
+    expect(within(restoredRow).getAllByTestId('batch-head')[0]).toHaveAttribute('aria-expanded', 'true');
     expect(within(restoredRow).getByTestId('tool-step-op-0-a')).toHaveAttribute('aria-expanded', 'true');
     expect(within(restoredRow).getByTestId('tool-inline-detail-op-0-a')).toHaveTextContent('A 行 1');
-    expect(within(restoredRow).getByRole('button', { name: /深度思考/ })).toHaveAttribute('aria-expanded', 'true');
+    expect(within(restoredRow).getByTestId('deep-think-toggle')).toHaveAttribute('aria-expanded', 'true');
     expect(within(restoredRow).getByRole('region', { name: '深度思考内容' })).toHaveTextContent('思考 1 内容');
-    // 同一屏其他未操作的历史 Run 仍保持默认折叠，不被连带展开。
+    // 同一屏其他未操作的历史 Run 批次组仍保持默认折叠，不被连带展开。
     const secondRow = document.querySelector('[data-turn-key="run-249-1"]') as HTMLElement;
     if (secondRow) {
-      expect(within(secondRow).getByRole('button', { name: /展开运行过程/ })).toHaveAttribute('aria-expanded', 'false');
+      expect(within(secondRow).getAllByTestId('batch-head').every((head) => head.getAttribute('aria-expanded') === 'false')).toBe(true);
     }
   });
 
@@ -244,7 +246,7 @@ describe('T-20261216-249 W5 返工：虚拟化卸载重挂可见展开态', () =
     await scrollAndWait(scroller, 0, 'run-249-0');
 
     const row = document.querySelector('[data-turn-key="run-249-0"]') as HTMLElement;
-    await user.click(within(row).getByRole('button', { name: /展开运行过程/ }));
+    expect(within(row).getByRole('button', { name: /收起运行过程/ })).toHaveAttribute('aria-expanded', 'true');
     await user.click(within(row).getByRole('button', { name: /收起运行过程/ }));
     expect(within(row).getByRole('button', { name: /展开运行过程/ })).toHaveAttribute('aria-expanded', 'false');
     expect(window.localStorage.length).toBe(0);
@@ -295,7 +297,7 @@ describe('T-20261216-249 W5 返工：Run 摘要时长去重与回放标记', () 
     ];
     render(<ConversationStream state={stateWith(events, run)} />);
     const summary = document.querySelector('[data-run-summary]') as HTMLElement;
-    expect(summary).toHaveTextContent('已完成 2 步 · 2.0 s');
+    expect(summary).toHaveTextContent('已完成 2 步 · 1 个操作 · 2.0 s');
     expect(summary).toHaveTextContent('5 条事件');
     expect((summary.textContent ?? '').match(/2\.0 s/g)).toHaveLength(1);
   });

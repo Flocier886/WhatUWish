@@ -100,39 +100,37 @@ describe('T-20261215-236 方向 A：主对话工具行与检查器入口', () =>
       }),
       ev(16, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '完成。' }),
     ];
-    const user = userEvent.setup();
     renderStream(events);
-    await user.click(screen.getByRole('button', { name: /展开运行过程/ }));
-    const rows = within(screen.getByRole('list', { name: '执行步骤' }));
-
-    const editRow = rows.getByTestId('tool-step-op-edit');
+    // 方向 C：7 个单工具批次默认组头折叠；单工具组体保留隐藏挂载，文本断言按 tool-step 直接读取。
+    expect(screen.getAllByTestId('batch-head')).toHaveLength(7);
+    const editRow = screen.getByTestId('tool-step-op-edit');
     expect(editRow).toHaveTextContent('编辑文件');
     expect(editRow).toHaveTextContent('notes.md');
     expect(editRow).toHaveTextContent('+1 −1');
-    const writeRow = rows.getByTestId('tool-step-op-write');
+    const writeRow = screen.getByTestId('tool-step-op-write');
     expect(writeRow).toHaveTextContent('写入文件');
     expect(writeRow).toHaveTextContent('plan.md');
     expect(writeRow).toHaveTextContent('新建 4 行');
-    const readRow = rows.getByTestId('tool-step-op-read');
+    const readRow = screen.getByTestId('tool-step-op-read');
     expect(readRow).toHaveTextContent('book.md');
     expect(readRow).toHaveTextContent('10 行');
-    const searchRow = rows.getByTestId('tool-step-op-search');
+    const searchRow = screen.getByTestId('tool-step-op-search');
     expect(searchRow).toHaveTextContent('deadline');
     expect(searchRow).toHaveTextContent('2 处');
-    const mcpRow = rows.getByTestId('tool-step-op-mcp');
+    const mcpRow = screen.getByTestId('tool-step-op-mcp');
     expect(mcpRow).toHaveTextContent('github · search_issues');
     expect(mcpRow).toHaveTextContent('查询：登录失败');
     expect(mcpRow).toHaveTextContent('MCP 工具完成');
     expect(mcpRow).not.toHaveTextContent('ROW_SECRET_TOKEN');
     expect(mcpRow).not.toHaveTextContent('RAW_TOOL_RESULT_ONLY');
     expect(mcpRow).not.toHaveTextContent('{"');
-    const failedRow = rows.getByTestId('tool-step-op-failed');
+    const failedRow = screen.getByTestId('tool-step-op-failed');
     expect(failedRow).toHaveTextContent('notes.md');
     expect(failedRow).toHaveTextContent('无权限访问');
     expect(failedRow).not.toHaveTextContent('internal.example');
     expect(failedRow).not.toHaveTextContent('ROW_URL_TOKEN');
     expect(failedRow).not.toHaveTextContent('RAW_FAILED_CONTENT');
-    const partialRow = rows.getByTestId('tool-step-op-partial');
+    const partialRow = screen.getByTestId('tool-step-op-partial');
     expect(partialRow).toHaveTextContent('book.md');
     expect(partialRow).toHaveTextContent('部分内容受限');
 
@@ -162,6 +160,7 @@ describe('T-20261215-236 方向 A：主对话工具行与检查器入口', () =>
     const user = userEvent.setup();
     renderStream(events, { onWorkspaceSelect });
     await user.click(screen.getByRole('button', { name: /展开运行过程/ }));
+    await user.click(screen.getByTestId('batch-head'));
     const row = screen.getByTestId('tool-step-op-read-nav');
     const inspect = screen.getByTestId('tool-inspect-op-read-nav');
     expect(row).toHaveAttribute('aria-expanded', 'false');
@@ -232,16 +231,18 @@ describe('T-20261215-236 方向 A：主对话工具行与检查器入口', () =>
     ];
     const user = userEvent.setup();
     const first = renderStream(events);
-    await user.click(screen.getByRole('button', { name: /展开运行过程/ }));
+    // 两个单工具批次终态默认展开过程区、组折叠；先展开第 1 组。
+    expect(screen.getByRole('button', { name: /收起运行过程/ })).toBeInTheDocument();
+    await user.click(screen.getAllByTestId('batch-head')[0]!);
     await user.click(screen.getByTestId('tool-step-op-v1'));
     expect(screen.getByTestId('tool-inline-detail-op-v1')).toBeInTheDocument();
     expect(screen.queryByTestId('tool-inline-detail-op-v2')).not.toBeInTheDocument();
     first.unmount();
 
     // 模拟整段会话流卸载重挂：toolInlineStore 仍按 operationId 保留行内展开态；
-    // Run 过程属于当前会话视图的内存作用域，重挂后重新展开过程即可看到 v1 仍展开。
+    // Run 过程属于当前会话视图的内存作用域，重挂后重新展开第 1 组即可看到 v1 仍展开。
     renderStream(events);
-    await user.click(screen.getByRole('button', { name: /展开运行过程/ }));
+    await user.click(screen.getAllByTestId('batch-head')[0]!);
     expect(screen.getByTestId('tool-step-op-v1')).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByTestId('tool-inline-detail-op-v1')).toBeInTheDocument();
     expect(screen.getByTestId('tool-step-op-v2')).toHaveAttribute('aria-expanded', 'false');
@@ -290,9 +291,10 @@ describe('T-20261215-236 方向 A：主对话工具行与检查器入口', () =>
     ];
     const user = userEvent.setup();
     renderStream(events);
-    await user.click(screen.getByRole('button', { name: /展开运行过程/ }));
-    // 两个连续工具终态成组默认折叠；展开组后再验证内联详情可访问角色。
-    await user.click(screen.getByRole('button', { name: /2 个操作/ }));
+    // 方向 C：两个 stepNo 各自成组，终态默认折叠；逐组展开后验证内联详情可访问角色。
+    const heads = screen.getAllByTestId('batch-head');
+    expect(heads).toHaveLength(2);
+    await user.click(heads[0]!);
     await user.click(screen.getByTestId('tool-step-op-fail-perm'));
     const failedDetail = screen.getByTestId('tool-inline-detail-op-fail-perm');
     expect(within(failedDetail).getByRole('alert')).toHaveTextContent('没有权限读取这个文件。');
@@ -301,6 +303,7 @@ describe('T-20261215-236 方向 A：主对话工具行与检查器入口', () =>
     expect(document.body.textContent).not.toContain('NO_PERMISSION_OBSERVATION');
     expect(failedDetail.querySelector('pre')).toBeNull();
 
+    await user.click(heads[1]!);
     await user.click(screen.getByTestId('tool-step-op-partial-2'));
     const partialDetail = screen.getByTestId('tool-inline-detail-op-partial-2');
     const blocks = within(partialDetail).getAllByRole('status');

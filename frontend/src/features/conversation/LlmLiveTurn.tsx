@@ -74,15 +74,12 @@ function reasoningStateLabel(turn: LlmLiveTurnModel): string {
   if (turn.status === 'stopped') return '已停止';
   if (turn.status === 'failed') return '未完成';
   const duration = validDuration(turn.durationMs);
-  return duration !== undefined ? `思考 ${formatLatencyMs(duration)}` : '已完成';
+  return duration !== undefined ? formatLatencyMs(duration) : '已完成';
 }
 
 function reasoningTitle(turn: LlmLiveTurnModel): string {
-  const stepNo = turn.stepNo;
-  const stepPrefix = typeof stepNo === 'number' && Number.isInteger(stepNo) && stepNo >= 0
-    ? `第 ${stepNo} 步 · `
-    : '';
-  return `${stepPrefix}深度思考 · ${reasoningStateLabel(turn)}`;
+  // T-20261229-515 方向 C：自然对话流不显示“第 N 步 ·”前缀；独立折叠行为“深度思考 · {时长}”。
+  return `深度思考 · ${reasoningStateLabel(turn)}`;
 }
 
 function persistedManualOpen(llmInvocationId: string): boolean | undefined {

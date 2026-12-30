@@ -273,7 +273,7 @@ describe('ConversationStream', () => {
       .filter((event) => event.eventType !== 'RUN_COMPLETED')
       .forEach((event) => { state = runtimeReducer(state, { type: 'EVENT_RECEIVED', event }); });
     render(<ConversationStream state={state} operationsByRunId={operationsFor(state)} />);
-    expect(screen.getByText(/^正在运行/)).toBeInTheDocument();
+    expect(screen.getByText(/^运行中/)).toBeInTheDocument();
     expect(screen.queryByText('此运行回放 · 只读')).not.toBeInTheDocument();
   });
 
@@ -299,7 +299,7 @@ describe('ConversationStream', () => {
     const status = screen.getByRole('status');
     const parts = Array.from(status.querySelectorAll('span'))
       .filter((element) => element.className.includes('summaryPart'));
-    expect(parts.map((part) => part.textContent)).toEqual(['正在运行', ' · 第 2 步']);
+    expect(parts.map((part) => part.textContent)).toEqual(['运行中', ' · 已完成 2 步', ' · 1 个操作']);
   });
 
   it('运行中默认展开过程，进度只在摘要行表达', () => {
@@ -312,7 +312,7 @@ describe('ConversationStream', () => {
     const toggle = screen.getByRole('button', { name: /收起运行过程/ });
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByTestId('tool-step-tool-history-1')).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('正在运行 · 第 2 步');
+    expect(screen.getByRole('status')).toHaveTextContent('运行中 · 已完成 2 步 · 1 个操作');
     expect(screen.queryByText(/第\s*\d+\s*\/\s*\d+\s*步/)).not.toBeInTheDocument();
   });
 
@@ -330,7 +330,7 @@ describe('ConversationStream', () => {
       const state = runtimeReducer(createInitialState(), { type: 'REPLAY_LOADED', run: baseRun, events: historySuccessReplay.events });
       render(<ConversationStream state={state} operationsByRunId={operationsFor(state)} />);
       await userEvent.setup().click(screen.getByRole('button', { name: /展开运行过程/ }));
-      const steps = screen.getByRole('list', { name: '执行步骤' });
+      const steps = screen.getByRole('list', { name: '过程内容' });
       const answer = screen.getByTestId('final-answer');
       expect(screen.getAllByTestId('final-answer')).toHaveLength(1);
       expect(steps.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -411,7 +411,7 @@ describe('ConversationStream', () => {
       expect(answer).not.toHaveTextContent('$$$');
 
       await userEvent.setup().click(screen.getByRole('button', { name: /展开运行过程/ }));
-      const steps = screen.getByRole('list', { name: '执行步骤' });
+      const steps = screen.getByRole('list', { name: '过程内容' });
       expect(steps).toHaveTextContent('季度复盘.md');
       expect(steps).not.toHaveTextContent('ab246fb1');
       expect(steps).not.toHaveTextContent('$$$');
@@ -531,7 +531,8 @@ describe('ConversationStream', () => {
       const { unmount } = render(<ConversationStream state={withStages} />);
       expect(screen.queryByRole('region', { name: /深度研究 ·/ })).not.toBeInTheDocument();
       expect(screen.queryByText('搜索完成')).not.toBeInTheDocument();
-      await userEvent.setup().click(screen.getByRole('button', { name: /展开运行过程/ }));
+      const expand = screen.queryByRole('button', { name: /展开运行过程/ });
+      if (expand) await userEvent.setup().click(expand);
       expect(screen.getByText('进行深度研究')).toBeInTheDocument();
       unmount();
 
@@ -942,14 +943,14 @@ describe('ConversationStream', () => {
       const events = [t11Delta(1, 1, '先确认', 'reasoning'), t11Delta(2, 2, ' 价格页。', 'reasoning')];
       const { container, rerender } = render(<ConversationStream state={liveState(events)} />);
 
-      expect(screen.getByText(/第 2 步 · 深度思考 · 正在思考…/)).toBeInTheDocument();
+      expect(screen.getByText(/深度思考 · 正在思考…/)).toBeInTheDocument();
       expect(liveTurn(container)).toHaveTextContent('先确认 价格页。');
       expect(container.querySelector('[data-llm-invocation-id] [data-testid="stream-cursor"]')).toBeNull();
 
       const before = liveTurn(container);
       rerender(<ConversationStream state={liveState([...events, t11LlmReasoning(3, '最终思考。')])} />);
       expect(liveTurn(container)).toBe(before);
-      expect(screen.getByText(/第 2 步 · 深度思考 · 已完成/)).toBeInTheDocument();
+      expect(screen.getByText(/深度思考 · 已完成/)).toBeInTheDocument();
       expect(screen.getByTestId('reasoning-summary')).toHaveTextContent('最终思考。');
       expect(document.getElementById(`llm-reasoning-${T11_STREAM_INVOCATION}`)).toBeNull();
       await userEvent.setup().click(screen.getByRole('button', { name: /深度思考 · 已完成/ }));
@@ -1059,8 +1060,9 @@ describe('ConversationStream', () => {
         reasoningEvent(1, '先核对价格页\n\n**结论：可退**', { durationMs: 12_300, stepNo: 4 }),
       ])} />);
 
-      const toggle = screen.getByRole('button', { name: /第 4 步 · 深度思考/ });
-      expect(toggle).toHaveTextContent('思考 12.3 s');
+      const toggle = screen.getByRole('button', { name: /深度思考/ });
+      expect(toggle).toHaveTextContent('深度思考 · 12.3 s');
+      expect(toggle).not.toHaveTextContent('第 4 步');
       expect(screen.getByTestId('reasoning-summary')).toHaveTextContent('结论：可退');
       expect(toggle).not.toHaveTextContent(/0 ms|—/);
     });
@@ -1070,7 +1072,7 @@ describe('ConversationStream', () => {
         reasoningEvent(1, '旧回放思考行', { stepNo: 2 }),
       ])} />);
 
-      const toggle = screen.getByRole('button', { name: /第 2 步 · 深度思考/ });
+      const toggle = screen.getByRole('button', { name: /深度思考/ });
       expect(toggle).toHaveTextContent('深度思考 · 已完成');
       expect(toggle).not.toHaveTextContent(/思考 0 ms|思考 —|NaN/);
     });
@@ -1083,8 +1085,10 @@ describe('ConversationStream', () => {
 
       const blocks = screen.getAllByRole('button', { name: /深度思考/ });
       expect(blocks).toHaveLength(2);
-      expect(blocks[0]).toHaveTextContent('第 2 步 · 深度思考');
-      expect(blocks[1]).toHaveTextContent('第 5 步 · 深度思考');
+      expect(blocks[0]).toHaveTextContent('深度思考 · 已完成');
+      expect(blocks[1]).toHaveTextContent('深度思考 · 已完成');
+      expect(blocks[0]).not.toHaveTextContent('第 2 步');
+      expect(blocks[1]).not.toHaveTextContent('第 5 步');
       expect(document.querySelectorAll('[data-llm-invocation-id]')).toHaveLength(2);
     });
 
@@ -1097,7 +1101,8 @@ describe('ConversationStream', () => {
       const { container } = render(<ConversationStream state={state} />);
       await userEvent.setup().click(screen.getByRole('button', { name: /展开运行过程/ }));
 
-      expect(screen.getByRole('button', { name: /第 1 步 · 深度思考/ })).toHaveTextContent('思考 2 s');
+      expect(screen.getByRole('button', { name: /深度思考/ })).toHaveTextContent('深度思考 · 2 s');
+      expect(screen.getByRole('button', { name: /深度思考/ })).not.toHaveTextContent('第 1 步');
       expect(screen.queryByTestId('stream-cursor')).not.toBeInTheDocument();
       expect(container.querySelector('[data-motion="animated"]')).toBeNull();
     });
@@ -1184,11 +1189,9 @@ describe('ConversationStream', () => {
       ];
       const state = liveState(events);
       render(<ConversationStream state={state} operationsByRunId={{ [baseRun.runId]: projectRuntimeOperations(state.eventsByRunId[baseRun.runId] ?? []) }} />);
-      const progress = screen.getByTestId('run-progress');
-      expect(progress).toHaveTextContent('正在第 2 步');
-      expect(progress).toHaveTextContent('已完成 2 个操作');
-      expect(progress).toHaveTextContent(/已运行/);
-      expect(progress).toHaveTextContent('当前：');
+      const summary = document.querySelector('[data-run-summary]') as HTMLElement;
+      expect(summary).toHaveTextContent('运行中 · 已完成 2 步 · 2 个操作');
+      expect(summary).not.toHaveTextContent('正在第');
       const cards = screen.getAllByTestId(/^tool-step-/);
       expect(cards[0]).toHaveTextContent('搜索网页');
       expect(cards[0]).toHaveTextContent('找到 3 个来源');
@@ -1384,11 +1387,12 @@ describe('ConversationStream', () => {
     });
     const replay = (events: RuntimeEvent[]) =>
       runtimeReducer(createInitialState(baseRun.sessionId), { type: 'REPLAY_LOADED', run: baseRun, events });
-    const renderExpanded = (events: RuntimeEvent[]) => {
+    const renderExpanded = async (events: RuntimeEvent[]) => {
       const state = replay(events);
       const operations = projectRuntimeOperations(state.eventsByRunId[baseRun.runId] ?? [], state.artifactsById);
       render(<ConversationStream state={state} operationsByRunId={{ [baseRun.runId]: operations }} />);
-      return userEvent.setup().click(screen.getByRole('button', { name: /展开运行过程/ }));
+      const expand = screen.queryByRole('button', { name: /展开运行过程/ });
+      if (expand) await userEvent.setup().click(expand);
     };
     const row = (family: string) => {
       const element = document.querySelector<HTMLElement>(`[data-tool-family="${family}"]`);
@@ -1510,10 +1514,14 @@ describe('T-20261210-77 主对话工具分组', () => {
     ev(8, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '完成。' }),
   ];
   const groupBody = () => document.querySelector<HTMLOListElement>('ol[aria-label$="个操作"]');
+  const openProcess = async () => {
+    const expand = screen.queryByRole('button', { name: /展开运行过程/ });
+    if (expand) await userEvent.setup().click(expand);
+  };
 
   it('连续 3 个工具合成 1 组，组头显示数量与状态；终态默认折叠', async () => {
     renderRun(replay(basicThreeTools()));
-    await userEvent.setup().click(screen.getByRole('button', { name: /展开运行过程/ }));
+    await openProcess();
 
     expect(screen.getAllByTestId('tool-group')).toHaveLength(1);
     const header = screen.getByRole('button', { name: /3 个操作 · 已完成/ });
@@ -1536,7 +1544,7 @@ describe('T-20261210-77 主对话工具分组', () => {
       start(9, 'op-d'), finish(10, 'op-d'),
       ev(11, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '完成。' }),
     ]));
-    await userEvent.setup().click(screen.getByRole('button', { name: /展开运行过程/ }));
+    await openProcess();
     expect(screen.getAllByTestId('tool-group')).toHaveLength(2);
     expect(screen.getAllByText('2 个操作 · 已完成')).toHaveLength(2);
     expect(screen.getByText('我先汇总这两步，然后继续。')).toBeInTheDocument();
@@ -1547,7 +1555,7 @@ describe('T-20261210-77 主对话工具分组', () => {
       type: 'REPLAY_LOADED', run: baseRun, events: historySuccessReplay.events,
     });
     render(<ConversationStream state={state} operationsByRunId={{ [baseRun.runId]: operationsForState(state) }} />);
-    await userEvent.setup().click(screen.getByRole('button', { name: /展开运行过程/ }));
+    await openProcess();
     expect(screen.queryByTestId('tool-group')).not.toBeInTheDocument();
     expect(screen.getByTestId('tool-step-tool-history-1')).toHaveAttribute('data-tool-family');
   });
@@ -1560,9 +1568,11 @@ describe('T-20261210-77 主对话工具分组', () => {
       start(2, 'op-a'), start(3, 'op-b'),
     ].reduce((state, event) => runtimeReducer(state, { type: 'EVENT_RECEIVED', event }), running);
     const { rerender } = renderRun(withStarted);
+    const activeBody = () => document.querySelector<HTMLOListElement>('ol[aria-label="本批工具操作"]');
 
-    expect(screen.getByRole('button', { name: /2 个操作 · 执行中/ })).toHaveAttribute('aria-expanded', 'true');
-    expect(groupBody()).not.toHaveAttribute('hidden');
+    // 活跃运行无 stepNo：进入末尾「未标注步骤」组；当前组执行中默认展开。
+    expect(screen.getByRole('button', { name: /正在执行 · 正在调用 读取文件/ })).toHaveAttribute('aria-expanded', 'true');
+    expect(activeBody()).not.toHaveAttribute('hidden');
 
     const finished = [
       finish(4, 'op-a'), finish(5, 'op-b'),
@@ -1570,8 +1580,8 @@ describe('T-20261210-77 主对话工具分组', () => {
     ].reduce((state, event) => runtimeReducer(state, { type: 'EVENT_RECEIVED', event }), withStarted);
     rerender(<ConversationStream state={finished} operationsByRunId={{ [baseRun.runId]: operationsForState(finished) }} />);
 
-    expect(screen.getByRole('button', { name: /2 个操作 · 已完成/ })).toHaveAttribute('aria-expanded', 'false');
-    expect(groupBody()).toHaveAttribute('hidden');
+    expect(screen.getByRole('button', { name: /未标注步骤 · 2 个操作/ })).toHaveAttribute('aria-expanded', 'false');
+    expect(activeBody()).toBeNull();
   });
 
   it('用户手动开合后，后续事件不重置', async () => {
@@ -1585,15 +1595,15 @@ describe('T-20261210-77 主对话工具分组', () => {
 
     const user = userEvent.setup();
     // 运行中默认展开 → 手动收起 → 再手动展开，留下 manualOpen=true。
-    await user.click(screen.getByRole('button', { name: /2 个操作 · 执行中/ }));
-    await user.click(screen.getByRole('button', { name: /2 个操作 · 执行中/ }));
+    await user.click(screen.getByRole('button', { name: /正在执行 · 正在调用 读取文件/ }));
+    await user.click(screen.getByRole('button', { name: /正在执行 · 正在调用 读取文件/ }));
 
     const finished = [
       finish(4, 'op-a'), finish(5, 'op-b'),
       ev(6, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '完成。' }),
     ].reduce((state, event) => runtimeReducer(state, { type: 'EVENT_RECEIVED', event }), withStarted);
     rerender(<ConversationStream state={finished} operationsByRunId={{ [baseRun.runId]: operationsForState(finished) }} />);
-    expect(screen.getByRole('button', { name: /2 个操作 · 已完成/ })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: /未标注步骤 · 2 个操作/ })).toHaveAttribute('aria-expanded', 'true');
   });
 
   it('主动停止的提问和模型步骤不再等待或报错，同轮真超时仍保留', async () => {
@@ -1613,6 +1623,9 @@ describe('T-20261210-77 主对话工具分组', () => {
     if (toggle) await userEvent.setup().click(toggle);
     expect(screen.getByText('模型步骤 1 未完成')).toBeVisible();
     expect(screen.getByText('模型步骤 2 已停止')).toBeVisible();
+    // 单工具组默认折叠；展开后可见停止提问的工具行状态。
+    const batchHead = screen.getByTestId('batch-head');
+    await userEvent.setup().click(batchHead);
     expect(screen.getByText('问题已停止')).toBeVisible();
     expect(screen.queryByText('等待你回答')).not.toBeInTheDocument();
   });
@@ -1624,7 +1637,7 @@ describe('T-20261210-77 主对话工具分组', () => {
       start(4, 'op-ok'), finish(5, 'op-ok'),
       ev(6, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '完成。' }),
     ]));
-    await userEvent.setup().click(screen.getByRole('button', { name: /展开运行过程/ }));
+    await openProcess();
     expect(screen.getByRole('button', { name: /2 个操作，1 个失败/ })).toBeInTheDocument();
     unmount();
     // 第二段是新的独立回放场景（复用同一 Run fixture），清掉上一段显式展开的内存记录。
@@ -1636,7 +1649,7 @@ describe('T-20261210-77 主对话工具分组', () => {
       start(4, 'op-fail-2'), finish(5, 'op-fail-2', 'FAILED'),
       ev(6, 'RUN_COMPLETED', { status: 'COMPLETED', summary: '完成。' }),
     ]));
-    await userEvent.setup().click(screen.getByRole('button', { name: /展开运行过程/ }));
+    await openProcess();
     expect(screen.getByRole('button', { name: /2 个操作 · 未完成 · 2 个失败/ })).toBeInTheDocument();
   });
 
@@ -1644,7 +1657,7 @@ describe('T-20261210-77 主对话工具分组', () => {
     const onWorkspaceSelect = vi.fn();
     renderRun(replay(basicThreeTools()), { onWorkspaceSelect });
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: /展开运行过程/ }));
+    await openProcess();
     await user.click(screen.getByRole('button', { name: /3 个操作 · 已完成/ }));
     // 行点击展开内联详情（不打开检查器）；行尾兄弟按钮按需打开唯一检查器。
     await user.click(screen.getByTestId('tool-step-op-b'));

@@ -2,11 +2,15 @@
 
 /* A 无卡时间线：Run header 单行 38px，只用底部 1px 线，不再套运行大卡。 */
 .runHead {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
   min-width: 0;
   display: flex;
   align-items: center;
   min-height: 38px;
   /* 用内阴影画分隔线，避免 1px border 把实测高度推到 39px。 */
+  background: var(--surface);
   box-shadow: inset 0 -1px 0 var(--line);
 }
 
@@ -51,6 +55,14 @@
   font-weight: 500;
   max-width: 100%;
   overflow: hidden;
+}
+
+.runSummaryText > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
 }
 
 /* P2-1：摘要片段整体不折行，只在片段边界换行；单片段超长时省略，不撑破 390。 */
@@ -280,7 +292,7 @@
 .toolCard {
   position: relative;
   display: grid;
-  grid-template-columns: 18px minmax(0, auto) minmax(0, 1fr) 16px auto 14px;
+  grid-template-columns: 18px minmax(0, auto) minmax(0, 1fr) auto auto 14px;
   gap: 8px;
   align-items: center;
   width: 100%;
@@ -346,11 +358,17 @@
 
 /* 状态图标独立成列：家族图标表达“在做什么”，这里表达“做到哪一步”。 */
 .toolState {
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 16px;
   color: var(--muted);
+  font-size: var(--fs-meta);
+  white-space: nowrap;
+}
+
+.toolStateText {
+  line-height: 1.4;
 }
 
 .toolState[data-state='RUNNING'] { color: var(--brand); }
@@ -461,6 +479,471 @@
 /* 桌面保留操作名；≤640 触控目标抬到 40px，隐藏文字避免 390 宽溢出，aria-label 仍完整。 */
 .draftInspectLabel {
   display: inline;
+}
+
+/* T-20261229-515 方向 C：自然对话流过程区（正文/深度思考/工具链组/失败聚合）。 */
+.processRegion {
+  min-width: 0;
+  margin-top: 2px;
+}
+
+.auxLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+  padding: 8px 0 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.failureAgg {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.aggLabel {
+  margin-right: 2px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.aggButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 10px;
+  color: var(--ink-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  font-size: var(--fs-meta);
+  line-height: 1.4;
+}
+
+.aggButton:hover {
+  border-color: var(--line-strong);
+}
+
+.aggButton[aria-expanded='true'] {
+  color: var(--brand);
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.aggButton:focus-visible,
+.auxButton:focus-visible,
+.locatorClose:focus-visible,
+.locatorItem:focus-visible,
+.deepThinkToggle:focus-visible,
+.batchHead:focus-visible {
+  outline: none;
+  outline-width: 0;
+  box-shadow: var(--focus-shadow-inset);
+  background: var(--focus-bg);
+}
+
+.aggCount {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.aggButton[aria-expanded='true'] .aggCount {
+  color: var(--brand);
+}
+
+.auxActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.auxButton {
+  min-height: 28px;
+  padding: 0 8px;
+  color: var(--muted);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  font-size: var(--fs-meta);
+  white-space: nowrap;
+}
+
+.auxButton:hover {
+  color: var(--ink-soft);
+  background: var(--surface-muted);
+}
+
+.auxButton[aria-pressed='true'] {
+  color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.processHint {
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  white-space: nowrap;
+}
+
+.locator {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.locatorHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.locatorClose {
+  min-height: 28px;
+  padding: 0 6px;
+  color: var(--brand);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  font-size: var(--fs-meta);
+}
+
+.locatorClose:hover {
+  background: var(--brand-soft);
+}
+
+.locatorList {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.locatorItem {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 8px;
+  color: var(--ink-soft);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  font-size: var(--fs-meta);
+  text-align: left;
+}
+
+.locatorItem:hover {
+  background: var(--surface-muted);
+}
+
+.locatorStep {
+  flex: none;
+  color: var(--ink);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.locatorTitle {
+  flex: none;
+  max-width: 180px;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.locatorReason {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--danger-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.locatorMore {
+  padding: 2px 8px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.processFlow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  min-width: 0;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.processFlow > li {
+  min-width: 0;
+}
+
+.deepThink {
+  min-width: 0;
+  margin: 4px 0 8px;
+  padding-left: 10px;
+  border-left: 2px solid var(--line-strong);
+}
+
+.deepThinkToggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 30px;
+  padding: 0;
+  color: var(--muted);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  font-size: var(--fs-meta);
+  text-align: left;
+}
+
+.deepThinkToggle:hover {
+  color: var(--ink-soft);
+}
+
+.deepThinkChevron {
+  flex: none;
+  transition: transform .18s ease;
+}
+
+.deepThinkChevronOpen {
+  transform: rotate(90deg);
+}
+
+.deepThinkTitle {
+  flex: 1;
+  min-width: 0;
+}
+
+.deepThinkBody {
+  max-width: var(--reading-measure);
+  padding: 2px 0 6px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.deepThinkBody:focus-visible {
+  outline: none;
+  outline-width: 0;
+  box-shadow: var(--focus-shadow-inset);
+}
+
+.midText {
+  min-width: 0;
+  max-width: var(--reading-measure);
+  margin: 6px 0 10px;
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.72;
+  overflow-wrap: anywhere;
+}
+
+.midText > div {
+  font-size: 15px;
+  line-height: 1.72;
+}
+
+.midText p {
+  margin: 0 0 8px;
+}
+
+.midText p:last-child {
+  margin-bottom: 0;
+}
+
+.midText ul,
+.midText ol {
+  margin: 0 0 8px;
+  padding-left: 20px;
+}
+
+.midText li {
+  margin: 2px 0;
+}
+
+.batch {
+  min-width: 0;
+  padding: 2px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.batch:last-child {
+  border-bottom: 0;
+}
+
+.batch[data-located='true'] {
+  box-shadow: inset 2px 0 0 var(--brand);
+}
+
+.batchHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding: 4px;
+  color: var(--ink-soft);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  text-align: left;
+}
+
+.batchHead:hover {
+  background: var(--surface-soft);
+}
+
+.batchHead[aria-expanded='true'] {
+  background: var(--surface-soft);
+}
+
+.batchHead[aria-current='step'] {
+  background: var(--selected-bg);
+  box-shadow: inset 2px 0 0 var(--brand);
+}
+
+.batchHead[aria-current='step'] .batchFacts {
+  color: var(--brand);
+}
+
+.batchChevron {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+
+.batchChevronIcon {
+  transition: transform .18s ease;
+}
+
+.batchChevronOpen {
+  transform: rotate(90deg);
+}
+
+.batchIcon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+
+.batch[data-status='failed'] .batchIcon,
+.batch[data-status='partial'] .batchIcon {
+  color: var(--danger);
+}
+
+.batch[data-status='stopped'] .batchIcon {
+  color: var(--muted);
+}
+
+.batch[data-status='executing'] .batchIcon {
+  color: var(--brand);
+}
+
+.batchFacts {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink-soft);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.batchDuration {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.batchBody {
+  min-width: 0;
+  padding: 2px 4px 8px 28px;
+}
+
+.batchBody[hidden] {
+  display: none;
+}
+
+.batchOps {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+  list-style: none;
+}
+
+.batchOps > li {
+  min-width: 0;
+}
+
+.toolRow[data-located='true'] {
+  background: var(--brand-soft);
+  box-shadow: inset 2px 0 0 var(--brand);
+}
+
+.opError {
+  display: flex;
+  gap: 6px;
+  padding: 0 4px 8px 28px;
+  color: var(--danger-strong);
+  font-size: var(--fs-meta);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.opErrorLabel {
+  flex: none;
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.opErrorMsg {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.legacyNote {
+  margin: 0;
+  padding: 8px 2px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  font-size: var(--text-xs);
+  line-height: 1.55;
+}
+
+.finalAnswer:focus-visible {
+  outline: none;
+  outline-width: 0;
+  border-radius: var(--radius-button);
+  box-shadow: var(--focus-shadow);
 }
 
 @media (max-width: 640px) {
@@ -686,9 +1169,14 @@
   min-width: 0;
   max-width: var(--reading-measure);
   color: var(--ink);
-  font-size: var(--fs-ui);
-  line-height: 1.75;
+  font-size: var(--text-lg);
+  line-height: var(--lh-read);
   overflow-wrap: anywhere;
+}
+
+.answerBody > div {
+  font-size: inherit;
+  line-height: inherit;
 }
 
 .answerBody p {
@@ -1086,6 +1574,11 @@
     animation: none;
   }
 
+  .deepThinkChevron,
+  .batchChevronIcon {
+    transition: none;
+  }
+
   .liveContentStreaming > :last-child::after,
   .reasoningBodyStreaming > :last-child > :last-child::after {
     animation: none;
@@ -1108,7 +1601,7 @@
   }
 
   .toolCard {
-    grid-template-columns: 18px auto minmax(0, 1fr) 16px auto 14px;
+    grid-template-columns: 18px auto minmax(0, 1fr) auto auto 14px;
     gap: 7px;
     min-height: 40px;
   }
@@ -1126,6 +1619,22 @@
     margin-left: 0;
     padding-left: 0;
     border-left: none;
+  }
+
+  .aggButton,
+  .auxButton,
+  .locatorClose,
+  .locatorItem,
+  .deepThinkToggle {
+    min-height: 40px;
+  }
+
+  .batchHead {
+    min-height: 40px;
+  }
+
+  .finalAnswer {
+    scroll-margin-top: 56px;
   }
 
   .artifactEntry {
@@ -1157,7 +1666,31 @@
   }
 
   .runSummary {
+    flex-wrap: wrap;
+    row-gap: 2px;
     min-height: 48px;
+    padding: 4px 2px;
+  }
+
+  .runSummaryText {
+    order: 1;
+    flex: 1 1 calc(100% - 48px);
+  }
+
+  .runSummary .chevron {
+    order: 2;
+    margin-left: auto;
+  }
+
+  .runSummary .turnMeta {
+    order: 3;
+    margin-left: 0;
+    padding-left: 24px;
+  }
+
+  .runSummary .replayFlag {
+    order: 3;
+    margin-left: 0;
   }
 
   .eventCount {
@@ -1175,6 +1708,10 @@
     row-gap: 0;
   }
 
+  .runSummaryText > span {
+    row-gap: 0;
+  }
+
   .summaryPart {
     white-space: nowrap;
   }
@@ -1184,7 +1721,7 @@
   }
 
   .toolCard {
-    grid-template-columns: 18px minmax(0, 1fr) 16px auto 14px;
+    grid-template-columns: 18px minmax(0, 1fr) auto auto 14px;
     gap: 2px 6px;
     padding-block: 6px;
     min-height: 44px;
@@ -1221,4 +1758,83 @@
   .answerActions > button {
     min-height: 44px;
   }
+  .auxLine {
+    gap: 6px;
+  }
+
+  .aggButton {
+    min-height: 40px;
+    padding: 0 12px;
+    font-size: 13px;
+  }
+
+  .auxActions {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .auxButton {
+    min-height: 40px;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+
+  .processHint {
+    display: none;
+  }
+
+  .locatorClose {
+    min-height: 40px;
+  }
+
+  .locatorItem {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    row-gap: 2px;
+    min-height: 44px;
+  }
+
+  .locatorTitle {
+    max-width: 100%;
+    white-space: normal;
+  }
+
+  .locatorReason {
+    flex-basis: 100%;
+    white-space: normal;
+  }
+
+  .deepThinkToggle {
+    min-height: 40px;
+  }
+
+  .batchHead {
+    flex-wrap: wrap;
+    row-gap: 2px;
+    min-height: 44px;
+    padding: 6px 4px;
+  }
+
+  .batchFacts {
+    flex: 1 1 calc(100% - 64px);
+    font-size: 13px;
+  }
+
+  .batchDuration {
+    margin-left: auto;
+  }
+
+  .batchBody {
+    padding: 2px 4px 8px 12px;
+  }
+
+  .opError {
+    padding-left: 12px;
+  }
+
+  .midText,
+  .deepThinkBody {
+    max-width: 100%;
+  }
+
 }
